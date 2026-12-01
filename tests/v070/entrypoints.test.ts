@@ -114,7 +114,7 @@ test("revoking a waiver while baseline executes prevents the integration stage f
 }), 30_000);
 
 test("ordinary tag and PR runbooks preserve established entry points without declared CI checks", () => withLifecycle(candidate, f => {
-  f.configure({passes: true});
+  f.configure({passes: true, endpoint: "pr"});
   const repo = f.initRepo("service");
   const t = f.open(f.checkout(repo, "fixture-feature", repo.head()), "ordinary-runbooks", "pr");
   t.review();
