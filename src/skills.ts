@@ -170,9 +170,7 @@ export function planSkill(root: string, id: string, core: ReturnType<typeof read
       if (collision) throw Error(`Skill "${id}" resource collision at ${rel} between ${path} and ${source}`);
     }
     for (const [rel, file] of additions) files.set(rel, file);
-    let end = rendered.length;
-    while (rendered[end - 1] === 10 || rendered[end - 1] === 13) end--;
-    rendered = Buffer.concat([rendered.subarray(0, end), Buffer.from(separator + body)]);
+    rendered = Buffer.concat([rendered, Buffer.from(separator + body)]);
     item = skillItem(id, path, rendered, source);
   }
   const customization: SkillCustomization | undefined = custom && {
