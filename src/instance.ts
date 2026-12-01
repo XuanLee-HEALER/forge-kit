@@ -1,62 +1,18 @@
 import { enterVerificationScope } from "./verification-scope";
 import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
-import { createHash } from "node:crypto";
 import { findKitRoot } from "./kit-root";
-import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync, writeSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
-import { parse, parseDocument } from "yaml";
+import { parseDocument } from "yaml";
 import { locateRepo } from "./git";
 import { canonicalRepoPath, deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
 import { decodeRuntime, RuntimeConfigError } from "./rt/config";
 
-export const CORE_SKILLS = [
-  "ready",
-  "apply",
-  "grill",
-  "feature",
-  "bugfix",
-  "triage",
-  "review",
-  "verify",
-  "pr-triage",
-  "ship",
-] as const;
-const retired: Record<string, string> = {
-  "business-analysis": "grill",
-  wrapup: "review, verify, ship",
-  "test-environment": "verify",
-  "implementation-review": "review",
-  "simplicity-performance-review": "review",
-  "code-simplification-review": "review",
-  "comment-normalization-review": "review",
-  "form-ux": "an instance-installed skill",
-  dbop: "an instance-installed skill",
-  "work-communication": "an instance-installed skill",
-};
+import { localPath, readRequired, relativePath } from "./shared/local-files";
+import { CORE_SKILLS, installedSkill, planSkill, readCoreSkill, skillSources } from "./skills";
 
-function relativePath(rel: string): string {
-  if (!rel || isAbsolute(rel) || rel.split(/[\\/]/).includes("..") || rel.includes("\0"))
-    throw Error(`Expected a relative path: ${rel}`);
-  return normalize(rel);
-}
-
-export function localPath(root: string, rel: string): string {
-  relativePath(rel);
-  let path = root;
-  for (const segment of rel.split("/").filter((s) => s && s !== ".")) {
-    path = join(path, segment);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
-      throw Error(`Symlink in managed path: ${path}`);
-  }
-  return path;
-}
-
-export function readRequired(file: string): Buffer {
-  const st = statSync(file, { throwIfNoEntry: false });
-  if (!st) throw Error(`Missing file ${file}; restore it and retry`);
-  if (!st.isFile() || !(st.mode & 0o444)) throw Error(`Unreadable file ${file}; check type and permissions`);
-  return readFileSync(file);
-}
+export { localPath, readRequired } from "./shared/local-files";
+export { CORE_SKILLS } from "./skills";
 
 function record(v: unknown, field: string): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw Error(`${field} must be a mapping`);
@@ -96,11 +52,6 @@ interface Stage {
   observe?: string;
 }
 const deliveryPurposes = new Set(["deliver", "delivery", "deploy", "deployment", "ship", "release", "prod-write"]);
-interface Skill {
-  description: string;
-  body: string;
-  path: string;
-}
 interface Effective<T> {
   kind: string;
   id: string;
@@ -229,21 +180,7 @@ export function resolveRuntimeInstance(root: string) {
   }
 }
 
-// An explicit release is an installer input. An installed command uses the projections
-// published together with its lock, even when the releasing checkout moves or advances.
-export function resolveInstance(root: string, kitRoot?: string) {
-  const lockPath = localPath(root, ".workbench/kit-lock.json");
-  const installed = !kitRoot && existsSync(lockPath)
-    ? load(lockPath, bytes => {
-        const lock = record(JSON.parse(bytes.toString()), "kit-lock");
-        return {
-          managed_files: record(lock.managed_files, "managed_files"),
-          kit_version: lock.kit_version,
-          skill_overrides: lock.skill_overrides === undefined ? undefined : record(lock.skill_overrides, "skill_overrides"),
-        };
-      })
-    : undefined;
-  if (!installed && !kitRoot) kitRoot = findKitRoot();
+export function resolveInstanceSettings(root: string) {
   const { file, ext, loc, section } = readInstanceConfig(root);
   const { repos } = load(file, () => {
     try { return loadWorkbenchConfig(root); }
@@ -369,45 +306,41 @@ export function resolveInstance(root: string, kitRoot?: string) {
       }
     }
   }
-  const overrides = section("skills");
-  for (const id of Object.keys(overrides))
-    if (!CORE_SKILLS.some((name) => name === id))
-      throw Error(`${loc}.skills.${id}: unknown core skill; use ${retired[id] ?? CORE_SKILLS.join(", ")}`);
-  const skills = new Map<string, Effective<Skill>>();
+  const sources = skillSources(section("skills"), loc + ".skills");
+  return { actions, stages, skillSources: sources, verification, delivery, repos, runtime };
+}
+
+// An explicit release is an installer input. An installed command uses the projections
+// published together with its lock, even when the releasing checkout moves or advances.
+export function resolveInstance(root: string, kitRoot?: string) {
+  const lockPath = localPath(root, ".workbench/kit-lock.json");
+  const installed = !kitRoot && existsSync(lockPath)
+    ? load(lockPath, bytes => {
+        const lock = record(JSON.parse(bytes.toString()), "kit-lock");
+        return {
+          managed_files: record(lock.managed_files, "managed_files"),
+          kit_version: lock.kit_version,
+          skill_customizations: lock.skill_customizations === undefined ? undefined : record(lock.skill_customizations, "skill_customizations"),
+          skill_overrides: lock.skill_overrides === undefined ? undefined : record(lock.skill_overrides, "skill_overrides"),
+        };
+      })
+    : undefined;
+  if (!installed && !kitRoot) kitRoot = findKitRoot();
+  const settings = resolveInstanceSettings(root);
+  const skills = new Map<string, ReturnType<typeof planSkill>["item"]>();
+  const skillPlans = new Map<string, ReturnType<typeof planSkill>>();
   for (const id of CORE_SKILLS) {
-    const custom = Object.hasOwn(overrides, id);
-    const privateDir = custom ? localPath(root, str(overrides[id], loc + ".skills." + id)) : undefined;
-    if (privateDir && (relative(root, privateDir).startsWith(".agents/") || relative(root, privateDir).startsWith(".codex/")))
-      throw Error(`${loc}.skills.${id}: keep private skill sources outside managed discovery directories`);
-    const privateFile = privateDir && localPath(privateDir, "SKILL.md");
-    const projection = `.agents/skills/${id}/SKILL.md`;
-    const path = installed ? localPath(root, projection) : privateFile || localPath(kitRoot!, "core/" + projection);
-    // The pre-triage manifest has no projection for the new skill. Existing entries still require attestation.
-    if (id === "triage" && installed && typeof installed.kit_version === "string" &&
-        /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(installed.kit_version) && !custom &&
-        !Object.hasOwn(installed.managed_files, projection) &&
-        !Object.hasOwn(installed.skill_overrides ?? {}, id) && !existsSync(path)) continue;
-    const value = load(path, (bytes) => {
-      if (installed) {
-        const digest = createHash("sha256").update(bytes).digest("hex");
-        if (installed.managed_files[projection] !== digest)
-          throw Error(path + " differs from the installed manifest; move the edited file aside, then run forge sync");
-        if (privateFile && !readRequired(privateFile).equals(bytes))
-          throw Error(privateFile + " differs from its installed projection; run forge sync to apply the override");
-        if (installed.skill_overrides && installed.skill_overrides[id] !== (privateDir && relative(root, privateDir)))
-          throw Error(loc + ".skills." + id + " changed since installation; run forge sync to apply it");
-      }
-      const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(bytes.toString());
-      if (!m) throw Error("Missing YAML front matter");
-      const header = record(parse(m[1]), "front matter");
-      if (header.name !== id) throw Error(`Expected stable skill name ${id}`);
-      return { description: str(header.description, "description"), body: str(m[2], "body"), path };
-    });
-    // Earlier v0.5 locks attest the installed bytes but do not identify the original publisher.
-    const source = privateFile || (installed && !installed.skill_overrides ? path : "core");
-    skills.set(id, { kind: "skill", id, source, value });
+    const source = settings.skillSources.get(id);
+    if (installed) {
+      const item = installedSkill(root, id, installed, source);
+      if (item) skills.set(id, item);
+    } else {
+      const plan = planSkill(root, id, readCoreSkill(kitRoot!, id), source);
+      skills.set(id, plan.item);
+      skillPlans.set(id, plan);
+    }
   }
-  return { actions, stages, skills, verification, delivery, repos, runtime };
+  return { ...settings, skills, skillPlans };
 }
 
 // Configured paths use the workbench namespace. Only paths belonging to the
@@ -447,7 +380,7 @@ export function verificationStageCwd(root: string, repo: string, checkout: strin
 export function runInstanceStage(
   root: string,
   id: string,
-  verification?: { checkout: string; head: string; task: string; repo: string; log: VerificationLog; env: NodeJS.ProcessEnv; environment: VerificationEnvironment; config: ReturnType<typeof resolveInstance> },
+  verification?: { checkout: string; head: string; task: string; repo: string; log: VerificationLog; env: NodeJS.ProcessEnv; environment: VerificationEnvironment; config: ReturnType<typeof resolveInstance>; onResult?: (result: ReturnType<VerificationLog["run"]>) => void },
   onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void,
 ) {
   const cfg = verification?.config ?? resolveInstance(root),
@@ -496,6 +429,7 @@ export function runInstanceStage(
   const log = verification?.log ?? new VerificationLog(verificationLogDirectory(root, settings.failure_log_retention_days));
   try {
     const result = log.run(command, directory, env, settings.timeout_ms);
+    verification?.onResult?.(result);
     if (onOutput) log.read(0, chunk => onOutput(chunk, Buffer.alloc(0)));
     if (!verification) {
       if (!result.code && !onOutput) log.read(0, chunk => writeSync(1, chunk));

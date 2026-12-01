@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, type Sandbox } from "../v05-sandbox";
 
-export const auditEpoch = "2026-06-01T12:00:00.000Z";
+export const auditEpoch = new Date(Date.now() - 3_600_000).toISOString();
 export const timestamp = (seconds: number) => new Date(Date.parse(auditEpoch) + seconds * 1_000).toISOString();
 
 type RolloutRow = { timestamp: string; ordinal?: number; type: string; payload: Record<string, unknown> };
@@ -46,8 +46,12 @@ export function auditFixture(s: Sandbox) {
   const call = (...args: string[]) => s.ok([s.forge, "ledger", ...args]);
   const json = (...args: string[]) => JSON.parse(call(...args));
   const status = (id: string) => json("status", "--task", id, "--json");
-  const open = (id: string, extra: string[] = [], title = id) =>
-    json("open", "--id", id, "--title", title, "--endpoint", "investigation", "--depth", "targeted", ...extra);
+  const open = (id: string, extra: string[] = [], title = id) => {
+    const result = json("open", "--id", id, "--title", title, "--endpoint", "investigation", "--depth", "targeted", ...extra);
+    // The synthetic rollout clock starts at auditEpoch. Align the fixture task window with its records.
+    db(database => database.query("UPDATE tasks SET created_at = ? WHERE task_id = ?").run(auditEpoch, id));
+    return {...result, created_at: auditEpoch};
+  };
   const path = (id: string, name = "") => join(s.work, ".workbench/audit", id, name);
   const read = (id: string, name: string) => readFileSync(path(id, name), "utf8");
   const summary = (id: string) => JSON.parse(read(id, "summary.json"));

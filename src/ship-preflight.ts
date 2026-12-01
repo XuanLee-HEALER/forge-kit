@@ -7,7 +7,7 @@ import { runGit, runProcess, checkoutEnvironment } from "./git";
 import type { Ledger } from "./ledger/store";
 import { shipReceipts as receipts, preparedScope, exactRunbook, envelope, validateScope, type Envelope } from "./ledger/fast-track";
 import { resolveTaskCheckout } from "./ledger/checkout";
-import { inspectPr } from "./ledger/pr";
+import { inspectPr, requiredChecksPending } from "./ledger/pr";
 import { canonicalJson, type RunbookRecord } from "./ledger/types";
 
 export function live(e: Envelope) {
@@ -20,21 +20,6 @@ export function live(e: Envelope) {
 }
 
 export type PrAction = Extract<ShipAction, { kind: "pr" }>;
-
-function requiredChecksPending(dir: string, url: string) {
-  const gh = process.env.FORGE_GH_BIN || "gh";
-  const ci = runProcess([gh, "pr", "checks", url, "--required", "--json", "name,bucket"], {
-    cwd: dir,
-    env: checkoutEnvironment(),
-  });
-  if (ci.code && ci.code !== 8) throw Error("Required CI checks unavailable or failed");
-  const checks = JSON.parse(ci.stdout.trim() || "[]");
-  if (!Array.isArray(checks) || checks.some(c => !c.name || !["pass","pending"].includes(c.bucket)))
-    throw Error("Required CI checks missing or failing");
-  const pendingCi = ci.code === 8 || checks.some(c => c.bucket === "pending");
-  if (!pendingCi && !checks.length) throw Error("Required CI checks missing");
-  return pendingCi;
-}
 
 export function checkedPr(dir: string, branch: string, a: PrAction) {
   if (!isOid(a.tree)) throw Error("Runbook lacks the approved merge tree; register and approve a new runbook");

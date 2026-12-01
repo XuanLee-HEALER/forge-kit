@@ -10,6 +10,8 @@ export const runbookCommands = {
   create --title <text> [--id rb-xxxx] <actions>
     Ordinary runbook: optionally associate --task <id>. Register at least one --pr <repo>:<num>, --tag <repo>:<tag>:<sha>,
                 --sql <host>:<path>, or --kubectl "<command>". Flags may repeat.
+    Linked tasks must pass runbook preflight at the attached HEAD. Production tags require endpoint prod.
+                  Use forge ledger retarget <task-id> --endpoint prod --reason <text> before registering a production tag.
     Fast-track plan: add --exact --task <id>. Register a --pr for each attached repo when merging to main.
                    Pass each custom delivery stage as --stage <id> in declared order.
                    Register Kubernetes operations as versioned instance stages.

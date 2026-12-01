@@ -4,7 +4,7 @@ export function pushUtf8Bytes(out: number[], s: string): void {
   }
 }
 
-function decodeAnsiCChunkBytes(
+export function decodeAnsiCChunkBytes(
   segment: string,
   startIdx: number,
 ): { bytes: number[]; nextIdx: number } | null {
@@ -93,7 +93,7 @@ export interface ShellToken {
   hasExpansion?: boolean;
 }
 
-export function splitShellTokensWithMeta(segment: string): ShellToken[] | null {
+function splitOptionTokensWithMeta(segment: string): ShellToken[] | null {
   const tokens: ShellToken[] = [];
   let curBytes: number[] = [];
   let hasToken = false;
@@ -208,8 +208,8 @@ export function splitShellTokensWithMeta(segment: string): ShellToken[] | null {
   return tokens;
 }
 
-export function splitShellTokens(segment: string): string[] | null {
-  const toks = splitShellTokensWithMeta(segment);
+export function splitOptionTokens(segment: string): string[] | null {
+  const toks = splitOptionTokensWithMeta(segment);
   return toks ? toks.map((t) => t.value) : null;
 }
 

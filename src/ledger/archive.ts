@@ -5,6 +5,7 @@ import { restoreStagedAudit, stageTaskAudit, type StagedAudit } from "../audit/f
 import { auditPruneWarning, reconcileStagedAudits, retryPruneItems } from "../audit/prune";
 import { isOid, runGit } from "../git";
 import { installedInstance } from "../workflow-config";
+import type { WaiverReceipt } from "./baseline-waivers";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";
 import { checkReadiness } from "./readiness";
@@ -33,6 +34,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
       throw new Error(`Task ${params.task_id} is already ${task.status}`);
     }
 
+    const baselineWaivers: WaiverReceipt[] = [];
     // Enforce readiness across all attached repos unless endpoint is investigation or explicit force-incomplete
     if (task.endpoint !== "investigation" && !params.forceIncomplete) {
       const repos = ledger.getTaskRepos(params.task_id);
@@ -74,6 +76,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
                 checkEndpoint: true,
               }, true);
               if (deliveredCheck.ready) {
+                baselineWaivers.push(...deliveredCheck.baseline_waivers);
                 continue;
               }
               allMissing.push(
@@ -102,7 +105,8 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
           checkoutDir: registered ? candidateDir : undefined,
           checkEndpoint: true,
         }, true);
-        if (!check.ready) allMissing.push(...check.missing);
+        if (check.ready) baselineWaivers.push(...check.baseline_waivers);
+        else allMissing.push(...check.missing);
       }
       if (allMissing.length > 0) {
         throw new Error(
@@ -124,6 +128,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
       ts,
       payload: {
         summary: params.summary ?? "",
+        ...(baselineWaivers.length && {baseline_waivers: baselineWaivers}),
         ...(params.forceIncomplete
           ? { force_incomplete: true, force_reason: params.forceReason }
           : {}),

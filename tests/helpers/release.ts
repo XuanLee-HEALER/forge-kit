@@ -24,6 +24,7 @@ export function useReleaseFixture() {
 import {Database} from "bun:sqlite";
 const [group,cmd,key]=process.argv.slice(2);
 if(group==="pr" && cmd==="list") console.log("[]");
+else if(group==="pr" && cmd==="checks") console.log(JSON.stringify([{name:"fixture-ci",bucket:"pass"}]));
 else if(group==="pr" && cmd==="view"){
   const probe=${JSON.stringify(join(root, "probe"))};
   if(await Bun.file(probe).exists()){

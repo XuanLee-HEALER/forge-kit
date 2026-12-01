@@ -39,3 +39,18 @@ export function verifiedPr(dir: string, branch: string, head: string, pr?: strin
   if (data.headRefOid !== head) throw Error("Pull request does not match origin, branch, state or HEAD");
   return data;
 }
+
+export function requiredChecksPending(dir: string, url: string) {
+  const gh = process.env.FORGE_GH_BIN || "gh";
+  const ci = runProcess([gh, "pr", "checks", url, "--required", "--json", "name,bucket"], {
+    cwd: dir,
+    env: checkoutEnvironment(),
+  });
+  if (ci.code && ci.code !== 8) throw Error("Required CI checks unavailable or failed");
+  const checks = JSON.parse(ci.stdout.trim() || "[]");
+  if (!Array.isArray(checks) || checks.some(c => !c.name || !["pass","pending"].includes(c.bucket)))
+    throw Error("Required CI checks missing or failing");
+  const pendingCi = ci.code === 8 || checks.some(c => c.bucket === "pending");
+  if (!pendingCi && !checks.length) throw Error("Required CI checks missing");
+  return pendingCi;
+}

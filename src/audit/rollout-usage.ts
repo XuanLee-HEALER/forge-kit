@@ -9,6 +9,8 @@ export type RolloutIncrement = {
   model: string | null;
   ts: string | null;
   from_ts?: string;
+  identity?: string;
+  initial_total?: boolean;
   usage: RolloutUsage;
 };
 
@@ -105,6 +107,7 @@ type Sample = {
   ts: string | null;
   turn: string | null;
   turnStart: string | undefined;
+  ordinal: number | null;
   modelEpoch: number;
   fresh: boolean;
 };
@@ -142,7 +145,7 @@ function reconcileSpan(
   const fieldSum = (key: TokenField) => assigned.reduce((sum, entry) => sum + (entry.usage[key] ?? 0), 0);
   if (coreFields.some(key => budget[key] !== null && fieldSum(key) > budget[key]!)) {
     note("Cumulative usage conflicts with request records");
-    return [{ ...span, model: null, usage: budget }];
+    return [{ ...span, usage: budget }];
   }
   const missing = (key: TokenField) => assigned.filter(entry => entry.usage[key] === null);
   const fill = (request: RolloutIncrement, key: TokenField, value: number) => {
@@ -179,7 +182,7 @@ function reconcileSpan(
   }
   if (positiveUsage(remaining)) {
     note("Cumulative usage includes unallocated token components");
-    assigned.push({ ...span, model: null, usage: remaining });
+    assigned.push({ ...span, usage: remaining });
   }
   return assigned;
 }
@@ -206,7 +209,7 @@ export function rolloutUsage(
     if (type === "turn_context" || type === "session_meta" ||
       (type === "event_msg" && kind === "thread_settings_applied")) {
       const settings = type === "event_msg" ? object(payload.thread_settings) : payload;
-      const model = string(settings.model) ?? (type === "turn_context" ? null : context.model);
+      const model = string(settings.model) ?? context.model;
       const effort = string(settings.effort) ?? string(settings.reasoning_effort) ??
         (type === "turn_context" ? null : context.effort);
       if (model !== context.model) modelEpoch++;
@@ -232,14 +235,14 @@ export function rolloutUsage(
       : info.last_token_usage ?? payload.last_token_usage, note);
     if (!total && !last) continue;
     const sampleTurn = turn ?? latestTurn;
-    const model = string(payload.model) ?? (sampleTurn ? contexts.get(sampleTurn)?.model ?? null : context.model);
+    const model = string(payload.model) ?? (sampleTurn ? contexts.get(sampleTurn)?.model : null) ?? context.model;
     const effort = string(payload.effort);
     if (model) models.add(model);
     if (effort) efforts.add(effort);
     const id = string(payload.response_id) ?? string(payload.request_id) ?? string(payload.event_id) ?? string(payload.id);
     const sample: Sample = {
       native, id, total, last, model, ts, turn: sampleTurn, turnStart: sampleTurn ? turnStarts.get(sampleTurn) : undefined,
-      modelEpoch, fresh,
+      modelEpoch, fresh, ordinal: record.ordinal,
     };
     const previous = samples.at(-1);
     if (id && requests.has(id)) {
@@ -272,7 +275,10 @@ export function rolloutUsage(
   let pending: RolloutIncrement[] = [];
   for (const sample of samples) {
     const common = { session_id, role, model: sample.model, ts: sample.ts };
-    const request = sample.last && { ...common, from_ts: sample.turnStart, usage: sample.last };
+    const key = sample.id ? ["request", sample.id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
+      sample.total && sample.ts ? ["cumulative", sample.ts, sample.total] : null;
+    const identity = key ? JSON.stringify(key) : undefined;
+    const request = sample.last && { ...common, identity, from_ts: sample.turnStart, usage: sample.last };
     if (!sample.total) {
       if (request) pending.push(request);
       continue;
@@ -283,7 +289,8 @@ export function rolloutUsage(
       const sameModel = sample.model === baseline.model && sample.modelEpoch === baseline.modelEpoch;
       if (budget) {
         const from = baseline.ts ?? undefined;
-        const span = { ...common, from_ts: from, model: sameModel ? sample.model : null, usage: budget };
+        if (!sameModel && !candidates.length) note("Cumulative usage spans a model change; attributed to the last observed model");
+        const span = { ...common, identity: identity && "span:" + identity, from_ts: from, usage: budget };
         // An unchanged cumulative snapshot can repeat the previous last record.
         if (positiveUsage(budget) || pending.length) {
           if (request && from && (!request.from_ts || request.from_ts < from)) request.from_ts = from;
@@ -302,7 +309,7 @@ export function rolloutUsage(
       const observed = sumUsage(candidates.map(candidate => candidate.usage));
       const exactlyCovered = coreFields.every(key => sample.total![key] !== null && sample.total![key] === observed[key]);
       if (exactlyCovered || (!candidates.length && sample.fresh)) {
-        const span = { ...common, from_ts: sample.turnStart, usage: sample.total };
+        const span = { ...common, identity: identity && "span:" + identity, initial_total: true, from_ts: sample.turnStart, usage: sample.total };
         append(reconcileSpan(sample.total, candidates, span, note));
       } else {
         // A last record remains usable even if an initial cumulative baseline is missing.

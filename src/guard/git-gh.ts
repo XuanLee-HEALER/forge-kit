@@ -1,14 +1,15 @@
 import type { WorkbenchConfig } from "../config";
 import { extractGitSubcommand, requestsForcedPush } from "../shared/git-cmd";
-import { expandEnvSplitStrings, splitShellSegments, splitShellTokens, stripUnquotedShellRedirections, unwrapShellPrefix } from "../shared/shell";
+import { inspectShell, type ShellInvocation } from "../shared/shell-ast";
 
-export function checkGitPhysicalFuse(cmd: string, cfg: WorkbenchConfig): string | null {
-  for (const segment of splitShellSegments(cmd)) {
-    const words = splitShellTokens(stripUnquotedShellRedirections(segment)) ?? [];
-    const prefix = unwrapShellPrefix(words);
-    const git = prefix.bin === "git" ? extractGitSubcommand(["git", ...prefix.args]) :
-      prefix.ambiguous ? extractGitSubcommand(expandEnvSplitStrings(words)) : null;
+export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: WorkbenchConfig): string | null {
+  const commands = typeof cmd === "string" ? inspectShell(cmd, process.cwd()) : cmd;
+  for (const {prefix, words} of commands) {
+    if (prefix.bin !== "git") continue;
+    const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git) continue;
+    if (words.some(word => word.value === git.subcmd && word.hasExpansion))
+      return "物理保险丝：无法确定 Git 子命令。";
     // Shared worktree destructive operations
     if (cfg.guard.block_shared_worktree_ops) {
       if (git.subcmd === "stash") {
@@ -45,6 +46,9 @@ export function checkGitPhysicalFuse(cmd: string, cfg: WorkbenchConfig): string 
 
     if (git.subcmd === "push" && requestsForcedPush(git.subArgs))
       return "物理保险丝：禁止强制推送或使用强制 refspec 覆盖远端历史。";
+    if (["push", "checkout", "add", "commit", "stash", "clean"].includes(git.subcmd) &&
+        words.some(word => word.hasExpansion && /[$`]/.test(word.value)))
+      return "物理保险丝：无法确定 Git 写入参数。";
   }
   return null;
 }

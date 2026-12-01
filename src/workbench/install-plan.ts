@@ -1,10 +1,12 @@
-import { existsSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { loadModelsConfig, loadWorkbenchConfig, parseTomlFile, reviewRoleModel, reviewRoles } from "../config";
 import { ensurePrivateIgnored } from "../shared/audit-ignore";
 import { runGit } from "../git";
 import { localPath, readRequired, resolveInstance } from "../instance";
 import { installAssets, wrapper, type Asset, type InstallLock } from "../managed-assets";
+import { skillDocument } from "../skills";
 
 interface KitManifest {
   kit: { name: string; version: string; runtime: string };
@@ -28,51 +30,17 @@ export function renderTemplate(content: string, vars: Record<string, string>): s
   return content.replace(/\{\{([A-Z0-9_-]+)\}\}/g, (placeholder, key) => vars[key] ?? placeholder);
 }
 
-function loadBundle(kitRoot: string, name: string): Buffer {
-  // A checkout can have an arbitrarily stale dist file. Build the running source directly, leaving the checkout untouched.
-  if (name === "cli.js" && existsSync(join(kitRoot, "src/bin/cli.ts"))) {
-    const result = Bun.spawnSync([process.execPath, "build", "--target=bun", "src/bin/cli.ts"], {
-      cwd: kitRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+function loadBundles(kitRoot: string, names: string[]): Map<string, Buffer> {
+  const readBundles = (dist: string) => new Map(names.map(name => [name, readRequired(localPath(dist, name))]));
+  // A checkout can have stale dist files. Build current sources without modifying the checkout.
+  if (!existsSync(join(kitRoot, "src/bin/cli.ts"))) return readBundles(join(kitRoot, "dist"));
+  const dist = mkdtempSync(join(tmpdir(), "forge-bundle-"));
+  try {
+    const result = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], {cwd: kitRoot});
     if (result.exitCode !== 0) throw Error("Cannot build current forge entry: " + result.stderr.toString());
-    return result.stdout;
-  }
-  return readRequired(localPath(kitRoot, "dist/" + name));
-}
-
-export function visitSkillFiles(
-  effective: ReturnType<typeof resolveInstance>,
-  visit: (dest: string, src: string) => void,
-) {
-  for (const skill of effective.skills.values()) {
-    const source = skill.source === "core" ? skill.value.path : skill.source;
-    const base = dirname(source);
-    const dest = ".agents/skills/" + skill.id + "/";
-    visit(dest + "SKILL.md", source);
-    // Skill authors explicitly reference supporting files; adjacent private materials are never projected.
-    const resources = new Set<string>();
-    function link(href: string) {
-      const path = href.split("#", 1)[0];
-      if (path && !/^[a-z][a-z0-9+.-]*:/i.test(path)) {
-        const unescaped = path.replace(/\\([!-/:-@\[-`{-~])/g, "$1");
-        resources.add(decodeURIComponent(unescaped).replace(/^\.\//, ""));
-      }
-      return "";
-    }
-    Bun.markdown.render(skill.value.body, {
-      link: (_, {href}) => link(href),
-      image: (_, {src}) => link(src),
-      codespan: path => {
-        if (/^(references|assets|scripts)\/\S+$/.test(path)) resources.add(path);
-        return "";
-      },
-    });
-    for (const rel of resources) {
-      const src = localPath(base, rel);
-      visit(dest + rel, src);
-    }
+    return readBundles(dist);
+  } finally {
+    rmSync(dist, {recursive: true, force: true});
   }
 }
 
@@ -101,22 +69,28 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
   ];
   for (const rel of files)
     put(rel, renderTemplate(readRequired(localPath(kitRoot, "core/" + rel)).toString(), vars));
-  visitSkillFiles(effective, (path, src) => put(path, readRequired(src), statSync(src).mode & 0o777));
+  for (const [id, plan] of effective.skillPlans) {
+    for (const [rel, file] of plan.files) assets.set(join(dirname(skillDocument(id)), rel), file);
+  }
   if ((assets.get("AGENTS.md")?.bytes.length ?? 0) >= 8000)
     throw Error(
       "Rendered AGENTS.md must be under 8000 bytes; shorten the workbench name or core instructions",
     );
-  for (const b of manifest.managed.bin_bundles) put(".workbench/bin/" + b, loadBundle(kitRoot, b));
+  for (const [name, bytes] of loadBundles(kitRoot, manifest.managed.bin_bundles)) put(".workbench/bin/" + name, bytes);
   for (const b of manifest.managed.bin_wrappers) put(".workbench/bin/" + b, wrapper(b), 0o755);
-  const skill_overrides = Object.fromEntries([...effective.skills.values()]
-    .filter(skill => skill.source !== "core")
-    .map(skill => [skill.id, relative(root, dirname(skill.source))]));
-  return { assets, vars, skill_overrides };
+  const skill_overrides: NonNullable<InstallLock["skill_overrides"]> = {};
+  const skill_customizations: NonNullable<InstallLock["skill_customizations"]> = {};
+  for (const [id, { customization }] of effective.skillPlans) {
+    if (!customization) continue;
+    skill_customizations[id] = customization;
+    if (customization.mode === "override") skill_overrides[id] = customization.source;
+  }
+  return { assets, vars, skill_overrides, skill_customizations };
 }
 
 export function install(root: string, kitRoot: string, previous?: InstallLock, force = false) {
   const manifest = loadKitManifest(kitRoot);
-  const { assets, vars, skill_overrides } = managedPlan(kitRoot, root, manifest);
+  const { assets, vars, skill_overrides, skill_customizations } = managedPlan(kitRoot, root, manifest);
   const head = runGit(kitRoot, ["rev-parse", "HEAD"]);
   const lock: InstallLock = {
     kit_name: manifest.kit.name,
@@ -125,6 +99,7 @@ export function install(root: string, kitRoot: string, previous?: InstallLock, f
     kit_commit: head.code === 0 ? head.stdout.trim() : null,
     workbench_name: vars.WORKBENCH_NAME,
     skill_overrides,
+    ...(Object.keys(skill_customizations).length ? { skill_customizations } : {}),
     updated_at: new Date().toISOString(),
   };
   ensurePrivateIgnored(root, ["domains", "audit"]);

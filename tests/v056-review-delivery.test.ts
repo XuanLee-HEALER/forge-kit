@@ -19,7 +19,7 @@ for (const scenario of ["pass", "fallback"] as const) test(
       expect(historical).toMatchObject([{source: "tool", role: "quality", status: scenario, base: f.base, head}]);
       f.verify();
       const before = f.deliveryEvents();
-      expect(f.blocked(f.authorize(), "run")).toMatch(/independent review/i);
+      expect(f.blocked(f.authorizePreviouslyRegistered(), "run")).toMatch(/independent review/i);
       expect(f.remote()).toBe(f.base);
       const ordinaryClose = f.s.run([f.s.forge, "ledger", "close", f.task]);
       expect(ordinaryClose.code).toBe(1);

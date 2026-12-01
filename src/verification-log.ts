@@ -86,7 +86,9 @@ export class VerificationLog {
       input: JSON.stringify({argv, cwd, env, timeout, active: this.active}), encoding: "utf8",
     });
     const termination = (proc.error as NodeJS.ErrnoException)?.code === "ETIMEDOUT"
-      ? "Verification supervisor timed out after " + timeout + " ms" : redactSecrets(proc.error?.message || proc.stderr || "");
+      ? "Verification supervisor timed out after " + timeout + " ms"
+      : redactSecrets(proc.error?.message || proc.stderr || (proc.signal ? "Verification supervisor terminated by " + proc.signal
+        : proc.status === null ? "Verification supervisor returned no status" : ""));
     if (termination) this.note(termination);
     let partial = "";
     const decoder = new StringDecoder("utf8");

@@ -311,13 +311,17 @@ test("T16 source, audit root, task and trace links leave out-of-scope data untou
   const victimTrace = f.path("victim", "trace.jsonl");
   rmSync(victimTrace);
   symlinkSync(neighborTrace, victimTrace);
+  const closed = f.status("victim").task.closed_at;
   const old = new Date(Date.now() - 200 * 86_400_000).toISOString();
   f.db(db => db.query("UPDATE tasks SET closed_at = ?, updated_at = ? WHERE task_id = ?").run(old, old, "victim"));
   f.run("prune", "--audit-traces-only", "--apply");
   expect([outsideRollout, neighbor, neighborTrace].map(digest)).toEqual(hashes);
   rmSync(victimTrace, {force: true});
+  // Rebuild the archive at its actual lifecycle boundary between the two retention probes.
+  f.db(db => db.query("UPDATE tasks SET closed_at=? WHERE task_id='victim'").run(closed));
   f.json("archive", "victim");
   expect(f.summary("victim").usage.total_tokens).toBe(16);
+  f.db(db => db.query("UPDATE tasks SET closed_at=? WHERE task_id='victim'").run(old));
   expect(f.json("prune", "--before", "90", "--apply").deleted).toEqual(["victim"]);
   expect([outsideRollout, neighbor, neighborTrace].map(digest)).toEqual(hashes);
 }), 30_000);

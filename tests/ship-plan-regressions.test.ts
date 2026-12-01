@@ -207,6 +207,8 @@ else if (group==="pr" && cmd==="checks") {
 } else process.exit(1);`,{mode:0o755});
   writeFileSync(ci,JSON.stringify({1:"pass",3:"pass"}));
   const rb = cmd("runbook","create","--title","Two repositories","--task",first.task,"--exact","--pr","api:1","--pr","web:3");
+  // Track executor observations separately from the registration preflight.
+  writeFileSync(seen, "");
   const id = cmd("fast-track","prepare",first.task,"--runbook",rb.runbook_id,"--paths","src/**").envelope_id;
   approve(id);
   const ready = await ship(id,"evaluate");

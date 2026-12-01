@@ -9,7 +9,7 @@ const reworkFields = [
 const statuses = ["OPEN", "HANDED_OFF", "CLOSED", "CANCELLED"];
 const archiveStatuses = ["complete", "partial", "no_rollout"];
 const legacyRoles = roles.filter(role => role !== "reviewer");
-type ReadSummary = Omit<Summary, "by_role"> & { by_role: Omit<Summary["by_role"], "reviewer"> & { reviewer?: Usage } };
+export type ReadSummary = Omit<Summary, "by_role" | "usage_entries" | "shared_session" | "overlapping_tasks"> & Partial<Pick<Summary, "usage_entries" | "shared_session" | "overlapping_tasks">> & { by_role: Omit<Summary["by_role"], "reviewer"> & { reviewer?: Usage } };
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -61,7 +61,24 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
         [session.started_at, session.ended_at].every(field => field === null || timestamp(field)) &&
         (session.tool_calls === null || count(session.tool_calls)) && validUsage(session.usage)))
     throw Error("Invalid audit summary");
+  let entries: Summary["usage_entries"] | undefined;
+  if (value.usage_entries !== undefined) {
+    if (!Array.isArray(value.usage_entries)) throw Error("Invalid audit usage entries");
+    entries = value.usage_entries.map(entry => {
+      if (!record(entry) || !(entry.key === null || typeof entry.key === "string" && /^[a-f0-9]{64}$/.test(entry.key)) ||
+          !(entry.ts === null || timestamp(entry.ts)) || !roles.some(role => role === entry.role) ||
+          !stages.some(stage => stage === entry.stage) || !safeString(entry.model) || !validUsage(entry.usage))
+        throw Error("Invalid audit usage entry");
+      return {key: entry.key, ts: entry.ts, role: entry.role, stage: entry.stage, model: entry.model,
+        usage: projectUsage(entry.usage)} as Summary["usage_entries"][number];
+    });
+    const total = sumUsage(entries.map(entry => entry.usage));
+    if (tokenFields.some(key => total[key] !== (value.usage as Usage)[key])) throw Error("Audit usage totals disagree");
+  }
   return {
+    ...(entries && {usage_entries: entries}),
+    ...(typeof value.shared_session === "boolean" && {shared_session: value.shared_session}),
+    ...(Array.isArray(value.overlapping_tasks) && value.overlapping_tasks.every(safeString) && {overlapping_tasks: value.overlapping_tasks}),
     schema_version: 1, task_id: value.task_id, status: value.status, endpoint: value.endpoint,
     created_at: value.created_at, closed_at: value.closed_at, captured_at: value.captured_at,
     wall_clock_ms: value.wall_clock_ms, active_ms: value.active_ms, archive_status: value.archive_status,

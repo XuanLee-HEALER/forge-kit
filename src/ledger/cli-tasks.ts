@@ -2,6 +2,7 @@ import { lifecycleSession } from "./session";
 import { parseArgs } from "node:util";
 import { installedInstance } from "../workflow-config";
 import type { Ledger } from "./store";
+import { retargetTask } from "./tasks";
 import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "./types";
 
 export const taskCommands = {
@@ -141,6 +142,23 @@ export const taskCommands = {
       actor: values.actor,
     });
     console.log(JSON.stringify(res, null, 2));
+  },
+
+  retarget(ledger, rest) {
+    const [task_id, ...args] = rest;
+    const { values } = parseArgs({
+      args,
+      options: {
+        endpoint: { type: "string" }, depth: { type: "string" }, reason: { type: "string" },
+        actor: { type: "string" }, "session-id": { type: "string" },
+      },
+    });
+    if (!task_id || !values.endpoint || !values.reason)
+      throw Error("Usage: forge ledger retarget <task_id> --endpoint <local|pr|fat|prod> [--depth <targeted|full>] --reason <text>");
+    console.log(JSON.stringify(retargetTask(ledger, {
+      task_id, endpoint: values.endpoint, depth: values.depth, reason: values.reason,
+      actor: values.actor, session_id: lifecycleSession(values["session-id"]),
+    }), null, 2));
   },
 
   freeze(ledger, rest) {

@@ -38,7 +38,7 @@ let target: string;
 function copySourceKit(destination: string) {
   const source = join(import.meta.dir, "..");
   mkdirSync(destination);
-  for (const item of ["bin", "src", "core", "templates", "kit.toml", "package.json"]) {
+  for (const item of ["bin", "src", "scripts", "core", "templates", "kit.toml", "package.json"]) {
     cpSync(join(source, item), join(destination, item), { recursive: true });
   }
   symlinkSync(join(source, "node_modules"), join(destination, "node_modules"));

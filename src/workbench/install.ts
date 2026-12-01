@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { findWorkbenchRoot, loadDbEnvironments, parseYamlFile } from "../config";
+import { findWorkbenchRoot, loadDbEnvironments } from "../config";
 import { localPath, readRequired } from "../instance";
 import { findKitRoot } from "../kit-root";
 import { Ledger } from "../ledger/store";
@@ -126,10 +126,13 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string }): 
     recoverInstall(root);
     const previous = JSON.parse(readRequired(path).toString()) as InstallLock;
     const result = install(root, kitRoot, previous);
-    const config = parseYamlFile<{extensions?: {delivery?: Record<string, unknown>; skills?: Record<string, unknown>}}>(localPath(root, ".workbench/workbench.yaml"));
     const diagnostics: string[] = [];
-    if (config?.extensions?.skills?.ship && previous.kit_version !== result.lock.kit_version)
-      diagnostics.push("Preserved private ship skill. Review the updated node approval and target receipt workflow in core/.agents/skills/ship/SKILL.md.");
+    for (const [id, current] of Object.entries(result.lock.skill_customizations ?? {})) {
+      const old = previous.skill_customizations?.[id];
+      if (current.mode === "override" && old?.mode === "override" && old.core_base_sha256 &&
+          old.core_base_sha256 !== current.core_base_sha256)
+        diagnostics.push(`Core skill "${id}" changed; preserved the private override at ${current.source}. Review the updated core skill before changing the override.`);
+    }
     return diagnostics.length ? {...result, diagnostics} : result;
   });
 }

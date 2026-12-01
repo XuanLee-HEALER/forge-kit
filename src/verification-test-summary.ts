@@ -1,4 +1,4 @@
-import { splitShellTokens } from "./shared/shell";
+import { splitOptionTokens } from "./shared/shell";
 
 export function isPytestInfoSwitch(arg: string) {
   return /^-[qvsxl]*[Vh]/.test(arg);
@@ -36,7 +36,7 @@ export class TestRunSummary {
     if (bin === "pytest" || (delegated && (has("collected") || has("pytestInfo") || has("pytest")))) {
       if (code === 5) return true;
       if (code !== 0) return false;
-      const options = splitShellTokens(process.env.PYTEST_ADDOPTS ?? "");
+      const options = splitOptionTokens(process.env.PYTEST_ADDOPTS ?? "");
       if (has("pytestInfo") && !has("passed") && !has("pass")) return true;
       if (!options || options.some(a => nonExecutingPytest.has(a.split("=")[0]) || isPytestInfoSwitch(a)) || has("collected")) return true;
     }

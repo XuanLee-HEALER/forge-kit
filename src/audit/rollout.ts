@@ -5,7 +5,8 @@ import { redactAuditText } from "../shared/redact";
 import { object, string, timestamp, turnId, type RolloutRecord } from "./rollout-record";
 import { rolloutUsage, type RolloutIncrement, type RolloutUsage } from "./rollout-usage";
 import { createTrace, type TraceEntry } from "./trace";
-import { roles as auditRoles } from "./usage";
+import { roles as auditRoles, sumUsage } from "./usage";
+import type { Evidence } from "./summary-evidence";
 
 export type { RolloutIncrement, RolloutUsage } from "./rollout-usage";
 export type RolloutSession = {
@@ -145,7 +146,7 @@ function recordsIn(path: string, visit: (record: RolloutRecord) => boolean | voi
   }
 }
 
-function sessionMeta(payload: Record<string, unknown>, path: string) {
+function sessionMeta(payload: Record<string, unknown>, path: string, ts: string | null) {
   const source = object(payload.source);
   const subagent = object(source.subagent);
   const spawn = object(subagent.thread_spawn);
@@ -153,6 +154,7 @@ function sessionMeta(payload: Record<string, unknown>, path: string) {
   return {
     id: string(payload.id) ?? string(payload.thread_id) ?? string(payload.session_id),
     alias: string(payload.session_id),
+    started: timestamp(payload.timestamp ?? payload.started_at) ?? ts,
     parent: string(payload.parent_thread_id) ?? string(spawn.parent_thread_id) ??
       string(subagent.parent_thread_id) ?? string(source.parent_thread_id) ?? string(threadSource.parent_thread_id),
     roles: [string(payload.agent_role), string(spawn.agent_role)],
@@ -184,7 +186,7 @@ function indexRollouts(note: Note) {
       let meta: SessionFile | undefined;
       recordsIn(file, record => {
         if (record.type !== "session_meta") return;
-        const parsed = sessionMeta(record.payload, file);
+        const parsed = sessionMeta(record.payload, file, record.ts);
         if (!parsed.id) return;
         meta = parsed;
         return false;
@@ -265,7 +267,7 @@ function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[], note
     if (!remaining) independent.push(child);
   }
   if (independent.length < selected.size) note("Cycle in rollout parent threads");
-  return { sessions: [...selected].sort().map(id => ({ id, files: groups.get(id)! })), canonical };
+  return { sessions: [...selected].sort().map(id => ({ id, files: groups.get(id)! })), roots, parents, canonical };
 }
 
 function mergedRecords(files: SessionFile[], note: Note, onEncrypted: (count: number) => void) {
@@ -356,7 +358,12 @@ function sessionTime(records: RolloutRecord[], note: Note) {
   return { started_at, ended_at, intervals };
 }
 
-export function readRollouts(anchors: string[], roles: Record<string, string>, includeTrace = true) {
+export function readRollouts(evidence: Evidence, captured: number, includeTrace: boolean) {
+  const { anchors, roles, task } = evidence;
+  const start = Date.parse(task.created_at), end = task.closed_at ? Date.parse(task.closed_at) : captured;
+  const inWindow = (ts: string | null) => ts !== null && Date.parse(ts) >= start && Date.parse(ts) <= end;
+  const overlapping = new Set<string>();
+  let shared = false;
   const warnings = new Set<string>();
   const sessions: RolloutSession[] = [];
   const increments: RolloutIncrement[] = [];
@@ -368,9 +375,34 @@ export function readRollouts(anchors: string[], roles: Record<string, string>, i
   const note = (message: string) => { warnings.add(message); };
   if (!anchors.length) {
     note("No session anchors");
-    return { sessions, increments, intervals, session_intervals, trace, warnings: [...warnings], usage_incomplete: true };
+    return { sessions, increments, intervals, session_intervals, trace, shared, overlapping: [...overlapping].sort(), warnings: [...warnings], usage_incomplete: true };
   }
-  const { sessions: selected, canonical } = sessionTree(indexRollouts(note), anchors, note);
+  const { sessions: selected, canonical, roots, parents } = sessionTree(indexRollouts(note), anchors, note);
+  const currentAnchors = new Set(anchors.map(canonical));
+  const foreign = new Set<string>();
+  const rootMembership = new Map<string, boolean>();
+  function sharesRoot(id: string) {
+    if (rootMembership.has(id)) return rootMembership.get(id);
+    const seen = new Set<string>([id]);
+    for (const ref of seen) {
+      if (roots.has(ref) || currentAnchors.has(ref) && !parents.has(ref)) {
+        rootMembership.set(id, true);
+        return true;
+      }
+      for (const parent of parents.get(ref) ?? []) seen.add(parent);
+    }
+    rootMembership.set(id, false);
+    return false;
+  }
+  for (const peer of evidence.peerAnchors) {
+    const id = canonical(peer.session_id);
+    if (!currentAnchors.has(id)) foreign.add(id);
+    if (sharesRoot(id)) {
+      shared = true;
+      if (Date.parse(peer.created_at) <= end && start <= (peer.closed_at ? Date.parse(peer.closed_at) : captured))
+        overlapping.add(redactAuditText(peer.task_id));
+    }
+  }
   const rolesBySession = new Map<string, string[]>();
   for (const [key, value] of Object.entries(roles)) {
     const role = roleBucket(value);
@@ -381,6 +413,9 @@ export function readRollouts(anchors: string[], roles: Record<string, string>, i
     rolesBySession.set(id, observed);
   }
   for (const { id, files } of selected) {
+    const child = files.some(file => file.parent || file.subagent);
+    const started = files.map(file => file.started).filter((value): value is string => !!value).sort()[0];
+    if (child && (foreign.has(id) || started && !inWindow(started))) continue;
     const explicitRoles = files.flatMap(file => file.roles).map(roleBucket).filter(role => role !== null);
     const observed = [...explicitRoles, ...(rolesBySession.get(id) ?? [])];
     const conflicting = new Set(observed);
@@ -396,6 +431,8 @@ export function readRollouts(anchors: string[], roles: Record<string, string>, i
     }, count => { encrypted += count; });
     if (!records.length) continue;
     const time = sessionTime(records, note);
+    const startedAt = started ?? time.started_at;
+    if (child && !inWindow(startedAt)) continue;
     const usage = rolloutUsage(records, id, role, (message) => {
       note(message);
       if (message !== "Actual model is missing for usage") usage_incomplete = true;
@@ -403,24 +440,35 @@ export function readRollouts(anchors: string[], roles: Record<string, string>, i
     const display = (values: string[]) => values.length ? redactAuditText(values.join(", ")) : null;
     if (!usage.model.length) note("Session model is missing");
     if (!usage.effort.length) note("Session effort is missing");
-    if (usage.increments.some(({ usage }) => usage.input_tokens === null ||
+    const measured = usage.increments.filter(increment => {
+      if (!inWindow(increment.ts)) return false;
+      if (increment.initial_total && startedAt && Date.parse(startedAt) < start) {
+        note("Initial cumulative usage has no task-window baseline");
+        usage_incomplete = true;
+        return false;
+      }
+      return true;
+    });
+    if (measured.some(({ usage }) => usage.input_tokens === null ||
       usage.cached_input_tokens === null || usage.output_tokens === null)) {
       note("Usage billing fields are incomplete");
       usage_incomplete = true;
     }
-    const projected = createTrace(records, id, role, includeTrace);
+    const projected = createTrace(records.filter(record => inWindow(record.ts)), id, role, includeTrace);
     const session_id = redactAuditText(id);
     sessions.push({
       session_id, role, model: display(usage.model), effort: display(usage.effort),
-      started_at: time.started_at, ended_at: time.ended_at, tool_calls: projected.tool_calls, usage: usage.usage,
+      started_at: startedAt, ended_at: time.ended_at, tool_calls: projected.tool_calls, usage: sumUsage(measured.map(increment => increment.usage)),
     });
-    for (const increment of usage.increments) {
+    for (const increment of measured) {
       const model = increment.model;
       increments.push({ ...increment, session_id,
         model: model && redactAuditText(model) === model ? model : null });
     }
-    for (const interval of time.intervals) intervals.push(interval);
-    session_intervals[session_id] = time.intervals;
+    const clipped = time.intervals.filter(([a, b]) => b >= start && a <= end)
+      .map(([a, b]): [number, number] => [Math.max(start, a), Math.min(end, b)]);
+    intervals.push(...clipped);
+    session_intervals[session_id] = clipped;
     for (const entry of projected.trace) trace.push(entry);
   }
   if (includeTrace)
@@ -428,5 +476,5 @@ export function readRollouts(anchors: string[], roles: Record<string, string>, i
   if (encrypted) note(`Rollout skipped ${encrypted} encrypted record(s)`);
   usage_incomplete ||= !sessions.length || [...warnings].some(message =>
     /^(?:Session anchor|Missing parent|Conflicting rollout parent|Cycle in rollout)/.test(message));
-  return { sessions, increments, intervals, session_intervals, trace, warnings: [...warnings].sort(), usage_incomplete };
+  return { sessions, increments, intervals, session_intervals, trace, shared, overlapping: [...overlapping].sort(), warnings: [...warnings].sort(), usage_incomplete };
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { redactAuditText } from "../shared/redact";
 import { readRollouts } from "./rollout";
 import { time, type Evidence } from "./summary-evidence";
@@ -18,7 +19,7 @@ function activeDuration(intervals: [number, number][]) {
 export function buildAudit(evidence: Evidence, includeTrace: boolean) {
   const captured = Date.now();
   const { task } = evidence;
-  const rollout = readRollouts(evidence.anchors, evidence.roles, includeTrace);
+  const rollout = readRollouts(evidence, captured, includeTrace);
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
   const values = increments.map(increment => increment.usage);
@@ -50,6 +51,14 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     archive_status: (!rollout.sessions.length ? "no_rollout" : warnings.length ? "partial" : "complete") as
       "no_rollout" | "partial" | "complete",
     warnings: [...new Set(warnings.map(redactAuditText))],
+    shared_session: rollout.shared,
+    overlapping_tasks: rollout.overlapping,
+    // Retain only accounting fields. A task sharing this root may be archived later.
+    usage_entries: increments.map((inc, i) => ({
+      key: inc.identity ? createHash("sha256").update(JSON.stringify([inc.session_id, inc.identity])).digest("hex") : null,
+      ts: inc.ts, role: roleKeys[i], stage: stageKeys[i], model: modelKeys[i], usage: inc.usage,
+    })),
+    ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
     sessions: rollout.sessions.map(item => ({
       session_id: redactAuditText(item.session_id),
       role: item.role === null ? null : redactAuditText(item.role),
@@ -81,14 +90,14 @@ function cell(value: string | number | null) {
 }
 
 export function summaryMarkdown(summary: Summary) {
-  const { task_id, usage, by_role, by_stage, by_model, sessions, rework, warnings, usage_missing, billing_usage_incomplete, ...metadata } = summary;
+  const { usage_entries, overlapping_tasks, shared_session, baseline_waivers, task_id, usage, by_role, by_stage, by_model, sessions, rework, warnings, usage_missing, billing_usage_incomplete, ...metadata } = summary;
   const columns = [...tokenFields, "cache_hit_rate"] as const;
   const header = (fields: readonly string[]) => ["| " + fields.join(" | ") + " |", "| " + fields.map(() => "---").join(" | ") + " |"];
   const row = (fields: (string | number | null)[]) => "| " + fields.map(cell).join(" | ") + " |";
   const usageRow = (value: Usage) => columns.map(field => value[field]);
   const result = [
     "# Audit " + cell(task_id), "",
-    ...header(["Field", "Value"]), ...Object.entries(metadata).map(([key, value]) => row([key, value])), "",
+    ...header(["Field", "Value"]), row(["shared_session", String(shared_session)]), row(["overlapping_tasks", overlapping_tasks.join(", ")]), ...Object.entries(metadata).map(([key, value]) => row([key, value])), "",
     "## Token usage", "",
     ...header(["Group", ...columns]), row(["Total", ...usageRow(usage)]),
     ...Object.entries(by_role).map(([key, value]) => row(["Role " + key, ...usageRow(value)])),

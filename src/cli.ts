@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "./config";
 import { resolveInstance, runInstanceStage } from "./instance";
 import { checkMigration } from "./managed-assets";
+import { instanceInstalledSkill, listInstanceInstalledSkills } from "./skills";
 import { checkCodexHooksTrust, doctorWorkbench } from "./workbench/doctor";
 import { initWorkbench, syncWorkbench } from "./workbench/install";
 import { addRepo } from "./workbench/repos";
@@ -28,7 +29,8 @@ Usage:
   forge instance run <stage-id>
   forge rt <list|status|changes|logs|query|metrics> [--json]
   forge verify --task <task-id> [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
-  forge verify --task <task-id> --kind lint|test|build|hurl -- <command> [args...]
+  forge verify --task <task-id> [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+  forge waiver <create|list|revoke> [--help]
   forge ship | ledger | git | guard | ledger-hook | dbcred | cmdfmt`);
     return;
   }
@@ -57,13 +59,16 @@ Usage:
       ...c.skills.values(),
     ];
     if (verb === "list" && !args.length) {
-      console.log(JSON.stringify(items, null, 2));
+      console.log(JSON.stringify([...items, ...listInstanceInstalledSkills(root)], null, 2));
       return;
     }
-    const found = items.find((i) => i.kind === args[0] && i.id === args[1]);
-    if (verb === "show" && args.length === 2 && found) {
-      console.log(JSON.stringify(found, null, 2));
-      return;
+    if (verb === "show" && args.length === 2) {
+      const found = items.find((i) => i.kind === args[0] && i.id === args[1]) ??
+        (args[0] === "skill" ? instanceInstalledSkill(root, args[1]) : undefined);
+      if (found) {
+        console.log(JSON.stringify(found, null, 2));
+        return;
+      }
     }
     throw Error(
       "Expected forge instance list, show <kind> <id>, or run <stage-id>; check IDs with forge instance list",

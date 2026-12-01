@@ -30,6 +30,7 @@ Commands:
   detach       <task_id> --repo <r> --branch <b> [--reason <text>]
   reopen       <task_id> [--session-id <id>] [--endpoint <ep>] [--depth <d>] [--reason <text>]
   set-endpoint <task_id> --endpoint <ep> [--reason <text>]
+  retarget     <task_id> --endpoint <local|pr|fat|prod> [--depth <targeted|full>] --reason <text>
   freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...
   amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text>
   spec-status <task_id>

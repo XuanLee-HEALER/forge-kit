@@ -1145,7 +1145,7 @@ for (const endpoint of ["prod","blue-rollout"]) test("T11 independent deployment
 },90_000);
 
 test("the tag push uses platform permissions while a production migration requires the matching approval", () => {
-  const f=preparePullRequest();
+  const f=preparePullRequest("full", false, "prod");
   const tag="v1.2.3";
   s.git(f.repo,"tag",tag,f.head);
   const sql=s.privateFile("fixture-migration.sql","SELECT 1;\n");

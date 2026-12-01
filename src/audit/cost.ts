@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { parseArgs } from "node:util";
 import { loadModelsConfig, type ModelsConfig } from "../config";
 import { redactAuditText } from "../shared/redact";
+import { disjointMeasurements } from "./cost-overlap";
 import { validateSummary } from "./cost-summary";
 import { listAuditTasks, readAuditDatabase, readAuditSummary } from "./files";
 import type { Rework } from "./summary";
@@ -42,11 +43,11 @@ function reworkScore(rework: Rework) {
     rework.lint_failures + rework.build_failures + rework.spec_amendments;
 }
 
-function aggregate(summaries: Summary[]) {
+function aggregate(summaries: Summary[], observations = summaries) {
   const values = summaries.map(summary => summary.usage);
   const usage = sumUsage(values, true);
   const average_usage_denominators = Object.fromEntries(tokenFields.map(field =>
-    [field, values.filter(value => value[field] !== null).length]));
+    [field, observations.filter(summary => summary.usage[field] !== null).length]));
   const average_usage = Object.fromEntries(tokenFields.map(field =>
     [field, usage[field] === null ? null : usage[field] / average_usage_denominators[field]]));
   const groups = (key: "by_role" | "by_stage", names: readonly string[]) =>
@@ -115,7 +116,9 @@ function costReport(root: string, task: string | undefined, since: number | unde
   let pricing: ModelsConfig["pricing"];
   try { pricing = loadModelsConfig(root).pricing; }
   catch { warnings.push("The model pricing configuration could not be read."); }
-  const prices = summaries.map(summary => estimatedCost(summary, pricing));
+  const disjoint = task === undefined ? disjointMeasurements(summaries, warnings) : summaries;
+  const prices = (disjoint ?? []).map((summary, i) => summary !== summaries[i] && !Object.keys(summary.by_model).length
+    && !summaries[i].billing_usage_incomplete ? 0 : estimatedCost(summary, pricing));
   const sum = prices.reduce<number>((total, value) => total + (value ?? 0), 0);
   const estimated_cost = prices.length && prices.length === coverage.matched_tasks && !coverage.unknown_creation_time &&
     prices.every(price => price !== null) && Number.isFinite(sum) ? sum : null;
@@ -128,7 +131,9 @@ function costReport(root: string, task: string | undefined, since: number | unde
       warnings: [...new Set([...(summary?.warnings ?? []), ...warnings])],
     };
   }
-  return { ...aggregate(summaries), since_at, coverage, estimated_cost, warnings };
+  const totals = aggregate(disjoint ?? [], summaries);
+  return { ...totals, ...(!disjoint && { usage: null, average_usage: null, by_role: undefined, by_stage: undefined,
+    rework_top: aggregate(summaries).rework_top }), since_at, coverage, estimated_cost, warnings };
 }
 
 function printCost(report: ReturnType<typeof costReport>) {

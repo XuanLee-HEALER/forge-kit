@@ -1,13 +1,13 @@
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { loadApplyMap } from "../apply/cards";
 import { findWorkbenchRoot, isProductionDb, loadDbEnvironments, loadModelsConfig, loadWorkbenchConfig, productionHosts, repoCardPath, reviewRoleModel, reviewRoles } from "../config";
-import { localPath, readRequired, resolveInstance, isProjectVerification, missingVerificationStages, resolveVerificationForRepo } from "../instance";
+import { localPath, readRequired, resolveInstanceSettings, isProjectVerification, missingVerificationStages, resolveVerificationForRepo } from "../instance";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../managed-assets";
 import { runtimeWarnings } from "../rt/config";
-import { visitSkillFiles } from "./install-plan";
+import { CORE_SKILLS, checkLocalSkillSource, checkSkillBinding, planSkill, readCoreSkill, skillDocument } from "../skills";
 
 export interface DoctorIssue {
   level: "error" | "warn";
@@ -78,40 +78,38 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       check: "lock",
       message: missingLockRecovery(root, lockPath),
     });
-  if (existsSync(lockPath)) {
-    const lock = JSON.parse(readRequired(lockPath).toString()) as InstallLock;
+  const lock = existsSync(lockPath) ? JSON.parse(readRequired(lockPath).toString()) as InstallLock : undefined;
+  if (lock) {
     for (const [path, expected] of Object.entries(lock.managed_files ?? {})) {
-      const dest = localPath(root, path);
-      const missing = !existsSync(dest);
-      let matches = false;
-      if (!missing) {
-        try { matches = hash(readRequired(dest)) === expected; }
-        catch (error) {
+      try {
+        const dest = localPath(root, path);
+        if (!existsSync(dest))
+          issues.push({level: "error", check: "projection", message: "Missing " + dest + ". " + releaseRepair});
+        else if (hash(readRequired(dest)) !== expected)
           issues.push({level: "error", check: "projection",
-            message: String(error) + "; restore read permission or move the file aside. " + releaseRepair});
-          continue;
-        }
+            message: dest + " differs from the installed manifest; move the edited file aside. " + releaseRepair});
+      } catch (error) {
+        issues.push({level: "error", check: "projection",
+          message: String(error) + "; restore read permission or move the file aside. " + releaseRepair});
       }
-      if (!matches)
-        issues.push({
-          level: "error",
-          check: "projection",
-          message: missing
-            ? "Missing " + dest + ". " + releaseRepair
-            : dest + " differs from the installed manifest; move the edited file aside. " + releaseRepair,
-        });
     }
   }
 
   try {
     checkMigration(root);
-    const effective = resolveInstance(root);
-    for (const repo of effective.repos)
-      if (!resolveVerificationForRepo(effective, repo).stages.length)
+    const effective = resolveInstanceSettings(root);
+    const isolatedActions = new Set<string>();
+    for (const repo of effective.repos) {
+      const { environment, stages } = resolveVerificationForRepo(effective, repo);
+      if (!stages.length)
         issues.push({ level: "warn", check: "verification", message: missingVerificationStages(repo) });
+      if (environment === "isolated") {
+        for (const id of stages) isolatedActions.add(effective.stages.get(id)!.value.action);
+      }
+    }
     for (const message of runtimeWarnings(effective.runtime))
       issues.push({ level: "warn", check: "runtime", message });
-    const projectChecks = [...effective.actions.values()].filter(({value}) =>
+    const projectChecks = [...isolatedActions].map(id => effective.actions.get(id)!).filter(({value}) =>
       isProjectVerification(value, effective.repos) && (value.inputs?.length ||
         (value.argv[0].includes("/") && !isAbsolute(value.argv[0]))));
     if (projectChecks.length) issues.push({
@@ -133,16 +131,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
         message:stage.source+" stage "+id+" requires "+missing.join(", ")+" before a protected run can be registered",
       });
     }
-    visitSkillFiles(effective, (path, src) => {
-      const dest = localPath(root, path);
-      if (!existsSync(dest) || !readRequired(dest).equals(readRequired(src))) {
-        issues.push({
-          level: "error",
-          check: "skills",
-          message: dest + " differs from " + src + "; move any local edits to a private copy, then run forge sync",
-        });
-      }
-    });
+    if (lock) inspectSkillSources(root, lock, effective, issues);
   } catch (err) {
     issues.push({
       level: "error",
@@ -321,13 +310,12 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
 
   // 7. Ledger hash-chain integrity
   try {
-    const ledger = new Ledger(root);
-    const v = ledger.verify();
-    ledger.closeDb();
-    if (!v.ok) {
-      for (const err of v.errors) {
-        issues.push({ level: "error", check: "ledger", message: err });
-      }
+    const ledger = new Ledger(root, { readonly: true });
+    try {
+      const v = ledger.verify();
+      for (const message of v.errors) issues.push({ level: "error", check: "ledger", message });
+    } finally {
+      ledger.closeDb();
     }
   } catch (e) {
     issues.push({
@@ -342,6 +330,68 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     root,
     issues,
   };
+}
+
+function inspectSkillSources(
+  root: string,
+  lock: InstallLock,
+  effective: ReturnType<typeof resolveInstanceSettings>,
+  issues: DoctorIssue[],
+) {
+  const release = typeof lock.kit_root === "string" && existsSync(join(lock.kit_root, "kit.toml"))
+    ? lock.kit_root : undefined;
+  const managed = lock.managed_files ?? {};
+  const skillLock = { ...lock, managed_files: managed };
+  const warn = (message: string) => issues.push({ level: "warn", check: "skills", message });
+  const error = (message: string) => issues.push({ level: "error", check: "skills", message });
+  if (!release)
+    warn("Forge release source unavailable; cannot reassemble skills for source verification. Installed files were checked against kit-lock.json.");
+
+  for (const id of CORE_SKILLS) {
+    const source = effective.skillSources.get(id);
+    const document = skillDocument(id);
+    const directory = dirname(document);
+    const locked = lock.skill_customizations?.[id];
+    try { checkSkillBinding(id, skillLock, source); }
+    catch (problem) { error((problem as Error).message); }
+    for (const [rel, digest] of Object.entries(locked?.resources ?? {})) {
+      if (managed[directory + "/" + rel] !== digest)
+        error(`skill_customizations.${id} disagrees with the installed manifest for ${rel}; restore the matching kit-lock.json`);
+    }
+    // The first core triage projection arrived in v0.6.3.
+    if (id === "triage" && !source && !Object.hasOwn(managed, document) &&
+        /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version)) continue;
+
+    let core: ReturnType<typeof readCoreSkill> | undefined;
+    if (release) {
+      try { core = readCoreSkill(release, id); }
+      catch (problem) {
+        warn(`Cannot reassemble skill "${id}" from the release source. ${(problem as Error).message}`);
+      }
+    }
+    if (!Object.hasOwn(managed, document))
+      error(`Missing ${document} in kit-lock.json; restore the matching lock or run forge sync`);
+    try {
+      if (!core) {
+        if (source) checkLocalSkillSource(root, id, source, skillLock);
+        continue;
+      }
+      const plan = planSkill(root, id, core, source);
+      const expected = plan.customization;
+      const changedFiles = [...plan.files].filter(([rel, file]) =>
+        managed[join(directory, rel)] !== hash(file.bytes)).map(([rel]) => rel);
+      const metadataChanged = locked && expected && (
+        (locked.core_base_sha256 !== undefined && locked.core_base_sha256 !== expected.core_base_sha256) ||
+        Object.keys(locked.resources ?? {}).length !== Object.keys(expected.resources).length ||
+        Object.entries(expected.resources).some(([rel, digest]) => locked.resources?.[rel] !== digest));
+      if (metadataChanged || changedFiles.length) {
+        const files = changedFiles.join(", ");
+        (source ? error : warn)(`Skill "${id}" sources differ from the installed projection${files ? ` (${files})` : ""}; run forge sync`);
+      }
+    } catch (problem) {
+      error(`Cannot reassemble skill "${id}". ${(problem as Error).message}; then run forge sync`);
+    }
+  }
 }
 
 export function checkCodexHooksTrust(

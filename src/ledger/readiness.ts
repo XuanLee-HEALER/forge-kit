@@ -4,6 +4,7 @@ import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
+import { listWaivers, targetedTestReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
 import type { TaskReader } from "./queries";
 import { deploymentStages } from "./release-inspection";
 import { checkReviewReadiness } from "./review-readiness";
@@ -34,6 +35,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       missing: [`Task ${params.task_id} not found`],
       hasExplicitFailure: false,
       recordedReviewRoles: [],
+      baseline_waivers: [] as WaiverReceipt[],
     };
   }
 
@@ -99,6 +101,11 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     ? checkReviewReadiness(ledger, attachments[0], params.head_sha, specState, policyCheckout)
     : { roles: [], failed: false, missing: "Specify one attached branch to verify delivery evidence" };
   const floors = specState.evidence_floor_seq;
+  const waiverBinding = attachments.length === 1 && {
+    task_id: params.task_id, repo: params.repo, head: params.head_sha, branch: attachments[0].branch, freeze_seq: specState.freeze_seq,
+  };
+  let waivers: ReturnType<typeof listWaivers> | undefined;
+  let targeted: number | undefined;
   const events = ledger.db
     .query(
       `SELECT seq, actor, branch, sha, event_type, payload_json FROM events
@@ -117,6 +124,9 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
 
   type BranchEvidence = {
     checks: Map<string, string>;
+    baselineWaivers?: WaiverReceipt[];
+    needsTargetedTest?: boolean;
+    unexecutedStages?: string[];
     endpoint?: string;
   };
   const byBranch = new Map<string | null, BranchEvidence>();
@@ -155,11 +165,38 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
           evidenceSource(p, ev.actor) === "tool" && ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)) {
         const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
         if (meta) {
-          const status = fullVerificationStatus(p.status, meta, verification?.stages ?? [], expectedPolicy(meta.environment));
-          if (status === "fail")
+          const references: WaiverReceipt[] = [];
+          let needsTargetedTest = false;
+          const status = fullVerificationStatus(p.status, meta, verification?.stages ?? [], expectedPolicy(meta.environment), result => {
+            if (!waiverBinding || ev.branch !== waiverBinding.branch) return false;
+            if (!waivers) {
+              waivers = listWaivers(ledger, {task: params.task_id});
+              if (waivers.length) targeted = targetedTestReceipt(ledger, waiverBinding, floors.test);
+            }
+            if (!result.waiver_id || !waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta)) return false;
+            if (targeted === undefined) {
+              needsTargetedTest = true;
+              return false;
+            }
+            references.push({
+              repo: params.repo, head: params.head_sha, stage_id: result.stage,
+              waiver_id: result.waiver_id, verification_seq: ev.seq, targeted_seq: targeted,
+            });
+            return true;
+          });
+          if (status === "fail") {
             evidence.checks.set("verify", "fail");
-          if (status === "pass" && ev.branch && attachments.length === 1 && ev.branch === attachments[0].branch)
+            evidence.baselineWaivers = undefined;
+            evidence.needsTargetedTest = needsTargetedTest;
+            const executed = new Set(Array.isArray(meta.stages) ? meta.stages.map(result => result?.stage) : []);
+            evidence.unexecutedStages = verification?.stages.filter(stage => !executed.has(stage));
+          }
+          if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
             evidence.checks.set("verify", "pass");
+            evidence.baselineWaivers = references;
+            evidence.needsTargetedTest = false;
+            evidence.unexecutedStages = undefined;
+          }
         }
       }
       if (p.kind === "lint") {
@@ -228,8 +265,14 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     );
   }
   if (requireFullVerification) {
-    if (!hasFullReceipt)
+    if (!hasFullReceipt) {
       missing.push(`Missing completed verification for the configured environment and stages; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)}`);
+      const evidence = waiverBinding && byBranch.get(waiverBinding.branch);
+      if (evidence && evidence.unexecutedStages?.length)
+        missing.push("Required verification stages not executed: " + evidence.unexecutedStages.join(", "));
+      if (evidence && evidence.needsTargetedTest)
+        missing.push(`Baseline waiver requires a passing targeted test; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)} --kind test -- <command>`);
+    }
   } else if (failedKinds.size === 0 && task.verification_depth === "full") {
     if (latestByKind.get("lint") !== "pass") {
       missing.push(
@@ -284,5 +327,6 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     missing,
     hasExplicitFailure,
     recordedReviewRoles: review.roles,
+    baseline_waivers: missing.length === 0 && waiverBinding ? byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [] : [],
   };
 }

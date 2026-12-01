@@ -1,4 +1,6 @@
 import { evidenceSource, normalizeReviewRole, reviewFactKind, type EventRecord, type LedgerReader } from "../ledger/types";
+import { redactAuditText } from "../shared/redact";
+import type { WaiverReceipt } from "../ledger/baseline-waivers";
 import { roles as auditRoles } from "./usage";
 
 const lifecycle = new Set(["TASK_OPENED", "TASK_REOPENED", "TASK_RESUMED", "HANDOFF_RECORDED", "TASK_CLOSED"]);
@@ -119,7 +121,34 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
     }
     rework.review_rounds = missingRound ? null : rounds.size;
     if (missingRound) warnings.push("Some recorded reviews lack a candidate range.");
-    return { task, repos: ledger.getTaskRepos(taskId), events, approvalRows, anchors: [...anchors].sort(), roles, reviews, receipts, rework, warnings };
+    // A review can anchor the child in payload metadata while its event belongs to the main session.
+    const hasColumn = (table: string, name: string) => ledger.db.query(
+      "SELECT 1 FROM pragma_table_info(?) WHERE name=?").get(table, name);
+    const related = [];
+    if (hasColumn("runbooks", "task_id"))
+      related.push("SELECT task_id, approved_session_id FROM runbooks");
+    if (hasColumn("fast_track_envelopes", "approved_session_id"))
+      related.push("SELECT task_id, approved_session_id FROM fast_track_envelopes");
+    if (hasColumn("releases", "runbook_id") && hasColumn("release_items", "task_id"))
+      related.push("SELECT i.task_id, b.approved_session_id FROM release_items i JOIN releases r USING(release_id) JOIN runbooks b USING(runbook_id)");
+    const peerAnchors = ledger.db.query<{task_id: string; session_id: string; created_at: string; closed_at: string | null}, [string]>(`
+      WITH anchors(task_id, session_id) AS (
+        SELECT task_id, session_id FROM events WHERE session_id IS NOT NULL
+        UNION SELECT task_id, json_extract(payload_json,'$.meta.session_id') FROM events
+          WHERE event_type='EVIDENCE_CAPTURED' AND json_valid(payload_json)
+          AND json_extract(payload_json,'$.kind')='review'
+        ${related.map(query => "UNION " + query).join("\n")}
+      )
+      SELECT anchors.task_id, anchors.session_id, tasks.created_at, tasks.closed_at
+      FROM anchors JOIN tasks USING(task_id) WHERE anchors.task_id != ? AND anchors.session_id IS NOT NULL
+    `).all(taskId);
+    const closed = events.findLast(event => event.event_type === "TASK_CLOSED");
+    const rawWaivers = closed && task.status === "CLOSED" ? JSON.parse(closed.payload_json)?.baseline_waivers : undefined;
+    const baselineWaivers = Array.isArray(rawWaivers) ? rawWaivers.map((item: WaiverReceipt) => ({
+      waiver_id: redactAuditText(item.waiver_id), repo: redactAuditText(item.repo), stage_id: redactAuditText(item.stage_id),
+      head: redactAuditText(item.head), verification_seq: item.verification_seq, targeted_seq: item.targeted_seq,
+    })) : undefined;
+    return { task, peerAnchors, baselineWaivers, repos: ledger.getTaskRepos(taskId), events, approvalRows, anchors: [...anchors].sort(), roles, reviews, receipts, rework, warnings };
   }).deferred();
 }
 

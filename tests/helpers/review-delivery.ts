@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { sandbox } from "../v05-sandbox";
+import { historicalKit } from "./historical-kit";
 
 interface ReviewOptions {
   role?: string;
@@ -81,8 +82,13 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     return ledger("review-record", task, "--repo", repoName, "--branch", branch, "--role", role, "--base", from, "--head", to,
       "--status", status, "--summary", summary, "--report", report, "--session-id", session);
   }
-  function authorize() {
-    const book = ledger("runbook", "create", "--task", task, "--exact", "--push", "app:main", "--title", "Fixture push");
+  const runbookArgs = (title: string) => ["runbook", "create", "--task", task, "--exact", "--push", "app:main", "--title", title];
+  let historicalBundle: string | undefined;
+  function previouslyRegisteredRunbook(title = "Fixture push") {
+    historicalBundle ??= join(historicalKit(s, "0.6.4"), "dist/cli.js");
+    return JSON.parse(s.ok(["bun", historicalBundle, "ledger", ...runbookArgs(title)]));
+  }
+  function authorize(book = ledger(...runbookArgs("Fixture push"))) {
     const envelope = ledger("fast-track", "prepare", task, "--runbook", book.runbook_id, "--paths", "revision.txt,side.txt");
     s.hook("UserPromptSubmit", {session_id: s.env.FORGE_SESSION_ID, prompt: envelope.approval});
     expect(ledger("fast-track", "status", envelope.envelope_id)[0].status).toBe("ACTIVE");
@@ -116,5 +122,6 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     expect(ledger("verify", "--task", task, "--json").ok).toBe(true);
   }
   return {s, base, task, git, head, change, remote, ledger, scope, freeze, status, deliveryEvents, reviews,
-    verify, native, authorize, eligible, blocked, deliver};
+    verify, native, authorize, previouslyRegisteredRunbook,
+    authorizePreviouslyRegistered: () => authorize(previouslyRegisteredRunbook()), eligible, blocked, deliver};
 }

@@ -9,6 +9,7 @@ import {
   missingVerificationStages, resolveInstance, resolveVerificationForRepo, runInstanceStage,
   verificationStageCwd, type VerificationEnvironment,
 } from "./instance";
+import { listWaivers, targetedTestReceipt, waiverForStage, waiverReferenceValid } from "./ledger/baseline-waivers";
 import { executionSnapshot, recheckExecution, targetOptions } from "./ledger/execution";
 import { Ledger } from "./ledger/store";
 import { evidenceSource, usesV05 } from "./ledger/types";
@@ -18,19 +19,17 @@ import { copyVerificationFixtures } from "./verification-fixtures";
 import { checkoutLocalRevision, materializeGitlinks, recheckCheckoutGitlinks, snapshotCheckoutGitlinks } from "./verification-gitlinks";
 import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
 import { runVerificationProcess } from "./verification-process";
-import { completedVerificationStages, currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "./verification-receipt";
+import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta, type VerificationStageResult } from "./verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import { enterVerificationScope } from "./verification-scope";
 import { isVerificationCommand, type VerificationKind as Kind } from "./verify-command";
 import { installedInstance, verificationPolicy } from "./workflow-config";
 
-type StageResult = ReturnType<VerificationLog["finish"]> & {
+type StageResult = ReturnType<VerificationLog["finish"]> & VerificationStageResult & {
   kind: Kind | "verify";
-  stage: string;
   action?: string;
   options_sha256?: string;
   command: string[];
-  exit_code: number;
 };
 
 function createTemporaryDirectory(checkout: string) {
@@ -45,6 +44,8 @@ function findReusableReceipt(
   ledger: Ledger, snap: ReturnType<typeof executionSnapshot>, environment: VerificationEnvironment,
   stages: string[], expectedPolicy: (environment?: string) => string | undefined, reuseKey: string,
 ) {
+  const waivers = listWaivers(ledger, {task: snap.task_id});
+  const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
   const rows = ledger.db.query<{ seq: number; actor: string; payload_json: string }, [string, string, string, string, number]>(
     `SELECT seq, actor, payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND sha=? AND seq>=?
      AND event_type='EVIDENCE_CAPTURED'
@@ -62,10 +63,13 @@ function findReusableReceipt(
     if (row.actor !== "tool" || source !== "tool") continue;
     const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq);
     if (!meta) continue;
-    if (receipt.status === "pass" && (meta.environment !== environment || meta.reuse_key !== reuseKey)) continue;
-    const status = fullVerificationStatus(receipt.status, meta, stages, expectedPolicy(meta.environment));
+    const sameExecution = meta.environment === environment && meta.reuse_key === reuseKey;
+    if (receipt.status === "pass" && !sameExecution &&
+        !(Array.isArray(meta.stages) && meta.stages.some(result => result?.waiver_id))) continue;
+    const status = fullVerificationStatus(receipt.status, meta, stages, expectedPolicy(meta.environment),
+      result => targeted !== undefined && waiverReferenceValid(waivers, snap, result, row.seq, meta));
     if (status === "fail") return undefined;
-    if (status === "pass") return { seq: row.seq, results: meta.stages };
+    if (status === "pass" && sameExecution) return { seq: row.seq, results: meta.stages };
   }
 }
 
@@ -152,7 +156,8 @@ export function verifyCli(args: string[]) {
         else ledger.recordEvidence({
           task_id: snap.task_id, repo: snap.repo, branch: snap.branch, sha: snap.head, kind,
           source: "tool", actor: "tool", status: "fail", summary: "Verification failed during " + phase,
-          meta: { ...failure, stage: phase, exit_code: 1, freeze_seq: snap.freeze_seq, review_task_id: snap.task_id, mode: "all" },
+          meta: { ...failure, stage: phase, exit_code: 1, freeze_seq: snap.freeze_seq, review_task_id: snap.task_id,
+            mode: "targeted", startup_failure: true, started_at: new Date(started).toISOString(), duration_ms: Date.now() - started },
         });
       });
       return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path);
@@ -242,13 +247,18 @@ export function verifyCli(args: string[]) {
         return policies.get(candidate);
       };
       const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
-      reuseKey = verificationReuseKey(policyDigest, Boolean(values.offline), fixtures?.digests ?? {}, worktree);
-      const receipt = findReusableReceipt(ledger, snap, actualEnvironment, stages, expectedPolicy, reuseKey);
-      if (receipt) {
+      const candidateKey = verificationReuseKey(policyDigest, Boolean(values.offline), fixtures?.digests ?? {}, worktree);
+      reuseKey = candidateKey;
+      const receipt = ledger.db.transaction(() => {
+        const candidate = findReusableReceipt(ledger, snap, actualEnvironment, stages, expectedPolicy, candidateKey);
+        if (!candidate) return;
         fixtures?.verify();
         recheckExecution(ledger, snap);
         recheckPolicy();
         if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
+        return candidate;
+      }).deferred();
+      if (receipt) {
         return { ok: true, reused: true, receipt_seq: receipt.seq, task_id: snap.task_id, head: snap.head, results: receipt.results };
       }
     }
@@ -266,20 +276,25 @@ export function verifyCli(args: string[]) {
       skipped = child.noTests;
       if (skipped) log(phase).note("No applicable checks executed for a requested phase");
       if (child.stderr) log(phase).note(child.stderr);
-      results.push({kind, stage: phase, command: redactArguments(argv), exit_code: skipped ? 1 : child.code,
+      results.push({kind, stage: phase, command: redactArguments(argv), exit_code: skipped ? 1 : child.code, termination: child.termination ?? "",
         ...finishLog(phase, skipped || child.code !== 0)});
     } else if (config) {
+      const waivers = listWaivers(ledger, {task: snap.task_id});
       for (const id of stages) {
         phase = "stage " + id;
         const stage = config.stages.get(id)!;
         const action = config.actions.get(stage.value.action)!;
+        let termination: string | undefined;
         const code = runInstanceStage(root, id, {
           checkout: dir, head: snap.head, task: snap.task_id, repo: snap.repo, config, environment, env: baseEnv, log: log(phase),
+          onResult: result => { termination = result.termination; },
         });
+        const waiver = code !== 0 && termination === "" && waiverForStage(waivers, snap, id, policyDigest, environment);
         results.push({ kind: "verify", stage: id, action: stage.value.action, command: ["forge", "instance", "run", id],
           options_sha256: createHash("sha256").update(JSON.stringify([action.value, stage.value.options])).digest("hex"),
-          exit_code: code, ...finishLog(phase, code !== 0) });
-        if (code !== 0) break;
+          exit_code: code, termination, ...finishLog(phase, code !== 0),
+          ...(waiver && {waiver_id: waiver.waiver_id, waiver_approval_seq: waiver.approval_seq}) });
+        if (code !== 0 && !waiver) break;
       }
     }
     phase = "post-execution checks";
@@ -289,18 +304,29 @@ export function verifyCli(args: string[]) {
     if (current.code || current.stdout.trim() !== snap.head || changes.code || changes.stdout)
       throw Error("Verification changed the " + environment + " checkout revision or tracked inputs");
     recheckCheckoutGitlinks(dir, checkoutGitlinks, checkGit);
-    const ok = kind ? results[0].exit_code === 0 : completedVerificationStages(results, stages);
+    let ok = kind ? results[0].exit_code === 0 && !results[0].termination : false;
     saveReceipt(() => {
       recheckExecution(ledger, snap);
       recheckPolicy();
       recordAborted = undefined;
-      if (!kind) recordRun(ok);
+      if (!kind) {
+        const waivers = results.some(result => result.waiver_id) ? listWaivers(ledger, {task: snap.task_id}) : [];
+        const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
+        ok = fullVerificationStatus("pass", { stages: results, policy_sha256: policyDigest, environment }, stages, policyDigest, result => {
+          if (targeted === undefined || !waiverReferenceValid(waivers, snap, result, Infinity, {policy_sha256: policyDigest, environment}))
+            return false;
+          result.targeted_seq = targeted;
+          return true;
+        }) === "pass";
+        recordRun(ok);
+      }
       else if (modern || !skipped) {
         const [{ kind: _kind, ...meta }] = results;
         ledger.recordEvidence({
           task_id: snap.task_id, repo: snap.repo, branch: snap.branch, sha: snap.head, kind,
           source: "tool", actor: "tool", status: ok ? "pass" : "fail", summary: kind + " verification",
           meta: { ...meta, ...fixtureMetadata(), duration_ms: Date.now() - started, started_at: new Date(started).toISOString(),
+            mode: "targeted", freeze_seq: snap.freeze_seq,
             review_task_id: snap.task_id, review_floor_seq: snap.floors.review },
         });
       }

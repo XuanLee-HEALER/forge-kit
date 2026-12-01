@@ -15,7 +15,7 @@ test("T01 an explicitly repaired blocked prefix delivers with the original nativ
     f.native(f.base, h1, {role: "comments"});
     const d = f.change("preserve empty input");
     f.verify();
-    expect(f.blocked(f.authorize())).toMatch(issue("quality", seq));
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(issue("quality", seq));
     const second = {summary: `Verified the parser repair #${seq}`, body: "# Passed\n\nRetested the empty input and the original repro.\n"};
     const resolution = f.native(h1, d, second).seq;
 
@@ -81,12 +81,12 @@ test("T03 a different role cannot supply a missing middle range", () => {
     const d = f.change("reviewed suffix");
     f.native(h2, d);
     f.verify();
-    const diagnostic = f.blocked(f.authorize());
+    const diagnostic = f.blocked(f.authorizePreviouslyRegistered());
     expect(diagnostic).toContain("quality");
     expect(diagnostic).toContain(ref(h1));
     expect(diagnostic).toContain(ref(h2));
     f.native(h1, d, {role: "comments"});
-    expect(f.blocked(f.authorize())).toContain("quality");
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toContain("quality");
     f.native(h1, d);
     f.eligible(f.authorize());
   });
@@ -103,7 +103,7 @@ test("T04 each failed review needs an explicit summary reference from its own ro
     f.native(f.base, d, {body: `# Passing\n\nChecked #${first} and #${second}.\n`});
     f.verify();
     const before = f.deliveryEvents();
-    const blocked = f.blocked(f.authorize(), "run");
+    const blocked = f.blocked(f.authorizePreviouslyRegistered(), "run");
     const close = f.s.run([f.s.forge, "ledger", "close", f.task]);
     expect(close.code).toBe(1);
     for (const diagnostic of [blocked, close.out + close.err]) {
@@ -114,7 +114,7 @@ test("T04 each failed review needs an explicit summary reference from its own ro
     expect(f.remote()).toBe(f.base);
     expect(f.deliveryEvents()).toEqual(before);
     f.native(f.base, d, {summary: `Verified parser seq ${first}`, body: "The parser retains the empty value on replay.\n"});
-    const remaining = f.blocked(f.authorize());
+    const remaining = f.blocked(f.authorizePreviouslyRegistered());
     expect(remaining).not.toMatch(new RegExp(`#${first}\\b`));
     expect(remaining).toMatch(issue("quality", second));
     f.native(f.base, d, {summary: `Verified writer #${second}`, body: "The writer round trip retains the full value.\n"});
@@ -135,7 +135,7 @@ for (const bridge of [false, true]) test(`T05 a later repair review ${bridge ? "
       body: `# Verified\n\nInspected skipped range ${h1}..${h2}, replayed the original failing input at ${d}.\n`,
     });
     f.verify();
-    const envelope = f.authorize();
+    const envelope = bridge ? f.authorize() : f.authorizePreviouslyRegistered();
     if (bridge) f.eligible(envelope);
     else {
       const diagnostic = f.blocked(envelope);
@@ -157,7 +157,7 @@ for (const failure of ["blocked", "incomplete"]) test(`T05 an insufficient range
     const summary = `Verified reported behavior #${seq}`;
     f.native(failure === "blocked" ? x : h1, d, {summary});
     f.verify();
-    expect(f.blocked(f.authorize())).toMatch(issue("quality", seq));
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(issue("quality", seq));
     f.native(f.base, d, {summary, body: "The original published behavior and full covered range were checked against the repair.\n"});
     f.eligible(f.authorize());
     expect(f.reviews().find((row: {seq: number}) => row.seq === seq).status).toBe(failure);
@@ -172,7 +172,7 @@ test("T06 a report off the delivery ancestry cannot cover the new path", () => {
     f.git("reset", "--hard", f.base);
     f.change("different path");
     f.verify();
-    expect(f.blocked(f.authorize())).toMatch(/review/i);
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(/review/i);
   });
 }, timeout);
 
@@ -187,7 +187,7 @@ test("T06 a common descendant cannot join unrelated review endpoints", () => {
     const d = f.head();
     f.native(side, d);
     f.verify();
-    expect(f.blocked(f.authorize())).toMatch(/review/i);
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(/review/i);
     f.native(h1, d);
     f.eligible(f.authorize());
   });
@@ -202,7 +202,7 @@ test("T06 reports the uncovered tail after a later full prefix supersedes an ear
     f.native(f.base, h3);
     const d = f.change("unreviewed tail");
     f.verify();
-    const diagnostic = f.blocked(f.authorize());
+    const diagnostic = f.blocked(f.authorizePreviouslyRegistered());
     expect(diagnostic).toContain("quality");
     expect(diagnostic).toContain(ref(h3));
     expect(diagnostic).toContain(ref(d));
@@ -227,7 +227,7 @@ for (const scope of ["requirement", "test_spec"]) test(`T07 refreezing after ${s
     const d = f.change("final revision");
     f.native(h1, d);
     f.verify();
-    expect(f.blocked(f.authorize())).not.toMatch(new RegExp(`#${oldFailure}\\b`));
+    expect(f.blocked(f.authorizePreviouslyRegistered())).not.toMatch(new RegExp(`#${oldFailure}\\b`));
     f.native(f.base, d, {session: "fixture-new-cycle"});
     f.eligible(f.authorize());
     expect(f.reviews().slice(0, history.length)).toEqual(history);
@@ -260,7 +260,7 @@ test("T09 a revert cannot deliver the original tree even with individually revie
     expect(d).not.toBe(f.base);
     expect(f.git("rev-parse", d + "^{tree}")).toBe(f.git("rev-parse", f.base + "^{tree}"));
     f.verify();
-    expect(f.blocked(f.authorize())).toMatch(/(?:tree|diff).*(?:same|no |empty|unchanged|equal)|(?:no |empty|unchanged|equal).*(?:tree|diff)/i);
+    expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(/(?:tree|diff).*(?:same|no |empty|unchanged|equal)|(?:no |empty|unchanged|equal).*(?:tree|diff)/i);
   });
 }, timeout);
 

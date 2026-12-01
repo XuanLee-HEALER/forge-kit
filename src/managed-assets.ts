@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { localPath, readRequired } from "./instance";
+import { localPath, readRequired } from "./shared/local-files";
+import type { SkillCustomization } from "./skills";
 
 export type Asset = { bytes: Buffer; mode: number };
 export const hash = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
@@ -26,6 +27,7 @@ export interface InstallLock {
   updated_at: string;
   managed_files?: Record<string, string>;
   skill_overrides?: Record<string, string>;
+  skill_customizations?: Record<string, SkillCustomization>;
 }
 export function wrapper(name: string) {
   return `#!/usr/bin/env bash
@@ -188,7 +190,11 @@ export function installAssets(
       item = assets.get(rel);
     const after = item ? hash(item.bytes) : null;
     if (before === null && !item) continue;
-    const tracked = Object.hasOwn(previousFiles, rel) && previousFiles[rel] === before;
+    const previouslyManaged = Object.hasOwn(previousFiles, rel);
+    const tracked = previouslyManaged && previousFiles[rel] === before;
+    // A damaged lock can be repaired without modifying a file whose bytes and
+    // mode already match the release. Unmanaged paths still require consent.
+    if (previouslyManaged && before === after && item && (lstatSync(dest).mode & 0o777) === item.mode) continue;
     if (
       before !== null &&
       !tracked &&

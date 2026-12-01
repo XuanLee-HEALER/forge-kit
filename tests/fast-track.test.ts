@@ -12,7 +12,10 @@ import { handleLedgerHook } from "../src/ledger-hook";
 import { evaluatePreToolUse } from "../src/guard";
 import { loadShipPolicy, loadWorkbenchConfig } from "../src/config";
 import { initWorkbench, syncWorkbench, doctorWorkbench } from "../src/cli";
+import { parse, stringify } from "yaml";
 import { root, ledger, feature, git, remote, verifyFeature, useReleaseFixture, cmd, rejects } from "./helpers/release";
+import { historicalKit } from "./helpers/historical-kit";
+import { sandbox } from "./v05-sandbox";
 
 useReleaseFixture();
 const template = readFileSync(join(import.meta.dir, "../templates/ship-policy.yaml"), "utf8");
@@ -124,6 +127,7 @@ function exactFixture() {
   mkdirSync(specs, { recursive: true });
   writeFileSync(join(specs, "scope.md"), "Existing behavior has coverage. Add a regression check.");
   ledger.freezeSpec({ task_id: f.task });
+  verifyFeature(f);
   remote(f.n, { baseRefOid: f.base });
   const rb = ledger.createRunbook({
     task_id: f.task,
@@ -234,23 +238,18 @@ test("exact fast-forward rejects a concurrent old-value change and a divergent t
 test("runbook manifest positions the merge at the declared ship slot and retains its instance override", () => {
   const { f } = exactFixture();
   const config = join(root, ".workbench/workbench.yaml");
-  const base = readFileSync(config, "utf8");
+  const base = parse(readFileSync(config, "utf8"));
   function order(override: boolean) {
-    writeFileSync(
-      config,
-      base +
-        `
-extensions:
-  delivery: {endpoint: rollout, stages: [precheck, ship, postcheck]}
-  stages:
-    precheck: {action: inspect, observe: readback}
-    postcheck: {action: inspect, observe: readback}
-    ${override ? "ship: {action: inspect, observe: readback}" : ""}
-  actions:
-    inspect: {argv: ["bun", "-e", "console.log('test')"], cwd: ".", purpose: deliver, inputs: []}
-    readback: {argv: ["bun", "-e", "console.log(1)"], purpose: observe, inputs: []}
-`,
-    );
+    const stage = {action: "inspect", observe: "readback"};
+    writeFileSync(config, stringify({...base, extensions: {
+      ...base.extensions,
+      delivery: {endpoint: "rollout", stages: ["precheck", "ship", "postcheck"]},
+      stages: {...base.extensions.stages, precheck: stage, postcheck: stage, ...(override && {ship: stage})},
+      actions: {...base.extensions.actions,
+        inspect: {argv: ["bun", "-e", "console.log('test')"], cwd: ".", purpose: "deliver", inputs: []},
+        readback: {argv: ["bun", "-e", "console.log(1)"], purpose: "observe", inputs: []},
+      },
+    }}));
     const stages = override ? ["precheck", "ship", "postcheck"] : ["precheck", "postcheck"];
     const rb = ledger.createRunbook({
       task_id: f.task,
@@ -265,6 +264,22 @@ extensions:
   expect(order(false)).toEqual(["precheck", "pr", "postcheck"]);
   expect(order(true)).toEqual(["precheck", "ship", "pr", "postcheck"]);
 }, 30_000);
+
+// Pre-v0.7.0 could register a plan before collecting independent review.
+function previouslyRegisteredPush(task: string, title: string): {runbook_id: string} {
+  const fixture = sandbox();
+  try {
+    const old = historicalKit(fixture, "0.6.4");
+    const result = Bun.spawnSync([process.execPath, join(old, "dist/cli.js"), "ledger", "runbook", "create",
+      "--task", task, "--title", title, "--exact", "--push", "api:release"], {
+      cwd: root, env: {...process.env, FORGE_WORKBENCH_ROOT: root},
+    });
+    if (result.exitCode !== 0) throw Error(result.stderr.toString());
+    return JSON.parse(result.stdout.toString());
+  } finally {
+    fixture.cleanup();
+  }
+}
 
 for (const outcome of ["success", "drift", "legacy-native-review", "legacy-tool-review", "legacy-no-review", "legacy-stale-review", "legacy-policy-off"] as const) {
   test(
@@ -296,12 +311,9 @@ for (const outcome of ["success", "drift", "legacy-native-review", "legacy-tool-
         ledger.amendSpec({ task_id: f.task, scope: "requirement", reason: "Operator changed the approved scope" });
       }
       verifyFeature(f, { review: outcome === "legacy-tool-review" ? "historical" : !missingReview });
-      const rb = ledger.createRunbook({
-        task_id: f.task,
-        title: "Update the exact test branch",
-        actions: {},
-        exact_stages: [],
-        exact_push: ["api:release"],
+      const title = "Update the exact test branch";
+      const rb = missingReview ? previouslyRegisteredPush(f.task, title) : ledger.createRunbook({
+        task_id: f.task, title, actions: {}, exact_stages: [], exact_push: ["api:release"],
       });
       const { envelope_id: id } = fastTrackCommand(ledger, [
         "prepare",

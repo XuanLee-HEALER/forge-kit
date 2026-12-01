@@ -1,6 +1,9 @@
 import { buildPlan } from "./ship-actions";
 import { checkedActions, requireActionReceipts, detail, inspect, observe, type ReleaseLedger } from "./release-inspection";
 import { isOid, runGit, withinProcessDeadline } from "../git";
+import { canonicalRepoPath } from "../config";
+import type { TaskReader } from "./queries";
+import { checkRunbookCi, checkRunbookReadiness, runbookTask } from "./runbook-readiness";
 import { withImmediateTx } from "./transactions";
 import {
   canonicalJson,
@@ -34,7 +37,7 @@ export function normalizeKubectlTokens(tokens: string[]): string[] | null {
   return ["kubectl", ...tokens.slice(1)];
 }
 
-export function createRunbook(ledger: LedgerReader, params: {
+export function createRunbook(ledger: TaskReader, params: {
   runbook_id?: string;
   task_id?: string | null;
   title: string;
@@ -59,7 +62,7 @@ export function createRunbook(ledger: LedgerReader, params: {
 
   const tags: RunbookTagAction[] = [];
   for (const raw of params.actions.tags ?? []) {
-    const repo = raw.repo.trim();
+    const repo = params.task_id ? canonicalRepoPath(ledger.workbenchRoot, raw.repo.trim()) : raw.repo.trim();
     const tag = raw.tag.trim().replace(/^refs\/tags\//, "");
     let sha = raw.sha.trim().toLowerCase();
     if (!repo || !tag || !/^[0-9a-f]{7,40}$/.test(sha)) {
@@ -79,7 +82,7 @@ export function createRunbook(ledger: LedgerReader, params: {
 
   const prs: RunbookPrAction[] = [];
   for (const raw of params.actions.prs ?? []) {
-    const repo = raw.repo.trim();
+    const repo = params.task_id ? canonicalRepoPath(ledger.workbenchRoot, raw.repo.trim()) : raw.repo.trim();
     const num = Number(raw.number);
     if (!repo || !Number.isInteger(num) || num <= 0) {
       throw new Error(`Invalid PR action (${raw.repo}:${raw.number}); expected <repo>:<positive-int>`);
@@ -134,6 +137,7 @@ export function createRunbook(ledger: LedgerReader, params: {
 
   const normalized: RunbookActions = { tags, prs, sql_files, kubectl_commands };
   if (params.actions.release_observers?.length) normalized.release_observers = params.actions.release_observers;
+  if (params.task_id) runbookTask(ledger, params.task_id, normalized);
   const exact = params.exact_stages && params.task_id ? buildPlan(ledger,params.task_id,normalized,params.exact_stages,params.exact_push) : undefined;
   for(const action of exact?.actions ?? []) {
     if(action.kind==="pr") {
@@ -141,11 +145,15 @@ export function createRunbook(ledger: LedgerReader, params: {
       pr.pin={url:action.url,head:action.head,branch:exact!.pins.find(p=>p.repo===pr.repo)!.branch,base:action.base,base_oid:action.baseOid};
     }
   }
+  const snapshot = params.task_id ? checkRunbookReadiness(ledger, params.task_id, normalized, exact) : undefined;
+  if (snapshot) checkRunbookCi(normalized, snapshot, exact);
   const actions_json = canonicalJson(exact ? {...normalized,exact} : normalized);
   const actions_hash = sha256String(actions_json);
   const ts = nowIso();
 
   return withImmediateTx(ledger.db, () => {
+    if (snapshot && canonicalJson(checkRunbookReadiness(ledger, params.task_id!, normalized, exact)) !== canonicalJson(snapshot))
+      throw Error("Runbook task endpoint, verification depth or attached HEAD changed during preflight");
     const existing = ledger.db
       .query("SELECT runbook_id FROM runbooks WHERE runbook_id = ?")
       .get(runbook_id);
@@ -291,8 +299,11 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
     if (rb.status === "REVOKED") {
       throw new Error(`Cannot complete REVOKED runbook: ${id}`);
     }
-    if (Object.hasOwn(JSON.parse(rb.actions_json), "exact"))
+    const actions = JSON.parse(rb.actions_json) as RunbookActions;
+    if (Object.hasOwn(actions, "exact"))
       throw Error("Prepare and approve a fast-track envelope for this exact runbook before executing its actions.");
+    if (rb.task_id && actions.tags?.length && rb.status !== "APPROVED")
+      throw Error("Production tag runbook requires human approval before completion: " + id);
     const linked = ledger.db.query<{release_id:string},[string]>("SELECT release_id FROM releases WHERE runbook_id=?").get(id);
     if (linked) {
       if (!rb.approved_at) throw Error("Release runbook requires human approval");

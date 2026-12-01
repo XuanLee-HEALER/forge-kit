@@ -29,12 +29,15 @@ export const queryCommands = {
       const task = ledger.getTask(values.task);
       if (!task) throw new Error(`Task not found: ${values.task}`);
       const events = ledger.getTaskEvents(values.task);
+      const closed = task.status === "CLOSED" && events.findLast(event => event.event_type === "TASK_CLOSED");
+      const baselineWaivers = closed && JSON.parse(closed.payload_json).baseline_waivers;
       const data = {
         task,
         spec: ledger.getSpecState(values.task),
         repos: ledger.getTaskRepos(values.task),
         blockers: ledger.getTaskBlockers(values.task),
         events,
+        ...(baselineWaivers && {baseline_waivers: baselineWaivers}),
         evidence: events.filter(event => event.event_type === "EVIDENCE_CAPTURED").map(event => {
           const payload = JSON.parse(event.payload_json);
           return `[${evidenceSource(payload, event.actor)}] ${payload.kind}/${payload.status}`;

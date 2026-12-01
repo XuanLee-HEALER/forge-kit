@@ -1,10 +1,11 @@
 import { redactSecrets } from "../cmdfmt";
 import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../config";
 import { checkGitPhysicalFuse } from "./git-gh";
-import { splitShellSegments, splitShellTokens, unwrapShellPrefix } from "../shared/shell";
+import { inspectShell, sqlClients, type ShellInvocation } from "../shared/shell-ast";
 import { loadApprovedRunbooksForSession } from "./runbook-state";
 import { checkSpecAndTestLocks } from "./spec-lock";
 import { checkProdDb, isHttpWriteCommand } from "./sql-http";
+import { writeTargets } from "./write-targets";
 import { checkLedgerTamper } from "./tamper";
 import {
   emitPreToolUseDeny,
@@ -31,39 +32,41 @@ export const GUARD_TIMEOUT_MESSAGE = "安全守卫检查超时，已拒绝执行
 function evaluatePolicies(workbenchRoot: string, input: CodexHookInput): string | null {
   const cfg = loadWorkbenchConfig(workbenchRoot);
 
-  // Tier 1a: Ledger immutability & frozen spec/test physical locks (applies to ALL tools: file-edit, apply_patch, shell)
-  const tamper = checkLedgerTamper(workbenchRoot, input, cfg);
-  if (tamper) return tamper;
-  const specLock = checkSpecAndTestLocks(workbenchRoot, input, cfg);
-  if (specLock) return specLock;
-
-  // Shell-only checks (never run on apply_patch / file-edit tools!)
   const cmd = extractShellCommand(input);
-  if (!cmd) return null;
-
   const toolWorkdir = extractToolWorkdir(input);
+  let commands: ShellInvocation[], targets: string[];
+  try {
+    commands = cmd ? inspectShell(cmd, toolWorkdir) : [];
+    targets = writeTargets(input, commands);
+  } catch {
+    return "安全守卫无法确定 shell 命令或写入目标（fail-closed）。";
+  }
 
-  // Tier 1b: Physical fuses (strict env parsing so corrupted environments.json fails closed!)
-  const prodHosts = collectProdDbHosts(workbenchRoot, cfg, { strict: true });
-  if (
-    cfg.guard.require_prod_db_hosts &&
-    prodHosts.length === 0 &&
-    (splitShellSegments(cmd).some(s => ["usql","psql","mysql","sqlite3","clickhouse-client"].includes(unwrapShellPrefix(splitShellTokens(s) ?? []).bin ?? "")) || isHttpWriteCommand(cmd))
-  ) {
+  const tamper = checkLedgerTamper(workbenchRoot, input, cfg, commands, targets);
+  if (tamper) return tamper;
+  const specLock = checkSpecAndTestLocks(workbenchRoot, input, cfg, commands, targets);
+  if (specLock || !cmd) return specLock;
+
+  const prodHosts = collectProdDbHosts(workbenchRoot, cfg, {strict: true});
+  if (cfg.guard.require_prod_db_hosts && !prodHosts.length &&
+      (commands.some(call => sqlClients.has(call.prefix.bin ?? "")) || isHttpWriteCommand(commands))) {
     return "物理保险丝（fail-closed）：工作台已启用 require_prod_db_hosts，但未配置任何 prod_db_hosts，拒绝执行数据库/HTTP 写命令直至补齐配置。";
   }
-  const git = checkGitPhysicalFuse(cmd, cfg);
+  const git = checkGitPhysicalFuse(commands, cfg);
   if (git) return git;
-  for (const segment of splitShellSegments(cmd)) {
-    const { bin, args } = unwrapShellPrefix(splitShellTokens(segment) ?? []);
+  for (const {prefix: {bin, args}, words} of commands) {
     const invocation = [bin, ...args].join(" ");
     if (cfg.guard.sensitive_infra_patterns.some(pattern => new RegExp(pattern, "i").test(invocation)))
       return "安全护栏：命中实例敏感基础设施策略 (secret / raw / port-forward / Redis)。";
+    if ((bin === "kubectl" || bin === "redis-cli") && words.some(word => word.hasExpansion))
+      return "安全护栏：无法确定敏感基础设施命令参数。";
   }
+
   for (const pattern of cfg.guard.custom_block_patterns ?? []) {
     if (new RegExp(pattern, "i").test(cmd)) return "安全护栏：命令命中 guard.custom_block_patterns。";
   }
-  return checkProdDb(cmd, prodHosts, toolWorkdir, () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id), workbenchRoot);
+  const db = checkProdDb(commands, prodHosts, toolWorkdir, () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id), workbenchRoot);
+  return db ?? (commands.some(({prefix, uncertainScript}) => prefix.ambiguous || uncertainScript) ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。" : null);
 }
 
 function logGuardError(root: string, err: unknown): void {

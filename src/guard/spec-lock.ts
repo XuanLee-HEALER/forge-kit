@@ -1,9 +1,10 @@
 import { type WorkbenchConfig } from "../config";
 import { writeTargets } from "./write-targets";
 import { runGit } from "../git";
-import type { CodexHookInput } from "../hook-io";
+import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hook-io";
 import { activeSpecTaskIds, listActiveSpecLocks } from "../ledger/spec";
 import { Ledger } from "../ledger/store";
+import { inspectShell } from "../shared/shell-ast";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
@@ -11,13 +12,14 @@ export function checkSpecAndTestLocks(
   workbenchRoot: string,
   input: CodexHookInput,
   cfg: WorkbenchConfig,
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
+  touchedFilePaths = writeTargets(input, commands),
 ): string | null {
   if (!cfg.ledger.enabled) return null;
   const dbPath = join(workbenchRoot, ".workbench", "ledger", "ledger.sqlite");
   if (!existsSync(dbPath)) return null;
 
   const wbReal = canonicalizeMaybePath(workbenchRoot);
-  const touchedFilePaths = writeTargets(input);
   if (!touchedFilePaths.length) return null;
 
   let ledger: Ledger | null = null;
@@ -114,6 +116,9 @@ export function checkSpecAndTestLocks(
       return null;
     };
 
+    const amendTasks = new Set(commands.flatMap(({prefix: {bin, args}}) =>
+      bin === "forge" && args[0] === "ledger" && args[1] === "amend" && args[2] ? [args[2]] : []));
+    const amendHint = (id: string) => amendTasks.has(id) ? "\n请先单独运行 amend，成功后再修改冻结文件。" : "";
     const matchLockedPath = (absTarget: string): string | null => {
       for (const lock of resolvedLocks) {
         for (const sf of lock.lockedSpecFiles) {
@@ -122,7 +127,7 @@ export function checkSpecAndTestLocks(
               sf.kind === "ssot" || sf.kind === "scope" ? "requirement|invariant" : sf.kind;
             return (
               `物理锁（冻结 Spec 保护）：任务 ${lock.task_id} 的 ${sf.rel} 处于周期冻结态，禁止直接修改。\n` +
-              `如确需变更，请先经用户确认并执行 forge ledger amend ${lock.task_id} --scope ${suggestedScope} --reason "<变更原因>"`
+              `如确需变更，请先经用户确认并执行 forge ledger amend ${lock.task_id} --scope ${suggestedScope} --reason "<变更原因>"` + amendHint(lock.task_id)
             );
           }
         }
@@ -135,7 +140,7 @@ export function checkSpecAndTestLocks(
           ) {
             return (
               `物理锁（冻结测试防篡改）：任务 ${lock.task_id} 已锁定测试文件 (${relFromWb})，实现/修 bug 阶段禁止私自修改测试断言迎合代码。\n` +
-              `如确认是测试用例本身有误，请经用户确认后执行 forge ledger amend ${lock.task_id} --scope test_spec --reason "<原因>"`
+              `如确认是测试用例本身有误，请经用户确认后执行 forge ledger amend ${lock.task_id} --scope test_spec --reason "<原因>"` + amendHint(lock.task_id)
             );
           }
         }

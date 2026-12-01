@@ -40,16 +40,16 @@ test("current distribution removes stale JS bundles and retired protocol configu
   const temp = mkdtempSync(join(tmpdir(), "forge-dist-contract-"));
   try {
     // Build a private copy so a failed or interrupted check cannot alter a developer's dist.
-    for (const part of ["package.json", "src", "scripts"]) {
+    for (const part of ["package.json", "kit.toml", "src", "scripts"]) {
       cpSync(join(kit, part), join(temp, part), {
         recursive: true, filter: path => !/(?:^|\/)(node_modules|dist)(?:\/|$)/.test(path),
       });
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.6.4");
+    expect(manifest.version).toBe("0.7.0");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
-    expect(readFileSync(join(kit, "kit.toml"), "utf8")).toMatch(/^version = "0\.6\.4"$/m);
+    expect(readFileSync(join(kit, "kit.toml"), "utf8")).toMatch(/^version = "0\.7\.0"$/m);
     mkdirSync(join(temp, "dist"));
     writeFileSync(join(temp, "dist/stale.js"), "stale");
     const result = Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });

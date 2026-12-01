@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { developerGit } from "./helpers/git-tool";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const kit = resolve(import.meta.dir, "..");
 export const legacyRevision = "eb139c117be733173648abce723b6eaaf975f7bc";
@@ -39,8 +39,9 @@ export function sandbox(bundle?: string) {
     mkdirSync(join(release, "dist"), {recursive: true});
     for (const entry of ["kit.toml", "core", "templates"])
       cpSync(join(kit, entry), join(release, entry), {recursive: true});
+    const manifest = Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8")) as {managed: {bin_bundles: string[]}};
+    for (const name of manifest.managed.bin_bundles) copyFileSync(join(dirname(bundle), name), join(release, "dist", name));
     const cli = join(release, "dist/cli.js");
-    copyFileSync(bundle, cli);
     return ok(["bun", cli, "init", work], root);
   }
   function run(args: string[], cwd = work) {

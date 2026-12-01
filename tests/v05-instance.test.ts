@@ -241,11 +241,13 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   const session = "private-pack-rollout-session";
   const privateText = "synthetic private pack audit body";
   const sensitive = "fixture-only-pack-secret";
-  rollout(s, "../distribution-source/fixture-sessions/rollout-pack.jsonl", session,
-    [message(1, "user", privateText + "\nAuthorization: Bearer " + sensitive)]);
   s.env.FORGE_CODEX_SESSIONS_DIR = join(source, "fixture-sessions");
   s.ok([sourceCli, "ledger", "open", "--id", "private-pack-task", "--title", "pack fixture",
     "--endpoint", "investigation", "--session-id", session], source);
+  const at = new Date().toISOString();
+  rollout(s, "../distribution-source/fixture-sessions/rollout-pack.jsonl", session,
+    [{...message(1, "user", privateText + "\nAuthorization: Bearer " + sensitive), timestamp: at}],
+    undefined, undefined, at);
   s.ok([sourceCli, "ledger", "close", "private-pack-task"], source);
   const privateAudit = join(source, ".workbench/audit/private-pack-task");
   const trace = readFileSync(join(privateAudit, "trace.jsonl"), "utf8");
@@ -355,7 +357,7 @@ test("installed skills use the delivered release across source changes, removal 
   const source = join(s.root, "source");
   mkdirSync(source);
   for (const path of ["core", "templates", "kit.toml"]) cpSync(join(kit, path), join(source, path), {recursive:true});
-  s.ok(["bun", "build", "--target=bun", "src/bin/cli.ts", "--outfile", join(source, "dist/cli.js")], kit);
+  s.ok(["bun", "scripts/build.ts", join(source, "dist")], kit);
   const release = ["bun", join(source, "dist/cli.js")];
   s.ok([...release, "init", s.work]);
   const show = [s.forge, "instance", "show", "skill", "ready", "--json"];

@@ -1,4 +1,5 @@
 import { type CodexHookInput } from "../hook-io";
+import { approveWaiverFromPrompt, waiverIdPattern } from "../ledger/baseline-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/runbook";
 import { humanFastTrack } from "../ledger/fast-track";
 import { Ledger } from "../ledger/store";
@@ -30,6 +31,19 @@ export function handleUserPromptRunbookDirectives(
   const prompt = (input.prompt ?? "").trim();
   const sessionId = (input.session_id ?? "").trim();
   if (!prompt || !sessionId) return undefined;
+
+  const waiver = !/[\r\n]/.test(input.prompt ?? "") && /^批准[ \t]+(bw-[a-f0-9-]+)$/.exec(prompt);
+  if (waiver && waiverIdPattern.test(waiver[1])) {
+    const ledger = new Ledger(workbenchRoot, {busyTimeoutMs: 500});
+    try {
+      const record = approveWaiverFromPrompt(ledger, waiver[1], sessionId);
+      return record.waiver_id + " " + record.status;
+    } catch (error) {
+      return "Baseline waiver approval refused: " + error;
+    } finally {
+      ledger.closeDb();
+    }
+  }
 
   const fast =
     !/[\r\n]/.test(input.prompt ?? "") &&

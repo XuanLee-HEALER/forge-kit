@@ -65,7 +65,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.6.4");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.0");
       expect(readFileSync(configPath)).toEqual(configured);
       expect(receipts()).toContainEqual(old);
       const rejected = close();
@@ -113,8 +113,8 @@ test("T08 candidate package and installed skills carry the public verification c
     expect(verify).toMatch(/\$apply|extensions\.verification/);
     const template = readFileSync(join(release, "templates/workbench.yaml"), "utf8");
     for (const text of ["verification:", "worktree", "isolated", "stages:"]) expect(template).toContain(text);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.6.4");
-    expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.6.4"}});
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.7.0");
+    expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.7.0"}});
 
     const sentinel = "PRIVATE_VERIFICATION_FIXTURE_SENTINEL";
     for (const name of ["AGENTS.local.md", ".workbench/specs/test/scope.md", ".workbench/runs/test/receipt.json", ".workbench/env/credentials"]) {

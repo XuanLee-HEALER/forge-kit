@@ -245,9 +245,9 @@ export function validateScope(ledger: Ledger, e: Envelope) {
       anchor.ttl_minutes !== e.ttl_minutes ||
       events.some(ev => {
         if (ev.seq <= record.seq) return false;
-        if (ev.event_type === "ENDPOINT_UPDATED") {
+        if (ev.event_type === "ENDPOINT_UPDATED" || ev.event_type === "TASK_RETARGETED") {
           const change = JSON.parse(ev.payload_json);
-          return change.prev_endpoint !== change.endpoint;
+          return change.prev_endpoint !== change.endpoint || change.prev_depth !== change.depth;
         }
         return ["TASK_CLOSED","TASK_CANCELLED","HANDOFF_RECORDED","TASK_RESUMED","SPEC_AMENDED","REPO_ATTACHED","REPO_DETACHED"].includes(ev.event_type);
       }))

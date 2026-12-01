@@ -7,8 +7,10 @@ import { cmd, feature, ledger, root, useReleaseFixture, verifyFeature } from "./
 
 test("T02 actual Hook, review, runbook and fast-track approvals provide independent archive anchors", () => withReviewDelivery(w => {
   const f = auditFixture(w.s);
+  const opened = w.status().task.created_at;
   for (const id of ["hook-only", "review-only", "book-only", "track-only"]) {
-    f.put(id, [message(2, "user", id), tokenCount(3, tokens(10, 0, 0, 0, 0))]);
+    f.put(id, [message(2, "user", id), tokenCount(3, tokens(10, 0, 0, 0, 0))]
+      .map(record => ({...record, timestamp: opened})), {startedAt: opened});
   }
   const refresh = () => {
     f.json("archive", w.task);
@@ -88,7 +90,7 @@ test("T07 lifecycle milestones, review rounds and executable failure evidence", 
   w.git("commit", "-m", "Passing native tools");
   for (const [kind, ...command] of evidence) expect(verify(["--kind", kind!, "--", ...command]).code).toBe(0);
 
-  const book = w.ledger("runbook", "create", "--task", id, "--exact", "--push", "app:main", "--title", "Ship milestone");
+  const book = w.previouslyRegisteredRunbook("Ship milestone");
   w.s.hook("UserPromptSubmit", { session_id: "fixture-operator", prompt: "批准 " + book.runbook_id });
   const approved = w.ledger("runbook", "show", book.runbook_id);
   expect(approved.status).toBe("APPROVED");
@@ -118,8 +120,8 @@ test("T07 lifecycle milestones, review rounds and executable failure evidence", 
   ], { startedAt: iso(startedAt) });
   f.put("reviewer-one", completeTurn("review", reviewStart, 19),
     { parent: "fixture-operator", role: "reviewer-business", startedAt: iso(reviewStart) });
-  f.put("out-of-period", completeTurn("unclassified", startedAt - 50, 23),
-    { parent: "fixture-operator", startedAt: iso(startedAt - 50) });
+  f.put("ambiguous-stage", completeTurn("unclassified", freezeAt - 2, 23),
+    { parent: "fixture-operator", startedAt: iso(freezeAt - 2) });
   f.put("cross-freeze", [
     record(freezeAt - 2, row(0, "turn_context", { model: "fixture-stage-model", effort: "high" })),
     record(freezeAt - 1, tokenCount(0, tokens(0, 0, 0, 0, 0), tokens(0, 0, 0, 0, 0))),

@@ -1,6 +1,6 @@
 import { accessSync, constants as fsConstants, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { type ShellToken, splitShellTokens } from "./shell-tokens";
+import { type ShellToken } from "./shell-tokens";
 
 export function unwrapShellPrefix(toks: string[]) {
   let i = 0;
@@ -9,6 +9,7 @@ export function unwrapShellPrefix(toks: string[]) {
   const env = new Map<string, string>();
   const unsetKeys = new Set<string>();
   const dirs: string[] = [];
+  let split: {index: number; length: number; value: string} | undefined;
   while (i < toks.length) {
     const tok = toks[i];
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
@@ -45,6 +46,12 @@ export function unwrapShellPrefix(toks: string[]) {
         const dir = opt.startsWith("--chdir=") ? opt.slice(8) : opt.startsWith("-C") && opt.length > 2 ? opt.slice(2) : toks[i++];
         if (!dir) { ambiguous = true; break; }
         dirs.push(dir);
+      } else if (opt === "-S" || opt === "--split-string" || opt.startsWith("-S") || opt.startsWith("--split-string=")) {
+        const separate = opt === "-S" || opt === "--split-string";
+        const value = separate ? toks[i] : opt.slice(opt.startsWith("--") ? "--split-string=".length : 2);
+        if (value !== undefined) split = {index: i - 1, length: separate ? 2 : 1, value};
+        ambiguous = true;
+        break;
       } else {
         ambiguous = true;
         break;
@@ -54,32 +61,47 @@ export function unwrapShellPrefix(toks: string[]) {
   }
   const effective = (key: string) => env.get(key) ??
     (clearedEnv || unsetKeys.has(key) ? "" : process.env[key] ?? "");
-  return { bin: toks[i]?.split("/").pop(), args: toks.slice(i + 1), effective, ambiguous, dirs };
+  return { bin: toks[i]?.split("/").pop(), args: toks.slice(i + 1), effective, ambiguous, dirs, split };
 }
 
-// Inspect split-string arguments only to identify commands that must be gated.
-export function expandEnvSplitStrings(toks: string[]): string[] {
-  return toks.flatMap((tok, i) => {
-    if (toks[i - 1] === "-S" || toks[i - 1] === "--split-string") return splitShellTokens(tok) ?? [tok];
-    if (tok.startsWith("--split-string=")) return splitShellTokens(tok.slice("--split-string=".length)) ?? [tok];
-    if (tok.startsWith("-S") && tok.length > 2) return splitShellTokens(tok.slice(2)) ?? [tok];
-    return [tok];
-  });
-}
-
-export function resolveSegmentCwd(
-  segments: string[],
-  targetIndex: number,
-  initialCwd: string,
-): string {
-  let cwd = initialCwd;
-  for (let i = 0; i < targetIndex; i++) {
-    const toks = splitShellTokens(segments[i]);
-    if (toks && toks[0] === "cd" && toks[1]) {
-      cwd = resolve(cwd, toks[1]);
+/** GNU env's split-string grammar. Expansion of inherited variables makes argv indeterminate. */
+export function parseEnvSplitString(text: string): string[] {
+  const result: string[] = [];
+  let quote = "", word = "", started = false;
+  const flush = () => {
+    if (started) result.push(word);
+    word = "";
+    started = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (!quote && /[ \t\r\n\v\f]/.test(char)) { flush(); continue; }
+    if (!quote && !started && char === "#") break;
+    if (char === quote || !quote && (char === "'" || char === '"')) {
+      quote = quote ? "" : char;
+      started = true;
+      continue;
     }
+    if (char === "$" && quote !== "'") throw Error("无法确定 env -S 的变量展开");
+    if (char === "\\") {
+      const next = text[i + 1];
+      if (quote === "'" && next !== "'" && next !== "\\") {
+        word += char;
+      } else if (next === "c" && !quote) break;
+      else if (next === "_" && !quote) { flush(); i++; continue; }
+      else {
+        const escapes: Record<string, string> = {f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", _: " ",
+          "\\": "\\", '"': '"', "'": "'", "$": "$", "#": "#"};
+        if (!next || !Object.hasOwn(escapes, next)) throw Error("无效的 env -S 转义");
+        word += escapes[next];
+        i++;
+      }
+    } else word += char;
+    started = true;
   }
-  return cwd;
+  if (quote) throw Error("env -S 字符串的引号未闭合");
+  flush();
+  return result;
 }
 
 export function splitLeadingEnv(toks: ShellToken[]): { envToks: string[]; cmdToks: string[] } {

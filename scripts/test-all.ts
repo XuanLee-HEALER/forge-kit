@@ -24,7 +24,8 @@ function priority(job: typeof jobs[number]) {
 }
 jobs.sort((a, b) => priority(b) - priority(a));
 const temporary = mkdtempSync(join(tmpdir(), "forge-test-suite-"));
-const bundle = join(temporary, "cli.js");
+const dist = join(temporary, "dist");
+const bundle = join(dist, "cli.js");
 const totals = {pass: 0, fail: 0, skip: 0};
 const fileTimes = new Map<string, {start:number; end:number}>();
 let failed = false;
@@ -35,7 +36,7 @@ try {
     path = temporary + ":" + path;
   }
   if (jobs.some(job => job.file === delivery)) {
-    const build = Bun.spawnSync([process.execPath, "build", "--target=bun", "--outfile", bundle, "src/bin/cli.ts"], {cwd:root});
+    const build = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], {cwd:root});
     if (build.exitCode !== 0) throw Error(build.stderr.toString());
     chmodSync(bundle, 0o444);
   }

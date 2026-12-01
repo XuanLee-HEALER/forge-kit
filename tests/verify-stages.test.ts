@@ -246,7 +246,7 @@ test("project verification resolves inputs and programs from the selected linked
     const diagnosis = f.cli("doctor", [f.root, "--json"]);
     const issues = JSON.parse(diagnosis.stdout.toString()).issues;
     expect(issues.filter((issue: {check:string}) => issue.check === "configuration")).toEqual([]);
-    expect(issues).toContainEqual(expect.objectContaining({check:"verification", message:expect.stringContaining("selected commit")}));
+    expect(issues).not.toContainEqual(expect.objectContaining({check:"verification", message:expect.stringContaining("selected commit")}));
     const result = f.cli("verify", ["--task", "task", "--cwd", linked]);
     expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
     expect(readFileSync(output, "utf8")).toBe("selected commit");

@@ -399,3 +399,25 @@ export function updateEndpoint(ledger: LedgerReader, params: UpdateEndpointParam
     return { task: ledger.getTask(params.task_id)!, event };
   });
 }
+
+export function retargetTask(ledger: LedgerReader, params: UpdateEndpointParams & { depth?: string }) {
+  if (!["local", "pr", "fat", "prod"].includes(params.endpoint)) throw Error("Invalid retarget endpoint: " + params.endpoint);
+  if (params.depth !== undefined && params.depth !== "targeted" && params.depth !== "full")
+    throw Error("Invalid verification depth: " + params.depth);
+  const reason = params.reason?.trim();
+  if (!reason) throw Error("Retarget requires a non-empty --reason");
+  return withImmediateTx(ledger.db, () => {
+    const task = ledger.getTask(params.task_id);
+    if (!task) throw Error("Task not found: " + params.task_id);
+    if (task.status !== "OPEN") throw Error("Cannot retarget a " + task.status + " task: " + params.task_id);
+    const depth = params.depth ?? task.verification_depth;
+    const ts = nowIso();
+    ledger.db.query("UPDATE tasks SET endpoint=?, verification_depth=?, updated_at=? WHERE task_id=?")
+      .run(params.endpoint, depth, ts, params.task_id);
+    const event = appendEventInTx(ledger.db, {
+      task_id: params.task_id, event_type: "TASK_RETARGETED", actor: params.actor ?? "agent", session_id: params.session_id, ts,
+      payload: { prev_endpoint: task.endpoint, endpoint: params.endpoint, prev_depth: task.verification_depth, depth, reason },
+    });
+    return { task: ledger.getTask(params.task_id)!, event };
+  });
+}

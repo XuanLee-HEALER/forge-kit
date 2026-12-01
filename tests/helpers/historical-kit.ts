@@ -5,6 +5,7 @@ import { kit, type Sandbox } from "../v05-sandbox";
 
 
 const releases = {
+  "0.6.4": ["a9df168ae5ccb329605b1db9dede47ade7db8b04", "b4ec3c38d7708a6fd592234b2937f5acaa2d35407e8f4aa61c87bf48d58df4ee"],
   "0.6.3": ["5244619c3476b41b5462f10a4b3afecb97cbebca", "e65f45c52916d72474c16fcf8c2091414b76a55572abaefde01b23553f59bbec"],
   "0.6.2": ["bab49414992063c940fdacb6f82454d7b7943568", "390eac65b9f6541a2d34e570d4dec341515dbf824938a1e70dfb346989188e4a"],
   "0.6.1": ["0da45b0bc72c8f9067d13466d1a5e0a87a702ae5", "bb41eb760d5cc53339eb4aeb05420ed35f720b88b4ae6023575c165bd996cdcf"],
@@ -20,6 +21,7 @@ const releases = {
 } as const;
 
 const bundles = {
+  "0.6.4": ["851721f30de7c9b81ea18dd44c49cce684f3e9f6664c18b13bb3aac8d9bc60b5", null],
   "0.6.3": ["c71e234c7449e8edb730c858525e24d13016b4738cab1cd72a44b873453908fd", null],
   "0.6.2": ["1571714052118e80bccfa2220fe4d3206c2dd94de2c136b2997133e9467cc1ef", null],
   "0.6.1": ["2681c48fc6a1433c6e10e0c5e5110b3e83c68c78e389482a6c9f0633fb096658", null],
@@ -78,7 +80,6 @@ export function releaseCLI(s: Sandbox) {
   for (const path of ["kit.toml", "package.json", "bin", "core", "templates"]) {
     cpSync(join(kit, path), join(release, path), {recursive:true});
   }
-  const bundle = join(release, "dist/cli.js");
-  s.ok(["bun", "build", "--target=bun", "--outfile=" + bundle, "src/bin/cli.ts"], kit);
+  s.ok(["bun", "scripts/build.ts", join(release, "dist")], kit);
   return join(release, "bin/forge");
 }
