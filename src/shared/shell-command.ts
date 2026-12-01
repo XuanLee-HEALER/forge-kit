@@ -59,9 +59,10 @@ export function unwrapShellPrefix(toks: string[]) {
     }
     if (ambiguous) break;
   }
-  const effective = (key: string) => env.get(key) ??
-    (clearedEnv || unsetKeys.has(key) ? "" : process.env[key] ?? "");
-  return { bin: toks[i]?.split("/").pop(), args: toks.slice(i + 1), effective, ambiguous, dirs, split };
+  const environmentOverride = (key: string) => env.get(key) ??
+    (clearedEnv || unsetKeys.has(key) ? "" : undefined);
+  const effective = (key: string) => environmentOverride(key) ?? process.env[key] ?? "";
+  return { bin: toks[i]?.split("/").pop(), args: toks.slice(i + 1), effective, environmentOverride, ambiguous, dirs, split };
 }
 
 /** GNU env's split-string grammar. Expansion of inherited variables makes argv indeterminate. */

@@ -57,17 +57,11 @@ function hasExplicitHost(bin: string | undefined, args: string[]): boolean {
 }
 
 function productionHost(call: ShellInvocation, prodHosts: string[]) {
-  const {prefix: {bin, args, effective}, words, inheritedDbSettings} = call;
+  const {prefix: {bin, args}, words, inheritedDbSettings} = call;
   const hosts: string[] = [];
   const dynamic = words.some(word => word.hasExpansion);
   const explicit = hasExplicitHost(bin, args) && !dynamic &&
     !args.some(a => /^(?:--defaults|--login-path)/.test(a));
-  if (!explicit) {
-    if (bin === "clickhouse-client") hosts.push(effective("CLICKHOUSE_HOST"));
-    if (bin === "psql") hosts.push(effective("PGHOST"));
-    if (bin === "mysql") hosts.push(effective("MYSQL_HOST"));
-  }
-  if (bin === "psql") hosts.push(effective("PGHOSTADDR"));
   const hostText = (explicit ? args : words.map(w => w.value)).join(" ");
   const literal = hostText.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).toLowerCase();
   for (const setting of inheritedDbSettings) {
@@ -142,8 +136,7 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     if (!host) {
       const unknownConnection = sqlClients.has(bin) && (
         words.some(word => /^(?:PGSERVICE(?:FILE)?=|--(?:defaults|login-path)|service=)/.test(word.value)) ||
-        call.inheritedDbSettings.some(setting => /^(?:PGSERVICE(?:FILE)?=)|[$`]/.test(setting)) ||
-        bin === "psql" && (call.prefix.effective("PGSERVICE") || call.prefix.effective("PGSERVICEFILE"))
+        call.inheritedDbSettings.some(setting => /^(?:PGSERVICE(?:FILE)?=)|[$`]/.test(setting))
       );
       if (unknownConnection || dynamic && (sqlClients.has(bin) || httpWrite(call)))
         return "物理保险丝：无法确定 prod 数据库写入目标与输入。";

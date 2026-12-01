@@ -24,6 +24,7 @@ function inspect(s: Sandbox, cwd: string, command: string) {
 }
 
 const protectedHost = "static-fixture.invalid";
+const ordinaryHost = "ordinary-fixture.invalid";
 
 function configureDatabase(s: Sandbox) {
   const path = ".workbench/workbench.yaml";
@@ -56,8 +57,42 @@ test("the installed Guard sees connection settings at direct and nested function
   for (const name of ["fixture_query", "fixture_outer"]) {
     const input = (host: string, sql: string) => `${definitions}\nPGHOST=${host} ${name} <<'QUERY'\n${sql}\nQUERY`;
     expect(inspect(s, s.work, input(protectedHost, "SELECT 1;")), name).toBeUndefined();
-    expect(inspect(s, s.work, input("ordinary-fixture.invalid", "ROLLBACK;")), name).toBeUndefined();
+    expect(inspect(s, s.work, input(ordinaryHost, "ROLLBACK;")), name).toBeUndefined();
     expect(inspect(s, s.work, input(protectedHost, "ROLLBACK;")), name).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
+    });
+  }
+}), 30_000);
+
+test("environment wrappers pass effective database settings to an inner shell", () => withLifecycle(candidate, ({s}) => {
+  configureDatabase(s);
+  const input = (prefix: string, sql: string) => `${prefix} bash -c 'psql' <<'QUERY'\n${sql}\nQUERY`;
+  const withProtectedHost = `PGHOST=${ordinaryHost} env PGHOST=${protectedHost}`;
+  const withOrdinaryHost = `PGHOST=${protectedHost} env PGHOST=${ordinaryHost}`;
+  expect(inspect(s, s.work, input(withProtectedHost, "SELECT 1;"))).toBeUndefined();
+  expect(inspect(s, s.work, input(withProtectedHost, "ROLLBACK;"))).toMatchObject({
+    permissionDecision: "deny",
+    permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
+  });
+  expect(inspect(s, s.work, input(withOrdinaryHost, "ROLLBACK;"))).toBeUndefined();
+  expect(inspect(s, s.work, input(`PGHOST=${protectedHost} env -i`, "ROLLBACK;"))).toBeUndefined();
+}), 30_000);
+
+test("the installed Guard pairs each function call's host with its own input", () => withLifecycle(candidate, ({s}) => {
+  configureDatabase(s);
+  const definition = "fixture_query() { psql; }";
+  const call = (host: string, sql: string) => `PGHOST=${host} fixture_query <<'QUERY'\n${sql}\nQUERY`;
+  const protectedRead = call(protectedHost, "SELECT 1;");
+  const ordinaryRollback = call(ordinaryHost, "ROLLBACK;");
+
+  for (const calls of [[protectedRead, ordinaryRollback], [ordinaryRollback, protectedRead]]) {
+    expect(inspect(s, s.work, [definition, ...calls].join("\n"))).toBeUndefined();
+  }
+  const protectedRollback = call(protectedHost, "ROLLBACK;");
+  const ordinaryRead = call(ordinaryHost, "SELECT 1;");
+  for (const calls of [[protectedRollback, ordinaryRead], [ordinaryRead, protectedRollback]]) {
+    expect(inspect(s, s.work, [definition, ...calls].join("\n"))).toMatchObject({
       permissionDecision: "deny",
       permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
     });

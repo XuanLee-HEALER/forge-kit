@@ -150,13 +150,16 @@ test("a turn started inside the window does not date the first thread total or c
 test("a cumulative-only residual spanning the task end is reported as imprecise", () => withInstalled(f => {
   const session = "thread-after-task";
   window(f, "window-before-thread-total", session, 10, 20);
-  const cumulative = (at: number, count: number) => row(at, "event_msg", {
-    type: "token_count", info: {total_token_usage: input(count)},
-  });
-  f.put(session, [cumulative(9, 100), cumulative(12, 100),
-    tokenCount(14, input(7), input(107)), cumulative(25, 147)]);
+  const known = tokenCount(14, input(7), input(7));
+  const startedAt = timestamp(10);
+  const boundaryWarning = "Cumulative usage crosses the task boundary without a separable request record";
+  f.put(session, [known], {startedAt});
+  const before = archive(f, "window-before-thread-total");
+  expect(before).toMatchObject({billing_usage_incomplete: false, usage: {total_tokens: 7}});
+  expect(before.warnings).not.toContain(boundaryWarning);
+  const afterClose = row(25, "event_msg", {type: "token_count", info: {total_token_usage: input(47)}});
+  f.put(session, [known, afterClose], {startedAt});
   const report = archive(f, "window-before-thread-total");
-  expect(report.usage.total_tokens).toBe(7);
-  expect(report.archive_status).toBe("partial");
-  expect(JSON.stringify(report.warnings)).toMatch(/cumulative|residual|精确|累计/i);
+  expect(report).toMatchObject({billing_usage_incomplete: true, usage: {total_tokens: 7}});
+  expect(report.warnings).toContain(boundaryWarning);
 }), 30_000);

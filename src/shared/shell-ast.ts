@@ -5,10 +5,32 @@ import { canonicalizeOsPath } from "./path";
 import { isAbsolute, resolve } from "node:path";
 
 type Directory = string | null;
-type Directories = Directory[];
-type Flow = {pass: Directories; fail: Directories};
-const union = (...values: Directories[]): Directories => [...new Set(values.flat())];
-const outcomes = (cwds: Directories): Flow => ({pass: cwds, fail: cwds});
+type ConnectionSettings = ReadonlyMap<string, string>;
+type FunctionPlan = (state: Context, stdin: Input, outerInput?: Input) => Flow;
+type Context = {
+  cwd: Directory;
+  previousCwd: Directory;
+  db: ConnectionSettings;
+  functions: ReadonlyMap<string, FunctionPlan>;
+  localDb?: ReadonlySet<string>;
+  lastpipe: boolean;
+};
+type Flow = {pass: Context[]; fail: Context[]};
+function sameMap<T>(left: ReadonlyMap<string, T>, right: ReadonlyMap<string, T>): boolean {
+  return left === right || left.size === right.size && [...left].every(([key, value]) => right.get(key) === value);
+}
+
+function union(...values: Context[][]): Context[] {
+  const unique: Context[] = [];
+  for (const state of new Set(values.flat())) {
+    if (!unique.some(other => state.cwd === other.cwd && state.previousCwd === other.previousCwd &&
+      state.lastpipe === other.lastpipe && sameMap(state.db, other.db) && sameMap(state.functions, other.functions) &&
+      (state.localDb === other.localDb || state.localDb?.size === other.localDb?.size &&
+        !!state.localDb && [...state.localDb].every(key => other.localDb?.has(key))))) unique.push(state);
+  }
+  return unique;
+}
+const outcomes = (state: Context): Flow => ({pass: [state], fail: [state]});
 const possible = (flow: Flow) => union(flow.pass, flow.fail);
 
 export type ShellRedirection = {
@@ -23,7 +45,6 @@ type Input = {
   redirect?: ShellRedirection;
   pipeline?: true;
   producer?: ShellInvocation;
-  functionInputs?: Set<Input>;
   unknown?: true;
   indirect?: true;
 };
@@ -32,12 +53,11 @@ export type ShellInvocation = {
   raw: string;
   words: ShellWord[];
   prefix: ReturnType<typeof unwrapShellPrefix>;
-  cwds: Directories;
+  cwds: Directory[];
   redirs: ShellRedirection[];
   stdin: Input;
   inheritedDbSettings: string[];
   uncertainScript?: boolean;
-  readsScriptFromStdin?: boolean;
   functionInvocation?: boolean;
 };
 
@@ -132,7 +152,6 @@ function shellScript(invocation: ShellInvocation): {text: string; inline: boolea
   }
   if (args[i] === "--") i++;
   if (i === args.length || args.slice(0, i).some(arg => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(arg))) {
-    invocation.readsScriptFromStdin = true;
     const text = staticStdin(invocation);
     if (typeof text === "string") return {text, inline: false};
     if (text === null) invocation.uncertainScript = true;
@@ -141,283 +160,318 @@ function shellScript(invocation: ShellInvocation): {text: string; inline: boolea
 }
 
 const nestedShellLimit = 24;
-const maxDirectories = 64;
+const maxContexts = 64;
+const maxSteps = 16_384;
+const dbKeys = ["PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "MYSQL_HOST", "CLICKHOUSE_HOST"];
 const noInput: Input = {};
-const unknownInput: Input = {unknown: true};
-const dbAssignment = /^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|MYSQL_HOST|CLICKHOUSE_HOST)=/;
 
-function connectionAssignments(words: ShellWord[]): string[] {
-  return words.filter(word => word.isEnvAssign && dbAssignment.test(word.value)).map(word => word.value);
+function updateDb(db: ConnectionSettings, value: (key: string) => string | undefined): ConnectionSettings {
+  const next = new Map(db);
+  for (const key of dbKeys) {
+    const setting = value(key);
+    if (setting === "") next.delete(key);
+    else if (setting !== undefined) next.set(key, setting);
+  }
+  return sameMap(next, db) ? db : next;
 }
 
-/** Resolve a function's input for each inspected call, including calls in other functions. */
-function callInputs(input: Input, seen = new Set<Set<Input>>()): Input[] {
-  const inputs = input.functionInputs;
-  if (!inputs?.size) return [inputs ? noInput : input];
-  if (seen.has(inputs) || seen.size >= nestedShellLimit) return [unknownInput];
-  seen.add(inputs);
-  const resolved = new Set<Input>();
-  for (const source of inputs) {
-    for (const candidate of callInputs(source, seen)) resolved.add(candidate);
-    if (resolved.size > maxDirectories) break;
+function assignmentValues(words: ShellWord[]) {
+  const values = new Map<string, string>();
+  for (const {value, isEnvAssign} of words) {
+    if (!isEnvAssign) continue;
+    const i = value.indexOf("=");
+    values.set(value.slice(0, i), value.slice(i + 1));
   }
-  seen.delete(inputs);
-  return resolved.size > maxDirectories ? [unknownInput] : [...resolved];
+  return (key: string) => values.get(key);
+}
+
+function delegatedInput(input: Input): Input {
+  return input.redirect && !input.indirect ? {...input, indirect: true} : input;
+}
+
+function changeDirectory(state: Context, words: ShellWord[], args: string[], withRedirects: boolean): Flow {
+  if (words.some(word => word.hasExpansion))
+    return {pass: [{...state, cwd: null, previousCwd: state.cwd}], fail: [state]};
+  const target = state.cwd && resolveCdTarget(state.cwd, state.previousCwd, [
+    ...words.filter(word => word.isEnvAssign), {value: "cd", isEnvAssign: false},
+    ...args.map(value => ({value, isEnvAssign: false})),
+  ]);
+  if (target) return {
+    pass: [{...state, cwd: target, previousCwd: state.cwd}], fail: withRedirects ? [state] : [],
+  };
+
+  // Earlier commands may have created a statically named directory.
+  const literal = args.length === 1 && !args[0].startsWith("-") && !process.env.CDPATH;
+  const candidate = literal && (state.cwd || isAbsolute(args[0])) ? resolve(state.cwd ?? "/", args[0]) : null;
+  return {pass: [{...state, cwd: candidate, previousCwd: state.cwd}], fail: [state]};
 }
 
 export function inspectShell(text: string, cwd: string): ShellInvocation[] {
   const commands: ShellInvocation[] = [];
-  let depth = 0;
+  const scripts = new Map<string, FunctionPlan>();
+  const definitions = new Map<FunctionPlan, Context>();
+  const invoked = new Set<FunctionPlan>(), active = new Set<FunctionPlan>();
+  let checkingDefinition = false, steps = 0;
 
-  function inspect(source: ShellSource, cwds: Directories, input: Input, inheritedSettings = new Set<string>()): Flow {
-    let settings = new Set(inheritedSettings);
-    let lastpipe = false;
-    type FunctionSummary = {entry: Directories; exit: Flow; calls: ShellInvocation[] | null; inputs: Set<Input>};
-    let functions = new Map<string, FunctionSummary[]>();
-    const namedCalls = new Map<ShellInvocation, string>();
-
-    function bindFunctionContext(definition: FunctionSummary, invocation: ShellInvocation, seen: Set<FunctionSummary>) {
-      if (!definition.calls) return;
-      definition.inputs.add(invocation.stdin);
-      const selectors = [...invocation.inheritedDbSettings, ...connectionAssignments(invocation.words)];
-      let changed = false;
-      // Even calls with their own input redirects inherit the function's connection settings.
-      for (const call of definition.calls) {
-        const merged = [...new Set([...call.inheritedDbSettings, ...selectors])];
-        changed ||= merged.length !== call.inheritedDbSettings.length;
-        call.inheritedDbSettings = merged;
-      }
-      if (seen.has(definition) && !changed) return;
-      seen.add(definition);
-      for (const call of definition.calls) {
-        const name = namedCalls.get(call);
-        if (!name) continue;
-        for (const target of functions.get(name) ?? []) {
-          call.functionInvocation = true;
-          bindFunctionContext(target, call, seen);
-        }
-      }
+  function evaluate(plan: FunctionPlan, states: Context[], stdin: Input): Flow {
+    if (states.length > maxContexts) throw Error("无法确定所有可达的 shell 调用上下文");
+    const pass: Context[] = [], fail: Context[] = [];
+    for (const state of states) {
+      const result = plan(state, stdin);
+      pass.push(...result.pass);
+      fail.push(...result.fail);
     }
-    function isolated(run: () => void) {
-      const previousFunctions = functions, previousSettings = settings, previousLastpipe = lastpipe;
-      functions = new Map(functions);
-      settings = new Set(settings);
-      try { run(); } finally { functions = previousFunctions; settings = previousSettings; lastpipe = previousLastpipe; }
-    }
+    return {pass: union(pass), fail: union(fail)};
+  }
 
-    function rememberDbSettings(values: ShellWord[]) {
-      for (const value of connectionAssignments(values)) settings.add(value);
+  function invoke(body: FunctionPlan, state: Context, stdin: Input): Flow {
+    if (active.has(body)) {
+      if (checkingDefinition) return outcomes(state);
+      throw Error("无法确定递归 shell 调用上下文");
+    }
+    if (active.size >= nestedShellLimit) throw Error("shell 脚本嵌套超过安全检查上限");
+    invoked.add(body);
+    active.add(body);
+    try { return body(state, stdin); } finally { active.delete(body); }
+  }
+
+  // Compile each Bash AST once. Functions reuse their plan with the concrete context at each call site.
+  function compile(source: ShellSource): FunctionPlan {
+    function statements(nodes: Stmt[]): FunctionPlan {
+      const plans = nodes.map(statement);
+      return (state, stdin) => {
+        let flow: Flow = {pass: [state], fail: []};
+        for (const plan of plans) flow = evaluate(plan, possible(flow), stdin);
+        return flow;
+      };
     }
 
-    function statements(nodes: Stmt[], dirs: Directories, stdin: Input): Flow {
-      let flow = {pass: dirs, fail: [] as Directories};
-      for (const node of nodes) flow = statement(node, possible(flow), stdin);
-      return flow;
+    function expansions(node: unknown): FunctionPlan[] {
+      if (Array.isArray(node)) return node.flatMap(expansions);
+      if (!node || typeof node !== "object") return [];
+      const entry = node as BaseNode;
+      if (entry.type === "CmdSubst" || entry.type === "ProcSubst")
+        return [statements((node as {stmts: Stmt[]}).stmts)];
+      return Object.values(node).flatMap(expansions);
     }
 
-    // Reach command and process substitutions anywhere, including inside arithmetic and
-    // parameter expansion nodes that hold AST children in records rather than lists.
-    function expansions(node: unknown, dirs: Directories, stdin: Input): void {
-      if (Array.isArray(node)) {
-        for (const child of node) expansions(child, dirs, stdin);
-      } else if (node && typeof node === "object") {
-        const entry = node as BaseNode;
-        if (entry.type === "CmdSubst" || entry.type === "ProcSubst") {
-          isolated(() => statements((node as {stmts: Stmt[]}).stmts, dirs, stdin));
-          return;
-        }
-        for (const value of Object.values(node)) expansions(value, dirs, stdin);
-      }
-    }
-
-    function statement(node: Stmt, dirs: Directories, inherited: Input): Flow {
-      if (!dirs.length) return outcomes(dirs);
-      if (dirs.length > maxDirectories) dirs = [null];
+    function statement(node: Stmt): FunctionPlan {
+      const {cmd, negated, background, coprocess} = node;
       const redirs = node.redirs.map(redir => projectRedirection(redir, source));
-      node.redirs.forEach(redir => {
-        expansions(redir.word, dirs, inherited);
-        expansions(redir.hdoc, dirs, inherited);
-      });
       const redirect = redirs.findLast(inputRedirection);
-      const stdin = redirect ? {redirect} : inherited;
-      const cmd = node.cmd;
-      let flow: Flow;
-      if (!cmd || cmd.type === "CallExpr") {
-        expansions(cmd, dirs, inherited);
-        const parsed = invocationWords(cmd ? [
-          ...cmd.assigns.map(assign => shellAssignment(assign, source)),
-          ...cmd.args.map(arg => shellWord(arg, source)),
-        ] : []);
-        const invocation: ShellInvocation = {raw: statementSource(node, source), ...parsed, cwds: dirs, redirs, stdin, inheritedDbSettings: [...settings]};
-        if (cmd?.type === "CallExpr" && !cmd.args.length) rememberDbSettings(parsed.words);
-        commands.push(invocation);
-        const {bin, args, dirs: chdirs} = parsed.prefix;
-        if (bin === "shopt" && args.includes("-s") && args.includes("lastpipe")) lastpipe = true;
-        const executable = parsed.words[parsed.words.length - args.length - 1];
-        if (bin && executable?.hasExpansion) throw Error("无法确定 shell 命令名");
-        const name = bin && parsed.words.find(word => !word.isEnvAssign)?.value === bin ? bin : undefined;
-        if (name) namedCalls.set(invocation, name);
-        const definitions = name ? functions.get(name) : undefined;
-        const script = definitions ? null : shellScript(invocation);
-        if (script) {
-          if (++depth > nestedShellLimit) throw Error("shell 脚本嵌套超过安全检查上限");
-          const innerDirs = dirs.map(dir => chdirs.reduce<Directory>((value, next) =>
-            !/[$`]/.test(next) && (value || isAbsolute(next))
-              ? canonicalizeOsPath(value ?? "/", next) ?? resolve(value ?? "/", next) : null, dir));
-          const shellSettings = new Set([...settings, ...connectionAssignments(parsed.words)]);
-          const inner = inspect(shellSource(script.text), innerDirs, stdin, shellSettings);
-          depth--;
-          flow = script.inline ? inner : outcomes(dirs);
-        } else if (definitions) {
-          invocation.functionInvocation = true;
-          const bound = new Set<FunctionSummary>();
-          const effects = definitions.map(definition => {
-            bindFunctionContext(definition, invocation, bound);
-            if (dirs.every(dir => definition.entry.includes(dir))) return definition.exit;
-            for (const call of definition.calls ?? []) call.cwds = union(call.cwds, [null]);
-            return definition.exit.pass.every(dir => definition.entry.includes(dir)) &&
-              definition.exit.fail.every(dir => definition.entry.includes(dir)) ? outcomes(dirs) : outcomes([null]);
-          });
-          flow = {pass: union(dirs, ...effects.map(effect => effect.pass)),
-            fail: union(dirs, ...effects.map(effect => effect.fail))};
-        } else if (bin === "cd") {
-          if (parsed.words.some(word => word.hasExpansion)) flow = {pass: [null], fail: dirs};
-          else {
-            const pass: Directories = [], fail: Directories = [];
-            for (const dir of dirs) {
-              const target = dir && resolveCdTarget(dir, null, [
-                ...parsed.words.filter(w => w.isEnvAssign), {value: "cd", isEnvAssign: false},
-                ...args.map(value => ({value, isEnvAssign: false})),
-              ]);
-              // A currently missing directory might be created by an earlier command.
-              const literal = args.length === 1 && !args[0].startsWith("-") && !process.env.CDPATH;
-              if (target) {
-                pass.push(target);
-                if (redirs.length) fail.push(dir);
-              } else {
-                pass.push(literal && (dir || isAbsolute(args[0])) ? resolve(dir ?? "/", args[0]) : null);
-                fail.push(dir);
-              }
-            }
-            flow = {pass: union(pass), fail: union(fail)};
-          }
-        } else if (bin === "pushd" || bin === "popd") flow = {pass: [null], fail: dirs};
-        else flow = outcomes(dirs);
-      } else {
-        if (redirs.length) {
-          const words: ShellWord[] = [];
-          // Compound command redirects run in the directory of the compound command itself.
-          const starts = redirs.map((_, i) => node.redirs[i].start);
-          const start = Math.min(...starts), end = Math.max(...node.redirs.map(redirectEnd));
-          const raw = source.source({type: "Redirect", start, end});
-          commands.push({raw, words, prefix: unwrapShellPrefix([]), cwds: dirs, redirs, stdin, inheritedDbSettings: [...settings]});
+      const redirected = redirect && {redirect};
+      const redirExpansions = node.redirs.flatMap(redir => [...expansions(redir.word), ...expansions(redir.hdoc)]);
+      const plan = !cmd || cmd.type === "CallExpr" ? simple(node, redirs) : compound(cmd);
+      const starts = node.redirs.map(redir => redir.start);
+      const ends = node.redirs.map(redirectEnd);
+      const compoundRedirect = cmd && cmd.type !== "CallExpr" && redirs.length
+        ? source.source({type: "Redirect", start: Math.min(...starts), end: Math.max(...ends)}) : null;
+      return (state, inherited) => {
+        if (++steps > maxSteps) throw Error("shell 命令超过安全检查上限");
+        for (const expansion of redirExpansions) expansion(state, inherited);
+        const stdin = redirected || inherited;
+        if (compoundRedirect) {
+          commands.push({raw: compoundRedirect, words: [], prefix: unwrapShellPrefix([]), cwds: [state.cwd],
+            redirs, stdin, inheritedDbSettings: []});
         }
-        flow = compound(cmd, dirs, stdin);
-      }
-      if (node.background || node.coprocess) return outcomes(dirs);
-      return node.negated ? {pass: flow.fail, fail: flow.pass} : flow;
+        const flow = plan(state, stdin, inherited);
+        if (background || coprocess) return outcomes(state);
+        return negated ? {pass: flow.fail, fail: flow.pass} : flow;
+      };
     }
 
-    function compound(node: Command, dirs: Directories, stdin: Input): Flow {
+    function simple(node: Stmt, redirs: ShellRedirection[]): FunctionPlan {
+      const cmd = node.cmd?.type === "CallExpr" ? node.cmd : null;
+      const argv = cmd?.args.map(arg => shellWord(arg, source)) ?? [];
+      const assigns = cmd?.assigns.map(assign => shellAssignment(assign, source)) ?? [];
+      const {words, prefix} = invocationWords([...assigns, ...argv]);
+      const {bin, args, dirs} = prefix;
+      const executable = words[words.length - args.length - 1];
+      const name = argv[0]?.value === bin ? bin : undefined;
+      const nested = expansions(cmd);
+      const raw = statementSource(node, source);
+      return (state, stdin, outerInput = stdin) => {
+        for (const expansion of nested) expansion(state, outerInput);
+        if (bin && executable?.hasExpansion) throw Error("无法确定 shell 命令名");
+        const db = updateDb(state.db, prefix.environmentOverride);
+        const invocation: ShellInvocation = {raw, words, prefix, cwds: [state.cwd], redirs, stdin,
+          inheritedDbSettings: [...db].map(([key, value]) => key + "=" + value)};
+        commands.push(invocation);
+        if (cmd && !argv.length) {
+          const changed = updateDb(state.db, assignmentValues(assigns));
+          return outcomes(changed === state.db ? state : {...state, db: changed});
+        }
+        const body = name && state.functions.get(name);
+        if (body) {
+          invocation.functionInvocation = true;
+          const flow = invoke(body, {...state, db, localDb: new Set()}, delegatedInput(stdin));
+          // Prefix assignments are temporary even when a function changes its caller's directory.
+          const restore = (result: Context) => {
+            const restored = updateDb(result.db, key => prefix.environmentOverride(key) !== undefined || result.localDb?.has(key)
+              ? state.db.get(key) ?? "" : undefined);
+            return {...result, db: restored, localDb: state.localDb};
+          };
+          return {pass: flow.pass.map(restore), fail: flow.fail.map(restore)};
+        }
+        const script = shellScript(invocation);
+        if (script) {
+          const dir = dirs.reduce<Directory>((value, next) =>
+            !/[$`]/.test(next) && (value || isAbsolute(next))
+              ? canonicalizeOsPath(value ?? "/", next) ?? resolve(value ?? "/", next) : null, state.cwd);
+          const frame = script.inline ? {...state, db} :
+            {cwd: dir, previousCwd: null, db, functions: new Map(), lastpipe: false};
+          const flow = invoke(scriptPlan(script.text), frame, delegatedInput(stdin));
+          return script.inline ? flow : outcomes(state);
+        }
+        if (bin === "cd") return changeDirectory(state, words, args, redirs.length > 0);
+        if (bin === "pushd" || bin === "popd") return {pass: [{...state, cwd: null, previousCwd: state.cwd}], fail: [state]};
+        if (bin === "shopt" && args.includes("lastpipe") && (args.includes("-s") || args.includes("-u")))
+          return outcomes({...state, lastpipe: args.includes("-s")});
+        if (bin === "unset" && !args.includes("-f")) {
+          const cleared = updateDb(state.db, key => args.includes(key) ? "" : undefined);
+          if (cleared !== state.db) return outcomes({...state, db: cleared});
+        }
+        return outcomes(state);
+      };
+    }
+
+    function compound(node: Command): FunctionPlan {
       switch (node.type) {
         case "BinaryCmd": {
           if (!node.x || !node.y) throw Error("shell 二元表达式缺少操作数");
-          const before = commands.length;
-          if (node.op === Bin.Pipe || node.op === Bin.PipeAll) {
-            isolated(() => statement(node.x!, dirs, stdin));
-            const producer = node.x.cmd?.type === "CallExpr" && commands.length === before + 1 ? commands[before] : undefined;
-            const input: Input = {pipeline: true, producer};
-            if (lastpipe) {
-              const right = statement(node.y, dirs, input);
-              return {pass: union(dirs, right.pass), fail: union(dirs, right.fail)};
-            }
-            isolated(() => statement(node.y!, dirs, input));
-            return outcomes(dirs);
-          }
-          const left = statement(node.x, dirs, stdin);
+          const left = statement(node.x), right = statement(node.y);
+          if (node.op === Bin.Pipe || node.op === Bin.PipeAll) return (state, stdin) => {
+            const before = commands.length;
+            left(state, stdin);
+            const producer = node.x?.cmd?.type === "CallExpr" && commands.length === before + 1
+              ? commands[before] : undefined;
+            const output = right(state, {pipeline: true, producer});
+            return state.lastpipe ? output : outcomes(state);
+          };
           const isAnd = node.op === Bin.AndStmt;
-          const right = statement(node.y, isAnd ? left.pass : left.fail, stdin);
-          return isAnd ? {pass: right.pass, fail: union(left.fail, right.fail)} :
-            {pass: union(left.pass, right.pass), fail: right.fail};
+          return (state, stdin) => {
+            const first = left(state, stdin);
+            const second = evaluate(right, isAnd ? first.pass : first.fail, stdin);
+            return isAnd ? {pass: second.pass, fail: union(first.fail, second.fail)} :
+              {pass: union(first.pass, second.pass), fail: second.fail};
+          };
         }
-        case "Block": return statements(node.stmts, dirs, stdin);
-        case "Subshell":
-          isolated(() => statements(node.stmts, dirs, stdin));
-          return outcomes(dirs);
+        case "Block": return statements(node.stmts);
+        case "Subshell": {
+          const body = statements(node.stmts);
+          return (state, stdin) => { body(state, stdin); return outcomes(state); };
+        }
         case "IfClause": {
-          const condition = statements(node.cond, dirs, stdin);
-          const yes = statements(node.then, condition.pass, stdin);
-          const no = node.else ? compound(node.else, condition.fail, stdin) : {pass: condition.fail, fail: []};
-          return {pass: union(yes.pass, no.pass), fail: union(yes.fail, no.fail)};
+          const condition = statements(node.cond), then = statements(node.then);
+          const other = node.else ? compound(node.else) : null;
+          return (state, stdin) => {
+            const tested = condition(state, stdin);
+            const yes = evaluate(then, tested.pass, stdin);
+            const no = other ? evaluate(other, tested.fail, stdin) : {pass: tested.fail, fail: []};
+            return {pass: union(yes.pass, no.pass), fail: union(yes.fail, no.fail)};
+          };
         }
         case "ForClause":
         case "WhileClause": {
-          const before = commands.length;
-          if (node.type === "ForClause") expansions(node.loop, dirs, stdin);
-          const condition = node.type === "WhileClause" ? statements(node.cond, dirs, stdin) : outcomes(dirs);
-          const body = statements(node.do, node.type === "WhileClause" && node.until ? condition.fail : condition.pass, stdin);
-          const end = union(possible(condition), possible(body));
-          if (end.some(dir => !dirs.includes(dir))) {
-            // Repeated relative directory changes can depend on the iteration count.
-            for (const call of commands.slice(before)) call.cwds = union(call.cwds, [null]);
-            return outcomes([null, ...end]);
-          }
-          return outcomes(end);
+          const loopWords = node.type === "ForClause" ? expansions(node.loop) : [];
+          const condition = node.type === "WhileClause" ? statements(node.cond) : outcomes;
+          const body = statements(node.do);
+          const until = node.type === "WhileClause" && node.until;
+          return (state, stdin) => {
+            const before = commands.length;
+            for (const word of loopWords) word(state, stdin);
+            const tested = condition(state, stdin);
+            const end = union(possible(tested), possible(evaluate(body, until ? tested.fail : tested.pass, stdin)));
+            if (end.some(next => next.cwd !== state.cwd)) {
+              // Relative directory changes may repeat an unknown number of times.
+              for (const call of commands.slice(before)) call.cwds = [...new Set([...call.cwds, null])];
+              return {pass: end.map(next => ({...next, cwd: null, previousCwd: null})), fail: [state]};
+            }
+            return {pass: end, fail: [state]};
+          };
         }
         case "CaseClause": {
-          expansions(node.word, dirs, stdin);
-          let previous: Directories = [];
-          const end = node.items.map(item => {
-            const input = union(dirs, previous);
-            expansions(item.patterns, input, stdin);
-            const result = possible(statements(item.stmts, input, stdin));
-            previous = item.op === Case.Break ? [] : result;
-            return result;
-          });
-          return outcomes(union(dirs, ...end));
+          const word = expansions(node.word);
+          const options = node.items.map(item => ({
+            patterns: expansions(item.patterns), body: statements(item.stmts), op: item.op,
+          }));
+          return (state, stdin) => {
+            for (const expansion of word) expansion(state, stdin);
+            let previous: Context[] = [];
+            const end = options.map(option => {
+              const inputs = union([state], previous);
+              for (const pattern of option.patterns) evaluate(pattern, inputs, stdin);
+              const result = possible(evaluate(option.body, inputs, stdin));
+              previous = option.op === Case.Break ? [] : result;
+              return result;
+            });
+            return {pass: union([state], ...end), fail: [state]};
+          };
         }
         case "FuncDecl": {
-          if (!node.body || !node.name) return outcomes(dirs);
-          const before = commands.length;
-          const definition: FunctionSummary = {entry: dirs, exit: outcomes(dirs), calls: null, inputs: new Set()};
-          const name = node.name.value;
-          functions.set(name, [...functions.get(name) ?? [], definition]);
-          isolated(() => { definition.exit = statement(node.body!, dirs, {functionInputs: definition.inputs}); });
-          definition.calls = commands.slice(before);
-          return outcomes(dirs);
+          const name = node.name?.value;
+          if (!node.body || !name) return outcomes;
+          const body = statement(node.body);
+          return (state) => {
+            const functions = new Map(state.functions);
+            functions.set(name, body);
+            const next = {...state, functions};
+            if (!definitions.has(body)) definitions.set(body, next);
+            return outcomes(next);
+          };
         }
-        case "DeclClause":
-          expansions(node.args, dirs, stdin);
-          expansions(node.assigns, dirs, stdin);
-          if (node.variant?.value === "export") rememberDbSettings(node.args.map(arg => shellAssignment(arg, source)));
-          return outcomes(dirs);
-        case "TimeClause": return node.stmt ? statement(node.stmt, dirs, stdin) : outcomes(dirs);
-        case "CoprocClause":
-          expansions(node.name, dirs, stdin);
-          if (node.stmt) isolated(() => statement(node.stmt!, dirs, stdin));
-          return outcomes(dirs);
-        default:
-          expansions(node, dirs, stdin);
-          return outcomes(dirs);
+        case "DeclClause": {
+          const nested = [...expansions(node.args), ...expansions(node.assigns)];
+          const variant = node.variant?.value;
+          const declarations = node.args.map(arg => shellAssignment(arg, source));
+          const canSetDb = variant === "export" || variant === "local" || variant === "declare" || variant === "typeset";
+          const assignment = canSetDb ? assignmentValues(declarations) : () => undefined;
+          const isLocal = variant === "local" || (variant === "declare" || variant === "typeset") &&
+            !declarations.some(word => /^-[a-zA-Z]*g/.test(word.value));
+          return (state, stdin) => {
+            for (const expansion of nested) expansion(state, stdin);
+            const db = updateDb(state.db, assignment);
+            const local = state.localDb && isLocal
+              ? new Set([...state.localDb, ...dbKeys.filter(key => assignment(key) !== undefined)]) : state.localDb;
+            return outcomes(db === state.db && local === state.localDb ? state : {...state, db, localDb: local});
+          };
+        }
+        case "TimeClause": return node.stmt ? statement(node.stmt) : outcomes;
+        case "CoprocClause": {
+          const names = expansions(node.name);
+          const body = node.stmt && statement(node.stmt);
+          return (state, stdin) => {
+            for (const name of names) name(state, stdin);
+            if (body) body(state, stdin);
+            return outcomes(state);
+          };
+        }
+        default: {
+          const nested = expansions(node);
+          return (state, stdin) => {
+            for (const expansion of nested) expansion(state, stdin);
+            return outcomes(state);
+          };
+        }
       }
     }
 
-    return statements(source.ast.stmts, cwds, input);
+    return statements(source.ast.stmts);
   }
 
-  if (text.includes("\0")) throw Error("shell 命令包含 NUL");
-  inspect(shellSource(text), [cwd], {});
-  return commands.flatMap(call => {
-    if (!call.stdin.functionInputs) {
-      if (call.readsScriptFromStdin && staticStdin(call) === null) call.uncertainScript = true;
-      return [call];
-    }
-    return callInputs(call.stdin).map(input => {
-      const redirected = input.redirect || input.pipeline || input.unknown;
-      return {
-        ...call, stdin: redirected ? {...input, indirect: true} : input,
-        uncertainScript: call.uncertainScript || !!(redirected && call.readsScriptFromStdin),
-      };
-    });
-  });
+  function scriptPlan(script: string): FunctionPlan {
+    const cached = scripts.get(script);
+    if (cached) return cached;
+    if (script.includes("\0")) throw Error("shell 命令包含 NUL");
+    const plan = compile(shellSource(script));
+    scripts.set(script, plan);
+    return plan;
+  }
+
+  const db = updateDb(new Map(), key => process.env[key]);
+  invoke(scriptPlan(text), {cwd, previousCwd: null, db, functions: new Map(), lastpipe: false}, noInput);
+  // Uncalled bodies still receive static checks without creating a second context for called bodies.
+  checkingDefinition = true;
+  for (const [body, state] of definitions) if (!invoked.has(body)) invoke(body, state, noInput);
+  return commands;
 }
