@@ -96,3 +96,67 @@ test("a bounded old observation and a later shared-root window retain an exact a
   expect(JSON.stringify(aggregate.warnings)).not.toMatch(/exact aggregate usage (?:is )?unavailable|无法.*精确/i);
   expect(readFileSync(f.path("bounded-old", "summary.json"))).toEqual(original);
 }, previous), 30_000);
+
+test("starting a new turn retains the model last observed on a token record", () => withInstalled(f => {
+  const session = "model-across-turns";
+  window(f, "model-across-turns-task", session, 1, 10);
+  f.put(session, [
+    row(2, "turn_context", {turn_id: "first-turn", model: "fixture-m1"}),
+    tokenCount(3, input(3)),
+    row(4, "token_usage_record", {
+      session_id: session, thread_id: session, turn_id: "first-turn",
+      response_id: "explicit-model-response", model: "fixture-m2", usage: input(5),
+    }),
+    row(5, "event_msg", {type: "task_started", turn_id: "new-turn", started_at: Date.parse(timestamp(5)) / 1000}),
+    row(6, "token_usage_record", {
+      session_id: session, thread_id: session, turn_id: "new-turn",
+      response_id: "inherited-model-response", usage: input(7),
+    }),
+  ]);
+  const report = archive(f, "model-across-turns-task");
+  expect(report.usage.total_tokens).toBe(15);
+  expect(report.by_model["fixture-m1"].total_tokens).toBe(3);
+  expect(report.by_model["fixture-m2"].total_tokens).toBe(12);
+}), 30_000);
+
+test("a turn started inside the window does not date the first thread total or change request identity", () => withInstalled(f => {
+  const session = "thread-before-task";
+  const turn = "turn-inside-both-windows";
+  const taskOne = "first-request-window";
+  const taskTwo = "second-request-window";
+  window(f, taskOne, session, 10, 20);
+  window(f, taskTwo, session, 11, 21);
+  const request = {
+    session_id: session, thread_id: session, turn_id: turn,
+    request_id: "fixed-inside-request", response_id: "fixed-inside-response", usage: input(7),
+  };
+  f.put(session, [
+    row(12, "event_msg", {type: "task_started", turn_id: turn, started_at: Date.parse(timestamp(12)) / 1000}),
+    row(15, "token_usage_record", {thread_id: session, turn_id: turn, thread_token_usage: input(140)}),
+    row(16, "token_usage_record", request),
+    row(17, "token_usage_record", request),
+  ], {startedAt: timestamp(0)});
+  const first = archive(f, taskOne);
+  const second = archive(f, taskTwo);
+  for (const report of [first, second]) {
+    expect(report.usage.total_tokens).toBe(7);
+    expect(report.archive_status).toBe("partial");
+    expect(JSON.stringify(report.warnings)).toMatch(/cumulative|residual|精确|累计/i);
+    expect(report.usage_entries).toHaveLength(1);
+  }
+  expect(first.usage_entries).toEqual(second.usage_entries);
+}), 30_000);
+
+test("a cumulative-only residual spanning the task end is reported as imprecise", () => withInstalled(f => {
+  const session = "thread-after-task";
+  window(f, "window-before-thread-total", session, 10, 20);
+  const cumulative = (at: number, count: number) => row(at, "event_msg", {
+    type: "token_count", info: {total_token_usage: input(count)},
+  });
+  f.put(session, [cumulative(9, 100), cumulative(12, 100),
+    tokenCount(14, input(7), input(107)), cumulative(25, 147)]);
+  const report = archive(f, "window-before-thread-total");
+  expect(report.usage.total_tokens).toBe(7);
+  expect(report.archive_status).toBe("partial");
+  expect(JSON.stringify(report.warnings)).toMatch(/cumulative|residual|精确|累计/i);
+}), 30_000);

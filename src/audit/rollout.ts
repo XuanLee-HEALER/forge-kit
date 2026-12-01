@@ -441,14 +441,19 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     if (!usage.model.length) note("Session model is missing");
     if (!usage.effort.length) note("Session effort is missing");
     const measured = usage.increments.filter(increment => {
-      if (!inWindow(increment.ts)) return false;
-      const baseline = increment.from_ts ?? startedAt;
-      if (increment.cumulative && (!baseline || Date.parse(baseline) < start)) {
+      const inside = inWindow(increment.ts);
+      if (!increment.cumulative || !increment.ts || increment.usage.total_tokens === 0) return inside;
+      const from = increment.from_ts ?? startedAt;
+      const first = from ? Date.parse(from) : -Infinity;
+      const last = Date.parse(increment.ts);
+      // A cumulative delta covers (first, last]. Only its separable requests
+      // have timestamps precise enough to keep when it straddles a boundary.
+      if ((inside && first < start) || (last > end && first < end)) {
         note("Cumulative usage crosses the task boundary without a separable request record");
         usage_incomplete = true;
         return false;
       }
-      return true;
+      return inside;
     });
     if (measured.some(({ usage }) => usage.input_tokens === null ||
       usage.cached_input_tokens === null || usage.output_tokens === null)) {

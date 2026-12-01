@@ -144,6 +144,11 @@ const nestedShellLimit = 24;
 const maxDirectories = 64;
 const noInput: Input = {};
 const unknownInput: Input = {unknown: true};
+const dbAssignment = /^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|MYSQL_HOST|CLICKHOUSE_HOST)=/;
+
+function connectionAssignments(words: ShellWord[]): string[] {
+  return words.filter(word => word.isEnvAssign && dbAssignment.test(word.value)).map(word => word.value);
+}
 
 /** Resolve a function's input for each inspected call, including calls in other functions. */
 function callInputs(input: Input, seen = new Set<Set<Input>>()): Input[] {
@@ -171,17 +176,25 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
     let functions = new Map<string, FunctionSummary[]>();
     const namedCalls = new Map<ShellInvocation, string>();
 
-    function bindFunctionInput(definition: FunctionSummary, input: Input, seen: Set<FunctionSummary>) {
+    function bindFunctionContext(definition: FunctionSummary, invocation: ShellInvocation, seen: Set<FunctionSummary>) {
       if (!definition.calls) return;
-      definition.inputs.add(input);
-      if (seen.has(definition)) return;
+      definition.inputs.add(invocation.stdin);
+      const selectors = [...invocation.inheritedDbSettings, ...connectionAssignments(invocation.words)];
+      let changed = false;
+      // Even calls with their own input redirects inherit the function's connection settings.
+      for (const call of definition.calls) {
+        const merged = [...new Set([...call.inheritedDbSettings, ...selectors])];
+        changed ||= merged.length !== call.inheritedDbSettings.length;
+        call.inheritedDbSettings = merged;
+      }
+      if (seen.has(definition) && !changed) return;
       seen.add(definition);
       for (const call of definition.calls) {
         const name = namedCalls.get(call);
         if (!name) continue;
         for (const target of functions.get(name) ?? []) {
           call.functionInvocation = true;
-          bindFunctionInput(target, call.stdin, seen);
+          bindFunctionContext(target, call, seen);
         }
       }
     }
@@ -193,10 +206,7 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
     }
 
     function rememberDbSettings(values: ShellWord[]) {
-      for (const word of values) {
-        if (/^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|MYSQL_HOST|CLICKHOUSE_HOST)=/.test(word.value))
-          settings.add(word.value);
-      }
+      for (const value of connectionAssignments(values)) settings.add(value);
     }
 
     function statements(nodes: Stmt[], dirs: Directories, stdin: Input): Flow {
@@ -254,14 +264,15 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
           const innerDirs = dirs.map(dir => chdirs.reduce<Directory>((value, next) =>
             !/[$`]/.test(next) && (value || isAbsolute(next))
               ? canonicalizeOsPath(value ?? "/", next) ?? resolve(value ?? "/", next) : null, dir));
-          const inner = inspect(shellSource(script.text), innerDirs, stdin, settings);
+          const shellSettings = new Set([...settings, ...connectionAssignments(parsed.words)]);
+          const inner = inspect(shellSource(script.text), innerDirs, stdin, shellSettings);
           depth--;
           flow = script.inline ? inner : outcomes(dirs);
         } else if (definitions) {
           invocation.functionInvocation = true;
           const bound = new Set<FunctionSummary>();
           const effects = definitions.map(definition => {
-            bindFunctionInput(definition, stdin, bound);
+            bindFunctionContext(definition, invocation, bound);
             if (dirs.every(dir => definition.entry.includes(dir))) return definition.exit;
             for (const call of definition.calls ?? []) call.cwds = union(call.cwds, [null]);
             return definition.exit.pass.every(dir => definition.entry.includes(dir)) &&

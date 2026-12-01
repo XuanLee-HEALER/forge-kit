@@ -167,6 +167,7 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     if (fileInput || input === null) {
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
       if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
+          !call.inheritedDbSettings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
           call.cwds.every(cwd => cwd && approved!.some(r =>
             migrationMatches(raw, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
       return "物理保险丝：连接 prod 数据库 (" + host + ") 且 SQL 来自文件或标准输入，请先批准对应 Runbook。";

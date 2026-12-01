@@ -238,6 +238,8 @@ export function rolloutUsage(
     const sampleTurn = turn ?? latestTurn;
     const model = string(payload.model) ?? (sampleTurn ? contexts.get(sampleTurn)?.model : null) ?? lastObservedModel;
     if (string(payload.model)) {
+      if (model !== lastObservedModel) modelEpoch++;
+      context = { ...context, model };
       lastObservedModel = model;
       if (sampleTurn) contexts.set(sampleTurn, {model, effort: contexts.get(sampleTurn)?.effort ?? null});
     }
@@ -314,7 +316,7 @@ export function rolloutUsage(
       const observed = sumUsage(candidates.map(candidate => candidate.usage));
       const exactlyCovered = coreFields.every(key => sample.total![key] !== null && sample.total![key] === observed[key]);
       if (exactlyCovered || (!candidates.length && sample.fresh)) {
-        const span = { ...common, identity: identity && "span:" + identity, cumulative: true, from_ts: sample.turnStart, usage: sample.total };
+        const span = { ...common, identity: identity && "span:" + identity, cumulative: true, usage: sample.total };
         append(reconcileSpan(sample.total, candidates, span, note));
       } else {
         // A last record remains usable even if an initial cumulative baseline is missing.
