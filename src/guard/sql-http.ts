@@ -56,20 +56,23 @@ function hasExplicitHost(bin: string | undefined, args: string[]): boolean {
   return false;
 }
 
-function productionHost(call: ShellInvocation, prodHosts: string[]) {
-  const {prefix: {bin, args}, words, inheritedDbSettings} = call;
-  const hosts: string[] = [];
-  const dynamic = words.some(word => word.hasExpansion);
-  const explicit = hasExplicitHost(bin, args) && !dynamic &&
+function clientConnectionSettings(bin: string, settings: string[]): string[] {
+  const prefix = bin === "psql" ? /^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=/ :
+    bin === "mysql" ? /^MYSQL_HOST=/ : bin === "clickhouse-client" ? /^CLICKHOUSE_HOST=/ : null;
+  return prefix ? settings.filter(setting => prefix.test(setting)) : [];
+}
+
+function productionHost(call: ShellInvocation, prodHosts: string[], settings: string[], fileInput: boolean) {
+  const {prefix: {bin, args}, words} = call;
+  const explicit = hasExplicitHost(bin, args) && !words.some(word => word.hasExpansion) &&
     !args.some(a => /^(?:--defaults|--login-path)/.test(a));
-  const hostText = (explicit ? args : words.map(w => w.value)).join(" ");
+  // File-backed migrations keep the historical fuse for conflicting or malformed literal selectors.
+  const hostText = (fileInput && !explicit ? words.map(word => word.value) : args).join(" ");
   const literal = hostText.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).toLowerCase();
-  for (const setting of inheritedDbSettings) {
-    if (!explicit || bin === "psql" && setting.startsWith("PGHOSTADDR="))
-      hosts.push(setting.slice(setting.indexOf("=") + 1));
-  }
-  const inherited = hosts.flatMap(normalizeDbHosts);
-  return prodHosts.find(h => literal.includes(h) || inherited.includes(h));
+  const hosts = settings
+    .filter(setting => !explicit || setting.startsWith("PGHOSTADDR="))
+    .flatMap(setting => normalizeDbHosts(setting.slice(setting.indexOf("=") + 1)));
+  return prodHosts.find(h => literal.includes(h) || hosts.includes(h));
 }
 
 function literalCurlRead(argv: string[]) {
@@ -130,28 +133,31 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
   for (const call of commands) {
     const {prefix: {bin, args, dirs}, words, raw, redirs, stdin} = call;
     if (!bin || !sqlClients.has(bin) && !httpClients.has(bin)) continue;
-    const host = productionHost(call, hosts);
-    const dynamic = words.some(word => word.hasExpansion);
+    const isHttp = httpClients.has(bin);
+    const settings = clientConnectionSettings(bin, call.inheritedDbSettings);
+    const argText = args.join(" ");
+    const fileInput = !isHttp && (args.some(arg => /^(?:--(?:file|queries-file)(?:=|$)|-[Xq1]*f)/.test(arg)) ||
+      bin === "psql" && args.some(arg => /^-[^-cdfhLopPUv]*f/.test(arg)) ||
+      /\\i\b|\.read\s|\bsource\s/i.test(argText) ||
+      redirs.some(r => r.op === Redir.RdrIn || r.op === Redir.RdrInOut || r.op === Redir.DplIn));
+    const host = productionHost(call, hosts, settings, fileInput);
+    const dynamic = words.slice(words.length - args.length).some(word => word.hasExpansion) ||
+      settings.some(setting => /[$`]/.test(setting));
     if (call.prefix.ambiguous) return "物理保险丝：无法确定 prod 数据库写入目标与输入。";
     if (!host) {
-      const unknownConnection = sqlClients.has(bin) && (
-        words.some(word => /^(?:PGSERVICE(?:FILE)?=|--(?:defaults|login-path)|service=)/.test(word.value)) ||
-        call.inheritedDbSettings.some(setting => /^(?:PGSERVICE(?:FILE)?=)|[$`]/.test(setting))
+      const unknownConnection = !isHttp && (
+        args.some(arg => /^(?:--(?:defaults|login-path)|service=)/.test(arg)) ||
+        settings.some(setting => /^(?:PGSERVICE(?:FILE)?=)|[$`]/.test(setting))
       );
-      if (unknownConnection || dynamic && (sqlClients.has(bin) || httpWrite(call)))
+      if (unknownConnection || dynamic && (!isHttp || httpWrite(call)))
         return "物理保险丝：无法确定 prod 数据库写入目标与输入。";
       continue;
     }
-    const argText = args.join(" ");
-    if (httpClients.has(bin)) {
+    if (isHttp) {
       if (dynamic || httpWrite(call) && !literalHttpRead(bin, args))
         return "物理保险丝：检测到向 prod 数据库 (" + host + ") 发送写请求。";
       continue;
     }
-    const fileInput = args.some(arg => /^(?:--(?:file|queries-file)(?:=|$)|-[Xq1]*f)/.test(arg)) ||
-      bin === "psql" && args.some(arg => /^-[^-cdfhLopPUv]*f/.test(arg)) ||
-      /\\i\b|\.read\s|\bsource\s/i.test(argText) ||
-      redirs.some(r => r.op === Redir.RdrIn || r.op === Redir.RdrInOut || r.op === Redir.DplIn);
     const input = staticStdin(call);
     const queryText = argText + "\n" + (typeof input === "string" ? input : "");
     if (/\bselect\b[^;]*\binto\b/i.test(queryText))
@@ -160,7 +166,7 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     if (fileInput || input === null) {
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
       if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
-          !call.inheritedDbSettings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
+          !settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
           call.cwds.every(cwd => cwd && approved!.some(r =>
             migrationMatches(raw, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
       return "物理保险丝：连接 prod 数据库 (" + host + ") 且 SQL 来自文件或标准输入，请先批准对应 Runbook。";

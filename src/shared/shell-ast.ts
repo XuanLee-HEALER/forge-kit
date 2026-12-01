@@ -20,13 +20,17 @@ function sameMap<T>(left: ReadonlyMap<string, T>, right: ReadonlyMap<string, T>)
   return left === right || left.size === right.size && [...left].every(([key, value]) => right.get(key) === value);
 }
 
+function sameContext(state: Context, other: Context): boolean {
+  return state === other || state.cwd === other.cwd && state.previousCwd === other.previousCwd &&
+    state.lastpipe === other.lastpipe && sameMap(state.db, other.db) && sameMap(state.functions, other.functions) &&
+    (state.localDb === other.localDb || state.localDb?.size === other.localDb?.size &&
+      !!state.localDb && [...state.localDb].every(key => other.localDb?.has(key)));
+}
+
 function union(...values: Context[][]): Context[] {
   const unique: Context[] = [];
   for (const state of new Set(values.flat())) {
-    if (!unique.some(other => state.cwd === other.cwd && state.previousCwd === other.previousCwd &&
-      state.lastpipe === other.lastpipe && sameMap(state.db, other.db) && sameMap(state.functions, other.functions) &&
-      (state.localDb === other.localDb || state.localDb?.size === other.localDb?.size &&
-        !!state.localDb && [...state.localDb].every(key => other.localDb?.has(key))))) unique.push(state);
+    if (!unique.some(other => sameContext(state, other))) unique.push(state);
   }
   return unique;
 }
@@ -373,21 +377,49 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
         }
         case "ForClause":
         case "WhileClause": {
-          const loopWords = node.type === "ForClause" ? expansions(node.loop) : [];
+          const loop = node.type === "ForClause" ? node.loop : null;
+          const wordLoop = loop?.type === "WordIter" ? loop : null;
+          const arithmetic = loop?.type === "CStyleLoop" ? loop : null;
+          const initialization = expansions(arithmetic ? arithmetic.init : loop);
+          const conditionExpansions = expansions(arithmetic?.cond);
+          const stepExpansions = expansions(arithmetic?.post);
           const condition = node.type === "WhileClause" ? statements(node.cond) : outcomes;
           const body = statements(node.do);
           const until = node.type === "WhileClause" && node.until;
+          const variable = wordLoop?.name?.value;
+          const finiteItems = wordLoop?.inPos.line && node.type === "ForClause" && !node.select
+            ? wordLoop.items.map(item => shellWord(item, source)) : null;
+          function iterationStart(state: Context, item: string): Context {
+            if (!variable || !dbKeys.includes(variable)) return state;
+            const db = updateDb(state.db, key => key === variable ? item : undefined);
+            return db === state.db ? state : {...state, db};
+          }
           return (state, stdin) => {
-            const before = commands.length;
-            for (const word of loopWords) word(state, stdin);
-            const tested = condition(state, stdin);
-            const end = union(possible(tested), possible(evaluate(body, until ? tested.fail : tested.pass, stdin)));
-            if (end.some(next => next.cwd !== state.cwd)) {
-              // Relative directory changes may repeat an unknown number of times.
-              for (const call of commands.slice(before)) call.cwds = [...new Set([...call.cwds, null])];
-              return {pass: end.map(next => ({...next, cwd: null, previousCwd: null})), fail: [state]};
+            for (const plan of initialization) plan(state, stdin);
+            let exits = [state], heads = [state];
+            if (finiteItems && finiteItems.every(item => !item.hasExpansion)) {
+              for (const item of finiteItems) {
+                heads = possible(evaluate(body, union(heads.map(head => iterationStart(head, item.value))), stdin));
+                exits = union(exits, heads);
+                if (exits.length > maxContexts) throw Error("无法确定所有可达的 shell 循环上下文");
+              }
+            } else {
+              const seen: Context[] = [];
+              while (heads.length) {
+                seen.push(...heads);
+                if (seen.length > maxContexts) throw Error("无法确定所有可达的 shell 循环上下文");
+                for (const plan of conditionExpansions) evaluate(plan, heads, stdin);
+                const tested = evaluate(condition, heads, stdin);
+                const entered = (until ? tested.fail : tested.pass).map(head => iterationStart(head, "${?}"));
+                const continued = possible(evaluate(body, union(entered), stdin));
+                for (const plan of stepExpansions) evaluate(plan, continued, stdin);
+                // A loop may exit through its condition or a branch in its body.
+                exits = union(exits, possible(tested), continued);
+                if (exits.length > maxContexts) throw Error("无法确定所有可达的 shell 循环上下文");
+                heads = continued.filter(head => !seen.some(previous => sameContext(head, previous)));
+              }
             }
-            return {pass: end, fail: [state]};
+            return {pass: exits, fail: exits};
           };
         }
         case "CaseClause": {

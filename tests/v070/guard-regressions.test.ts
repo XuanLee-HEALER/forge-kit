@@ -99,6 +99,49 @@ test("the installed Guard pairs each function call's host with its own input", (
   }
 }), 30_000);
 
+test("SQL connection settings only affect the relevant client", () => withLifecycle(candidate, ({s}) => {
+  configureDatabase(s);
+  const rollback = "<<'QUERY'\nROLLBACK;\nQUERY";
+  const productionDenial = {
+    permissionDecision: "deny",
+    permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
+  };
+  for (const command of [
+    `export MYSQL_HOST=${protectedHost}\npsql ${rollback}`,
+    `PGHOST=${protectedHost} mysql ${rollback}`,
+    `PGSERVICE=unrelated-fixture mysql ${rollback}`,
+    `PGHOST=${protectedHost} curl -X POST https://${ordinaryHost}/fixture`,
+  ]) {
+    expect(inspect(s, s.work, command), command).toBeUndefined();
+  }
+  for (const command of [
+    `PGHOST=${protectedHost} psql ${rollback}`,
+    `MYSQL_HOST=${protectedHost} mysql ${rollback}`,
+    `curl -X POST https://${protectedHost}/fixture`,
+  ]) {
+    expect(inspect(s, s.work, command), command).toMatchObject(productionDenial);
+  }
+}), 30_000);
+
+test("later loop iterations use connection settings left by earlier iterations", () => withLifecycle(candidate, ({s}) => {
+  configureDatabase(s);
+  const loop = (nextHost: string, sql: string) => [
+    `export PGHOST=${ordinaryHost}`,
+    "for pass in first second; do",
+    "  psql <<'QUERY'",
+    sql,
+    "QUERY",
+    `  export PGHOST=${nextHost}`,
+    "done",
+  ].join("\n");
+  expect(inspect(s, s.work, loop(ordinaryHost, "ROLLBACK;"))).toBeUndefined();
+  expect(inspect(s, s.work, loop(protectedHost, "SELECT 1;"))).toBeUndefined();
+  expect(inspect(s, s.work, loop(protectedHost, "ROLLBACK;"))).toMatchObject({
+    permissionDecision: "deny",
+    permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
+  });
+}), 30_000);
+
 test("in-place editor backup paths are checked against frozen files", () => withLifecycle(candidate, f => {
   const repo = f.initRepo("service");
   const task = f.open(repo, "static-editor-guard");
