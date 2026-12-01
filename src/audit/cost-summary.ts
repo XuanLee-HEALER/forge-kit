@@ -9,7 +9,11 @@ const reworkFields = [
 const statuses = ["OPEN", "HANDED_OFF", "CLOSED", "CANCELLED"];
 const archiveStatuses = ["complete", "partial", "no_rollout"];
 const legacyRoles = roles.filter(role => role !== "reviewer");
-export type ReadSummary = Omit<Summary, "by_role" | "usage_entries" | "shared_session" | "overlapping_tasks"> & Partial<Pick<Summary, "usage_entries" | "shared_session" | "overlapping_tasks">> & { by_role: Omit<Summary["by_role"], "reviewer"> & { reviewer?: Usage } };
+type ReadEntry = Omit<Summary["usage_entries"][number], "session_id"> & { session_id?: string };
+export type ReadSummary = Omit<Summary, "by_role" | "usage_entries" | "shared_session" | "overlapping_tasks"> & Partial<Pick<Summary, "shared_session" | "overlapping_tasks">> & {
+  usage_entries?: ReadEntry[];
+  by_role: Omit<Summary["by_role"], "reviewer"> & { reviewer?: Usage };
+};
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -61,16 +65,18 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
         [session.started_at, session.ended_at].every(field => field === null || timestamp(field)) &&
         (session.tool_calls === null || count(session.tool_calls)) && validUsage(session.usage)))
     throw Error("Invalid audit summary");
-  let entries: Summary["usage_entries"] | undefined;
+  let entries: ReadEntry[] | undefined;
   if (value.usage_entries !== undefined) {
     if (!Array.isArray(value.usage_entries)) throw Error("Invalid audit usage entries");
+    const sessions = new Set(value.sessions.map(session => session.session_id));
     entries = value.usage_entries.map(entry => {
       if (!record(entry) || !(entry.key === null || typeof entry.key === "string" && /^[a-f0-9]{64}$/.test(entry.key)) ||
+          (entry.session_id !== undefined && !(typeof entry.session_id === "string" && sessions.has(entry.session_id))) ||
           !(entry.ts === null || timestamp(entry.ts)) || !roles.some(role => role === entry.role) ||
           !stages.some(stage => stage === entry.stage) || !safeString(entry.model) || !validUsage(entry.usage))
         throw Error("Invalid audit usage entry");
       return {key: entry.key, ts: entry.ts, role: entry.role, stage: entry.stage, model: entry.model,
-        usage: projectUsage(entry.usage)} as Summary["usage_entries"][number];
+        ...(entry.session_id !== undefined && { session_id: entry.session_id }), usage: projectUsage(entry.usage)} as ReadEntry;
     });
     const total = sumUsage(entries.map(entry => entry.usage));
     if (tokenFields.some(key => total[key] !== (value.usage as Usage)[key])) throw Error("Audit usage totals disagree");

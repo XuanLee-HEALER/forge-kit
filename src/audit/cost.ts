@@ -116,7 +116,8 @@ function costReport(root: string, task: string | undefined, since: number | unde
   let pricing: ModelsConfig["pricing"];
   try { pricing = loadModelsConfig(root).pricing; }
   catch { warnings.push("The model pricing configuration could not be read."); }
-  const disjoint = task === undefined ? disjointMeasurements(summaries, warnings) : summaries;
+  const overlap = task === undefined ? disjointMeasurements(summaries, warnings) : undefined;
+  const disjoint = overlap ? overlap.summaries : summaries;
   const prices = (disjoint ?? []).map((summary, i) => summary !== summaries[i] && !Object.keys(summary.by_model).length
     && !summaries[i].billing_usage_incomplete ? 0 : estimatedCost(summary, pricing));
   const sum = prices.reduce<number>((total, value) => total + (value ?? 0), 0);
@@ -132,8 +133,10 @@ function costReport(root: string, task: string | undefined, since: number | unde
     };
   }
   const totals = aggregate(disjoint ?? [], summaries);
-  return { ...totals, ...(!disjoint && { usage: null, average_usage: null, by_role: undefined, by_stage: undefined,
-    rework_top: aggregate(summaries).rework_top }), since_at, coverage, estimated_cost, warnings };
+  return { ...totals, ...(!disjoint && { usage: null, average_usage: null, rework_top: aggregate(summaries).rework_top }),
+    ...(!disjoint || overlap?.roleConflict ? { by_role: null, role_shares: null } : {}),
+    ...(!disjoint || overlap?.stageConflict ? { by_stage: null, stage_shares: null } : {}),
+    since_at, coverage, estimated_cost, warnings };
 }
 
 function printCost(report: ReturnType<typeof costReport>) {
@@ -146,7 +149,7 @@ function printCost(report: ReturnType<typeof costReport>) {
   row("estimated_cost", report.estimated_cost);
   row("Coverage", ...Object.keys(report.coverage));
   row("Tasks", ...Object.values(report.coverage));
-  if (report.usage && report.by_role && report.by_stage && report.coverage.readable_summaries) {
+  if (report.usage && report.coverage.readable_summaries) {
     const columns = [...tokenFields, "cache_hit_rate"];
     const counts = (usage: Usage) => [...tokenFields.map(field => usage[field]), percent(usage.cache_hit_rate)];
     row("");
@@ -159,7 +162,8 @@ function printCost(report: ReturnType<typeof costReport>) {
       row("Average denominators", ...tokenFields.map(field => denominators[field]));
     }
     row("");
-    const showBuckets = (label: string, buckets: Record<string, Usage>, shares?: Record<string, number | null>) => {
+    const showBuckets = (label: string, buckets: Record<string, Usage> | null, shares?: Record<string, number | null> | null) => {
+      if (!buckets) { row(label, null); return; }
       row(label, ...columns, ...(shares ? ["total_share"] : []));
       for (const [key, usage] of Object.entries(buckets))
         row(key, ...counts(usage), ...(shares ? [percent(shares[key])] : []));

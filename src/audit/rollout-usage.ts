@@ -319,8 +319,10 @@ export function rolloutUsage(
         const span = { ...common, identity: identity && "span:" + identity, cumulative: true, usage: sample.total };
         append(reconcileSpan(sample.total, candidates, span, note));
       } else {
-        // A last record remains usable even if an initial cumulative baseline is missing.
-        append(pending.length ? pending : candidates);
+        // Keep independently identifiable requests even without a reliable cumulative baseline.
+        // An anonymous last record can repeat an already observed request.
+        const distinct = (sample.id !== null || sample.ordinal !== null) && pending.every(entry => entry.identity);
+        append(!pending.length || distinct ? candidates : pending);
         note("Missing cumulative token baseline");
       }
     }

@@ -415,7 +415,13 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
   for (const { id, files } of selected) {
     const child = files.some(file => file.parent || file.subagent);
     const started = files.map(file => file.started).filter((value): value is string => !!value).sort()[0];
-    if (child && (foreign.has(id) || started && !inWindow(started))) continue;
+    if (child && foreign.has(id)) continue;
+    if (child && !started) {
+      note(`Child session start is missing: ${redactAuditText(id)}`);
+      usage_incomplete = true;
+      continue;
+    }
+    if (child && !inWindow(started)) continue;
     const explicitRoles = files.flatMap(file => file.roles).map(roleBucket).filter(role => role !== null);
     const observed = [...explicitRoles, ...(rolesBySession.get(id) ?? [])];
     const conflicting = new Set(observed);
@@ -432,7 +438,6 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     if (!records.length) continue;
     const time = sessionTime(records, note);
     const startedAt = started ?? time.started_at;
-    if (child && !inWindow(startedAt)) continue;
     const usage = rolloutUsage(records, id, role, (message) => {
       note(message);
       if (message !== "Actual model is missing for usage") usage_incomplete = true;

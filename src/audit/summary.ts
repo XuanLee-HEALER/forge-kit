@@ -56,7 +56,7 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     // Retain only accounting fields. A task sharing this root may be archived later.
     usage_entries: increments.map((inc, i) => ({
       key: inc.identity ? createHash("sha256").update(JSON.stringify([inc.session_id, inc.identity])).digest("hex") : null,
-      ts: inc.ts, role: roleKeys[i], stage: stageKeys[i], model: modelKeys[i], usage: inc.usage,
+      session_id: inc.session_id, ts: inc.ts, role: roleKeys[i], stage: stageKeys[i], model: modelKeys[i], usage: inc.usage,
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
     sessions: rollout.sessions.map(item => ({
