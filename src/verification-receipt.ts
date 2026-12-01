@@ -18,3 +18,9 @@ export function completedVerificationStages(results: unknown, stages: string[]):
   return stages.length > 0 && Array.isArray(results) && results.length === stages.length &&
     stages.every((stage, index) => results[index]?.stage === stage && results[index]?.exit_code === 0);
 }
+
+export function fullVerificationStatus(status: string, meta: FullVerificationMeta, stages: string[], policy: string | undefined) {
+  const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
+  if (status === "fail" && (matchesPolicy || (meta.startup_failure && !meta.policy_sha256))) return "fail";
+  if (status === "pass" && matchesPolicy && completedVerificationStages(meta.stages, stages)) return "pass";
+}

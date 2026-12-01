@@ -1,7 +1,8 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { stringify } from "yaml";
 import { executorFixture } from "./helpers/executor";
 
 const f = executorFixture("0.5");
@@ -42,13 +43,21 @@ function rejected(argv: string[]) {
   expect(ready()).toEqual(before);
 }
 function checks(id = task) {
-  for (const kind of ["lint", "test"] as const)
-    f.ledger.recordEvidence({ task_id: id, repo: "service", branch: "feature", sha: head,
-      kind, source: "tool", status: "pass", summary: `Fixture ${kind} passed` });
+  const result = f.cli("verify", ["--task", id, "--repo", "service", "--cwd", f.repo]);
+  expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+    ok: true, task_id: id, head, results: [{stage: "check", exit_code: 0}],
+  });
 }
 beforeEach(() => {
   // The fixture's first commit is an ancestor outside this task's scope.
   ok("cancel", "task", "--reason", "Use a later task baseline");
+  writeFileSync(join(f.repo, "project.test.ts"), `
+import {expect, test} from "bun:test";
+test("revision text is present", async () => expect((await Bun.file("code.txt").text()).trim()).not.toBe(""));
+`);
+  f.git("add", "--", "project.test.ts");
+  f.git("commit", "-qm", "add project verification");
   base = change("task baseline");
   head = change("first revision");
   ok("open", "--id", task, "--title", task, "--repo", "service", "--branch", "feature",
@@ -58,6 +67,12 @@ beforeEach(() => {
   writeFileSync(join(specs, "scope.md"), "Check the observable change.\n");
   ok("freeze", task);
   const models = join(f.root, ".workbench/models.toml");
+  copyFileSync(join(import.meta.dir, "../templates/ship-policy.yaml"), join(f.root, ".workbench/ship-policy.yaml"));
+  appendFileSync(join(f.root, ".workbench/workbench.yaml"), stringify({extensions: {
+    actions: {check: {purpose: "verify", argv: ["bun", "test", "./project.test.ts"]}},
+    stages: {check: {action: "check"}},
+    verification: {stages: ["check"]},
+  }}));
   writeFileSync(models, [
     '[tiers.deep]', 'model = "fixture-deep"', 'effort = "high"',
     '[tiers.standard]', 'model = "fixture-standard"', 'effort = "low"',

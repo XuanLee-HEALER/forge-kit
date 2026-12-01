@@ -151,7 +151,21 @@ describe("forge CLI: init / add-repo / sync / doctor", () => {
     expect(check.stdout.toString()+check.stderr.toString()).toMatch(/attached checkout/);
     const doc = doctorWorkbench(res.root);
     expect(doc.ok).toBe(true);
-    expect(doc.issues.length).toBe(0);
+    expect(doc.issues).toEqual(["existing-placeholder", "backend"].map(repo => ({
+      level: "warn", check: "verification",
+      message: expect.stringContaining(`No verification stages configured for repository "${repo}"`),
+    })));
+    const config = join(res.root, ".workbench/workbench.yaml");
+    writeFileSync(config, readFileSync(config, "utf8") + `
+extensions:
+  verification: {stages: [project]}
+  stages: {project: {action: project}}
+  actions:
+    project: {purpose: verify, argv: [bun, -e, "console.log('project check')"]}
+`);
+    const configured = doctorWorkbench(res.root);
+    expect(configured.ok).toBe(true);
+    expect(configured.issues).toEqual([]);
   });
 
   test("retired domain skills are absent from clean installs and CLI help", () => {
@@ -365,7 +379,7 @@ describe("forge CLI: init / add-repo / sync / doctor", () => {
     const legal = {
       actions,
       stages,
-      verification: { stages: ["verify", "check"] },
+      verification: { stages: ["check"] },
       delivery: { stages: ["ship", "roll"] },
     };
     function configure(extensions: object) {

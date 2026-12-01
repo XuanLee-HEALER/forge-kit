@@ -417,6 +417,47 @@ test("T07 full verification has a separate cache for forced isolation and closes
   } finally { f.s.cleanup(); }
 }, 20_000);
 
+test("T07 worktree verification reruns after forced isolation fails and restores close eligibility", () => {
+  const f = verificationFixture();
+  try {
+    const repo = f.repo("service");
+    writeFileSync(join(repo, "package-lock.json"), "{}");
+    f.git(repo, "add", "--", "package-lock.json");
+    f.git(repo, "commit", "-m", "pin non-Bun dependencies");
+    const task = f.open("service", "recover-worktree", {review: true});
+    mkdirSync(join(task.dir, "node_modules"));
+    writeFileSync(join(task.dir, "node_modules/local.txt"), "prepared by operator");
+    passed(f.verify(task));
+    const before = f.evidence(task.id).at(-1);
+    expect(before).toMatchObject({kind: "verify", source: "tool", status: "pass", sha: task.head,
+      meta: {environment: "worktree", freeze_seq: task.freeze}});
+
+    failed(f.verify(task, "--isolated"), /dependency installation[\s\S]*worktree/i);
+    const failure = f.evidence(task.id).at(-1);
+    expect(failure).toMatchObject({kind: "verify", source: "tool", status: "fail", sha: task.head,
+      meta: {environment: "isolated", freeze_seq: task.freeze, startup_failure: true, failed_phase: "dependency installation"}});
+    expect(f.events().map(row => [row.environment, row.stage])).toEqual([
+      ["worktree", "first"], ["worktree", "second"],
+    ]);
+    const blocked = f.close(task.id);
+    failed(blocked, /latest verify failed/);
+    expect(f.ledger("status", "--task", task.id, "--json").task.status).toBe("OPEN");
+
+    expect(passed(f.verify(task)).reused).not.toBe(true);
+    expect(f.events().slice(2).map(row => [row.environment, row.stage, row.dependency])).toEqual([
+      ["worktree", "first", "prepared by operator"], ["worktree", "second", "prepared by operator"],
+    ]);
+    const records = f.evidence(task.id);
+    expect(records).toEqual(expect.arrayContaining([before, failure]));
+    expect(records.at(-1)).toMatchObject({kind: "verify", source: "tool", status: "pass", sha: task.head,
+      meta: {environment: "worktree", freeze_seq: task.freeze, policy_sha256: before.meta.policy_sha256,
+        reuse_key: before.meta.reuse_key}});
+    expect(records.at(-1).seq).toBeGreaterThan(failure.seq);
+    passed(f.close(task.id));
+    expect(f.ledger("status", "--task", task.id, "--json").task.status).toBe("CLOSED");
+  } finally { f.s.cleanup(); }
+}, 20_000);
+
 for (const [change, selection] of [
   ["environment", {environment: "isolated", stages: ["first", "second"]}],
   ["sequence", {stages: ["second", "first"]}],
@@ -539,14 +580,15 @@ test("T04 rejects preflight tree, revision, branch and freeze drift before dispa
   } finally { f.s.cleanup(); }
 }, 20_000);
 
-for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy", "gitlink"] as const) {
+for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy", "gitlink", "deinitialized gitlink"] as const) {
   test("T04 rejects changes during execution to " + mutation, () => {
     const f = verificationFixture();
     try {
       const repo = f.repo("service");
       let moduleHead: string | undefined;
       let moduleNext: string | undefined;
-      if (mutation === "gitlink") {
+      const needsSubmodule = mutation === "gitlink" || mutation === "deinitialized gitlink";
+      if (needsSubmodule) {
         const source = join(f.s.root, "module-src");
         mkdirSync(source);
         f.git(source, "init", "-b", "main");
@@ -557,10 +599,11 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         f.git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "next");
         moduleNext = f.git(source, "rev-parse", "HEAD");
       }
-      const task = f.open("service", "integrity", {lock: true, initializeSubmodules: mutation === "gitlink"});
-      if (mutation === "gitlink") {
+      const deinitializes = mutation === "deinitialized gitlink";
+      const task = f.open("service", "integrity", {lock: !deinitializes, initializeSubmodules: needsSubmodule, review: deinitializes});
+      if (needsSubmodule) {
         f.git(join(task.dir, "module"), "fetch", "origin", "main");
-        expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleHead);
+        expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleHead!);
       }
       const tracked = join(task.dir, "marker.txt");
       const untracked = join(task.dir, "untracked.txt");
@@ -573,6 +616,8 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
           ...f.config, extensions: {actions: f.actions, stages: f.stages, verification: {stages: ["second", "first"]}},
         }))});`,
         gitlink: `run(["git", "-C", "module", "switch", "--detach", ${JSON.stringify(moduleNext)}]);`,
+        "deinitialized gitlink": `if (process.env.FORGE_ACTIVE_STAGE === "first")
+          run(["git", "submodule", "deinit", "--force", "--", "module"]);`,
       }[mutation];
       const seen = join(f.s.root, "mutation-completed");
       writeFileSync(f.behavior, `
@@ -583,12 +628,16 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         ${script}
         await Bun.write(${JSON.stringify(seen)}, "performed");
       `);
-      failed(f.verify(task, "--fixture-env", "FORGE_FIXTURE_INPUT=" + f.fixture),
-        /changed|uncommitted|drift|invalid|frozen/i);
+      const verification = f.verify(task, "--fixture-env", "FORGE_FIXTURE_INPUT=" + f.fixture);
       expect(readFileSync(seen, "utf8")).toBe("performed");
       expect(f.events().length).toBeGreaterThan(0);
       for (const row of f.events()) expect(existsSync(row.copy)).toBe(false);
-      expect(f.evidence(task.id).filter((r: {status: string}) => r.status === "pass")).toEqual([]);
+      if (deinitializes) {
+        expect(f.git(task.dir, "status", "--porcelain")).toBe("");
+        expect(existsSync(join(task.dir, "module/.git"))).toBe(false);
+      }
+      failed(verification, deinitializes ? /gitlink|submodule/i : /changed|uncommitted|drift|invalid|frozen/i);
+      expect(f.evidence(task.id).filter((r: {kind: string; status: string}) => r.kind === "verify" && r.status === "pass")).toEqual([]);
       switch (mutation) {
         case "tracked":
           expect(readFileSync(tracked, "utf8")).toBe("modified");
@@ -609,7 +658,10 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
           expect(parse(readFileSync(f.configFile, "utf8")).extensions.verification.stages).toEqual(["second", "first"]);
           break;
         case "gitlink":
-          expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleNext);
+          expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleNext!);
+          break;
+        case "deinitialized gitlink":
+          f.expectUnready(task.id);
           break;
       }
       if (mutation === "tracked" || mutation === "untracked") {

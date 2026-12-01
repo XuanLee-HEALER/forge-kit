@@ -1,12 +1,23 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { localPath } from "./instance";
-import type { GitRunResult } from "./git";
+import { isOid, runGit, type GitRunResult } from "./git";
+import { getCanonicalGitCommonDir, getGitTopLevel } from "./shared/git-cmd";
 
-type IsolatedGit = (cwd: string, args: string[]) => GitRunResult;
+type Git = (cwd: string, args: string[]) => GitRunResult;
+
+function* treeGitlinks(checkout: string, revision: string, git: Git) {
+  const tree = git(checkout, ["ls-tree", "-r", "-z", revision]);
+  if (tree.code) throw Error("Cannot enumerate gitlinks at " + revision);
+  for (const entry of tree.stdout.split("\0")) {
+    const link = /^160000 commit ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    if (link) yield { oid: link[1], path: link[2] };
+  }
+}
 
 // Fetch the commit and its tree from the supplied local object store. This
 // intentionally gives the verifier no other refs, remotes or commit history.
-export function checkoutLocalRevision(source: string, target: string, oid: string, git: IsolatedGit) {
+export function checkoutLocalRevision(source: string, target: string, oid: string, git: Git) {
   const format = oid.length === 64 ? ["--object-format=sha256"] : [];
   const init = git(target, ["init", "--quiet", "--template=", ...format]);
   if (init.code) throw Error("Cannot initialize isolated checkout: " + init.stderr);
@@ -18,13 +29,8 @@ export function checkoutLocalRevision(source: string, target: string, oid: strin
 
 // The committed tree supplies paths and OIDs. A locally initialized worktree
 // supplies objects, never its mutable files or the URL in .gitmodules.
-export function materializeGitlinks(source: string, checkout: string, revision: string, git: IsolatedGit) {
-  const tree = git(checkout, ["ls-tree", "-r", "-z", revision]);
-  if (tree.code) throw Error("Cannot enumerate gitlinks at " + revision);
-  for (const entry of tree.stdout.split("\0")) {
-    const link = /^160000 commit ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
-    if (!link) continue;
-    const [, oid, path] = link;
+export function materializeGitlinks(source: string, checkout: string, revision: string, git: Git) {
+  for (const { oid, path } of treeGitlinks(checkout, revision, git)) {
     const from = localPath(source, path);
     const target = localPath(checkout, path);
     const top = git(from, ["rev-parse", "--show-toplevel"]);
@@ -32,5 +38,45 @@ export function materializeGitlinks(source: string, checkout: string, revision: 
       throw Error("Missing local gitlink checkout for " + path + " at " + oid);
     checkoutLocalRevision(from, target, oid, git);
     materializeGitlinks(from, target, oid, git);
+  }
+}
+
+function gitlinkIdentity(dir: string, path: string): string | null {
+  if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return null;
+  const top = getGitTopLevel(dir);
+  const common = getCanonicalGitCommonDir(dir);
+  const revision = runGit(dir, ["rev-parse", "--absolute-git-dir", "HEAD"]);
+  const output = revision.stdout.replace(/\n$/, "");
+  const separator = output.lastIndexOf("\n");
+  const head = output.slice(separator + 1);
+  if (top !== realpathSync(dir) || !common || revision.code || separator < 1 || !isOid(head))
+    throw Error("Cannot identify worktree checkout of submodule: " + path);
+  const gitDir = realpathSync(output.slice(0, separator));
+  const repository = statSync(common);
+  return JSON.stringify([gitDir, common, repository.dev, repository.ino, head]);
+}
+
+type WorktreeGitlink = { path: string; identity: string | null };
+
+export function snapshotWorktreeGitlinks(checkout: string, revision: string): WorktreeGitlink[] {
+  const snapshot: WorktreeGitlink[] = [];
+  function visit(dir: string, head: string, prefix: string) {
+    for (const { oid, path } of treeGitlinks(dir, head, runGit)) {
+      const nested = localPath(dir, path);
+      const fullPath = join(prefix, path);
+      const identity = gitlinkIdentity(nested, fullPath);
+      snapshot.push({ path: fullPath, identity });
+      if (identity !== null) visit(nested, oid, fullPath);
+    }
+  }
+  visit(checkout, revision, "");
+  return snapshot;
+}
+
+// Git status can report a clean parent after a submodule was deinitialized.
+export function recheckWorktreeGitlinks(checkout: string, snapshot: WorktreeGitlink[]) {
+  for (const { path, identity } of snapshot) {
+    if (gitlinkIdentity(localPath(checkout, path), path) !== identity)
+      throw Error("Verification changed the worktree checkout submodule state: " + path);
   }
 }

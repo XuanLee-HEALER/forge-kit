@@ -124,7 +124,7 @@ export class VerificationLog {
     }
   }
 
-  finish(failed: boolean, keepOutput = false) {
+  finish(failed: boolean) {
     const hash = createHash("sha256");
     let tail = Buffer.alloc(0);
     this.read(0, chunk => {
@@ -134,10 +134,9 @@ export class VerificationLog {
     const result = { output_sha256: hash.digest("hex"), ...(failed && {
       output_excerpt: [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n") || "Verification failed without output", log_path: this.path + ".log",
     }) };
-    const path = this.path + (failed ? ".log" : ".passed.log");
-    if (failed || keepOutput) renameSync(this.active, path);
+    if (failed) renameSync(this.active, this.path + ".log");
     this.dispose();
-    return keepOutput ? {...result, log_path: path} : result;
+    return result;
   }
 
   dispose() {

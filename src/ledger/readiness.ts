@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { canonicalRepoPath } from "../config";
 import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
-import { completedVerificationStages, currentVerificationMeta, type FullVerificationMeta } from "../verification-receipt";
+import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
 import type { TaskReader } from "./queries";
 import { deploymentStages } from "./release-inspection";
@@ -155,12 +155,10 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
           evidenceSource(p, ev.actor) === "tool" && ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)) {
         const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
         if (meta) {
-          const policy = expectedPolicy(meta.environment);
-          const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
-          if (p.status === "fail" && (matchesPolicy || (meta.startup_failure && !meta.policy_sha256)))
+          const status = fullVerificationStatus(p.status, meta, verification?.stages ?? [], expectedPolicy(meta.environment));
+          if (status === "fail")
             evidence.checks.set("verify", "fail");
-          if (p.status === "pass" && matchesPolicy && ev.branch && attachments.length === 1 &&
-              ev.branch === attachments[0].branch && completedVerificationStages(meta.stages, verification!.stages))
+          if (status === "pass" && ev.branch && attachments.length === 1 && ev.branch === attachments[0].branch)
             evidence.checks.set("verify", "pass");
         }
       }

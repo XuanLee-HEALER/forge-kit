@@ -280,15 +280,24 @@ test("verification materializes nested fixed gitlinks locally and stops before s
   expect(pass.exitCode, pass.stderr.toString() + pass.stdout.toString()).toBe(0);
   const first = readFileSync(log, "utf8");
   expect(JSON.parse(first)).toEqual([base, nested, "nested content"]);
-  f.git("-C", "vendor", "submodule", "deinit", "--force", "--", "leaf");
   // The probe references only the parent for policy preflight. It still needs
   // both nested gitlinks materialized in order to observe their revisions.
   cfg.extensions.actions.probe = {purpose: "verify", argv: ["bun", "-e", script]};
   writeFileSync(cfgFile, stringify(cfg));
+  const primed = f.cli("verify", []);
+  expect(primed.exitCode, primed.stderr.toString() + primed.stdout.toString()).toBe(0);
+  const prior = readFileSync(log, "utf8");
+  expect(prior).toBe(first + first);
+  const reused = f.cli("verify", []);
+  expect(reused.exitCode, reused.stderr.toString() + reused.stdout.toString()).toBe(0);
+  expect(JSON.parse(reused.stdout.toString())).toMatchObject({reused: true});
+  expect(readFileSync(log, "utf8")).toBe(prior);
+
+  f.git("-C", "vendor", "submodule", "deinit", "--force", "--", "leaf");
   const missing = f.cli("verify", []);
   expect(missing.exitCode).not.toBe(0);
   expect(missing.stderr.toString() + missing.stdout.toString()).toContain("Missing local gitlink checkout");
-  expect(readFileSync(log, "utf8")).toBe(first);
+  expect(readFileSync(log, "utf8")).toBe(prior);
   expect(f.evidence().at(-1)).toMatchObject({kind:"verify",status:"fail",meta:{failed_phase:"gitlink preparation"}});
 }, 30_000);
 
