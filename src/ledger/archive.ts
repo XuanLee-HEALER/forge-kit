@@ -46,7 +46,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
         // Verify against LIVE git branch HEAD when the repo exists on disk so unrecorded commits
         // cannot let closeTask succeed using stale earlier evidence!
         let effectiveSha = r.head_sha;
-        const { dir: candidateDir } = resolveTaskCheckout(ledger.workbenchRoot, r, true);
+        const { dir: candidateDir, registered } = resolveTaskCheckout(ledger.workbenchRoot, r, true);
         if (existsSync(candidateDir)) {
           const liveRes = runGit(
             candidateDir,
@@ -99,6 +99,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
           repo: r.repo,
           branch: r.branch,
           head_sha: effectiveSha,
+          checkoutDir: registered ? candidateDir : undefined,
           checkEndpoint: true,
         }, true);
         if (!check.ready) allMissing.push(...check.missing);

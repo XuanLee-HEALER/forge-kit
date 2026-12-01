@@ -106,7 +106,7 @@ test("T02 discovery, invocation and repeated sync preserve one effective skill",
   expect(decision.some(reply => reply.code === 2 || /"permissionDecision"\s*:\s*"deny"/.test(reply.text))).toBe(true);
 }, 90_000);
 
-test("instance run dispatches built-ins by stage source even with same-name private actions", () => {
+test("instance run requires declared verify stages and protects the core ship stage", () => {
   s.fresh();
   const actions = Object.fromEntries(["verify", "ship"].map(id => [id, {
     purpose: "diagnose", argv: ["bun", "-e", "await Bun.write('" + id + "-ran', 'yes')"],
@@ -115,8 +115,9 @@ test("instance run dispatches built-ins by stage source even with same-name priv
   const direct = s.run([s.forge, "verify"]);
   const builtin = s.run([s.forge, "instance", "run", "verify"]);
   expect(builtin.code).not.toBe(0);
-  expect(builtin.err).toBe(direct.err);
-  expect(() => runInstanceStage(s.work, "verify")).toThrow("isolated core verification");
+  expect(direct.code).not.toBe(0);
+  expect(builtin.err).toContain("Unknown stage verify");
+  expect(() => runInstanceStage(s.work, "verify")).toThrow("Unknown stage verify");
   expect(() => runInstanceStage(s.work, "ship")).toThrow("authorized forge ship");
   const ship = s.run([s.forge, "instance", "run", "ship"]);
   expect(ship.code).not.toBe(0);
@@ -338,7 +339,7 @@ test("self-hosted root task routes commit, review and isolated verification evid
   for (const reply of hook) expect(reply.code, reply.text).toBe(0);
   const commits = JSON.parse(ledger("query", "--q", "commit", "--repo", ".", "--json")).events;
   expect(commits).toContainEqual(expect.objectContaining({task_id: "root-task", repo: ".", branch: "root-task", sha: head}));
-  const verified = JSON.parse(s.ok([s.forge, "verify", "--task", "root-task", "--repo", ".", "--kind", "test",
+  const verified = JSON.parse(s.ok([s.forge, "verify", "--task", "root-task", "--repo", ".", "--isolated", "--kind", "test",
     "--", "bun", "test", "./root.test.ts"], linked));
   expect(verified).toMatchObject({ok: true, task_id: "root-task", head, results: [{kind: "test", exit_code: 0}]});
   const report = s.privateFile(".workbench/runs/root-task/quality.md", "Reviewed the linked checkout and its root test.\n");

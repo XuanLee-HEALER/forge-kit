@@ -105,7 +105,7 @@ try {
   ledger("record", task, "--kind", "manual", "--status", "pass", "--summary", "Operator approved the next revision",
     "--repo", "forge-kit", "--branch", "fixture", "--sha", next);
   const build = s.run([s.forge, "verify", "--task", task, "--cwd", repo, ...(cache ? ["--offline"] : []),
-    "--kind", "build", "--", "bun", "run", "build"]);
+    "--isolated", "--kind", "build", "--", "bun", "run", "build"]);
   assert.equal(build.code, 0, build.out + build.err);
   assert.equal(JSON.parse(build.out).head, next);
   const close = s.run([s.forge, "ledger", "close", task]);

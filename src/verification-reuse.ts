@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 
-// Project-local runners are fixed by the candidate tree and lockfile. Include
-// the external runners used by the built-in language checks in the receipt.
+// Stage executables are bound by the policy. Git and Bun also prepare the checkout.
 export function verificationReuseKey(policy: string, offline: boolean, fixtures: Record<string, string>) {
-  const commands = [process.execPath, "git", "go", "cargo", "rustc", "python3", "pytest", "make", "hurl"];
+  const commands = [process.execPath, "git"];
   const tools = commands.map(command => {
-    const path = Bun.which(command);
+    const path = Bun.which(command, { PATH: process.env.PATH });
     const stat = path && statSync(path, {throwIfNoEntry: false});
     return stat ? [path, stat.size, stat.mtimeMs] : [command, null];
   });

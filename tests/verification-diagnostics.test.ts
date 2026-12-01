@@ -60,7 +60,7 @@ test("Git preparation keeps the tool diagnostic in the failure log after cleanup
   mkdirSync(bin);
   const git = Bun.which("git")!;
   writeFileSync(join(bin, "git"), '#!/bin/sh\ncase " $* " in *" core.hooksPath=/dev/null ls-tree "*) echo "git object diagnostic TOKEN=synthetic" >&2; exit 2;; esac\nexec "' + git + '" "$@"\n', {mode: 0o755});
-  const r = f.cli("verify", ["--kind", "test", "--", "bun", "test"], {PATH: bin + ":" + process.env.PATH});
+  const r = f.cli("verify", ["--isolated", "--kind", "test", "--", "bun", "test"], {PATH: bin + ":" + process.env.PATH});
   expect(r.exitCode).toBe(1);
   const meta = f.evidence().at(-1).meta;
   expect(meta.output_excerpt).toContain("git object diagnostic TOKEN=***");

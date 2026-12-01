@@ -1,4 +1,4 @@
-import { isPytestInfoSwitch } from "./lang-check";
+import { isPytestInfoSwitch } from "./verification-test-summary";
 import { hasNonExecutingGoFlags } from "./shared/go";
 import { hasNonExecutingTscFlags, tscTargets } from "./shared/tsc";
 import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
@@ -123,10 +123,6 @@ export function isVerificationCommand(kind: VerificationKind, argv: string[], di
   if (kind === "test" && ["pytest","vitest","jest"].includes(bin) && !testInputsInCheckout(bin,args,dir)) return false;
   if (bin === "pytest" && args.some(isPytestInfoSwitch)) return false;
   if (kind === "hurl") return bin === "hurl" && hurlInputs(args, dir, head);
-  if (bin === "lang-check") {
-    const required = kind === "lint" ? "static" : kind === "test" ? "dynamic" : null;
-    return required && (args.join(" ") === "--mode " + required || args.join(" ") === "--mode=" + required);
-  }
   if (bin === "go")
     return (
       cmd === { lint: "vet", test: "test", build: "build" }[kind] &&

@@ -1,9 +1,10 @@
 import { beforeEach, afterEach, expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Ledger } from "../../src/ledger";
 import { runGit } from "../../src/git";
+import { parse, stringify } from "yaml";
 import { isolateHome } from "./hermetic";
 export let root: string, ledger: Ledger;
 let bin: string, savedPath: string;
@@ -134,9 +135,21 @@ export function verifyFeature(f: Feature, { review = true }: { review?: boolean 
     writeFileSync(join(spec,"scope.md"),"The local release fixture changes the feature branch. Existing baseline tests cover arithmetic; verify target and review receipt.");
     ledger.freezeSpec({task_id:f.task});
   }
-  const target = ["--task", f.task, "--cwd", f.wt];
-  cli("verify",[...target,"--kind","lint","--","tsc","--noEmit","--allowJs","--checkJs","--skipLibCheck","value.js"]);
-  cli("verify", [...target, "--kind", "test", "--", process.execPath, "test", "./example.test.ts"]);
+  const configFile = join(root, ".workbench/workbench.yaml");
+  for (const name of ["models.toml", "ship-policy.yaml"]) {
+    const target = join(root, ".workbench", name);
+    if (!existsSync(target)) copyFileSync(join(import.meta.dir, "../../templates", name), target);
+  }
+  const config = parse(readFileSync(configFile, "utf8"));
+  const extensions = config.extensions ??= {};
+  extensions.actions = {...extensions.actions,
+    fixtureTypes: {purpose: "verify", argv: ["tsc", "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "value.js"]},
+    fixtureSuite: {purpose: "verify", argv: [process.execPath, "test", "./example.test.ts"]},
+  };
+  extensions.stages = {...extensions.stages, fixtureTypes: {action: "fixtureTypes"}, fixtureSuite: {action: "fixtureSuite"}};
+  extensions.verification = {...extensions.verification, stages: ["fixtureTypes", "fixtureSuite"]};
+  writeFileSync(configFile, stringify(config));
+  cli("verify", ["--task", f.task, "--cwd", f.wt]);
   if (!review) return;
   if (review === "historical") {
     const spec = ledger.getSpecState(f.task);

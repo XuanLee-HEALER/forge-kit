@@ -27,7 +27,9 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
    |---|---|
    | 薄仓卡摘要 | 工程契约、上述五项偏好、分支与 CI 流、禁区和证据路径 |
    | 候选关注域 | 域名、一句话边界、锚定路径、建议先建卡的 1~3 个热区域 |
-   | 实例配置草案 | workbench.yaml 的验证动作及 cwd，ship-policy.yaml 的 forbidden_paths |
+   | 实例配置草案 | workbench.yaml 的验证动作、阶段及各仓阶段列表，ship-policy.yaml 的 forbidden_paths |
+
+   在同一份草案中列出 `extensions.actions` 的实际命令和 `cwd`、`extensions.stages` 的阶段绑定，以及各目标仓 `extensions.verification.repos.<repo>.stages` 的执行顺序。已登记的根仓用 `"."`。多个仓确实共用同一序列时，可用 `extensions.verification.stages` 提供继承值。按仓核对命令及依赖来源，并从项目声明的入口选择阶段。
 
 7. 等操作者删改、合并或暂缓。确认后写入薄仓卡和选定的 1~3 张领域卡，仅应用获准的配置项。暂缓时保留预览。
 

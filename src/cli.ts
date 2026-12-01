@@ -27,8 +27,9 @@ Usage:
   forge instance show <kind> <id> [--json]
   forge instance run <stage-id>
   forge rt <list|status|changes|logs|query|metrics> [--json]
-  forge verify --task <task-id> --cwd <checkout> --mode all   Run the configured verification stages
-  forge ship | ledger | git | guard | ledger-hook | dbcred | cmdfmt | lang-check`);
+  forge verify --task <task-id> [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
+  forge verify --task <task-id> --kind lint|test|build|hurl -- <command> [args...]
+  forge ship | ledger | git | guard | ledger-hook | dbcred | cmdfmt`);
     return;
   }
 
@@ -45,16 +46,7 @@ Usage:
     checkMigration(root);
     const c = resolveInstance(root);
     if (verb === "run" && args.length === 1) {
-      const id = args[0];
-      const stage = c.stages.get(id);
-      if (stage?.source === "core" && stage.id === "verify") {
-        const {verifyCli}=await import("./wb-verify");
-        const result=verifyCli([]);
-        console.log(JSON.stringify(result));
-        process.exitCode=result.ok?0:1;
-      } else {
-        process.exitCode = runInstanceStage(root, id);
-      }
+      process.exitCode = runInstanceStage(root, args[0]);
       return;
     }
     const items = [

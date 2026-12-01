@@ -14,7 +14,7 @@ function configureInstance() {
   return configDir;
 }
 
-test("custom and core stages execute in declaration order against one isolated revision", () => {
+test("configured stages execute in declaration order against one isolated revision", () => {
   const configDir = configureInstance();
   const trace = join(f.root, "trace");
   const step = (id: string) => "import {appendFileSync} from 'node:fs'; appendFileSync(" +
@@ -30,9 +30,11 @@ test("custom and core stages execute in declaration order against one isolated r
   const config = parse(readFileSync(file, "utf8"));
   config.extensions = {
     actions: { first: { argv: ["bun", "-e", step("first")], purpose: "verify" },
+      check: { argv: ["bun", "run", "check"], purpose: "verify" },
+      suite: { argv: ["bun", "run", "test"], purpose: "verify" },
       last: { argv: ["bun", "-e", step("last")], purpose: "verify" } },
-    stages: { before: { action: "first" }, after: { action: "last" } },
-    verification: { stages: ["before", "verify", "after"] },
+    stages: { before: { action: "first" }, compile: {action: "check"}, suite: {action: "suite"}, after: { action: "last" } },
+    verification: { environment: "isolated", stages: ["before", "compile", "suite", "after"] },
   };
   writeFileSync(file, stringify(config));
   const docs = join(configDir, "specs/task");
@@ -62,7 +64,8 @@ test("custom and core stages execute in declaration order against one isolated r
   expect(existsSync(events[0][1])).toBe(false);
   const receipt = f.evidence().at(-1);
   expect(receipt).toMatchObject({ kind: "verify", source: "tool", status: "pass", meta: { mode: "all" } });
-  expect(receipt.meta.stages.map((s: { kind: string }) => s.kind)).toEqual(["verify", "lint", "test", "verify"]);
+  expect(receipt.meta.stages.map((s: { stage: string; exit_code: number }) => [s.stage, s.exit_code]))
+    .toEqual([["before", 0], ["compile", 0], ["suite", 0], ["after", 0]]);
   expect(receipt.meta.stages[0].output_sha256).toBe(new Bun.CryptoHasher("sha256").update("first\n").digest("hex"));
 
   const adapters = join(configDir, "actions");
@@ -73,17 +76,18 @@ test("custom and core stages execute in declaration order against one isolated r
   writeFileSync(join(adapters, "rules.txt"), "fixture input\n");
   config.extensions.actions.first.cwd = "service";
   config.extensions.actions.last = { cwd: ".workbench/actions", argv: ["./check.ts", output], inputs: ["rules.txt"], purpose: "verify" };
-  config.extensions.verification.environment = "fixture-lab";
+  config.extensions.verification.environment = "worktree";
   writeFileSync(file, stringify(config));
   const custom = f.cli("verify", []);
   expect(custom.exitCode, custom.stderr.toString() + custom.stdout.toString()).toBe(0);
   const adapter = JSON.parse(readFileSync(output, "utf8"));
   expect(adapter.cwd).toBe(adapters);
-  expect(adapter.environment).toBe("fixture-lab");
+  expect(adapter.environment).toBe("worktree");
   expect(f.evidence().at(-1)?.meta.environment).toBe(adapter.environment);
   const lastFirst = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row[0] === "first").at(-1);
   expect(lastFirst[1]).toBe(adapter.checkout);
-  expect(existsSync(adapter.checkout)).toBe(false);
+  expect(adapter.checkout).toBe(f.repo);
+  expect(existsSync(adapter.checkout)).toBe(true);
 
   const readiness = () => f.ledger.checkPushReadiness({ task_id: "task", repo: "service", branch: "feature", head_sha: f.git("rev-parse", "HEAD") }).missing;
   for (const file of ["check.ts", "rules.txt"]) {
@@ -130,6 +134,7 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
   writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
   writeFileSync(join(pkg, "index.js"), "export default 17;");
   const archive = join(f.root, "fixture.tgz");
+  const trace = join(f.root, "suite-runs");
   const pack = Bun.spawnSync([process.execPath, "pm", "pack", "--ignore-scripts", "--filename", archive], {cwd: pkg});
   expect(pack.exitCode, pack.stderr.toString()).toBe(0);
   const tarball = readFileSync(archive);
@@ -148,7 +153,8 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
     writeFileSync(join(f.repo, ".gitignore"), "node_modules/");
     writeFileSync(join(f.repo, "cached.test.ts"), [
       'import {test,expect} from "bun:test"; import value from "forge-fixture-parser";',
-      'test("isolated dependency", () => { expect(value).toBe(17); expect(process.env.SYNTHETIC_OPERATOR_TOKEN).toBeUndefined(); expect(process.env.BUN_INSTALL_CACHE_DIR).toBeUndefined(); });',
+      'import {appendFileSync} from "node:fs";',
+      `test("isolated dependency", () => { appendFileSync(${JSON.stringify(trace)}, "run\\n"); expect(value).toBe(17); expect(process.env.SYNTHETIC_OPERATOR_TOKEN).toBeUndefined(); expect(process.env.BUN_INSTALL_CACHE_DIR).toBeUndefined(); });`,
     ].join("\n"));
     const install = Bun.spawn([process.execPath, "install", "--cache-dir", cache, "--ignore-scripts"], {cwd: f.repo, stdout: "ignore", stderr: "pipe"});
     const [code, text] = await Promise.all([install.exited, new Response(install.stderr).text()]);
@@ -159,20 +165,24 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
     mkdirSync(docs, { recursive: true });
     writeFileSync(join(docs, "scope.md"), "Exercise preloaded packages.");
     f.ledger.freezeSpec({ task_id: "task" });
-    const args = ["--kind", "test", "--", "bun", "test"];
+    const args = ["--isolated", "--kind", "test", "--", "bun", "test"];
     const freshCache = join(f.root, "cold-cache");
     const before = fetches;
     const online = await f.cliAsync("verify", args, { BUN_INSTALL_CACHE_DIR: freshCache, SYNTHETIC_OPERATOR_TOKEN: "fixture" });
     expect(online.exitCode, online.stderr + online.stdout).toBe(0);
+    expect(readFileSync(trace, "utf8")).toBe("run\n");
     expect(fetches).toBeGreaterThan(before);
     const after = fetches;
     const empty = await f.cliAsync("verify", ["--offline", ...args], { BUN_INSTALL_CACHE_DIR: join(f.root, "empty-cache") });
     expect(empty.exitCode).not.toBe(0);
     expect(empty.stderr).toContain("Cannot install locked verification dependencies");
+    expect(readFileSync(trace, "utf8")).toBe("run\n");
+    expect(f.evidence().at(-1)).toMatchObject({kind: "test", status: "fail", meta: {stage: "dependency installation"}});
     expect(fetches).toBe(after);
     server.stop(true);
     const offline = f.cli("verify", ["--offline", ...args], { BUN_INSTALL_CACHE_DIR: freshCache });
     expect(offline.exitCode, offline.stderr.toString() + offline.stdout.toString()).toBe(0);
+    expect(readFileSync(trace, "utf8")).toBe("run\nrun\n");
   } finally { server.stop(true); }
 });
 
@@ -261,7 +271,7 @@ test("verification materializes nested fixed gitlinks locally and stops before s
   const cfgFile = join(configDir, "workbench.yaml");
   const cfg = parse(readFileSync(cfgFile, "utf8"));
   cfg.extensions = { actions: { probe: {purpose: "verify", argv:["bun","vendor/leaf/probe.ts"], inputs:["vendor/leaf/value"]} },
-    stages: { probe: {action:"probe"} }, verification: {stages:["probe"]} };
+    stages: { probe: {action:"probe"} }, verification: {environment:"isolated", stages:["probe"]} };
   writeFileSync(cfgFile, stringify(cfg));
   mkdirSync(join(configDir, "specs/task"), {recursive:true});
   writeFileSync(join(configDir, "specs/task/scope.md"), "Read pinned submodule revisions.");
@@ -271,6 +281,10 @@ test("verification materializes nested fixed gitlinks locally and stops before s
   const first = readFileSync(log, "utf8");
   expect(JSON.parse(first)).toEqual([base, nested, "nested content"]);
   f.git("-C", "vendor", "submodule", "deinit", "--force", "--", "leaf");
+  // The probe references only the parent for policy preflight. It still needs
+  // both nested gitlinks materialized in order to observe their revisions.
+  cfg.extensions.actions.probe = {purpose: "verify", argv: ["bun", "-e", script]};
+  writeFileSync(cfgFile, stringify(cfg));
   const missing = f.cli("verify", []);
   expect(missing.exitCode).not.toBe(0);
   expect(missing.stderr.toString() + missing.stdout.toString()).toContain("Missing local gitlink checkout");
@@ -316,7 +330,7 @@ test("check fixture contract",()=>{
   f.git("add","--","fixture.test.ts");
   f.git("commit","-m","Add pinned verification contract");
   f.ledger.freezeSpec({task_id:"task"});
-  const testArgs=["--kind","test","--","bun","test","./fixture.test.ts"];
+  const testArgs=["--isolated","--kind","test","--","bun","test","./fixture.test.ts"];
   const entry="EXAMPLE_TEST_ARCHIVE="+source;
   const result=f.cli("verify",["--fixture-env",entry,...testArgs],{
     EXAMPLE_TEST_ARCHIVE:"untrusted inherited value",UNRELATED_TEST_FILE:source,OPERATOR_CREDENTIAL:"private",
@@ -365,7 +379,7 @@ test("execute Go project checks", () => expect(Bun.spawnSync(["go","test","./...
     ["-n", ["go", "test", "./..."]],
   ] as const) {
     writeFileSync(calls, "");
-    const result = f.cli("verify", ["--kind", "test", "--", ...command],
+    const result = f.cli("verify", ["--isolated", "--kind", "test", "--", ...command],
       {HOME:operator, GOENV:settings, GOFLAGS:flags, PATH:f.root + ":" + process.env.PATH});
     expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
     const log = readFileSync(calls, "utf8").trim().split("\n").map(row => JSON.parse(row));

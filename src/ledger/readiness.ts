@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { canonicalRepoPath } from "../config";
 import { isOid } from "../git";
+import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
+import { completedVerificationStages, currentVerificationMeta, type FullVerificationMeta } from "../verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
 import type { TaskReader } from "./queries";
 import { deploymentStages } from "./release-inspection";
@@ -48,10 +50,12 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
 
   params = {...params, repo:canonicalRepoPath(ledger.workbenchRoot,params.repo)};
   const currentWorkflow = usesV05(ledger, params.task_id);
-  const config = currentWorkflow ? installedInstance(ledger.workbenchRoot) : undefined;
+  const instance = installedInstance(ledger.workbenchRoot);
+  const config = currentWorkflow ? instance : undefined;
+  // Standalone historical ledgers retain their original verification contract.
+  const requireFullVerification = currentWorkflow || instance !== undefined;
+  const verification = instance && resolveVerificationForRepo(instance, params.repo);
   const rolloutStages = currentWorkflow && isRolloutEndpoint(task.endpoint) ? deploymentStages(config, task.endpoint) : [];
-  const customVerification = config && (config.verification.source !== "core" ||
-    config.verification.value.stages.some(id => config.stages.get(id)?.source !== "core"));
   const repoAttachments = ledger.getTaskRepos(params.task_id).filter((r) => r.repo === params.repo);
   const attachments = repoAttachments.filter((r) =>
     params.branch
@@ -60,9 +64,22 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   );
   const registeredTree = attachments.length === 1 ? attachments[0].worktree : undefined;
   const policyCheckout = params.checkoutDir ?? (registeredTree && existsSync(registeredTree) ? registeredTree : undefined);
-  const expectedPolicy = config ? verificationPolicy(ledger.workbenchRoot, params.repo, params.head_sha, config, policyCheckout) : undefined;
+  const policies = new Map<VerificationEnvironment, string | undefined>();
+  function expectedPolicy(environment: string | undefined) {
+    if (!instance || !verification?.stages.length || (environment !== "isolated" && environment !== verification.environment))
+      return undefined;
+    if (!policies.has(environment)) {
+      try {
+        policies.set(environment, verificationPolicy(ledger.workbenchRoot, params.repo, params.head_sha, instance, environment, policyCheckout));
+      } catch {
+        // The current inputs cannot attest a previous receipt.
+        policies.set(environment, undefined);
+      }
+    }
+    return policies.get(environment);
+  }
   const specState = getSpecState(ledger, params.task_id, { delivery: params, closing });
-  if (currentWorkflow && specState.state === "NONE") missing.push("A confirmed frozen specification is required for delivery");
+  if (requireFullVerification && specState.state === "NONE") missing.push("A confirmed frozen specification is required for delivery");
   if (specState.drifted_locked_tests.length) {
     hasExplicitFailure = true;
     missing.push("冻结测试文件发生漂移 (" + specState.drifted_locked_tests.join(", ") + ")，请恢复测试文件或执行 forge ledger amend " + params.task_id + " --scope test_spec --reason <原因> 后重新运行 forge ledger freeze " + params.task_id);
@@ -124,23 +141,28 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
         source?: EvidenceSource;
         kind?: string;
         status?: string;
-        meta?: {
+        meta?: FullVerificationMeta & {
           stage_receipts?: { stage: string; state: string; endpoint: string; versions: { repo: string; head: string }[] }[];
           pr_head_oid?: string;
           state?: string; base_branch?: string; target_oid?: string;
           pr_url?: string;
-          policy_sha256?: string; startup_failure?: boolean; delivery_endpoint?: string;
-          mode?: string; freeze_seq?: number; review_task_id?: string;
+          delivery_endpoint?: string;
         };
       };
       if (!p.kind || !p.status) continue;
       if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
-      if (currentWorkflow && p.kind === "verify" && p.meta?.mode === "all" &&
-          p.meta.review_task_id === params.task_id && p.meta.freeze_seq === specState.freeze_seq &&
-          ((p.status === "fail" && p.meta.startup_failure === true) ||
-           (expectedPolicy !== undefined && expectedPolicy === p.meta.policy_sha256)) &&
-          evidenceSource(p, ev.actor) === "tool" && ev.seq >= Math.max(floors.lint, floors.test)) {
-        evidence.checks.set("verify", p.status);
+      if (requireFullVerification && p.kind === "verify" && ev.actor === "tool" &&
+          evidenceSource(p, ev.actor) === "tool" && ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)) {
+        const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
+        if (meta) {
+          const policy = expectedPolicy(meta.environment);
+          const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
+          if (p.status === "fail" && (matchesPolicy || (meta.startup_failure && !meta.policy_sha256)))
+            evidence.checks.set("verify", "fail");
+          if (p.status === "pass" && matchesPolicy && ev.branch && attachments.length === 1 &&
+              ev.branch === attachments[0].branch && completedVerificationStages(meta.stages, verification!.stages))
+            evidence.checks.set("verify", "pass");
+        }
       }
       if (p.kind === "lint") {
         if (ev.seq >= floors.lint) evidence.checks.set("lint", p.status);
@@ -198,43 +220,41 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     }
   }
   const hasPassingVerify = [...latestByKind.values()].some((st) => st === "pass");
-  const hasPassingExecVerify =
-    latestByKind.get("test") === "pass" ||
-    (!currentWorkflow && latestByKind.get("build") === "pass") ||
-    latestByKind.get("hurl") === "pass";
+  const hasPassingExecVerify = ["test", "build", "hurl"].some(kind => latestByKind.get(kind) === "pass");
+  const hasFullReceipt = latestByKind.get("verify") === "pass";
 
   if (failedKinds.size > 0) {
     hasExplicitFailure = true;
     missing.push(
       `latest ${[...failedKinds].join("/")} failed for ${params.repo}@${params.head_sha.slice(0, 8)}`,
     );
-  } else if (currentWorkflow && latestByKind.get("verify") === "pass") {
-    // The configured verification sequence completed at this freeze and SHA.
-  } else if (customVerification) {
-    missing.push("Missing completed verification for the configured environment and stages");
-  } else if (currentWorkflow || task.verification_depth === "full") {
+  }
+  if (requireFullVerification) {
+    if (!hasFullReceipt)
+      missing.push(`Missing completed verification for the configured environment and stages; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)}`);
+  } else if (failedKinds.size === 0 && task.verification_depth === "full") {
     if (latestByKind.get("lint") !== "pass") {
       missing.push(
-        `full verification requires passing static check (lint) evidence for ${params.repo}@${params.head_sha.slice(0, 8)} (run .workbench/bin/forge verify --task ${params.task_id} --repo ${params.repo} --mode static)`,
+        `full verification requires passing static check (lint) evidence for ${params.repo}@${params.head_sha.slice(0, 8)}`,
       );
     }
     if (!hasPassingExecVerify) {
-      const checks = currentWorkflow ? "executed test" : "build/test/hurl";
       missing.push(
-        `no passing ${checks} evidence recorded for ${params.repo}@${params.head_sha.slice(0, 8)}`,
+        `no passing build/test/hurl evidence recorded for ${params.repo}@${params.head_sha.slice(0, 8)}`,
       );
     }
-  } else if (!hasPassingVerify) {
+  } else if (failedKinds.size === 0 && !hasPassingVerify) {
     missing.push(
       `no passing build/test/lint/hurl evidence recorded for ${params.repo}@${params.head_sha.slice(0, 8)}`,
     );
   }
 
-  if (params.requireDeploymentCi && latestByKind.get("verify") !== "pass" &&
-      !(latestByKind.get("lint") === "pass" &&
-        (latestByKind.get("test") === "pass" || latestByKind.get("hurl") === "pass"))) {
-    missing.push("Production CI requires passing configured verification or static and executed test receipts for " +
-      params.repo + "@" + params.head_sha);
+  if (params.requireDeploymentCi) {
+    if (requireFullVerification && !hasFullReceipt)
+      missing.push("Production CI requires passing configured verification for " + params.repo + "@" + params.head_sha);
+    if (!requireFullVerification && !(latestByKind.get("lint") === "pass" &&
+        (latestByKind.get("test") === "pass" || latestByKind.get("hurl") === "pass")))
+      missing.push("Production CI requires passing configured verification or static and executed test receipts for " + params.repo + "@" + params.head_sha);
   }
 
   if (review.missing) missing.push(review.missing);

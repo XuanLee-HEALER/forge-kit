@@ -6,7 +6,7 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync, w
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import { parse, parseDocument } from "yaml";
 import { locateRepo } from "./git";
-import { deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
+import { canonicalRepoPath, deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
 import { decodeRuntime, RuntimeConfigError } from "./rt/config";
 
 export const CORE_SKILLS = [
@@ -108,6 +108,30 @@ interface Effective<T> {
   source: string;
 }
 
+export type VerificationEnvironment = "worktree" | "isolated";
+interface VerificationSelection {
+  environment: VerificationEnvironment;
+  stages: string[];
+}
+interface VerificationSettings extends VerificationSelection {
+  timeout_ms: number;
+  failure_log_retention_days: number;
+  repos: Record<string, Partial<VerificationSelection>>;
+}
+
+export function resolveVerificationForRepo(config: { verification: Effective<VerificationSettings> }, repo: string): VerificationSelection {
+  const global = config.verification.value;
+  const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
+  return {
+    environment: override?.environment ?? global.environment ?? "worktree",
+    stages: override?.stages ?? global.stages ?? [],
+  };
+}
+
+export function missingVerificationStages(repo: string) {
+  return `No verification stages configured for repository "${repo}". Run $apply or configure extensions.verification.repos.${repo}.stages (or extensions.verification.stages) in .workbench/workbench.yaml.`;
+}
+
 function readInstanceConfig(root: string) {
   let file: string;
   let cfg: Record<string, unknown>;
@@ -145,7 +169,7 @@ function decodeAction(root: string, repos: string[], value: unknown, path: strin
   if (project && argv[0].includes("/") && !isAbsolute(argv[0])) {
     relativePath(argv[0]);
   } else {
-    const executable = Bun.which(argv[0], { cwd: dir });
+    const executable = Bun.which(argv[0], { cwd: dir, PATH: process.env.PATH });
     const mode = executable && statSync(executable, { throwIfNoEntry: false });
     if (!mode || !mode.isFile() || !(mode.mode & 0o111))
       throw Error(`${path}.argv[0] is not executable: ${argv[0]}; install the program or correct its path`);
@@ -270,18 +294,16 @@ export function resolveInstance(root: string, kitRoot?: string) {
       throw Error(path + ".observe must use a different command from the delivery action");
     return { action, options, observe };
   });
-  for (const id of ["verify", "ship"])
-    if (!stages.has(id))
-      stages.set(id, { kind: "stage", id, source: "core", value: { action: id, options: [] } });
-  function stageRefs(v: unknown, fallback: string[], name: string) {
-    const refs = v === undefined ? fallback : strings(v, loc + "." + name + ".stages");
+  if (!stages.has("ship"))
+    stages.set("ship", { kind: "stage", id: "ship", source: "core", value: { action: "ship", options: [] } });
+  function stageRefs(refs: string[], path: string, name: "verification" | "delivery") {
     for (const id of refs) {
       const stage = stages.get(id);
-      if (!stage) throw Error(`${loc}.${name}.stages references unknown stage ${id}; define it under stages`);
+      if (!stage) throw Error(`${path} references unknown stage ${id}; define it under stages`);
       const purpose = stage.source === "core" ? id : actions.get(stage.value.action)!.value.purpose;
       const compatible = name === "verification" ? purpose === "verify" : deliveryPurposes.has(purpose);
       if (!compatible)
-        throw Error(`${loc}.${name}.stages: stage ${id} has purpose ${purpose}; select a ${name} stage`);
+        throw Error(`${path}: stage ${id} has purpose ${purpose}; select a ${name} stage`);
     }
     return refs;
   }
@@ -293,17 +315,40 @@ export function resolveInstance(root: string, kitRoot?: string) {
       throw Error(loc + ".verification." + field + " must be a positive integer up to " + max);
     return value;
   }
-  known(v, ["environment", "stages", "timeout_ms", "failure_log_retention_days"], loc + ".verification");
+  const verificationPath = loc + ".verification";
+  known(v, ["environment", "stages", "timeout_ms", "failure_log_retention_days", "repos"], verificationPath);
   known(d, ["endpoint", "stages"], loc + ".delivery");
-  const verification = {
+  function verificationEnvironment(value: unknown, path: string): VerificationEnvironment {
+    if (value !== "worktree" && value !== "isolated") throw Error(path + " must be worktree or isolated");
+    return value;
+  }
+  const overridesByRepo: VerificationSettings["repos"] = Object.create(null);
+  const originalKeys = new Map<string, string>();
+  for (const [key, value] of Object.entries(record(v.repos === undefined ? {} : v.repos, verificationPath + ".repos"))) {
+    const path = verificationPath + ".repos." + key;
+    const repo = canonicalRepoPath(root, str(key, path));
+    if (!repos.includes(repo)) throw Error(path + " does not match a registered repository");
+    if (originalKeys.has(repo)) throw Error(path + " and " + verificationPath + ".repos." + originalKeys.get(repo) + " refer to the same repository " + repo);
+    originalKeys.set(repo, key);
+    const settings = record(value, path);
+    known(settings, ["environment", "stages"], path);
+    if (!Object.keys(settings).length) throw Error(path + " must configure environment or stages");
+    overridesByRepo[repo] = {
+      ...(Object.hasOwn(settings, "environment") && { environment: verificationEnvironment(settings.environment, path + ".environment") }),
+      ...(Object.hasOwn(settings, "stages") && { stages: stageRefs(strings(settings.stages, path + ".stages"), path + ".stages", "verification") }),
+    };
+  }
+  const verification: Effective<VerificationSettings> = {
     kind: "verification",
     id: "default",
     source: ext.verification === undefined ? "core" : file,
     value: {
       timeout_ms: positiveInteger("timeout_ms", defaultVerificationTimeout, 2_147_483_647),
       failure_log_retention_days: positiveInteger("failure_log_retention_days", 7, Number.MAX_SAFE_INTEGER),
-      environment: str(v.environment === undefined ? "isolated" : v.environment, loc + ".verification.environment"),
-      stages: stageRefs(v.stages, ["verify"], "verification"),
+      environment: verificationEnvironment(v.environment === undefined ? "worktree" : v.environment, verificationPath + ".environment"),
+      stages: v.stages === undefined || (Array.isArray(v.stages) && !v.stages.length)
+        ? [] : stageRefs(strings(v.stages, verificationPath + ".stages"), verificationPath + ".stages", "verification"),
+      repos: overridesByRepo,
     },
   };
   const delivery = {
@@ -312,9 +357,18 @@ export function resolveInstance(root: string, kitRoot?: string) {
     source: ext.delivery === undefined ? "core" : file,
     value: {
       endpoint: str(d.endpoint === undefined ? "pr" : d.endpoint, loc + ".delivery.endpoint"),
-      stages: stageRefs(d.stages, ["ship"], "delivery"),
+      stages: stageRefs(d.stages === undefined ? ["ship"] : strings(d.stages, loc + ".delivery.stages"), loc + ".delivery.stages", "delivery"),
     },
   };
+  for (const repo of repos) {
+    for (const id of resolveVerificationForRepo({ verification }, repo).stages) {
+      const action = actions.get(stages.get(id)!.value.action)!;
+      try { verificationDirectory(root, repo, action.value.cwd, repos); }
+      catch (error) {
+        throw Error(`Repository "${repo}", verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`);
+      }
+    }
+  }
   const overrides = section("skills");
   for (const id of Object.keys(overrides))
     if (!CORE_SKILLS.some((name) => name === id))
@@ -393,16 +447,13 @@ export function verificationStageCwd(root: string, repo: string, checkout: strin
 export function runInstanceStage(
   root: string,
   id: string,
-  verification?: { checkout: string; head: string; task: string; repo: string; log: VerificationLog; env: NodeJS.ProcessEnv; config?: ReturnType<typeof resolveInstance> },
+  verification?: { checkout: string; head: string; task: string; repo: string; log: VerificationLog; env: NodeJS.ProcessEnv; environment: VerificationEnvironment; config: ReturnType<typeof resolveInstance> },
   onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void,
 ) {
   const cfg = verification?.config ?? resolveInstance(root),
     stage = cfg.stages.get(id);
   if (!stage) throw Error(`Unknown stage ${id}`);
-  if (stage.source === "core") {
-    if (id === "ship") throw Error("Stage ship requires the authorized forge ship executor");
-    throw Error("Use forge verify --task <task-id> to run the isolated core verification stage");
-  }
+  if (stage.source === "core") throw Error("Stage ship requires the authorized forge ship executor");
   const action = cfg.actions.get(stage.value.action)!;
   if (
     cfg.delivery.value.stages.includes(id) ||
@@ -412,12 +463,15 @@ export function runInstanceStage(
   const scopes = enterVerificationScope(root, {stage: id, task: verification?.task, head: verification?.head}, verification?.env);
   const { argv, cwd } = action.value;
   let directory: string;
+  let environment = verification?.environment;
   if (verification) {
     directory = verificationStageCwd(root, verification.repo, verification.checkout, cwd, cfg.repos);
   } else {
     const owner = action.value.purpose === "verify" ? projectDirectory(cwd, cfg.repos) : undefined;
-    const current = owner !== undefined ? locateRepo(root, process.cwd()) : null;
+    const current = action.value.purpose === "verify" ? locateRepo(root, process.cwd()) : null;
     const repo = owner || current?.repo;
+    if (action.value.purpose === "verify")
+      environment = repo ? resolveVerificationForRepo(cfg, repo).environment : cfg.verification.value.environment;
     directory = owner !== undefined && repo
       ? verificationStageCwd(root, repo, current?.repo === repo ? current.checkoutDir : localPath(root, repo), cwd, cfg.repos)
       : localPath(root, cwd);
@@ -428,7 +482,7 @@ export function runInstanceStage(
       ...verification?.env,
       FORGE_VERIFICATION_SCOPES: scopes,
       FORGE_ACTIVE_STAGE: id,
-      ...(cfg.verification.value.stages.includes(id) ? {FORGE_VERIFY_ENVIRONMENT:cfg.verification.value.environment}:{}),
+      ...(environment && { FORGE_VERIFY_ENVIRONMENT: environment }),
       ...(verification ? { FORGE_VERIFY_HEAD: verification.head } : {}),
       ...(verification && {
         FORGE_VERIFY_CHECKOUT: verification.checkout,

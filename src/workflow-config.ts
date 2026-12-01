@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { localPath, readRequired, resolveInstance, verificationDirectory } from "./instance";
+import { localPath, readRequired, resolveInstance, resolveVerificationForRepo, verificationDirectory, type VerificationEnvironment } from "./instance";
 import { pinnedTreeFiles } from "./ledger/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "./shared/action-program";
@@ -14,12 +14,12 @@ export function installedInstance(root: string) {
   return resolveInstance(root);
 }
 
-export function verificationPolicy(root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>, checkout = localPath(root, repo)) {
-  const { environment, stages } = config.verification.value;
+export function verificationPolicy(root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>, environment: VerificationEnvironment, checkout = localPath(root, repo)) {
+  root = realpathSync(root);
+  const { environment: configuredEnvironment, stages } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
   const sequence = stages.map(id => {
     const stage = config.stages.get(id)!;
-    if (stage.source === "core") return [id, stage.value, null];
     const action = config.actions.get(stage.value.action)!.value;
     const directory = verificationDirectory(root, repo, action.cwd, config.repos);
     const argv = [...action.argv, ...stage.value.options];
@@ -49,7 +49,11 @@ export function verificationPolicy(root: string, repo: string, head: string, con
       let path: string | null = null;
       if (isAbsolute(arg)) path = arg;
       else if (directory.target === "instance") path = resolve(directory.path, arg);
-      if (i === 0 && !arg.includes("/")) path = Bun.which(arg, { cwd: directory.target === "instance" ? directory.path : localPath(root, repo) });
+      if (i === 0 && !arg.includes("/")) {
+        const cwd = directory.target === "instance" ? directory.path : join(checkout, directory.path);
+        const executable = Bun.which(arg, { cwd, PATH: process.env.PATH });
+        path = executable && realpathSync(executable);
+      }
       if (!path) continue;
       const rel = relative(root, path);
       if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) externalPrograms.add(path);
@@ -69,5 +73,5 @@ export function verificationPolicy(root: string, repo: string, head: string, con
     });
     return [id, stage.value, action, files, pinned];
   });
-  return createHash("sha256").update(JSON.stringify([environment, sequence, config.verification.value.timeout_ms])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms])).digest("hex");
 }

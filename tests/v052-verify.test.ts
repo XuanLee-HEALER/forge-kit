@@ -17,7 +17,7 @@ function verificationInstance(s: Sandbox, days: number) {
   function configure(code: string, timeout = 2000) {
     writeFileSync(config, stringify({
       ...initial, repos: ["app"], extensions: {
-        verification: { stages: ["probe"], timeout_ms: timeout, failure_log_retention_days: days },
+        verification: { environment: "isolated", stages: ["probe"], timeout_ms: timeout, failure_log_retention_days: days },
         stages: { probe: { action: "measure" } }, actions: { measure: { purpose: "verify", cwd: ".", argv: ["bun", "-e", code] } },
       }
     }));

@@ -375,7 +375,7 @@ test("ordinary handoff requires passing executable evidence on each same-SHA bra
   remote(a.n, { headRefOid: a.head });
   remote(b.n, { headRefOid: b.head });
   sync(a);
-  const failed = Bun.spawnSync(
+  const verifyTest = (file: string) => Bun.spawnSync(
     [
       process.execPath,
       join(import.meta.dir, "../src/bin/cli.ts"),
@@ -389,13 +389,15 @@ test("ordinary handoff requires passing executable evidence on each same-SHA bra
       "--",
       process.execPath,
       "test",
-      "./receipt.test.ts",
+      file,
     ],
     { cwd: root, env: { ...process.env, FORGE_WORKBENCH_ROOT: root } },
   );
-  expect(failed.exitCode).toBe(1);
+  expect(verifyTest("./receipt.test.ts").exitCode).toBe(1);
   sync(b);
   expect(rejects("handoff", a.task)).toContain("latest test failed");
+  const recovered = verifyTest("./example.test.ts");
+  expect(recovered.exitCode, recovered.stdout.toString() + recovered.stderr.toString()).toBe(0);
   verifyFeature(a);
   expect(cmd("handoff", a.task).items).toHaveLength(2);
 }, 30000);

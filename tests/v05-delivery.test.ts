@@ -61,7 +61,15 @@ function preparePullRequest(track: "full" | "targeted" = "full", defect = false,
   git("switch", "-c", "feature-fixture");
   const config = join(s.work, ".workbench/workbench.yaml");
   const doc = parse(readFileSync(config, "utf8"));
-  writeFileSync(config, stringify({...doc, repos: ["app"]}));
+  const checks = {
+    actions: {
+      compile: {purpose: "verify", argv: ["bun", "run", "check"]},
+      suite: {purpose: "verify", argv: ["bun", "test"]},
+    },
+    stages: {compile: {action: "compile"}, suite: {action: "suite"}},
+    verification: {stages: ["compile", "suite"]},
+  };
+  writeFileSync(config, stringify({...doc, repos: ["app"], extensions: checks}));
   if (endpoint === "blue-rollout") configureStage("success", base, base, endpoint, "publish");
   const taskBase = early ? commit("history.txt", "previous task\n") : base;
   s.env.FORGE_SESSION_ID = "operator";
@@ -175,8 +183,7 @@ else if (published && args[0] === "pr" && args[1] === "merge") {
   await Bun.write(file, JSON.stringify({...pr,state:"MERGED",mergedAt:new Date().toISOString(),mergeCommit:{oid:pr.headRefOid}}));
 } else { console.error("unexpected host operation "+JSON.stringify(args)); process.exit(2); }
 `, {mode: 0o755});
-  for (const kind of ["lint", "test"]) s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", repo, "--kind", kind,
-    "--", "bun", ...(kind === "test" ? ["test"] : ["run", "check"])]);
+  s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", repo]);
   ledger("review-record", "ship-task", "--role", "quality", "--base", taskBase, "--head", head,
     "--status", "pass", "--summary", "Checked delivery contract",
     "--report", s.privateFile(".workbench/runs/ship-task/quality.md", "Checked delivery contract. No blockers.\n"));
@@ -227,10 +234,10 @@ const observation = await target.exists() ? await target.json() : {state:"absent
 appendFileSync("target-reads", JSON.stringify(observation)+"\\n");
 console.log(JSON.stringify(observation));
 `);
-  cfg.extensions = {actions: {
+  cfg.extensions = {...cfg.extensions, actions: {...cfg.extensions?.actions,
     rolloutAction: {purpose: "deliver", cwd: ".", argv: ["bun", "release-stage.ts", head, localRollout, base, "deployment-target.json"], inputs:["release-plan.json"]},
     actualState: {purpose:"observe",cwd:".",argv:["bun","observe-target.ts","deployment-target.json"],inputs:[]}},
-    stages: {[stage]: {action: "rolloutAction", observe:"actualState"}}, delivery: {endpoint, stages: [stage]}};
+    stages: {...cfg.extensions?.stages, [stage]: {action: "rolloutAction", observe:"actualState"}}, delivery: {endpoint, stages: [stage]}};
   writeFileSync(cfgPath, stringify(cfg));
 }
 
@@ -487,8 +494,7 @@ test("T13 release keeps both handoff identities across stale-head rejection and 
     "--branch", "followup", "--worktree", repo, "--base", first.head, "--head", sha);
   s.privateFile(".workbench/specs/second/scope.md", "Add the plain output format and verify the existing CLI contract.\n");
   ledger("freeze", "second", "--lock-tests", "example.test.ts");
-  for (const [kind, args] of [["lint", ["run", "check"]], ["test", ["test"]]] as const)
-    s.ok([s.forge, "verify", "--task", "second", "--cwd", repo, "--kind", kind, "--", "bun", ...args]);
+  s.ok([s.forge, "verify", "--task", "second", "--cwd", repo]);
   ledger("review-record", "second", "--role", "quality", "--base", first.head, "--head", sha,
     "--status", "pass", "--summary", "Checked delivery contract",
     "--report", s.privateFile(".workbench/runs/second/quality.md", "Checked delivery contract. No blockers.\n"));
@@ -1048,6 +1054,7 @@ test("Pre-code deployment approval can reach its target without a PR or hosted r
 
 for (const fault of ["head","checks","none"]) test("Previously approved deployment with a CI-only PR: " + fault, () => {
   const f = preparePullRequest("full",false,"prod");
+  const candidateChecks = parse(s.read(".workbench/workbench.yaml")).extensions;
   s.privateFile(".workbench/workbench.yaml",stringify({name:"historical fixture",repos:["app"]}));
   configureStage("success",f.head,f.base,"prod","rollout");
   const old = historicalV050Kit(s);
@@ -1059,6 +1066,8 @@ for (const fault of ["head","checks","none"]) test("Previously approved deployme
   let id: string;
   try {
     writeFileSync(runner,readFileSync(join(old,"dist/cli.js")));
+    s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--kind", "lint", "--", "bun", "run", "check"]);
+    s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--kind", "test", "--", "bun", "test"]);
     const book = JSON.parse(f.ledger("runbook","create","--exact","--task","ship-task","--title","deploy verified head","--stage","rollout"));
     expect(book.actions.exact.actions.map((a:{kind:string})=>a.kind)).toEqual(["stage"]);
     expect(book.actions.exact.ci).toMatchObject([{url:JSON.parse(readFileSync(f.state,"utf8")).url,head:f.head}]);
@@ -1069,6 +1078,14 @@ for (const fault of ["head","checks","none"]) test("Previously approved deployme
   } finally {
     writeFileSync(runner,current);
   }
+  const upgraded = parse(s.read(".workbench/workbench.yaml"));
+  upgraded.extensions = {...upgraded.extensions,
+    actions: {...upgraded.extensions.actions, ...candidateChecks.actions},
+    stages: {...upgraded.extensions.stages, ...candidateChecks.stages},
+    verification: candidateChecks.verification,
+  };
+  s.privateFile(".workbench/workbench.yaml", stringify(upgraded));
+  s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo]);
   if (fault === "head") writeFileSync(f.state,JSON.stringify({...JSON.parse(readFileSync(f.state,"utf8")),headRefOid:f.base}));
   if (fault === "checks") writeFileSync(f.ci,"fail");
   const result = s.run([s.forge,"ship","run","--envelope",id]);

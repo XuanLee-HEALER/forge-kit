@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { loadApplyMap } from "../apply/cards";
 import { findWorkbenchRoot, isProductionDb, loadDbEnvironments, loadModelsConfig, loadWorkbenchConfig, productionHosts, repoCardPath, reviewRoleModel, reviewRoles } from "../config";
-import { localPath, readRequired, resolveInstance, isProjectVerification } from "../instance";
+import { localPath, readRequired, resolveInstance, isProjectVerification, missingVerificationStages, resolveVerificationForRepo } from "../instance";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../managed-assets";
 import { runtimeWarnings } from "../rt/config";
@@ -106,6 +106,9 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   try {
     checkMigration(root);
     const effective = resolveInstance(root);
+    for (const repo of effective.repos)
+      if (!resolveVerificationForRepo(effective, repo).stages.length)
+        issues.push({ level: "warn", check: "verification", message: missingVerificationStages(repo) });
     for (const message of runtimeWarnings(effective.runtime))
       issues.push({ level: "warn", check: "runtime", message });
     const projectChecks = [...effective.actions.values()].filter(({value}) =>

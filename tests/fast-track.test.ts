@@ -437,7 +437,8 @@ test("pre-code approval covers B..C when remote main is A and only additive test
   expect(staleReview.ready).toBe(false);
   expect(staleReview.missing.join(" ")).toMatch(/review/i);
   verifyFeature(target);
-  expect(ledger.checkPushReadiness({task_id:task,repo:"api",branch:"next-task",head_sha:c}).ready).toBe(true);
+  const current = ledger.checkPushReadiness({task_id:task,repo:"api",branch:"next-task",head_sha:c});
+  expect(current.ready, current.missing.join("; ")).toBe(true);
   expect(()=>validateScope(ledger,envelope(ledger,id))).not.toThrow();
   cmd("amend",task,"--scope","test_spec","--reason","operator revises the test locks");
   cmd("freeze",task,"--lock-tests","value.js");

@@ -137,7 +137,7 @@ for (const version of ["0.5.0", "0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5", "0.
     for (let i = 0; i < 3; i++) {
       if (i === 1) writeFileSync(models, renderModels(true));
       s.ok([bootstrap, "sync", s.work]);
-      expect(lockVersion()).toBe("0.6.3");
+      expect(lockVersion()).toBe("0.6.4");
       expect(readFileSync(models, "utf8")).toBe(renderModels(i > 0));
       const roles = Object.entries(roleTiers).map(([role, tier]) => {
         const path = join(s.work, ".codex/agents/reviewer-" + role + ".toml");
@@ -169,6 +169,10 @@ for (const version of ["0.5.0", "0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5", "0.
     expect(event.prev_hash).toBe(initial.tip.trim().split("@").at(-1));
     expect(JSON.parse(ledger("verify", "--task", "history", "--json")).ok).toBe(true);
     if (version === "0.5.5") {
+      const stale = s.run([s.forge, "ledger", "close", "history", "--no-archive"]);
+      expect(stale.code).not.toBe(0);
+      expect(stale.err + stale.out).toContain("forge verify --task history --repo app");
+      expect(JSON.parse(s.ok(verify))).toMatchObject({ok: true, head});
       expect(JSON.parse(ledger("close", "history", "--no-archive")).task.status).toBe("CLOSED");
       expect(JSON.parse(ledger("reviews", "history"))).toEqual(historicalReview);
     }

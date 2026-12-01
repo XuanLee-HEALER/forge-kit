@@ -50,7 +50,8 @@ guard:
 
 # Action cwd and skill override directories are relative to this workbench.
 # Each action input is relative to that action's cwd.
-# Omit extensions to verify a clean checkout and deliver via PR merge to main.
+# Declare verification stages for each repository or use a shared stages list.
+# Delivery defaults to PR merge to main.
 # extensions:
 #   actions:
 #     smoke-check:
@@ -64,8 +65,11 @@ guard:
 #   verification:
 #     timeout_ms: 120000
 #     failure_log_retention_days: 7
-#     environment: isolated
-#     stages: [smoke]
+#     environment: worktree
+#     # stages: [smoke]  # Shared fallback for repositories without an override
+#     repos:
+#       ".": { stages: [smoke] }  # For a registered root repository
+#       # service: { environment: isolated, stages: [smoke] }
 #   delivery:
 #     endpoint: pr
 #     stages: [ship]

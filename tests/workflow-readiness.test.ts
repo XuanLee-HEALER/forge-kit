@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { sandbox } from "./v05-sandbox";
 import { nativeReview } from "./helpers/native-review";
 import { Ledger } from "../src/ledger";
-import { installedInstance, verificationPolicy } from "../src/workflow-config";
 import { parse, stringify } from "yaml";
 import { readFileSync } from "node:fs";
 
@@ -41,6 +40,7 @@ test("custom delivery and verification keep the configured receipts and each rev
     const db = new Ledger(s.work);
     try {
       const spec = db.freezeSpec({ task_id: task.task_id }).spec;
+      const verify = () => JSON.parse(s.ok([s.forge, "verify", "--task", task.task_id, "--repo", "service"]));
       const bind = { task_id: task.task_id, repo: "service", branch: "feature", sha: head, source: "tool" as const, actor: "tool", summary: "fixture" };
       const check = (checkEndpoint = false) => db.checkPushReadiness({ ...bind, head_sha: head, checkEndpoint });
       const review = (from: string, to = head) =>
@@ -48,9 +48,7 @@ test("custom delivery and verification keep the configured receipts and each rev
       review(middle);
       for (const kind of ["lint", "test"] as const) db.recordEvidence({ ...bind, kind, status: "pass" });
       expect(check().ready).toBe(false);
-      const policy = verificationPolicy(s.work, "service", head, installedInstance(s.work)!);
-      db.recordEvidence({ ...bind, kind: "verify", status: "pass", meta: {
-        mode: "all", policy_sha256: policy, freeze_seq: spec.freeze_seq, review_task_id: task.task_id } });
+      expect(verify()).toMatchObject({ok: true, head});
       expect(check().missing.join(" ")).toContain("baseline-to-HEAD");
       db.recordEvidence({ ...bind, kind: "review", status: "fail", meta: {
         role: "business", base: middle, report_status: "incomplete", attempts: [], backend: null, missing_materials: ["spec"],
@@ -64,40 +62,37 @@ test("custom delivery and verification keep the configured receipts and each rev
       expect(stats.reviews.business).toMatchObject({ pass: 1, fail: 0 });
       expect(check().ready).toBe(false);
       review(base);
-      expect(check().ready).toBe(true);
+      const reviewed = check();
+      expect(reviewed.ready, reviewed.missing.join("; ")).toBe(true);
       db.recordEvidence({ ...bind, kind: "prod", status: "pass", meta: {delivery_endpoint: "another-rollout"} });
       expect(check(true).ready).toBe(false);
       db.recordEvidence({ ...bind, kind: "prod", status: "pass", meta: {delivery_endpoint: "rollout"} });
       expect(check(true).ready).toBe(true);
-      yaml.extensions.verification.environment = "second-environment";
+      yaml.extensions.verification.environment = "worktree";
       writeFileSync(file, stringify(yaml));
       expect(check().ready).toBe(false);
       git("commit", "--allow-empty", "-m", "second revision");
       const next = git("rev-parse", "HEAD");
       const secondCheck = () => db.checkPushReadiness({ ...bind, branch: "feature", head_sha: next });
       review(base, next);
-      db.recordEvidence({ ...bind, sha: next, kind: "verify", status: "pass", meta: {
-        mode: "all", policy_sha256: verificationPolicy(s.work, "service", next, installedInstance(s.work)!),
-        freeze_seq: spec.freeze_seq, review_task_id: task.task_id } });
+      expect(verify()).toMatchObject({ok: true, head: next});
       expect(secondCheck().ready).toBe(true);
       git("revert", "--no-commit", head, middle);
       git("commit", "-m", "restore baseline");
       const empty = git("rev-parse", "HEAD");
       expect(git("diff", "--name-only", base, empty)).toBe("");
-      db.recordEvidence({ ...bind, sha: empty, kind: "verify", status: "pass", meta: {
-        mode: "all", policy_sha256: verificationPolicy(s.work, "service", empty, installedInstance(s.work)!),
-        freeze_seq: spec.freeze_seq, review_task_id: task.task_id } });
+      expect(verify()).toMatchObject({ok: true, head: empty});
       expect(() => review(base, empty)).toThrow("Review diff is empty");
       expect(db.checkPushReadiness({ ...bind, head_sha: empty }).missing.join(" ")).toContain("baseline-to-HEAD");
       delete yaml.extensions.verification;
       writeFileSync(file, stringify(yaml));
       expect(secondCheck().ready).toBe(false);
-      // Default verification still needs evidence of execution after a successful build.
+      // Directional receipts alone cannot provide completion evidence.
       for (const kind of ["lint", "build"] as const)
         db.recordEvidence({ ...bind, sha: next, kind, status: "pass" });
       expect(secondCheck().ready).toBe(false);
       db.recordEvidence({ ...bind, sha: next, kind: "test", status: "pass" });
-      expect(secondCheck().ready).toBe(true);
+      expect(secondCheck().ready).toBe(false);
     } finally { db.closeDb(); }
   } finally { s.cleanup(); }
 }, 20_000);

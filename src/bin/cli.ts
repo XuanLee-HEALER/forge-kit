@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 const [command, ...args] = process.argv.slice(2);
 
 async function main() {
-  if (!["ledger", "verify", "git", "ship", "guard", "ledger-hook", "dbcred", "cmdfmt", "lang-check"].includes(command)) {
+  if (!["ledger", "verify", "git", "ship", "guard", "ledger-hook", "dbcred", "cmdfmt"].includes(command)) {
     return runForgeCli();
   }
   const { findWorkbenchRoot } = await import("../config");
@@ -26,7 +26,6 @@ async function main() {
     case "git": return (await import("../wb-git")).runWbGitCli();
     case "dbcred": return (await import("../dbcred")).runDbCredCli();
     case "cmdfmt": return (await import("../cmdfmt")).runCmdFmtCli();
-    case "lang-check": return (await import("../lang-check")).runLangCheckCli();
     case "ledger-hook": return (await import("../ledger-hook")).runLedgerHookCli();
     case "guard": {
       if (args[0] === "--evaluate") {
