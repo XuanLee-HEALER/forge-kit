@@ -57,7 +57,7 @@ function gitlinkIdentity(dir: string, path: string, git: Git): string | null {
   return JSON.stringify([gitDir, commonDir, repository.dev, repository.ino, head]);
 }
 
-type CheckoutGitlink = { path: string; identity: string | null };
+export type CheckoutGitlink = { path: string; identity: string | null };
 
 export function snapshotCheckoutGitlinks(checkout: string, revision: string, git: Git): CheckoutGitlink[] {
   const snapshot: CheckoutGitlink[] = [];

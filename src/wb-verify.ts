@@ -230,6 +230,9 @@ export function verifyCli(args: string[]) {
         throw Error("Isolated verification cannot install dependencies without a Bun lockfile; use environment: worktree with existing project dependencies and rerun without --isolated");
       }
     }
+    const checkGit = environment === "isolated" ? isolatedGit : runGit;
+    phase = "checkout preflight";
+    const worktreeGitlinks = environment === "worktree" ? snapshotCheckoutGitlinks(dir, snap.head, checkGit) : undefined;
     if (policyDigest && config && selection) {
       phase = "receipt reuse";
       const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
@@ -238,20 +241,21 @@ export function verifyCli(args: string[]) {
         if (!policies.has(candidate)) policies.set(candidate, verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir));
         return policies.get(candidate);
       };
-      reuseKey = verificationReuseKey(policyDigest, Boolean(values.offline), fixtures?.digests ?? {});
+      const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
+      reuseKey = verificationReuseKey(policyDigest, Boolean(values.offline), fixtures?.digests ?? {}, worktree);
       const receipt = findReusableReceipt(ledger, snap, actualEnvironment, stages, expectedPolicy, reuseKey);
       if (receipt) {
         fixtures?.verify();
         recheckExecution(ledger, snap);
         recheckPolicy();
+        if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
         return { ok: true, reused: true, receipt_seq: receipt.seq, task_id: snap.task_id, head: snap.head, results: receipt.results };
       }
     }
     Object.assign(baseEnv, fixtures?.env);
     phase = "checkout preflight";
     recheckExecution(ledger, snap);
-    const checkGit = environment === "isolated" ? isolatedGit : runGit;
-    const checkoutGitlinks = snapshotCheckoutGitlinks(dir, snap.head, checkGit);
+    const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
 
     let skipped = false;
     if (kind) {
