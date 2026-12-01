@@ -279,7 +279,7 @@ export function rolloutUsage(
     for (const entry of entries) increments.push(entry);
   }
   let baseline: Sample | undefined;
-  let pending: RolloutIncrement[] = [];
+  let pending: { request: RolloutIncrement; turn: string | null }[] = [];
   for (const sample of samples) {
     const common = { session_id, role, model: sample.model, ts: sample.ts };
     const key = sample.id ? ["request", sample.id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
@@ -287,10 +287,11 @@ export function rolloutUsage(
     const identity = key ? JSON.stringify(key) : undefined;
     const request = sample.last && { ...common, identity, from_ts: sample.turnStart, usage: sample.last };
     if (!sample.total) {
-      if (request) pending.push(request);
+      if (request) pending.push({ request, turn: sample.turn });
       continue;
     }
-    const candidates = request ? [...pending, request] : pending;
+    const earlier = pending.map(entry => entry.request);
+    const candidates = request ? [...earlier, request] : earlier;
     if (baseline?.total) {
       const budget = difference(sample.total, baseline.total);
       const sameModel = sample.model === baseline.model && sample.modelEpoch === baseline.modelEpoch;
@@ -306,7 +307,7 @@ export function rolloutUsage(
           increments.push(span);
         }
       } else if (request && comparable(sample.total, request.usage)) {
-        append(pending);
+        append(earlier);
         increments.push({ ...request, usage: withMissing(sample.total, request.usage) });
       } else {
         append(candidates);
@@ -319,17 +320,21 @@ export function rolloutUsage(
         const span = { ...common, identity: identity && "span:" + identity, cumulative: true, usage: sample.total };
         append(reconcileSpan(sample.total, candidates, span, note));
       } else {
-        // Keep independently identifiable requests even without a reliable cumulative baseline.
-        // An anonymous last record can repeat an already observed request.
-        const distinct = (sample.id !== null || sample.ordinal !== null) && pending.every(entry => entry.identity);
-        append(!pending.length || distinct ? candidates : pending);
+        // An ambiguous last record can repeat an earlier request. Distinct
+        // identities, turns, or measured counters can rule out that repeat.
+        const identified = sample.id !== null || sample.ordinal !== null;
+        const couldRepeat = request && pending.some(({ request: previous, turn }) =>
+          !(identified && previous.identity && previous.identity !== request.identity) &&
+          !(turn && sample.turn && turn !== sample.turn) &&
+          sharedCountersAgree(previous.usage, request.usage));
+        append(couldRepeat ? earlier : candidates);
         note("Missing cumulative token baseline");
       }
     }
     baseline = sample;
     pending = [];
   }
-  append(pending);
+  for (const { request } of pending) increments.push(request);
   for (const increment of increments)
     if (!increment.model && positiveUsage(increment.usage)) note("Actual model is missing for usage");
   if (!increments.length) note("Token usage is missing");

@@ -69,6 +69,45 @@ test("independent measured requests survive an unaligned first cumulative report
   expect(new Set(summary.usage_entries.map((entry: {key: string}) => entry.key)).size).toBe(2);
 }), 30_000);
 
+test("a different turn's anonymous request and first cumulative request both remain measurable", () => withInstalled(f => {
+  const session = "anonymous-request-before-first-total";
+  const task = "separate-turn-attribution";
+  const firstTurn = "anonymous-turn";
+  const secondTurn = "measured-turn";
+  window(f, task, session, 10, 20);
+  const start = (at: number, turn_id: string) =>
+    row(at, "event_msg", {type: "task_started", turn_id, started_at: Date.parse(timestamp(at)) / 1000});
+  const first = JSON.stringify(row(12, "token_usage_record", {
+    thread_id: session, turn_id: firstTurn, model: "fixture-attribution-model", usage: input(7),
+  }));
+  const second = (at: number) => {
+    const measured = request(at, session, "request-b", 11, 140);
+    return {...measured, payload: {...measured.payload, turn_id: secondTurn}};
+  };
+  const observation = [
+    start(11, firstTurn),
+    first,
+    row(13, "event_msg", {type: "task_complete", turn_id: firstTurn, completed_at: Date.parse(timestamp(13)) / 1000}),
+    start(14, secondTurn),
+    second(15),
+  ];
+  f.put(session, observation, {startedAt: timestamp(0)});
+  const summary = archive(f, task);
+  expect(summary).toMatchObject({billing_usage_incomplete: true, usage: {total_tokens: 18}});
+  expect(summary.warnings).toContain("Missing cumulative token baseline");
+  expect(summary.usage_entries).toHaveLength(2);
+  const [anonymous, measured] = summary.usage_entries;
+  expect(anonymous).toMatchObject({ts: timestamp(12), usage: {total_tokens: 7}});
+  expect(anonymous.key ?? null).toBeNull();
+  expect(measured).toMatchObject({ts: timestamp(15), key: expect.any(String), usage: {total_tokens: 11}});
+
+  // The same identified request can be reported again at a later observation timestamp.
+  f.put(session, [...observation, second(16)], {startedAt: timestamp(0)});
+  const replayed = archive(f, task);
+  expect(replayed).toMatchObject({billing_usage_incomplete: true, usage: {total_tokens: 18}});
+  expect(replayed.usage_entries).toEqual(summary.usage_entries);
+}), 30_000);
+
 test("a child with no recorded start is excluded even when its first token falls inside the window", () => withInstalled(f => {
   const root = "known-parent";
   const task = "child-start-attribution";
