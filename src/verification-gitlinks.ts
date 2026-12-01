@@ -1,8 +1,7 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { localPath } from "./instance";
-import { isOid, runGit, type GitRunResult } from "./git";
-import { getCanonicalGitCommonDir, getGitTopLevel } from "./shared/git-cmd";
+import { isOid, type GitRunResult } from "./git";
 
 type Git = (cwd: string, args: string[]) => GitRunResult;
 
@@ -41,30 +40,32 @@ export function materializeGitlinks(source: string, checkout: string, revision: 
   }
 }
 
-function gitlinkIdentity(dir: string, path: string): string | null {
+function gitlinkIdentity(dir: string, path: string, git: Git): string | null {
   if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return null;
-  const top = getGitTopLevel(dir);
-  const common = getCanonicalGitCommonDir(dir);
-  const revision = runGit(dir, ["rev-parse", "--absolute-git-dir", "HEAD"]);
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
+  const common = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const revision = git(dir, ["rev-parse", "--absolute-git-dir", "HEAD"]);
   const output = revision.stdout.replace(/\n$/, "");
   const separator = output.lastIndexOf("\n");
   const head = output.slice(separator + 1);
-  if (top !== realpathSync(dir) || !common || revision.code || separator < 1 || !isOid(head))
-    throw Error("Cannot identify worktree checkout of submodule: " + path);
+  if (top.code || common.code || revision.code || separator < 1 || !isOid(head) ||
+      realpathSync(top.stdout.replace(/\n$/, "")) !== realpathSync(dir))
+    throw Error("Cannot identify checkout of submodule: " + path);
   const gitDir = realpathSync(output.slice(0, separator));
-  const repository = statSync(common);
-  return JSON.stringify([gitDir, common, repository.dev, repository.ino, head]);
+  const commonDir = realpathSync(common.stdout.replace(/\n$/, ""));
+  const repository = statSync(commonDir);
+  return JSON.stringify([gitDir, commonDir, repository.dev, repository.ino, head]);
 }
 
-type WorktreeGitlink = { path: string; identity: string | null };
+type CheckoutGitlink = { path: string; identity: string | null };
 
-export function snapshotWorktreeGitlinks(checkout: string, revision: string): WorktreeGitlink[] {
-  const snapshot: WorktreeGitlink[] = [];
+export function snapshotCheckoutGitlinks(checkout: string, revision: string, git: Git): CheckoutGitlink[] {
+  const snapshot: CheckoutGitlink[] = [];
   function visit(dir: string, head: string, prefix: string) {
-    for (const { oid, path } of treeGitlinks(dir, head, runGit)) {
+    for (const { oid, path } of treeGitlinks(dir, head, git)) {
       const nested = localPath(dir, path);
       const fullPath = join(prefix, path);
-      const identity = gitlinkIdentity(nested, fullPath);
+      const identity = gitlinkIdentity(nested, fullPath, git);
       snapshot.push({ path: fullPath, identity });
       if (identity !== null) visit(nested, oid, fullPath);
     }
@@ -73,10 +74,10 @@ export function snapshotWorktreeGitlinks(checkout: string, revision: string): Wo
   return snapshot;
 }
 
-// Git status can report a clean parent after a submodule was deinitialized.
-export function recheckWorktreeGitlinks(checkout: string, snapshot: WorktreeGitlink[]) {
+// Git status can report a clean parent after a submodule checkout disappears.
+export function recheckCheckoutGitlinks(checkout: string, snapshot: CheckoutGitlink[], git: Git) {
   for (const { path, identity } of snapshot) {
-    if (gitlinkIdentity(localPath(checkout, path), path) !== identity)
-      throw Error("Verification changed the worktree checkout submodule state: " + path);
+    if (gitlinkIdentity(localPath(checkout, path), path, git) !== identity)
+      throw Error("Verification changed the checkout submodule state: " + path);
   }
 }

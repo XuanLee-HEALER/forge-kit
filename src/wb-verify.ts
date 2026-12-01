@@ -15,7 +15,7 @@ import { evidenceSource, usesV05 } from "./ledger/types";
 import { checkMigration } from "./managed-assets";
 import { redactArguments, redactSecrets } from "./shared/redact";
 import { copyVerificationFixtures } from "./verification-fixtures";
-import { checkoutLocalRevision, materializeGitlinks, recheckWorktreeGitlinks, snapshotWorktreeGitlinks } from "./verification-gitlinks";
+import { checkoutLocalRevision, materializeGitlinks, recheckCheckoutGitlinks, snapshotCheckoutGitlinks } from "./verification-gitlinks";
 import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
 import { runVerificationProcess } from "./verification-process";
 import { completedVerificationStages, currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "./verification-receipt";
@@ -52,7 +52,6 @@ function findReusableReceipt(
        (json_extract(payload_json,'$.kind') IN ('lint','test','build','hurl') AND json_extract(payload_json,'$.status')='fail'))
      ORDER BY seq DESC`,
   ).iterate(snap.task_id, snap.repo, snap.branch, snap.head, Math.max((snap.freeze_seq ?? 0) + 1, snap.floors.lint, snap.floors.test));
-  let newerCompletePass = false;
   for (const row of rows) {
     const receipt = JSON.parse(row.payload_json) as { kind: string; status: string; source?: string; meta?: FullVerificationMeta };
     const source = evidenceSource(receipt, row.actor);
@@ -63,13 +62,10 @@ function findReusableReceipt(
     if (row.actor !== "tool" || source !== "tool") continue;
     const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq);
     if (!meta) continue;
+    if (receipt.status === "pass" && (meta.environment !== environment || meta.reuse_key !== reuseKey)) continue;
     const status = fullVerificationStatus(receipt.status, meta, stages, expectedPolicy(meta.environment));
-    if (status === "fail" && !newerCompletePass) return undefined;
-    if (status === "pass") {
-      newerCompletePass = true;
-      if (meta.environment === environment && meta.reuse_key === reuseKey)
-        return { seq: row.seq, results: meta.stages };
-    }
+    if (status === "fail") return undefined;
+    if (status === "pass") return { seq: row.seq, results: meta.stages };
   }
 }
 
@@ -219,6 +215,21 @@ export function verifyCli(args: string[]) {
     }
     phase = "stage directory preflight";
     checkStageDirectories();
+    if (environment === "isolated") {
+      phase = "dependency installation";
+      if (["bun.lock", "bun.lockb"].some(lock => existsSync(join(dir, lock)))) {
+        const cache = process.env.BUN_INSTALL_CACHE_DIR;
+        const installArgs = [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts"];
+        if (cache) installArgs.push("--cache-dir", resolve(cache), "--backend=copyfile");
+        if (values.offline) installArgs.push("--offline");
+        const install = log(phase).run(installArgs, dir, baseEnv, timeoutMs);
+        if (install.code) throw Error("Cannot install locked verification dependencies (exit " + install.code + ")");
+        finishLog(phase, false);
+      } else if (!existsSync(join(dir, "node_modules")) &&
+        ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"].some(lock => existsSync(join(dir, lock)))) {
+        throw Error("Isolated verification cannot install dependencies without a Bun lockfile; use environment: worktree with existing project dependencies and rerun without --isolated");
+      }
+    }
     if (policyDigest && config && selection) {
       phase = "receipt reuse";
       const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
@@ -236,26 +247,11 @@ export function verifyCli(args: string[]) {
         return { ok: true, reused: true, receipt_seq: receipt.seq, task_id: snap.task_id, head: snap.head, results: receipt.results };
       }
     }
-
-    if (environment === "isolated") {
-      phase = "dependency installation";
-      if (["bun.lock", "bun.lockb"].some(lock => existsSync(join(dir, lock)))) {
-        const cache = process.env.BUN_INSTALL_CACHE_DIR;
-        const installArgs = [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts"];
-        if (cache) installArgs.push("--cache-dir", resolve(cache), "--backend=copyfile");
-        if (values.offline) installArgs.push("--offline");
-        const install = log(phase).run(installArgs, dir, baseEnv, timeoutMs);
-        if (install.code) throw Error("Cannot install locked verification dependencies (exit " + install.code + ")");
-        finishLog(phase, false);
-      } else if (!existsSync(join(dir, "node_modules")) &&
-        ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"].some(lock => existsSync(join(dir, lock)))) {
-        throw Error("Isolated verification cannot install dependencies without a Bun lockfile; use environment: worktree with existing project dependencies and rerun without --isolated");
-      }
-    }
     Object.assign(baseEnv, fixtures?.env);
     phase = "checkout preflight";
     recheckExecution(ledger, snap);
-    const worktreeGitlinks = environment === "worktree" ? snapshotWorktreeGitlinks(dir, snap.head) : [];
+    const checkGit = environment === "isolated" ? isolatedGit : runGit;
+    const checkoutGitlinks = snapshotCheckoutGitlinks(dir, snap.head, checkGit);
 
     let skipped = false;
     if (kind) {
@@ -284,12 +280,11 @@ export function verifyCli(args: string[]) {
     }
     phase = "post-execution checks";
     fixtures?.verify();
-    const checkGit = environment === "isolated" ? isolatedGit : runGit;
     const current = checkGit(dir, ["rev-parse", "HEAD"]);
     const changes = checkGit(dir, ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked"]);
     if (current.code || current.stdout.trim() !== snap.head || changes.code || changes.stdout)
       throw Error("Verification changed the " + environment + " checkout revision or tracked inputs");
-    recheckWorktreeGitlinks(dir, worktreeGitlinks);
+    recheckCheckoutGitlinks(dir, checkoutGitlinks, checkGit);
     const ok = kind ? results[0].exit_code === 0 : completedVerificationStages(results, stages);
     saveReceipt(() => {
       recheckExecution(ledger, snap);

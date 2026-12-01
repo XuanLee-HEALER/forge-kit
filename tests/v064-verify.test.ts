@@ -458,6 +458,53 @@ test("T07 worktree verification reruns after forced isolation fails and restores
   } finally { f.s.cleanup(); }
 }, 20_000);
 
+test("T07 a passing isolated run cannot revive a worktree receipt for a key that later failed", () => {
+  const f = verificationFixture();
+  try {
+    f.repo("service");
+    const task = f.open("service", "failed-key");
+    f.configure({actions: f.actions, stages: f.stages, verification: {stages: ["first"]}});
+    const dependency = join(task.dir, "node_modules/local.txt");
+    mkdirSync(join(task.dir, "node_modules"));
+    writeFileSync(dependency, "local dependency");
+    writeFileSync(f.behavior, `
+      if (process.env.FORGE_VERIFY_ENVIRONMENT === "worktree" && !(await Bun.file("node_modules/local.txt").exists()))
+        process.exit(9);
+    `);
+    passed(f.verify(task));
+    const original = f.evidence(task.id).at(-1);
+    expect(original).toMatchObject({kind: "verify", status: "pass", meta: {environment: "worktree"}});
+    expect(original.meta.reuse_key).toBeString();
+
+    const verifyFailure = (...args: string[]) => {
+      const run = f.verify(task, ...args);
+      expect(run.code, run.out + run.err).toBe(1);
+      const failure = f.evidence(task.id).at(-1);
+      expect(failure).toMatchObject({kind: "verify", status: "fail", sha: task.head,
+        meta: {environment: "worktree", freeze_seq: task.freeze, stages: [{stage: "first", exit_code: 9}]}});
+      return failure;
+    };
+    rmSync(dependency);
+    const offline = verifyFailure("--offline");
+    expect(offline.meta.reuse_key).not.toBe(original.meta.reuse_key);
+    const sameKey = verifyFailure();
+    expect(sameKey.meta.reuse_key).toBe(original.meta.reuse_key);
+    expect(sameKey.seq).toBeGreaterThan(original.seq);
+    passed(f.verify(task, "--isolated"));
+    const isolated = f.evidence(task.id).at(-1);
+    expect(isolated).toMatchObject({kind: "verify", status: "pass", meta: {environment: "isolated"}});
+    expect(isolated.meta.reuse_key).not.toBe(original.meta.reuse_key);
+    expect(isolated.seq).toBeGreaterThan(sameKey.seq);
+
+    const retried = verifyFailure();
+    expect(retried.meta.reuse_key).toBe(original.meta.reuse_key);
+    expect(retried.seq).toBeGreaterThan(isolated.seq);
+    expect(f.events().map(row => [row.environment, row.dependency])).toEqual([
+      ["worktree", "local dependency"], ["worktree", null], ["worktree", null], ["isolated", null], ["worktree", null],
+    ]);
+  } finally { f.s.cleanup(); }
+}, 20_000);
+
 for (const [change, selection] of [
   ["environment", {environment: "isolated", stages: ["first", "second"]}],
   ["sequence", {stages: ["second", "first"]}],
@@ -580,14 +627,17 @@ test("T04 rejects preflight tree, revision, branch and freeze drift before dispa
   } finally { f.s.cleanup(); }
 }, 20_000);
 
-for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy", "gitlink", "deinitialized gitlink"] as const) {
+for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy", "gitlink", "deinitialized gitlink", "removed isolated gitlink"] as const) {
   test("T04 rejects changes during execution to " + mutation, () => {
     const f = verificationFixture();
     try {
       const repo = f.repo("service");
       let moduleHead: string | undefined;
       let moduleNext: string | undefined;
-      const needsSubmodule = mutation === "gitlink" || mutation === "deinitialized gitlink";
+      const deinitializes = mutation === "deinitialized gitlink";
+      const removesIsolated = mutation === "removed isolated gitlink";
+      const losesSubmodule = deinitializes || removesIsolated;
+      const needsSubmodule = mutation === "gitlink" || losesSubmodule;
       if (needsSubmodule) {
         const source = join(f.s.root, "module-src");
         mkdirSync(source);
@@ -599,8 +649,7 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         f.git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "next");
         moduleNext = f.git(source, "rev-parse", "HEAD");
       }
-      const deinitializes = mutation === "deinitialized gitlink";
-      const task = f.open("service", "integrity", {lock: !deinitializes, initializeSubmodules: needsSubmodule, review: deinitializes});
+      const task = f.open("service", "integrity", {lock: !losesSubmodule, initializeSubmodules: needsSubmodule, review: losesSubmodule});
       if (needsSubmodule) {
         f.git(join(task.dir, "module"), "fetch", "origin", "main");
         expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleHead!);
@@ -618,17 +667,28 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         gitlink: `run(["git", "-C", "module", "switch", "--detach", ${JSON.stringify(moduleNext)}]);`,
         "deinitialized gitlink": `if (process.env.FORGE_ACTIVE_STAGE === "first")
           run(["git", "submodule", "deinit", "--force", "--", "module"]);`,
+        "removed isolated gitlink": `if (process.env.FORGE_ACTIVE_STAGE === "first") {
+          const {existsSync, mkdirSync, rmSync} = await import("node:fs");
+          if (process.env.FORGE_VERIFY_ENVIRONMENT !== "isolated" || !existsSync("module/.git") ||
+              run(["git", "-C", "module", "rev-parse", "HEAD"]).trim() !== ${JSON.stringify(moduleHead)})
+            throw Error("Expected the materialized isolated gitlink");
+          rmSync("module", {recursive: true});
+          mkdirSync("module");
+          if (run(["git", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked"]) !== "")
+            throw Error("Expected clean status after removing the isolated gitlink");
+        }`,
       }[mutation];
       const seen = join(f.s.root, "mutation-completed");
       writeFileSync(f.behavior, `
         const run = argv => {
           const command = Bun.spawnSync(argv);
           if (command.exitCode !== 0) throw Error(command.stderr.toString());
+          return command.stdout.toString();
         };
         ${script}
         await Bun.write(${JSON.stringify(seen)}, "performed");
       `);
-      const verification = f.verify(task, "--fixture-env", "FORGE_FIXTURE_INPUT=" + f.fixture);
+      const verification = f.verify(task, ...(removesIsolated ? ["--isolated"] : []), "--fixture-env", "FORGE_FIXTURE_INPUT=" + f.fixture);
       expect(readFileSync(seen, "utf8")).toBe("performed");
       expect(f.events().length).toBeGreaterThan(0);
       for (const row of f.events()) expect(existsSync(row.copy)).toBe(false);
@@ -636,7 +696,7 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         expect(f.git(task.dir, "status", "--porcelain")).toBe("");
         expect(existsSync(join(task.dir, "module/.git"))).toBe(false);
       }
-      failed(verification, deinitializes ? /gitlink|submodule/i : /changed|uncommitted|drift|invalid|frozen/i);
+      failed(verification, losesSubmodule ? /gitlink|submodule/i : /changed|uncommitted|drift|invalid|frozen/i);
       expect(f.evidence(task.id).filter((r: {kind: string; status: string}) => r.kind === "verify" && r.status === "pass")).toEqual([]);
       switch (mutation) {
         case "tracked":
@@ -663,6 +723,17 @@ for (const mutation of ["tracked", "untracked", "HEAD", "specification", "policy
         case "deinitialized gitlink":
           f.expectUnready(task.id);
           break;
+        case "removed isolated gitlink": {
+          const probe = f.events()[0];
+          expect(probe).toMatchObject({environment: "isolated", actual: task.head});
+          expect(probe.checkout).not.toBe(task.dir);
+          expect(existsSync(probe.checkout)).toBe(false);
+          expect(existsSync(join(task.dir, "module/.git"))).toBe(true);
+          expect(f.git(join(task.dir, "module"), "rev-parse", "HEAD")).toBe(moduleHead!);
+          expect(f.git(task.dir, "status", "--porcelain")).toBe("");
+          f.expectUnready(task.id);
+          break;
+        }
       }
       if (mutation === "tracked" || mutation === "untracked") {
         rmSync(f.behavior);

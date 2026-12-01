@@ -183,8 +183,37 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
     const offline = f.cli("verify", ["--offline", ...args], { BUN_INSTALL_CACHE_DIR: freshCache });
     expect(offline.exitCode, offline.stderr.toString() + offline.stdout.toString()).toBe(0);
     expect(readFileSync(trace, "utf8")).toBe("run\nrun\n");
+
+    const configFile = join(configureInstance(), "workbench.yaml");
+    const config = parse(readFileSync(configFile, "utf8"));
+    config.extensions = {
+      actions: {suite: {purpose: "verify", argv: ["bun", "test", "./cached.test.ts"]}},
+      stages: {suite: {action: "suite"}},
+      verification: {stages: ["suite"]},
+    };
+    writeFileSync(configFile, stringify(config));
+    const verifyOffline = () => f.cli("verify", ["--isolated", "--offline"], { BUN_INSTALL_CACHE_DIR: freshCache });
+    const complete = verifyOffline();
+    expect(complete.exitCode, complete.stderr.toString() + complete.stdout.toString()).toBe(0);
+    expect(readFileSync(trace, "utf8")).toBe("run\nrun\nrun\n");
+    const receipt = f.evidence().at(-1);
+    expect(receipt).toMatchObject({kind: "verify", status: "pass", meta: {environment: "isolated"}});
+    expect(receipt.meta.reuse_key).toBeString();
+    const reused = verifyOffline();
+    expect(reused.exitCode, reused.stderr.toString() + reused.stdout.toString()).toBe(0);
+    expect(JSON.parse(reused.stdout.toString())).toMatchObject({reused: true});
+
+    renameSync(freshCache, freshCache + ".saved");
+    mkdirSync(freshCache);
+    const cleared = verifyOffline();
+    expect(cleared.exitCode).not.toBe(0);
+    expect(cleared.stderr.toString()).toContain("Cannot install locked verification dependencies");
+    expect(readFileSync(trace, "utf8")).toBe("run\nrun\nrun\n");
+    expect(f.evidence().slice(-2)).toEqual([receipt, expect.objectContaining({kind: "verify", status: "fail",
+      meta: expect.objectContaining({failed_phase: "dependency installation", policy_sha256: receipt.meta.policy_sha256}),
+    })]);
   } finally { server.stop(true); }
-});
+}, 20_000);
 
 test("project verification resolves inputs and programs from the selected linked worktree commit", () => {
   const configDir = configureInstance();
