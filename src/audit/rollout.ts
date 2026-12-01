@@ -442,8 +442,9 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     if (!usage.effort.length) note("Session effort is missing");
     const measured = usage.increments.filter(increment => {
       if (!inWindow(increment.ts)) return false;
-      if (increment.initial_total && startedAt && Date.parse(startedAt) < start) {
-        note("Initial cumulative usage has no task-window baseline");
+      const baseline = increment.from_ts ?? startedAt;
+      if (increment.cumulative && (!baseline || Date.parse(baseline) < start)) {
+        note("Cumulative usage crosses the task boundary without a separable request record");
         usage_incomplete = true;
         return false;
       }

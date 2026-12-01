@@ -1,0 +1,60 @@
+import { parseArgs } from "node:util";
+import { canonicalRepoPath } from "../config";
+import type { WaiverReceipt } from "./baseline-waivers";
+import { currentTaskCheckout } from "./checkout";
+import type { TaskReader } from "./queries";
+import { checkReadiness, requiresProductionCi } from "./readiness";
+import { getSpecState } from "./spec";
+
+export function readinessCli(ledger: TaskReader, args: string[]) {
+  const {positionals, values} = parseArgs({
+    args, allowPositionals: true, options: {repo: {type: "string"}, json: {type: "boolean"}},
+  });
+  if (positionals.length !== 1 || values.repo === "")
+    throw Error("Usage: forge ledger readiness <task_id> [--repo <repo>] [--json]");
+  const [task_id] = positionals;
+  const root = ledger.workbenchRoot;
+  const repo = values.repo === undefined ? undefined : canonicalRepoPath(root, values.repo);
+  const report = ledger.db.transaction(() => {
+    const task = ledger.getTask(task_id);
+    const endpoint = task?.endpoint ?? null;
+    const freeze_seq = task ? getSpecState(ledger, task_id, {metadataOnly: true}).freeze_seq : null;
+    const missing: string[] = [];
+    const bindings: {repo: string; branch: string; head: string}[] = [];
+    const baseline_waivers: WaiverReceipt[] = [];
+    if (!task) missing.push("Task not found: " + task_id);
+    else if (task.status !== "OPEN") missing.push("Delivery readiness requires an OPEN task. Current status is " + task.status);
+    else {
+      const repos = ledger.getTaskRepos(task_id).filter(row => repo === undefined || row.repo === repo);
+      if (!repos.length) missing.push(repo === undefined ? "Task has no attached repositories" : "Repository is not attached: " + repo);
+      const requireDeploymentCi = requiresProductionCi(root, task.endpoint);
+      for (const row of repos) {
+        const label = row.repo + ":" + row.branch;
+        try {
+          const {dir, head, repo, branch} = currentTaskCheckout(root, row);
+          const check = checkReadiness(ledger, {
+            task_id, repo, branch, head_sha: head, checkoutDir: dir, checkEndpoint: false, requireDeploymentCi,
+          }, false);
+          const current = currentTaskCheckout(root, row);
+          if (current.head !== head || current.dir !== dir) throw Error("Attached checkout changed during readiness check");
+          bindings.push({repo, branch, head});
+          missing.push(...check.missing.map(message => label + " · " + message));
+          baseline_waivers.push(...check.baseline_waivers);
+        } catch (error) {
+          missing.push(label + " · " + (error instanceof Error ? error.message : String(error)));
+        }
+      }
+    }
+    return {task_id, endpoint, freeze_seq, ready: missing.length === 0, missing, bindings, baseline_waivers};
+  }).deferred();
+  if (values.json) console.log(JSON.stringify(report, null, 2));
+  else {
+    console.log(report.task_id + (report.ready ? " · READY" : " · NOT READY"));
+    if (report.endpoint) console.log("Endpoint " + report.endpoint + " · freeze " + (report.freeze_seq ?? "none"));
+    for (const binding of report.bindings) console.log(binding.repo + ":" + binding.branch + " @ " + binding.head);
+    for (const waiver of report.baseline_waivers)
+      console.log(waiver.waiver_id + " · " + waiver.stage_id + " · " + waiver.repo + " @ " + waiver.head);
+    for (const gap of report.missing) console.log("- " + gap);
+  }
+  if (!report.ready) process.exitCode = 1;
+}

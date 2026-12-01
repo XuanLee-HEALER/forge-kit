@@ -74,4 +74,8 @@ guard:
 #     endpoint: pr
 #     stages: [ship]
 #   skills:
-#     ready: .workbench/overrides/ready
+#     # Use one customization per core skill. Append keeps the core and adds local rules.
+#     ready: { append: .workbench/skill-addenda/ready.md }
+#     # The append source must be a readable regular file in the workbench,
+#     # outside .agents/ and .codex/ and without symlinks.
+#     ship: .workbench/overrides/ship  # Full override; { override: path } is also supported.

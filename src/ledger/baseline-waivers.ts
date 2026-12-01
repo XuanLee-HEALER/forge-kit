@@ -7,7 +7,6 @@ import { currentVerificationMeta, type FullVerificationMeta, type VerificationSt
 import { verificationPolicy } from "../workflow-config";
 import { executionSnapshot } from "./execution";
 import { resolveTaskCheckout } from "./checkout";
-import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import type { LedgerReader } from "./types";
 
@@ -106,7 +105,7 @@ export function waiverReferenceValid(waivers: Waiver[], binding: Binding, result
     waiver.approval_seq !== undefined && waiver.approval_seq < receiptSeq);
 }
 
-export function createWaiver(ledger: Ledger, params: {
+export function createWaiver(ledger: LedgerReader, params: {
   task: string; repo: string; stage: string; sha: string; reason: string; baselineLog?: string; session?: string;
 }) {
   const reason = redactSecrets(params.reason.trim());
@@ -152,7 +151,7 @@ export function createWaiver(ledger: Ledger, params: {
   });
 }
 
-export function approveWaiverFromPrompt(ledger: Ledger, id: string, session: string) {
+export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, session: string) {
   if (!session || /[\x00-\x1f\x7f]/.test(session)) throw Error("Baseline waiver approval requires a valid session");
   return withImmediateTx(ledger.db, () => {
     const waiver = listWaivers(ledger, {id})[0];

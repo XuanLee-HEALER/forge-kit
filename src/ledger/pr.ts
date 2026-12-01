@@ -40,17 +40,24 @@ export function verifiedPr(dir: string, branch: string, head: string, pr?: strin
   return data;
 }
 
-export function requiredChecksPending(dir: string, url: string) {
+export function requiredChecksPending(dir: string, url: string, {allowEmptyForBranch}: {allowEmptyForBranch?: string} = {}) {
   const gh = process.env.FORGE_GH_BIN || "gh";
   const ci = runProcess([gh, "pr", "checks", url, "--required", "--json", "name,bucket"], {
     cwd: dir,
     env: checkoutEnvironment(),
   });
+  const output = ci.stdout.trim();
+  if (ci.code === 1 && !ci.termination && !output && allowEmptyForBranch) {
+    // gh returns these after observing no check contexts, before exporting JSON.
+    const branchSuffix = " reported on the '" + allowEmptyForBranch + "' branch";
+    const diagnostic = ci.stderr.trim();
+    if (diagnostic === "no checks" + branchSuffix || diagnostic === "no required checks" + branchSuffix) return false;
+  }
   if (ci.code && ci.code !== 8) throw Error("Required CI checks unavailable or failed");
-  const checks = JSON.parse(ci.stdout.trim() || "[]");
+  const checks = JSON.parse(output || "[]");
   if (!Array.isArray(checks) || checks.some(c => !c.name || !["pass","pending"].includes(c.bucket)))
     throw Error("Required CI checks missing or failing");
   const pendingCi = ci.code === 8 || checks.some(c => c.bucket === "pending");
-  if (!pendingCi && !checks.length) throw Error("Required CI checks missing");
+  if (!pendingCi && !checks.length && !(allowEmptyForBranch && output)) throw Error("Required CI checks missing");
   return pendingCi;
 }

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { canonicalRepoPath } from "../config";
+import { join } from "node:path";
+import { canonicalRepoPath, loadShipPolicy } from "../config";
 import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
@@ -25,6 +26,11 @@ export interface ReadinessParams {
   checkoutDir?: string;
   checkEndpoint?: boolean;
   requireDeploymentCi?: boolean;
+}
+
+export function requiresProductionCi(root: string, endpoint: string) {
+  return endpoint === "prod" && existsSync(join(root, ".workbench/ship-policy.yaml")) &&
+    loadShipPolicy(root).policy.require_ci_green_for_prod;
 }
 
 export function checkReadiness(ledger: TaskReader, params: ReadinessParams, closing: boolean) {

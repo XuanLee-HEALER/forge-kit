@@ -17,8 +17,10 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 ### 生产交付
 
 1. 确认任务终点和各挂载分支的 HEAD。生产标签要求 `prod`。操作者确认调整终点后执行 `forge ledger retarget <task-id> --endpoint prod --reason <text>`。
-2. 在当前 HEAD 执行 `forge verify --task <task-id> --repo <repo>`，核对同版本的独立评审、必需 CI 和未关闭的 blocker。执行 `forge ledger runbook create --task <task-id> --title <text> <actions>` 时，Forge 在登记前检查这些条件。补齐诊断列出的缺口后再建单。
-3. 向操作者展示本次发版单范围。在主会话收到单独的 `批准 <rb-id>` 后执行已获批的动作，再执行 `forge ledger runbook complete <rb-id>`。精确执行器在确认全部动作回执后完成发版单。
+2. 执行 `forge ledger readiness <task-id> --json`，核对各仓当前 HEAD 的验证、评审和 blocker。补齐缺口后用 `forge ledger runbook create --task <task-id> --title <text> <actions>` 登记。Forge 会复查就绪条件及拟登记动作的必需 CI。
+3. 向操作者展示发版单范围。
+   - 普通发版单在主会话收到单独的 `批准 <rb-id>` 后执行获批动作，再执行 `forge ledger runbook complete <rb-id>`。
+   - 精确快轨按下文取得主会话批准，再执行 `forge ship run --envelope <ft-id>`。执行器核验动作回执并完成发版单。
 4. 读取部署目标的实际状态，核对终点及候选 SHA。有独立观察动作时使用该观察入口。按实例规则登记部署见证；普通生产任务可用 `forge ledger record <task-id> --repo <repo> --branch <branch> --sha <head> --kind prod --status pass --summary <result>`。全部仓的见证齐备后随即执行 `forge ledger close <task-id>`。
 
 ## 功能线程移交与发布批次

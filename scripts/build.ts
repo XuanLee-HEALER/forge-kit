@@ -17,6 +17,8 @@ let parserLoads = 0;
 const result = await Bun.build({
   entrypoints: [join(root, "src/bin/cli.ts")],
   target: "bun",
+  // Omit generated source-path comments when dependencies are linked from another checkout.
+  minify: { whitespace: true },
   outdir: dist,
   naming: "cli.js",
   plugins: [{
@@ -34,7 +36,14 @@ const result = await Bun.build({
         const notices = readFileSync(join(import.meta.dir, "wasm-licenses.txt"), "utf8");
         const license = readFileSync(join(packageRoot, "LICENSE"), "utf8") + "\n" + notices;
         const wasm = Buffer.from(Bun.gzipSync(readFileSync(join(packageRoot, "main.wasm")))).toString("base64");
-        const contents = source.replace(initialization, `(() => {
+        // The upstream Node entry computes __dirname even after replacing the
+        // file load. Bun otherwise serializes the build machine's absolute path.
+        const directories = source.indexOf("const importMetaUrl =");
+        const processor = source.indexOf("export const processor =");
+        if (directories < 0 || processor < directories || !source.slice(directories, processor).includes("__dirname"))
+          throw Error("The locked sh-syntax asset lookup has changed");
+        const portableEntry = source.slice(0, directories) + source.slice(processor);
+        const contents = portableEntry.replace(initialization, `(() => {
           let runtime;
           const load = () => runtime ??= getProcessor(Bun.gunzipSync(Buffer.from("${wasm}", "base64")));
           return Object.assign((...args) => load()(...args), {

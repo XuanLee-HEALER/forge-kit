@@ -1,18 +1,21 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { loadShipPolicy } from "../config";
-import { isOid, runGit } from "../git";
-import { resolveTaskCheckout } from "./checkout";
+import { loadWorkbenchConfig } from "../config";
+import { isOid } from "../git";
+import { currentTaskCheckout } from "./checkout";
 import { inspectPr, requiredChecksPending } from "./pr";
 import type { TaskReader } from "./queries";
-import { checkReadiness } from "./readiness";
-import type { ExactPlan } from "./ship-actions";
-import type { RunbookActions } from "./types";
+import { checkReadiness, requiresProductionCi } from "./readiness";
+import { checkDeliveryDefinition, type ExactPlan } from "./ship-actions";
+import { isRolloutEndpoint, type RunbookActions } from "./types";
+
+export function hasProductionTag(root: string, tags: RunbookActions["tags"] = []) {
+  return tags.length > 0 && loadWorkbenchConfig(root).guard.prod_tag_patterns
+    .some(pattern => tags.some(({tag}) => new RegExp(pattern).test(tag)));
+}
 
 export function runbookTask(ledger: TaskReader, id: string, actions: RunbookActions) {
   const task = ledger.getTask(id);
   if (!task || task.status !== "OPEN") throw Error("Runbook requires an OPEN task: " + id);
-  if (actions.tags.length && task.endpoint !== "prod") {
+  if (task.endpoint !== "prod" && hasProductionTag(ledger.workbenchRoot, actions.tags)) {
     throw Error("Production tags require endpoint prod; run forge ledger retarget " + Bun.$.escape(id) +
       " --endpoint prod --reason <text>");
   }
@@ -21,6 +24,16 @@ export function runbookTask(ledger: TaskReader, id: string, actions: RunbookActi
 
 export function checkRunbookReadiness(ledger: TaskReader, id: string, actions: RunbookActions, exact?: ExactPlan) {
   const task = runbookTask(ledger, id, actions);
+  if (exact) checkDeliveryDefinition(ledger.workbenchRoot, exact);
+  if (exact && exact.endpoint !== task.endpoint) {
+    // Production may include a PR plan. A PR task can use an explicitly
+    // registered rollout under a separate exact authorization.
+    const prForProduction = task.endpoint === "prod" && exact.endpoint === "pr";
+    const configuredRolloutFromPr = task.endpoint === "pr" && isRolloutEndpoint(exact.endpoint) &&
+      exact.actions.some(action => action.kind === "stage");
+    if (!prForProduction && !configuredRolloutFromPr)
+      throw Error("Runbook endpoint " + exact.endpoint + " does not match task endpoint " + task.endpoint);
+  }
   const attached = ledger.getTaskRepos(id);
   const namedRepos = new Set([...actions.tags, ...actions.prs].map(action => action.repo));
   const allRepos = !!exact || !namedRepos.size || !!actions.sql_files.length || !!actions.kubectl_commands.length;
@@ -33,16 +46,12 @@ export function checkRunbookReadiness(ledger: TaskReader, id: string, actions: R
 
   const missing: string[] = [];
   const checkouts = [];
-  const policy = join(ledger.workbenchRoot, ".workbench/ship-policy.yaml");
-  const prodCi = (exact?.endpoint ?? task.endpoint) === "prod" && existsSync(policy) &&
-    loadShipPolicy(ledger.workbenchRoot).policy.require_ci_green_for_prod;
+  const prodCi = requiresProductionCi(ledger.workbenchRoot, exact?.endpoint ?? task.endpoint);
   for (const row of repos) {
-    const {dir, registered} = resolveTaskCheckout(ledger.workbenchRoot, row);
-    const result = runGit(dir, ["rev-parse", "HEAD", "refs/heads/" + row.branch]);
-    const [head, branchHead] = result.stdout.trim().split("\n");
+    const checkout = currentTaskCheckout(ledger.workbenchRoot, row);
+    const {dir, head} = checkout;
     const pin = exact?.pins.find(pin => pin.repo === row.repo && pin.branch === row.branch);
-    if (!registered || result.code || !isOid(head) || branchHead !== head || (exact && pin?.head !== head))
-      throw Error("Missing or changed attached checkout for " + row.repo + ":" + row.branch);
+    if (exact && pin?.head !== head) throw Error("Runbook plan HEAD differs from the attached checkout for " + row.repo + ":" + row.branch);
     if (actions.tags.some(tag => tag.repo === row.repo && tag.sha !== head) ||
         actions.prs.some(pr => pr.repo === row.repo && pr.pin && (pr.pin.branch !== row.branch || pr.pin.head !== head)))
       throw Error("Runbook action HEAD or branch differs from the attached checkout for " + row.repo + ":" + row.branch);
@@ -55,7 +64,7 @@ export function checkRunbookReadiness(ledger: TaskReader, id: string, actions: R
       requireDeploymentCi: prodCi && !hostedCi,
     }, false);
     missing.push(...check.missing.map(message => row.repo + ":" + row.branch + ": " + message));
-    checkouts.push({repo: row.repo, branch: row.branch, dir, head});
+    checkouts.push(checkout);
   }
   if (missing.length) throw Error("Runbook readiness has missing evidence:\n- " + missing.join("\n- "));
   return {endpoint: task.endpoint, depth: task.verification_depth, checkouts};
@@ -79,7 +88,8 @@ export function checkRunbookCi(
           pr.pin = { url: data.url, head, branch, base: data.baseRefName, base_oid: data.baseRefOid };
         }
         if (!url) throw Error("PR is missing from the exact plan");
-        if (requiredChecksPending(dir, url)) throw Error("Required CI checks pending");
+        if (requiredChecksPending(dir, url, {allowEmptyForBranch: exact ? undefined : branch}))
+          throw Error("Required CI checks pending");
       } catch (error) {
         missing.push(repo + "#" + pr.number + ": " + (error as Error).message);
       }

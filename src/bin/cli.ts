@@ -23,7 +23,7 @@ async function main() {
   process.argv.splice(2, 1);
   switch (command) {
     case "ledger": return (await import("../ledger")).runLedgerCli();
-    case "waiver": return (await import("../ledger/cli-waiver")).waiverCli(args);
+    case "waiver": return (await import("../ledger")).runLedgerCli(["waiver", ...args]);
     case "git": return (await import("../wb-git")).runWbGitCli();
     case "dbcred": return (await import("../dbcred")).runDbCredCli();
     case "cmdfmt": return (await import("../cmdfmt")).runCmdFmtCli();

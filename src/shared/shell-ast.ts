@@ -19,7 +19,14 @@ export type ShellRedirection = {
   heredoc?: ShellWord;
 };
 
-type Input = {redirect?: ShellRedirection; pipeline?: true; producer?: ShellInvocation};
+type Input = {
+  redirect?: ShellRedirection;
+  pipeline?: true;
+  producer?: ShellInvocation;
+  functionInputs?: Set<Input>;
+  unknown?: true;
+  indirect?: true;
+};
 
 export type ShellInvocation = {
   raw: string;
@@ -30,6 +37,8 @@ export type ShellInvocation = {
   stdin: Input;
   inheritedDbSettings: string[];
   uncertainScript?: boolean;
+  readsScriptFromStdin?: boolean;
+  functionInvocation?: boolean;
 };
 
 export const sqlClients = new Set(["usql", "psql", "mysql", "sqlite3", "clickhouse-client"]);
@@ -84,6 +93,7 @@ function invocationWords(words: ShellWord[]) {
 
 /** Undefined means no explicit stdin, null means the input is indeterminate. */
 export function staticStdin({stdin}: ShellInvocation): string | undefined | null {
+  if (stdin.unknown) return null;
   if (stdin.redirect) {
     const {op, target, heredoc} = stdin.redirect;
     if (heredoc) return heredoc.hasExpansion ? null : heredoc.value;
@@ -92,7 +102,7 @@ export function staticStdin({stdin}: ShellInvocation): string | undefined | null
   }
   if (!stdin.pipeline) return undefined;
   const producer = stdin.producer;
-  if (!producer || producer.words.some(word => word.hasExpansion) || producer.redirs.length) return null;
+  if (!producer || producer.functionInvocation || producer.words.some(word => word.hasExpansion) || producer.redirs.length) return null;
   const {bin, args} = producer.prefix;
   if (bin === "echo" && !args.some(a => a.startsWith("-") || a.includes("\\"))) return args.join(" ") + "\n";
   if (bin === "printf" && /^(?:%s|%s\\n)$/.test(args[0] ?? "") && args.length === 2)
@@ -122,6 +132,7 @@ function shellScript(invocation: ShellInvocation): {text: string; inline: boolea
   }
   if (args[i] === "--") i++;
   if (i === args.length || args.slice(0, i).some(arg => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(arg))) {
+    invocation.readsScriptFromStdin = true;
     const text = staticStdin(invocation);
     if (typeof text === "string") return {text, inline: false};
     if (text === null) invocation.uncertainScript = true;
@@ -131,6 +142,23 @@ function shellScript(invocation: ShellInvocation): {text: string; inline: boolea
 
 const nestedShellLimit = 24;
 const maxDirectories = 64;
+const noInput: Input = {};
+const unknownInput: Input = {unknown: true};
+
+/** Resolve a function's input for each inspected call, including calls in other functions. */
+function callInputs(input: Input, seen = new Set<Set<Input>>()): Input[] {
+  const inputs = input.functionInputs;
+  if (!inputs?.size) return [inputs ? noInput : input];
+  if (seen.has(inputs) || seen.size >= nestedShellLimit) return [unknownInput];
+  seen.add(inputs);
+  const resolved = new Set<Input>();
+  for (const source of inputs) {
+    for (const candidate of callInputs(source, seen)) resolved.add(candidate);
+    if (resolved.size > maxDirectories) break;
+  }
+  seen.delete(inputs);
+  return resolved.size > maxDirectories ? [unknownInput] : [...resolved];
+}
 
 export function inspectShell(text: string, cwd: string): ShellInvocation[] {
   const commands: ShellInvocation[] = [];
@@ -139,8 +167,24 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
   function inspect(source: ShellSource, cwds: Directories, input: Input, inheritedSettings = new Set<string>()): Flow {
     let settings = new Set(inheritedSettings);
     let lastpipe = false;
-    type FunctionSummary = {entry: Directories; exit: Flow; calls: ShellInvocation[]};
+    type FunctionSummary = {entry: Directories; exit: Flow; calls: ShellInvocation[] | null; inputs: Set<Input>};
     let functions = new Map<string, FunctionSummary[]>();
+    const namedCalls = new Map<ShellInvocation, string>();
+
+    function bindFunctionInput(definition: FunctionSummary, input: Input, seen: Set<FunctionSummary>) {
+      if (!definition.calls) return;
+      definition.inputs.add(input);
+      if (seen.has(definition)) return;
+      seen.add(definition);
+      for (const call of definition.calls) {
+        const name = namedCalls.get(call);
+        if (!name) continue;
+        for (const target of functions.get(name) ?? []) {
+          call.functionInvocation = true;
+          bindFunctionInput(target, call.stdin, seen);
+        }
+      }
+    }
     function isolated(run: () => void) {
       const previousFunctions = functions, previousSettings = settings, previousLastpipe = lastpipe;
       functions = new Map(functions);
@@ -163,16 +207,16 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
 
     // Reach command and process substitutions anywhere, including inside arithmetic and
     // parameter expansion nodes that hold AST children in records rather than lists.
-    function expansions(node: unknown, dirs: Directories): void {
+    function expansions(node: unknown, dirs: Directories, stdin: Input): void {
       if (Array.isArray(node)) {
-        for (const child of node) expansions(child, dirs);
+        for (const child of node) expansions(child, dirs, stdin);
       } else if (node && typeof node === "object") {
         const entry = node as BaseNode;
         if (entry.type === "CmdSubst" || entry.type === "ProcSubst") {
-          isolated(() => statements((node as {stmts: Stmt[]}).stmts, dirs, {}));
+          isolated(() => statements((node as {stmts: Stmt[]}).stmts, dirs, stdin));
           return;
         }
-        for (const value of Object.values(node)) expansions(value, dirs);
+        for (const value of Object.values(node)) expansions(value, dirs, stdin);
       }
     }
 
@@ -181,15 +225,15 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
       if (dirs.length > maxDirectories) dirs = [null];
       const redirs = node.redirs.map(redir => projectRedirection(redir, source));
       node.redirs.forEach(redir => {
-        expansions(redir.word, dirs);
-        expansions(redir.hdoc, dirs);
+        expansions(redir.word, dirs, inherited);
+        expansions(redir.hdoc, dirs, inherited);
       });
       const redirect = redirs.findLast(inputRedirection);
       const stdin = redirect ? {redirect} : inherited;
       const cmd = node.cmd;
       let flow: Flow;
       if (!cmd || cmd.type === "CallExpr") {
-        expansions(cmd, dirs);
+        expansions(cmd, dirs, inherited);
         const parsed = invocationWords(cmd ? [
           ...cmd.assigns.map(assign => shellAssignment(assign, source)),
           ...cmd.args.map(arg => shellWord(arg, source)),
@@ -201,7 +245,10 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
         if (bin === "shopt" && args.includes("-s") && args.includes("lastpipe")) lastpipe = true;
         const executable = parsed.words[parsed.words.length - args.length - 1];
         if (bin && executable?.hasExpansion) throw Error("无法确定 shell 命令名");
-        const script = shellScript(invocation);
+        const name = bin && parsed.words.find(word => !word.isEnvAssign)?.value === bin ? bin : undefined;
+        if (name) namedCalls.set(invocation, name);
+        const definitions = name ? functions.get(name) : undefined;
+        const script = definitions ? null : shellScript(invocation);
         if (script) {
           if (++depth > nestedShellLimit) throw Error("shell 脚本嵌套超过安全检查上限");
           const innerDirs = dirs.map(dir => chdirs.reduce<Directory>((value, next) =>
@@ -210,11 +257,13 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
           const inner = inspect(shellSource(script.text), innerDirs, stdin, settings);
           depth--;
           flow = script.inline ? inner : outcomes(dirs);
-        } else if (bin && functions.has(bin)) {
-          const definitions = functions.get(bin)!;
+        } else if (definitions) {
+          invocation.functionInvocation = true;
+          const bound = new Set<FunctionSummary>();
           const effects = definitions.map(definition => {
+            bindFunctionInput(definition, stdin, bound);
             if (dirs.every(dir => definition.entry.includes(dir))) return definition.exit;
-            for (const call of definition.calls) call.cwds = union(call.cwds, [null]);
+            for (const call of definition.calls ?? []) call.cwds = union(call.cwds, [null]);
             return definition.exit.pass.every(dir => definition.entry.includes(dir)) &&
               definition.exit.fail.every(dir => definition.entry.includes(dir)) ? outcomes(dirs) : outcomes([null]);
           });
@@ -293,7 +342,7 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
         case "ForClause":
         case "WhileClause": {
           const before = commands.length;
-          if (node.type === "ForClause") expansions(node.loop, dirs);
+          if (node.type === "ForClause") expansions(node.loop, dirs, stdin);
           const condition = node.type === "WhileClause" ? statements(node.cond, dirs, stdin) : outcomes(dirs);
           const body = statements(node.do, node.type === "WhileClause" && node.until ? condition.fail : condition.pass, stdin);
           const end = union(possible(condition), possible(body));
@@ -305,11 +354,11 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
           return outcomes(end);
         }
         case "CaseClause": {
-          expansions(node.word, dirs);
+          expansions(node.word, dirs, stdin);
           let previous: Directories = [];
           const end = node.items.map(item => {
             const input = union(dirs, previous);
-            expansions(item.patterns, input);
+            expansions(item.patterns, input, stdin);
             const result = possible(statements(item.stmts, input, stdin));
             previous = item.op === Case.Break ? [] : result;
             return result;
@@ -319,25 +368,25 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
         case "FuncDecl": {
           if (!node.body || !node.name) return outcomes(dirs);
           const before = commands.length;
-          let exit = outcomes(dirs);
-          isolated(() => { exit = statement(node.body!, dirs, {}); });
+          const definition: FunctionSummary = {entry: dirs, exit: outcomes(dirs), calls: null, inputs: new Set()};
           const name = node.name.value;
-          const definition = {entry: dirs, exit, calls: commands.slice(before)};
           functions.set(name, [...functions.get(name) ?? [], definition]);
+          isolated(() => { definition.exit = statement(node.body!, dirs, {functionInputs: definition.inputs}); });
+          definition.calls = commands.slice(before);
           return outcomes(dirs);
         }
         case "DeclClause":
-          expansions(node.args, dirs);
-          expansions(node.assigns, dirs);
+          expansions(node.args, dirs, stdin);
+          expansions(node.assigns, dirs, stdin);
           if (node.variant?.value === "export") rememberDbSettings(node.args.map(arg => shellAssignment(arg, source)));
           return outcomes(dirs);
         case "TimeClause": return node.stmt ? statement(node.stmt, dirs, stdin) : outcomes(dirs);
         case "CoprocClause":
-          expansions(node.name, dirs);
+          expansions(node.name, dirs, stdin);
           if (node.stmt) isolated(() => statement(node.stmt!, dirs, stdin));
           return outcomes(dirs);
         default:
-          expansions(node, dirs);
+          expansions(node, dirs, stdin);
           return outcomes(dirs);
       }
     }
@@ -347,5 +396,17 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
 
   if (text.includes("\0")) throw Error("shell 命令包含 NUL");
   inspect(shellSource(text), [cwd], {});
-  return commands;
+  return commands.flatMap(call => {
+    if (!call.stdin.functionInputs) {
+      if (call.readsScriptFromStdin && staticStdin(call) === null) call.uncertainScript = true;
+      return [call];
+    }
+    return callInputs(call.stdin).map(input => {
+      const redirected = input.redirect || input.pipeline || input.unknown;
+      return {
+        ...call, stdin: redirected ? {...input, indirect: true} : input,
+        uncertainScript: call.uncertainScript || !!(redirected && call.readsScriptFromStdin),
+      };
+    });
+  });
 }

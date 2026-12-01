@@ -279,7 +279,6 @@ export function verifyCli(args: string[]) {
       results.push({kind, stage: phase, command: redactArguments(argv), exit_code: skipped ? 1 : child.code, termination: child.termination ?? "",
         ...finishLog(phase, skipped || child.code !== 0)});
     } else if (config) {
-      const waivers = listWaivers(ledger, {task: snap.task_id});
       for (const id of stages) {
         phase = "stage " + id;
         const stage = config.stages.get(id)!;
@@ -289,10 +288,12 @@ export function verifyCli(args: string[]) {
           checkout: dir, head: snap.head, task: snap.task_id, repo: snap.repo, config, environment, env: baseEnv, log: log(phase),
           onResult: result => { termination = result.termination; },
         });
-        const waiver = code !== 0 && termination === "" && waiverForStage(waivers, snap, id, policyDigest, environment);
+        const receiptLog = finishLog(phase, code !== 0);
+        const waiver = code !== 0 && termination === "" &&
+          waiverForStage(listWaivers(ledger, {task: snap.task_id}), snap, id, policyDigest, environment);
         results.push({ kind: "verify", stage: id, action: stage.value.action, command: ["forge", "instance", "run", id],
           options_sha256: createHash("sha256").update(JSON.stringify([action.value, stage.value.options])).digest("hex"),
-          exit_code: code, termination, ...finishLog(phase, code !== 0),
+          exit_code: code, termination, ...receiptLog,
           ...(waiver && {waiver_id: waiver.waiver_id, waiver_approval_seq: waiver.approval_seq}) });
         if (code !== 0 && !waiver) break;
       }

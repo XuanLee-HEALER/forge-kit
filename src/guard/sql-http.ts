@@ -17,7 +17,7 @@ function httpWrite(call: ShellInvocation): boolean {
   const {prefix: {bin, args}, stdin} = call;
   if (!bin || !httpClients.has(bin)) return false;
   if (/^https?$/.test(bin) && !args.some(a => /^(GET|HEAD|OPTIONS)$/i.test(a)) &&
-      (stdin.redirect || stdin.pipeline || args.some(a => /^[\w.-]+(?::?=(?!=)|@)/.test(a)))) return true;
+      (stdin.redirect || stdin.pipeline || stdin.unknown || args.some(a => /^[\w.-]+(?::?=(?!=)|@)/.test(a)))) return true;
   for (const [i, arg] of args.entries()) {
     if (/:8123\b|[?&]query=/i.test(arg)) return true;
     if (bin === "curl" && /^(?:-[fsSsvkLqI]*[dFT]|--(?:data|form|upload-file|json)\b)/.test(arg)) return true;
@@ -166,7 +166,7 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     const write = queryText.match(SQL_WRITE_RE);
     if (fileInput || input === null) {
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
-      if (!stdin.pipeline && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
+      if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
           call.cwds.every(cwd => cwd && approved!.some(r =>
             migrationMatches(raw, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
       return "物理保险丝：连接 prod 数据库 (" + host + ") 且 SQL 来自文件或标准输入，请先批准对应 Runbook。";

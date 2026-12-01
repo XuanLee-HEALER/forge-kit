@@ -3,7 +3,7 @@ import { checkedActions, requireActionReceipts, detail, inspect, observe, type R
 import { isOid, runGit, withinProcessDeadline } from "../git";
 import { canonicalRepoPath } from "../config";
 import type { TaskReader } from "./queries";
-import { checkRunbookCi, checkRunbookReadiness, runbookTask } from "./runbook-readiness";
+import { checkRunbookCi, checkRunbookReadiness, hasProductionTag, runbookTask } from "./runbook-readiness";
 import { withImmediateTx } from "./transactions";
 import {
   canonicalJson,
@@ -302,7 +302,7 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
     const actions = JSON.parse(rb.actions_json) as RunbookActions;
     if (Object.hasOwn(actions, "exact"))
       throw Error("Prepare and approve a fast-track envelope for this exact runbook before executing its actions.");
-    if (rb.task_id && actions.tags?.length && rb.status !== "APPROVED")
+    if (rb.task_id && rb.status !== "APPROVED" && hasProductionTag(ledger.workbenchRoot, actions.tags))
       throw Error("Production tag runbook requires human approval before completion: " + id);
     const linked = ledger.db.query<{release_id:string},[string]>("SELECT release_id FROM releases WHERE runbook_id=?").get(id);
     if (linked) {

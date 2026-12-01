@@ -4,8 +4,9 @@ import { basename, join } from "node:path";
 import { locateRepo, runGit } from "../git";
 import { getCanonicalGitCommonDir } from "../shared/git-cmd";
 import { resolveTaskCheckout } from "./checkout";
+import { findOpenTasksByRepoBranch, findOpenTasksByRepoCommits } from "./queries";
 import { getSpecState } from "./spec";
-import type { Ledger } from "./store";
+import type { LedgerReader } from "./types";
 
 export const targetOptions = {
   task: { type: "string" },
@@ -22,7 +23,7 @@ export function cleanCheckout(dir: string) {
     );
 }
 
-export function executionSnapshot(ledger: Ledger, target: Target) {
+export function executionSnapshot(ledger: LedgerReader, target: Target) {
   const root = ledger.workbenchRoot;
   if (target.repo) target = {...target, repo:canonicalRepoPath(root,target.repo)};
   let dir = target.cwd ?? process.cwd();
@@ -52,8 +53,8 @@ export function executionSnapshot(ledger: Ledger, target: Target) {
     throw Error("Checkout belongs to a different repository");
   const { repo, headSha: head, checkoutDir } = loc;
   const tasks = loc.isDetached
-    ? ledger.findOpenTasksByRepoCommits(repo, [head])
-    : ledger.findOpenTasksByRepoBranch(repo, loc.branch);
+    ? findOpenTasksByRepoCommits(ledger.db, repo, [head])
+    : findOpenTasksByRepoBranch(ledger.db, repo, loc.branch);
   const candidates = tasks.filter((t) => !target.task || t.task_id === target.task);
   if (candidates.length !== 1) throw Error("Expected one matching OPEN task; check --task and --cwd");
   const task_id = candidates[0].task_id;
@@ -80,7 +81,7 @@ export function executionSnapshot(ledger: Ledger, target: Target) {
   };
 }
 
-export function recheckExecution(ledger: Ledger, snapshot: ReturnType<typeof executionSnapshot>) {
+export function recheckExecution(ledger: LedgerReader, snapshot: ReturnType<typeof executionSnapshot>) {
   const current = executionSnapshot(ledger, { task: snapshot.task_id, repo: snapshot.repo, cwd: snapshot.dir });
   if (JSON.stringify(current) !== JSON.stringify(snapshot))
     throw Error("Task, checkout, HEAD or evidence floor changed during execution");

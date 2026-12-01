@@ -30,7 +30,8 @@ Usage:
   forge rt <list|status|changes|logs|query|metrics> [--json]
   forge verify --task <task-id> [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
   forge verify --task <task-id> [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
-  forge waiver <create|list|revoke> [--help]
+  forge ledger waiver <create|list|revoke> [--help]
+  forge ledger readiness <task-id> [--repo <repo>] [--json]
   forge ship | ledger | git | guard | ledger-hook | dbcred | cmdfmt`);
     return;
   }
@@ -46,11 +47,11 @@ Usage:
     const [verb, ...args] = rest.filter((a) => a !== "--json");
     const root = findWorkbenchRoot();
     checkMigration(root);
-    const c = resolveInstance(root);
     if (verb === "run" && args.length === 1) {
       process.exitCode = runInstanceStage(root, args[0]);
       return;
     }
+    const c = resolveInstance(root);
     const items = [
       c.verification,
       c.delivery,

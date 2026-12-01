@@ -4,28 +4,34 @@ import { roles, stages, sumUsage, usageBuckets } from "./usage";
 // Two archives may observe the same request. Only the cross-task totals use
 // the union; the archived per-task measurements remain independently readable.
 export function disjointMeasurements(summaries: ReadSummary[], warnings: string[]) {
-  const bySession = new Map<string, ReadSummary[]>();
-  for (const summary of summaries) for (const {session_id} of summary.sessions) {
-    const peers = bySession.get(session_id) ?? [];
-    peers.push(summary);
-    bySession.set(session_id, peers);
+  type Window = { summary: ReadSummary; start: number; end: number };
+  const bySession = new Map<string, Window[]>();
+  for (const summary of summaries) for (const session of summary.sessions) {
+    // Legacy archives covered the observed session, including records outside the task.
+    const window = summary.usage_entries
+      ? { start: Date.parse(summary.created_at), end: Date.parse(summary.closed_at ?? summary.captured_at) }
+      : { start: session.started_at ? Date.parse(session.started_at) : -Infinity,
+          end: session.ended_at ? Date.parse(session.ended_at) : Infinity };
+    const peers = bySession.get(session.session_id) ?? [];
+    peers.push({summary, ...window});
+    bySession.set(session.session_id, peers);
   }
   const overlaps = new Map<ReadSummary, [number, number][]>();
   let shared = summaries.some(summary => summary.shared_session);
   for (const group of bySession.values()) {
     if (group.length < 2) continue;
     shared = true;
-    if (group.some(summary => !summary.usage_entries)) {
-      warnings.push("Shared session: older audit data lacks increment identities. Exact aggregate usage is unavailable.");
-      return null;
-    }
-    group.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-    for (const [i, a] of group.entries()) {
-      const end = Date.parse(a.closed_at ?? a.captured_at);
+    group.sort((a, b) => a.start - b.start);
+    for (const [i, first] of group.entries()) {
       for (let j = i + 1; j < group.length; j++) {
-        const b = group[j], start = Date.parse(b.created_at);
-        if (start > end) break;
-        const interval: [number, number] = [start, Math.min(end, Date.parse(b.closed_at ?? b.captured_at))];
+        const next = group[j];
+        if (next.start > first.end) break;
+        const a = first.summary, b = next.summary;
+        if (!a.usage_entries || !b.usage_entries) {
+          warnings.push("Shared session: overlapping older audit data lacks increment identities. Exact aggregate usage is unavailable.");
+          return null;
+        }
+        const interval: [number, number] = [next.start, Math.min(first.end, next.end)];
         for (const item of [a, b]) {
           const ranges = overlaps.get(item) ?? [];
           ranges.push(interval);

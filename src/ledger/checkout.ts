@@ -1,7 +1,7 @@
 import { getCanonicalGitCommonDir, getGitTopLevel } from "../shared/git-cmd";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { runGit } from "../git";
+import { isOid, runGit } from "../git";
 import type { TaskRepoRecord } from "./types";
 
 function verifyRoot(dir: string) {
@@ -53,6 +53,20 @@ export function resolveTaskCheckout(workbenchRoot: string, attachment: Pick<Task
     }
   }
   return { dir, registered: found, missingWorktree: !found && existsSync(join(registry, ".git")) };
+}
+
+export function currentTaskCheckout(root: string, attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">) {
+  const {repo, branch} = attachment;
+  const {dir, registered} = resolveTaskCheckout(root, attachment);
+  const missingCheckout = "Missing or changed attached checkout for " + repo + ":" + branch;
+  if (!registered) throw Error(missingCheckout);
+  const ref = "refs/heads/" + branch;
+  const identity = runGit(dir, ["symbolic-ref", "--quiet", "HEAD"]);
+  const revision = runGit(dir, ["rev-parse", "HEAD", ref]);
+  const [head, branchHead] = revision.stdout.trim().split("\n");
+  if (identity.code || identity.stdout.trim() !== ref || revision.code || !isOid(head) || head !== branchHead)
+    throw Error(missingCheckout);
+  return {repo, branch, dir, head};
 }
 
 export function prRemoteRefs(dir: string, branch: string): string[] {

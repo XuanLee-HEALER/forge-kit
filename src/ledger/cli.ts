@@ -5,8 +5,10 @@ import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "../config";
 import { evidenceCommands } from "./cli-evidence";
 import { queryCommands } from "./cli-queries";
+import { readinessCli } from "./cli-readiness";
 import { runbookCommands } from "./cli-runbook";
 import { taskCommands } from "./cli-tasks";
+import { waiverCli, waiverHelp } from "./cli-waiver";
 import { fastTrackCommand } from "./fast-track";
 import { handoff, resume } from "./handoff";
 import { releaseCommand } from "./release";
@@ -19,10 +21,12 @@ const commands: Record<string, (ledger: Ledger, rest: string[]) => void> = {
   ...evidenceCommands,
   ...queryCommands,
   ...runbookCommands,
+  readiness: readinessCli,
+  waiver: waiverCli,
 };
 
-export async function runLedgerCli(): Promise<void> {
-  const [cmd, ...rest] = process.argv.slice(2);
+export async function runLedgerCli(args = process.argv.slice(2)): Promise<void> {
+  const [cmd, ...rest] = args;
   const USAGE = `Usage: forge ledger <command> [options]
 Commands:
   open         [--session-id <id>] --id <id> --title <title> --endpoint <investigation|local|pr|prod|instance-endpoint> --depth <targeted|full> [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
@@ -43,6 +47,10 @@ Commands:
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
   exempt    --repo <r> --branch <b> --reason <text> [--sha <sha> --ttl-hours <n>]
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
+  readiness <task_id> [--repo <repo>] [--json]
+             Check attached HEADs and pre-delivery evidence. Exits 1 when readiness has gaps.
+             Runbook creation checks CI for the proposed actions.
+  waiver     <create|list|revoke> [options] (see forge ledger waiver --help)
   query     [--q <fts>] [--repo <r>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED>] [--since <iso>] [--json]
   fast-track prepare <task_id> --to <endpoint> --paths <globs> [--runbook <rb-id>] [--repos <repos>] [--ttl <minutes>]
   fast-track status [<id>] [--task <task_id>]
@@ -69,6 +77,7 @@ Commands:
   prune     --before <days> [--apply] | --runs-only [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 
+  if (cmd === "waiver" && waiverHelp(rest)) return;
   const runbookHelp = cmd === "runbook" && (!rest[0] || ["--help", "-h"].includes(rest[0]) ||
     (rest[0] === "create" && ["--help", "-h"].includes(rest[1])));
   if (!runbookHelp && (!cmd || cmd === "--help" || cmd === "-h" || rest.includes("--help") || rest.includes("-h"))) {
@@ -78,6 +87,7 @@ Commands:
 
   const root = findWorkbenchRoot();
   if (cmd === "cost") return costCli(root, rest);
+  if (cmd === "readiness" && !existsSync(ledgerDbPath(root))) throw Error("No task ledger in this workbench");
   const telemetry = ["stats","tip","verify-tip"].includes(cmd);
   const releaseStatus = (cmd === "release" || cmd === "fast-track") && rest[0] === "status";
   if (releaseStatus && !existsSync(ledgerDbPath(root))) {
@@ -86,7 +96,7 @@ Commands:
     console.log("[]");
     return;
   }
-  const ledger = new Ledger(root, {readonly:telemetry || releaseStatus || cmd === "reviews"});
+  const ledger = new Ledger(root, {readonly:telemetry || releaseStatus || cmd === "reviews" || cmd === "readiness"});
   try {
     if (telemetry) return telemetryCli(ledger,cmd,rest);
     if (cmd === "fast-track") {

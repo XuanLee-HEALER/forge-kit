@@ -1,5 +1,5 @@
 import { basename, isAbsolute, resolve } from "node:path";
-import { statSync } from "node:fs";
+import { readlinkSync, statSync } from "node:fs";
 import { RedirOperator as Redir } from "sh-syntax/sync";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import { copyDestination, tarCreateDestination } from "../shared/shell-command";
@@ -9,33 +9,42 @@ import { extractShellCommand, extractToolWorkdir, extractTouchedFilePaths, type 
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
 import { mayWriteSqlite } from "./sql-http";
 
-/** Parse the options that distinguish scripts from input files for in-place edits. */
-function inPlaceFiles(bin: "sed" | "perl", args: string[]): string[] {
+/** Extract edited files and the backup suffix, if any, using the editor's option grammar. */
+function inPlaceEdit(bin: "sed" | "gsed" | "perl", args: string[]) {
   const files: string[] = [];
-  let inPlace = false, explicitScript = false;
+  const bsd = bin === "sed" && process.platform === "darwin" &&
+    !args.some(arg => /^--(?:in-place|follow-symlinks)(?:=|$)/.test(arg));
+  let backup: {suffix: string; parameter: string} | undefined;
+  let explicitScript = false;
+  let followSymlinks = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--") { files.push(...args.slice(i + 1)); break; }
     if (arg === "-" || !arg.startsWith("-")) {
       files.push(arg);
-      if (bin === "perl" || process.platform === "darwin") { files.push(...args.slice(i + 1)); break; }
+      if (bin === "perl" || bsd) { files.push(...args.slice(i + 1)); break; }
       continue;
     }
-    if (bin === "sed" && /^--(?:in-place|expression|file)(?:=|$)/.test(arg)) {
-      if (/^--in-place(?:=|$)/.test(arg)) inPlace = true;
+    if (bin !== "perl" && /^--(?:in-place|expression|file|follow-symlinks)(?:=|$)/.test(arg)) {
+      if (/^--in-place(?:=|$)/.test(arg)) {
+        backup = {suffix: arg.startsWith("--in-place=") ? arg.slice("--in-place=".length) : "", parameter: arg};
+      } else if (arg === "--follow-symlinks") followSymlinks = true;
       else { explicitScript = true; if (!arg.includes("=")) i++; }
       continue;
     }
     if (arg.startsWith("--")) continue;
     for (let j = 1; j < arg.length; j++) {
       const option = arg[j];
-      if (option === "i") {
-        inPlace = true;
-        if (bin === "sed" && j === arg.length - 1 && (process.platform === "darwin" || args[i + 1] === "")) i++;
+      if (option === "i" || bsd && option === "I") {
+        const attached = arg.slice(j + 1);
+        if (bin !== "perl" && !attached && (bsd || args[i + 1] === "")) {
+          const suffix = args[++i] ?? "";
+          backup = {suffix, parameter: suffix};
+        } else backup = {suffix: attached, parameter: arg};
         break;
       }
-      if (bin === "sed" ? /[ef]/.test(option) : /[eEIMmF]/.test(option)) {
-        if (bin === "sed" || /[eE]/.test(option)) explicitScript = true;
+      if (bin !== "perl" ? /[ef]/.test(option) : /[eEIMmF]/.test(option)) {
+        if (bin !== "perl" || /[eE]/.test(option)) explicitScript = true;
         if (j === arg.length - 1) i++;
         break;
       }
@@ -43,7 +52,28 @@ function inPlaceFiles(bin: "sed" | "perl", args: string[]): string[] {
       if (bin === "perl" && /[0CDlVx]/.test(option)) break;
     }
   }
-  return inPlace ? files.slice(explicitScript ? 0 : 1).filter(Boolean) : [];
+  if (!backup) return null;
+  const {suffix, parameter} = backup;
+  const backupName = (name: string) => !suffix ? undefined :
+    !bsd && suffix.includes("*") ? suffix.replaceAll("*", () => name) : name + suffix;
+  const operands = files.slice(explicitScript ? 0 : 1).filter(file => file && (bin !== "perl" || file !== "-"));
+  return {files: operands, backupName, parameter, followSymlinks};
+}
+
+/** GNU sed resolves the final symlink component before applying its backup suffix. */
+function followEditSymlink(file: string, cwd: string | null): string {
+  for (let count = 0; count < 40; count++) {
+    try {
+      const target = readlinkSync(isAbsolute(file) ? file : `${cwd}/${file}`);
+      const directoryEnd = file.lastIndexOf("/") + 1;
+      file = isAbsolute(target) ? target : file.slice(0, directoryEnd) + target;
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && ["EINVAL", "ENOENT", "ENOTDIR"].includes(String(error.code)))
+        return file;
+      throw error;
+    }
+  }
+  throw Error("无法确定原地编辑的符号链接目标");
 }
 
 function absolute(cwd: string | null, path: string): string {
@@ -71,7 +101,8 @@ export function writeTargets(input: CodexHookInput,
       ["chmod","chown","tee","rm","rmdir","mv","touch","truncate"].includes(bin ?? "") ||
       bin === "find" && args.includes("-delete");
     if (writesOperands) paths.push(...operands);
-    if (bin === "sed" || bin === "perl") paths.push(...inPlaceFiles(bin, args));
+    const edit = bin === "sed" || bin === "gsed" || bin === "perl" ? inPlaceEdit(bin, args) : null;
+    if (edit?.files.length && dynamic.has(edit.parameter)) throw Error("无法确定原地编辑的备份路径");
     if (bin === "tar") {
       const dest = tarCreateDestination(args);
       if (dest) paths.push(dest);
@@ -111,6 +142,14 @@ export function writeTargets(input: CodexHookInput,
         targets.add(absolute(dirs, path));
       };
       paths.forEach(add);
+      if (edit) {
+        for (const file of edit.files) {
+          add(file);
+          const name = edit.followSymlinks ? followEditSymlink(file, dirs) : file;
+          const backup = edit.backupName(name);
+          if (backup) add(backup);
+        }
+      }
       if (dest) {
         add(dest);
         if (statSync(absolute(dirs, dest), {throwIfNoEntry: false})?.isDirectory()) {
