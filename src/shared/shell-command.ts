@@ -1,6 +1,6 @@
 import { accessSync, constants as fsConstants, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { type ShellToken } from "./shell-tokens";
+import { type ShellToken } from "./shell-words";
 
 export function unwrapShellPrefix(toks: string[]) {
   let i = 0;
@@ -20,9 +20,9 @@ export function unwrapShellPrefix(toks: string[]) {
       continue;
     }
     const name = tok.split("/").pop();
-    if (name === "command") {
+    if (name === "command" || name === "builtin") {
       i++;
-      while (toks[i] === "-p" || toks[i] === "--") i++;
+      while (toks[i] === "--" || name === "command" && toks[i] === "-p") i++;
       continue;
     }
     if (name !== "env") break;
@@ -121,7 +121,7 @@ export function splitLeadingEnv(toks: ShellToken[]): { envToks: string[]; cmdTok
  * `--`, and in-chain `cd -`). Returns `null` if `cd` would fail or target is indeterminate.
  */
 export function resolveCdTarget(
-  curDir: string,
+  curDir: string | null,
   prevDir: string | null,
   toks: ShellToken[],
 ): string | null {
@@ -183,10 +183,13 @@ export function resolveCdTarget(
     }
   }
 
+  const absolute = target.startsWith("/");
+  if (!absolute && curDir === null) return null;
+
   if (physical) {
     // Per Bash 3.2: `cd -P ""` (including empty HOME= / OLDPWD=) calls chdir("") -> ENOENT!
     if (target === "") return null;
-    const rawTarget = target.startsWith("/") ? target : `${curDir}/${target}`;
+    const rawTarget = absolute ? target : `${curDir}/${target}`;
     try {
       if (!statSync(rawTarget).isDirectory()) return null;
       accessSync(rawTarget, fsConstants.X_OK);
@@ -198,9 +201,7 @@ export function resolveCdTarget(
   }
 
   // POSIX logical `cd -L` (Bash default): walk components, verifying current path is a directory BEFORE popping `..`.
-  const parts = target.startsWith("/")
-    ? []
-    : curDir.split("/").filter((p) => p.length > 0);
+  const parts = absolute ? [] : (curDir ?? "").split("/").filter(Boolean);
   const currentLogicalPath = () => `/${parts.join("/")}`;
 
   for (const comp of target.split("/")) {

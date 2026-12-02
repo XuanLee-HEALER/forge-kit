@@ -1,7 +1,8 @@
-import { createSourceIndex, LangVariant, parse, splitBraces, type Assign, type BaseNode, type Redirect, type Stmt, type Word, type WordPart } from "sh-syntax/sync";
-import { decodeAnsiCChunkBytes, type ShellToken } from "./shell-tokens";
+import { createSourceIndex, LangVariant, parse, splitBraces, type Assign, type BaseNode, type CallExpr, type Redirect, type Stmt, type Word, type WordPart } from "sh-syntax/sync";
+import { decodeAnsiC } from "./shell-ansi";
 
 export function shellSource(text: string) {
+  if (text.includes("\0")) throw Error("shell 命令包含 NUL");
   const ast = parse(text, {variant: LangVariant.LangBash});
   const offset = createSourceIndex(text);
   const source = ({start, end}: BaseNode) => text.slice(offset(start), offset(end));
@@ -9,6 +10,12 @@ export function shellSource(text: string) {
 }
 
 export type ShellSource = ReturnType<typeof shellSource>;
+
+export interface ShellToken {
+  value: string;
+  isEnvAssign: boolean;
+  hasExpansion?: boolean;
+}
 
 export interface ShellWord extends ShellToken {
   start: number;
@@ -28,9 +35,7 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
     }
     if (part.type === "SglQuoted") {
       if (!part.dollar) return part.value;
-      const decoded = decodeAnsiCChunkBytes(part.value + "'", 0);
-      if (!decoded) throw Error("无法解析 Bash ANSI-C 引号");
-      return Buffer.from(decoded.bytes).toString("utf8");
+      return decodeAnsiC(part.value);
     }
     if (part.type === "DblQuoted") {
       if (part.dollar) dynamic = true;
@@ -60,4 +65,24 @@ export function statementSource(stmt: Stmt, source: ShellSource): string {
 
 export function redirectEnd(redir: Redirect): number {
   return redir.hdoc ? redir.word?.end ?? redir.end : redir.end;
+}
+
+export function callWords(cmd: CallExpr, source: ShellSource): ShellWord[] {
+  return [...cmd.assigns.map(assign => shellAssignment(assign, source)), ...cmd.args.map(arg => shellWord(arg, source))];
+}
+
+export function tokenizeSimpleShellCommand(raw: string): string[] | null {
+  if (/[\r\n]/.test(raw)) return null;
+  try {
+    const source = shellSource(raw);
+    if (!source.ast.stmts.length) return [];
+    const [stmt] = source.ast.stmts;
+    if (source.ast.stmts.length !== 1 || stmt.redirs.length || stmt.negated ||
+        stmt.background || stmt.coprocess || stmt.semicolon.line) return null;
+    if (stmt.cmd?.type !== "CallExpr") return null;
+    const words = callWords(stmt.cmd, source);
+    return words.some(word => word.hasExpansion) ? null : words.map(word => word.value);
+  } catch {
+    return null;
+  }
 }

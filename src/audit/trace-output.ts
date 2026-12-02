@@ -1,6 +1,7 @@
 import { extractGitSubcommand } from "../shared/git-cmd";
-import { redactAuditRuntimeCommand, redactAuditText } from "../shared/redact";
-import { tokenizeSimpleShellCommand } from "../shared/shell-tokens";
+import { redactAuditOutputLabels, redactAuditText } from "../shared/redact";
+import { tokenizeSimpleShellCommand } from "../shared/shell-words";
+import { redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string } from "./rollout-record";
 
 export type OutputCall = { name: string; namespace: string | null; parameters: unknown };
@@ -30,9 +31,7 @@ function removeOutputBodies(text: string) {
 }
 
 function safeOutputText(text: string) {
-  return redactAuditText(redactAuditRuntimeCommand(text))
-    .replace(/\b(Authorization:\s*Basic\s+)\S+/gi, "$1***")
-    .replace(/\b([\w.-]*(?:password|passwd|token|secret|api[-_]?key|credentials?)):\s+[^\n]+/gi, "$1: ***")
+  return redactAuditOutputLabels(redactAuditText(redactAuditRuntimeCommand(text)))
     .replace(/(["'])(?:file:\/\/\/|\/(?!\/)|~\/|[A-Z]:[\\/]|\\\\)[^"'\n]*\1/gi, "$1[redacted path]$1")
     .replace(/\bfile:\/\/\/[^\s"'<>()[\]{},;:]+/gi, "[redacted path]")
     .replace(/(?<![\w/:])(?:\/[\p{L}\p{N}_.~%-]+)+[^\s"'<>()[\]{},;:]*/gu, "[redacted path]")
@@ -169,8 +168,12 @@ function wrappedCommand(input: string) {
 
 function context(call: OutputCall) {
   const execution = shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");
-  const args = object(call.parameters);
-  const command = args.cmd ?? args.command ?? args.argv ?? args.code ?? call.parameters;
+  let parameters = call.parameters;
+  if (typeof parameters === "string" && /^\s*[\[{]/.test(parameters)) {
+    try { parameters = JSON.parse(parameters); } catch { /* Ordinary command text. */ }
+  }
+  const args = object(parameters);
+  const command = args.cmd ?? args.command ?? args.argv ?? args.code ?? parameters;
   const input = Array.isArray(command) && command.every(arg => typeof arg === "string") ? command.join(" ") :
     typeof command === "string" ? command : "";
   const commandText = /\btools\./.test(input) ? wrappedCommand(input) : input;
@@ -184,7 +187,8 @@ function context(call: OutputCall) {
     /^(?:node|deno|bun|perl|python[23]?|ruby)$/.test(program) &&
     argv?.some(arg => /^(?:-e|-c|--eval|eval|print)$/.test(arg))) ? program : "";
   return { execution, allowsProse: !execution && proseTools.test(call.name), sourceOnly,
-    fileReader: fileReaderTool.test(call.name), gitStatus: gitCommand === "status",
+    fileReader: fileReaderTool.test(call.name) || execution && !!commandText && !argv,
+    gitStatus: gitCommand === "status",
     commandEcho: commandText && safeOutputText(commandText.trim()) };
 }
 

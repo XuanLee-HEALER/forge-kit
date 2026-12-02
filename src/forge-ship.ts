@@ -1,4 +1,4 @@
-import { redactSecrets } from "./cmdfmt";
+import { redactSecrets } from "./shared/redact";
 import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "./config";
 import { Ledger } from "./ledger/store";

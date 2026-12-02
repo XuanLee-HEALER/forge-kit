@@ -1,5 +1,5 @@
 import { verifiedPr } from "../ledger/pr";
-import { redactSecrets } from "../cmdfmt";
+import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot, loadWorkbenchConfig } from "../config";
 import { getHeadAndParents, locateRepo, runGit, withinProcessDeadline } from "../git";
 import {
@@ -27,12 +27,9 @@ import {
 } from "../shared/gh-remote";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import {
-  tokenizeSimpleShellCommand,
+  evidenceShellCalls,
   resolveCdTarget,
   splitLeadingEnv,
-  splitShellSegments,
-  splitShellTokensWithMeta,
-  hasOnlyAndSeparators,
   unwrapShellPrefix,
 } from "../shared/shell";
 
@@ -43,14 +40,15 @@ export function classifyPostToolEvidence(
   outputText: string,
 ): CapturedEvidence[] {
   if (exitCode === null) return [];
-  const script = cmd.replace(/^[ \t]*set[ \t]+(?:-e|-eu|-euo[ \t]+pipefail|-o[ \t]+errexit)[ \t]*(?:\r?\n|&&|;)[ \t]*/, "");
-  if (!hasOnlyAndSeparators(script.trimEnd(), script !== cmd)) return [];
+  const segments = evidenceShellCalls(cmd);
+  if (!segments) return [];
   const results: CapturedEvidence[] = [];
-  const segments = splitShellSegments(script);
   const passed = exitCode === 0;
   // Attribute the observed HEAD only across literal, read-only suffixes.
   while (passed && segments.length > 1) {
-    const tail = tokenizeSimpleShellCommand(segments.at(-1)!) ?? [];
+    const lastCall = segments.at(-1)!;
+    if (lastCall.redirected) break;
+    const tail = lastCall.words.map(word => word.value);
     const last = extractGitSubcommand(tail);
     const { bin } = unwrapShellPrefix(tail);
     if (!(bin === "echo" || bin === "true" || (bin === "git" && last && ["status", "log", "rev-parse"].includes(last.subcmd)))) break;
@@ -59,13 +57,9 @@ export function classifyPostToolEvidence(
   let curDir = workdir;
   let prevDir: string | null = null;
   for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-    const seg = segments[segIdx];
-    const metaToks = splitShellTokensWithMeta(seg);
-    if (!metaToks || metaToks.length === 0) continue;
+    const {raw: seg, words: metaToks} = segments[segIdx];
+    if (!metaToks.length) continue;
     const toks = metaToks.map((t) => t.value);
-    if (toks[0] === "!" || toks[0] === "coproc") {
-      return [];
-    }
     if (splitLeadingEnv(metaToks).cmdToks[0] === "cd") {
       const nextDir = resolveCdTarget(curDir, prevDir, metaToks);
       if (!nextDir) return [];

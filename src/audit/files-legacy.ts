@@ -1,7 +1,8 @@
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { ledgerDbPath, type EventRecord, type LedgerReader, type TaskRecord, type TaskRepoRecord } from "../ledger/types";
-import { auditSecretKey, redactAuditArguments, redactAuditRuntimeCommand, redactAuditText } from "../shared/redact";
+import { redactAuditText, sensitiveKey } from "../shared/redact";
+import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import { auditChild, auditDirectory, auditFile, auditStat, requireAuditTask, tempPrefix, writePrivateFile } from "./files-path";
 
 import { tokenFields } from "./usage";
@@ -33,7 +34,7 @@ function safePayload(raw: string): string {
         let key = safe;
         for (let n = 2; Object.hasOwn(result, key); n++) key = safe + " #" + n;
         const count = typeof entry === "number" && usageCounters.has(name);
-        const secret = auditSecretKey.test(name) && !count;
+        const secret = sensitiveKey(name) && !count;
         changed ||= key !== name || secret;
         result[key] = secret ? "***" : clean(entry);
       }

@@ -7,7 +7,7 @@ import { isFileOutput } from "../shared/shell-segments";
 import { inspectShell } from "../shared/shell-ast";
 import { extractShellCommand, extractToolWorkdir, extractTouchedFilePaths, type CodexHookInput } from "../hook-io";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
-import { mayWriteSqlite } from "./sql-http";
+import { sqlClientInput } from "../shared/sql-client";
 
 /** Extract edited files and the backup suffix, if any, using the editor's option grammar. */
 function inPlaceEdit(bin: "sed" | "gsed" | "perl", args: string[]) {
@@ -112,7 +112,14 @@ export function writeTargets(input: CodexHookInput,
       }
     }
     if (bin === "dd") paths.push(...args.filter(a => a.startsWith("of=")).map(a => a.slice(3)));
-    if (bin === "sqlite3" && mayWriteSqlite(call, operands.slice(1).join(" "))) paths.push(...operands.slice(0, 1));
+    if (bin === "sqlite3") {
+      const sql = sqlClientInput(call)!;
+      if (sql.unknownConnection || sql.dynamic && (sql.sqliteTargets.length ||
+          words.some(word => word.hasExpansion && word.value.startsWith("file:"))))
+        throw Error("无法确定 SQLite 数据库文件");
+      if (!sql.classification.readOnly && sql.database) paths.push(sql.database);
+      paths.push(...sql.sqliteTargets);
+    }
     if (["python", "python3", "node", "bun"].includes(bin ?? "")) {
       const inline = args.findIndex(a => a === "-c" || a === "-e" || a === "--eval");
       if (inline >= 0) {
@@ -127,8 +134,9 @@ export function writeTargets(input: CodexHookInput,
     }
     const dest = ["cp","mv","rsync","ditto","install"].includes(bin ?? "") ? copyDestination(args) : undefined;
     for (const cwd of call.cwds) {
-      const dirs = cwd && !flags.some(flag => dynamic.has(flag) || words.some(w => w.hasExpansion && w.value.endsWith(flag)))
-        ? resolveGitDirFlags(cwd, flags) : null;
+      const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
+      const dirs = start >= 0 && !flags.some(flag => dynamic.has(flag) || words.some(w => w.hasExpansion && w.value.endsWith(flag)))
+        ? resolveGitDirFlags(cwd ?? "/", flags.slice(start)) : null;
       for (const {op, target, explicitFd} of redirs) {
         if (target && (isFileOutput(op) || op === Redir.DplOut && !explicitFd && !/^(?:\d+-?|-)$/.test(target.value))) {
           if (target.hasExpansion) throw Error("无法确定重定向写入目标");

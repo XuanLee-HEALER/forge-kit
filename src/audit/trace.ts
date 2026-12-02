@@ -1,4 +1,5 @@
-import { auditSecretKey, redactAuditArguments, redactAuditRuntimeCommand, redactAuditText } from "../shared/redact";
+import { redactAuditText, sensitiveKey } from "../shared/redact";
+import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string, turnId, type RolloutRecord } from "./rollout-record";
 import { summarizeOutput, type OutputCall } from "./trace-output";
 
@@ -40,7 +41,7 @@ function removeToolBodies(text: string) {
 const bodyKey = /^(?:file_?contents?|content|text|body|instructions|output|stdout|stderr|diff|patch)$/i;
 
 function toolParameters(value: unknown, key = "", depth = 0): unknown {
-  if (auditSecretKey.test(key)) return "***";
+  if (sensitiveKey(key)) return "***";
   if (bodyKey.test(key) || depth >= 8) return "[omitted]";
   if (typeof value === "string") {
     if (depth < 7 && /^\s*[\[{]/.test(value)) {
@@ -131,8 +132,9 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
       const callId = toolCallId(record, index);
       if (calls.has(callId)) continue;
       const name = string(payload.name) ?? "unknown";
-      const parameters = toolParameters(payload.arguments ?? payload.input);
-      calls.set(callId, { name, namespace: string(payload.namespace), parameters });
+      const raw = payload.arguments ?? payload.input;
+      const parameters = toolParameters(raw);
+      calls.set(callId, { name, namespace: string(payload.namespace), parameters: raw });
       entries.set(index, { ts, session_id, role, kind: "tool_call", tool: redactAuditText(name),
         call_id: redactAuditText(callId), parameters });
     }

@@ -1,24 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, statSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, statSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { taskRunDirectory } from "./ledger/task-runs";
-import { StringDecoder } from "node:string_decoder";
-import { redactSecrets, redactWithPatterns, SECRET_PATTERNS } from "./shared/redact";
+import { embeddedRedactorSource, redactSecrets } from "./shared/redact";
 // @ts-expect-error Bun embeds this module for the child interpreter.
 import supervisor from "./verification-supervisor.ts" with {type: "text"};
-
-// @ts-expect-error Bun embeds the streaming redactor alongside the supervisor.
-import streamRedactor from "./verification-redactor.ts" with {type: "text"};
 
 // @ts-expect-error Bun embeds the separate process-group leader.
 import groupProgram from "./verification-group.ts" with {type: "text"};
 
 export const defaultVerificationTimeout = 120_000;
-const patterns = SECRET_PATTERNS.map(([pattern, replacement]) => `[${pattern}, ${JSON.stringify(replacement)}]`);
-export const verificationSupervisorSource = `const patterns = [${patterns}];
-const redactSecrets = text => (${redactWithPatterns.toString()})(text, patterns);
-${streamRedactor}
+export const verificationSupervisorSource = `${embeddedRedactorSource()}
 const groupProgram = ${JSON.stringify(groupProgram)};
 ${supervisor}`;
 
@@ -78,8 +71,7 @@ export class VerificationLog {
     this.fd = openSync(this.active, "wx+", 0o600);
   }
 
-  run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout, inspect?: (lines: string) => void) {
-    const start = fstatSync(this.fd).size;
+  run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout) {
     const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
       timeout: Math.min(2_147_483_647, timeout + 2500), killSignal: "SIGKILL",
       cwd: dirname(process.execPath), env: {PATH: process.env.PATH}, stdio: ["pipe", "ignore", "pipe", this.fd],
@@ -90,22 +82,7 @@ export class VerificationLog {
       : redactSecrets(proc.error?.message || proc.stderr || (proc.signal ? "Verification supervisor terminated by " + proc.signal
         : proc.status === null ? "Verification supervisor returned no status" : ""));
     if (termination) this.note(termination);
-    let partial = "";
-    const decoder = new StringDecoder("utf8");
-    if (inspect) {
-      this.read(start, chunk => {
-        const text = decoder.write(chunk);
-        for (const line of text.split(/(?<=\n)/)) {
-          if (partial.length < 65536) partial += line.slice(0, 65536 - partial.length);
-          if (line.endsWith("\n")) { inspect(partial); partial = ""; }
-        }
-      });
-      inspect(partial + decoder.end());
-    }
-    const end = fstatSync(this.fd).size;
-    const tail = Buffer.alloc(Math.min(end - start, 2048));
-    if (tail.length) readSync(this.fd, tail, 0, tail.length, end - tail.length);
-    return { code: proc.status ?? 1, stdout: tail.toString(), stderr: "", termination };
+    return { code: proc.status ?? 1, termination };
   }
 
   read(offset: number, consume: (chunk: Buffer) => void) {
@@ -126,17 +103,19 @@ export class VerificationLog {
     }
   }
 
-  finish(failed: boolean) {
+  finish(failed: boolean, keepSuccess = false) {
+    const publish = failed || keepSuccess;
     const hash = createHash("sha256");
     let tail = Buffer.alloc(0);
     this.read(0, chunk => {
       hash.update(chunk);
-      if (failed) tail = Buffer.concat([tail, chunk]).subarray(-2048);
+      if (publish) tail = Buffer.concat([tail, chunk]).subarray(-2048);
     });
-    const result = { output_sha256: hash.digest("hex"), ...(failed && {
-      output_excerpt: [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n") || "Verification failed without output", log_path: this.path + ".log",
+    const output = [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n");
+    const result = { output_sha256: hash.digest("hex"), ...(publish && {
+      output_excerpt: output || (failed ? "Verification failed without output" : ""), log_path: this.path + ".log",
     }) };
-    if (failed) renameSync(this.active, this.path + ".log");
+    if (publish) renameSync(this.active, this.path + ".log");
     this.dispose();
     return result;
   }

@@ -1,10 +1,5 @@
-import { auditSecretKey, redactAuditText } from "../shared/redact";
+import { redactAuditText, sensitiveRuntimeKey } from "../shared/redact";
 import type { AdapterExecution, CapturedStream } from "./adapter-process";
-
-export function sensitiveRuntimeKey(key: string): boolean {
-  const compact = key.replace(/[-_. \t]/g, "");
-  return auditSecretKey.test(compact) || /(?:email|phone|mobile|telephone|passphrase|authheader|mysqlpwd|rediscliauth|cookies?$)/i.test(compact);
-}
 
 function visibleText(text: string): string {
   return text

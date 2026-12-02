@@ -3,7 +3,7 @@
 import { linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 declare const groupProgram: string;
-declare function verificationRedactor(write: (data: string) => void): {write(data: string): void; finish(): void};
+declare function secretRedactor(write: (data: string) => void, latin1: boolean): {write(data: string): void; finish(): void};
 declare function redactSecrets(text: string): string;
 
 const { argv, cwd, env, timeout, active } = JSON.parse(readFileSync(0, "utf8"));
@@ -29,7 +29,7 @@ function stop(message: string) {
 }
 
 function capture(stream: NodeJS.ReadableStream) {
-  const redactor = verificationRedactor(data => writeFileSync(3, data, "latin1"));
+  const redactor = secretRedactor(data => writeFileSync(3, data, "latin1"), true);
   stream.setEncoding("latin1");
   function write(chunk?: string) {
     try {

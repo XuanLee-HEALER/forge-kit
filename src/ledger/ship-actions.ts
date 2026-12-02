@@ -11,7 +11,7 @@ import { interpreterScript } from "../shared/action-program";
 import { sha256File } from "../shared/path";
 import { resolveTaskCheckout } from "./checkout";
 import { inspectPr } from "./pr";
-import { canonicalJson, sha256String, type LedgerReader, type RunbookActions } from "./types";
+import { canonicalJson, sha256String, type StageAction, type PinnedCommand, type LedgerReader, type RunbookActions } from "./types";
 
 export interface CheckoutPin {
   repo: string;
@@ -41,11 +41,6 @@ export function checkPushPermission(root: string, branch: string) {
   if (names.some(n => policy.protected_branches.includes(n)) && !names.some(n => policy.allow_protected_ff.includes(n)))
     throw Error("Protected branch requires explicit instance permission for exact fast-forward");
 }
-interface PinnedCommand {
-  cwd: string;
-  argv: string[];
-  files?: Record<string, string>;
-}
 export type ShipAction =
   | {
       kind: "push";
@@ -58,7 +53,7 @@ export type ShipAction =
     }
   | { kind: "pr"; repo: string; number: number; url: string; head: string; base: string; baseOid: string; tree: string }
   | { kind: "tag"; repo: string; tag: string; head: string }
-  | { kind: "stage"; stage: string; target: string; execute: PinnedCommand; observe: PinnedCommand }
+  | StageAction
   | { kind: "sql"; target: DbTarget; path: string; sha256: string };
 export interface ExactPlan {
   nodeAuthorization?: true;

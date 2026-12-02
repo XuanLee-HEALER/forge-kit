@@ -1,6 +1,6 @@
-import { redactSecrets } from "../cmdfmt";
+import { redactSecrets } from "../shared/redact";
 import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../config";
-import { checkGitPhysicalFuse } from "./git-gh";
+import { checkGitPhysicalFuse, checkGitPushTargets } from "./git-gh";
 import { inspectShell, sqlClients, type ShellInvocation } from "../shared/shell-ast";
 import { loadApprovedRunbooksForSession } from "./runbook-state";
 import { checkSpecAndTestLocks } from "./spec-lock";
@@ -65,6 +65,8 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput): string 
   for (const pattern of cfg.guard.custom_block_patterns ?? []) {
     if (new RegExp(pattern, "i").test(cmd)) return "安全护栏：命令命中 guard.custom_block_patterns。";
   }
+  const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id);
+  if (push) return push;
   const db = checkProdDb(commands, prodHosts, toolWorkdir, () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id), workbenchRoot);
   return db ?? (commands.some(({prefix, uncertainScript}) => prefix.ambiguous || uncertainScript) ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。" : null);
 }

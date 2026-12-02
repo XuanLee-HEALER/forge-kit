@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "./config";
 import { checkoutEnvironment, runGit, runProcess } from "./git";
@@ -18,12 +18,35 @@ import { redactArguments, redactSecrets } from "./shared/redact";
 import { copyVerificationFixtures } from "./verification-fixtures";
 import { checkoutLocalRevision, materializeGitlinks, recheckCheckoutGitlinks, snapshotCheckoutGitlinks } from "./verification-gitlinks";
 import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
-import { runVerificationProcess } from "./verification-process";
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta, type VerificationStageResult } from "./verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import { enterVerificationScope } from "./verification-scope";
-import { isVerificationCommand, type VerificationKind as Kind } from "./verify-command";
 import { installedInstance, verificationPolicy } from "./workflow-config";
+
+type Kind = "lint" | "test" | "build" | "hurl";
+
+function executableFor(argv: string[], dir: string, root: string, env: NodeJS.ProcessEnv) {
+  if (!argv[0] || argv.some(arg => arg.includes("\0"))) return;
+  const path = Bun.which(argv[0], {cwd: dir, PATH: env.PATH});
+  if (!path) return;
+  const real = realpathSync(path);
+  if (!statSync(real).isFile()) return;
+  accessSync(real, constants.X_OK);
+  const names = [basename(argv[0]), basename(real)];
+  if (names.some(name => ["true", "false", ":", "echo", "printf"].includes(name))) return;
+  const nested = (arg?: string) => arg === "verify" || arg === "ship";
+  if (names.includes("forge") && nested(argv[1])) return;
+  if (names.some(name => ["bun", "node"].includes(name))) {
+    const index = argv[1] === "run" ? 2 : 1;
+    if (argv[index] && nested(argv[index + 1])) {
+      const script = resolve(dir, argv[index]);
+      const entries = [process.argv[1], join(root, ".workbench/bin/cli.js"),
+        ...[dir, root].flatMap(base => [join(base, "src/bin/cli.ts"), join(base, "dist/cli.js")])];
+      if (existsSync(script) && entries.some(entry => entry && existsSync(entry) && realpathSync(entry) === realpathSync(script))) return;
+    }
+  }
+  return path;
+}
 
 type StageResult = ReturnType<VerificationLog["finish"]> & VerificationStageResult & {
   kind: Kind | "verify";
@@ -91,7 +114,7 @@ export function verifyCli(args: string[]) {
   if ((values.mode !== undefined && values.mode !== "all") ||
       ((split >= 0 || kind !== undefined) &&
         (!argv.length || !kind || !["lint", "test", "build", "hurl"].includes(kind) || values.mode !== undefined)))
-    throw Error("Use --mode all for the configured verification stages, or --kind lint|test|build|hurl -- <command> [args...] for a recognized runner");
+    throw Error("Use --mode all for the configured verification stages, or --kind lint|test|build|hurl -- <command> [args...] for an executable command");
   const root = findWorkbenchRoot(values.cwd);
   checkMigration(root);
   const ledger = new Ledger(root);
@@ -119,8 +142,8 @@ export function verifyCli(args: string[]) {
       }
       return journal;
     }
-    function finishLog(key: string, failed: boolean) {
-      const meta = log(key).finish(failed);
+    function finishLog(key: string, failed: boolean, keepSuccess = false) {
+      const meta = log(key).finish(failed, keepSuccess);
       logs.delete(key);
       return meta;
     }
@@ -149,15 +172,18 @@ export function verifyCli(args: string[]) {
       const key = logs.has(phase) ? phase : [...logs.keys()].at(-1) ?? phase;
       log(key).note(message);
       const failure = finishLog(key, true);
-      results.push({kind: "verify", stage: phase, command: ["forge", "verify"], exit_code: 1, ...failure});
+      const command = kind ? redactArguments(argv) : ["forge", "verify"];
+      const executed = kind && results.find(result => result.kind === kind);
+      results.push({kind: kind ?? "verify", stage: phase, command, exit_code: 1, ...failure});
       if (snap.freeze_seq) saveReceipt(() => {
         recheckExecution(ledger, snap);
         if (!kind) recordRun(false, true);
         else ledger.recordEvidence({
           task_id: snap.task_id, repo: snap.repo, branch: snap.branch, sha: snap.head, kind,
           source: "tool", actor: "tool", status: "fail", summary: "Verification failed during " + phase,
-          meta: { ...failure, stage: phase, exit_code: 1, freeze_seq: snap.freeze_seq, review_task_id: snap.task_id,
-            mode: "targeted", startup_failure: true, started_at: new Date(started).toISOString(), duration_ms: Date.now() - started },
+          meta: { ...failure, command, stage: phase, exit_code: executed ? executed.exit_code : 1,
+            ...(executed && {executed}), freeze_seq: snap.freeze_seq, review_task_id: snap.task_id,
+            mode: "targeted", ...(executed ? {failed_phase: phase} : {startup_failure: true}), started_at: new Date(started).toISOString(), duration_ms: Date.now() - started },
         });
       });
       return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path);
@@ -267,17 +293,13 @@ export function verifyCli(args: string[]) {
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
 
-    let skipped = false;
     if (kind) {
       phase = kind;
-      if (!isVerificationCommand(kind, argv, dir, snap.head, baseEnv))
-        throw Error("Expected an executable verification runner for " + kind);
-      const child = runVerificationProcess(argv, kind === "test", {cwd: dir, baseEnv, timeoutMs, log: log(phase)});
-      skipped = child.noTests;
-      if (skipped) log(phase).note("No applicable checks executed for a requested phase");
-      if (child.stderr) log(phase).note(child.stderr);
-      results.push({kind, stage: phase, command: redactArguments(argv), exit_code: skipped ? 1 : child.code, termination: child.termination ?? "",
-        ...finishLog(phase, skipped || child.code !== 0)});
+      const executable = executableFor(argv, dir, root, baseEnv);
+      if (!executable) throw Error("Expected an executable verification runner for " + kind);
+      const child = log(phase).run([executable, ...argv.slice(1)], dir, baseEnv, timeoutMs);
+      results.push({kind, stage: phase, command: redactArguments(argv), exit_code: child.code,
+        termination: child.termination, ...finishLog(phase, child.code !== 0 || !!child.termination, true)});
     } else if (config) {
       for (const id of stages) {
         phase = "stage " + id;
@@ -321,7 +343,7 @@ export function verifyCli(args: string[]) {
         }) === "pass";
         recordRun(ok);
       }
-      else if (modern || !skipped) {
+      else {
         const [{ kind: _kind, ...meta }] = results;
         ledger.recordEvidence({
           task_id: snap.task_id, repo: snap.repo, branch: snap.branch, sha: snap.head, kind,
@@ -332,8 +354,7 @@ export function verifyCli(args: string[]) {
         });
       }
     });
-    return { ok, task_id: snap.task_id, head: snap.head, results,
-      ...(skipped ? { error: "No applicable checks executed for a requested phase" } : {}) };
+    return { ok, task_id: snap.task_id, head: snap.head, results };
   } catch (error) {
     throw recordAborted ? recordAborted(error) : error;
   } finally {

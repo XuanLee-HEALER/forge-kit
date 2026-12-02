@@ -73,6 +73,11 @@ export function extractGitSubcommand(
         j++;
         continue;
       }
+      if (a === "--bare") {
+        hasUnsafeGlobalOverride = true;
+        j++;
+        continue;
+      }
       if (UNSAFE_GLOBAL_VALUE_FLAGS.has(a)) {
         hasUnsafeGlobalOverride = true;
         j += 2;
@@ -177,4 +182,57 @@ export function getGitTopLevel(dir: string): string | null {
   } catch {
     return null;
   }
+}
+
+const harmlessPushOptions = /^--(?:no-)?(?:verbose|quiet|porcelain|thin|set-upstream|progress|verify|signed|atomic|ipv4|ipv6)$/;
+
+export function gitPushTargets(args: string[]) {
+  const operands: string[] = [];
+  let afterOptions = false, wide = false, deleting = false, dryRun = false;
+  let followTags: boolean | undefined;
+  let recurse: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (afterOptions || !arg.startsWith("-")) {
+      operands.push(arg);
+    } else if (arg === "--") {
+      afterOptions = true;
+    } else if (arg.startsWith("--")) {
+      const option = canonicalPushOption(arg);
+      if (option === "--delete" || option === "--no-delete") deleting = option === "--delete";
+      else if (option === "--dry-run" || option === "--no-dry-run") dryRun = option === "--dry-run";
+      else if (option === "--follow-tags" || option === "--no-follow-tags") followTags = option === "--follow-tags";
+      else if (option === "--recurse-submodules") recurse = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+      else if (option === "--no-recurse-submodules") recurse = "no";
+      else if (option === "--repo") {
+        // A positional repository overrides this setting. Without it there
+        // is no positional refspec, even when --repo picks the remote.
+        if (!arg.includes("=")) i++;
+      } else if (["--all", "--branches", "--mirror", "--tags", "--prune"].includes(option)) {
+        wide = true;
+      } else if (!harmlessPushOptions.test(option) && !/^--no-(?:force(?:-with-lease|-if-includes)?|tags|all|branches|mirror|prune)$/.test(option)) return null;
+    } else {
+      for (const flag of arg.slice(1)) {
+        if (flag === "d") deleting = true;
+        else if (flag === "n") dryRun = true;
+        else if (!"vqu46".includes(flag)) return null;
+      }
+    }
+  }
+  const [remote, ...specs] = operands;
+  const refs: { source: string; destination: string; implicit: boolean }[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    if (spec === "tag") {
+      if (!specs[i + 1] || /[*\x00-\x20:]/.test(specs[i + 1])) return null;
+      const ref = "refs/tags/" + specs[++i];
+      refs.push({ source: deleting ? "" : ref, destination: ref, implicit: false });
+    } else {
+      const [source, destination, extra] = spec.split(":");
+      if (extra !== undefined || (deleting && destination !== undefined) ||
+          /[*\x00-\x20]/.test(spec) || !(destination ?? source)) return null;
+      refs.push({ source: deleting ? "" : source, destination: destination ?? source, implicit: !deleting && destination === undefined });
+    }
+  }
+  return { remote, refs, wide, dryRun, followTags, recurse };
 }

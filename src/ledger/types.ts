@@ -174,6 +174,13 @@ export interface RunbookSqlFileAction {
   sha256: string;
 }
 
+export interface PinnedCommand {
+  cwd: string;
+  argv: string[];
+  files?: Record<string, string>;
+}
+export type StageAction = { kind: "stage"; stage: string; target: string; execute: PinnedCommand; observe: PinnedCommand };
+
 export interface ReleaseObserver {
   task_id: string;
   repo: string;
@@ -181,7 +188,7 @@ export interface ReleaseObserver {
   endpoint: string;
   action_id: string;
   versions: {repo: string; head: string}[];
-  stage: Extract<import("./ship-actions").ShipAction, {kind:"stage"}>;
+  stage: StageAction;
 }
 
 export interface RunbookActions {

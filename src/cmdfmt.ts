@@ -1,13 +1,7 @@
 import { findWorkbenchRoot, loadDbEnvironments, loadWorkbenchConfig } from "./config";
-
 import { redactSecrets } from "./shared/redact";
-export { redactSecrets } from "./shared/redact";
-
-const DB_CLIENT_RE = /(^|[\s;&|(])(usql|psql|mysql)\s/;
-const SQL_TARGET_RE =
-  /\b(?:UPDATE|INTO|FROM|TABLE|JOIN)\s+(?:ONLY\s+|IF\s+(?:NOT\s+)?EXISTS\s+)?([A-Za-z_][\w."]*)/i;
-const SQL_WRITE_WORD_RE =
-  /\b(insert|update|delete|merge|replace|alter|drop|create|truncate|grant|revoke)\b/i;
+import { inspectShell } from "./shared/shell-ast";
+import { sqlClientInput } from "./shared/sql-client";
 
 export function summarizeCommand(
   cmd: string,
@@ -37,24 +31,24 @@ export function summarizeCommand(
   let action = "";
   let target = "";
 
-  if (DB_CLIENT_RE.test(cmd)) {
-    const sqlMatch = cmd.match(/(?:-c|-e|--command)\s+(?:"([^"]+)"|'([^']+)')/);
-    const fileMatch = cmd.match(/(?:-f|--file)\s+(\S+)/);
-    const sql = sqlMatch?.[1] ?? sqlMatch?.[2] ?? "";
-    if (sql) {
-      const verb = sql.trim().match(/^([A-Za-z\\]+\w*)/)?.[1]?.toUpperCase() ?? "SQL";
-      const tbl = sql.match(SQL_TARGET_RE)?.[1]?.replace(/"/g, "") ?? "";
-      const rw = SQL_WRITE_WORD_RE.test(sql) ? "write" : "read";
-      action = `${verb}${tbl ? " " + tbl : ""} (${rw})`;
-      target = tbl;
-    } else if (fileMatch) {
-      action = `exec file ${fileMatch[1]}`;
-      target = fileMatch[1];
-    }
-  } else if (/\bkubectl\b/.test(cmd)) {
-    const ns = cmd.match(/(?:-n|--namespace)(?:\s+|=)([^\s]+)/);
+  let sql: NonNullable<ReturnType<typeof sqlClientInput>>[] = [];
+  try {
+    sql = inspectShell(cmd, process.cwd()).flatMap(call => sqlClientInput(call) ?? []);
+  } catch {
+    // Keep the redacted command as the summary if the shell parse fails.
+  }
+  if (sql.length) {
+    const unsafe = sql.find(input => !input.classification.readOnly || input.unknownConnection);
+    const first = unsafe ?? sql[0];
+    const {verb, target: table} = first.classification;
+    const file = first.files[0];
+    target = table ?? file ?? "";
+    if (file && !verb) action = `exec file ${file} (write)`;
+    else action = `${verb ?? "SQL"}${table ? " " + table : ""} (${unsafe ? "write" : "read"})`;
+  } else if (/\bkubectl\b/.test(redacted)) {
+    const ns = redacted.match(/(?:-n|--namespace)(?:\s+|=)([^\s]+)/);
     envLabel = ns ? `k8s:${ns[1]}` : "k8s";
-    const km = cmd.match(/\bkubectl\s+(?:(?:-\S+(?:\s+\S+)?)\s+)*([a-z-]+)(?:\s+([^\s-][^\s]*))?/);
+    const km = redacted.match(/\bkubectl\s+(?:(?:-\S+(?:\s+\S+)?)\s+)*([a-z-]+)(?:\s+([^\s-][^\s]*))?/);
     if (km) {
       action = `kubectl ${km[1]}${km[2] ? " " + km[2] : ""}`;
       target = km[2] ?? "";
@@ -66,7 +60,7 @@ export function summarizeCommand(
     action = firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine;
   }
 
-  return { env: envLabel, action, target, redacted };
+  return { env: redactSecrets(envLabel), action: redactSecrets(action), target: redactSecrets(target), redacted };
 }
 
 export async function runCmdFmtCli(): Promise<void> {
