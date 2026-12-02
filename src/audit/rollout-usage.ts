@@ -101,6 +101,9 @@ function difference(current: RolloutUsage, previous: RolloutUsage): RolloutUsage
 type Sample = {
   native: boolean;
   id: string | null;
+  responseId: string | null;
+  requestId: string | null;
+  threadTotal: boolean;
   total: RolloutUsage | null;
   last: RolloutUsage | null;
   model: string | null;
@@ -112,25 +115,41 @@ type Sample = {
   fresh: boolean;
 };
 
+function sameRequest(a: Sample, b: Sample): boolean | null {
+  if (a.responseId && b.responseId) return a.responseId === b.responseId;
+  if (a.requestId && b.requestId) return a.requestId === b.requestId;
+  return null;
+}
+
 function mirrors(a: Sample, b: Sample) {
-  if (a.native === b.native || (a.id && b.id && a.id !== b.id)) return false;
-  if (comparable(a.total, b.total) && (!a.last || !b.last || comparable(a.last, b.last))) return true;
+  if (a.native === b.native || sameRequest(a, b) === false || (a.turn && b.turn && a.turn !== b.turn) ||
+      (a.ordinal !== null && b.ordinal !== null && a.ordinal > b.ordinal) ||
+      (a.model && b.model && a.model !== b.model && a.modelEpoch !== b.modelEpoch)) return false;
+  if (comparable(a.total, b.total) && (!a.last || !b.last || sharedCountersAgree(a.last, b.last))) return true;
   const left = a.last, right = b.last;
   if (!left || !right || !sharedCountersAgree(left, right) ||
-      (!comparable(left, right) && !coreFields.some(key => (left[key] ?? 0) > 0 && left[key] === right[key]))) return false;
+      !coreFields.some(key => (left[key] ?? 0) > 0 && left[key] === right[key])) return false;
   if (!a.total && !b.total) return a.turn === b.turn;
-  if (Boolean(a.total) === Boolean(b.total) || (a.turn && b.turn && a.turn !== b.turn)) return false;
+  if (a.total && b.total && !comparable(left, right)) return false;
   // Adjacent exporters can report the same request at different times.
   return Boolean(a.turn && a.turn === b.turn) || (a.ts !== null && a.ts === b.ts);
 }
 
-function mergeSample(target: Sample, source: Sample) {
-  const preferred = source.native && !target.native ? source : target;
-  const alternate = preferred === target ? source : target;
-  const total = preferred.total ? withMissing(preferred.total, alternate.total) : alternate.total;
-  const last = preferred.last ? withMissing(preferred.last, alternate.last) : alternate.last;
-  const model = preferred.model ?? (preferred.turn === alternate.turn ? alternate.model : null);
-  Object.assign(target, { ...preferred, id: preferred.id ?? alternate.id, total, last, model });
+function mergeReplay(first: Sample, replay: Sample, note: Note) {
+  const sameCounter = first.threadTotal === replay.threadTotal;
+  if ((sameCounter && first.total && replay.total && !sharedCountersAgree(first.total, replay.total)) ||
+      (first.last && replay.last && !sharedCountersAgree(first.last, replay.last))) {
+    note("Conflicting duplicate usage record");
+    return;
+  }
+  if (!first.total) {
+    first.total = replay.total;
+    first.threadTotal = replay.threadTotal;
+  } else if (sameCounter) {
+    first.total = withMissing(first.total, replay.total);
+  }
+  first.last = first.last ? withMissing(first.last, replay.last) : replay.last;
+  if (first.turn === replay.turn) first.model ??= replay.model;
 }
 
 function positiveUsage(usage: RolloutUsage) {
@@ -191,7 +210,7 @@ export function rolloutUsage(
   records: RolloutRecord[], session_id: string, role: string, note: Note,
 ) {
   const samples: Sample[] = [];
-  const requests = new Map<string, Sample>();
+  const identified = { native: new Map<string, Sample>(), event: new Map<string, Sample>() };
   const contexts = new Map<string, { model: string | null; effort: string | null }>();
   const turnStarts = new Map<string, string>();
   const models = new Set<string>();
@@ -230,6 +249,7 @@ export function rolloutUsage(
     if (!native && type !== "token_count" && !(type === "event_msg" && kind === "token_count")) continue;
     if (native && string(payload.thread_id) && payload.thread_id !== session_id) continue;
     const info = object(payload.info);
+    const threadTotal = native && payload.thread_token_usage != null;
     const total = checkedUsage(native ? payload.thread_token_usage ?? payload.total_token_usage ?? info.total_token_usage
       : info.total_token_usage ?? payload.total_token_usage, note);
     const last = checkedUsage(native ? payload.usage ?? payload.last_token_usage ?? info.last_token_usage
@@ -246,34 +266,257 @@ export function rolloutUsage(
     const effort = string(payload.effort);
     if (model) models.add(model);
     if (effort) efforts.add(effort);
-    const id = string(payload.response_id) ?? string(payload.request_id) ?? string(payload.event_id) ?? string(payload.id);
+    const responseId = string(payload.response_id), requestId = string(payload.request_id);
+    const id = responseId ?? requestId ?? string(payload.event_id) ?? string(payload.id);
     const sample: Sample = {
-      native, id, total, last, model, ts, turn: sampleTurn, turnStart: sampleTurn ? turnStarts.get(sampleTurn) : undefined,
+      native, id, responseId, requestId, threadTotal, total, last, model, ts,
+      turn: sampleTurn, turnStart: sampleTurn ? turnStarts.get(sampleTurn) : undefined,
       modelEpoch, fresh, ordinal: record.ordinal,
     };
-    const previous = samples.at(-1);
-    if (id && requests.has(id)) {
-      const first = requests.get(id)!;
-      if ((first.total && total && !sharedCountersAgree(first.total, total)) ||
-        (first.last && last && !sharedCountersAgree(first.last, last))) note("Conflicting duplicate usage record");
-      else {
-        mergeSample(first, sample);
-        if (previous && previous !== first && mirrors(previous, sample)) {
-          mergeSample(first, previous);
-          samples.pop();
-        }
-      }
-      continue;
+    const source = native ? identified.native : identified.event;
+    const first = id ? source.get(id) : undefined;
+    if (first) mergeReplay(first, sample, note);
+    else {
+      samples.push(sample);
+      if (id) source.set(id, sample);
     }
-    if (previous && mirrors(previous, sample)) {
-      mergeSample(previous, sample);
-      if (id) requests.set(id, previous);
-      continue;
-    }
-    samples.push(sample);
-    if (id) requests.set(id, sample);
   }
 
+  const mixed = samples.length > 1 && samples.some(sample => sample.native !== samples[0].native);
+  const increments = mixed ? mixedIncrements(samples, session_id, role, note) : singleStreamIncrements(samples, session_id, role, note);
+  for (const increment of increments)
+    if (!increment.model && positiveUsage(increment.usage)) note("Actual model is missing for usage");
+  if (!increments.length) note("Token usage is missing");
+  return { increments, usage: sumUsage(increments.map(increment => increment.usage)),
+    model: [...models], effort: [...efforts] };
+}
+
+function sampleIdentity(sample: Sample, alternate?: Sample) {
+  const id = sample.id ?? alternate?.id;
+  const key = id ? ["request", id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
+    sample.total && sample.ts ? ["cumulative", sample.ts, sample.total] : null;
+  return key ? JSON.stringify(key) : undefined;
+}
+
+type Request = {
+  native?: Sample;
+  event?: Sample;
+};
+
+function sourceTotal(sample: Sample) {
+  // A legacy native alias does not establish that it measures the whole thread.
+  return sample.native && !sample.threadTotal ? null : sample.total;
+}
+
+function alignRequests(samples: Sample[], note: Note) {
+  const byId = new Map<string, Sample | null>();
+  const requestKeys = (sample: Sample) => [
+    sample.responseId && "response:" + sample.responseId,
+    sample.requestId && "request:" + sample.requestId,
+  ];
+  for (const sample of samples) {
+    if (sample.native) continue;
+    for (const key of requestKeys(sample)) if (key) byId.set(key, byId.has(key) ? null : sample);
+  }
+  const peers = new Map<Sample, Sample>();
+  function pair(a: Sample, b: Sample) {
+    peers.set(a, b);
+    peers.set(b, a);
+    if (a.last && b.last && !sharedCountersAgree(a.last, b.last)) note("Conflicting duplicate usage record");
+  }
+  for (const sample of samples) {
+    if (!sample.native) continue;
+    for (const key of requestKeys(sample)) {
+      const event = key ? byId.get(key) : undefined;
+      if (!event || peers.has(event) || sameRequest(sample, event) !== true) continue;
+      pair(sample, event);
+      break;
+    }
+  }
+
+  const previousCounter = { native: undefined as Sample | undefined, event: undefined as Sample | undefined };
+  const repeated = new Map<Sample, Sample>();
+  const observed = new Set<Sample>();
+  let adjacent: Sample | undefined;
+  let aligned: { native: RolloutUsage; event: RolloutUsage } | undefined;
+  for (const sample of samples) {
+    const source = sample.native ? "native" : "event";
+    const prior = previousCounter[source];
+    const total = sourceTotal(sample);
+    const previousTotal = prior ? sourceTotal(prior) : null;
+    if (total) previousCounter[source] = sample;
+    if (previousTotal && total && comparable(total, previousTotal) && !peers.has(sample) &&
+        !sample.responseId && !sample.requestId &&
+        (!sample.last || prior?.last && sharedCountersAgree(sample.last, prior.last))) {
+      repeated.set(sample, repeated.get(prior!) ?? prior!);
+      continue;
+    }
+    if (adjacent && !peers.has(adjacent) && !peers.has(sample) && mirrors(adjacent, sample)) {
+      const nativeTotal = sample.native ? total : sourceTotal(adjacent);
+      const eventTotal = sample.native ? sourceTotal(adjacent) : total;
+      const threadAdvance = aligned && nativeTotal && difference(nativeTotal, aligned.native);
+      const eventAdvance = aligned && eventTotal && difference(eventTotal, aligned.event);
+      // From a shared anchor, an event increment larger than the thread
+      // increment is evidence against treating these observations as peers.
+      if (!threadAdvance || !eventAdvance || !coreFields.some(key =>
+        threadAdvance[key] !== null && eventAdvance[key] !== null && eventAdvance[key]! > threadAdvance[key]!)) {
+        pair(adjacent, sample);
+      }
+    }
+    const peer = peers.get(sample);
+    if (peer && observed.has(peer)) {
+      const peerTotal = sourceTotal(peer);
+      if (total && peerTotal) aligned = sample.native ? { native: total, event: peerTotal } : { native: peerTotal, event: total };
+    }
+    observed.add(sample);
+    adjacent = sample;
+  }
+
+  const requests: Request[] = [];
+  const positions = new Map<Sample, number>();
+  for (const sample of samples) {
+    const paired = peers.get(sample) ?? repeated.get(sample);
+    const position = paired ? positions.get(paired) : undefined;
+    if (position !== undefined) {
+      positions.set(sample, position);
+      if (!repeated.has(sample)) requests[position][sample.native ? "native" : "event"] = sample;
+    } else {
+      positions.set(sample, requests.length);
+      requests.push(sample.native ? { native: sample } : { event: sample });
+    }
+  }
+  return { requests, positions };
+}
+
+type CounterSpan = {
+  start: number;
+  end: number;
+  current: Sample;
+  previous?: Sample;
+  budget: RolloutUsage | null;
+  warning?: string;
+  recovered?: RolloutUsage;
+};
+
+function exactlyCovers(budget: RolloutUsage, requests: RolloutIncrement[]) {
+  const observed = sumUsage(requests.map(request => request.usage));
+  return coreFields.every(key => budget[key] !== null && budget[key] === observed[key]);
+}
+
+function counterSpans(
+  samples: Sample[], positions: Map<Sample, number>, measured: (RolloutIncrement | null)[], note: Note,
+) {
+  const sources = { native: [] as CounterSpan[], event: [] as CounterSpan[] };
+  for (const current of samples) {
+    const total = sourceTotal(current);
+    if (!total) continue;
+    const spans = current.native ? sources.native : sources.event;
+    const prior = spans.at(-1);
+    const end = positions.get(current)!;
+    const start = prior?.end ?? -1;
+    if (end < start) {
+      note("Conflicting cumulative usage order");
+      continue;
+    }
+    if (prior) {
+      const change = difference(total, sourceTotal(prior.current)!);
+      const budget = change && coreFields.some(key => change[key] !== null) ? change : null;
+      const span: CounterSpan = { start, end, current, previous: prior.current, budget };
+      if (!change) {
+        const request = measured[end];
+        if (request && comparable(total, request.usage)) span.recovered = withMissing(total, request.usage);
+        else span.warning = "Cumulative token counter reset without recoverable baseline";
+      } else if (!budget) span.warning = "Missing cumulative token baseline";
+      spans.push(span);
+    } else {
+      const requests = measured.slice(0, end + 1).filter(entry => entry !== null);
+      // Only a proved origin can be compared to another source's first span.
+      const budget = exactlyCovers(total, requests) || (!requests.length && current.fresh) ? total : null;
+      spans.push({ start, end, current, budget, warning: budget ? undefined : "Missing cumulative token baseline" });
+    }
+  }
+  return sources;
+}
+
+function mixedIncrements(samples: Sample[], session_id: string, role: string, note: Note) {
+  const { requests, positions } = alignRequests(samples, note);
+  const measured = requests.map(({ native, event }) => {
+    const primary = native ?? event!;
+    const last = primary.last && event?.last && sharedCountersAgree(primary.last, event.last) ?
+      withMissing(primary.last, event.last) : primary.last ?? event?.last;
+    const identity = sampleIdentity(primary, event) ?? (event && sampleIdentity(event));
+    const model = primary.model ?? (primary.turn === event?.turn ? event?.model ?? null : null);
+    return last ? { session_id, role, model, ts: primary.ts, identity, from_ts: primary.turnStart, usage: last } : null;
+  });
+  const { native, event } = counterSpans(samples, positions, measured, note);
+  const threadSpans = native.filter(span => span.budget && span.end > span.start);
+  const chosen = [...threadSpans];
+  const eventAugment = new Map<CounterSpan, RolloutUsage>();
+  const warnings = native.filter(span => !span.budget);
+  let nativeIndex = 0;
+  for (const span of event) {
+    const { start, end, budget } = span;
+    if (start >= end) continue;
+    while (threadSpans[nativeIndex] && threadSpans[nativeIndex].end <= start) nativeIndex++;
+    const thread = threadSpans[nativeIndex];
+    if (!thread || thread.start >= end) {
+      if (budget) chosen.push(span);
+      else warnings.push(span);
+      continue;
+    }
+    const candidates = measured.slice(start + 1, end + 1).filter(entry => entry !== null);
+    const measuredCoverage = budget && candidates.every(({ usage }) => coreFields.every(key => usage[key] !== null)) &&
+      exactlyCovers(budget, candidates);
+    let coveredTo = start;
+    for (let i = nativeIndex; threadSpans[i] && threadSpans[i].start <= coveredTo; i++) {
+      coveredTo = threadSpans[i].end;
+      if (coveredTo >= end) break;
+    }
+    if (coveredTo < end && !measuredCoverage) {
+      if (budget && positiveUsage(budget)) warnings.push({ ...span, warning: "Cumulative usage coverage overlaps without separable counters" });
+      else if (!budget) warnings.push(span);
+    }
+    if (budget && thread.start === start && thread.end === end && candidates.length &&
+        coreFields.every(key => budget[key] !== null && budget[key] === thread.budget![key]) &&
+        measuredCoverage) eventAugment.set(thread, budget);
+  }
+
+  const increments: { position: number; increment: RolloutIncrement }[] = [];
+  const settled = new Set<number>();
+  for (const interval of chosen) {
+    const { start, end, current, previous, budget } = interval;
+    const from_ts = previous?.ts ?? undefined;
+    const candidates: RolloutIncrement[] = [];
+    const candidatePositions: number[] = [];
+    for (let position = start + 1; position <= end; position++) {
+      const request = measured[position];
+      if (!request) continue;
+      settled.add(position);
+      const from = from_ts && request.ts && from_ts <= request.ts && (!request.from_ts || request.from_ts < from_ts) ?
+        from_ts : request.from_ts;
+      candidates.push({ ...request, from_ts: from });
+      candidatePositions.push(position);
+    }
+    if (previous && (current.model !== previous.model || current.modelEpoch !== previous.modelEpoch) && !candidates.length)
+      note("Cumulative usage spans a model change; attributed to the last observed model");
+    const identity = sampleIdentity(current);
+    const span = { session_id, role, model: current.model, ts: current.ts, identity: identity && "span:" + identity,
+      from_ts, cumulative: true, usage: budget! };
+    const finalBudget = withMissing(budget!, eventAugment.get(interval) ?? null);
+    const reconciled = reconcileSpan(finalBudget, candidates, span, note);
+    for (const [index, increment] of reconciled.entries())
+      increments.push({ position: increment.cumulative ? end : candidatePositions[index], increment });
+  }
+  for (const { end, warning, recovered } of warnings) {
+    if (warning) note(warning);
+    if (recovered && measured[end] && !settled.has(end)) measured[end] = { ...measured[end], usage: recovered };
+  }
+  for (const [position, increment] of measured.entries())
+    if (increment && !settled.has(position)) increments.push({ position, increment });
+  return increments.sort((a, b) => a.position - b.position).map(entry => entry.increment);
+}
+
+function singleStreamIncrements(samples: Sample[], session_id: string, role: string, note: Note) {
   const increments: RolloutIncrement[] = [];
   function append(entries: RolloutIncrement[]) {
     for (const entry of entries) increments.push(entry);
@@ -282,9 +525,7 @@ export function rolloutUsage(
   let pending: { request: RolloutIncrement; turn: string | null }[] = [];
   for (const sample of samples) {
     const common = { session_id, role, model: sample.model, ts: sample.ts };
-    const key = sample.id ? ["request", sample.id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
-      sample.total && sample.ts ? ["cumulative", sample.ts, sample.total] : null;
-    const identity = key ? JSON.stringify(key) : undefined;
+    const identity = sampleIdentity(sample);
     const request = sample.last && { ...common, identity, from_ts: sample.turnStart, usage: sample.last };
     if (!sample.total) {
       if (request) pending.push({ request, turn: sample.turn });
@@ -335,9 +576,5 @@ export function rolloutUsage(
     pending = [];
   }
   for (const { request } of pending) increments.push(request);
-  for (const increment of increments)
-    if (!increment.model && positiveUsage(increment.usage)) note("Actual model is missing for usage");
-  if (!increments.length) note("Token usage is missing");
-  return { increments, usage: sumUsage(increments.map(increment => increment.usage)),
-    model: [...models], effort: [...efforts] };
+  return increments;
 }
