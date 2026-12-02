@@ -44,7 +44,6 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
       if (arg === "--cwd" && names.includes("bun")) { cwd = resolve(cwd, argv[++i]); continue; }
       if (arg.startsWith("--cwd=") && names.includes("bun")) { cwd = resolve(cwd, arg.slice(6)); continue; }
       if (["-e", "-p", "--eval", "--print"].includes(arg)) break;
-      if (["--preload", "--import", "--require", "--loader", "-r"].includes(arg)) { i++; continue; }
       if (arg.startsWith("-") || !arg) continue;
       const script = resolve(cwd, arg);
       if (!existsSync(script) || !statSync(script).isFile()) continue;
@@ -57,7 +56,10 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
         if (kit !== actual && existsSync(join(kit, "kit.toml")) &&
             /^name\s*=\s*"forge-kit"\s*$/m.test(readFileSync(join(kit, "kit.toml"), "utf8"))) return;
       }
-      if (/\.[cm]?[jt]sx?$/i.test(script)) break;
+      // A script after a flag can itself be that flag's input (for example a loader).
+      const previous = argv[i - 1];
+      if ((!previous.startsWith("-") || previous === "--" || previous.includes("=")) &&
+          /\.[cm]?[jt]sx?$/i.test(script)) break;
     }
   }
   return path;
