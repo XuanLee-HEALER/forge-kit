@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { redactAuditText } from "../shared/redact";
 import { object, string, turnId, type RolloutRecord } from "./rollout-record";
 import { sumUsage, tokenFields, type TokenField, type Usage } from "./usage";
 
@@ -12,6 +14,19 @@ export type RolloutIncrement = {
   identity?: string;
   cumulative?: boolean;
   usage: RolloutUsage;
+};
+
+export function usageIdentityKey(session: string, identity?: string) {
+  return identity ? createHash("sha256").update(JSON.stringify([session, identity])).digest("hex") : null;
+}
+
+export type MirrorIdentity = {
+  current: string;
+  first: string | null;
+  legacy: string | null;
+  firstTs: string;
+  nativeTs: string;
+  completeTs: string;
 };
 
 function emptyUsage(): RolloutUsage {
@@ -109,6 +124,7 @@ type Sample = {
   model: string | null;
   ts: string | null;
   turn: string | null;
+  explicitTurn: boolean;
   turnStart: string | undefined;
   ordinal: number | null;
   modelEpoch: number;
@@ -206,7 +222,7 @@ function reconcileSpan(
 }
 
 export function rolloutUsage(
-  records: RolloutRecord[], session_id: string, role: string, note: Note,
+  records: RolloutRecord[], session_id: string, role: string, note: Note, onMirror?: (mirror: MirrorIdentity) => void,
 ) {
   const samples: Sample[] = [];
   const identified = { native: new Map<string, Sample>(), event: new Map<string, Sample>() };
@@ -269,7 +285,7 @@ export function rolloutUsage(
     const id = responseId ?? requestId ?? string(payload.event_id) ?? string(payload.id);
     const sample: Sample = {
       native, id, responseId, requestId, threadTotal, total, last, model, ts,
-      turn: sampleTurn, turnStart: sampleTurn ? turnStarts.get(sampleTurn) : undefined,
+      turn: sampleTurn, explicitTurn: turn !== null, turnStart: sampleTurn ? turnStarts.get(sampleTurn) : undefined,
       modelEpoch, fresh, ordinal: record.ordinal,
     };
     const source = native ? identified.native : identified.event;
@@ -282,7 +298,7 @@ export function rolloutUsage(
   }
 
   const mixed = samples.length > 1 && samples.some(sample => sample.native !== samples[0].native);
-  const increments = mixed ? mixedIncrements(samples, session_id, role, note) : singleStreamIncrements(samples, session_id, role, note);
+  const increments = mixed ? mixedIncrements(samples, session_id, role, note, onMirror) : singleStreamIncrements(samples, session_id, role, note);
   for (const increment of increments)
     if (!increment.model && positiveUsage(increment.usage)) note("Actual model is missing for usage");
   if (!increments.length) note("Token usage is missing");
@@ -290,8 +306,8 @@ export function rolloutUsage(
     model: [...models], effort: [...efforts] };
 }
 
-function sampleIdentity(sample: Sample) {
-  const key = sample.id ? ["request", sample.id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
+function sampleIdentity(sample: Sample, id = sample.id) {
+  const key = id ? ["request", id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
     sample.total && sample.ts ? ["cumulative", sample.ts, sample.total] : null;
   return key ? JSON.stringify(key) : undefined;
 }
@@ -352,7 +368,8 @@ function alignRequests(samples: Sample[], note: Note) {
   const event = observations.filter(sample => !sample.native);
   const eventOrder = new Map(event.map((sample, index) => [sample, index]));
   type Anchor = { native: Sample; event: Sample };
-  function matchInOrder(find: (sample: Sample, available: (candidate: Sample) => boolean, anchor?: Anchor) => Sample | undefined) {
+  function matchInOrder(find: (sample: Sample, available: (candidate: Sample) => boolean,
+    anchor: Anchor | undefined, nextEvent: Sample | undefined) => Sample | undefined) {
     let next = event.length;
     const upper = new Array<number>(native.length);
     for (let i = native.length - 1; i >= 0; i--) {
@@ -367,7 +384,7 @@ function alignRequests(samples: Sample[], note: Note) {
       const peer = previousPeer ?? find(sample, candidate => {
         const index = eventOrder.get(candidate);
         return index !== undefined && !peers.has(candidate) && index > lower && index < upper[i];
-      }, anchor);
+      }, anchor, event[lower + 1]);
       if (!peer) continue;
       if (!previousPeer) pair(sample, peer);
       lower = Math.max(lower, eventOrder.get(peer)!);
@@ -397,30 +414,45 @@ function alignRequests(samples: Sample[], note: Note) {
     const index = observationOrder.get(sample)!;
     return [observations[index - 1], observations[index + 1]];
   };
-  const hasNeighbor = (sample: Sample) => neighbors(sample).some(candidate =>
-    candidate && !peers.has(candidate) && mirrorEvidence(sample, candidate) !== 0);
+  const deferredStrong = new Map<Sample, Sample>();
   const findEvent = byTotals(event), findNative = byTotals(native);
   matchInOrder((sample, available) => {
     const candidate = findEvent(sample);
     if (!candidate || !available(candidate) || findNative(candidate) !== sample || mirrorEvidence(sample, candidate) !== 2)
       return undefined;
-    if (!neighbors(sample).includes(candidate) && hasNeighbor(sample) && hasNeighbor(candidate)) return undefined;
+    const alternativeEvents = neighbors(sample).filter(peer => peer && peer !== candidate && available(peer) && mirrorEvidence(sample, peer));
+    const alternativeNative = neighbors(candidate).filter(peer => peer && peer !== sample && !peers.has(peer) && mirrorEvidence(candidate, peer));
+    const earlier = (a: Sample, b: Sample) => observationOrder.get(a)! < observationOrder.get(b)!;
+    if (alternativeEvents.some(event => alternativeNative.some(native => earlier(event, candidate) === earlier(sample, native)))) {
+      deferredStrong.set(sample, candidate);
+      return undefined;
+    }
     return candidate;
   });
 
-  matchInOrder((sample, available, anchor) => {
-    const candidates = neighbors(sample).filter(candidate => {
-      if (!candidate || !available(candidate) || !mirrorEvidence(sample, candidate)) return false;
+  matchInOrder((sample, available, anchor, nextEvent) => {
+    function compatible(candidate: Sample) {
+      if (!candidate || deferredStrong.get(sample) === candidate || !available(candidate) || !mirrorEvidence(sample, candidate)) return false;
       const threadAdvance = anchor && sample.threadTotal && sample.total && difference(sample.total, anchor.native.total!);
       const eventAdvance = anchor && candidate.total && difference(candidate.total, anchor.event.total!);
       return !threadAdvance || !eventAdvance || !coreFields.some(key =>
         threadAdvance[key] !== null && eventAdvance[key] !== null && eventAdvance[key]! > threadAdvance[key]!);
-    });
+    }
+    const candidates = neighbors(sample).filter(compatible);
     if (candidates.length > 1) {
       note("Conflicting duplicate usage record");
       return undefined;
     }
-    return candidates[0];
+    if (candidates.length) return candidates[0];
+    // Delayed writers can emit the next pair in two batches. Only the next
+    // in-order event with the same explicit turn and a proved advance qualifies.
+    if (!anchor || !nextEvent || !sample.explicitTurn || !nextEvent.explicitTurn || sample.turn !== nextEvent.turn ||
+        !sample.threadTotal || !sample.total || !nextEvent.total || !comparable(sample.last, nextEvent.last) ||
+        !compatible(nextEvent)) return undefined;
+    const advance = difference(nextEvent.total, anchor.event.total!);
+    const threadAdvance = difference(sample.total, anchor.native.total!);
+    return threadAdvance && coreFields.every(key => threadAdvance[key] !== null) && comparable(advance, nextEvent.last) ?
+      nextEvent : undefined;
   });
 
   const requests: Request[] = [];
@@ -507,14 +539,27 @@ function counterSpans(
   return sources;
 }
 
-function mixedIncrements(samples: Sample[], session_id: string, role: string, note: Note) {
+function mixedIncrements(
+  samples: Sample[], session_id: string, role: string, note: Note, onMirror?: (mirror: MirrorIdentity) => void,
+) {
   const { requests, positions } = alignRequests(samples, note);
   const measured = requests.map(({ first, native, event }) => {
     const primary = native ?? event!;
     const last = primary.last && event?.last && sharedCountersAgree(primary.last, event.last) ?
       withMissing(primary.last, event.last) : primary.last ?? event?.last;
-    // An archive made before the second exporter catches up uses this same key.
-    const identity = sampleIdentity(first);
+    const identity = native && event ? sampleIdentity(first, native.responseId) : sampleIdentity(first);
+    if (onMirror && native && event && last && native.ts && event.ts && first.ts && identity &&
+        (!native.last || !event.last || sharedCountersAgree(native.last, event.last))) {
+      const total = native.total ? withMissing(native.total, event.total) : event.total;
+      const legacy = sampleIdentity({ ...native, total }, native.id ?? event.id);
+      const session = redactAuditText(session_id);
+      const current = usageIdentityKey(session, identity)!;
+      const firstKey = usageIdentityKey(session, sampleIdentity(first));
+      const legacyKey = usageIdentityKey(session, legacy);
+      if (firstKey !== current || legacyKey !== current)
+        onMirror({ current, first: firstKey, legacy: legacyKey, firstTs: first.ts, nativeTs: native.ts,
+          completeTs: native.ts > event.ts ? native.ts : event.ts });
+    }
     const model = primary.model ?? (primary.turn === event?.turn ? event?.model ?? null : null);
     return last ? { session_id, role, model, ts: primary.ts, identity, from_ts: primary.turnStart, usage: last } : null;
   });
@@ -563,9 +608,12 @@ function mixedIncrements(samples: Sample[], session_id: string, role: string, no
     const from_ts = previous?.ts ?? undefined;
     const candidates: RolloutIncrement[] = [];
     const candidatePositions: number[] = [];
+    const source = counterSource(current);
+    const covered = source === "event" &&
+      exactlyCovers(budget!, measuredInSpan(requests, measured, "native", start, end));
     for (let position = start + 1; position <= end; position++) {
       const request = measured[position];
-      if (!request || !sourceObserved(requests[position], counterSource(current))) continue;
+      if (!request || !covered && !sourceObserved(requests[position], source)) continue;
       measured[position] = null;
       const from = from_ts && request.ts && from_ts <= request.ts && (!request.from_ts || request.from_ts < from_ts) ?
         from_ts : request.from_ts;

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { redactAuditText } from "../shared/redact";
 import { readRollouts } from "./rollout";
+import { usageIdentityKey } from "./rollout-usage";
 import { time, type Evidence } from "./summary-evidence";
 import { stageClassifier } from "./summary-stages";
 import { roles, stages, sumUsage, tokenFields, usageBuckets, type Usage } from "./usage";
@@ -55,7 +55,7 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     overlapping_tasks: rollout.overlapping,
     // Retain only accounting fields. A task sharing this root may be archived later.
     usage_entries: increments.map((inc, i) => ({
-      key: inc.identity ? createHash("sha256").update(JSON.stringify([inc.session_id, inc.identity])).digest("hex") : null,
+      key: usageIdentityKey(inc.session_id, inc.identity),
       session_id: inc.session_id, ts: inc.ts, role: roleKeys[i], stage: stageKeys[i], model: modelKeys[i], usage: inc.usage,
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),

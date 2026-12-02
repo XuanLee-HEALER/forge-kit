@@ -1,5 +1,61 @@
 import type { ReadSummary } from "./cost-summary";
+import { readMirrorIdentities } from "./rollout";
 import { roles, stages, sumUsage, usageBuckets } from "./usage";
+
+type Entry = NonNullable<ReadSummary["usage_entries"]>[number];
+type SharedWindow = { session: string; a: ReadSummary; b: ReadSummary; start: number; end: number };
+
+function sharedMirrorKeys(windows: SharedWindow[], unknownTasks: Set<string>) {
+  const aliases = new Map<Entry, string>();
+  const differing = windows.flatMap(({ session, a, b, start, end }) => {
+    const keysInWindow = (summary: ReadSummary) => new Map(summary.usage_entries!
+      .filter((entry): entry is Entry & { key: string } => {
+        const at = Date.parse(entry.ts ?? "");
+        return entry.key !== null && entry.session_id === session && at >= start && at <= end;
+      }).map(entry => [entry.key, entry]));
+    const left = keysInWindow(a), right = keysInWindow(b);
+    for (const key of left.keys()) if (right.delete(key)) left.delete(key);
+    return left.size && right.size ? [{ session, a, b, left, right }] : [];
+  });
+  if (!differing.length) return aliases;
+  const sources = readMirrorIdentities(new Set(differing.map(window => window.session)));
+  for (const { session, a, b, left, right } of differing) {
+    const source = sources.get(session);
+    const reconciled = new Set<Entry>();
+    for (const mirror of source?.mirrors ?? []) {
+      const completeAt = Date.parse(mirror.completeTs);
+      const full = (summary: ReadSummary, entry?: Entry) =>
+        entry?.ts === mirror.nativeTs && Date.parse(summary.captured_at) >= completeAt;
+      function reconcile(earlier: ReadSummary, later: ReadSummary, oldEntries: Map<string, Entry>, newEntries: Map<string, Entry>) {
+        const current = newEntries.get(mirror.current);
+        if (!current || !full(later, current)) return;
+        const legacy = mirror.legacy && oldEntries.get(mirror.legacy);
+        if (legacy && full(earlier, legacy)) {
+          aliases.set(legacy, mirror.current);
+          reconciled.add(legacy);
+          reconciled.add(current);
+          return;
+        }
+        const first = mirror.first && oldEntries.get(mirror.first);
+        if (first && first.ts === mirror.firstTs && Date.parse(earlier.captured_at) <= Date.parse(later.captured_at)) {
+          unknownTasks.add(earlier.task_id);
+          unknownTasks.add(later.task_id);
+        }
+      }
+      reconcile(a, b, left, right);
+      reconcile(b, a, right, left);
+    }
+    const remaining = [left, right].map(entries => [...entries].filter(([, entry]) => !reconciled.has(entry)));
+    // Raw replay can prove that both archives observed separate increments.
+    // The capture time cannot show which exporter records had been written.
+    if (remaining.every(entries => entries.length) && remaining.some(entries =>
+      entries.some(([key, entry]) => source?.observed.get(key) !== entry.ts))) {
+      unknownTasks.add(a.task_id);
+      unknownTasks.add(b.task_id);
+    }
+  }
+  return aliases;
+}
 
 // Two archives may observe the same request. Only the cross-task totals use
 // the union; the archived per-task measurements remain independently readable.
@@ -18,6 +74,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
     bySession.set(session.session_id, peers);
   }
   const overlaps = new Map<ReadSummary, Map<string, Overlap[]>>();
+  const sharedWindows: SharedWindow[] = [];
   const legacyTasks = new Set<string>();
   function remember(summary: ReadSummary, session: string, overlap: Overlap) {
     const sessions = overlaps.get(summary) ?? new Map<string, Overlap[]>();
@@ -42,16 +99,17 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
           continue;
         }
         const interval = { start: next.start, end: Math.min(first.end, next.end) };
+        sharedWindows.push({ session, a, b, ...interval });
         remember(a, session, { peer: b, ...interval });
         remember(b, session, { peer: a, ...interval });
       }
     }
   }
   if (shared) warnings.push("Shared session: aggregate usage counts identifiable increments once across task windows.");
-  type Entry = NonNullable<ReadSummary["usage_entries"]>[number];
   type Measurement = { entry: Entry; tasks: Set<string>; usageConflict: boolean; roleConflict: boolean; stageConflict: boolean };
   const seen = new Map<string, Measurement>();
   const unknownTasks = new Set<string>();
+  const aliases = sharedMirrorKeys(sharedWindows, unknownTasks);
   const result: ReadSummary[] = [];
   for (const summary of summaries) {
     const sessions = overlaps.get(summary);
@@ -68,7 +126,8 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
           unknownTasks.add(peer.task_id);
         }
       }
-      const previous = entry.key && seen.get(entry.key);
+      const key = aliases.get(entry) ?? entry.key;
+      const previous = key && seen.get(key);
       if (previous) {
         previous.tasks.add(summary.task_id);
         previous.usageConflict ||= JSON.stringify(previous.entry.usage) !== JSON.stringify(entry.usage) || previous.entry.model !== entry.model;
@@ -76,7 +135,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
         previous.stageConflict ||= previous.entry.stage !== entry.stage;
         continue;
       }
-      if (entry.key) seen.set(entry.key, { entry, tasks: new Set([summary.task_id]),
+      if (key) seen.set(key, { entry, tasks: new Set([summary.task_id]),
         usageConflict: false, roleConflict: false, stageConflict: false });
       entries.push(entry);
     }
@@ -96,7 +155,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
     if (tasks.size) warnings.push(`${detail} Affected tasks: ${[...tasks].sort().join(", ")}.`);
   }
   disclose(legacyTasks, "Shared session: overlapping older audit data lacks increment identities. Exact aggregate usage is unavailable.");
-  disclose(unknownTasks, "Overlapping usage lacks a stable identity. Exact aggregate usage is unavailable.");
+  disclose(unknownTasks, "Overlapping usage lacks a stable identity. Exact aggregate usage is unavailable. Re-archive from the original rollout to recover.");
   disclose(disputedUsage, "Overlapping usage has conflicting measurements. Exact aggregate usage is unavailable.");
   disclose(disputedRoles, "Overlapping usage has conflicting role attribution. Exact aggregate role usage and shares are unavailable.");
   disclose(disputedStages, "Overlapping usage has conflicting stage attribution. Exact aggregate stage usage and shares are unavailable.");
