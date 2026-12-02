@@ -7,13 +7,35 @@ export function matchesGlob(filePath: string, glob: string, rootRelative = false
   const base = normalized.split("/").pop() ?? normalized;
   const normGlob = glob.replace(/\\/g, "/").replace(/^\.\//, "");
   const target = rootRelative || normGlob.includes("/") ? normalized : base;
-  const pattern = normGlob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, part => {
-    if (part === "**/") return "(?:.*/)?";
-    if (part === "**") return ".*";
-    if (part === "*") return "[^/]*";
-    return part === "?" ? "[^/]" : "\\" + part;
-  });
-  return new RegExp("^" + pattern + "$").test(target);
+  let re = "^";
+  let i = 0;
+  while (i < normGlob.length) {
+    const ch = normGlob[i];
+    if (ch === "*") {
+      if (normGlob[i + 1] === "*") {
+        if (normGlob[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 3;
+          continue;
+        }
+        re += ".*";
+        i += 2;
+        continue;
+      }
+      re += "[^/]*";
+      i += 1;
+      continue;
+    }
+    if (ch === "?") {
+      re += "[^/]";
+      i += 1;
+      continue;
+    }
+    re += /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+    i += 1;
+  }
+  re += "$";
+  return new RegExp(re).test(target);
 }
 
 export function canonicalizeMaybePath(p: string): string {

@@ -1,6 +1,12 @@
 export type SqlDialect = "postgres" | "mysql" | "sqlite" | "clickhouse" | "generic";
 export type SqlClassification = {readOnly: boolean; verb?: string; target?: string; write?: string};
 
+const bareIdentifier = String.raw`[a-z_\u0080-\uffff][\w$\u0080-\uffff]*`;
+const identifier = String.raw`(?:${bareIdentifier}|@\d+)`;
+const cteHead = new RegExp(String.raw`^${identifier}(?: \( ${identifier}(?: , ${identifier})* \))? AS (?:NOT MATERIALIZED |MATERIALIZED )?(?=\( )`, "i");
+const functionCall = new RegExp(String.raw`(?:^| )((?:${identifier} \. )*)(${identifier}) (?=\()`, "gi");
+const targetScan = new RegExp(String.raw`[()]|(?:^| )(?:FROM|JOIN|UPDATE|INTO|TABLE|DESC|DESCRIBE)(?: ONLY| IF (?:NOT )?EXISTS)? (${identifier}(?: \. ${identifier})*)`, "gi");
+
 const read = /^(?:SELECT|WITH|EXPLAIN|SHOW|DESC|DESCRIBE|VALUES)(?= |$)/i;
 const plan = /^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE)(?= |$)/i;
 const meta = /^\\(?:(?:d|dt|di|dv|ds|df|dn|du|l)(?:[ \t]+(?:[\w.$*?+-]+|"[\w .$*?+-]+"))?|conninfo|timing(?:[ \t]+(?:[oO][nN]|[oO][fF][fF]))?)[ \t]*$/;
@@ -24,7 +30,7 @@ function split(text: string, dialect: SqlDialect, allowMeta: boolean) {
   if (dialect === "mysql") patterns.push(/`(?:``|[^`\\])*`/);
   if (dialect === "postgres" || dialect === "clickhouse") patterns.push(/\$(?:[A-Za-z_]\w*)?\$/);
   if (dialect !== "sqlite") patterns.push(/[\[\]]/);
-  patterns.push(/[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|\d+|::|:=|[.()+*%/=!<>,?~&|^;-]/i);
+  patterns.push(new RegExp(String.raw`${bareIdentifier}|\d+|::|:=|[.()+*%/=!<>,?~&|^;-]`));
   const pattern = new RegExp(patterns.map(pattern => pattern.source).join("|"), "iy");
   const statements: string[] = [], words: string[] = [], names: string[] = [];
   let depth = 0;
@@ -83,7 +89,7 @@ function isRead(sql: string, dialect: SqlDialect, names: string[]): boolean {
   if (/^WITH\b/i.test(sql)) {
     let tail = sql.replace(/^WITH (?:RECURSIVE )?/i, "");
     for (;;) {
-      const head = /^(?:[\w$]+|@\d+)(?: \( (?:[\w$]+|@\d+)(?: , (?:[\w$]+|@\d+))* \))? AS (?:NOT MATERIALIZED |MATERIALIZED )?(?=\( )/i.exec(tail);
+      const head = cteHead.exec(tail);
       if (!head) return false;
       tail = tail.slice(head[0].length);
       const end = closeParen(tail);
@@ -116,7 +122,7 @@ function isRead(sql: string, dialect: SqlDialect, names: string[]): boolean {
     if (end < 0 || !isRead(tail.slice(2, end - 1), dialect, names)) return false;
     sql = sql.slice(0, start) + "?" + tail.slice(end + 1);
   }
-  for (const match of sql.matchAll(/(?:^| )((?:[\w$@]+ \. )*)([A-Z_\u0080-\uffff][\w$\u0080-\uffff]*|@\d+) (?=\()/gi)) {
+  for (const match of sql.matchAll(functionCall)) {
     const [, qualifier, name] = match;
     const quoted = /^@(\d+) \. $/.exec(qualifier);
     if (qualifier && (dialect !== "postgres" || !/^pg_catalog \. $/i.test(qualifier) && !(quoted && names[+quoted[1]] === "pg_catalog"))) return false;
@@ -136,8 +142,7 @@ export function classifySql(text: string, dialect: SqlDialect, allowMeta = false
   for (const sql of parts.statements) {
     const verb = read.exec(sql)?.[0].toUpperCase() ?? plan.exec(sql)?.[0].toUpperCase();
     let target: string | undefined, depth = 0;
-    const scan = /[()]|(?:^| )(?:FROM|JOIN|UPDATE|INTO|TABLE|DESC|DESCRIBE)(?: ONLY| IF (?:NOT )?EXISTS)? ([\w$@]+(?: \. [\w$@]+)*)/gi;
-    for (const [token, name] of sql.matchAll(scan)) {
+    for (const [token, name] of sql.matchAll(targetScan)) {
       if (token === "(") depth++;
       else if (token === ")") depth--;
       else if (!depth) {

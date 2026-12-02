@@ -84,7 +84,7 @@ export function sqlClientInput(call: ShellInvocation) {
     const {name, rawName} = token;
     const value = token.inlineValue && !rawName.startsWith("--") ? token.value?.replace(/^=/, "") : token.value;
     if (!Object.hasOwn(config, name) || config[name].type === "string" && value === undefined) { opaque = unsafe = true; continue; }
-    if (name === "list" || name === "l") list = true;
+    if (meta && (name === "list" || name === "l")) list = true;
     if (name === "single-line" || name === "S" || name === "vfs" || name === "output" && value?.startsWith("|")) unsafe = true;
     if (value === undefined) continue;
     if (name === "host") literalHost ||= !!value && normalizeDbHosts(value).every(h => /^[\w.:[\]-]+$/.test(h) && !h.startsWith("-"));
@@ -110,9 +110,11 @@ export function sqlClientInput(call: ShellInvocation) {
   const settings = call.inheritedDbSettings.filter(setting => envKeys[bin]?.test(setting) && !setting.endsWith("="));
   const effectiveSettings = explicitHost ? settings.filter(setting => setting.startsWith("PGHOSTADDR=")) : settings;
   const unknownConnection = opaque || settings.some(setting => profile.test(setting)) || effectiveSettings.some(setting => /[$`]/.test(setting));
-  const dsn = connections.at(-1) ?? "";
-  const dialect: SqlDialect = bin === "psql" || /^pg:|^postgres/i.test(dsn) ? "postgres" : mysql || /^mysql|^mariadb/i.test(dsn) ?
-    "mysql" : sqlite || /^sqlite/i.test(dsn) ? "sqlite" : clickhouse || /^clickhouse/i.test(dsn) ? "clickhouse" : "generic";
+  const scheme = /^([a-z0-9]+)(?:\+\w+)?:/i.exec(connections.at(-1) ?? "")?.[1].toLowerCase();
+  const driver = bin === "usql" ? scheme ?? "" : bin;
+  const dialects: Record<string, SqlDialect> = {psql: "postgres", postgres: "postgres", postgresql: "postgres", pg: "postgres",
+    mysql: "mysql", mariadb: "mysql", sqlite: "sqlite", sqlite3: "sqlite", clickhouse: "clickhouse", "clickhouse-client": "clickhouse"};
+  const dialect = Object.hasOwn(dialects, driver) ? dialects[driver] : "generic";
   const payloads = queries.map(query => classifySql(query, dialect, meta));
   const inputs = files.filter(path => path !== "-");
   const extraInput = redirs.some(({fd, op}) => fd !== "0" && [Redir.RdrIn, Redir.RdrInOut, Redir.DplIn].some(kind => kind === op));

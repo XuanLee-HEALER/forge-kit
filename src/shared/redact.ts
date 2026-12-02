@@ -18,10 +18,11 @@ function createRedaction() {
   const env = String.raw`(?<!\w)((?=[A-Za-z_])\w*(?:${secretKey}|${environmentName})\w*)=`;
   const flag = "(" + optionName + "(?:=|[ \t]+))";
   const shellPart = String.raw`(?:[^ \t-\r'"$\\]|\\[\s\S]|\$(?!')|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$'(?:\\[\s\S]|[^'\\])*')`;
-  const openQuote = String.raw`(?:"(?:\\[\s\S]|[^"\\])*\\?|'[^']*|\$'(?:\\[\s\S]|[^'\\])*\\?|\\)`;
-  const value = "(" + shellPart + "*(?:" + openQuote + "$)?)";
+  // An escaped LF does not end the shell word at a physical record boundary.
+  const pendingValue = String.raw`(?:"(?:\\[\s\S]|[^"\\])*\\?|'[^']*|\$'(?:\\[\s\S]|[^'\\])*\\?|\\(?:\n)?)`;
+  const value = "(" + shellPart + "*(?:" + pendingValue + "$)?)";
   const fields = new RegExp(flag + value + "|" + env + value, "gi");
-  const pendingField = new RegExp("(?:" + flag + "|" + env + ")" + shellPart + "*" + openQuote + "$", "i");
+  const pendingField = new RegExp("(?:" + flag + "|" + env + ")" + shellPart + "*" + pendingValue + "$", "i");
   const scheme = "[a-z][a-z0-9+.-]{0,47}:";
   const uri = new RegExp("(" + scheme + "//)" + String.raw`[^ \t-\r/?#"<>]+@`, "gi");
   const nestedScheme = new RegExp(scheme + "$", "i");
