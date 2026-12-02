@@ -134,7 +134,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   const latestRequired = new Map<string, EvidenceResult>();
   const events = ledger.db
     .query(
-      `SELECT seq, actor, branch, sha, event_type, payload_json FROM events
+      `SELECT seq, actor, repo, branch, sha, event_type, payload_json FROM events
        WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?)
          AND (event_type IN ('REPO_ATTACHED','REPO_DETACHED') OR (event_type='EVIDENCE_CAPTURED' AND sha=?))
        ORDER BY seq ASC`,
@@ -142,6 +142,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     .all(params.task_id, params.repo, params.head_sha) as Array<{
     seq: number;
     event_type: string;
+    repo: string | null;
     branch: string | null;
     sha: string | null;
     actor: string;
@@ -187,7 +188,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       };
       if (!p.kind || !p.status) continue;
       if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
-      if (requiredKinds.has(p.kind) && waiverBinding && ev.branch === waiverBinding.branch &&
+      if (ev.repo && requiredKinds.has(p.kind) && waiverBinding && ev.branch === waiverBinding.branch &&
           (p.kind === "fat" ? ev.seq >= floors.fat : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
           (p.status === "pass" || p.status === "fail")) {
         latestRequired.set(p.kind, { seq: ev.seq, status: p.status });

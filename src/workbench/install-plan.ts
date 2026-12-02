@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadModelsConfig, loadWorkbenchConfig, parseTomlFile, reviewRoleModel, reviewRoles } from "../config";
@@ -44,6 +44,45 @@ function loadBundles(kitRoot: string, names: string[]): Map<string, Buffer> {
   }
 }
 
+function mayAlias(names: string[]) {
+  // Let the target filesystem decide how non-ASCII names are folded or normalized.
+  if (names.some(name => /[^\x00-\x7f]/.test(name))) return true;
+  const leaves = new Set<string>(), parents = new Set<string>();
+  for (const name of names) {
+    const folded = name.toLowerCase();
+    if (leaves.has(folded) || parents.has(folded)) return true;
+    leaves.add(folded);
+    for (let dir = dirname(folded); dir !== "."; dir = dirname(dir)) {
+      if (leaves.has(dir)) return true;
+      parents.add(dir);
+    }
+  }
+  return false;
+}
+
+function checkPrependProjection(root: string, id: string, directory: string, names: string[]) {
+  if (!mayAlias(names)) return;
+  let parent = localPath(root, directory);
+  while (!existsSync(parent)) parent = dirname(parent);
+  // Probe the target volume before the installer publishes any journal or asset.
+  const probe = mkdtempSync(join(parent, ".forge-skill-layout-"));
+  try {
+    for (const name of names) {
+      const dest = join(probe, name);
+      try {
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, "", { flag: "wx" });
+      } catch (error) {
+        if (["EEXIST", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
+          throw Error(`Skill "${id}" resource collision at ${name}: paths alias on the installation volume`);
+        throw error;
+      }
+    }
+  } finally {
+    rmSync(probe, { recursive: true });
+  }
+}
+
 function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
   const effective = resolveInstance(root, kitRoot);
   const cfg = loadWorkbenchConfig(root),
@@ -70,7 +109,9 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
   for (const rel of files)
     put(rel, renderTemplate(readRequired(localPath(kitRoot, "core/" + rel)).toString(), vars));
   for (const [id, plan] of effective.skillPlans) {
-    for (const [rel, file] of plan.files) assets.set(join(dirname(skillDocument(id)), rel), file);
+    const directory = dirname(skillDocument(id));
+    if (plan.customization?.mode === "prepend") checkPrependProjection(root, id, directory, [...plan.files.keys()]);
+    for (const [rel, file] of plan.files) assets.set(join(directory, rel), file);
   }
   if ((assets.get("AGENTS.md")?.bytes.length ?? 0) >= 8000)
     throw Error(

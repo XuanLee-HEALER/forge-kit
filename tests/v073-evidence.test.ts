@@ -100,6 +100,10 @@ test("E03 latest current evidence decides readiness and a printed registration c
   const repo = f.initRepo("service");
   const t = f.open(repo, "receipt-history", "push");
   readyCandidate(f, t);
+  const binding = {repo: repo.name, branch: repo.branch, head: repo.head()};
+  expect(readiness(f, t).required_evidence).toEqual([
+    {...binding, kind: "staging", status: "missing"}, {...binding, kind: "smoke", status: "missing"},
+  ]);
   const [suggestion] = gaps(f, t, ["staging", "smoke"]);
   // Supply the observation as an argv item if a diagnostic uses a placeholder for the summary.
   const summaryFlag = suggestion.indexOf("--summary");
@@ -111,12 +115,18 @@ test("E03 latest current evidence decides readiness and a printed registration c
     receipt: {kind: "staging", status: "pass", source: "manual", summary: "Staging attested from printed command"},
   });
   gaps(f, t, ["smoke"]);
-  record(f, t, "smoke");
+  const smoke = record(f, t, "smoke");
   ready(f, t);
-  record(f, t, "staging", "fail");
+  const stagingFailure = record(f, t, "staging", "fail");
   gaps(f, t, ["staging"], "failed");
-  record(f, t, "staging");
-  ready(f, t);
+  expect(readiness(f, t).required_evidence).toEqual([
+    {...binding, kind: "staging", status: "fail", receipt_status: "fail", receipt_seq: stagingFailure.seq},
+    {...binding, kind: "smoke", status: "pass", receipt_status: "pass", receipt_seq: smoke.seq},
+  ]);
+  const stagingPass = record(f, t, "staging");
+  expect(ready(f, t).required_evidence).toContainEqual({
+    ...binding, kind: "staging", status: "pass", receipt_status: "pass", receipt_seq: stagingPass.seq,
+  });
 }), timeout);
 
 test("E04 pre-freeze and prior-cycle acceptance cannot satisfy the same HEAD", () => withEvidence(candidate, f => {
@@ -174,6 +184,34 @@ test("E04 receipt binding isolates another task, repository, branch and SHA in o
   gaps(f, t, ["staging"]);
   record(f, t, "staging");
   ready(f, t);
+}), timeout);
+
+test("E04 a legacy smoke receipt with an empty repository cannot attest the root repository", () => withEvidence(candidate, f => {
+  configure(f, ["smoke"], {}, ["."]);
+  const repo = f.initRepo(".");
+  const t = f.open(repo, "explicit-root-evidence", "push");
+  readyCandidate(f, t);
+
+  const legacy = {...repo, name: ""};
+  const receipt = success(capture(f, t.id, legacy, "smoke"));
+  expect(t.evidence().find(row => row.seq === receipt.seq)).toMatchObject({
+    repo: "", branch: repo.branch, sha: repo.head(),
+    receipt: {kind: "smoke", source: "manual", status: "pass"},
+  });
+  expect(receipt.seq).toBeGreaterThan(t.status().spec.freeze_seq);
+  gaps(f, t, ["smoke"]);
+
+  const rootReceipt = record(f, t, "smoke");
+  const root = {repo: ".", branch: repo.branch, head: repo.head(), kind: "smoke"};
+  expect(ready(f, t).required_evidence).toEqual([
+    {...root, status: "pass", receipt_status: "pass", receipt_seq: rootReceipt.seq},
+  ]);
+
+  const late = success(capture(f, t.id, legacy, "smoke", "fail"));
+  expect(late.seq).toBeGreaterThan(rootReceipt.seq);
+  expect(ready(f, t).required_evidence).toEqual([
+    {...root, status: "pass", receipt_status: "pass", receipt_seq: rootReceipt.seq},
+  ]);
 }), timeout);
 
 test("E05 one current FAT pass meets both gates and a supported amendment preserves its floor", () => withEvidence(candidate, f => {

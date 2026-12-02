@@ -56,13 +56,18 @@ test("W02 approved waiver preserves explicit failure and expires on revocation",
   const original = record(f, t, "staging", "fail");
   gaps(f, t, ["staging"], "failed");
   const id = approveWaiver(f, t, "staging");
-  showsWaiver(ready(f, t), id, "staging");
+  const binding = {repo: t.repo.name, branch: t.repo.branch, head: t.repo.head(), kind: "staging"};
+  expect(ready(f, t).required_evidence).toEqual([
+    {...binding, status: "waived", waiver_id: id, receipt_status: "fail", receipt_seq: original.seq},
+  ]);
   expect(t.evidence().filter(row => row.receipt.kind === "staging")).toEqual([original]);
   revoke(f, id);
   expectWaiver(f, t, id, "REVOKED");
   gaps(f, t, ["staging"], "failed");
-  record(f, t, "staging");
-  expect(JSON.stringify(ready(f, t))).not.toContain(id);
+  const current = record(f, t, "staging");
+  expect(ready(f, t).required_evidence).toEqual([
+    {...binding, status: "pass", receipt_status: "pass", receipt_seq: current.seq},
+  ]);
 }), timeout);
 
 for (const change of ["HEAD", "freeze"] as const) {

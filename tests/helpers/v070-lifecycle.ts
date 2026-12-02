@@ -84,9 +84,13 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
   }
   function initRepo(name: string) {
     const dir = join(s.work, name);
-    mkdirSync(dir);
+    if (name !== ".") mkdirSync(dir);
     const git = (...args: string[]) => s.git(dir, ...args).trim();
     git("init", "-b", "main");
+    if (name === ".") {
+      // Only the fixture's product and tests belong to the root repository.
+      writeFileSync(join(dir, ".git/info/exclude"), "/*\n!/contract.txt\n!/targeted-*.test.ts\n!/product.txt\n");
+    }
     git("config", "user.name", "Contract Fixture");
     git("config", "user.email", "fixture@example.invalid");
     writeFileSync(join(dir, "contract.txt"), "fixture\n");

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { historicalKit, releaseCLI } from "./helpers/historical-kit";
@@ -32,9 +32,9 @@ function fixture(run: (s: Sandbox) => void) {
   }
 }
 
-function configure(s: Sandbox, entry?: unknown) {
+function configure(s: Sandbox, entry?: unknown, skillId = id) {
   const yaml = parse(s.read(config));
-  s.privateFile(config, stringify({...yaml, extensions: entry === undefined ? {} : {skills: {[id]: entry}}}));
+  s.privateFile(config, stringify({...yaml, extensions: entry === undefined ? {} : {skills: {[skillId]: entry}}}));
 }
 
 function diskSkill(s: Sandbox) {
@@ -190,6 +190,75 @@ test("S03 prepend resources track drift and failure preserves the installed file
   expect(installedPaths.map(s.read)).toEqual(before.slice(0, -1));
   expect(doctor(s).report.ok).toBe(true);
 }), 30_000);
+
+test("S03 override-to-prepend handles case aliases of Core resources before publishing", () => fixture(s => {
+  const old = historicalKit(s, "0.7.2");
+  const oldManifest = join(old, "kit.toml");
+  const name = "review";
+  const installedDir = ".agents/skills/" + name;
+  const manifest = installedDir + "/SKILL.md";
+  const coreResource = "references/risk-rubric.md";
+  const alias = "references/RISK-RUBRIC.MD";
+  const fixed = "references/local-rubric.md";
+  const journal = join(s.work, ".workbench/sync-journal");
+  const installedCoreResource = join(s.work, installedDir, coreResource);
+  const installedAlias = join(s.work, installedDir, alias);
+  // Model an old override that never installed the Core resource as a standalone asset.
+  const assetLine = '  "' + installedDir + "/" + coreResource + '",\n';
+  const oldManifestBytes = readFileSync(oldManifest, "utf8");
+  expect(oldManifestBytes).toContain(assetLine);
+  writeFileSync(oldManifest, oldManifestBytes.replace(assetLine, ""));
+  const coreBytes = readFileSync(join(dirname(dirname(candidate)), "core", installedDir, coreResource), "utf8");
+  const localBytes = "Fixture-local risk rubric bytes.\n";
+  const override = source + "/review";
+  const previousManifest = "---\nname: review\ndescription: Fixture override\n---\n\nOld local review rules.\n";
+  s.privateFile(override + "/SKILL.md", previousManifest);
+  s.privateFile(config, stringify({name: "Case alias fixture", repos: [], extensions: {skills: {[name]: override}}}));
+  s.ok([join(old, "bin/forge"), "init", s.work]);
+  expect(s.read(manifest)).toBe(previousManifest);
+  expect(existsSync(installedCoreResource)).toBe(false);
+  expect(existsSync(installedAlias)).toBe(false);
+  expect(existsSync(journal)).toBe(false);
+  const oldLock = s.read(lockPath);
+  expect(JSON.parse(oldLock).kit_version).toBe("0.7.2");
+  expect(Object.hasOwn(JSON.parse(oldLock).managed_files, installedDir + "/" + coreResource)).toBe(false);
+  const oldProjection = readdirSync(join(s.work, installedDir), {recursive: true}).sort();
+
+  const probe = join(s.root, "case-probe");
+  writeFileSync(probe, "fixture filesystem probe");
+  const caseInsensitive = existsSync(join(dirname(probe), "CASE-PROBE"));
+  s.privateFile(source + "/" + alias, localBytes);
+  s.privateFile(prepend, "[Local risk rubric](" + alias + ")\n");
+  configure(s, {prepend}, name);
+  if (caseInsensitive) {
+    refusal(s.run([candidate, "sync", s.work]), /conflict|collision|alias|duplicate|冲突|争用/i);
+    expect(s.read(lockPath)).toBe(oldLock);
+    expect(s.read(manifest)).toBe(previousManifest);
+    expect(readdirSync(join(s.work, installedDir), {recursive: true}).sort()).toEqual(oldProjection);
+    expect(existsSync(installedCoreResource)).toBe(false);
+    expect(existsSync(installedAlias)).toBe(false);
+    expect(existsSync(journal)).toBe(false);
+  } else {
+    runSync(s);
+    expect(s.read(installedDir + "/" + coreResource)).toBe(coreBytes);
+    expect(s.read(installedDir + "/" + alias)).toBe(localBytes);
+    expect(doctor(s).report.ok).toBe(true);
+  }
+
+  s.privateFile(source + "/" + fixed, localBytes);
+  s.privateFile(prepend, "[Local risk rubric](" + fixed + ")\n");
+  runSync(s);
+  expect(s.read(manifest)).toContain("[Local risk rubric](" + fixed + ")");
+  expect(s.read(manifest)).toContain("(references/risk-rubric.md)");
+  expect(s.read(installedDir + "/" + coreResource)).toBe(coreBytes);
+  expect(s.read(installedDir + "/" + fixed)).toBe(localBytes);
+  const resourceNames = readdirSync(join(s.work, installedDir, "references"));
+  expect(resourceNames).toContain("risk-rubric.md");
+  expect(resourceNames).not.toContain("RISK-RUBRIC.MD");
+  expect(JSON.parse(s.read(lockPath)).skill_customizations[name]).toMatchObject({mode: "prepend", source: prepend});
+  expect(existsSync(journal)).toBe(false);
+  expect(doctor(s).report.ok).toBe(true);
+}), 90_000);
 
 test("P02 a missing environment acceptance item preserves the v0.7.2 Guard decision for gh pr create", () => fixture(s => {
   const old = join(historicalKit(s, "0.7.2"), "bin/forge");

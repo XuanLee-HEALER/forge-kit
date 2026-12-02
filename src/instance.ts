@@ -287,7 +287,7 @@ export function resolveInstanceSettings(root: string) {
     originalKeys.set(repo, key);
     const settings = record(value, path);
     known(settings, ["environment", "stages", "required_evidence"], path);
-    if (!Object.keys(settings).length) throw Error(path + " must configure environment, stages or required_evidence");
+    if (!Object.keys(settings).length) throw Error(path + " must configure environment or stages, or set required_evidence");
     overridesByRepo[repo] = {
       ...(Object.hasOwn(settings, "environment") && { environment: verificationEnvironment(settings.environment, path + ".environment") }),
       ...(Object.hasOwn(settings, "stages") && { stages: stageRefs(strings(settings.stages, path + ".stages"), path + ".stages", "verification") }),

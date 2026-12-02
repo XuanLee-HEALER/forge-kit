@@ -130,19 +130,25 @@ export const evidenceCommands = {
       sha,
       meta: Object.keys(parsedMeta).length > 0 ? parsedMeta : undefined,
     };
-    const ev = manualKinds.includes(kind) ? ledger.recordEvidence(params) : withImmediateTx(ledger.db, () => {
+    let ev;
+    if (manualKinds.includes(kind)) {
+      ev = ledger.recordEvidence(params);
+    } else {
       const root = ledger.workbenchRoot;
       const repo = values.repo && canonicalRepoPath(root, values.repo);
       const config = repo && installedInstance(root);
       if (!config || !repo || !resolveVerificationForRepo(config, repo).required_evidence.includes(kind))
         throw Error("forge ledger record accepts manual attestations only; use --repo for a configured evidence kind. Run the actual verification tool for executable evidence. Register native review reports with forge ledger review-record.");
-      if (!branch || !ledger.getTaskRepos(task_id).some(row => row.repo === repo && row.branch === branch))
-        throw Error("Configured evidence requires the task's attached --repo and --branch");
+      if (!branch) throw Error("Configured evidence requires the task's attached --repo and --branch");
       if (!sha || !isOid(sha)) throw Error("Configured evidence requires a full commit SHA in --sha");
       if (values.status !== "pass" && values.status !== "fail") throw Error("Configured evidence requires --status pass or fail");
       if (!summary.trim()) throw Error("Configured evidence requires a nonempty --summary");
-      return ledger.recordEvidence({...params, repo});
-    });
+      ev = withImmediateTx(ledger.db, () => {
+        if (!ledger.getTaskRepos(task_id).some(row => row.repo === repo && row.branch === branch))
+          throw Error("Configured evidence requires the task's attached --repo and --branch");
+        return ledger.recordEvidence({...params, repo});
+      });
+    }
     console.log(JSON.stringify(ev, null, 2));
   },
 

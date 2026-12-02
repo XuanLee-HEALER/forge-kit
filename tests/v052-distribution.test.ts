@@ -49,7 +49,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
     expect(manifest.version).toBe("0.7.3");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
-    expect(readFileSync(join(kit, "kit.toml"), "utf8")).toMatch(/^version = "0\.7\.2"$/m);
+    expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({kit: {version: manifest.version}});
     mkdirSync(join(temp, "dist"));
     writeFileSync(join(temp, "dist/stale.js"), "stale");
     const result = Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });

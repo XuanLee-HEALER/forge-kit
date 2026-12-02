@@ -68,6 +68,16 @@ export function readiness(f: Fixture, t: Task, repo?: Repo) {
   const view = JSON.parse(result.out) as {
     task_id: string; freeze_seq: number; ready: boolean; missing: string[];
     bindings: {repo: string; branch: string; head: string}[];
+    required_evidence: {
+      repo: string;
+      branch: string | null;
+      head: string;
+      kind: string;
+      status: "missing" | "fail" | "pass" | "waived";
+      receipt_seq?: number;
+      receipt_status?: string;
+      waiver_id?: string;
+    }[];
   };
   expect(view.task_id).toBe(t.id);
   expect(result.code, result.out + result.err).toBe(view.ready ? 0 : 1);
