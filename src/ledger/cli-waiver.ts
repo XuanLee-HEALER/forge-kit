@@ -11,7 +11,7 @@ const usage = `Usage:
 Approve in the main session with one standalone message: 批准 <waiver_id>
 Run the targeted test on the same HEAD and freeze:
   forge verify --task <id> --repo <repo> --kind test -- <command>
-Check the runner output for the intended tests. A zero exit passes even when it ran zero tests.
+Check the runner output for the intended tests. Even a zero-test run can pass the verification checks.
 Run the configured stages again to capture every required stage:
   forge verify --task <id> --repo <repo>
 Check before delivery:

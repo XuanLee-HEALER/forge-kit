@@ -37,26 +37,27 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
   const nested = (arg?: string) => arg === "verify" || arg === "ship";
   if (names.includes("forge") && nested(argv[1])) return;
   if (names.some(name => ["bun", "node"].includes(name))) {
-    let index = 1;
-    while (index < argv.length && argv[index].startsWith("-")) {
-      const option = argv[index++];
-      if (option === "--") break;
-      if (["-e", "-p", "--eval", "--print"].includes(option)) return path;
-      if (["-r", "--require", "--import", "--preload", "--loader"].includes(option)) index++;
-    }
-    if (names.includes("bun") && argv[index] === "run") index++;
-    if (argv[index] && nested(argv[index + 1])) {
-      const script = resolve(dir, argv[index]);
-      if (existsSync(script)) {
+    let cwd = dir;
+    // The entry script owns the arguments that follow it.
+    for (let i = 1; i + 1 < argv.length; i++) {
+      const arg = argv[i];
+      if (arg === "--cwd" && names.includes("bun")) { cwd = resolve(cwd, argv[++i]); continue; }
+      if (arg.startsWith("--cwd=") && names.includes("bun")) { cwd = resolve(cwd, arg.slice(6)); continue; }
+      if (["-e", "-p", "--eval", "--print"].includes(arg)) break;
+      if (["--preload", "--import", "--require", "--loader", "-r"].includes(arg)) { i++; continue; }
+      if (arg.startsWith("-") || !arg) continue;
+      const script = resolve(cwd, arg);
+      if (!existsSync(script) || !statSync(script).isFile()) continue;
+      if (nested(argv[i + 1])) {
         const actual = realpathSync(script);
         for (const entry of [process.argv[1], join(root, ".workbench/bin/cli.js")]) {
           if (entry && existsSync(entry) && realpathSync(entry) === actual) return;
         }
-        // A project can have its own src/bin/cli.ts and a command named verify.
         const kit = actual.replace(/\/(?:src\/bin\/cli\.ts|dist\/cli\.js)$/, "");
         if (kit !== actual && existsSync(join(kit, "kit.toml")) &&
             /^name\s*=\s*"forge-kit"\s*$/m.test(readFileSync(join(kit, "kit.toml"), "utf8"))) return;
       }
+      if (/\.[cm]?[jt]sx?$/i.test(script)) break;
     }
   }
   return path;
