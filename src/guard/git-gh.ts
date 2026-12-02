@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { locateRepo } from "../git";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../config";
@@ -68,9 +70,12 @@ function standalonePush(invocation: ShellInvocation) {
   if (!call) return false;
   const {node, source} = call;
   const stmt = source.ast.stmts;
-  return stmt.length === 1 && stmt[0] === node && !node.redirs.length && !node.background && !node.coprocess &&
-    !node.negated && node.cmd?.type === "CallExpr" && !node.cmd.assigns.length &&
-    shellWord(node.cmd.args[0], source).value === "git";
+  if (stmt.length !== 1 || stmt[0] !== node || node.redirs.length || node.background || node.coprocess ||
+      node.negated || node.cmd?.type !== "CallExpr" || node.cmd.assigns.length) return false;
+  const program = shellWord(node.cmd.args[0], source).value;
+  if (program === "git") return true;
+  const git = isAbsolute(program) && Bun.which("git");
+  return !!git && realpathSync(program) === realpathSync(git);
 }
 
 function approvedTag(root: string, cfg: WorkbenchConfig, dir: string, tag: string, source: string, session?: string | null) {
