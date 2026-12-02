@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../config";
 import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
@@ -131,6 +131,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   let waivers: ReturnType<typeof listWaivers> | undefined;
   let targeted: number | undefined;
   const requiredKinds = new Set(verification ? verification.required_evidence : []);
+  const requiredRepoPath = resolve(ledger.workbenchRoot, params.repo);
   const latestRequired = new Map<string, EvidenceResult>();
   const events = ledger.db
     .query(
@@ -188,7 +189,9 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       };
       if (!p.kind || !p.status) continue;
       if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
-      if (ev.repo && requiredKinds.has(p.kind) && waiverBinding && ev.branch === waiverBinding.branch &&
+      // Legacy evidence may store a repo alias. Its current symlink target cannot attest the candidate.
+      if (requiredKinds.has(p.kind) && ev.repo && resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath &&
+          waiverBinding && ev.branch === waiverBinding.branch &&
           (p.kind === "fat" ? ev.seq >= floors.fat : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
           (p.status === "pass" || p.status === "fail")) {
         latestRequired.set(p.kind, { seq: ev.seq, status: p.status });

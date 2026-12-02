@@ -132,7 +132,10 @@ export const evidenceCommands = {
     };
     let ev;
     if (manualKinds.includes(kind)) {
-      ev = ledger.recordEvidence(params);
+      const attestation = ["deploy", "smoke", "manual"].includes(kind) &&
+        (values.status === "pass" || values.status === "fail") && branch && sha && isOid(sha);
+      const repo = attestation && values.repo ? canonicalRepoPath(ledger.workbenchRoot, values.repo) : values.repo;
+      ev = ledger.recordEvidence({...params, repo});
     } else {
       const root = ledger.workbenchRoot;
       const repo = values.repo && canonicalRepoPath(root, values.repo);
