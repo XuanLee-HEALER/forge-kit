@@ -135,26 +135,28 @@ function isRead(sql: string, dialect: SqlDialect, names: string[]): boolean {
   return true;
 }
 
-export function classifySql(text: string, dialect: SqlDialect, allowMeta = false): SqlClassification {
-  const parts = text.includes("\0") ? null : split(text, dialect, allowMeta);
-  if (!parts) return {readOnly: false};
+export function classifySql(input: string | readonly string[], dialect: SqlDialect, allowMeta = false): SqlClassification {
   let first: SqlClassification = {readOnly: true};
-  for (const sql of parts.statements) {
-    const verb = read.exec(sql)?.[0].toUpperCase() ?? plan.exec(sql)?.[0].toUpperCase();
-    let target: string | undefined, depth = 0;
-    for (const [token, name] of sql.matchAll(targetScan)) {
-      if (token === "(") depth++;
-      else if (token === ")") depth--;
-      else if (!depth) {
-        target = name.replace(/@(\d+)/g, (_, index) => parts.names[+index]).replaceAll(" . ", ".");
-        break;
+  for (const text of typeof input === "string" ? [input] : input) {
+    const parts = text.includes("\0") ? null : split(text, dialect, allowMeta);
+    if (!parts) return {readOnly: false};
+    for (const sql of parts.statements) {
+      const verb = read.exec(sql)?.[0].toUpperCase() ?? plan.exec(sql)?.[0].toUpperCase();
+      let target: string | undefined, depth = 0;
+      for (const [token, name] of sql.matchAll(targetScan)) {
+        if (token === "(") depth++;
+        else if (token === ")") depth--;
+        else if (!depth) {
+          target = name.replace(/@(\d+)/g, (_, index) => parts.names[+index]).replaceAll(" . ", ".");
+          break;
+        }
       }
+      const readOnly = sql.startsWith("\\") || isRead(sql, dialect, parts.names);
+      const write = readOnly ? undefined : plan.exec(sql)?.[0].toUpperCase() ?? (/(?:^| )INTO(?= |$)/i.test(sql) ? "SELECT INTO" : undefined);
+      const result = {readOnly, verb: verb ?? (sql.startsWith("\\") ? sql : undefined), target, write};
+      if (!readOnly) return result;
+      if (!first.verb) first = result;
     }
-    const readOnly = sql.startsWith("\\") || isRead(sql, dialect, parts.names);
-    const write = readOnly ? undefined : plan.exec(sql)?.[0].toUpperCase() ?? (/(?:^| )INTO(?= |$)/i.test(sql) ? "SELECT INTO" : undefined);
-    const result = {readOnly, verb: verb ?? (sql.startsWith("\\") ? sql : undefined), target, write};
-    if (!result.readOnly) return result;
-    if (!first.verb) first = result;
   }
   return first;
 }

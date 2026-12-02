@@ -1,5 +1,5 @@
 import { BinCmdOperator as Bin, ProcOperator as Proc, CaseOperator as Case, ParExpOperator as Param, RedirOperator as Redir,
-  type Assign, type BaseNode, type Command, type ParamExp, type Redirect, type Stmt } from "sh-syntax/sync";
+  type Assign, type BaseNode, type CallExpr, type Command, type ParamExp, type Redirect, type Stmt } from "sh-syntax/sync";
 import { parseEnvSplitString, resolveCdTarget, unwrapShellPrefix } from "./shell-command";
 import { callWords, redirectEnd, shellAssignment, shellSource, shellWord, statementSource, type ShellSource, type ShellWord } from "./shell-words";
 import { canonicalizeOsPath } from "./path";
@@ -73,6 +73,22 @@ function invocationWords(words: ShellWord[]) {
     prefix = unwrapShellPrefix(values());
   }
   return {words, prefix};
+}
+
+function projectCall(cmd: CallExpr, file: ShellSource) {
+  const original = callWords(cmd, file);
+  const {words, prefix} = invocationWords(original);
+  const executable = words.length - prefix.args.length - 1;
+  if (prefix.bin && words[executable]?.hasExpansion) throw Error("无法确定 shell 命令名");
+  const overrides = new Map<string, string[]>();
+  for (const key of keys) {
+    const value = prefix.environmentOverride(key);
+    if (value === undefined) continue;
+    const assignment = words.slice(0, executable).findLast(word => word.value.startsWith(key + "="));
+    overrides.set(key, [assignment?.hasExpansion && assignment.value === key + "=" + value ? unknown : value]);
+  }
+  const name = original[cmd.assigns.length]?.value;
+  return {words, prefix, overrides, name, dynamic: words.some(word => word.hasExpansion)};
 }
 
 /** Undefined means no explicit stdin, null means the input is indeterminate. */
@@ -162,9 +178,16 @@ export const originalShellCall = (call: ShellInvocation) => originals.get(call);
 export function inspectShell(text: string, cwd: string): ShellInvocation[] {
   const commands: ShellInvocation[] = [];
   const scripts = new Map<string, ShellSource>();
+  const calls = new WeakMap<CallExpr, ReturnType<typeof projectCall>>();
   const functions = new Map<Stmt, {source: ShellSource; state: Scope; called?: boolean}>();
   const active = new Set<Stmt | ShellSource>();
+  type Effects = {seen: Set<object>; called: Set<string>; tails: (() => void)[]};
   let steps = 0, bytes = 0, staticCheck = false;
+
+  function callData(cmd: CallExpr, file: ShellSource) {
+    if (!calls.has(cmd)) calls.set(cmd, projectCall(cmd, file));
+    return calls.get(cmd)!;
+  }
 
   function run(node: Stmt | ShellSource, action: () => void) {
     if (staticCheck && active.has(node)) return;
@@ -198,12 +221,14 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
     }
   }
 
-  function visit(value: unknown, file: ShellSource, state: Scope, inherited: Input, successful = false): boolean | void {
-    if (!value || typeof value !== "object") return;
+  function visit(value: unknown, file: ShellSource, state: Scope, inherited: Input,
+      successful = false, onFailure?: (scope: Scope) => void, effects?: Effects): boolean | void {
+    if (!value || typeof value !== "object" || effects?.seen.has(value)) return;
+    effects?.seen.add(value);
     if (++steps > 65_536) throw Error("shell 命令超过安全检查上限");
     const node = value as BaseNode;
     if (node.type !== "Stmt") {
-      if (node.type === "IfClause") {
+      if (!effects && node.type === "IfClause") {
         const {cond, then, else: alternate} = node as Extract<Command, {type: "IfClause"}>;
         const branch = copy(state);
         visit(cond, file, branch, inherited);
@@ -214,18 +239,24 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
         return;
       }
       if (subshell(node)) {
+        if (effects) return;
         state = isolate(state);
         if (node.type === "CoprocClause" || (node as {op?: number}).op === Proc.CmdOut) inherited = {unknown: true};
       }
       indirect(node, file, state);
-      for (const child of Object.values(node)) visit(child, file, state, inherited);
+      for (const child of Object.values(node)) visit(child, file, state, inherited, false, undefined, effects);
       return;
     }
     const stmt = node as Stmt;
     const {cmd, background, coprocess} = stmt;
-    if (background || coprocess) state = isolate(state);
-    visit(stmt.redirs, file, state, inherited);
-    const redirs = stmt.redirs.map(redir => projectRedirection(redir, file));
+    if (background || coprocess) {
+      if (effects) return;
+      state = isolate(state);
+      onFailure = undefined;
+    }
+    successful &&= !stmt.negated;
+    visit(stmt.redirs, file, state, inherited, false, undefined, effects);
+    const redirs = effects ? [] : stmt.redirs.map(redir => projectRedirection(redir, file));
     const redirect = redirs.findLast(redir => redir.fd === "0" && stdinOps.has(redir.op));
     const stdin: Input = redirect ? {redirect} : background || coprocess ? {unknown: true} : inherited;
     if (redirs.length && cmd?.type !== "CallExpr") {
@@ -234,41 +265,65 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
     }
     if (cmd?.type === "BinaryCmd") {
       if (!cmd.x || !cmd.y) throw Error("shell 二元表达式缺少操作数");
-      const before = copy(state), count = commands.length;
       const pipe = cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll, and = cmd.op === Bin.AndStmt;
-      const knownCd = visit(cmd.x, file, pipe ? isolate(state) : state, stdin, and);
+      if (effects) {
+        if (pipe) effects.tails.push(() => visit(cmd.y, file, state, inherited, false, undefined, effects));
+        else visit([cmd.x, cmd.y], file, state, inherited, false, undefined, effects);
+        return;
+      }
+      const before = copy(state), count = commands.length;
+      let skipped: Scope | undefined;
+      const remember = (failure: Scope) => {
+        if (skipped) merge(skipped, failure);
+        else skipped = copy(failure);
+      };
+      const knownCd = visit(cmd.x, file, pipe ? isolate(state) : state, stdin, and, and ? remember : undefined);
+      if (and && !knownCd) {
+        remember(before);
+        remember(state);
+      }
       const right = and ? state : pipe && !state.lastpipe ? isolate(before) : copy(before);
       const directCd = !cmd.x.negated && commands.length === count + 1 && commands[count].prefix.bin === "cd" &&
         !commands[count].functionInvocation;
       if (!and && !pipe && !directCd) merge(right, state);
       if (and && cmd.x.negated) merge(state, before);
       visit(cmd.y, file, right, pipe ? {pipeline: true, producer: cmd.x.cmd?.type === "CallExpr" &&
-        commands.length === count + 1 ? commands[count] : undefined} : stdin, successful && and);
-      if (pipe ? state.lastpipe : !knownCd && (!and || !successful)) merge(state, and ? before : right);
+        commands.length === count + 1 ? commands[count] : undefined} : stdin, successful && and,
+        successful && and ? remember : undefined);
+      if (pipe ? state.lastpipe : !and && !knownCd) merge(state, right);
+      if (skipped) {
+        if (successful && onFailure) onFailure(skipped);
+        else merge(state, skipped);
+      }
       return;
     }
     if (cmd?.type === "CallExpr") {
-      const simple = cmd;
-      const initial = callWords(simple, file);
-      visit(simple, file, state, inherited);
-      const call = invocationWords(initial);
-      const {bin, args, dirs, environmentOverride} = call.prefix;
-      const db = new Map(state.db), overrides = keys.filter(key => environmentOverride(key) !== undefined);
-      for (const key of overrides) {
-        const isolate = (s: Scope): Scope => ({...copy(s), returned: false, exiting: false, loopExit: 0});
-const transferring = (s: Scope) => s.returned || s.exiting || s.loopExit;
-const setting = environmentOverride(key)!;
-        db.set(key, [call.words.some(word => word.hasExpansion && word.value === key + "=" + setting) ? unknown : setting]);
+      visit(cmd, file, state, inherited, false, undefined, effects);
+      const {words, prefix, overrides, name, dynamic} = callData(cmd, file);
+      const {bin, args, dirs} = prefix;
+      const builtin = name === "command" || name === "builtin" ? bin : name;
+      if (effects) {
+        if (!name) assignments(cmd.assigns, file, state, false, true);
+        builtinEffects(state, builtin, args, dynamic, true);
+        if (name) {
+          effects.called.add(name);
+          for (const body of state.funcs.get(name) ?? []) if (body)
+            visit(body, functions.get(body)!.source, state, inherited, false, undefined, effects);
+        }
+        if (builtin === "eval" && !dynamic) {
+          const nested = source(args.join(" "));
+          visit(nested.ast.stmts, nested, state, inherited, false, undefined, effects);
+        }
+        return;
       }
+      const db = new Map([...state.db, ...overrides]);
       const invocation: ShellInvocation = {
-        ...call, raw: statementSource(stmt, file), cwds: [state.cwd], redirs, stdin,
+        words, prefix, raw: statementSource(stmt, file), cwds: [state.cwd], redirs, stdin,
         inheritedDbSettings: [...db].flatMap(([key, values]) => values.length === 1 && !values[0] ? [] :
           values.map(value => key + "=" + value)),
       };
       commands.push(invocation);
       originals.set(invocation, {node: stmt, source: file});
-      if (bin && call.words.at(-args.length - 1)?.hasExpansion) throw Error("无法确定 shell 命令名");
-      const name = initial[simple.assigns.length]?.value;
       const candidates = name ? state.funcs.get(name) : undefined;
       const input = stdin.redirect ? {...stdin, indirect: true} as const : stdin;
       if (candidates) {
@@ -281,7 +336,7 @@ const setting = environmentOverride(key)!;
           run(fn, () => visit(fn, definition.source, frame, input));
           for (const [key, definite] of frame.local)
             frame.db.set(key, definite ? setting(state, key) : possible(setting(state, key), setting(frame, key)));
-          for (const key of overrides) frame.db.set(key, setting(state, key));
+          for (const key of overrides.keys()) frame.db.set(key, setting(state, key));
           const restored = {...frame, local: state.local, returned: state.returned,
             exiting: state.exiting || frame.exiting, loopExit: Math.max(state.loopExit ?? 0, frame.loopExit ?? 0)};
           if (result) merge(result, restored);
@@ -303,25 +358,23 @@ const setting = environmentOverride(key)!;
         const inline = bin === "eval" && ["eval", "builtin", "command"].includes(name ?? "");
         const frame = inline ? {...state, db} : {...isolate(state), db, previous: null, funcs: new Map(), local: undefined, lastpipe: false};
         if (!inline) for (const dir of dirs)
-          frame.cwd = call.words.some(word => word.hasExpansion && word.value.endsWith(dir)) ||
+          frame.cwd = words.some(word => word.hasExpansion && word.value.endsWith(dir)) ||
             !frame.cwd && !isAbsolute(dir) ? null :
             canonicalizeOsPath(frame.cwd ?? "/", dir) ?? resolve(frame.cwd ?? "/", dir);
         const nested = source(scriptText);
         run(nested, () => visit(nested.ast.stmts, nested, frame, input));
         if (inline) {
-          for (const key of overrides) frame.db.set(key, possible(setting(state, key), setting(frame, key)));
+          for (const key of overrides.keys()) frame.db.set(key, possible(setting(state, key), setting(frame, key)));
           Object.assign(state, frame);
         }
       }
-      if (!name) assignments(simple.assigns, file, state);
-      const builtin = name === "command" || name === "builtin" ? bin : name;
+      if (!name) assignments(cmd.assigns, file, state);
       if (builtin === "cd") {
-        const words = [...initial.filter(word => word.isEnvAssign),
+        const tokens = [...words.filter(word => word.isEnvAssign),
           ...["cd", ...args].map(value => ({value, isEnvAssign: false}))];
-        const dynamic = call.words.some(word => word.hasExpansion);
-        const cwd = dynamic ? null : resolveCdTarget(state.cwd, state.previous, words);
+        const cwd = dynamic ? null : resolveCdTarget(state.cwd, state.previous, tokens);
         const literal = successful && !stmt.negated && !dynamic && args.length === 1 && !args[0].startsWith("-") &&
-          !call.prefix.effective("CDPATH") && (state.cwd || isAbsolute(args[0]));
+          !prefix.effective("CDPATH") && (state.cwd || isAbsolute(args[0]));
         const next = cwd ?? (literal ? resolve(state.cwd ?? "/", args[0]) : null);
         const leaving = transferring(state);
         state.previous = leaving && state.previous !== state.cwd ? null : state.cwd;
@@ -335,16 +388,21 @@ const setting = environmentOverride(key)!;
         state.loopExit = Math.max(state.loopExit ?? 0,
           Number.isSafeInteger(levels) && levels > 0 ? levels : Infinity);
       }
-      builtinEffects(state, builtin, args, call.words.some(word => word.hasExpansion));
+      builtinEffects(state, builtin, args, dynamic);
       return;
     }
     if (cmd?.type === "FuncDecl" && cmd.name && cmd.body) {
-      const earlier = transferring(state) ? state.funcs.get(cmd.name.value) ?? [null] : [];
+      const earlier = effects || transferring(state) ? state.funcs.get(cmd.name.value) ?? [null] : [];
       state.funcs.set(cmd.name.value, new Set([...earlier, cmd.body]));
       functions.set(cmd.body, {source: file, state: copy(state), called: functions.get(cmd.body)?.called});
+      if (effects?.called.has(cmd.name.value)) visit(cmd.body, file, state, inherited, false, undefined, effects);
     } else if (cmd?.type === "DeclClause") {
-      visit(cmd.args, file, state, stdin);
-      declarations(cmd, file, state);
+      visit(cmd.args, file, state, stdin, false, undefined, effects);
+      declarations(cmd, file, state, !!effects);
+    } else if (effects) {
+      const binding = cmd && loopSetting(cmd, file);
+      if (binding) setDb(state, ...binding, true);
+      visit(cmd, file, state, inherited, false, undefined, effects);
     } else if (cmd?.type === "CaseClause") {
       visit(cmd.word, file, state, stdin);
       const entry = copy(state);
@@ -358,7 +416,9 @@ const setting = environmentOverride(key)!;
       }
     } else if (cmd?.type === "ForClause" || cmd?.type === "WhileClause") {
       const frame = copy(state);
-      scanLoop(cmd, file, frame);
+      const summary: Effects = {seen: new Set(), called: new Set(), tails: []};
+      visit(cmd, file, frame, stdin, false, undefined, summary);
+      if (frame.lastpipe) for (const tail of summary.tails) tail();
       visit(cmd.type === "ForClause" ? cmd.loop : cmd.cond, file, frame, stdin);
       const binding = loopSetting(cmd, file);
       if (binding) setDb(frame, ...binding);
@@ -366,51 +426,6 @@ const setting = environmentOverride(key)!;
       frame.loopExit = Math.max(0, (frame.loopExit ?? 0) - 1);
       merge(state, frame);
     } else visit(cmd, file, state, stdin);
-  }
-
-  function scanLoop(root: Command, file: ShellSource, state: Scope) {
-    const seen = new Set<object>(), pipes: (() => void)[] = [], called = new Set<string>();
-    function scan(value: unknown, file: ShellSource) {
-      if (!value || typeof value !== "object" || seen.has(value)) return;
-      seen.add(value);
-      if (++steps > 65_536) throw Error("shell 循环超过安全检查上限");
-      const node = value as BaseNode;
-      if (subshell(node)) return;
-      if (node.type === "Stmt" && ((value as Stmt).background || (value as Stmt).coprocess)) return;
-      const cmd = node as Command;
-      if (cmd.type === "BinaryCmd" && (cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll)) {
-        pipes.push(() => scan(cmd.y, file));
-        return;
-      }
-      if (cmd.type === "FuncDecl" && cmd.name && cmd.body) {
-        if (!functions.has(cmd.body)) functions.set(cmd.body, {source: file, state: copy(state)});
-        state.funcs.set(cmd.name.value, new Set([...(state.funcs.get(cmd.name.value) ?? [null]), cmd.body]));
-        if (called.has(cmd.name.value)) scan(cmd.body, file);
-        return;
-      }
-      if (cmd.type === "CallExpr" && cmd.args.length) {
-        const call = invocationWords(callWords(cmd, file));
-        const {bin, args} = call.prefix;
-        const dynamic = call.words.some(word => word.hasExpansion);
-        builtinEffects(state, bin, args, dynamic, true);
-        if (bin) {
-          called.add(bin);
-          for (const body of state.funcs.get(bin) ?? []) if (body) scan(body, functions.get(body)!.source);
-        }
-        if (bin === "eval" && !dynamic) {
-          const nested = source(args.join(" "));
-          scan(nested.ast.stmts, nested);
-        }
-      }
-      if (cmd.type === "CallExpr" && !cmd.args.length) assignments(cmd.assigns, file, state, false, true);
-      if (cmd.type === "DeclClause") declarations(cmd, file, state, true);
-      const binding = loopSetting(cmd, file);
-      if (binding) setDb(state, ...binding, true);
-      indirect(node, file, state);
-      for (const child of Object.values(value)) scan(child, file);
-    }
-    scan(root, file);
-    if (state.lastpipe) for (const pipe of pipes) pipe();
   }
 
   function declarations(cmd: Extract<Command, {type: "DeclClause"}>, file: ShellSource, state: Scope, widen = false) {
@@ -433,7 +448,7 @@ const setting = environmentOverride(key)!;
       const values = [word.hasExpansion ? unknown : word.value.slice(key.length + 1)];
       const shadowed = global && state.local?.has(key);
       setDb(state, key, values, widen || shadowed);
-      if (local) state.local?.set(key, !transferring(state) || state.local.get(key) === true);
+      if (local && !widen) state.local?.set(key, !transferring(state) || state.local.get(key) === true);
       if (shadowed) state.local?.set(key, false);
     }
   }

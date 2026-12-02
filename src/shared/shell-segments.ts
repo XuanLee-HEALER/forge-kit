@@ -2,12 +2,13 @@ import { BinCmdOperator as Bin, RedirOperator as Redir, type Stmt } from "sh-syn
 import { callWords, projectShell, redirectEnd, shellWord, statementSource, type ShellWord, type ShellToken } from "./shell-words";
 
 // Each leaf carries the input edge from its enclosing pipeline.
-function* leaves(stmts: Stmt[], piped = false): Generator<{stmt: Stmt; piped: boolean}> {
+function* leaves(stmts: Stmt[], piped = false, check?: (stmt: Stmt) => void): Generator<{stmt: Stmt; piped: boolean}> {
   for (const stmt of stmts) {
+    check?.(stmt);
     const cmd = stmt.cmd;
     if (cmd?.type === "BinaryCmd" && cmd.x && cmd.y) {
-      yield* leaves([cmd.x], piped);
-      yield* leaves([cmd.y], cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll);
+      yield* leaves([cmd.x], piped, check);
+      yield* leaves([cmd.y], cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll, check);
     } else yield {stmt, piped};
     piped = false;
   }
@@ -72,33 +73,27 @@ export function evidenceShellCalls(cmd: string): {raw: string; words: ShellWord[
   return projectShell(cmd, null, source => {
     const header = /^[ \t]*set[ \t]+(?:-e|-eu|-euo[ \t]+pipefail|-o[ \t]+errexit)[ \t]*(?:\r?\n|&&|;)[ \t]*/.exec(cmd)?.[0];
     const start = header?.length ?? 0;
-    const calls: {raw: string; words: ShellWord[]; redirected: boolean}[] = [];
-    let head = false;
-    function collect(stmt: Stmt): number {
-      if (source.offset(stmt.end) <= start) {
-        if (head || stmt.cmd?.type !== "CallExpr" || stmt.redirs.length) throw Error("Invalid set preamble");
-        head = true;
-        return 0;
-      }
+    function check(stmt: Stmt) {
+      if (source.offset(stmt.end) <= start) return;
       if (stmt.background || stmt.negated || stmt.coprocess || stmt.semicolon.line || stmt.redirs.some(r => r.hdoc))
         throw Error("Unsupported evidence statement");
       const node = stmt.cmd;
-      if (node?.type === "BinaryCmd") {
-        if (node.op !== Bin.AndStmt || !node.x || !node.y || stmt.redirs.length) throw Error("Unsupported evidence chain");
-        const left = collect(node.x);
-        if (left && /[\r\n]/.test(cmd.slice(source.offset(node.x.end), source.offset(node.y.start))))
-          throw Error("Multiline evidence chain");
-        return left + collect(node.y);
+      if (node?.type === "BinaryCmd" && (node.op !== Bin.AndStmt || !node.x || !node.y || stmt.redirs.length ||
+          source.offset(node.x.end) > start && /[\r\n]/.test(cmd.slice(source.offset(node.x.end), source.offset(node.y.start)))))
+        throw Error("Unsupported evidence chain");
+    }
+    let head = false;
+    const groups = source.ast.stmts.map(root => Array.from(leaves([root], false, check)).flatMap(({stmt}) => {
+      if (stmt.cmd?.type !== "CallExpr") throw Error("Unsupported evidence command");
+      if (source.offset(stmt.end) <= start) {
+        if (head || stmt.redirs.length) throw Error("Invalid set preamble");
+        head = true;
+        return [];
       }
-      if (node?.type !== "CallExpr") throw Error("Unsupported evidence command");
-      const words = callWords(node, source);
       if (stmt.redirs.some(redir => redir.word && shellWord(redir.word, source).hasExpansion))
         throw Error("Indeterminate evidence command");
-      calls.push({raw: statementSource(stmt, source), words, redirected: !!stmt.redirs.length});
-      return 1;
-    }
-    const lengths = source.ast.stmts.map(collect).filter(Boolean);
-    if (lengths.length > 1 && (!head || lengths.some(length => length !== 1))) return null;
-    return calls;
+      return [{raw: statementSource(stmt, source), words: callWords(stmt.cmd, source), redirected: !!stmt.redirs.length}];
+    })).filter(group => group.length);
+    return groups.length > 1 && (!head || groups.some(group => group.length !== 1)) ? null : groups.flat();
   });
 }

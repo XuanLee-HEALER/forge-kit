@@ -15,14 +15,13 @@ function createRedaction() {
     "(?:auth|access|bearer|refresh|oauth|id)[-_]token|client[-_]secret|access[-_]key(?:[-_]id)?|private[-_]key)";
   const optionKey = new RegExp("^" + optionName + "$", "i");
 
-  const env = String.raw`(?<!\w)((?=[A-Za-z_])\w*(?:${secretKey}|${environmentName})\w*)=`;
-  const flag = "(" + optionName + "(?:=|[ \t]+))";
-  const shellPart = String.raw`(?:[^ \t-\r'"$\\]|\\[\s\S]|\$(?!')|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$'(?:\\[\s\S]|[^'\\])*')`;
-  // An escaped LF does not end the shell word at a physical record boundary.
-  const pendingValue = String.raw`(?:"(?:\\[\s\S]|[^"\\])*\\?|'[^']*|\$'(?:\\[\s\S]|[^'\\])*\\?|\\(?:\n)?)`;
-  const value = "(" + shellPart + "*(?:" + pendingValue + "$)?)";
-  const fields = new RegExp(flag + value + "|" + env + value, "gi");
-  const pendingField = new RegExp("(?:" + flag + "|" + env + ")" + shellPart + "*" + pendingValue + "$", "i");
+  const env = String.raw`(?<!\w)(?=[A-Za-z_])\w*(?:${secretKey}|${environmentName})\w*=`;
+  const flag = optionName + "(?:=|[ \t]+)";
+  const shellPart = String.raw`(?:[^ \t-\r'"$\\]|\\[\s\S]|\$(?!'|$)|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$'(?:\\[\s\S]|[^'\\])*')`;
+  const unfinished = String.raw`(?:(?<double>"(?:\\[\s\S]|[^"\\])*\\?)|(?<single>'[^']*)|(?<ansi>\$'(?:\\[\s\S]|[^'\\])*\\?)|(?<escape>\\)|(?<dollar>\$))$`;
+  const shellWord = shellPart + "*(?:" + unfinished + ")?";
+  const fields = new RegExp("(" + flag + "|" + env + ")(" + shellWord + ")", "gi");
+  const wordBoundary = new RegExp("^" + shellWord);
   const scheme = "[a-z][a-z0-9+.-]{0,47}:";
   const uri = new RegExp("(" + scheme + "//)" + String.raw`[^ \t-\r/?#"<>]+@`, "gi");
   const nestedScheme = new RegExp(scheme + "$", "i");
@@ -35,24 +34,17 @@ function createRedaction() {
   const longCandidate = new RegExp("(?<uri>" + scheme + "//)|(?<jwt>eyJ[A-Za-z0-9_-]{4})", "gi");
   const limit = 65536, blockSize = 4096, tailSize = 96;
 
-  // A shell word larger than the record cap needs only its closing quote
-  // and pending escape across chunks. Its value has already been masked.
+  // Only the open quote and unfinished escape cross an oversized word's
+  // chunk boundary. The same pattern handles complete records and spills.
   function shellEnd() {
-    let quote = "", escaped = false;
+    let state = "";
     return (text: string) => {
-      for (let i = 0; i < text.length; i++) {
-        const char = text[i];
-        if (escaped) { escaped = false; continue; }
-        if (quote === "$") {
-          quote = char === "'" ? "ansi" : "";
-          if (quote) continue;
-        }
-        if (char === "\\" && quote !== "'") escaped = true;
-        else if (quote && char === (quote === "ansi" ? "'" : quote)) quote = "";
-        else if (!quote && /['"$]/.test(char)) quote = char;
-        else if (!quote && /[ \t-\r]/.test(char)) return i;
-      }
-      return -1;
+      const match = wordBoundary.exec(state + text)!;
+      const length = match[0].length - state.length;
+      const {double, single, ansi, escape, dollar} = match.groups!;
+      state = single ? "'" : dollar ? "$" : escape ? "\\" : ansi ? "$'" : double ? '"' : "";
+      if ((ansi || double) && /(?<!\\)(?:\\\\)*\\$/.test(match[0])) state += "\\";
+      return length < text.length ? length : -1;
     };
   }
 
@@ -61,9 +53,9 @@ function createRedaction() {
     const header = "(?:Bearer|Authorization:" + space + "*Basic)";
     const auth = new RegExp("(" + header + space + "+)[A-Za-z0-9._~+/=-]+", "gi");
     const headerPrefix = "(" + header + "|Authorization:)" + space + "*";
-    const pendingHeader = new RegExp(headerPrefix +
+    const pendingHeader = new RegExp("(" + headerPrefix + ")" +
       (latin1 ? "[\\xc2\\xe1\\xe2\\xe3\\xef]?[\\x80-\\xbf]?$" : "$"), "i");
-    const leadingSpace = new RegExp("^" + space + "+"), leadingHeader = new RegExp("^" + headerPrefix, "i");
+    const leadingSpace = new RegExp("^" + space + "+");
     let record = "", wakeAt = blockSize;
     let waitingHeader: "basic" | "space" | "token" | undefined;
     let spill: { end: (text: string) => number; uri: boolean } | undefined;
@@ -74,7 +66,7 @@ function createRedaction() {
 
     function mask(text: string) {
       return text.replace(auth, "$1***")
-        .replace(fields, (match, option, optionValue, key, envValue) => optionValue || envValue ? (option ?? key + "=") + "***" : match)
+        .replace(fields, (match, label, value) => value ? label + "***" : match)
         .replace(uri, "$1***@")
         .replace(jwt, "***")
         .replace(token, match => match.startsWith("sk-") ? "sk-***" : "***");
@@ -118,7 +110,8 @@ function createRedaction() {
         }
         const newline = done ? record.length : record.lastIndexOf("\n") + 1;
         const ready = record.slice(0, newline);
-        if (newline && (done || !(pendingHeader.test(ready) || pendingField.test(ready)))) {
+        const pendingValue = [...ready.matchAll(fields)].some(match => match.index + match[0].length === newline);
+        if (newline && (done || !(pendingHeader.test(ready) || pendingValue))) {
           write(mask(ready));
           record = record.slice(newline);
           continue;
@@ -147,10 +140,9 @@ function createRedaction() {
           continue;
         }
         if (danglingHeader?.index === cut) {
-          const confirmed = leadingHeader.exec(record)!;
-          write(prefix + confirmed[0]);
-          record = record.slice(confirmed[0].length);
-          waitingHeader = confirmed[1].toLowerCase() === "authorization:" ? "basic" : "token";
+          write(prefix + danglingHeader[1]);
+          record = record.slice(danglingHeader[1].length);
+          waitingHeader = danglingHeader[2].toLowerCase() === "authorization:" ? "basic" : "token";
           continue;
         }
         const field = fields.exec(record), bareToken = token.exec(record), header = auth.exec(record);
@@ -162,48 +154,47 @@ function createRedaction() {
         } else if (bareToken?.index === 0) {
           clippedSpill(prefix + (record.startsWith("sk-") ? "sk-" : ""), tokenBoundary);
         } else if (header?.index === 0 || field?.index === 0) {
-          const label = header?.index === 0 ? header[1] : field![1] || field![3] + "=";
+          const label = header?.index === 0 ? header[1] : field![1];
           record = record.slice(label.length);
           clippedSpill(prefix + label, header?.index === 0 ? authBoundary : shellEnd());
         } else clippedSpill(prefix, /(?!)never/);
       }
     }
 
-    let pending = "", pemEnd = "";
+    // Bytes after this cursor are still eligible to contain a split PEM
+    // marker. The ordinary scanner can only consume the protected prefix.
+    let cursor = 0, pemEnd = "";
     function append(chunk: string, done = false) {
-      pending += chunk;
-      while (pending) {
+      let raw = record.slice(cursor) + chunk;
+      record = record.slice(0, cursor);
+      while (raw) {
         if (pemEnd) {
-          const end = pending.indexOf(pemEnd);
-          pending = end >= 0 ? pending.slice(end + pemEnd.length) : done ? "" : pending.slice(-tailSize);
-          if (end < 0) return;
+          const end = raw.indexOf(pemEnd);
+          raw = end >= 0 ? raw.slice(end + pemEnd.length) : done ? "" : raw.slice(-tailSize);
+          if (end < 0) break;
           pemEnd = "";
-        } else {
-          const begin = pem.exec(pending);
-          const cut = begin?.index ?? (done ? pending.length : Math.max(pending.lastIndexOf("\n") + 1, pending.length - tailSize));
-          if (cut > 0 || begin) {
-            const block = pending.slice(0, cut) + (begin ? "[redacted PEM]" : "");
-            record += block;
-            if (waitingHeader || spill || record.length >= wakeAt || record.length < blockSize && block.includes("\n")) {
-              process(false);
-              wakeAt = Math.min(limit, record.length + blockSize);
-            }
-          }
-          pending = pending.slice(Math.max(0, cut + (begin?.[0].length ?? 0)));
-          if (!begin) return;
-          pemEnd = "-----END " + begin[1] + "-----";
+          continue;
         }
+        const begin = pem.exec(raw);
+        const cut = begin?.index ?? (done ? raw.length : Math.max(raw.lastIndexOf("\n") + 1, raw.length - tailSize));
+        record += raw.slice(0, cut) + (begin ? "[redacted PEM]" : "");
+        raw = raw.slice(cut + (begin?.[0].length ?? 0));
+        if (!begin) break;
+        pemEnd = "-----END " + begin[1] + "-----";
       }
+      if (done || waitingHeader || spill || record.length >= wakeAt || record.length < blockSize && record.includes("\n", cursor)) {
+        process(done);
+        wakeAt = Math.min(limit, record.length + blockSize);
+      }
+      cursor = record.length;
+      record += raw;
     }
 
     return {
       write(chunk: string) {
         for (let offset = 0; offset < chunk.length; offset += blockSize) append(chunk.slice(offset, offset + blockSize));
       },
-      finish() {
-        append("", true);
-        process(true);
-      },
+      finish() { append("", true); },
     };
   }
 
