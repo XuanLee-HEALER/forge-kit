@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, openSync, readSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "./config";
 import { checkoutEnvironment, runGit, runProcess } from "./git";
@@ -57,9 +57,8 @@ function nativeRunner(file: string): boolean {
 }
 
 function runtimeValueOptions(runtime: Runtime, real: string): Set<string> | undefined {
-  const installed = runtime === "bun" ? process.execPath : Bun.which("node", {cwd: dirname(process.execPath)});
-  if (!installed || realpathSync(installed) !== real) return;
-  // Query the installed runtime in an empty directory without caller arguments or environment.
+  // The caller selected this native runtime, which may differ from the default on PATH.
+  // Query its help in an empty directory without caller arguments or environment.
   const cwd = createTemporaryDirectory(process.cwd());
   try {
     const help = Bun.spawnSync(runtime === "bun" ? [real, "run", "--help"] : [real, "--help"], {
@@ -81,8 +80,7 @@ function runtimeValueOptions(runtime: Runtime, real: string): Set<string> | unde
 }
 
 function recursiveRuntime(argv: string[], dir: string, root: string, real: string, runtime: Runtime): boolean {
-  // Resolve only candidate Forge paths followed by an action. Application argv and ordinary runners
-  // do not require a runtime metadata query.
+  // Only a candidate Forge path followed by a protected action can require a metadata query.
   const cwds = new Set([dir]);
   if (runtime === "bun") {
     for (const [i, arg] of argv.entries()) {
