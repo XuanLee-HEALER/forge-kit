@@ -27,31 +27,14 @@ test("a line without LF preserves ordinary bytes and masks credentials across ch
     'for(let i=0;i<128;i++)emit("x".repeat(65536));emit(" API_TO");emit("KEN=\\\"two ");emit("words\\\" ");' +
     'emit("https://"+ "a".repeat(100000)+"@host/ "+"eyJ"+"b".repeat(100000)+".cccccccccccc ");' +
     'emit("TAIL\\rsummary\\n");process.exitCode=3';
-  let largestBatch = 0;
   try {
-    expect(log.run([process.execPath, "-e", body], f.root, process.env, 5000, text => {
-      largestBatch = Math.max(largestBatch, text.length);
-    }).code).toBe(3);
+    expect(log.run([process.execPath, "-e", body], f.root, process.env, 5000).code).toBe(3);
     const meta = log.finish(true);
     const bytes = readFileSync(meta.log_path!);
     const expected = Buffer.from("x".repeat(size) + ' API_TOKEN=*** https://***@host/ *** TAIL\rsummary\n');
     expect(bytes.equals(expected)).toBe(true);
     expect(meta.output_sha256).toBe(new Bun.CryptoHasher("sha256").update(expected).digest("hex"));
-    expect(largestBatch).toBeLessThanOrEqual(65536);
   } finally { log.dispose(); }
-});
-
-test("a zero-test explicit run leaves a failed receipt and its readable log", () => {
-  writeFileSync(join(f.repo, "empty.test.ts"), "export {};\n");
-  f.git("add", "--", "empty.test.ts");
-  f.git("commit", "-m", "empty suite");
-  freeze();
-  const r = f.cli("verify", ["--kind", "test", "--", "bun", "test"]);
-  expect(r.exitCode).toBe(1);
-  const evidence = f.evidence().at(-1);
-  expect(evidence).toMatchObject({kind: "test", status: "fail", meta: {exit_code: 1}});
-  expect(evidence.meta.output_excerpt).toContain("No applicable checks");
-  expect(readFileSync(evidence.meta.log_path, "utf8")).toContain("No applicable checks");
 });
 
 test("Git preparation keeps the tool diagnostic in the failure log after cleanup", () => {

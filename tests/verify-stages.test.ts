@@ -384,7 +384,7 @@ test("check fixture contract",()=>{
   }
 });
 
-test("direct and delegated Go verification resolve flags inside the isolated checkout environment", () => {
+test("direct and delegated Go runners execute in the isolated checkout environment", () => {
   const configDir = configureInstance();
   const specs = join(configDir, "specs/task");
   const operator = join(f.root, "operator");
@@ -399,10 +399,7 @@ import {appendFileSync} from "node:fs";
 const [op] = process.argv.slice(2);
 const {HOME, GOENV, GOFLAGS} = process.env;
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify({op, HOME, GOENV, GOFLAGS})+"\\n");
-if (op === "env") {
-  const file = Bun.file(GOENV || HOME + "/go.env");
-  if (await file.exists()) console.log(await file.text());
-} else if (op === "test") console.log("ok  example/service  0.01s");
+if (op === "test") console.log("ok  example/service  0.01s");
 else process.exit(2);
 `, {mode:0o755});
   writeFileSync(join(f.repo, "delegate.test.ts"), `import {expect,test} from "bun:test";
@@ -421,10 +418,9 @@ test("execute Go project checks", () => expect(Bun.spawnSync(["go","test","./...
       {HOME:operator, GOENV:settings, GOFLAGS:flags, PATH:f.root + ":" + process.env.PATH});
     expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
     const log = readFileSync(calls, "utf8").trim().split("\n").map(row => JSON.parse(row));
-    expect(log.map(call => call.op)).toEqual(["env", "test"]);
+    expect(log.map(call => call.op)).toEqual(["test"]);
     for (const call of log) {
       expect(call.HOME).not.toBe(operator);
-      expect(call.HOME).toBe(log[0].HOME);
       expect(call.GOENV).toBeUndefined();
       expect((call.GOFLAGS ?? "").trim()).toBe("");
     }

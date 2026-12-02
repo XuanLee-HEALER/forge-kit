@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { caps, guarantees, limits, primitives, withRuntime } from "./helpers/rt-cli";
+import { redactionCanary, redactionFragments } from "./helpers/v071-redaction";
 
 test("D01 runtime discovery is complete, bounded and does not dispatch", withRuntime(f => {
   const check = (bindings: Record<string, unknown>, expected: unknown[]) => {
@@ -275,6 +276,25 @@ test("O02 structured, textual, error and human runtime output redact synthetic s
   f.configure({ status: f.bound });
   f.scenario({ default: { out: "safe recovered text" } });
   expect(f.success("status", "--env", "fixture").output).toContain("safe recovered text");
+}));
+
+test("R02 runtime JSON and ANSI output mask the cross-entry secret and retain safe data", withRuntime(f => {
+  f.configure({status: f.bound});
+  const styled = ["xoxb-", redactionFragments[0] + "-", redactionFragments[1]].join("\x1b[35m") + "\x1b[0m";
+  f.scenario({status: {
+    json: {report: ["safe structured text", {value: 42, note: redactionCanary}]},
+    err: "safe styled text " + styled + " safe tail\n",
+  }});
+  const structured = f.call("status", "--env", "fixture");
+  expect(structured.json.data.report).toEqual(["safe structured text", {value: 42, note: expect.any(String)}]);
+  for (const result of [structured, f.raw("status", "--env", "fixture")]) {
+    expect(result.code, result.err).toBe(0);
+    const visible = (result.out + result.err).replace(/\x1b\[[0-9;]*m/g, "");
+    for (const output of [result.out + result.err, visible]) {
+      for (const secret of redactionFragments) expect(output).not.toContain(secret);
+      for (const text of ["safe structured text", "safe styled text", "safe tail"]) expect(output).toContain(text);
+    }
+  }
 }));
 
 test("O03 shared byte and line budgets preserve UTF-8 and omit unsafe partial output", withRuntime(f => {

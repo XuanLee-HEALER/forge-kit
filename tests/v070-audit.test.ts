@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { auditFixture, message, row, timestamp, tokenCount, tokens } from "./helpers/audit-cli";
 import { historicalKit, releaseCLI } from "./helpers/historical-kit";
 import { sandbox } from "./v05-sandbox";
+import { redactionCanary, redactionFragments } from "./helpers/v071-redaction";
 
 const bundles = sandbox();
 let candidate: string;
@@ -122,7 +123,7 @@ test("A02 and A03 installed upgrade can read legacy summaries and discloses impr
 }, legacy), 30_000);
 
 test("A03 mirrored sessions count once and synthetic credentials are redacted from archive and cost output", () => withInstalled(f => {
-  const file = f.put("mirrored", [message(2, "user", "Run with --api-key fixture-audit-redaction-test"), amount(3, 19)]);
+  const file = f.put("mirrored", [message(2, "user", "Run with --api-key fixture-audit-redaction-test. Safe archive canary " + redactionCanary), amount(3, 19)]);
   task(f, "mirror-task", "mirrored", 1, 5);
   const original = archive(f, "mirror-task");
   const trace = f.read("mirror-task", "trace.jsonl");
@@ -135,9 +136,10 @@ test("A03 mirrored sessions count once and synthetic credentials are redacted fr
   expect(f.read("mirror-task", "trace.jsonl")).toBe(trace);
   for (const output of [trace, f.read("mirror-task", "summary.json"), f.read("mirror-task", "summary.md"),
     f.call("cost", "mirror-task"), f.call("cost", "mirror-task", "--json")]) {
-    expect(output).not.toContain("fixture-audit-redaction-test");
+    for (const secret of ["fixture-audit-redaction-test", ...redactionFragments]) expect(output).not.toContain(secret);
   }
   expect(trace).toContain("--api-key");
+  expect(trace).toContain("Safe archive canary");
 }), 30_000);
 
 test("A04 model-less usage records inherit the most recent model in their own session", () => withInstalled(f => {

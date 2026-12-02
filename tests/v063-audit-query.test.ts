@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTrace } from "../src/audit/trace";
-import { redactAuditArguments } from "../src/shared/redact";
+import { redactAuditArguments } from "../src/audit/runtime-query";
 
 test("audit messages retain the diagnosis and follow-up around a multiline runtime query", () => {
   const text = [

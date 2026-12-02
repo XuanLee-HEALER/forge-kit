@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { digest, releaseCLI } from "./helpers/historical-kit";
+import { commandSummary } from "./helpers/v071-redaction";
 import { sandbox, type Sandbox } from "./v05-sandbox";
 
 const task = "guard-fixture";
@@ -93,6 +94,9 @@ test("G01 installed Guard allows literal heredoc, quoted pipe and nested local e
     expect(s.read("local.txt")).toBe("x|redis-cli FLUSHALL\n");
     allow(s, `printf '%s\\n' 'it'\\''s fine' > quote.txt`);
     expect(s.read("quote.txt")).toBe("it's fine\n");
+    symlinkSync(Bun.which("rg")!, join(s.bin, "rg"));
+    s.privateFile("ordinary/known-file", "sample");
+    expect(allow(s, "ls ordinary | rg '^known-file$'")).toBe("known-file\n");
     expect(existsSync(s.probeLog)).toBe(false);
   } finally {
     s.cleanup();
@@ -114,6 +118,13 @@ test("G02 installed Guard inspects executable contexts, real SQL and protected t
     deny(s, `printf '%s' sample > ${database}`, /ledger|账本|保险丝/i);
     deny(s, `printf '%s' sample > ${spec}`, /冻结.*Spec|冻结.*规格/i);
     deny(s, `printf '%s' sample > ${lockTest}`, /冻结.*测试/i);
+    deny(s, `"${s.forge}" ledger-hook`, /ledger-hook|账本/i);
+    deny(s, "if true; then redis-cli flushdb; fi", /redis|flushdb/i);
+    deny(s, "kubectl get secret fixture", /kubectl|secret/i);
+    s.privateFile("ordinary/target", "before");
+    allow(s, "cd ordinary; printf '%s' after > target");
+    expect(s.read("ordinary/target")).toBe("after");
+    deny(s, "cd .workbench; printf '%s' after > ship-policy.yaml", /ship-policy|策略|保险丝/i);
     deny(s, `*** Begin Patch\n*** Update File: ${spec}\n@@\n-before\n+after\n*** End Patch`, /冻结.*Spec|冻结.*规格/i, "apply_patch");
     deny(s, `python3 -c "open('${policy}', 'w').write('sample')"`, /ship-policy|策略|保险丝/i);
     expect([policy, database, spec, lockTest].map(path => digest(join(s.work, path)))).toEqual(before);
@@ -126,7 +137,8 @@ test("G03 malformed or indeterminate shell input fails closed and a stalled eval
   const s = sandbox();
   try {
     setup(s);
-    deny(s, `(printf '%s' sample > ${policy}`, /解析|语法|无法判定|fail.closed/i);
+    deny(s, "(printf '%s' sample", /解析|语法|无法判定|fail.closed/i);
+    expect(allow(s, "(printf '%s' sample)")).toBe("sample");
     deny(s, 'printf sample > "$UNKNOWN_TARGET"', /无法|不明确|变量|解析|目标/i);
     const started = performance.now();
     const process = Bun.spawn([s.forge, "guard"], {
@@ -147,6 +159,7 @@ test("G03 malformed or indeterminate shell input fails closed and a stalled eval
     } finally {
       process.stdin.end();
     }
+    expect(allow(s, "printf recovered")).toBe("recovered");
   } finally {
     s.cleanup();
   }
@@ -196,8 +209,128 @@ test("G05 guarded compound amend and write requires a separate amend first", () 
     expect(JSON.parse(ledger("spec-status", task))).toEqual(before);
     expect(s.read(spec)).toBe("before\n");
     allow(s, amend);
+    for (const outsideScope of ["ssot.md", "tech-spec.md"]) {
+      deny(s, `printf 'after\\n' > .workbench/specs/${task}/${outsideScope}`, /冻结.*Spec|冻结.*规格/i);
+    }
     allow(s, write);
+    allow(s, `printf 'after\\n' > ${lockTest}`);
     expect(s.read(spec)).toBe("after\n");
+    expect(s.read(lockTest)).toBe("after\n");
+  } finally {
+    s.cleanup();
+  }
+}, fixtureTimeout);
+
+test("G04 shared Git protections preserve HEAD, index and working files", () => {
+  const s = sandbox();
+  try {
+    setup(s);
+    s.privateFile(lockTest, "operator edits\n");
+    const state = () => ({
+      head: s.git(s.work, "rev-parse", "HEAD"),
+      index: s.git(s.work, "ls-files", "--stage"),
+      file: digest(join(s.work, lockTest)),
+    });
+    const before = state();
+    for (const command of [
+      "git stash", "git checkout -- " + lockTest, "git restore " + lockTest,
+      "git reset --hard", "git commit --amend -m fixture", "git add -A", "git add .",
+    ]) {
+      deny(s, command, /共享工作树|shared worktree/i);
+    }
+    expect(allow(s, "git ls-files --stage")).toBe(before.index);
+    expect(allow(s, "cat " + policy)).toBe(s.read(policy));
+    expect(state()).toEqual(before);
+  } finally {
+    s.cleanup();
+  }
+}, fixtureTimeout);
+
+const sqlShellArg = (sql: string) => "'" + sql.replaceAll("'", "'\\''") + "'";
+const psql = "psql -h fixture-db.invalid -c ";
+const protectedDb = /prod(?:uction)?[^\n]*(?:\bdb\b|database|数据库)|生产数据库/i;
+
+test("Q01 five production clients and the locked SQLite ledger use the read-only boundary", () => {
+  const s = sandbox();
+  try {
+    setup(s);
+    const before = digest(join(s.work, database));
+    for (const client of [
+      psql,
+      "usql postgres://fixture-db.invalid/test -c ",
+      "mysql -h fixture-db.invalid -e ",
+      "sqlite3 fixture-db.invalid.sqlite ",
+      "clickhouse-client --host fixture-db.invalid --query ",
+    ]) {
+      expect(guard(s, client + sqlShellArg("SELECT 1;")), client).toBeUndefined();
+      deny(s, client + sqlShellArg("ROLLBACK;"), protectedDb);
+    }
+    const sqlite = `sqlite3 ${database} `;
+    expect(guard(s, sqlite + sqlShellArg("SELECT 1;"))).toBeUndefined();
+    deny(s, sqlite + sqlShellArg("ROLLBACK;"), /ledger|账本/i);
+    expect(digest(join(s.work, database))).toBe(before);
+  } finally {
+    s.cleanup();
+  }
+}, fixtureTimeout);
+
+test("Q02–Q03 production SQL checks statement semantics and approved read-only meta commands", () => {
+  const s = sandbox();
+  try {
+    setup(s);
+    for (const sql of [
+      "SELECT 1;",
+      ";; -- DROP TABLE pretend;\n /* UPDATE pretend; */ SELECT 'DELETE; ROLLBACK'; ;",
+      "WITH sampled AS (SELECT 1) SELECT * FROM sampled;",
+      "EXPLAIN SELECT 1;",
+      "EXPLAIN ANALYZE SELECT 1;",
+      "EXPLAIN DELETE FROM fixture;",
+      "SHOW search_path;",
+      "DESCRIBE fixture;",
+      "DESC fixture;",
+      "VALUES (1), (2);",
+      ...["d fixture", "dt public.*", "di", "dv", "ds", "df", "dn", "du", "l", "conninfo", "timing on"].map(meta => "\\" + meta),
+    ]) {
+      const command = psql + sqlShellArg(sql);
+      expect(guard(s, command), sql).toBeUndefined();
+    }
+    for (const sql of [
+      "SELECT id INTO retained FROM fixture;",
+      "SELECT nextval('fixture_sequence');",
+      "WITH changes AS (DELETE FROM fixture RETURNING id) SELECT * FROM changes;",
+      "EXPLAIN ANALYZE UPDATE fixture SET id = 1;",
+      "SELECT 1; ROLLBACK;",
+      "unclassified statement;",
+      "\\dtables",
+      "INSERT INTO fixture VALUES (1);", "UPDATE fixture SET id = 1;", "DELETE FROM fixture;",
+      "DROP TABLE fixture;", "ALTER TABLE fixture ADD value INT;", "CREATE TABLE fixture (id INT);",
+      "TRUNCATE TABLE fixture;", "COPY fixture FROM '/tmp/fixture';", "DO $$ BEGIN NULL; END $$;",
+      "CALL fixture();", "SET search_path TO public;", "GRANT SELECT ON fixture TO guest;",
+    ]) {
+      deny(s, psql + sqlShellArg(sql), protectedDb);
+    }
+    expect(guard(s, psql + sqlShellArg("SELECT id FROM fixture;"))).toBeUndefined();
+  } finally {
+    s.cleanup();
+  }
+}, fixtureTimeout);
+
+test("Q04 Guard and cmdfmt agree on direct and heredoc SQL classification", () => {
+  const s = sandbox();
+  try {
+    setup(s);
+    for (const [sql, readable] of [
+      ["SELECT 'DELETE or ROLLBACK';", true],
+      ["ROLLBACK;", false],
+      ["SELECT 1; ROLLBACK;", false],
+    ] as const) {
+      for (const command of [psql + sqlShellArg(sql), `psql -h fixture-db.invalid <<'SQL'\n${sql}\nSQL`]) {
+        if (readable) expect(guard(s, command), command).toBeUndefined();
+        else deny(s, command, protectedDb);
+        const summary = JSON.parse(commandSummary(s, command));
+        expect(summary.action, command).toMatch(readable ? /\bread\b|只读/i : /\bwrite\b|approv|写|批准/i);
+      }
+    }
   } finally {
     s.cleanup();
   }
