@@ -121,18 +121,17 @@ function sameRequest(a: Sample, b: Sample): boolean | null {
   return null;
 }
 
-function mirrors(a: Sample, b: Sample) {
+function mirrorEvidence(a: Sample, b: Sample) {
   if (a.native === b.native || sameRequest(a, b) === false || (a.turn && b.turn && a.turn !== b.turn) ||
-      (a.ordinal !== null && b.ordinal !== null && a.ordinal > b.ordinal) ||
-      (a.model && b.model && a.model !== b.model && a.modelEpoch !== b.modelEpoch)) return false;
-  if (comparable(a.total, b.total) && (!a.last || !b.last || sharedCountersAgree(a.last, b.last))) return true;
+      (a.model && b.model && a.model !== b.model && a.modelEpoch !== b.modelEpoch)) return 0;
+  if (comparable(a.total, b.total) && (!a.last || !b.last || sharedCountersAgree(a.last, b.last))) return 2;
   const left = a.last, right = b.last;
   if (!left || !right || !sharedCountersAgree(left, right) ||
-      !coreFields.some(key => (left[key] ?? 0) > 0 && left[key] === right[key])) return false;
-  if (!a.total && !b.total) return a.turn === b.turn;
-  if (a.total && b.total && !comparable(left, right)) return false;
+      !coreFields.some(key => (left[key] ?? 0) > 0 && left[key] === right[key])) return 0;
+  if (!a.total && !b.total) return a.turn === b.turn ? 1 : 0;
+  if (a.total && b.total && !comparable(left, right)) return 0;
   // Adjacent exporters can report the same request at different times.
-  return Boolean(a.turn && a.turn === b.turn) || (a.ts !== null && a.ts === b.ts);
+  return (a.turn && a.turn === b.turn) || (a.ts !== null && a.ts === b.ts) ? 1 : 0;
 }
 
 function mergeReplay(first: Sample, replay: Sample, note: Note) {
@@ -291,21 +290,20 @@ export function rolloutUsage(
     model: [...models], effort: [...efforts] };
 }
 
-function sampleIdentity(sample: Sample, alternate?: Sample) {
-  const id = sample.id ?? alternate?.id;
-  const key = id ? ["request", id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
+function sampleIdentity(sample: Sample) {
+  const key = sample.id ? ["request", sample.id] : sample.ordinal !== null ? ["ordinal", sample.ordinal] :
     sample.total && sample.ts ? ["cumulative", sample.ts, sample.total] : null;
   return key ? JSON.stringify(key) : undefined;
 }
 
 type Request = {
+  first: Sample;
   native?: Sample;
   event?: Sample;
 };
 
-function sourceTotal(sample: Sample) {
-  // A legacy native alias does not establish that it measures the whole thread.
-  return sample.native && !sample.threadTotal ? null : sample.total;
+function counterSource(sample: Sample) {
+  return sample.native ? (sample.threadTotal ? "native" : "legacy") : "event";
 }
 
 function alignRequests(samples: Sample[], note: Note) {
@@ -334,43 +332,96 @@ function alignRequests(samples: Sample[], note: Note) {
     }
   }
 
-  const previousCounter = { native: undefined as Sample | undefined, event: undefined as Sample | undefined };
+  const previousCounter = new Map<ReturnType<typeof counterSource>, Sample>();
   const repeated = new Map<Sample, Sample>();
-  const observed = new Set<Sample>();
-  let adjacent: Sample | undefined;
-  let aligned: { native: RolloutUsage; event: RolloutUsage } | undefined;
+  const observations: Sample[] = [];
   for (const sample of samples) {
-    const source = sample.native ? "native" : "event";
-    const prior = previousCounter[source];
-    const total = sourceTotal(sample);
-    const previousTotal = prior ? sourceTotal(prior) : null;
-    if (total) previousCounter[source] = sample;
-    if (previousTotal && total && comparable(total, previousTotal) && !peers.has(sample) &&
+    const source = counterSource(sample);
+    const prior = previousCounter.get(source);
+    if (sample.total) previousCounter.set(source, sample);
+    if (prior && comparable(sample.total, prior.total) && !peers.has(sample) &&
         !sample.responseId && !sample.requestId &&
-        (!sample.last || prior?.last && sharedCountersAgree(sample.last, prior.last))) {
-      repeated.set(sample, repeated.get(prior!) ?? prior!);
-      continue;
+        (!sample.last || prior.last && sharedCountersAgree(sample.last, prior.last))) {
+      repeated.set(sample, repeated.get(prior) ?? prior);
+    } else {
+      observations.push(sample);
     }
-    if (adjacent && !peers.has(adjacent) && !peers.has(sample) && mirrors(adjacent, sample)) {
-      const nativeTotal = sample.native ? total : sourceTotal(adjacent);
-      const eventTotal = sample.native ? sourceTotal(adjacent) : total;
-      const threadAdvance = aligned && nativeTotal && difference(nativeTotal, aligned.native);
-      const eventAdvance = aligned && eventTotal && difference(eventTotal, aligned.event);
-      // From a shared anchor, an event increment larger than the thread
-      // increment is evidence against treating these observations as peers.
-      if (!threadAdvance || !eventAdvance || !coreFields.some(key =>
-        threadAdvance[key] !== null && eventAdvance[key] !== null && eventAdvance[key]! > threadAdvance[key]!)) {
-        pair(adjacent, sample);
+  }
+
+  const native = observations.filter(sample => sample.native);
+  const event = observations.filter(sample => !sample.native);
+  const eventOrder = new Map(event.map((sample, index) => [sample, index]));
+  type Anchor = { native: Sample; event: Sample };
+  function matchInOrder(find: (sample: Sample, available: (candidate: Sample) => boolean, anchor?: Anchor) => Sample | undefined) {
+    let next = event.length;
+    const upper = new Array<number>(native.length);
+    for (let i = native.length - 1; i >= 0; i--) {
+      upper[i] = next;
+      const peer = peers.get(native[i]);
+      if (peer) next = Math.min(next, eventOrder.get(peer)!);
+    }
+    let lower = -1;
+    let anchor: Anchor | undefined;
+    for (const [i, sample] of native.entries()) {
+      const previousPeer = peers.get(sample);
+      const peer = previousPeer ?? find(sample, candidate => {
+        const index = eventOrder.get(candidate);
+        return index !== undefined && !peers.has(candidate) && index > lower && index < upper[i];
+      }, anchor);
+      if (!peer) continue;
+      if (!previousPeer) pair(sample, peer);
+      lower = Math.max(lower, eventOrder.get(peer)!);
+      if (sample.threadTotal && sample.total && peer.total) anchor = { native: sample, event: peer };
+    }
+  }
+
+  function byTotals(source: Sample[]) {
+    const byTotal = new Map<string, Sample | null>();
+    const key = (sample: Sample, turn: string | null) => JSON.stringify([...coreFields.map(field => sample.total![field]), turn]);
+    for (const sample of source) {
+      if (peers.has(sample) || !sample.total || coreFields.some(field => sample.total![field] === null)) continue;
+      for (const turn of sample.turn ? [sample.turn, null] : [null]) {
+        const fingerprint = key(sample, turn);
+        byTotal.set(fingerprint, byTotal.has(fingerprint) ? null : sample);
       }
     }
-    const peer = peers.get(sample);
-    if (peer && observed.has(peer)) {
-      const peerTotal = sourceTotal(peer);
-      if (total && peerTotal) aligned = sample.native ? { native: total, event: peerTotal } : { native: peerTotal, event: total };
-    }
-    observed.add(sample);
-    adjacent = sample;
+    return (sample: Sample) => sample.total ?
+      (sample.turn ? byTotal.get(key(sample, sample.turn)) : undefined) ?? byTotal.get(key(sample, null)) : undefined;
   }
+
+  // Reserve unique cumulative matches before a nearby request with the same
+  // single-call usage can consume either observation. A counter offset can
+  // also make a later request's total coincide with the current one.
+  const observationOrder = new Map(observations.map((sample, index) => [sample, index]));
+  const neighbors = (sample: Sample) => {
+    const index = observationOrder.get(sample)!;
+    return [observations[index - 1], observations[index + 1]];
+  };
+  const hasNeighbor = (sample: Sample) => neighbors(sample).some(candidate =>
+    candidate && !peers.has(candidate) && mirrorEvidence(sample, candidate) !== 0);
+  const findEvent = byTotals(event), findNative = byTotals(native);
+  matchInOrder((sample, available) => {
+    const candidate = findEvent(sample);
+    if (!candidate || !available(candidate) || findNative(candidate) !== sample || mirrorEvidence(sample, candidate) !== 2)
+      return undefined;
+    if (!neighbors(sample).includes(candidate) && hasNeighbor(sample) && hasNeighbor(candidate)) return undefined;
+    return candidate;
+  });
+
+  matchInOrder((sample, available, anchor) => {
+    const candidates = neighbors(sample).filter(candidate => {
+      if (!candidate || !available(candidate) || !mirrorEvidence(sample, candidate)) return false;
+      const threadAdvance = anchor && sample.threadTotal && sample.total && difference(sample.total, anchor.native.total!);
+      const eventAdvance = anchor && candidate.total && difference(candidate.total, anchor.event.total!);
+      return !threadAdvance || !eventAdvance || !coreFields.some(key =>
+        threadAdvance[key] !== null && eventAdvance[key] !== null && eventAdvance[key]! > threadAdvance[key]!);
+    });
+    if (candidates.length > 1) {
+      note("Conflicting duplicate usage record");
+      return undefined;
+    }
+    return candidates[0];
+  });
 
   const requests: Request[] = [];
   const positions = new Map<Sample, number>();
@@ -382,7 +433,7 @@ function alignRequests(samples: Sample[], note: Note) {
       if (!repeated.has(sample)) requests[position][sample.native ? "native" : "event"] = sample;
     } else {
       positions.set(sample, requests.length);
-      requests.push(sample.native ? { native: sample } : { event: sample });
+      requests.push(sample.native ? { first: sample, native: sample } : { first: sample, event: sample });
     }
   }
   return { requests, positions };
@@ -403,14 +454,32 @@ function exactlyCovers(budget: RolloutUsage, requests: RolloutIncrement[]) {
   return coreFields.every(key => budget[key] !== null && budget[key] === observed[key]);
 }
 
-function counterSpans(
-  samples: Sample[], positions: Map<Sample, number>, measured: (RolloutIncrement | null)[], note: Note,
+function sourceObserved(request: Request, source: ReturnType<typeof counterSource>) {
+  if (source === "native") return true; // A confirmed thread counter covers either exporter.
+  return source === "event" ? Boolean(request.event) : Boolean(request.native && !request.native.threadTotal);
+}
+
+function measuredInSpan(
+  requests: Request[], measured: (RolloutIncrement | null)[], source: ReturnType<typeof counterSource>,
+  start: number, end: number,
 ) {
-  const sources = { native: [] as CounterSpan[], event: [] as CounterSpan[] };
+  const candidates: RolloutIncrement[] = [];
+  for (let position = start + 1; position <= end; position++) {
+    const request = measured[position];
+    if (request && sourceObserved(requests[position], source)) candidates.push(request);
+  }
+  return candidates;
+}
+
+function counterSpans(
+  samples: Sample[], positions: Map<Sample, number>, requests: Request[], measured: (RolloutIncrement | null)[], note: Note,
+) {
+  const sources = { native: [] as CounterSpan[], event: [] as CounterSpan[], legacy: [] as CounterSpan[] };
   for (const current of samples) {
-    const total = sourceTotal(current);
+    const total = current.total;
     if (!total) continue;
-    const spans = current.native ? sources.native : sources.event;
+    const source = counterSource(current);
+    const spans = sources[source];
     const prior = spans.at(-1);
     const end = positions.get(current)!;
     const start = prior?.end ?? -1;
@@ -419,7 +488,7 @@ function counterSpans(
       continue;
     }
     if (prior) {
-      const change = difference(total, sourceTotal(prior.current)!);
+      const change = difference(total, prior.current.total!);
       const budget = change && coreFields.some(key => change[key] !== null) ? change : null;
       const span: CounterSpan = { start, end, current, previous: prior.current, budget };
       if (!change) {
@@ -429,9 +498,9 @@ function counterSpans(
       } else if (!budget) span.warning = "Missing cumulative token baseline";
       spans.push(span);
     } else {
-      const requests = measured.slice(0, end + 1).filter(entry => entry !== null);
+      const candidates = measuredInSpan(requests, measured, source, -1, end);
       // Only a proved origin can be compared to another source's first span.
-      const budget = exactlyCovers(total, requests) || (!requests.length && current.fresh) ? total : null;
+      const budget = exactlyCovers(total, candidates) || (!candidates.length && current.fresh) ? total : null;
       spans.push({ start, end, current, budget, warning: budget ? undefined : "Missing cumulative token baseline" });
     }
   }
@@ -440,49 +509,55 @@ function counterSpans(
 
 function mixedIncrements(samples: Sample[], session_id: string, role: string, note: Note) {
   const { requests, positions } = alignRequests(samples, note);
-  const measured = requests.map(({ native, event }) => {
+  const measured = requests.map(({ first, native, event }) => {
     const primary = native ?? event!;
     const last = primary.last && event?.last && sharedCountersAgree(primary.last, event.last) ?
       withMissing(primary.last, event.last) : primary.last ?? event?.last;
-    const identity = sampleIdentity(primary, event) ?? (event && sampleIdentity(event));
+    // An archive made before the second exporter catches up uses this same key.
+    const identity = sampleIdentity(first);
     const model = primary.model ?? (primary.turn === event?.turn ? event?.model ?? null : null);
     return last ? { session_id, role, model, ts: primary.ts, identity, from_ts: primary.turnStart, usage: last } : null;
   });
-  const { native, event } = counterSpans(samples, positions, measured, note);
+  const { native, event, legacy } = counterSpans(samples, positions, requests, measured, note);
   const threadSpans = native.filter(span => span.budget && span.end > span.start);
-  const chosen = [...threadSpans];
   const eventAugment = new Map<CounterSpan, RolloutUsage>();
   const warnings = native.filter(span => !span.budget);
-  let nativeIndex = 0;
-  for (const span of event) {
-    const { start, end, budget } = span;
-    if (start >= end) continue;
-    while (threadSpans[nativeIndex] && threadSpans[nativeIndex].end <= start) nativeIndex++;
-    const thread = threadSpans[nativeIndex];
-    if (!thread || thread.start >= end) {
-      if (budget) chosen.push(span);
-      else warnings.push(span);
-      continue;
+  function chooseFallback(fallback: CounterSpan[], preferred: CounterSpan[]) {
+    const selected: CounterSpan[] = [];
+    let index = 0;
+    for (const span of fallback) {
+      const { start, end, budget, current } = span;
+      if (start >= end) continue;
+      while (preferred[index] && preferred[index].end <= start) index++;
+      const earlier = preferred[index];
+      if (!earlier || earlier.start >= end) {
+        if (budget) selected.push(span);
+        else warnings.push(span);
+        continue;
+      }
+      const source = counterSource(current);
+      const candidates = measuredInSpan(requests, measured, source, start, end);
+      const measuredCoverage = budget && candidates.every(({ usage }) => coreFields.every(key => usage[key] !== null)) &&
+        exactlyCovers(budget, candidates);
+      let coveredTo = start;
+      for (let i = index; preferred[i] && preferred[i].start <= coveredTo; i++) {
+        coveredTo = preferred[i].end;
+        if (coveredTo >= end) break;
+      }
+      if (coveredTo < end && !measuredCoverage) {
+        if (budget && positiveUsage(budget)) warnings.push({ ...span, warning: "Cumulative usage coverage overlaps without separable counters" });
+        else if (!budget) warnings.push(span);
+      }
+      if (source === "event" && earlier.current.threadTotal && budget && earlier.start === start && earlier.end === end &&
+          candidates.length && coreFields.every(key => budget[key] !== null && budget[key] === earlier.budget![key]) &&
+          measuredCoverage) eventAugment.set(earlier, budget);
     }
-    const candidates = measured.slice(start + 1, end + 1).filter(entry => entry !== null);
-    const measuredCoverage = budget && candidates.every(({ usage }) => coreFields.every(key => usage[key] !== null)) &&
-      exactlyCovers(budget, candidates);
-    let coveredTo = start;
-    for (let i = nativeIndex; threadSpans[i] && threadSpans[i].start <= coveredTo; i++) {
-      coveredTo = threadSpans[i].end;
-      if (coveredTo >= end) break;
-    }
-    if (coveredTo < end && !measuredCoverage) {
-      if (budget && positiveUsage(budget)) warnings.push({ ...span, warning: "Cumulative usage coverage overlaps without separable counters" });
-      else if (!budget) warnings.push(span);
-    }
-    if (budget && thread.start === start && thread.end === end && candidates.length &&
-        coreFields.every(key => budget[key] !== null && budget[key] === thread.budget![key]) &&
-        measuredCoverage) eventAugment.set(thread, budget);
+    return selected;
   }
+  const primary = [...threadSpans, ...chooseFallback(event, threadSpans)].sort((a, b) => a.start - b.start);
+  const chosen = [...primary, ...chooseFallback(legacy, primary)];
 
   const increments: { position: number; increment: RolloutIncrement }[] = [];
-  const settled = new Set<number>();
   for (const interval of chosen) {
     const { start, end, current, previous, budget } = interval;
     const from_ts = previous?.ts ?? undefined;
@@ -490,8 +565,8 @@ function mixedIncrements(samples: Sample[], session_id: string, role: string, no
     const candidatePositions: number[] = [];
     for (let position = start + 1; position <= end; position++) {
       const request = measured[position];
-      if (!request) continue;
-      settled.add(position);
+      if (!request || !sourceObserved(requests[position], counterSource(current))) continue;
+      measured[position] = null;
       const from = from_ts && request.ts && from_ts <= request.ts && (!request.from_ts || request.from_ts < from_ts) ?
         from_ts : request.from_ts;
       candidates.push({ ...request, from_ts: from });
@@ -509,10 +584,10 @@ function mixedIncrements(samples: Sample[], session_id: string, role: string, no
   }
   for (const { end, warning, recovered } of warnings) {
     if (warning) note(warning);
-    if (recovered && measured[end] && !settled.has(end)) measured[end] = { ...measured[end], usage: recovered };
+    if (recovered && measured[end]) measured[end] = { ...measured[end], usage: recovered };
   }
   for (const [position, increment] of measured.entries())
-    if (increment && !settled.has(position)) increments.push({ position, increment });
+    if (increment) increments.push({ position, increment });
   return increments.sort((a, b) => a.position - b.position).map(entry => entry.increment);
 }
 
