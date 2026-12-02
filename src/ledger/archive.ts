@@ -8,7 +8,7 @@ import { installedInstance } from "../workflow-config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";
-import { checkReadiness } from "./readiness";
+import { checkReadiness, type RequiredEvidenceResult } from "./readiness";
 import { deploymentStages } from "./release-inspection";
 import { removeTaskRunDirectory } from "./task-runs";
 import { appendEventInTx, withImmediateTx } from "./transactions";
@@ -35,6 +35,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
     }
 
     const baselineWaivers: WaiverReceipt[] = [];
+    const evidenceWaivers: RequiredEvidenceResult[] = [];
     // Enforce readiness across all attached repos unless endpoint is investigation or explicit force-incomplete
     if (task.endpoint !== "investigation" && !params.forceIncomplete) {
       const repos = ledger.getTaskRepos(params.task_id);
@@ -77,6 +78,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
               }, true);
               if (deliveredCheck.ready) {
                 baselineWaivers.push(...deliveredCheck.baseline_waivers);
+                evidenceWaivers.push(...deliveredCheck.required_evidence.filter(item => item.status === "waived"));
                 continue;
               }
               allMissing.push(
@@ -105,8 +107,10 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
           checkoutDir: registered ? candidateDir : undefined,
           checkEndpoint: true,
         }, true);
-        if (check.ready) baselineWaivers.push(...check.baseline_waivers);
-        else allMissing.push(...check.missing);
+        if (check.ready) {
+          baselineWaivers.push(...check.baseline_waivers);
+          evidenceWaivers.push(...check.required_evidence.filter(item => item.status === "waived"));
+        } else allMissing.push(...check.missing);
       }
       if (allMissing.length > 0) {
         throw new Error(
@@ -129,6 +133,7 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
       payload: {
         summary: params.summary ?? "",
         ...(baselineWaivers.length && {baseline_waivers: baselineWaivers}),
+        ...(evidenceWaivers.length && {evidence_waivers: evidenceWaivers}),
         ...(params.forceIncomplete
           ? { force_incomplete: true, force_reason: params.forceReason }
           : {}),

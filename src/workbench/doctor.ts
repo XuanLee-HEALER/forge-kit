@@ -382,6 +382,7 @@ function inspectSkillSources(
         managed[join(directory, rel)] !== hash(file.bytes)).map(([rel]) => rel);
       const metadataChanged = locked && expected && (
         (locked.core_base_sha256 !== undefined && locked.core_base_sha256 !== expected.core_base_sha256) ||
+        locked.supplement_body_sha256 !== expected.supplement_body_sha256 ||
         Object.keys(locked.resources ?? {}).length !== Object.keys(expected.resources).length ||
         Object.entries(expected.resources).some(([rel, digest]) => locked.resources?.[rel] !== digest));
       if (metadataChanged || changedFiles.length) {

@@ -124,18 +124,7 @@ export function recordBlocker(ledger: LedgerReader, params: RecordBlockerParams)
 
 export interface RecordEvidenceParams {
   task_id: string;
-  kind:
-    | "commit"
-    | "build"
-    | "test"
-    | "lint"
-    | "review"
-    | "review_selection"
-    | "hurl"
-    | "pr"
-    | "fat"
-    | "prod"
-    | "note" | "verify" | "deploy" | "smoke" | "manual";
+  kind: string;
   source?: EvidenceSource;
   status: "pass" | "fail" | "fallback" | "info";
   summary: string;

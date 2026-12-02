@@ -21,19 +21,26 @@ type Binding = {
   freeze_seq: number | null;
 };
 
-type Waiver = Binding & {
-  waiver_id: string;
+type StageWaiverTarget = {
   stage_id: string;
+  evidence_kind?: never;
   policy_sha256: string;
   environment: string;
   failure_seq: number;
-  reason: string;
   baseline_log_sha256?: string;
+};
+type EvidenceWaiverTarget = { evidence_kind: string; stage_id?: never };
+type WaiverTarget = StageWaiverTarget | EvidenceWaiverTarget;
+
+type WaiverRecord = Binding & {
+  waiver_id: string;
+  reason: string;
   created_seq: number;
   approval_seq?: number;
   revoked_seq?: number;
   status: "PENDING" | "APPROVED" | "REVOKED";
 };
+type Waiver = WaiverRecord & WaiverTarget;
 
 export type WaiverReceipt = {
   repo: string;
@@ -94,7 +101,7 @@ export function targetedTestReceipt(ledger: LedgerReader, binding: Binding, floo
 }
 
 export function waiverForStage(waivers: Waiver[], binding: Binding, stage: string, policy?: string, environment?: string) {
-  return waivers.findLast(waiver => waiver.status === "APPROVED" && matches(waiver, binding) &&
+  return waivers.findLast((waiver): waiver is WaiverRecord & StageWaiverTarget => waiver.status === "APPROVED" && matches(waiver, binding) &&
     waiver.stage_id === stage && waiver.policy_sha256 === policy && waiver.environment === environment);
 }
 
@@ -105,9 +112,38 @@ export function waiverReferenceValid(waivers: Waiver[], binding: Binding, result
     waiver.approval_seq !== undefined && waiver.approval_seq < receiptSeq);
 }
 
-export function createWaiver(ledger: LedgerReader, params: {
-  task: string; repo: string; stage: string; sha: string; reason: string; baselineLog?: string; session?: string;
-}) {
+export function waiverForEvidence(waivers: Waiver[], binding: Binding, kind: string) {
+  let latest: Waiver | undefined;
+  for (const waiver of waivers) {
+    if (waiver.evidence_kind === kind && waiver.status === "APPROVED" && matches(waiver, binding) &&
+        (waiver.approval_seq ?? 0) > (latest?.approval_seq ?? 0)) latest = waiver;
+  }
+  return latest;
+}
+
+function appendWaiver(ledger: LedgerReader, binding: Binding, target: WaiverTarget, reason: string, session?: string) {
+  const { task_id, repo, branch, head, freeze_seq } = binding;
+  const now = new Date();
+  const date = String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0");
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const waiver_id = "bw-" + date + "-" + randomBytes(2).toString("hex");
+    if (listWaivers(ledger, {id: waiver_id}).length) continue;
+    appendEventInTx(ledger.db, {
+      task_id, event_type: "BASELINE_WAIVER_CREATED", actor: "agent", session_id: session,
+      repo, branch, sha: head,
+      payload: { waiver_id, repo, branch, head, freeze_seq, ...target, reason },
+    });
+    return listWaivers(ledger, {id: waiver_id})[0];
+  }
+  throw Error("Could not allocate a unique baseline waiver ID");
+}
+
+type CreateWaiver = { task: string; repo: string; sha: string; reason: string; session?: string } & (
+  | { stage: string; evidence?: never; baselineLog?: string }
+  | { evidence: string; stage?: never; baselineLog?: never }
+);
+
+export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
   const reason = redactSecrets(params.reason.trim());
   if (!reason) throw Error("A baseline waiver requires a non-empty --reason");
   const baselineLogDigest = params.baselineLog === undefined ? undefined : sha256File(resolve(params.baselineLog));
@@ -117,7 +153,13 @@ export function createWaiver(ledger: LedgerReader, params: {
     if (!snap.freeze_seq || snap.head !== params.sha) throw Error("Baseline waiver requires the frozen task's current full HEAD");
     const config = resolveInstance(ledger.workbenchRoot);
     const selection = resolveVerificationForRepo(config, snap.repo);
-    if (!selection.stages.includes(params.stage)) throw Error("Stage is not configured for " + snap.repo + ": " + params.stage);
+    if (params.evidence !== undefined) {
+      if (!selection.required_evidence.includes(params.evidence))
+        throw Error("Evidence kind is not configured for " + snap.repo + ": " + params.evidence);
+      return appendWaiver(ledger, snap, { evidence_kind: params.evidence }, reason, params.session);
+    }
+    const stageId = params.stage;
+    if (!selection.stages.includes(stageId)) throw Error("Stage is not configured for " + snap.repo + ": " + stageId);
     const policies = new Map<string, string>();
     for (const row of evidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
       const payload = JSON.parse(row.payload_json) as { status: string; meta?: FullVerificationMeta };
@@ -125,27 +167,15 @@ export function createWaiver(ledger: LedgerReader, params: {
       const environment = meta?.environment;
       if (!meta || meta.startup_failure || (environment !== "isolated" && environment !== selection.environment)) continue;
       if (!policies.has(environment)) policies.set(environment, verificationPolicy(ledger.workbenchRoot, snap.repo, snap.head, config, environment, snap.dir));
-      if (meta.policy_sha256 !== policies.get(environment) || !Array.isArray(meta.stages)) continue;
-      const stage = meta.stages.find(stage => stage?.stage === params.stage);
+      const policy = policies.get(environment)!;
+      if (meta.policy_sha256 !== policy || !Array.isArray(meta.stages)) continue;
+      const stage = meta.stages.find(stage => stage?.stage === stageId);
       if (payload.status !== "fail" || stage?.termination !== "" || !Number.isInteger(stage?.exit_code) || stage.exit_code === 0) continue;
 
-      const now = new Date();
-      const date = String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0");
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const waiver_id = "bw-" + date + "-" + randomBytes(2).toString("hex");
-        if (listWaivers(ledger, {id: waiver_id}).length) continue;
-        appendEventInTx(ledger.db, {
-          task_id: snap.task_id, event_type: "BASELINE_WAIVER_CREATED", actor: "agent", session_id: params.session,
-          repo: snap.repo, branch: snap.branch, sha: snap.head,
-          payload: {
-            waiver_id, repo: snap.repo, branch: snap.branch, head: snap.head, freeze_seq: snap.freeze_seq,
-            stage_id: params.stage, policy_sha256: meta.policy_sha256, environment, failure_seq: row.seq, reason,
-            ...(baselineLogDigest && { baseline_log_sha256: baselineLogDigest }),
-          },
-        });
-        return listWaivers(ledger, {id: waiver_id})[0];
-      }
-      throw Error("Could not allocate a unique baseline waiver ID");
+      return appendWaiver(ledger, snap, {
+        stage_id: stageId, policy_sha256: policy, environment, failure_seq: row.seq,
+        ...(baselineLogDigest && { baseline_log_sha256: baselineLogDigest }),
+      }, reason, params.session);
     }
     throw Error("No executed failed full verification stage matches the current task, HEAD, freeze and policy");
   });
@@ -163,10 +193,15 @@ export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, sessio
     if (!matches(waiver, snap)) throw Error("Baseline waiver HEAD or frozen specification changed");
     const config = resolveInstance(ledger.workbenchRoot);
     const selection = resolveVerificationForRepo(config, snap.repo);
-    const environment = waiver.environment;
-    if ((environment !== "isolated" && environment !== selection.environment) || !selection.stages.includes(waiver.stage_id) ||
-        verificationPolicy(ledger.workbenchRoot, snap.repo, snap.head, config, environment, snap.dir) !== waiver.policy_sha256)
-      throw Error("Baseline waiver verification policy changed");
+    if (waiver.evidence_kind !== undefined) {
+      if (!selection.required_evidence.includes(waiver.evidence_kind))
+        throw Error("Evidence kind is no longer configured for " + snap.repo + ": " + waiver.evidence_kind);
+    } else {
+      const environment = waiver.environment;
+      if ((environment !== "isolated" && environment !== selection.environment) || !selection.stages.includes(waiver.stage_id) ||
+          verificationPolicy(ledger.workbenchRoot, snap.repo, snap.head, config, environment, snap.dir) !== waiver.policy_sha256)
+        throw Error("Baseline waiver verification policy changed");
+    }
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id, event_type: "BASELINE_WAIVER_APPROVED", actor: "human", session_id: session,
       repo: waiver.repo, branch: waiver.branch, sha: waiver.head,

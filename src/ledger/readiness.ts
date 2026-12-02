@@ -5,7 +5,7 @@ import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
-import { listWaivers, targetedTestReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
+import { listWaivers, targetedTestReceipt, waiverForEvidence, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
 import type { TaskReader } from "./queries";
 import { deploymentStages } from "./release-inspection";
 import { checkReviewReadiness } from "./review-readiness";
@@ -28,6 +28,23 @@ export interface ReadinessParams {
   requireDeploymentCi?: boolean;
 }
 
+type EvidenceResult = { seq: number; status: "pass" | "fail" };
+const shellQuote = (value: string) => /^[A-Za-z0-9._/-]+$/.test(value)
+  ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+const shellOption = (name: string, value: string) =>
+  name + (value.startsWith("-") ? "=" : " ") + shellQuote(value);
+
+export interface RequiredEvidenceResult {
+  repo: string;
+  branch: string | null;
+  head: string;
+  kind: string;
+  status: "pass" | "missing" | "fail" | "waived";
+  receipt_seq?: number;
+  receipt_status?: EvidenceResult["status"];
+  waiver_id?: string;
+}
+
 export function requiresProductionCi(root: string, endpoint: string) {
   return endpoint === "prod" && existsSync(join(root, ".workbench/ship-policy.yaml")) &&
     loadShipPolicy(root).policy.require_ci_green_for_prod;
@@ -42,6 +59,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       hasExplicitFailure: false,
       recordedReviewRoles: [],
       baseline_waivers: [] as WaiverReceipt[],
+      required_evidence: [] as RequiredEvidenceResult[],
     };
   }
 
@@ -112,6 +130,8 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   };
   let waivers: ReturnType<typeof listWaivers> | undefined;
   let targeted: number | undefined;
+  const requiredKinds = new Set(verification ? verification.required_evidence : []);
+  const latestRequired = new Map<string, EvidenceResult>();
   const events = ledger.db
     .query(
       `SELECT seq, actor, branch, sha, event_type, payload_json FROM events
@@ -167,6 +187,11 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       };
       if (!p.kind || !p.status) continue;
       if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
+      if (requiredKinds.has(p.kind) && waiverBinding && ev.branch === waiverBinding.branch &&
+          (p.kind === "fat" ? ev.seq >= floors.fat : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
+          (p.status === "pass" || p.status === "fail")) {
+        latestRequired.set(p.kind, { seq: ev.seq, status: p.status });
+      }
       if (requireFullVerification && p.kind === "verify" && ev.actor === "tool" &&
           evidenceSource(p, ev.actor) === "tool" && ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)) {
         const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
@@ -307,6 +332,28 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   if (review.missing) missing.push(review.missing);
   hasExplicitFailure ||= review.failed;
 
+  const required_evidence: RequiredEvidenceResult[] = [];
+  for (const kind of requiredKinds) {
+    const receipt = latestRequired.get(kind);
+    const branch = waiverBinding ? waiverBinding.branch : null;
+    const waiver = receipt?.status !== "pass" && waiverBinding && specState.state === "FROZEN" &&
+      waiverForEvidence(waivers ??= listWaivers(ledger, {task: params.task_id}), waiverBinding, kind);
+    const status = waiver ? "waived" : receipt?.status ?? "missing";
+    required_evidence.push({
+      repo: params.repo, branch, head: params.head_sha, kind, status,
+      ...(receipt && { receipt_seq: receipt.seq, receipt_status: receipt.status }),
+      ...(waiver && { waiver_id: waiver.waiver_id }),
+    });
+    if (status === "missing" || status === "fail") {
+      hasExplicitFailure ||= status === "fail";
+      const gap = status === "fail" ? `Latest required evidence "${kind}" failed` : `Missing required evidence "${kind}"`;
+      const hint = branch
+        ? `; run forge ledger record ${shellQuote(params.task_id)} ${shellOption("--repo", params.repo)} ${shellOption("--branch", branch)} --sha ${shellQuote(params.head_sha)} --kind ${shellQuote(kind)} --status pass --summary '<验收结果>'`
+        : "; specify one attached branch";
+      missing.push(`${gap} for ${params.repo}@${params.head_sha}${hint}`);
+    }
+  }
+
   if (
     params.checkEndpoint &&
     (task.endpoint === "pr" || task.endpoint === "fat" || isRolloutEndpoint(task.endpoint))
@@ -334,5 +381,6 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     hasExplicitFailure,
     recordedReviewRoles: review.roles,
     baseline_waivers: missing.length === 0 && waiverBinding ? byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [] : [],
+    required_evidence,
   };
 }

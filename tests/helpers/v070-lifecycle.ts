@@ -8,6 +8,8 @@ export type CommandResult = ReturnType<ReturnType<typeof sandbox>["run"]>;
 
 interface TaskEvent {
   event_type: string;
+  task_id: string;
+  branch: string;
   seq: number;
   payload_json: string;
   repo: string;
@@ -120,13 +122,15 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
     repo.git("commit", "--allow-empty", "-m", message);
     return repo.head();
   }
-  function open(repo: Repo, id: string, endpoint = "local", attached: Repo[] = []) {
+  function open(repo: Repo, id: string, endpoint = "local", attached: Repo[] = [], beforeFreeze?: () => void) {
     ledger("open", "--id", id, "--title", id, "--session-id", "fixture-main",
       "--repo", repo.name, "--branch", repo.branch, "--worktree", repo.dir,
       "--base", repo.base, "--head", repo.head(), "--depth", "targeted", "--endpoint", endpoint);
     const attach = (other: Repo) => ledger("attach", id, "--repo", other.name, "--branch", other.branch,
       "--base", other.base, "--head", other.head(), "--worktree", other.dir);
+    const detach = (other: Repo) => ledger("detach", id, "--repo", other.name, "--branch", other.branch);
     for (const other of attached) attach(other);
+    beforeFreeze?.();
     const scope = s.privateFile(".workbench/specs/" + id + "/scope.md", "Verify and review this candidate.");
     const freeze = () => ledger("freeze", id, "--lock-tests", "contract.txt").spec.freeze_seq as number;
     freeze();
@@ -154,7 +158,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
       writeFileSync(scope, "Verify and review the revised contract.");
       return freeze();
     };
-    return {id, repo, status, events, evidence, review, verify, targeted, close, unready, amend};
+    return {id, repo, status, events, evidence, review, verify, targeted, close, unready, amend, attach, detach};
   }
   const trace = () => existsSync(stageTrace) ? readFileSync(stageTrace, "utf8").trim().split("\n") : [];
   function approve(id: string, session = "fixture-main", suffix = "") {

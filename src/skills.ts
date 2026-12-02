@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import { localPath, readRequired, relativePath } from "./shared/local-files";
 
 export const CORE_SKILLS = [
@@ -24,6 +24,9 @@ const retired: Record<string, string> = {
 const discovery = ".agents/skills";
 const metadata = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)([\s\S]*)$/;
 const separator = "\n\n## 工作台本地补充规则\n\n";
+const supplementMarker = "（含工作台本地补充规则）";
+const prependHeading = separator.trimStart();
+const prependDivider = "\n\n---\n";
 const resourceRoot = /^(references|assets|scripts)(?:\/|$)/;
 const validId = /^[a-zA-Z0-9][\w-]*$/;
 
@@ -32,7 +35,7 @@ const isCore = (id: string) => CORE_SKILLS.some(name => name === id);
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 interface SkillSource {
-  mode: "append" | "override";
+  mode: "prepend" | "append" | "override";
   source: string;
 }
 
@@ -40,6 +43,7 @@ export interface SkillCustomization extends SkillSource {
   rendered_sha256: string;
   resources: Record<string, string>;
   core_base_sha256?: string;
+  supplement_body_sha256?: string;
 }
 
 interface Skill {
@@ -69,8 +73,8 @@ export function skillSources(overrides: Record<string, unknown>, loc: string) {
     let path: unknown = value;
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const keys = Object.keys(value);
-      if (keys.length !== 1 || (keys[0] !== "append" && keys[0] !== "override"))
-        throw Error(`${field}: specify exactly one of append or override`);
+      if (keys.length !== 1 || (keys[0] !== "prepend" && keys[0] !== "append" && keys[0] !== "override"))
+        throw Error(`${field}: specify exactly one of prepend, append or override`);
       mode = keys[0];
       path = (value as Record<string, unknown>)[mode];
     }
@@ -139,9 +143,9 @@ function resources(body: string, source: string, append: boolean) {
 }
 
 function sourcePath(root: string, source: SkillSource) {
-  if (source.mode === "append" && source.source.endsWith("/"))
+  if (source.mode !== "override" && source.source.endsWith("/"))
     throw Error(`Expected a readable ordinary file: ${source.source}`);
-  return localPath(root, source.mode === "append" ? source.source : join(source.source, "SKILL.md"));
+  return localPath(root, source.mode === "override" ? join(source.source, "SKILL.md") : source.source);
 }
 
 export function readCoreSkill(kitRoot: string, id: string) {
@@ -162,7 +166,8 @@ export function planSkill(root: string, id: string, core: ReturnType<typeof read
   let item = skillItem(id, path, doc.bytes, source);
   const files = resources(item.value.body, path, false);
   let rendered = doc.bytes;
-  if (custom?.mode === "append") {
+  let supplementBodyDigest: string | undefined;
+  if (custom && custom.mode !== "override") {
     const { body, files: additions } = supplement(source);
     for (const rel of additions.keys()) {
       const collision = [...files.keys()].find(coreRel =>
@@ -170,7 +175,16 @@ export function planSkill(root: string, id: string, core: ReturnType<typeof read
       if (collision) throw Error(`Skill "${id}" resource collision at ${rel} between ${path} and ${source}`);
     }
     for (const [rel, file] of additions) files.set(rel, file);
-    rendered = Buffer.concat([rendered, Buffer.from(separator + body)]);
+    if (custom.mode === "prepend") {
+      const [, frontmatter, coreBody] = metadata.exec(doc.bytes.toString())!;
+      const header = parse(frontmatter ?? "");
+      if (!header.description.includes(supplementMarker)) header.description += supplementMarker;
+      const headerText = stringify(header, { blockQuote: false, lineWidth: 0 });
+      rendered = Buffer.from(`---\n${headerText}---\n${prependHeading}${body}${prependDivider}${coreBody}`);
+      supplementBodyDigest = digest(Buffer.from(body));
+    } else {
+      rendered = Buffer.concat([rendered, Buffer.from(separator + body)]);
+    }
     item = skillItem(id, path, rendered, source);
   }
   const customization: SkillCustomization | undefined = custom && {
@@ -178,6 +192,7 @@ export function planSkill(root: string, id: string, core: ReturnType<typeof read
     rendered_sha256: digest(rendered),
     resources: Object.fromEntries([...files].map(([rel, file]) => [rel, digest(file.bytes)])),
     core_base_sha256: digest(core.doc.bytes),
+    ...(supplementBodyDigest && { supplement_body_sha256: supplementBodyDigest }),
   };
   files.set("SKILL.md", { ...doc, bytes: rendered });
   return { item, files, customization };
@@ -218,7 +233,7 @@ export function checkSkillBinding(id: string, lock: SkillLock, custom?: SkillSou
   const legacy = lock.skill_overrides && Object.hasOwn(lock.skill_overrides, id) ? lock.skill_overrides[id] : undefined;
   const matches = entry
     ? entry.mode === custom?.mode && entry.source === custom?.source
-    : custom?.mode !== "append" && (!lock.skill_overrides && !lock.skill_customizations || legacy === custom?.source);
+    : (!custom || custom.mode === "override") && (!lock.skill_overrides && !lock.skill_customizations || legacy === custom?.source);
   if (!matches) throw Error(`extensions.skills.${id} changed since installation; run forge sync to apply it`);
   if (entry && entry.rendered_sha256 !== lock.managed_files[skillDocument(id)])
     throw Error(`skill_customizations.${id} disagrees with the installed manifest; restore the matching kit-lock.json`);
@@ -234,7 +249,12 @@ export function checkLocalSkillSource(root: string, id: string, custom: SkillSou
     files = resources(skillItem(id, path, installed, path).value.body, path, false);
   } else {
     const addition = supplement(path);
-    if (!installed.toString().endsWith(separator + addition.body)) throw changed();
+    if (custom.mode === "prepend") {
+      const locked = lock.skill_customizations?.[id] as SkillCustomization | undefined;
+      const body = skillItem(id, path, installed, path).value.body;
+      if (locked?.supplement_body_sha256 !== digest(Buffer.from(addition.body)) ||
+          !body.startsWith(prependHeading + addition.body + prependDivider)) throw changed();
+    } else if (!installed.toString().endsWith(separator + addition.body)) throw changed();
     files = addition.files;
   }
   const directory = dirname(skillDocument(id));

@@ -13,7 +13,9 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 
-**输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。全部必需验收均有通过证据后交给 ship。
+环境验收可用 `extensions.verification.required_evidence` 配置，仓级 `repos.<repo>.required_evidence` 整体覆盖全局列表。用 `forge ledger readiness "$TASK" --repo "$REPO"` 核对当前 HEAD，按输出命令登记实际结果。人工豁免用 `forge ledger waiver create --task "$TASK" --repo "$REPO" --evidence <kind> --sha "$HEAD" --reason <理由>` 登记，操作者在主会话单独发送 `批准 <bw-id>`。
+
+**输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。必需验收有通过回执或有效人工豁免后交给 ship。
 
 隔离模式按 Bun 锁安装依赖，可用 `BUN_INSTALL_CACHE_DIR` 指定缓存目录。离线安装使用 `forge verify --isolated --offline` 并提供已预热的缓存。只有 npm、pnpm 或 Yarn 锁文件的项目可配置 `worktree` 并预先安装依赖。私有验证适配器的可执行程序和可识别的解释器入口脚本参与策略摘要。将配置、模块及其他固定输入列入动作的 `inputs`。通过参数传入由程序写入的输出路径。
 

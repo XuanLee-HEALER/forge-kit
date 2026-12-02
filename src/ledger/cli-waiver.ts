@@ -5,11 +5,12 @@ import type { LedgerReader } from "./types";
 
 const usage = `Usage:
   forge ledger waiver create --task <id> --repo <repo> --stage <stage> --sha <head> --reason <text> [--baseline-log <path>]
+  forge ledger waiver create --task <id> --repo <repo> --evidence <configured-kind> --sha <head> --reason <text>
   forge ledger waiver list [--task <id>]
   forge ledger waiver revoke <id>
 
 Approve in the main session with one standalone message: 批准 <waiver_id>
-Run the targeted test on the same HEAD and freeze:
+For a stage waiver, run the targeted test on the same HEAD and freeze:
   forge verify --task <id> --repo <repo> --kind test -- <command>
 Check the runner output for the intended tests. Even a zero-test run can pass the verification checks.
 Run the configured stages again to capture every required stage:
@@ -31,14 +32,15 @@ export function waiverCli(ledger: LedgerReader, args: string[]) {
       args: rest,
       options: {
         task: {type: "string"}, repo: {type: "string"}, stage: {type: "string"}, sha: {type: "string"},
-        reason: {type: "string"}, "baseline-log": {type: "string"},
+        reason: {type: "string"}, evidence: {type: "string"}, "baseline-log": {type: "string"},
       },
     });
-    const {task, repo, stage, sha, reason} = values;
-    if (!task || !repo || !stage || !sha || !reason) throw Error(usage);
-    console.log(JSON.stringify(createWaiver(ledger, {
-      task, repo, stage, sha, reason, baselineLog: values["baseline-log"], session: lifecycleSession(),
-    }), null, 2));
+    const {task, repo, stage, evidence, sha, reason, "baseline-log": baselineLog} = values;
+    if (!task || !repo || !sha || !reason || (stage === undefined) === (evidence === undefined)) throw Error(usage);
+    const common = {task, repo, sha, reason, session: lifecycleSession()};
+    if (stage) console.log(JSON.stringify(createWaiver(ledger, {...common, stage, baselineLog}), null, 2));
+    else if (evidence && baselineLog === undefined) console.log(JSON.stringify(createWaiver(ledger, {...common, evidence}), null, 2));
+    else throw Error(usage);
   } else if (verb === "list") {
     const {values} = parseArgs({args: rest, options: {task: {type: "string"}}});
     console.log(JSON.stringify(listWaivers(ledger, {task: values.task}), null, 2));

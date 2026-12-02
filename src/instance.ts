@@ -26,6 +26,22 @@ function strings(v: unknown, field: string): string[] {
   if (!Array.isArray(v) || !v.length) throw Error(`${field} must be a nonempty array`);
   return v.map((s, i) => str(s, `${field}[${i}]`));
 }
+const instanceId = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const reservedEvidence = new Set([
+  "commit", "verify", "lint", "test", "build", "hurl", "review", "review_selection", "pr", "prod", "note",
+]);
+function requiredEvidence(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) throw Error(path + " must be an array of evidence kinds");
+  const seen = new Set<string>();
+  return value.map((kind: unknown, index) => {
+    const entry = `${path}[${index}]`;
+    if (typeof kind !== "string" || !instanceId.test(kind)) throw Error(entry + " must be a valid evidence kind ID");
+    if (reservedEvidence.has(kind)) throw Error(`${entry}: reserved evidence kind "${kind}"`);
+    if (seen.has(kind)) throw Error(`${entry}: duplicate evidence kind "${kind}"`);
+    seen.add(kind);
+    return kind;
+  });
+}
 function known(v: Record<string, unknown>, keys: string[], path: string) {
   for (const key of Object.keys(v))
     if (!keys.includes(key)) throw Error(`Unknown field ${path}.${key}; use ${keys.join(", ")}`);
@@ -63,6 +79,7 @@ export type VerificationEnvironment = "worktree" | "isolated";
 interface VerificationSelection {
   environment: VerificationEnvironment;
   stages: string[];
+  required_evidence: string[];
 }
 interface VerificationSettings extends VerificationSelection {
   timeout_ms: number;
@@ -76,6 +93,7 @@ export function resolveVerificationForRepo(config: { verification: Effective<Ver
   return {
     environment: override?.environment ?? global.environment ?? "worktree",
     stages: override?.stages ?? global.stages ?? [],
+    required_evidence: override?.required_evidence ?? global.required_evidence ?? [],
   };
 }
 
@@ -192,7 +210,7 @@ export function resolveInstanceSettings(root: string) {
   function values<T>(name: string, decode: (v: unknown, id: string) => T) {
     const map = new Map<string, Effective<T>>();
     for (const [id, v] of Object.entries(section(name))) {
-      if (!/^[a-zA-Z0-9][\w-]*$/.test(id)) throw Error(`Invalid ID ${loc}.${name}.${id}`);
+      if (!instanceId.test(id)) throw Error(`Invalid ID ${loc}.${name}.${id}`);
       map.set(id, { kind: name.slice(0, -1), id, value: decode(v, id), source: file });
     }
     return map;
@@ -253,7 +271,7 @@ export function resolveInstanceSettings(root: string) {
     return value;
   }
   const verificationPath = loc + ".verification";
-  known(v, ["environment", "stages", "timeout_ms", "failure_log_retention_days", "repos"], verificationPath);
+  known(v, ["environment", "stages", "required_evidence", "timeout_ms", "failure_log_retention_days", "repos"], verificationPath);
   known(d, ["endpoint", "stages"], loc + ".delivery");
   function verificationEnvironment(value: unknown, path: string): VerificationEnvironment {
     if (value !== "worktree" && value !== "isolated") throw Error(path + " must be worktree or isolated");
@@ -268,11 +286,12 @@ export function resolveInstanceSettings(root: string) {
     if (originalKeys.has(repo)) throw Error(path + " and " + verificationPath + ".repos." + originalKeys.get(repo) + " refer to the same repository " + repo);
     originalKeys.set(repo, key);
     const settings = record(value, path);
-    known(settings, ["environment", "stages"], path);
-    if (!Object.keys(settings).length) throw Error(path + " must configure environment or stages");
+    known(settings, ["environment", "stages", "required_evidence"], path);
+    if (!Object.keys(settings).length) throw Error(path + " must configure environment, stages or required_evidence");
     overridesByRepo[repo] = {
       ...(Object.hasOwn(settings, "environment") && { environment: verificationEnvironment(settings.environment, path + ".environment") }),
       ...(Object.hasOwn(settings, "stages") && { stages: stageRefs(strings(settings.stages, path + ".stages"), path + ".stages", "verification") }),
+      ...(Object.hasOwn(settings, "required_evidence") && { required_evidence: requiredEvidence(settings.required_evidence, path + ".required_evidence") }),
     };
   }
   const verification: Effective<VerificationSettings> = {
@@ -285,6 +304,7 @@ export function resolveInstanceSettings(root: string) {
       environment: verificationEnvironment(v.environment === undefined ? "worktree" : v.environment, verificationPath + ".environment"),
       stages: v.stages === undefined || (Array.isArray(v.stages) && !v.stages.length)
         ? [] : stageRefs(strings(v.stages, verificationPath + ".stages"), verificationPath + ".stages", "verification"),
+      required_evidence: v.required_evidence === undefined ? [] : requiredEvidence(v.required_evidence, verificationPath + ".required_evidence"),
       repos: overridesByRepo,
     },
   };

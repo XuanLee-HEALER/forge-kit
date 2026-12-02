@@ -41,6 +41,7 @@ Commands:
   decide      <task_id> --key <k> --summary <text> [--supersedes <seq>]
   blocker   <task_id> <open|close> --id <bid> --summary <text>
   record    <task_id> --kind <prod|verify|deploy|smoke|manual|note> --status <pass|fail|fallback|info> --summary <text> [--repo <r> --branch <b> --sha <sha> --meta <json>]
+  record    <task_id> --repo <r> --branch <b> --sha <full-head> --kind <configured-evidence> --status <pass|fail> --summary <text>
   reviews <task_id>
   pr-sync <task_id> --repo <repo> [--pr <number-or-url>] [--branch <branch>]
   review-record <task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]

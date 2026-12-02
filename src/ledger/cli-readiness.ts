@@ -3,7 +3,7 @@ import { canonicalRepoPath } from "../config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { currentTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";
-import { checkReadiness, requiresProductionCi } from "./readiness";
+import { checkReadiness, requiresProductionCi, type RequiredEvidenceResult } from "./readiness";
 import { getSpecState } from "./spec";
 
 export function readinessCli(ledger: TaskReader, args: string[]) {
@@ -22,6 +22,7 @@ export function readinessCli(ledger: TaskReader, args: string[]) {
     const missing: string[] = [];
     const bindings: {repo: string; branch: string; head: string}[] = [];
     const baseline_waivers: WaiverReceipt[] = [];
+    const required_evidence: RequiredEvidenceResult[] = [];
     if (!task) missing.push("Task not found: " + task_id);
     else if (task.status !== "OPEN") missing.push("Delivery readiness requires an OPEN task. Current status is " + task.status);
     else {
@@ -40,12 +41,13 @@ export function readinessCli(ledger: TaskReader, args: string[]) {
           bindings.push({repo, branch, head});
           missing.push(...check.missing.map(message => label + " · " + message));
           baseline_waivers.push(...check.baseline_waivers);
+          required_evidence.push(...check.required_evidence);
         } catch (error) {
           missing.push(label + " · " + (error instanceof Error ? error.message : String(error)));
         }
       }
     }
-    return {task_id, endpoint, freeze_seq, ready: missing.length === 0, missing, bindings, baseline_waivers};
+    return {task_id, endpoint, freeze_seq, ready: missing.length === 0, missing, bindings, baseline_waivers, required_evidence};
   }).deferred();
   if (values.json) console.log(JSON.stringify(report, null, 2));
   else {
@@ -54,6 +56,9 @@ export function readinessCli(ledger: TaskReader, args: string[]) {
     for (const binding of report.bindings) console.log(binding.repo + ":" + binding.branch + " @ " + binding.head);
     for (const waiver of report.baseline_waivers)
       console.log(waiver.waiver_id + " · " + waiver.stage_id + " · " + waiver.repo + " @ " + waiver.head);
+    for (const evidence of report.required_evidence)
+      if (evidence.waiver_id)
+        console.log(evidence.waiver_id + " · " + evidence.kind + " · " + evidence.repo + ":" + evidence.branch + " @ " + evidence.head);
     for (const gap of report.missing) console.log("- " + gap);
   }
   if (!report.ready) process.exitCode = 1;

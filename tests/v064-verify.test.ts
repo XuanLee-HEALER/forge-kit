@@ -135,7 +135,7 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
     f.configure();
     const defaults = resolveInstance(f.s.work);
     for (const repo of [".", "service"])
-      expect(resolveVerificationForRepo(defaults, repo)).toEqual({environment: "worktree", stages: []});
+      expect(resolveVerificationForRepo(defaults, repo)).toEqual({environment: "worktree", stages: [], required_evidence: []});
     const root = f.open(".", "root");
     const service = f.open("service", "service");
     f.configure({actions: f.actions, stages: f.stages,

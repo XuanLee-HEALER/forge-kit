@@ -812,7 +812,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(missingLint.ready).toBe(false);
       expect(missingLint.missing.join(" ")).toContain("static check (lint)");
 
-      ledger.recordEvidence({ task_id: "20261123-cycle", repo: "api-svc", sha: api.head, source: "manual",
+      const firstFat = ledger.recordEvidence({ task_id: "20261123-cycle", repo: "api-svc", sha: api.head, source: "manual",
         kind: "fat", status: "pass", summary: "deployment accepted" });
       // Record static lint -> now ready=true (pure Hurl without unit tests works cleanly!)
       ledger.recordEvidence({
@@ -887,6 +887,17 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         repo: "api-svc",
         sha: api.head,
       });
+      expect(firstFat.seq).toBeLessThan(refrozen.spec.evidence_floor_seq.fat);
+      const staleFat = ledger.checkPushReadiness({
+        task_id: "20261123-cycle",
+        repo: "api-svc",
+        head_sha: api.head,
+        checkEndpoint: true,
+      });
+      expect(staleFat.ready).toBe(false);
+      expect(staleFat.missing).toHaveLength(1);
+      expect(staleFat.missing[0]).toMatch(/endpoint "fat" requires recorded fat delivery evidence/i);
+
       ledger.recordEvidence({ task_id: "20261123-cycle", repo: "api-svc", sha: api.head, source: "manual",
         kind: "fat", status: "pass", summary: "deployment accepted" });
       const readyAfter = ledger.checkPushReadiness({

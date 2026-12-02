@@ -1,7 +1,12 @@
 import { parseArgs } from "node:util";
+import { canonicalRepoPath } from "../config";
+import { isOid } from "../git";
+import { resolveVerificationForRepo } from "../instance";
+import { installedInstance } from "../workflow-config";
 import { syncPr } from "./delivery-tools";
 import { recordReview } from "./review-record";
 import type { Ledger } from "./store";
+import { withImmediateTx } from "./transactions";
 import { evidenceSource, reviewFactKind } from "./types";
 
 export const evidenceCommands = {
@@ -111,20 +116,32 @@ export const evidenceCommands = {
     if (!task_id || !values.kind || !values.summary) {
       throw new Error("Usage: forge ledger record <task_id> --kind <k> --status <s> --summary <text>");
     }
-    const manualKinds = ["prod", "verify", "deploy", "smoke", "manual", "note"] as const;
-    const kind = manualKinds.find(kind => kind === values.kind);
-    if (!kind) throw new Error("forge ledger record accepts manual attestations only; run the actual verification tool for executable evidence. Register native review reports with forge ledger review-record.");
+    const {kind, summary, branch, sha} = values;
+    const manualKinds = ["prod", "verify", "deploy", "smoke", "manual", "note"];
     const parsedMeta = values.meta ? JSON.parse(values.meta) : {};
-    const ev = ledger.recordEvidence({
+    const params = {
       task_id,
       kind,
-      source: "manual",
+      source: "manual" as const,
       status: values.status as "pass" | "fail" | "fallback" | "info",
-      summary: values.summary,
+      summary,
       repo: values.repo,
-      branch: values.branch,
-      sha: values.sha,
+      branch,
+      sha,
       meta: Object.keys(parsedMeta).length > 0 ? parsedMeta : undefined,
+    };
+    const ev = manualKinds.includes(kind) ? ledger.recordEvidence(params) : withImmediateTx(ledger.db, () => {
+      const root = ledger.workbenchRoot;
+      const repo = values.repo && canonicalRepoPath(root, values.repo);
+      const config = repo && installedInstance(root);
+      if (!config || !repo || !resolveVerificationForRepo(config, repo).required_evidence.includes(kind))
+        throw Error("forge ledger record accepts manual attestations only; use --repo for a configured evidence kind. Run the actual verification tool for executable evidence. Register native review reports with forge ledger review-record.");
+      if (!branch || !ledger.getTaskRepos(task_id).some(row => row.repo === repo && row.branch === branch))
+        throw Error("Configured evidence requires the task's attached --repo and --branch");
+      if (!sha || !isOid(sha)) throw Error("Configured evidence requires a full commit SHA in --sha");
+      if (values.status !== "pass" && values.status !== "fail") throw Error("Configured evidence requires --status pass or fail");
+      if (!summary.trim()) throw Error("Configured evidence requires a nonempty --summary");
+      return ledger.recordEvidence({...params, repo});
     });
     console.log(JSON.stringify(ev, null, 2));
   },
