@@ -449,6 +449,7 @@ function alignRequests(samples: Sample[], note: Note) {
     if (!anchor || !nextEvent || !sample.explicitTurn || !nextEvent.explicitTurn || sample.turn !== nextEvent.turn ||
         !sample.threadTotal || !sample.total || !nextEvent.total || !comparable(sample.last, nextEvent.last) ||
         !compatible(nextEvent)) return undefined;
+    if (neighbors(nextEvent).some(peer => peer && !peers.has(peer) && mirrorEvidence(peer, nextEvent))) return undefined;
     const advance = difference(nextEvent.total, anchor.event.total!);
     const threadAdvance = difference(sample.total, anchor.native.total!);
     return threadAdvance && coreFields.every(key => threadAdvance[key] !== null) && comparable(advance, nextEvent.last) ?

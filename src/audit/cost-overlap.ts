@@ -5,56 +5,108 @@ import { roles, stages, sumUsage, usageBuckets } from "./usage";
 type Entry = NonNullable<ReadSummary["usage_entries"]>[number];
 type SharedWindow = { session: string; a: ReadSummary; b: ReadSummary; start: number; end: number };
 
+function spansWindow(first: Entry, second: Entry, { start, end }: SharedWindow) {
+  const a = Date.parse(first.ts ?? ""), b = Date.parse(second.ts ?? "");
+  return Math.max(a, b) >= start && Math.min(a, b) <= end;
+}
+
 function sharedMirrorKeys(windows: SharedWindow[], unknownTasks: Set<string>) {
-  const aliases = new Map<Entry, string>();
-  const differing = windows.flatMap(({ session, a, b, start, end }) => {
-    const keysInWindow = (summary: ReadSummary) => new Map(summary.usage_entries!
-      .filter((entry): entry is Entry & { key: string } => {
-        const at = Date.parse(entry.ts ?? "");
-        return entry.key !== null && entry.session_id === session && at >= start && at <= end;
-      }).map(entry => [entry.key, entry]));
-    const left = keysInWindow(a), right = keysInWindow(b);
-    for (const key of left.keys()) if (right.delete(key)) left.delete(key);
-    return left.size && right.size ? [{ session, a, b, left, right }] : [];
+  const aliases = new Map<string, { current: string; ts: string }>();
+  const identity = (entry: Entry) => {
+    const alias = entry.key ? aliases.get(entry.key) : undefined;
+    return alias?.ts === entry.ts ? alias.current : entry.key;
+  };
+  const entriesBySummary = new Map<ReadSummary, Map<string, Map<string, Entry>>>();
+  function keysFor(summary: ReadSummary, session: string) {
+    let sessions = entriesBySummary.get(summary);
+    if (!sessions) {
+      sessions = new Map();
+      entriesBySummary.set(summary, sessions);
+      for (const entry of summary.usage_entries!) {
+        if (!entry.key || !entry.session_id) continue;
+        let entries = sessions.get(entry.session_id);
+        if (!entries) {
+          entries = new Map();
+          sessions.set(entry.session_id, entries);
+        }
+        entries.set(entry.key, entry);
+      }
+    }
+    return sessions.get(session) ?? new Map<string, Entry>();
+  }
+
+  const differing = windows.flatMap(window => {
+    const left = keysFor(window.a, window.session), right = keysFor(window.b, window.session);
+    if (![...left.keys()].some(key => !right.has(key)) || ![...right.keys()].some(key => !left.has(key))) return [];
+    return [{ window, left, right }];
   });
-  if (!differing.length) return aliases;
-  const sources = readMirrorIdentities(new Set(differing.map(window => window.session)));
-  for (const { session, a, b, left, right } of differing) {
-    const source = sources.get(session);
-    const reconciled = new Set<Entry>();
-    for (const mirror of source?.mirrors ?? []) {
+  if (!differing.length) return identity;
+
+  const sources = readMirrorIdentities(new Set(differing.map(({ window }) => window.session)));
+  const unresolved = new Set<string>();
+  for (const { window, left, right } of differing) {
+    const { session, a, b } = window;
+    for (const mirror of sources.get(session)?.mirrors ?? []) {
       const completeAt = Date.parse(mirror.completeTs);
       const full = (summary: ReadSummary, entry?: Entry) =>
         entry?.ts === mirror.nativeTs && Date.parse(summary.captured_at) >= completeAt;
       function reconcile(earlier: ReadSummary, later: ReadSummary, oldEntries: Map<string, Entry>, newEntries: Map<string, Entry>) {
         const current = newEntries.get(mirror.current);
-        if (!current || !full(later, current)) return;
-        const legacy = mirror.legacy && oldEntries.get(mirror.legacy);
-        if (legacy && full(earlier, legacy)) {
-          aliases.set(legacy, mirror.current);
-          reconciled.add(legacy);
-          reconciled.add(current);
+        if (!current || !full(later, current) || oldEntries.has(mirror.current)) return;
+        const legacy = mirror.legacy ? oldEntries.get(mirror.legacy) : undefined;
+        if (mirror.legacy && legacy && full(earlier, legacy) && spansWindow(legacy, current, window)) {
+          aliases.set(mirror.legacy, { current: mirror.current, ts: mirror.nativeTs });
           return;
         }
-        const first = mirror.first && oldEntries.get(mirror.first);
-        if (first && first.ts === mirror.firstTs && Date.parse(earlier.captured_at) <= Date.parse(later.captured_at)) {
-          unknownTasks.add(earlier.task_id);
-          unknownTasks.add(later.task_id);
+        const first = mirror.first ? oldEntries.get(mirror.first) : undefined;
+        if (first && first.ts === mirror.firstTs && spansWindow(first, current, window) &&
+            Date.parse(earlier.captured_at) <= Date.parse(later.captured_at)) {
+          unresolved.add(earlier.task_id);
+          unresolved.add(later.task_id);
         }
       }
       reconcile(a, b, left, right);
       reconcile(b, a, right, left);
     }
-    const remaining = [left, right].map(entries => [...entries].filter(([, entry]) => !reconciled.has(entry)));
-    // Raw replay can prove that both archives observed separate increments.
-    // The capture time cannot show which exporter records had been written.
-    if (remaining.every(entries => entries.length) && remaining.some(entries =>
-      entries.some(([key, entry]) => source?.observed.get(key) !== entry.ts))) {
+  }
+
+  for (const task of unresolved) unknownTasks.add(task);
+  for (const { window, left, right } of differing) {
+    const { session, a, b } = window;
+    const source = sources.get(session);
+    const leftKeys = new Set([...left.values()].map(identity));
+    const rightKeys = new Set([...right.values()].map(identity));
+    const leftOnly = [...left].filter(([, entry]) => !rightKeys.has(identity(entry)));
+    const rightOnly = [...right].filter(([, entry]) => !leftKeys.has(identity(entry)));
+
+    // Time proximity limits the missing-evidence diagnostic when playback
+    // cannot confirm two distinct requests. Only raw identities can merge keys.
+    const closeEnough = 1_000;
+    const bySecond = new Map<number, { all: Entry[]; unobserved: Entry[] }>();
+    for (const [key, entry] of rightOnly) {
+      const at = Date.parse(entry.ts ?? "");
+      if (!(at > window.start - closeEnough && at < window.end + closeEnough)) continue;
+      const second = Math.floor(at / closeEnough);
+      const bucket = bySecond.get(second) ?? { all: [], unobserved: [] };
+      bucket.all.push(entry);
+      if (source?.observed.get(key) !== entry.ts) bucket.unobserved.push(entry);
+      bySecond.set(second, bucket);
+    }
+    if (leftOnly.some(([key, first]) => {
+      const at = Date.parse(first.ts ?? "");
+      const second = Math.floor(at / closeEnough);
+      const candidates = source?.observed.get(key) === first.ts ? "unobserved" : "all";
+      return [second - 1, second, second + 1].some(bucket => bySecond.get(bucket)?.[candidates].some(other =>
+        Math.abs(at - Date.parse(other.ts ?? "")) < closeEnough && spansWindow(first, other, window) &&
+        (!first.model || !other.model || first.model === other.model) &&
+        (["input_tokens", "output_tokens", "total_tokens"] as const).every(field =>
+          first.usage[field] === null || other.usage[field] === null || first.usage[field] === other.usage[field])));
+    })) {
       unknownTasks.add(a.task_id);
       unknownTasks.add(b.task_id);
     }
   }
-  return aliases;
+  return identity;
 }
 
 // Two archives may observe the same request. Only the cross-task totals use
@@ -109,7 +161,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
   type Measurement = { entry: Entry; tasks: Set<string>; usageConflict: boolean; roleConflict: boolean; stageConflict: boolean };
   const seen = new Map<string, Measurement>();
   const unknownTasks = new Set<string>();
-  const aliases = sharedMirrorKeys(sharedWindows, unknownTasks);
+  const mirrorKey = sharedMirrorKeys(sharedWindows, unknownTasks);
   const result: ReadSummary[] = [];
   for (const summary of summaries) {
     const sessions = overlaps.get(summary);
@@ -126,7 +178,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
           unknownTasks.add(peer.task_id);
         }
       }
-      const key = aliases.get(entry) ?? entry.key;
+      const key = mirrorKey(entry);
       const previous = key && seen.get(key);
       if (previous) {
         previous.tasks.add(summary.task_id);
