@@ -1,99 +1,75 @@
 import { BinCmdOperator as Bin, RedirOperator as Redir, type Stmt } from "sh-syntax/sync";
-import { callWords, redirectEnd, shellSource, shellWord, statementSource, type ShellWord, type ShellToken } from "./shell-words";
+import { callWords, projectShell, redirectEnd, shellWord, statementSource, type ShellWord, type ShellToken } from "./shell-words";
+
+// Each leaf carries the input edge from its enclosing pipeline.
+function* leaves(stmts: Stmt[], piped = false): Generator<{stmt: Stmt; piped: boolean}> {
+  for (const stmt of stmts) {
+    const cmd = stmt.cmd;
+    if (cmd?.type === "BinaryCmd" && cmd.x && cmd.y) {
+      yield* leaves([cmd.x], piped);
+      yield* leaves([cmd.y], cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll);
+    } else yield {stmt, piped};
+    piped = false;
+  }
+}
 
 export function splitShellSegments(cmd: string, pipedInputs?: Set<number>): string[] {
-  try {
-    const source = shellSource(cmd);
-    const segments: string[] = [];
-    function collect(stmt: Stmt) {
-      if (stmt.cmd?.type === "BinaryCmd" && stmt.cmd.x && stmt.cmd.y) {
-        collect(stmt.cmd.x);
-        if (stmt.cmd.op === Bin.Pipe || stmt.cmd.op === Bin.PipeAll) pipedInputs?.add(segments.length);
-        collect(stmt.cmd.y);
-      } else segments.push(statementSource(stmt, source));
-    }
-    source.ast.stmts.forEach(collect);
-    return segments;
-  } catch {
-    return [];
-  }
+  return projectShell(cmd, [], source => Array.from(leaves(source.ast.stmts), ({stmt, piped}, index) => {
+    if (piped) pipedInputs?.add(index);
+    return statementSource(stmt, source);
+  }));
 }
 
 export function splitShellTokensWithMeta(segment: string): ShellToken[] | null {
-  try {
-    const source = shellSource(segment);
-    const [stmt] = source.ast.stmts;
+  return projectShell(segment, null, source => {
+    const [stmt, extra] = source.ast.stmts;
     if (!stmt) return [];
-    if (source.ast.stmts.length !== 1 || (stmt.cmd && stmt.cmd.type !== "CallExpr")) return null;
-    const tokens = stmt.cmd?.type === "CallExpr"
-      ? callWords(stmt.cmd, source) : [];
+    if (extra || stmt.cmd && stmt.cmd.type !== "CallExpr") return null;
+    const words = stmt.cmd ? callWords(stmt.cmd, source) : [];
     for (const redir of stmt.redirs) {
-      const word = redir.word && shellWord(redir.word, source);
-      const encoded = source.text.slice(source.offset(redir.start), source.offset(word?.start ?? redir.end));
-      const operator: ShellWord = {value: encoded.trimEnd(), start: redir.start, end: redir.end, isEnvAssign: false};
-      if (!word) tokens.push(operator);
-      else if (/[ \t\n]$/.test(encoded)) tokens.push(operator, word);
-      else tokens.push({...operator, value: operator.value + word.value, ...(word.hasExpansion && {hasExpansion: true})});
+      const target = redir.word && shellWord(redir.word, source);
+      const raw = source.text.slice(source.offset(redir.start), source.offset(target?.start ?? redir.end));
+      const operator = {start: redir.start, end: redir.end, value: raw.trimEnd(), isEnvAssign: false};
+      if (!target) words.push(operator);
+      else if (raw !== operator.value) words.push(operator, target);
+      else words.push({...target, start: redir.start, value: raw + target.value});
     }
-    tokens.sort((a, b) => a.start - b.start);
-    const meta = tokens.map(({value, isEnvAssign, hasExpansion}) => ({value, isEnvAssign, ...(hasExpansion && {hasExpansion})}));
-    if (stmt.negated) meta.unshift({value: "!", isEnvAssign: false});
-    return meta;
-  } catch {
-    return null;
-  }
+    const tokens: ShellToken[] = words.sort((a, b) => a.start - b.start)
+      .map(({value, isEnvAssign, hasExpansion}) => ({value, isEnvAssign, ...(hasExpansion && {hasExpansion})}));
+    if (stmt.negated) tokens.unshift({value: "!", isEnvAssign: false});
+    return tokens;
+  });
 }
 
-export function splitShellTokens(segment: string): string[] | null {
+export function splitShellTokens(segment: string) {
   return splitShellTokensWithMeta(segment)?.map(token => token.value) ?? null;
 }
 
-export function hasUnquotedRedirect(cmd: string, char: "<" | ">"): boolean {
-  try {
-    const source = shellSource(cmd);
-    return splitTop(source.ast.stmts).some(stmt => stmt.redirs.some(redir =>
-      source.text.slice(source.offset(redir.opPos.offset), source.offset(redir.word?.start ?? redir.end)).includes(char)));
-  } catch {
-    return false;
-  }
+export function hasUnquotedRedirect(cmd: string, char: "<" | ">") {
+  return projectShell(cmd, false, source => Array.from(leaves(source.ast.stmts)).some(({stmt}) => stmt.redirs.some(redir =>
+    cmd.slice(source.offset(redir.opPos.offset), source.offset(redir.word?.start ?? redir.end)).includes(char))));
 }
 
-function splitTop(stmts: Stmt[]): Stmt[] {
-  return stmts.flatMap(stmt => stmt.cmd?.type === "BinaryCmd" && stmt.cmd.x && stmt.cmd.y
-    ? splitTop([stmt.cmd.x, stmt.cmd.y]) : [stmt]);
-}
-
-export function stripUnquotedShellRedirections(seg: string, outputPaths?: string[]): string {
-  try {
-    const source = shellSource(seg);
-    const redirs = splitTop(source.ast.stmts).flatMap(stmt => stmt.redirs);
-    const ranges: {start: number; end: number}[] = [];
-    for (const redir of redirs) {
-      ranges.push({start: redir.start, end: redirectEnd(redir)});
-      if (redir.hdoc) ranges.push(redir.hdoc);
+export function stripUnquotedShellRedirections(cmd: string, outputPaths?: string[]) {
+  return projectShell(cmd, cmd, source => {
+    const ranges = Array.from(leaves(source.ast.stmts)).flatMap(({stmt}) => stmt.redirs.flatMap(redir => {
       if (outputPaths && redir.word && isFileOutput(redir.op)) outputPaths.push(shellWord(redir.word, source).value);
+      return [{start: redir.start, end: redirectEnd(redir)}, ...(redir.hdoc ? [redir.hdoc] : [])];
+    }));
+    let end = 0, text = "";
+    for (const range of ranges.sort((a, b) => a.start - b.start)) {
+      text += cmd.slice(source.offset(end), source.offset(range.start));
+      end = Math.max(end, range.end);
     }
-    ranges.sort((a, b) => a.start - b.start);
-    let from = 0;
-    let result = "";
-    for (const {start, end} of ranges) {
-      if (from < start) result += source.text.slice(source.offset(from), source.offset(start));
-      from = Math.max(from, end);
-    }
-    return (result + source.text.slice(source.offset(from))).trim();
-  } catch {
-    return seg;
-  }
+    return (text + cmd.slice(source.offset(end))).trim();
+  });
 }
 
-export function isFileOutput(op: number): boolean {
-  return op !== Redir.RdrIn && op !== Redir.DplIn && op !== Redir.DplOut &&
-    op !== Redir.Hdoc && op !== Redir.DashHdoc && op !== Redir.WordHdoc;
-}
+const inputOps: ReadonlySet<number> = new Set([Redir.RdrIn, Redir.DplIn, Redir.DplOut, Redir.Hdoc, Redir.DashHdoc, Redir.WordHdoc]);
+export const isFileOutput = (op: number) => !inputOps.has(op);
 
 export function evidenceShellCalls(cmd: string): {raw: string; words: ShellWord[]; redirected: boolean}[] | null {
-  try {
-    const source = shellSource(cmd);
+  return projectShell(cmd, null, source => {
     const header = /^[ \t]*set[ \t]+(?:-e|-eu|-euo[ \t]+pipefail|-o[ \t]+errexit)[ \t]*(?:\r?\n|&&|;)[ \t]*/.exec(cmd)?.[0];
     const start = header?.length ?? 0;
     const calls: {raw: string; words: ShellWord[]; redirected: boolean}[] = [];
@@ -124,7 +100,5 @@ export function evidenceShellCalls(cmd: string): {raw: string; words: ShellWord[
     const lengths = source.ast.stmts.map(collect).filter(Boolean);
     if (lengths.length > 1 && (!head || lengths.some(length => length !== 1))) return null;
     return calls;
-  } catch {
-    return null;
-  }
+  });
 }

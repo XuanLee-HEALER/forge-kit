@@ -64,147 +64,26 @@ export function parseGhRepoSpec(
   return null;
 }
 
-/**
- * Token-aware HTTP write / ClickHouse HTTP detection for curl, wget, and HTTPie.
- * Handles short attached flags (`-XPOST`, `-dfoo`, `-d@file`, `-Tfile`, `-Ffile=@x`),
- * all `--data*` variants (`--data-ascii`, `--data-binary`, `--data-raw`, `--data-urlencode`),
- * `--json`, `--request`, `--form`, `--upload-file`, wget `--post-*`/`--body-*`/`--method`,
- * and ClickHouse HTTP `:8123` / `query=`.
- */
-const GH_PR_CREATE_SHORT_VALUE_FLAGS = new Set([
-  "R",
-  "H",
-  "B",
-  "a",
-  "b",
-  "F",
-  "l",
-  "m",
-  "p",
-  "r",
-  "t",
-  "T",
-]);
+// pflag accepts joined short flags and optional "=value" for booleans.
+const valueFlags = new Set(["repo", "head", "base", "assignee", "attach", "body", "body-file",
+  "label", "milestone", "project", "recover", "reviewer", "template", "title"]);
+const boolFlags = new Set(["draft", "dry-run", "editor", "fill", "fill-first", "fill-verbose",
+  "no-maintainer-edit", "web", "help"]);
+const aliases: Record<string, string> = {R: "repo", H: "head", B: "base", a: "assignee", b: "body",
+  F: "body-file", l: "label", m: "milestone", p: "project", r: "reviewer", t: "title", T: "template",
+  d: "draft", e: "editor", f: "fill", w: "web"};
 
-const GH_PR_CREATE_SHORT_BOOL_FLAGS = new Set(["d", "e", "f", "w"]);
-
-const GH_PR_CREATE_LONG_VALUE_FLAGS = new Set([
-  "--repo",
-  "--head",
-  "--base",
-  "--assignee",
-  "--attach",
-  "--body",
-  "--body-file",
-  "--label",
-  "--milestone",
-  "--project",
-  "--recover",
-  "--reviewer",
-  "--template",
-  "--title",
-]);
-
-const GH_PR_CREATE_LONG_BOOL_FLAGS = new Set([
-  "--draft",
-  "--dry-run",
-  "--editor",
-  "--fill",
-  "--fill-first",
-  "--fill-verbose",
-  "--no-maintainer-edit",
-  "--web",
-  "--help",
-]);
-
-// Exact Go strconv.ParseBool spellings (case-sensitive, no whitespace trimming; used by spf13/pflag in gh CLI)
-const PFLAG_BOOL_TRUE_VALUES = new Set(["1", "t", "T", "true", "True", "TRUE"]);
-
-const PFLAG_BOOL_FALSE_VALUES = new Set(["0", "f", "F", "false", "False", "FALSE"]);
-
-function parsePflagBool(rawVal: string): boolean | "invalid" {
-  if (PFLAG_BOOL_TRUE_VALUES.has(rawVal)) return true;
-  if (PFLAG_BOOL_FALSE_VALUES.has(rawVal)) return false;
-  return "invalid";
-}
-
-const GH_PR_CREATE_CSV_LONG_FLAGS = new Set([
-  "--assignee",
-  "--label",
-  "--project",
-  "--reviewer",
-]);
-
-const GH_PR_CREATE_CSV_SHORT_FLAGS = new Set(["a", "l", "p", "r"]);
-
-/**
- * Exact Go `encoding/csv` single-record (`Reader.Read()`) validator matching spf13/pflag `readAsCSV`
- * used by StringSlice flags (`--assignee`, `--label`, `--project`, `--reviewer`).
- * - Empty string `""` short-circuits in pflag and is valid.
- * - Leading blank lines (`\n` / `\r\n`) are skipped; if nothing remains, `csv.Reader.Read()` returns EOF (invalid).
- * - Unquoted `\n` or `\r\n` terminates record 1 immediately (trailing lines are ignored by pflag's single Read()).
- * - Quoted fields require closing `"` followed by `,`, `\n`, `\r\n`, or EOF.
- */
+// Go's CSV StringSlice reads one record, skips blank lines, and drops a final CR.
 function isValidPflagCsvSlice(raw: string): boolean {
-  if (raw.length === 0) return true;
-  // Go encoding/csv readLine() drops a single trailing `\r` right before EOF (dropCR)
-  const input = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-  let i = 0;
-  // Skip leading empty lines (`\n` or `\r\n`) as Go encoding/csv does
-  while (i < input.length) {
-    if (input[i] === "\n") {
-      i++;
-    } else if (input[i] === "\r" && input[i + 1] === "\n") {
-      i += 2;
-    } else {
-      break;
-    }
+  if (!raw) return true;
+  const text = raw.replace(/\r$/, "").replace(/^(?:\r?\n)+/, "");
+  if (!text) return false;
+  const field = /(?:"(?:[^"]|"")*"|[^",\n]*)(,|\r?\n|$)/y;
+  for (;;) {
+    const match = field.exec(text);
+    if (!match) return false;
+    if (match[1] !== ",") return true;
   }
-  if (i >= input.length) return false; // EOF on newline/CR-only input
-
-  let atFieldStart = true;
-  let inQuotes = false;
-  for (; i < input.length; i++) {
-    const ch = input[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (input[i + 1] === '"') {
-          i++; // Escaped quote
-        } else if (
-          i + 1 === input.length ||
-          input[i + 1] === "\n" ||
-          (input[i + 1] === "\r" && input[i + 2] === "\n")
-        ) {
-          return true; // Record 1 ended cleanly at EOF / LF / CRLF
-        } else if (input[i + 1] === ",") {
-          inQuotes = false;
-          atFieldStart = true;
-          i++;
-        } else {
-          return false; // Extraneous character after closing quote
-        }
-      }
-      continue;
-    }
-
-    if (ch === "\n" || (ch === "\r" && input[i + 1] === "\n")) {
-      return true; // Unquoted LF / CRLF terminates record 1
-    }
-    if (atFieldStart) {
-      if (ch === '"') {
-        inQuotes = true;
-        atFieldStart = false;
-      } else if (ch === ",") {
-        atFieldStart = true;
-      } else {
-        atFieldStart = false;
-      }
-    } else {
-      if (ch === '"') return false; // Bare quote in unquoted field
-      if (ch === ",") atFieldStart = true;
-    }
-  }
-  return !inQuotes;
 }
 
 export interface ParsedGhPrCreateArgs {
@@ -217,138 +96,48 @@ export interface ParsedGhPrCreateArgs {
   head: string | null;
 }
 
-/**
- * Unified, single-pass pflag-accurate parser for `gh pr create` (and alias `gh pr new`) arguments.
- * Covers ALL value and boolean flags from `gh pr create --help`:
- * - Exact Go strconv.ParseBool validation on every boolean flag (`--draft`, `--dry-run`, `--web`, `--help`, etc.)
- * - Exact Go encoding/csv validation on StringSlice flags (`--assignee`, `--label`, `--project`, `--reviewer`)
- * - Immediate `parseError = true` on invalid bool/CSV values, unknown flags, missing flag values, or unexpected positionals
- * - Immediate `help = true` on short `-h` (matching gh CLI help interceptor precedence over `--help=f`)
- * - Last-write-wins for valid repeated flags (`--help --help=f`, `--head a --head b`, `--repo a --repo b`)
- */
 export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
-  const out: ParsedGhPrCreateArgs = {
-    parseError: false,
-    help: false,
-    dryRun: false,
-    web: false,
-    hasAttach: false,
-    repo: null,
-    head: null,
-  };
-  let shortHelpSeen = false;
-  let stopFlags = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const t = args[i];
-    if (!stopFlags && t === "--") {
-      stopFlags = true;
-      continue;
+  const out: ParsedGhPrCreateArgs = {parseError: false, help: false, dryRun: false,
+    web: false, hasAttach: false, repo: null, head: null};
+  let shortHelp = false;
+  function assign(name: string, value?: string) {
+    if (valueFlags.has(name)) {
+      if (value === undefined || /^(?:assignee|label|project|reviewer)$/.test(name) && !isValidPflagCsvSlice(value))
+        out.parseError = true;
+      else if (name === "repo" || name === "head") out[name] = value;
+      else if (name === "attach") out.hasAttach = true;
+      return;
     }
-    if (stopFlags || !t.startsWith("-") || t === "-") {
-      // `gh pr create` accepts zero positional arguments
+    if (!boolFlags.has(name) || value !== undefined && !/^(?:1|0|[tTfF]|true|True|TRUE|false|False|FALSE)$/.test(value)) {
       out.parseError = true;
-      continue;
+      return;
     }
-
-    if (t.startsWith("--")) {
-      const eqIdx = t.indexOf("=");
-      const name = eqIdx === -1 ? t : t.slice(0, eqIdx);
-      const eqVal = eqIdx === -1 ? null : t.slice(eqIdx + 1);
-
-      if (GH_PR_CREATE_LONG_VALUE_FLAGS.has(name)) {
-        let val: string;
-        if (eqVal !== null) {
-          val = eqVal;
-        } else if (i + 1 < args.length) {
-          val = args[++i];
-        } else {
-          out.parseError = true;
-          continue;
-        }
-        if (GH_PR_CREATE_CSV_LONG_FLAGS.has(name) && !isValidPflagCsvSlice(val)) {
-          out.parseError = true;
-          continue;
-        }
-        if (name === "--repo") out.repo = val;
-        else if (name === "--head") out.head = val;
-        else if (name === "--attach") out.hasAttach = true;
-        continue;
-      }
-
-      if (GH_PR_CREATE_LONG_BOOL_FLAGS.has(name)) {
-        let bVal: boolean;
-        if (eqVal !== null) {
-          const parsed = parsePflagBool(eqVal);
-          if (parsed === "invalid") {
-            out.parseError = true;
-            continue;
-          }
-          bVal = parsed;
-        } else {
-          bVal = true;
-        }
-        if (name === "--help" && !shortHelpSeen) out.help = bVal;
-        else if (name === "--dry-run") out.dryRun = bVal;
-        else if (name === "--web") out.web = bVal;
-        continue;
-      }
-
-      // Unknown long flag (including `--version`, etc.)
-      out.parseError = true;
-      continue;
-    }
-
-    // Single-dash short flag cluster (e.g. `-d`, `-dHtopic`, `-w=F`, `-h=f`, `-dh=false`, `-t --help`)
-    for (let k = 1; k < t.length; k++) {
-      const ch = t[k];
-      if (ch === "h") {
-        // gh CLI intercepts `-h` unconditionally as help (even `-h=f` or followed by `--help=f`)
-        shortHelpSeen = true;
-        out.help = true;
-        if (t[k + 1] === "=") break;
-        continue;
-      }
-      if (GH_PR_CREATE_SHORT_VALUE_FLAGS.has(ch)) {
-        let val: string;
-        if (k < t.length - 1) {
-          const rest = t.slice(k + 1);
-          val = rest.startsWith("=") ? rest.slice(1) : rest;
-        } else if (i + 1 < args.length) {
-          val = args[++i];
-        } else {
-          out.parseError = true;
-          break;
-        }
-        if (GH_PR_CREATE_CSV_SHORT_FLAGS.has(ch) && !isValidPflagCsvSlice(val)) {
-          out.parseError = true;
-          break;
-        }
-        if (ch === "R") out.repo = val;
-        else if (ch === "H") out.head = val;
-        break;
-      }
-      if (GH_PR_CREATE_SHORT_BOOL_FLAGS.has(ch)) {
-        let bVal: boolean;
-        if (t[k + 1] === "=") {
-          const parsed = parsePflagBool(t.slice(k + 2));
-          if (parsed === "invalid") {
-            out.parseError = true;
-            break;
-          }
-          bVal = parsed;
-          if (ch === "w") out.web = bVal;
-          break;
-        }
-        if (ch === "w") out.web = true;
-        continue;
-      }
-      // Unknown short flag
-      out.parseError = true;
-      break;
-    }
+    const enabled = value === undefined || /^(?:1|[tT]|true|True|TRUE)$/.test(value);
+    if (name === "help") out.help = shortHelp || enabled;
+    if (name === "web") out.web = enabled;
+    if (name === "dry-run") out.dryRun = enabled;
   }
-
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") { if (i + 1 < args.length) out.parseError = true; break; }
+    if (arg.startsWith("--")) {
+      const [, name, attached] = /^--([^=]*)(?:=([\s\S]*))?$/.exec(arg)!;
+      assign(name, attached ?? (valueFlags.has(name) ? args[++i] : undefined));
+    } else if (arg.startsWith("-") && arg.length > 1) {
+      for (let j = 1; j < arg.length; j++) {
+        const key = arg[j];
+        if (key === "h") { shortHelp = out.help = true; if (arg[j + 1] === "=") break; continue; }
+        const name = aliases[key];
+        if (!name) { out.parseError = true; break; }
+        if (valueFlags.has(name)) {
+          assign(name, j + 1 < arg.length ? arg.slice(j + 1).replace(/^=/, "") : args[++i]);
+          break;
+        }
+        if (arg[j + 1] === "=") { assign(name, arg.slice(j + 2)); break; }
+        assign(name);
+      }
+    } else out.parseError = true;
+  }
   return out;
 }
 

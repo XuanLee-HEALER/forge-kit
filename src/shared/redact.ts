@@ -2,277 +2,207 @@
 // use the same matcher after the CLI has been bundled into a single file.
 function createRedaction() {
   type Sink = (text: string) => void;
-  const blockSize = 4096;
 
   const secretKey = "secret|token|password|passwd|api[-_]?key|authorization|credential|access[-_]?key|private[-_]?key|passphrase|auth[-_]?header";
   const environmentName = "PGPASSWORD|MYSQL_PWD|REDISCLI_AUTH";
-  const keyMarker = new RegExp(secretKey, "i");
-  const environmentStart = new RegExp(environmentName + "|" + secretKey, "i");
-  const specialEnvironmentKey = new RegExp(environmentName.replaceAll("_", ""), "i");
-  const environmentKey = /^[a-z_][a-z0-9_]*$/i;
+  const keyMarker = new RegExp(secretKey + "|" + environmentName.replaceAll("_", ""), "i");
 
   function sensitiveKey(key: string): boolean {
-    const compact = key.replace(/[-_. \t]/g, "");
-    return keyMarker.test(compact) || specialEnvironmentKey.test(compact);
+    return keyMarker.test(key.replace(/[-_. \t]/g, ""));
   }
 
   const optionName = "--(?:password|passwd|passphrase|token|secret|api[-_]key|authorization|credentials?|" +
     "(?:auth|access|bearer|refresh|oauth|id)[-_]token|client[-_]secret|access[-_]key(?:[-_]id)?|private[-_]key)";
   const optionKey = new RegExp("^" + optionName + "$", "i");
-  const optionStart = new RegExp(optionName + "(?==|[ \t])", "i");
 
-  const token = /(?:gh[pousr]_[a-zA-Z0-9_]{16}|github_pat_[a-zA-Z0-9_]{16}|(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}|AIza[a-zA-Z0-9_-]{35}|(?:LTAI|AKID)[a-zA-Z0-9]{12}|sk-[a-zA-Z0-9_-]{16}|xox[bpars]-[a-zA-Z0-9-]{10})/;
-  const tokenEnd = /[^a-zA-Z0-9_-]/;
-  const uriScheme = "[a-z][a-z0-9+.-]{0,47}:";
-  const uri = new RegExp(uriScheme + "//", "i");
-  const nestedUri = new RegExp(uriScheme + "$", "i");
-  const uriEnd = /[ \t-\r/?#"<>]/;
-  const pem = /-----BEGIN ((?:[A-Z0-9][A-Z0-9 -]{0,47} )?PRIVATE KEY|PGP PRIVATE KEY BLOCK|(?:[A-Z0-9][A-Z0-9 -]{0,47} )?CERTIFICATE)-----/;
-  const textSpace = /^\s+/;
-  // Match complete UTF-8 whitespace sequences and Latin-1 NBSP without
-  // decoding or re-encoding the ordinary bytes passed to the log.
-  const byteSpace = /^(?:[ \t-\r\xa0]+|\xc2\xa0|\xe1\x9a\x80|\xe2(?:\x80[\x80-\x8a\xa8\xa9\xaf]|\x81\x9f)|\xe3\x80\x80|\xef\xbb\xbf)/;
+  const env = String.raw`(?<!\w)((?=[A-Za-z_])\w*(?:${secretKey}|${environmentName})\w*)=`;
+  const flag = "(" + optionName + "(?:=|[ \t]+))";
+  const shellPart = String.raw`(?:[^ \t-\r'"$\\]|\\[\s\S]|\$(?!')|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$'(?:\\[\s\S]|[^'\\])*')`;
+  const openQuote = String.raw`(?:"(?:\\[\s\S]|[^"\\])*\\?|'[^']*|\$'(?:\\[\s\S]|[^'\\])*\\?|\\)`;
+  const value = "(" + shellPart + "*(?:" + openQuote + "$)?)";
+  const fields = new RegExp(flag + value + "|" + env + value, "gi");
+  const pendingField = new RegExp("(?:" + flag + "|" + env + ")" + shellPart + "*" + openQuote + "$", "i");
+  const scheme = "[a-z][a-z0-9+.-]{0,47}:";
+  const uri = new RegExp("(" + scheme + "//)" + String.raw`[^ \t-\r/?#"<>]+@`, "gi");
+  const nestedScheme = new RegExp(scheme + "$", "i");
+  const jwt = /eyJ[A-Za-z0-9_-]{4,}\.(?:[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]|[A-Za-z0-9_-]{10})[A-Za-z0-9._-]*/g;
+  const token = /\b(?:gh[pousr]_[A-Za-z0-9_]{16}|github_pat_[A-Za-z0-9_]{16}|(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|(?:LTAI|AKID)[A-Za-z0-9]{12}|sk-[A-Za-z0-9_-]{16}|xox[bpars]-[A-Za-z0-9-]{10})[A-Za-z0-9_-]*/g;
+  const pem = /-----BEGIN ((?:[A-Z0-9][A-Z0-9 -]{0,47} )?(?:PRIVATE KEY|CERTIFICATE)|PGP PRIVATE KEY BLOCK)-----/;
+  const whitespaceBytes = String.raw`[ \t-\r\xa0]|\xc2\xa0|\xe1\x9a\x80|\xe2(?:\x80[\x80-\x8a\xa8\xa9\xaf]|\x81\x9f)|\xe3\x80\x80|\xef\xbb\xbf`;
+  const uriBoundary = /[ \t-\r/?#"<>]/, jwtBoundary = /[^A-Za-z0-9._-]/;
+  const tokenBoundary = /[^A-Za-z0-9_-]/, authBoundary = /[^A-Za-z0-9._~+/=-]/;
+  const longCandidate = new RegExp("(?<uri>" + scheme + "//)|(?<jwt>eyJ[A-Za-z0-9_-]{4})", "gi");
+  const limit = 65536, blockSize = 4096, tailSize = 96;
 
-  class Input {
-    text = "";
-    eof = false;
-    word = false;
-    validKeyStart = true;
-
-    *ensure(size: number): Generator<void, void, string | undefined> {
-      while (!this.eof && this.text.length < size) {
-        const chunk = yield;
-        if (chunk === undefined) this.eof = true;
-        else this.text += chunk;
+  // A shell word larger than the record cap needs only its closing quote
+  // and pending escape across chunks. Its value has already been masked.
+  function shellEnd() {
+    let quote = "", escaped = false;
+    return (text: string) => {
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (escaped) { escaped = false; continue; }
+        if (quote === "$") {
+          quote = char === "'" ? "ansi" : "";
+          if (quote) continue;
+        }
+        if (char === "\\" && quote !== "'") escaped = true;
+        else if (quote && char === (quote === "ansi" ? "'" : quote)) quote = "";
+        else if (!quote && /['"$]/.test(char)) quote = char;
+        else if (!quote && /[ \t-\r]/.test(char)) return i;
       }
-    }
-
-    take(size: number, write?: Sink) {
-      if (size <= 0) return;
-      const part = this.text.slice(0, size);
-      if (write) write(part);
-      let start = part.length;
-      while (start && /\w/.test(part[start - 1])) start--;
-      if (start || !this.word) this.validKeyStart = !/[0-9]/.test(part.charAt(start));
-      this.word = start < part.length;
-      this.text = this.text.slice(size);
-    }
-
-    *until(stop: RegExp, write?: Sink) {
-      for (;;) {
-        yield* this.ensure(1);
-        if (!this.text) return;
-        const end = this.text.search(stop);
-        this.take(end < 0 ? this.text.length : end, write);
-        if (end >= 0) return;
-      }
-    }
-  }
-
-  // An authority or JWT can remain ambiguous across many chunks. Stop
-  // retaining it at 64 KiB and mask it if no safe boundary was established.
-  class Candidate {
-    private text = "";
-    private oversized = false;
-    tail = "";
-    add = (part: string) => {
-      this.tail = (this.tail + part.slice(-49)).slice(-49);
-      if (this.oversized) return;
-      if (this.text.length + part.length > 65536) {
-        this.oversized = true;
-        this.text = "";
-      } else this.text += part;
+      return -1;
     };
-
-    release(write: Sink, trim = 0) {
-      write(this.oversized ? "***" : this.text.slice(0, this.text.length - trim));
-    }
-
-    redactAuthority(write: Sink, trim = 0) {
-      const source = this.oversized ? this.tail : this.text;
-      const authority = source.slice(0, source.length - trim);
-      const separator = authority.lastIndexOf("@");
-      if (separator < 0) return false;
-      if (separator > 0 || this.oversized) write("***");
-      write(authority.slice(separator));
-      return true;
-    }
-  }
-
-  type Rule = (input: Input, match: RegExpExecArray, write: Sink) => Generator<void, void, string | undefined>;
-
-  function filter(start: RegExp, lookahead: number, rule: Rule, write: Sink) {
-    const input = new Input();
-    function* process(): Generator<void, void, string | undefined> {
-      for (;;) {
-        yield* input.ensure(1);
-        if (!input.text) return;
-        // The introducers cannot contain a newline. Release complete records
-        // immediately and retain a short suffix for split introducers.
-        const limit = input.eof ? input.text.length :
-          Math.max(input.text.lastIndexOf("\n") + 1, input.text.length - lookahead);
-        const match = start.exec(input.text);
-        if (match && match.index < limit) {
-          input.take(match.index, write);
-          yield* rule(input, match, write);
-        } else if (limit > 0) input.take(limit, write);
-        else yield* input.ensure(input.text.length + 1);
-      }
-    }
-    const parser = process();
-    parser.next();
-    return (chunk?: string) => { parser.next(chunk); };
-  }
-
-  function* value(input: Input, write: Sink) {
-    yield* input.ensure(1);
-    if (!input.text || /^[ \t-\r]/.test(input.text)) return;
-    write("***");
-    let quote: "" | "'" | '"' | "ansi" = "";
-    for (;;) {
-      const stop = quote === "'" ? /'/ : quote === '"' ? /["\\]/ : quote === "ansi" ? /['\\]/ : /[ \t-\r'"$\\]/;
-      yield* input.until(stop);
-      if (!input.text || !quote && /^[ \t-\r]/.test(input.text)) return;
-      const char = input.text[0];
-      if (char === "\\") {
-        yield* input.ensure(2);
-        input.take(Math.min(input.text.length, 2));
-      } else if (char === "$") {
-        yield* input.ensure(2);
-        if (input.text[1] === "'") {
-          quote = "ansi";
-          input.take(2);
-        } else input.take(1);
-      } else {
-        quote = quote ? "" : char as "'" | '"';
-        input.take(1);
-      }
-    }
   }
 
   function secretRedactor(write: Sink, latin1 = false) {
-    const stages: ReturnType<typeof filter>[] = [];
-    let pending: string[] = [];
-    let sink: Sink = data => { if (data) pending.push(data); };
-
-    function prepend(start: RegExp, lookahead: number, rule: Rule) {
-      const stage = filter(start, lookahead, rule, sink);
-      stages.unshift(stage);
-      sink = stage;
+    const space = latin1 ? "(?:" + whitespaceBytes + ")" : "\\s";
+    const header = "(?:Bearer|Authorization:" + space + "*Basic)";
+    const auth = new RegExp("(" + header + space + "+)[A-Za-z0-9._~+/=-]+", "gi");
+    const headerPrefix = "(" + header + "|Authorization:)" + space + "*";
+    const pendingHeader = new RegExp(headerPrefix +
+      (latin1 ? "[\\xc2\\xe1\\xe2\\xe3\\xef]?[\\x80-\\xbf]?$" : "$"), "i");
+    const leadingSpace = new RegExp("^" + space + "+"), leadingHeader = new RegExp("^" + headerPrefix, "i");
+    let record = "", wakeAt = blockSize;
+    let waitingHeader: "basic" | "space" | "token" | undefined;
+    let spill: { end: (text: string) => number; uri: boolean } | undefined;
+    function clippedSpill(prefix: string, end: RegExp | ((text: string) => number), uri = false) {
+      write(prefix + "***");
+      spill = {end: end instanceof RegExp ? text => text.search(end) : end, uri};
     }
 
-    prepend(token, 40, function*(input, match, send) {
-      if (input.word) {
-        input.take(match[0].length, send);
-        return;
-      }
-      send(match[0].startsWith("sk-") ? "sk-***" : "***");
-      yield* input.until(tokenEnd);
-    });
-    prepend(/eyJ[A-Za-z0-9_-]{4}/, 7, function*(input, _match, send) {
-      const header = new Candidate();
-      yield* input.until(tokenEnd, header.add);
-      yield* input.ensure(12);
-      if (!/^\.(?:[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]|[A-Za-z0-9_-]{10})/.test(input.text)) {
-        // A two-part header and payload can still be longer than the pending
-        // block. Ten payload characters suffice to identify that form.
-        header.release(send);
-        return;
-      }
-      send("***");
-      yield* input.until(/[^A-Za-z0-9._-]/);
-    });
-    prepend(uri, 50, function*(input, match, send) {
-      input.take(match[0].length, send);
-      const authority = new Candidate();
-      yield* input.until(uriEnd, authority.add);
-      if (input.text.startsWith("/")) yield* input.ensure(2);
-      const nested = input.text.startsWith("//") && nestedUri.exec(authority.tail);
-      const trim = nested ? nested[0].length : 0;
-      if (!authority.redactAuthority(send, trim)) authority.release(send, trim);
-      if (nested) input.text = nested[0] + input.text;
-    });
-    prepend(environmentStart, 16, function*(input, match, send) {
-      const allowed = input.validKeyStart;
-      if (!allowed) {
-        input.take(match[0].length, send);
-        return;
-      }
-      // Only identifiers can be environment names. Other spellings of these
-      // keywords are for structured fields and options.
-      if (match[0].includes("-")) {
-        input.take(match[0].length, send);
-        return;
-      }
-      input.take(match[0].length, send);
-      yield* input.until(/[^\w]/, send);
-      if (!input.text.startsWith("=")) return;
-      input.take(1, send);
-      yield* value(input, send);
-    });
-    prepend(optionStart, 35, function*(input, match, send) {
-      input.take(match[0].length, send);
-      if (input.text.startsWith("=")) input.take(1, send);
-      else yield* input.until(/[^ \t]/, send);
-      yield* value(input, send);
-    });
-    prepend(/Bearer|Authorization:/i, 14, function*(input, match, send) {
-      const bearer = match[0].length === 6;
-      input.take(match[0].length, send);
-      const whitespace = latin1 ? byteSpace : textSpace;
-      function* space() {
-        let separated = false;
-        for (;;) {
-          yield* input.ensure(latin1 ? 3 : 1);
-          const found = whitespace.exec(input.text);
-          if (!found) return separated;
-          input.take(found[0].length, send);
-          separated = true;
-        }
-      }
-      const separated = yield* space();
-      if (!bearer) {
-        yield* input.ensure(5);
-        if (!/^Basic(?=[^\w]|$)/i.test(input.text)) return;
-        input.take(5, send);
-      }
-      if ((bearer ? separated : yield* space()) && /^[A-Za-z0-9._~+/=-]/.test(input.text)) {
-        send("***");
-        yield* input.until(/[^A-Za-z0-9._~+/=-]/);
-      }
-    });
-    prepend(pem, 84, function*(input, match, send) {
-      input.take(match[0].length);
-      send("[redacted PEM]");
-      const end = "-----END " + match[1] + "-----";
-      for (;;) {
-        yield* input.ensure(end.length);
-        const position = input.text.indexOf(end);
-        if (position >= 0) {
-          input.take(position + end.length);
-          return;
-        }
-        if (input.eof) {
-          input.take(input.text.length);
-          return;
-        }
-        input.take(input.text.length - end.length + 1);
-      }
-    });
-
-    function flush() {
-      if (pending.length) write(pending.join(""));
-      pending = [];
+    function mask(text: string) {
+      return text.replace(auth, "$1***")
+        .replace(fields, (match, option, optionValue, key, envValue) => optionValue || envValue ? (option ?? key + "=") + "***" : match)
+        .replace(uri, "$1***@")
+        .replace(jwt, "***")
+        .replace(token, match => match.startsWith("sk-") ? "sk-***" : "***");
     }
+
+    function process(done: boolean) {
+      while (record) {
+        if (waitingHeader) {
+          const separator = leadingSpace.exec(record)?.[0];
+          if (separator) {
+            write(separator);
+            record = record.slice(separator.length);
+            if (waitingHeader === "space") waitingHeader = "token";
+            continue;
+          }
+          if (!done && record.length < (waitingHeader === "basic" ? 6 : latin1 ? 3 : 1)) return;
+          if (waitingHeader === "basic" && /^Basic\b/i.test(record)) {
+            write(record.slice(0, 5));
+            record = record.slice(5);
+            waitingHeader = "space";
+            continue;
+          }
+          if (waitingHeader === "token" && !authBoundary.test(record[0])) clippedSpill("", authBoundary);
+          waitingHeader = undefined;
+        }
+        if (spill) {
+          const index = spill.end(record);
+          const authority = index < 0 ? record : record.slice(0, index);
+          if (index < 0) {
+            record = !done && spill.uri ? authority.slice(-tailSize) : "";
+            return;
+          }
+          const rest = record.slice(index);
+          if (spill.uri && !done && rest === "/") return;
+          const nested = spill.uri && rest.startsWith("//") ? nestedScheme.exec(authority)?.[0] ?? "" : "";
+          const at = spill.uri ? authority.lastIndexOf("@") : -1;
+          if (at >= 0) write(mask(authority.slice(at, authority.length - nested.length)));
+          record = nested + rest;
+          spill = undefined;
+          continue;
+        }
+        const newline = done ? record.length : record.lastIndexOf("\n") + 1;
+        const ready = record.slice(0, newline);
+        if (newline && (done || !(pendingHeader.test(ready) || pendingField.test(ready)))) {
+          write(mask(ready));
+          record = record.slice(newline);
+          continue;
+        }
+        if (record.length <= blockSize) return;
+
+        // Release confirmed ordinary data promptly even when an incomplete
+        // record remains unbroken. Only pending credentials use the cap.
+        const danglingHeader = pendingHeader.exec(record);
+        let cut = Math.min(record.length - tailSize, danglingHeader?.index ?? Infinity);
+        const incomplete = [...record.matchAll(longCandidate)].find(match => {
+          const right = record.slice(match.index + match[0].length);
+          const end = right.search(match.groups!.uri ? uriBoundary : jwtBoundary);
+          return end < 0 || match.index + match[0].length + end > cut;
+        });
+        if (incomplete) cut = Math.min(cut, incomplete.index);
+        for (const pattern of [fields, auth, uri, jwt, token])
+          for (const match of record.matchAll(pattern))
+            if (match.index + match[0].length > cut) cut = Math.min(cut, match.index);
+
+        const prefix = mask(record.slice(0, cut));
+        record = record.slice(cut);
+        if (record.length <= limit) {
+          if (!cut) return;
+          write(prefix);
+          continue;
+        }
+        if (danglingHeader?.index === cut) {
+          const confirmed = leadingHeader.exec(record)!;
+          write(prefix + confirmed[0]);
+          record = record.slice(confirmed[0].length);
+          waitingHeader = confirmed[1].toLowerCase() === "authorization:" ? "basic" : "token";
+          continue;
+        }
+        const field = fields.exec(record), bareToken = token.exec(record), header = auth.exec(record);
+        fields.lastIndex = token.lastIndex = auth.lastIndex = 0;
+        if (incomplete?.index === cut) {
+          const isUri = !!incomplete.groups!.uri;
+          record = record.slice(incomplete[0].length);
+          clippedSpill(prefix + (isUri ? incomplete[0] : ""), isUri ? uriBoundary : jwtBoundary, isUri);
+        } else if (bareToken?.index === 0) {
+          clippedSpill(prefix + (record.startsWith("sk-") ? "sk-" : ""), tokenBoundary);
+        } else if (header?.index === 0 || field?.index === 0) {
+          const label = header?.index === 0 ? header[1] : field![1] || field![3] + "=";
+          record = record.slice(label.length);
+          clippedSpill(prefix + label, header?.index === 0 ? authBoundary : shellEnd());
+        } else clippedSpill(prefix, /(?!)never/);
+      }
+    }
+
+    let pending = "", pemEnd = "";
+    function append(chunk: string, done = false) {
+      pending += chunk;
+      while (pending) {
+        if (pemEnd) {
+          const end = pending.indexOf(pemEnd);
+          pending = end >= 0 ? pending.slice(end + pemEnd.length) : done ? "" : pending.slice(-tailSize);
+          if (end < 0) return;
+          pemEnd = "";
+        } else {
+          const begin = pem.exec(pending);
+          const cut = begin?.index ?? (done ? pending.length : Math.max(pending.lastIndexOf("\n") + 1, pending.length - tailSize));
+          if (cut > 0 || begin) {
+            const block = pending.slice(0, cut) + (begin ? "[redacted PEM]" : "");
+            record += block;
+            if (waitingHeader || spill || record.length >= wakeAt || record.length < blockSize && block.includes("\n")) {
+              process(false);
+              wakeAt = Math.min(limit, record.length + blockSize);
+            }
+          }
+          pending = pending.slice(Math.max(0, cut + (begin?.[0].length ?? 0)));
+          if (!begin) return;
+          pemEnd = "-----END " + begin[1] + "-----";
+        }
+      }
+    }
+
     return {
       write(chunk: string) {
-        // Each rule searches only a bounded suffix after consuming a match.
-        for (let offset = 0; offset < chunk.length; offset += blockSize) {
-          sink(chunk.slice(offset, offset + blockSize));
-          flush();
-        }
+        for (let offset = 0; offset < chunk.length; offset += blockSize) append(chunk.slice(offset, offset + blockSize));
       },
-      finish() { for (const stage of stages) stage(); flush(); },
+      finish() {
+        append("", true);
+        process(true);
+      },
     };
   }
 
@@ -289,7 +219,7 @@ function createRedaction() {
       if (index > 0 && optionKey.test(argv[index - 1])) return "***";
       const end = arg.indexOf("=");
       const key = arg.slice(0, end);
-      if (end >= 0 && (optionKey.test(key) || environmentKey.test(key) && sensitiveKey(key))) return key + "=***";
+      if (end >= 0 && (optionKey.test(key) || /^[a-z_][a-z0-9_]*$/i.test(key) && sensitiveKey(key))) return key + "=***";
       return redactSecrets(arg);
     });
   }

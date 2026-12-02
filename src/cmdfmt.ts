@@ -10,27 +10,12 @@ export function summarizeCommand(
   const redacted = redactSecrets(cmd).trim();
   const root = workbenchRoot ?? findWorkbenchRoot();
   const cfg = loadWorkbenchConfig(root);
-  const envs = loadDbEnvironments(root);
 
-  let envLabel = "";
-  for (const [name, entry] of Object.entries(envs)) {
-    if (entry.host && entry.host !== "localhost" && cmd.includes(entry.host)) {
-      envLabel = `${name} DB`;
-      break;
-    }
-  }
-  if (!envLabel) {
-    for (const h of cfg.guard.prod_db_hosts) {
-      if (h && cmd.includes(h)) {
-        envLabel = "prod DB";
-        break;
-      }
-    }
-  }
-
-  let action = "";
-  let target = "";
-
+  const environment = Object.entries(loadDbEnvironments(root)).find(([, entry]) =>
+    entry.host && entry.host !== "localhost" && cmd.includes(entry.host));
+  const production = cfg.guard.prod_db_hosts.some(host => host && cmd.includes(host));
+  let envLabel = environment ? environment[0] + " DB" : production ? "prod DB" : "";
+  let action = "", target = "";
   let sql: NonNullable<ReturnType<typeof sqlClientInput>>[] = [];
   try {
     sql = inspectShell(cmd, process.cwd()).flatMap(call => sqlClientInput(call) ?? []);
@@ -74,11 +59,7 @@ export async function runCmdFmtCli(): Promise<void> {
     };
     const cmd = data.tool_input?.command ?? data.tool_input?.cmd ?? "";
     const summary = summarizeCommand(cmd);
-    if (oneline) {
-      console.log([summary.env, summary.action].filter(Boolean).join(" · "));
-    } else {
-      console.log(JSON.stringify(summary));
-    }
+    console.log(oneline ? [summary.env, summary.action].filter(Boolean).join(" · ") : JSON.stringify(summary));
   } catch {
     console.log(redactSecrets(raw));
   }

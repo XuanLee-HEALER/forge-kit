@@ -11,6 +11,10 @@ export function shellSource(text: string) {
 
 export type ShellSource = ReturnType<typeof shellSource>;
 
+export function projectShell<T>(text: string, fallback: T, project: (source: ShellSource) => T): T {
+  try { return project(shellSource(text)); } catch { return fallback; }
+}
+
 export interface ShellToken {
   value: string;
   isEnvAssign: boolean;
@@ -23,7 +27,9 @@ export interface ShellWord extends ShellToken {
   pathnameExpansion?: true;
 }
 
-export function shellWord(node: Word, source: ShellSource, context: "word" | "heredoc" = "word"): ShellWord {
+export function shellWord(node: Word, source: ShellSource, context: "word" | "heredoc" | "literal" = "word"): ShellWord {
+  const span = {start: node.start, end: node.end, isEnvAssign: false};
+  if (context === "literal") return {...span, value: node.parts.map(p => p.type === "Lit" ? p.value : source.source(p)).join("")};
   let dynamic = context === "word" &&
     node.parts.some(part => part.type === "Lit" && part.value.includes("{")) && splitBraces(node).changed;
   let glob = false;
@@ -39,10 +45,7 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
         (_, char: string) => char === "\n" ? "" : char,
       );
     }
-    if (part.type === "SglQuoted") {
-      if (!part.dollar) return part.value;
-      return decodeAnsiC(part.value);
-    }
+    if (part.type === "SglQuoted") return part.dollar ? decodeAnsiC(part.value) : part.value;
     if (part.type === "DblQuoted") {
       if (part.dollar) dynamic = true;
       return part.parts.map(child => partValue(child, "double")).join("");
@@ -51,7 +54,7 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
     return source.source(part);
   }
   const value = node.parts.map(part => partValue(part, context === "heredoc" ? "heredoc" : "unquoted")).join("");
-  return {value, start: node.start, end: node.end, isEnvAssign: false,
+  return {...span, value,
     ...(dynamic || glob ? {hasExpansion: true} : {}), ...(!dynamic && glob ? {pathnameExpansion: true} : {})};
 }
 
@@ -80,16 +83,12 @@ export function callWords(cmd: CallExpr, source: ShellSource): ShellWord[] {
 
 export function tokenizeSimpleShellCommand(raw: string): string[] | null {
   if (/[\r\n]/.test(raw)) return null;
-  try {
-    const source = shellSource(raw);
-    if (!source.ast.stmts.length) return [];
-    const [stmt] = source.ast.stmts;
-    if (source.ast.stmts.length !== 1 || stmt.redirs.length || stmt.negated ||
+  return projectShell(raw, null, source => {
+    const [stmt, extra] = source.ast.stmts;
+    if (!stmt) return [];
+    if (extra || stmt.cmd?.type !== "CallExpr" || stmt.redirs.length || stmt.negated ||
         stmt.background || stmt.coprocess || stmt.semicolon.line) return null;
-    if (stmt.cmd?.type !== "CallExpr") return null;
     const words = callWords(stmt.cmd, source);
     return words.some(word => word.hasExpansion) ? null : words.map(word => word.value);
-  } catch {
-    return null;
-  }
+  });
 }

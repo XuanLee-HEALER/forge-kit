@@ -8,109 +8,35 @@ import { canonicalizeOsPath } from "./path";
  * each non-empty operand is resolved physically via `realpathSync.native` against the preceding physical directory
  * (preserving `..` across symlinks). When `strict` is true, returns `null` if any `-C` directory cannot be resolved.
  */
-export function resolveGitDirFlags(
-  baseCwd: string | null,
-  flags: string[],
-  strict = false,
-): string | null {
-  if (!baseCwd) {
-    const absolute = flags.findLastIndex(isAbsolute);
-    if (absolute < 0) return null;
-    return resolveGitDirFlags("/", flags.slice(absolute), strict);
-  }
-  let dir = canonicalizeOsPath(baseCwd, ".") ?? baseCwd;
-  for (const f of flags) {
-    if (!f) continue; // Git treats empty `-C ""` as a no-op
-    const phys = canonicalizeOsPath(dir, f);
-    if (phys) {
-      dir = phys;
-    } else if (strict) {
-      return null;
-    } else {
-      dir = resolve(dir, f);
-    }
+export function resolveGitDirFlags(baseCwd: string | null, flags: string[], strict = false): string | null {
+  const start = baseCwd ? 0 : flags.findLastIndex(isAbsolute);
+  if (start < 0) return null;
+  let dir = baseCwd ? canonicalizeOsPath(baseCwd, ".") ?? baseCwd : "/";
+  for (const flag of flags.slice(start)) {
+    if (!flag) continue;
+    const physical = canonicalizeOsPath(dir, flag);
+    if (!physical && strict) return null;
+    dir = physical ?? resolve(dir, flag);
   }
   return dir;
 }
 
-export function extractGitSubcommand(
-  tokens: string[],
-): {
-  gitIdx: number;
-  gitDirFlags: string[];
-  configs: string[];
-  hasUnsafeGlobalOverride: boolean;
-  subcmd: string;
-  subArgs: string[];
-} | null {
-  const UNSAFE_GLOBAL_VALUE_FLAGS = new Set([
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-  ]);
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (t !== "git" && !t.endsWith("/git")) continue;
-    const gitDirFlags: string[] = [];
-    const configs: string[] = [];
-    let hasUnsafeGlobalOverride = false;
-    let j = i + 1;
-    while (j < tokens.length) {
-      const a = tokens[j];
-      if (a === "-C" && j + 1 < tokens.length) {
-        gitDirFlags.push(tokens[j + 1]);
-        j += 2;
-        continue;
-      }
-      if (a.startsWith("-C") && a.length > 2) {
-        gitDirFlags.push(a.slice(2));
-        j++;
-        continue;
-      }
-      if (a === "-c" && j + 1 < tokens.length) {
-        configs.push(tokens[j + 1]);
-        j += 2;
-        continue;
-      }
-      if (a.startsWith("-c") && a.length > 2) {
-        configs.push(a.slice(2));
-        j++;
-        continue;
-      }
-      if (a === "--bare") {
-        hasUnsafeGlobalOverride = true;
-        j++;
-        continue;
-      }
-      if (UNSAFE_GLOBAL_VALUE_FLAGS.has(a)) {
-        hasUnsafeGlobalOverride = true;
-        j += 2;
-        continue;
-      }
-      if (
-        a.startsWith("--git-dir=") ||
-        a.startsWith("--work-tree=") ||
-        a.startsWith("--namespace=") ||
-        a.startsWith("--config-env=")
-      ) {
-        hasUnsafeGlobalOverride = true;
-        j++;
-        continue;
-      }
-      if (a.startsWith("-")) {
-        j++;
-        continue;
-      }
-      return {
-        gitIdx: i,
-        gitDirFlags,
-        configs,
-        hasUnsafeGlobalOverride,
-        subcmd: a,
-        subArgs: tokens.slice(j + 1),
-      };
-    }
+export function extractGitSubcommand(tokens: string[]) {
+  const gitIdx = tokens.findIndex(token => token === "git" || token.endsWith("/git"));
+  if (gitIdx < 0) return null;
+  const gitDirFlags: string[] = [], configs: string[] = [];
+  let hasUnsafeGlobalOverride = false;
+  for (let i = gitIdx + 1; i < tokens.length; i++) {
+    const arg = tokens[i];
+    if (!arg.startsWith("-")) return {gitIdx, gitDirFlags, configs, hasUnsafeGlobalOverride,
+      subcmd: arg, subArgs: tokens.slice(i + 1)};
+    if (/^-[Cc]/.test(arg)) {
+      const values = arg[1] === "C" ? gitDirFlags : configs;
+      if (arg.length > 2 || i + 1 < tokens.length) values.push(arg.slice(2) || tokens[++i]);
+    } else if (/^--(?:git-dir|work-tree|namespace|config-env)(?:=|$)/.test(arg)) {
+      hasUnsafeGlobalOverride = true;
+      if (!arg.includes("=")) i++;
+    } else if (arg === "--bare") hasUnsafeGlobalOverride = true;
   }
   return null;
 }
@@ -168,26 +94,15 @@ export function requestsForcedPush(args: string[]): boolean {
   return false;
 }
 
-export function getCanonicalGitCommonDir(dir: string): string | null {
-  const res = runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 3000);
-  const path = res.stdout.replace(/\n$/, "");
-  if (res.code !== 0 || !path) return null;
-  try {
-    return realpathSync(path);
-  } catch {
-    return null;
-  }
+function gitDirectory(dir: string, args: string[]) {
+  const result = runGit(dir, ["rev-parse", ...args], 3000);
+  const path = result.stdout.replace(/\n$/, "");
+  if (result.code || !path) return null;
+  try { return realpathSync.native(path); } catch { return null; }
 }
 
-export function getGitTopLevel(dir: string): string | null {
-  const top = runGit(dir, ["rev-parse", "--show-toplevel"], 3000);
-  if (top.code !== 0) return null;
-  try {
-    return realpathSync.native(top.stdout.replace(/\n$/, ""));
-  } catch {
-    return null;
-  }
-}
+export const getCanonicalGitCommonDir = (dir: string) => gitDirectory(dir, ["--path-format=absolute", "--git-common-dir"]);
+export const getGitTopLevel = (dir: string) => gitDirectory(dir, ["--show-toplevel"]);
 
 const harmlessPushOptions = /^--(?:no-)?(?:verbose|quiet|porcelain|thin|set-upstream|progress|verify|signed|atomic|ipv4|ipv6)$/;
 
