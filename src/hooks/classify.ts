@@ -26,12 +26,32 @@ import {
   qualifyGhRepoSpec,
 } from "../shared/gh-remote";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+import { type ShellWord } from "../shared/shell-words";
 import {
   evidenceShellCalls,
   resolveCdTarget,
   splitLeadingEnv,
   unwrapShellPrefix,
 } from "../shared/shell";
+
+function diffPathGlobs(words: ShellWord[], args: string[], git: NonNullable<ReturnType<typeof extractGitSubcommand>>): boolean {
+  const prefix = unwrapShellPrefix(args);
+  if (prefix.bin !== "git" || prefix.ambiguous || git.hasUnsafeGlobalOverride || git.configs.length ||
+      prefix.effective("GIT_EXTERNAL_DIFF")) return false;
+  const firstOperand = words.length - git.subArgs.length;
+  const separator = git.subArgs.indexOf("--");
+  const options = separator < 0 ? git.subArgs : git.subArgs.slice(0, separator);
+  if (options.some(arg => {
+    const flag = arg.split("=", 1)[0];
+    return flag.length > 2 && ["--output", "--ext-diff", "--textconv"].some(name => name.startsWith(flag));
+  })) return false;
+  return words.every((word, index) => {
+    if (!word.hasExpansion) return true;
+    if (!word.pathnameExpansion || index < firstOperand) return false;
+    // A glob before -- must have a literal prefix that keeps matches out of option position.
+    return separator >= 0 && index - firstOperand > separator || /^[^*?\[\-]/.test(word.value);
+  });
+}
 
 export function classifyPostToolEvidence(
   cmd: string,
@@ -47,7 +67,7 @@ export function classifyPostToolEvidence(
   // Attribute the observed HEAD only across literal, read-only suffixes.
   while (passed && segments.length > 1) {
     const lastCall = segments.at(-1)!;
-    if (lastCall.redirected) break;
+    if (lastCall.redirected || lastCall.words.some(word => word.hasExpansion)) break;
     const tail = lastCall.words.map(word => word.value);
     const last = extractGitSubcommand(tail);
     const { bin } = unwrapShellPrefix(tail);
@@ -57,9 +77,13 @@ export function classifyPostToolEvidence(
   let curDir = workdir;
   let prevDir: string | null = null;
   for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-    const {raw: seg, words: metaToks} = segments[segIdx];
+    const {raw: seg, words: metaToks, redirected} = segments[segIdx];
     if (!metaToks.length) continue;
     const toks = metaToks.map((t) => t.value);
+    const git = extractGitSubcommand(toks);
+    const isEarlier = segIdx !== segments.length - 1;
+    if (metaToks.some(word => word.hasExpansion) &&
+        !(passed && isEarlier && !redirected && git?.subcmd === "diff" && diffPathGlobs(metaToks, toks, git))) return [];
     if (splitLeadingEnv(metaToks).cmdToks[0] === "cd") {
       const nextDir = resolveCdTarget(curDir, prevDir, metaToks);
       if (!nextDir) return [];
@@ -68,8 +92,7 @@ export function classifyPostToolEvidence(
       continue;
     }
 
-    const git = extractGitSubcommand(toks);
-    if (segIdx !== segments.length - 1) {
+    if (isEarlier) {
       if (passed && git && unwrapShellPrefix(toks).bin === "git" && ["add", "diff", "status"].includes(git.subcmd)) continue;
       return [];
     }

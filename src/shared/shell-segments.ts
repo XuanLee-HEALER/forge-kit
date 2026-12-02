@@ -116,8 +116,7 @@ export function evidenceShellCalls(cmd: string): {raw: string; words: ShellWord[
       }
       if (node?.type !== "CallExpr") throw Error("Unsupported evidence command");
       const words = callWords(node, source);
-      if (words.some(word => word.hasExpansion) ||
-          stmt.redirs.some(redir => redir.word && shellWord(redir.word, source).hasExpansion))
+      if (stmt.redirs.some(redir => redir.word && shellWord(redir.word, source).hasExpansion))
         throw Error("Indeterminate evidence command");
       calls.push({raw: statementSource(stmt, source), words, redirected: !!stmt.redirs.length});
       return 1;

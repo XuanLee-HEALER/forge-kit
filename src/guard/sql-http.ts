@@ -30,29 +30,8 @@ function httpWrite(call: ShellInvocation): boolean {
   return false;
 }
 
-function clientConnectionSettings(bin: string, settings: string[]): string[] {
-  const prefix = bin === "psql" ? /^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|PSQLRC)=/ :
-    bin === "usql" ? /^USQLRC=/ : bin === "mysql" ? /^(?:MYSQL_HOST|MYSQL_HOME|MYSQL_GROUP_SUFFIX|MYSQL_TEST_LOGIN_FILE)=/ :
-    bin === "clickhouse-client" ? /^CLICKHOUSE_HOST=/ : null;
-  return prefix ? settings.filter(setting => prefix.test(setting) && !setting.endsWith("=")) : [];
-}
-
-const opaqueSetting = /^(?:PGSERVICE(?:FILE)?|PSQLRC|USQLRC|MYSQL_HOME|MYSQL_GROUP_SUFFIX|MYSQL_TEST_LOGIN_FILE)=/;
 const inputFileOps: ReadonlySet<number> = new Set([Redir.RdrIn, Redir.RdrInOut, Redir.DplIn]);
 const unknownTarget = "物理保险丝：无法确定 prod 数据库写入目标与输入。";
-
-function explicitHost(input: NonNullable<ReturnType<typeof sqlClientInput>>) {
-  if (input.dynamic || input.unknownConnection) return false;
-  if (input.hosts.some(value => !!value && normalizeDbHosts(value).every(h => /^[\w.:[\]-]+$/.test(h) && !h.startsWith("-"))))
-    return true;
-  return input.connections.some(value => {
-    if (!/^(?:postgres(?:ql)?|clickhouse):\/\//i.test(value)) return false;
-    try {
-      const uri = new URL(value);
-      return !!uri.hostname && !["host", "service", "hostaddr"].some(key => uri.searchParams.has(key));
-    } catch { return false; }
-  });
-}
 
 function productionHost(prodHosts: string[], selectors: string[], settings: string[]) {
   const literal = selectors.join(" ").replace(/%([0-9a-f]{2})/gi, (_, hex) =>
@@ -112,16 +91,12 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     const sql = sqlClientInput(call);
     if (!sql) continue;
     if (ambiguous) return unknownTarget;
-    const settings = clientConnectionSettings(bin, call.inheritedDbSettings);
     const fileInput = !!sql.files.length || sql.unknownStdin || redirs.some(r => inputFileOps.has(r.op));
-    const explicit = explicitHost(sql);
     // File-backed migrations retain the existing fuse for ambiguous shell selectors.
-    const selectors = fileInput && !explicit ? words.map(word => word.value) : sql.connections;
-    const effective = settings.filter(setting => !explicit || setting.startsWith("PGHOSTADDR="));
-    const host = productionHost(hosts, selectors, effective);
-    const uncertain = sql.unknownConnection || settings.some(setting => opaqueSetting.test(setting) || /[$`]/.test(setting));
+    const selectors = fileInput && !sql.explicitHost ? words.map(word => word.value) : sql.connections;
+    const host = productionHost(hosts, selectors, sql.effectiveSettings);
     if (!host) {
-      if (uncertain || sql.dynamic) return unknownTarget;
+      if (sql.unknownConnection || sql.dynamic) return unknownTarget;
       continue;
     }
     const destination = "物理保险丝：连接 prod 数据库 (" + redactSecrets(host) + ") 且";
@@ -129,12 +104,12 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     if (fileInput && (!sql.classification.readOnly || sql.files.length)) {
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
       if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
-          !settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
+          !sql.settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
           call.cwds.every(cwd => cwd && approved!.some(r =>
             migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
       return destination + " SQL 来自文件或标准输入，请先批准对应 Runbook。";
     }
-    if (uncertain || !sql.classification.readOnly) return unknownTarget;
+    if (sql.unknownConnection || !sql.classification.readOnly) return unknownTarget;
   }
   return null;
 }

@@ -1,5 +1,7 @@
 import { extractGitSubcommand } from "../shared/git-cmd";
 import { redactAuditOutputLabels, redactAuditText } from "../shared/redact";
+import { splitLeadingEnv } from "../shared/shell-command";
+import { evidenceShellCalls } from "../shared/shell-segments";
 import { tokenizeSimpleShellCommand } from "../shared/shell-words";
 import { redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string } from "./rollout-record";
@@ -166,6 +168,35 @@ function wrappedCommand(input: string) {
   catch { return ""; }
 }
 
+const checkScript = /^(?:build|check|compile|lint|test|tsc|type-?check|verify)(?::[\w:-]+)?$/;
+const packageRunners = new Set(["bun", "npm", "pnpm", "yarn"]);
+const checkPrograms = new Set(["eslint", "hurl", "mypy", "pytest", "tsc", "vitest"]);
+
+function diagnosticChain(command: string): boolean {
+  const calls = evidenceShellCalls(command);
+  return !!calls && calls.length > 1 && calls.every(({words, redirected}) => {
+    if (redirected || words.some(word => word.hasExpansion)) return false;
+    const {cmdToks: [executable, ...args]} = splitLeadingEnv(words);
+    const name = executable?.split("/").at(-1) ?? "";
+    const [action, second] = name === "bun" && args[0] === "--bun" ? args.slice(1) : args;
+    if (packageRunners.has(name)) {
+      return checkScript.test(action === "run" ? second ?? "" : action ?? "");
+    }
+    if (name === "go" || name === "cargo") return /^(?:build|check|clippy|test|vet)$/.test(action ?? "");
+    if (name === "make") return !action || checkScript.test(action);
+    if (name === "git") {
+      const git = extractGitSubcommand([executable, ...args]);
+      if (git?.subcmd === "status") return true;
+      if (git?.subcmd !== "diff" || git.hasUnsafeGlobalOverride || git.configs.length) return false;
+      const separator = git.subArgs.indexOf("--");
+      const options = separator < 0 ? git.subArgs : git.subArgs.slice(0, separator);
+      return options.includes("--check") &&
+        options.every(arg => !arg.startsWith("-") || ["--check", "--cached", "--staged"].includes(arg));
+    }
+    return name === "cd" || checkPrograms.has(name);
+  });
+}
+
 function context(call: OutputCall) {
   const execution = shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");
   let parameters = call.parameters;
@@ -187,7 +218,7 @@ function context(call: OutputCall) {
     /^(?:node|deno|bun|perl|python[23]?|ruby)$/.test(program) &&
     argv?.some(arg => /^(?:-e|-c|--eval|eval|print)$/.test(arg))) ? program : "";
   return { execution, allowsProse: !execution && proseTools.test(call.name), sourceOnly,
-    fileReader: fileReaderTool.test(call.name) || execution && !!commandText && !argv,
+    fileReader: fileReaderTool.test(call.name) || execution && !!commandText && !argv && !diagnosticChain(commandText),
     gitStatus: gitCommand === "status",
     commandEcho: commandText && safeOutputText(commandText.trim()) };
 }

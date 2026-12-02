@@ -2,6 +2,7 @@
 // use the same matcher after the CLI has been bundled into a single file.
 function createRedaction() {
   type Sink = (text: string) => void;
+  const blockSize = 4096;
 
   const secretKey = "secret|token|password|passwd|api[-_]?key|authorization|credential|access[-_]?key|private[-_]?key|passphrase|auth[-_]?header";
   const environmentName = "PGPASSWORD|MYSQL_PWD|REDISCLI_AUTH";
@@ -127,22 +128,25 @@ function createRedaction() {
     yield* input.ensure(1);
     if (!input.text || /^[ \t-\r]/.test(input.text)) return;
     write("***");
-    const quote = input.text[0];
-    if (quote !== "'" && quote !== '"') {
-      yield* input.until(/[ \t-\r]/);
-      return;
-    }
-    input.take(1);
-    const stop = quote === "'" ? /'/ : /["\\]/;
+    let quote: "" | "'" | '"' | "ansi" = "";
     for (;;) {
+      const stop = quote === "'" ? /'/ : quote === '"' ? /["\\]/ : quote === "ansi" ? /['\\]/ : /[ \t-\r'"$\\]/;
       yield* input.until(stop);
-      if (!input.text) return;
-      if (input.text[0] === quote) {
+      if (!input.text || !quote && /^[ \t-\r]/.test(input.text)) return;
+      const char = input.text[0];
+      if (char === "\\") {
+        yield* input.ensure(2);
+        input.take(Math.min(input.text.length, 2));
+      } else if (char === "$") {
+        yield* input.ensure(2);
+        if (input.text[1] === "'") {
+          quote = "ansi";
+          input.take(2);
+        } else input.take(1);
+      } else {
+        quote = quote ? "" : char as "'" | '"';
         input.take(1);
-        return;
       }
-      yield* input.ensure(2);
-      input.take(Math.min(input.text.length, 2));
     }
   }
 
@@ -261,7 +265,13 @@ function createRedaction() {
       pending = [];
     }
     return {
-      write(chunk: string) { sink(chunk); flush(); },
+      write(chunk: string) {
+        // Each rule searches only a bounded suffix after consuming a match.
+        for (let offset = 0; offset < chunk.length; offset += blockSize) {
+          sink(chunk.slice(offset, offset + blockSize));
+          flush();
+        }
+      },
       finish() { for (const stage of stages) stage(); flush(); },
     };
   }
@@ -285,7 +295,7 @@ function createRedaction() {
   }
 
   const auditLabel = new RegExp(
-    String.raw`\b([\w.-]*(?:${secretKey}|${environmentName})[\w.-]*)(:[^\S\n]+)([^\n]+)`, "gi",
+    String.raw`(?<![\w.-])([\w.-]*(?:${secretKey}|${environmentName})[\w.-]*)(:\s+)(\S[^\n]*)`, "gi",
   );
 
   function redactAuditOutputLabels(text: string): string {

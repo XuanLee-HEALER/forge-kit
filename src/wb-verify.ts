@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, statSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -37,12 +37,26 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
   const nested = (arg?: string) => arg === "verify" || arg === "ship";
   if (names.includes("forge") && nested(argv[1])) return;
   if (names.some(name => ["bun", "node"].includes(name))) {
-    const index = argv[1] === "run" ? 2 : 1;
+    let index = 1;
+    while (index < argv.length && argv[index].startsWith("-")) {
+      const option = argv[index++];
+      if (option === "--") break;
+      if (["-e", "-p", "--eval", "--print"].includes(option)) return path;
+      if (["-r", "--require", "--import", "--preload", "--loader"].includes(option)) index++;
+    }
+    if (names.includes("bun") && argv[index] === "run") index++;
     if (argv[index] && nested(argv[index + 1])) {
       const script = resolve(dir, argv[index]);
-      const entries = [process.argv[1], join(root, ".workbench/bin/cli.js"),
-        ...[dir, root].flatMap(base => [join(base, "src/bin/cli.ts"), join(base, "dist/cli.js")])];
-      if (existsSync(script) && entries.some(entry => entry && existsSync(entry) && realpathSync(entry) === realpathSync(script))) return;
+      if (existsSync(script)) {
+        const actual = realpathSync(script);
+        for (const entry of [process.argv[1], join(root, ".workbench/bin/cli.js")]) {
+          if (entry && existsSync(entry) && realpathSync(entry) === actual) return;
+        }
+        // A project can have its own src/bin/cli.ts and a command named verify.
+        const kit = actual.replace(/\/(?:src\/bin\/cli\.ts|dist\/cli\.js)$/, "");
+        if (kit !== actual && existsSync(join(kit, "kit.toml")) &&
+            /^name\s*=\s*"forge-kit"\s*$/m.test(readFileSync(join(kit, "kit.toml"), "utf8"))) return;
+      }
     }
   }
   return path;

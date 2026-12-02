@@ -38,13 +38,14 @@ export function summarizeCommand(
     // Keep the redacted command as the summary if the shell parse fails.
   }
   if (sql.length) {
-    const unsafe = sql.find(input => !input.classification.readOnly || input.unknownConnection);
+    const unsafe = sql.find(input => !input.classification.readOnly || input.unknownConnection || input.dynamic);
     const first = unsafe ?? sql[0];
     const {verb, target: table} = first.classification;
     const file = first.files[0];
+    const access = first.unknownConnection || first.dynamic ? "needs verification" : unsafe ? "write" : "read";
     target = table ?? file ?? "";
-    if (file && !verb) action = `exec file ${file} (write)`;
-    else action = `${verb ?? "SQL"}${table ? " " + table : ""} (${unsafe ? "write" : "read"})`;
+    if (file && !verb) action = `exec file ${file} (${access})`;
+    else action = `${verb ?? "SQL"}${table ? " " + table : ""} (${access})`;
   } else if (/\bkubectl\b/.test(redacted)) {
     const ns = redacted.match(/(?:-n|--namespace)(?:\s+|=)([^\s]+)/);
     envLabel = ns ? `k8s:${ns[1]}` : "k8s";

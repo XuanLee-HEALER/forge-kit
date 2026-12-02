@@ -1,4 +1,4 @@
-import { buildPlan } from "./ship-actions";
+import { buildPlan, type ExactPlan } from "./ship-actions";
 import { checkedActions, requireActionReceipts, detail, inspect, observe, type ReleaseLedger } from "./release-inspection";
 import { isOid, runGit, withinProcessDeadline } from "../git";
 import { canonicalRepoPath } from "../config";
@@ -253,9 +253,23 @@ export function approveRunbookFromUserPrompt(ledger: ReleaseLedger, params: {
   });
 }
 
+export type TagPushTarget = { repo: string; tag: string; commit: string; originHash: string };
+
+function matchesTagPush(ledger: LedgerReader, actions: RunbookActions & { exact?: ExactPlan }, target: TagPushTarget) {
+  if (!actions.tags?.some(action =>
+    (action.remote ?? "origin") === "origin" && canonicalRepoPath(ledger.workbenchRoot, action.repo) === target.repo &&
+    action.tag.replace(/^refs\/tags\//, "") === target.tag && action.sha === target.commit)) return false;
+  if (!Object.hasOwn(actions, "exact")) return true;
+  const plan = actions.exact;
+  return !!plan?.actions.some(action => action.kind === "tag" && action.repo === target.repo &&
+    action.tag === target.tag && action.head === target.commit) &&
+    plan.pins.some(pin => pin.repo === target.repo && pin.head === target.commit && pin.originHash === target.originHash);
+}
+
 export function listActiveApprovedRunbooks(
   ledger: LedgerReader,
   session_id: string,
+  tagPush?: TagPushTarget,
 ): Array<{ record: RunbookRecord; actions: RunbookActions }> {
   const sid = session_id.trim();
   if (!sid) return [];
@@ -275,8 +289,10 @@ export function listActiveApprovedRunbooks(
     // generic grant by shell hooks or an unrelated database session.
     if (hasExactBindings && ledger.db.query("SELECT 1 FROM exact_ship_envelopes WHERE runbook_id=?").get(r.runbook_id)) continue;
     try {
-      const actions = JSON.parse(r.actions_json) as RunbookActions;
-      if (Object.hasOwn(actions, "exact")) continue;
+      const actions = JSON.parse(r.actions_json) as RunbookActions & { exact?: ExactPlan };
+      if (tagPush
+        ? !(Date.parse(r.expires_at ?? "") > Date.parse(now)) || !matchesTagPush(ledger, actions, tagPush)
+        : Object.hasOwn(actions, "exact")) continue;
       out.push({ record: r, actions });
     } catch {
       // Ignore malformed

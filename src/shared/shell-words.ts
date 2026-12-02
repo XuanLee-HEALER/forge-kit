@@ -20,14 +20,20 @@ export interface ShellToken {
 export interface ShellWord extends ShellToken {
   start: number;
   end: number;
+  pathnameExpansion?: true;
 }
 
 export function shellWord(node: Word, source: ShellSource, context: "word" | "heredoc" = "word"): ShellWord {
   let dynamic = context === "word" &&
     node.parts.some(part => part.type === "Lit" && part.value.includes("{")) && splitBraces(node).changed;
+  let glob = false;
   function partValue(part: WordPart, quote: "unquoted" | "double" | "heredoc"): string {
     if (part.type === "Lit") {
-      if (quote === "unquoted" && /(?:^~|[*?\[])/.test(part.value.replace(/\\[^]/g, ""))) dynamic = true;
+      if (quote === "unquoted") {
+        const unescaped = part.value.replace(/\\[^]/g, "");
+        dynamic ||= unescaped.startsWith("~");
+        glob ||= /[*?\[]/.test(unescaped);
+      }
       return part.value.replace(
         quote === "unquoted" ? /\\([^])/g : quote === "double" ? /\\([$"\x60\\\n])/g : /\\([$\x60\\\n])/g,
         (_, char: string) => char === "\n" ? "" : char,
@@ -45,7 +51,8 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
     return source.source(part);
   }
   const value = node.parts.map(part => partValue(part, context === "heredoc" ? "heredoc" : "unquoted")).join("");
-  return {value, start: node.start, end: node.end, isEnvAssign: false, ...(dynamic ? {hasExpansion: true} : {})};
+  return {value, start: node.start, end: node.end, isEnvAssign: false,
+    ...(dynamic || glob ? {hasExpansion: true} : {}), ...(!dynamic && glob ? {pathnameExpansion: true} : {})};
 }
 
 export function shellAssignment(node: Assign, source: ShellSource): ShellWord {

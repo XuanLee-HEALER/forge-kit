@@ -1,6 +1,6 @@
-import { runGit } from "../git";
+import { checkoutEnvironment, isOid, runGit, runProcess } from "../git";
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { canonicalizeOsPath } from "./path";
 
 /**
@@ -9,10 +9,15 @@ import { canonicalizeOsPath } from "./path";
  * (preserving `..` across symlinks). When `strict` is true, returns `null` if any `-C` directory cannot be resolved.
  */
 export function resolveGitDirFlags(
-  baseCwd: string,
+  baseCwd: string | null,
   flags: string[],
   strict = false,
 ): string | null {
+  if (!baseCwd) {
+    const absolute = flags.findLastIndex(isAbsolute);
+    if (absolute < 0) return null;
+    return resolveGitDirFlags("/", flags.slice(absolute), strict);
+  }
   let dir = canonicalizeOsPath(baseCwd, ".") ?? baseCwd;
   for (const f of flags) {
     if (!f) continue; // Git treats empty `-C ""` as a no-op
@@ -235,4 +240,47 @@ export function gitPushTargets(args: string[]) {
     }
   }
   return { remote, refs, wide, dryRun, followTags, recurse };
+}
+
+function localGit(dir: string, args: string[]) {
+  const env = {...checkoutEnvironment(), GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0"};
+  return runProcess(["git", "-C", dir, ...args], {env, timeoutMs: 1000});
+}
+
+export function resolveLocalCommit(dir: string, source: string) {
+  const rev = localGit(dir, ["rev-parse", "--verify", "--end-of-options", source + "^{commit}"]);
+  const commit = rev.stdout.trim();
+  return !rev.code && isOid(commit) ? commit : "";
+}
+
+export function unambiguousLocalTag(dir: string, tag: string) {
+  return !localGit(dir, ["show-ref", "--verify", "--quiet", "refs/tags/" + tag]).code &&
+    localGit(dir, ["show-ref", "--verify", "--quiet", "refs/heads/" + tag]).code === 1;
+}
+
+const gitBoolEnabled = (value?: string) => value !== undefined && !/^(?:|false|no|off|[+-]?0+)$/i.test(value.trim());
+
+export function resolveGitPushTargets(dir: string, push: NonNullable<ReturnType<typeof gitPushTargets>>) {
+  const result = localGit(dir, ["config", "--null", "--get-regexp",
+    "^(push\\.(followtags|default|recursesubmodules)|submodule\\.recurse|remote\\..*\\.push|remotes\\..*)$"]);
+  if (result.code > 1) return null;
+  const config = new Map<string, string>();
+  for (const entry of result.stdout.split("\0").filter(Boolean)) {
+    const newline = entry.indexOf("\n");
+    config.set(newline < 0 ? entry : entry.slice(0, newline), newline < 0 ? "true" : entry.slice(newline + 1));
+  }
+  if (config.has("remotes." + push.remote)) return null;
+  const recurse = push.recurse ?? config.get("push.recursesubmodules");
+  if (recurse ? !["no", "check"].includes(recurse) : gitBoolEnabled(config.get("submodule.recurse"))) return null;
+  const refs = [];
+  for (const ref of push.refs) {
+    if (ref.implicit && (config.has("remote." + push.remote + ".push") || config.get("push.default") === "upstream"))
+      return null;
+    if (ref.implicit && ref.destination === "HEAD") {
+      const head = localGit(dir, ["symbolic-ref", "--quiet", "HEAD"]);
+      if (head.code) return null;
+      refs.push({...ref, destination: head.stdout.trim()});
+    } else refs.push(ref);
+  }
+  return { refs, followTags: push.followTags ?? gitBoolEnabled(config.get("push.followtags")) };
 }

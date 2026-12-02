@@ -1,4 +1,5 @@
 import { RedirOperator as Redir } from "sh-syntax/sync";
+import { normalizeDbHosts } from "../config";
 import { sqlClients, staticStdin, type ShellInvocation } from "./shell-ast";
 import { classifySql, type SqlClassification, type SqlDialect } from "./sql";
 
@@ -6,7 +7,9 @@ type SqlInput = {
   unknownStdin: boolean;
   files: string[];
   connections: string[];
-  hosts: string[];
+  settings: string[];
+  effectiveSettings: string[];
+  explicitHost: boolean;
   database?: string;
   unknownConnection: boolean;
   dynamic: boolean;
@@ -50,6 +53,26 @@ const hostFlag = /^(?:host|h)$/;
 const pgFamily = /^(?:psql|usql)$/;
 const sqlite = "sqlite3";
 const opaqueConnectionOptions = /^(?:config(?:-file)?|connection|defaults(?:-extra)?-file|defaults-group-suffix|login-path|dns-srv-name|C)$/;
+
+const dbSettings: Record<string, RegExp> = {
+  psql: /^(?:PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|PSQLRC)=/,
+  usql: /^USQLRC=/,
+  mysql: /^(?:MYSQL_HOST|MYSQL_HOME|MYSQL_GROUP_SUFFIX|MYSQL_TEST_LOGIN_FILE)=/,
+  "clickhouse-client": /^CLICKHOUSE_HOST=/,
+};
+const opaqueSetting = /^(?:PGSERVICE(?:FILE)?|PSQLRC|USQLRC|MYSQL_HOME|MYSQL_GROUP_SUFFIX|MYSQL_TEST_LOGIN_FILE)=/;
+
+function hasExplicitHost(hosts: string[], connections: string[]): boolean {
+  if (hosts.some(value => !!value && normalizeDbHosts(value).every(h => /^[\w.:[\]-]+$/.test(h) && !h.startsWith("-"))))
+    return true;
+  return connections.some(value => {
+    if (!/^(?:postgres(?:ql)?|clickhouse):\/\//i.test(value)) return false;
+    try {
+      const uri = new URL(value);
+      return !!uri.hostname && !["host", "service", "hostaddr"].some(key => uri.searchParams.has(key));
+    } catch { return false; }
+  });
+}
 
 function sqlitePath(value: string): string | undefined {
   if (!value || value === "-" || value === ":memory:") return;
@@ -175,6 +198,12 @@ export function sqlClientInput(call: ShellInvocation): SqlInput | null {
   if (unknownStdin && call.stdin.redirect?.op === Redir.RdrIn && call.stdin.redirect.target?.value)
     files.push(call.stdin.redirect.target.value);
   const dynamic = argv.slice(Math.max(0, argv.length - args.length - 1)).some(word => word.hasExpansion);
+  const settings = call.inheritedDbSettings.filter(setting => dbSettings[bin]?.test(setting) && !setting.endsWith("="));
+  const explicitHost = !dynamic && !unknownConnection && hasExplicitHost(hosts, connections);
+  const effectiveSettings = explicitHost ? settings.filter(setting => setting.startsWith("PGHOSTADDR=")) : settings;
+  // Profiles can provide a host address or execute startup commands despite an explicit host.
+  unknownConnection ||= settings.some(setting => opaqueSetting.test(setting)) ||
+    effectiveSettings.some(setting => /[$`]/.test(setting));
   const database = bin === sqlite ? sqlitePath(operands[0] ?? "") : undefined;
   const sqlDialect = dialect(bin, connections);
   let classification: SqlClassification = {readOnly: !unsafe && !dynamic && !files.length &&
@@ -185,5 +214,6 @@ export function sqlClientInput(call: ShellInvocation): SqlInput | null {
     if (!classification.verb) classification = {...result, readOnly: classification.readOnly};
   }
   const sqliteTargets = bin === sqlite && !classification.readOnly ? queries.flatMap(sqlitePaths) : [];
-  return {unknownStdin, files, connections, hosts, database, sqliteTargets, unknownConnection, dynamic, classification};
+  return {unknownStdin, files, connections, settings, effectiveSettings, explicitHost, database, sqliteTargets,
+    unknownConnection, dynamic, classification};
 }

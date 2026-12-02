@@ -9,9 +9,10 @@ import { isOid, runGit } from "../git";
 export { isOid } from "../git";
 import { interpreterScript } from "../shared/action-program";
 import { sha256File } from "../shared/path";
+import { checkoutOriginHash } from "./git-pin";
 import { resolveTaskCheckout } from "./checkout";
 import { inspectPr } from "./pr";
-import { canonicalJson, sha256String, type StageAction, type PinnedCommand, type LedgerReader, type RunbookActions } from "./types";
+import { canonicalJson, type StageAction, type PinnedCommand, type LedgerReader, type RunbookActions } from "./types";
 
 export interface CheckoutPin {
   repo: string;
@@ -70,22 +71,15 @@ export function pinCheckouts(ledger: LedgerReader, task: string) {
       const { dir, registered } = resolveTaskCheckout(ledger.workbenchRoot, row);
       if (!registered) throw Error("Missing checkout for " + row.repo);
       const rev = runGit(dir, ["rev-parse", "HEAD"]);
-      const origins = [
-        ["remote", "get-url", "--all", "origin"],
-        ["remote", "get-url", "--push", "--all", "origin"],
-      ].map((args) => {
-        const r = runGit(dir, args);
-        if (r.code || !r.stdout.trim() || r.stdout.trim().includes("\n"))
-          throw Error("Cannot pin origin for " + row.repo);
-        return r.stdout.trim();
-      });
+      const originHash = checkoutOriginHash(dir);
+      if (!originHash) throw Error("Cannot pin origin for " + row.repo);
       // Read and write destinations are independently bound to the pinned origin hash.
       if (rev.code || !isOid(rev.stdout.trim())) throw Error("Missing commit for " + row.repo);
       return {
         repo: row.repo,
         branch: row.branch,
         head: rev.stdout.trim(),
-        originHash: sha256String(canonicalJson(origins)),
+        originHash,
       };
     })
     .sort((a, b) => a.repo.localeCompare(b.repo) || a.branch.localeCompare(b.branch));

@@ -30,6 +30,7 @@ Usage:
   forge rt <list|status|changes|logs|query|metrics> [--json]
   forge verify --task <task-id> [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
   forge verify --task <task-id> [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+    A targeted command that exits 0 passes, including a test run that collects zero tests.
   forge ledger waiver <create|list|revoke> [--help]
   forge ledger readiness <task-id> [--repo <repo>] [--json]
   forge ship | ledger | git | guard | ledger-hook | dbcred | cmdfmt`);
