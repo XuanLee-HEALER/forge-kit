@@ -44,8 +44,11 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
       if (arg === "--cwd" && names.includes("bun")) { cwd = resolve(cwd, argv[++i]); continue; }
       if (arg.startsWith("--cwd=") && names.includes("bun")) { cwd = resolve(cwd, arg.slice(6)); continue; }
       if (["-e", "-p", "--eval", "--print"].includes(arg)) break;
-      // Module-loader options take a module path before the application's own entry.
-      if (/^(?:-r|--require|--import|--preload|--(?:experimental-)?loader)$/.test(arg)) { i++; continue; }
+      // Runtimes consume configuration and preload files before the application entry point.
+      if (["-r", "--require", "--import", "--preload", "--loader", "--experimental-loader",
+           "--env-file", "--env-file-if-exists", "--config-file", "--experimental-config-file",
+           "--snapshot-blob", "--tsconfig-override", "--config"].includes(arg) ||
+          (names.includes("bun") && arg === "-c")) { i++; continue; }
       if (arg.startsWith("-") || !arg) continue;
       const script = resolve(cwd, arg);
       if (!existsSync(script) || !statSync(script).isFile()) continue;
