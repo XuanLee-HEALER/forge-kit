@@ -3,6 +3,7 @@ import { readMirrorIdentities } from "./rollout";
 import { roles, stages, sumUsage, usageBuckets } from "./usage";
 
 type Entry = NonNullable<ReadSummary["usage_entries"]>[number];
+type IndexedEntries = Map<string | Entry, Entry>;
 type SharedWindow = { session: string; a: ReadSummary; b: ReadSummary; start: number; end: number };
 
 function spansWindow(first: Entry, second: Entry, { start, end }: SharedWindow) {
@@ -16,23 +17,25 @@ function sharedMirrorKeys(windows: SharedWindow[], unknownTasks: Set<string>) {
     const alias = entry.key ? aliases.get(entry.key) : undefined;
     return alias?.ts === entry.ts ? alias.current : entry.key;
   };
-  const entriesBySummary = new Map<ReadSummary, Map<string, Map<string, Entry>>>();
+  // Entries without a key remain distinct observations for the uncertainty check.
+  const indexKey = (entry: Entry) => identity(entry) ?? entry;
+  const entriesBySummary = new Map<ReadSummary, Map<string, IndexedEntries>>();
   function keysFor(summary: ReadSummary, session: string) {
     let sessions = entriesBySummary.get(summary);
     if (!sessions) {
       sessions = new Map();
       entriesBySummary.set(summary, sessions);
       for (const entry of summary.usage_entries!) {
-        if (!entry.key || !entry.session_id) continue;
+        if (!entry.session_id) continue;
         let entries = sessions.get(entry.session_id);
         if (!entries) {
           entries = new Map();
           sessions.set(entry.session_id, entries);
         }
-        entries.set(entry.key, entry);
+        entries.set(entry.key ?? entry, entry);
       }
     }
-    return sessions.get(session) ?? new Map<string, Entry>();
+    return sessions.get(session) ?? new Map<string | Entry, Entry>();
   }
 
   const differing = windows.flatMap(window => {
@@ -50,7 +53,7 @@ function sharedMirrorKeys(windows: SharedWindow[], unknownTasks: Set<string>) {
       const completeAt = Date.parse(mirror.completeTs);
       const full = (summary: ReadSummary, entry?: Entry) =>
         entry?.ts === mirror.nativeTs && Date.parse(summary.captured_at) >= completeAt;
-      function reconcile(earlier: ReadSummary, later: ReadSummary, oldEntries: Map<string, Entry>, newEntries: Map<string, Entry>) {
+      function reconcile(earlier: ReadSummary, later: ReadSummary, oldEntries: IndexedEntries, newEntries: IndexedEntries) {
         const current = newEntries.get(mirror.current);
         if (!current || !full(later, current) || oldEntries.has(mirror.current)) return;
         const legacy = mirror.legacy ? oldEntries.get(mirror.legacy) : undefined;
@@ -74,28 +77,29 @@ function sharedMirrorKeys(windows: SharedWindow[], unknownTasks: Set<string>) {
   for (const { window, left, right } of differing) {
     const { session, a, b } = window;
     const source = sources.get(session);
-    const leftKeys = new Set([...left.values()].map(identity));
-    const rightKeys = new Set([...right.values()].map(identity));
-    const leftOnly = [...left].filter(([, entry]) => !rightKeys.has(identity(entry)));
-    const rightOnly = [...right].filter(([, entry]) => !leftKeys.has(identity(entry)));
+    const leftKeys = new Set([...left.values()].map(indexKey));
+    const rightKeys = new Set([...right.values()].map(indexKey));
+    const leftOnly = [...left.values()].filter(entry => !rightKeys.has(indexKey(entry)));
+    const rightOnly = [...right.values()].filter(entry => !leftKeys.has(indexKey(entry)));
+    const observed = (entry: Entry) => entry.key !== null && source?.observed.get(entry.key) === entry.ts;
 
     // Time proximity limits the missing-evidence diagnostic when playback
     // cannot confirm two distinct requests. Only raw identities can merge keys.
     const closeEnough = 1_000;
     const bySecond = new Map<number, { all: Entry[]; unobserved: Entry[] }>();
-    for (const [key, entry] of rightOnly) {
+    for (const entry of rightOnly) {
       const at = Date.parse(entry.ts ?? "");
       if (!(at > window.start - closeEnough && at < window.end + closeEnough)) continue;
       const second = Math.floor(at / closeEnough);
       const bucket = bySecond.get(second) ?? { all: [], unobserved: [] };
       bucket.all.push(entry);
-      if (source?.observed.get(key) !== entry.ts) bucket.unobserved.push(entry);
+      if (!observed(entry)) bucket.unobserved.push(entry);
       bySecond.set(second, bucket);
     }
-    if (leftOnly.some(([key, first]) => {
+    if (leftOnly.some(first => {
       const at = Date.parse(first.ts ?? "");
       const second = Math.floor(at / closeEnough);
-      const candidates = source?.observed.get(key) === first.ts ? "unobserved" : "all";
+      const candidates = observed(first) ? "unobserved" : "all";
       return [second - 1, second, second + 1].some(bucket => bySecond.get(bucket)?.[candidates].some(other =>
         Math.abs(at - Date.parse(other.ts ?? "")) < closeEnough && spansWindow(first, other, window) &&
         (!first.model || !other.model || first.model === other.model) &&
