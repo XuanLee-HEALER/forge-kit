@@ -44,6 +44,8 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
       if (arg === "--cwd" && names.includes("bun")) { cwd = resolve(cwd, argv[++i]); continue; }
       if (arg.startsWith("--cwd=") && names.includes("bun")) { cwd = resolve(cwd, arg.slice(6)); continue; }
       if (["-e", "-p", "--eval", "--print"].includes(arg)) break;
+      // Module-loader options take a module path before the application's own entry.
+      if (/^(?:-r|--require|--import|--preload|--(?:experimental-)?loader)$/.test(arg)) { i++; continue; }
       if (arg.startsWith("-") || !arg) continue;
       const script = resolve(cwd, arg);
       if (!existsSync(script) || !statSync(script).isFile()) continue;
@@ -56,10 +58,8 @@ function executableFor(argv: string[], dir: string, root: string, env: NodeJS.Pr
         if (kit !== actual && existsSync(join(kit, "kit.toml")) &&
             /^name\s*=\s*"forge-kit"\s*$/m.test(readFileSync(join(kit, "kit.toml"), "utf8"))) return;
       }
-      // A script after a flag can itself be that flag's input (for example a loader).
-      const previous = argv[i - 1];
-      if ((!previous.startsWith("-") || previous === "--" || previous.includes("=")) &&
-          /\.[cm]?[jt]sx?$/i.test(script)) break;
+      // Remaining operands belong to the application, including other CLI paths.
+      break;
     }
   }
   return path;
