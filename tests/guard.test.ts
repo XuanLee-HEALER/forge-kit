@@ -75,6 +75,42 @@ test("guard denies secret/raw, tunnels and release API writes and permits ordina
     expect(evaluatePreToolUse(wb, shellInput(cmd))).toBeNull();
 });
 
+test("static home paths are allowed for ordinary infrastructure reads without relaxing sensitive policy", () => {
+  const decision = (command: string) => evaluatePreToolUse(wb, shellInput(command));
+  for (const command of [
+    "kubectl get pods --kubeconfig ~/.kube/config",
+    "kubectl get pods --kubeconfig ~",
+    "redis-cli --cacert ~/.redis/ca.pem PING",
+  ]) expect(decision(command), command).toBeNull();
+
+  for (const command of [
+    "kubectl get secrets --kubeconfig ~/.kube/config",
+    "kubectl get --raw /api --kubeconfig ~/.kube/config",
+    "kubectl port-forward service/fixture 8000:8000 --kubeconfig ~/.kube/config",
+    "redis-cli --cacert ~/.redis/ca.pem FLUSHALL",
+  ]) expect(decision(command), command).toContain("敏感基础设施策略");
+});
+
+test("dynamic infrastructure arguments and home-relative write redirects remain blocked", () => {
+  const decision = (command: string) => evaluatePreToolUse(wb, shellInput(command));
+  for (const command of [
+    "kubectl get pods --kubeconfig ~/$(cmd)",
+    "kubectl get pods --kubeconfig ~root/.kube/config",
+    "kubectl get pods --kubeconfig ~/.kube/*.yaml",
+    "kubectl get $RES",
+    "kubectl get pods --kubeconfig $HOME/.kube/config",
+    'kubectl get pods --kubeconfig ~/.kube/"$CONFIG"',
+    "kubectl get pods --kubeconfig ~/.kube/`cmd`",
+    "kubectl get pods --kubeconfig ~/.kube/{a,b}.yaml",
+    "kubectl get pods --kubeconfig ~/.kube/config?.yaml",
+    "kubectl get pods --kubeconfig ~/.kube/config[ab].yaml",
+    "redis-cli --cacert ~/.redis/*.pem PING",
+  ]) expect(decision(command), command).toContain("无法确定敏感基础设施命令参数");
+
+  expect(decision("printf sample > ~/fixture.txt")).toContain("写入目标");
+  expect(decision("printf sample > fixture.txt")).toBeNull();
+});
+
 describe("Tier 1 Physical Fuses & Fail-Closed", () => {
   test("guard binary fails closed on malformed JSON stdin", async () => {
     const guardSrc = join(import.meta.dir, "..", "src", "bin", "cli.ts");

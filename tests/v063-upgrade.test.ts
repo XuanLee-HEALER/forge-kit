@@ -52,7 +52,7 @@ for (const version of ["0.5.7", "0.6.2"] as const) test(`S01/V01 v${version} syn
 
     for (let i = 0; i < 2; i++) {
       sync();
-      expect(lock()).toBe("0.7.4");
+      expect(lock()).toBe("0.7.5");
       expect(s.read(config)).toBe(originalConfig);
       for (const [path, bytes] of saved) expect(s.read(path)).toBe(bytes);
       expect(f.status("existing")).toEqual(originalStatus);

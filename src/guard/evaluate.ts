@@ -61,7 +61,8 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
     const invocation = [bin, ...args].join(" ");
     if (cfg.guard.sensitive_infra_patterns.some(pattern => new RegExp(pattern, "i").test(invocation)))
       return "安全护栏：命中实例敏感基础设施策略 (secret / raw / port-forward / Redis)。";
-    if ((bin === "kubectl" || bin === "redis-cli") && words.some(word => word.hasExpansion))
+    if ((bin === "kubectl" || bin === "redis-cli") && words.some((word, index) =>
+      word.hasExpansion && (!word.staticHomePath || index < words.length - args.length)))
       return "安全护栏：无法确定敏感基础设施命令参数。";
   }
 

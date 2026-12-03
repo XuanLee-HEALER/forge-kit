@@ -25,6 +25,7 @@ export interface ShellWord extends ShellToken {
   start: number;
   end: number;
   pathnameExpansion?: true;
+  staticHomePath?: true;
 }
 
 export function shellWord(node: Word, source: ShellSource, context: "word" | "heredoc" | "literal" = "word"): ShellWord {
@@ -32,12 +33,19 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
   if (context === "literal") return {...span, value: node.parts.map(p => p.type === "Lit" ? p.value : source.source(p)).join("")};
   let dynamic = context === "word" &&
     node.parts.some(part => part.type === "Lit" && part.value.includes("{")) && splitBraces(node).changed;
+  const [first] = node.parts;
+  const homePrefix = first?.type === "Lit" &&
+    (first.value.startsWith("~/") || first.value === "~" && node.parts.length === 1);
+  let home = false;
   let glob = false;
   function partValue(part: WordPart, quote: "unquoted" | "double" | "heredoc"): string {
     if (part.type === "Lit") {
       if (quote === "unquoted") {
         const unescaped = part.value.replace(/\\[^]/g, "");
-        dynamic ||= unescaped.startsWith("~");
+        if (unescaped.startsWith("~")) {
+          if (part === first && homePrefix) home = true;
+          else dynamic = true;
+        }
         glob ||= /[*?\[]/.test(unescaped);
       }
       return part.value.replace(
@@ -54,8 +62,11 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
     return source.source(part);
   }
   const value = node.parts.map(part => partValue(part, context === "heredoc" ? "heredoc" : "unquoted")).join("");
+  // The home directory still needs shell expansion for path-sensitive callers.
   return {...span, value,
-    ...(dynamic || glob ? {hasExpansion: true} : {}), ...(!dynamic && glob ? {pathnameExpansion: true} : {})};
+    ...(dynamic || home || glob ? {hasExpansion: true} : {}),
+    ...(!dynamic && !home && glob ? {pathnameExpansion: true} : {}),
+    ...(home && !dynamic && !glob ? {staticHomePath: true} : {})};
 }
 
 export function shellAssignment(node: Assign, source: ShellSource): ShellWord {

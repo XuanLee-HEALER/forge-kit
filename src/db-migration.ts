@@ -113,7 +113,11 @@ export function migrationMatches(call: ShellInvocation, root: string, cwd: strin
   if (database && /^(postgres(?:ql)?|mysql):\/\//i.test(database) && bin !== "mysql") {
     try {
       const uri = new URL(database);
-      if (!uri.hostname || [...uri.searchParams.keys()].some(k => !["sslmode", "application_name"].includes(k))) return false;
+      if (!uri.hostname) return false;
+      for (const [key, value] of uri.searchParams) {
+        if (key === "connect_timeout" && /^[1-9]\d{0,3}$/.test(value)) continue;
+        if (key !== "sslmode" && key !== "application_name") return false;
+      }
       hosts.push(decodeURIComponent(uri.hostname));
     } catch { return false; }
   } else if (bin === "usql" || database && !/^[\w.-]+$/.test(database)) return false;

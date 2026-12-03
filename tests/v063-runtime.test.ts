@@ -119,6 +119,10 @@ test("P01 remote adapters receive the CLI fields and return structured evidence"
     const bounds = primitive === "metrics" ? caps : limits;
     const all = { ENV: "fixture", PRIMITIVE: primitive, MAX_BYTES: String(bounds.max_bytes), TIMEOUT_MS: String(bounds.timeout_ms), ...fields };
     for (const [key, value] of Object.entries(all)) expect(env["FORGE_RT_" + key], key).toBe(value);
+    if (primitive === "logs") expect(env).not.toHaveProperty("FORGE_RT_PARAMS_JSON");
+    if (primitive === "query" && !args.some(arg => arg === "--param")) {
+      expect(JSON.parse(env.FORGE_RT_PARAMS_JSON)).toEqual({});
+    }
   }
   expect(JSON.parse(f.calls()[5].env.FORGE_RT_PARAMS_JSON)).toEqual({ key: "matching" });
   for (const [primitive, args] of [["logs", []], ["query", ["--target", "queue", "--expr", "SCAN 0"]]] as const) {
@@ -143,6 +147,63 @@ test("P02 middleware expressions and repeated parameters remain data in the adap
   expect(call.env.FORGE_RT_EXPR).toBe(expr);
   expect(JSON.parse(call.env.FORGE_RT_PARAMS_JSON)).toEqual({ key: "a=b", filter: "hello world" });
   expect(existsSync(marker)).toBe(false);
+}));
+
+test("logs advertises and forwards repeated adapter parameters alongside existing options", withRuntime(f => {
+  f.configure({ logs: f.bound });
+  const logs = { records: [{ message: "observed log" }] };
+  f.scenario({ logs: { json: logs } });
+  for (const args of [["--help"], ["logs", "--help"]]) {
+    const help = f.raw(...args);
+    expect(help.code).toBe(0);
+    const usage = help.out.match(/^(?:  |Usage: forge rt )logs\b[^\n]*(?:\n {4,}[^\n]*)*/m)?.[0];
+    expect(usage ?? "").toMatch(/--param\s+<[^=\s]+=[^>\s]+>/);
+  }
+
+  const args = ["logs", "--env", "fixture", "--service", "worker", "--from", "1780315200",
+    "--to", "1780318800", "--level", "warn", "--trace", "trace-id", "--grep", "ordinary text", "--limit", "17"];
+  const malformed = f.rejected(...args, "--param", "missing-separator");
+  expect(malformed.json.error).toBe("parameter");
+  expect(malformed.out).toMatch(/--param.*k=v/);
+  expect(f.calls()).toHaveLength(0);
+
+  expect(f.success(...args, "--param", "format=first", "--param", "filter=region=a with space",
+    "--param", "format=raw").data).toEqual(logs);
+  expect(f.calls()).toHaveLength(1);
+  const [{ env, argv }] = f.calls();
+  expect(argv).toEqual(["fixed", "arg with space"]);
+  expect(env).toMatchObject({
+    FORGE_RT_SERVICE: "worker", FORGE_RT_FROM_UNIX: "1780315200", FORGE_RT_TO_UNIX: "1780318800",
+    FORGE_RT_LEVEL: "warn", FORGE_RT_TRACE: "trace-id", FORGE_RT_GREP: "ordinary text", FORGE_RT_LIMIT: "17",
+  });
+  expect(JSON.parse(env.FORGE_RT_PARAMS_JSON)).toEqual({ format: "raw", filter: "region=a with space" });
+}));
+
+test("logs redacts sensitive parameter values and preserves its output budget", withRuntime(f => {
+  const secret = "fixtureopaquevalue";
+  const args = ["logs", "--env", "fixture", "--param", `password=${secret}`];
+  f.configure({ logs: { ...f.bound, max_lines: 2 } });
+  f.scenario({ logs: { json: { note: `ordinary field ${secret}` }, err: `ordinary diagnostic ${secret}\n` } });
+
+  const json = f.call(...args);
+  expect(json.code).toBe(0);
+  expect(json.json.data.note).toContain("ordinary field");
+  for (const result of [json, f.raw(...args)]) {
+    expect(result.code).toBe(0);
+    const output = result.out + result.err;
+    expect(output).toContain("ordinary field");
+    expect(output).toContain("ordinary diagnostic");
+    expect(output).not.toContain(secret);
+  }
+  for (const { env } of f.calls()) {
+    expect(JSON.parse(env.FORGE_RT_PARAMS_JSON)).toEqual({ password: secret });
+  }
+
+  f.scenario({ logs: { out: "first safe record\nsecond safe record\nexcess third record\n" } });
+  const truncated = f.success(...args);
+  expect(truncated.truncated).toBe(true);
+  expect(truncated.output).toContain("first safe record");
+  expect(JSON.stringify(truncated)).not.toContain("excess third record");
 }));
 
 test("P03 logs and metrics normalize explicit and relative windows with strict validation", withRuntime(f => {

@@ -148,6 +148,73 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
     expect(write(approved, otherMigration)).toBeTruthy();
   });
 
+  test("approved SQL URIs accept only valid connect timeouts and diagnose argument or file drift", () => {
+    const host = "pg-prod.demo.internal";
+    const otherHost = "pg-prod-b.demo.internal";
+    const ledger = new Ledger(wbRoot);
+    try {
+      for (const [id, destination] of [["rb-timeout", host], ["rb-other-host", otherHost]]) {
+        ledger.createRunbook({ runbook_id: id, title: "Fixture migration",
+          actions: { sql_files: [{ host: destination, path: sqlFile, sha256: "" }] } });
+      }
+      ledger.createRunbook({ runbook_id: "rb-tag-only", title: "Fixture tag",
+        actions: { tags: [{ repo: "svc", tag: "release-v2.0.0", sha: mainSha }] } });
+    } finally { ledger.closeDb(); }
+
+    const check = (command: string, sessionId = "migration-session") => evaluatePreToolUse(wbRoot, {
+      hook_event_name: "PreToolUse", session_id: sessionId, cwd: repoDir,
+      tool_name: "Bash", tool_input: { command },
+    });
+    const approve = (id: string) => handleLedgerHook(wbRoot, {
+      hook_event_name: "UserPromptSubmit", session_id: "migration-session", prompt: `批准 ${id}`,
+    });
+    const migration = (query: string, path = sqlFile) =>
+      `psql 'postgresql://${host}/app?${query}' -f '${path}'`;
+    const valid = migration("connect_timeout=5");
+    const stdin = `usql 'mysql://${host}/app?connect_timeout=5' < '${sqlFile}'`;
+    const needsApproval = (command: string, sessionId?: string) => {
+      const reason = check(command, sessionId);
+      expect(reason, command).toContain("请先批准对应 Runbook");
+      expect(reason, command).not.toMatch(/已批准.*不匹配/);
+    };
+    const mismatch = (command: string) => {
+      const reason = check(command);
+      expect(reason, command).toMatch(/已批准.*Runbook.*不匹配/);
+      for (const term of ["命令参数", "文件路径", "SHA256", "URI"]) expect(reason, command).toContain(term);
+      expect(reason, command).not.toContain("请先批准对应 Runbook");
+    };
+
+    needsApproval(valid);
+    approve("rb-tag-only");
+    needsApproval(stdin);
+    approve("rb-other-host");
+    needsApproval(valid);
+    approve("rb-timeout");
+    needsApproval(valid, "another-session");
+
+    for (const command of [
+      migration("connect_timeout=9999&sslmode=disable&application_name=fixture"),
+      `usql 'postgres://${host}/app?connect_timeout=1' -f '${sqlFile}'`,
+      stdin,
+    ]) expect(check(command), command).toBeNull();
+
+    for (const value of ["0", "", "01", "-1", "1.5", "10000", "never", "5%0A", "invalid&connect_timeout=5"]) {
+      mismatch(migration(`connect_timeout=${value}`));
+    }
+    mismatch(migration("connect_timeout=5&unknown=value"));
+    mismatch(`${valid} --unapproved-option`);
+
+    const original = readFileSync(sqlFile);
+    const alternate = join(repoDir, "unapproved.sql");
+    writeFileSync(alternate, original);
+    mismatch(migration("connect_timeout=5", alternate));
+    writeFileSync(sqlFile, "-- drifted bytes\n");
+    mismatch(stdin);
+    writeFileSync(sqlFile, original);
+    expect(check(valid)).toBeNull();
+    expect(check(stdin)).toBeNull();
+  });
+
   test("blocks release actions before approval, prevents self-approval forgery, allows exact approved actions, and blocks drift/scope escapes", () => {
     const ledger = new Ledger(wbRoot);
     const rb = ledger.createRunbook({

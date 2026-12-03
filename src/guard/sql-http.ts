@@ -105,8 +105,10 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
       if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
           !sql.settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
-          call.cwds.every(cwd => cwd && approved!.some(r =>
+          call.cwds.every(cwd => cwd && approved!.some(r => r.actions.sql_files?.length &&
             migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
+      if (approved.some(({actions}) => actions.sql_files?.some(file => normalizeDbHosts(file.host).includes(host))))
+        return destination + " SQL 来自文件或标准输入。已找到已批准的 Runbook，但当前命令参数、文件路径/SHA256 或连接 URI 参数与批准单不匹配。";
       return destination + " SQL 来自文件或标准输入，请先批准对应 Runbook。";
     }
     if (sql.unknownConnection || !sql.classification.readOnly) return unknownTarget;

@@ -14,6 +14,7 @@ const usage = `Usage: forge rt <primitive> [options] [--json]
           [--live --env <env> [--service <service>]] [--with-adapter]
   logs [--env <env>] [--service <service>] [--from <iso|unix>] [--to <iso|unix>]
        [--minutes N] [--level <level>] [--trace <id>] [--grep <text>] [--limit N]
+       [--param <key=value>]...
   query [--env <env>] [--target <target>] [--expr <expression>] [--param <key=value>]... [--limit N]
   metrics [--env <env>] [--service <service>] [--metric <metric>] [--from <iso|unix>]
           [--to <iso|unix>] [--minutes N]
@@ -43,7 +44,8 @@ Timeout, byte and line limits default to the values shown; hard caps are 60000 m
 Adapter inputs are environment variables with the FORGE_RT_ prefix:
   PRIMITIVE, ENV, SERVICE, TARGET, LEVEL, TRACE, GREP, METRIC, EXPR, LIMIT,
   FROM_UNIX, TO_UNIX, FROM_ISO, TO_ISO, PARAMS_JSON, TIMEOUT_MS, MAX_BYTES, MAX_LINES.
-Repeated --param key=value entries form one JSON object. A later duplicate wins.
+For logs and query, repeated --param key=value entries form one PARAMS_JSON
+object. A later duplicate wins.
 Return JSON on stdout for structured data or text for output. Stderr supplies
 diagnostics. Exit 0 for success; a nonzero adapter exit makes the CLI fail.
 The envelope reports redacted results, timeout and truncation.

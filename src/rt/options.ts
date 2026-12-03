@@ -4,7 +4,7 @@ const flags = {
   list: [],
   status: ["env", "service"],
   changes: ["repo", "from-sha", "to-ref", "limit", "env", "service"],
-  logs: ["env", "service", "from", "to", "minutes", "level", "trace", "grep", "limit"],
+  logs: ["env", "service", "from", "to", "minutes", "level", "trace", "grep", "param", "limit"],
   query: ["env", "target", "expr", "param", "limit"],
   metrics: ["env", "service", "metric", "from", "to", "minutes"],
 } as const;
@@ -147,7 +147,8 @@ export function parseRuntimeOptions(command: RuntimeCommand, args: string[], now
     limit: command === "logs" || command === "query" || command === "changes" ? limit : undefined,
     level: values.get("level"), trace: values.get("trace"), grep: values.get("grep"),
     metric: values.get("metric"), expr: values.get("expr"),
-    params_json: command === "query" ? JSON.stringify(Object.fromEntries(params)) : undefined,
+    params_json: command === "query" || command === "logs" && params.size > 0
+      ? JSON.stringify(Object.fromEntries(params)) : undefined,
   };
   return {
     inputs, params, limit, live, withAdapter: switches.has("with-adapter"),
