@@ -44,8 +44,10 @@ To make changes after handoff: forge ledger resume <task-id> [--reason <note>].`
   observe <release-id>        Record configured delivery observers' results for an approved release.
   complete <release-id> [--summary <text>]
     Requires merged PRs, any linked runbook approved and completed, and applicable delivery
-    receipts. For SQL/tag/kubectl use ledger record on a release item with --kind prod and
-    --meta '{"runbook_id":"<rb-id>","action_id":"<execution_actions ID>"}'.
+    receipts. Record each SQL/tag/kubectl result against its release item and execution action.
+    For a successful action, run forge ledger record <task> --kind prod --repo <repo>
+    --branch <branch> --sha <handoff-sha> --status pass --summary <result> --meta '{"runbook_id":"<rb-id>","action_id":"<execution_actions ID>"}'.
+    Record a failed action with --status fail and its actual result.
   cancel <release-id>         Cancel a DRAFT or VERIFIED release.`,
   record: `Usage: forge ledger record <task-id> --kind <kind> --summary <text> [--status <status>]
     [--repo <repo>] [--branch <branch>] [--sha <commit>] [--meta '<JSON object>']

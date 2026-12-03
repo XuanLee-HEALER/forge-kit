@@ -22,7 +22,7 @@ export function loadApprovedRunbooksForSession(
 }
 
 export type DeferredTagApproval = { id: string; hash: string; action: RunbookAfterMergeTagAction };
-type RegisteredTag = { approved: DeferredTagApproval[] };
+type RegisteredTag = { active: boolean; approved: DeferredTagApproval[] };
 
 function busyTimeout(deadline: number) {
   const remaining = deadline - Date.now();
@@ -51,13 +51,15 @@ function validDeferred(action: Record<string, unknown>) {
 
 // A successfully scanned snapshot can establish absence. Lookup failures and
 // malformed rows must never grant the ordinary non-production tag path.
-export function readTagRegistrations(root: string, repo: string, session: string | null | undefined, deadline: number) {
+export function readTagRegistrations(root: string, repo: string, session: string | null | undefined, deadline: number, runbookId?: string) {
   let ledger: Ledger | undefined;
   try {
     ledger = new Ledger(root, { readonly: true, busyTimeoutMs: busyTimeout(deadline) });
     const result = new Map<string, RegisteredTag>();
-    const rows = ledger.db.query<RunbookRecord, []>("SELECT * FROM runbooks");
-    for (const row of rows.iterate()) {
+    const rows = runbookId
+      ? ledger.db.query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?").iterate(runbookId)
+      : ledger.db.query<RunbookRecord, []>("SELECT * FROM runbooks").iterate();
+    for (const row of rows) {
       busyTimeout(deadline);
       if (!["PENDING", "APPROVED", "COMPLETED", "REVOKED"].includes(row.status) ||
           typeof row.actions_json !== "string" || row.actions_json.length > 32 * 1024 * 1024 ||
@@ -76,7 +78,9 @@ export function readTagRegistrations(root: string, repo: string, session: string
               !(deferred ? validDeferred(action) : nonempty(action.sha))) throw Error("Invalid runbook tag action");
           if (!deferred || canonicalRepoPath(root, action.repo) !== repo) continue;
           const tag = action.tag;
-          const registration = result.get(tag) ?? { approved: [] };
+          const registration = result.get(tag) ?? { active: false, approved: [] };
+          registration.active ||= row.status === "PENDING" ||
+            row.status === "APPROVED" && Date.parse(row.expires_at ?? "") > Date.now();
           if (!Object.hasOwn(actions, "exact") && row.status === "APPROVED" && !row.revoked_at && !row.completed_at &&
               session?.trim() && row.approved_session_id === session.trim() && Date.parse(row.expires_at ?? "") > Date.now())
             registration.approved.push({ id: row.runbook_id, hash: row.actions_hash, action: action as unknown as RunbookAfterMergeTagAction });

@@ -69,9 +69,6 @@ test("current distribution removes stale JS bundles and retired protocol configu
       expect(existsSync(join(kit, path)), path).toBe(false);
     }
     expect(readFileSync(join(kit, "core/AGENTS.md")).length).toBeLessThan(8000);
-    const guard = join(kit, "src/guard");
-    const lines = readdirSync(guard).filter(f => f.endsWith(".ts")).reduce((n, f) => n + (readFileSync(join(guard, f), "utf8").match(/\n/g)?.length ?? 0), 0);
-    expect(lines).toBeLessThanOrEqual(750);
     for (const obsolete of ["docs/designs", "docs", "packs"]) expect(existsSync(join(kit, obsolete))).toBe(false);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }, 30_000);

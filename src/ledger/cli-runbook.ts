@@ -12,7 +12,9 @@ export const runbookUsage = `Usage: forge ledger runbook <create|show|list|compl
     Each linked PR must target main and match its verified attached branch and HEAD with required CI satisfied.
     Production tags require endpoint prod for their associated tasks.
     An after-merge tag requires a linked open PR in the same repo. The runbook locks origin/main and each PR's change range.
-    After merging and verifying the approved PRs, push the tag separately with git push origin refs/tags/<tag>.
+    After merging, verify the live origin/main commit. Create the local tag at that commit with
+    git tag <tag> <verified-commit>, then independently run git push origin refs/tags/<tag>.
+    Restore missing Git objects and retry. If the change range drifted, register and approve a new runbook.
 
   create --exact --task <id> --title <text> [--id rb-xxxx] <actions>
     An exact plan requires exactly one --task. Only exact plans accept --stage and --push.

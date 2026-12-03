@@ -11,6 +11,7 @@ export interface GitRunResult {
   stderr: string;
   /** Supervisor-generated termination status, safe to report without child output. */
   termination?: string;
+  outputLimitExceeded?: true;
 }
 
 export interface RepoLocation {
@@ -35,6 +36,7 @@ export function runProcess(
     env?: Record<string, string | undefined>;
     stdin?: Uint8Array;
     timeoutMs?: number;
+    maxBuffer?: number;
     onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void;
   },
 ): GitRunResult {
@@ -50,7 +52,11 @@ export function runProcess(
       stdout: "pipe",
       stderr: "pipe",
       timeout,
+      maxBuffer: opts?.maxBuffer,
     });
+    if (opts?.maxBuffer !== undefined && proc.exitedDueToMaxBuffer) {
+      return { code: proc.exitCode || 1, stdout: "", stderr: "Process output limit exceeded", outputLimitExceeded: true };
+    }
     opts?.onOutput?.(proc.stdout, proc.stderr);
     const stderr = proc.stderr.toString();
     if (proc.exitedDueToTimeout || proc.signalCode) {

@@ -7,7 +7,7 @@ import { inspectPr, requiredChecksPending } from "./pr";
 import type { TaskReader } from "./queries";
 import { checkReadiness, requiresProductionCi } from "./readiness";
 import { hasProductionTag, runbookTask } from "./runbook-readiness";
-import type { RunbookActions, RunbookAfterMergeTagAction, TaskRepoRecord } from "./types";
+import type { RunbookActions, RunbookAfterMergeTagAction, RunbookPrAction, TaskRepoRecord } from "./types";
 
 export type AfterMergeTagInput = Pick<RunbookAfterMergeTagAction, "repo" | "tag">;
 
@@ -115,13 +115,31 @@ export function checkOrdinaryRunbookReadiness(
   return {tasks: tasks.map(task => ({id: task.task_id, endpoint: task.endpoint, depth: task.verification_depth})), repos, prs, tags};
 }
 
+function readPrRevision(dir: string, pin: NonNullable<RunbookPrAction["pin"]>) {
+  const current = inspectPr(dir, pin.branch, pin.url, process.env, undefined, {
+    bin: process.env.FORGE_GH_BIN, baseOid: true, revision: true,
+  });
+  if (current.url !== pin.url || current.state !== "OPEN" || current.headRefOid !== pin.head ||
+      current.baseRefName !== pin.base || current.baseRefOid !== pin.base_oid)
+    throw Error("Runbook PR HEAD, base or association changed during preflight: " + pin.url);
+  return JSON.stringify([current.id, current.updatedAt]);
+}
+
 export function finalizeOrdinaryActions(
   actions: RunbookActions, deferred: AfterMergeTagInput[], snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>,
 ) {
-  for (const {action, dir} of snapshot.prs) {
-    if (requiredChecksPending(dir, action.pin.url, {allowEmptyForBranch: action.pin.branch}))
-      throw Error("Required CI checks pending: " + action.pin.url);
-  }
+  const confirmPrs = snapshot.prs.map(({action: {pin}, dir}) => {
+    // gh pr checks resolves the current PR. Verify that the result falls within the pinned revision.
+    const revision = readPrRevision(dir, pin);
+    const pending = requiredChecksPending(dir, pin.url, {allowEmptyForBranch: pin.branch});
+    const confirm = () => {
+      if (readPrRevision(dir, pin) !== revision)
+        throw Error("Runbook PR changed while checking required CI: " + pin.url);
+    };
+    confirm();
+    if (pending) throw Error("Required CI checks pending: " + pin.url);
+    return confirm;
+  });
   const ranges = new Map<string, Omit<RunbookAfterMergeTagAction, "tag">>();
   const after_merge_tags = deferred.map(tag => {
     const existing = ranges.get(tag.repo);
@@ -140,6 +158,9 @@ export function finalizeOrdinaryActions(
     ranges.set(tag.repo, range);
     return {...range, tag: tag.tag};
   });
+  if (confirmPrs.length > 1 || deferred.length) {
+    for (const confirm of confirmPrs) confirm();
+  }
   return {...actions, prs: snapshot.prs.map(pr => pr.action), tags: snapshot.tags,
     ...(after_merge_tags.length ? {after_merge_tags} : {})};
 }

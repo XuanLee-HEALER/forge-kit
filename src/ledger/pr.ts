@@ -3,7 +3,7 @@ import { isOid, checkoutEnvironment, runProcess } from "../git";
 
 export class PrUnavailable extends Error {}
 
-export function inspectPr(dir: string, branch: string | undefined, pr?: string, env = process.env, timeoutMs?: number, options?:{bin?:string;mergeability?:boolean;baseOid?:boolean}) {
+export function inspectPr(dir: string, branch: string | undefined, pr?: string, env = process.env, timeoutMs?: number, options?:{bin?:string;mergeability?:boolean;baseOid?:boolean;revision?:boolean}) {
   const origin = repoOrigin(dir);
   if (!origin) throw new Error("Expected a GitHub origin");
   const slug = origin.owner + "/" + origin.repo;
@@ -20,7 +20,7 @@ export function inspectPr(dir: string, branch: string | undefined, pr?: string, 
   const selector = pr ? (number ? pr : null) : branch;
   if (!selector || selector.startsWith("-")) throw new Error("Expected a PR number or URL in origin");
   const result = runProcess([options?.bin ?? "gh", "pr", "view", selector, "--repo", origin.host + "/" + slug, "--json",
-    "url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner"+(options?.baseOid?",baseRefOid,mergeCommit":"")+(options?.mergeability?",mergeable,mergeStateStatus":"")], { cwd: dir, env: checkoutEnvironment(env), timeoutMs });
+    "url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner"+(options?.baseOid?",baseRefOid,mergeCommit":"")+(options?.mergeability?",mergeable,mergeStateStatus":"")+(options?.revision?",id,updatedAt":"")], { cwd: dir, env: checkoutEnvironment(env), timeoutMs });
   if (result.code)
     throw new PrUnavailable(
       "Unable to verify pull request: " +

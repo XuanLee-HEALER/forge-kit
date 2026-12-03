@@ -102,7 +102,7 @@ function checkDeferredTag(root: string, repo: string, dir: string, tag: string, 
     if (action.resource !== origin.resource || action.origin_hash !== origin.hash) continue;
     try {
       proveTagRange(dir, tag, action.base_oid, action.prs.map(pr => pr.scope), deadline);
-      const fresh = readTagRegistrations(root, repo, session, deadline);
+      const fresh = readTagRegistrations(root, repo, session, deadline, id);
       if (fresh.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
       if (!fresh.tags.get(tag)?.approved.some(approval => approval.id === id && approval.hash === hash)) return registeredTag;
       const currentOrigin = readRangeOrigin(dir);
@@ -213,6 +213,10 @@ export function checkGitPushTargets(
           if (git.subArgs.length !== 2 || git.subArgs[0] !== "origin" || git.subArgs[1] !== fullTag ||
               !onlyCheckoutFlags(prefix.args.slice(0, -3)))
             return registeredTag;
+          // A completed, revoked or expired plan no longer competes with a fresh
+          // explicit approval for this exact tag and commit. Its registration
+          // still prevents the unrestricted non-production fallback.
+          if (!registration.active && approvedTag(root, repo, dir, tag, fullTag, deadline, session)) continue;
           const failure = checkDeferredTag(root, repo, dir, tag, registration.approved, deadline, session);
           if (failure) return failure;
         } else {
