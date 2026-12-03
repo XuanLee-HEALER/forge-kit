@@ -1,11 +1,11 @@
 import { normalizeDbHosts } from "../config";
 import { RedirOperator as Redir } from "sh-syntax/sync";
-import { migrationMatches } from "../db-migration";
+import { migrationCredentialUri, migrationMatches } from "../db-migration";
 import { resolveGitDirFlags } from "../shared/git-cmd";
 import { inspectShell, type ShellInvocation } from "../shared/shell-ast";
 import { redactSecrets } from "../shared/redact";
 import { classifySql } from "../shared/sql";
-import { sqlClientInput } from "../shared/sql-client";
+import { sqlClientInput, sqlDiagnosticHost } from "../shared/sql-client";
 import { type ApprovedRunbookEntry } from "./runbook-state";
 
 const httpClients = new Set(["curl", "wget", "http", "https"]);
@@ -107,9 +107,13 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
           !sql.settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
           call.cwds.every(cwd => cwd && approved!.some(r => r.actions.sql_files?.length &&
             migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
-      if (approved.some(({actions}) => actions.sql_files?.some(file => normalizeDbHosts(file.host).includes(host))))
-        return destination + " SQL 来自文件或标准输入。已找到已批准的 Runbook，但当前命令参数、文件路径/SHA256 或连接 URI 参数与批准单不匹配。";
-      return destination + " SQL 来自文件或标准输入，请先批准对应 Runbook。";
+      const exact = sqlDiagnosticHost(sql, database => migrationCredentialUri(call, workbenchRoot,
+        call.cwds.map(cwd => cwd && (resolveGitDirFlags(cwd, dirs) ?? cwd)), database));
+      const exactProdHost = exact && hosts.includes(exact) ? exact : undefined;
+      const fileDestination = exactProdHost ? "物理保险丝：连接 prod 数据库 (" + redactSecrets(exactProdHost) + ") 且" : destination;
+      if (exactProdHost && approved.some(({actions}) => actions.sql_files?.some(file => normalizeDbHosts(file.host).includes(exactProdHost))))
+        return fileDestination + " SQL 来自文件或标准输入。已找到已批准的 Runbook，但当前命令参数、文件路径/SHA256 或连接 URI 参数与批准单不匹配。";
+      return fileDestination + " SQL 来自文件或标准输入，请先批准对应 Runbook。";
     }
     if (sql.unknownConnection || !sql.classification.readOnly) return unknownTarget;
   }

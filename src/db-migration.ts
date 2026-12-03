@@ -1,6 +1,6 @@
 import { RedirOperator as Redir, type CmdSubst, type Stmt, type Word } from "sh-syntax/sync";
 import { originalShellCall, type ShellInvocation } from "./shared/shell-ast";
-import { type ShellSource } from "./shared/shell-words";
+import { shellWord, type ShellSource } from "./shared/shell-words";
 import { normalizeDbHosts } from "./config";
 import { canonicalizeOsPath, sha256File } from "./shared/path";
 
@@ -43,6 +43,19 @@ function migrationWord(node: Word, source: ShellSource, credentials?: CmdSubst[]
     return first.value + "credential" + last.value;
   }
   return null;
+}
+
+export function migrationCredentialUri(call: ShellInvocation, root: string, cwds: (string | null)[], database: string) {
+  const original = originalShellCall(call);
+  if (original?.node.cmd?.type !== "CallExpr" || !cwds.length) return;
+  const {source} = original;
+  for (const arg of original.node.cmd.args) {
+    if (shellWord(arg, source).value !== database) continue;
+    const credentials: CmdSubst[] = [];
+    const uri = migrationWord(arg, source, credentials);
+    if (uri && credentials.length && cwds.every(cwd => cwd &&
+      credentials.every(substitution => isAllowedDbcredSubstitution(substitution, source, root, cwd)))) return uri;
+  }
 }
 
 // An approved migration binds one literal file and one destination to a pin.
@@ -114,8 +127,16 @@ export function migrationMatches(call: ShellInvocation, root: string, cwd: strin
     try {
       const uri = new URL(database);
       if (!uri.hostname) return false;
+      const validConnectTimeout = /^[1-9]\d{0,3}$/;
+      if (uri.searchParams.has("connect_timeout")) {
+        // URL removes tabs and trailing whitespace. Validate the original query too.
+        const rawQuery = database.slice(database.indexOf("?")).split("#", 1)[0];
+        const rawTimeouts = new URLSearchParams(rawQuery).getAll("connect_timeout");
+        if (rawTimeouts.length !== uri.searchParams.getAll("connect_timeout").length ||
+            rawTimeouts.some(value => !validConnectTimeout.test(value))) return false;
+      }
       for (const [key, value] of uri.searchParams) {
-        if (key === "connect_timeout" && /^[1-9]\d{0,3}$/.test(value)) continue;
+        if (key === "connect_timeout" && validConnectTimeout.test(value)) continue;
         if (key !== "sslmode" && key !== "application_name") return false;
       }
       hosts.push(decodeURIComponent(uri.hostname));

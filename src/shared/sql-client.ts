@@ -63,14 +63,56 @@ function explicitUri(value: string) {
   return !!uri.hostname && !["host", "hostaddr", "service"].some(key => uri.searchParams.has(key));
 }
 
+function literalHosts(value: string) {
+  const hosts = normalizeDbHosts(value);
+  return hosts.every(host => /^(?!-)[\w.:[\]-]+$/.test(host)) ? hosts : [];
+}
+
+export function sqlDiagnosticHost(sql: NonNullable<ReturnType<typeof sqlClientInput>>,
+  credentialUri: (database: string) => string | undefined) {
+  const {hostOption, databases, settings, connectionProfile} = sql;
+  if (connectionProfile) return;
+  const hosts = hostOption === undefined ? [] : literalHosts(hostOption);
+  if (hostOption !== undefined && !hosts.length) return;
+  for (const database of databases) {
+    if (!database.includes("://")) {
+      // Libpq also accepts keyword connection strings with their own destination.
+      if (database.includes("=")) return;
+      continue;
+    }
+    if (!/^(?:postgres(?:ql)?|mysql|clickhouse):\/\//i.test(database)) return;
+    try {
+      const input = /[$\x60]/.test(database) ? credentialUri(database) : database;
+      if (!input) return;
+      const uri = new URL(input);
+      if (["host", "hostaddr", "service"].some(key => uri.searchParams.has(key))) return;
+      const authority = literalHosts(decodeURIComponent(uri.hostname));
+      if (!authority.length) return;
+      hosts.push(...authority);
+    } catch { return; }
+  }
+
+  const hasExplicitHost = hosts.length > 0;
+  for (const setting of settings) {
+    if (!/^(?:PGHOSTADDR|PGHOST|MYSQL_HOST|CLICKHOUSE_HOST)=/.test(setting)) continue;
+    if (hasExplicitHost && !setting.startsWith("PGHOSTADDR=")) continue;
+    const inherited = literalHosts(setting.slice(setting.indexOf("=") + 1));
+    if (!inherited.length) return;
+    hosts.push(...inherited);
+  }
+  const [host] = hosts;
+  return hosts.every(candidate => candidate === host) ? host : undefined;
+}
+
 export function sqlClientInput(call: ShellInvocation) {
   const {prefix: {bin, args, ambiguous}, redirs, words} = call;
   if (!bin || !Object.hasOwn(clients, bin)) return null;
   const {options, dialect: fixedDialect, env} = clients[bin as keyof typeof clients];
   const sqlite = bin === "sqlite3", mysql = bin === "mysql", clickhouse = bin === "clickhouse-client";
   const meta = bin === "psql" || bin === "usql";
-  const queries: string[] = [], files: string[] = [], connections: string[] = [];
-  let batch = false, literalHost = false, opaque = false, unsafe = ambiguous, list = false;
+  const queries: string[] = [], files: string[] = [], connections: string[] = [], databases: string[] = [];
+  let hostOption: string | undefined;
+  let batch = false, literalHost = false, connectionProfile = false, opaque = false, unsafe = ambiguous, list = false;
   const end = args.indexOf("--");
   const argv = args.map((arg, i) => {
     if (end >= 0 && i >= end) return arg;
@@ -89,16 +131,23 @@ export function sqlClientInput(call: ShellInvocation) {
     if (value === undefined) continue;
     const payload = payloadOption.exec(name)?.groups;
     const external = profileOption.test(name);
-    if (name === "host") literalHost ||= !!value && normalizeDbHosts(value).every(h => /^(?!-)[\w.:[\]-]+$/.test(h));
+    if (name === "host") {
+      hostOption = value;
+      literalHost ||= literalHosts(value).length > 0;
+    }
+    if (name === "dbname") databases.push(value);
     if (name === "host" || name === "dbname" || external) connections.push(value);
+    connectionProfile ||= external;
     opaque ||= external;
     if (!payload) continue;
     batch ||= !!(payload.execute || payload.script);
     (payload.execute || payload.query ? queries : files).push(value);
   }
   const first = positionals[0] ?? "";
-  if (first && (meta || sqlite || mysql && /^mysql:/i.test(first) || clickhouse && /^clickhouse:/i.test(first)))
+  if (first && (meta || sqlite || mysql && /^mysql:/i.test(first) || clickhouse && /^clickhouse:/i.test(first))) {
+    if (!sqlite) databases.push(first);
     connections.push(positionals.shift()!);
+  }
   if ((sqlite || clickhouse) && positionals.length) { queries.push(...positionals); batch = true; }
   const readStdin = !batch && !list || files.includes("-");
   const stdin = readStdin ? staticStdin(call) : undefined;
@@ -111,7 +160,8 @@ export function sqlClientInput(call: ShellInvocation) {
   const explicitHost = !dynamic && !opaque && (literalHost || connections.some(explicitUri));
   const settings = call.inheritedDbSettings.filter(setting => env?.test(setting) && !setting.endsWith("="));
   const effectiveSettings = explicitHost ? settings.filter(setting => setting.startsWith("PGHOSTADDR=")) : settings;
-  const unknownConnection = opaque || settings.some(setting => profile.test(setting)) || effectiveSettings.some(setting => /[$`]/.test(setting));
+  const inheritedProfile = settings.some(setting => profile.test(setting));
+  const unknownConnection = opaque || inheritedProfile || effectiveSettings.some(setting => /[$`]/.test(setting));
   const scheme = /^([a-z0-9]+)(?:\+\w+)?:/i.exec(connections.at(-1) ?? "")?.[1].toLowerCase();
   const dialect = bin === "usql" && scheme && Object.hasOwn(schemes, scheme) ? schemes[scheme] : fixedDialect;
   const inputs = files.filter(path => path !== "-");
@@ -120,5 +170,6 @@ export function sqlClientInput(call: ShellInvocation) {
   if (list && classification.readOnly) classification.verb ??= "\\l";
   classification.readOnly &&= !unsafe && !dynamic && !extraInput && !inputs.length && (!readStdin || typeof stdin === "string");
   return {files: inputs, unknownStdin, connections, settings, effectiveSettings, explicitHost, unknownConnection, dynamic, classification,
+    hostOption, databases, connectionProfile: connectionProfile || inheritedProfile,
     database: sqlite ? sqlitePath(first) : undefined, sqliteTargets: sqlite && !classification.readOnly ? sqliteTargets(queries) : []};
 }
