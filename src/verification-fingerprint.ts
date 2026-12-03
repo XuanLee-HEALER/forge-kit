@@ -106,7 +106,12 @@ function addDiagnostics(add: Add, records: string[], ...context: string[]) {
 }
 
 function truncatedOutput(line: string) {
-  const marker = line.trim().replace(/^[\[\](){}<>.=\s…-]+|[\[\](){}<>.=\s…-]+$/g, "");
+  const decoration = /[\[\](){}<>.=\s…-]/;
+  let start = 0;
+  let end = line.length;
+  while (start < end && decoration.test(line[start])) start++;
+  while (end > start && decoration.test(line[end - 1])) end--;
+  const marker = line.slice(start, end);
   return /^(?:(?:(?:captured )?(?:output|logs?|stdout|stderr)\s+(?:(?:is|was)\s+)?)?(?:truncated|omitted)(?:\s*(?:[:;(]|\bafter\b|\bat\b)\s*.*)?|(?:\d+\s+(?:(?:more|additional)\s+)?)?(?:lines?|bytes?|characters?)\s+(?:were\s+)?(?:omitted|truncated|elided))$/i.test(marker);
 }
 

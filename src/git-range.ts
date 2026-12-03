@@ -399,66 +399,135 @@ function pathOverlap(paths: string[], others: Set<string>) {
   });
 }
 
+type DeliveryScope = {
+  scope: PrScope;
+  commits: Set<string>;
+  ancestors: Set<string>;
+  neighbors: Set<DeliveryScope>;
+  overlaps: boolean;
+};
+
+function independentFork(left: DeliveryScope, right: DeliveryScope) {
+  return left.scope.fork === right.scope.fork && ![...left.commits].some(oid => right.commits.has(oid));
+}
+
 function orderGroup(reader: ObjectReader, group: PrScope[]) {
   const heads = new Set(group.map(scope => scope.head));
-  const ordered = group.map(scope => {
+  const ordered: DeliveryScope[] = group.map(scope => {
     const commits = new Set(scope.commits.map(commit => commit.oid));
     const ancestors = new Set([...commits].filter(oid => oid !== scope.head && heads.has(oid)));
-    return { scope, commits, ancestors };
+    return { scope, commits, ancestors, neighbors: new Set(), overlaps: false };
   });
-  const pairs = new Map<PrScope, PrScope>();
-  let byPath = false;
+  function connect(left: DeliveryScope, right: DeliveryScope) {
+    left.neighbors.add(right);
+    right.neighbors.add(left);
+  }
+  let disjoint = false;
   for (const [i, left] of ordered.entries()) {
     for (const right of ordered.slice(i + 1)) {
       reader.checkBudget();
       const a = left.scope.head, b = right.scope.head;
-      if (a === b || left.ancestors.has(b) || right.ancestors.has(a)) continue;
-      // A unique shared ancestor accounts for changes already present on both
-      // sides. Independent changes can be replayed once in either order when
-      // neither changes the same path or replaces an ancestor directory.
-      const sameFork = left.scope.fork === right.scope.fork && ![...left.commits].some(oid => right.commits.has(oid));
-      const common = reader.tree(sameFork ? left.scope.fork : reader.uniqueFork(a, [b]));
-      const aPaths = reader.changedPaths(common, reader.tree(a)), bPaths = reader.changedPaths(common, reader.tree(b));
-      if (!pathOverlap(aPaths, new Set(bPaths)) && !pathOverlap(bPaths, new Set(aPaths))) {
-        byPath = true;
+      if (a === b) continue;
+      if (left.ancestors.has(b) || right.ancestors.has(a)) {
+        connect(left, right);
         continue;
       }
-      // An isolated overlapping pair has only two orders to check. Larger
-      // or ancestry-dependent overlaps lack this bounded order proof.
-      if (pairs.has(left.scope) || pairs.has(right.scope) || left.ancestors.size || right.ancestors.size ||
-          ordered.some(item => item.ancestors.has(a) || item.ancestors.has(b)))
-        drift("Simultaneous PR changes overlap and their delivery order cannot be proved");
-      pairs.set(left.scope, right.scope);
-      pairs.set(right.scope, left.scope);
+      // Exclude shared original changes before comparing the independent tails.
+      const common = reader.tree(independentFork(left, right) ? left.scope.fork : reader.uniqueFork(a, [b]));
+      const aPaths = reader.changedPaths(common, reader.tree(a)), bPaths = reader.changedPaths(common, reader.tree(b));
+      if (pathOverlap(aPaths, new Set(bPaths)) || pathOverlap(bPaths, new Set(aPaths))) {
+        left.overlaps = right.overlaps = true;
+        connect(left, right);
+      } else disjoint = true;
     }
   }
-  // Every descendant has all of its approved ancestor's predecessors, as
-  // well as the ancestor itself. Unrelated scopes can compose or form a pair.
-  ordered.sort((a, b) => a.ancestors.size - b.ancestors.size || a.scope.head.localeCompare(b.scope.head));
-  const groups: PrScope[][] = [];
-  const seen = new Set<PrScope>();
-  for (const {scope} of ordered) {
-    if (seen.has(scope)) continue;
-    const peer = pairs.get(scope);
-    groups.push(peer ? [scope, peer] : [scope]);
-    seen.add(scope);
-    if (peer) seen.add(peer);
+  // Descendants have strictly more approved predecessors than their ancestors.
+  const compare = (a: DeliveryScope, b: DeliveryScope) =>
+    a.ancestors.size - b.ancestors.size || a.scope.head.localeCompare(b.scope.head);
+  ordered.sort(compare);
+  if (!ordered.some(item => item.overlaps)) return { groups: ordered.map(item => [item]), byPath: disjoint };
+
+  // Separate components have neither a dependency nor a path overlap. An
+  // overlapping component includes its ancestry edges so it can be replayed
+  // atomically without moving an ancestor behind its descendant.
+  const groups: DeliveryScope[][] = [];
+  const pending = new Set(ordered);
+  let components = 0;
+  for (const item of ordered) {
+    if (!pending.delete(item)) continue;
+    components++;
+    const component = [item];
+    for (const member of component) {
+      reader.checkBudget();
+      for (const neighbor of member.neighbors) {
+        if (pending.delete(neighbor)) component.push(neighbor);
+      }
+    }
+    component.sort(compare);
+    if (component.some(member => member.overlaps)) {
+      groups.push(component);
+    } else {
+      for (const member of component) groups.push([member]);
+    }
   }
-  return { groups, byPath };
+  return { groups, byPath: components > 1 };
 }
 
-function replayScopes(reader: ObjectReader, tree: string, prior: string[], scopes: PrScope[], byPath: boolean) {
-  const applied = [...prior];
-  for (const scope of scopes) {
-    const boundary = applied.length === 1 ? scope.fork : reader.uniqueFork(scope.head, applied);
-    // Disjoint paths compose independently. Disable rename inference in this
-    // replay so similarity cannot create interactions across distinct paths.
-    const replayed = reader.replay(reader.tree(boundary), tree, reader.tree(scope.head), byPath);
-    if (replayed === null) return null;
-    tree = replayed;
-    applied.push(scope.head);
+function replayBoundary(reader: ObjectReader, prior: string[], scope: PrScope) {
+  return prior.length === 1 ? scope.fork : reader.uniqueFork(scope.head, prior);
+}
+
+function replayScope(reader: ObjectReader, tree: string, boundary: string, scope: PrScope, byPath: boolean) {
+  // Independent components compose by path. Disable rename inference so
+  // similarity cannot create interactions across different components.
+  return reader.replay(reader.tree(boundary), tree, reader.tree(scope.head), byPath);
+}
+
+function replayOverlaps(reader: ObjectReader, tree: string, prior: string[], group: DeliveryScope[], byPath: boolean) {
+  const bits = group.map((_, i) => 1n << BigInt(i));
+  const all = (1n << BigInt(group.length)) - 1n;
+  const prerequisites = group.map(member => group.reduce((mask, other, i) =>
+    member.ancestors.has(other.scope.head) ? mask | bits[i] : mask, 0n));
+  const relevant = group.map(member => group.reduce((mask, other, i) =>
+    member !== other && !independentFork(member, other) ? mask | bits[i] : mask, 0n));
+  const boundaries = group.map(() => new Map<bigint, string>());
+  const seen = new Set<string>();
+  let result: string | undefined;
+
+  function boundaryAt(i: number, mask: bigint, scope: PrScope) {
+    // A head sharing only the locked fork's ancestry cannot contribute a
+    // later common ancestor. It need not be part of a merge-base query.
+    const affecting = mask & relevant[i];
+    let boundary = boundaries[i].get(affecting);
+    if (!boundary) {
+      const heads = group.filter((_, j) => (affecting & bits[j]) !== 0n).map(member => member.scope.head);
+      boundary = replayBoundary(reader, [...prior, ...heads], scope);
+      boundaries[i].set(affecting, boundary);
+    }
+    return boundary;
   }
-  return tree;
+
+  // Equal subsets with the same tree have identical remaining work. Every
+  // complete clean order must produce the same tree within the shared deadline.
+  function visit(mask: bigint, current: string) {
+    reader.checkBudget();
+    const key = mask + ":" + current;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (mask === all) {
+      if (result && result !== current) drift("Simultaneous PR changes have ambiguous delivery trees");
+      result = current;
+      return;
+    }
+    for (const [i, {scope}] of group.entries()) {
+      const bit = bits[i];
+      if ((mask & bit) !== 0n || (mask & prerequisites[i]) !== prerequisites[i]) continue;
+      const next = replayScope(reader, current, boundaryAt(i, mask, scope), scope, byPath);
+      if (next !== null) visit(mask | bit, next);
+    }
+  }
+  visit(0n, tree);
+  return result ?? null;
 }
 
 function expectedTree(reader: ObjectReader, base: string, groups: PrScope[][]) {
@@ -466,14 +535,13 @@ function expectedTree(reader: ObjectReader, base: string, groups: PrScope[][]) {
   const applied = [base];
   for (const group of groups) {
     const { groups: ordered, byPath } = orderGroup(reader, group);
-    for (const scopes of ordered) {
-      const forward = replayScopes(reader, tree, applied, scopes, byPath);
-      const reverse = scopes.length === 2 && replayScopes(reader, tree, applied, [scopes[1], scopes[0]], byPath);
-      if (forward && reverse && forward !== reverse) drift("Simultaneous PR changes have ambiguous delivery trees");
-      const replayed = forward ?? (reverse || null);
+    for (const members of ordered) {
+      const replayed = members.length === 1
+        ? replayScope(reader, tree, replayBoundary(reader, applied, members[0].scope), members[0].scope, byPath)
+        : replayOverlaps(reader, tree, applied, members, byPath);
       if (replayed === null) drift("Approved PR changes cannot be independently reconstructed");
       tree = replayed;
-      applied.push(...scopes.map(scope => scope.head));
+      applied.push(...members.map(member => member.scope.head));
     }
   }
   return tree;
