@@ -160,11 +160,23 @@ export interface RunbookTagAction {
   repo: string;
   tag: string;
   sha: string;
+  task_id?: string;
+}
+
+export interface RunbookAfterMergeTagAction {
+  repo: string;
+  tag: string;
+  remote: "origin";
+  resource: string;
+  origin_hash: string;
+  base_oid: string;
+  prs: { number: number; task_id: string; branch: string; head: string; scope: import("../git-range").PrScope }[];
 }
 
 export interface RunbookPrAction {
   repo: string;
   number: number;
+  task_id?: string;
   pin?: { url: string; head: string; branch: string; base: string; base_oid?: string; merged_oid?:string };
 }
 
@@ -193,6 +205,8 @@ export interface ReleaseObserver {
 
 export interface RunbookActions {
   release_observers?: ReleaseObserver[];
+  task_ids?: string[];
+  after_merge_tags?: RunbookAfterMergeTagAction[];
   tags: RunbookTagAction[];
   prs: RunbookPrAction[];
   sql_files: RunbookSqlFileAction[];
@@ -202,6 +216,7 @@ export interface RunbookActions {
 export interface RunbookRecord {
   runbook_id: string;
   task_id: string | null;
+  task_ids: string[];
   title: string;
   status: RunbookStatus;
   actions_json: string;

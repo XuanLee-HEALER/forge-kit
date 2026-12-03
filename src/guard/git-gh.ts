@@ -1,15 +1,16 @@
 import { realpathSync } from "node:fs";
-import { isAbsolute } from "node:path";
-import { locateRepo } from "../git";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { runGit } from "../git";
+import { proveTagRange, RangeError, readRangeOrigin } from "../git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../config";
 import {
-  extractGitSubcommand, gitPushTargets, requestsForcedPush, resolveGitDirFlags,
+  extractGitSubcommand, getCanonicalGitCommonDir, gitPushTargets, requestsForcedPush, resolveGitDirFlags,
   resolveGitPushTargets, resolveLocalCommit, unambiguousLocalTag,
 } from "../shared/git-cmd";
 import { inspectShell, originalShellCall, type ShellInvocation } from "../shared/shell-ast";
 import { shellWord } from "../shared/shell-words";
-import { loadApprovedRunbooksForSession } from "./runbook-state";
+import { loadApprovedRunbooksForSession, readTagRegistrations, type DeferredTagApproval } from "./runbook-state";
 
 export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: WorkbenchConfig): string | null {
   const commands = typeof cmd === "string" ? inspectShell(cmd, process.cwd()) : cmd;
@@ -65,6 +66,9 @@ export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: Workb
 const unknownPush = "物理保险丝：无法确定 Git push 目标 ref，请明确指定普通分支。";
 const protectedBranch = "物理保险丝：禁止直接推送受保护分支，请使用经批准的 forge ship。";
 const productionTag = "物理保险丝：推送生产标签需要当前会话对该标签、仓库和提交的批准。";
+const registeredTag = "物理保险丝：推送已登记标签需要当前会话对该标签、仓库和范围的批准。";
+const tagLedgerUnavailable = "物理保险丝：无法读取标签登记账本（fail-closed）。";
+const tagProofTimeout = "物理保险丝：标签范围证明超时，已拒绝推送。";
 function standalonePush(invocation: ShellInvocation) {
   const call = originalShellCall(invocation);
   if (!call) return false;
@@ -78,21 +82,89 @@ function standalonePush(invocation: ShellInvocation) {
   return !!git && realpathSync(program) === realpathSync(git);
 }
 
-function approvedTag(root: string, cfg: WorkbenchConfig, dir: string, tag: string, source: string, session?: string | null) {
+function approvedTag(root: string, repo: string, dir: string, tag: string, source: string,
+  deadline: number, session?: string | null) {
   const ref = source && resolveLocalCommit(dir, source);
-  const checkout = session?.trim() && ref && locateRepo(root, dir);
-  if (!checkout || !cfg.repos.some(repo => canonicalRepoPath(root, repo) === checkout.repo)) return false;
+  if (!session?.trim() || !ref) return false;
   const originHash = checkoutOriginHash(dir, 1000);
   return !!originHash && loadApprovedRunbooksForSession(root, session,
-    { repo: checkout.repo, tag, commit: ref, originHash }).length > 0;
+    { repo, tag, commit: ref, originHash }, deadline).length > 0;
+}
+
+function checkDeferredTag(root: string, repo: string, dir: string, tag: string, approvals: DeferredTagApproval[],
+  deadline: number, session?: string | null) {
+  if (!approvals.length) return registeredTag;
+  let origin: ReturnType<typeof readRangeOrigin>;
+  try { origin = readRangeOrigin(dir); }
+  catch { return Date.now() >= deadline ? tagProofTimeout : "物理保险丝：无法核对标签的 origin 读取和推送地址。"; }
+  let failure: string | undefined;
+  for (const { action, id, hash } of approvals) {
+    if (action.resource !== origin.resource || action.origin_hash !== origin.hash) continue;
+    try {
+      proveTagRange(dir, tag, action.base_oid, action.prs.map(pr => pr.scope), deadline);
+      const fresh = readTagRegistrations(root, repo, session, deadline);
+      if (fresh.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
+      if (!fresh.tags.get(tag)?.approved.some(approval => approval.id === id && approval.hash === hash)) return registeredTag;
+      const currentOrigin = readRangeOrigin(dir);
+      if (currentOrigin.hash !== origin.hash) return "物理保险丝：标签的有效 origin 地址发生变化，请重新建单并批准。";
+      return null;
+    } catch (error) {
+      if (Date.now() >= deadline || error instanceof RangeError && error.kind === "budget") return tagProofTimeout;
+      failure ??= error instanceof RangeError && error.kind === "range"
+        ? "物理保险丝：标签变更超出或缺少获批 PR 范围，请按实际范围重新建单并批准。"
+        : "物理保险丝：标签范围证据或本地 Git 对象不足，补齐后可重试。";
+    }
+  }
+  return failure ?? "物理保险丝：标签的有效 origin 地址与批准不一致，请重新建单并批准。";
+}
+
+function repoForPush(root: string, dir: string, repos: Set<string>) {
+  const common = getCanonicalGitCommonDir(dir);
+  if (common) {
+    const repo = canonicalRepoPath(root, dirname(common));
+    if (repos.has(repo)) return repo;
+    for (const configured of repos) {
+      if (getCanonicalGitCommonDir(resolve(root, configured)) === common) return configured;
+    }
+  }
+  // If repository discovery fails inside an applicable checkout, it cannot
+  // establish that the registration policy does not apply.
+  if (!common) {
+    for (const repo of repos) {
+      const below = relative(resolve(root, repo), dir);
+      if (below === "" || !below.startsWith("..") && !isAbsolute(below)) return repo;
+    }
+  }
+  return null;
+}
+
+function onlyCheckoutFlags(args: string[]) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-C") i++;
+    else if (!args[i].startsWith("-C")) return false;
+  }
+  return true;
+}
+
+function possibleTagDestinations(dir: string, source: string, ref: string, implicit: boolean) {
+  const tag = ref.startsWith("refs/tags/") ? ref.slice(10) : ref.startsWith("refs/") ? "" : ref.replace(/^tags\//, "");
+  const names = new Set(tag ? [tag] : []);
+  // With an implicit destination, Git can use the namespace of the resolved
+  // source. A fully written ref may still DWIM to another ref when absent.
+  if (implicit && source && source !== "HEAD" && (source !== ref || !ref.startsWith("refs/") ||
+      runGit(dir, ["show-ref", "--verify", "--quiet", ref], 1000).code !== 0)) names.add(source);
+  return [...names];
 }
 
 export function checkGitPushTargets(
   root: string, commands: ShellInvocation[], cfg: WorkbenchConfig, session?: string | null,
+  deadline = Date.now() + 6800,
 ): string | null {
   const branches = new Set(cfg.guard.protected_branches.map(ref => ref.replace(/^refs\/heads\//, "")));
   const tags = cfg.guard.prod_tag_patterns.map(pattern => new RegExp(pattern));
-  if (!branches.size && !tags.length) return null;
+  const repos = new Set(cfg.repos.map(repo => canonicalRepoPath(root, repo)));
+  if (!branches.size && !tags.length && !repos.size) return null;
+  const cache = new Map<string, ReturnType<typeof readTagRegistrations>>();
   for (const invocation of commands) {
     const {prefix, words, cwds} = invocation;
     if (prefix.bin !== "git") continue;
@@ -100,28 +172,54 @@ export function checkGitPushTargets(
     if (!git || git.subcmd !== "push") continue;
     const push = gitPushTargets(git.subArgs);
     if (push?.dryRun) continue;
+    const dir = resolveGitDirFlags(cwds.length === 1 ? cwds[0] : null, [...prefix.dirs, ...git.gitDirFlags], true);
+    const repo = dir && repos.size ? repoForPush(root, dir, repos) : null;
+    if (!branches.size && !tags.length && !repo && dir && !git.hasUnsafeGlobalOverride) continue;
     if (!push || push.wide || !push.remote || !push.refs.length) return unknownPush;
     const shellPrefix = words.slice(0, words.length - prefix.args.length - 1);
     if (git.hasUnsafeGlobalOverride || git.configs.length || words.some(word => word.hasExpansion) ||
         shellPrefix.some(word => /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value))) return unknownPush;
-    const dir = resolveGitDirFlags(cwds.length === 1 ? cwds[0] : null, [...prefix.dirs, ...git.gitDirFlags], true);
     const targets = dir && resolveGitPushTargets(dir, push);
     if (!targets) return unknownPush;
     if (targets.followTags && tags.length) return productionTag;
+    function registrations() {
+      if (!repo) return undefined;
+      const state = cache.get(repo) ?? readTagRegistrations(root, repo, session, deadline);
+      cache.set(repo, state);
+      return state;
+    }
+    if (targets.followTags) {
+      const state = registrations();
+      if (state?.kind === "error") return tagLedgerUnavailable;
+      if (state?.tags.size) return registeredTag;
+    }
     for (const { source, destination: ref, implicit } of targets.refs) {
       const branch = ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/") ? "" : ref.replace(/^heads\//, "");
       if (branches.has(branch)) return protectedBranch;
-      // Unqualified targets can match a remote tag. Without a remote lookup,
-      // only an explicit tag destination or a unique local tag can be bound.
-      const tag = ref.startsWith("refs/tags/") ? ref.slice(10) : ref.startsWith("refs/") ? "" : ref.replace(/^tags\//, "");
-      if (!tag || !tags.some(pattern => pattern.test(tag))) continue;
-      // The local pin is a snapshot for one command. A compound invocation
-      // could change Git state before the authorized push reaches Git.
-      if (commands.length !== 1 || !standalonePush(invocation) || push.remote !== "origin" || targets.refs.length !== 1)
-        return productionTag;
-      const fullTag = "refs/tags/" + tag;
-      const tagSource = ref === fullTag ? source : implicit && unambiguousLocalTag(dir, tag) ? fullTag : "";
-      if (!approvedTag(root, cfg, dir, tag, tagSource, session)) return productionTag;
+      const names = possibleTagDestinations(dir, source, ref, implicit);
+      if (!names.length) continue;
+      const state = registrations();
+      if (state?.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
+      for (const tag of names) {
+        const production = tags.some(pattern => pattern.test(tag));
+        const registration = state?.tags.get(tag);
+        if (!production && !registration) continue;
+        const denial = production ? productionTag : registeredTag;
+        // Compound commands could change local tag state before Git uses it.
+        if (commands.length !== 1 || !standalonePush(invocation) || !repo || push.remote !== "origin" || targets.refs.length !== 1)
+          return denial;
+        const fullTag = "refs/tags/" + tag;
+        if (registration) {
+          if (git.subArgs.length !== 2 || git.subArgs[0] !== "origin" || git.subArgs[1] !== fullTag ||
+              !onlyCheckoutFlags(prefix.args.slice(0, -3)))
+            return registeredTag;
+          const failure = checkDeferredTag(root, repo, dir, tag, registration.approved, deadline, session);
+          if (failure) return failure;
+        } else {
+          const tagSource = ref === fullTag ? source : ref === tag && implicit && unambiguousLocalTag(dir, tag) ? fullTag : "";
+          if (!approvedTag(root, repo, dir, tag, tagSource, deadline, session)) return denial;
+        }
+      }
     }
   }
   return null;

@@ -1,3 +1,5 @@
+import type { FailureFingerprint } from "./verification-fingerprint";
+
 export interface FullVerificationMeta {
   mode?: string;
   review_task_id?: string;
@@ -13,6 +15,10 @@ export interface VerificationStageResult {
   stage: string;
   exit_code: number;
   termination?: string;
+  output_sha256?: string;
+  output_boundary?: { version: number; sha256: string; checkout?: string };
+  log_path?: string;
+  failure_fingerprint?: FailureFingerprint;
   waiver_id?: string;
   waiver_approval_seq?: number;
   targeted_seq?: number;

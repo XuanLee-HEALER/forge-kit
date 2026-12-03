@@ -16,20 +16,23 @@ import {
 } from "../hook-io";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { withinProcessDeadline } from "../git";
 
 export function evaluatePreToolUse(
   workbenchRoot: string,
   input: CodexHookInput,
 ): string | null {
   const start = performance.now();
-  const reason = evaluatePolicies(workbenchRoot, input);
-  return performance.now() - start >= GUARD_BUDGET_MS ? GUARD_TIMEOUT_MESSAGE : reason;
+  const deadline = Date.now() + GUARD_BUDGET_MS - 200;
+  const reason = withinProcessDeadline(deadline, () => evaluatePolicies(workbenchRoot, input, deadline));
+  if (performance.now() - start >= GUARD_BUDGET_MS) return GUARD_TIMEOUT_MESSAGE;
+  return reason ?? (Date.now() >= deadline ? GUARD_TIMEOUT_MESSAGE : null);
 }
 
 export const GUARD_BUDGET_MS = 7000;
 export const GUARD_TIMEOUT_MESSAGE = "安全守卫检查超时，已拒绝执行。";
 
-function evaluatePolicies(workbenchRoot: string, input: CodexHookInput): string | null {
+function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline: number): string | null {
   const cfg = loadWorkbenchConfig(workbenchRoot);
 
   const cmd = extractShellCommand(input);
@@ -65,7 +68,7 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput): string 
   for (const pattern of cfg.guard.custom_block_patterns ?? []) {
     if (new RegExp(pattern, "i").test(cmd)) return "安全护栏：命令命中 guard.custom_block_patterns。";
   }
-  const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id);
+  const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id, deadline);
   if (push) return push;
   const db = checkProdDb(commands, prodHosts, toolWorkdir, () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id), workbenchRoot);
   return db ?? (commands.some(({prefix, uncertainScript}) => prefix.ambiguous || uncertainScript) ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。" : null);

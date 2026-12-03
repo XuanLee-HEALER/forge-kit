@@ -10,7 +10,7 @@ import {
   missingVerificationStages, resolveInstance, resolveVerificationForRepo, runInstanceStage,
   verificationStageCwd, type VerificationEnvironment,
 } from "./instance";
-import { listWaivers, targetedTestReceipt, waiverForStage, waiverReferenceValid } from "./ledger/baseline-waivers";
+import { listWaivers, targetedTestReceipt, waivedStageTargetedReceipt, waiverForStage, waiverReferenceValid } from "./ledger/baseline-waivers";
 import { executionSnapshot, recheckExecution, targetOptions } from "./ledger/execution";
 import { Ledger } from "./ledger/store";
 import { evidenceSource, usesV05 } from "./ledger/types";
@@ -170,10 +170,17 @@ function findReusableReceipt(
     const sameExecution = meta.environment === environment && meta.reuse_key === reuseKey;
     if (receipt.status === "pass" && !sameExecution &&
         !(Array.isArray(meta.stages) && meta.stages.some(result => result?.waiver_id))) continue;
-    const status = fullVerificationStatus(receipt.status, meta, stages, expectedPolicy(meta.environment),
-      result => targeted !== undefined && waiverReferenceValid(waivers, snap, result, row.seq, meta));
+    let fingerprintsUsed = false;
+    const status = fullVerificationStatus(receipt.status, meta, stages, expectedPolicy(meta.environment), result => {
+      const waiver = waiverReferenceValid(waivers, snap, result, row.seq, meta);
+      if (waiver && "failure_fingerprint" in waiver) fingerprintsUsed = true;
+      return !!waiver && waivedStageTargetedReceipt(ledger, waiver, snap, result, row.seq, snap.floors.test, targeted) !== undefined;
+    });
     if (status === "fail") return undefined;
-    if (status === "pass" && sameExecution) return { seq: row.seq, results: meta.stages };
+    // A waived failure can change under the same HEAD and policy. Run the
+    // candidate again to collect its current fingerprint before accepting it.
+    if (status === "pass" && sameExecution)
+      return fingerprintsUsed ? undefined : { seq: row.seq, results: meta.stages };
   }
 }
 
@@ -223,8 +230,8 @@ export function verifyCli(args: string[]) {
       }
       return journal;
     }
-    function finishLog(key: string, failed: boolean, keepSuccess = false) {
-      const meta = log(key).finish(failed, keepSuccess);
+    function finishLog(key: string, failed: boolean, keepSuccess = false, checkout?: string) {
+      const meta = log(key).finish(failed, keepSuccess, checkout);
       logs.delete(key);
       return meta;
     }
@@ -391,13 +398,14 @@ export function verifyCli(args: string[]) {
           checkout: dir, head: snap.head, task: snap.task_id, repo: snap.repo, config, environment, env: baseEnv, log: log(phase),
           onResult: result => { termination = result.termination; },
         });
-        const receiptLog = finishLog(phase, code !== 0);
-        const waiver = code !== 0 && termination === "" &&
-          waiverForStage(listWaivers(ledger, {task: snap.task_id}), snap, id, policyDigest, environment);
-        results.push({ kind: "verify", stage: id, action: stage.value.action, command: ["forge", "instance", "run", id],
+        const result: StageResult = { kind: "verify", stage: id, action: stage.value.action, command: ["forge", "instance", "run", id],
           options_sha256: createHash("sha256").update(JSON.stringify([action.value, stage.value.options])).digest("hex"),
-          exit_code: code, termination, ...receiptLog,
-          ...(waiver && {waiver_id: waiver.waiver_id, waiver_approval_seq: waiver.approval_seq}) });
+          exit_code: code, termination, ...finishLog(phase, code !== 0, false, dir) };
+        const waiver = code !== 0 && termination === "" &&
+          waiverForStage(listWaivers(ledger, {task: snap.task_id}), snap, result, {policy_sha256: policyDigest, environment},
+            targetedTestReceipt(ledger, snap, snap.floors.test));
+        if (waiver) Object.assign(result, {waiver_id: waiver.waiver_id, waiver_approval_seq: waiver.approval_seq});
+        results.push(result);
         if (code !== 0 && !waiver) break;
       }
     }

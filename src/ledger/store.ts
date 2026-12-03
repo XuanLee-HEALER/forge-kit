@@ -10,6 +10,7 @@ import {
   approveRunbookFromUserPrompt,
   completeRunbook,
   createRunbook,
+  type RunbookCreateParams,
   getRunbook,
   listActiveApprovedRunbooks,
   listRunbooks,
@@ -226,14 +227,7 @@ export class Ledger {
     return queries.formatCompactContext(this, maxTasks);
   }
 
-  createRunbook(params: {
-    runbook_id?: string;
-    task_id?: string | null;
-    title: string;
-    actions: Partial<RunbookActions>;
-    exact_stages?: string[];
-    exact_push?: string[];
-  }): RunbookRecord {
+  createRunbook(params: RunbookCreateParams): RunbookRecord {
     return createRunbook(this, params);
   }
 

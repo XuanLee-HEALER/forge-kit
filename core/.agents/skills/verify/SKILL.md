@@ -13,6 +13,8 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 
+交付前的 readiness 和 baseline waiver 用于主干合并与最终交付。尚缺证据时，继续执行验证，并在实例授权范围内部署到中间环境、运行集成验收，按实际结果登记通过或失败。
+
 环境验收可用 `extensions.verification.required_evidence` 配置，仓级 `repos.<repo>.required_evidence` 整体覆盖全局列表。用 `forge ledger readiness "$TASK" --repo "$REPO"` 核对当前 HEAD，按输出命令登记实际结果。人工豁免用 `forge ledger waiver create --task "$TASK" --repo "$REPO" --evidence <kind> --sha "$HEAD" --reason <理由>` 登记，操作者在主会话单独发送 `批准 <bw-id>`。
 
 **输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。必需验收有通过回执或有效人工豁免后交给 ship。

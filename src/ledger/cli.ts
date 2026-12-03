@@ -6,7 +6,7 @@ import { findWorkbenchRoot } from "../config";
 import { evidenceCommands } from "./cli-evidence";
 import { queryCommands } from "./cli-queries";
 import { readinessCli } from "./cli-readiness";
-import { runbookCommands } from "./cli-runbook";
+import { runbookCommands, runbookUsage } from "./cli-runbook";
 import { taskCommands } from "./cli-tasks";
 import { waiverCli, waiverHelp } from "./cli-waiver";
 import { fastTrackCommand } from "./fast-track";
@@ -23,6 +23,41 @@ const commands: Record<string, (ledger: Ledger, rest: string[]) => void> = {
   ...runbookCommands,
   readiness: readinessCli,
   waiver: waiverCli,
+};
+
+const commandHelp = {
+  handoff: `Usage: forge ledger handoff <task-id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]
+Hand off an OPEN PR or rollout task. Each attachment needs a verified HEAD, an independent
+review and a matching PR receipt from forge ledger pr-sync. Run forge ledger readiness
+to check required_evidence on each attached HEAD and resolve blockers before handoff.
+Use --sql once per file. SQL in an attached checkout must match its verified commit.
+Read back the HANDED_OFF task and publish its Forge-Task, Verified-Head and Ledger-Tip witnesses.
+To make changes after handoff: forge ledger resume <task-id> [--reason <note>].`,
+  release: `Usage: forge ledger release <operation>
+  create --title <text> [--from-handoffs | --tasks <id,...> | --prs <repo#num,...>] [--order <repo,...>]
+    Use at most one selector. The default selects available handoffs. Selecting a PR includes
+    every attachment of its handoff. An active release already owning a handoff prevents reuse.
+  status [<release-id>]       List releases or inspect the selected release.
+  verify <release-id>         Check live PRs against their handoffs and refresh merge state.
+  runbook <release-id> [--tag <repo>:<tag>:<sha>]... [--kubectl "<command>"]...
+    Verify the release first. Approve the runbook in the main session before acting on it.
+  observe <release-id>        Record configured delivery observers' results for an approved release.
+  complete <release-id> [--summary <text>]
+    Requires merged PRs, any linked runbook approved and completed, and applicable delivery
+    receipts. For SQL/tag/kubectl use ledger record on a release item with --kind prod and
+    --meta '{"runbook_id":"<rb-id>","action_id":"<execution_actions ID>"}'.
+  cancel <release-id>         Cancel a DRAFT or VERIFIED release.`,
+  record: `Usage: forge ledger record <task-id> --kind <kind> --summary <text> [--status <status>]
+    [--repo <repo>] [--branch <branch>] [--sha <commit>] [--meta '<JSON object>']
+Manual attestations: prod, verify, deploy, smoke, manual, note. Status: pass, fail, fallback,
+or info (default). For configured required_evidence, supply the attached --repo, --branch,
+full --sha, --status pass or fail, and a nonempty summary. Readiness checks the current binding.
+Use forge verify for executable evidence and forge ledger review-record for independent reviews.`,
+  readiness: `Usage: forge ledger readiness <task-id> [--repo <repo>] [--json]
+Check all attached HEADs of an OPEN task, or limit the check to one attached repository.
+The report includes bindings, required_evidence, applicable baseline waivers and missing items.
+Exit 0 means ready for pre-delivery checks. Exit 1 reports gaps. Runbook creation also checks
+required CI for its proposed actions. Run verification and collect missing evidence before delivery.`,
 };
 
 export async function runLedgerCli(args = process.argv.slice(2)): Promise<void> {
@@ -79,9 +114,16 @@ Commands:
   runbook   <create|show|list|complete|revoke> [options]`;
 
   if (cmd === "waiver" && waiverHelp(rest)) return;
-  const runbookHelp = cmd === "runbook" && (!rest[0] || ["--help", "-h"].includes(rest[0]) ||
-    (rest[0] === "create" && ["--help", "-h"].includes(rest[1])));
-  if (!runbookHelp && (!cmd || cmd === "--help" || cmd === "-h" || rest.includes("--help") || rest.includes("-h"))) {
+  const helpRequested = rest.includes("--help") || rest.includes("-h");
+  if (cmd === "runbook" && (!rest.length || helpRequested)) {
+    console.log(runbookUsage);
+    return;
+  }
+  if (helpRequested && Object.hasOwn(commandHelp, cmd)) {
+    console.log(commandHelp[cmd as keyof typeof commandHelp]);
+    return;
+  }
+  if (!cmd || cmd === "--help" || cmd === "-h" || helpRequested) {
     console.log(USAGE);
     return;
   }

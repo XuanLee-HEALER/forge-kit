@@ -28,22 +28,44 @@ function stop(message: string) {
   if (owner.connected) owner.disconnect();
 }
 
-function capture(stream: NodeJS.ReadableStream) {
-  const redactor = secretRedactor(data => writeFileSync(3, data, "latin1"), true);
+let previousChannel: string | undefined;
+let partialLine = false;
+let previousInput: string | undefined;
+let partialInput = false;
+let comparable = true;
+function capture(stream: NodeJS.ReadableStream, channel: string) {
+  let ended = false;
+  const redactor = secretRedactor(data => {
+    if (!data.length) return;
+    writeFileSync(3, data, "latin1");
+    if (partialLine && previousChannel !== channel) comparable = false;
+    previousChannel = channel;
+    partialLine = !data.endsWith("\n");
+  }, true);
   stream.setEncoding("latin1");
+  stream.once("end", () => { ended = true; });
+  stream.once("error", error => stop("Cannot drain verification output: " + error.message));
   function write(chunk?: string) {
     try {
       if (chunk === undefined) redactor.finish();
-      else redactor.write(chunk);
+      else if (chunk.length) {
+        if (partialInput && previousInput !== channel) comparable = false;
+        previousInput = channel;
+        partialInput = !chunk.endsWith("\n");
+        redactor.write(chunk);
+      }
     } catch (error) {
       stop("Cannot write verification log: " + (error instanceof Error ? error.message : String(error)));
     }
   }
   stream.on("data", write);
-  return () => write();
+  return () => {
+    if (!ended) stop("Verification output closed without draining");
+    write();
+  };
 }
-const flushStdout = capture(owner.stdout!);
-const flushStderr = capture(owner.stderr!);
+const flushStdout = capture(owner.stdout!, "stdout");
+const flushStderr = capture(owner.stderr!, "stderr");
 const timer = setTimeout(() => {
   stop((outcome ? "Verification output drain" : "Verification") + " timed out after " + timeout + " ms");
 }, timeout);
@@ -57,5 +79,6 @@ owner.on("close", (code, signal) => {
     else reason = outcome?.reason ?? "Verification command returned no status";
   }
   if (reason) process.stderr.write(redactSecrets(reason));
+  else if (comparable && !partialInput && !partialLine) process.stdout.write("forge-verification-boundaries-v1\n");
   process.exitCode = reason || code === null || code < 0 ? 1 : code;
 });

@@ -33,6 +33,7 @@ export function runProcess(
   opts?: {
     cwd?: string;
     env?: Record<string, string | undefined>;
+    stdin?: Uint8Array;
     timeoutMs?: number;
     onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void;
   },
@@ -45,6 +46,7 @@ export function runProcess(
     const proc = Bun.spawnSync(argv, {
       cwd: opts?.cwd,
       env: opts?.env ?? process.env,
+      stdin: opts?.stdin,
       stdout: "pipe",
       stderr: "pipe",
       timeout,

@@ -83,7 +83,7 @@ test("S01 v0.7.2 skill modes and their resources survive upgrade, and invalid mo
       expect(resourceBytes).toBe("override resource\n");
     }
     runSync(s);
-    expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.3");
+    expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.4");
     expect(s.read(skillPath)).toBe(bytes);
     expect(show(s).description).toBe(queried.description);
     expect(show(s).body).toBe(queried.body);

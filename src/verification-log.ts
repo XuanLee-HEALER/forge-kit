@@ -4,6 +4,7 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readSync, readdir
 import { dirname, join } from "node:path";
 import { taskRunDirectory } from "./ledger/task-runs";
 import { embeddedRedactorSource, redactSecrets } from "./shared/redact";
+import { extractFailureFingerprint, maxFingerprintBytes } from "./verification-fingerprint";
 // @ts-expect-error Bun embeds this module for the child interpreter.
 import supervisor from "./verification-supervisor.ts" with {type: "text"};
 
@@ -65,6 +66,7 @@ export class VerificationLog {
   private readonly fd: number;
   private closed = false;
   private unsavedNote = "";
+  private witnessedFailure = false;
   constructor(dir: string) {
     this.path = join(dir, "verify-" + randomUUID());
     this.active = this.path + "." + process.pid + ".active";
@@ -74,7 +76,7 @@ export class VerificationLog {
   run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout) {
     const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
       timeout: Math.min(2_147_483_647, timeout + 2500), killSignal: "SIGKILL",
-      cwd: dirname(process.execPath), env: {PATH: process.env.PATH}, stdio: ["pipe", "ignore", "pipe", this.fd],
+      cwd: dirname(process.execPath), env: {PATH: process.env.PATH}, stdio: ["pipe", "pipe", "pipe", this.fd],
       input: JSON.stringify({argv, cwd, env, timeout, active: this.active}), encoding: "utf8",
     });
     const termination = (proc.error as NodeJS.ErrnoException)?.code === "ETIMEDOUT"
@@ -82,6 +84,7 @@ export class VerificationLog {
       : redactSecrets(proc.error?.message || proc.stderr || (proc.signal ? "Verification supervisor terminated by " + proc.signal
         : proc.status === null ? "Verification supervisor returned no status" : ""));
     if (termination) this.note(termination);
+    this.witnessedFailure = !termination && proc.status !== 0 && proc.stdout === "forge-verification-boundaries-v1\n";
     return { code: proc.status ?? 1, termination };
   }
 
@@ -95,6 +98,7 @@ export class VerificationLog {
   }
 
   note(message: string) {
+    this.witnessedFailure = false;
     const clean = redactSecrets(message);
     try { writeFileSync(this.fd, "\n" + clean + "\n"); }
     catch (error) {
@@ -103,16 +107,28 @@ export class VerificationLog {
     }
   }
 
-  finish(failed: boolean, keepSuccess = false) {
+  finish(failed: boolean, keepSuccess = false, checkout?: string) {
     const publish = failed || keepSuccess;
     const hash = createHash("sha256");
     let tail = Buffer.alloc(0);
+    let bytes = 0;
+    const chunks: Buffer[] = [];
+    const collect = failed && checkout !== undefined && this.witnessedFailure;
     this.read(0, chunk => {
       hash.update(chunk);
       if (publish) tail = Buffer.concat([tail, chunk]).subarray(-2048);
+      if (collect) {
+        bytes += chunk.length;
+        if (bytes <= maxFingerprintBytes) chunks.push(Buffer.from(chunk));
+      }
     });
     const output = [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n");
-    const result = { output_sha256: hash.digest("hex"), ...(publish && {
+    const output_sha256 = hash.digest("hex");
+    const failure_fingerprint = collect && bytes <= maxFingerprintBytes
+      ? extractFailureFingerprint(Buffer.concat(chunks), checkout) : undefined;
+    const result = { output_sha256, ...(collect && {
+      output_boundary: { version: 1, sha256: output_sha256, checkout },
+    }), ...(failure_fingerprint && { failure_fingerprint }), ...(publish && {
       output_excerpt: output || (failed ? "Verification failed without output" : ""), log_path: this.path + ".log",
     }) };
     if (publish) renameSync(this.active, this.path + ".log");

@@ -3,7 +3,8 @@ import { checkedActions, requireActionReceipts, detail, inspect, observe, type R
 import { isOid, runGit, withinProcessDeadline } from "../git";
 import { canonicalRepoPath } from "../config";
 import type { TaskReader } from "./queries";
-import { checkRunbookCi, checkRunbookReadiness, hasProductionTag, runbookTask } from "./runbook-readiness";
+import { checkExactRunbookCi, checkExactRunbookReadiness, hasProductionTag, runbookTask } from "./runbook-readiness";
+import { checkOrdinaryRunbookReadiness, finalizeOrdinaryActions, observeOrdinaryPrs, type AfterMergeTagInput } from "./runbook-ordinary";
 import { withImmediateTx } from "./transactions";
 import {
   canonicalJson,
@@ -37,16 +38,29 @@ export function normalizeKubectlTokens(tokens: string[]): string[] | null {
   return ["kubectl", ...tokens.slice(1)];
 }
 
-export function createRunbook(ledger: TaskReader, params: {
+export interface RunbookCreateParams {
   runbook_id?: string;
   task_id?: string | null;
+  task_ids?: string[];
   title: string;
-  actions: Partial<RunbookActions>;
+  actions: Partial<Omit<RunbookActions, "task_ids" | "after_merge_tags">>;
+  after_merge_tags?: AfterMergeTagInput[];
   exact_stages?: string[];
-    exact_push?: string[];
-}): RunbookRecord {
+  exact_push?: string[];
+}
+
+export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): RunbookRecord {
   const title = params.title.trim();
   if (!title) throw new Error("Runbook title is required");
+  const requested = [...(params.task_ids ?? []), ...(params.task_id == null ? [] : [params.task_id])].map(id => id.trim());
+  if (requested.some(id => !id)) throw Error("Runbook --task requires a non-empty ID");
+  const ids = [...new Set(requested)];
+  const singleId = ids.length === 1 ? ids[0] : undefined;
+  const exactRequested = params.exact_stages !== undefined || params.exact_push !== undefined;
+  if (exactRequested && requested.length !== 1) throw Error("--exact requires exactly one --task <id>");
+  if (params.after_merge_tags?.length && (exactRequested || !ids.length))
+    throw Error("An after-merge tag requires an ordinary runbook with a linked --task and same-repository --pr");
+  const canonicalRepo = (raw: string) => raw.trim() && (ids.length ? canonicalRepoPath(ledger.workbenchRoot, raw.trim()) : raw.trim());
 
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -62,7 +76,7 @@ export function createRunbook(ledger: TaskReader, params: {
 
   const tags: RunbookTagAction[] = [];
   for (const raw of params.actions.tags ?? []) {
-    const repo = params.task_id ? canonicalRepoPath(ledger.workbenchRoot, raw.repo.trim()) : raw.repo.trim();
+    const repo = canonicalRepo(raw.repo);
     const tag = raw.tag.trim().replace(/^refs\/tags\//, "");
     let sha = raw.sha.trim().toLowerCase();
     if (!repo || !tag || !/^[0-9a-f]{7,40}$/.test(sha)) {
@@ -77,17 +91,37 @@ export function createRunbook(ledger: TaskReader, params: {
         sha = rev.stdout.trim().toLowerCase();
       }
     }
+    const prior = tags.find(action => action.repo === repo && action.tag === tag);
+    if (ids.length && prior && (prior.sha !== sha || (prior.remote ?? "origin") !== (raw.remote ?? "origin")))
+      throw Error("Conflicting runbook tag actions for " + repo + ":" + tag);
     tags.push({ repo, tag, sha, ...(raw.remote && {remote:raw.remote}) });
+  }
+
+  const deferred: AfterMergeTagInput[] = [];
+  for (const raw of params.after_merge_tags ?? []) {
+    const repo = canonicalRepo(raw.repo);
+    const tag = raw.tag.trim().replace(/^refs\/tags\//, "");
+    if (!repo || !tag || runGit(ledger.workbenchRoot, ["check-ref-format", "refs/tags/" + tag]).code)
+      throw Error("Expected a valid repository and tag for an after-merge action");
+    if (tags.some(action => action.repo === repo && action.tag === tag))
+      throw Error("Conflicting fixed and after-merge actions for " + repo + ":" + tag);
+    if (!deferred.some(action => action.repo === repo && action.tag === tag)) deferred.push({repo, tag});
   }
 
   const prs: RunbookPrAction[] = [];
   for (const raw of params.actions.prs ?? []) {
-    const repo = params.task_id ? canonicalRepoPath(ledger.workbenchRoot, raw.repo.trim()) : raw.repo.trim();
+    const repo = canonicalRepo(raw.repo);
     const num = Number(raw.number);
     if (!repo || !Number.isInteger(num) || num <= 0) {
       throw new Error(`Invalid PR action (${raw.repo}:${raw.number}); expected <repo>:<positive-int>`);
     }
     if (raw.pin && !isOid(raw.pin.head)) throw Error("Invalid pinned PR head");
+    if (ids.length && !exactRequested) {
+      const prior = prs.find(action => action.repo === repo && action.number === num);
+      if (prior && canonicalJson(prior.pin ?? null) !== canonicalJson(raw.pin ?? null))
+        throw Error("Conflicting runbook PR actions for " + repo + "#" + num);
+      if (prior) continue;
+    }
     prs.push({ repo, number: num, ...(raw.pin && { pin: raw.pin }) });
   }
 
@@ -125,7 +159,7 @@ export function createRunbook(ledger: TaskReader, params: {
   }
 
   if (
-    tags.length === 0 &&
+    tags.length === 0 && deferred.length === 0 &&
     prs.length === 0 &&
     sql_files.length === 0 &&
     !params.exact_push?.length && !params.exact_stages?.length && kubectl_commands.length === 0
@@ -135,25 +169,36 @@ export function createRunbook(ledger: TaskReader, params: {
     );
   }
 
-  const normalized: RunbookActions = { tags, prs, sql_files, kubectl_commands };
+  let normalized: RunbookActions = { tags, prs, sql_files, kubectl_commands };
   if (params.actions.release_observers?.length) normalized.release_observers = params.actions.release_observers;
-  if (params.task_id) runbookTask(ledger, params.task_id, normalized);
-  const exact = params.exact_stages && params.task_id ? buildPlan(ledger,params.task_id,normalized,params.exact_stages,params.exact_push) : undefined;
+  if (exactRequested) runbookTask(ledger, singleId!, normalized.tags);
+  const exact = exactRequested ? buildPlan(ledger, singleId!, normalized, params.exact_stages ?? [], params.exact_push) : undefined;
   for(const action of exact?.actions ?? []) {
     if(action.kind==="pr") {
       const pr=normalized.prs.find(pr=>pr.repo===action.repo && pr.number===action.number)!;
       pr.pin={url:action.url,head:action.head,branch:exact!.pins.find(p=>p.repo===pr.repo)!.branch,base:action.base,base_oid:action.baseOid};
     }
   }
-  const snapshot = params.task_id ? checkRunbookReadiness(ledger, params.task_id, normalized, exact) : undefined;
-  if (snapshot) checkRunbookCi(normalized, snapshot, exact);
+  const snapshot = exact ? checkExactRunbookReadiness(ledger, singleId!, normalized, exact) : undefined;
+  if (snapshot && exact) checkExactRunbookCi(normalized, snapshot, exact);
+  let recheckOrdinary: (() => void) | undefined;
+  if (ids.length && !exact) {
+    const input = {...normalized, task_ids: ids, prs: observeOrdinaryPrs(ledger, ids, normalized)};
+    const observed = checkOrdinaryRunbookReadiness(ledger, ids, input, deferred);
+    normalized = finalizeOrdinaryActions(input, deferred, observed);
+    recheckOrdinary = () => {
+      if (canonicalJson(checkOrdinaryRunbookReadiness(ledger, ids, input, deferred)) !== canonicalJson(observed))
+        throw Error("Runbook task endpoint, verification depth, origin or attached HEAD changed during preflight");
+    };
+  }
   const actions_json = canonicalJson(exact ? {...normalized,exact} : normalized);
   const actions_hash = sha256String(actions_json);
   const ts = nowIso();
 
   return withImmediateTx(ledger.db, () => {
-    if (snapshot && canonicalJson(checkRunbookReadiness(ledger, params.task_id!, normalized, exact)) !== canonicalJson(snapshot))
+    if (snapshot && exact && canonicalJson(checkExactRunbookReadiness(ledger, singleId!, normalized, exact)) !== canonicalJson(snapshot))
       throw Error("Runbook task endpoint, verification depth or attached HEAD changed during preflight");
+    recheckOrdinary?.();
     const existing = ledger.db
       .query("SELECT runbook_id FROM runbooks WHERE runbook_id = ?")
       .get(runbook_id);
@@ -167,26 +212,40 @@ export function createRunbook(ledger: TaskReader, params: {
             created_at, approved_at, approved_session_id, expires_at, completed_at, revoked_at
           ) VALUES (?, ?, ?, 'PENDING', ?, ?, ?, NULL, NULL, NULL, NULL, NULL)`,
       )
-      .run(runbook_id, params.task_id ?? null, title, actions_json, actions_hash, ts);
+      .run(runbook_id, singleId ?? null, title, actions_json, actions_hash, ts);
     return ledger.getRunbook(runbook_id)!;
   });
 }
 
+type RunbookRow = Omit<RunbookRecord, "task_ids">;
+
+function readRunbook(row: RunbookRow): RunbookRecord {
+  let task_ids = row.task_id ? [row.task_id] : [];
+  try {
+    const actions = JSON.parse(row.actions_json) as RunbookActions;
+    if (Array.isArray(actions.task_ids) && actions.task_ids.every(id => typeof id === "string" && !!id))
+      task_ids = actions.task_ids;
+  } catch {
+    // Authorization paths separately validate action integrity and shape.
+  }
+  return {...row, task_ids};
+}
+
 export function getRunbook(ledger: LedgerReader, runbook_id: string): RunbookRecord | null {
-  return ledger.db
-    .query("SELECT * FROM runbooks WHERE runbook_id = ?")
-    .get(runbook_id.trim().toLowerCase()) as RunbookRecord | null;
+  const row = ledger.db.query<RunbookRow, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?")
+    .get(runbook_id.trim().toLowerCase());
+  return row && readRunbook(row);
 }
 
 export function listRunbooks(ledger: LedgerReader, status?: RunbookStatus): RunbookRecord[] {
   if (status) {
     return ledger.db
-      .query("SELECT * FROM runbooks WHERE status = ? ORDER BY created_at DESC LIMIT 50")
-      .all(status) as RunbookRecord[];
+      .query<RunbookRow, [RunbookStatus]>("SELECT * FROM runbooks WHERE status = ? ORDER BY created_at DESC LIMIT 50")
+      .all(status).map(readRunbook);
   }
   return ledger.db
-    .query("SELECT * FROM runbooks ORDER BY created_at DESC LIMIT 50")
-    .all() as RunbookRecord[];
+    .query<RunbookRow, []>("SELECT * FROM runbooks ORDER BY created_at DESC LIMIT 50")
+    .all().map(readRunbook);
 }
 
 export function approveRunbookFromUserPrompt(ledger: ReleaseLedger, params: {
@@ -280,7 +339,7 @@ export function listActiveApprovedRunbooks(
          WHERE status = 'APPROVED' AND approved_session_id = ? AND expires_at > ?
          ORDER BY approved_at DESC`,
     )
-    .all(sid, now) as RunbookRecord[];
+    .all(sid, now) as RunbookRow[];
   const out: Array<{ record: RunbookRecord; actions: RunbookActions }> = [];
   const hasExactBindings=!!ledger.db.query("SELECT 1 FROM sqlite_master WHERE name='exact_ship_envelopes'").get();
   for (const r of rows) {
@@ -293,7 +352,7 @@ export function listActiveApprovedRunbooks(
       if (tagPush
         ? !(Date.parse(r.expires_at ?? "") > Date.parse(now)) || !matchesTagPush(ledger, actions, tagPush)
         : Object.hasOwn(actions, "exact")) continue;
-      out.push({ record: r, actions });
+      out.push({ record: readRunbook(r), actions });
     } catch {
       // Ignore malformed
     }
@@ -315,10 +374,14 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
     if (rb.status === "REVOKED") {
       throw new Error(`Cannot complete REVOKED runbook: ${id}`);
     }
+    if (sha256String(rb.actions_json) !== rb.actions_hash)
+      throw Error(`Runbook ${id} integrity check failed (actions_hash mismatch)`);
     const actions = JSON.parse(rb.actions_json) as RunbookActions;
     if (Object.hasOwn(actions, "exact"))
       throw Error("Prepare and approve a fast-track envelope for this exact runbook before executing its actions.");
-    if (rb.task_id && rb.status !== "APPROVED" && hasProductionTag(ledger.workbenchRoot, actions.tags))
+    if (rb.status !== "APPROVED" && actions.after_merge_tags?.length)
+      throw Error("After-merge tag runbook requires human approval before completion: " + id);
+    if (rb.task_ids.length && rb.status !== "APPROVED" && hasProductionTag(ledger.workbenchRoot, actions.tags))
       throw Error("Production tag runbook requires human approval before completion: " + id);
     const linked = ledger.db.query<{release_id:string},[string]>("SELECT release_id FROM releases WHERE runbook_id=?").get(id);
     if (linked) {

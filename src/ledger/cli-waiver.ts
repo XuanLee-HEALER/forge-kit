@@ -9,6 +9,8 @@ const usage = `Usage:
   forge ledger waiver list [--task <id>]
   forge ledger waiver revoke <id>
 
+Choose exactly one of --stage and --evidence. --baseline-log applies only to --stage.
+Stage creation requires an actual configured-stage failure at the current frozen HEAD.
 Approve in the main session with one standalone message: 批准 <waiver_id>
 For a stage waiver, run the targeted test on the same HEAD and freeze:
   forge verify --task <id> --repo <repo> --kind test -- <command>
@@ -17,7 +19,11 @@ Run the configured stages again to capture every required stage:
   forge verify --task <id> --repo <repo>
 Check before delivery:
   forge ledger readiness <id> --repo <repo>
-Recheck the waiver after a change to HEAD, the freeze or the verification policy.`;
+A stage waiver can cover the same task, repo, branch, stage, policy and environment across
+HEAD or freeze changes when the rerun has a nonempty subset of its approved failure
+fingerprints and a valid targeted test. New or uncomparable failures require attention.
+Legacy stages without fingerprints and all evidence waivers use their exact HEAD and freeze.
+Revoke a waiver to invalidate it before delivery.`;
 
 export function waiverHelp(args: string[]) {
   if (args.length && !args.some(arg => arg === "--help" || arg === "-h")) return false;

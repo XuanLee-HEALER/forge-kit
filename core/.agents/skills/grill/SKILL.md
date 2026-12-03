@@ -5,7 +5,7 @@ description: 需求存在多解或需要定稿时，根据现状、用户损失�
 
 # 需求定稿
 
-**输入**为原始需求、已有承诺、目标仓及可查证的外部行为。规格写到实例的 `.workbench/specs/<task-id>/`。
+**输入**为原始需求、已有承诺、目标仓及可查证的外部行为。定稿时确认最终交付目标，开单按该目标填写 endpoint，缺省采用实例终点。把中间环境的部署和验收列为验证步骤。规格写到实例的 `.workbench/specs/<task-id>/`。
 
 按目标仓和拟改路径运行 `forge apply check --repo <repo> --path <path> --json`：UNCHANGED 可直接读卡了解已提交版本，涉及未提交改动时核对工作树差异，CHANGED 或 BROKEN 交给 apply 复核，UNMAPPED 的长期关注域或复杂陌生域用 focus 快绘，一次性小修可跳过建卡。工程约定记录一次；仅在核心实体、入口、边界变化或发现未记录禁区时回写实例卡并更新已核验 SHA。
 

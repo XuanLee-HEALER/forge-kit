@@ -10,6 +10,10 @@ function formatRunbookScopeSummary(actions: RunbookActions): string {
   for (const t of actions.tags ?? []) {
     parts.push(`tag(${t.repo}:${t.tag}@${t.sha.slice(0, 8)})`);
   }
+  for (const t of actions.after_merge_tags ?? []) {
+    const prs = t.prs.map(p => `#${p.number}@${p.head.slice(0, 8)}`).join("+");
+    parts.push(`tag(${t.repo}:${t.tag}:after-merge · ${t.resource} · main@${t.base_oid.slice(0, 8)} · ${prs})`);
+  }
   for (const p of actions.prs ?? []) {
     parts.push(`pr(${p.repo}#${p.number})`);
   }
@@ -111,6 +115,7 @@ export function handleUserPromptRunbookDirectives(
             `登记范围：${formatRunbookScopeSummary(actions)}。` +
             (actions.prs?.some(pr => pr.pin) ? "请操作者在托管平台核对目标分支、固定 HEAD 和必需检查，手动合并带有版本绑定的 PR，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。" : "") +
             (actions.prs?.some(pr => !pr.pin) ? "仅登记仓库和编号的 PR 由操作者在托管平台核对当前 HEAD、目标分支和必需检查。该登记项没有绑定提交 SHA。" : "") +
+            (actions.after_merge_tags?.length ? "核对登记 PR 的实际合并结果和远端 main 后，单独执行 git push origin refs/tags/<tag>。Guard 将校验本地标签目标。" : "") +
             (releaseId ? `发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify ${releaseId} 核验远端结果。` : "") +
             `完成登记项后运行 forge ledger runbook complete ${record.runbook_id}。`,
         );

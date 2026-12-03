@@ -5,7 +5,7 @@ import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
-import { listWaivers, targetedTestReceipt, waiverForEvidence, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
+import { listWaivers, targetedTestReceipt, waivedStageTargetedReceipt, waiverForEvidence, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
 import type { TaskReader } from "./queries";
 import { deploymentStages } from "./release-inspection";
 import { checkReviewReadiness } from "./review-readiness";
@@ -208,14 +208,16 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
               waivers = listWaivers(ledger, {task: params.task_id});
               if (waivers.length) targeted = targetedTestReceipt(ledger, waiverBinding, floors.test);
             }
-            if (!result.waiver_id || !waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta)) return false;
-            if (targeted === undefined) {
+            const waiver = waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta);
+            if (!waiver) return false;
+            const targetedSeq = waivedStageTargetedReceipt(ledger, waiver, waiverBinding, result, ev.seq, floors.test, targeted);
+            if (targetedSeq === undefined) {
               needsTargetedTest = true;
               return false;
             }
             references.push({
               repo: params.repo, head: params.head_sha, stage_id: result.stage,
-              waiver_id: result.waiver_id, verification_seq: ev.seq, targeted_seq: targeted,
+              waiver_id: waiver.waiver_id, verification_seq: ev.seq, targeted_seq: targetedSeq,
             });
             return true;
           });

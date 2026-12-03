@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../instance";
 import { sha256File } from "../shared/path";
 import { redactSecrets } from "../shared/redact";
+import { failureSubset, type FailureFingerprint } from "../verification-fingerprint";
+import { recordedFailureFingerprint } from "../verification-log-evidence";
 import { currentVerificationMeta, type FullVerificationMeta, type VerificationStageResult } from "../verification-receipt";
 import { verificationPolicy } from "../workflow-config";
 import { executionSnapshot } from "./execution";
@@ -28,6 +30,7 @@ type StageWaiverTarget = {
   environment: string;
   failure_seq: number;
   baseline_log_sha256?: string;
+  failure_fingerprint?: FailureFingerprint;
 };
 type EvidenceWaiverTarget = { evidence_kind: string; stage_id?: never };
 type WaiverTarget = StageWaiverTarget | EvidenceWaiverTarget;
@@ -91,25 +94,55 @@ function evidence(ledger: LedgerReader, binding: Binding, kind: "verify" | "test
   ).iterate(binding.task_id, binding.repo, binding.branch, binding.head, Math.max((binding.freeze_seq ?? 0) + 1, floor), kind);
 }
 
-export function targetedTestReceipt(ledger: LedgerReader, binding: Binding, floor: number): number | undefined {
+function* targetedResults(ledger: LedgerReader, binding: Binding, floor: number) {
   if (binding.freeze_seq === null) return;
   for (const row of evidence(ledger, binding, "test", floor)) {
     const {status, meta} = JSON.parse(row.payload_json);
     if (meta?.mode === "targeted" && meta.review_task_id === binding.task_id && meta.freeze_seq === binding.freeze_seq)
-      return status === "pass" && meta.exit_code === 0 && meta.termination === "" ? row.seq : undefined;
+      yield {seq: row.seq, passed: status === "pass" && meta.exit_code === 0 && meta.termination === "" &&
+        !meta.startup_failure && !meta.failed_phase};
   }
 }
 
-export function waiverForStage(waivers: Waiver[], binding: Binding, stage: string, policy?: string, environment?: string) {
-  return waivers.findLast((waiver): waiver is WaiverRecord & StageWaiverTarget => waiver.status === "APPROVED" && matches(waiver, binding) &&
-    waiver.stage_id === stage && waiver.policy_sha256 === policy && waiver.environment === environment);
+export function targetedTestReceipt(ledger: LedgerReader, binding: Binding, floor: number): number | undefined {
+  for (const result of targetedResults(ledger, binding, floor)) {
+    return result.passed ? result.seq : undefined;
+  }
+}
+
+function stageMatches(waiver: Waiver, binding: Binding, result: VerificationStageResult, meta: FullVerificationMeta) {
+  if (waiver.status !== "APPROVED" || waiver.task_id !== binding.task_id || waiver.repo !== binding.repo || waiver.branch !== binding.branch ||
+      waiver.stage_id !== result.stage || waiver.policy_sha256 !== meta.policy_sha256 || waiver.environment !== meta.environment ||
+      result.termination !== "" || !Number.isInteger(result.exit_code) || result.exit_code === 0) return false;
+  if (!("failure_fingerprint" in waiver)) return matches(waiver, binding);
+  const boundary = result.output_boundary;
+  return boundary?.version === 1 && boundary.sha256 === result.output_sha256 && /^[0-9a-f]{64}$/.test(boundary.sha256) &&
+    failureSubset(result.failure_fingerprint, waiver.failure_fingerprint);
+}
+
+export function waiverForStage(waivers: Waiver[], binding: Binding, result: VerificationStageResult, meta: FullVerificationMeta, targeted?: number) {
+  return waivers.findLast(waiver => stageMatches(waiver, binding, result, meta) &&
+    (!("failure_fingerprint" in waiver) || targeted !== undefined));
 }
 
 export function waiverReferenceValid(waivers: Waiver[], binding: Binding, result: VerificationStageResult, receiptSeq: number, meta: FullVerificationMeta) {
-  return result.termination === "" && waivers.some(waiver => waiver.status === "APPROVED" && matches(waiver, binding) &&
-    waiver.stage_id === result.stage && waiver.policy_sha256 === meta.policy_sha256 && waiver.environment === meta.environment &&
+  return waivers.find(waiver => stageMatches(waiver, binding, result, meta) &&
     waiver.waiver_id === result.waiver_id && waiver.approval_seq === result.waiver_approval_seq &&
     waiver.approval_seq !== undefined && waiver.approval_seq < receiptSeq);
+}
+
+export function waivedStageTargetedReceipt(
+  ledger: LedgerReader, waiver: Waiver, binding: Binding, result: VerificationStageResult, receiptSeq: number, floor: number,
+  currentTargeted: number | undefined,
+) {
+  if (currentTargeted === undefined || !("failure_fingerprint" in waiver)) return currentTargeted;
+  if (result.targeted_seq === undefined) return;
+  for (const targeted of targetedResults(ledger, binding, floor)) {
+    // A later failed test invalidates this full receipt even after another
+    // targeted pass. The selected stage needs a new full execution.
+    if (!targeted.passed) return;
+    if (targeted.seq < receiptSeq) return targeted.seq === result.targeted_seq ? targeted.seq : undefined;
+  }
 }
 
 export function waiverForEvidence(waivers: Waiver[], binding: Binding, kind: string) {
@@ -172,9 +205,11 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       const stage = meta.stages.find(stage => stage?.stage === stageId);
       if (payload.status !== "fail" || stage?.termination !== "" || !Number.isInteger(stage?.exit_code) || stage.exit_code === 0) continue;
 
+      const fingerprint = recordedFailureFingerprint(ledger.workbenchRoot, snap.task_id, stage);
       return appendWaiver(ledger, snap, {
         stage_id: stageId, policy_sha256: policy, environment, failure_seq: row.seq,
         ...(baselineLogDigest && { baseline_log_sha256: baselineLogDigest }),
+        ...(fingerprint && { failure_fingerprint: fingerprint }),
       }, reason, params.session);
     }
     throw Error("No executed failed full verification stage matches the current task, HEAD, freeze and policy");

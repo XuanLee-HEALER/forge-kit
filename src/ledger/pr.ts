@@ -3,7 +3,7 @@ import { isOid, checkoutEnvironment, runProcess } from "../git";
 
 export class PrUnavailable extends Error {}
 
-export function inspectPr(dir: string, branch: string, pr?: string, env = process.env, timeoutMs?: number, options?:{bin?:string;mergeability?:boolean;baseOid?:boolean}) {
+export function inspectPr(dir: string, branch: string | undefined, pr?: string, env = process.env, timeoutMs?: number, options?:{bin?:string;mergeability?:boolean;baseOid?:boolean}) {
   const origin = repoOrigin(dir);
   if (!origin) throw new Error("Expected a GitHub origin");
   const slug = origin.owner + "/" + origin.repo;
@@ -29,7 +29,8 @@ export function inspectPr(dir: string, branch: string, pr?: string, env = proces
   const data = JSON.parse(result.stdout);
   if (!prNumber(data.url) || (pr && prNumber(data.url) !== number) || data.isCrossRepository !== false ||
       data.headRepository?.name?.toLowerCase() !== origin.repo || data.headRepositoryOwner?.login?.toLowerCase() !== origin.owner ||
-      !["OPEN", "MERGED"].includes(data.state) || data.headRefName !== branch || !isOid(data.headRefOid))
+      !["OPEN", "MERGED"].includes(data.state) || typeof data.headRefName !== "string" || !data.headRefName ||
+      (branch !== undefined && data.headRefName !== branch) || !isOid(data.headRefOid))
     throw new Error("Pull request does not match origin, branch, state or HEAD");
   return data;
 }
