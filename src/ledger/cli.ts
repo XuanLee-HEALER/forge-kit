@@ -57,7 +57,10 @@ full --sha, --status pass or fail, and a nonempty summary. Readiness checks the 
 Use forge verify for executable evidence and forge ledger review-record for independent reviews.`,
   readiness: `Usage: forge ledger readiness <task-id> [--repo <repo>] [--json]
 Check all attached HEADs of an OPEN task, or limit the check to one attached repository.
-The report includes bindings, required_evidence, applicable baseline waivers and missing items.
+The JSON report includes bindings, required_evidence, applicable baseline waivers and missing items.
+When the review policy can be evaluated, each binding includes required_review_roles for its HEAD.
+Each listed role must cover the task baseline through that HEAD. An empty list uses the default
+review gate requiring continuous coverage by at least one role.
 Exit 0 means ready for pre-delivery checks. Exit 1 reports gaps. Runbook creation also checks
 required CI for its proposed actions. Run verification and collect missing evidence before delivery.`,
 };
@@ -87,6 +90,7 @@ Commands:
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
   readiness <task_id> [--repo <repo>] [--json]
              Check attached HEADs and pre-delivery evidence. Exits 1 when readiness has gaps.
+             JSON bindings show required_review_roles when the review policy can be evaluated.
              Runbook creation checks CI for the proposed actions.
   waiver     <create|list|revoke> [options] (see forge ledger waiver --help)
   query     [--q <fts>] [--repo <r>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED>] [--since <iso>] [--json]

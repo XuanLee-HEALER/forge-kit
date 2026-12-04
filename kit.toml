@@ -1,6 +1,6 @@
 [kit]
 name = "forge-kit"
-version = "0.7.5"
+version = "0.7.6"
 runtime = "codex"
 
 [managed]
@@ -17,6 +17,7 @@ agent_files = [
 copied_files = [
   ".codex/config.toml",
   ".agents/skills/review/references/risk-rubric.md",
+  ".agents/skills/review/references/api-doc-rubric.md",
 ]
 bin_bundles = ["cli.js"]
 bin_wrappers = ["forge"]

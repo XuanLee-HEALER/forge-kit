@@ -2,6 +2,7 @@ import { appendEventInTx, withImmediateTx } from "../src/ledger/transactions";
 import { test, expect } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse, stringify } from "yaml";
 import { handleLedgerHook } from "../src/ledger-hook";
 import { formatDbCred } from "../src/dbcred";
 import {
@@ -184,6 +185,39 @@ test("batch verification requires a native review for a historical handoff", () 
   expect(cmd("release", "complete", current).status).toBe("COMPLETED");
   expect(git(join(root, "api.git"), "rev-parse", "main")).toBe(f.head);
   expect(ledger.getTask(f.task)?.status).toBe("CLOSED");
+}, 30_000);
+
+test("E4 release verification rechecks required roles against the pinned handoff", () => {
+  const f = feature("api", 1);
+  sync(f);
+  cmd("handoff", f.task);
+  const release = cmd("release", "create", "--tasks", f.task, "--title", "Pinned review roles");
+  expect(release.items).toContainEqual(expect.objectContaining({repo: f.repo, branch: f.branch, expected_head_sha: f.head}));
+
+  const path = join(root, ".workbench/workbench.yaml");
+  const config = parse(readFileSync(path, "utf8"));
+  config.extensions.review = {
+    required_roles: {targeted: ["quality"]}, role_triggers: [{role: "comments", globs: ["src/*.ts"]}],
+  };
+  writeFileSync(path, stringify(config));
+  const gap = rejects("release", "verify", release.release_id);
+  expect(gap).toMatch(/\bcomments\b/);
+  expect(gap).toContain("src/feature-1.ts");
+  expect(cmd("release", "status", release.release_id).status).toBe("DRAFT");
+  expect(cmd("status", "--task", f.task, "--json").task.status).toBe("HANDED_OFF");
+  expect(git(join(root, "api.git"), "rev-parse", "main")).toBe(f.base);
+
+  cmd("resume", f.task, "--reason", "Register the required API review");
+  const report = join(root, f.task + "-comments.md");
+  writeFileSync(report, "Verified interface documentation against the pinned candidate.\n");
+  cmd("review-record", f.task, "--repo", f.repo, "--branch", f.branch, "--role", "comments", "--base", f.base,
+    "--head", f.head, "--status", "pass", "--summary", "Reviewed the API", "--report", report,
+    "--session-id", "release-comments-fixture");
+  cmd("handoff", f.task);
+  const recovered = cmd("release", "create", "--tasks", f.task, "--title", "Updated review evidence");
+  expect(cmd("release", "verify", recovered.release_id)).toMatchObject({
+    status: "VERIFIED", items: [{repo: f.repo, branch: f.branch, expected_head_sha: f.head, verified_head_sha: f.head}],
+  });
 }, 30_000);
 
 test("v0.4 local branch drift blocks approval, verification and close; deleted merged branch uses pinned non-default base", () => {

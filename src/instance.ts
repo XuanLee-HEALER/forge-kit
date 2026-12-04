@@ -5,7 +5,7 @@ import { accessSync, constants, existsSync, statSync, writeSync } from "node:fs"
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import { parseDocument } from "yaml";
 import { locateRepo } from "./git";
-import { canonicalRepoPath, deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
+import { canonicalRepoPath, deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig, reviewRoles, type ReviewRole } from "./config";
 import { decodeRuntime, RuntimeConfigError } from "./rt/config";
 
 import { localPath, readRequired, relativePath } from "./shared/local-files";
@@ -87,6 +87,62 @@ interface VerificationSettings extends VerificationSelection {
   repos: Record<string, Partial<VerificationSelection>>;
 }
 
+export interface ReviewSettings {
+  required_roles?: Partial<Record<"full" | "targeted" | "light", ReviewRole[]>>;
+  role_triggers?: { role: ReviewRole; globs: string[]; repos?: string[] }[];
+}
+
+function decodeReviewSettings(root: string, raw: unknown, path: string): ReviewSettings {
+  const settings = record(raw, path);
+  known(settings, ["required_roles", "role_triggers"], path);
+  function reviewRole(value: unknown, field: string): ReviewRole {
+    const role = reviewRoles.find(role => role === value);
+    if (!role) throw Error(`${field} must be one of ${reviewRoles.join(", ")}`);
+    return role;
+  }
+  const review: ReviewSettings = {};
+  if (Object.hasOwn(settings, "required_roles")) {
+    const field = `${path}.required_roles`;
+    const required = record(settings.required_roles, field);
+    const depths = ["full", "targeted", "light"] as const;
+    known(required, [...depths], field);
+    if (Object.hasOwn(required, "targeted") && Object.hasOwn(required, "light"))
+      throw Error(`${field}.targeted and ${field}.light are mutually exclusive`);
+    review.required_roles = {};
+    for (const depth of depths) {
+      if (!Object.hasOwn(required, depth)) continue;
+      const listPath = `${field}.${depth}`;
+      const roles = strings(required[depth], listPath).map((role, index) => reviewRole(role, `${listPath}[${index}]`));
+      review.required_roles[depth] = [...new Set(roles)];
+    }
+  }
+  if (Object.hasOwn(settings, "role_triggers")) {
+    const field = `${path}.role_triggers`;
+    if (!Array.isArray(settings.role_triggers)) throw Error(`${field} must be an array`);
+    review.role_triggers = settings.role_triggers.map((value, index) => {
+      const rulePath = `${field}[${index}]`;
+      const rule = record(value, rulePath);
+      known(rule, ["role", "globs", "repos"], rulePath);
+      const role = reviewRole(rule.role, `${rulePath}.role`);
+      const globs = strings(rule.globs, `${rulePath}.globs`);
+      if (!Object.hasOwn(rule, "repos")) return { role, globs };
+      const reposPath = `${rulePath}.repos`;
+      if (!Array.isArray(rule.repos)) throw Error(`${reposPath} must be a string array`);
+      const repos = rule.repos.map((repo, index) => {
+        const repoPath = `${reposPath}[${index}]`;
+        const name = str(repo, repoPath);
+        try {
+          return canonicalRepoPath(root, name);
+        } catch (error) {
+          throw Error(`${repoPath} could not be resolved: ${(error as Error).message}`);
+        }
+      });
+      return { role, globs, repos };
+    });
+  }
+  return review;
+}
+
 export function resolveVerificationForRepo(config: { verification: Effective<VerificationSettings> }, repo: string): VerificationSelection {
   const global = config.verification.value;
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
@@ -118,7 +174,7 @@ function readInstanceConfig(root: string) {
     throw new RuntimeConfigError(".workbench/workbench.yaml repos must be a string list");
   const loc = `${file} extensions`;
   const ext = record(cfg.extensions === undefined ? {} : cfg.extensions, loc);
-  known(ext, ["actions", "stages", "verification", "delivery", "skills", "runtime"], loc);
+  known(ext, ["actions", "stages", "verification", "delivery", "review", "skills", "runtime"], loc);
   function section(name: string) {
     return record(ext[name] === undefined ? {} : ext[name], loc + "." + name);
   }
@@ -200,6 +256,12 @@ export function resolveRuntimeInstance(root: string) {
 
 export function resolveInstanceSettings(root: string) {
   const { file, ext, loc, section } = readInstanceConfig(root);
+  const review: Effective<ReviewSettings> | undefined = Object.hasOwn(ext, "review") ? {
+    kind: "review",
+    id: "default",
+    source: file,
+    value: decodeReviewSettings(root, ext.review, `${loc}.review`),
+  } : undefined;
   const { repos } = load(file, () => {
     try { return loadWorkbenchConfig(root); }
     catch (error) {
@@ -327,7 +389,7 @@ export function resolveInstanceSettings(root: string) {
     }
   }
   const sources = skillSources(section("skills"), loc + ".skills");
-  return { actions, stages, skillSources: sources, verification, delivery, repos, runtime };
+  return { actions, stages, skillSources: sources, verification, delivery, repos, runtime, ...(review && { review }) };
 }
 
 // An explicit release is an installer input. An installed command uses the projections

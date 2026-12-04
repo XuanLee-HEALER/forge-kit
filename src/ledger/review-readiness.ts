@@ -1,8 +1,10 @@
 import { join } from "node:path";
-import { reviewRoles } from "../config";
+import { reviewRoles, type ReviewRole } from "../config";
 import { isOid } from "../git";
+import type { ReviewSettings } from "../instance";
+import { requiredReviewRoles, reviewTriggerSummary } from "./review-policy";
 import { compareReviewTrees, reviewAncestry, reviewBaseline, reviewCoverageGap, ReviewGitError, type ReviewRange } from "./review-range";
-import type { LedgerReader, TaskRepoRecord, TaskSpecState } from "./types";
+import type { LedgerReader, TaskRepoRecord, TaskSpecState, VerificationDepth } from "./types";
 
 interface ReviewReceipt {
   status?: string;
@@ -25,8 +27,16 @@ interface AttachedReview extends ReviewRange {
   attachedBase: string | null;
 }
 
+interface ReviewReadiness {
+  roles: string[];
+  requiredRoles?: ReviewRole[];
+  failed: boolean;
+  missing?: string;
+}
+
 export function checkReviewReadiness(ledger: LedgerReader, attachment: TaskRepoRecord,
-  head: string, spec: TaskSpecState, dir = join(ledger.workbenchRoot, attachment.repo)) {
+  head: string, spec: TaskSpecState, depth: VerificationDepth, settings: ReviewSettings | undefined,
+  dir = join(ledger.workbenchRoot, attachment.repo)): ReviewReadiness {
   const { task_id, repo, branch, base_sha } = attachment;
   const roles = new Set<string>();
   const floor = spec.evidence_floor_seq.review;
@@ -80,6 +90,7 @@ export function checkReviewReadiness(ledger: LedgerReader, attachment: TaskRepoR
   }
 
   let coverageMissing: string | undefined;
+  let requiredRoles: ReviewRole[] | undefined;
   try {
     const ancestor = reviewAncestry(dir);
     const base = reviewBaseline(dir, base_sha);
@@ -112,8 +123,17 @@ export function checkReviewReadiness(ledger: LedgerReader, attachment: TaskRepoR
     } else {
       const trees = compareReviewTrees(dir, base, head);
       if (trees === "unavailable") throw new ReviewGitError("Cannot inspect task baseline or delivery HEAD tree");
+      const policy = requiredReviewRoles(settings, depth, repo, dir, base, head, trees === "changed");
+      requiredRoles = [...policy.keys()];
       if (trees === "equal") {
         coverageMissing = required + ". The task baseline and delivery HEAD trees are identical";
+      } else if (policy.size) {
+        const gaps = [];
+        for (const [role, paths] of policy) {
+          const gap = reviewCoverageGap(byRole.get(role) ?? [], base, head, ancestor);
+          if (gap) gaps.push(`${role} ${gap}${reviewTriggerSummary(paths)}`);
+        }
+        if (gaps.length) coverageMissing = [required, ...gaps].join(". ");
       } else {
         const gaps: string[] = [];
         // A complete role needs a passing receipt at HEAD, even if its final segment was a repaired failure.
@@ -143,7 +163,7 @@ export function checkReviewReadiness(ledger: LedgerReader, attachment: TaskRepoR
     }
     const details = [...issuesByRole].map(([role, refs]) => `${role} (${refs.join(", ")})`).join(", ");
     const failure = `latest review failed (${details}) for ${target}`;
-    return { roles: [...roles], failed: true, missing: coverageMissing ? failure + "\n" + coverageMissing : failure };
+    return { roles: [...roles], requiredRoles, failed: true, missing: coverageMissing ? failure + "\n" + coverageMissing : failure };
   }
-  return { roles: [...roles], failed: false, missing: coverageMissing };
+  return { roles: [...roles], requiredRoles, failed: false, missing: coverageMissing };
 }

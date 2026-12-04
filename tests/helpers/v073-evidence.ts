@@ -81,7 +81,7 @@ export function readiness(f: Fixture, t: Task, repo?: Repo) {
   };
   expect(view.task_id).toBe(t.id);
   expect(result.code, result.out + result.err).toBe(view.ready ? 0 : 1);
-  if (repo) expect(view.bindings).toContainEqual({repo: repo.name, branch: repo.branch, head: repo.head()});
+  if (repo) expect(view.bindings).toContainEqual(expect.objectContaining({repo: repo.name, branch: repo.branch, head: repo.head()}));
   return view;
 }
 

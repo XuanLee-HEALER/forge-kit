@@ -47,7 +47,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.7.5");
+    expect(manifest.version).toBe("0.7.6");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({kit: {version: manifest.version}});
     mkdirSync(join(temp, "dist"));
@@ -73,10 +73,12 @@ test("current distribution removes stale JS bundles and retired protocol configu
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }, 30_000);
 
-test("effective skills and read-only reviewer roles can load the installed review rubric", () => {
+test("D1 effective review skill and read-only roles can load the installed rubrics", () => {
   const s = sandbox();
   const resource = "references/risk-rubric.md";
   const installed = `.agents/skills/review/${resource}`;
+  const apiResource = "references/api-doc-rubric.md";
+  const installedApi = `.agents/skills/review/${apiResource}`;
   try {
     s.fresh();
     const skill = (id: string) => JSON.parse(s.ok([s.forge, "instance", "show", "skill", id, "--json"]));
@@ -86,16 +88,26 @@ test("effective skills and read-only reviewer roles can load the installed revie
     expect(review.value.body).toContain(`](${resource})`);
     const guidance: string = review.value.body;
     expect(guidance).toMatch(/forge ledger reviews[\s\S]+spawn_agent[\s\S]+fork_turns="none"/);
-    expect(guidance).toMatch(/仅续聊受影响角色[^\n]*followup_task[^\n]*原会话 ID/);
+    expect(guidance).toMatch(/续聊所有必需角色[^\n]*受修复影响的其他角色[^\n]*followup_task[^\n]*原会话 ID/);
     expect(guidance).toMatch(/原会话不可续聊或规格 amend[^\n]*新开会话全审/);
     expect(guidance).toMatch(/incomplete[^\n]*原会话扩大范围[^\n]*缺证区间/);
+    expect(guidance).toContain(`](${apiResource})`);
+    for (const rule of ["required_roles", "role_triggers", "readiness"]) expect(guidance).toContain(rule);
     const core = readFileSync(referencePath, "utf8");
     expect(core).toBe(readFileSync(join(kit, "core", installed), "utf8"));
+    const rubric = readFileSync(join(dirname(review.value.path), apiResource), "utf8");
+    expect(rubric).toBe(readFileSync(join(kit, "core", installedApi), "utf8"));
+    for (const concept of [
+      /\bHTTP\b/i, /\bRPC\b/i, /\bCLI\b/i, /\bSDK\b/i, /公开.*schema|public.*schema/i, /生成.*文档|generated.*doc/i,
+      /用途|purpose/i, /权限|permission/i, /字段.*语义|field.*semantic/i, /边界|boundar/i, /错误|error/i,
+      /联调|可运行|runnable/i, /产物.*同步|同步.*产物|generated.*sync/i, /\bL1\b/, /Must-Fix/i, /blocked/i,
+    ]) expect(rubric, concept.source).toMatch(concept);
     for (const id of ["grill", "feature", "pr-triage"]) expect(skill(id).value.body).toContain(installed);
     for (const role of ["business", "quality", "simplify", "comments"]) {
       const values = Bun.TOML.parse(s.read(`.codex/agents/reviewer-${role}.toml`)) as {developer_instructions: string};
       expect(values).toMatchObject({name: `reviewer-${role}`, sandbox_mode: "read-only"});
       expect(values.developer_instructions).toContain(installed);
+      if (role === "comments") expect(values.developer_instructions).toContain(installedApi);
       const habits = values.developer_instructions.split("\n").filter(line => line.includes("git diff --stat"));
       expect(habits).toHaveLength(1);
       expect(habits[0]).toMatch(/git diff --stat.*按文件.*上下文.*新改动.*已审代码.*交互/);

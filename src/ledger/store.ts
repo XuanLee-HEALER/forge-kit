@@ -179,7 +179,8 @@ export class Ledger {
   }
 
   /** Check the selected revision's verification, native review and delivery evidence.
-   * Delivery requires continuous native review coverage from baseline to HEAD by one role. Reassessments must cite each failure they resolve.
+   * Each required role must cover the baseline through HEAD. With no configured requirements,
+   * one role must cover the range. Reassessments must cite each failure they resolve.
    */
   checkPushReadiness(params: readiness.ReadinessParams): {
     ready: boolean;

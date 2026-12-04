@@ -65,7 +65,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.5");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.6");
       expect(readFileSync(configPath)).toEqual(configured);
       expect(receipts()).toContainEqual(old);
       const rejected = close();
@@ -113,8 +113,8 @@ test("T08 candidate package and installed skills carry the public verification c
     expect(verify).toMatch(/\$apply|extensions\.verification/);
     const template = readFileSync(join(release, "templates/workbench.yaml"), "utf8");
     for (const text of ["verification:", "worktree", "isolated", "stages:"]) expect(template).toContain(text);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.7.5");
-    expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.7.5"}});
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.7.6");
+    expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.7.6"}});
 
     const sentinel = "PRIVATE_VERIFICATION_FIXTURE_SENTINEL";
     for (const name of ["AGENTS.local.md", ".workbench/specs/test/scope.md", ".workbench/runs/test/receipt.json", ".workbench/env/credentials"]) {
@@ -126,7 +126,8 @@ test("T08 candidate package and installed skills carry the public verification c
     s.ok(["bun", "pm", "pack", "--ignore-scripts", "--filename", tar], release);
     const listed = s.ok(["tar", "-tf", tar]);
     expect(listed).not.toMatch(/(?:\.workbench|^package\/AGENTS\.local\.md$|\/tests\/)/m);
-    for (const expected of ["bin/forge", "dist/cli.js", "kit.toml", "package.json", "core/AGENTS.md", "templates/workbench.yaml"])
+    for (const expected of ["bin/forge", "dist/cli.js", "kit.toml", "package.json", "core/AGENTS.md",
+      "core/.agents/skills/review/references/api-doc-rubric.md", "templates/workbench.yaml"])
       expect(listed).toContain("package/" + expected);
     const unpacked = join(s.root, "unpacked");
     mkdirSync(unpacked);

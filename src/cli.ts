@@ -26,6 +26,9 @@ Usage:
   forge apply status [--repo <r>] [--json]
   forge instance list [--json]
   forge instance show <kind> <id> [--json]
+  forge instance show review default --json
+    Shows the configured review policy in value, with source pointing to workbench.yaml.
+    List omits the review item when extensions.review is absent.
   forge instance run <stage-id>
   forge rt <list|status|changes|logs|query|metrics> [--json]
   forge verify --task <task-id> [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
@@ -56,6 +59,7 @@ Usage:
     const items = [
       c.verification,
       c.delivery,
+      ...(c.review ? [c.review] : []),
       ...c.actions.values(),
       ...c.stages.values(),
       ...c.skills.values(),

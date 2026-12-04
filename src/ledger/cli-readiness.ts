@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { canonicalRepoPath } from "../config";
+import { canonicalRepoPath, type ReviewRole } from "../config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { currentTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";
@@ -20,7 +20,7 @@ export function readinessCli(ledger: TaskReader, args: string[]) {
     const endpoint = task?.endpoint ?? null;
     const freeze_seq = task ? getSpecState(ledger, task_id, {metadataOnly: true}).freeze_seq : null;
     const missing: string[] = [];
-    const bindings: {repo: string; branch: string; head: string}[] = [];
+    const bindings: {repo: string; branch: string; head: string; required_review_roles?: ReviewRole[]}[] = [];
     const baseline_waivers: WaiverReceipt[] = [];
     const required_evidence: RequiredEvidenceResult[] = [];
     if (!task) missing.push("Task not found: " + task_id);
@@ -38,7 +38,7 @@ export function readinessCli(ledger: TaskReader, args: string[]) {
           }, false);
           const current = currentTaskCheckout(root, row);
           if (current.head !== head || current.dir !== dir) throw Error("Attached checkout changed during readiness check");
-          bindings.push({repo, branch, head});
+          bindings.push({repo, branch, head, required_review_roles: check.required_review_roles});
           missing.push(...check.missing.map(message => label + " · " + message));
           baseline_waivers.push(...check.baseline_waivers);
           required_evidence.push(...check.required_evidence);

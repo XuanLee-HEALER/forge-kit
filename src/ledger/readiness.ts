@@ -58,6 +58,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
       missing: [`Task ${params.task_id} not found`],
       hasExplicitFailure: false,
       recordedReviewRoles: [],
+      required_review_roles: undefined,
       baseline_waivers: [] as WaiverReceipt[],
       required_evidence: [] as RequiredEvidenceResult[],
     };
@@ -122,8 +123,9 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
   }
 
   const review = attachments.length === 1
-    ? checkReviewReadiness(ledger, attachments[0], params.head_sha, specState, policyCheckout)
-    : { roles: [], failed: false, missing: "Specify one attached branch to verify delivery evidence" };
+    ? checkReviewReadiness(ledger, attachments[0], params.head_sha, specState,
+        task.verification_depth, instance?.review?.value, policyCheckout)
+    : { roles: [], requiredRoles: undefined, failed: false, missing: "Specify one attached branch to verify delivery evidence" };
   const floors = specState.evidence_floor_seq;
   const waiverBinding = attachments.length === 1 && {
     task_id: params.task_id, repo: params.repo, head: params.head_sha, branch: attachments[0].branch, freeze_seq: specState.freeze_seq,
@@ -386,6 +388,7 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
     missing,
     hasExplicitFailure,
     recordedReviewRoles: review.roles,
+    required_review_roles: review.requiredRoles,
     baseline_waivers: missing.length === 0 && waiverBinding ? byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [] : [],
     required_evidence,
   };

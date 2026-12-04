@@ -1,4 +1,4 @@
-import type { installedInstance } from "../workflow-config";
+import { installedInstance } from "../workflow-config";
 import { canonicalRepoPath } from "../config";
 import { runGit } from "../git";
 import { sha256File } from "../shared/path";
@@ -170,6 +170,7 @@ export function inspect(
   deadline = Infinity,
 ) {
   const release = detail(ledger, id);
+  const reviewSettings = installedInstance(ledger.workbenchRoot)?.review?.value;
   const errors: string[] = [],
     retry: string[] = [];
   const snapshots = new Map<string, ReturnType<typeof currentHandoff>>();
@@ -209,7 +210,9 @@ export function inspect(
         },
       });
       if (spec.state === "AMENDED" || spec.drift_detected) throw Error("Frozen specification or tests drifted");
-      const review = checkReviewReadiness(ledger, row, expected_head_sha, spec, checkout.dir);
+      const task = ledger.getTask(task_id);
+      if (!task) throw Error("Missing task " + task_id);
+      const review = checkReviewReadiness(ledger, row, expected_head_sha, spec, task.verification_depth, reviewSettings, checkout.dir);
       if (review.missing) throw Error(review.missing + ". Resume the task, register a native review, and hand it off again.");
       const pr = observations.get(item.pr_url);
       if (pr instanceof Error) throw pr;
