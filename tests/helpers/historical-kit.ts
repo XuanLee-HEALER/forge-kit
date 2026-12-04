@@ -5,6 +5,7 @@ import { kit, type Sandbox } from "../v05-sandbox";
 
 
 const releases = {
+  "0.7.6": ["0a1c234ae7c60bf3582cbb08e5031e84d6988716", "e6dae58ad9f0b595f9cbd6b98dfc420d4807c72c52e9ecd71cd8908f3fd54e14"],
   "0.7.3": ["aeab0527cc1ac9ac19791cef42d979fecb782ac1", "745499c5e0c27ed42d83386cca546d9052614aa92dfeee8d3d4c90bcd84c075d"],
   "0.7.2": ["706c60bb4d1a1bb59f3e9f620edc532e336701d0", "fd0f33c4aab16b4731e24fb0e0d4287c226dc9188ec3aee2c248523c90b9fd8a"],
   "0.7.1": ["40542cb9402bf9a0ec8685dcd804fb4799ee9470", "4e6f52686563d55a4e6f49fc7c3d19f7da5475343740bfc76a24aec4634facda"],
@@ -24,6 +25,7 @@ const releases = {
 } as const;
 
 const bundles = {
+  "0.7.6": ["a25ce1f901de1a0f3453e4bdacabaf1e7e08e2648bf7e886a033d95b22586c46", null],
   "0.7.3": ["8cc2d218eef0e545020ae2de76a0234781ee2d57ce50a351392bd983a12cfaf3", null],
   "0.7.2": ["a0d367106c9e8e5f2a3c9c7672373c197f87dc5fa23448e60211a4319447ba55", null],
   "0.7.1": ["73c17fc659492627f9b31b639626baf4bc1a2b7fcf00fbeb4aba00d5ef0566d3", null],

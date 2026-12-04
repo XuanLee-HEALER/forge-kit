@@ -52,7 +52,7 @@ for (const version of ["0.5.7", "0.6.2"] as const) test(`S01/V01 v${version} syn
 
     for (let i = 0; i < 2; i++) {
       sync();
-      expect(lock()).toBe("0.7.6");
+      expect(lock()).toBe("0.7.7");
       expect(s.read(config)).toBe(originalConfig);
       for (const [path, bytes] of saved) expect(s.read(path)).toBe(bytes);
       expect(f.status("existing")).toEqual(originalStatus);
@@ -88,12 +88,18 @@ for (const version of ["0.5.7", "0.6.2"] as const) test(`S01/V01 v${version} syn
     if (version === "0.6.2") {
       const bugfix = ".agents/skills/bugfix/SKILL.md";
       const before = readFileSync(join(historical, "core", bugfix), "utf8").split("\n");
-      const after = readFileSync(join(kit, "core", bugfix), "utf8").split("\n");
+      // Keep the v0.6.3 one-line change assertion tied to that release.
+      const v063 = historicalKit(s, "0.6.3");
+      const after = readFileSync(join(v063, "core", bugfix), "utf8").split("\n");
       expect(after).toHaveLength(before.length);
       const changed = before.flatMap((line, index) => line === after[index] ? [] : [index]);
       expect(changed).toHaveLength(1);
       expect(before[changed[0]]).toMatch(/只读诊断|read.only diagnosis/i);
       expect(after[changed[0]]).toMatch(/只读诊断|read.only diagnosis/i);
+
+      const current = s.read(bugfix);
+      expect(current).toMatch(/forge rt list --json[^\n]*(?:只读|read.only)/i);
+      expect(current).toMatch(/forge instance list --json[^\n]*(?:只读|read.only)[^\n]*forge instance run/);
     }
   } finally {
     s.cleanup();
