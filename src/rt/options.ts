@@ -1,18 +1,27 @@
-import { RUNTIME_PRIMITIVES, type RuntimePrimitive } from "./config";
-
-const flags = {
-  list: [],
-  status: ["env", "service"],
-  changes: ["repo", "from-sha", "to-ref", "limit", "env", "service"],
-  logs: ["env", "service", "from", "to", "minutes", "level", "trace", "grep", "param", "limit"],
-  query: ["env", "target", "expr", "param", "limit"],
-  metrics: ["env", "service", "metric", "from", "to", "minutes"],
-} as const;
+import type { RuntimePrimitive } from "./config";
 
 export type RuntimeCommand = RuntimePrimitive | "list";
 
-export function isRuntimeCommand(value: string): value is RuntimeCommand {
-  return value === "list" || RUNTIME_PRIMITIVES.some(primitive => primitive === value);
+export interface RuntimeCliOptions {
+  json?: boolean;
+  env?: string;
+  service?: string;
+  repo?: string;
+  fromSha?: string;
+  toRef?: string;
+  limit?: string;
+  live?: boolean;
+  withAdapter?: boolean;
+  from?: string;
+  to?: string;
+  minutes?: string;
+  level?: string;
+  trace?: string;
+  grep?: string;
+  param?: string[];
+  target?: string;
+  expr?: string;
+  metric?: string;
 }
 
 export class RuntimeParameterError extends Error {}
@@ -108,50 +117,29 @@ function positiveInteger(raw: string, name: string, max: number): number {
   return value;
 }
 
-export function parseRuntimeOptions(command: RuntimeCommand, args: string[], now: number) {
-  const values = new Map<string, string>();
-  const switches = new Set<string>();
+export function resolveRuntimeOptions(command: RuntimeCommand, values: RuntimeCliOptions, now: number) {
   const params = new Map<string, string>();
-  const allowed = new Set<string>(flags[command]);
-
-  for (let index = 0; index < args.length; index++) {
-    const flag = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(args[index]);
-    if (!flag || flag[0] !== args[index]) throw new RuntimeParameterError("Unexpected argument. See forge rt --help.");
-    const [, name, inline] = flag;
-    if (name === "json" || command === "changes" && (name === "live" || name === "with-adapter")) {
-      if (inline !== undefined) throw new RuntimeParameterError(`--${name} does not take a value.`);
-      switches.add(name);
-      continue;
-    }
-    if (!allowed.has(name)) throw new RuntimeParameterError("Unknown option for this primitive. See forge rt --help.");
-    const value = inline ?? args[index + 1];
-    if (value === undefined || inline === undefined && value.startsWith("-") &&
-        !((name === "from" || name === "to") && /^-\d+$/.test(value)))
-      throw new RuntimeParameterError(`--${name} requires a value. Use --${name}=value for values starting with a dash.`);
-    if (inline === undefined) index++;
-    if (name === "param") {
-      const equal = value.indexOf("=");
-      if (equal <= 0) throw new RuntimeParameterError("--param requires a nonempty key in k=v form.");
-      params.set(value.slice(0, equal), value.slice(equal + 1));
-    } else values.set(name, value);
+  for (const value of values.param ?? []) {
+    const equal = value.indexOf("=");
+    if (equal <= 0) throw new RuntimeParameterError("--param requires a nonempty key in k=v form.");
+    params.set(value.slice(0, equal), value.slice(equal + 1));
   }
 
-  const env = values.get("env");
-  const live = switches.has("live");
+  const { env, live = false, withAdapter = false } = values;
   if (live && !env?.trim()) throw new RuntimeParameterError("--live requires --env.");
-  const limit = positiveInteger(values.get("limit") ?? "100", "limit", 500);
+  const limit = positiveInteger(values.limit ?? "100", "limit", 500);
   const inputs: RuntimeInputs = {
-    env, service: values.get("service"), target: values.get("target"),
+    env, service: values.service, target: values.target,
     ...(command === "logs" || command === "metrics" ?
-      timeWindow(values.get("from"), values.get("to"), values.get("minutes"), now) : {}),
+      timeWindow(values.from, values.to, values.minutes, now) : {}),
     limit: command === "logs" || command === "query" || command === "changes" ? limit : undefined,
-    level: values.get("level"), trace: values.get("trace"), grep: values.get("grep"),
-    metric: values.get("metric"), expr: values.get("expr"),
+    level: values.level, trace: values.trace, grep: values.grep,
+    metric: values.metric, expr: values.expr,
     params_json: command === "query" || command === "logs" && params.size > 0
       ? JSON.stringify(Object.fromEntries(params)) : undefined,
   };
   return {
-    inputs, params, limit, live, withAdapter: switches.has("with-adapter"),
-    repo: values.get("repo"), fromSha: values.get("from-sha"), toRef: values.get("to-ref"),
+    inputs, params, limit, live, withAdapter,
+    repo: values.repo, fromSha: values.fromSha, toRef: values.toRef,
   };
 }

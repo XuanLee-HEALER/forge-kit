@@ -7,6 +7,8 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
 
 单仓同址时仓名为 `.`，领域目录为 `root`。多个兄弟仓共用上层工作台；含独立子仓或子模块时，上层只组织项目。领域归属实际子仓，如名为 root 的子仓写 `repo: root`。
 
+仓卡记录目标仓已有规范。未规定的工程细节参考工作台根目录的 `.agents/skills/feature/references/default-engineering-standards.md`。
+
 ## 冷启动
 
 1. 在工作台运行 `forge apply --json`，需要时用 `--repo <repo>` 选仓。核对 HEAD、时间窗、浅历史、截断和权限提示。静默仓可加大 `--days`。

@@ -1,7 +1,9 @@
 import { deliveryStages, stagePin, type ExactPlan } from "./ship-actions";
 import { resolveInstance } from "../instance";
 import { randomBytes } from "node:crypto";
-import { parseArgs } from "node:util";
+import { Command } from "commander";
+import { fastTrackCommands } from "./commands-fast-track";
+import { preserveLeadingOperands, preserveOptionValueSyntax } from "../cli-options";
 import { canonicalRepoPath, loadShipPolicy, loadWorkbenchConfig, shipGlob, type ShipPolicy } from "../config";
 import { isOid, runGit } from "../git";
 import { matchesGlob } from "../shared/path";
@@ -341,62 +343,44 @@ export function humanFastTrack(ledger: Ledger, id: string, session: string, appr
     return envelope(ledger, id);
   });
 }
-export function fastTrackCommand(ledger: Ledger, args: string[]) {
-  const [cmd, ...rest] = args;
-  if (cmd === "status") {
-    const { positionals, values } = parseArgs({
-      args: rest,
-      allowPositionals: true,
-      options: { task: { type: "string" } },
-    });
-    if (positionals.length > 1) throw Error("Expected at most one envelope ID");
-    if (
-      !ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fast_track_envelopes'").get()
+export function fastTrackStatus(ledger: Ledger, id?: string, task?: string) {
+  if (
+    !ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fast_track_envelopes'").get()
+  )
+    return [];
+  const hasBindings = Boolean(ledger.db.query("SELECT 1 FROM sqlite_master WHERE name='exact_ship_envelopes'").get());
+  const preparations = new Map<string, ReturnType<typeof taskPreparations>>();
+  return ledger.db
+    .query<Envelope, [string | null, string | null, string | null, string | null]>(
+      "SELECT * FROM fast_track_envelopes WHERE (? IS NULL OR envelope_id=?) AND (? IS NULL OR task_id=?) ORDER BY created_at",
     )
-      return [];
-    const hasBindings = Boolean(ledger.db.query("SELECT 1 FROM sqlite_master WHERE name='exact_ship_envelopes'").get());
-    const preparations = new Map<string, ReturnType<typeof taskPreparations>>();
-    return ledger.db
-      .query<Envelope, [string | null, string | null, string | null, string | null]>(
-        "SELECT * FROM fast_track_envelopes WHERE (? IS NULL OR envelope_id=?) AND (? IS NULL OR task_id=?) ORDER BY created_at",
-      )
-      .all(positionals[0] ?? null, positionals[0] ?? null, values.task ?? null, values.task ?? null)
-      .map((row) => {
-        if (!hasBindings) return row;
-        const binding = findExactBinding(ledger, row.envelope_id);
-        if (binding) return {...row, ...binding, receipts: shipReceipts(ledger, row.envelope_id)};
-        let prepared = preparations.get(row.task_id);
-        if (!prepared) {
-          prepared = taskPreparations(ledger, row.task_id);
-          preparations.set(row.task_id, prepared);
-        }
-        const scope = prepared.get(row.envelope_id)?.anchor;
-        if (scope?.mode === "frozen-scope-v1") return {...row, mode: scope.mode, endpoint: scope.endpoint,
-          max_files_changed: scope.max_files_changed, max_lines_changed: scope.max_lines_changed};
-        return row;
-      });
-  }
-  const [id, ...flags] = rest;
+    .all(id ?? null, id ?? null, task ?? null, task ?? null)
+    .map((row) => {
+      if (!hasBindings) return row;
+      const binding = findExactBinding(ledger, row.envelope_id);
+      if (binding) return {...row, ...binding, receipts: shipReceipts(ledger, row.envelope_id)};
+      let prepared = preparations.get(row.task_id);
+      if (!prepared) {
+        prepared = taskPreparations(ledger, row.task_id);
+        preparations.set(row.task_id, prepared);
+      }
+      const scope = prepared.get(row.envelope_id)?.anchor;
+      if (scope?.mode === "frozen-scope-v1") return {...row, mode: scope.mode, endpoint: scope.endpoint,
+        max_files_changed: scope.max_files_changed, max_lines_changed: scope.max_lines_changed};
+      return row;
+    });
+}
+
+export function revokeFastTrack(ledger: Ledger, id: string | undefined, reason?: string) {
+  if (!id) throw Error("Expected task or envelope ID");
+  return withImmediateTx(ledger.db, () => revoke(ledger, envelope(ledger, id), reason ?? "Operator revocation"));
+}
+
+export function prepareFastTrack(ledger: Ledger, id: string | undefined, v: {
+  to?: string; paths?: string; repos?: string; ttl?: string; runbook?: string;
+}) {
   if (!id) throw Error("Expected task or envelope ID");
   return withImmediateTx(ledger.db, () => {
-    if (cmd === "revoke")
-      return revoke(
-        ledger,
-        envelope(ledger, id),
-        parseArgs({ args: flags, options: { reason: { type: "string" } } }).values.reason ??
-          "Operator revocation",
-      );
-    if (cmd !== "prepare") throw Error("Expected prepare, status or revoke; approval requires a human prompt");
-    const { values: v } = parseArgs({
-      args: flags,
-      options: {
-        to: { type: "string" },
-        paths: { type: "string" },
-        repos: { type: "string" },
-        ttl: { type: "string" },
-        runbook: { type: "string" },
-      },
-    });
     const { policy, hash } = loadShipPolicy(ledger.workbenchRoot);
     const endpoint = v.to || ledger.getTask(id)?.endpoint;
     if (!endpoint) throw Error("Missing delivery endpoint");
@@ -484,4 +468,26 @@ export function fastTrackCommand(ledger: Ledger, args: string[]) {
       approval: "快轨批准 " + e.envelope_id,
     };
   });
+}
+
+// Preserve the existing code-call entry point using the same Commander declarations as the CLI.
+export function fastTrackCommand(ledger: Ledger, args: string[]) {
+  const program = new Command("fast-track")
+    .enablePositionalOptions()
+    .exitOverride()
+    .configureOutput({ writeErr: () => {} });
+  const { prepare, status, revoke } = fastTrackCommands(program);
+  let result: ReturnType<typeof prepareFastTrack> | ReturnType<typeof fastTrackStatus> | ReturnType<typeof revokeFastTrack> | undefined;
+  preserveLeadingOperands(preserveOptionValueSyntax(prepare), 1).action((id, options) => {
+    result = prepareFastTrack(ledger, id, options);
+  });
+  preserveOptionValueSyntax(status).action((id, options) => {
+    result = fastTrackStatus(ledger, id, options.task);
+  });
+  preserveLeadingOperands(preserveOptionValueSyntax(revoke), 1).action((id, options) => {
+    result = revokeFastTrack(ledger, id, options.reason);
+  });
+  program.parse(args, { from: "user" });
+  if (result === undefined) throw Error("Expected prepare, status or revoke; approval requires a human prompt");
+  return result;
 }

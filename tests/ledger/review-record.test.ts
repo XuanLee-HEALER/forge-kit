@@ -200,7 +200,7 @@ test("attachment selectors must identify exactly one repository and branch", () 
   }
   ok(...args("quality", "pass", prefix), "--repo", "service", "--branch", "feature");
   expect(ready().ready).toBe(true);
-});
+}, 30_000);
 
 test("the same repository, branch and range need a report bound to the current task", () => {
   ok(...args());

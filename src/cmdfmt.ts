@@ -49,9 +49,8 @@ export function summarizeCommand(
   return { env: redactSecrets(envLabel), action: redactSecrets(action), target: redactSecrets(target), redacted };
 }
 
-export async function runCmdFmtCli(): Promise<void> {
+export async function runCmdFmtCli(oneline = false): Promise<void> {
   const raw = await Bun.stdin.text();
-  const oneline = process.argv.includes("--oneline");
   try {
     const data = JSON.parse(raw) as {
       tool_name?: string;

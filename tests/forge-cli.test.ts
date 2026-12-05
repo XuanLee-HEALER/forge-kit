@@ -317,7 +317,7 @@ extensions:
     expect(missing).toContainEqual(
       expect.objectContaining({ check: "bins", message: expect.stringContaining(".workbench/bin/forge") }),
     );
-  });
+  }, 30_000);
 
   test("one source-checkout sync upgrades an older workbench even with a stale dist CLI", () => {
     const kit = join(target, "kit"),

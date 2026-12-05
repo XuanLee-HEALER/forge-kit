@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { kit, type Sandbox } from "./sandbox";
 
 
+// Capture the dependency cache before individual fixtures switch HOME.
+const defaultInstallCache = join(process.env.HOME!, ".bun/install/cache");
+
 const releases = {
   "0.7.6": ["0a1c234ae7c60bf3582cbb08e5031e84d6988716", "e6dae58ad9f0b595f9cbd6b98dfc420d4807c72c52e9ecd71cd8908f3fd54e14"],
   "0.7.3": ["aeab0527cc1ac9ac19791cef42d979fecb782ac1", "745499c5e0c27ed42d83386cca546d9052614aa92dfeee8d3d4c90bcd84c075d"],
@@ -74,7 +77,7 @@ export function historicalKit(s: Sandbox, version: HistoricalVersion) {
       expect(digest(path)).toBe(sha);
     }
   } else {
-    s.env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
+    s.env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR || defaultInstallCache;
     s.ok(["bun", "install", "--offline", "--frozen-lockfile"], old);
     s.ok(["bun", "run", "build"], old);
   }

@@ -1,3 +1,5 @@
+import { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
+export { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
 import { redactSecrets } from "../shared/redact";
 import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../config";
 import { checkGitPhysicalFuse, checkGitPushTargets } from "./git-gh";
@@ -28,9 +30,6 @@ export function evaluatePreToolUse(
   if (performance.now() - start >= GUARD_BUDGET_MS) return GUARD_TIMEOUT_MESSAGE;
   return reason ?? (Date.now() >= deadline ? GUARD_TIMEOUT_MESSAGE : null);
 }
-
-export const GUARD_BUDGET_MS = 7000;
-export const GUARD_TIMEOUT_MESSAGE = "安全守卫检查超时，已拒绝执行。";
 
 function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline: number): string | null {
   const cfg = loadWorkbenchConfig(workbenchRoot);

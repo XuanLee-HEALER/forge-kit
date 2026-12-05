@@ -1,50 +1,73 @@
-import { parseArgs } from "node:util";
-import { findWorkbenchRoot } from "../config";
-import { formatApplyScan, scanApply } from "./scan";
+import type { Command } from "commander";
+import { collectOption, legacyParseError, preserveOptionValueSyntax, reportParseErrors } from "../cli-options";
 
-export const applyUsage = `forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
+const applyUsage = `forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
 forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]
 forge apply status [--repo <r>] [--json]`;
 
-const jsonOption = { type: "boolean" } as const;
+const probes = ["check", "status"] as const;
 
-export async function runApplyCli(args: string[]) {
-  const mode = args[0];
-  if (args.includes("--help") || args.includes("-h")) {
-    console.log(applyUsage);
-    return;
-  }
+interface ProbeOptions {
+  repo?: string[];
+  domain?: string[];
+  path?: string[];
+  json?: boolean;
+}
 
-  if (mode === "check" || mode === "status") {
-    const { values } = parseArgs({
-      args: args.slice(1), options: {
-        repo: { type: "string", multiple: true }, json: jsonOption,
-        domain: { type: "string", multiple: true }, path: { type: "string", multiple: true },
-      },
+export function registerApplyCommands(program: Command) {
+  const apply = program.command("apply [dir]")
+    .description("Scan repositories or inspect saved repository maps")
+    .option("--repo <path>", "Select a repository", collectOption)
+    .option("--focus <rel-path>", "Select a path within a repository", collectOption)
+    .option("--days <N>", "Set the scan window in days (default: 90)", collectOption)
+    .option("--json", "Print JSON")
+    .addHelpText("after", "\n" + applyUsage)
+    .action(async (target: string | undefined, options: { repo?: string[]; focus?: string[]; days?: string[]; json?: boolean }) => {
+      const daysArg = options.days?.[0] ?? "90";
+      const days = Number(daysArg);
+      if ((options.days?.length ?? 0) > 1 || !/^\d+$/.test(daysArg) || !Number.isSafeInteger(days) || days <= 0)
+        throw Error("--days must be a positive integer.");
+      const { findWorkbenchRoot } = await import("../config");
+      const { formatApplyScan, scanApply } = await import("./scan");
+      const output = scanApply(findWorkbenchRoot(target, target !== undefined), { repos: options.repo ?? [], focus: options.focus ?? [], days });
+      console.log(options.json ? JSON.stringify(output, null, 2) : formatApplyScan(output));
     });
-    if ((values.repo?.length ?? 0) > 1) throw Error("--repo may only be supplied once for " + mode);
-    if (mode === "status" && (values.domain || values.path)) throw Error("--domain and --path apply only to check.");
-    if ((values.domain?.length ?? 0) > 1) throw Error("--domain may only be supplied once.");
-    if (values.domain && values.path) throw Error("Use either --domain or --path.");
-    const { runApplyProbe, formatApplyProbe } = await import("./probe");
-    const output = runApplyProbe(findWorkbenchRoot(), mode, { repo: values.repo?.[0], domain: values.domain?.[0], paths: values.path ?? [] });
-    console.log(values.json ? JSON.stringify(output, null, 2) : formatApplyProbe(output));
-    if (output.errors.length) process.exitCode = 1;
-    return;
-  }
 
-  const { values, positionals } = parseArgs({
-    args, allowPositionals: true, options: {
-      repo: { type: "string", multiple: true }, focus: { type: "string", multiple: true },
-      days: { type: "string", multiple: true }, json: jsonOption,
-    },
+  preserveOptionValueSyntax(apply, true);
+  const parseOptions = apply.parseOptions.bind(apply);
+  apply.parseOptions = argv => {
+    const leadingProbe = probes.some(mode => mode === argv[0]);
+    // Only an initial probe name dispatches a subcommand. The same spelling
+    // in a scan's directory slot is an ordinary relative path.
+    apply.enablePositionalOptions(leadingProbe);
+    const parsed = parseOptions(argv);
+    const [target] = parsed.operands;
+    if (!leadingProbe && probes.some(mode => mode === target)) parsed.operands[0] = "./" + target;
+    return parsed;
+  };
+  reportParseErrors(apply, (error, command) => {
+    if (error.code === "commander.excessArguments") throw Error(applyUsage);
+    throw legacyParseError(error, command);
   });
-  if (positionals.length > 1) throw Error(applyUsage);
-  const daysArg = values.days?.[0] ?? "90";
-  const days = Number(daysArg);
-  if ((values.days?.length ?? 0) > 1 || !/^\d+$/.test(daysArg) || !Number.isSafeInteger(days) || days <= 0)
-    throw Error("--days must be a positive integer.");
-  const target = positionals[0];
-  const output = scanApply(findWorkbenchRoot(target, target !== undefined), { repos: values.repo ?? [], focus: values.focus ?? [], days });
-  console.log(values.json ? JSON.stringify(output, null, 2) : formatApplyScan(output));
+
+  for (const mode of probes) {
+    const probe = apply.command(mode)
+      .description(mode === "check" ? "Check a repository map" : "Show repository map status")
+      .option("--repo <repo>", "Select a repository", collectOption)
+      .option("--domain <domain>", "Select a domain (check only, mutually exclusive with --path)", collectOption)
+      .option("--path <rel-path>", "Select a path (check only)", collectOption)
+      .option("--json", "Print JSON")
+      .action(async (options: ProbeOptions) => {
+        if ((options.repo?.length ?? 0) > 1) throw Error("--repo may only be supplied once for " + mode);
+        if (mode === "status" && (options.domain || options.path)) throw Error("--domain and --path apply only to check.");
+        if ((options.domain?.length ?? 0) > 1) throw Error("--domain may only be supplied once.");
+        if (options.domain && options.path) throw Error("Use either --domain or --path.");
+        const { findWorkbenchRoot } = await import("../config");
+        const { runApplyProbe, formatApplyProbe } = await import("./probe");
+        const output = runApplyProbe(findWorkbenchRoot(), mode, { repo: options.repo?.[0], domain: options.domain?.[0], paths: options.path ?? [] });
+        console.log(options.json ? JSON.stringify(output, null, 2) : formatApplyProbe(output));
+        if (output.errors.length) process.exitCode = 1;
+      });
+    preserveOptionValueSyntax(probe, true);
+  }
 }

@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import { parseArgs } from "node:util";
 import { loadModelsConfig, type ModelsConfig } from "../config";
 import { redactAuditText } from "../shared/redact";
 import { disjointMeasurements } from "./cost-overlap";
@@ -188,15 +187,7 @@ function printCost(report: ReturnType<typeof costReport>) {
   }
 }
 
-export function costCli(root: string, args: string[]) {
-  let parsed;
-  try {
-    parsed = parseArgs({ args, allowPositionals: true, options: {
-      days: { type: "string" }, json: { type: "boolean" },
-    } });
-  } catch { throw Error("Expected ledger cost [task] [--days N] [--json]"); }
-  const { values, positionals } = parsed;
-  if (positionals.length > 1) throw Error("Expected at most one task ID");
+export function costCli(root: string, task: string | undefined, values: { days?: string; json?: boolean }) {
   let since: number | undefined;
   if (values.days !== undefined) {
     const days = Number(values.days);
@@ -204,7 +195,7 @@ export function costCli(root: string, args: string[]) {
     if (!/^\d+$/.test(values.days) || !Number.isSafeInteger(days) || days <= 0 || since < -8640000000000000)
       throw Error("--days must be a positive integer within the supported date range");
   }
-  const report = costReport(root, positionals[0], since);
+  const report = costReport(root, task, since);
   if (values.json) console.log(JSON.stringify(report));
   else printCost(report);
 }

@@ -5,7 +5,6 @@ import { observeStage } from "../verify/stage-observation";
 import { installedInstance } from "../workflow-config";
 import { canonicalRepoPath } from "../config";
 import { randomBytes } from "node:crypto";
-import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import {
   currentHandoff,
   deploymentStages,
@@ -24,101 +23,95 @@ import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import { nowIso, type RunbookTagAction } from "./types";
 
-function create(ledger: Ledger, args: string[]) {
-  const { values } = parseArgs({
-    args,
-    options: {
-      title: { type: "string" },
-      "from-handoffs": { type: "boolean" },
-      tasks: { type: "string" },
-      prs: { type: "string" },
-      order: { type: "string" },
-    },
-  });
-  const title = values.title?.trim();
-  if (
-    !title ||
-    values.tasks === "" ||
-    values.prs === "" ||
-    [values["from-handoffs"], values.tasks, values.prs].filter(Boolean).length > 1
-  )
-    throw Error("Expected --title and at most one of --from-handoffs, --tasks, --prs");
-  const wanted = new Set(values.prs?.split(","));
-  const selected = values.tasks
-    ? [...new Set(values.tasks.split(","))].sort()
-    : values.prs
-      ? ledger.db
-          .query<{ task_id: string }, []>(
-            "SELECT task_id FROM tasks WHERE status='HANDED_OFF' ORDER BY task_id",
-          )
-          .all()
-          .map((t) => t.task_id)
-      : availableHandoffs(ledger);
-  const snapshots = selected
-    .map((id) => currentHandoff(ledger, id))
-    .filter((s) => {
-      if (!values.prs) return true;
-      const keys = s.items.map((i) => i.repo + "#" + i.pr_number);
-      return keys.some((k) => wanted.has(k));
-    });
-  const items = snapshots.flatMap((s) =>
-    s.items.map((i) => ({ ...i, task_id: s.task_id, ledger_tip: s.ledger_tip, hasSql: !!s.sql_files.length })),
-  );
-  if (!items.length) throw Error("No handoffs selected");
-  const reserved = ledger.db.query<{ release_id: string }, [string, string]>(
-    "SELECT r.release_id FROM releases r JOIN release_items i USING(release_id) WHERE i.task_id=? AND i.ledger_tip=? AND r.status IN ('DRAFT','VERIFIED','APPROVED') LIMIT 1",
-  );
-  for (const snapshot of snapshots) {
-    const owner = reserved.get(snapshot.task_id, snapshot.ledger_tip);
-    if (owner)
-      throw Error("Handoff " + snapshot.task_id + " already belongs to active release " + owner.release_id);
-  }
-  const keys = new Set(items.map((i) => i.repo + "#" + i.pr_number));
-  if (keys.size !== items.length || [...wanted].some((k) => !keys.has(k)))
-    throw Error("Ambiguous or unknown PR selector");
-  const order = values.order?.split(",") ?? [];
-  if (order.some((r) => !items.some((i) => i.repo === r)) || new Set(order).size !== order.length)
-    throw Error("Invalid repository merge order");
-  const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
-  items.sort(
-    (a, b) =>
-      rank(a.repo) - rank(b.repo) ||
-      (!order.length ? Number(b.hasSql) - Number(a.hasSql) : 0) ||
-      a.repo.localeCompare(b.repo) ||
-      a.pr_number - b.pr_number,
-  );
-  const { sql_files, rollback_plan } = aggregate(snapshots);
-  const ts = nowIso();
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 32);
-  const id =
-    "rel-" + ts.slice(5, 10).replace("-", "") + "-" + (slug ? slug + "-" : "") + randomBytes(3).toString("hex");
-  ledger.db
-    .query(
-      "INSERT INTO releases(release_id,title,status,sql_files_json,rollback_plan,created_at,updated_at) VALUES(?,?,'DRAFT',?,?,?,?)",
+export function createRelease(ledger: Ledger, values: {
+  title?: string; fromHandoffs?: boolean; tasks?: string; prs?: string; order?: string;
+}) {
+  return withImmediateTx(ledger.db, () => {
+    const title = values.title?.trim();
+    if (
+      !title ||
+      values.tasks === "" ||
+      values.prs === "" ||
+      [values.fromHandoffs, values.tasks, values.prs].filter(Boolean).length > 1
     )
-    .run(id, title, JSON.stringify(sql_files), rollback_plan, ts, ts);
-  const insert = ledger.db.query(
-    "INSERT INTO release_items(release_id,task_id,repo,branch,base_branch,pr_number,pr_url,expected_head_sha,ledger_tip,status,merge_order) VALUES(?,?,?,?,?,?,?,?,?,'PENDING',?)",
-  );
-  items.forEach((i, k) =>
-    insert.run(
-      id,
-      i.task_id,
-      i.repo,
-      i.branch,
-      i.base_branch,
-      i.pr_number,
-      i.pr_url,
-      i.verified_head,
-      i.ledger_tip,
-      k + 1,
-    ),
-  );
-  return detail(ledger, id);
+      throw Error("Expected --title and at most one of --from-handoffs, --tasks, --prs");
+    const wanted = new Set(values.prs?.split(","));
+    const selected = values.tasks
+      ? [...new Set(values.tasks.split(","))].sort()
+      : values.prs
+        ? ledger.db
+            .query<{ task_id: string }, []>(
+              "SELECT task_id FROM tasks WHERE status='HANDED_OFF' ORDER BY task_id",
+            )
+            .all()
+            .map((t) => t.task_id)
+        : availableHandoffs(ledger);
+    const snapshots = selected
+      .map((id) => currentHandoff(ledger, id))
+      .filter((s) => {
+        if (!values.prs) return true;
+        const keys = s.items.map((i) => i.repo + "#" + i.pr_number);
+        return keys.some((k) => wanted.has(k));
+      });
+    const items = snapshots.flatMap((s) =>
+      s.items.map((i) => ({ ...i, task_id: s.task_id, ledger_tip: s.ledger_tip, hasSql: !!s.sql_files.length })),
+    );
+    if (!items.length) throw Error("No handoffs selected");
+    const reserved = ledger.db.query<{ release_id: string }, [string, string]>(
+      "SELECT r.release_id FROM releases r JOIN release_items i USING(release_id) WHERE i.task_id=? AND i.ledger_tip=? AND r.status IN ('DRAFT','VERIFIED','APPROVED') LIMIT 1",
+    );
+    for (const snapshot of snapshots) {
+      const owner = reserved.get(snapshot.task_id, snapshot.ledger_tip);
+      if (owner)
+        throw Error("Handoff " + snapshot.task_id + " already belongs to active release " + owner.release_id);
+    }
+    const keys = new Set(items.map((i) => i.repo + "#" + i.pr_number));
+    if (keys.size !== items.length || [...wanted].some((k) => !keys.has(k)))
+      throw Error("Ambiguous or unknown PR selector");
+    const order = values.order?.split(",") ?? [];
+    if (order.some((r) => !items.some((i) => i.repo === r)) || new Set(order).size !== order.length)
+      throw Error("Invalid repository merge order");
+    const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
+    items.sort(
+      (a, b) =>
+        rank(a.repo) - rank(b.repo) ||
+        (!order.length ? Number(b.hasSql) - Number(a.hasSql) : 0) ||
+        a.repo.localeCompare(b.repo) ||
+        a.pr_number - b.pr_number,
+    );
+    const { sql_files, rollback_plan } = aggregate(snapshots);
+    const ts = nowIso();
+    const slug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32);
+    const id =
+      "rel-" + ts.slice(5, 10).replace("-", "") + "-" + (slug ? slug + "-" : "") + randomBytes(3).toString("hex");
+    ledger.db
+      .query(
+        "INSERT INTO releases(release_id,title,status,sql_files_json,rollback_plan,created_at,updated_at) VALUES(?,?,'DRAFT',?,?,?,?)",
+      )
+      .run(id, title, JSON.stringify(sql_files), rollback_plan, ts, ts);
+    const insert = ledger.db.query(
+      "INSERT INTO release_items(release_id,task_id,repo,branch,base_branch,pr_number,pr_url,expected_head_sha,ledger_tip,status,merge_order) VALUES(?,?,?,?,?,?,?,?,?,'PENDING',?)",
+    );
+    items.forEach((i, k) =>
+      insert.run(
+        id,
+        i.task_id,
+        i.repo,
+        i.branch,
+        i.base_branch,
+        i.pr_number,
+        i.pr_url,
+        i.verified_head,
+        i.ledger_tip,
+        k + 1,
+      ),
+    );
+    return detail(ledger, id);
+  });
 }
 
 function releaseObservers(ledger: Ledger, release: ReturnType<typeof detail>): ReleaseObserver[] {
@@ -155,7 +148,7 @@ function latestReceipt(ledger: Ledger, id: string, item: ReturnType<typeof detai
     .get(item.task_id, item.repo, item.branch, item.expected_head_sha, id, Number(observed), endpoint, runbook);
 }
 
-function observeRelease(ledger: Ledger, id: string) {
+export function observeRelease(ledger: Ledger, id: string) {
   function approved() {
     const release = detail(ledger, id);
     const rb = release.runbook_id && ledger.getRunbook(release.runbook_id);
@@ -215,85 +208,105 @@ function observeRelease(ledger: Ledger, id: string) {
   return {ok:true, release_id:id, runbook_id, observations:pins.length};
 }
 
-export function releaseCommand(ledger: Ledger, argv: string[]) {
-  const [cmd, ...rest] = argv;
-  if (cmd === "observe") {
-    if (rest.length !== 1) throw Error("Expected one release ID");
-    return observeRelease(ledger, rest[0]);
+export function releaseStatus(ledger: Ledger, id?: string) {
+  if (!ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='releases'").get()) {
+    if (id !== undefined) throw Error("Unknown release: " + id);
+    return [];
   }
-  if (cmd === "status") {
-    if (rest.length > 1) throw Error("Expected at most one release ID");
-    if (!ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='releases'").get()) {
-      if (rest.length) throw Error("Unknown release: " + rest[0]);
-      return [];
-    }
-    return ledger.db
-      .transaction(() =>
-        rest.length
-          ? detail(ledger, rest[0])
-          : ledger.db.query("SELECT * FROM releases ORDER BY created_at,release_id").all(),
-      )
-      .deferred();
-  }
-  const observations =
-    ["verify", "runbook", "complete"].includes(cmd) && rest[0]
-      ? observe(ledger, detail(ledger, rest[0]))
-      : new Map();
-  const result = withImmediateTx(ledger.db, () => {
-    if (cmd === "create") return create(ledger, rest);
-    const [id, ...args] = rest;
-    if (!id || !["verify", "runbook", "complete", "cancel"].includes(cmd))
-      throw Error("Expected release command and ID");
-    const release = detail(ledger, id);
-    if (["COMPLETED", "CANCELLED"].includes(release.status)) throw Error("Release is " + release.status);
-    if (cmd === "cancel") {
-      if (args.length || release.status === "APPROVED")
-        throw Error("Expected a DRAFT or VERIFIED release to cancel");
-      invalidate(ledger, release, "CANCELLED");
-      return detail(ledger, id);
-    }
-    if (cmd !== "verify" && !["VERIFIED", "APPROVED"].includes(release.status))
-      throw Error("Verify the release first");
-    const options: ParseArgsOptionsConfig =
-      cmd === "runbook"
-        ? ({ tag: { type: "string", multiple: true }, kubectl: { type: "string", multiple: true } } as const)
-        : cmd === "complete"
-          ? ({ summary: { type: "string" } } as const)
-          : {};
-    const { values } = parseArgs({ args, options });
+  return ledger.db
+    .transaction(() =>
+      id !== undefined
+        ? detail(ledger, id)
+        : ledger.db.query("SELECT * FROM releases ORDER BY created_at,release_id").all(),
+    )
+    .deferred();
+}
+
+function editableRelease(ledger: Ledger, id: string) {
+  const release = detail(ledger, id);
+  if (["COMPLETED", "CANCELLED"].includes(release.status)) throw Error("Release is " + release.status);
+  return release;
+}
+
+function verifiedRelease(ledger: Ledger, id: string) {
+  const release = editableRelease(ledger, id);
+  if (!["VERIFIED", "APPROVED"].includes(release.status)) throw Error("Verify the release first");
+  return release;
+}
+
+export function checkReleaseArguments(ledger: Ledger, id: string, verified: boolean) {
+  if (verified) verifiedRelease(ledger, id);
+  else editableRelease(ledger, id);
+}
+
+export function cancelRelease(ledger: Ledger, id: string, extra: string[]) {
+  return withImmediateTx(ledger.db, () => {
+    const release = editableRelease(ledger, id);
+    if (extra.length || release.status === "APPROVED")
+      throw Error("Expected a DRAFT or VERIFIED release to cancel");
+    invalidate(ledger, release, "CANCELLED");
+    return detail(ledger, id);
+  });
+}
+
+export function verifyRelease(ledger: Ledger, id: string) {
+  const observations = observe(ledger, detail(ledger, id));
+  return withImmediateTx(ledger.db, () => {
+    editableRelease(ledger, id);
+    return inspect(ledger, id, observations);
+  });
+}
+
+function withVerifiedRelease<T>(
+  ledger: Ledger,
+  id: string,
+  handle: (release: ReturnType<typeof detail>, checked: ReturnType<typeof inspect>) => T,
+) {
+  const observations = observe(ledger, detail(ledger, id));
+  return withImmediateTx(ledger.db, () => {
+    const release = verifiedRelease(ledger, id);
     const checked = inspect(ledger, id, observations);
-    if (!checked.ok || cmd === "verify") return checked;
-    if (cmd === "runbook") {
-      if (release.runbook_id && ledger.getRunbook(release.runbook_id)?.status !== "REVOKED")
-        throw Error("Release already linked to runbook " + release.runbook_id);
-      const tags: RunbookTagAction[] = ((values.tag ?? []) as string[]).map((spec) => {
-        const [repo, tag, sha, ...extra] = spec.split(":");
-        if (!sha || extra.length) throw Error("Expected repo:tag:sha");
-        return { repo: canonicalRepoPath(ledger.workbenchRoot, repo), tag, sha };
-      });
-      const rb = ledger.createRunbook({
-        title: release.title,
-        actions: {
-          tags,
-          release_observers: releaseObservers(ledger, checked),
-          kubectl_commands: (values.kubectl ?? []) as string[],
-          prs: releasePrActions(checked.items),
-          sql_files: checked.sql_files,
-        },
-      });
-      const actions = checkedActions({ ...checked, runbook_id: rb.runbook_id }, rb);
-      ledger.db
-        .query("UPDATE releases SET runbook_id=?,updated_at=? WHERE release_id=?")
-        .run(rb.runbook_id, nowIso(), id);
-      const human_merges = checked.items.filter(i => i.status !== "MERGED").map(i => ({
-        pr_url: i.pr_url,
-        base_branch: i.base_branch,
-        expected_head_sha: i.expected_head_sha,
-      }));
-      return { ...rb, actions, release_id: id, execution_actions: productionActions(actions), human_merges,
-        ...(human_merges.length && { merge_instructions:
-          "审批后按所列 PR 核对目标分支、HEAD 及必需检查，通过托管平台合并，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify " + id + " 核验远端结果。" }) };
-    }
+    if (!checked.ok) return checked;
+    return handle(release, checked);
+  });
+}
+
+export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: string[]; kubectl?: string[] }) {
+  return withVerifiedRelease(ledger, id, (release, checked) => {
+    if (release.runbook_id && ledger.getRunbook(release.runbook_id)?.status !== "REVOKED")
+      throw Error("Release already linked to runbook " + release.runbook_id);
+    const tags: RunbookTagAction[] = (values.tag ?? []).map((spec) => {
+      const [repo, tag, sha, ...extra] = spec.split(":");
+      if (!sha || extra.length) throw Error("Expected repo:tag:sha");
+      return { repo: canonicalRepoPath(ledger.workbenchRoot, repo), tag, sha };
+    });
+    const rb = ledger.createRunbook({
+      title: release.title,
+      actions: {
+        tags,
+        release_observers: releaseObservers(ledger, checked),
+        kubectl_commands: values.kubectl ?? [],
+        prs: releasePrActions(checked.items),
+        sql_files: checked.sql_files,
+      },
+    });
+    const actions = checkedActions({ ...checked, runbook_id: rb.runbook_id }, rb);
+    ledger.db
+      .query("UPDATE releases SET runbook_id=?,updated_at=? WHERE release_id=?")
+      .run(rb.runbook_id, nowIso(), id);
+    const human_merges = checked.items.filter(i => i.status !== "MERGED").map(i => ({
+      pr_url: i.pr_url,
+      base_branch: i.base_branch,
+      expected_head_sha: i.expected_head_sha,
+    }));
+    return { ...rb, actions, release_id: id, execution_actions: productionActions(actions), human_merges,
+      ...(human_merges.length && { merge_instructions:
+        "审批后按所列 PR 核对目标分支、HEAD 及必需检查，通过托管平台合并，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify " + id + " 核验远端结果。" }) };
+  });
+}
+
+export function completeRelease(ledger: Ledger, id: string, summary?: string) {
+  const result = withVerifiedRelease(ledger, id, (release, checked) => {
     const prodItems = checked.items.filter((i) => isRolloutEndpoint(ledger.getTask(i.task_id)!.endpoint));
     if ((prodItems.length || checked.sql_files.length) && !release.runbook_id)
       throw Error("Production release requires an approved and COMPLETED runbook");
@@ -324,7 +337,7 @@ export function releaseCommand(ledger: Ledger, argv: string[]) {
         ts,
         event_type: "TASK_CLOSED",
         actor: "agent",
-        payload: { release_id: id, runbook_id: release.runbook_id, summary: values.summary ?? null },
+        payload: { release_id: id, runbook_id: release.runbook_id, summary: summary ?? null },
       });
       ledger.db.query("UPDATE tasks SET status='CLOSED',closed_at=? WHERE task_id=?").run(ts, task_id);
     }
@@ -339,8 +352,8 @@ export function releaseCommand(ledger: Ledger, argv: string[]) {
       sweepable: checked.items.map(({ repo, branch }) => ({ repo, branch })),
     };
   });
-  if ("task_ids" in result && result.task_ids) {
-    for (const id of result.task_ids) autoAudit(ledger, id);
+  if ("task_ids" in result) {
+    for (const taskId of result.task_ids) autoAudit(ledger, taskId);
   }
   return result;
 }

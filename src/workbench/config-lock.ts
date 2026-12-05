@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { localPath } from "../instance";
@@ -11,6 +10,7 @@ import { localPath } from "../instance";
 export function withConfigWriteLock<T>(yamlPath: string, fn: () => T): T {
   const lockDbPath = localPath(dirname(yamlPath), "ledger/config-lock.sqlite");
   mkdirSync(dirname(lockDbPath), { recursive: true });
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
   const db = new Database(lockDbPath, { create: true });
   try {
     db.exec("PRAGMA busy_timeout = 60000;");

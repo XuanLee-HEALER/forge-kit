@@ -1,7 +1,5 @@
-import { parseArgs } from "node:util";
 import {
   productionHosts,
-  findWorkbenchRoot,
   isProductionDb,
   loadDbEnvironments,
   loadWorkbenchConfig,
@@ -41,29 +39,16 @@ export function formatDbCred(
   }
 }
 
-export function runDbCredCli(): void {
+export function reportDbCredFailure(): void {
+  console.error("Credentials unavailable. Use forge dbcred <env> --ro for production reads. Run authorized production writes through forge ship. For a non-production account, use forge dbcred <env> [--ro | --rw].");
+  process.exitCode = 1;
+}
+
+export function runDbCredCli(root: string, env: string, values: { ro?: boolean; rw?: boolean; runbook?: string; session?: string }): void {
   try {
-    const { values, positionals } = parseArgs({
-      allowPositionals: true,
-      options: {
-        ro: { type: "boolean" },
-        rw: { type: "boolean" },
-        runbook: { type: "string" },
-        session: { type: "string" },
-      },
-    });
-    if (positionals.length !== 1 || (values.ro && values.rw)) throw Error();
-    process.stdout.write(
-      formatDbCred(
-        findWorkbenchRoot(),
-        positionals[0],
-        values.rw ? "rw" : "ro",
-        values.runbook,
-        values.session,
-      ),
-    );
+    if (values.ro && values.rw) throw Error();
+    process.stdout.write(formatDbCred(root, env, values.rw ? "rw" : "ro", values.runbook, values.session));
   } catch {
-    console.error("Credentials unavailable. Use forge dbcred <env> --ro for production reads. Run authorized production writes through forge ship. For a non-production account, use forge dbcred <env> [--ro | --rw].");
-    process.exitCode = 1;
+    reportDbCredFailure();
   }
 }

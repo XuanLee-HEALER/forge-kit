@@ -207,14 +207,14 @@ test("D03–D05 doctor scopes hints to configured repositories without changing 
   });
 }, timeout);
 
-test("INV-06/07 the installed ship skill gates forced close and the candidate declares v0.7.8", () => {
+test("INV-06/07 the installed ship skill gates forced close and the candidate declares v0.7.9", () => {
   const s = sandbox();
   try {
     s.ok([candidate, "init", s.work]);
     const kit = dirname(dirname(candidate));
-    expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.7.8");
-    expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.7.8"}});
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.8");
+    expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.7.9");
+    expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({kit: {version: "0.7.9"}});
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.9");
 
     const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value.body as string;
     const section = body.split("### 生产交付")[1]?.split("## 功能线程")[0] ?? "";

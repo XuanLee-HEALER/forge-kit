@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { canonicalRepoPath } from "../config";
@@ -43,6 +43,7 @@ export class Ledger {
     this.workbenchRoot = workbenchRoot;
     this.dbPath = opts?.dbPath ?? ledgerDbPath(workbenchRoot);
     if (!opts?.readonly) mkdirSync(dirname(this.dbPath), { recursive: true });
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
     this.db = new Database(this.dbPath, opts?.readonly ? { readonly:true } : { create:true });
     this.db.function("canonical_repo", repo =>
       typeof repo === "string" ? canonicalRepoPath(workbenchRoot,repo) : null);

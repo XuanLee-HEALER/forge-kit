@@ -5,6 +5,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 # 实施需求
 
+目标仓未规定的工程细节遵循[默认工程规范](references/default-engineering-standards.md)。
+
 **输入**为需求、目标仓及分支、授权终点和实例工作说明。先用 `forge ledger status` 恢复既有任务，或用 `forge ledger open` 登记 repo、branch、endpoint 和 depth。endpoint 取操作者授权的最终交付目标，缺省取实例终点。阶段性停在中间环境验证时沿用该终点。一项正式任务沿用同一账本。
 
 1. **定档和确认。** 默认完整模式。只有改动局部单纯、未触及核心不变量或关键契约、主干已有覆盖三者均满足才用轻量模式。用 grill 收敛需求。

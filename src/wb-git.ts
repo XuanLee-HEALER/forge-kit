@@ -1,9 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { parseArgs } from "node:util";
-import { findWorkbenchRoot, loadWorkbenchConfig } from "./config";
+import { loadWorkbenchConfig } from "./config";
 import { listWorkbenchRepos, runGit, runProcess } from "./git";
-import { Ledger } from "./ledger";
 
 export interface WorktreeInfo {
   path: string;
@@ -249,6 +247,7 @@ function loadProtectedOpenTaskRefs(workbenchRoot: string): {
   const worktrees = new Set<string>();
   const ledgerPath = join(workbenchRoot, ".workbench", "ledger", "ledger.sqlite");
   if (!existsSync(ledgerPath)) return { branches, worktrees };
+  const { Ledger } = require("./ledger/store") as typeof import("./ledger/store");
   const ledger = new Ledger(workbenchRoot, {readonly: true});
   try {
     if (ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runbooks'").get()) {
@@ -468,52 +467,12 @@ export function sweepMergedBranches(
   };
 }
 
-export function runWbGitCli(): void {
-  const [cmd, ...rest] = process.argv.slice(2);
-  const root = findWorkbenchRoot();
-  if (!cmd || cmd === "--help" || cmd === "-h") {
-    console.log(`Usage: forge git <status|sweep> [options]
-  status [--prs] [--json] [--repo <name>] [--all-discovered]
-  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered]`);
-    process.exit(0);
-  }
-  if (cmd === "status" || cmd === "git") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        prs: { type: "boolean", default: false },
-        json: { type: "boolean", default: false },
-        repo: { type: "string" },
-        "all-discovered": { type: "boolean", default: false },
-      },
-    });
-    const facts = collectGitFacts(root, {
-      withPrs: values.prs,
-      onlyRepo: values.repo,
-      includeUnregistered: Boolean(values["all-discovered"]),
-    });
-    if (values.json) console.log(JSON.stringify(facts, null, 2));
-    else printGitFacts(facts);
-  } else if (cmd === "sweep") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        apply: { type: "boolean", default: false },
-        repo: { type: "string" },
-        keep: { type: "string" },
-        "no-fetch": { type: "boolean", default: false },
-        "all-discovered": { type: "boolean", default: false },
-      },
-    });
-    sweepMergedBranches(root, {
-      apply: Boolean(values.apply),
-      repo: values.repo,
-      keepPattern: values.keep,
-      fetch: !values["no-fetch"],
-      includeUnregistered: Boolean(values["all-discovered"]),
-    });
-  } else {
-    console.error(`Unknown forge git command: ${cmd}`);
-    process.exit(1);
-  }
+export function showGitStatus(root: string, values: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean }) {
+  const facts = collectGitFacts(root, {
+    withPrs: Boolean(values.prs),
+    onlyRepo: values.repo,
+    includeUnregistered: Boolean(values.allDiscovered),
+  });
+  if (values.json) console.log(JSON.stringify(facts, null, 2));
+  else printGitFacts(facts);
 }

@@ -3,7 +3,6 @@ import { accessSync, constants, existsSync, statSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "../config";
 import { checkoutEnvironment, runGit, runProcess } from "../git";
 import {
@@ -11,7 +10,7 @@ import {
   verificationStageCwd, type VerificationEnvironment,
 } from "../instance";
 import { listWaivers, targetedTestReceipt, waivedStageTargetedReceipt, waiverForStage, waiverReferenceValid } from "../ledger/baseline-waivers";
-import { executionSnapshot, recheckExecution, targetOptions } from "../ledger/execution";
+import { executionSnapshot, recheckExecution } from "../ledger/execution";
 import { Ledger } from "../ledger/store";
 import { evidenceSource, usesV05 } from "../ledger/types";
 import { checkMigration } from "../managed-assets";
@@ -184,23 +183,22 @@ function findReusableReceipt(
   }
 }
 
-export function verifyCli(args: string[]) {
-  const split = args.indexOf("--");
-  const argv = split < 0 ? [] : args.slice(split + 1);
-  const { values } = parseArgs({
-    args: split < 0 ? args : args.slice(0, split),
-    options: {
-      ...targetOptions,
-      mode: { type: "string" },
-      offline: { type: "boolean" },
-      isolated: { type: "boolean" },
-      "fixture-env": { type: "string", multiple: true },
-      kind: { type: "string" },
-    },
-  });
+export interface VerifyOptions {
+  task?: string;
+  repo?: string;
+  cwd?: string;
+  mode?: string;
+  offline?: boolean;
+  isolated?: boolean;
+  fixtureEnv?: string[];
+  kind?: string;
+}
+
+export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined) {
+  const argv = forwarded ?? [];
   const kind = values.kind as Kind | undefined;
   if ((values.mode !== undefined && values.mode !== "all") ||
-      ((split >= 0 || kind !== undefined) &&
+      ((forwarded !== undefined || kind !== undefined) &&
         (!argv.length || !kind || !["lint", "test", "build", "hurl"].includes(kind) || values.mode !== undefined)))
     throw Error("Use --mode all for the configured verification stages, or --kind lint|test|build|hurl -- <command> [args...] for an executable command");
   const root = findWorkbenchRoot(values.cwd);
@@ -294,9 +292,9 @@ export function verifyCli(args: string[]) {
     };
     let baseEnv: NodeJS.ProcessEnv = { ...checkoutEnvironment(), ...commonEnv };
     phase = "fixture preparation";
-    if (values["fixture-env"]?.length) {
+    if (values.fixtureEnv?.length) {
       temporary = createTemporaryDirectory(snap.dir);
-      fixtures = copyVerificationFixtures(temporary, values["fixture-env"]);
+      fixtures = copyVerificationFixtures(temporary, values.fixtureEnv);
     }
     function recheckPolicy() {
       if (policyDigest && verificationPolicy(root, snap.repo, snap.head, resolveInstance(root), actualEnvironment, snap.dir) !== policyDigest)

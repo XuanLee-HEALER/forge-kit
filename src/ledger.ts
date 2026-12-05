@@ -29,4 +29,3 @@ export { tokenizeSimpleShellCommand } from "./shared/shell";
 export { normalizeKubectlTokens } from "./ledger/runbook";
 export { canonicalizeOsPath } from "./shared/path";
 export { Ledger } from "./ledger/store";
-export { runLedgerCli } from "./ledger/cli";

@@ -176,7 +176,7 @@ function readInstanceConfig(root: string) {
     throw new RuntimeConfigError(".workbench/workbench.yaml repos must be a string list");
   const loc = `${file} extensions`;
   const ext = record(cfg.extensions === undefined ? {} : cfg.extensions, loc);
-  known(ext, ["actions", "stages", "verification", "delivery", "review", "skills", "runtime"], loc);
+  known(ext, ["actions", "stages", "verification", "delivery", "review", "skills", "runtime", "optional_skips"], loc);
   function section(name: string) {
     return record(ext[name] === undefined ? {} : ext[name], loc + "." + name);
   }
@@ -277,6 +277,18 @@ export function resolveRuntimeInstance(root: string) {
 
 export function resolveInstanceSettings(root: string) {
   const { file, ext, loc, section } = readInstanceConfig(root);
+  const optionalSkips = new Set<string>();
+  if (ext.optional_skips !== undefined) {
+    const allowed = ["runtime", "review", "skill_addenda", "failure_parser"];
+    if (!Array.isArray(ext.optional_skips)) throw Error(loc + ".optional_skips must be an array");
+    for (const [index, name] of ext.optional_skips.entries()) {
+      const field = loc + ".optional_skips[" + index + "]";
+      if (!allowed.includes(name))
+        throw Error(field + " has invalid value " + String(name) + "; expected one of " + allowed.join(", "));
+      if (optionalSkips.has(name)) throw Error(field + " repeats " + name);
+      optionalSkips.add(name);
+    }
+  }
   const review: Effective<ReviewSettings> | undefined = Object.hasOwn(ext, "review") ? {
     kind: "review",
     id: "default",
@@ -424,7 +436,7 @@ export function resolveInstanceSettings(root: string) {
     }
   }
   const sources = skillSources(section("skills"), loc + ".skills");
-  return { actions, stages, skillSources: sources, verification, delivery, repos, runtime, ...(review && { review }) };
+  return { actions, stages, optionalSkips, skillSources: sources, verification, delivery, repos, runtime, ...(review && { review }) };
 }
 
 // An explicit release is an installer input. An installed command uses the projections

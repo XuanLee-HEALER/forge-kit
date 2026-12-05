@@ -2,59 +2,11 @@ import { findWorkbenchRoot } from "../config";
 import { resolveRuntimeInstance } from "../instance";
 import { checkMigration } from "../managed-assets";
 import { executeAdapter, RUNTIME_ANCESTOR } from "./adapter-process";
-import { boundLocalChanges, ChangesError, readLocalChanges, resolveChangesRefs, selectChangesRepo, type LocalChanges } from "./changes";
+import type { LocalChanges } from "./changes";
+import { ChangesError, resolveChangesRefs, selectChangesRepo } from "./changes-git";
 import { RUNTIME_DEFAULTS, RuntimeConfigError, runtimeList, runtimeWarnings, type RuntimeBinding, type RuntimePrimitive } from "./config";
-import { isRuntimeCommand, parseRuntimeOptions, RuntimeParameterError, type RuntimeCommand, type RuntimeInputs } from "./options";
+import { resolveRuntimeOptions, RuntimeParameterError, type RuntimeCommand, type RuntimeInputs, type RuntimeCliOptions } from "./options";
 import { runtimeSecrets, safeAdapterOutput, safeRuntimeText, safeRuntimeValue } from "./redact";
-
-const usage = `Usage: forge rt <primitive> [options] [--json]
-  list
-  status [--env <env>] [--service <service>]
-  changes [--repo <repo>] [--from-sha <sha>] [--to-ref <ref>] [--limit N]
-          [--live --env <env> [--service <service>]] [--with-adapter]
-  logs [--env <env>] [--service <service>] [--from <iso|unix>] [--to <iso|unix>]
-       [--minutes N] [--level <level>] [--trace <id>] [--grep <text>] [--limit N]
-       [--param <key=value>]...
-  query [--env <env>] [--target <target>] [--expr <expression>] [--param <key=value>]... [--limit N]
-  metrics [--env <env>] [--service <service>] [--metric <metric>] [--from <iso|unix>]
-          [--to <iso|unix>] [--minutes N]
-
-Configure an adapter in .workbench/workbench.yaml, for example:
-  extensions:
-    actions:
-      read-logs:
-        purpose: observe
-        cwd: .
-        argv: ["bun", ".workbench/actions/read-logs.ts"]
-    runtime:
-      logs:
-        action: read-logs
-        read_only_guarantee: ro-rbac
-        timeout_ms: 15000
-        max_bytes: 32768
-        max_lines: 200
-
-Supply your adapter at the given path. The configured argv runs directly in cwd.
-The adapter, its endpoint and its credentials determine physical read-only access.
-Guarantees: ro-credential, ro-rbac, ro-endpoint, fixed-ro-subcommand, unverified
-(default). Inspect effective bindings and write-risk warnings with rt list and doctor.
-Timeout, byte and line limits default to the values shown; hard caps are 60000 ms,
-131072 bytes and 1000 lines. Stdout and stderr share the capture budget.
-
-Adapter inputs are environment variables with the FORGE_RT_ prefix:
-  PRIMITIVE, ENV, SERVICE, TARGET, LEVEL, TRACE, GREP, METRIC, EXPR, LIMIT,
-  FROM_UNIX, TO_UNIX, FROM_ISO, TO_ISO, PARAMS_JSON, TIMEOUT_MS, MAX_BYTES, MAX_LINES.
-For logs and query, repeated --param key=value entries form one PARAMS_JSON
-object. A later duplicate wins.
-Return JSON on stdout for structured data or text for output. Stderr supplies
-diagnostics. Exit 0 for success; a nonzero adapter exit makes the CLI fail.
-The envelope reports redacted results, timeout and truncation.
-
-Logs and metrics default to the last 15 minutes. --minutes accepts 1..1440.
-An end alone looks back; a start alone ends now, or advances by explicit minutes.
-Supply ISO timestamps with timezones or integer Unix seconds. --limit accepts 1..500
-(default 100). changes reads local Git and ledger evidence; --live queries status
-for data.git_sha and --with-adapter requests a supplemental changes observation.`;
 
 type Failure = "parameter" | "configuration" | "unconfigured" | "recursion" | "startup" | "timeout" |
   "adapter_exit" | "partial_failure" | "git";
@@ -135,7 +87,7 @@ function limitsFor(binding: RuntimeBinding | undefined) {
 }
 
 type RuntimeInstance = ReturnType<typeof resolveRuntimeInstance>;
-type Options = ReturnType<typeof parseRuntimeOptions>;
+type Options = ReturnType<typeof resolveRuntimeOptions>;
 
 async function changes(root: string, instance: RuntimeInstance, options: Options) {
   const { inputs, live, withAdapter, fromSha, toRef, limit } = options;
@@ -146,6 +98,7 @@ async function changes(root: string, instance: RuntimeInstance, options: Options
   const statusBinding = instance.runtime.get("status");
   const statusObservation = live ? await runAdapter("status", statusBinding, { env: inputs.env, service: inputs.service }) : null;
   const status = statusObservation?.result;
+  const { boundLocalChanges, readLocalChanges } = await import("./changes");
   const raw = await readLocalChanges(root, repo, { refs, limit, live,
     liveSha: statusObservation?.gitSha });
   const local = boundLocalChanges(safeRuntimeValue(raw) as LocalChanges, RUNTIME_DEFAULTS);
@@ -167,26 +120,27 @@ async function changes(root: string, instance: RuntimeInstance, options: Options
   return result;
 }
 
-export async function runRuntimeCli(argv: string[]) {
+const recursionMessage = "An observe action attempted a nested forge rt invocation.";
+
+export function reportRuntimeParameterError(primitive: RuntimeCommand | null, warning: string, json: boolean) {
+  const result = envelope(primitive);
+  show(process.env[RUNTIME_ANCESTOR] === "1"
+    ? failed(result, "recursion", recursionMessage)
+    : failed(result, "parameter", warning), json);
+}
+
+export async function runRuntimeCli(primitive: RuntimeCommand, values: RuntimeCliOptions) {
   const started = performance.now();
   const now = Date.now();
-  const [command = "", ...args] = argv;
-  const primitive = isRuntimeCommand(command) ? command : null;
-  const json = argv.includes("--json");
+  const json = Boolean(values.json);
   let result = envelope(primitive);
   if (process.env[RUNTIME_ANCESTOR] === "1") {
-    show(failed(result, "recursion", "An observe action attempted a nested forge rt invocation."), json);
-    return;
-  }
-  if (argv.length === 0 || command === "--help" || command === "-h" ||
-      primitive && args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
-    console.log(usage);
+    show(failed(result, "recursion", recursionMessage), json);
     return;
   }
 
   try {
-    if (primitive === null) throw new RuntimeParameterError("Unknown runtime primitive. See forge rt --help.");
-    const options = parseRuntimeOptions(primitive, args, now);
+    const options = resolveRuntimeOptions(primitive, values, now);
     const secrets = runtimeSecrets(options.params);
     result = envelope(primitive, options.inputs, secrets);
     let root: string;

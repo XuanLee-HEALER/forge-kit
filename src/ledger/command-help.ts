@@ -1,31 +1,6 @@
-import { costCli } from "../audit/cost";
-import { lifecycleSession } from "./session";
-import { existsSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { findWorkbenchRoot } from "../config";
-import { evidenceCommands } from "./cli-evidence";
-import { queryCommands } from "./cli-queries";
-import { readinessCli } from "./cli-readiness";
-import { runbookCommands, runbookUsage } from "./cli-runbook";
-import { taskCommands } from "./cli-tasks";
-import { waiverCli, waiverHelp } from "./cli-waiver";
-import { fastTrackCommand } from "./fast-track";
-import { handoff, resume } from "./handoff";
-import { releaseCommand } from "./release";
-import { telemetryCli } from "./stats";
-import { Ledger } from "./store";
-import { ledgerDbPath } from "./types";
+export const reviewRecordUsage = "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
 
-const commands: Record<string, (ledger: Ledger, rest: string[]) => void> = {
-  ...taskCommands,
-  ...evidenceCommands,
-  ...queryCommands,
-  ...runbookCommands,
-  readiness: readinessCli,
-  waiver: waiverCli,
-};
-
-const commandHelp = {
+export const commandHelp = {
   handoff: `Usage: forge ledger handoff <task-id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]
 Hand off an OPEN PR or rollout task. Each attachment needs a verified HEAD, an independent
 review and a matching PR receipt from forge ledger pr-sync. Run forge ledger readiness
@@ -65,11 +40,9 @@ Exit 0 means ready for pre-delivery checks. Exit 1 reports gaps. Runbook creatio
 required CI for its proposed actions. Run verification and collect missing evidence before delivery.`,
 };
 
-export async function runLedgerCli(args = process.argv.slice(2)): Promise<void> {
-  const [cmd, ...rest] = args;
-  const USAGE = `Usage: forge ledger <command> [options]
+export const ledgerUsage = `Usage: forge ledger <command> [options]
 Commands:
-  open         [--session-id <id>] --id <id> --title <title> --endpoint <investigation|local|pr|prod|instance-endpoint> --depth <targeted|full> [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
+  open         [--session-id <id>] --id <id> --title <title> [--endpoint <investigation|local|pr|prod|instance-endpoint>] [--depth <targeted|full>] [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
   attach       <task_id> --repo <r> --branch <b> [--base <sha> --head <sha> --worktree <p>]
   detach       <task_id> --repo <r> --branch <b> [--reason <text>]
   reopen       <task_id> [--session-id <id>] [--endpoint <ep>] [--depth <d>] [--reason <text>]
@@ -80,11 +53,11 @@ Commands:
   spec-status <task_id>
   decide      <task_id> --key <k> --summary <text> [--supersedes <seq>]
   blocker   <task_id> <open|close> --id <bid> --summary <text>
-  record    <task_id> --kind <prod|verify|deploy|smoke|manual|note> --status <pass|fail|fallback|info> --summary <text> [--repo <r> --branch <b> --sha <sha> --meta <json>]
+  record    <task_id> --kind <prod|verify|deploy|smoke|manual|note> [--status <pass|fail|fallback|info>] --summary <text> [--repo <r> --branch <b> --sha <sha> --meta <json>]
   record    <task_id> --repo <r> --branch <b> --sha <full-head> --kind <configured-evidence> --status <pass|fail> --summary <text>
   reviews <task_id>
   pr-sync <task_id> --repo <repo> [--pr <number-or-url>] [--branch <branch>]
-  review-record <task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]
+  review-record ${reviewRecordUsage}
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
   exempt    --repo <r> --branch <b> --reason <text> [--sha <sha> --ttl-hours <n>]
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
@@ -94,7 +67,7 @@ Commands:
              Runbook creation checks CI for the proposed actions.
   waiver     <create|list|revoke> [options] (see forge ledger waiver --help)
   query     [--q <fts>] [--repo <r>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED>] [--since <iso>] [--json]
-  fast-track prepare <task_id> --to <endpoint> --paths <globs> [--runbook <rb-id>] [--repos <repos>] [--ttl <minutes>]
+  fast-track prepare <task_id> [--to <endpoint>] --paths <globs> [--runbook <rb-id>] [--repos <repos>] [--ttl <minutes>]
   fast-track status [<id>] [--task <task_id>]
   fast-track revoke <id> [--reason <reason>] (PENDING)
   ACTIVE: send "快轨撤销 <id>" as the entire message in the approving root session.
@@ -119,69 +92,49 @@ Commands:
   prune     --before <days> [--apply] | --runs-only [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 
-  if (cmd === "waiver" && waiverHelp(rest)) return;
-  const helpRequested = rest.includes("--help") || rest.includes("-h");
-  if (cmd === "runbook" && (!rest.length || helpRequested)) {
-    console.log(runbookUsage);
-    return;
-  }
-  if (helpRequested && Object.hasOwn(commandHelp, cmd)) {
-    console.log(commandHelp[cmd as keyof typeof commandHelp]);
-    return;
-  }
-  if (!cmd || cmd === "--help" || cmd === "-h" || helpRequested) {
-    console.log(USAGE);
-    return;
-  }
+export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>
+  create --title <text> [--id rb-xxxx] [--task <id> ...] <actions>
+    Ordinary runbook actions may repeat. Register at least one of:
+      --pr <repo>:<number>  --tag <repo>:<tag>:<40-character SHA>
+      --tag <repo>:<tag>:after-merge  --sql <host>:<path>  --kubectl "<command>"
+    Repeat --task for a single approval covering multiple tasks and PRs. Each linked task must be OPEN.
+    Each linked PR must target main and match its verified attached branch and HEAD with required CI satisfied.
+    Production tags require endpoint prod for their associated tasks.
+    An after-merge tag requires a linked open PR in the same repo. The runbook locks origin/main and each PR's change range.
+    After merging, verify the live origin/main commit. Create the local tag at that commit with
+    git tag <tag> <verified-commit>, then independently run git push origin refs/tags/<tag>.
+    Restore missing Git objects and retry. If the change range drifted, register and approve a new runbook.
 
-  const root = findWorkbenchRoot();
-  if (cmd === "cost") return costCli(root, rest);
-  if (cmd === "readiness" && !existsSync(ledgerDbPath(root))) throw Error("No task ledger in this workbench");
-  const telemetry = ["stats","tip","verify-tip"].includes(cmd);
-  const releaseStatus = (cmd === "release" || cmd === "fast-track") && rest[0] === "status";
-  if (releaseStatus && !existsSync(ledgerDbPath(root))) {
-    if (cmd==="fast-track") parseArgs({args:rest.slice(1),allowPositionals:true,options:{task:{type:"string"}}});
-    else if (rest.length !== 1) throw Error("Unknown release or invalid status arguments");
-    console.log("[]");
-    return;
-  }
-  const ledger = new Ledger(root, {readonly:telemetry || releaseStatus || cmd === "reviews" || cmd === "readiness"});
-  try {
-    if (telemetry) return telemetryCli(ledger,cmd,rest);
-    if (cmd === "fast-track") {
-      console.log(JSON.stringify(fastTrackCommand(ledger,rest), null, 2));
-      return;
-    }
-    if (cmd === "release") {
-      const result = releaseCommand(ledger,rest);
-      console.log(JSON.stringify(result,null,2));
-      if ("ok" in result && !result.ok) process.exitCode = 1;
-      return;
-    }
-    if (cmd === "resume" || cmd === "handoff") {
-      const [id,...args] = rest;
-      if (!id) throw Error("Expected task ID");
-      const result = cmd === "resume"
-        ? resume(ledger,id,parseArgs({args,options:{reason:{type:"string"}}}).values.reason)
-        : (() => {
-            const { values } = parseArgs({
-              args,
-              options: {
-                "session-id": { type: "string" },
-                sql: { type: "string", multiple: true },
-                rollback: { type: "string" },
-              },
-            });
-            return handoff(ledger, id, values.sql ?? [], values.rollback, undefined,
-              lifecycleSession(values["session-id"]));
-          })();
-      console.log(JSON.stringify(result,null,2));
-      return;
-    }
-    const handler = Object.hasOwn(commands, cmd) && commands[cmd];
-    if (!handler) throw new Error(`Unknown ledger command: ${cmd}`);
-    handler(ledger, rest);
-  } finally {
-    ledger.closeDb();
-  }
-}
+  create --exact --task <id> --title <text> [--id rb-xxxx] <actions>
+    An exact plan requires exactly one --task. Only exact plans accept --stage and --push.
+    Use --pr <repo>:<number> for each attached repo when merging to main and repeat --stage <id> in configured order.
+    Use configured stages for Kubernetes. Production plans may also register fixed-SHA --tag and --sql actions.
+    For the configured push endpoint, use --push <repo>:<branch> for each attachment, without PR, tag, SQL or stage actions.
+  show     <runbook_id>
+  list     [--status <PENDING|APPROVED|COMPLETED|REVOKED>]
+  complete <runbook_id>
+  revoke   <runbook_id>
+The user approves in the main session with the standalone reply "批准 <runbook_id>" or "approve <runbook_id>".`;
+
+export const waiverUsage = `Usage:
+  forge ledger waiver create --task <id> --repo <repo> --stage <stage> --sha <head> --reason <text> [--baseline-log <path>]
+  forge ledger waiver create --task <id> --repo <repo> --evidence <configured-kind> --sha <head> --reason <text>
+  forge ledger waiver list [--task <id>]
+  forge ledger waiver revoke <id>
+
+Choose exactly one of --stage and --evidence. --baseline-log applies only to --stage.
+Stage creation requires an actual configured-stage failure at the current frozen HEAD.
+Approve in the main session with one standalone message: 批准 <waiver_id>
+To approve multiple waivers in one standalone message, use 批准 <waiver_id1> <waiver_id2>
+For a stage waiver, run the targeted test on the same HEAD and freeze:
+  forge verify --task <id> --repo <repo> --kind test -- <command>
+Check the runner output for the intended tests. Even a zero-test run can pass the verification checks.
+Run the configured stages again to capture every required stage:
+  forge verify --task <id> --repo <repo>
+Check before delivery:
+  forge ledger readiness <id> --repo <repo>
+A stage waiver can cover the same task, repo, branch, stage, policy and environment across
+HEAD or freeze changes when the rerun has a nonempty subset of its approved failure
+fingerprints and a valid targeted test. New or uncomparable failures require attention.
+Legacy stages without fingerprints and all evidence waivers use their exact HEAD and freeze.
+Revoke a waiver to invalidate it before delivery.`;

@@ -1,4 +1,3 @@
-import { parseArgs } from "node:util";
 import { evidenceSource, reviewFactKind, type TaskRecord, type EventRecord } from "./types";
 import type { Ledger } from "./store";
 
@@ -67,38 +66,32 @@ export function ledgerStats(ledger: Ledger, days?: number) {
     .deferred();
 }
 
-export function telemetryCli(ledger: Ledger, cmd: string, args: string[]) {
-  if (cmd === "stats") {
-    const { values } = parseArgs({ args, options: { days: { type: "string" }, json: { type: "boolean" } } });
-    const stats = ledgerStats(ledger, values.days === undefined ? undefined : Number(values.days));
-    if (values.json) console.log(JSON.stringify(stats));
-    else {
-      console.log("Metric\tGroup\tValue");
-      function print(group: string, obj: Record<string, unknown>) {
-        for (const [key, value] of Object.entries(obj)) {
-          if (value && typeof value === "object") print(group + " / " + key, value as Record<string, unknown>);
-          else console.log([group, key, value ?? "—"].join("\t"));
-        }
+export function statsCli(ledger: Ledger, values: { days?: string; json?: boolean }) {
+  const stats = ledgerStats(ledger, values.days === undefined ? undefined : Number(values.days));
+  if (values.json) console.log(JSON.stringify(stats));
+  else {
+    console.log("Metric\tGroup\tValue");
+    function print(group: string, obj: Record<string, unknown>) {
+      for (const [key, value] of Object.entries(obj)) {
+        if (value && typeof value === "object") print(group + " / " + key, value as Record<string, unknown>);
+        else console.log([group, key, value ?? "—"].join("\t"));
       }
-      for (const [group, values] of Object.entries(stats)) print(group, values);
     }
-    return;
+    for (const [group, values] of Object.entries(stats)) print(group, values);
   }
-  if (cmd === "tip") {
-    const task = args.length === 1 && ledger.getTask(args[0]);
-    if (!task) throw Error("Expected an existing task ID");
-    console.log("Ledger-Tip: " + task.task_id + "@" + task.tip_hash);
-    return;
-  }
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: { task: { type: "string" }, tip: { type: "string" } },
-  });
+}
+
+export function tipCli(ledger: Ledger, id: string | undefined) {
+  const task = id !== undefined && ledger.getTask(id);
+  if (!task) throw Error("Expected an existing task ID");
+  console.log("Ledger-Tip: " + task.task_id + "@" + task.tip_hash);
+}
+
+export function verifyTipCli(ledger: Ledger, witness: string | undefined, values: { task?: string; tip?: string }) {
   const pair =
-    positionals.length === 1 && !values.task && !values.tip
-      ? positionals[0].split("@")
-      : !positionals.length
+    witness !== undefined && !values.task && !values.tip
+      ? witness.split("@")
+      : witness === undefined
         ? [values.task, values.tip]
         : [];
   const [id, hash] = pair;

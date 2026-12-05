@@ -26,6 +26,7 @@ interface ExtensionHint {
 function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): ExtensionHint[] {
   const hints: ExtensionHint[] = [];
   function missing(extension: ExtensionKind, scope: string, why: string) {
+    if (config.optionalSkips.has(extension)) return;
     hints.push({extension, scope, why, contract_cmd: "forge instance contract " + extension});
   }
   for (const repo of config.repos) {

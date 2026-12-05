@@ -1,4 +1,3 @@
-import { parseArgs } from "node:util";
 import { canonicalRepoPath, type ReviewRole } from "../config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { currentTaskCheckout } from "./checkout";
@@ -6,13 +5,13 @@ import type { TaskReader } from "./queries";
 import { checkReadiness, requiresProductionCi, type RequiredEvidenceResult } from "./readiness";
 import { getSpecState } from "./spec";
 
-export function readinessCli(ledger: TaskReader, args: string[]) {
-  const {positionals, values} = parseArgs({
-    args, allowPositionals: true, options: {repo: {type: "string"}, json: {type: "boolean"}},
-  });
-  if (positionals.length !== 1 || values.repo === "")
+export function readinessCli(
+  ledger: TaskReader,
+  task_id: string | undefined,
+  values: { repo?: string; json?: boolean },
+) {
+  if (task_id === undefined || values.repo === "")
     throw Error("Usage: forge ledger readiness <task_id> [--repo <repo>] [--json]");
-  const [task_id] = positionals;
   const root = ledger.workbenchRoot;
   const repo = values.repo === undefined ? undefined : canonicalRepoPath(root, values.repo);
   const report = ledger.db.transaction(() => {

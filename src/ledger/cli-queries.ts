@@ -2,7 +2,6 @@ import { auditTask } from "../audit/files";
 import { pruneAuditTraces } from "../audit/prune";
 import { lifecycleSession } from "./session";
 import { redactAuditText } from "../shared/redact";
-import { parseArgs } from "node:util";
 import { loadWorkbenchConfig } from "../config";
 import { handedOffOwner } from "./queries";
 import type { Ledger } from "./store";
@@ -15,16 +14,7 @@ function printArchiveResult(result: unknown) {
 }
 
 export const queryCommands = {
-  status(ledger, rest) {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        task: { type: "string" },
-        repo: { type: "string" },
-        branch: { type: "string" },
-        json: { type: "boolean", default: false },
-      },
-    });
+  status(ledger: Ledger, values: { task?: string; repo?: string; branch?: string; json: boolean }) {
     if (values.task) {
       const task = ledger.getTask(values.task);
       if (!task) throw new Error(`Task not found: ${values.task}`);
@@ -72,18 +62,14 @@ export const queryCommands = {
     }
   },
 
-  query(ledger, rest) {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        q: { type: "string" },
-        repo: { type: "string" },
-        status: { type: "string" },
-        since: { type: "string" },
-        limit: { type: "string", default: "50" },
-        json: { type: "boolean", default: false },
-      },
-    });
+  query(ledger: Ledger, values: {
+      q?: string;
+      repo?: string;
+      status?: string;
+      since?: string;
+      limit: string;
+      json: boolean;
+    }) {
     const res = ledger.query({
       q: values.q,
       repo: values.repo,
@@ -94,65 +80,40 @@ export const queryCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  verify(ledger, rest) {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        task: { type: "string" },
-        json: { type: "boolean", default: false },
-      },
-    });
+  verify(ledger: Ledger, values: { task?: string; json: boolean }) {
     const res = ledger.verify(values.task);
     console.log(JSON.stringify(res, null, 2));
     if (!res.ok) process.exitCode = 1;
   },
 
-  close(ledger, rest) {
-    const task_id = rest[0];
-    const { values } = parseArgs({
-      args: rest.slice(1),
-      options: {
-        summary: { type: "string" },
-        "session-id": { type: "string" },
-        "no-archive": { type: "boolean", default: false },
-        "force-incomplete": { type: "boolean", default: false },
-        reason: { type: "string" },
-        actor: { type: "string", default: "agent" },
-      },
-    });
+  close(ledger: Ledger, task_id: string | undefined, values: {
+      summary?: string;
+      sessionId?: string;
+      archive: boolean;
+      forceIncomplete: boolean;
+      reason?: string;
+      actor: string;
+    }) {
     if (!task_id) throw new Error("Usage: forge ledger close <task_id>");
     const res = ledger.closeTask({
       task_id,
       summary: values.summary,
-      session_id: lifecycleSession(values["session-id"]),
-      archive: !values["no-archive"],
-      forceIncomplete: Boolean(values["force-incomplete"]),
+      session_id: lifecycleSession(values.sessionId),
+      archive: values.archive !== false,
+      forceIncomplete: Boolean(values.forceIncomplete),
       forceReason: values.reason,
       actor: values.actor,
     });
     printArchiveResult(res);
   },
 
-  archive(ledger, rest) {
-    const { positionals, values } = parseArgs({
-      args: rest, allowPositionals: true,
-      options: { session: { type: "string" }, "no-trace": { type: "boolean" } },
-    });
-    if (positionals.length !== 1) throw Error("Expected one task ID");
-    const [task_id] = positionals;
-    const result = auditTask(ledger, task_id, { session: values.session, noTrace: values["no-trace"] });
+  archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {
+    if (task_id === undefined) throw Error("Expected one task ID");
+    const result = auditTask(ledger, task_id, { session: values.session, noTrace: values.trace === false ? true : undefined });
     printArchiveResult({ task_id, ...result });
   },
 
-  cancel(ledger, rest) {
-    const task_id = rest[0];
-    const { values } = parseArgs({
-      args: rest.slice(1),
-      options: {
-        reason: { type: "string" },
-        actor: { type: "string", default: "agent" },
-      },
-    });
+  cancel(ledger: Ledger, task_id: string | undefined, values: { reason?: string; actor: string }) {
     if (!task_id || !values.reason) {
       throw new Error("Usage: forge ledger cancel <task_id> --reason <text>");
     }
@@ -164,23 +125,14 @@ export const queryCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  prune(ledger, rest) {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        before: { type: "string" },
-        "audit-traces-only": { type: "boolean" },
-        "runs-only": { type: "boolean" },
-        apply: { type: "boolean", default: false },
-      },
-    });
-    if (values["audit-traces-only"]) {
-      if (values.before !== undefined || values["runs-only"]) throw Error("Choose one prune mode");
+  prune(ledger: Ledger, values: { before?: string; auditTracesOnly?: boolean; runsOnly?: boolean; apply: boolean }) {
+    if (values.auditTracesOnly) {
+      if (values.before !== undefined || values.runsOnly) throw Error("Choose one prune mode");
       const days = loadWorkbenchConfig(ledger.workbenchRoot).ledger.retention_days;
       printArchiveResult(pruneAuditTraces(ledger, days, Boolean(values.apply)));
       return;
     }
-    if (values["runs-only"]) {
+    if (values.runsOnly) {
       if (values.before) throw Error("--runs-only uses the configured ledger.retention_days");
       const days = loadWorkbenchConfig(ledger.workbenchRoot).ledger.retention_days;
       console.log(JSON.stringify(pruneTaskRuns(ledger, days, Boolean(values.apply)), null, 2));
@@ -196,4 +148,4 @@ export const queryCommands = {
     const res = ledger.prune({ beforeDays: days, apply: Boolean(values.apply) });
     console.log(JSON.stringify(res, null, 2));
   },
-} satisfies Record<string, (ledger: Ledger, rest: string[]) => void>;
+};

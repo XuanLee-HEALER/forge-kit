@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withImmediateTx } from "../ledger/transactions";
@@ -144,6 +144,7 @@ export function readAuditDatabase(root: string): Database | null {
   const dir = workbench && auditDirectory(auditChild(workbench, "ledger"), false);
   if (!dir || !auditFile(auditChild(dir, "ledger.sqlite"), false)) return null;
   for (const name of ["ledger.sqlite-wal", "ledger.sqlite-shm"]) auditFile(auditChild(dir, name), false);
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
   return new Database(path, { readonly: true });
 }
 

@@ -1,4 +1,3 @@
-import { parseArgs } from "node:util";
 import { canonicalRepoPath } from "../config";
 import { isOid } from "../git";
 import { resolveVerificationForRepo } from "../instance";
@@ -10,17 +9,12 @@ import { withImmediateTx } from "./transactions";
 import { evidenceSource, reviewFactKind } from "./types";
 
 export const evidenceCommands = {
-  decide(ledger, rest) {
-    const task_id = rest[0];
-    const { values } = parseArgs({
-      args: rest.slice(1),
-      options: {
-        key: { type: "string" },
-        summary: { type: "string" },
-        supersedes: { type: "string" },
-        actor: { type: "string", default: "agent" },
-      },
-    });
+  decide(ledger: Ledger, task_id: string | undefined, values: {
+      key?: string;
+      summary?: string;
+      supersedes?: string;
+      actor: string;
+    }) {
     if (!task_id || !values.key || !values.summary) {
       throw new Error("Usage: forge ledger decide <task_id> --key <k> --summary <text>");
     }
@@ -34,17 +28,11 @@ export const evidenceCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  blocker(ledger, rest) {
-    const task_id = rest[0];
-    const action = rest[1] as "open" | "close";
-    const { values } = parseArgs({
-      args: rest.slice(2),
-      options: {
-        id: { type: "string" },
-        summary: { type: "string" },
-        actor: { type: "string", default: "agent" },
-      },
-    });
+  blocker(ledger: Ledger, task_id: string | undefined, action: string | undefined, values: {
+      id?: string;
+      summary?: string;
+      actor: string;
+    }) {
     if (!task_id || (action !== "open" && action !== "close") || !values.id || !values.summary) {
       throw new Error("Usage: forge ledger blocker <task_id> <open|close> --id <bid> --summary <text>");
     }
@@ -58,9 +46,9 @@ export const evidenceCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  reviews(ledger, rest) {
-    if (rest.length !== 1 || !ledger.getTask(rest[0])) throw Error("Expected an existing task ID");
-    const records = ledger.getTaskEvents(rest[0]).flatMap(event => {
+  reviews(ledger: Ledger, taskId: string | undefined) {
+    if (taskId === undefined || !ledger.getTask(taskId)) throw Error("Expected an existing task ID");
+    const records = ledger.getTaskEvents(taskId).flatMap(event => {
       if (event.event_type !== "EVIDENCE_CAPTURED") return [];
       const evidence = JSON.parse(event.payload_json);
       const kind = reviewFactKind(evidence);
@@ -80,39 +68,39 @@ export const evidenceCommands = {
     return;
   },
 
-  "pr-sync"(ledger, rest) {
-    const [task, ...args] = rest;
-    const { values } = parseArgs({ args, options: { repo: { type: "string" }, pr: { type: "string" }, branch: { type: "string" } } });
+  "pr-sync"(ledger: Ledger, task: string | undefined, values: { repo?: string; pr?: string; branch?: string }) {
     if (!task || !values.repo) throw new Error("Expected task ID and --repo");
     console.log(syncPr(ledger, task, values.repo, values.pr, values.branch).payload_json);
   },
 
-  "review-record"(ledger, rest) {
-    const [task, ...args] = rest;
-    const { values } = parseArgs({ args, options: {
-      repo: { type: "string" }, branch: { type: "string" }, role: { type: "string" },
-      base: { type: "string" }, head: { type: "string" }, status: { type: "string" },
-      report: { type: "string" }, summary: { type: "string" }, "session-id": { type: "string" },
-      model: { type: "string" }, effort: { type: "string" },
-    } });
+  "review-record"(ledger: Ledger, task: string | undefined, values: {
+      repo?: string;
+      branch?: string;
+      role?: string;
+      base?: string;
+      head?: string;
+      status?: string;
+      report?: string;
+      summary?: string;
+      sessionId?: string;
+      model?: string;
+      effort?: string;
+    }) {
     if (!task) throw Error("Expected a task ID");
-    console.log(JSON.stringify(recordReview(ledger, task, values), null, 2));
+    const { sessionId, ...review } = values;
+    const options = sessionId === undefined ? review : { ...review, "session-id": sessionId };
+    console.log(JSON.stringify(recordReview(ledger, task, options), null, 2));
   },
 
-  record(ledger, rest) {
-    const task_id = rest[0];
-    const { values } = parseArgs({
-      args: rest.slice(1),
-      options: {
-        kind: { type: "string" },
-        status: { type: "string", default: "info" },
-        summary: { type: "string" },
-        repo: { type: "string" },
-        branch: { type: "string" },
-        sha: { type: "string" },
-        meta: { type: "string" },
-      },
-    });
+  record(ledger: Ledger, task_id: string | undefined, values: {
+      kind?: string;
+      status: string;
+      summary?: string;
+      repo?: string;
+      branch?: string;
+      sha?: string;
+      meta?: string;
+    }) {
     if (!task_id || !values.kind || !values.summary) {
       throw new Error("Usage: forge ledger record <task_id> --kind <k> --status <s> --summary <text>");
     }
@@ -155,17 +143,7 @@ export const evidenceCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  exempt(ledger, rest) {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        repo: { type: "string" },
-        branch: { type: "string" },
-        reason: { type: "string" },
-        sha: { type: "string" },
-        "ttl-hours": { type: "string", default: "24" },
-      },
-    });
+  exempt(ledger: Ledger, values: { repo?: string; branch?: string; reason?: string; sha?: string; ttlHours: string }) {
     if (!values.repo || !values.branch || !values.reason) {
       throw new Error("Usage: forge ledger exempt --repo <r> --branch <b> --reason <text>");
     }
@@ -174,8 +152,8 @@ export const evidenceCommands = {
       branch: values.branch,
       reason: values.reason,
       head_sha: values.sha,
-      ttl_hours: Number(values["ttl-hours"]),
+      ttl_hours: Number(values.ttlHours),
     });
     console.log(JSON.stringify(rec, null, 2));
   },
-} satisfies Record<string, (ledger: Ledger, rest: string[]) => void>;
+};

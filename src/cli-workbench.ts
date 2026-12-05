@@ -1,0 +1,145 @@
+import type { Command } from "commander";
+import { currentWorkbench, legacyParseError, preserveLeadingOperands, preserveOptionValueSyntax, reportParseErrors } from "./cli-options";
+
+const instanceUsage = "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract";
+
+async function instanceItems(root: string) {
+  const { resolveInstance } = await import("./instance");
+  const c = resolveInstance(root);
+  return [
+    c.verification,
+    c.delivery,
+    ...(c.review ? [c.review] : []),
+    ...c.actions.values(),
+    ...c.stages.values(),
+    ...c.skills.values(),
+  ];
+}
+
+async function rejectInstanceOperation() {
+  await instanceItems(await currentWorkbench());
+  throw Error(instanceUsage);
+}
+
+function registerInstanceCommands(program: Command) {
+  const instance = program.command("instance").description("Inspect workbench instance settings and run stages")
+    .enablePositionalOptions()
+    .usage("[options] [command]")
+    .option("--json", "Print JSON")
+    .argument("[command]")
+    .action(rejectInstanceOperation);
+
+  const contract = instance.command("contract [kind]").description("Show the extension contracts")
+    .option("--json", "Print JSON")
+    .action(async (kind: string | undefined, options: { json?: boolean }) => {
+      const { printInstanceContracts } = await import("./instance-contracts");
+      printInstanceContracts(kind, Boolean(options.json || instance.opts().json));
+    });
+  reportParseErrors(contract, () => { throw Error("Usage: forge instance contract [kind] [--json]"); });
+
+  const list = instance.command("list").description("List effective instance settings")
+    .option("--json", "Print JSON")
+    .action(async () => {
+      const root = await currentWorkbench();
+      const { listInstanceInstalledSkills } = await import("./skills");
+      console.log(JSON.stringify([...(await instanceItems(root)), ...listInstanceInstalledSkills(root)], null, 2));
+    });
+  const show = instance.command("show <kind> <id>").description("Show an effective setting and its source")
+    .option("--json", "Print JSON")
+    .addHelpText("after", `
+  forge instance show review default --json
+    Shows the configured review policy in value, with source pointing to workbench.yaml.
+    List omits the review item when extensions.review is absent.`)
+    .action(async (kind: string, id: string) => {
+      const root = await currentWorkbench();
+      const items = await instanceItems(root);
+      const { instanceInstalledSkill } = await import("./skills");
+      const found = items.find(i => i.kind === kind && i.id === id) ??
+        (kind === "skill" ? instanceInstalledSkill(root, id) : undefined);
+      if (!found) throw Error(instanceUsage);
+      console.log(JSON.stringify(found, null, 2));
+    });
+  const run = instance.command("run <stage-id>").description("Run a configured stage")
+    .option("--json", "Accepted for compatibility")
+    .action(async (stage: string) => {
+      const root = await currentWorkbench();
+      const { runInstanceStage } = await import("./instance");
+      process.exitCode = runInstanceStage(root, stage);
+    });
+  for (const cmd of [instance, list, show, run]) {
+    reportParseErrors(cmd, rejectInstanceOperation);
+  }
+}
+
+export function registerWorkbenchCommands(program: Command) {
+  const init = program.command("init <dir>").description("Initialize a workbench").usage("<dir> [options]")
+    .option("--name <name>", "Set the workbench name")
+    .option("--git-org <org>", "Set the Git organization")
+    .option("--force", "Overwrite existing unmanaged files")
+    .action(async (targetDir: string, options: { name?: string; gitOrg?: string; force?: boolean }) => {
+      if (!targetDir) throw Error("Usage: forge init <dir>");
+      const { initWorkbench } = await import("./workbench/install");
+      console.log(JSON.stringify(initWorkbench({ targetDir, ...options, force: Boolean(options.force) }), null, 2));
+    });
+  const addRepo = program.command("add-repo <repo-path>").description("Add a repository to a workbench").usage("<repo-path> [options]")
+    .option("--workbench <dir>", "Select the workbench directory")
+    .option("--force", "Overwrite an existing repository card")
+    .action(async (repoPath: string, options: { workbench?: string; force?: boolean }) => {
+      if (!repoPath) throw Error("Usage: forge add-repo <repo-path>");
+      const { addRepo } = await import("./workbench/repos");
+      console.log(JSON.stringify(addRepo({ repoPath, workbenchDir: options.workbench, force: Boolean(options.force) }), null, 2));
+    });
+  for (const [command, usage] of [[init, "Usage: forge init <dir>"], [addRepo, "Usage: forge add-repo <repo-path>"]] as const) {
+    preserveOptionValueSyntax(command, true);
+    preserveLeadingOperands(command, 1);
+    reportParseErrors(command, (error, cmd) => {
+      if (error.code === "commander.missingArgument") throw Error(usage);
+      if (error.code === "commander.excessArguments")
+        throw Error(`Unexpected argument '${cmd.args[1]}'. This command does not take positional arguments`);
+      throw legacyParseError(error, cmd);
+    });
+  }
+  const sync = program.command("sync [dir]").description("Synchronize managed workbench assets")
+    .allowExcessArguments()
+    .allowUnknownOption()
+    .action(async (targetDir: string | undefined) => {
+      const { syncWorkbench } = await import("./workbench/install");
+      console.log(JSON.stringify(syncWorkbench({ targetDir }), null, 2));
+    });
+  preserveLeadingOperands(sync, 1);
+  let hasLeadingDirectory = false;
+  const doctor = program.command("doctor [dir]").description("Check the workbench installation and configuration")
+    .option("--json", "Print JSON")
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
+      const { doctorWorkbench, checkCodexHooksTrust } = await import("./workbench/doctor");
+      const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
+      if (options.json) console.log(JSON.stringify(res, null, 2));
+      else {
+        console.log(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`);
+        for (const issue of res.issues)
+          console.log(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`);
+        if (res.issues.length === 0) console.log("  All checks passed.");
+        for (const hint of res.extension_hints)
+          console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
+        const trust = checkCodexHooksTrust(res.root);
+        if (trust.checked && trust.totalCount > 0 && trust.trustedCount < trust.totalCount) {
+          console.log(
+            `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks.`,
+          );
+        }
+      }
+      if (!res.ok) process.exitCode = 1;
+    });
+  const parseDoctorOptions = doctor.parseOptions.bind(doctor);
+  doctor.parseOptions = argv => {
+    // Doctor has always used only its leading operand as a directory and
+    // recognized the literal JSON switch anywhere in its arguments.
+    hasLeadingDirectory = Boolean(argv[0] && !argv[0].startsWith("-"));
+    const parsed = parseDoctorOptions(argv);
+    if (argv.includes("--json")) doctor.setOptionValueWithSource("json", true, "cli");
+    return parsed;
+  };
+  registerInstanceCommands(program);
+}

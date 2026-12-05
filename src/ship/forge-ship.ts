@@ -1,5 +1,4 @@
 import { redactSecrets } from "../shared/redact";
-import { parseArgs } from "node:util";
 import { findWorkbenchRoot } from "../config";
 import { Ledger } from "../ledger/store";
 import { shipReceipts as receipts, findExactBinding, exactRunbook, envelope, trackEvent } from "../ledger/fast-track";
@@ -50,13 +49,7 @@ function acquireRunner(ledger: Ledger, id: string) {
   return false;
 }
 
-export function shipCli(argv: string[]) {
-  const [cmd, ...rest] = argv;
-  if (!["run", "evaluate"].includes(cmd)) throw Error("Expected forge ship evaluate|run --envelope <id>");
-  const { values } = parseArgs({
-    args: rest,
-    options: { envelope: { type: "string" }, json: { type: "boolean" }, "dry-run": { type: "boolean" } },
-  });
+export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dryRun?: boolean }) {
   if (!values.envelope) throw Error("Missing --envelope");
   const id = values.envelope,
     ledger = new Ledger(findWorkbenchRoot());
@@ -81,7 +74,7 @@ export function shipCli(argv: string[]) {
     } catch (err) {
       if (Date.parse(initial.expires_at!) > Date.now()) return state(ledger, id, String(err));
     }
-    const execute = cmd === "run" && !values["dry-run"];
+    const execute = cmd === "run" && !values.dryRun;
     let expectedToken: string | null = null;
     try {
       if (execute) {
@@ -90,7 +83,7 @@ export function shipCli(argv: string[]) {
       }
       const candidate = resolveFrontPlan(ledger, envelope(ledger, id), execute);
       const { plan } = preflight(ledger, envelope(ledger, id), candidate);
-      if (cmd === "evaluate" || values["dry-run"]) return { ok: true, status: "ELIGIBLE", plan };
+      if (cmd === "evaluate" || values.dryRun) return { ok: true, status: "ELIGIBLE", plan };
       for (const [index, action] of plan.actions.entries()) {
         const current = envelope(ledger, id);
         if (current.status !== "ACTIVE") return state(ledger, id);

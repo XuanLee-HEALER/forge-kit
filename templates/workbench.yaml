@@ -53,6 +53,10 @@ guard:
 # Declare verification stages for each repository or use a shared stages list.
 # Delivery defaults to PR merge to main.
 # extensions:
+#   # Optional doctor hints: runtime, review, skill_addenda, failure_parser.
+#   # List each name at most once. Omit optional_skips or use [] to show all hints.
+#   # Configured extensions are still validated when their hints are skipped.
+#   optional_skips: [runtime, skill_addenda, failure_parser]
 #   actions:
 #     smoke-check:
 #       argv: ["bun", "test", "./tests/smoke.test.ts"]
