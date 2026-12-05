@@ -1,0 +1,35 @@
+#!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+const changes = spawnSync("git", ["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"], {
+  encoding: "utf8",
+});
+if (changes.status !== 0) process.exit(changes.status ?? 1);
+const paths = changes.stdout.split("\0").filter((path) => /\.(ts|json)$/.test(path));
+if (paths.length === 0) process.exit(0);
+
+const biome = resolve("node_modules/.bin/biome");
+const snapshot = mkdtempSync(join(tmpdir(), "forge-pre-commit-"));
+try {
+  // Read blobs directly so unstaged edits and checkout filters cannot alter the check.
+  for (const path of new Set(["biome.json", ...paths])) {
+    const staged = spawnSync("git", ["show", ":" + path], { maxBuffer: 64 * 1024 * 1024 });
+    if (staged.status !== 0) throw new Error("Cannot read staged file: " + path);
+    const destination = join(snapshot, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, staged.stdout);
+  }
+  const checked = spawnSync(biome, ["check", "--no-errors-on-unmatched", ...paths.map((path) => "./" + path)], {
+    cwd: snapshot, stdio: "inherit",
+  });
+  if (checked.status !== 0) {
+    console.error("Fix the working files, review the diagnostics, then stage the intended edits:");
+    console.error("bunx --no-install biome check --write -- " + paths.map((path) => Bun.$.escape(path)).join(" "));
+    process.exitCode = 1;
+  }
+} finally {
+  rmSync(snapshot, { recursive: true, force: true });
+}

@@ -23,16 +23,23 @@ test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and
     const rootCard = ".workbench/root-repo.md";
     const indexCard = ".workbench/repos/indexed.md";
     expect(s.read(indexCard)).toContain("## Domain Index");
-    s.privateFile(rootCard, s.read(rootCard).replace(/\n## Domain Index[\s\S]*$/, "\n") + "\nRoot author marker.\n");
+    s.privateFile(
+      rootCard,
+      s.read(rootCard).replace(/\n## Domain Index[\s\S]*$/, "\n") + "\nRoot author marker.\n",
+    );
     s.privateFile(indexCard, s.read(indexCard) + "\nIndexed author marker.\n");
     s.privateFile("AGENTS.local.md", s.read("AGENTS.local.md") + "\nLocal author marker.\n");
     s.privateFile(".workbench/private-v062-marker.txt", "private fixture bytes\n");
-    const saved = [rootCard, indexCard, "AGENTS.local.md", ".workbench/private-v062-marker.txt"]
-      .map(path => [path, readFileSync(join(s.work, path))] as const);
+    const saved = [rootCard, indexCard, "AGENTS.local.md", ".workbench/private-v062-marker.txt"].map(
+      (path) => [path, readFileSync(join(s.work, path))] as const,
+    );
 
     const f = auditFixture(s);
     f.open("v061-history", ["--session-id", "v061-history"]);
-    f.put("v061-history", [message(1, "user", "legacy v0.6.1 fixture"), tokenCount(2, tokens(10, 2, 1, 5, 1))]);
+    f.put("v061-history", [
+      message(1, "user", "legacy v0.6.1 fixture"),
+      tokenCount(2, tokens(10, 2, 1, 5, 1)),
+    ]);
     f.json("close", "v061-history");
     const archive = f.path("v061-history", "summary.json");
     const oldSummary = readFileSync(archive);
@@ -64,7 +71,9 @@ test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and
       expect(f.call("tip", "v061-history")).toBe(oldTip);
       expect(f.json("verify", "--task", "v061-history").ok).toBe(true);
       expect(f.json("cost", "v061-history", "--json").usage).toEqual(oldCost.usage);
-      console.log(`A12/C02 source=0.6.1 sync=${pass} exit=${sync.code} kit=${kitVersion()} summary_tokens=15 chain=verified`);
+      console.log(
+        `A12/C02 source=0.6.1 sync=${pass} exit=${sync.code} kit=${kitVersion()} summary_tokens=15 chain=verified`,
+      );
     }
 
     const newRepo = join(s.work, "fresh-card");
@@ -73,9 +82,17 @@ test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and
     s.ok([s.forge, "add-repo", newRepo, "--workbench", s.work]);
     const card = s.read(".workbench/repos/fresh-card.md");
     for (const heading of [
-      /技术栈|stack/i, /命令|commands/i, /风格|style/i, /\bCI\b/i, /分支|branch/i,
-      /禁区|forbidden/i, /历史|legacy/i, /旧范式|legacy/i, /^## Domain Index$/m,
-    ]) expect(card).toMatch(heading);
+      /技术栈|stack/i,
+      /命令|commands/i,
+      /风格|style/i,
+      /\bCI\b/i,
+      /分支|branch/i,
+      /禁区|forbidden/i,
+      /历史|legacy/i,
+      /旧范式|legacy/i,
+      /^## Domain Index$/m,
+    ])
+      expect(card).toMatch(heading);
     expect(card.trimEnd().split("\n").length).toBeLessThanOrEqual(120);
   } finally {
     s.cleanup();

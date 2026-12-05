@@ -86,25 +86,53 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
   test("only complete human approval directives activate pending runbooks", () => {
     const ledger = new Ledger(wbRoot);
     try {
-      for (const id of ["rb-a", "rb-b", "rb-abcd1234", "rb-1123-demo"]) ledger.createRunbook({
-        runbook_id: id, title: "Release", actions: { prs: [{ repo: "svc", number: 355 }] },
-      });
-      const prompt = (message: string) => handleLedgerHook(wbRoot, {
-        hook_event_name: "UserPromptSubmit", session_id: "human", prompt: message,
-      }).userPromptContext;
-      for (const text of ["批准 rb-a\nrb-b", "批准 rb-a\r\n", "我不打算批准 rb-abcd1234", "先别急着批准 rb-abcd1234", "批准 rb-abcd1234 吗？有什么风险",
-        "你刚才说『请回复 批准 rb-abcd1234』，我想先看看 diff", "I'm not going to approve rb-abcd1234 yet",
-        "I won't approve rb-abcd1234", "Runbook 没问题，批准 rb-1123-demo，继续推吧", "看看 rb-a"]) {
+      for (const id of ["rb-a", "rb-b", "rb-abcd1234", "rb-1123-demo"])
+        ledger.createRunbook({
+          runbook_id: id,
+          title: "Release",
+          actions: { prs: [{ repo: "svc", number: 355 }] },
+        });
+      const prompt = (message: string) =>
+        handleLedgerHook(wbRoot, {
+          hook_event_name: "UserPromptSubmit",
+          session_id: "human",
+          prompt: message,
+        }).userPromptContext;
+      for (const text of [
+        "批准 rb-a\nrb-b",
+        "批准 rb-a\r\n",
+        "我不打算批准 rb-abcd1234",
+        "先别急着批准 rb-abcd1234",
+        "批准 rb-abcd1234 吗？有什么风险",
+        "你刚才说『请回复 批准 rb-abcd1234』，我想先看看 diff",
+        "I'm not going to approve rb-abcd1234 yet",
+        "I won't approve rb-abcd1234",
+        "Runbook 没问题，批准 rb-1123-demo，继续推吧",
+        "看看 rb-a",
+      ]) {
         expect(prompt(text)).toContain("未识别");
         expect(ledger.listRunbooks("PENDING")).toHaveLength(4);
       }
       expect(prompt("批准 rb-abcd1234")).toContain("已在主会话批准");
       expect(prompt("approve rb-a rb-b")).toContain("rb-b");
       expect(ledger.listRunbooks("APPROVED")).toHaveLength(3);
-      for (const id of ["rb-demo", "rb-demo-"]) ledger.createRunbook({ runbook_id: id, title: "Release", actions: { prs: [{ repo: "svc", number: 355 }] } });
+      for (const id of ["rb-demo", "rb-demo-"])
+        ledger.createRunbook({
+          runbook_id: id,
+          title: "Release",
+          actions: { prs: [{ repo: "svc", number: 355 }] },
+        });
       prompt("approve rb-demo rb-demo-");
-      for (const text of ["Do not cancel rb-demo", "don't revoke rb-demo", "不要撤销 rb-demo", "别取消 rb-demo",
-        "cancel rb-demo?", "撤销 rb-demo 吗？", "『请撤销 rb-demo』", '"cancel rb-demo"']) {
+      for (const text of [
+        "Do not cancel rb-demo",
+        "don't revoke rb-demo",
+        "不要撤销 rb-demo",
+        "别取消 rb-demo",
+        "cancel rb-demo?",
+        "撤销 rb-demo 吗？",
+        "『请撤销 rb-demo』",
+        '"cancel rb-demo"',
+      ]) {
         prompt(text);
         expect(ledger.getRunbook("rb-demo")?.status).toBe("APPROVED");
       }
@@ -113,16 +141,27 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       expect(ledger.getRunbook("rb-demo")?.status).toBe("APPROVED");
       prompt("撤销：rb-demo");
       expect(ledger.getRunbook("rb-demo")?.status).toBe("REVOKED");
-      for (const [id, command] of [["rb-colon", "撤销: rb-colon"], ["rb-english", "cancel: rb-english"], ["rb-polite", "please revoke rb-polite"]]) {
-        ledger.createRunbook({ runbook_id: id, title: "Release", actions: { prs: [{ repo: "svc", number: 355 }] } });
-        prompt("approve " + id); prompt(command);
+      for (const [id, command] of [
+        ["rb-colon", "撤销: rb-colon"],
+        ["rb-english", "cancel: rb-english"],
+        ["rb-polite", "please revoke rb-polite"],
+      ]) {
+        ledger.createRunbook({
+          runbook_id: id,
+          title: "Release",
+          actions: { prs: [{ repo: "svc", number: 355 }] },
+        });
+        prompt("approve " + id);
+        prompt(command);
         expect(ledger.getRunbook(id)?.status).toBe("REVOKED");
       }
       const mixed = prompt("请撤销 rb-a，同时批准 rb-1123-demo");
       expect(mixed).toContain("已撤销");
       expect(mixed).toContain("未识别");
       expect(ledger.getRunbook("rb-1123-demo")?.status).toBe("PENDING");
-    } finally { ledger.closeDb(); }
+    } finally {
+      ledger.closeDb();
+    }
   });
 
   test("production migration approval binds the registered host and exact writing matter", () => {
@@ -130,17 +169,30 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
     const other = "pg-prod-b.demo.internal";
     const ledger = new Ledger(wbRoot);
     try {
-      ledger.createRunbook({ runbook_id: "rb-migration", title: "Add note to orders",
-        actions: { sql_files: [{ host: approved, path: sqlFile, sha256: "" }] } });
-    } finally { ledger.closeDb(); }
-    const check = (command: string) => evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", session_id: "main", cwd: repoDir,
-      tool_name: "Bash", tool_input: { command },
-    });
+      ledger.createRunbook({
+        runbook_id: "rb-migration",
+        title: "Add note to orders",
+        actions: { sql_files: [{ host: approved, path: sqlFile, sha256: "" }] },
+      });
+    } finally {
+      ledger.closeDb();
+    }
+    const check = (command: string) =>
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        session_id: "main",
+        cwd: repoDir,
+        tool_name: "Bash",
+        tool_input: { command },
+      });
     const write = (host: string, path: string) => check(`psql -h ${host} -f "${path}"`);
     expect(check(`psql -h ${approved} -c 'SELECT 1'`)).toBeNull();
     expect(write(approved, sqlFile)).toBeTruthy();
-    handleLedgerHook(wbRoot, { hook_event_name: "UserPromptSubmit", session_id: "main", prompt: "批准 rb-migration" });
+    handleLedgerHook(wbRoot, {
+      hook_event_name: "UserPromptSubmit",
+      session_id: "main",
+      prompt: "批准 rb-migration",
+    });
     expect(write(approved, sqlFile)).toBeNull();
     expect(write(other, sqlFile)).toBeTruthy();
     const otherMigration = join(repoDir, "other.sql");
@@ -153,21 +205,39 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
     const otherHost = "pg-prod-b.demo.internal";
     const ledger = new Ledger(wbRoot);
     try {
-      for (const [id, destination] of [["rb-timeout", host], ["rb-other-host", otherHost]]) {
-        ledger.createRunbook({ runbook_id: id, title: "Fixture migration",
-          actions: { sql_files: [{ host: destination, path: sqlFile, sha256: "" }] } });
+      for (const [id, destination] of [
+        ["rb-timeout", host],
+        ["rb-other-host", otherHost],
+      ]) {
+        ledger.createRunbook({
+          runbook_id: id,
+          title: "Fixture migration",
+          actions: { sql_files: [{ host: destination, path: sqlFile, sha256: "" }] },
+        });
       }
-      ledger.createRunbook({ runbook_id: "rb-tag-only", title: "Fixture tag",
-        actions: { tags: [{ repo: "svc", tag: "release-v2.0.0", sha: mainSha }] } });
-    } finally { ledger.closeDb(); }
+      ledger.createRunbook({
+        runbook_id: "rb-tag-only",
+        title: "Fixture tag",
+        actions: { tags: [{ repo: "svc", tag: "release-v2.0.0", sha: mainSha }] },
+      });
+    } finally {
+      ledger.closeDb();
+    }
 
-    const check = (command: string, sessionId = "migration-session") => evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", session_id: sessionId, cwd: repoDir,
-      tool_name: "Bash", tool_input: { command },
-    });
-    const approve = (id: string) => handleLedgerHook(wbRoot, {
-      hook_event_name: "UserPromptSubmit", session_id: "migration-session", prompt: `批准 ${id}`,
-    });
+    const check = (command: string, sessionId = "migration-session") =>
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        session_id: sessionId,
+        cwd: repoDir,
+        tool_name: "Bash",
+        tool_input: { command },
+      });
+    const approve = (id: string) =>
+      handleLedgerHook(wbRoot, {
+        hook_event_name: "UserPromptSubmit",
+        session_id: "migration-session",
+        prompt: `批准 ${id}`,
+      });
     const migration = (query: string, path = sqlFile) =>
       `psql 'postgresql://${host}/app?${query}' -f '${path}'`;
     const valid = migration("connect_timeout=5");
@@ -196,7 +266,8 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       migration("connect_timeout=9999&sslmode=disable&application_name=fixture"),
       `usql 'postgres://${host}/app?connect_timeout=1' -f '${sqlFile}'`,
       stdin,
-    ]) expect(check(command), command).toBeNull();
+    ])
+      expect(check(command), command).toBeNull();
 
     for (const value of ["0", "", "01", "-1", "1.5", "10000", "never", "5%0A", "invalid&connect_timeout=5"]) {
       mismatch(migration(`connect_timeout=${value}`));
@@ -230,10 +301,14 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
     ledger.closeDb();
     expect(rb.status).toBe("PENDING");
 
-    const migrate = (session: string, host = "pg-prod.demo.internal") => evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", session_id: session, cwd: repoDir,
-      tool_name: "Bash", tool_input: { command: `psql -h ${host} -f "${sqlFile}"` },
-    });
+    const migrate = (session: string, host = "pg-prod.demo.internal") =>
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        session_id: session,
+        cwd: repoDir,
+        tool_name: "Bash",
+        tool_input: { command: `psql -h ${host} -f "${sqlFile}"` },
+      });
     expect(migrate("sess-main")).toContain("prod 数据库");
 
     // 2. Anti-forgery: agent CANNOT invoke ledger-hook directly via Bash
@@ -278,7 +353,9 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       const [approval] = current.listActiveApprovedRunbooks("sess-main");
       expect(approval.actions.prs).toEqual([{ repo: "svc", number: 355 }]);
       expect(approval.actions.tags).toEqual([{ repo: "svc", tag: "release-v1.0.0", sha: mainSha }]);
-    } finally { current.closeDb(); }
+    } finally {
+      current.closeDb();
+    }
     expect(migrate("sess-main")).toBeNull();
     expect(migrate("sess-other")).toContain("prod 数据库");
     expect(migrate("sess-main", "pg-prod-b.demo.internal")).toContain("prod 数据库");
@@ -331,14 +408,21 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
   });
 
   test("checks inherited production host for SQL writes and runbook file approval", () => {
-    const check = (command: string) => evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", session_id: "sess-env", tool_name: "Bash",
-      tool_input: { command },
-    });
+    const check = (command: string) =>
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        session_id: "sess-env",
+        tool_name: "Bash",
+        tool_input: { command },
+      });
     for (const client of ["psql", "usql"]) {
-      expect(check(`${client} postgresql://%70g-prod.demo.internal/app -f '${sqlFile}'`)).toContain("prod 数据库");
+      expect(check(`${client} postgresql://%70g-prod.demo.internal/app -f '${sqlFile}'`)).toContain(
+        "prod 数据库",
+      );
     }
-    expect(check(`psql 'postgresql://user:pass@localhost,%70g-prod.demo.internal/app' -f '${sqlFile}'`)).toContain("prod 数据库");
+    expect(
+      check(`psql 'postgresql://user:pass@localhost,%70g-prod.demo.internal/app' -f '${sqlFile}'`),
+    ).toContain("prod 数据库");
     for (const command of [
       `env -C. psql postgresql://%70g-prod.demo.internal/app -f '${sqlFile}'`,
       `env --unknown-flag psql postgresql://%70g-prod.demo.internal/app -f '${sqlFile}'`,
@@ -346,13 +430,16 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       `psql postgresql://,%70g-prod.demo.internal/app -f '${sqlFile}'`,
       `psql 'postgresql://localhost/app?host=,%70g-prod.demo.internal' -f '${sqlFile}'`,
       `psql 'postgresql://localhost/app?host=%zz,%70g-prod.demo.internal' -f '${sqlFile}'`,
-    ]) expect(check(command)).toContain("prod 数据库");
+    ])
+      expect(check(command)).toContain("prod 数据库");
     const oldMysql = process.env.MYSQL_HOST;
     try {
       process.env.MYSQL_HOST = "pg-prod.demo.internal";
       expect(check(`mysql -h localhost app < '${sqlFile}'`)).toBeNull();
       expect(check('mysql -h localhost --connect-timeout=5 app -e "DELETE FROM t"')).toBeNull();
-      expect(check(`mysql --defaults-extra-file=/tmp/my.cnf -h localhost app < '${sqlFile}'`)).toContain("prod 数据库");
+      expect(check(`mysql --defaults-extra-file=/tmp/my.cnf -h localhost app < '${sqlFile}'`)).toContain(
+        "prod 数据库",
+      );
       expect(check(`mysql app < '${sqlFile}'`)).toContain("prod 数据库");
     } finally {
       if (oldMysql === undefined) delete process.env.MYSQL_HOST;
@@ -371,14 +458,17 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       const ledger = new Ledger(wbRoot);
       try {
         ledger.createRunbook({
-          runbook_id: "rb-1124-env", title: "SQL migration",
+          runbook_id: "rb-1124-env",
+          title: "SQL migration",
           actions: { sql_files: [{ host: "pg-prod.demo.internal", path: sqlFile, sha256: "" }] },
         });
       } finally {
         ledger.closeDb();
       }
       handleLedgerHook(wbRoot, {
-        hook_event_name: "UserPromptSubmit", session_id: "sess-env", prompt: "批准 rb-1124-env",
+        hook_event_name: "UserPromptSubmit",
+        session_id: "sess-env",
+        prompt: "批准 rb-1124-env",
       });
       expect(check(fileCommand)).toBeNull();
       expect(check(`psql -h localhost -f '${sqlFile}'`)).toBeNull();
@@ -493,18 +583,24 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       }),
     ).toContain("prod 数据库");
 
-    const checkMigration = (command: string) => evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse",
-      session_id: "sess-chain",
-      cwd: wbRoot,
-      tool_name: "Bash",
-      tool_input: { command },
-    });
+    const checkMigration = (command: string) =>
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        session_id: "sess-chain",
+        cwd: wbRoot,
+        tool_name: "Bash",
+        tool_input: { command },
+      });
     const dbEnv = join(wbRoot, ".workbench/env");
-    mkdirSync(dbEnv, {recursive:true});
-    writeFileSync(join(dbEnv, "environments.json"), JSON.stringify({prod: {host:"pg-prod.demo.internal.:5432",
-      ro:{user:"reader"}, rw:{user:"writer"}}}));
-    const rwMigration = (args: string) => `psql "postgresql://$(.workbench/bin/forge dbcred prod --rw --runbook ${args})@pg-prod.demo.internal/app" -f "${sqlFile}"`;
+    mkdirSync(dbEnv, { recursive: true });
+    writeFileSync(
+      join(dbEnv, "environments.json"),
+      JSON.stringify({
+        prod: { host: "pg-prod.demo.internal.:5432", ro: { user: "reader" }, rw: { user: "writer" } },
+      }),
+    );
+    const rwMigration = (args: string) =>
+      `psql "postgresql://$(.workbench/bin/forge dbcred prod --rw --runbook ${args})@pg-prod.demo.internal/app" -f "${sqlFile}"`;
     expect(checkMigration(rwMigration("rb-1124-chain --session sess-chain"))).toContain("prod 数据库");
     expect(checkMigration(rwMigration("rb-other --session sess-chain"))).toContain("prod 数据库");
     expect(checkMigration(rwMigration("rb-1124-chain --session other"))).toContain("prod 数据库");
@@ -513,28 +609,54 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
     for (const selectors of [`-d ${dsn} -d plaindb`, `--dbname=${dsn} plaindb`, `-d ${dsn} plaindb`]) {
       expect(checkMigration(`psql ${selectors} -f '${sqlFile}'`)).toContain("prod 数据库");
     }
-    expect(checkMigration(`PGHOST=pg-prod.demo.internal PGHOST= psql -f '${sqlFile}'`)).toContain("prod 数据库");
+    expect(checkMigration(`PGHOST=pg-prod.demo.internal PGHOST= psql -f '${sqlFile}'`)).toContain(
+      "prod 数据库",
+    );
     expect(checkMigration(`mysql -h pg-prod.demo.internal -u deploy -P3306 app < '${sqlFile}'`)).toBeNull();
     expect(checkMigration(`psql -h pg-prod.demo.internal -U deploy -p 5432 -f '${sqlFile}'`)).toBeNull();
     expect(checkMigration(`psql -h pg-prod.demo.internal 3< '${sqlFile}'`)).toContain("prod 数据库");
-    for (const options of ["-1 -f", "-X1 -f", "-1v ON_ERROR_STOP=1 -f", "-af", "-ef", "-Wf", "-Hf", "-Xf", "-1f"]) {
+    for (const options of [
+      "-1 -f",
+      "-X1 -f",
+      "-1v ON_ERROR_STOP=1 -f",
+      "-af",
+      "-ef",
+      "-Wf",
+      "-Hf",
+      "-Xf",
+      "-1f",
+    ]) {
       expect(checkMigration(`psql -h pg-prod.demo.internal ${options} '${sqlFile}'`)).toBeNull();
       expect(checkMigration(`psql -h pg-prod.demo.internal ${options} other.sql`)).toContain("prod 数据库");
     }
-    expect(checkMigration("PGHOST=pg-prod.demo.internal psql postgresql://deploy@/app -af neutral.txt")).toContain("prod 数据库");
+    expect(
+      checkMigration("PGHOST=pg-prod.demo.internal psql postgresql://deploy@/app -af neutral.txt"),
+    ).toContain("prod 数据库");
     expect(checkMigration("PGHOST=pg-prod.demo.internal psql -h localhost -f schema.sql")).toBeNull();
-    expect(checkMigration("MYSQL_HOST=pg-prod.demo.internal mysql --host=localhost app <schema.sql")).toBeNull();
-    expect(checkMigration("CLICKHOUSE_HOST=pg-prod.demo.internal clickhouse-client --host localhost --queries-file schema.sql")).toBeNull();
+    expect(
+      checkMigration("MYSQL_HOST=pg-prod.demo.internal mysql --host=localhost app <schema.sql"),
+    ).toBeNull();
+    expect(
+      checkMigration(
+        "CLICKHOUSE_HOST=pg-prod.demo.internal clickhouse-client --host localhost --queries-file schema.sql",
+      ),
+    ).toBeNull();
     expect(checkMigration("PGHOST=pg-prod.demo.internal psql -af schema.sql -h localhost")).toBeNull();
-    expect(checkMigration("MYSQL_HOST=pg-prod.demo.internal mysql -u deploy -h localhost app <schema.sql")).toBeNull();
-    expect(checkMigration("PGHOST=pg-prod.demo.internal psql --no-psqlrc -h localhost -f schema.sql")).toBeNull();
+    expect(
+      checkMigration("MYSQL_HOST=pg-prod.demo.internal mysql -u deploy -h localhost app <schema.sql"),
+    ).toBeNull();
+    expect(
+      checkMigration("PGHOST=pg-prod.demo.internal psql --no-psqlrc -h localhost -f schema.sql"),
+    ).toBeNull();
     const tlsCommand = `mysql --ssl-mode=VERIFY_IDENTITY -h pg-prod.demo.internal app < '${sqlFile}'`;
     expect(checkMigration(tlsCommand)).toBeNull();
     const approvedSql = readFileSync(sqlFile);
     try {
       writeFileSync(sqlFile, "-- changed migration");
       expect(checkMigration(tlsCommand)).toContain("prod 数据库");
-    } finally { writeFileSync(sqlFile, approvedSql); }
+    } finally {
+      writeFileSync(sqlFile, approvedSql);
+    }
     const previousHostAddr = process.env.PGHOSTADDR;
     try {
       process.env.PGHOSTADDR = "127.0.0.1";
@@ -781,15 +903,16 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       }),
     ).toBeNull();
 
-    expect(evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", cwd: wbRoot, tool_name: "Bash",
-      tool_input: { command: "grep . .workbench/bin/ledger-hook | wc -l" },
-    })).toBeNull();
+    expect(
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        cwd: wbRoot,
+        tool_name: "Bash",
+        tool_input: { command: "grep . .workbench/bin/ledger-hook | wc -l" },
+      }),
+    ).toBeNull();
 
-    for (const badInspector of [
-      "cat .workbench/bin/ledger-hook | sh",
-      "bun .workbench/bin/ledger-hook.js",
-    ]) {
+    for (const badInspector of ["cat .workbench/bin/ledger-hook | sh", "bun .workbench/bin/ledger-hook.js"]) {
       expect(
         evaluatePreToolUse(wbRoot, {
           hook_event_name: "PreToolUse",
@@ -848,9 +971,14 @@ describe("Release Runbook approval via UserPromptSubmit + Guard enforcement", ()
       }),
     ).toContain("prod 数据库");
     // Preparing a runbook definition cannot authorize a second production target.
-    expect(evaluatePreToolUse(wbRoot, {
-      hook_event_name: "PreToolUse", cwd: repoDir, session_id: "sess-chain", tool_name: "Bash",
-      tool_input: { command: `psql -h pg-prod-b.demo.internal -f "${sqlFile}"` },
-    })).toContain("prod 数据库");
+    expect(
+      evaluatePreToolUse(wbRoot, {
+        hook_event_name: "PreToolUse",
+        cwd: repoDir,
+        session_id: "sess-chain",
+        tool_name: "Bash",
+        tool_input: { command: `psql -h pg-prod-b.demo.internal -f "${sqlFile}"` },
+      }),
+    ).toContain("prod 数据库");
   }, 15_000);
 });

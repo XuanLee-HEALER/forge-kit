@@ -20,10 +20,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withinProcessDeadline } from "../git";
 
-export function evaluatePreToolUse(
-  workbenchRoot: string,
-  input: CodexHookInput,
-): string | null {
+export function evaluatePreToolUse(workbenchRoot: string, input: CodexHookInput): string | null {
   const start = performance.now();
   const deadline = Date.now() + GUARD_BUDGET_MS - 200;
   const reason = withinProcessDeadline(deadline, () => evaluatePolicies(workbenchRoot, input, deadline));
@@ -49,19 +46,29 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   const specLock = checkSpecAndTestLocks(workbenchRoot, input, cfg, commands, targets);
   if (specLock || !cmd) return specLock;
 
-  const prodHosts = collectProdDbHosts(workbenchRoot, cfg, {strict: true});
-  if (cfg.guard.require_prod_db_hosts && !prodHosts.length &&
-      (commands.some(call => sqlClients.has(call.prefix.bin ?? "")) || isHttpWriteCommand(commands))) {
+  const prodHosts = collectProdDbHosts(workbenchRoot, cfg, { strict: true });
+  if (
+    cfg.guard.require_prod_db_hosts &&
+    !prodHosts.length &&
+    (commands.some((call) => sqlClients.has(call.prefix.bin ?? "")) || isHttpWriteCommand(commands))
+  ) {
     return "物理保险丝（fail-closed）：工作台已启用 require_prod_db_hosts，但未配置任何 prod_db_hosts，拒绝执行数据库/HTTP 写命令直至补齐配置。";
   }
   const git = checkGitPhysicalFuse(commands, cfg);
   if (git) return git;
-  for (const {prefix: {bin, args}, words} of commands) {
+  for (const {
+    prefix: { bin, args },
+    words,
+  } of commands) {
     const invocation = [bin, ...args].join(" ");
-    if (cfg.guard.sensitive_infra_patterns.some(pattern => new RegExp(pattern, "i").test(invocation)))
+    if (cfg.guard.sensitive_infra_patterns.some((pattern) => new RegExp(pattern, "i").test(invocation)))
       return "安全护栏：命中实例敏感基础设施策略 (secret / raw / port-forward / Redis)。";
-    if ((bin === "kubectl" || bin === "redis-cli") && words.some((word, index) =>
-      word.hasExpansion && (!word.staticHomePath || index < words.length - args.length)))
+    if (
+      (bin === "kubectl" || bin === "redis-cli") &&
+      words.some(
+        (word, index) => word.hasExpansion && (!word.staticHomePath || index < words.length - args.length),
+      )
+    )
       return "安全护栏：无法确定敏感基础设施命令参数。";
   }
 
@@ -70,8 +77,19 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   }
   const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id, deadline);
   if (push) return push;
-  const db = checkProdDb(commands, prodHosts, toolWorkdir, () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id), workbenchRoot);
-  return db ?? (commands.some(({prefix, uncertainScript}) => prefix.ambiguous || uncertainScript) ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。" : null);
+  const db = checkProdDb(
+    commands,
+    prodHosts,
+    toolWorkdir,
+    () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id),
+    workbenchRoot,
+  );
+  return (
+    db ??
+    (commands.some(({ prefix, uncertainScript }) => prefix.ambiguous || uncertainScript)
+      ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。"
+      : null)
+  );
 }
 
 function logGuardError(root: string, err: unknown): void {
@@ -103,8 +121,6 @@ export async function runGuardCli(): Promise<void> {
   } catch (err) {
     logGuardError(root, err);
     const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    emitPreToolUseDeny(
-      `安全守卫执行异常（fail-closed，防止高风险操作被静默放行）：${safeMsg}`,
-    );
+    emitPreToolUseDeny(`安全守卫执行异常（fail-closed，防止高风险操作被静默放行）：${safeMsg}`);
   }
 }

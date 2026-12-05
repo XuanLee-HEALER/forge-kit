@@ -23,7 +23,7 @@ test("D2 sync installs the API documentation rubric, reports drift and restores 
     const upgraded = s.run(sync);
     expect(upgraded.code, upgraded.out + upgraded.err).toBe(0);
     expect(JSON.parse(upgraded.out)).toMatchObject({
-      lock: {kit_version: "0.7.9", managed_files: {[relative]: sha256}},
+      lock: { kit_version: "0.7.9", managed_files: { [relative]: sha256 } },
     });
     expect(readFileSync(installed)).toEqual(expected);
     expect(JSON.parse(s.ok(doctor)).ok).toBe(true);
@@ -34,11 +34,13 @@ test("D2 sync installs the API documentation rubric, reports drift and restores 
     expect(drift.code, drift.out + drift.err).toBe(1);
     const report = JSON.parse(drift.out);
     expect(report.ok).toBe(false);
-    expect(report.issues).toContainEqual(expect.objectContaining({
-      level: "error",
-      check: "projection",
-      message: expect.stringContaining(relative),
-    }));
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        check: "projection",
+        message: expect.stringContaining(relative),
+      }),
+    );
     expect(drift.out).toMatch(/move the edited file aside.*forge sync/i);
 
     const conflict = s.run(sync);
@@ -52,13 +54,13 @@ test("D2 sync installs the API documentation rubric, reports drift and restores 
     const repaired = s.run(sync);
     expect(repaired.code, repaired.out + repaired.err).toBe(0);
     expect(JSON.parse(repaired.out)).toMatchObject({
-      lock: {kit_version: "0.7.9", managed_files: {[relative]: sha256}},
+      lock: { kit_version: "0.7.9", managed_files: { [relative]: sha256 } },
     });
     expect(readFileSync(backup, "utf8")).toBe(changed);
     expect(readFileSync(installed)).toEqual(expected);
     const clean = s.run(doctor);
     expect(clean.code, clean.out + clean.err).toBe(0);
-    expect(JSON.parse(clean.out)).toMatchObject({ok: true});
+    expect(JSON.parse(clean.out)).toMatchObject({ ok: true });
     expect(clean.out + clean.err).not.toContain(relative);
   } finally {
     s.cleanup();

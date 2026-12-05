@@ -2,18 +2,21 @@ import type { AfterMergeTagInput } from "./runbook-ordinary";
 import type { Ledger } from "./store";
 import type { RunbookPrAction, RunbookSqlFileAction, RunbookStatus, RunbookTagAction } from "./types";
 
-export function createRunbookCli(ledger: Ledger, values: {
-  id?: string;
-  task?: string[];
-  title?: string;
-  tag?: string[];
-  pr?: string[];
-  sql?: string[];
-  kubectl?: string[];
-  exact?: boolean;
-  stage?: string[];
-  push?: string[];
-}) {
+export function createRunbookCli(
+  ledger: Ledger,
+  values: {
+    id?: string;
+    task?: string[];
+    title?: string;
+    tag?: string[];
+    pr?: string[];
+    sql?: string[];
+    kubectl?: string[];
+    exact?: boolean;
+    stage?: string[];
+    push?: string[];
+  },
+) {
   if (!values.title) throw new Error("Usage: forge ledger runbook create --title <text> ...");
   const tags: RunbookTagAction[] = [];
   const deferred: AfterMergeTagInput[] = [];
@@ -23,8 +26,8 @@ export function createRunbookCli(ledger: Ledger, values: {
       throw new Error(`Invalid --tag "${spec}" (expected <repo>:<tag>:<sha|after-merge>)`);
     }
     const [repo, tag, sha] = parts;
-    if (sha === "after-merge") deferred.push({repo, tag});
-    else tags.push({repo, tag, sha});
+    if (sha === "after-merge") deferred.push({ repo, tag });
+    else tags.push({ repo, tag, sha });
   }
   const prs: RunbookPrAction[] = (values.pr ?? []).map((spec) => {
     const idx = spec.lastIndexOf(":");
@@ -40,14 +43,16 @@ export function createRunbookCli(ledger: Ledger, values: {
     }
     return { host: spec.slice(0, idx), path: spec.slice(idx + 1), sha256: "" };
   });
-  if (values.exact && values.task?.length !== 1) throw Error("--exact requires exactly one --task <id>");
-  if ((values.stage || values.push) && !values.exact) throw Error("--stage and --push require --exact --task <id>");
-  if (values.exact && values.kubectl?.length) throw Error("Register exact Kubernetes operations via --stage <id>");
+  if (values.exact && values.task?.length !== 1) throw new Error("--exact requires exactly one --task <id>");
+  if ((values.stage || values.push) && !values.exact)
+    throw new Error("--stage and --push require --exact --task <id>");
+  if (values.exact && values.kubectl?.length)
+    throw new Error("Register exact Kubernetes operations via --stage <id>");
   const rec = ledger.createRunbook({
     runbook_id: values.id,
     task_ids: values.task,
     after_merge_tags: deferred,
-    ...(values.exact && {exact_stages: values.stage ?? [],exact_push:values.push ?? []}),
+    ...(values.exact && { exact_stages: values.stage ?? [], exact_push: values.push ?? [] }),
     title: values.title,
     actions: {
       tags,

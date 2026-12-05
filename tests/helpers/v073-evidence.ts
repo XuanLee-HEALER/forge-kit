@@ -12,7 +12,12 @@ export const missing = /missing|required|缺|尚未|未登记|待验收/i;
 export const verification = /complete.*verif|requires.*verif|verif.*(?:fail|required)|完整验证|\bbaseline\b/i;
 export const reason = "Fixture operator accepted the unavailable environment";
 
-export function configure(f: Fixture, required?: unknown, overrides: Record<string, unknown> = {}, repos = ["service", "sibling"]) {
+export function configure(
+  f: Fixture,
+  required?: unknown,
+  overrides: Record<string, unknown> = {},
+  repos = ["service", "sibling"],
+) {
   const path = ".workbench/workbench.yaml";
   const config = parse(f.s.read(path));
   config.repos = repos;
@@ -24,8 +29,8 @@ export function configure(f: Fixture, required?: unknown, overrides: Record<stri
 }
 
 export function withEvidence(candidate: string, run: (f: Fixture) => void) {
-  withLifecycle(candidate, f => {
-    f.configure({passes: true, endpoint: "push"});
+  withLifecycle(candidate, (f) => {
+    f.configure({ passes: true, endpoint: "push" });
     configure(f, ["staging"]);
     run(f);
   });
@@ -33,16 +38,37 @@ export function withEvidence(candidate: string, run: (f: Fixture) => void) {
 
 export const binds = (repo: Repo) => ["--repo", repo.name, "--branch", repo.branch, "--sha", repo.head()];
 
-export function capture(f: Fixture, id: string, repo: Repo, kind: string, status = "pass", summary = "Fixture acceptance observation") {
-  return f.call("ledger", "record", id, ...binds(repo), "--kind", kind, "--status", status, "--summary", summary);
+export function capture(
+  f: Fixture,
+  id: string,
+  repo: Repo,
+  kind: string,
+  status = "pass",
+  summary = "Fixture acceptance observation",
+) {
+  return f.call(
+    "ledger",
+    "record",
+    id,
+    ...binds(repo),
+    "--kind",
+    kind,
+    "--status",
+    status,
+    "--summary",
+    summary,
+  );
 }
 
 export function record(f: Fixture, t: Task, kind: string, status = "pass", target = t.repo) {
   const result = success(capture(f, t.id, target, kind, status));
-  const receipt = t.evidence().find(row => row.seq === result.seq)!;
+  const receipt = t.evidence().find((row) => row.seq === result.seq)!;
   expect(receipt).toMatchObject({
-    task_id: t.id, repo: target.name, branch: target.branch, sha: target.head(),
-    receipt: {kind, status, source: "manual", summary: "Fixture acceptance observation"},
+    task_id: t.id,
+    repo: target.name,
+    branch: target.branch,
+    sha: target.head(),
+    receipt: { kind, status, source: "manual", summary: "Fixture acceptance observation" },
   });
   return receipt;
 }
@@ -52,7 +78,9 @@ export function verify(f: Fixture, t: Task, repo = t.repo) {
   const result = success(t.verify(repo));
   expect(result.ok).toBe(true);
   expect(result.results).toMatchObject([
-    {stage: "compile", exit_code: 0}, {stage: "baseline", exit_code: 0}, {stage: "integration", exit_code: 0},
+    { stage: "compile", exit_code: 0 },
+    { stage: "baseline", exit_code: 0 },
+    { stage: "integration", exit_code: 0 },
   ]);
   expect(f.trace().slice(before)).toEqual(["compile:0", "baseline:0", "integration:0"]);
 }
@@ -66,8 +94,11 @@ export function readiness(f: Fixture, t: Task, repo?: Repo) {
   const result = f.call("ledger", "readiness", t.id, ...(repo ? ["--repo", repo.name] : []), "--json");
   expect(result.out, result.err).not.toBe("");
   const view = JSON.parse(result.out) as {
-    task_id: string; freeze_seq: number; ready: boolean; missing: string[];
-    bindings: {repo: string; branch: string; head: string}[];
+    task_id: string;
+    freeze_seq: number;
+    ready: boolean;
+    missing: string[];
+    bindings: { repo: string; branch: string; head: string }[];
     required_evidence: {
       repo: string;
       branch: string | null;
@@ -81,18 +112,23 @@ export function readiness(f: Fixture, t: Task, repo?: Repo) {
   };
   expect(view.task_id).toBe(t.id);
   expect(result.code, result.out + result.err).toBe(view.ready ? 0 : 1);
-  if (repo) expect(view.bindings).toContainEqual(expect.objectContaining({repo: repo.name, branch: repo.branch, head: repo.head()}));
+  if (repo)
+    expect(view.bindings).toContainEqual(
+      expect.objectContaining({ repo: repo.name, branch: repo.branch, head: repo.head() }),
+    );
   return view;
 }
 
 export function ready(f: Fixture, t: Task) {
   const view = readiness(f, t);
-  expect(view, JSON.stringify(view)).toMatchObject({ready: true, missing: []});
+  expect(view, JSON.stringify(view)).toMatchObject({ ready: true, missing: [] });
   return view;
 }
 
 function tokenize(command: string) {
-  return (command.match(/"[^"]*"|'[^']*'|[^\s`]+/g) ?? []).map(token => token.replace(/^(["'])(.*)\1$/, "$2"));
+  return (command.match(/"[^"]*"|'[^']*'|[^\s`]+/g) ?? []).map((token) =>
+    token.replace(/^(["'])(.*)\1$/, "$2"),
+  );
 }
 
 function commandTokens(text: string) {
@@ -116,12 +152,18 @@ export function assertGap(text: string, t: Task, target: Repo, kind: string, typ
   return tokens.slice(1);
 }
 
-export function gaps(f: Fixture, t: Task, kinds: string[], type: "missing" | "failed" = "missing", repo = t.repo) {
+export function gaps(
+  f: Fixture,
+  t: Task,
+  kinds: string[],
+  type: "missing" | "failed" = "missing",
+  repo = t.repo,
+) {
   const view = readiness(f, t, repo);
   expect(view.ready, JSON.stringify(view)).toBe(kinds.length === 0);
   expect(view.missing).toHaveLength(kinds.length);
-  return kinds.map(kind => {
-    const text = view.missing.find(message => {
+  return kinds.map((kind) => {
+    const text = view.missing.find((message) => {
       const command = message.match(/forge ledger record[^\n`]*/);
       if (!command) return false;
       const tokens = tokenize(command[0]);
@@ -149,12 +191,29 @@ export function listWaivers(f: Fixture, t: Task): EvidenceWaiver[] {
 }
 
 export function createWaiver(f: Fixture, t: Task, kind: string, repo = t.repo) {
-  const row = f.ledger("waiver", "create", "--task", t.id, "--repo", repo.name, "--evidence", kind,
-    "--sha", repo.head(), "--reason", reason) as EvidenceWaiver;
+  const row = f.ledger(
+    "waiver",
+    "create",
+    "--task",
+    t.id,
+    "--repo",
+    repo.name,
+    "--evidence",
+    kind,
+    "--sha",
+    repo.head(),
+    "--reason",
+    reason,
+  ) as EvidenceWaiver;
   expect(row.waiver_id).toMatch(/^bw-\d{4}-[0-9a-f]{4}$/);
   expect(row).toMatchObject({
-    status: "PENDING", task_id: t.id, repo: repo.name, branch: repo.branch,
-    head: repo.head(), freeze_seq: t.status().spec.freeze_seq, reason,
+    status: "PENDING",
+    task_id: t.id,
+    repo: repo.name,
+    branch: repo.branch,
+    head: repo.head(),
+    freeze_seq: t.status().spec.freeze_seq,
+    reason,
   });
   return row.waiver_id;
 }
@@ -167,8 +226,8 @@ export function approveWaiver(f: Fixture, t: Task, kind: string, repo = t.repo) 
 }
 
 export function expectWaiver(f: Fixture, t: Task, id: string, status: string) {
-  const row = listWaivers(f, t).find(waiver => waiver.waiver_id === id)!;
-  expect(row).toMatchObject({status});
+  const row = listWaivers(f, t).find((waiver) => waiver.waiver_id === id)!;
+  expect(row).toMatchObject({ status });
   return row;
 }
 

@@ -1,4 +1,5 @@
-export const reviewRecordUsage = "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
+export const reviewRecordUsage =
+  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
 
 export const commandHelp = {
   handoff: `Usage: forge ledger handoff <task-id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]

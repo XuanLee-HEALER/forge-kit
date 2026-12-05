@@ -1,4 +1,14 @@
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { developerGit } from "./git-tool";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,11 +31,18 @@ export function sandbox(bundle?: string) {
     chmodSync(path, 0o755);
   }
   const env: Record<string, string> = {
-    HOME: home, PATH: [bin, "/usr/bin", "/bin"].join(":"), TMPDIR: root,
-    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
-    GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "file", PROBE_LOG: probeLog,
-    HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1",
-    NO_PROXY: "127.0.0.1,localhost", BUN_CONFIG_NO_AUTO_INSTALL: "1",
+    HOME: home,
+    PATH: [bin, "/usr/bin", "/bin"].join(":"),
+    TMPDIR: root,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "file",
+    PROBE_LOG: probeLog,
+    HTTP_PROXY: "http://127.0.0.1:1",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    NO_PROXY: "127.0.0.1,localhost",
+    BUN_CONFIG_NO_AUTO_INSTALL: "1",
   };
   if (developerGit) {
     const tools = join(root, "git-tools");
@@ -36,11 +53,14 @@ export function sandbox(bundle?: string) {
   function fresh() {
     if (!bundle) return ok([bootstrap, "init", work], root);
     const release = join(root, "release");
-    mkdirSync(join(release, "dist"), {recursive: true});
+    mkdirSync(join(release, "dist"), { recursive: true });
     for (const entry of ["kit.toml", "core", "templates"])
-      cpSync(join(kit, entry), join(release, entry), {recursive: true});
-    const manifest = Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8")) as {managed: {bin_bundles: string[]}};
-    for (const name of manifest.managed.bin_bundles) copyFileSync(join(dirname(bundle), name), join(release, "dist", name));
+      cpSync(join(kit, entry), join(release, entry), { recursive: true });
+    const manifest = Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8")) as {
+      managed: { bin_bundles: string[] };
+    };
+    for (const name of manifest.managed.bin_bundles)
+      copyFileSync(join(dirname(bundle), name), join(release, "dist", name));
     const cli = join(release, "dist/cli.js");
     return ok(["bun", cli, "init", work], root);
   }
@@ -50,7 +70,8 @@ export function sandbox(bundle?: string) {
   }
   function ok(args: string[], cwd = work) {
     const result = run(args, cwd);
-    if (result.code !== 0) throw new Error(`${args.join(" ")} exited ${result.code}\n${result.out}\n${result.err}`);
+    if (result.code !== 0)
+      throw new Error(`${args.join(" ")} exited ${result.code}\n${result.out}\n${result.err}`);
     return result.out;
   }
   function privateFile(name: string, contents: string) {
@@ -59,20 +80,32 @@ export function sandbox(bundle?: string) {
     writeFileSync(path, contents, { mode: 0o600 });
     return path;
   }
-  function hook(name: string, payload: Record<string, unknown>): {code: number; text: string}[] {
+  function hook(name: string, payload: Record<string, unknown>): { code: number; text: string }[] {
     const config = JSON.parse(readFileSync(join(work, ".codex/hooks.json"), "utf8"));
-    const commands = config.hooks[name].flatMap((group: {hooks: {command: string}[]}) => group.hooks);
+    const commands = config.hooks[name].flatMap((group: { hooks: { command: string }[] }) => group.hooks);
     if (!commands.length) throw new Error("Missing installed hook for " + name);
-    return commands.map(({command}: {command: string}) => {
+    return commands.map(({ command }: { command: string }) => {
       const result = Bun.spawnSync(["/bin/sh", "-c", command], {
-        cwd: work, env, stdin: Buffer.from(JSON.stringify({hook_event_name: name, cwd: work, ...payload})),
+        cwd: work,
+        env,
+        stdin: Buffer.from(JSON.stringify({ hook_event_name: name, cwd: work, ...payload })),
       });
       return { code: result.exitCode, text: result.stdout.toString() + result.stderr.toString() };
     });
   }
   const forge = join(work, ".workbench/bin/forge");
   return {
-    root, home, work, bin, forge, env, run, ok, hook, privateFile, probeLog,
+    root,
+    home,
+    work,
+    bin,
+    forge,
+    env,
+    run,
+    ok,
+    hook,
+    privateFile,
+    probeLog,
     cleanup: () => rmSync(root, { force: true, recursive: true }),
     fresh,
     git: (cwd: string, ...args: string[]) => ok(["git", "-C", cwd, ...args]),

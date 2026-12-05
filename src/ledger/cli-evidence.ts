@@ -9,12 +9,16 @@ import { withImmediateTx } from "./transactions";
 import { evidenceSource, reviewFactKind } from "./types";
 
 export const evidenceCommands = {
-  decide(ledger: Ledger, task_id: string | undefined, values: {
+  decide(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       key?: string;
       summary?: string;
       supersedes?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id || !values.key || !values.summary) {
       throw new Error("Usage: forge ledger decide <task_id> --key <k> --summary <text>");
     }
@@ -28,11 +32,16 @@ export const evidenceCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  blocker(ledger: Ledger, task_id: string | undefined, action: string | undefined, values: {
+  blocker(
+    ledger: Ledger,
+    task_id: string | undefined,
+    action: string | undefined,
+    values: {
       id?: string;
       summary?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id || (action !== "open" && action !== "close") || !values.id || !values.summary) {
       throw new Error("Usage: forge ledger blocker <task_id> <open|close> --id <bid> --summary <text>");
     }
@@ -47,8 +56,8 @@ export const evidenceCommands = {
   },
 
   reviews(ledger: Ledger, taskId: string | undefined) {
-    if (taskId === undefined || !ledger.getTask(taskId)) throw Error("Expected an existing task ID");
-    const records = ledger.getTaskEvents(taskId).flatMap(event => {
+    if (taskId === undefined || !ledger.getTask(taskId)) throw new Error("Expected an existing task ID");
+    const records = ledger.getTaskEvents(taskId).flatMap((event) => {
       if (event.event_type !== "EVIDENCE_CAPTURED") return [];
       const evidence = JSON.parse(event.payload_json);
       const kind = reviewFactKind(evidence);
@@ -56,24 +65,49 @@ export const evidenceCommands = {
       const meta = evidence.meta ?? {};
       const model = typeof meta.model === "string" ? meta.model : meta.model?.model;
       const effort = meta.effort ?? meta.model?.effort;
-      return [{ kind, seq: event.seq, repo: event.repo, branch: event.branch, base: meta.base,
-        head: event.sha, role: meta.role, status: meta.report_status ?? evidence.status,
-        backend: meta.backend, attempts: meta.attempts, coverage: meta.coverage, scheduling: meta.scheduling,
-        limitations: meta.limitations, missing_materials: meta.missing_materials,
-        source: evidenceSource(evidence, event.actor), summary: evidence.summary,
-        report_path: meta.report_path, report_sha256: meta.report_sha256, session_id: meta.session_id,
-        model, effort }];
+      return [
+        {
+          kind,
+          seq: event.seq,
+          repo: event.repo,
+          branch: event.branch,
+          base: meta.base,
+          head: event.sha,
+          role: meta.role,
+          status: meta.report_status ?? evidence.status,
+          backend: meta.backend,
+          attempts: meta.attempts,
+          coverage: meta.coverage,
+          scheduling: meta.scheduling,
+          limitations: meta.limitations,
+          missing_materials: meta.missing_materials,
+          source: evidenceSource(evidence, event.actor),
+          summary: evidence.summary,
+          report_path: meta.report_path,
+          report_sha256: meta.report_sha256,
+          session_id: meta.session_id,
+          model,
+          effort,
+        },
+      ];
     });
     console.log(JSON.stringify(records, null, 2));
     return;
   },
 
-  "pr-sync"(ledger: Ledger, task: string | undefined, values: { repo?: string; pr?: string; branch?: string }) {
+  "pr-sync"(
+    ledger: Ledger,
+    task: string | undefined,
+    values: { repo?: string; pr?: string; branch?: string },
+  ) {
     if (!task || !values.repo) throw new Error("Expected task ID and --repo");
     console.log(syncPr(ledger, task, values.repo, values.pr, values.branch).payload_json);
   },
 
-  "review-record"(ledger: Ledger, task: string | undefined, values: {
+  "review-record"(
+    ledger: Ledger,
+    task: string | undefined,
+    values: {
       repo?: string;
       branch?: string;
       role?: string;
@@ -85,14 +119,18 @@ export const evidenceCommands = {
       sessionId?: string;
       model?: string;
       effort?: string;
-    }) {
-    if (!task) throw Error("Expected a task ID");
+    },
+  ) {
+    if (!task) throw new Error("Expected a task ID");
     const { sessionId, ...review } = values;
     const options = sessionId === undefined ? review : { ...review, "session-id": sessionId };
     console.log(JSON.stringify(recordReview(ledger, task, options), null, 2));
   },
 
-  record(ledger: Ledger, task_id: string | undefined, values: {
+  record(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       kind?: string;
       status: string;
       summary?: string;
@@ -100,11 +138,12 @@ export const evidenceCommands = {
       branch?: string;
       sha?: string;
       meta?: string;
-    }) {
+    },
+  ) {
     if (!task_id || !values.kind || !values.summary) {
       throw new Error("Usage: forge ledger record <task_id> --kind <k> --status <s> --summary <text>");
     }
-    const {kind, summary, branch, sha} = values;
+    const { kind, summary, branch, sha } = values;
     const manualKinds = ["prod", "verify", "deploy", "smoke", "manual", "note"];
     const parsedMeta = values.meta ? JSON.parse(values.meta) : {};
     const params = {
@@ -120,30 +159,41 @@ export const evidenceCommands = {
     };
     let ev;
     if (manualKinds.includes(kind)) {
-      const attestation = ["deploy", "smoke", "manual"].includes(kind) &&
-        (values.status === "pass" || values.status === "fail") && branch && sha && isOid(sha);
-      const repo = attestation && values.repo ? canonicalRepoPath(ledger.workbenchRoot, values.repo) : values.repo;
-      ev = ledger.recordEvidence({...params, repo});
+      const attestation =
+        ["deploy", "smoke", "manual"].includes(kind) &&
+        (values.status === "pass" || values.status === "fail") &&
+        branch &&
+        sha &&
+        isOid(sha);
+      const repo =
+        attestation && values.repo ? canonicalRepoPath(ledger.workbenchRoot, values.repo) : values.repo;
+      ev = ledger.recordEvidence({ ...params, repo });
     } else {
       const root = ledger.workbenchRoot;
       const repo = values.repo && canonicalRepoPath(root, values.repo);
       const config = repo && installedInstance(root);
       if (!config || !repo || !resolveVerificationForRepo(config, repo).required_evidence.includes(kind))
-        throw Error("forge ledger record accepts manual attestations only; use --repo for a configured evidence kind. Run the actual verification tool for executable evidence. Register native review reports with forge ledger review-record.");
-      if (!branch) throw Error("Configured evidence requires the task's attached --repo and --branch");
-      if (!sha || !isOid(sha)) throw Error("Configured evidence requires a full commit SHA in --sha");
-      if (values.status !== "pass" && values.status !== "fail") throw Error("Configured evidence requires --status pass or fail");
-      if (!summary.trim()) throw Error("Configured evidence requires a nonempty --summary");
+        throw new Error(
+          "forge ledger record accepts manual attestations only; use --repo for a configured evidence kind. Run the actual verification tool for executable evidence. Register native review reports with forge ledger review-record.",
+        );
+      if (!branch) throw new Error("Configured evidence requires the task's attached --repo and --branch");
+      if (!sha || !isOid(sha)) throw new Error("Configured evidence requires a full commit SHA in --sha");
+      if (values.status !== "pass" && values.status !== "fail")
+        throw new Error("Configured evidence requires --status pass or fail");
+      if (!summary.trim()) throw new Error("Configured evidence requires a nonempty --summary");
       ev = withImmediateTx(ledger.db, () => {
-        if (!ledger.getTaskRepos(task_id).some(row => row.repo === repo && row.branch === branch))
-          throw Error("Configured evidence requires the task's attached --repo and --branch");
-        return ledger.recordEvidence({...params, repo});
+        if (!ledger.getTaskRepos(task_id).some((row) => row.repo === repo && row.branch === branch))
+          throw new Error("Configured evidence requires the task's attached --repo and --branch");
+        return ledger.recordEvidence({ ...params, repo });
       });
     }
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  exempt(ledger: Ledger, values: { repo?: string; branch?: string; reason?: string; sha?: string; ttlHours: string }) {
+  exempt(
+    ledger: Ledger,
+    values: { repo?: string; branch?: string; reason?: string; sha?: string; ttlHours: string },
+  ) {
     if (!values.repo || !values.branch || !values.reason) {
       throw new Error("Usage: forge ledger exempt --repo <r> --branch <b> --reason <text>");
     }

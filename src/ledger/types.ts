@@ -11,12 +11,21 @@ export function normalizeReviewRole(role?: string | null): string {
 
 // Older executors stored preflight selections as failed reviews. Project their original
 // receipts at read time so the immutable event chain and genuine v0.4 reviews survive.
-export function reviewFactKind(evidence: { kind?: string; meta?: { report_status?: unknown; backend?: unknown; attempts?: unknown; coverage?: {reused?:number} } }) {
+export function reviewFactKind(evidence: {
+  kind?: string;
+  meta?: { report_status?: unknown; backend?: unknown; attempts?: unknown; coverage?: { reused?: number } };
+}) {
   if (evidence.kind === "review_selection") return "review_selection";
   if (evidence.kind !== "review") return undefined;
   const meta = evidence.meta;
-  if (meta?.report_status === "incomplete" && meta.backend === null && !meta.coverage?.reused &&
-      Array.isArray(meta.attempts) && meta.attempts.length === 0) return "review_selection";
+  if (
+    meta?.report_status === "incomplete" &&
+    meta.backend === null &&
+    !meta.coverage?.reused &&
+    Array.isArray(meta.attempts) &&
+    meta.attempts.length === 0
+  )
+    return "review_selection";
   return "review";
 }
 
@@ -170,14 +179,20 @@ export interface RunbookAfterMergeTagAction {
   resource: string;
   origin_hash: string;
   base_oid: string;
-  prs: { number: number; task_id: string; branch: string; head: string; scope: import("../git-range").PrScope }[];
+  prs: {
+    number: number;
+    task_id: string;
+    branch: string;
+    head: string;
+    scope: import("../git-range").PrScope;
+  }[];
 }
 
 export interface RunbookPrAction {
   repo: string;
   number: number;
   task_id?: string;
-  pin?: { url: string; head: string; branch: string; base: string; base_oid?: string; merged_oid?:string };
+  pin?: { url: string; head: string; branch: string; base: string; base_oid?: string; merged_oid?: string };
 }
 
 export interface RunbookSqlFileAction {
@@ -191,7 +206,13 @@ export interface PinnedCommand {
   argv: string[];
   files?: Record<string, string>;
 }
-export type StageAction = { kind: "stage"; stage: string; target: string; execute: PinnedCommand; observe: PinnedCommand };
+export type StageAction = {
+  kind: "stage";
+  stage: string;
+  target: string;
+  execute: PinnedCommand;
+  observe: PinnedCommand;
+};
 
 export interface ReleaseObserver {
   task_id: string;
@@ -199,7 +220,7 @@ export interface ReleaseObserver {
   branch: string;
   endpoint: string;
   action_id: string;
-  versions: {repo: string; head: string}[];
+  versions: { repo: string; head: string }[];
   stage: StageAction;
 }
 
@@ -229,12 +250,7 @@ export interface RunbookRecord {
   revoked_at: string | null;
 }
 
-export const VALID_ENDPOINTS = new Set<string>([
-  "investigation",
-  "local",
-  "pr",
-  "prod",
-]);
+export const VALID_ENDPOINTS = new Set<string>(["investigation", "local", "pr", "prod"]);
 
 export const VALID_DEPTHS = new Set<string>(["targeted", "full"]);
 
@@ -251,9 +267,7 @@ export function canonicalJson(value: unknown): string {
   }
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj).sort();
-  return `{${keys
-    .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
-    .join(",")}}`;
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
 }
 
 export function computeEntryHash(fields: {
@@ -305,9 +319,11 @@ export interface LedgerReader {
 
 /** Existing ledgers keep the rules under which their opening event was recorded. */
 export function usesV05(ledger: LedgerReader, taskId: string): boolean {
-  const row = ledger.db.query<{ version: string | null }, [string]>(
-    "SELECT json_extract(payload_json, '$.workflow_version') AS version FROM events WHERE task_id=? AND event_type='TASK_OPENED' ORDER BY seq LIMIT 1"
-  ).get(taskId);
+  const row = ledger.db
+    .query<{ version: string | null }, [string]>(
+      "SELECT json_extract(payload_json, '$.workflow_version') AS version FROM events WHERE task_id=? AND event_type='TASK_OPENED' ORDER BY seq LIMIT 1",
+    )
+    .get(taskId);
   return row?.version === "0.5";
 }
 

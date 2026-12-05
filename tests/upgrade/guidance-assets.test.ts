@@ -14,7 +14,8 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
   const skillPath = (id: string) => `.agents/skills/${id}/SKILL.md`;
   const paths = [...roles.map(rolePath), ...skills.map(skillPath), rubricPath];
   const lockPath = ".workbench/kit-lock.json";
-  const instructions = (body: string) => (Bun.TOML.parse(body) as {developer_instructions: string}).developer_instructions;
+  const instructions = (body: string) =>
+    (Bun.TOML.parse(body) as { developer_instructions: string }).developer_instructions;
 
   try {
     const previous = join(historicalKit(s, "0.7.6"), "bin/forge");
@@ -26,11 +27,13 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
     const release = dirname(dirname(candidate));
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
-    const hashes = Object.fromEntries(paths.map(path => [path, digest(join(s.work, path))]));
-    const expectedLock = {kit_version: "0.7.9", managed_files: hashes};
+    const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
+    const expectedLock = { kit_version: "0.7.9", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(expectedLock.kit_version);
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(
+      expectedLock.kit_version,
+    );
 
     for (const [index, path] of paths.entries()) {
       const installed = s.read(path);
@@ -40,7 +43,7 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
       else expect(installed, path).toBe(released);
     }
 
-    const showSkill = (id: string): {source: string; value: {body: string; path: string}} =>
+    const showSkill = (id: string): { source: string; value: { body: string; path: string } } =>
       JSON.parse(s.ok([s.forge, "instance", "show", "skill", id, "--json"]));
     for (const id of skills) {
       const skill = showSkill(id);
@@ -55,7 +58,7 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
     expect(digest(join(dirname(review.path), rubric))).toBe(hashes[rubricPath]!);
 
     expect(JSON.parse(s.ok(sync)).lock).toMatchObject(expectedLock);
-    expect(JSON.parse(s.ok([s.forge, "doctor", s.work, "--json"]))).toMatchObject({ok: true, issues: []});
+    expect(JSON.parse(s.ok([s.forge, "doctor", s.work, "--json"]))).toMatchObject({ ok: true, issues: [] });
   } finally {
     s.cleanup();
     expect(existsSync(s.root)).toBe(false);

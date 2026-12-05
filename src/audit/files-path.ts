@@ -1,6 +1,15 @@
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync,
-  readdirSync, renameSync, rmSync, writeFileSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -14,7 +23,7 @@ export function validAuditTask(task: string): boolean {
 }
 
 export function requireAuditTask(task: string): void {
-  if (!validAuditTask(task)) throw Error("Invalid audit task ID");
+  if (!validAuditTask(task)) throw new Error("Invalid audit task ID");
 }
 
 export function auditStat(path: string) {
@@ -24,7 +33,7 @@ export function auditStat(path: string) {
 export function auditChild(parent: string, name: string): string {
   const path = join(parent, name);
   if (auditStat(path) && !readdirSync(parent).includes(name)) {
-    throw Error("Archive path does not match its owner");
+    throw new Error("Archive path does not match its owner");
   }
   return path;
 }
@@ -41,9 +50,11 @@ export function auditDirectory(path: string, privateMode: boolean | "read", crea
   }
   if (!entry) return null;
   const mode = entry.mode & 0o7777;
-  const validMode = privateMode ? mode === 0o700 || privateMode === "read" && mode === 0o500 : !!(mode & 0o100);
+  const validMode = privateMode
+    ? mode === 0o700 || (privateMode === "read" && mode === 0o500)
+    : !!(mode & 0o100);
   if (!entry.isDirectory() || !validMode) {
-    throw Error("Unsafe or inaccessible archive directory");
+    throw new Error("Unsafe or inaccessible archive directory");
   }
   return path;
 }
@@ -55,15 +66,18 @@ export function auditRoot(root: string, create = false, readOnly = false): strin
 }
 
 function privateFileMode(mode: number, readOnly = false) {
-  return (mode & 0o7777) === 0o600 || readOnly && (mode & 0o7777) === 0o400;
+  return (mode & 0o7777) === 0o600 || (readOnly && (mode & 0o7777) === 0o400);
 }
 
 export function auditFile(path: string, privateMode: boolean | "read" = true) {
   const entry = auditStat(path);
   if (!entry) return null;
-  if (!entry.isFile() || entry.nlink !== 1 ||
-    (privateMode ? !privateFileMode(entry.mode, privateMode === "read") : (entry.mode & 0o7422) !== 0o400)) {
-    throw Error("Unsafe or inaccessible archive file");
+  if (
+    !entry.isFile() ||
+    entry.nlink !== 1 ||
+    (privateMode ? !privateFileMode(entry.mode, privateMode === "read") : (entry.mode & 0o7422) !== 0o400)
+  ) {
+    throw new Error("Unsafe or inaccessible archive file");
   }
   return entry;
 }
@@ -74,8 +88,14 @@ export function readPrivateFile(path: string): string | null {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || !privateFileMode(opened.mode, true) ||
-      opened.dev !== entry.dev || opened.ino !== entry.ino) throw Error("Archive file changed during read");
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1 ||
+      !privateFileMode(opened.mode, true) ||
+      opened.dev !== entry.dev ||
+      opened.ino !== entry.ino
+    )
+      throw new Error("Archive file changed during read");
     return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd));
   } finally {
     closeSync(fd);
@@ -83,9 +103,14 @@ export function readPrivateFile(path: string): string | null {
 }
 
 export function writePrivateFile(path: string, content: string): void {
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const fd = openSync(
+    path,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
   try {
-    if ((fstatSync(fd).mode & 0o7777) !== 0o600) throw Error("Cannot set private archive file permissions");
+    if ((fstatSync(fd).mode & 0o7777) !== 0o600)
+      throw new Error("Cannot set private archive file permissions");
     writeFileSync(fd, content, "utf8");
   } finally {
     closeSync(fd);
@@ -112,7 +137,7 @@ export function recoverBackup(root: string, task: string): void {
     return;
   }
   if (!auditFile(join(visible, "summary.json")) || !auditFile(join(visible, "summary.md"))) {
-    throw Error("Archive backup recovery could not replace an incomplete directory");
+    throw new Error("Archive backup recovery could not replace an incomplete directory");
   }
   removeBatch(backup);
 }

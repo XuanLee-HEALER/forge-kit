@@ -5,11 +5,29 @@ import { isOid, offlineGitInvocation, runProcess } from "../git";
 export type ApplyRepo = { repo: string; dir: string; slug: string; boundaries: string[] };
 export type ApplyCatalog = { repos: ApplyRepo[]; registered: string[]; warnings: string[] };
 
-const scanExclusions = new Set([".git", "node_modules", "vendor", "dist", "build", "target", ".venv", ".workbench",
-  ".DS_Store", ".claude", ".codex", ".agents"]);
-export const scanExcluded = (path: string) => path.split(/[\\/]/).some(segment =>
-  scanExclusions.has(segment) || (/^\.env(?:\.|$)/.test(segment) && !/^\.env(?:\..+)?\.example$/.test(segment)));
-export const byPath = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const scanExclusions = new Set([
+  ".git",
+  "node_modules",
+  "vendor",
+  "dist",
+  "build",
+  "target",
+  ".venv",
+  ".workbench",
+  ".DS_Store",
+  ".claude",
+  ".codex",
+  ".agents",
+]);
+export const scanExcluded = (path: string) =>
+  path
+    .split(/[\\/]/)
+    .some(
+      (segment) =>
+        scanExclusions.has(segment) ||
+        (/^\.env(?:\.|$)/.test(segment) && !/^\.env(?:\..+)?\.example$/.test(segment)),
+    );
+export const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function containsPath(parent: string, child: string): boolean {
   const offset = relative(parent, child);
@@ -17,10 +35,21 @@ export function containsPath(parent: string, child: string): boolean {
 }
 
 export function relativeApplyPath(input: string): string {
-  if (!input || isAbsolute(input) || win32.isAbsolute(input) || /^[a-z]:/i.test(input) ||
-      /[\\\p{Cc}]/u.test(input) || input.split("/").includes(".."))
-    throw Error("Expected a safe relative path: " + JSON.stringify(input));
-  return input.split("/").filter(segment => segment && segment !== ".").join("/") || ".";
+  if (
+    !input ||
+    isAbsolute(input) ||
+    win32.isAbsolute(input) ||
+    /^[a-z]:/i.test(input) ||
+    /[\\\p{Cc}]/u.test(input) ||
+    input.split("/").includes("..")
+  )
+    throw new Error("Expected a safe relative path: " + JSON.stringify(input));
+  return (
+    input
+      .split("/")
+      .filter((segment) => segment && segment !== ".")
+      .join("/") || "."
+  );
 }
 
 export function hasRepositoryMarker(dir: string, includeLinks = false): boolean {
@@ -29,8 +58,12 @@ export function hasRepositoryMarker(dir: string, includeLinks = false): boolean 
 }
 
 type ApplyPath = { path: string; stat?: Stats; excluded?: true; inaccessible?: true; symbolicLink?: true };
-export function inspectApplyPath(root: string, path: string, boundaries?: string[],
-  scan?: { followSymlinks?: boolean }): ApplyPath {
+export function inspectApplyPath(
+  root: string,
+  path: string,
+  boundaries?: string[],
+  scan?: { followSymlinks?: boolean },
+): ApplyPath {
   let at = root;
   let pending = path.split("/").filter(Boolean);
   let links = 0;
@@ -39,45 +72,49 @@ export function inspectApplyPath(root: string, path: string, boundaries?: string
     const segment = pending.shift()!;
     if (segment === ".") continue;
     if (segment === "..") {
-      if (at === root) throw Error("Path escapes repository via symlink: " + JSON.stringify(path));
+      if (at === root) throw new Error("Path escapes repository via symlink: " + JSON.stringify(path));
       at = dirname(at);
       if (stat?.isDirectory()) stat = lstatSync(at);
       else stat = undefined;
       continue;
     }
     let next = join(at, segment);
-    if (boundaries?.some(boundary => containsPath(boundary, next)))
-      throw Error("Path crosses a repository boundary: " + JSON.stringify(path));
-    if (scan && stat?.isDirectory() && !(stat.mode & 0o111))
-      return { path: next, inaccessible: true };
+    if (boundaries?.some((boundary) => containsPath(boundary, next)))
+      throw new Error("Path crosses a repository boundary: " + JSON.stringify(path));
+    if (scan && stat?.isDirectory() && !(stat.mode & 0o111)) return { path: next, inaccessible: true };
     stat = stat?.isDirectory() ? lstatSync(next, { throwIfNoEntry: false }) : undefined;
     if (!stat?.isSymbolicLink()) {
       if (scan && stat) {
         next = realpathSync(next);
-        if (!containsPath(root, next)) throw Error("Path escapes repository: " + JSON.stringify(path));
+        if (!containsPath(root, next)) throw new Error("Path escapes repository: " + JSON.stringify(path));
         if (scanExcluded(relative(root, next))) return { path: root, excluded: true };
-        if (boundaries?.some(boundary => containsPath(boundary, next)))
-          throw Error("Path crosses a repository boundary: " + JSON.stringify(path));
+        if (boundaries?.some((boundary) => containsPath(boundary, next)))
+          throw new Error("Path crosses a repository boundary: " + JSON.stringify(path));
       }
-      if (boundaries && stat?.isDirectory() && (!scan || (stat.mode & 0o111)) && hasRepositoryMarker(next, Boolean(scan)))
-        throw Error("Path crosses a repository boundary: " + JSON.stringify(path));
+      if (
+        boundaries &&
+        stat?.isDirectory() &&
+        (!scan || stat.mode & 0o111) &&
+        hasRepositoryMarker(next, Boolean(scan))
+      )
+        throw new Error("Path crosses a repository boundary: " + JSON.stringify(path));
       at = next;
       continue;
     }
     if (scan && !scan.followSymlinks) return { path: next, symbolicLink: true };
-    if (++links > 40) throw Error("Too many symbolic links: " + JSON.stringify(path));
+    if (++links > 40) throw new Error("Too many symbolic links: " + JSON.stringify(path));
     let target = readlinkSync(next);
     if (isAbsolute(target)) {
       const prefix = root === "/" ? root : root + "/";
       if (target !== root && !target.startsWith(prefix))
-        throw Error("Path escapes repository via symlink: " + JSON.stringify(path));
+        throw new Error("Path escapes repository via symlink: " + JSON.stringify(path));
       target = target.slice(prefix.length);
       at = root;
     }
     if (scan) {
       if (scanExcluded(target)) return { path: next, excluded: true };
       if (/[\\\p{Cc}]/u.test(target) || /^[a-z]:/i.test(target))
-        throw Error("Unsafe symbolic link target for path: " + JSON.stringify(path));
+        throw new Error("Unsafe symbolic link target for path: " + JSON.stringify(path));
     }
     pending = [...target.split("/").filter(Boolean), ...pending];
     stat = lstatSync(at);
@@ -85,10 +122,13 @@ export function inspectApplyPath(root: string, path: string, boundaries?: string
   return { path: at, stat, ...(links && { symbolicLink: true as const }) };
 }
 
-export function inspectScanPath(repo: Pick<ApplyRepo, "dir" | "boundaries">, path: string,
-  options: { followSymlinks?: boolean } = {}): ApplyPath {
+export function inspectScanPath(
+  repo: Pick<ApplyRepo, "dir" | "boundaries">,
+  path: string,
+  options: { followSymlinks?: boolean } = {},
+): ApplyPath {
   if (scanExcluded(path)) return { path: repo.dir, excluded: true };
-  if (relativeApplyPath(path) !== path) throw Error("Expected a canonical scan path.");
+  if (relativeApplyPath(path) !== path) throw new Error("Expected a canonical scan path.");
   try {
     return inspectApplyPath(repo.dir, path, repo.boundaries, options);
   } catch (error) {
@@ -130,9 +170,17 @@ function identifyCheckout(dir: string, gitDirectory: string): boolean {
   if (result.code) return false;
   const [gitDir, commonDir, top] = result.stdout.replace(/\n$/, "").split("\n");
   try {
-    return Boolean(gitDir && commonDir && top && realpathSync(resolve(dir, gitDir)) === gitDirectory &&
-      realpathSync(resolve(dir, commonDir)) === gitDirectory && realpathSync(resolve(dir, top)) === dir);
-  } catch { return false; }
+    return Boolean(
+      gitDir &&
+        commonDir &&
+        top &&
+        realpathSync(resolve(dir, gitDir)) === gitDirectory &&
+        realpathSync(resolve(dir, commonDir)) === gitDirectory &&
+        realpathSync(resolve(dir, top)) === dir,
+    );
+  } catch {
+    return false;
+  }
 }
 
 function gitSetup(dir: string, workspace: string) {
@@ -147,11 +195,15 @@ function gitSetup(dir: string, workspace: string) {
   // components so an escaping symlink cannot disappear through lexical `..`.
   const prefix = workspace === "/" ? workspace : workspace + "/";
   if (isAbsolute(target) && !target.startsWith(prefix)) return null;
-  const path = isAbsolute(target) ? target.slice(prefix.length) : (relative(workspace, dir) || ".") + "/" + target;
+  const path = isAbsolute(target)
+    ? target.slice(prefix.length)
+    : (relative(workspace, dir) || ".") + "/" + target;
   try {
     const selected = inspectApplyPath(workspace, path);
     return selected.stat?.isDirectory() && selected.path !== workspace ? selected.path : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function gitlinks(root: string, warnings: string[]) {
@@ -169,7 +221,9 @@ function gitlinks(root: string, warnings: string[]) {
       if (!match || scanExcluded(match[1])) continue;
       try {
         if (relativeApplyPath(match[1]) === match[1]) paths.add(match[1]);
-      } catch { warnings.push("Ignored an unsafe submodule path."); }
+      } catch {
+        warnings.push("Ignored an unsafe submodule path.");
+      }
     }
   }
   return paths;
@@ -189,7 +243,9 @@ export function addScanGitlinks(repo: ApplyRepo, head: string | null, warnings: 
       if (!match || scanExcluded(match[1])) continue;
       try {
         if (relativeApplyPath(match[1]) === match[1]) boundaries.add(join(repo.dir, match[1]));
-      } catch { warnings.push("Ignored an unsafe submodule path."); }
+      } catch {
+        warnings.push("Ignored an unsafe submodule path.");
+      }
     }
   }
   return { ...repo, boundaries: [...boundaries].sort(byPath) };
@@ -198,16 +254,19 @@ export function addScanGitlinks(repo: ApplyRepo, head: string | null, warnings: 
 function registeredRepos(root: string, repos: ApplyRepo[], warnings: string[]): string[] {
   const configPath = ".workbench/workbench.yaml";
   const config = inspectApplyPath(root, configPath);
-  if (config.path !== join(root, configPath)) throw Error("Symlink in .workbench/workbench.yaml");
+  if (config.path !== join(root, configPath)) throw new Error("Symlink in .workbench/workbench.yaml");
   if (!config.stat) return [];
   if (!config.stat.isFile() || !(config.stat.mode & 0o444) || config.stat.size > 1024 * 1024)
-    throw Error("Cannot safely read .workbench/workbench.yaml");
+    throw new Error("Cannot safely read .workbench/workbench.yaml");
   let parsed: unknown;
-  try { parsed = Bun.YAML.parse(readFileSync(config.path, "utf8")); }
-  catch { throw Error("Invalid .workbench/workbench.yaml"); }
+  try {
+    parsed = Bun.YAML.parse(readFileSync(config.path, "utf8"));
+  } catch {
+    throw new Error("Invalid .workbench/workbench.yaml");
+  }
   const registered = (parsed as { repos?: unknown } | null)?.repos ?? [];
-  if (!Array.isArray(registered) || registered.some(entry => typeof entry !== "string"))
-    throw Error("Expected a repository list in .workbench/workbench.yaml");
+  if (!Array.isArray(registered) || registered.some((entry) => typeof entry !== "string"))
+    throw new Error("Expected a repository list in .workbench/workbench.yaml");
   const selected = new Set<string>();
   for (const entry of registered) {
     if (scanExcluded(entry)) {
@@ -215,9 +274,13 @@ function registeredRepos(root: string, repos: ApplyRepo[], warnings: string[]): 
       continue;
     }
     let canonical: string;
-    try { canonical = relativeApplyPath(entry); }
-    catch { warnings.push("Ignored unsafe registered repository: " + JSON.stringify(entry)); continue; }
-    if (repos.some(repo => repo.repo === canonical)) selected.add(canonical);
+    try {
+      canonical = relativeApplyPath(entry);
+    } catch {
+      warnings.push("Ignored unsafe registered repository: " + JSON.stringify(entry));
+      continue;
+    }
+    if (repos.some((repo) => repo.repo === canonical)) selected.add(canonical);
     else warnings.push("Registered repository is unavailable for mapping: " + JSON.stringify(entry));
   }
   return [...selected].sort(byPath);
@@ -229,12 +292,13 @@ export function loadApplyCatalog(input: string): ApplyCatalog {
   const rootGit = gitSetup(root, root);
   const rootRepo = rootGit && identifyCheckout(root, rootGit) ? rootGit : null;
   const children = readdirSync(root, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && !scanExcluded(entry.name))
-    .map(entry => entry.name).sort(byPath);
+    .filter((entry) => entry.isDirectory() && !scanExcluded(entry.name))
+    .map((entry) => entry.name)
+    .sort(byPath);
   const links = rootRepo ? gitlinks(root, warnings) : new Set<string>();
   const candidates: { repo: string; dir: string }[] = [];
   const metadata = new Set(rootRepo ? [rootRepo] : []);
-  const boundaries = new Set([...links].map(name => join(root, name)));
+  const boundaries = new Set([...links].map((name) => join(root, name)));
   for (const name of children) {
     const dir = join(root, name);
     try {
@@ -246,24 +310,29 @@ export function loadApplyCatalog(input: string): ApplyCatalog {
         candidates.push({ repo: name, dir });
         metadata.add(gitDir);
       }
-    } catch { warnings.push("Could not inspect repository candidate: " + JSON.stringify(name)); }
+    } catch {
+      warnings.push("Could not inspect repository candidate: " + JSON.stringify(name));
+    }
   }
-  const projects = candidates.filter(({ dir }) => ![...metadata].some(gitDir => containsPath(gitDir, dir)));
+  const projects = candidates.filter(({ dir }) => ![...metadata].some((gitDir) => containsPath(gitDir, dir)));
   for (const name of [...links].sort(byPath))
-    if (!projects.some(repo => repo.repo === name)) warnings.push("Submodule is unavailable locally: " + JSON.stringify(name));
+    if (!projects.some((repo) => repo.repo === name))
+      warnings.push("Submodule is unavailable locally: " + JSON.stringify(name));
   if (!links.size && !projects.length && rootRepo) projects.push({ repo: ".", dir: root });
   const nested = [...new Set([...boundaries, ...metadata])].sort(byPath);
   const repos: ApplyRepo[] = projects.map(({ repo, dir }) => ({
-    repo, dir, slug: repo === "." ? "root" : repo,
-    boundaries: nested.filter(path => path !== dir && containsPath(dir, path)),
+    repo,
+    dir,
+    slug: repo === "." ? "root" : repo,
+    boundaries: nested.filter((path) => path !== dir && containsPath(dir, path)),
   }));
   return { repos, registered: registeredRepos(root, repos, warnings), warnings };
 }
 
 export function selectApplyRepo(catalog: ApplyCatalog, input: string): ApplyRepo {
-  if (scanExcluded(input)) throw Error("Repository path is excluded from mapping.");
+  if (scanExcluded(input)) throw new Error("Repository path is excluded from mapping.");
   const repo = relativeApplyPath(input);
-  const result = catalog.repos.find(candidate => candidate.repo === repo);
-  if (!result) throw Error("Repository is unavailable for mapping: " + JSON.stringify(input));
+  const result = catalog.repos.find((candidate) => candidate.repo === repo);
+  if (!result) throw new Error("Repository is unavailable for mapping: " + JSON.stringify(input));
   return result;
 }

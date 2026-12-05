@@ -5,14 +5,18 @@ import { sandbox } from "./sandbox";
 
 type Fixture = ReturnType<typeof auditFixture>;
 
-export const amount = (seconds: number, quantity: number) => tokenCount(seconds, tokens(quantity, 0, 0, 0, 0));
+export const amount = (seconds: number, quantity: number) =>
+  tokenCount(seconds, tokens(quantity, 0, 0, 0, 0));
 
 export function task(f: Fixture, id: string, session: string, start: number, end?: number) {
   f.open(id, ["--session-id", session]);
   if (end !== undefined) f.json("close", id, "--no-archive");
   // Control the persisted task clock while keeping session ownership and lifecycle events on the CLI.
-  f.db(db => db.query("UPDATE tasks SET created_at = ?, closed_at = ? WHERE task_id = ?")
-    .run(timestamp(start), end === undefined ? null : timestamp(end), id));
+  f.db((db) =>
+    db
+      .query("UPDATE tasks SET created_at = ?, closed_at = ? WHERE task_id = ?")
+      .run(timestamp(start), end === undefined ? null : timestamp(end), id),
+  );
 }
 
 export function archive(f: Fixture, id: string) {

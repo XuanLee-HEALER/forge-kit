@@ -71,7 +71,7 @@ function parameterWarning(error: CommanderError, command: Command): string {
   }
   if (error.code === "commander.unknownOption") {
     const name = /'--([a-z-]+)=/.exec(error.message)?.[1];
-    if (name && command.options.some(option => option.long === "--" + name && !option.required))
+    if (name && command.options.some((option) => option.long === "--" + name && !option.required))
       return `--${name} does not take a value.`;
     return "Unknown option for this primitive. See forge rt --help.";
   }
@@ -81,8 +81,11 @@ function parameterWarning(error: CommanderError, command: Command): string {
 const unknownPrimitive = "Unknown runtime primitive. See forge rt --help.";
 
 export function registerRuntimeCommands(program: Command) {
-  const runtime = program.command("rt").description("Inspect configured runtime observations")
-    .enablePositionalOptions().option("--json", "Print JSON")
+  const runtime = program
+    .command("rt")
+    .description("Inspect configured runtime observations")
+    .enablePositionalOptions()
+    .option("--json", "Print JSON")
     .argument("[unknown...]")
     .addHelpText("before", runtimeUsage + "\n")
     .action(async (unknown: string[], values: RuntimeCliOptions, command: Command) => {
@@ -95,49 +98,70 @@ export function registerRuntimeCommands(program: Command) {
     });
   reportParseErrors(runtime, async (_error, command) => {
     const { reportRuntimeParameterError } = await import("./cli");
-    reportRuntimeParameterError(null, unknownPrimitive, Boolean(command.opts().json) || command.args.includes("--json"));
+    reportRuntimeParameterError(
+      null,
+      unknownPrimitive,
+      Boolean(command.opts().json) || command.args.includes("--json"),
+    );
   });
 
   for (const primitive of Object.keys(fields) as RuntimeCommand[]) {
     let rawOptions: string[] = [];
     function missingOption() {
       return rawOptions.find((token, index) => {
-          const field = fields[primitive].find(field => token === "--" + field);
-          const next = rawOptions[index + 1];
-          return field && next?.startsWith("-") && !((field === "from" || field === "to") && /^-\d+$/.test(next));
-        });
+        const field = fields[primitive].find((field) => token === "--" + field);
+        const next = rawOptions[index + 1];
+        return (
+          field && next?.startsWith("-") && !((field === "from" || field === "to") && /^-\d+$/.test(next))
+        );
+      });
     }
     const child = runtime.command(primitive);
     if (primitive === "logs") child.usage("[options] [--param <key=value>]...");
     const parseOptions = child.parseOptions.bind(child);
-    child.parseOptions = argv => {
+    child.parseOptions = (argv) => {
       rawOptions = argv;
       return parseOptions(argv);
     };
-    child.description(`Observe runtime ${primitive}`).option("--json", "Print JSON")
+    child
+      .description(`Observe runtime ${primitive}`)
+      .option("--json", "Print JSON")
       .addHelpText("after", "\n" + runtimeUsage)
       .action(async (values: RuntimeCliOptions) => {
         const { runRuntimeCli, reportRuntimeParameterError } = await import("./cli");
-        if (runtime.opts().json)
-          return reportRuntimeParameterError(null, unknownPrimitive, true);
+        if (runtime.opts().json) return reportRuntimeParameterError(null, unknownPrimitive, true);
         const invalid = missingOption();
         if (invalid !== undefined)
-          return reportRuntimeParameterError(primitive, missingValue(invalid.slice(2)), rawOptions.includes("--json"));
+          return reportRuntimeParameterError(
+            primitive,
+            missingValue(invalid.slice(2)),
+            rawOptions.includes("--json"),
+          );
         if (rawOptions.includes("--"))
-          return reportRuntimeParameterError(primitive, "Unexpected argument. See forge rt --help.", rawOptions.includes("--json"));
+          return reportRuntimeParameterError(
+            primitive,
+            "Unexpected argument. See forge rt --help.",
+            rawOptions.includes("--json"),
+          );
         await runRuntimeCli(primitive, values);
       });
     for (const field of fields[primitive]) {
       if (field === "param") child.option("--param <key=value>", "Set an adapter parameter", collectOption);
       else child.option(`--${field} <value>`, `Set ${field}`);
     }
-    if (primitive === "changes") child.option("--live", "Observe the live revision").option("--with-adapter", "Request a supplemental observation");
+    if (primitive === "changes")
+      child
+        .option("--live", "Observe the live revision")
+        .option("--with-adapter", "Request a supplemental observation");
     reportParseErrors(child, async (error, command) => {
       const { reportRuntimeParameterError } = await import("./cli");
-      if (runtime.opts().json)
-        return reportRuntimeParameterError(null, unknownPrimitive, true);
+      if (runtime.opts().json) return reportRuntimeParameterError(null, unknownPrimitive, true);
       const invalid = missingOption();
-      reportRuntimeParameterError(primitive, invalid ? missingValue(invalid.slice(2)) : parameterWarning(error, command), rawOptions.includes("--json"));
+      reportRuntimeParameterError(
+        primitive,
+        invalid ? missingValue(invalid.slice(2)) : parameterWarning(error, command),
+        rawOptions.includes("--json"),
+      );
     });
   }
 }

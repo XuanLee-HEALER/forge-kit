@@ -12,10 +12,24 @@ test("leaf help identifies required inputs and incompatible filters", () => {
     }
     expect(fixture.ok([bootstrap, "apply", "check", "--help"])).toContain("mutually exclusive");
     const freeze = fixture.ok([bootstrap, "ledger", "freeze", "--help"]);
-    expect(freeze.split("\n").find(line => line.startsWith("Usage:"))).toMatch(/<task[-_]id>/);
+    expect(freeze.split("\n").find((line) => line.startsWith("Usage:"))).toMatch(/<task[-_]id>/);
     const review = fixture.ok([bootstrap, "ledger", "review-record", "--help"]);
-    for (const marker of ["--role", "business", "quality", "simplify", "comments", "--base", "--head",
-      "--status", "pass", "blocked", "incomplete", "--summary", "--report"]) expect(review).toContain(marker);
+    for (const marker of [
+      "--role",
+      "business",
+      "quality",
+      "simplify",
+      "comments",
+      "--base",
+      "--head",
+      "--status",
+      "pass",
+      "blocked",
+      "incomplete",
+      "--summary",
+      "--report",
+    ])
+      expect(review).toContain(marker);
   } finally {
     fixture.cleanup();
   }
@@ -39,11 +53,14 @@ test("runtime and doctor preserve their structured diagnostics for historical op
   try {
     const rt = fixture.run([bootstrap, "rt", "--json", "logs", "--env"]);
     expect(rt.code).toBe(1);
-    expect(JSON.parse(rt.out)).toMatchObject({primitive: null, ok: false, error: "parameter"});
+    expect(JSON.parse(rt.out)).toMatchObject({ primitive: null, ok: false, error: "parameter" });
     const doctor = fixture.run([bootstrap, "doctor", "missing-target", "--json", "--verbose"]);
     expect(doctor.code).toBe(1);
     expect(doctor.err).toBe("");
-    expect(JSON.parse(doctor.out)).toMatchObject({ok: false, root: expect.stringContaining("missing-target")});
+    expect(JSON.parse(doctor.out)).toMatchObject({
+      ok: false,
+      root: expect.stringContaining("missing-target"),
+    });
   } finally {
     fixture.cleanup();
   }

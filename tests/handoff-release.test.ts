@@ -40,32 +40,56 @@ function approve(book: string) {
   }).userPromptContext;
 }
 
-for (const version of ["0.4", "0.5"] as const) test(`v${version} merged prod child requires a completed runbook and production scope pinned to its release`, () => {
-  const f = feature("web", 2, version);
-  if (version === "0.4") {
-    const dir = join(root, ".workbench/specs", f.task);
-    mkdirSync(dir, {recursive: true});
-    for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"]) writeFileSync(join(dir, name), "legacy release scope");
-    ledger.freezeSpec({task_id: f.task});
-    // A newer installation's observer policy does not reclassify a historical task.
-    writeFileSync(join(root, ".workbench/workbench.yaml"), [
-      "repos: [web]", "extensions:", "  actions:",
-      '    send: {purpose: deliver, argv: [bun, --version], inputs: []}',
-      '    lookup: {purpose: observe, argv: [bun, --help], inputs: []}',
-      "  stages: {publish: {action: send, observe: lookup}}",
-      "  delivery: {endpoint: prod, stages: [publish]}",
-    ].join("\n"));
-  }
-  const id = train(f);
-  merge(f);
-  expect(rejects("release", "complete", id)).toContain("COMPLETED runbook");
-  const book = cmd("release", "runbook", id).runbook_id;
-  approve(book);
-  cmd("runbook", "complete", book);
-  expect(rejects("release", "complete", id)).toContain("production delivery evidence");
-  expect(ledger.getTask(f.task)?.status).toBe("HANDED_OFF");
-  expect(
-    rejects(
+for (const version of ["0.4", "0.5"] as const)
+  test(`v${version} merged prod child requires a completed runbook and production scope pinned to its release`, () => {
+    const f = feature("web", 2, version);
+    if (version === "0.4") {
+      const dir = join(root, ".workbench/specs", f.task);
+      mkdirSync(dir, { recursive: true });
+      for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"])
+        writeFileSync(join(dir, name), "legacy release scope");
+      ledger.freezeSpec({ task_id: f.task });
+      // A newer installation's observer policy does not reclassify a historical task.
+      writeFileSync(
+        join(root, ".workbench/workbench.yaml"),
+        [
+          "repos: [web]",
+          "extensions:",
+          "  actions:",
+          "    send: {purpose: deliver, argv: [bun, --version], inputs: []}",
+          "    lookup: {purpose: observe, argv: [bun, --help], inputs: []}",
+          "  stages: {publish: {action: send, observe: lookup}}",
+          "  delivery: {endpoint: prod, stages: [publish]}",
+        ].join("\n"),
+      );
+    }
+    const id = train(f);
+    merge(f);
+    expect(rejects("release", "complete", id)).toContain("COMPLETED runbook");
+    const book = cmd("release", "runbook", id).runbook_id;
+    approve(book);
+    cmd("runbook", "complete", book);
+    expect(rejects("release", "complete", id)).toContain("production delivery evidence");
+    expect(ledger.getTask(f.task)?.status).toBe("HANDED_OFF");
+    expect(
+      rejects(
+        "record",
+        f.task,
+        "--kind",
+        "prod",
+        "--status",
+        "pass",
+        "--summary",
+        "wrong revision",
+        "--repo",
+        f.repo,
+        "--branch",
+        f.branch,
+        "--sha",
+        "a".repeat(40),
+      ),
+    ).toContain("HANDED_OFF");
+    cmd(
       "record",
       f.task,
       "--kind",
@@ -73,33 +97,16 @@ for (const version of ["0.4", "0.5"] as const) test(`v${version} merged prod chi
       "--status",
       "pass",
       "--summary",
-      "wrong revision",
+      "deployment confirmed",
       "--repo",
       f.repo,
       "--branch",
       f.branch,
       "--sha",
-      "a".repeat(40),
-    ),
-  ).toContain("HANDED_OFF");
-  cmd(
-    "record",
-    f.task,
-    "--kind",
-    "prod",
-    "--status",
-    "pass",
-    "--summary",
-    "deployment confirmed",
-    "--repo",
-    f.repo,
-    "--branch",
-    f.branch,
-    "--sha",
-    f.head,
-  );
-  expect(cmd("release", "complete", id).status).toBe("COMPLETED");
-}, 30000);
+      f.head,
+    );
+    expect(cmd("release", "complete", id).status).toBe("COMPLETED");
+  }, 30000);
 
 test("SQL release requires a runbook even for a PR child; stale approval cannot grant dbcred", () => {
   const f = feature("api", 1),
@@ -142,11 +149,17 @@ test("release refuses previously handed-off v0.5 PRs pinned to staging", () => {
   const handoff = cmd("handoff", f.task);
   // Reproduce the durable snapshot an earlier v0.5 installer accepted.
   const items = handoff.items.map((item: object) => ({ ...item, base_branch: "staging" }));
-  const snapshot = {items, sql_files: [], sql_owners: [], rollback_plan: null};
-  const event = appendEventInTx(ledger.db, {task_id: f.task, event_type:"HANDOFF_RECORDED", actor:"agent", payload:snapshot});
-  ledger.db.query("UPDATE task_handoffs SET ledger_tip=?,items_json=? WHERE task_id=?")
+  const snapshot = { items, sql_files: [], sql_owners: [], rollback_plan: null };
+  const event = appendEventInTx(ledger.db, {
+    task_id: f.task,
+    event_type: "HANDOFF_RECORDED",
+    actor: "agent",
+    payload: snapshot,
+  });
+  ledger.db
+    .query("UPDATE task_handoffs SET ledger_tip=?,items_json=? WHERE task_id=?")
     .run(f.task + "@" + event.entry_hash, JSON.stringify(items), f.task);
-  remote(f.n, {baseRefName:"staging", state:"MERGED"});
+  remote(f.n, { baseRefName: "staging", state: "MERGED" });
   git(f.dir, "update-ref", "refs/remotes/origin/staging", f.head);
   const batch = cmd("release", "create", "--tasks", f.task, "--title", "historical staging handoff");
   expect(rejects("release", "verify", batch.release_id)).toContain("targeting main");
@@ -160,16 +173,26 @@ test("batch verification requires a native review for a historical handoff", () 
   expect(rejects("handoff", f.task)).toMatch(/independent review/i);
 
   // Reproduce the durable handoff accepted when tool reviews qualified.
-  const items = [{
-    repo: f.repo, branch: f.branch, base_sha: f.base, base_branch: "main",
-    verified_head: f.head, pr_url: f.url, pr_number: f.n,
-  }];
+  const items = [
+    {
+      repo: f.repo,
+      branch: f.branch,
+      base_sha: f.base,
+      base_branch: "main",
+      verified_head: f.head,
+      pr_url: f.url,
+      pr_number: f.n,
+    },
+  ];
   withImmediateTx(ledger.db, () => {
     const event = appendEventInTx(ledger.db, {
-      task_id: f.task, event_type: "HANDOFF_RECORDED", actor: "agent",
+      task_id: f.task,
+      event_type: "HANDOFF_RECORDED",
+      actor: "agent",
       payload: { items, sql_files: [], sql_owners: [], rollback_plan: null },
     });
-    ledger.db.query("INSERT INTO task_handoffs VALUES (?,?,?,?,?,?)")
+    ledger.db
+      .query("INSERT INTO task_handoffs VALUES (?,?,?,?,?,?)")
       .run(f.task, event.ts, f.task + "@" + event.entry_hash, JSON.stringify(items), "[]", null);
     ledger.db.query("UPDATE tasks SET status='HANDED_OFF' WHERE task_id=?").run(f.task);
   });
@@ -192,12 +215,15 @@ test("E4 release verification rechecks required roles against the pinned handoff
   sync(f);
   cmd("handoff", f.task);
   const release = cmd("release", "create", "--tasks", f.task, "--title", "Pinned review roles");
-  expect(release.items).toContainEqual(expect.objectContaining({repo: f.repo, branch: f.branch, expected_head_sha: f.head}));
+  expect(release.items).toContainEqual(
+    expect.objectContaining({ repo: f.repo, branch: f.branch, expected_head_sha: f.head }),
+  );
 
   const path = join(root, ".workbench/workbench.yaml");
   const config = parse(readFileSync(path, "utf8"));
   config.extensions.review = {
-    required_roles: {targeted: ["quality"]}, role_triggers: [{role: "comments", globs: ["src/*.ts"]}],
+    required_roles: { targeted: ["quality"] },
+    role_triggers: [{ role: "comments", globs: ["src/*.ts"] }],
   };
   writeFileSync(path, stringify(config));
   const gap = rejects("release", "verify", release.release_id);
@@ -210,13 +236,33 @@ test("E4 release verification rechecks required roles against the pinned handoff
   cmd("resume", f.task, "--reason", "Register the required API review");
   const report = join(root, f.task + "-comments.md");
   writeFileSync(report, "Verified interface documentation against the pinned candidate.\n");
-  cmd("review-record", f.task, "--repo", f.repo, "--branch", f.branch, "--role", "comments", "--base", f.base,
-    "--head", f.head, "--status", "pass", "--summary", "Reviewed the API", "--report", report,
-    "--session-id", "release-comments-fixture");
+  cmd(
+    "review-record",
+    f.task,
+    "--repo",
+    f.repo,
+    "--branch",
+    f.branch,
+    "--role",
+    "comments",
+    "--base",
+    f.base,
+    "--head",
+    f.head,
+    "--status",
+    "pass",
+    "--summary",
+    "Reviewed the API",
+    "--report",
+    report,
+    "--session-id",
+    "release-comments-fixture",
+  );
   cmd("handoff", f.task);
   const recovered = cmd("release", "create", "--tasks", f.task, "--title", "Updated review evidence");
   expect(cmd("release", "verify", recovered.release_id)).toMatchObject({
-    status: "VERIFIED", items: [{repo: f.repo, branch: f.branch, expected_head_sha: f.head, verified_head_sha: f.head}],
+    status: "VERIFIED",
+    items: [{ repo: f.repo, branch: f.branch, expected_head_sha: f.head, verified_head_sha: f.head }],
   });
 }, 30_000);
 
@@ -387,7 +433,7 @@ test("ordinary handoff requires passing executable evidence on each same-SHA bra
     [
       'import { expect, test } from "bun:test";',
       'test("receipt", () => {',
-      '  expect(1 + 1).toBe(3);',
+      "  expect(1 + 1).toBe(3);",
       "});",
     ].join("\n"),
   );
@@ -409,24 +455,25 @@ test("ordinary handoff requires passing executable evidence on each same-SHA bra
   remote(a.n, { headRefOid: a.head });
   remote(b.n, { headRefOid: b.head });
   sync(a);
-  const verifyTest = (file: string) => Bun.spawnSync(
-    [
-      process.execPath,
-      join(import.meta.dir, "../src/bin/cli.ts"),
-      "verify",
-      "--cwd",
-      a.wt,
-      "--task",
-      a.task,
-      "--kind",
-      "test",
-      "--",
-      process.execPath,
-      "test",
-      file,
-    ],
-    { cwd: root, env: { ...process.env, FORGE_WORKBENCH_ROOT: root } },
-  );
+  const verifyTest = (file: string) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "../src/bin/cli.ts"),
+        "verify",
+        "--cwd",
+        a.wt,
+        "--task",
+        a.task,
+        "--kind",
+        "test",
+        "--",
+        process.execPath,
+        "test",
+        file,
+      ],
+      { cwd: root, env: { ...process.env, FORGE_WORKBENCH_ROOT: root } },
+    );
   expect(verifyTest("./receipt.test.ts").exitCode).toBe(1);
   sync(b);
   expect(rejects("handoff", a.task)).toContain("latest test failed");

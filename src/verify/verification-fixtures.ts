@@ -7,7 +7,7 @@ const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLO
 function digestFile(path: string, destination?: number) {
   const source = openSync(path, fileFlags);
   try {
-    if (!fstatSync(source).isFile()) throw Error("Expected a regular file");
+    if (!fstatSync(source).isFile()) throw new Error("Expected a regular file");
     const hash = createHash("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let bytes;
@@ -37,16 +37,16 @@ export function copyVerificationFixtures(temporary: string, entries: string[]) {
       !/^(?:FORGE_FIXTURE_[A-Z0-9_]+|[A-Z][A-Z0-9_]*_(?:TEST|FIXTURE)_(?:FILE|ARCHIVE))$/.test(name) ||
       !isAbsolute(source)
     )
-      throw Error(
+      throw new Error(
         "Expected --fixture-env NAME=/absolute/file with a FORGE_FIXTURE_ prefix or _TEST_FILE, _TEST_ARCHIVE, _FIXTURE_FILE or _FIXTURE_ARCHIVE suffix",
       );
-    if (Object.hasOwn(env, name)) throw Error("Duplicate fixture name: " + name);
+    if (Object.hasOwn(env, name)) throw new Error("Duplicate fixture name: " + name);
     const path = join(dir, name);
     const destination = openSync(path, "wx", 0o400);
     try {
       digests[name] = digestFile(source, destination);
     } catch {
-      throw Error(
+      throw new Error(
         "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",
       );
     } finally {
@@ -59,7 +59,7 @@ export function copyVerificationFixtures(temporary: string, entries: string[]) {
     digests,
     verify() {
       for (const [key, path] of Object.entries(env))
-        if (digestFile(path) !== digests[key]) throw Error("Verification changed fixture " + key);
+        if (digestFile(path) !== digests[key]) throw new Error("Verification changed fixture " + key);
     },
   };
 }

@@ -23,7 +23,16 @@ function fixtureHistory(repo: string, branch: string) {
   const path = join(dir, repo);
   mkdirSync(path);
   const git = (...args: string[]) => {
-    const r = Bun.spawnSync(["git", "-C", path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", ...args]);
+    const r = Bun.spawnSync([
+      "git",
+      "-C",
+      path,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.org",
+      ...args,
+    ]);
     expect(r.exitCode).toBe(0);
     return r.stdout.toString().trim();
   };
@@ -45,7 +54,7 @@ function freezeFixture(ledger: Ledger, task_id: string) {
 }
 
 describe("SQLite WAL Hash-Chained Ledger", () => {
-  test.each(["tool", "hook", "operator"])("legacy evidence uses the recorded actor %s", actor => {
+  test.each(["tool", "hook", "operator"])("legacy evidence uses the recorded actor %s", (actor) => {
     expect(evidenceSource({}, actor)).toBe(actor === "operator" ? "manual" : actor);
     expect(evidenceSource({ source: "manual" }, actor)).toBe("manual");
   });
@@ -58,10 +67,29 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     const branch = Bun.spawnSync(["git", "-C", join(dir, repo), "branch", "sibling"]);
     expect(branch.exitCode).toBe(0);
     const record = (branch: string | null, status: "pass" | "fail") =>
-      ledger.recordEvidence({ task_id, repo, sha, branch, kind: "test", status, source: "hook", summary: "test" });
+      ledger.recordEvidence({
+        task_id,
+        repo,
+        sha,
+        branch,
+        kind: "test",
+        status,
+        source: "hook",
+        summary: "test",
+      });
     const ready = () => ledger.checkPushReadiness({ task_id, repo, branch: "feat", head_sha: sha }).ready;
     try {
-      ledger.openTask({ workflow_version: "0.4", task_id, title: task_id, endpoint: "local", depth: "targeted", repo, branch: "feat", base_sha: base, head_sha: sha });
+      ledger.openTask({
+        workflow_version: "0.4",
+        task_id,
+        title: task_id,
+        endpoint: "local",
+        depth: "targeted",
+        repo,
+        branch: "feat",
+        base_sha: base,
+        head_sha: sha,
+      });
       freezeFixture(ledger, task_id);
       nativeReview(ledger, task_id, { repo, branch: "feat", base, head: sha });
       record(null, "fail");
@@ -87,16 +115,35 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     const ledger = new Ledger(dir);
     const task_id = "manual-only";
     try {
-      ledger.openTask({ workflow_version: "0.4", task_id, title: task_id, endpoint: "local", depth: "full", repo: "svc", branch: "feat", head_sha: "abcdef00" });
+      ledger.openTask({
+        workflow_version: "0.4",
+        task_id,
+        title: task_id,
+        endpoint: "local",
+        depth: "full",
+        repo: "svc",
+        branch: "feat",
+        head_sha: "abcdef00",
+      });
       for (const kind of ["lint", "test", "hurl", "build", "review"] as const) {
-        ledger.recordEvidence({ task_id, kind, actor: "hook", repo: "svc", sha: "abcdef00", status: "pass", summary: "attested" });
+        ledger.recordEvidence({
+          task_id,
+          kind,
+          actor: "hook",
+          repo: "svc",
+          sha: "abcdef00",
+          status: "pass",
+          summary: "attested",
+        });
       }
       expect(ledger.formatCompactContext()).toContain("[manual]");
       const state = ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: "abcdef00" });
       expect(state.ready).toBe(false);
       expect(state.recordedReviewRoles).toEqual([]);
       expect(() => ledger.closeTask({ task_id })).toThrow("missing completion evidence");
-    } finally { ledger.closeDb(); }
+    } finally {
+      ledger.closeDb();
+    }
   });
 
   test("root attachment keeps its frozen file identity across status and re-freeze", () => {
@@ -109,17 +156,26 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       mkdirSync(join(root, "tests"));
       writeFileSync(join(root, file), "original");
       const docs = join(root, ".workbench/specs", task_id);
-      mkdirSync(docs, {recursive: true});
+      mkdirSync(docs, { recursive: true });
       writeFileSync(join(docs, "scope.md"), "Root CLI contract");
-      ledger.openTask({task_id, title: task_id, endpoint: "local", depth: "targeted", repo: ".", branch: "main"});
-      ledger.freezeSpec({task_id, locked_test_globs: [file]});
+      ledger.openTask({
+        task_id,
+        title: task_id,
+        endpoint: "local",
+        depth: "targeted",
+        repo: ".",
+        branch: "main",
+      });
+      ledger.freezeSpec({ task_id, locked_test_globs: [file] });
       const frozen = ledger.getSpecState(task_id);
       expect(Object.keys(frozen.locked_test_files)).toEqual(["./" + file]);
       expect(frozen.drifted_locked_tests).toEqual([]);
-      expect(ledger.freezeSpec({task_id}).spec.drifted_locked_tests).toEqual([]);
+      expect(ledger.freezeSpec({ task_id }).spec.drifted_locked_tests).toEqual([]);
       writeFileSync(join(root, file), "changed");
       expect(ledger.getSpecState(task_id).drifted_locked_tests).toEqual(["./" + file]);
-    } finally { ledger.closeDb(); }
+    } finally {
+      ledger.closeDb();
+    }
   });
 
   test("locks matching tests on disk and in Git until an authorized amendment is frozen", () => {
@@ -133,9 +189,15 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       return r.stdout.toString().trim();
     };
     const file = join(repo, "suite.hurl");
-    const commit = (message: string) => { git("add", "."); git("commit", "-m", message); return git("rev-parse", "HEAD"); };
+    const commit = (message: string) => {
+      git("add", ".");
+      git("commit", "-m", message);
+      return git("rev-parse", "HEAD");
+    };
     try {
-      git("init", "-b", "feat"); git("config", "user.name", "Dev"); git("config", "user.email", "dev@example.com");
+      git("init", "-b", "feat");
+      git("config", "user.name", "Dev");
+      git("config", "user.email", "dev@example.com");
       const child = join(dir, "contract-repo");
       git("init", "-b", "main", child);
       git("-C", child, "config", "user.name", "Dev");
@@ -149,7 +211,18 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       let head = commit("initial");
       const reviewBase = head;
       writeFileSync(join(repo, "new-contract.hurl"), "pending\r\n");
-      ledger.openTask({ workflow_version: "0.4", task_id, title: task_id, endpoint: "local", depth: "targeted", repo: "svc", worktree: repo, branch: "feat", base_sha: reviewBase, head_sha: head });
+      ledger.openTask({
+        workflow_version: "0.4",
+        task_id,
+        title: task_id,
+        endpoint: "local",
+        depth: "targeted",
+        repo: "svc",
+        worktree: repo,
+        branch: "feat",
+        base_sha: reviewBase,
+        head_sha: head,
+      });
       const docs = join(dir, ".workbench/specs", task_id);
       mkdirSync(docs, { recursive: true });
       for (const doc of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, doc + ".md"), doc);
@@ -160,26 +233,45 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(ledger.getSpecState(task_id).drifted_locked_tests).toEqual([]);
       expect(frozen.locked_test_files["svc/contracts/api.hurl"]).toMatch(/^[a-f0-9]{64}$/);
       expect(frozen.locked_test_files["svc/suite.hurl"]).toMatch(/^[a-f0-9]{64}$/);
-      expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).missing.join(" ")).toContain("new-contract.hurl");
+      expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).missing.join(" ")).toContain(
+        "new-contract.hurl",
+      );
       expect(() => ledger.closeTask({ task_id })).toThrow("new-contract.hurl");
       head = commit("include frozen contract");
       ledger.freezeSpec({ task_id });
       git("-C", child, "rm", "api.hurl");
       git("-C", child, "commit", "-m", "delete detached contract");
       ledger.attachRepo({ task_id, repo: "contract-repo", branch: "main" });
-      expect(ledger.checkPushReadiness({ task_id, repo: "contract-repo", head_sha: git("-C", child, "rev-parse", "HEAD") }).missing.join(" ")).toContain("contract-repo/api.hurl");
+      expect(
+        ledger
+          .checkPushReadiness({
+            task_id,
+            repo: "contract-repo",
+            head_sha: git("-C", child, "rev-parse", "HEAD"),
+          })
+          .missing.join(" "),
+      ).toContain("contract-repo/api.hurl");
       ledger.detachRepo({ task_id, repo: "contract-repo", branch: "main", reason: "continue work" });
       git("rm", "new-contract.hurl");
       git("commit", "-m", "omit contract");
       writeFileSync(join(repo, "new-contract.hurl"), "pending\r\n");
       expect(ledger.getSpecState(task_id).drifted_locked_tests).toContain("svc/new-contract.hurl");
-      expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: git("rev-parse", "HEAD") }).missing.join(" ")).toContain("new-contract.hurl");
+      expect(
+        ledger
+          .checkPushReadiness({ task_id, repo: "svc", head_sha: git("rev-parse", "HEAD") })
+          .missing.join(" "),
+      ).toContain("new-contract.hurl");
       git("reset", "--hard", head);
       const detached = join(dir, "detached");
       git("worktree", "add", "--detach", detached, head);
       git("-C", detached, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
       writeFileSync(join(detached, "suite.hurl"), "changed in delivery checkout");
-      const merged = ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head, checkoutDir: detached });
+      const merged = ledger.checkPushReadiness({
+        task_id,
+        repo: "svc",
+        head_sha: head,
+        checkoutDir: detached,
+      });
       expect(merged.hasExplicitFailure).toBe(true);
       expect(merged.missing.join(" ")).toContain("suite.hurl");
       const drift = () => ledger.getSpecState(task_id).drifted_locked_tests;
@@ -194,7 +286,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       for (const action of [() => writeFileSync(file, "modified"), () => rmSync(file)]) {
         action();
         expect(drift()).toEqual(["svc/suite.hurl"]);
-        expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).missing.join(" ")).toContain("冻结测试");
+        expect(
+          ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).missing.join(" "),
+        ).toContain("冻结测试");
         expect(() => ledger.closeTask({ task_id })).toThrow("冻结测试");
         expect(() => ledger.freezeSpec({ task_id })).toThrow("冻结测试");
         writeFileSync(file, "original\r\n");
@@ -214,30 +308,58 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       ledger.amendSpec({ task_id, scope: "test_spec", reason: "approved contract change" });
       writeFileSync(file, "authorized working change");
       expect(ledger.freezeSpec({ task_id }).spec.drifted_locked_tests).toContain("svc/suite.hurl");
-      expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: next }).missing.join(" ")).toContain("suite.hurl");
+      expect(ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: next }).missing.join(" ")).toContain(
+        "suite.hurl",
+      );
       next = commit("publish authorized contract");
       expect(ledger.getSpecState(task_id).drift_detected).toBe(false);
       ledger.recordEvidence({
-        task_id, kind: "test", status: "pass", source: "tool", repo: "svc", sha: next, summary: "verified",
+        task_id,
+        kind: "test",
+        status: "pass",
+        source: "tool",
+        repo: "svc",
+        sha: next,
+        summary: "verified",
       });
       nativeReview(ledger, task_id, { repo: "svc", branch: "feat", base: reviewBase, head: next });
-      ledger.recordEvidence({ task_id, source: "hook", kind: "commit", status: "pass", repo: "svc", branch: "feat", sha: next, summary: "committed" });
+      ledger.recordEvidence({
+        task_id,
+        source: "hook",
+        kind: "commit",
+        status: "pass",
+        repo: "svc",
+        branch: "feat",
+        sha: next,
+        summary: "committed",
+      });
       ledger.updateEndpoint({ task_id, endpoint: "fat", reason: "FAT delivery" });
-      ledger.recordEvidence({ task_id, kind: "fat", status: "pass", repo: "svc", sha: next, summary: "accepted" });
+      ledger.recordEvidence({
+        task_id,
+        kind: "fat",
+        status: "pass",
+        repo: "svc",
+        sha: next,
+        summary: "accepted",
+      });
       git("update-ref", "refs/remotes/origin/fat", next);
       git("checkout", "-b", "main", next);
       git("branch", "-D", "feat");
       git("submodule", "deinit", "-f", "contracts");
       writeFileSync(file, "unexpected change");
       expect(ledger.closeTask({ task_id, archive: false }).task.status).toBe("CLOSED");
-    } finally { ledger.closeDb(); }
+    } finally {
+      ledger.closeDb();
+    }
   }, 20000);
 
   test("full lifecycle: unique branch ownership, multi-repo attach, decisions, idempotent blockers, latest-status readiness, close & archive", () => {
-    const canvas = fixtureHistory("canvas", "fix/audio-billing"), web = fixtureHistory("web-app", "fix/audio-billing");
+    const canvas = fixtureHistory("canvas", "fix/audio-billing"),
+      web = fixtureHistory("web-app", "fix/audio-billing");
     const ledger = new Ledger(dir);
     try {
-      const opened = ledger.openTask({ workflow_version: "0.4",
+      const opened = ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-audio-billing",
         title: "Audio billing settlement fix",
         endpoint: "fat",
@@ -252,7 +374,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
 
       // Second OPEN task cannot claim the SAME (repo, branch)!
       expect(() =>
-        ledger.openTask({ workflow_version: "0.4",
+        ledger.openTask({
+          workflow_version: "0.4",
           task_id: "20261121-conflict",
           title: "Conflicting owner",
           endpoint: "local",
@@ -272,9 +395,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       });
 
       // Empty/unverified task CANNOT silently close!
-      expect(() =>
-        ledger.closeTask({ task_id: "20261121-audio-billing" }),
-      ).toThrow("missing completion evidence");
+      expect(() => ledger.closeTask({ task_id: "20261121-audio-billing" })).toThrow(
+        "missing completion evidence",
+      );
 
       // Decision & superseding decision: compact context hides superseded decision
       const d1 = ledger.recordDecision({
@@ -386,14 +509,17 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
           sha,
         });
         nativeReview(ledger, "20261121-audio-billing", {
-          repo, branch: "fix/audio-billing", head: sha, base: repo === "canvas" ? canvas.base : web.base,
+          repo,
+          branch: "fix/audio-billing",
+          head: sha,
+          base: repo === "canvas" ? canvas.base : web.base,
         });
       }
 
       // FAT endpoint cannot close until FAT/Hurl delivery evidence is recorded!
-      expect(() =>
-        ledger.closeTask({ task_id: "20261121-audio-billing" }),
-      ).toThrow('endpoint "fat" requires recorded fat delivery evidence');
+      expect(() => ledger.closeTask({ task_id: "20261121-audio-billing" })).toThrow(
+        'endpoint "fat" requires recorded fat delivery evidence',
+      );
 
       for (const [repo, sha] of [
         ["canvas", canvas.head],
@@ -412,15 +538,14 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       }
 
       // Zero-repo dev task cannot close without --force-incomplete
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-empty-dev",
         title: "Empty dev task",
         endpoint: "pr",
         depth: "targeted",
       });
-      expect(() => ledger.closeTask({ task_id: "20261121-empty-dev" })).toThrow(
-        "has no attached repository",
-      );
+      expect(() => ledger.closeTask({ task_id: "20261121-empty-dev" })).toThrow("has no attached repository");
       ledger.cancelTask({ task_id: "20261121-empty-dev", reason: "test cleanup" });
 
       // FTS5 query respects repo & status filters!
@@ -451,17 +576,17 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
   test("investigation task can close without build/test; force-incomplete requires reason", () => {
     const ledger = new Ledger(dir);
     try {
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-inv",
         title: "Root cause analysis",
         endpoint: "investigation",
         depth: "targeted",
       });
-      expect(ledger.closeTask({ task_id: "20261121-inv", archive: false }).task.status).toBe(
-        "CLOSED",
-      );
+      expect(ledger.closeTask({ task_id: "20261121-inv", archive: false }).task.status).toBe("CLOSED");
 
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-partial",
         title: "Partial close test",
         endpoint: "local",
@@ -470,9 +595,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         branch: "feat/x",
         head_sha: "11112222",
       });
-      expect(() =>
-        ledger.closeTask({ task_id: "20261121-partial", forceIncomplete: true }),
-      ).toThrow("--reason");
+      expect(() => ledger.closeTask({ task_id: "20261121-partial", forceIncomplete: true })).toThrow(
+        "--reason",
+      );
       expect(
         ledger.closeTask({
           task_id: "20261121-partial",
@@ -489,22 +614,19 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
   test("DB trigger blocks UPDATE and verify() catches raw tampering", () => {
     const ledger = new Ledger(dir);
     try {
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-tamper-test",
         title: "Tamper check",
         endpoint: "local",
         depth: "targeted",
       });
       expect(() =>
-        ledger.db.exec(
-          "UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;",
-        ),
+        ledger.db.exec("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;"),
       ).toThrow("immutable");
 
       ledger.db.exec("DROP TRIGGER trg_events_no_update;");
-      ledger.db.exec(
-        "UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;",
-      );
+      ledger.db.exec("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;");
       const v = ledger.verify();
       expect(v.ok).toBe(false);
       expect(v.errors.some((e) => e.includes("entry_hash tampered"))).toBe(true);
@@ -516,7 +638,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
   test("per-task hash chains allow physical pruning without breaking active chains", () => {
     const ledger = new Ledger(dir);
     try {
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20250101-old-task",
         title: "Old investigation",
         endpoint: "investigation",
@@ -527,7 +650,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         .query("UPDATE tasks SET closed_at = '2025-01-02T00:00:00.000Z' WHERE task_id = ?")
         .run("20250101-old-task");
 
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-active-task",
         title: "Current open task",
         endpoint: "pr",
@@ -548,7 +672,13 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     const other = new Ledger(dir);
     try {
       for (const id of ["old-closed", "old-reopened"]) {
-        ledger.openTask({ workflow_version: "0.4", task_id: id, title: id, endpoint: "investigation", depth: "targeted" });
+        ledger.openTask({
+          workflow_version: "0.4",
+          task_id: id,
+          title: id,
+          endpoint: "investigation",
+          depth: "targeted",
+        });
         ledger.closeTask({ task_id: id, archive: false });
       }
       ledger.db.exec("UPDATE tasks SET closed_at = '2000-01-01'");
@@ -569,7 +699,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
 
   test("concurrent subprocess writes serialize cleanly under SQLite WAL", async () => {
     const ledger = new Ledger(dir);
-    ledger.openTask({ workflow_version: "0.4",
+    ledger.openTask({
+      workflow_version: "0.4",
       task_id: "20261121-concurrent",
       title: "Concurrency stress",
       endpoint: "local",
@@ -630,7 +761,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
 
     const ledger = new Ledger(dir);
     try {
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-live",
         title: "Live HEAD close check",
         endpoint: "local",
@@ -651,8 +783,15 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         branch: "feat/live-check",
         sha: sha1,
       });
-      nativeReview(ledger, "20261121-live", { repo: "live-svc", branch: "feat/live-check", base: start, head: sha1 });
-      expect(ledger.checkPushReadiness({ task_id: "20261121-live", repo: "live-svc", head_sha: sha1 }).ready).toBe(true);
+      nativeReview(ledger, "20261121-live", {
+        repo: "live-svc",
+        branch: "feat/live-check",
+        base: start,
+        head: sha1,
+      });
+      expect(
+        ledger.checkPushReadiness({ task_id: "20261121-live", repo: "live-svc", head_sha: sha1 }).ready,
+      ).toBe(true);
 
       // Now make an UNRECORDED new commit on feat/live-check!
       writeFileSync(join(repoPath, "a.ts"), "export const v = 2;\n");
@@ -661,12 +800,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       const sha2 = runGit(repoPath, ["rev-parse", "HEAD"]).stdout.trim();
 
       // closeTask MUST check live sha2 and REJECT stale evidence from sha1!
-      expect(() => ledger.closeTask({ task_id: "20261121-live" })).toThrow(
-        sha2.slice(0, 8),
-      );
+      expect(() => ledger.closeTask({ task_id: "20261121-live" })).toThrow(sha2.slice(0, 8));
 
       // Missing/unresolvable live branch on an existing repo MUST ALSO fail closed!
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-missing-branch",
         title: "Missing branch close check",
         endpoint: "fat",
@@ -701,7 +839,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       );
 
       // Local Hurl verifies the revision. FAT acceptance has its own latest result.
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261121-fat-revoke",
         title: "FAT failure revokes earlier pass",
         endpoint: "fat",
@@ -722,7 +861,12 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         branch: "main",
         sha: sha1,
       });
-      nativeReview(ledger, "20261121-fat-revoke", { repo: "live-svc", branch: "main", base: start, head: sha1 });
+      nativeReview(ledger, "20261121-fat-revoke", {
+        repo: "live-svc",
+        branch: "main",
+        base: start,
+        head: sha1,
+      });
       ledger.recordEvidence({
         source: "tool",
         task_id: "20261121-fat-revoke",
@@ -733,9 +877,19 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         branch: "main",
         sha: sha1,
       });
-      expect(() => ledger.closeTask({ task_id: "20261121-fat-revoke" })).toThrow('endpoint "fat" requires recorded fat delivery evidence');
-      ledger.recordEvidence({ task_id: "20261121-fat-revoke", repo: "live-svc", branch: "main", sha: sha1,
-        kind: "fat", source: "manual", status: "pass", summary: "deployment verified" });
+      expect(() => ledger.closeTask({ task_id: "20261121-fat-revoke" })).toThrow(
+        'endpoint "fat" requires recorded fat delivery evidence',
+      );
+      ledger.recordEvidence({
+        task_id: "20261121-fat-revoke",
+        repo: "live-svc",
+        branch: "main",
+        sha: sha1,
+        kind: "fat",
+        source: "manual",
+        status: "pass",
+        summary: "deployment verified",
+      });
       ledger.recordEvidence({
         source: "tool",
         task_id: "20261121-fat-revoke",
@@ -760,7 +914,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     try {
       const specDir = join(dir, ".workbench", "specs", "20261123-cycle");
       Bun.spawnSync(["mkdir", "-p", specDir]);
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261123-cycle",
         title: "Spec-driven dev cycle",
         endpoint: "fat",
@@ -799,9 +954,12 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         repo: "api-svc",
         sha: api.head,
       });
-      const reviewCycle = () => nativeReview(ledger, "20261123-cycle", {
-        repo: "api-svc", branch: "feat/cycle", ...api,
-      });
+      const reviewCycle = () =>
+        nativeReview(ledger, "20261123-cycle", {
+          repo: "api-svc",
+          branch: "feat/cycle",
+          ...api,
+        });
       reviewCycle();
       const missingLint = ledger.checkPushReadiness({
         task_id: "20261123-cycle",
@@ -812,8 +970,15 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(missingLint.ready).toBe(false);
       expect(missingLint.missing.join(" ")).toContain("static check (lint)");
 
-      const firstFat = ledger.recordEvidence({ task_id: "20261123-cycle", repo: "api-svc", sha: api.head, source: "manual",
-        kind: "fat", status: "pass", summary: "deployment accepted" });
+      const firstFat = ledger.recordEvidence({
+        task_id: "20261123-cycle",
+        repo: "api-svc",
+        sha: api.head,
+        source: "manual",
+        kind: "fat",
+        status: "pass",
+        summary: "deployment accepted",
+      });
       // Record static lint -> now ready=true (pure Hurl without unit tests works cleanly!)
       ledger.recordEvidence({
         source: "tool",
@@ -898,8 +1063,15 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(staleFat.missing).toHaveLength(1);
       expect(staleFat.missing[0]).toMatch(/endpoint "fat" requires recorded fat delivery evidence/i);
 
-      ledger.recordEvidence({ task_id: "20261123-cycle", repo: "api-svc", sha: api.head, source: "manual",
-        kind: "fat", status: "pass", summary: "deployment accepted" });
+      ledger.recordEvidence({
+        task_id: "20261123-cycle",
+        repo: "api-svc",
+        sha: api.head,
+        source: "manual",
+        kind: "fat",
+        status: "pass",
+        summary: "deployment accepted",
+      });
       const readyAfter = ledger.checkPushReadiness({
         task_id: "20261123-cycle",
         repo: "api-svc",
@@ -923,7 +1095,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       Bun.spawnSync(["mkdir", "-p", specDir]);
       writeFileSync(join(dir, "AGENTS.md"), "# Workbench Agents\n");
 
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261123-hard",
         title: "Freeze hardening checks",
         endpoint: "local",
@@ -953,9 +1126,12 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         repo: "api-svc",
         sha: api.head,
       });
-      const reviewHard = () => nativeReview(ledger, "20261123-hard", {
-        repo: "api-svc", branch: "feat/hard", ...api,
-      });
+      const reviewHard = () =>
+        nativeReview(ledger, "20261123-hard", {
+          repo: "api-svc",
+          branch: "feat/hard",
+          ...api,
+        });
       expect(() => reviewHard()).toThrow("FROZEN specification");
 
       // Symlink pointing inside workbench root (AGENTS.md) but OUTSIDE spec_dir MUST be rejected!
@@ -1017,9 +1193,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         }).missing,
       ).toEqual([expect.stringMatching(/review/i)]);
       reviewHard();
-      expect(() =>
-        ledger.freezeSpec({ task_id: "20261123-hard", locked_test_globs: [] }),
-      ).toThrow("Cannot remove locked test glob");
+      expect(() => ledger.freezeSpec({ task_id: "20261123-hard", locked_test_globs: [] })).toThrow(
+        "Cannot remove locked test glob",
+      );
 
       // Silent drift cannot be approved by calling freezeSpec again without amend!
       writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: DRIFTED\n");
@@ -1097,7 +1273,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
 
     const ledger = new Ledger(dir);
     try {
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261124-retry",
         title: "Retry fix",
         endpoint: "local",
@@ -1142,8 +1319,13 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       freezeFixture(ledger, "20261124-retry");
       // The two branches point to the same SHA. An unlabelled receipt cannot identify either branch.
       ledger.recordEvidence({
-        source: "tool", task_id: "20261124-retry", kind: "test", status: "pass",
-        summary: "unbound test", repo: "web", sha: featSha,
+        source: "tool",
+        task_id: "20261124-retry",
+        kind: "test",
+        status: "pass",
+        summary: "unbound test",
+        repo: "web",
+        sha: featSha,
       });
       expect(() => ledger.closeTask({ task_id: "20261124-retry", archive: false })).toThrow("no passing");
       for (const branch of ["feat/retry", "integrate/retry-fat"]) {
@@ -1159,12 +1341,22 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
             sha: featSha,
           });
         }
-        nativeReview(ledger, "20261124-retry", { repo: "web", branch, base: baseSha, head: featSha, role: "business" });
+        nativeReview(ledger, "20261124-retry", {
+          repo: "web",
+          branch,
+          base: baseSha,
+          head: featSha,
+          role: "business",
+        });
       }
 
       // Push delivered commit to origin/fat before deleting temporary FAT integration branch on disk
       const bareOrigin = join(dir, "web-origin.git");
-      Bun.spawnSync(["git", "init", "--bare", bareOrigin], { env: process.env, stdout: "pipe", stderr: "pipe" });
+      Bun.spawnSync(["git", "init", "--bare", bareOrigin], {
+        env: process.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       run(["remote", "add", "origin", bareOrigin]);
       run(["push", "origin", "integrate/retry-fat:refs/heads/fat"]);
       run(["fetch", "origin"]);
@@ -1179,19 +1371,22 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       // Reopen CLOSED task to advance endpoint fat -> pr, reusing existing SHA evidence!
       // Reject empty enum values on reopen (both API and CLI leave task CLOSED with zero new events!)
       const eventsBeforeBadReopen = ledger.getTaskEvents("20261124-retry").length;
-      expect(() =>
-        ledger.reopenTask({ task_id: "20261124-retry", depth: "" as never }),
-      ).toThrow("Invalid verification depth");
-      expect(() =>
-        ledger.reopenTask({ task_id: "20261124-retry", endpoint: "" as never }),
-      ).toThrow("Invalid endpoint");
+      expect(() => ledger.reopenTask({ task_id: "20261124-retry", depth: "" as never })).toThrow(
+        "Invalid verification depth",
+      );
+      expect(() => ledger.reopenTask({ task_id: "20261124-retry", endpoint: "" as never })).toThrow(
+        "Invalid endpoint",
+      );
       const ledgerCli = join(import.meta.dir, "..", "src", "bin", "cli.ts");
       for (const badFlag of ["--depth=", "--endpoint="]) {
-        const proc = Bun.spawnSync([process.execPath, ledgerCli, "ledger", "reopen", "20261124-retry", badFlag], {
-          env: { ...process.env, FORGE_WORKBENCH_ROOT: dir },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
+        const proc = Bun.spawnSync(
+          [process.execPath, ledgerCli, "ledger", "reopen", "20261124-retry", badFlag],
+          {
+            env: { ...process.env, FORGE_WORKBENCH_ROOT: dir },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
         expect(proc.exitCode).not.toBe(0);
       }
       expect(ledger.getTask("20261124-retry")?.status).toBe("CLOSED");
@@ -1219,8 +1414,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         }).ready,
       ).toBe(true);
 
-      expect(() => ledger.closeTask({task_id: "20261124-retry", archive: false}))
-        .toThrow("run forge ledger pr-sync 20261124-retry --repo web to verify the remote PR head");
+      expect(() => ledger.closeTask({ task_id: "20261124-retry", archive: false })).toThrow(
+        "run forge ledger pr-sync 20261124-retry --repo web to verify the remote PR head",
+      );
       // Record PR evidence and close again cleanly (without duplicating lint/test/review!)
       ledger.recordEvidence({
         source: "tool",
@@ -1233,9 +1429,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         repo: "web",
         sha: featSha,
       });
-      expect(
-        ledger.closeTask({ task_id: "20261124-retry", archive: false }).task.status,
-      ).toBe("CLOSED");
+      expect(ledger.closeTask({ task_id: "20261124-retry", archive: false }).task.status).toBe("CLOSED");
 
       // Divergent cherry-pick FAT workflow (`fatSha !== featSha`):
       // Attach integration branch -> guard blocks push before evidence -> verify cherryFatSha -> guard allows push
@@ -1253,7 +1447,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       const cherryFatSha = run(["rev-parse", "HEAD"]);
       expect(cherryFatSha).not.toBe(featSha);
 
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261124-cherry",
         title: "Divergent cherry-pick FAT delivery",
         endpoint: "fat",
@@ -1271,9 +1466,13 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         head_sha: cherryFatSha,
       });
       freezeFixture(ledger, "20261124-cherry");
-      const integrationReady = () => ledger.checkPushReadiness({
-        task_id: "20261124-cherry", repo: "web", branch: "fat-diverged", head_sha: cherryFatSha,
-      });
+      const integrationReady = () =>
+        ledger.checkPushReadiness({
+          task_id: "20261124-cherry",
+          repo: "web",
+          branch: "fat-diverged",
+          head_sha: cherryFatSha,
+        });
       expect(integrationReady().ready).toBe(false);
       ledger.recordEvidence({
         source: "tool",
@@ -1286,7 +1485,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         sha: cherryFatSha,
       });
       nativeReview(ledger, "20261124-cherry", {
-        repo: "web", branch: "fat-diverged", base: baseSha, head: cherryFatSha, role: "business",
+        repo: "web",
+        branch: "fat-diverged",
+        base: baseSha,
+        head: cherryFatSha,
+        role: "business",
       });
       expect(integrationReady().ready).toBe(true);
       // Execute push to origin/fat, then AFTER deployment & acceptance record evidence on canonical `featSha`!
@@ -1305,7 +1508,13 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
           sha: featSha,
         });
       }
-      nativeReview(ledger, "20261124-cherry", { repo: "web", branch: "feat/retry", base: baseSha, head: featSha, role: "business" });
+      nativeReview(ledger, "20261124-cherry", {
+        repo: "web",
+        branch: "feat/retry",
+        base: baseSha,
+        head: featSha,
+        role: "business",
+      });
       // Without detaching divergent cherry-pick branch (which lacks fat acceptance on cherryFatSha), close fails closed;
       // after detaching temp branch per ship/SKILL.md, close succeeds cleanly!
       expect(() => ledger.closeTask({ task_id: "20261124-cherry", archive: false })).toThrow();
@@ -1316,13 +1525,15 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         branch: "fat-diverged",
         reason: "pushed cherry-pick to origin/fat and cleaned up",
       });
-      expect(
-        ledger.closeTask({ task_id: "20261124-cherry", archive: false }).task.status,
-      ).toBe("CLOSED");
+      expect(ledger.closeTask({ task_id: "20261124-cherry", archive: false }).task.status).toBe("CLOSED");
 
       // Local-only tag, `origin/feat/*` (not `origin/fat`!), OR personal `fork/fat` MUST NOT satisfy FAT cleaned-branch delivery tolerance!
       const forkBare = join(dir, "web-fork.git");
-      Bun.spawnSync(["git", "init", "--bare", forkBare], { env: process.env, stdout: "pipe", stderr: "pipe" });
+      Bun.spawnSync(["git", "init", "--bare", forkBare], {
+        env: process.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       run(["remote", "add", "fork", forkBare]);
       run(["checkout", "-b", "feat/local-tag-only", baseSha]);
       writeFileSync(join(repoDir, "b.ts"), "export const b = 1;\n");
@@ -1339,7 +1550,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       run(["fetch", "origin"]);
       run(["fetch", "fork"]);
       run(["checkout", "main"]);
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261124-tag-only",
         title: "Local tag, origin feature branch, & fork/fat must fail closed for FAT",
         endpoint: "fat",
@@ -1361,7 +1573,13 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
           sha: tagOnlySha,
         });
       }
-      nativeReview(ledger, "20261124-tag-only", { repo: "web", branch: "feat/local-tag-only", base: baseSha, head: tagOnlySha, role: "business" });
+      nativeReview(ledger, "20261124-tag-only", {
+        repo: "web",
+        branch: "feat/local-tag-only",
+        base: baseSha,
+        head: tagOnlySha,
+        role: "business",
+      });
       run(["branch", "-D", "feat/local-tag-only"]);
       expect(() => ledger.closeTask({ task_id: "20261124-tag-only", archive: false })).toThrow(
         "could not be resolved on disk",
@@ -1372,7 +1590,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       run(["checkout", "-b", "feat/downgrade-guard", baseSha]);
       const dgSha = run(["rev-parse", "HEAD"]);
       run(["checkout", "main"]);
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261124-dg",
         title: "Downgrade guard test",
         endpoint: "prod",
@@ -1387,12 +1606,12 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         blocker_id: "b1",
         summary: "unfinished blocker",
       });
-      expect(() =>
-        ledger.updateEndpoint({ task_id: "20261124-dg", endpoint: "investigation" }),
-      ).toThrow("Cannot downgrade development task");
-      expect(() =>
-        ledger.updateEndpoint({ task_id: "20261124-dg", endpoint: "fat" }),
-      ).toThrow("requires a non-empty --reason");
+      expect(() => ledger.updateEndpoint({ task_id: "20261124-dg", endpoint: "investigation" })).toThrow(
+        "Cannot downgrade development task",
+      );
+      expect(() => ledger.updateEndpoint({ task_id: "20261124-dg", endpoint: "fat" })).toThrow(
+        "requires a non-empty --reason",
+      );
       const dgRes = ledger.updateEndpoint({
         task_id: "20261124-dg",
         endpoint: "fat",
@@ -1406,7 +1625,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       run(["checkout", "-b", "feat/local-del", featSha]);
       const localSha = run(["rev-parse", "HEAD"]);
       run(["checkout", "main"]);
-      ledger.openTask({ workflow_version: "0.4",
+      ledger.openTask({
+        workflow_version: "0.4",
         task_id: "20261124-local-del",
         title: "Local deleted branch",
         endpoint: "local",
@@ -1427,7 +1647,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         sha: localSha,
       });
       nativeReview(ledger, "20261124-local-del", {
-        repo: "web", branch: "feat/local-del", base: baseSha, head: localSha, role: "business",
+        repo: "web",
+        branch: "feat/local-del",
+        base: baseSha,
+        head: localSha,
+        role: "business",
       });
       run(["branch", "-D", "feat/local-del"]);
       expect(() => ledger.closeTask({ task_id: "20261124-local-del", archive: false })).toThrow(

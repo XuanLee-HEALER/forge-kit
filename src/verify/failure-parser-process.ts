@@ -4,8 +4,8 @@ import { spawn } from "node:child_process";
 import type { Writable } from "node:stream";
 
 const path = "/usr/bin:/bin:/usr/sbin:/sbin";
-const {parser, checkout, maxBytes, timeoutMs} = JSON.parse(process.env.FORGE_PARSER_JOB!) as {
-  parser: {argv: string[]; cwd: string};
+const { parser, checkout, maxBytes, timeoutMs } = JSON.parse(process.env.FORGE_PARSER_JOB!) as {
+  parser: { argv: string[]; cwd: string };
   checkout: string;
   maxBytes: number;
   timeoutMs: number;
@@ -17,11 +17,16 @@ function linuxSocketFilter() {
   const arch = process.arch;
   if (arch !== "x64" && arch !== "arm64") return;
   const architecture = {
-    x64: {audit: 0xc000003e, socket: 41},
-    arm64: {audit: 0xc00000b7, socket: 198},
+    x64: { audit: 0xc000003e, socket: 41 },
+    arm64: { audit: 0xc00000b7, socket: 198 },
   }[arch];
-  const loadWord = 0x20, jumpEqual = 0x15, jumpAtLeast = 0x35, ret = 0x06;
-  const terminate = 0x80000000, permissionDenied = 0x00050001, allow = 0x7fff0000;
+  const loadWord = 0x20,
+    jumpEqual = 0x15,
+    jumpAtLeast = 0x35,
+    ret = 0x06;
+  const terminate = 0x80000000,
+    permissionDenied = 0x00050001,
+    allow = 0x7fff0000;
   const rules = [
     [loadWord, 0, 0, 4], // seccomp_data.arch
     [jumpEqual, 1, 0, architecture.audit],
@@ -48,19 +53,46 @@ function sandbox() {
   if (process.platform === "darwin") {
     // A fork could leave the group by creating a new session. Parsers can use
     // interpreter threads and exec, but cannot start a child process.
-    const profile = "(version 1) (allow default) (deny file-write*) (deny network*) " +
+    const profile =
+      "(version 1) (allow default) (deny file-write*) (deny network*) " +
       "(deny mach-lookup) (deny signal) (deny process-fork)";
     return { argv: ["/usr/bin/sandbox-exec", "-p", profile, ...parser.argv], detached: true };
   }
   if (process.platform === "linux") {
-    const bwrap = Bun.which("bwrap", {PATH: path});
+    const bwrap = Bun.which("bwrap", { PATH: path });
     const filter = linuxSocketFilter();
-    if (bwrap && filter) return {
-      argv: [bwrap, "--unshare-all", "--disable-userns", "--new-session", "--die-with-parent", "--as-pid-1",
-        "--cap-drop", "ALL", "--ro-bind", "/", "/", "--proc", "/proc", "--remount-ro", "/proc",
-        "--dev", "/dev", "--remount-ro", "/dev", "--chdir", parser.cwd, "--seccomp", "3", "--", ...parser.argv],
-      filter, detached: false,
-    };
+    if (bwrap && filter)
+      return {
+        argv: [
+          bwrap,
+          "--unshare-all",
+          "--disable-userns",
+          "--new-session",
+          "--die-with-parent",
+          "--as-pid-1",
+          "--cap-drop",
+          "ALL",
+          "--ro-bind",
+          "/",
+          "/",
+          "--proc",
+          "/proc",
+          "--remount-ro",
+          "/proc",
+          "--dev",
+          "/dev",
+          "--remount-ro",
+          "/dev",
+          "--chdir",
+          parser.cwd,
+          "--seccomp",
+          "3",
+          "--",
+          ...parser.argv,
+        ],
+        filter,
+        detached: false,
+      };
   }
 }
 
@@ -68,8 +100,10 @@ const command = sandbox();
 if (!command) process.exit(1);
 const started = performance.now();
 const child = spawn(command.argv[0], command.argv.slice(1), {
-  cwd: parser.cwd, env: {PATH: path, LC_ALL: "C", FORGE_VERIFY_CHECKOUT: checkout},
-  detached: command.detached, stdio: command.filter ? ["inherit", "pipe", "ignore", "pipe"] : ["inherit", "pipe", "ignore"],
+  cwd: parser.cwd,
+  env: { PATH: path, LC_ALL: "C", FORGE_VERIFY_CHECKOUT: checkout },
+  detached: command.detached,
+  stdio: command.filter ? ["inherit", "pipe", "ignore", "pipe"] : ["inherit", "pipe", "ignore"],
 });
 function cancel() {
   // Darwin has only the session leader. On Linux terminating bwrap kills
@@ -88,7 +122,9 @@ let size = 0;
 let drained = false;
 child.once("error", cancel);
 child.stdout!.once("error", cancel);
-child.stdout!.once("end", () => { drained = true; });
+child.stdout!.once("end", () => {
+  drained = true;
+});
 child.stdout!.on("data", (chunk: Buffer) => {
   size += chunk.length;
   if (size > maxBytes) cancel();

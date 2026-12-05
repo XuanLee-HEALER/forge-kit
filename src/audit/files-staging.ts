@@ -2,8 +2,14 @@ import type { Database } from "bun:sqlite";
 import { readdirSync, renameSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  auditChild, auditDirectory, inspectBatch, pruneDirectoryName, recoverBackup, removeBatch,
-  requireAuditTask, validAuditTask,
+  auditChild,
+  auditDirectory,
+  inspectBatch,
+  pruneDirectoryName,
+  recoverBackup,
+  removeBatch,
+  requireAuditTask,
+  validAuditTask,
 } from "./files-path";
 
 const creationHash = /^[0-9a-f]{64}$/;
@@ -16,15 +22,23 @@ export interface StagedAudit {
 }
 
 export function auditOwner(db: Database, task: string): string | null {
-  const row = db.query<{ entry_hash: string }, [string]>(
-    "SELECT e.entry_hash FROM tasks t JOIN events e USING (task_id) WHERE t.task_id=? AND e.event_type='TASK_OPENED' ORDER BY e.seq LIMIT 1",
-  ).get(task);
+  const row = db
+    .query<{ entry_hash: string }, [string]>(
+      "SELECT e.entry_hash FROM tasks t JOIN events e USING (task_id) WHERE t.task_id=? AND e.event_type='TASK_OPENED' ORDER BY e.seq LIMIT 1",
+    )
+    .get(task);
   return row && creationHash.test(row.entry_hash) ? row.entry_hash : null;
 }
 
-function stagePath(root: string, task: string, hash: string, create = false, readOnly = false): StagedAudit | null {
+function stagePath(
+  root: string,
+  task: string,
+  hash: string,
+  create = false,
+  readOnly = false,
+): StagedAudit | null {
   requireAuditTask(task);
-  if (!creationHash.test(hash)) throw Error("Invalid audit owner");
+  if (!creationHash.test(hash)) throw new Error("Invalid audit owner");
   const mode = readOnly ? "read" : true;
   const staging = auditDirectory(auditChild(root, pruneDirectoryName), mode, create);
   const dir = staging && auditDirectory(auditChild(staging, task), mode, create);
@@ -38,7 +52,12 @@ function removeEmptyStage(staged: StagedAudit): void {
   if (auditDirectory(staging, true) && !readdirSync(staging).length) rmdirSync(staging);
 }
 
-export function findStagedAudit(root: string, task: string, hash: string, readOnly = false): StagedAudit | null {
+export function findStagedAudit(
+  root: string,
+  task: string,
+  hash: string,
+  readOnly = false,
+): StagedAudit | null {
   const staged = stagePath(root, task, hash, false, readOnly);
   return staged && auditDirectory(staged.path, readOnly ? "read" : true) ? staged : null;
 }
@@ -46,7 +65,7 @@ export function findStagedAudit(root: string, task: string, hash: string, readOn
 export function restoreStagedAudit(staged: StagedAudit): void {
   if (!inspectBatch(staged.path)) return;
   if (inspectBatch(auditChild(staged.root, staged.task))) {
-    throw Error("Audit prune recovery refused to overwrite a visible archive");
+    throw new Error("Audit prune recovery refused to overwrite a visible archive");
   }
   renameSync(staged.path, join(staged.root, staged.task));
   removeEmptyStage(staged);
@@ -70,9 +89,9 @@ export function stageTaskAudit(db: Database, root: string, task: string): Staged
   const visible = auditChild(root, task);
   if (!inspectBatch(visible)) return null;
   const hash = auditOwner(db, task);
-  if (!hash) throw Error("Cannot confirm the audit owner from the creation event");
+  if (!hash) throw new Error("Cannot confirm the audit owner from the creation event");
   const staged = stagePath(root, task, hash, true)!;
-  if (inspectBatch(staged.path)) throw Error("Audit prune staging already exists");
+  if (inspectBatch(staged.path)) throw new Error("Audit prune staging already exists");
   renameSync(visible, staged.path);
   return staged;
 }

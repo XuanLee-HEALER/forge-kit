@@ -13,19 +13,32 @@ function goQuotedPath(text: string) {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   const simpleEscapes: Record<string, string> = {
-    a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\x0b", '"': '"', "\\": "\\",
+    a: "\x07",
+    b: "\b",
+    f: "\f",
+    n: "\n",
+    r: "\r",
+    t: "\t",
+    v: "\x0b",
+    '"': '"',
+    "\\": "\\",
   };
-  for (const [part, escape] of text.matchAll(/[^\\]+|\\([0-7]{3}|x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|U[\dA-Fa-f]{8}|.)/g)) {
+  for (const [part, escape] of text.matchAll(
+    /[^\\]+|\\([0-7]{3}|x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|U[\dA-Fa-f]{8}|.)/g,
+  )) {
     if (escape?.length === 3) {
       const byte = escape.startsWith("x") ? parseInt(escape.slice(1), 16) : parseInt(escape, 8);
-      if (byte > 255) throw Error();
+      if (byte > 255) throw new Error();
       bytes.push(byte);
       continue;
     }
-    const characters = escape === undefined ? part : escape.length > 1
-      ? String.fromCodePoint(parseInt(escape.slice(1), 16))
-      : simpleEscapes[escape];
-    if (characters === undefined || /\p{Cs}/u.test(characters)) throw Error();
+    const characters =
+      escape === undefined
+        ? part
+        : escape.length > 1
+          ? String.fromCodePoint(parseInt(escape.slice(1), 16))
+          : simpleEscapes[escape];
+    if (characters === undefined || /\p{Cs}/u.test(characters)) throw new Error();
     for (const byte of encoder.encode(characters)) bytes.push(byte);
   }
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes));
@@ -85,8 +98,11 @@ export function collectWorkspaces(repo: ApplyRepo, dirs: ReadonlySet<string>, wa
     let present: boolean | null | undefined;
     try {
       const item = inspectScanPath(repo, path);
-      if (!item.excluded && !item.symbolicLink) present = item.inaccessible ? null : Boolean(item.stat?.isDirectory());
-    } catch { /* Boundary crossings and failed inspections supply no safe evidence. */ }
+      if (!item.excluded && !item.symbolicLink)
+        present = item.inaccessible ? null : Boolean(item.stat?.isDirectory());
+    } catch {
+      /* Boundary crossings and failed inspections supply no safe evidence. */
+    }
     if (present === null && !unreadable) {
       warnings.push("Could not check all workspace directories.");
       unreadable = true;
@@ -99,7 +115,10 @@ export function collectWorkspaces(repo: ApplyRepo, dirs: ReadonlySet<string>, wa
     const members = new Map<string, Member>();
     let unsafe = false;
     const patternSegment = /[*?\[\]{}]|[+@!]\(/;
-    for (const [defaultRole, targets] of [["include", includes], ["exclude", excludes]] as const) {
+    for (const [defaultRole, targets] of [
+      ["include", includes],
+      ["exclude", excludes],
+    ] as const) {
       if (targets === undefined) continue;
       if (!Array.isArray(targets)) {
         warnings.push("Invalid workspace declaration: " + JSON.stringify(source));
@@ -108,22 +127,34 @@ export function collectWorkspaces(repo: ApplyRepo, dirs: ReadonlySet<string>, wa
       for (const target of targets) {
         const negative = typeof target === "string" && negation && target.startsWith("!");
         const value = negative ? target.slice(1) : target;
-        if (typeof value !== "string" || !value || scanExcluded(value) || win32.isAbsolute(value) ||
-            posix.isAbsolute(value) || /^[a-z]:/i.test(value) || /[\\\p{Cc}\p{Cs}]/u.test(value)) {
+        if (
+          typeof value !== "string" ||
+          !value ||
+          scanExcluded(value) ||
+          win32.isAbsolute(value) ||
+          posix.isAbsolute(value) ||
+          /^[a-z]:/i.test(value) ||
+          /[\\\p{Cc}\p{Cs}]/u.test(value)
+        ) {
           unsafe = true;
           continue;
         }
-        const parts = value.split("/").filter(part => part && part !== ".");
-        const firstName = parts.findIndex(part => part !== "..");
+        const parts = value.split("/").filter((part) => part && part !== ".");
+        const firstName = parts.findIndex((part) => part !== "..");
         const path = posix.normalize(value).replace(/\/$/, "") || ".";
         const resolved = posix.normalize(childPath(dirname(source), path));
-        if ((firstName >= 0 && parts.includes("..", firstName)) || resolved === ".." ||
-            resolved.startsWith("../") || scanExcluded(resolved)) {
+        if (
+          (firstName >= 0 && parts.includes("..", firstName)) ||
+          resolved === ".." ||
+          resolved.startsWith("../") ||
+          scanExcluded(resolved)
+        ) {
           unsafe = true;
           continue;
         }
         const segments = resolved.split("/");
-        const pattern = kind === "go-work" ? -1 : segments.findIndex(segment => patternSegment.test(segment));
+        const pattern =
+          kind === "go-work" ? -1 : segments.findIndex((segment) => patternSegment.test(segment));
         const checkedPath = pattern === -1 ? resolved : segments.slice(0, pattern).join("/") || ".";
         const present = directoryPresent(checkedPath);
         if (present === undefined) {
@@ -135,16 +166,21 @@ export function collectWorkspaces(repo: ApplyRepo, dirs: ReadonlySet<string>, wa
       }
     }
     if (unsafe) warnings.push("Ignored an unsafe workspace member in " + JSON.stringify(source));
-    workspaces.push({ source, kind, members: [...members.values()]
-      .sort((a, b) => byPath(a.path, b.path) || byPath(a.role, b.role)) });
+    workspaces.push({
+      source,
+      kind,
+      members: [...members.values()].sort((a, b) => byPath(a.path, b.path) || byPath(a.role, b.role)),
+    });
   }
 
   return {
     workspaces,
     packageJson(source: string, declaration: unknown) {
       if (declaration === undefined) return;
-      const packages = declaration && typeof declaration === "object" && !Array.isArray(declaration)
-        ? (declaration as { packages?: unknown }).packages : declaration;
+      const packages =
+        declaration && typeof declaration === "object" && !Array.isArray(declaration)
+          ? (declaration as { packages?: unknown }).packages
+          : declaration;
       if (packages === undefined) warnings.push("Invalid workspace declaration: " + JSON.stringify(source));
       add(source, "package-json", packages, undefined, true);
     },

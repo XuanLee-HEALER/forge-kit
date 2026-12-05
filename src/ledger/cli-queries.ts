@@ -9,8 +9,9 @@ import { pruneTaskRuns } from "./task-runs";
 import { evidenceSource } from "./types";
 
 function printArchiveResult(result: unknown) {
-  console.log(JSON.stringify(result, (_key, value) =>
-    typeof value === "string" ? redactAuditText(value) : value, 2));
+  console.log(
+    JSON.stringify(result, (_key, value) => (typeof value === "string" ? redactAuditText(value) : value), 2),
+  );
 }
 
 export const queryCommands = {
@@ -19,7 +20,8 @@ export const queryCommands = {
       const task = ledger.getTask(values.task);
       if (!task) throw new Error(`Task not found: ${values.task}`);
       const events = ledger.getTaskEvents(values.task);
-      const closed = task.status === "CLOSED" && events.findLast(event => event.event_type === "TASK_CLOSED");
+      const closed =
+        task.status === "CLOSED" && events.findLast((event) => event.event_type === "TASK_CLOSED");
       const baselineWaivers = closed && JSON.parse(closed.payload_json).baseline_waivers;
       const data = {
         task,
@@ -27,16 +29,18 @@ export const queryCommands = {
         repos: ledger.getTaskRepos(values.task),
         blockers: ledger.getTaskBlockers(values.task),
         events,
-        ...(baselineWaivers && {baseline_waivers: baselineWaivers}),
-        evidence: events.filter(event => event.event_type === "EVIDENCE_CAPTURED").map(event => {
-          const payload = JSON.parse(event.payload_json);
-          return `[${evidenceSource(payload, event.actor)}] ${payload.kind}/${payload.status}`;
-        }),
+        ...(baselineWaivers && { baseline_waivers: baselineWaivers }),
+        evidence: events
+          .filter((event) => event.event_type === "EVIDENCE_CAPTURED")
+          .map((event) => {
+            const payload = JSON.parse(event.payload_json);
+            return `[${evidenceSource(payload, event.actor)}] ${payload.kind}/${payload.status}`;
+          }),
       };
       console.log(JSON.stringify(data, null, 2));
     } else if (values.repo && values.branch) {
       const tasks = ledger.findOpenTasksByRepoBranch(values.repo, values.branch);
-      const owner = handedOffOwner(ledger,values.repo,values.branch);
+      const owner = handedOffOwner(ledger, values.repo, values.branch);
       if (owner) tasks.push(owner);
       const exemption = ledger.findActiveExemption(values.repo, values.branch);
       console.log(JSON.stringify({ tasks, exemption }, null, 2));
@@ -62,14 +66,17 @@ export const queryCommands = {
     }
   },
 
-  query(ledger: Ledger, values: {
+  query(
+    ledger: Ledger,
+    values: {
       q?: string;
       repo?: string;
       status?: string;
       since?: string;
       limit: string;
       json: boolean;
-    }) {
+    },
+  ) {
     const res = ledger.query({
       q: values.q,
       repo: values.repo,
@@ -86,14 +93,18 @@ export const queryCommands = {
     if (!res.ok) process.exitCode = 1;
   },
 
-  close(ledger: Ledger, task_id: string | undefined, values: {
+  close(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       summary?: string;
       sessionId?: string;
       archive: boolean;
       forceIncomplete: boolean;
       reason?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id) throw new Error("Usage: forge ledger close <task_id>");
     const res = ledger.closeTask({
       task_id,
@@ -108,8 +119,11 @@ export const queryCommands = {
   },
 
   archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {
-    if (task_id === undefined) throw Error("Expected one task ID");
-    const result = auditTask(ledger, task_id, { session: values.session, noTrace: values.trace === false ? true : undefined });
+    if (task_id === undefined) throw new Error("Expected one task ID");
+    const result = auditTask(ledger, task_id, {
+      session: values.session,
+      noTrace: values.trace === false ? true : undefined,
+    });
     printArchiveResult({ task_id, ...result });
   },
 
@@ -125,15 +139,18 @@ export const queryCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  prune(ledger: Ledger, values: { before?: string; auditTracesOnly?: boolean; runsOnly?: boolean; apply: boolean }) {
+  prune(
+    ledger: Ledger,
+    values: { before?: string; auditTracesOnly?: boolean; runsOnly?: boolean; apply: boolean },
+  ) {
     if (values.auditTracesOnly) {
-      if (values.before !== undefined || values.runsOnly) throw Error("Choose one prune mode");
+      if (values.before !== undefined || values.runsOnly) throw new Error("Choose one prune mode");
       const days = loadWorkbenchConfig(ledger.workbenchRoot).ledger.retention_days;
       printArchiveResult(pruneAuditTraces(ledger, days, Boolean(values.apply)));
       return;
     }
     if (values.runsOnly) {
-      if (values.before) throw Error("--runs-only uses the configured ledger.retention_days");
+      if (values.before) throw new Error("--runs-only uses the configured ledger.retention_days");
       const days = loadWorkbenchConfig(ledger.workbenchRoot).ledger.retention_days;
       console.log(JSON.stringify(pruneTaskRuns(ledger, days, Boolean(values.apply)), null, 2));
       return;

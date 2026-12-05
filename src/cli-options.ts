@@ -14,10 +14,13 @@ export class CliParseFailure extends Error {
 
 const customParseErrors = new WeakSet<Command>();
 
-export function reportParseErrors(command: Command, report: (error: CommanderError, command: Command) => void | Promise<void>) {
+export function reportParseErrors(
+  command: Command,
+  report: (error: CommanderError, command: Command) => void | Promise<void>,
+) {
   customParseErrors.add(command);
   command.configureOutput({ outputError: () => {} });
-  command.exitOverride(error => {
+  command.exitOverride((error) => {
     if (error.exitCode === 0) throw error;
     throw new CliParseFailure(() => report(error, command));
   });
@@ -36,7 +39,7 @@ export function legacyParseError(error: CommanderError, command: Command): Error
   const flag = /'(--?[^' ]+)/.exec(error.message)?.[1];
   if (error.code === "commander.unknownOption" && flag) {
     const [name, inline] = flag.split("=", 2);
-    if (inline !== undefined && command.options.some(option => option.long === name && option.isBoolean()))
+    if (inline !== undefined && command.options.some((option) => option.long === name && option.isBoolean()))
       return Error(`Option '${name}' does not take an argument`);
     return Error(`Unknown option '${name}'`);
   }
@@ -49,7 +52,9 @@ export function legacyParseError(error: CommanderError, command: Command): Error
 
 export function installStandardParseErrors(command: Command): void {
   if (!customParseErrors.has(command))
-    reportParseErrors(command, (error, cmd) => { throw legacyParseError(error, cmd); });
+    reportParseErrors(command, (error, cmd) => {
+      throw legacyParseError(error, cmd);
+    });
   for (const child of command.commands) installStandardParseErrors(child);
 }
 
@@ -57,15 +62,15 @@ export function installStandardParseErrors(command: Command): void {
 // value. Legacy parseArgs commands require the equals form for such values.
 export function preserveOptionValueSyntax(command: Command, helpAsFlag = false): Command {
   const parse = command.parseOptions.bind(command);
-  command.parseOptions = argv => {
-    if (command.commands.some(child => child.name() === argv[0] || child.aliases().includes(argv[0])))
+  command.parseOptions = (argv) => {
+    if (command.commands.some((child) => child.name() === argv[0] || child.aliases().includes(argv[0])))
       return parse(argv);
-    if (helpAsFlag && argv.some(token => token === "--help" || token === "-h"))
-      command.help();
+    if (helpAsFlag && argv.some((token) => token === "--help" || token === "-h")) command.help();
     const boundary = argv.indexOf("--");
     const options = boundary < 0 ? argv : argv.slice(0, boundary);
-    const requiredFlags = new Set(command.options.filter(option => option.required)
-      .flatMap(({ short, long }) => [short, long]));
+    const requiredFlags = new Set(
+      command.options.filter((option) => option.required).flatMap(({ short, long }) => [short, long]),
+    );
     for (const [index, flag] of options.entries()) {
       const value = argv[index + 1];
       if (!requiredFlags.has(flag) || !value || value.length === 1 || !value.startsWith("-")) continue;
@@ -85,9 +90,9 @@ To specify an option argument starting with a dash use '${flag}=-XYZ'.`,
 // as flags. Commander still validates argument counts and binds each operand.
 export function preserveLeadingOperands(command: Command, count: number): Command {
   const parse = command.parseOptions.bind(command);
-  command.parseOptions = argv => {
+  command.parseOptions = (argv) => {
     const prefix = argv.slice(0, count);
-    if (prefix.some(token => token === "--help" || token === "-h")) command.help();
+    if (prefix.some((token) => token === "--help" || token === "-h")) command.help();
     const parsed = parse(argv.slice(count));
     return { operands: [...prefix, ...parsed.operands], unknown: parsed.unknown };
   };

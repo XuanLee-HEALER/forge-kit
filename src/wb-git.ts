@@ -34,42 +34,29 @@ export function collectGitFacts(
   workbenchRoot: string,
   opts?: { withPrs?: boolean; onlyRepo?: string; includeUnregistered?: boolean },
 ): { at: string; repos: RepoGitFact[] } {
-  const canonicalRoot = existsSync(workbenchRoot)
-    ? realpathSync(workbenchRoot)
-    : workbenchRoot;
+  const canonicalRoot = existsSync(workbenchRoot) ? realpathSync(workbenchRoot) : workbenchRoot;
   const cfg = loadWorkbenchConfig(canonicalRoot);
   const discovered = listWorkbenchRepos(canonicalRoot);
   // Strict scope: when `repos` is empty, only inspect discovered repos if explicitly opted in.
   const repoNames = opts?.includeUnregistered
-    ? [...new Set([...cfg.repos, ...discovered])].filter((r) =>
-        existsSync(join(canonicalRoot, r, ".git")),
-      )
+    ? [...new Set([...cfg.repos, ...discovered])].filter((r) => existsSync(join(canonicalRoot, r, ".git")))
     : cfg.repos.filter((r) => existsSync(join(canonicalRoot, r, ".git")));
 
-  const targets = opts?.onlyRepo
-    ? repoNames.filter((r) => r === opts.onlyRepo)
-    : repoNames;
+  const targets = opts?.onlyRepo ? repoNames.filter((r) => r === opts.onlyRepo) : repoNames;
 
   const out: RepoGitFact[] = [];
   for (const name of targets) {
     const repoPath = join(canonicalRoot, name);
-    const sym = runGit(repoPath, [
-      "symbolic-ref",
-      "--short",
-      "refs/remotes/origin/HEAD",
-    ]);
+    const sym = runGit(repoPath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
     const symRef = sym.code === 0 ? sym.stdout.replace(/\r?\n$/, "") : "";
-    const headRef =
-      symRef
-        ? symRef
-        : runGit(repoPath, ["rev-parse", "--verify", "refs/remotes/origin/main"]).code === 0
-          ? "origin/main"
-          : runGit(repoPath, ["rev-parse", "--verify", "refs/heads/main"]).code === 0
-            ? "main"
-            : "master";
-    const defaultBranch = headRef.includes("/")
-      ? headRef.split("/").slice(1).join("/")
-      : headRef;
+    const headRef = symRef
+      ? symRef
+      : runGit(repoPath, ["rev-parse", "--verify", "refs/remotes/origin/main"]).code === 0
+        ? "origin/main"
+        : runGit(repoPath, ["rev-parse", "--verify", "refs/heads/main"]).code === 0
+          ? "main"
+          : "master";
+    const defaultBranch = headRef.includes("/") ? headRef.split("/").slice(1).join("/") : headRef;
     const me = runGit(repoPath, ["config", "user.email"]).stdout.trim();
 
     const dirtyRaw = runGit(repoPath, ["status", "--porcelain"]).stdout.trim();
@@ -102,20 +89,15 @@ export function collectGitFacts(
 
     const mainWt = wts[0];
     const extraWts = wts.slice(1);
-    const busyBranches = new Set(
-      wts.map((w) => w.branch).filter((b): b is string => Boolean(b)),
+    const busyBranches = new Set(wts.map((w) => w.branch).filter((b): b is string => Boolean(b)));
+    const keep = new Set(
+      [defaultBranch, "HEAD", ...cfg.guard.protected_branches, ...cfg.guard.allow_protected_ff].map(
+        (branch) => branch.replace(/^refs\/heads\//, ""),
+      ),
     );
-    const keep = new Set([defaultBranch, "HEAD", ...cfg.guard.protected_branches, ...cfg.guard.allow_protected_ff].map(branch => branch.replace(/^refs\/heads\//, "")));
-    const fmt =
-      "--format=%(refname:short)|%(authoremail:trim)|%(committerdate:short)|%(objectname)";
+    const fmt = "--format=%(refname:short)|%(authoremail:trim)|%(committerdate:short)|%(objectname)";
 
-    const localRaw = runGit(repoPath, [
-      "for-each-ref",
-      "--merged",
-      headRef,
-      fmt,
-      "refs/heads",
-    ]).stdout;
+    const localRaw = runGit(repoPath, ["for-each-ref", "--merged", headRef, fmt, "refs/heads"]).stdout;
     const mergedLocal = localRaw
       .split("\n")
       .filter(Boolean)
@@ -221,14 +203,10 @@ export function printGitFacts(facts: { repos: RepoGitFact[] }): void {
       `${r.repo} [${r.branch ?? "detached"}]  ${bits.join(", ") || "clean (no dirty files, no sweep candidates)"}`,
     );
     for (const w of r.worktrees) {
-      console.log(
-        `  wt  ${w.relPath}  (${w.branch ?? "detached"})${w.prunable ? "  [prunable]" : ""}`,
-      );
+      console.log(`  wt  ${w.relPath}  (${w.branch ?? "detached"})${w.prunable ? "  [prunable]" : ""}`);
     }
     for (const b of r.mergedLocal) {
-      console.log(
-        `  merged local  ${b.branch}  ${b.date}${b.inWorktree ? "  [in worktree]" : ""}`,
-      );
+      console.log(`  merged local  ${b.branch}  ${b.date}${b.inWorktree ? "  [in worktree]" : ""}`);
     }
     for (const b of r.mergedRemote) {
       console.log(`  merged remote ${b.branch}  ${b.date}`);
@@ -248,18 +226,22 @@ function loadProtectedOpenTaskRefs(workbenchRoot: string): {
   const ledgerPath = join(workbenchRoot, ".workbench", "ledger", "ledger.sqlite");
   if (!existsSync(ledgerPath)) return { branches, worktrees };
   const { Ledger } = require("./ledger/store") as typeof import("./ledger/store");
-  const ledger = new Ledger(workbenchRoot, {readonly: true});
+  const ledger = new Ledger(workbenchRoot, { readonly: true });
   try {
     if (ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runbooks'").get()) {
       // Preserve exact branch destinations recorded by existing and historical executors.
-      const registered = ledger.db.query<{repo:string; ref:string}, []>(
-        `SELECT DISTINCT json_extract(action.value,'$.repo') AS repo, json_extract(action.value,'$.ref') AS ref
+      const registered = ledger.db
+        .query<{ repo: string; ref: string }, []>(
+          `SELECT DISTINCT json_extract(action.value,'$.repo') AS repo, json_extract(action.value,'$.ref') AS ref
          FROM runbooks, json_each(actions_json,'$.exact.actions') AS action
-         WHERE json_extract(action.value,'$.remote')='origin' AND json_extract(action.value,'$.ref') LIKE 'refs/heads/%'`
-      ).all();
-      for (const {repo,ref} of registered) branches.add(repo + ":" + ref.slice("refs/heads/".length));
+         WHERE json_extract(action.value,'$.remote')='origin' AND json_extract(action.value,'$.ref') LIKE 'refs/heads/%'`,
+        )
+        .all();
+      for (const { repo, ref } of registered) branches.add(repo + ":" + ref.slice("refs/heads/".length));
     }
-    for (const task of ledger.db.query<{ task_id: string }, []>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')").all()) {
+    for (const task of ledger.db
+      .query<{ task_id: string }, []>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')")
+      .all()) {
       for (const r of ledger.getTaskRepos(task.task_id)) {
         branches.add(`${r.repo}:${r.branch}`);
         if (r.worktree && existsSync(r.worktree)) {
@@ -292,12 +274,14 @@ export function sweepMergedBranches(
   skippedOpenTasks: string[];
   skippedFetchFailed: string[];
 } {
-  const canonicalRoot = existsSync(workbenchRoot)
-    ? realpathSync(workbenchRoot)
-    : workbenchRoot;
+  const canonicalRoot = existsSync(workbenchRoot) ? realpathSync(workbenchRoot) : workbenchRoot;
   const cfg = loadWorkbenchConfig(canonicalRoot);
   const keepRe = new RegExp(opts.keepPattern || DEFAULT_KEEP_RE);
-  const protectedBranches = new Set([...cfg.guard.protected_branches, ...cfg.guard.allow_protected_ff].map(branch => branch.replace(/^refs\/heads\//, "")));
+  const protectedBranches = new Set(
+    [...cfg.guard.protected_branches, ...cfg.guard.allow_protected_ff].map((branch) =>
+      branch.replace(/^refs\/heads\//, ""),
+    ),
+  );
   const sweepLog = join(canonicalRoot, ".workbench", "sweep-log.jsonl");
   const openProtected = loadProtectedOpenTaskRefs(canonicalRoot);
 
@@ -341,7 +325,9 @@ export function sweepMergedBranches(
       const key = `${r.repo}:${wt.branch}`;
       if (openProtected.branches.has(key) || openProtected.worktrees.has(wt.path)) {
         skippedOpenTasks.push(key);
-        console.log(`${r.repo}: worktree ${wt.relPath} (${wt.branch}) protected by active task ledger, skipped`);
+        console.log(
+          `${r.repo}: worktree ${wt.relPath} (${wt.branch}) protected by active task ledger, skipped`,
+        );
         continue;
       }
       const dirty = runGit(wt.path, ["status", "--porcelain"]).stdout.trim();
@@ -389,9 +375,7 @@ export function sweepMergedBranches(
       return keepRe.test(branch) || protectedBranches.has(branch) || openPrHeads.has(branch);
     };
 
-    const local = r.mergedLocal
-      .filter((b) => !b.inWorktree && !isProtected(b.branch))
-      .map((b) => b.branch);
+    const local = r.mergedLocal.filter((b) => !b.inWorktree && !isProtected(b.branch)).map((b) => b.branch);
     const held = new Set(r.mergedLocal.filter((b) => b.inWorktree).map((b) => b.branch));
 
     let remote: Array<{ branch: string; sha: string }> = [];
@@ -421,10 +405,7 @@ export function sweepMergedBranches(
         runGit(repoPath, ["rev-parse", "--verify", `origin/${r.defaultBranch}`]).code === 0
           ? `origin/${r.defaultBranch}`
           : r.defaultBranch;
-      if (
-        res.code !== 0 &&
-        runGit(repoPath, ["merge-base", "--is-ancestor", sha, headRef]).code === 0
-      ) {
+      if (res.code !== 0 && runGit(repoPath, ["merge-base", "--is-ancestor", sha, headRef]).code === 0) {
         res = runGit(repoPath, ["branch", "-D", b]);
       }
       logEntry({ repo: r.repo, kind: "local", branch: b, sha, deleted: res.code === 0 });
@@ -435,12 +416,7 @@ export function sweepMergedBranches(
       // Lease uses the EXACT SHA verified as merged during planning (never re-read before delete!).
       const res = runGit(
         repoPath,
-        [
-          "push",
-          "origin",
-          `--force-with-lease=refs/heads/${b.branch}:${b.sha}`,
-          `:refs/heads/${b.branch}`,
-        ],
+        ["push", "origin", `--force-with-lease=refs/heads/${b.branch}:${b.sha}`, `:refs/heads/${b.branch}`],
         60_000,
       );
       logEntry({
@@ -455,7 +431,9 @@ export function sweepMergedBranches(
   }
 
   if (!opts.apply) {
-    console.log("Dry-run plan only. Pass --apply to delete; deletions are logged to .workbench/sweep-log.jsonl.");
+    console.log(
+      "Dry-run plan only. Pass --apply to delete; deletions are logged to .workbench/sweep-log.jsonl.",
+    );
   }
   return {
     deletedLocal,
@@ -467,7 +445,10 @@ export function sweepMergedBranches(
   };
 }
 
-export function showGitStatus(root: string, values: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean }) {
+export function showGitStatus(
+  root: string,
+  values: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean },
+) {
   const facts = collectGitFacts(root, {
     withPrs: Boolean(values.prs),
     onlyRepo: values.repo,

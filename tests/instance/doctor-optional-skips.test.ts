@@ -25,16 +25,25 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
     const extensions = {
       actions: {
         check: { purpose: "verify", argv: ["bun", "-e", "console.log('checked')"] },
-        observe: { purpose: "observe", argv: ["bun", "-e", "console.log('{\"status\":\"ok\"}')"] },
+        observe: { purpose: "observe", argv: ["bun", "-e", 'console.log(\'{"status":"ok"}\')'] },
       },
       stages: { check: { action: "check" }, build: { action: "check" } },
-      verification: { repos: { library: { stages: ["check", "build"] }, application: { stages: ["check"] } } },
+      verification: {
+        repos: { library: { stages: ["check", "build"] }, application: { stages: ["check"] } },
+      },
       runtime: { status: { action: "observe", read_only_guarantee: "unverified" } },
     };
     function save(optionalSkips?: unknown) {
-      s.privateFile(configPath, stringify({ ...config, extensions: {
-        ...extensions, ...(optionalSkips === undefined ? {} : { optional_skips: optionalSkips }),
-      } }));
+      s.privateFile(
+        configPath,
+        stringify({
+          ...config,
+          extensions: {
+            ...extensions,
+            ...(optionalSkips === undefined ? {} : { optional_skips: optionalSkips }),
+          },
+        }),
+      );
     }
     function doctor(code = 0): Report {
       const result = s.run([s.forge, "doctor", ".", "--json"]);
@@ -49,24 +58,33 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
     save();
     const baseline = doctor();
     const baselineText = human();
-    expect(baseline.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ check: "verification", message: expect.stringContaining("unconfigured") }),
-      expect.objectContaining({ check: "runtime", message: expect.stringContaining("unverified") }),
-    ]));
-    expect(baseline.extension_hints.filter(hint => hint.extension === "failure_parser").map(hint => hint.scope))
-      .toEqual(["library:check", "library:build", "application:check"]);
+    expect(baseline.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ check: "verification", message: expect.stringContaining("unconfigured") }),
+        expect.objectContaining({ check: "runtime", message: expect.stringContaining("unverified") }),
+      ]),
+    );
+    expect(
+      baseline.extension_hints
+        .filter((hint) => hint.extension === "failure_parser")
+        .map((hint) => hint.scope),
+    ).toEqual(["library:check", "library:build", "application:check"]);
     for (const extension of optional) {
-      expect(baseline.extension_hints.some(hint => hint.extension === extension)).toBe(true);
-      expect(baselineText.some(line => line.includes(`forge instance contract ${extension}`))).toBe(true);
+      expect(baseline.extension_hints.some((hint) => hint.extension === extension)).toBe(true);
+      expect(baselineText.some((line) => line.includes(`forge instance contract ${extension}`))).toBe(true);
       save([extension]);
       expect(doctor()).toEqual({
-        ...baseline, extension_hints: baseline.extension_hints.filter(hint => hint.extension !== extension),
+        ...baseline,
+        extension_hints: baseline.extension_hints.filter((hint) => hint.extension !== extension),
       });
-      expect(human()).toEqual(baselineText.filter(line => !line.includes(`forge instance contract ${extension}`)));
+      expect(human()).toEqual(
+        baselineText.filter((line) => !line.includes(`forge instance contract ${extension}`)),
+      );
     }
     save(optional);
     expect(doctor()).toEqual({
-      ...baseline, extension_hints: baseline.extension_hints.filter(hint => hint.extension === "verification"),
+      ...baseline,
+      extension_hints: baseline.extension_hints.filter((hint) => hint.extension === "verification"),
     });
     const runtime = JSON.parse(s.ok([s.forge, "rt", "status", "--env", "fixture", "--json"]));
     expect(runtime).toMatchObject({ ok: true, data: { status: "ok" } });
@@ -78,9 +96,13 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
 
     extensions.runtime.status.action = "unregistered-action";
     save(optional);
-    expect(doctor(1).issues).toContainEqual(expect.objectContaining({
-      level: "error", check: "configuration", message: expect.stringContaining("extensions.runtime.status.action"),
-    }));
+    expect(doctor(1).issues).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        check: "configuration",
+        message: expect.stringContaining("extensions.runtime.status.action"),
+      }),
+    );
     extensions.runtime.status.action = "observe";
 
     for (const [value, detail] of [
@@ -91,8 +113,12 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
       [["verification"], /verification/],
     ] as const) {
       save(value);
-      const diagnostic = doctor(1).issues.find(issue => issue.level === "error" && issue.check === "configuration" &&
-        issue.message.includes("extensions.optional_skips"));
+      const diagnostic = doctor(1).issues.find(
+        (issue) =>
+          issue.level === "error" &&
+          issue.check === "configuration" &&
+          issue.message.includes("extensions.optional_skips"),
+      );
       expect(diagnostic?.message ?? "").toMatch(detail);
     }
 

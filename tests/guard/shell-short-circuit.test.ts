@@ -21,8 +21,8 @@ for (const [name, conditional] of cases) {
       expect(actual).toBe("fixture-middle");
 
       const inherited = inspectShell(command, s.work)
-        .filter(call => call.prefix.bin === "echo")
-        .flatMap(call => call.inheritedDbSettings);
+        .filter((call) => call.prefix.bin === "echo")
+        .flatMap((call) => call.inheritedDbSettings);
       expect(inherited).toContain("PGHOST=" + actual);
     } finally {
       s.cleanup();

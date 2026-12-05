@@ -1,6 +1,22 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, type Stats } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  type Stats,
+} from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { byPath, hasRepositoryMarker, inspectScanPath, relativeApplyPath, scanExcluded, type ApplyRepo } from "./catalog";
+import {
+  byPath,
+  hasRepositoryMarker,
+  inspectScanPath,
+  relativeApplyPath,
+  scanExcluded,
+  type ApplyRepo,
+} from "./catalog";
 
 const maxFocusDepth = 4;
 const maxFocusPaths = 400;
@@ -9,24 +25,36 @@ const maxEntries = 3000;
 const maxManifestBytes = 256 * 1024;
 
 type EntryType = "directory" | "file" | "symlink";
-type TreeEntry = { path: string; type: EntryType; direct_files?: number; recursive_files?: number; counts_complete?: boolean };
+type TreeEntry = {
+  path: string;
+  type: EntryType;
+  direct_files?: number;
+  recursive_files?: number;
+  counts_complete?: boolean;
+};
 type DirectoryCounts = { direct_files: number; recursive_files: number; counts_complete: boolean };
 type Directory = { path: string; absolute: string; stat: Stats };
 type Inspection = { absolute: string; stat: Stats; type: EntryType };
 
-export const childPath = (dir: string, name: string) => dir === "." ? name : dir + "/" + name;
-export const pathIsIn = (parent: string, path: string) => parent === "." || parent === path || path.startsWith(parent + "/");
+export const childPath = (dir: string, name: string) => (dir === "." ? name : dir + "/" + name);
+export const pathIsIn = (parent: string, path: string) =>
+  parent === "." || parent === path || path.startsWith(parent + "/");
 
 export function readApplyManifest(repo: Pick<ApplyRepo, "dir" | "boundaries">, path: string) {
   const present = inspectScanPath(repo, path);
   if (!present.stat?.isFile() || !(present.stat.mode & 0o444) || present.stat.size > maxManifestBytes)
-    throw Error("Manifest is inaccessible or exceeds the read limit.");
+    throw new Error("Manifest is inaccessible or exceeds the read limit.");
   const fd = openSync(present.path, constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY);
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || !(opened.mode & 0o444) || opened.dev !== present.stat.dev ||
-        opened.ino !== present.stat.ino || opened.size > maxManifestBytes)
-      throw Error("Manifest changed before it could be read.");
+    if (
+      !opened.isFile() ||
+      !(opened.mode & 0o444) ||
+      opened.dev !== present.stat.dev ||
+      opened.ino !== present.stat.ino ||
+      opened.size > maxManifestBytes
+    )
+      throw new Error("Manifest changed before it could be read.");
     const contents = Buffer.allocUnsafe(maxManifestBytes + 1);
     let length = 0;
     while (length < contents.length) {
@@ -35,7 +63,7 @@ export function readApplyManifest(repo: Pick<ApplyRepo, "dir" | "boundaries">, p
       length += copied;
     }
     if (length > maxManifestBytes || fstatSync(fd).size > maxManifestBytes)
-      throw Error("Manifest grew beyond the read limit.");
+      throw new Error("Manifest grew beyond the read limit.");
     return contents.toString("utf8", 0, length);
   } finally {
     closeSync(fd);
@@ -57,16 +85,25 @@ function inspectChild(absolute: string, boundaries: ReadonlySet<string>): Inspec
 }
 
 function listDirectory({ absolute, stat }: Directory) {
-  if (!(stat.mode & 0o444) || !(stat.mode & 0o111)) throw Error("Directory is inaccessible.");
-  return readdirSync(absolute).filter(name => {
-    if (scanExcluded(name)) return false;
-    try { return relativeApplyPath(name) === name; }
-    catch { return false; }
-  }).sort(byPath);
+  if (!(stat.mode & 0o444) || !(stat.mode & 0o111)) throw new Error("Directory is inaccessible.");
+  return readdirSync(absolute)
+    .filter((name) => {
+      if (scanExcluded(name)) return false;
+      try {
+        return relativeApplyPath(name) === name;
+      } catch {
+        return false;
+      }
+    })
+    .sort(byPath);
 }
 
-export function inventoryApplyRepo(repo: ApplyRepo, rootFiles: ReadonlySet<string>, warnings: string[],
-  detailed: boolean) {
+export function inventoryApplyRepo(
+  repo: ApplyRepo,
+  rootFiles: ReadonlySet<string>,
+  warnings: string[],
+  detailed: boolean,
+) {
   const files = new Set<string>();
   const symlinks = new Set<string>();
   const unreadableFiles = new Set<string>();
@@ -91,7 +128,7 @@ export function inventoryApplyRepo(repo: ApplyRepo, rootFiles: ReadonlySet<strin
       const item = inspectChild(join(parent.absolute, name), boundaries);
       if (!item) return;
       if (item.type === "directory") {
-        if ((item.stat.mode & 0o111) && hasRepositoryMarker(item.absolute, true)) {
+        if (item.stat.mode & 0o111 && hasRepositoryMarker(item.absolute, true)) {
           boundaries.add(item.absolute);
           return;
         }
@@ -100,8 +137,7 @@ export function inventoryApplyRepo(repo: ApplyRepo, rootFiles: ReadonlySet<strin
       } else if (item.type === "file") {
         files.add(path);
         if (!(item.stat.mode & 0o444)) unreadableFiles.add(path);
-      }
-      else symlinks.add(path);
+      } else symlinks.add(path);
     } catch {
       markIncomplete(parent.path);
       if (detailed) warnings.push("Could not inspect path: " + JSON.stringify(path));
@@ -119,8 +155,12 @@ export function inventoryApplyRepo(repo: ApplyRepo, rootFiles: ReadonlySet<strin
       if (dir.path === ".") {
         // Reserve these probes using names from the listing so that an insensitive
         // filesystem cannot report one manifest under several alternate names.
-        const ordinary = found.filter(name => name !== "src" && !rootFiles.has(name));
-        found = [...found.filter(name => name === "src"), ...found.filter(name => rootFiles.has(name)), ...ordinary];
+        const ordinary = found.filter((name) => name !== "src" && !rootFiles.has(name));
+        found = [
+          ...found.filter((name) => name === "src"),
+          ...found.filter((name) => rootFiles.has(name)),
+          ...ordinary,
+        ];
       }
       const attempted = found.slice(0, Math.min(maxEntries, maxEntries - inspected));
       if (attempted.length < found.length) markIncomplete(dir.path);
@@ -147,15 +187,19 @@ export function inventoryApplyRepo(repo: ApplyRepo, rootFiles: ReadonlySet<strin
 }
 
 export function skeletonApplyTree(
-  inventory: ReturnType<typeof inventoryApplyRepo>, rootFiles: ReadonlySet<string>, warnings: string[],
+  inventory: ReturnType<typeof inventoryApplyRepo>,
+  rootFiles: ReadonlySet<string>,
+  warnings: string[],
 ) {
-  const entries = [...inventory.dirs].filter(path => path !== "." && path.split("/").length <= 2)
-    .map(path => ({ path, type: "directory" as const, ...inventory.counts.get(path)! }));
-  const rootEntries = [...inventory.files].filter(path => rootFiles.has(path))
-    .map(path => ({ path, type: "file" as const }));
+  const entries = [...inventory.dirs]
+    .filter((path) => path !== "." && path.split("/").length <= 2)
+    .map((path) => ({ path, type: "directory" as const, ...inventory.counts.get(path)! }));
+  const rootEntries = [...inventory.files]
+    .filter((path) => rootFiles.has(path))
+    .map((path) => ({ path, type: "file" as const }));
   const candidates: TreeEntry[] = [...rootEntries, ...entries].sort((a, b) => {
-    const priority = (entry: TreeEntry) => entry.path === "src" ? 0 : rootFiles.has(entry.path) ? 1 :
-      entry.path.includes("/") ? 3 : 2;
+    const priority = (entry: TreeEntry) =>
+      entry.path === "src" ? 0 : rootFiles.has(entry.path) ? 1 : entry.path.includes("/") ? 3 : 2;
     return priority(a) - priority(b) || byPath(a.path, b.path);
   });
   const capped = candidates.length > maxSkeletonPaths;
@@ -166,8 +210,13 @@ export function skeletonApplyTree(
   };
 }
 
-export function focusApplyTree(repo: ApplyRepo, focus: string[], boundaries: Set<string>, metadata: ReadonlySet<string>,
-  warnings: string[]) {
+export function focusApplyTree(
+  repo: ApplyRepo,
+  focus: string[],
+  boundaries: Set<string>,
+  metadata: ReadonlySet<string>,
+  warnings: string[],
+) {
   const entries = new Map<string, TreeEntry>();
   const visited = new Map<string, number>();
   const files = new Set<string>();
@@ -211,7 +260,11 @@ export function focusApplyTree(repo: ApplyRepo, focus: string[], boundaries: Set
         try {
           const next = inspectChild(join(item.absolute, name), boundaries);
           if (!next) continue;
-          if (next.type === "directory" && (next.stat.mode & 0o111) && hasRepositoryMarker(next.absolute, true)) {
+          if (
+            next.type === "directory" &&
+            next.stat.mode & 0o111 &&
+            hasRepositoryMarker(next.absolute, true)
+          ) {
             boundaries.add(next.absolute);
             continue;
           }
@@ -254,8 +307,10 @@ export function focusApplyTree(repo: ApplyRepo, focus: string[], boundaries: Set
         parent = dirname(parent);
       }
       const type = selected.stat && entryType(selected.stat);
-      if (selected.stat && type) visit(path, { absolute: selected.path, stat: selected.stat, type }, maxFocusDepth);
-      else if (!selected.stat) warnings.push("Focus path is absent from the worktree: " + JSON.stringify(path));
+      if (selected.stat && type)
+        visit(path, { absolute: selected.path, stat: selected.stat, type }, maxFocusDepth);
+      else if (!selected.stat)
+        warnings.push("Focus path is absent from the worktree: " + JSON.stringify(path));
     } catch {
       warnings.push("Could not inspect focus path.");
       truncated = true;
@@ -265,21 +320,29 @@ export function focusApplyTree(repo: ApplyRepo, focus: string[], boundaries: Set
   let probes = 0;
   let metadataLimited = false;
   probe: for (const path of ancestors) {
-    if (probes >= maxEntries) { metadataLimited = true; break; }
+    if (probes >= maxEntries) {
+      metadataLimited = true;
+      break;
+    }
     probes++;
     try {
       const item = inspectScanPath(repo, path);
-      if (item.inaccessible) throw Error();
+      if (item.inaccessible) throw new Error();
       if (!item.stat?.isDirectory()) continue;
       const names = listDirectory({ path, absolute: item.path, stat: item.stat });
       for (const name of names) {
         if (!metadata.has(name)) continue;
-        if (probes >= maxEntries) { metadataLimited = true; break probe; }
+        if (probes >= maxEntries) {
+          metadataLimited = true;
+          break probe;
+        }
         probes++;
         try {
           const entry = inspectChild(join(item.path, name), boundaries);
           if (entry && entry.type !== "directory") observe(entry);
-        } catch { warnings.push("Could not inspect focus metadata: " + JSON.stringify(childPath(path, name))); }
+        } catch {
+          warnings.push("Could not inspect focus metadata: " + JSON.stringify(childPath(path, name)));
+        }
       }
     } catch {
       warnings.push("Could not inspect focus ancestor metadata: " + JSON.stringify(path));
@@ -287,10 +350,14 @@ export function focusApplyTree(repo: ApplyRepo, focus: string[], boundaries: Set
   }
   if (metadataLimited) warnings.push("Focus metadata checks reached the scan limit.");
   if (entries.size > maxFocusPaths) truncated = true;
-  if (truncated) warnings.push("Directory skeleton was truncated at the scan depth, entry, or permissions limit.");
+  if (truncated)
+    warnings.push("Directory skeleton was truncated at the scan depth, entry, or permissions limit.");
   return {
     tree: [...entries.values()].sort((a, b) => byPath(a.path, b.path)).slice(0, maxFocusPaths),
     tree_truncated: truncated,
-    files, dirs, symlinks, unreadableFiles,
+    files,
+    dirs,
+    symlinks,
+    unreadableFiles,
   };
 }

@@ -10,9 +10,15 @@ const contracts = {
     repos:
       ".": {environment: worktree, stages: [check]}
     timeout_ms: 120000`,
-    io_protocol: "Run argv followed by stage options in cwd. Full verification supplies FORGE_VERIFY_CHECKOUT, FORGE_VERIFY_HEAD, FORGE_VERIFY_ENVIRONMENT and FORGE_ACTIVE_STAGE. Exit 0 passes. stdout and stderr form the redacted verification log. The default timeout is 120000 ms. Fingerprinting uses at most 4 MiB.",
-    invariants: "Stages run in order against the selected revision. Policy binds the executable, recognized interpreter entry point and declared inputs relative to cwd. Declare other scripts, configuration and dependency locks in inputs.",
-    verify_steps: ["forge doctor .", "forge instance show stage check --json", "forge verify --task <task-id> --repo . --mode all"],
+    io_protocol:
+      "Run argv followed by stage options in cwd. Full verification supplies FORGE_VERIFY_CHECKOUT, FORGE_VERIFY_HEAD, FORGE_VERIFY_ENVIRONMENT and FORGE_ACTIVE_STAGE. Exit 0 passes. stdout and stderr form the redacted verification log. The default timeout is 120000 ms. Fingerprinting uses at most 4 MiB.",
+    invariants:
+      "Stages run in order against the selected revision. Policy binds the executable, recognized interpreter entry point and declared inputs relative to cwd. Declare other scripts, configuration and dependency locks in inputs.",
+    verify_steps: [
+      "forge doctor .",
+      "forge instance show stage check --json",
+      "forge verify --task <task-id> --repo . --mode all",
+    ],
   },
   failure_parser: {
     yaml_example: `extensions:
@@ -22,9 +28,15 @@ const contracts = {
   stages:
     check: {action: check, failure_parser: parseFailures}
   verification: {stages: [check]}`,
-    io_protocol: 'stdin receives the exact bytes of the complete redacted verification log. The parser environment supplies PATH=/usr/bin:/bin:/usr/sbin:/sbin, LC_ALL=C and FORGE_VERIFY_CHECKOUT. Credentials and fixture variables are not forwarded. stderr is discarded. FORGE_VERIFY_CHECKOUT identifies the original checkout path, also during replay. Exit 0 and write one UTF-8 JSON object on stdout, e.g. {"version":1,"failures":["check/missing-field"]}. Input and output limits are 4 MiB. Timeout is 5000 ms. The runner uses sandbox-exec on macOS (single-process parsers) or bubblewrap with user namespaces and seccomp on Linux x64/arm64. Missing sandbox support yields no fingerprint. Without a parser, the entire combined stdout/stderr log must be one such JSON object, with only optional JSON whitespace around it. For logs containing other output, bind a parser.',
-    invariants: "Parse deterministically, read-only and offline. Return every failure. Each identifier must be nonempty after trimming and free of truncation or redaction markers. Core hashes 1..4096 distinct identifiers with SHA256. Use direct argv with the parser executable or interpreter and script. Declare additional modules and configuration under inputs relative to cwd. Parser, interpreter script and declared inputs are policy-bound. Invalid output, sandbox failure, timeout or nonzero exit yields no fingerprint. On macOS, /usr/bin/python3 is an xcrun shim and fails in the read-only sandbox that forbids fork. Use bun or the direct path to a non-shim interpreter. Never invoke forge from a parser.",
-    verify_steps: ["forge doctor .", "forge verify --task <task-id> --repo . --mode all", "Replay the configured parser with the official log on stdin and the original FORGE_VERIFY_CHECKOUT; check its exit status, complete stdout JSON and size. Compare the failed stage receipt with the official log replay during waiver create."],
+    io_protocol:
+      'stdin receives the exact bytes of the complete redacted verification log. The parser environment supplies PATH=/usr/bin:/bin:/usr/sbin:/sbin, LC_ALL=C and FORGE_VERIFY_CHECKOUT. Credentials and fixture variables are not forwarded. stderr is discarded. FORGE_VERIFY_CHECKOUT identifies the original checkout path, also during replay. Exit 0 and write one UTF-8 JSON object on stdout, e.g. {"version":1,"failures":["check/missing-field"]}. Input and output limits are 4 MiB. Timeout is 5000 ms. The runner uses sandbox-exec on macOS (single-process parsers) or bubblewrap with user namespaces and seccomp on Linux x64/arm64. Missing sandbox support yields no fingerprint. Without a parser, the entire combined stdout/stderr log must be one such JSON object, with only optional JSON whitespace around it. For logs containing other output, bind a parser.',
+    invariants:
+      "Parse deterministically, read-only and offline. Return every failure. Each identifier must be nonempty after trimming and free of truncation or redaction markers. Core hashes 1..4096 distinct identifiers with SHA256. Use direct argv with the parser executable or interpreter and script. Declare additional modules and configuration under inputs relative to cwd. Parser, interpreter script and declared inputs are policy-bound. Invalid output, sandbox failure, timeout or nonzero exit yields no fingerprint. On macOS, /usr/bin/python3 is an xcrun shim and fails in the read-only sandbox that forbids fork. Use bun or the direct path to a non-shim interpreter. Never invoke forge from a parser.",
+    verify_steps: [
+      "forge doctor .",
+      "forge verify --task <task-id> --repo . --mode all",
+      "Replay the configured parser with the official log on stdin and the original FORGE_VERIFY_CHECKOUT; check its exit status, complete stdout JSON and size. Compare the failed stage receipt with the official log replay during waiver create.",
+    ],
   },
   review: {
     yaml_example: `extensions:
@@ -32,9 +44,16 @@ const contracts = {
     required_roles: {full: [business, quality], targeted: [quality]}
     role_triggers:
       - {role: comments, globs: ["docs/**"]}`,
-    io_protocol: "Input is task depth and files changed from base to candidate. forge ledger readiness --json returns bindings[].required_review_roles and missing evidence. A readiness gap exits 1. This policy runs no action and has no process timeout or byte budget.",
-    invariants: "Roles from depth and matching path triggers accumulate. Reports bind a role and an actual base/head range in the current freeze cycle.",
-    verify_steps: ["forge doctor .", "forge instance show review default --json", "Freeze the specification with forge ledger freeze <task-id> before readiness can report bindings[].required_review_roles.", "forge ledger readiness <task-id> --repo . --json"],
+    io_protocol:
+      "Input is task depth and files changed from base to candidate. forge ledger readiness --json returns bindings[].required_review_roles and missing evidence. A readiness gap exits 1. This policy runs no action and has no process timeout or byte budget.",
+    invariants:
+      "Roles from depth and matching path triggers accumulate. Reports bind a role and an actual base/head range in the current freeze cycle.",
+    verify_steps: [
+      "forge doctor .",
+      "forge instance show review default --json",
+      "Freeze the specification with forge ledger freeze <task-id> before readiness can report bindings[].required_review_roles.",
+      "forge ledger readiness <task-id> --repo . --json",
+    ],
   },
   runtime: {
     yaml_example: `extensions:
@@ -42,8 +61,10 @@ const contracts = {
     readStatus: {purpose: observe, cwd: ".", argv: [bun, scripts/status.ts]}
   runtime:
     status: {action: readStatus, read_only_guarantee: ro-credential, timeout_ms: 15000, max_bytes: 32768, max_lines: 200}`,
-    io_protocol: "Read FORGE_RT_PRIMITIVE and the applicable FORGE_RT_* selectors (see forge rt --help). Write text or JSON to stdout and diagnostics to stderr. Exit 0 for success. Shared capture defaults to 32768 bytes and 200 lines in 15000 ms. Maxima are 131072 bytes, 1000 lines and 60000 ms.",
-    invariants: "Bind observe actions for status, logs, metrics and query. Use read-only credentials, endpoints or fixed read-only commands. The adapter and deployment enforce the declared guarantee. Runtime bindings do not use verification input locks.",
+    io_protocol:
+      "Read FORGE_RT_PRIMITIVE and the applicable FORGE_RT_* selectors (see forge rt --help). Write text or JSON to stdout and diagnostics to stderr. Exit 0 for success. Shared capture defaults to 32768 bytes and 200 lines in 15000 ms. Maxima are 131072 bytes, 1000 lines and 60000 ms.",
+    invariants:
+      "Bind observe actions for status, logs, metrics and query. Use read-only credentials, endpoints or fixed read-only commands. The adapter and deployment enforce the declared guarantee. Runtime bindings do not use verification input locks.",
     verify_steps: ["forge doctor .", "forge rt list --json", "forge rt status --json"],
   },
   delivery: {
@@ -54,18 +75,30 @@ const contracts = {
   stages:
     rollout: {action: submit, observe: observe}
   delivery: {endpoint: rollout, stages: [ship, rollout]}`,
-    io_protocol: 'Both actions receive FORGE_ACTION_ID, FORGE_ENDPOINT, FORGE_ACTIVE_STAGE and FORGE_APPROVED_HEADS (JSON array of {repo,head}). Exit 0 for success. The observer writes one JSON object with state (absent, pending, completed or failed), action_id, endpoint and versions. The execution timeout is 60000 ms.',
-    invariants: "Declare inputs relative to each action cwd and lock the stage when registering delivery. Use a distinct read-only observer. Completion requires the approved action, endpoint and versions to match the observed target.",
-    verify_steps: ["forge doctor .", "forge instance show stage rollout --json", "forge ledger readiness <task-id> --json"],
+    io_protocol:
+      "Both actions receive FORGE_ACTION_ID, FORGE_ENDPOINT, FORGE_ACTIVE_STAGE and FORGE_APPROVED_HEADS (JSON array of {repo,head}). Exit 0 for success. The observer writes one JSON object with state (absent, pending, completed or failed), action_id, endpoint and versions. The execution timeout is 60000 ms.",
+    invariants:
+      "Declare inputs relative to each action cwd and lock the stage when registering delivery. Use a distinct read-only observer. Completion requires the approved action, endpoint and versions to match the observed target.",
+    verify_steps: [
+      "forge doctor .",
+      "forge instance show stage rollout --json",
+      "forge ledger readiness <task-id> --json",
+    ],
   },
   skill_addenda: {
     yaml_example: `extensions:
   skills:
     ship: {append: .workbench/private-skills/ship-notes.md}
     review: {prepend: .workbench/private-skills/review-notes.md}`,
-    io_protocol: "prepend and append read Markdown and linked relative resources. override selects a skill directory with SKILL.md. forge sync composes the projection. forge instance show skill <id> --json returns the installed body, source and path. This extension starts no subprocess.",
-    invariants: "Select one source mode per core skill. Keep sources outside managed discovery directories. The install manifest binds the projection and resources. Skill text supplies guidance and grants no command permissions.",
-    verify_steps: ["In an instance fixture, create the example sources and run forge sync .", "forge doctor .", "forge instance show skill ship --json"],
+    io_protocol:
+      "prepend and append read Markdown and linked relative resources. override selects a skill directory with SKILL.md. forge sync composes the projection. forge instance show skill <id> --json returns the installed body, source and path. This extension starts no subprocess.",
+    invariants:
+      "Select one source mode per core skill. Keep sources outside managed discovery directories. The install manifest binds the projection and resources. Skill text supplies guidance and grants no command permissions.",
+    verify_steps: [
+      "In an instance fixture, create the example sources and run forge sync .",
+      "forge doctor .",
+      "forge instance show skill ship --json",
+    ],
   },
 };
 
@@ -73,13 +106,18 @@ export type ExtensionKind = keyof typeof contracts;
 
 export function printInstanceContracts(kind: string | undefined, json: boolean) {
   if (kind !== undefined && !Object.hasOwn(contracts, kind))
-    throw Error("Unknown extension contract: " + kind + ". Available: " + Object.keys(contracts).join(", "));
+    throw new Error(
+      "Unknown extension contract: " + kind + ". Available: " + Object.keys(contracts).join(", "),
+    );
   const contract = kind === undefined ? undefined : contracts[kind as ExtensionKind];
   if (json) {
     console.log(JSON.stringify(contract ?? contracts, null, 2));
     return;
   }
-  for (const [name, entry] of Object.entries(contract && kind ? {[kind]: contract} : contracts)) {
-    console.log([name, entry.yaml_example, entry.io_protocol, entry.invariants, ...entry.verify_steps].join("\n") + "\n");
+  for (const [name, entry] of Object.entries(contract && kind ? { [kind]: contract } : contracts)) {
+    console.log(
+      [name, entry.yaml_example, entry.io_protocol, entry.invariants, ...entry.verify_steps].join("\n") +
+        "\n",
+    );
   }
 }

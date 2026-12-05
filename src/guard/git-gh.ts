@@ -5,20 +5,30 @@ import { proveTagRange, RangeError, readRangeOrigin } from "../git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../config";
 import {
-  extractGitSubcommand, getCanonicalGitCommonDir, gitPushTargets, requestsForcedPush, resolveGitDirFlags,
-  resolveGitPushTargets, resolveLocalCommit, unambiguousLocalTag,
+  extractGitSubcommand,
+  getCanonicalGitCommonDir,
+  gitPushTargets,
+  requestsForcedPush,
+  resolveGitDirFlags,
+  resolveGitPushTargets,
+  resolveLocalCommit,
+  unambiguousLocalTag,
 } from "../shared/git-cmd";
 import { inspectShell, originalShellCall, type ShellInvocation } from "../shared/shell-ast";
 import { shellWord } from "../shared/shell-words";
-import { loadApprovedRunbooksForSession, readTagRegistrations, type DeferredTagApproval } from "./runbook-state";
+import {
+  loadApprovedRunbooksForSession,
+  readTagRegistrations,
+  type DeferredTagApproval,
+} from "./runbook-state";
 
 export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: WorkbenchConfig): string | null {
   const commands = typeof cmd === "string" ? inspectShell(cmd, process.cwd()) : cmd;
-  for (const {prefix, words} of commands) {
+  for (const { prefix, words } of commands) {
     if (prefix.bin !== "git") continue;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git) continue;
-    if (words.some(word => word.value === git.subcmd && word.hasExpansion))
+    if (words.some((word) => word.value === git.subcmd && word.hasExpansion))
       return "物理保险丝：无法确定 Git 子命令。";
     // Shared worktree destructive operations
     if (cfg.guard.block_shared_worktree_ops) {
@@ -56,8 +66,10 @@ export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: Workb
 
     if (git.subcmd === "push" && requestsForcedPush(git.subArgs))
       return "物理保险丝：禁止强制推送或使用强制 refspec 覆盖远端历史。";
-    if (["push", "checkout", "add", "commit", "stash", "clean"].includes(git.subcmd) &&
-        words.some(word => word.hasExpansion && /[$`]/.test(word.value)))
+    if (
+      ["push", "checkout", "add", "commit", "stash", "clean"].includes(git.subcmd) &&
+      words.some((word) => word.hasExpansion && /[$`]/.test(word.value))
+    )
       return "物理保险丝：无法确定 Git 写入参数。";
   }
   return null;
@@ -72,47 +84,85 @@ const tagProofTimeout = "物理保险丝：标签范围证明超时，已拒绝�
 function standalonePush(invocation: ShellInvocation) {
   const call = originalShellCall(invocation);
   if (!call) return false;
-  const {node, source} = call;
+  const { node, source } = call;
   const stmt = source.ast.stmts;
-  if (stmt.length !== 1 || stmt[0] !== node || node.redirs.length || node.background || node.coprocess ||
-      node.negated || node.cmd?.type !== "CallExpr" || node.cmd.assigns.length) return false;
+  if (
+    stmt.length !== 1 ||
+    stmt[0] !== node ||
+    node.redirs.length ||
+    node.background ||
+    node.coprocess ||
+    node.negated ||
+    node.cmd?.type !== "CallExpr" ||
+    node.cmd.assigns.length
+  )
+    return false;
   const program = shellWord(node.cmd.args[0], source).value;
   if (program === "git") return true;
   const git = isAbsolute(program) && Bun.which("git");
   return !!git && realpathSync(program) === realpathSync(git);
 }
 
-function approvedTag(root: string, repo: string, dir: string, tag: string, source: string,
-  deadline: number, session?: string | null) {
+function approvedTag(
+  root: string,
+  repo: string,
+  dir: string,
+  tag: string,
+  source: string,
+  deadline: number,
+  session?: string | null,
+) {
   const ref = source && resolveLocalCommit(dir, source);
   if (!session?.trim() || !ref) return false;
   const originHash = checkoutOriginHash(dir, 1000);
-  return !!originHash && loadApprovedRunbooksForSession(root, session,
-    { repo, tag, commit: ref, originHash }, deadline).length > 0;
+  return (
+    !!originHash &&
+    loadApprovedRunbooksForSession(root, session, { repo, tag, commit: ref, originHash }, deadline).length > 0
+  );
 }
 
-function checkDeferredTag(root: string, repo: string, dir: string, tag: string, approvals: DeferredTagApproval[],
-  deadline: number, session?: string | null) {
+function checkDeferredTag(
+  root: string,
+  repo: string,
+  dir: string,
+  tag: string,
+  approvals: DeferredTagApproval[],
+  deadline: number,
+  session?: string | null,
+) {
   if (!approvals.length) return registeredTag;
   let origin: ReturnType<typeof readRangeOrigin>;
-  try { origin = readRangeOrigin(dir); }
-  catch { return Date.now() >= deadline ? tagProofTimeout : "物理保险丝：无法核对标签的 origin 读取和推送地址。"; }
+  try {
+    origin = readRangeOrigin(dir);
+  } catch {
+    return Date.now() >= deadline ? tagProofTimeout : "物理保险丝：无法核对标签的 origin 读取和推送地址。";
+  }
   let failure: string | undefined;
   for (const { action, id, hash } of approvals) {
     if (action.resource !== origin.resource || action.origin_hash !== origin.hash) continue;
     try {
-      proveTagRange(dir, tag, action.base_oid, action.prs.map(pr => pr.scope), deadline);
+      proveTagRange(
+        dir,
+        tag,
+        action.base_oid,
+        action.prs.map((pr) => pr.scope),
+        deadline,
+      );
       const fresh = readTagRegistrations(root, repo, session, deadline, id);
       if (fresh.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
-      if (!fresh.tags.get(tag)?.approved.some(approval => approval.id === id && approval.hash === hash)) return registeredTag;
+      if (!fresh.tags.get(tag)?.approved.some((approval) => approval.id === id && approval.hash === hash))
+        return registeredTag;
       const currentOrigin = readRangeOrigin(dir);
-      if (currentOrigin.hash !== origin.hash) return "物理保险丝：标签的有效 origin 地址发生变化，请重新建单并批准。";
+      if (currentOrigin.hash !== origin.hash)
+        return "物理保险丝：标签的有效 origin 地址发生变化，请重新建单并批准。";
       return null;
     } catch (error) {
-      if (Date.now() >= deadline || error instanceof RangeError && error.kind === "budget") return tagProofTimeout;
-      failure ??= error instanceof RangeError && error.kind === "range"
-        ? "物理保险丝：标签变更超出或缺少获批 PR 范围，请按实际范围重新建单并批准。"
-        : "物理保险丝：标签范围证据或本地 Git 对象不足，补齐后可重试。";
+      if (Date.now() >= deadline || (error instanceof RangeError && error.kind === "budget"))
+        return tagProofTimeout;
+      failure ??=
+        error instanceof RangeError && error.kind === "range"
+          ? "物理保险丝：标签变更超出或缺少获批 PR 范围，请按实际范围重新建单并批准。"
+          : "物理保险丝：标签范围证据或本地 Git 对象不足，补齐后可重试。";
     }
   }
   return failure ?? "物理保险丝：标签的有效 origin 地址与批准不一致，请重新建单并批准。";
@@ -132,7 +182,7 @@ function repoForPush(root: string, dir: string, repos: Set<string>) {
   if (!common) {
     for (const repo of repos) {
       const below = relative(resolve(root, repo), dir);
-      if (below === "" || !below.startsWith("..") && !isAbsolute(below)) return repo;
+      if (below === "" || (!below.startsWith("..") && !isAbsolute(below))) return repo;
     }
   }
   return null;
@@ -147,38 +197,61 @@ function onlyCheckoutFlags(args: string[]) {
 }
 
 function possibleTagDestinations(dir: string, source: string, ref: string, implicit: boolean) {
-  const tag = ref.startsWith("refs/tags/") ? ref.slice(10) : ref.startsWith("refs/") ? "" : ref.replace(/^tags\//, "");
+  const tag = ref.startsWith("refs/tags/")
+    ? ref.slice(10)
+    : ref.startsWith("refs/")
+      ? ""
+      : ref.replace(/^tags\//, "");
   const names = new Set(tag ? [tag] : []);
   // With an implicit destination, Git can use the namespace of the resolved
   // source. A fully written ref may still DWIM to another ref when absent.
-  if (implicit && source && source !== "HEAD" && (source !== ref || !ref.startsWith("refs/") ||
-      runGit(dir, ["show-ref", "--verify", "--quiet", ref], 1000).code !== 0)) names.add(source);
+  if (
+    implicit &&
+    source &&
+    source !== "HEAD" &&
+    (source !== ref ||
+      !ref.startsWith("refs/") ||
+      runGit(dir, ["show-ref", "--verify", "--quiet", ref], 1000).code !== 0)
+  )
+    names.add(source);
   return [...names];
 }
 
 export function checkGitPushTargets(
-  root: string, commands: ShellInvocation[], cfg: WorkbenchConfig, session?: string | null,
+  root: string,
+  commands: ShellInvocation[],
+  cfg: WorkbenchConfig,
+  session?: string | null,
   deadline = Date.now() + 6800,
 ): string | null {
-  const branches = new Set(cfg.guard.protected_branches.map(ref => ref.replace(/^refs\/heads\//, "")));
-  const tags = cfg.guard.prod_tag_patterns.map(pattern => new RegExp(pattern));
-  const repos = new Set(cfg.repos.map(repo => canonicalRepoPath(root, repo)));
+  const branches = new Set(cfg.guard.protected_branches.map((ref) => ref.replace(/^refs\/heads\//, "")));
+  const tags = cfg.guard.prod_tag_patterns.map((pattern) => new RegExp(pattern));
+  const repos = new Set(cfg.repos.map((repo) => canonicalRepoPath(root, repo)));
   if (!branches.size && !tags.length && !repos.size) return null;
   const cache = new Map<string, ReturnType<typeof readTagRegistrations>>();
   for (const invocation of commands) {
-    const {prefix, words, cwds} = invocation;
+    const { prefix, words, cwds } = invocation;
     if (prefix.bin !== "git") continue;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git || git.subcmd !== "push") continue;
     const push = gitPushTargets(git.subArgs);
     if (push?.dryRun) continue;
-    const dir = resolveGitDirFlags(cwds.length === 1 ? cwds[0] : null, [...prefix.dirs, ...git.gitDirFlags], true);
+    const dir = resolveGitDirFlags(
+      cwds.length === 1 ? cwds[0] : null,
+      [...prefix.dirs, ...git.gitDirFlags],
+      true,
+    );
     const repo = dir && repos.size ? repoForPush(root, dir, repos) : null;
     if (!branches.size && !tags.length && !repo && dir && !git.hasUnsafeGlobalOverride) continue;
     if (!push || push.wide || !push.remote || !push.refs.length) return unknownPush;
     const shellPrefix = words.slice(0, words.length - prefix.args.length - 1);
-    if (git.hasUnsafeGlobalOverride || git.configs.length || words.some(word => word.hasExpansion) ||
-        shellPrefix.some(word => /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value))) return unknownPush;
+    if (
+      git.hasUnsafeGlobalOverride ||
+      git.configs.length ||
+      words.some((word) => word.hasExpansion) ||
+      shellPrefix.some((word) => /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value))
+    )
+      return unknownPush;
     const targets = dir && resolveGitPushTargets(dir, push);
     if (!targets) return unknownPush;
     if (targets.followTags && tags.length) return productionTag;
@@ -194,26 +267,33 @@ export function checkGitPushTargets(
       if (state?.tags.size) return registeredTag;
     }
     for (const { source, destination: ref, implicit } of targets.refs) {
-      const branch = ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/") ? "" : ref.replace(/^heads\//, "");
+      const branch = ref.startsWith("refs/heads/")
+        ? ref.slice(11)
+        : ref.startsWith("refs/")
+          ? ""
+          : ref.replace(/^heads\//, "");
       if (branches.has(branch)) return protectedBranch;
       const names = possibleTagDestinations(dir, source, ref, implicit);
       if (!names.length) continue;
       const state = registrations();
       if (state?.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
       for (const tag of names) {
-        const production = tags.some(pattern => pattern.test(tag));
+        const production = tags.some((pattern) => pattern.test(tag));
         const registration = state?.tags.get(tag);
         if (!production && !registration) continue;
         const denial = production ? productionTag : registeredTag;
         // Compound commands could change local tag state before Git uses it.
         if (commands.length !== 1 || !standalonePush(invocation))
           return "物理保险丝：推送生产标签必须作为独立单条 git push 命令执行，禁止与 &&、;、管道或重定向拼接。";
-        if (!repo || push.remote !== "origin" || targets.refs.length !== 1)
-          return denial;
+        if (!repo || push.remote !== "origin" || targets.refs.length !== 1) return denial;
         const fullTag = "refs/tags/" + tag;
         if (registration) {
-          if (git.subArgs.length !== 2 || git.subArgs[0] !== "origin" || git.subArgs[1] !== fullTag ||
-              !onlyCheckoutFlags(prefix.args.slice(0, -3)))
+          if (
+            git.subArgs.length !== 2 ||
+            git.subArgs[0] !== "origin" ||
+            git.subArgs[1] !== fullTag ||
+            !onlyCheckoutFlags(prefix.args.slice(0, -3))
+          )
             return registeredTag;
           // A completed, revoked or expired plan no longer competes with a fresh
           // explicit approval for this exact tag and commit. Its registration
@@ -222,7 +302,12 @@ export function checkGitPushTargets(
           const failure = checkDeferredTag(root, repo, dir, tag, registration.approved, deadline, session);
           if (failure) return failure;
         } else {
-          const tagSource = ref === fullTag ? source : ref === tag && implicit && unambiguousLocalTag(dir, tag) ? fullTag : "";
+          const tagSource =
+            ref === fullTag
+              ? source
+              : ref === tag && implicit && unambiguousLocalTag(dir, tag)
+                ? fullTag
+                : "";
           if (!approvedTag(root, repo, dir, tag, tagSource, deadline, session)) return denial;
         }
       }

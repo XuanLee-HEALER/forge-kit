@@ -6,14 +6,31 @@ import { registeredRepoName } from "./changes-repo";
 
 type HistoryType = "HANDOFF_RECORDED" | "RELEASE" | "deploy" | "prod" | "TASK_CLOSED";
 type HistoryRecord = {
-  type: HistoryType; ts: string; repo: string; task_id: string; release_id: string | null;
-  sha: string | null; sha_known: boolean; status: string | null;
-  item_status?: string | null; expected_head_sha?: string | null; verified_head_sha?: string | null;
+  type: HistoryType;
+  ts: string;
+  repo: string;
+  task_id: string;
+  release_id: string | null;
+  sha: string | null;
+  sha_known: boolean;
+  status: string | null;
+  item_status?: string | null;
+  expected_head_sha?: string | null;
+  verified_head_sha?: string | null;
 };
 type HistoryRow = {
-  type: HistoryType; ts: unknown; task_id: unknown; release_id: unknown; sha: unknown;
-  status: unknown; item_status?: unknown; expected_head_sha?: unknown; verified_head_sha?: unknown;
-  time: number | null; record_id: number; item: number;
+  type: HistoryType;
+  ts: unknown;
+  task_id: unknown;
+  release_id: unknown;
+  sha: unknown;
+  status: unknown;
+  item_status?: unknown;
+  expected_head_sha?: unknown;
+  verified_head_sha?: unknown;
+  time: number | null;
+  record_id: number;
+  item: number;
 };
 type Coverage = "available" | "partial" | "unavailable";
 
@@ -92,18 +109,46 @@ function boundedText(column: string, bytes: number) {
     THEN ${column} END AS ${column}`;
 }
 
-const commonFields = ["type", "time", "record_id", "item", boundedText("ts", 128), boundedText("status", 32),
-  boundedText("task_id", 512), boundedText("release_id", 512), boundedText("sha", 64)];
-const releaseFields = [boundedText("item_status", 32), boundedText("expected_head_sha", 64),
-  boundedText("verified_head_sha", 64)];
+const commonFields = [
+  "type",
+  "time",
+  "record_id",
+  "item",
+  boundedText("ts", 128),
+  boundedText("status", 32),
+  boundedText("task_id", 512),
+  boundedText("release_id", 512),
+  boundedText("sha", 64),
+];
+const releaseFields = [
+  boundedText("item_status", 32),
+  boundedText("expected_head_sha", 64),
+  boundedText("verified_head_sha", 64),
+];
 
-const statuses: ReadonlySet<string> = new Set(["HANDED_OFF", "CLOSED", "DRAFT", "VERIFIED", "APPROVED",
-  "COMPLETED", "CANCELLED", "PENDING", "STALE_PR", "MERGED", "pass", "fail", "fallback", "info"]);
+const statuses: ReadonlySet<string> = new Set([
+  "HANDED_OFF",
+  "CLOSED",
+  "DRAFT",
+  "VERIFIED",
+  "APPROVED",
+  "COMPLETED",
+  "CANCELLED",
+  "PENDING",
+  "STALE_PR",
+  "MERGED",
+  "pass",
+  "fail",
+  "fallback",
+  "info",
+]);
 const validRow = `COALESCE(time IS NOT NULL AND ts <> '' AND task_id <> '' AND
-  status IN (${[...statuses].map(value => "'" + value + "'").join(", ")}), 0)`;
-const status = (value: unknown) => typeof value === "string" && statuses.has(value) ? value : null;
-const id = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 512 ? value : null;
-const oid = (value: unknown) => typeof value === "string" && isOid(value.toLowerCase()) ? value.toLowerCase() : null;
+  status IN (${[...statuses].map((value) => "'" + value + "'").join(", ")}), 0)`;
+const status = (value: unknown) => (typeof value === "string" && statuses.has(value) ? value : null);
+const id = (value: unknown) =>
+  typeof value === "string" && value.length > 0 && value.length <= 512 ? value : null;
+const oid = (value: unknown) =>
+  typeof value === "string" && isOid(value.toLowerCase()) ? value.toLowerCase() : null;
 
 function project(row: HistoryRow, repo: string): HistoryRecord | null {
   const task_id = id(row.task_id);
@@ -112,9 +157,22 @@ function project(row: HistoryRow, repo: string): HistoryRecord | null {
   const release_id = id(row.release_id);
   const expected_head_sha = oid(row.expected_head_sha);
   const verified_head_sha = oid(row.verified_head_sha);
-  const sha = row.type === "RELEASE" ? verified_head_sha ?? expected_head_sha : oid(row.sha);
-  return { type: row.type, ts, repo, task_id, release_id, sha, sha_known: sha !== null, status: status(row.status),
-    ...(row.type === "RELEASE" && { item_status: status(row.item_status), expected_head_sha, verified_head_sha }) };
+  const sha = row.type === "RELEASE" ? (verified_head_sha ?? expected_head_sha) : oid(row.sha);
+  return {
+    type: row.type,
+    ts,
+    repo,
+    task_id,
+    release_id,
+    sha,
+    sha_known: sha !== null,
+    status: status(row.status),
+    ...(row.type === "RELEASE" && {
+      item_status: status(row.item_status),
+      expected_head_sha,
+      verified_head_sha,
+    }),
+  };
 }
 
 export function readChangesLedger(root: string, repo: string, limit: number) {
@@ -139,7 +197,7 @@ export function readChangesLedger(root: string, repo: string, limit: number) {
   try {
     ledger = new Ledger(root, { dbPath, readonly: true });
     const { db } = ledger;
-    db.function("rt_registered_repo", value => registeredRepoName(root, value));
+    db.function("rt_registered_repo", (value) => registeredRepoName(root, value));
     const { rows, completed, gaps } = db.transaction(() => {
       const rows: HistoryRow[] = [];
       let completed = 0;
@@ -151,19 +209,29 @@ export function readChangesLedger(root: string, repo: string, limit: number) {
           const filtered = `SELECT * FROM (${projected}) WHERE ${validRow} ${recent}`;
           rows.push(...db.query<HistoryRow, [string, number]>(filtered).all(repo, limit));
           completed++;
-          if (!gaps) gaps = Boolean(db.query(`SELECT 1 FROM (${projected}) WHERE NOT ${validRow} LIMIT 1`).get(repo));
-        } catch { gaps = true; }
+          if (!gaps)
+            gaps = Boolean(db.query(`SELECT 1 FROM (${projected}) WHERE NOT ${validRow} LIMIT 1`).get(repo));
+        } catch {
+          gaps = true;
+        }
       }
-      try { if (!gaps) gaps = Boolean(db.query(historyGaps).get(repo)); }
-      catch { gaps = true; }
+      try {
+        if (!gaps) gaps = Boolean(db.query(historyGaps).get(repo));
+      } catch {
+        gaps = true;
+      }
       return { rows, completed, gaps };
     })();
     if (!completed) return unavailable("Local ledger schema is unavailable for read-only history.");
 
     let partial = gaps;
-    rows.sort((a, b) =>
-      (b.time ?? -Infinity) - (a.time ?? -Infinity) || b.record_id - a.record_id || b.item - a.item
-      || (a.type < b.type ? -1 : Number(a.type !== b.type)));
+    rows.sort(
+      (a, b) =>
+        (b.time ?? -Infinity) - (a.time ?? -Infinity) ||
+        b.record_id - a.record_id ||
+        b.item - a.item ||
+        (a.type < b.type ? -1 : Number(a.type !== b.type)),
+    );
     for (const row of rows) {
       const record = project(row, repo);
       if (!record || !record.status) {

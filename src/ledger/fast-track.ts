@@ -38,7 +38,7 @@ export function envelope(ledger: Ledger, id: string) {
   const row = ledger.db
     .query<Envelope, [string]>("SELECT * FROM fast_track_envelopes WHERE envelope_id=?")
     .get(id);
-  if (!row) throw Error("Unknown fast-track envelope: " + id);
+  if (!row) throw new Error("Unknown fast-track envelope: " + id);
   return row;
 }
 interface Binding {
@@ -48,16 +48,15 @@ interface Binding {
 }
 export function findExactBinding(ledger: Ledger, id: string) {
   return ledger.db
-    .query<
-      Binding,
-      [string]
-    >("SELECT runbook_id, actions_hash, endpoint FROM exact_ship_envelopes WHERE envelope_id=?")
+    .query<Binding, [string]>(
+      "SELECT runbook_id, actions_hash, endpoint FROM exact_ship_envelopes WHERE envelope_id=?",
+    )
     .get(id);
 }
 export function exactBinding(ledger: Ledger, id: string) {
   const binding = findExactBinding(ledger, id);
   if (!binding)
-    throw Error(
+    throw new Error(
       "Missing exact actions for this legacy envelope; create a new runbook and request human approval",
     );
   return binding;
@@ -71,10 +70,10 @@ export function exactRunbook(ledger: Ledger, e: Envelope) {
     rb.actions_hash !== binding.actions_hash ||
     sha256String(rb.actions_json) !== binding.actions_hash
   )
-    throw Error("Registered runbook contents or task changed");
+    throw new Error("Registered runbook contents or task changed");
   const plan: ExactPlan = JSON.parse(rb.actions_json).exact;
   if (!plan || plan.endpoint !== binding.endpoint || !plan.actions?.length || !plan.ci || !plan.stages)
-    throw Error("Runbook missing exact action or endpoint bindings");
+    throw new Error("Runbook missing exact action or endpoint bindings");
   return { rb, plan, binding };
 }
 export function trackEvent(
@@ -122,21 +121,20 @@ function scopeHash(
 }
 function taskSnapshot(ledger: Ledger, id: string) {
   if (ledger.getTask(id)?.status !== "OPEN" || !ledger.verify(id).ok)
-    throw Error("Expected an OPEN task with a valid ledger chain");
+    throw new Error("Expected an OPEN task with a valid ledger chain");
   const rows = ledger.getTaskRepos(id);
-  if (!rows.length) throw Error("No attached repositories");
+  if (!rows.length) throw new Error("No attached repositories");
   if (rows.some(({ repo }) => repo === ".." || repo.startsWith("../")))
-    throw Error("Invalid attached repository");
+    throw new Error("Invalid attached repository");
   const spec = ledger.getSpecState(id);
   if (spec.state !== "FROZEN" || spec.drift_detected || !spec.freeze_seq || !spec.hashes)
-    throw Error("A drift-free frozen specification is required");
+    throw new Error("A drift-free frozen specification is required");
   const bases = rows
     .map((r) => {
-      if (!r.base_sha || !isOid(r.base_sha))
-        throw Error("Invalid attached base SHA");
+      if (!r.base_sha || !isOid(r.base_sha)) throw new Error("Invalid attached base SHA");
       const { dir } = resolveTaskCheckout(ledger.workbenchRoot, r);
       if (runGit(dir, ["cat-file", "-t", r.base_sha]).stdout.trim() !== "commit")
-        throw Error("Missing base commit for " + r.repo);
+        throw new Error("Missing base commit for " + r.repo);
       const remotes = [false, true].map((push) => {
         const result = runGit(dir, ["remote", "get-url", ...(push ? ["--push"] : []), "--all", "origin"]);
         return result.code ? null : result.stdout.trim();
@@ -164,28 +162,32 @@ function ceiling(policy: ShipPolicy, to: string) {
     levels.indexOf(to) > levels.indexOf(policy.max_endpoint) ||
     (to === "prod" && !policy.allow_prod)
   )
-    throw Error("Fast-track disabled or endpoint exceeds policy ceiling");
+    throw new Error("Fast-track disabled or endpoint exceeds policy ceiling");
 }
 function validateActionCeiling(policy: ShipPolicy, endpoint: Endpoint, plan: ExactPlan) {
   ceiling(policy, endpoint);
-  if (endpoint === "fat" || plan.actions.some(a => !["pr", "push", "stage", "tag", "sql"].includes(a.kind)))
-    throw Error("Retired delivery action; register a supported instance stage");
+  if (endpoint === "fat" || plan.actions.some((a) => !["pr", "push", "stage", "tag", "sql"].includes(a.kind)))
+    throw new Error("Retired delivery action; register a supported instance stage");
   // Instance stages run arbitrary delivery writers with an independent target observer.
-  if (endpoint !== "prod" && plan.actions.some(a => ["stage", "tag", "sql"].includes(a.kind)))
-    throw Error("Deployment, tag or database writes require a production delivery endpoint");
-  if (policy.forbid_db_rw && plan.actions.some(a => a.kind === "sql"))
-    throw Error("Policy forbids database writes");
+  if (endpoint !== "prod" && plan.actions.some((a) => ["stage", "tag", "sql"].includes(a.kind)))
+    throw new Error("Deployment, tag or database writes require a production delivery endpoint");
+  if (policy.forbid_db_rw && plan.actions.some((a) => a.kind === "sql"))
+    throw new Error("Policy forbids database writes");
 }
 function frontDefinition(ledger: Ledger, task: string, endpoint: string, legacy = false) {
   const cfg = resolveInstance(ledger.workbenchRoot);
-  if (ledger.getTask(task)?.endpoint !== endpoint || cfg.delivery.value.endpoint !== endpoint || endpoint === "push")
-    throw Error("Scope approval requires the registered task endpoint; use an exact runbook for push");
+  if (
+    ledger.getTask(task)?.endpoint !== endpoint ||
+    cfg.delivery.value.endpoint !== endpoint ||
+    endpoint === "push"
+  )
+    throw new Error("Scope approval requires the registered task endpoint; use an exact runbook for push");
   const stages = deliveryStages(cfg);
-  const commands = stages.filter(s => !s.core).map(s => stagePin(ledger.workbenchRoot, s.id, legacy));
-  if (endpoint !== "pr" && !commands.length) throw Error("Named endpoint requires a target observer");
-  if (!legacy) return {endpoint, stages, commands};
-  const {protected_branches, allow_protected_ff} = loadWorkbenchConfig(ledger.workbenchRoot).guard;
-  return {endpoint, stages, commands, protected_branches, allow_protected_ff};
+  const commands = stages.filter((s) => !s.core).map((s) => stagePin(ledger.workbenchRoot, s.id, legacy));
+  if (endpoint !== "pr" && !commands.length) throw new Error("Named endpoint requires a target observer");
+  if (!legacy) return { endpoint, stages, commands };
+  const { protected_branches, allow_protected_ff } = loadWorkbenchConfig(ledger.workbenchRoot).guard;
+  return { endpoint, stages, commands, protected_branches, allow_protected_ff };
 }
 interface PreparedAnchor extends Binding {
   envelope_id: string;
@@ -198,38 +200,58 @@ interface PreparedAnchor extends Binding {
   max_lines_changed?: number;
 }
 function taskPreparations(ledger: Ledger, task: string) {
-  const events = ledger.db.query<{seq: number; payload_json: string}, [string]>(
-    "SELECT seq,payload_json FROM events WHERE task_id=? AND event_type='FAST_TRACK_PREPARED' ORDER BY seq"
-  ).all(task);
-  const prepared = new Map<string, {record: {seq: number}; anchor: PreparedAnchor}>();
+  const events = ledger.db
+    .query<{ seq: number; payload_json: string }, [string]>(
+      "SELECT seq,payload_json FROM events WHERE task_id=? AND event_type='FAST_TRACK_PREPARED' ORDER BY seq",
+    )
+    .all(task);
+  const prepared = new Map<string, { record: { seq: number }; anchor: PreparedAnchor }>();
   for (const record of events) {
     const anchor: PreparedAnchor = JSON.parse(record.payload_json);
-    if (!prepared.has(anchor.envelope_id)) prepared.set(anchor.envelope_id, {record, anchor});
+    if (!prepared.has(anchor.envelope_id)) prepared.set(anchor.envelope_id, { record, anchor });
   }
   return prepared;
 }
 export function preparedScope(ledger: Ledger, e: Envelope) {
   const prepared = taskPreparations(ledger, e.task_id).get(e.envelope_id);
-  if (!prepared) throw Error("Missing original envelope preparation");
+  if (!prepared) throw new Error("Missing original envelope preparation");
   return prepared;
 }
 export function validateScope(ledger: Ledger, e: Envelope) {
-  const {policy, hash} = loadShipPolicy(ledger.workbenchRoot);
-  const {record, anchor} = preparedScope(ledger, e);
+  const { policy, hash } = loadShipPolicy(ledger.workbenchRoot);
+  const { record, anchor } = preparedScope(ledger, e);
   const front = anchor.mode === "frozen-scope-v1";
   let binding: Binding;
   if (front) {
     ceiling(policy, e.target_endpoint);
-    binding = {endpoint: anchor.endpoint, runbook_id: "", actions_hash: sha256String(canonicalJson(frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization)))};
-    const bound = ledger.db.query("SELECT 1 FROM exact_ship_envelopes WHERE envelope_id=?").get(e.envelope_id);
-    const event = ledger.getTaskEvents(e.task_id).find(ev => ev.event_type === "SHIP_PLAN_BOUND" &&
-      JSON.parse(ev.payload_json).envelope_id === e.envelope_id);
+    binding = {
+      endpoint: anchor.endpoint,
+      runbook_id: "",
+      actions_hash: sha256String(
+        canonicalJson(frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization)),
+      ),
+    };
+    const bound = ledger.db
+      .query("SELECT 1 FROM exact_ship_envelopes WHERE envelope_id=?")
+      .get(e.envelope_id);
+    const event = ledger
+      .getTaskEvents(e.task_id)
+      .find(
+        (ev) =>
+          ev.event_type === "SHIP_PLAN_BOUND" && JSON.parse(ev.payload_json).envelope_id === e.envelope_id,
+      );
     if (bound || event) {
       const realized = exactRunbook(ledger, e);
       const proof = event && JSON.parse(event.payload_json);
-      if (!proof || realized.binding.actions_hash !== proof.actions_hash || realized.binding.runbook_id !== proof.runbook_id ||
-          realized.plan.endpoint !== anchor.endpoint || proof.endpoint !== anchor.endpoint ||
-          realized.plan.actions.some(a => a.kind !== "pr" && a.kind !== "stage")) throw Error("Resolved plan differs from its scope receipt");
+      if (
+        !proof ||
+        realized.binding.actions_hash !== proof.actions_hash ||
+        realized.binding.runbook_id !== proof.runbook_id ||
+        realized.plan.endpoint !== anchor.endpoint ||
+        proof.endpoint !== anchor.endpoint ||
+        realized.plan.actions.some((a) => a.kind !== "pr" && a.kind !== "stage")
+      )
+        throw new Error("Resolved plan differs from its scope receipt");
       validateActionCeiling(policy, e.target_endpoint, realized.plan);
     }
   } else {
@@ -239,37 +261,65 @@ export function validateScope(ledger: Ledger, e: Envelope) {
   }
   const snap = taskSnapshot(ledger, e.task_id);
   const events = ledger.getTaskEvents(e.task_id);
-  if (hash !== e.policy_hash || scopeHash(e, binding) !== e.scope_hash ||
-      (!front && e.freeze_seq !== snap.freeze_seq) || e.spec_hashes_json !== snap.spec_hashes_json ||
-      e.base_shas_json !== snap.base_shas_json || anchor.runbook_id !== binding.runbook_id ||
-      anchor.actions_hash !== binding.actions_hash || anchor.endpoint !== binding.endpoint ||
-      anchor.scope_hash !== e.scope_hash || anchor.base_shas_json !== e.base_shas_json ||
-      anchor.ttl_minutes !== e.ttl_minutes ||
-      events.some(ev => {
-        if (ev.seq <= record.seq) return false;
-        if (ev.event_type === "ENDPOINT_UPDATED" || ev.event_type === "TASK_RETARGETED") {
-          const change = JSON.parse(ev.payload_json);
-          return change.prev_endpoint !== change.endpoint || change.prev_depth !== change.depth;
-        }
-        return ["TASK_CLOSED","TASK_CANCELLED","HANDOFF_RECORDED","TASK_RESUMED","SPEC_AMENDED","REPO_ATTACHED","REPO_DETACHED"].includes(ev.event_type);
-      }))
-    throw Error("Policy, frozen scope, endpoint or attachment bases changed");
+  if (
+    hash !== e.policy_hash ||
+    scopeHash(e, binding) !== e.scope_hash ||
+    (!front && e.freeze_seq !== snap.freeze_seq) ||
+    e.spec_hashes_json !== snap.spec_hashes_json ||
+    e.base_shas_json !== snap.base_shas_json ||
+    anchor.runbook_id !== binding.runbook_id ||
+    anchor.actions_hash !== binding.actions_hash ||
+    anchor.endpoint !== binding.endpoint ||
+    anchor.scope_hash !== e.scope_hash ||
+    anchor.base_shas_json !== e.base_shas_json ||
+    anchor.ttl_minutes !== e.ttl_minutes ||
+    events.some((ev) => {
+      if (ev.seq <= record.seq) return false;
+      if (ev.event_type === "ENDPOINT_UPDATED" || ev.event_type === "TASK_RETARGETED") {
+        const change = JSON.parse(ev.payload_json);
+        return change.prev_endpoint !== change.endpoint || change.prev_depth !== change.depth;
+      }
+      return [
+        "TASK_CLOSED",
+        "TASK_CANCELLED",
+        "HANDOFF_RECORDED",
+        "TASK_RESUMED",
+        "SPEC_AMENDED",
+        "REPO_ATTACHED",
+        "REPO_DETACHED",
+      ].includes(ev.event_type);
+    })
+  )
+    throw new Error("Policy, frozen scope, endpoint or attachment bases changed");
   if (front && snap.freeze_seq !== e.freeze_seq) {
-    const freezes = events.filter(ev => ev.event_type === "SPEC_FROZEN" && ev.seq >= e.freeze_seq);
+    const freezes = events.filter((ev) => ev.event_type === "SPEC_FROZEN" && ev.seq >= e.freeze_seq);
     if (!freezes.length || freezes[0].seq !== e.freeze_seq || freezes.at(-1)!.seq !== snap.freeze_seq)
-      throw Error("Missing frozen scope history");
+      throw new Error("Missing frozen scope history");
     let prior = JSON.parse(freezes[0].payload_json);
     for (const ev of freezes.slice(1)) {
       const next = JSON.parse(ev.payload_json);
-      if (canonicalJson(next.hashes) !== e.spec_hashes_json ||
-          canonicalJson(next.files) !== canonicalJson(prior.files) || next.spec_dir !== prior.spec_dir ||
-          (next.locked_test_globs.length === prior.locked_test_globs.length &&
-            Object.keys(next.locked_test_files).length === Object.keys(prior.locked_test_files).length) ||
-          prior.locked_test_globs.some((glob: string) => !next.locked_test_globs.includes(glob)) ||
-          ["locked_test_files", "locked_test_modes", "locked_test_blobs", "tracked_locked_tests", "locked_gitlinks"].some(key =>
-            Object.entries(prior[key] ?? {}).some(([path, value]) => !Object.hasOwn(next[key] ?? {}, path) ||
-              canonicalJson(next[key][path]) !== canonicalJson(value))))
-        throw Error("Frozen specification or existing test lock changed");
+      if (
+        canonicalJson(next.hashes) !== e.spec_hashes_json ||
+        canonicalJson(next.files) !== canonicalJson(prior.files) ||
+        next.spec_dir !== prior.spec_dir ||
+        (next.locked_test_globs.length === prior.locked_test_globs.length &&
+          Object.keys(next.locked_test_files).length === Object.keys(prior.locked_test_files).length) ||
+        prior.locked_test_globs.some((glob: string) => !next.locked_test_globs.includes(glob)) ||
+        [
+          "locked_test_files",
+          "locked_test_modes",
+          "locked_test_blobs",
+          "tracked_locked_tests",
+          "locked_gitlinks",
+        ].some((key) =>
+          Object.entries(prior[key] ?? {}).some(
+            ([path, value]) =>
+              !Object.hasOwn(next[key] ?? {}, path) ||
+              canonicalJson(next[key][path]) !== canonicalJson(value),
+          ),
+        )
+      )
+        throw new Error("Frozen specification or existing test lock changed");
       prior = next;
     }
   }
@@ -292,8 +342,11 @@ export function shipReceipts(ledger: Ledger, id: string) {
     .all(id);
 }
 function revoke(ledger: Ledger, e: Envelope, reason: string, session?: string) {
-  if (!["PENDING", "ACTIVE"].includes(e.status)) throw Error("Envelope is " + e.status);
-  if(e.status==="ACTIVE" && (!session || session!==e.approved_session_id)) throw Error(`Active authorization requires revocation from the approving root session: send the entire message "快轨撤销 ${e.envelope_id}". Inspect any claimed receipt and its target.`);
+  if (!["PENDING", "ACTIVE"].includes(e.status)) throw new Error("Envelope is " + e.status);
+  if (e.status === "ACTIVE" && (!session || session !== e.approved_session_id))
+    throw new Error(
+      `Active authorization requires revocation from the approving root session: send the entire message "快轨撤销 ${e.envelope_id}". Inspect any claimed receipt and its target.`,
+    );
   ledger.db
     .query(
       "UPDATE fast_track_envelopes SET status='REVOKED',updated_at=?,degraded_reason=? WHERE envelope_id=?",
@@ -309,20 +362,22 @@ function revoke(ledger: Ledger, e: Envelope, reason: string, session?: string) {
 export function humanFastTrack(ledger: Ledger, id: string, session: string, approve: boolean) {
   return withImmediateTx(ledger.db, () => {
     const e = envelope(ledger, id);
-    if (!session.trim()) throw Error("Missing root session");
+    if (!session.trim()) throw new Error("Missing root session");
     if (!approve) return revoke(ledger, e, "Human revocation", session);
-    if (e.status !== "PENDING") throw Error("Envelope is " + e.status);
+    if (e.status !== "PENDING") throw new Error("Envelope is " + e.status);
     validateScope(ledger, e);
-    const rb = preparedScope(ledger, e).anchor.mode === "frozen-scope-v1" ? undefined : exactRunbook(ledger, e).rb;
+    const rb =
+      preparedScope(ledger, e).anchor.mode === "frozen-scope-v1" ? undefined : exactRunbook(ledger, e).rb;
     if (
-      rb && rb.status !== "PENDING" &&
+      rb &&
+      rb.status !== "PENDING" &&
       !(
         rb.status === "APPROVED" &&
         rb.approved_session_id === session &&
         Date.parse(rb.expires_at!) > Date.now()
       )
     )
-      throw Error("Runbook is unavailable or belongs to another approval");
+      throw new Error("Runbook is unavailable or belongs to another approval");
     const now = Date.now(),
       approved = new Date(now).toISOString(),
       expires = new Date(
@@ -348,7 +403,9 @@ export function fastTrackStatus(ledger: Ledger, id?: string, task?: string) {
     !ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fast_track_envelopes'").get()
   )
     return [];
-  const hasBindings = Boolean(ledger.db.query("SELECT 1 FROM sqlite_master WHERE name='exact_ship_envelopes'").get());
+  const hasBindings = Boolean(
+    ledger.db.query("SELECT 1 FROM sqlite_master WHERE name='exact_ship_envelopes'").get(),
+  );
   const preparations = new Map<string, ReturnType<typeof taskPreparations>>();
   return ledger.db
     .query<Envelope, [string | null, string | null, string | null, string | null]>(
@@ -358,56 +415,80 @@ export function fastTrackStatus(ledger: Ledger, id?: string, task?: string) {
     .map((row) => {
       if (!hasBindings) return row;
       const binding = findExactBinding(ledger, row.envelope_id);
-      if (binding) return {...row, ...binding, receipts: shipReceipts(ledger, row.envelope_id)};
+      if (binding) return { ...row, ...binding, receipts: shipReceipts(ledger, row.envelope_id) };
       let prepared = preparations.get(row.task_id);
       if (!prepared) {
         prepared = taskPreparations(ledger, row.task_id);
         preparations.set(row.task_id, prepared);
       }
       const scope = prepared.get(row.envelope_id)?.anchor;
-      if (scope?.mode === "frozen-scope-v1") return {...row, mode: scope.mode, endpoint: scope.endpoint,
-        max_files_changed: scope.max_files_changed, max_lines_changed: scope.max_lines_changed};
+      if (scope?.mode === "frozen-scope-v1")
+        return {
+          ...row,
+          mode: scope.mode,
+          endpoint: scope.endpoint,
+          max_files_changed: scope.max_files_changed,
+          max_lines_changed: scope.max_lines_changed,
+        };
       return row;
     });
 }
 
 export function revokeFastTrack(ledger: Ledger, id: string | undefined, reason?: string) {
-  if (!id) throw Error("Expected task or envelope ID");
-  return withImmediateTx(ledger.db, () => revoke(ledger, envelope(ledger, id), reason ?? "Operator revocation"));
+  if (!id) throw new Error("Expected task or envelope ID");
+  return withImmediateTx(ledger.db, () =>
+    revoke(ledger, envelope(ledger, id), reason ?? "Operator revocation"),
+  );
 }
 
-export function prepareFastTrack(ledger: Ledger, id: string | undefined, v: {
-  to?: string; paths?: string; repos?: string; ttl?: string; runbook?: string;
-}) {
-  if (!id) throw Error("Expected task or envelope ID");
+export function prepareFastTrack(
+  ledger: Ledger,
+  id: string | undefined,
+  v: {
+    to?: string;
+    paths?: string;
+    repos?: string;
+    ttl?: string;
+    runbook?: string;
+  },
+) {
+  if (!id) throw new Error("Expected task or envelope ID");
   return withImmediateTx(ledger.db, () => {
     const { policy, hash } = loadShipPolicy(ledger.workbenchRoot);
     const endpoint = v.to || ledger.getTask(id)?.endpoint;
-    if (!endpoint) throw Error("Missing delivery endpoint");
+    if (!endpoint) throw new Error("Missing delivery endpoint");
     const rb = v.runbook !== undefined ? ledger.getRunbook(v.runbook) : null;
-    if (v.runbook !== undefined && (!rb || rb.task_id !== id || !["APPROVED","PENDING"].includes(rb.status) ||
-        rb.actions_hash !== sha256String(rb.actions_json)))
-      throw Error("Expected an exact runbook for this task");
+    if (
+      v.runbook !== undefined &&
+      (!rb ||
+        rb.task_id !== id ||
+        !["APPROVED", "PENDING"].includes(rb.status) ||
+        rb.actions_hash !== sha256String(rb.actions_json))
+    )
+      throw new Error("Expected an exact runbook for this task");
     const plan: ExactPlan | undefined = rb && JSON.parse(rb.actions_json).exact;
-    const target_endpoint: Endpoint = ["pr","push"].includes(endpoint) ? "pr" : "prod";
+    const target_endpoint: Endpoint = ["pr", "push"].includes(endpoint) ? "pr" : "prod";
     let binding: Binding;
     if (rb) {
-      if (!plan?.actions.length || plan.endpoint !== endpoint) throw Error("Runbook must bind the requested endpoint");
+      if (!plan?.actions.length || plan.endpoint !== endpoint)
+        throw new Error("Runbook must bind the requested endpoint");
       validateActionCeiling(policy, target_endpoint, plan);
-      binding = {runbook_id: rb.runbook_id, actions_hash: rb.actions_hash, endpoint};
+      binding = { runbook_id: rb.runbook_id, actions_hash: rb.actions_hash, endpoint };
     } else {
       ceiling(policy, target_endpoint);
       const definition = frontDefinition(ledger, id, endpoint);
       if (target_endpoint !== "prod" && definition.commands.length)
-        throw Error("Deployment requires production authorization");
-      binding = {runbook_id: "", actions_hash: sha256String(canonicalJson(definition)), endpoint};
+        throw new Error("Deployment requires production authorization");
+      binding = { runbook_id: "", actions_hash: sha256String(canonicalJson(definition)), endpoint };
     }
     const snap = taskSnapshot(ledger, id);
     const repos =
       v.repos === undefined
         ? snap.repos
-        : [...new Set(v.repos.split(",").map((r) => canonicalRepoPath(ledger.workbenchRoot, r.trim())))].sort();
-    if (repos.some((r) => !snap.repos.includes(r))) throw Error("Unattached repository in scope");
+        : [
+            ...new Set(v.repos.split(",").map((r) => canonicalRepoPath(ledger.workbenchRoot, r.trim()))),
+          ].sort();
+    if (repos.some((r) => !snap.repos.includes(r))) throw new Error("Unattached repository in scope");
     const paths = [...new Set((v.paths ?? "").split(",").map(shipGlob))].sort();
     for (const path of paths) {
       const probe = path
@@ -420,11 +501,11 @@ export function prepareFastTrack(ledger: Ledger, id: string | undefined, v: {
           (f) => matchesGlob(probe, f.toLowerCase()) || matchesGlob(probe + "/example", f.toLowerCase()),
         )
       )
-        throw Error("Forbidden or unrestricted path scope: " + path);
+        throw new Error("Forbidden or unrestricted path scope: " + path);
     }
     const ttl = v.ttl === undefined ? policy.default_ttl_minutes : Number(v.ttl);
     if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > policy.default_ttl_minutes)
-      throw Error("TTL exceeds policy bounds");
+      throw new Error("TTL exceeds policy bounds");
     const e = {
       envelope_id: "ft-" + Date.now() + "-" + randomBytes(6).toString("hex"),
       task_id: id,
@@ -456,15 +537,29 @@ export function prepareFastTrack(ledger: Ledger, id: string | undefined, v: {
         ts,
         ts,
       );
-    if (rb) ledger.db.query("INSERT INTO exact_ship_envelopes(envelope_id,runbook_id,actions_hash,endpoint) VALUES (?,?,?,?)")
-      .run(e.envelope_id, rb.runbook_id, rb.actions_hash, endpoint);
+    if (rb)
+      ledger.db
+        .query(
+          "INSERT INTO exact_ship_envelopes(envelope_id,runbook_id,actions_hash,endpoint) VALUES (?,?,?,?)",
+        )
+        .run(e.envelope_id, rb.runbook_id, rb.actions_hash, endpoint);
     trackEvent(ledger, e, "FAST_TRACK_PREPARED", {
-      ...binding, node_authorization: true, ...(!rb && {mode: "frozen-scope-v1"}), scope_hash: scope, base_shas_json: snap.base_shas_json,
-      max_files_changed: policy.max_files_changed, max_lines_changed: policy.max_lines_changed, ttl_minutes: ttl,
+      ...binding,
+      node_authorization: true,
+      ...(!rb && { mode: "frozen-scope-v1" }),
+      scope_hash: scope,
+      base_shas_json: snap.base_shas_json,
+      max_files_changed: policy.max_files_changed,
+      max_lines_changed: policy.max_lines_changed,
+      ttl_minutes: ttl,
     });
     return {
-      ...envelope(ledger, e.envelope_id), endpoint, runbook_id: rb?.runbook_id, actions: plan?.actions,
-      max_files_changed: policy.max_files_changed, max_lines_changed: policy.max_lines_changed,
+      ...envelope(ledger, e.envelope_id),
+      endpoint,
+      runbook_id: rb?.runbook_id,
+      actions: plan?.actions,
+      max_files_changed: policy.max_files_changed,
+      max_lines_changed: policy.max_lines_changed,
       approval: "快轨批准 " + e.envelope_id,
     };
   });
@@ -477,7 +572,11 @@ export function fastTrackCommand(ledger: Ledger, args: string[]) {
     .exitOverride()
     .configureOutput({ writeErr: () => {} });
   const { prepare, status, revoke } = fastTrackCommands(program);
-  let result: ReturnType<typeof prepareFastTrack> | ReturnType<typeof fastTrackStatus> | ReturnType<typeof revokeFastTrack> | undefined;
+  let result:
+    | ReturnType<typeof prepareFastTrack>
+    | ReturnType<typeof fastTrackStatus>
+    | ReturnType<typeof revokeFastTrack>
+    | undefined;
   preserveLeadingOperands(preserveOptionValueSyntax(prepare), 1).action((id, options) => {
     result = prepareFastTrack(ledger, id, options);
   });
@@ -488,6 +587,7 @@ export function fastTrackCommand(ledger: Ledger, args: string[]) {
     result = revokeFastTrack(ledger, id, options.reason);
   });
   program.parse(args, { from: "user" });
-  if (result === undefined) throw Error("Expected prepare, status or revoke; approval requires a human prompt");
+  if (result === undefined)
+    throw new Error("Expected prepare, status or revoke; approval requires a human prompt");
   return result;
 }

@@ -3,7 +3,8 @@
 function createRedaction() {
   type Sink = (text: string) => void;
 
-  const secretKey = "secret|token|password|passwd|api[-_]?key|authorization|credential|access[-_]?key|private[-_]?key|passphrase|auth[-_]?header";
+  const secretKey =
+    "secret|token|password|passwd|api[-_]?key|authorization|credential|access[-_]?key|private[-_]?key|passphrase|auth[-_]?header";
   const environmentName = "PGPASSWORD|MYSQL_PWD|REDISCLI_AUTH";
   const keyMarker = new RegExp(secretKey + "|" + environmentName.replaceAll("_", ""), "i");
 
@@ -11,7 +12,8 @@ function createRedaction() {
     return keyMarker.test(key.replace(/[-_. \t]/g, ""));
   }
 
-  const optionName = "--(?:password|passwd|passphrase|token|secret|api[-_]key|authorization|credentials?|" +
+  const optionName =
+    "--(?:password|passwd|passphrase|token|secret|api[-_]key|authorization|credentials?|" +
     "(?:auth|access|bearer|refresh|oauth|id)[-_]token|client[-_]secret|access[-_]key(?:[-_]id)?|private[-_]key)";
   const optionKey = new RegExp("^" + optionName + "$", "i");
 
@@ -26,13 +28,19 @@ function createRedaction() {
   const uri = new RegExp("(" + scheme + "//)" + String.raw`[^ \t-\r/?#"<>]+@`, "gi");
   const nestedScheme = new RegExp(scheme + "$", "i");
   const jwt = /eyJ[A-Za-z0-9_-]{4,}\.(?:[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]|[A-Za-z0-9_-]{10})[A-Za-z0-9._-]*/g;
-  const token = /\b(?:gh[pousr]_[A-Za-z0-9_]{16}|github_pat_[A-Za-z0-9_]{16}|(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|(?:LTAI|AKID)[A-Za-z0-9]{12}|sk-[A-Za-z0-9_-]{16}|xox[bpars]-[A-Za-z0-9-]{10})[A-Za-z0-9_-]*/g;
-  const pem = /-----BEGIN ((?:[A-Z0-9][A-Z0-9 -]{0,47} )?(?:PRIVATE KEY|CERTIFICATE)|PGP PRIVATE KEY BLOCK)-----/;
+  const token =
+    /\b(?:gh[pousr]_[A-Za-z0-9_]{16}|github_pat_[A-Za-z0-9_]{16}|(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|(?:LTAI|AKID)[A-Za-z0-9]{12}|sk-[A-Za-z0-9_-]{16}|xox[bpars]-[A-Za-z0-9-]{10})[A-Za-z0-9_-]*/g;
+  const pem =
+    /-----BEGIN ((?:[A-Z0-9][A-Z0-9 -]{0,47} )?(?:PRIVATE KEY|CERTIFICATE)|PGP PRIVATE KEY BLOCK)-----/;
   const whitespaceBytes = String.raw`[ \t-\r\xa0]|\xc2\xa0|\xe1\x9a\x80|\xe2(?:\x80[\x80-\x8a\xa8\xa9\xaf]|\x81\x9f)|\xe3\x80\x80|\xef\xbb\xbf`;
-  const uriBoundary = /[ \t-\r/?#"<>]/, jwtBoundary = /[^A-Za-z0-9._-]/;
-  const tokenBoundary = /[^A-Za-z0-9_-]/, authBoundary = /[^A-Za-z0-9._~+/=-]/;
+  const uriBoundary = /[ \t-\r/?#"<>]/,
+    jwtBoundary = /[^A-Za-z0-9._-]/;
+  const tokenBoundary = /[^A-Za-z0-9_-]/,
+    authBoundary = /[^A-Za-z0-9._~+/=-]/;
   const longCandidate = new RegExp("(?<uri>" + scheme + "//)|(?<jwt>eyJ[A-Za-z0-9_-]{4})", "gi");
-  const limit = 65536, blockSize = 4096, tailSize = 96;
+  const limit = 65536,
+    blockSize = 4096,
+    tailSize = 96;
 
   // Only the open quote and unfinished escape cross an oversized word's
   // chunk boundary. The same pattern handles complete records and spills.
@@ -41,7 +49,7 @@ function createRedaction() {
     return (text: string) => {
       const match = wordBoundary.exec(state + text)!;
       const length = match[0].length - state.length;
-      const {double, single, ansi, escape, dollar} = match.groups!;
+      const { double, single, ansi, escape, dollar } = match.groups!;
       state = single ? "'" : dollar ? "$" : escape ? "\\" : ansi ? "$'" : double ? '"' : "";
       if ((ansi || double) && /(?<!\\)(?:\\\\)*\\$/.test(match[0])) state += "\\";
       return length < text.length ? length : -1;
@@ -53,23 +61,27 @@ function createRedaction() {
     const header = "(?:Bearer|Authorization:" + space + "*Basic)";
     const auth = new RegExp("(" + header + space + "+)[A-Za-z0-9._~+/=-]+", "gi");
     const headerPrefix = "(" + header + "|Authorization:)" + space + "*";
-    const pendingHeader = new RegExp("(" + headerPrefix + ")" +
-      (latin1 ? "[\\xc2\\xe1\\xe2\\xe3\\xef]?[\\x80-\\xbf]?$" : "$"), "i");
+    const pendingHeader = new RegExp(
+      "(" + headerPrefix + ")" + (latin1 ? "[\\xc2\\xe1\\xe2\\xe3\\xef]?[\\x80-\\xbf]?$" : "$"),
+      "i",
+    );
     const leadingSpace = new RegExp("^" + space + "+");
-    let record = "", wakeAt = blockSize;
+    let record = "",
+      wakeAt = blockSize;
     let waitingHeader: "basic" | "space" | "token" | undefined;
     let spill: { end: (text: string) => number; uri: boolean } | undefined;
     function clippedSpill(prefix: string, end: RegExp | ((text: string) => number), uri = false) {
       write(prefix + "***");
-      spill = {end: end instanceof RegExp ? text => text.search(end) : end, uri};
+      spill = { end: end instanceof RegExp ? (text) => text.search(end) : end, uri };
     }
 
     function mask(text: string) {
-      return text.replace(auth, "$1***")
-        .replace(fields, (match, label, value) => value ? label + "***" : match)
+      return text
+        .replace(auth, "$1***")
+        .replace(fields, (match, label, value) => (value ? label + "***" : match))
         .replace(uri, "$1***@")
         .replace(jwt, "***")
-        .replace(token, match => match.startsWith("sk-") ? "sk-***" : "***");
+        .replace(token, (match) => (match.startsWith("sk-") ? "sk-***" : "***"));
     }
 
     function process(done: boolean) {
@@ -101,7 +113,7 @@ function createRedaction() {
           }
           const rest = record.slice(index);
           if (spill.uri && !done && rest === "/") return;
-          const nested = spill.uri && rest.startsWith("//") ? nestedScheme.exec(authority)?.[0] ?? "" : "";
+          const nested = spill.uri && rest.startsWith("//") ? (nestedScheme.exec(authority)?.[0] ?? "") : "";
           const at = spill.uri ? authority.lastIndexOf("@") : -1;
           if (at >= 0) write(mask(authority.slice(at, authority.length - nested.length)));
           record = nested + rest;
@@ -110,7 +122,9 @@ function createRedaction() {
         }
         const newline = done ? record.length : record.lastIndexOf("\n") + 1;
         const ready = record.slice(0, newline);
-        const pendingValue = [...ready.matchAll(fields)].some(match => match.index + match[0].length === newline);
+        const pendingValue = [...ready.matchAll(fields)].some(
+          (match) => match.index + match[0].length === newline,
+        );
         if (newline && (done || !(pendingHeader.test(ready) || pendingValue))) {
           write(mask(ready));
           record = record.slice(newline);
@@ -122,7 +136,7 @@ function createRedaction() {
         // record remains unbroken. Only pending credentials use the cap.
         const danglingHeader = pendingHeader.exec(record);
         let cut = Math.min(record.length - tailSize, danglingHeader?.index ?? Infinity);
-        const incomplete = [...record.matchAll(longCandidate)].find(match => {
+        const incomplete = [...record.matchAll(longCandidate)].find((match) => {
           const right = record.slice(match.index + match[0].length);
           const end = right.search(match.groups!.uri ? uriBoundary : jwtBoundary);
           return end < 0 || match.index + match[0].length + end > cut;
@@ -145,7 +159,9 @@ function createRedaction() {
           waitingHeader = danglingHeader[2].toLowerCase() === "authorization:" ? "basic" : "token";
           continue;
         }
-        const field = fields.exec(record), bareToken = token.exec(record), header = auth.exec(record);
+        const field = fields.exec(record),
+          bareToken = token.exec(record),
+          header = auth.exec(record);
         fields.lastIndex = token.lastIndex = auth.lastIndex = 0;
         if (incomplete?.index === cut) {
           const isUri = !!incomplete.groups!.uri;
@@ -163,7 +179,8 @@ function createRedaction() {
 
     // Bytes after this cursor are still eligible to contain a split PEM
     // marker. The ordinary scanner can only consume the protected prefix.
-    let cursor = 0, pemEnd = "";
+    let cursor = 0,
+      pemEnd = "";
     function append(chunk: string, done = false) {
       let raw = record.slice(cursor) + chunk;
       record = record.slice(0, cursor);
@@ -176,13 +193,20 @@ function createRedaction() {
           continue;
         }
         const begin = pem.exec(raw);
-        const cut = begin?.index ?? (done ? raw.length : Math.max(raw.lastIndexOf("\n") + 1, raw.length - tailSize));
+        const cut =
+          begin?.index ?? (done ? raw.length : Math.max(raw.lastIndexOf("\n") + 1, raw.length - tailSize));
         record += raw.slice(0, cut) + (begin ? "[redacted PEM]" : "");
         raw = raw.slice(cut + (begin?.[0].length ?? 0));
         if (!begin) break;
         pemEnd = "-----END " + begin[1] + "-----";
       }
-      if (done || waitingHeader || spill || record.length >= wakeAt || record.length < blockSize && record.includes("\n", cursor)) {
+      if (
+        done ||
+        waitingHeader ||
+        spill ||
+        record.length >= wakeAt ||
+        (record.length < blockSize && record.includes("\n", cursor))
+      ) {
         process(done);
         wakeAt = Math.min(limit, record.length + blockSize);
       }
@@ -192,15 +216,20 @@ function createRedaction() {
 
     return {
       write(chunk: string) {
-        for (let offset = 0; offset < chunk.length; offset += blockSize) append(chunk.slice(offset, offset + blockSize));
+        for (let offset = 0; offset < chunk.length; offset += blockSize)
+          append(chunk.slice(offset, offset + blockSize));
       },
-      finish() { append("", true); },
+      finish() {
+        append("", true);
+      },
     };
   }
 
   function redactSecrets(text: string): string {
     let result = "";
-    const redactor = secretRedactor(data => { result += data; });
+    const redactor = secretRedactor((data) => {
+      result += data;
+    });
     redactor.write(text);
     redactor.finish();
     return result;
@@ -211,25 +240,30 @@ function createRedaction() {
       if (index > 0 && optionKey.test(argv[index - 1])) return "***";
       const end = arg.indexOf("=");
       const key = arg.slice(0, end);
-      if (end >= 0 && (optionKey.test(key) || /^[a-z_][a-z0-9_]*$/i.test(key) && sensitiveKey(key))) return key + "=***";
+      if (end >= 0 && (optionKey.test(key) || (/^[a-z_][a-z0-9_]*$/i.test(key) && sensitiveKey(key))))
+        return key + "=***";
       return redactSecrets(arg);
     });
   }
 
   const auditLabel = new RegExp(
-    String.raw`(?<![\w.-])([\w.-]*(?:${secretKey}|${environmentName})[\w.-]*)(:\s+)(\S[^\n]*)`, "gi",
+    String.raw`(?<![\w.-])([\w.-]*(?:${secretKey}|${environmentName})[\w.-]*)(:\s+)(\S[^\n]*)`,
+    "gi",
   );
 
   function redactAuditOutputLabels(text: string): string {
     return text.replace(auditLabel, (match, key: string, separator: string, data: string) =>
       key.toLowerCase() === "authorization" && /^(?:Bearer|Basic)\s+\*\*\*/i.test(data)
-        ? match : key + separator + "***");
+        ? match
+        : key + separator + "***",
+    );
   }
 
   return { sensitiveKey, secretRedactor, redactSecrets, redactArguments, redactAuditOutputLabels };
 }
 
-export const { sensitiveKey, secretRedactor, redactSecrets, redactArguments, redactAuditOutputLabels } = createRedaction();
+export const { sensitiveKey, secretRedactor, redactSecrets, redactArguments, redactAuditOutputLabels } =
+  createRedaction();
 
 export function embeddedRedactorSource(): string {
   return `const { secretRedactor, redactSecrets } = (${createRedaction.toString()})();`;
@@ -240,10 +274,15 @@ const standalonePhone = new RegExp(String.raw`(?<![\w/.:+-])` + phoneNumber, "g"
 const labeledPhone = new RegExp(String.raw`(?<![\p{L}\p{N}./_-])([\p{L}]+[:：][ \t]*)` + phoneNumber, "gu");
 
 export function redactAuditText(text: string): string {
-  const fields = text.replace(/((["'])([\w.-]+)\2\s*:\s*)(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')/g,
-    (match, label: string, _quote: string, key: string) => sensitiveKey(key) ? label + '"***"' : match);
+  const fields = text.replace(
+    /((["'])([\w.-]+)\2\s*:\s*)(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')/g,
+    (match, label: string, _quote: string, key: string) => (sensitiveKey(key) ? label + '"***"' : match),
+  );
   return redactSecrets(fields)
-    .replace(/(?<![A-Z0-9.!#$%&'*+/=?^_`{|}~-])[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w-]|\.[\w-])/gi, "[redacted email]")
+    .replace(
+      /(?<![A-Z0-9.!#$%&'*+/=?^_`{|}~-])[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w-]|\.[\w-])/gi,
+      "[redacted email]",
+    )
     .replace(labeledPhone, "$1[redacted phone]")
     .replace(standalonePhone, "[redacted phone]");
 }

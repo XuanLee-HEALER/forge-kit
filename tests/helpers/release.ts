@@ -1,5 +1,13 @@
 import { beforeEach, afterEach, expect } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Ledger } from "../../src/ledger";
@@ -36,8 +44,10 @@ else if(group==="pr" && cmd==="view"){
 } else process.exit(1);`,
       { mode: 0o755 },
     );
-    const tsc=require.resolve("typescript/bin/tsc");
-    writeFileSync(join(bin,"tsc"),"#!/usr/bin/env bun\nimport "+JSON.stringify(tsc)+";\n",{mode:0o755});
+    const tsc = require.resolve("typescript/bin/tsc");
+    writeFileSync(join(bin, "tsc"), "#!/usr/bin/env bun\nimport " + JSON.stringify(tsc) + ";\n", {
+      mode: 0o755,
+    });
     ledger = new Ledger(root);
   });
   afterEach(() => {
@@ -84,7 +94,7 @@ export function feature(repo: string, n: number, workflow_version: "0.4" | "0.5"
       join(dir, "example.test.ts"),
       'import {test,expect} from "bun:test";test("value",()=>expect(2+2).toBe(4));',
     );
-    writeFileSync(join(dir,"value.js"),"export const value = 2 + 2;\n");
+    writeFileSync(join(dir, "value.js"), "export const value = 2 + 2;\n");
     writeFileSync(join(dir, "tracked.sql"), "SELECT 1;");
     git(dir, "add", ".");
     git(dir, "commit", "-m", "base");
@@ -130,11 +140,14 @@ export function feature(repo: string, n: number, workflow_version: "0.4" | "0.5"
 }
 export type Feature = ReturnType<typeof feature>;
 export function verifyFeature(f: Feature, { review = true }: { review?: boolean | "historical" } = {}) {
-  if (ledger.getSpecState(f.task).state!=="FROZEN") {
-    const spec=join(root,".workbench/specs",f.task);
-    mkdirSync(spec,{recursive:true});
-    writeFileSync(join(spec,"scope.md"),"The local release fixture changes the feature branch. Existing baseline tests cover arithmetic; verify target and review receipt.");
-    ledger.freezeSpec({task_id:f.task});
+  if (ledger.getSpecState(f.task).state !== "FROZEN") {
+    const spec = join(root, ".workbench/specs", f.task);
+    mkdirSync(spec, { recursive: true });
+    writeFileSync(
+      join(spec, "scope.md"),
+      "The local release fixture changes the feature branch. Existing baseline tests cover arithmetic; verify target and review receipt.",
+    );
+    ledger.freezeSpec({ task_id: f.task });
   }
   const configFile = join(root, ".workbench/workbench.yaml");
   for (const name of ["models.toml", "ship-policy.yaml"]) {
@@ -142,29 +155,74 @@ export function verifyFeature(f: Feature, { review = true }: { review?: boolean 
     if (!existsSync(target)) copyFileSync(join(import.meta.dir, "../../templates", name), target);
   }
   const config = parse(readFileSync(configFile, "utf8"));
-  const extensions = config.extensions ??= {};
-  extensions.actions = {...extensions.actions,
-    fixtureTypes: {purpose: "verify", argv: ["tsc", "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "value.js"]},
-    fixtureSuite: {purpose: "verify", argv: [process.execPath, "test", "./example.test.ts"]},
+  const extensions = (config.extensions ??= {});
+  extensions.actions = {
+    ...extensions.actions,
+    fixtureTypes: {
+      purpose: "verify",
+      argv: ["tsc", "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "value.js"],
+    },
+    fixtureSuite: { purpose: "verify", argv: [process.execPath, "test", "./example.test.ts"] },
   };
-  extensions.stages = {...extensions.stages, fixtureTypes: {action: "fixtureTypes"}, fixtureSuite: {action: "fixtureSuite"}};
-  extensions.verification = {...extensions.verification, stages: ["fixtureTypes", "fixtureSuite"]};
+  extensions.stages = {
+    ...extensions.stages,
+    fixtureTypes: { action: "fixtureTypes" },
+    fixtureSuite: { action: "fixtureSuite" },
+  };
+  extensions.verification = { ...extensions.verification, stages: ["fixtureTypes", "fixtureSuite"] };
   writeFileSync(configFile, stringify(config));
   cli("verify", ["--task", f.task, "--cwd", f.wt]);
   if (!review) return;
   if (review === "historical") {
     const spec = ledger.getSpecState(f.task);
-    ledger.recordEvidence({task_id: f.task, repo: f.repo, branch: f.branch, sha: f.head,
-      kind: "review", status: "pass", source: "tool", summary: "Historical release review",
-      meta: {role: "quality", base: f.base, head: f.head, freeze_seq: spec.freeze_seq,
-        review_task_id: f.task, review_floor_seq: spec.evidence_floor_seq.review}});
+    ledger.recordEvidence({
+      task_id: f.task,
+      repo: f.repo,
+      branch: f.branch,
+      sha: f.head,
+      kind: "review",
+      status: "pass",
+      source: "tool",
+      summary: "Historical release review",
+      meta: {
+        role: "quality",
+        base: f.base,
+        head: f.head,
+        freeze_seq: spec.freeze_seq,
+        review_task_id: f.task,
+        review_floor_seq: spec.evidence_floor_seq.review,
+      },
+    });
     return;
   }
   const report = join(root, f.task + "-quality.md");
   writeFileSync(report, "Reviewed the fixed release range. No blockers.\n");
-  cmd("review-record", f.task, "--repo", f.repo, "--branch", f.branch, "--role", "quality", "--base", f.base, "--head", f.head,
-    "--status", "pass", "--summary", "Reviewed release", "--report", report,
-    "--session-id", "release-review-fixture", "--model", "fixture-model", "--effort", "medium");
+  cmd(
+    "review-record",
+    f.task,
+    "--repo",
+    f.repo,
+    "--branch",
+    f.branch,
+    "--role",
+    "quality",
+    "--base",
+    f.base,
+    "--head",
+    f.head,
+    "--status",
+    "pass",
+    "--summary",
+    "Reviewed release",
+    "--report",
+    report,
+    "--session-id",
+    "release-review-fixture",
+    "--model",
+    "fixture-model",
+    "--effort",
+    "medium",
+  );
 }
 export function merge(f: Feature) {
   git(f.dir, "merge", "--no-edit", f.branch);
@@ -172,7 +230,10 @@ export function merge(f: Feature) {
   remote(f.n, { state: "MERGED" });
 }
 
-export function recordProd(f: Feature, book?: { runbook_id: string; execution_actions: { action_id: string }[] }) {
+export function recordProd(
+  f: Feature,
+  book?: { runbook_id: string; execution_actions: { action_id: string }[] },
+) {
   const args = [
     "record",
     f.task,

@@ -14,11 +14,13 @@ function test(name: string, body: () => void | Promise<unknown>, timeout?: numbe
 }
 
 let s: Sandbox;
-beforeEach(() => { s = sandbox(process.env.FORGE_TEST_CLI_BUNDLE); });
+beforeEach(() => {
+  s = sandbox(process.env.FORGE_TEST_CLI_BUNDLE);
+});
 afterEach(() => {
   try {
-    const requests = join(s.root,"host-effects.requests");
-    if (existsSync(requests)) expect(readFileSync(requests,"utf8")).not.toMatch(/atomic-pr|capabilities/);
+    const requests = join(s.root, "host-effects.requests");
+    if (existsSync(requests)) expect(readFileSync(requests, "utf8")).not.toMatch(/atomic-pr|capabilities/);
   } finally {
     s.cleanup();
   }
@@ -26,21 +28,31 @@ afterEach(() => {
 
 function localTransport(bare: string, calls: string) {
   const gate = join(s.root, "receive-gate");
-  writeFileSync(join(bare, "hooks/post-receive"), `#!/usr/bin/env bun
+  writeFileSync(
+    join(bare, "hooks/post-receive"),
+    `#!/usr/bin/env bun
 import {appendFileSync} from "node:fs";
 for (const update of (await Bun.stdin.text()).trim().split("\\n")) {
   const [, next, ref] = update.split(" ");
   if (ref === "refs/heads/main") appendFileSync(${JSON.stringify(calls)}, "merge "+next+"\\n");
 }
-`, {mode:0o755});
-  return {gate};
+`,
+    { mode: 0o755 },
+  );
+  return { gate };
 }
 
-function preparePullRequest(track: "full" | "targeted" = "full", defect = false, endpoint = "pr", early?: "deliver" | "revoke" | "outside" | "oversize" | "deploy-only", availablePr = true) {
+function preparePullRequest(
+  track: "full" | "targeted" = "full",
+  defect = false,
+  endpoint = "pr",
+  early?: "deliver" | "revoke" | "outside" | "oversize" | "deploy-only",
+  availablePr = true,
+) {
   s.fresh();
   const repo = join(s.work, "app");
   const bare = join(s.root, "remote.git");
-  mkdirSync(join(repo, "src"), {recursive: true});
+  mkdirSync(join(repo, "src"), { recursive: true });
   s.git(repo, "init", "-b", "main");
   const git = (...args: string[]) => s.git(repo, ...args).trim();
   git("config", "user.name", "Fixture");
@@ -51,9 +63,15 @@ function preparePullRequest(track: "full" | "targeted" = "full", defect = false,
     git("commit", "-m", "fixture change", "--", path);
     return git("rev-parse", "HEAD");
   }
-  commit("package.json", JSON.stringify({scripts: {check: "bun build --no-bundle --target=bun src/feature.ts"}}));
+  commit(
+    "package.json",
+    JSON.stringify({ scripts: { check: "bun build --no-bundle --target=bun src/feature.ts" } }),
+  );
   commit("src/feature.ts", 'export const message = "Ready";\n');
-  const base = commit("example.test.ts", 'import {expect,test} from "bun:test"; import {message} from "./src/feature"; test("ready output", ()=>expect(message.toLowerCase()).toBe("ready"));\n');
+  const base = commit(
+    "example.test.ts",
+    'import {expect,test} from "bun:test"; import {message} from "./src/feature"; test("ready output", ()=>expect(message.toLowerCase()).toBe("ready"));\n',
+  );
   s.git(s.root, "init", "--bare", "-b", "main", bare);
   // Preserve hosted identity for the forge CLI while restricting every Git push to the bare fixture.
   git("remote", "add", "origin", availablePr ? "ssh://git@forge.example.test:8443/fixture/app.git" : bare);
@@ -63,24 +81,53 @@ function preparePullRequest(track: "full" | "targeted" = "full", defect = false,
   const doc = parse(readFileSync(config, "utf8"));
   const checks = {
     actions: {
-      compile: {purpose: "verify", argv: ["bun", "run", "check"]},
-      suite: {purpose: "verify", argv: ["bun", "test"]},
+      compile: { purpose: "verify", argv: ["bun", "run", "check"] },
+      suite: { purpose: "verify", argv: ["bun", "test"] },
     },
-    stages: {compile: {action: "compile"}, suite: {action: "suite"}},
-    verification: {stages: ["compile", "suite"]},
+    stages: { compile: { action: "compile" }, suite: { action: "suite" } },
+    verification: { stages: ["compile", "suite"] },
   };
-  writeFileSync(config, stringify({...doc, repos: ["app"], extensions: checks}));
+  writeFileSync(config, stringify({ ...doc, repos: ["app"], extensions: checks }));
   if (endpoint === "blue-rollout") configureStage("success", base, base, endpoint, "publish");
   const taskBase = early ? commit("history.txt", "previous task\n") : base;
   s.env.FORGE_SESSION_ID = "operator";
   s.env.FORGE_WORKBENCH_ROOT = s.work;
   const ledger = (...args: string[]) => s.ok([s.forge, "ledger", ...args]);
-  ledger("open", "--id", "ship-task", "--title", "isolated local merge", "--endpoint", endpoint, "--depth", track,
-    "--repo", "app", "--branch", "feature-fixture", "--worktree", repo, "--base", taskBase, "--head", taskBase);
+  ledger(
+    "open",
+    "--id",
+    "ship-task",
+    "--title",
+    "isolated local merge",
+    "--endpoint",
+    endpoint,
+    "--depth",
+    track,
+    "--repo",
+    "app",
+    "--branch",
+    "feature-fixture",
+    "--worktree",
+    repo,
+    "--base",
+    taskBase,
+    "--head",
+    taskBase,
+  );
   const files = track === "targeted" ? ["scope.md"] : ["ssot.md", "tech-spec.md", "test-spec.md"];
   for (const file of files)
-    s.privateFile(".workbench/specs/ship-task/" + file, "Return the lowercase ready message. Verify actual CLI output and the existing contract.\n");
-  ledger("decide", "ship-task", "--key", "operator-confirmed", "--summary", "fixture operator confirms the scope and test cases");
+    s.privateFile(
+      ".workbench/specs/ship-task/" + file,
+      "Return the lowercase ready message. Verify actual CLI output and the existing contract.\n",
+    );
+  ledger(
+    "decide",
+    "ship-task",
+    "--key",
+    "operator-confirmed",
+    "--summary",
+    "fixture operator confirms the scope and test cases",
+  );
   ledger("freeze", "ship-task", "--lock-tests", "example.test.ts");
   if (defect) {
     ledger("amend", "ship-task", "--scope", "invariant", "--reason", "confirmed exact case requirement");
@@ -93,49 +140,74 @@ function preparePullRequest(track: "full" | "targeted" = "full", defect = false,
     enableRollout();
     configureStage("success", "approved-head", base, endpoint, "rollout");
     if (early !== "deploy-only") includeHostedPr();
-    const plan = JSON.parse(ledger("fast-track","prepare","ship-task","--to",endpoint,"--paths","src/**"));
+    const plan = JSON.parse(
+      ledger("fast-track", "prepare", "ship-task", "--to", endpoint, "--paths", "src/**"),
+    );
     approvalId = plan.envelope_id;
     expect(plan.approval).toBe("快轨批准 " + approvalId);
-    expect(git("rev-parse","HEAD")).toBe(taskBase);
-    expect(existsSync(join(s.root,"host-pr.json"))).toBe(false);
-    s.hook("UserPromptSubmit",{session_id:"operator",prompt:plan.approval});
-    expect(JSON.parse(ledger("fast-track","status",plan.envelope_id))[0].status).toBe("ACTIVE");
-    if (early === "oversize") commit("src/over-limit.txt","line\n".repeat(plan.max_lines_changed + 1));
-    if (early === "outside") commit("outside.txt","unapproved path\n");
+    expect(git("rev-parse", "HEAD")).toBe(taskBase);
+    expect(existsSync(join(s.root, "host-pr.json"))).toBe(false);
+    s.hook("UserPromptSubmit", { session_id: "operator", prompt: plan.approval });
+    expect(JSON.parse(ledger("fast-track", "status", plan.envelope_id))[0].status).toBe("ACTIVE");
+    if (early === "oversize") commit("src/over-limit.txt", "line\n".repeat(plan.max_lines_changed + 1));
+    if (early === "outside") commit("outside.txt", "unapproved path\n");
   }
   const head = commit("src/feature.ts", 'export const message = "ready";\n');
   if (!early) git("push", bare, "feature-fixture");
   s.env.GIT_ALLOW_PROTOCOL = "file:ssh";
   s.env.GIT_SSH_VARIANT = "ssh";
-  s.env.GIT_SSH_COMMAND = join(s.bin,"fixture-ssh");
-  writeFileSync(s.env.GIT_SSH_COMMAND, `#!/bin/sh
+  s.env.GIT_SSH_COMMAND = join(s.bin, "fixture-ssh");
+  writeFileSync(
+    s.env.GIT_SSH_COMMAND,
+    `#!/bin/sh
 case "$*" in
   *git-upload-pack*) exec git-upload-pack "$TARGET_GIT";;
   *git-receive-pack*) echo receive-pack >> "$TARGET_LOG.transport"; exec git-receive-pack "$TARGET_GIT";;
   *) exit 2;;
 esac
-`,{mode:0o755});
+`,
+    { mode: 0o755 },
+  );
   if (endpoint === "blue-rollout") configureStage("success", head, base, endpoint, "publish");
-  const pr = { url: "https://forge.example.test:8443/fixture/app/pull/1", number: 1, state: "OPEN", baseRefName: "main",
-    headRefName: "feature-fixture", headRefOid: head, baseRefOid: base, isCrossRepository: false,
-    headRepository: {name: "app"}, headRepositoryOwner: {login: "fixture"}, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" };
+  const pr = {
+    url: "https://forge.example.test:8443/fixture/app/pull/1",
+    number: 1,
+    state: "OPEN",
+    baseRefName: "main",
+    headRefName: "feature-fixture",
+    headRefOid: head,
+    baseRefOid: base,
+    isCrossRepository: false,
+    headRepository: { name: "app" },
+    headRepositoryOwner: { login: "fixture" },
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+  };
   const state = join(s.root, "host-pr.json");
   const ci = join(s.root, "ci-result");
   const calls = join(s.root, "host-effects");
   writeFileSync(calls, "");
-  if (availablePr) writeFileSync(early ? state+".draft" : state, JSON.stringify(pr));
+  if (availablePr) writeFileSync(early ? state + ".draft" : state, JSON.stringify(pr));
   writeFileSync(ci, "pass");
-  Object.assign(s.env, {FORGE_SESSION_ID: "operator", FORGE_WORKBENCH_ROOT: s.work, PR_STATE: state, CI_STATE: ci,
-    TARGET_GIT: bare, TARGET_LOG: calls});
+  Object.assign(s.env, {
+    FORGE_SESSION_ID: "operator",
+    FORGE_WORKBENCH_ROOT: s.work,
+    PR_STATE: state,
+    CI_STATE: ci,
+    TARGET_GIT: bare,
+    TARGET_LOG: calls,
+  });
   const seed = (ref: string, value: string) => {
     const file = join(s.root, "fixture-ref");
-    writeFileSync(file,value);
-    const object=s.git(bare,"hash-object","-w",file).trim();
-    s.git(bare,"update-ref",ref,object);
+    writeFileSync(file, value);
+    const object = s.git(bare, "hash-object", "-w", file).trim();
+    s.git(bare, "update-ref", ref, object);
   };
-  seed("refs/fixture/protection","protected");
-  seed("refs/fixture/checks/"+head,"pass");
-  writeFileSync(join(s.bin, "gh"), `#!/usr/bin/env bun
+  seed("refs/fixture/protection", "protected");
+  seed("refs/fixture/checks/" + head, "pass");
+  writeFileSync(
+    join(s.bin, "gh"),
+    `#!/usr/bin/env bun
 import {appendFileSync,readFileSync} from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(process.env.TARGET_LOG+".requests",JSON.stringify(args)+"\\n");
@@ -182,25 +254,59 @@ else if (published && args[0] === "pr" && args[1] === "merge") {
   appendFileSync(process.env.TARGET_LOG, "merge "+pr.headRefOid+"\\n");
   await Bun.write(file, JSON.stringify({...pr,state:"MERGED",mergedAt:new Date().toISOString(),mergeCommit:{oid:pr.headRefOid}}));
 } else { console.error("unexpected host operation "+JSON.stringify(args)); process.exit(2); }
-`, {mode: 0o755});
+`,
+    { mode: 0o755 },
+  );
   s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", repo]);
-  ledger("review-record", "ship-task", "--role", "quality", "--base", taskBase, "--head", head,
-    "--status", "pass", "--summary", "Checked delivery contract",
-    "--report", s.privateFile(".workbench/runs/ship-task/quality.md", "Checked delivery contract. No blockers.\n"));
-  if (!early && availablePr) ledger("pr-sync", "ship-task", "--repo", "app", "--branch", "feature-fixture", "--pr", "1");
-  return {ledger, repo, head, base, taskBase, bare, state, ci, calls, approvalId};
+  ledger(
+    "review-record",
+    "ship-task",
+    "--role",
+    "quality",
+    "--base",
+    taskBase,
+    "--head",
+    head,
+    "--status",
+    "pass",
+    "--summary",
+    "Checked delivery contract",
+    "--report",
+    s.privateFile(".workbench/runs/ship-task/quality.md", "Checked delivery contract. No blockers.\n"),
+  );
+  if (!early && availablePr)
+    ledger("pr-sync", "ship-task", "--repo", "app", "--branch", "feature-fixture", "--pr", "1");
+  return { ledger, repo, head, base, taskBase, bare, state, ci, calls, approvalId };
 }
 
-type RolloutMode = "success" | "failure" | "pending" | "wrong-version" | "rejected" | "broken-observer" | "unobserved";
+type RolloutMode =
+  | "success"
+  | "failure"
+  | "pending"
+  | "wrong-version"
+  | "rejected"
+  | "broken-observer"
+  | "unobserved";
 
-function configureStage(localRollout: RolloutMode, head: string, base: string, endpoint: string, stage: string) {
+function configureStage(
+  localRollout: RolloutMode,
+  head: string,
+  base: string,
+  endpoint: string,
+  stage: string,
+) {
   const cfgPath = join(s.work, ".workbench/workbench.yaml");
   const cfg = parse(readFileSync(cfgPath, "utf8"));
-  writeFileSync(join(s.work, "release-plan.json"), JSON.stringify({repo:"app", head:head, target:"worker-a"}));
-  writeFileSync(join(s.work, "release-stage.ts"), `import {appendFileSync} from "node:fs";
+  writeFileSync(
+    join(s.work, "release-plan.json"),
+    JSON.stringify({ repo: "app", head: head, target: "worker-a" }),
+  );
+  writeFileSync(
+    join(s.work, "release-stage.ts"),
+    `import {appendFileSync} from "node:fs";
 const plan = await Bun.file("release-plan.json").json();
 if (plan.head === "approved-head") plan.head = JSON.parse(process.env.FORGE_APPROVED_HEADS)[0].head;
-const gate = ${JSON.stringify(join(s.root,"receive-gate"))};
+const gate = ${JSON.stringify(join(s.root, "receive-gate"))};
 if (await Bun.file(gate+".armed").exists()) {
   await Bun.write(gate+".entered","1");
   while (!await Bun.file(gate).exists()) await Bun.sleep(20);
@@ -217,9 +323,12 @@ await Bun.write(process.argv[5], JSON.stringify(ticket));
 // The submitter can acknowledge the request before the target has applied the revision.
 console.log(JSON.stringify({state:"completed",action_id:ticket.action_id,endpoint:ticket.endpoint,versions:JSON.parse(process.env.FORGE_APPROVED_HEADS)}));
 if(mode==="failure") process.exit(3);
-`);
-  writeFileSync(join(s.work, "observe-target.ts"), `import {appendFileSync} from "node:fs";
-const gate = ${JSON.stringify(join(s.root,"observer-gate"))};
+`,
+  );
+  writeFileSync(
+    join(s.work, "observe-target.ts"),
+    `import {appendFileSync} from "node:fs";
+const gate = ${JSON.stringify(join(s.root, "observer-gate"))};
 if (await Bun.file(gate+".armed").exists()) {
   await Bun.write(gate+".entered","1");
   while (!await Bun.file(gate).exists()) await Bun.sleep(20);
@@ -233,38 +342,61 @@ const observation = await target.exists() ? await target.json() : {state:"absent
   endpoint:process.env.FORGE_ENDPOINT,versions:JSON.parse(process.env.FORGE_APPROVED_HEADS)};
 appendFileSync("target-reads", JSON.stringify(observation)+"\\n");
 console.log(JSON.stringify(observation));
-`);
-  cfg.extensions = {...cfg.extensions, actions: {...cfg.extensions?.actions,
-    rolloutAction: {purpose: "deliver", cwd: ".", argv: ["bun", "release-stage.ts", head, localRollout, base, "deployment-target.json"], inputs:["release-plan.json"]},
-    actualState: {purpose:"observe",cwd:".",argv:["bun","observe-target.ts","deployment-target.json"],inputs:[]}},
-    stages: {...cfg.extensions?.stages, [stage]: {action: "rolloutAction", observe:"actualState"}}, delivery: {endpoint, stages: [stage]}};
+`,
+  );
+  cfg.extensions = {
+    ...cfg.extensions,
+    actions: {
+      ...cfg.extensions?.actions,
+      rolloutAction: {
+        purpose: "deliver",
+        cwd: ".",
+        argv: ["bun", "release-stage.ts", head, localRollout, base, "deployment-target.json"],
+        inputs: ["release-plan.json"],
+      },
+      actualState: {
+        purpose: "observe",
+        cwd: ".",
+        argv: ["bun", "observe-target.ts", "deployment-target.json"],
+        inputs: [],
+      },
+    },
+    stages: { ...cfg.extensions?.stages, [stage]: { action: "rolloutAction", observe: "actualState" } },
+    delivery: { endpoint, stages: [stage] },
+  };
   writeFileSync(cfgPath, stringify(cfg));
 }
 
 function enableRollout() {
   const policy = join(s.work, ".workbench/ship-policy.yaml");
   const policyDoc = parse(readFileSync(policy, "utf8"));
-  Object.assign(policyDoc.fast_track, {allow_prod: true, max_endpoint: "prod"});
+  Object.assign(policyDoc.fast_track, { allow_prod: true, max_endpoint: "prod" });
   writeFileSync(policy, stringify(policyDoc));
 }
 
 function includeHostedPr(beforeRollout = true) {
   const cfgPath = join(s.work, ".workbench/workbench.yaml");
-  const cfg = parse(readFileSync(cfgPath,"utf8"));
+  const cfg = parse(readFileSync(cfgPath, "utf8"));
   if (beforeRollout) cfg.extensions.delivery.stages.unshift("ship");
   else cfg.extensions.delivery.stages.push("ship");
-  writeFileSync(cfgPath,stringify(cfg));
+  writeFileSync(cfgPath, stringify(cfg));
 }
 
 // Outside the forge process, an operator reviews the handoff and invokes the host.
-function operatorMerge(f: {head:string}) {
-  s.ok(["gh","pr","merge","1","--merge","--match-head-commit",f.head]);
+function operatorMerge(f: { head: string }) {
+  s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
 }
 
-function delivery(localRollout?: RolloutMode, taskEndpoint = localRollout ? "prod" : "pr", includeMerge=true, availablePr=true, rolloutFirst=false) {
+function delivery(
+  localRollout?: RolloutMode,
+  taskEndpoint = localRollout ? "prod" : "pr",
+  includeMerge = true,
+  availablePr = true,
+  rolloutFirst = false,
+) {
   const rolloutEndpoint = taskEndpoint === "blue-rollout" ? taskEndpoint : "prod";
   const prepared = preparePullRequest("full", false, taskEndpoint, undefined, availablePr);
-  const {ledger} = prepared;
+  const { ledger } = prepared;
   const receipt = join(s.work, "stage-effects");
   const stageFile = join(s.work, "release-stage.ts");
   const manifest = join(s.work, "release-plan.json");
@@ -275,51 +407,95 @@ function delivery(localRollout?: RolloutMode, taskEndpoint = localRollout ? "pro
     configureStage(localRollout, prepared.head, prepared.base, rolloutEndpoint, "rollout");
     if (includeMerge) includeHostedPr(!rolloutFirst);
   }
-  const book = JSON.parse(ledger("runbook", "create", "--exact", "--task", "ship-task", "--title", "local target",
-    ...(includeMerge ? ["--pr","app:1"] : []), ...(localRollout ? ["--stage", "rollout"] : [])));
-  const envelope = JSON.parse(ledger("fast-track", "prepare", "ship-task", "--to", localRollout ? rolloutEndpoint : "pr", "--paths", "src/**", "--runbook", book.runbook_id)).envelope_id;
+  const book = JSON.parse(
+    ledger(
+      "runbook",
+      "create",
+      "--exact",
+      "--task",
+      "ship-task",
+      "--title",
+      "local target",
+      ...(includeMerge ? ["--pr", "app:1"] : []),
+      ...(localRollout ? ["--stage", "rollout"] : []),
+    ),
+  );
+  const envelope = JSON.parse(
+    ledger(
+      "fast-track",
+      "prepare",
+      "ship-task",
+      "--to",
+      localRollout ? rolloutEndpoint : "pr",
+      "--paths",
+      "src/**",
+      "--runbook",
+      book.runbook_id,
+    ),
+  ).envelope_id;
   const transport = localTransport(prepared.bare, prepared.calls);
   const approve = () => {
-    const approval = s.hook("UserPromptSubmit", {session_id: "operator", prompt: "快轨批准 " + envelope});
-    expect(JSON.parse(ledger("fast-track", "status", envelope))[0].status, JSON.stringify(approval)).toBe("ACTIVE");
+    const approval = s.hook("UserPromptSubmit", { session_id: "operator", prompt: "快轨批准 " + envelope });
+    expect(JSON.parse(ledger("fast-track", "status", envelope))[0].status, JSON.stringify(approval)).toBe(
+      "ACTIVE",
+    );
   };
-  return {...prepared, ...transport, approve, envelope, receipt, stageFile, manifest, targetState, observations, shipArgs: [s.forge, "ship", "run", "--envelope", envelope]};
+  return {
+    ...prepared,
+    ...transport,
+    approve,
+    envelope,
+    receipt,
+    stageFile,
+    manifest,
+    targetState,
+    observations,
+    shipArgs: [s.forge, "ship", "run", "--envelope", envelope],
+  };
 }
 
-for (const scenario of ["deliver","outside","revoke","oversize"] as const) {
+for (const scenario of ["deliver", "outside", "revoke", "oversize"] as const) {
   test("pre-code node approval publishes the verified branch, merges the PR and deploys: " + scenario, () => {
-    const f = preparePullRequest("full",false,"prod",scenario);
+    const f = preparePullRequest("full", false, "prod", scenario);
     const id = f.approvalId!;
-    if (scenario === "revoke") s.hook("UserPromptSubmit",{session_id:"operator",prompt:"快轨撤销 " + id});
-    const args = [s.forge,"ship","run","--envelope",id];
+    if (scenario === "revoke")
+      s.hook("UserPromptSubmit", { session_id: "operator", prompt: "快轨撤销 " + id });
+    const args = [s.forge, "ship", "run", "--envelope", id];
     const result = s.run(args);
     if (scenario === "deliver") {
       expect(result.code, result.out + result.err).toBe(0);
-      const url = JSON.parse(readFileSync(f.state,"utf8")).url;
-      expect(s.git(f.repo,"diff","--name-only",f.taskBase,f.head).trim()).toBe("src/feature.ts");
-      expect(s.git(f.bare,"rev-parse","refs/heads/feature-fixture").trim()).toBe(f.head);
+      const url = JSON.parse(readFileSync(f.state, "utf8")).url;
+      expect(s.git(f.repo, "diff", "--name-only", f.taskBase, f.head).trim()).toBe("src/feature.ts");
+      expect(s.git(f.bare, "rev-parse", "refs/heads/feature-fixture").trim()).toBe(f.head);
       const resumed = JSON.parse(result.out);
-      expect(resumed.receipts.map((r:{status:string})=>r.status)).toEqual(["confirmed","confirmed"]);
-      expect(s.git(f.bare,"rev-parse","refs/heads/main").trim()).toBe(f.head);
-      expect(JSON.parse(s.read("stage-heads"))).toEqual([{repo:"app",head:f.head}]);
-      expect(s.git(f.bare,"rev-parse","main^{tree}")).toBe(s.git(f.repo,"rev-parse",f.head+"^{tree}"));
-      const delivery = JSON.parse(f.ledger("query","--q","prod","--repo","app","--json")).events
-        .map((e:{payload_json:string})=>JSON.parse(e.payload_json)).find((e:{source:string;kind:string})=>e.source==="tool" && e.kind==="prod");
-      expect(delivery.meta).toMatchObject({merge_commit:f.head, pr_head_oid:f.head,
-        pr_url:url, stage_receipts:[{stage:"rollout"}]});
+      expect(resumed.receipts.map((r: { status: string }) => r.status)).toEqual(["confirmed", "confirmed"]);
+      expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.head);
+      expect(JSON.parse(s.read("stage-heads"))).toEqual([{ repo: "app", head: f.head }]);
+      expect(s.git(f.bare, "rev-parse", "main^{tree}")).toBe(s.git(f.repo, "rev-parse", f.head + "^{tree}"));
+      const delivery = JSON.parse(f.ledger("query", "--q", "prod", "--repo", "app", "--json"))
+        .events.map((e: { payload_json: string }) => JSON.parse(e.payload_json))
+        .find((e: { source: string; kind: string }) => e.source === "tool" && e.kind === "prod");
+      expect(delivery.meta).toMatchObject({
+        merge_commit: f.head,
+        pr_head_oid: f.head,
+        pr_url: url,
+        stage_receipts: [{ stage: "rollout" }],
+      });
       expect(JSON.parse(s.ok(args)).status).toBe("REDEEMED");
-      expect(s.read("stage-effects")).toBe(f.head+"\n");
-      expect(readFileSync(f.calls,"utf8")).toBe("create "+url+"\nmerge "+f.head+"\n");
+      expect(s.read("stage-effects")).toBe(f.head + "\n");
+      expect(readFileSync(f.calls, "utf8")).toBe("create " + url + "\nmerge " + f.head + "\n");
     } else {
       expect(result.code).not.toBe(0);
-      expect(result.out+result.err).toMatch(scenario === "outside" ? /scope|path/i : scenario === "oversize" ? /limit/i : /REVOKED/);
-      expect(s.git(f.bare,"rev-parse","refs/heads/main").trim()).toBe(f.base);
-      expect(existsSync(join(s.work,"stage-effects"))).toBe(false);
-      expect(readFileSync(f.calls,"utf8")).toBe("");
-      expect(existsSync(f.calls+".transport")).toBe(false);
+      expect(result.out + result.err).toMatch(
+        scenario === "outside" ? /scope|path/i : scenario === "oversize" ? /limit/i : /REVOKED/,
+      );
+      expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.base);
+      expect(existsSync(join(s.work, "stage-effects"))).toBe(false);
+      expect(readFileSync(f.calls, "utf8")).toBe("");
+      expect(existsSync(f.calls + ".transport")).toBe(false);
       expect(existsSync(f.state)).toBe(false);
     }
-  },90_000);
+  }, 90_000);
 }
 
 for (const fault of ["unapproved", "session", "ci", "remote-head", "conflict", "success"]) {
@@ -328,10 +504,18 @@ for (const fault of ["unapproved", "session", "ci", "remote-head", "conflict", "
     if (fault !== "unapproved") f.approve();
     if (fault === "session") s.env.FORGE_SESSION_ID = "different-root";
     if (fault === "ci") writeFileSync(f.ci, "fail");
-    if (fault === "conflict") writeFileSync(f.state,JSON.stringify({...JSON.parse(readFileSync(f.state,"utf8")),mergeable:"CONFLICTING",mergeStateStatus:"DIRTY"}));
+    if (fault === "conflict")
+      writeFileSync(
+        f.state,
+        JSON.stringify({
+          ...JSON.parse(readFileSync(f.state, "utf8")),
+          mergeable: "CONFLICTING",
+          mergeStateStatus: "DIRTY",
+        }),
+      );
     if (fault === "remote-head") {
       const pr = JSON.parse(readFileSync(f.state, "utf8"));
-      writeFileSync(f.state, JSON.stringify({...pr, headRefOid: f.base}));
+      writeFileSync(f.state, JSON.stringify({ ...pr, headRefOid: f.base }));
     }
     const r = s.run(f.shipArgs);
     if (fault === "success") {
@@ -353,7 +537,8 @@ test("T11 simultaneous and restarted requests preserve one merge and one receipt
   operatorMerge(f);
   const gate = f.gate;
   writeFileSync(gate + ".armed", "1");
-  const run = () => Bun.spawn(f.shipArgs, { cwd: s.work, env: s.env, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+  const run = () =>
+    Bun.spawn(f.shipArgs, { cwd: s.work, env: s.env, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
   const first = run();
   let second: ReturnType<typeof run> | undefined;
   try {
@@ -362,11 +547,17 @@ test("T11 simultaneous and restarted requests preserve one merge and one receipt
     expect(existsSync(gate + ".entered")).toBe(true);
     second = run();
     writeFileSync(gate, "1");
-    const results = await Promise.all([first, second].map(async proc => {
-      const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-      expect(code, out + err).toBe(0);
-      return JSON.parse(out);
-    }));
+    const results = await Promise.all(
+      [first, second].map(async (proc) => {
+        const [code, out, err] = await Promise.all([
+          proc.exited,
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+        ]);
+        expect(code, out + err).toBe(0);
+        return JSON.parse(out);
+      }),
+    );
     const replay = JSON.parse(s.ok(f.shipArgs));
     for (const result of [...results, replay]) {
       expect(result.ok).toBe(true);
@@ -376,7 +567,7 @@ test("T11 simultaneous and restarted requests preserve one merge and one receipt
       expect(result.receipts[0].action_hash).toBe(replay.receipts[0].action_hash);
     }
     expect(readFileSync(f.calls, "utf8")).toBe(`merge ${f.head}\n`);
-    expect(readFileSync(f.receipt,"utf8")).toBe(f.head+"\n");
+    expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
   } finally {
     writeFileSync(gate, "1");
     for (const proc of [first, second]) if (proc && proc.exitCode === null) proc.kill();
@@ -385,12 +576,14 @@ test("T11 simultaneous and restarted requests preserve one merge and one receipt
 }, 90_000);
 
 test("T11 failing evaluate and dry-run report their observations while another process owns delivery", async () => {
-  const f=delivery("success");
+  const f = delivery("success");
   f.approve();
   operatorMerge(f);
-  const evalGate=join(s.root,"evaluation-checks");
-  const checks=join(s.root,"delayed-gh");
-  writeFileSync(checks, `#!/usr/bin/env bun
+  const evalGate = join(s.root, "evaluation-checks");
+  const checks = join(s.root, "delayed-gh");
+  writeFileSync(
+    checks,
+    `#!/usr/bin/env bun
 const args=process.argv.slice(2);
 if(args[0]==="pr" && args[1]==="checks") {
   const gate=${JSON.stringify(evalGate)};
@@ -401,70 +594,98 @@ if(args[0]==="pr" && args[1]==="checks") {
   const r=Bun.spawnSync(["gh",...args],{stdout:"inherit",stderr:"inherit"});
   process.exit(r.exitCode??1);
 }
-`,{mode:0o755});
-  const diagnostic=Bun.spawn([s.forge,"ship","evaluate","--envelope",f.envelope],{
-    cwd:s.work,env:{...s.env,FORGE_GH_BIN:checks},stdout:"pipe",stderr:"pipe",timeout:30_000,
+`,
+    { mode: 0o755 },
+  );
+  const diagnostic = Bun.spawn([s.forge, "ship", "evaluate", "--envelope", f.envelope], {
+    cwd: s.work,
+    env: { ...s.env, FORGE_GH_BIN: checks },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30_000,
   });
-  const waitFor=async (path:string)=>{
-    const deadline=Date.now()+15_000;
-    while(!existsSync(path) && Date.now()<deadline) await Bun.sleep(20);
+  const waitFor = async (path: string) => {
+    const deadline = Date.now() + 15_000;
+    while (!existsSync(path) && Date.now() < deadline) await Bun.sleep(20);
     expect(existsSync(path)).toBe(true);
   };
-  let owner:ReturnType<typeof Bun.spawn<"ignore","pipe","pipe">> | undefined;
+  let owner: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">> | undefined;
   try {
-    await waitFor(evalGate+".entered");
-    writeFileSync(f.gate+".armed","1");
-    owner=Bun.spawn(f.shipArgs,{cwd:s.work,env:s.env,stdin:"ignore",stdout:"pipe",stderr:"pipe",timeout:45_000});
-    await waitFor(f.gate+".entered");
-    writeFileSync(evalGate,"1");
-    const probe=await Promise.all([diagnostic.exited,new Response(diagnostic.stdout).text(),new Response(diagnostic.stderr).text()]);
-    const failedChecks=join(s.root,"evaluator-ci");
-    writeFileSync(failedChecks,"fail");
-    s.env.CI_STATE=failedChecks;
-    const dryRun=s.run([s.forge,"ship","run","--dry-run","--envelope",f.envelope]);
-    for (const {code,out,err} of [{code:probe[0],out:probe[1],err:probe[2]},dryRun]) {
+    await waitFor(evalGate + ".entered");
+    writeFileSync(f.gate + ".armed", "1");
+    owner = Bun.spawn(f.shipArgs, {
+      cwd: s.work,
+      env: s.env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 45_000,
+    });
+    await waitFor(f.gate + ".entered");
+    writeFileSync(evalGate, "1");
+    const probe = await Promise.all([
+      diagnostic.exited,
+      new Response(diagnostic.stdout).text(),
+      new Response(diagnostic.stderr).text(),
+    ]);
+    const failedChecks = join(s.root, "evaluator-ci");
+    writeFileSync(failedChecks, "fail");
+    s.env.CI_STATE = failedChecks;
+    const dryRun = s.run([s.forge, "ship", "run", "--dry-run", "--envelope", f.envelope]);
+    for (const { code, out, err } of [{ code: probe[0], out: probe[1], err: probe[2] }, dryRun]) {
       expect(code).not.toBe(0);
-      const report=JSON.parse(out||err);
+      const report = JSON.parse(out || err);
       expect(report.status).toBe("ACTIVE");
       expect(report.reason.message).toContain("Required CI checks missing or failing");
-      const [active]=JSON.parse(f.ledger("fast-track","status",f.envelope));
+      const [active] = JSON.parse(f.ledger("fast-track", "status", f.envelope));
       expect(active.run_token).toBe(String(owner.pid));
       expect(active.degraded_reason).toBeNull();
     }
-    writeFileSync(f.gate,"1");
-    const [code,out,err]=await Promise.all([owner.exited,new Response(owner.stdout).text(),new Response(owner.stderr).text()]);
-    expect(code,out+err).toBe(0);
-    expect(JSON.parse(out).receipts.map((r:{status:string})=>r.status)).toEqual(["confirmed","confirmed"]);
-    expect(readFileSync(f.calls,"utf8")).toBe("merge "+f.head+"\n");
+    writeFileSync(f.gate, "1");
+    const [code, out, err] = await Promise.all([
+      owner.exited,
+      new Response(owner.stdout).text(),
+      new Response(owner.stderr).text(),
+    ]);
+    expect(code, out + err).toBe(0);
+    expect(JSON.parse(out).receipts.map((r: { status: string }) => r.status)).toEqual([
+      "confirmed",
+      "confirmed",
+    ]);
+    expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
   } finally {
-    s.env.CI_STATE=f.ci;
-    writeFileSync(f.gate,"1");
-    writeFileSync(evalGate,"1");
-    if(diagnostic.exitCode===null) diagnostic.kill();
-    if(owner && owner.exitCode===null) owner.kill();
-    await Promise.all([diagnostic.exited,owner?.exited]);
+    s.env.CI_STATE = f.ci;
+    writeFileSync(f.gate, "1");
+    writeFileSync(evalGate, "1");
+    if (diagnostic.exitCode === null) diagnostic.kill();
+    if (owner && owner.exitCode === null) owner.kill();
+    await Promise.all([diagnostic.exited, owner?.exited]);
   }
-},90_000);
+}, 90_000);
 
 test("T11 failed evaluation of an unclaimed active envelope still persists degradation", () => {
-  const f=delivery();
+  const f = delivery();
   f.approve();
-  writeFileSync(f.ci,"fail");
-  const probe=s.run([s.forge,"ship","evaluate","--envelope",f.envelope]);
+  writeFileSync(f.ci, "fail");
+  const probe = s.run([s.forge, "ship", "evaluate", "--envelope", f.envelope]);
   expect(probe.code).not.toBe(0);
-  expect(JSON.parse(probe.out||probe.err).status).toBe("DEGRADED");
-  const [stored]=JSON.parse(f.ledger("fast-track","status",f.envelope));
+  expect(JSON.parse(probe.out || probe.err).status).toBe("DEGRADED");
+  const [stored] = JSON.parse(f.ledger("fast-track", "status", f.envelope));
   expect(stored.degraded_reason).toContain("Required CI checks missing or failing");
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-},90_000);
+  expect(readFileSync(f.calls, "utf8")).toBe("");
+}, 90_000);
 
 for (const track of ["full", "targeted"] as const) {
   test(`T01/T09 isolated ${track} workflow reaches a human-merged PR on main`, () => {
     const f = preparePullRequest(track, track === "targeted");
     const open = s.run([s.forge, "ledger", "close", "ship-task", "--summary", "open PR"]);
     expect(open.code).not.toBe(0);
-    expect(open.err + open.out).toContain("after the PR is merged into remote main, run forge ledger pr-sync ship-task --repo app --branch feature-fixture --pr <number-or-url>");
-    expect(s.ok(["bun", "-e", "import {message} from './src/feature'; console.log(message)"], f.repo).trim()).toBe("ready");
+    expect(open.err + open.out).toContain(
+      "after the PR is merged into remote main, run forge ledger pr-sync ship-task --repo app --branch feature-fixture --pr <number-or-url>",
+    );
+    expect(
+      s.ok(["bun", "-e", "import {message} from './src/feature'; console.log(message)"], f.repo).trim(),
+    ).toBe("ready");
     s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
     expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.head);
     if (track === "targeted") {
@@ -473,7 +694,9 @@ for (const track of ["full", "targeted"] as const) {
       s.git(f.repo, "branch", "-d", "feature-fixture");
     }
     f.ledger("pr-sync", "ship-task", "--repo", "app", "--branch", "feature-fixture", "--pr", "1");
-    const closed = JSON.parse(f.ledger("close", "ship-task", "--summary", "isolated host confirms main", "--no-archive"));
+    const closed = JSON.parse(
+      f.ledger("close", "ship-task", "--summary", "isolated host confirms main", "--no-archive"),
+    );
     expect(closed.task.status).toBe("CLOSED");
     expect(JSON.parse(f.ledger("verify", "--task", "ship-task", "--json")).ok).toBe(true);
   }, 90_000);
@@ -490,39 +713,91 @@ test("T13 release keeps both handoff identities across stale-head rejection and 
   s.git(repo, "commit", "-m", "second task", "--", "src/format.ts");
   const sha = s.git(repo, "rev-parse", "HEAD").trim();
   s.git(repo, "push", first.bare, "followup");
-  ledger("open", "--id", "second", "--title", "second task", "--endpoint", "pr", "--depth", "targeted", "--repo", "app",
-    "--branch", "followup", "--worktree", repo, "--base", first.head, "--head", sha);
-  s.privateFile(".workbench/specs/second/scope.md", "Add the plain output format and verify the existing CLI contract.\n");
+  ledger(
+    "open",
+    "--id",
+    "second",
+    "--title",
+    "second task",
+    "--endpoint",
+    "pr",
+    "--depth",
+    "targeted",
+    "--repo",
+    "app",
+    "--branch",
+    "followup",
+    "--worktree",
+    repo,
+    "--base",
+    first.head,
+    "--head",
+    sha,
+  );
+  s.privateFile(
+    ".workbench/specs/second/scope.md",
+    "Add the plain output format and verify the existing CLI contract.\n",
+  );
   ledger("freeze", "second", "--lock-tests", "example.test.ts");
   s.ok([s.forge, "verify", "--task", "second", "--cwd", repo]);
-  ledger("review-record", "second", "--role", "quality", "--base", first.head, "--head", sha,
-    "--status", "pass", "--summary", "Checked delivery contract",
-    "--report", s.privateFile(".workbench/runs/second/quality.md", "Checked delivery contract. No blockers.\n"));
+  ledger(
+    "review-record",
+    "second",
+    "--role",
+    "quality",
+    "--base",
+    first.head,
+    "--head",
+    sha,
+    "--status",
+    "pass",
+    "--summary",
+    "Checked delivery contract",
+    "--report",
+    s.privateFile(".workbench/runs/second/quality.md", "Checked delivery contract. No blockers.\n"),
+  );
   const secondState = first.state + "-2";
-  const record = {...JSON.parse(readFileSync(first.state, "utf8")), url:"https://forge.example.test:8443/fixture/app/pull/2",
-    number:2, headRefName:"followup",headRefOid:sha,baseRefOid:first.head};
-  s.git(first.bare,"update-ref","refs/fixture/checks/"+sha, s.git(first.bare,"rev-parse","refs/fixture/checks/"+first.head).trim());
+  const record = {
+    ...JSON.parse(readFileSync(first.state, "utf8")),
+    url: "https://forge.example.test:8443/fixture/app/pull/2",
+    number: 2,
+    headRefName: "followup",
+    headRefOid: sha,
+    baseRefOid: first.head,
+  };
+  s.git(
+    first.bare,
+    "update-ref",
+    "refs/fixture/checks/" + sha,
+    s.git(first.bare, "rev-parse", "refs/fixture/checks/" + first.head).trim(),
+  );
   writeFileSync(secondState, JSON.stringify(record));
   ledger("pr-sync", "second", "--repo", "app", "--branch", "followup", "--pr", "2");
   ledger("handoff", "second");
-  const batch = JSON.parse(ledger("release", "create", "--title", "isolated batch", "--tasks", "ship-task,second"));
-  expect(batch.items.map((i: {task_id: string}) => i.task_id).sort()).toEqual(["second", "ship-task"]);
-  writeFileSync(secondState, JSON.stringify({...record, headRefOid:first.head}));
+  const batch = JSON.parse(
+    ledger("release", "create", "--title", "isolated batch", "--tasks", "ship-task,second"),
+  );
+  expect(batch.items.map((i: { task_id: string }) => i.task_id).sort()).toEqual(["second", "ship-task"]);
+  writeFileSync(secondState, JSON.stringify({ ...record, headRefOid: first.head }));
   const drift = s.run([s.forge, "ledger", "release", "verify", batch.release_id]);
   expect(drift.code).not.toBe(0);
   expect(drift.out + drift.err).toMatch(/STALE_PR|drift|changed/i);
   writeFileSync(secondState, JSON.stringify(record));
   ledger("release", "verify", batch.release_id);
   const book = JSON.parse(ledger("release", "runbook", batch.release_id)).runbook_id;
-  s.hook("UserPromptSubmit", {session_id:"operator", prompt: "批准 " + book});
-  for (const [num, head] of [["1", first.head], ["2", sha]]) {
+  s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + book });
+  for (const [num, head] of [
+    ["1", first.head],
+    ["2", sha],
+  ]) {
     s.ok(["gh", "pr", "merge", num!, "--merge", "--match-head-commit", head!]);
     s.git(first.repo, "fetch", first.bare, "+refs/heads/main:refs/remotes/origin/main");
   }
   ledger("runbook", "complete", book);
   const result = JSON.parse(ledger("release", "complete", batch.release_id, "--summary", "accepted"));
   expect(result.task_ids.sort()).toEqual(["second", "ship-task"]);
-  for (const name of result.task_ids) expect(JSON.parse(ledger("verify", "--task", name, "--json")).ok).toBe(true);
+  for (const name of result.task_ids)
+    expect(JSON.parse(ledger("verify", "--task", name, "--json")).ok).toBe(true);
   expect(s.git(first.bare, "rev-parse", "refs/heads/main").trim()).toBe(sha);
 }, 90_000);
 
@@ -539,7 +814,9 @@ for (const mode of ["success", "failure"] as const) {
     expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
     expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
     const report = JSON.parse(first.out || first.err);
-    expect(report.receipts.filter((r: {status: string}) => r.status === "confirmed")).toHaveLength(mode === "success" ? 2 : 1);
+    expect(report.receipts.filter((r: { status: string }) => r.status === "confirmed")).toHaveLength(
+      mode === "success" ? 2 : 1,
+    );
     const second = s.run(f.shipArgs);
     expect(second.code === 0, second.out + second.err).toBe(mode === "success");
     expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
@@ -550,22 +827,28 @@ for (const mode of ["success", "failure"] as const) {
   }, 90_000);
 }
 
-for (const mode of ["rejected", "unobserved"] as const) test(`T11 ${mode} submission with absent target degrades immediately and cannot replay`, () => {
-  const f = delivery(mode);
-  f.approve();
-  operatorMerge(f);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const run = s.run(f.shipArgs);
-    expect(run.code, run.out + run.err).not.toBe(0);
-    const report = JSON.parse(run.out || run.err);
-    expect(report.status).toBe("DEGRADED");
-    expect(report.reason.message).toContain(mode === "rejected" ? "rollout submission exited with code 17" : "manual recovery");
-    expect(report.reason.message).toContain(f.envelope + "/1 absent");
-    expect(report.receipts.map((item: {status:string}) => item.status)).toEqual(["confirmed","claimed"]);
-    expect(existsSync(f.targetState)).toBe(false);
-    expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
-  }
-}, 90_000);
+for (const mode of ["rejected", "unobserved"] as const)
+  test(`T11 ${mode} submission with absent target degrades immediately and cannot replay`, () => {
+    const f = delivery(mode);
+    f.approve();
+    operatorMerge(f);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const run = s.run(f.shipArgs);
+      expect(run.code, run.out + run.err).not.toBe(0);
+      const report = JSON.parse(run.out || run.err);
+      expect(report.status).toBe("DEGRADED");
+      expect(report.reason.message).toContain(
+        mode === "rejected" ? "rollout submission exited with code 17" : "manual recovery",
+      );
+      expect(report.reason.message).toContain(f.envelope + "/1 absent");
+      expect(report.receipts.map((item: { status: string }) => item.status)).toEqual([
+        "confirmed",
+        "claimed",
+      ]);
+      expect(existsSync(f.targetState)).toBe(false);
+      expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
+    }
+  }, 90_000);
 
 test("an approved deployment can run a revised adapter and still requires the target receipt", () => {
   const f = delivery("success");
@@ -574,7 +857,7 @@ test("an approved deployment can run a revised adapter and still requires the ta
   operatorMerge(f);
   const result = JSON.parse(s.ok(f.shipArgs));
   expect(result.status).toBe("REDEEMED");
-  expect(result.receipts.map((row: {status: string}) => row.status)).toEqual(["confirmed","confirmed"]);
+  expect(result.receipts.map((row: { status: string }) => row.status)).toEqual(["confirmed", "confirmed"]);
   expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
 }, 90_000);
 
@@ -583,15 +866,14 @@ for (const change of ["arguments", "later-stage", "declared-input"]) {
     const f = delivery("success");
     f.approve();
     if (change === "declared-input") {
-      const changedPlan = {...JSON.parse(readFileSync(f.manifest, "utf8")), target:"worker-b"};
+      const changedPlan = { ...JSON.parse(readFileSync(f.manifest, "utf8")), target: "worker-b" };
       writeFileSync(f.manifest, JSON.stringify(changedPlan));
-    }
-    else {
+    } else {
       const path = join(s.work, ".workbench/workbench.yaml");
       const doc = parse(readFileSync(path, "utf8"));
       if (change === "arguments") doc.extensions.actions.rolloutAction.argv[2] = f.base;
       else {
-        doc.extensions.stages.late = {action: "rolloutAction"};
+        doc.extensions.stages.late = { action: "rolloutAction" };
         doc.extensions.delivery.stages.push("late");
       }
       writeFileSync(path, stringify(doc));
@@ -608,114 +890,174 @@ for (const change of ["arguments", "later-stage", "declared-input"]) {
 test("A changed target base invalidates an approved open PR before merge", () => {
   const f = delivery("success");
   f.approve();
-  expect(JSON.parse(s.ok([s.forge,"ship","evaluate","--envelope",f.envelope])).status).toBe("ELIGIBLE");
-  const other = s.git(f.bare,"rev-parse",f.base+"^").trim();
-  s.git(f.bare,"update-ref","refs/heads/main",other,f.base);
+  expect(JSON.parse(s.ok([s.forge, "ship", "evaluate", "--envelope", f.envelope])).status).toBe("ELIGIBLE");
+  const other = s.git(f.bare, "rev-parse", f.base + "^").trim();
+  s.git(f.bare, "update-ref", "refs/heads/main", other, f.base);
   const drift = s.run(f.shipArgs);
   expect(drift.code).not.toBe(0);
-  expect(drift.out+drift.err).toMatch(/base drift/i);
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(other);
-  expect(readFileSync(f.calls,"utf8")).toBe("");
+  expect(drift.out + drift.err).toMatch(/base drift/i);
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(other);
+  expect(readFileSync(f.calls, "utf8")).toBe("");
   expect(existsSync(f.receipt)).toBe(false);
-},90_000);
+}, 90_000);
 
-for (const invalidated of ["protection","required-check"]) test("Host rejects the approved node merge after "+invalidated+" changes", () => {
-  const f = delivery("success");
-  f.approve();
-  const ref = invalidated === "protection" ? "refs/fixture/protection" : "refs/fixture/checks/"+f.head;
-  s.git(f.bare,"update-ref","-d",ref);
-  const rejected = s.run(f.shipArgs);
-  expect(rejected.code).not.toBe(0);
-  const resumed = s.run(f.shipArgs);
-  expect(resumed.code).not.toBe(0);
-  const report = JSON.parse(resumed.out);
-  expect(report.status).toBe("ACTIVE");
-  expect(report.receipts.map((r:{status:string})=>r.status)).toEqual(["claimed"]);
-  const requests = readFileSync(f.calls+".requests","utf8").trim().split("\n").map(line=>JSON.parse(line) as string[]);
-  expect(requests.filter(args=>args[1]==="merge")).toEqual([["pr","merge",JSON.parse(readFileSync(f.state,"utf8")).url,"--merge","--match-head-commit",f.head]]);
-  expect(existsSync(f.receipt)).toBe(false);
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-},90_000);
+for (const invalidated of ["protection", "required-check"])
+  test("Host rejects the approved node merge after " + invalidated + " changes", () => {
+    const f = delivery("success");
+    f.approve();
+    const ref = invalidated === "protection" ? "refs/fixture/protection" : "refs/fixture/checks/" + f.head;
+    s.git(f.bare, "update-ref", "-d", ref);
+    const rejected = s.run(f.shipArgs);
+    expect(rejected.code).not.toBe(0);
+    const resumed = s.run(f.shipArgs);
+    expect(resumed.code).not.toBe(0);
+    const report = JSON.parse(resumed.out);
+    expect(report.status).toBe("ACTIVE");
+    expect(report.receipts.map((r: { status: string }) => r.status)).toEqual(["claimed"]);
+    const requests = readFileSync(f.calls + ".requests", "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    expect(requests.filter((args) => args[1] === "merge")).toEqual([
+      [
+        "pr",
+        "merge",
+        JSON.parse(readFileSync(f.state, "utf8")).url,
+        "--merge",
+        "--match-head-commit",
+        f.head,
+      ],
+    ]);
+    expect(existsSync(f.receipt)).toBe(false);
+    expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+    expect(readFileSync(f.calls, "utf8")).toBe("");
+  }, 90_000);
 
 test("A head-matched platform merge records the observed PR and allows the following rollout", () => {
-  const f=delivery("success","prod");
+  const f = delivery("success", "prod");
   f.approve();
-  writeFileSync(f.calls+".requests","");
-  const evaluate = [s.forge,"ship","evaluate","--envelope",f.envelope];
+  writeFileSync(f.calls + ".requests", "");
+  const evaluate = [s.forge, "ship", "evaluate", "--envelope", f.envelope];
   expect(JSON.parse(s.ok(evaluate)).status).toBe("ELIGIBLE");
-  expect(readFileSync(f.calls,"utf8")).toBe("");
+  expect(readFileSync(f.calls, "utf8")).toBe("");
   const report = JSON.parse(s.ok(f.shipArgs));
-  expect(report.receipts.map((r:{status:string})=>r.status)).toEqual(["confirmed","confirmed"]);
-  const requests = readFileSync(f.calls+".requests","utf8").trim().split("\n").map(line=>JSON.parse(line) as string[]);
-  const url = JSON.parse(readFileSync(f.state,"utf8")).url;
-  expect(requests.some(args=>args[1]==="checks")).toBe(true);
-  expect(requests.filter(args=>args[1]==="merge")).toEqual([["pr","merge",url,"--merge","--match-head-commit",f.head]]);
-  expect(requests.filter(args=>args.some(arg=>arg.endsWith("/git/ref/heads/main"))).length).toBeGreaterThanOrEqual(2);
-  expect(s.git(f.bare,"rev-parse","refs/heads/main").trim()).toBe(f.head);
-  expect(s.read("stage-effects")).toBe(f.head+"\n");
-  expect(readFileSync(f.calls,"utf8")).toBe("merge "+f.head+"\n");
-},90_000);
+  expect(report.receipts.map((r: { status: string }) => r.status)).toEqual(["confirmed", "confirmed"]);
+  const requests = readFileSync(f.calls + ".requests", "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  const url = JSON.parse(readFileSync(f.state, "utf8")).url;
+  expect(requests.some((args) => args[1] === "checks")).toBe(true);
+  expect(requests.filter((args) => args[1] === "merge")).toEqual([
+    ["pr", "merge", url, "--merge", "--match-head-commit", f.head],
+  ]);
+  expect(
+    requests.filter((args) => args.some((arg) => arg.endsWith("/git/ref/heads/main"))).length,
+  ).toBeGreaterThanOrEqual(2);
+  expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.head);
+  expect(s.read("stage-effects")).toBe(f.head + "\n");
+  expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
+}, 90_000);
 
 test("A private deployment stage named ship executes only the approved deployment node", () => {
-  const f = preparePullRequest("full",false,"prod");
+  const f = preparePullRequest("full", false, "prod");
   enableRollout();
-  configureStage("success",f.head,f.base,"prod","ship");
-  const book = JSON.parse(f.ledger("runbook","create","--exact","--task","ship-task","--title","ordinary rollout","--stage","ship"));
-  const plan = JSON.parse(f.ledger("fast-track","prepare","ship-task","--to","prod","--paths","src/**","--runbook",book.runbook_id));
-  s.hook("UserPromptSubmit",{session_id:"operator",prompt:plan.approval});
-  const run = JSON.parse(s.ok([s.forge,"ship","run","--envelope",plan.envelope_id]));
+  configureStage("success", f.head, f.base, "prod", "ship");
+  const book = JSON.parse(
+    f.ledger(
+      "runbook",
+      "create",
+      "--exact",
+      "--task",
+      "ship-task",
+      "--title",
+      "ordinary rollout",
+      "--stage",
+      "ship",
+    ),
+  );
+  const plan = JSON.parse(
+    f.ledger(
+      "fast-track",
+      "prepare",
+      "ship-task",
+      "--to",
+      "prod",
+      "--paths",
+      "src/**",
+      "--runbook",
+      book.runbook_id,
+    ),
+  );
+  s.hook("UserPromptSubmit", { session_id: "operator", prompt: plan.approval });
+  const run = JSON.parse(s.ok([s.forge, "ship", "run", "--envelope", plan.envelope_id]));
   expect(run.status).toBe("REDEEMED");
-  expect(s.read("stage-effects")).toBe(f.head+"\n");
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-  expect(JSON.parse(readFileSync(f.state,"utf8")).state).toBe("OPEN");
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-},90_000);
+  expect(s.read("stage-effects")).toBe(f.head + "\n");
+  expect(readFileSync(f.calls, "utf8")).toBe("");
+  expect(JSON.parse(readFileSync(f.state, "utf8")).state).toBe("OPEN");
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+}, 90_000);
 
 test("Deploy before the merge node, then resume without redeploying after the operator merge", () => {
-  const f = delivery("success","prod",true,true,true);
+  const f = delivery("success", "prod", true, true, true);
   f.approve();
   const ref = "refs/fixture/protection";
-  const original = s.git(f.bare,"rev-parse",ref).trim();
-  s.git(f.bare,"update-ref","-d",ref);
-  for (let attempt=0; attempt<2; attempt++) {
+  const original = s.git(f.bare, "rev-parse", ref).trim();
+  s.git(f.bare, "update-ref", "-d", ref);
+  for (let attempt = 0; attempt < 2; attempt++) {
     const wait = s.run(f.shipArgs);
     expect(wait.code).not.toBe(0);
     const report = JSON.parse(wait.out);
     expect(report.reason.message).toContain("Manual merge");
-    expect(report.receipts.filter((r:{status:string})=>r.status==="confirmed")).toMatchObject([{action_index:0}]);
-    expect(s.read("stage-effects")).toBe(f.head+"\n");
-    expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-    expect(readFileSync(f.calls,"utf8")).toBe("");
+    expect(report.receipts.filter((r: { status: string }) => r.status === "confirmed")).toMatchObject([
+      { action_index: 0 },
+    ]);
+    expect(s.read("stage-effects")).toBe(f.head + "\n");
+    expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+    expect(readFileSync(f.calls, "utf8")).toBe("");
   }
-  s.git(f.bare,"update-ref",ref,original);
+  s.git(f.bare, "update-ref", ref, original);
   operatorMerge(f);
   const complete = JSON.parse(s.ok(f.shipArgs));
   expect(complete.status).toBe("REDEEMED");
-  expect(complete.receipts.map((r:{status:string})=>r.status)).toEqual(["confirmed","confirmed"]);
-  expect(s.read("stage-effects")).toBe(f.head+"\n");
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.head);
-},90_000);
+  expect(complete.receipts.map((r: { status: string }) => r.status)).toEqual(["confirmed", "confirmed"]);
+  expect(s.read("stage-effects")).toBe(f.head + "\n");
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.head);
+}, 90_000);
 
 test("A private ship definition at the PR endpoint executes only the approved merge", () => {
   const f = preparePullRequest();
-  configureStage("success",f.head,f.base,"pr","ship");
-  const book = JSON.parse(f.ledger("runbook","create","--exact","--task","ship-task","--title","observe PR","--pr","app:1"));
-  const plan = JSON.parse(f.ledger("fast-track","prepare","ship-task","--to","pr","--paths","src/**","--runbook",book.runbook_id));
-  s.hook("UserPromptSubmit",{session_id:"operator",prompt:plan.approval});
-  const args = [s.forge,"ship","run","--envelope",plan.envelope_id];
+  configureStage("success", f.head, f.base, "pr", "ship");
+  const book = JSON.parse(
+    f.ledger("runbook", "create", "--exact", "--task", "ship-task", "--title", "observe PR", "--pr", "app:1"),
+  );
+  const plan = JSON.parse(
+    f.ledger(
+      "fast-track",
+      "prepare",
+      "ship-task",
+      "--to",
+      "pr",
+      "--paths",
+      "src/**",
+      "--runbook",
+      book.runbook_id,
+    ),
+  );
+  s.hook("UserPromptSubmit", { session_id: "operator", prompt: plan.approval });
+  const args = [s.forge, "ship", "run", "--envelope", plan.envelope_id];
   expect(JSON.parse(s.ok(args)).status).toBe("REDEEMED");
-  expect(readFileSync(f.calls,"utf8")).toBe("merge "+f.head+"\n");
-  expect(existsSync(join(s.work,"stage-effects"))).toBe(false);
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.head);
-},90_000);
+  expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
+  expect(existsSync(join(s.work, "stage-effects"))).toBe(false);
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.head);
+}, 90_000);
 
 test("T11 a completed hosted transaction still needs an independently observed PR receipt", () => {
   const f = delivery("success");
   f.approve();
   const prBefore = readFileSync(f.state);
   operatorMerge(f);
-  writeFileSync(f.state,prBefore);
+  writeFileSync(f.state, prBefore);
   const result = s.run(f.shipArgs);
   expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.head);
   expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
@@ -723,15 +1065,29 @@ test("T11 a completed hosted transaction still needs an independently observed P
   const report = JSON.parse(result.out || result.err);
   expect(report.ok).toBe(false);
   expect(existsSync(f.receipt)).toBe(false);
-  expect(report.receipts.filter((item: {status: string}) => item.status === "confirmed")).toEqual([]);
+  expect(report.receipts.filter((item: { status: string }) => item.status === "confirmed")).toEqual([]);
   expect(JSON.parse(readFileSync(f.state, "utf8")).state).toBe("OPEN");
 }, 90_000);
 
 test("T11 a FAT-only envelope cannot merge main", () => {
   const f = preparePullRequest();
   localTransport(f.bare, f.calls);
-  const book = JSON.parse(f.ledger("runbook", "create", "--exact", "--task", "ship-task", "--title", "PR target", "--pr", "app:1"));
-  const prepare = s.run([s.forge, "ledger", "fast-track", "prepare", "ship-task", "--to", "fat", "--paths", "src/**", "--runbook", book.runbook_id]);
+  const book = JSON.parse(
+    f.ledger("runbook", "create", "--exact", "--task", "ship-task", "--title", "PR target", "--pr", "app:1"),
+  );
+  const prepare = s.run([
+    s.forge,
+    "ledger",
+    "fast-track",
+    "prepare",
+    "ship-task",
+    "--to",
+    "fat",
+    "--paths",
+    "src/**",
+    "--runbook",
+    book.runbook_id,
+  ]);
   expect(prepare.code).not.toBe(0);
   expect(prepare.out + prepare.err).toMatch(/fat|scope|endpoint/i);
   expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.base);
@@ -747,24 +1103,34 @@ for (const outcome of ["completed", "disappeared", "wrong-version"]) {
     expect(first.code, first.out + first.err).not.toBe(0);
     const submitted = JSON.parse(first.out || first.err);
     expect(submitted.ok).toBe(false);
-    if (outcome !== "wrong-version") expect(submitted.reason.message).toContain("forge ship run --envelope " + f.envelope);
-    expect(submitted.receipts.filter((row: {status: string}) => row.status === "confirmed")).toHaveLength(1);
+    if (outcome !== "wrong-version")
+      expect(submitted.reason.message).toContain("forge ship run --envelope " + f.envelope);
+    expect(submitted.receipts.filter((row: { status: string }) => row.status === "confirmed")).toHaveLength(
+      1,
+    );
     expect(existsSync(f.targetState), first.out + first.err).toBe(true);
     const target = JSON.parse(readFileSync(f.targetState, "utf8"));
     expect(target.action_id).toBeTruthy();
     expect(target.endpoint).toBeTruthy();
-    expect(target.versions).toEqual([{repo:"app", head:outcome === "wrong-version" ? f.base : f.head}]);
+    expect(target.versions).toEqual([{ repo: "app", head: outcome === "wrong-version" ? f.base : f.head }]);
     expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
-    const reads = () => readFileSync(f.observations, "utf8").trim().split("\n").map(row => JSON.parse(row));
+    const reads = () =>
+      readFileSync(f.observations, "utf8")
+        .trim()
+        .split("\n")
+        .map((row) => JSON.parse(row));
     expect(reads()[0].state).toBe("absent");
     expect(reads()).toContainEqual(target);
 
-    if (outcome === "completed") writeFileSync(f.targetState, JSON.stringify({...target, state:"completed"}));
+    if (outcome === "completed")
+      writeFileSync(f.targetState, JSON.stringify({ ...target, state: "completed" }));
     if (outcome === "disappeared") unlinkSync(f.targetState);
     const resumed = s.run(f.shipArgs);
     expect(resumed.code === 0, resumed.out + resumed.err).toBe(outcome === "completed");
     const final = JSON.parse(resumed.out || resumed.err);
-    expect(final.receipts.filter((row: {status: string}) => row.status === "confirmed")).toHaveLength(outcome === "completed" ? 2 : 1);
+    expect(final.receipts.filter((row: { status: string }) => row.status === "confirmed")).toHaveLength(
+      outcome === "completed" ? 2 : 1,
+    );
     if (outcome === "disappeared") {
       expect(final.status).toBe("DEGRADED");
       expect(final.reason.message).toContain("absent after submission intent");
@@ -772,7 +1138,7 @@ for (const outcome of ["completed", "disappeared", "wrong-version"]) {
       const retry = s.run(f.shipArgs);
       expect(JSON.parse(retry.out || retry.err).status).toBe("DEGRADED");
     }
-    if (outcome === "completed") expect(reads()).toContainEqual({...target, state:"completed"});
+    if (outcome === "completed") expect(reads()).toContainEqual({ ...target, state: "completed" });
     expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
     expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
   }, 90_000);
@@ -781,7 +1147,7 @@ for (const outcome of ["completed", "disappeared", "wrong-version"]) {
 test("v0.5 PR handoff and release require main even when staging contains the verified head", () => {
   const f = preparePullRequest("targeted");
   const pr = JSON.parse(readFileSync(f.state, "utf8"));
-  const staged = {...pr, baseRefName: "staging", state: "MERGED", mergeCommit: {oid:f.head}};
+  const staged = { ...pr, baseRefName: "staging", state: "MERGED", mergeCommit: { oid: f.head } };
   writeFileSync(f.state, JSON.stringify(staged));
   s.git(f.repo, "update-ref", "refs/remotes/origin/staging", f.head);
   const handoff = s.run([s.forge, "ledger", "handoff", "ship-task"]);
@@ -799,134 +1165,214 @@ test("v0.5 PR handoff and release require main even when staging contains the ve
   expect(JSON.parse(f.ledger("release", "status", batch.release_id)).status).not.toBe("COMPLETED");
 }, 90_000);
 
-for (const endpoint of ["blue-rollout", "prod"]) test(`T13 delegated ${endpoint} observation belongs to the handed-off task, stage and revision`, () => {
-  const f = preparePullRequest("full", false, endpoint);
-  const ledger = f.ledger;
-  if (endpoint === "prod") {
-    configureStage("success", f.head, f.base, endpoint, "publish");
-    ledger("record", "ship-task", "--kind", "prod", "--status", "pass", "--repo", "app",
-      "--branch", "feature-fixture", "--sha", f.head, "--summary", "manual claim");
-    const close = s.run([s.forge, "ledger", "close", "ship-task"]);
-    expect(close.code).not.toBe(0);
-    expect(close.err + close.out).toContain("delivery evidence");
-  }
-  ledger("open", "--id", "sibling", "--title", "other rollout", "--repo", "app", "--branch", "sibling", "--endpoint", endpoint, "--depth", "targeted");
-  ledger("handoff", "ship-task");
-  const batch = JSON.parse(ledger("release", "create", "--title", "isolated named deployment", "--tasks", "ship-task"));
-  ledger("release", "verify", batch.release_id);
-  const book = JSON.parse(ledger("release", "runbook", batch.release_id));
-  const observers = book.actions.release_observers;
-  expect(observers).toHaveLength(1);
-  const observer = observers[0];
-  expect(observer.endpoint).toBe(endpoint);
-  expect(JSON.stringify(observer.stage)).toContain("publish");
-  expect(observer.versions).toContainEqual({repo:"app",head:f.head});
-  s.hook("UserPromptSubmit", {session_id:"operator", prompt:"批准 " + book.runbook_id});
-  s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
-  s.git(f.repo, "fetch", f.bare, "+refs/heads/main:refs/remotes/origin/main");
-  const targetState = join(s.work, "deployment-target.json");
-  const observe = [s.forge, "ledger", "release", "observe", batch.release_id];
-  const record = {action_id:observer.action_id, endpoint:endpoint, state:"completed",versions:[{repo:"app",head:f.head}]};
-  for (const imported of [
-    {...record, versions:[{repo:"app",head:f.base}]},
-    {...record, action_id:"other-batch/publish"},
-  ]) {
-    writeFileSync(targetState, JSON.stringify(imported));
-    const wrong = s.run(observe);
-    expect(wrong.code, wrong.out + wrong.err).not.toBe(0);
-  }
-  ledger("runbook", "complete", book.runbook_id);
-  ledger("record", "ship-task", "--kind", "prod", "--status", "pass", "--repo", "app",
-    "--branch", "feature-fixture", "--sha", f.head, "--summary", "manual confirmation");
-  const unobserved = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
-  expect(unobserved.code).not.toBe(0);
-  expect(unobserved.err + unobserved.out).toContain("production delivery evidence");
-  if (endpoint === "prod") {
-    const path = join(s.work, ".workbench/workbench.yaml");
-    const original = readFileSync(path);
-    const doc = parse(original.toString());
-    doc.extensions.delivery.stages = ["ship"];
-    writeFileSync(path, stringify(doc));
-    const drift = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
-    expect(drift.err + drift.out).toContain("observer bindings changed");
-    writeFileSync(path, original);
-  }
-  writeFileSync(targetState, JSON.stringify(record));
-  s.ok(observe);
-  const events = JSON.parse(ledger("query", "--q", "prod", "--repo", "app", "--json")).events;
-  const evidence = events.filter((row: {payload_json:string}) => {
-    const payload = JSON.parse(row.payload_json);
-    return payload.kind === "prod" && payload.source === "tool";
-  });
-  expect(evidence).toHaveLength(2);
-  expect(evidence[0]).toMatchObject({task_id:"ship-task", repo:"app", branch:"feature-fixture", sha:f.head});
-  expect(evidence[0].payload_json).toContain(batch.release_id);
-  expect(evidence[0].payload_json).toContain(book.runbook_id);
-  const meta = JSON.parse(evidence[0].payload_json).meta;
-  expect(meta.delivery_endpoint).toBe(endpoint);
-  expect(meta.observation_ids).toEqual([observer.action_id]);
-  s.ok(observe);
-  writeFileSync(targetState, JSON.stringify({...record, state:"failed"}));
-  for (let i = 0; i < 2; i++) {
-    const failed = s.run(observe);
-    expect(failed.code).not.toBe(0);
-    expect(failed.err + failed.out).toContain("Target has not confirmed delivery");
-  }
-  const blocked = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
-  expect(blocked.code).not.toBe(0);
-  expect(blocked.err + blocked.out).toContain("production delivery evidence");
-  writeFileSync(targetState, JSON.stringify(record));
-  s.ok(observe);
-  s.ok(observe);
-  const expectedStates = ["unconfirmed", "completed", "failed", "completed"];
-  for (const target of [
-    JSON.stringify({...record, versions:[{repo:"app",head:f.base}]}),
-    JSON.stringify({...record, action_id:"different/action"}),
-    JSON.stringify({...record, state:"unknown"}),
-    "unreadable target response", // The target adapter exits unsuccessfully parsing its input.
-  ]) {
-    writeFileSync(targetState, target);
-    for (let i = 0; i < 2; i++) expect(s.run(observe).code).not.toBe(0);
-    const close = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
-    expect(close.code).not.toBe(0);
-    expect(close.err + close.out).toContain("production delivery evidence");
+for (const endpoint of ["blue-rollout", "prod"])
+  test(`T13 delegated ${endpoint} observation belongs to the handed-off task, stage and revision`, () => {
+    const f = preparePullRequest("full", false, endpoint);
+    const ledger = f.ledger;
+    if (endpoint === "prod") {
+      configureStage("success", f.head, f.base, endpoint, "publish");
+      ledger(
+        "record",
+        "ship-task",
+        "--kind",
+        "prod",
+        "--status",
+        "pass",
+        "--repo",
+        "app",
+        "--branch",
+        "feature-fixture",
+        "--sha",
+        f.head,
+        "--summary",
+        "manual claim",
+      );
+      const close = s.run([s.forge, "ledger", "close", "ship-task"]);
+      expect(close.code).not.toBe(0);
+      expect(close.err + close.out).toContain("delivery evidence");
+    }
+    ledger(
+      "open",
+      "--id",
+      "sibling",
+      "--title",
+      "other rollout",
+      "--repo",
+      "app",
+      "--branch",
+      "sibling",
+      "--endpoint",
+      endpoint,
+      "--depth",
+      "targeted",
+    );
+    ledger("handoff", "ship-task");
+    const batch = JSON.parse(
+      ledger("release", "create", "--title", "isolated named deployment", "--tasks", "ship-task"),
+    );
+    ledger("release", "verify", batch.release_id);
+    const book = JSON.parse(ledger("release", "runbook", batch.release_id));
+    const observers = book.actions.release_observers;
+    expect(observers).toHaveLength(1);
+    const observer = observers[0];
+    expect(observer.endpoint).toBe(endpoint);
+    expect(JSON.stringify(observer.stage)).toContain("publish");
+    expect(observer.versions).toContainEqual({ repo: "app", head: f.head });
+    s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + book.runbook_id });
+    s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
+    s.git(f.repo, "fetch", f.bare, "+refs/heads/main:refs/remotes/origin/main");
+    const targetState = join(s.work, "deployment-target.json");
+    const observe = [s.forge, "ledger", "release", "observe", batch.release_id];
+    const record = {
+      action_id: observer.action_id,
+      endpoint: endpoint,
+      state: "completed",
+      versions: [{ repo: "app", head: f.head }],
+    };
+    for (const imported of [
+      { ...record, versions: [{ repo: "app", head: f.base }] },
+      { ...record, action_id: "other-batch/publish" },
+    ]) {
+      writeFileSync(targetState, JSON.stringify(imported));
+      const wrong = s.run(observe);
+      expect(wrong.code, wrong.out + wrong.err).not.toBe(0);
+    }
+    ledger("runbook", "complete", book.runbook_id);
+    ledger(
+      "record",
+      "ship-task",
+      "--kind",
+      "prod",
+      "--status",
+      "pass",
+      "--repo",
+      "app",
+      "--branch",
+      "feature-fixture",
+      "--sha",
+      f.head,
+      "--summary",
+      "manual confirmation",
+    );
+    const unobserved = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
+    expect(unobserved.code).not.toBe(0);
+    expect(unobserved.err + unobserved.out).toContain("production delivery evidence");
+    if (endpoint === "prod") {
+      const path = join(s.work, ".workbench/workbench.yaml");
+      const original = readFileSync(path);
+      const doc = parse(original.toString());
+      doc.extensions.delivery.stages = ["ship"];
+      writeFileSync(path, stringify(doc));
+      const drift = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
+      expect(drift.err + drift.out).toContain("observer bindings changed");
+      writeFileSync(path, original);
+    }
     writeFileSync(targetState, JSON.stringify(record));
     s.ok(observe);
-    expectedStates.push("unconfirmed", "completed");
-  }
-  const transitions = JSON.parse(ledger("query", "--q", "prod", "--repo", "app", "--json")).events
-    .map((row: {seq:number; sha:string; payload_json:string}) => ({...row, payload:JSON.parse(row.payload_json)}))
-    .filter((row: {payload:{meta?:{observed_runbook?:string}}}) => row.payload.meta?.observed_runbook === book.runbook_id)
-    .sort((a: {seq:number}, b: {seq:number}) => a.seq - b.seq);
-  expect(transitions).toHaveLength(expectedStates.length);
-  for (const [index, state] of expectedStates.entries()) {
-    expect(transitions[index]).toMatchObject({sha:f.head, payload:{release_id:batch.release_id, source:"tool",
-      status:state === "completed" ? "pass" : "fail", meta:{observations:[{action_id:observer.action_id, state}]}}});
-  }
-  const accepted = JSON.parse(ledger("release", "complete", batch.release_id, "--summary", "local target reports deployed revision"));
-  expect(accepted.task_ids).toEqual(["ship-task"]);
-  const open = JSON.parse(ledger("query", "--status", "OPEN", "--json")).tasks;
-  expect(open.map((task: {task_id:string}) => task.task_id)).toEqual(["sibling"]);
-}, 90_000);
+    const events = JSON.parse(ledger("query", "--q", "prod", "--repo", "app", "--json")).events;
+    const evidence = events.filter((row: { payload_json: string }) => {
+      const payload = JSON.parse(row.payload_json);
+      return payload.kind === "prod" && payload.source === "tool";
+    });
+    expect(evidence).toHaveLength(2);
+    expect(evidence[0]).toMatchObject({
+      task_id: "ship-task",
+      repo: "app",
+      branch: "feature-fixture",
+      sha: f.head,
+    });
+    expect(evidence[0].payload_json).toContain(batch.release_id);
+    expect(evidence[0].payload_json).toContain(book.runbook_id);
+    const meta = JSON.parse(evidence[0].payload_json).meta;
+    expect(meta.delivery_endpoint).toBe(endpoint);
+    expect(meta.observation_ids).toEqual([observer.action_id]);
+    s.ok(observe);
+    writeFileSync(targetState, JSON.stringify({ ...record, state: "failed" }));
+    for (let i = 0; i < 2; i++) {
+      const failed = s.run(observe);
+      expect(failed.code).not.toBe(0);
+      expect(failed.err + failed.out).toContain("Target has not confirmed delivery");
+    }
+    const blocked = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
+    expect(blocked.code).not.toBe(0);
+    expect(blocked.err + blocked.out).toContain("production delivery evidence");
+    writeFileSync(targetState, JSON.stringify(record));
+    s.ok(observe);
+    s.ok(observe);
+    const expectedStates = ["unconfirmed", "completed", "failed", "completed"];
+    for (const target of [
+      JSON.stringify({ ...record, versions: [{ repo: "app", head: f.base }] }),
+      JSON.stringify({ ...record, action_id: "different/action" }),
+      JSON.stringify({ ...record, state: "unknown" }),
+      "unreadable target response", // The target adapter exits unsuccessfully parsing its input.
+    ]) {
+      writeFileSync(targetState, target);
+      for (let i = 0; i < 2; i++) expect(s.run(observe).code).not.toBe(0);
+      const close = s.run([s.forge, "ledger", "release", "complete", batch.release_id]);
+      expect(close.code).not.toBe(0);
+      expect(close.err + close.out).toContain("production delivery evidence");
+      writeFileSync(targetState, JSON.stringify(record));
+      s.ok(observe);
+      expectedStates.push("unconfirmed", "completed");
+    }
+    const transitions = JSON.parse(ledger("query", "--q", "prod", "--repo", "app", "--json"))
+      .events.map((row: { seq: number; sha: string; payload_json: string }) => ({
+        ...row,
+        payload: JSON.parse(row.payload_json),
+      }))
+      .filter(
+        (row: { payload: { meta?: { observed_runbook?: string } } }) =>
+          row.payload.meta?.observed_runbook === book.runbook_id,
+      )
+      .sort((a: { seq: number }, b: { seq: number }) => a.seq - b.seq);
+    expect(transitions).toHaveLength(expectedStates.length);
+    for (const [index, state] of expectedStates.entries()) {
+      expect(transitions[index]).toMatchObject({
+        sha: f.head,
+        payload: {
+          release_id: batch.release_id,
+          source: "tool",
+          status: state === "completed" ? "pass" : "fail",
+          meta: { observations: [{ action_id: observer.action_id, state }] },
+        },
+      });
+    }
+    const accepted = JSON.parse(
+      ledger("release", "complete", batch.release_id, "--summary", "local target reports deployed revision"),
+    );
+    expect(accepted.task_ids).toEqual(["ship-task"]);
+    const open = JSON.parse(ledger("query", "--status", "OPEN", "--json")).tasks;
+    expect(open.map((task: { task_id: string }) => task.task_id)).toEqual(["sibling"]);
+  }, 90_000);
 
 test("T11 recheck a pinned rollout input after the preceding PR operation", async () => {
   const f = delivery("success");
   f.approve();
   operatorMerge(f);
-  const gate = join(s.root,"observer-gate");
-  writeFileSync(gate + ".armed","1");
-  const proc = Bun.spawn(f.shipArgs, {cwd: s.work, env: s.env, stdout:"pipe", stderr:"pipe", timeout:45_000});
+  const gate = join(s.root, "observer-gate");
+  writeFileSync(gate + ".armed", "1");
+  const proc = Bun.spawn(f.shipArgs, {
+    cwd: s.work,
+    env: s.env,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 45_000,
+  });
   try {
     const deadline = Date.now() + 15_000;
     while (!existsSync(gate + ".entered") && Date.now() < deadline) await Bun.sleep(20);
     expect(existsSync(gate + ".entered")).toBe(true);
-    const changed = {...JSON.parse(readFileSync(f.manifest, "utf8")), target:"another-worker"};
+    const changed = { ...JSON.parse(readFileSync(f.manifest, "utf8")), target: "another-worker" };
     writeFileSync(f.manifest, JSON.stringify(changed));
     writeFileSync(gate, "1");
-    const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const [code, out, err] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
     expect(code, out + err).not.toBe(0);
     const report = JSON.parse(out || err);
-    expect(report.receipts.filter((row: {status: string}) => row.status === "confirmed")).toHaveLength(1);
+    expect(report.receipts.filter((row: { status: string }) => row.status === "confirmed")).toHaveLength(1);
     expect(readFileSync(f.calls, "utf8")).toBe("merge " + f.head + "\n");
     expect(existsSync(f.receipt)).toBe(false);
     expect(existsSync(f.targetState)).toBe(false);
@@ -946,10 +1392,34 @@ test("T11 a PR envelope cannot authorize an instance delivery writer", () => {
   for (const purpose of ["deploy", "prod-write"]) {
     cfg.extensions.actions.rolloutAction.purpose = purpose;
     writeFileSync(path, stringify(cfg));
-    const book = JSON.parse(f.ledger("runbook", "create", "--exact", "--task", "ship-task", "--title", purpose,
-      "--pr", "app:1", "--stage", "rollout"));
-    const result = s.run([s.forge, "ledger", "fast-track", "prepare", "ship-task",
-      "--runbook", book.runbook_id, "--to", "pr", "--paths", "src/**"]);
+    const book = JSON.parse(
+      f.ledger(
+        "runbook",
+        "create",
+        "--exact",
+        "--task",
+        "ship-task",
+        "--title",
+        purpose,
+        "--pr",
+        "app:1",
+        "--stage",
+        "rollout",
+      ),
+    );
+    const result = s.run([
+      s.forge,
+      "ledger",
+      "fast-track",
+      "prepare",
+      "ship-task",
+      "--runbook",
+      book.runbook_id,
+      "--to",
+      "pr",
+      "--paths",
+      "src/**",
+    ]);
     expect(result.code).not.toBe(0);
     expect(result.err + result.out).toContain("production delivery endpoint");
   }
@@ -985,197 +1455,319 @@ for (const extra of [false, true]) {
     const f = delivery();
     f.approve();
     const actor = join(s.root, "external-integrator");
-    s.git(s.root,"clone",f.bare,actor);
-    s.git(actor,"switch","--detach",f.head);
+    s.git(s.root, "clone", f.bare, actor);
+    s.git(actor, "switch", "--detach", f.head);
     if (extra) {
-      writeFileSync(join(actor,"external.txt"), "unapproved extra change");
-      s.git(actor,"add","--","external.txt");
+      writeFileSync(join(actor, "external.txt"), "unapproved extra change");
+      s.git(actor, "add", "--", "external.txt");
     }
-    const tree = s.git(actor,"write-tree").trim();
-    const oid = s.git(actor,"-c","user.name=Integrator","-c","user.email=test@example.invalid",
-      "commit-tree",tree,"-p",f.base,"-p",f.head,"-m","External integration").trim();
-    s.git(actor,"push",f.bare,oid+":refs/heads/main");
-    const snapshot=JSON.parse(readFileSync(f.state,"utf8"));
-    writeFileSync(f.state,JSON.stringify({...snapshot,state:"MERGED",mergeCommit:{oid}}));
+    const tree = s.git(actor, "write-tree").trim();
+    const oid = s
+      .git(
+        actor,
+        "-c",
+        "user.name=Integrator",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit-tree",
+        tree,
+        "-p",
+        f.base,
+        "-p",
+        f.head,
+        "-m",
+        "External integration",
+      )
+      .trim();
+    s.git(actor, "push", f.bare, oid + ":refs/heads/main");
+    const snapshot = JSON.parse(readFileSync(f.state, "utf8"));
+    writeFileSync(f.state, JSON.stringify({ ...snapshot, state: "MERGED", mergeCommit: { oid } }));
     const first = s.run(f.shipArgs);
-    expect(first.code===0,first.out+first.err).toBe(!extra);
+    expect(first.code === 0, first.out + first.err).toBe(!extra);
     const result = JSON.parse(first.out || first.err);
-    expect(result.receipts.filter((row:{status:string})=>row.status==="confirmed")).toHaveLength(extra?0:1);
-    if(extra) expect(result.reason.message).toContain("Remote merge tree or parents differ");
-    expect(s.git(f.bare,"rev-parse","refs/heads/main").trim()).toBe(oid);
-    expect(readFileSync(f.calls,"utf8")).toBe("merge "+oid+"\n");
-  },90_000);
+    expect(result.receipts.filter((row: { status: string }) => row.status === "confirmed")).toHaveLength(
+      extra ? 0 : 1,
+    );
+    if (extra) expect(result.reason.message).toContain("Remote merge tree or parents differ");
+    expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(oid);
+    expect(readFileSync(f.calls, "utf8")).toBe("merge " + oid + "\n");
+  }, 90_000);
 }
 
 test("T11 failed observer after submission degrades once with a sanitized diagnostic and keeps the submission intent", () => {
-  const f=delivery("broken-observer");
+  const f = delivery("broken-observer");
   f.approve();
   operatorMerge(f);
-  for(let attempt=0;attempt<2;attempt++) {
-    const run=s.run(f.shipArgs);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const run = s.run(f.shipArgs);
     expect(run.code).not.toBe(0);
-    expect(run.out+run.err).not.toContain("fixture-private-marker");
-    const report=JSON.parse(run.out||run.err);
+    expect(run.out + run.err).not.toContain("fixture-private-marker");
+    const report = JSON.parse(run.out || run.err);
     expect(report.status).toBe("DEGRADED");
     expect(report.reason.message).toContain("stage rollout failed (exit code 23)");
-    expect(report.reason.message).toContain(f.envelope+"/1");
+    expect(report.reason.message).toContain(f.envelope + "/1");
     expect(report.reason.message).toContain("manual recovery");
-    expect(readFileSync(f.receipt,"utf8")).toBe(f.head+"\n");
-    expect(report.receipts.map((row:{status:string})=>row.status)).toEqual(["confirmed","claimed"]);
+    expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
+    expect(report.receipts.map((row: { status: string }) => row.status)).toEqual(["confirmed", "claimed"]);
   }
-},90_000);
+}, 90_000);
 
 function checkDeploymentOnly(f: ReturnType<typeof preparePullRequest>, envelope: string, stage: string) {
-  const events = JSON.parse(f.ledger("query","--q","prod OR pr","--repo","app","--json")).events
-    .map((ev:{payload_json:string})=>JSON.parse(ev.payload_json))
-    .filter((ev:{meta?:{envelope_id?:string}})=>ev.meta?.envelope_id === envelope);
-  expect(events.filter((ev:{kind:string})=>ev.kind==="pr")).toHaveLength(0);
-  const deployment = events.filter((ev:{kind:string})=>ev.kind==="prod");
+  const events = JSON.parse(f.ledger("query", "--q", "prod OR pr", "--repo", "app", "--json"))
+    .events.map((ev: { payload_json: string }) => JSON.parse(ev.payload_json))
+    .filter((ev: { meta?: { envelope_id?: string } }) => ev.meta?.envelope_id === envelope);
+  expect(events.filter((ev: { kind: string }) => ev.kind === "pr")).toHaveLength(0);
+  const deployment = events.filter((ev: { kind: string }) => ev.kind === "prod");
   expect(deployment).toHaveLength(1);
-  expect(deployment[0].meta.stage_receipts).toMatchObject([{stage,state:"completed",versions:[{repo:"app",head:f.head}]}]);
-  for (const key of ["pr_url","pr_head_oid","base_branch","merge_commit","target_oid","state"])
+  expect(deployment[0].meta.stage_receipts).toMatchObject([
+    { stage, state: "completed", versions: [{ repo: "app", head: f.head }] },
+  ]);
+  for (const key of ["pr_url", "pr_head_oid", "base_branch", "merge_commit", "target_oid", "state"])
     expect(deployment[0].meta).not.toHaveProperty(key);
-  expect(s.read("stage-effects")).toBe(f.head+"\n");
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-  expect(existsSync(f.calls+".transport")).toBe(false);
+  expect(s.read("stage-effects")).toBe(f.head + "\n");
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+  expect(readFileSync(f.calls, "utf8")).toBe("");
+  expect(existsSync(f.calls + ".transport")).toBe(false);
 }
 
 test("Pre-code deployment approval can reach its target without a PR or hosted repository", () => {
-  const f = preparePullRequest("full",false,"prod","deploy-only",false);
+  const f = preparePullRequest("full", false, "prod", "deploy-only", false);
   const id = f.approvalId!;
-  const args = [s.forge,"ship","run","--envelope",id];
+  const args = [s.forge, "ship", "run", "--envelope", id];
   expect(JSON.parse(s.ok(args)).status).toBe("REDEEMED");
   expect(JSON.parse(s.ok(args)).status).toBe("REDEEMED");
-  expect(existsSync(f.calls+".requests")).toBe(false);
+  expect(existsSync(f.calls + ".requests")).toBe(false);
   expect(existsSync(f.state)).toBe(false);
-  checkDeploymentOnly(f,id,"rollout");
-},90_000);
+  checkDeploymentOnly(f, id, "rollout");
+}, 90_000);
 
-for (const fault of ["head","checks","none"]) test("Previously approved deployment with a CI-only PR: " + fault, () => {
-  const f = preparePullRequest("full",false,"prod");
-  const candidateChecks = parse(s.read(".workbench/workbench.yaml")).extensions;
-  s.privateFile(".workbench/workbench.yaml",stringify({name:"historical fixture",repos:["app"]}));
-  configureStage("success",f.head,f.base,"prod","rollout");
-  const old = historicalV050Kit(s);
-  s.env.FORGE_MODELS_TOML = join(old,"templates/models.toml");
-  s.privateFile(".workbench/ship-policy.yaml",readFileSync(join(old,"templates/ship-policy.yaml"),"utf8"));
-  // Switch the disposable runner, including its installed approval hook, across the authorization boundary.
-  const runner = join(s.work,".workbench/bin/cli.js");
-  const current = readFileSync(runner);
-  let id: string;
-  try {
-    writeFileSync(runner,readFileSync(join(old,"dist/cli.js")));
-    s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--kind", "lint", "--", "bun", "run", "check"]);
-    s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--kind", "test", "--", "bun", "test"]);
-    const book = JSON.parse(f.ledger("runbook","create","--exact","--task","ship-task","--title","deploy verified head","--stage","rollout"));
-    expect(book.actions.exact.actions.map((a:{kind:string})=>a.kind)).toEqual(["stage"]);
-    expect(book.actions.exact.ci).toMatchObject([{url:JSON.parse(readFileSync(f.state,"utf8")).url,head:f.head}]);
-    const envelope = JSON.parse(f.ledger("fast-track","prepare","ship-task","--to","prod","--paths","src/**","--runbook",book.runbook_id));
-    s.hook("UserPromptSubmit",{session_id:"operator",prompt:envelope.approval});
-    id = envelope.envelope_id;
-    expect(JSON.parse(f.ledger("fast-track","status",id))[0].status).toBe("ACTIVE");
-  } finally {
-    writeFileSync(runner,current);
-  }
-  const upgraded = parse(s.read(".workbench/workbench.yaml"));
-  upgraded.extensions = {...upgraded.extensions,
-    actions: {...upgraded.extensions.actions, ...candidateChecks.actions},
-    stages: {...upgraded.extensions.stages, ...candidateChecks.stages},
-    verification: candidateChecks.verification,
-  };
-  s.privateFile(".workbench/workbench.yaml", stringify(upgraded));
-  s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo]);
-  if (fault === "head") writeFileSync(f.state,JSON.stringify({...JSON.parse(readFileSync(f.state,"utf8")),headRefOid:f.base}));
-  if (fault === "checks") writeFileSync(f.ci,"fail");
-  const result = s.run([s.forge,"ship","run","--envelope",id]);
-  expect(result.code===0,result.out+result.err).toBe(fault === "none");
-  if (fault === "none") checkDeploymentOnly(f,id,"rollout");
-  else {
-    expect(result.out+result.err).toMatch(fault==="head" ? /head|version|revision/i : /check|CI/i);
-    expect(JSON.parse(result.out).receipts.filter((r:{status:string})=>r.status==="confirmed")).toEqual([]);
-    expect(existsSync(join(s.work,"stage-effects"))).toBe(false);
-  }
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-},90_000);
+for (const fault of ["head", "checks", "none"])
+  test("Previously approved deployment with a CI-only PR: " + fault, () => {
+    const f = preparePullRequest("full", false, "prod");
+    const candidateChecks = parse(s.read(".workbench/workbench.yaml")).extensions;
+    s.privateFile(".workbench/workbench.yaml", stringify({ name: "historical fixture", repos: ["app"] }));
+    configureStage("success", f.head, f.base, "prod", "rollout");
+    const old = historicalV050Kit(s);
+    s.env.FORGE_MODELS_TOML = join(old, "templates/models.toml");
+    s.privateFile(
+      ".workbench/ship-policy.yaml",
+      readFileSync(join(old, "templates/ship-policy.yaml"), "utf8"),
+    );
+    // Switch the disposable runner, including its installed approval hook, across the authorization boundary.
+    const runner = join(s.work, ".workbench/bin/cli.js");
+    const current = readFileSync(runner);
+    let id: string;
+    try {
+      writeFileSync(runner, readFileSync(join(old, "dist/cli.js")));
+      s.ok([
+        s.forge,
+        "verify",
+        "--task",
+        "ship-task",
+        "--cwd",
+        f.repo,
+        "--kind",
+        "lint",
+        "--",
+        "bun",
+        "run",
+        "check",
+      ]);
+      s.ok([
+        s.forge,
+        "verify",
+        "--task",
+        "ship-task",
+        "--cwd",
+        f.repo,
+        "--kind",
+        "test",
+        "--",
+        "bun",
+        "test",
+      ]);
+      const book = JSON.parse(
+        f.ledger(
+          "runbook",
+          "create",
+          "--exact",
+          "--task",
+          "ship-task",
+          "--title",
+          "deploy verified head",
+          "--stage",
+          "rollout",
+        ),
+      );
+      expect(book.actions.exact.actions.map((a: { kind: string }) => a.kind)).toEqual(["stage"]);
+      expect(book.actions.exact.ci).toMatchObject([
+        { url: JSON.parse(readFileSync(f.state, "utf8")).url, head: f.head },
+      ]);
+      const envelope = JSON.parse(
+        f.ledger(
+          "fast-track",
+          "prepare",
+          "ship-task",
+          "--to",
+          "prod",
+          "--paths",
+          "src/**",
+          "--runbook",
+          book.runbook_id,
+        ),
+      );
+      s.hook("UserPromptSubmit", { session_id: "operator", prompt: envelope.approval });
+      id = envelope.envelope_id;
+      expect(JSON.parse(f.ledger("fast-track", "status", id))[0].status).toBe("ACTIVE");
+    } finally {
+      writeFileSync(runner, current);
+    }
+    const upgraded = parse(s.read(".workbench/workbench.yaml"));
+    upgraded.extensions = {
+      ...upgraded.extensions,
+      actions: { ...upgraded.extensions.actions, ...candidateChecks.actions },
+      stages: { ...upgraded.extensions.stages, ...candidateChecks.stages },
+      verification: candidateChecks.verification,
+    };
+    s.privateFile(".workbench/workbench.yaml", stringify(upgraded));
+    s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo]);
+    if (fault === "head")
+      writeFileSync(
+        f.state,
+        JSON.stringify({ ...JSON.parse(readFileSync(f.state, "utf8")), headRefOid: f.base }),
+      );
+    if (fault === "checks") writeFileSync(f.ci, "fail");
+    const result = s.run([s.forge, "ship", "run", "--envelope", id]);
+    expect(result.code === 0, result.out + result.err).toBe(fault === "none");
+    if (fault === "none") checkDeploymentOnly(f, id, "rollout");
+    else {
+      expect(result.out + result.err).toMatch(fault === "head" ? /head|version|revision/i : /check|CI/i);
+      expect(
+        JSON.parse(result.out).receipts.filter((r: { status: string }) => r.status === "confirmed"),
+      ).toEqual([]);
+      expect(existsSync(join(s.work, "stage-effects"))).toBe(false);
+    }
+    expect(readFileSync(f.calls, "utf8")).toBe("");
+    expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+  }, 90_000);
 
 test("A deployment without a PR stops when the target reports the wrong revision", () => {
-  const f = delivery("wrong-version","prod",false,false);
+  const f = delivery("wrong-version", "prod", false, false);
   f.approve();
   const result = s.run(f.shipArgs);
   expect(result.code).not.toBe(0);
   const report = JSON.parse(result.out);
   expect(report.status).toBe("DEGRADED");
-  expect(report.receipts.filter((r:{status:string})=>r.status==="confirmed")).toHaveLength(0);
-  expect(JSON.parse(s.read("deployment-target.json")).versions).toEqual([{repo:"app",head:f.base}]);
-  expect(existsSync(f.calls+".requests")).toBe(false);
-  expect(readFileSync(f.calls,"utf8")).toBe("");
-  expect(s.git(f.bare,"rev-parse","main").trim()).toBe(f.base);
-},90_000);
+  expect(report.receipts.filter((r: { status: string }) => r.status === "confirmed")).toHaveLength(0);
+  expect(JSON.parse(s.read("deployment-target.json")).versions).toEqual([{ repo: "app", head: f.base }]);
+  expect(existsSync(f.calls + ".requests")).toBe(false);
+  expect(readFileSync(f.calls, "utf8")).toBe("");
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+}, 90_000);
 
-for (const endpoint of ["prod","blue-rollout"]) test("T11 independent deployment verifies current stages before closing " + endpoint, () => {
-  const openPr = endpoint === "prod";
-  const f=delivery("success",endpoint,false,openPr);
-  f.approve();
-  const run = JSON.parse(s.ok(f.shipArgs));
-  expect(run.status).toBe("REDEEMED");
-  expect(run.receipts).toHaveLength(1);
-  expect(JSON.parse(s.ok(f.shipArgs)).receipts).toEqual(run.receipts);
-  checkDeploymentOnly(f,f.envelope,"rollout");
-  if (openPr) expect(JSON.parse(readFileSync(f.state,"utf8")).state).toBe("OPEN");
-  else {
-    expect(existsSync(f.calls+".requests")).toBe(false);
-    expect(existsSync(f.state)).toBe(false);
-    s.git(f.repo,"switch","--detach",f.head);
-    s.git(f.repo,"branch","-d","feature-fixture");
-  }
-  const file = join(s.work, ".workbench/workbench.yaml");
-  const original = readFileSync(file, "utf8");
-  const cfg = parse(original);
-  cfg.extensions.stages.confirm = { ...cfg.extensions.stages.rollout };
-  cfg.extensions.delivery.stages.push("confirm");
-  writeFileSync(file, stringify(cfg));
-  const close = s.run([s.forge, "ledger", "close", "ship-task", "--summary", "check current required stages", "--no-archive"]);
-  expect(close.code).not.toBe(0);
-  expect(close.err + close.out).toContain("delivery evidence");
-  writeFileSync(file, original);
-  expect(JSON.parse(f.ledger("close","ship-task","--summary","verified isolated rollout","--no-archive")).task.status).toBe("CLOSED");
-  expect(JSON.parse(f.ledger("verify","--task","ship-task","--json")).ok).toBe(true);
-},90_000);
+for (const endpoint of ["prod", "blue-rollout"])
+  test("T11 independent deployment verifies current stages before closing " + endpoint, () => {
+    const openPr = endpoint === "prod";
+    const f = delivery("success", endpoint, false, openPr);
+    f.approve();
+    const run = JSON.parse(s.ok(f.shipArgs));
+    expect(run.status).toBe("REDEEMED");
+    expect(run.receipts).toHaveLength(1);
+    expect(JSON.parse(s.ok(f.shipArgs)).receipts).toEqual(run.receipts);
+    checkDeploymentOnly(f, f.envelope, "rollout");
+    if (openPr) expect(JSON.parse(readFileSync(f.state, "utf8")).state).toBe("OPEN");
+    else {
+      expect(existsSync(f.calls + ".requests")).toBe(false);
+      expect(existsSync(f.state)).toBe(false);
+      s.git(f.repo, "switch", "--detach", f.head);
+      s.git(f.repo, "branch", "-d", "feature-fixture");
+    }
+    const file = join(s.work, ".workbench/workbench.yaml");
+    const original = readFileSync(file, "utf8");
+    const cfg = parse(original);
+    cfg.extensions.stages.confirm = { ...cfg.extensions.stages.rollout };
+    cfg.extensions.delivery.stages.push("confirm");
+    writeFileSync(file, stringify(cfg));
+    const close = s.run([
+      s.forge,
+      "ledger",
+      "close",
+      "ship-task",
+      "--summary",
+      "check current required stages",
+      "--no-archive",
+    ]);
+    expect(close.code).not.toBe(0);
+    expect(close.err + close.out).toContain("delivery evidence");
+    writeFileSync(file, original);
+    expect(
+      JSON.parse(f.ledger("close", "ship-task", "--summary", "verified isolated rollout", "--no-archive"))
+        .task.status,
+    ).toBe("CLOSED");
+    expect(JSON.parse(f.ledger("verify", "--task", "ship-task", "--json")).ok).toBe(true);
+  }, 90_000);
 
 test("the tag push uses platform permissions while a production migration requires the matching approval", () => {
-  const f=preparePullRequest("full", false, "prod");
-  const tag="v1.2.3";
-  s.git(f.repo,"tag",tag,f.head);
-  const sql=s.privateFile("fixture-migration.sql","SELECT 1;\n");
-  s.privateFile(".workbench/env/environments.json", JSON.stringify({prodfixture:{
-    host:"db.example.invalid",database:"fixture",engine:"postgres",ro:{user:"reader"},rw:{user:"writer"}
-  }}));
-  writeFileSync(join(s.bin,"psql"),"#!/bin/sh\nexit 20\n",{mode:0o755});
-  const args=["--tag","app:"+tag+":"+f.head,"--sql","db.example.invalid:"+sql];
-  const book=JSON.parse(f.ledger("runbook","create","--exact","--task","ship-task","--title","exact tag","--pr","app:1",...args));
-  const approve=(id:string)=>s.hook("UserPromptSubmit",{session_id:"operator",prompt:"批准 "+id});
+  const f = preparePullRequest("full", false, "prod");
+  const tag = "v1.2.3";
+  s.git(f.repo, "tag", tag, f.head);
+  const sql = s.privateFile("fixture-migration.sql", "SELECT 1;\n");
+  s.privateFile(
+    ".workbench/env/environments.json",
+    JSON.stringify({
+      prodfixture: {
+        host: "db.example.invalid",
+        database: "fixture",
+        engine: "postgres",
+        ro: { user: "reader" },
+        rw: { user: "writer" },
+      },
+    }),
+  );
+  writeFileSync(join(s.bin, "psql"), "#!/bin/sh\nexit 20\n", { mode: 0o755 });
+  const args = ["--tag", "app:" + tag + ":" + f.head, "--sql", "db.example.invalid:" + sql];
+  const book = JSON.parse(
+    f.ledger(
+      "runbook",
+      "create",
+      "--exact",
+      "--task",
+      "ship-task",
+      "--title",
+      "exact tag",
+      "--pr",
+      "app:1",
+      ...args,
+    ),
+  );
+  const approve = (id: string) =>
+    s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + id });
   expect(JSON.stringify(approve(book.runbook_id))).toContain("fast-track prepare");
-  const decision=(command:string)=>s.hook("PreToolUse",{cwd:f.repo,tool_name:"Bash",session_id:"operator",tool_input:{command}});
-  const tagPush="git push origin refs/tags/"+tag;
-  const sqlCall="psql -h db.example.invalid -f '"+sql+"'";
-  expect(decision(tagPush).some(reply => /"permissionDecision"\s*:\s*"deny"/.test(reply.text))).toBe(false);
+  const decision = (command: string) =>
+    s.hook("PreToolUse", { cwd: f.repo, tool_name: "Bash", session_id: "operator", tool_input: { command } });
+  const tagPush = "git push origin refs/tags/" + tag;
+  const sqlCall = "psql -h db.example.invalid -f '" + sql + "'";
+  expect(decision(tagPush).some((reply) => /"permissionDecision"\s*:\s*"deny"/.test(reply.text))).toBe(false);
   expect(JSON.stringify(decision(sqlCall))).toContain("连接 prod 数据库");
-  expect(s.run([s.forge,"ledger","runbook","complete",book.runbook_id]).code).not.toBe(0);
-  expect(JSON.parse(f.ledger("runbook","show",book.runbook_id)).status).toBe("APPROVED");
+  expect(s.run([s.forge, "ledger", "runbook", "complete", book.runbook_id]).code).not.toBe(0);
+  expect(JSON.parse(f.ledger("runbook", "show", book.runbook_id)).status).toBe("APPROVED");
   const policy = join(s.work, ".workbench/ship-policy.yaml");
   const doc = parse(readFileSync(policy, "utf8"));
   doc.fast_track.enabled = false;
   writeFileSync(policy, stringify(doc));
-  const ordinary=JSON.parse(f.ledger("runbook","create","--task","ship-task","--title","ordinary tag",...args));
+  const ordinary = JSON.parse(
+    f.ledger("runbook", "create", "--task", "ship-task", "--title", "ordinary tag", ...args),
+  );
   expect(ordinary.task_id).toBe("ship-task");
   expect(ordinary.actions.exact).toBeUndefined();
   approve(ordinary.runbook_id);
-  for (const command of [tagPush,sqlCall]) {
-    const replies=decision(command);
-    expect(replies.some(r => r.code===2 || /"permissionDecision"\s*:\s*"deny"/.test(r.text)), JSON.stringify(replies)).toBe(false);
+  for (const command of [tagPush, sqlCall]) {
+    const replies = decision(command);
+    expect(
+      replies.some((r) => r.code === 2 || /"permissionDecision"\s*:\s*"deny"/.test(r.text)),
+      JSON.stringify(replies),
+    ).toBe(false);
   }
-  expect(JSON.parse(f.ledger("runbook","complete",ordinary.runbook_id)).status).toBe("COMPLETED");
+  expect(JSON.parse(f.ledger("runbook", "complete", ordinary.runbook_id)).status).toBe("COMPLETED");
   expect(JSON.stringify(decision(sqlCall))).toContain("连接 prod 数据库");
-},90_000);
+}, 90_000);

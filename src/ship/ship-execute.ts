@@ -12,7 +12,12 @@ import { canonicalJson } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
 import { checkedPr, AwaitingOperator, checkAuthorization } from "./ship-preflight";
 
-export function observed(ledger: Ledger, e: Envelope, a: ShipAction, dirs: Map<string, string>): string | null {
+export function observed(
+  ledger: Ledger,
+  e: Envelope,
+  a: ShipAction,
+  dirs: Map<string, string>,
+): string | null {
   if (a.kind === "pr") {
     const row = ledger.getTaskRepos(e.task_id).find((r) => r.repo === a.repo)!;
     const pr = checkedPr(dirs.get(a.repo)!, row.branch, a);
@@ -22,15 +27,22 @@ export function observed(ledger: Ledger, e: Envelope, a: ShipAction, dirs: Map<s
     const dir = dirs.get(a.repo)!;
     const out = git(dir, ["ls-remote", "--refs", "origin", "refs/tags/" + a.tag]).trim();
     if (!out) return null;
-    if (out !== a.head + "\trefs/tags/" + a.tag) throw Error("Tag destination changed");
+    if (out !== a.head + "\trefs/tags/" + a.tag) throw new Error("Tag destination changed");
     return a.head;
   }
   return null;
 }
 
 export class WaitingForTarget extends Error {
-  constructor(readonly index: number, envelopeId: string) {
-    super("Awaiting target confirmation. Retry forge ship run --envelope " + envelopeId + " to observe the same delivery.");
+  constructor(
+    readonly index: number,
+    envelopeId: string,
+  ) {
+    super(
+      "Awaiting target confirmation. Retry forge ship run --envelope " +
+        envelopeId +
+        " to observe the same delivery.",
+    );
   }
 }
 
@@ -43,11 +55,14 @@ export function reconcileStage(
 ): string {
   const versions = plan.pins.map(({ repo, head }) => ({ repo, head }));
   const actionId = e.envelope_id + "/" + index;
-  const absentAfterIntent = "Target reports action " + actionId + " absent after submission intent. Inspect the submitter and target before manual recovery.";
+  const absentAfterIntent =
+    "Target reports action " +
+    actionId +
+    " absent after submission intent. Inspect the submitter and target before manual recovery.";
   function observe() {
     const fact = observeStage(ledger.workbenchRoot, a, actionId, plan.endpoint, versions);
     if (fact.state === "pending") throw new WaitingForTarget(index, e.envelope_id);
-    if (fact.state === "failed") throw Error("Target reports failed delivery for " + a.stage);
+    if (fact.state === "failed") throw new Error("Target reports failed delivery for " + a.stage);
     if (fact.state !== "completed") return null;
     return canonicalJson(fact);
   }
@@ -62,7 +77,7 @@ export function reconcileStage(
         "SELECT 1 FROM events WHERE task_id=? AND event_type='SHIP_STAGE_SUBMISSION_INTENT' AND json_extract(payload_json,'$.envelope_id')=? AND json_extract(payload_json,'$.index')=? LIMIT 1",
       )
       .get(e.task_id, e.envelope_id, index);
-    if (submitted) throw Error(absentAfterIntent);
+    if (submitted) throw new Error(absentAfterIntent);
     trackEvent(ledger, e, "SHIP_STAGE_SUBMISSION_INTENT", { index, action_id: actionId });
   });
   const env = { ...stageEnvironment(actionId, plan.endpoint, versions), FORGE_ACTIVE_STAGE: a.stage };
@@ -70,10 +85,10 @@ export function reconcileStage(
   const receipt = observe();
   if (receipt) return receipt;
   if (submission.code !== 0)
-    throw Error(
+    throw new Error(
       `Stage ${a.stage} submission exited with code ${submission.code}; target reports action ${actionId} absent. Inspect the submitter and target before manual recovery.`,
     );
-  throw Error(absentAfterIntent);
+  throw new Error(absentAfterIntent);
 }
 
 export function perform(
@@ -86,7 +101,8 @@ export function perform(
 ) {
   if (a.kind === "push") {
     return pushFastForward(dirs.get(a.repo)!, a, () => {
-      if (!plan.nodeAuthorization) checkPushPermission(ledger.workbenchRoot, a.ref.slice("refs/heads/".length));
+      if (!plan.nodeAuthorization)
+        checkPushPermission(ledger.workbenchRoot, a.ref.slice("refs/heads/".length));
       checkAuthorization(ledger, e.envelope_id);
     });
   }
@@ -96,12 +112,23 @@ export function perform(
     if (!plan.nodeAuthorization || !preparedScope(ledger, e).anchor.node_authorization)
       throw new AwaitingOperator("Manual merge required for the pinned PR " + a.url);
     checkAuthorization(ledger, e.envelope_id);
-    const result = runProcess([process.env.FORGE_GH_BIN || "gh", "pr", "merge", a.url,
-      "--merge", "--match-head-commit", a.head], {cwd: dirs.get(a.repo)!, env: checkoutEnvironment()});
+    const result = runProcess(
+      [process.env.FORGE_GH_BIN || "gh", "pr", "merge", a.url, "--merge", "--match-head-commit", a.head],
+      { cwd: dirs.get(a.repo)!, env: checkoutEnvironment() },
+    );
     const confirmed = observed(ledger, e, a, dirs);
     if (!confirmed)
-      throw new AwaitingOperator("Manual merge or target confirmation required for " + a.url + " (base " + a.baseOid +
-        ", head " + a.head + "). Platform merge exited " + result.code + "; the PR is still open.");
+      throw new AwaitingOperator(
+        "Manual merge or target confirmation required for " +
+          a.url +
+          " (base " +
+          a.baseOid +
+          ", head " +
+          a.head +
+          "). Platform merge exited " +
+          result.code +
+          "; the PR is still open.",
+      );
     return confirmed;
   }
   if (a.kind === "tag") {
@@ -110,9 +137,9 @@ export function perform(
       cwd: dirs.get(a.repo)!,
       env: checkoutEnvironment(),
     });
-    if (result.code) throw Error("Tag action failed; inspect remote state");
+    if (result.code) throw new Error("Tag action failed; inspect remote state");
     const confirmed = observed(ledger, e, a, dirs);
-    if (!confirmed) throw Error("Uncertain remote outcome; inspect remote before retrying");
+    if (!confirmed) throw new Error("Uncertain remote outcome; inspect remote before retrying");
     return confirmed;
   }
   const env = stageEnvironment(
@@ -126,7 +153,7 @@ export function perform(
     createHash("sha256").update(sql).digest("hex") !== a.sha256 ||
     canonicalJson(databaseTarget(ledger.workbenchRoot, a.target.host)) !== canonicalJson(a.target)
   )
-    throw Error("SQL changed");
+    throw new Error("SQL changed");
   checkAuthorization(ledger, e.envelope_id);
   const db = loadDbEnvironments(ledger.workbenchRoot, { strict: true })[a.target.env];
   const r = Bun.spawnSync(
@@ -147,6 +174,7 @@ export function perform(
       },
     },
   );
-  if (r.exitCode !== 0 || r.signalCode) throw Error("Unconfirmed SQL action; inspect database before retrying");
+  if (r.exitCode !== 0 || r.signalCode)
+    throw new Error("Unconfirmed SQL action; inspect database before retrying");
   return "transaction committed " + a.sha256;
 }

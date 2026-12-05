@@ -10,19 +10,23 @@ export type OutputCall = { name: string; namespace: string | null; parameters: u
 
 const statusPattern = /^(?:ok|success|failed|completed|timeout|error|pass)$/i;
 const textTypes = new Set(["text", "input_text", "output_text"]);
-const shellTools = /(?:^|[.])(?:exec|exec_command|write_stdin|wait|shell|shell_command|run_command|terminal)$/i;
+const shellTools =
+  /(?:^|[.])(?:exec|exec_command|write_stdin|wait|shell|shell_command|run_command|terminal)$/i;
 // Retain prose from tools whose normal reply is a short informational value.
 // Other tools use output syntax to distinguish diagnostics from arbitrary stdout.
 const proseTools = /^(?:weather|get_weather|calculate|calculator)$/i;
-const sourceReader = /^(?:cat|bat|batcat|sed|awk|head|tail|more|less|nl|cut|sort|tee|tr|strings|base64|hexdump|xxd|find|rg|grep|printenv|env|curl|wget|jq|yq|sqlite3|printf|echo)$/;
-const fileReaderTool = /(?:^|\.|__)(?:read_file|read_files|read_text_file|read_multiple_files|get_file_contents|read_resource)$/i;
+const sourceReader =
+  /^(?:cat|bat|batcat|sed|awk|head|tail|more|less|nl|cut|sort|tee|tr|strings|base64|hexdump|xxd|find|rg|grep|printenv|env|curl|wget|jq|yq|sqlite3|printf|echo)$/;
+const fileReaderTool =
+  /(?:^|\.|__)(?:read_file|read_files|read_text_file|read_multiple_files|get_file_contents|read_resource)$/i;
 
 function stripTerminal(text: string) {
   return text
     .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$)/g, "")
     .replace(/(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c|$)/g, "")
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[@-Z\\-~]/g, "")
-    .replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "");
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "");
 }
 
 function removeOutputBodies(text: string) {
@@ -38,18 +42,26 @@ function safeOutputText(text: string) {
     .replace(/\bfile:\/\/\/[^\s"'<>()[\]{},;:]+/gi, "[redacted path]")
     .replace(/(?<![\w/:])(?:\/[\p{L}\p{N}_.~%-]+)+[^\s"'<>()[\]{},;:]*/gu, "[redacted path]")
     .replace(/(?<![\w/])(?:~[\\/]|[A-Za-z]:[\\/]|\\\\)[^\s"'<>()[\]{},;]+/g, "[redacted path]")
-    .replace(/(?<![\w/-])(?:\.\/)?\.(?:codex|workbench|ssh|aws|gnupg|config|env)(?:[\\/][^\s"'<>()[\]{},;:]*)?/g, "[redacted path]");
+    .replace(
+      /(?<![\w/-])(?:\.\/)?\.(?:codex|workbench|ssh|aws|gnupg|config|env)(?:[\\/][^\s"'<>()[\]{},;:]*)?/g,
+      "[redacted path]",
+    );
 }
 
 type OutputChannel = "text" | "stderr";
-type OutputParts = Record<OutputChannel, string[]> & { metadata: Set<string>; omitted: boolean; structured: boolean };
+type OutputParts = Record<OutputChannel, string[]> & {
+  metadata: Set<string>;
+  omitted: boolean;
+  structured: boolean;
+};
 
 function exitCode(value: unknown, parts: OutputParts) {
   if (typeof value === "number" && Number.isSafeInteger(value)) parts.metadata.add("Exit code " + value);
 }
 
 const closingHeader = /^(?:Final output|Output|Original output):$/i;
-const execHeader = /^(?:Chunk ID:|Wall time(?:[: ]|$)|Process (?:exited with |running with session ID )|Exit code:|Script (?:completed|running with cell ID)\b|Warning: truncated output\b|Total (?:output )?lines: \d+\s*$)/i;
+const execHeader =
+  /^(?:Chunk ID:|Wall time(?:[: ]|$)|Process (?:exited with |running with session ID )|Exit code:|Script (?:completed|running with cell ID)\b|Warning: truncated output\b|Total (?:output )?lines: \d+\s*$)/i;
 
 function readExecEnvelope(lines: string[], parts: OutputParts) {
   let start = 0;
@@ -66,9 +78,18 @@ function readExecEnvelope(lines: string[], parts: OutputParts) {
   return lines.slice(start).join("\n");
 }
 
-function addResult(value: unknown, parts: OutputParts, explicit: boolean, depth = 0, channel: OutputChannel = "text") {
+function addResult(
+  value: unknown,
+  parts: OutputParts,
+  explicit: boolean,
+  depth = 0,
+  channel: OutputChannel = "text",
+) {
   if (value === null || value === undefined) return;
-  if (depth >= 5) { parts.omitted = true; return; }
+  if (depth >= 5) {
+    parts.omitted = true;
+    return;
+  }
   const add = (child: unknown, target = channel) => addResult(child, parts, explicit, depth + 1, target);
   if (typeof value === "string") {
     const text = stripTerminal(value).trim();
@@ -77,12 +98,19 @@ function addResult(value: unknown, parts: OutputParts, explicit: boolean, depth 
     if (/^[\[{]/.test(text)) {
       try {
         const decoded: unknown = JSON.parse(text);
-        if (explicit && (execResult(object(decoded)) || Array.isArray(decoded) &&
-          decoded.length && decoded.every(entry => promiseResult(object(entry)))))
+        if (
+          explicit &&
+          (execResult(object(decoded)) ||
+            (Array.isArray(decoded) &&
+              decoded.length &&
+              decoded.every((entry) => promiseResult(object(entry)))))
+        )
           add(decoded);
         else parts.structured = true;
         return;
-      } catch { /* Ordinary text can start with a bracket. */ }
+      } catch {
+        /* Ordinary text can start with a bracket. */
+      }
     }
     if (explicit && execHeader.test(text.split("\n", 1)[0])) {
       add(readExecEnvelope(text.split("\n"), parts));
@@ -94,8 +122,7 @@ function addResult(value: unknown, parts: OutputParts, explicit: boolean, depth 
   if (Array.isArray(value)) {
     for (const block of value) {
       const data = object(block);
-      if (textTypes.has(string(data.type) ?? "") && typeof data.text === "string")
-        add(data.text);
+      if (textTypes.has(string(data.type) ?? "") && typeof data.text === "string") add(data.text);
       else if (explicit && promiseResult(data)) add(data.value);
       else parts.structured = true;
     }
@@ -108,12 +135,10 @@ function addResult(value: unknown, parts: OutputParts, explicit: boolean, depth 
     return;
   }
   exitCode(data.exit_code ?? data.exitCode, parts);
-  if (typeof data.status === "string" && statusPattern.test(data.status))
-    parts.metadata.add(data.status);
+  if (typeof data.status === "string" && statusPattern.test(data.status)) parts.metadata.add(data.status);
   if (data.isError === true) parts.metadata.add("error");
   if (data.type !== undefined) {
-    if (textTypes.has(string(data.type) ?? "") && typeof data.text === "string")
-      add(data.text);
+    if (textTypes.has(string(data.type) ?? "") && typeof data.text === "string") add(data.text);
     else parts.structured = true;
     return;
   }
@@ -122,38 +147,54 @@ function addResult(value: unknown, parts: OutputParts, explicit: boolean, depth 
     if (typeof data.stderr === "string") add(data.stderr, "stderr");
   } else if (Array.isArray(data.content)) add(data.content);
   else if (explicit && (execResult(data) || execResult(object(data.output)))) {
-    if (typeof data.output === "string" || Array.isArray(data.output))
-      add(data.output);
+    if (typeof data.output === "string" || Array.isArray(data.output)) add(data.output);
     else add(data.result ?? data.output);
-  } else if (explicit && typeof data.output === "string" && Object.keys(data).length === 1)
-    add(data.output);
+  } else if (explicit && typeof data.output === "string" && Object.keys(data).length === 1) add(data.output);
   else parts.structured = true;
 }
 
 function execResult(data: Record<string, unknown>, depth = 0): boolean {
   if (depth >= 5) return false;
-  return Object.hasOwn(data, "stdout") || Object.hasOwn(data, "stderr") ||
-    (Object.hasOwn(data, "output") && ["exit_code", "exitCode", "wall_time_seconds", "status", "session_id", "chunk_id"]
-      .some(key => Object.hasOwn(data, key))) ||
-    Object.hasOwn(data, "result") && Object.keys(data).length === 1 && execResult(object(data.result), depth + 1) ||
-    promiseResult(data, depth);
+  return (
+    Object.hasOwn(data, "stdout") ||
+    Object.hasOwn(data, "stderr") ||
+    (Object.hasOwn(data, "output") &&
+      ["exit_code", "exitCode", "wall_time_seconds", "status", "session_id", "chunk_id"].some((key) =>
+        Object.hasOwn(data, key),
+      )) ||
+    (Object.hasOwn(data, "result") &&
+      Object.keys(data).length === 1 &&
+      execResult(object(data.result), depth + 1)) ||
+    promiseResult(data, depth)
+  );
 }
 
 function promiseResult(data: Record<string, unknown>, depth = 0) {
-  return data.status === "fulfilled" && Object.keys(data).length === 2 &&
-    execResult(object(data.value), depth + 1);
+  return (
+    data.status === "fulfilled" && Object.keys(data).length === 2 && execResult(object(data.value), depth + 1)
+  );
 }
 
-const strongDiagnostic = /^(?:[a-z][\w.]*(?:Error|Exception)|Error|Exception|error(?:\[[A-Z]\d+\])?|fatal(?: error)?|warning|warn|panic|Traceback|Caused by|FAIL(?:ED)?|not ok)\s*[:!]|^(?:.+?:\d+(?::\d+|\(\d+\))?\)?\s*(?:[: -]\s*)?(?:error|warning)\b)|^\[?(?:ERROR|WARN|FATAL)\]\s+|^(?:npm (?:ERR!|error|warn)|bun error|[\w-]+(?:\.sh)?: (?:line \d+:|command not found|permission denied|no such file))\b/i;
-const cliError = /^--[\w-]+ must be (?:a |an )?[\w -]+[.!]?$|^(?:[\w.-]+:\s+)?(?:unknown (?:command|option|argument|flag)|invalid (?:command|option|argument|flag)|(?:--[\w-]+ )?(?:requires|expects)\s+(?:an? |\d+)|unexpected (?:argument|option)|missing required (?:argument|option))\b/i;
-const failure = /^(?:(?:\(fail\)|✗|✖|×|❌)|(?:FAIL(?:ED)?|not ok|Build failed)\b|[1-9]\d* (?:tests? )?(?:fail(?:ed|ures?)?|errors?)\b)/i;
-const stackFrame = /^(?:at\s+[\w$.[\]<> -]+(?:\s+\([^)]*:\d+:\d+\)|:\d+:\d+)|at\s+[^\s]+:\d+:\d+|File "[^"]+", line \d+(?:, in [\w.<>]+)?|-->\s+[^\s]+:\d+:\d+)$/;
-const progress = /^(?:\(pass\)|\(fail\)|✓|✗|✔|✖|√|×|✅|❌|PASS\b|FAIL\b|FAILED\b|ok(?:\s|$)|not ok(?:\s|$)|=== RUN\b|--- (?:PASS|FAIL|SKIP):|test .+ \.\.\. (?:ok|FAILED|ignored)$|tests? result:|(?:Test Suites|Tests|Snapshots|Time|Duration)\s*:|\d+\s+(?:tests?\b|pass(?:ed)?\b|fail(?:ed|ures?)?\b|skip(?:ped)?\b|error(?:s)?\b|assertions?\b)|(?:Ran|Running|Collected|collecting|collected)\s+(?:\d+\s+(?:tests?|items?|specs?)|tests?\b)|bun test v\d|tap version\b|(?:Compiling|Compiled|Building|Built|Bundled|Bundling|Build (?:completed|failed|succeeded)|Finished|Successfully (?:built|compiled)|Checking|Transforming)\s+\S)/i;
-const diffStart = /^(?:diff --(?:git|cc|combined)\b|\*\*\* (?:Begin Patch|Add File|Update File|Delete File)|@@|Index: |--- [ab]\/|\+\+\+ [ab]\/)/;
-const bodyStart = /^(?:(?:FILE|SOURCE|FILE CONTENTS?|SOURCE CODE|CONTENTS?)\s*:|(?:contents|source|file body) of\b|[-=_]{3,}.*\b(?:file|source|captured (?:stdout|stderr))\b)/i;
-const sourceLine = /^(?:(?:\d+[:\s]+[|:]|>\s*\d+\s*\||\|\s*(?:\^|[A-Za-z\d])|\^+\s*$)|(?:\$ |>>> |[+]{1,2}\s|[>%#]\s+(?:bun|npm|yarn|pnpm|git|node|cd|export)\b)|(?:import|export|const|let|var|function|class|interface|type|def|package|use|fn|return)\s+\S|\/\*|\*\/|\/\/|<\/?[a-z][\w.-]*(?:[ >]|$)|[\]}][;,]?\s*$|[\w.$()[\]"'-]+\s*(?:=|=>|:=)|[\w.$]+\([^)]*\)\s*(?:[;{.]|$)|[^\s:]+:\d+:\S)/i;
-const cliStatus = /^(?:On branch [\w./-]+$|Your branch is (?:up to date|ahead|behind)\b|nothing to commit\b|working tree clean$|(?:Changes not staged|Changes to be committed|Untracked files):$|No (?:changes|matches|results|tasks|commits|files|issues)(?: found| detected| to report)?[.!]?$|(?:[\w./-]+\.)?(?:test|spec)\.[a-z\d]+:$|(?:Configuration |Health )?checks? (?:succeeded|passed|completed)[.!]?$)/i;
-const gitBranchStatus = /^## [\w./-]+(?:\.\.\.[\w./-]+)?(?: \[(?:ahead|behind) \d+(?:, (?:ahead|behind) \d+)?\])?$/;
+const strongDiagnostic =
+  /^(?:[a-z][\w.]*(?:Error|Exception)|Error|Exception|error(?:\[[A-Z]\d+\])?|fatal(?: error)?|warning|warn|panic|Traceback|Caused by|FAIL(?:ED)?|not ok)\s*[:!]|^(?:.+?:\d+(?::\d+|\(\d+\))?\)?\s*(?:[: -]\s*)?(?:error|warning)\b)|^\[?(?:ERROR|WARN|FATAL)\]\s+|^(?:npm (?:ERR!|error|warn)|bun error|[\w-]+(?:\.sh)?: (?:line \d+:|command not found|permission denied|no such file))\b/i;
+const cliError =
+  /^--[\w-]+ must be (?:a |an )?[\w -]+[.!]?$|^(?:[\w.-]+:\s+)?(?:unknown (?:command|option|argument|flag)|invalid (?:command|option|argument|flag)|(?:--[\w-]+ )?(?:requires|expects)\s+(?:an? |\d+)|unexpected (?:argument|option)|missing required (?:argument|option))\b/i;
+const failure =
+  /^(?:(?:\(fail\)|✗|✖|×|❌)|(?:FAIL(?:ED)?|not ok|Build failed)\b|[1-9]\d* (?:tests? )?(?:fail(?:ed|ures?)?|errors?)\b)/i;
+const stackFrame =
+  /^(?:at\s+[\w$.[\]<> -]+(?:\s+\([^)]*:\d+:\d+\)|:\d+:\d+)|at\s+[^\s]+:\d+:\d+|File "[^"]+", line \d+(?:, in [\w.<>]+)?|-->\s+[^\s]+:\d+:\d+)$/;
+const progress =
+  /^(?:\(pass\)|\(fail\)|✓|✗|✔|✖|√|×|✅|❌|PASS\b|FAIL\b|FAILED\b|ok(?:\s|$)|not ok(?:\s|$)|=== RUN\b|--- (?:PASS|FAIL|SKIP):|test .+ \.\.\. (?:ok|FAILED|ignored)$|tests? result:|(?:Test Suites|Tests|Snapshots|Time|Duration)\s*:|\d+\s+(?:tests?\b|pass(?:ed)?\b|fail(?:ed|ures?)?\b|skip(?:ped)?\b|error(?:s)?\b|assertions?\b)|(?:Ran|Running|Collected|collecting|collected)\s+(?:\d+\s+(?:tests?|items?|specs?)|tests?\b)|bun test v\d|tap version\b|(?:Compiling|Compiled|Building|Built|Bundled|Bundling|Build (?:completed|failed|succeeded)|Finished|Successfully (?:built|compiled)|Checking|Transforming)\s+\S)/i;
+const diffStart =
+  /^(?:diff --(?:git|cc|combined)\b|\*\*\* (?:Begin Patch|Add File|Update File|Delete File)|@@|Index: |--- [ab]\/|\+\+\+ [ab]\/)/;
+const bodyStart =
+  /^(?:(?:FILE|SOURCE|FILE CONTENTS?|SOURCE CODE|CONTENTS?)\s*:|(?:contents|source|file body) of\b|[-=_]{3,}.*\b(?:file|source|captured (?:stdout|stderr))\b)/i;
+const sourceLine =
+  /^(?:(?:\d+[:\s]+[|:]|>\s*\d+\s*\||\|\s*(?:\^|[A-Za-z\d])|\^+\s*$)|(?:\$ |>>> |[+]{1,2}\s|[>%#]\s+(?:bun|npm|yarn|pnpm|git|node|cd|export)\b)|(?:import|export|const|let|var|function|class|interface|type|def|package|use|fn|return)\s+\S|\/\*|\*\/|\/\/|<\/?[a-z][\w.-]*(?:[ >]|$)|[\]}][;,]?\s*$|[\w.$()[\]"'-]+\s*(?:=|=>|:=)|[\w.$]+\([^)]*\)\s*(?:[;{.]|$)|[^\s:]+:\d+:\S)/i;
+const cliStatus =
+  /^(?:On branch [\w./-]+$|Your branch is (?:up to date|ahead|behind)\b|nothing to commit\b|working tree clean$|(?:Changes not staged|Changes to be committed|Untracked files):$|No (?:changes|matches|results|tasks|commits|files|issues)(?: found| detected| to report)?[.!]?$|(?:[\w./-]+\.)?(?:test|spec)\.[a-z\d]+:$|(?:Configuration |Health )?checks? (?:succeeded|passed|completed)[.!]?$)/i;
+const gitBranchStatus =
+  /^## [\w./-]+(?:\.\.\.[\w./-]+)?(?: \[(?:ahead|behind) \d+(?:, (?:ahead|behind) \d+)?\])?$/;
 const markdownHeading = /^#{1,6}\s+\S/;
 const documentEnd = /^[-=_]{3,} END (?:FILE|SOURCE|DOCUMENT) [-=_]{3,}$/i;
 
@@ -161,11 +202,17 @@ function wrappedCommand(input: string) {
   // A single literal exec call can identify a body-producing subprocess. Opaque
   // or mixed invocations still undergo the same content-based filtering.
   if ((input.match(/\btools\.[a-z_]+\b/g) ?? []).length !== 1) return "";
-  const literal = /\btools\.exec_command\(\s*\{\s*(?:"cmd"|'cmd'|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?=[,}])/.exec(input)?.[1];
+  const literal =
+    /\btools\.exec_command\(\s*\{\s*(?:"cmd"|'cmd'|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?=[,}])/.exec(
+      input,
+    )?.[1];
   if (!literal) return "";
   if (literal.startsWith("'")) return literal.includes("\\") ? "" : literal.slice(1, -1);
-  try { return JSON.parse(literal) as string; }
-  catch { return ""; }
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return "";
+  }
 }
 
 const checkScript = /^(?:build|check|compile|lint|test|tsc|type-?check|verify)(?::[\w:-]+)?$/;
@@ -174,56 +221,87 @@ const checkPrograms = new Set(["eslint", "hurl", "mypy", "pytest", "tsc", "vites
 
 function diagnosticChain(command: string): boolean {
   const calls = evidenceShellCalls(command);
-  return !!calls && calls.length > 1 && calls.every(({words, redirected}) => {
-    if (redirected || words.some(word => word.hasExpansion)) return false;
-    const {cmdToks: [executable, ...args]} = splitLeadingEnv(words);
-    const name = executable?.split("/").at(-1) ?? "";
-    const [action, second] = name === "bun" && args[0] === "--bun" ? args.slice(1) : args;
-    if (packageRunners.has(name)) {
-      return checkScript.test(action === "run" ? second ?? "" : action ?? "");
-    }
-    if (name === "go" || name === "cargo") return /^(?:build|check|clippy|test|vet)$/.test(action ?? "");
-    if (name === "make") return !action || checkScript.test(action);
-    if (name === "git") {
-      const git = extractGitSubcommand([executable, ...args]);
-      if (git?.subcmd === "status") return true;
-      if (git?.subcmd !== "diff" || git.hasUnsafeGlobalOverride || git.configs.length) return false;
-      const separator = git.subArgs.indexOf("--");
-      const options = separator < 0 ? git.subArgs : git.subArgs.slice(0, separator);
-      return options.includes("--check") &&
-        options.every(arg => !arg.startsWith("-") || ["--check", "--cached", "--staged"].includes(arg));
-    }
-    return name === "cd" || checkPrograms.has(name);
-  });
+  return (
+    !!calls &&
+    calls.length > 1 &&
+    calls.every(({ words, redirected }) => {
+      if (redirected || words.some((word) => word.hasExpansion)) return false;
+      const {
+        cmdToks: [executable, ...args],
+      } = splitLeadingEnv(words);
+      const name = executable?.split("/").at(-1) ?? "";
+      const [action, second] = name === "bun" && args[0] === "--bun" ? args.slice(1) : args;
+      if (packageRunners.has(name)) {
+        return checkScript.test(action === "run" ? (second ?? "") : (action ?? ""));
+      }
+      if (name === "go" || name === "cargo") return /^(?:build|check|clippy|test|vet)$/.test(action ?? "");
+      if (name === "make") return !action || checkScript.test(action);
+      if (name === "git") {
+        const git = extractGitSubcommand([executable, ...args]);
+        if (git?.subcmd === "status") return true;
+        if (git?.subcmd !== "diff" || git.hasUnsafeGlobalOverride || git.configs.length) return false;
+        const separator = git.subArgs.indexOf("--");
+        const options = separator < 0 ? git.subArgs : git.subArgs.slice(0, separator);
+        return (
+          options.includes("--check") &&
+          options.every((arg) => !arg.startsWith("-") || ["--check", "--cached", "--staged"].includes(arg))
+        );
+      }
+      return name === "cd" || checkPrograms.has(name);
+    })
+  );
 }
 
 function context(call: OutputCall) {
   const execution = shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");
   let parameters = call.parameters;
   if (typeof parameters === "string" && /^\s*[\[{]/.test(parameters)) {
-    try { parameters = JSON.parse(parameters); } catch { /* Ordinary command text. */ }
+    try {
+      parameters = JSON.parse(parameters);
+    } catch {
+      /* Ordinary command text. */
+    }
   }
   const args = object(parameters);
   const command = args.cmd ?? args.command ?? args.argv ?? args.code ?? parameters;
-  const input = Array.isArray(command) && command.every(arg => typeof arg === "string") ? command.join(" ") :
-    typeof command === "string" ? command : "";
+  const input =
+    Array.isArray(command) && command.every((arg) => typeof arg === "string")
+      ? command.join(" ")
+      : typeof command === "string"
+        ? command
+        : "";
   const commandText = /\btools\./.test(input) ? wrappedCommand(input) : input;
-  const argv = Array.isArray(command) && command.every(arg => typeof arg === "string")
-    ? command : tokenizeSimpleShellCommand(commandText);
+  const argv =
+    Array.isArray(command) && command.every((arg) => typeof arg === "string")
+      ? command
+      : tokenizeSimpleShellCommand(commandText);
   const executable = argv?.[0] ?? "";
   const program = executable.split(/[\\/]/).at(-1) ?? "";
   const gitCommand = program === "git" ? extractGitSubcommand(argv ?? [])?.subcmd : undefined;
-  const sourceOnly = execution && (sourceReader.test(program) ||
-    /^(?:show|log|grep|cat-file|blame)$/.test(gitCommand ?? "") ||
-    /^(?:node|deno|bun|perl|python[23]?|ruby)$/.test(program) &&
-    argv?.some(arg => /^(?:-e|-c|--eval|eval|print)$/.test(arg))) ? program : "";
-  return { execution, allowsProse: !execution && proseTools.test(call.name), sourceOnly,
-    fileReader: fileReaderTool.test(call.name) || execution && !!commandText && !argv && !diagnosticChain(commandText),
+  const sourceOnly =
+    execution &&
+    (sourceReader.test(program) ||
+      /^(?:show|log|grep|cat-file|blame)$/.test(gitCommand ?? "") ||
+      (/^(?:node|deno|bun|perl|python[23]?|ruby)$/.test(program) &&
+        argv?.some((arg) => /^(?:-e|-c|--eval|eval|print)$/.test(arg))))
+      ? program
+      : "";
+  return {
+    execution,
+    allowsProse: !execution && proseTools.test(call.name),
+    sourceOnly,
+    fileReader:
+      fileReaderTool.test(call.name) ||
+      (execution && !!commandText && !argv && !diagnosticChain(commandText)),
     gitStatus: gitCommand === "status",
-    commandEcho: commandText && safeOutputText(commandText.trim()) };
+    commandEcho: commandText && safeOutputText(commandText.trim()),
+  };
 }
 
-function excerpts(text: string, { allowsProse, sourceOnly, commandEcho, fileReader, gitStatus }: ReturnType<typeof context>) {
+function excerpts(
+  text: string,
+  { allowsProse, sourceOnly, commandEcho, fileReader, gitStatus }: ReturnType<typeof context>,
+) {
   const priority: string[] = [];
   const ordinary: string[] = [];
   if (fileReader) return { priority, ordinary, skipped: !!text.trim() };
@@ -241,12 +319,18 @@ function excerpts(text: string, { allowsProse, sourceOnly, commandEcho, fileRead
     // TAP allows arbitrary diagnostic comments between test points. Keep the protocol
     // active across comments, but copy only subtest and numeric summary records.
     if (tap && !body && !fence && !structuredDepth && line.startsWith("#")) {
-      if (!sourceOnly && /^# (?:Subtest:|(?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) \d)/i.test(line))
+      if (
+        !sourceOnly &&
+        /^# (?:Subtest:|(?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) \d)/i.test(line)
+      )
         ordinary.push(line);
       else skipped = true;
       continue;
     }
-    if (body === "document" || markdownHeading.test(line) && !branchStatus && !body && !fence && !structuredDepth) {
+    if (
+      body === "document" ||
+      (markdownHeading.test(line) && !branchStatus && !body && !fence && !structuredDepth)
+    ) {
       body = documentEnd.test(line) ? null : "document";
       skipped = true;
       continue;
@@ -258,37 +342,72 @@ function excerpts(text: string, { allowsProse, sourceOnly, commandEcho, fileRead
       skipped = true;
       continue;
     }
-    if (fence) { skipped = true; continue; }
-    if (structuredDepth || /^[{\[]\s*(?:[{\["0-9-]|$)/.test(line)) {
-      const brackets = line.replace(/"(?:[^"\\]|\\.)*"/g, "").match(/[{}\[\]]/g) ?? [];
-      structuredDepth = Math.max(0, structuredDepth + brackets.reduce((depth, bracket) =>
-        depth + ("{[".includes(bracket) ? 1 : -1), 0));
+    if (fence) {
       skipped = true;
       continue;
     }
-    if (!line) { boundary ||= raw === ""; sourceFrame = false; continue; }
-    if (diffStart.test(line)) { body = "diff"; boundary = false; skipped = true; continue; }
-    if (bodyStart.test(line)) { body = "file"; boundary = false; skipped = true; continue; }
-    if (line === "*** End Patch" || documentEnd.test(line)) {
-      body = null; boundary = true; skipped = true; continue;
+    if (structuredDepth || /^[{\[]\s*(?:[{\["0-9-]|$)/.test(line)) {
+      const brackets = line.replace(/"(?:[^"\\]|\\.)*"/g, "").match(/[{}\[\]]/g) ?? [];
+      structuredDepth = Math.max(
+        0,
+        structuredDepth + brackets.reduce((depth, bracket) => depth + ("{[".includes(bracket) ? 1 : -1), 0),
+      );
+      skipped = true;
+      continue;
     }
-    const diagnostic = strongDiagnostic.test(line) || stackFrame.test(line) || cliError.test(line) || failure.test(line);
+    if (!line) {
+      boundary ||= raw === "";
+      sourceFrame = false;
+      continue;
+    }
+    if (diffStart.test(line)) {
+      body = "diff";
+      boundary = false;
+      skipped = true;
+      continue;
+    }
+    if (bodyStart.test(line)) {
+      body = "file";
+      boundary = false;
+      skipped = true;
+      continue;
+    }
+    if (line === "*** End Patch" || documentEnd.test(line)) {
+      body = null;
+      boundary = true;
+      skipped = true;
+      continue;
+    }
+    const diagnostic =
+      strongDiagnostic.test(line) || stackFrame.test(line) || cliError.test(line) || failure.test(line);
     const status = branchStatus || progress.test(line) || cliStatus.test(line);
     if (sourceOnly) {
-      if (line.startsWith(sourceOnly + ":") &&
-        /(?:permission denied|no such file or directory|invalid option|usage:|command not found)\b/i.test(line))
+      if (
+        line.startsWith(sourceOnly + ":") &&
+        /(?:permission denied|no such file or directory|invalid option|usage:|command not found)\b/i.test(
+          line,
+        )
+      )
         priority.push(line);
       else skipped = true;
       continue;
     }
-    if (body && !(body === "diff" && !/^[ +\-\\]/.test(raw) && diagnostic ||
-      boundary && !/^\s/.test(raw) && (diagnostic || status))) {
+    if (
+      body &&
+      !(
+        (body === "diff" && !/^[ +\-\\]/.test(raw) && diagnostic) ||
+        (boundary && !/^\s/.test(raw) && (diagnostic || status))
+      )
+    ) {
       skipped = true;
       continue;
     }
     body = null;
     boundary = false;
-    if (line === commandEcho || sourceLine.test(line) && !diagnostic) { skipped = true; continue; }
+    if (line === commandEcho || (sourceLine.test(line) && !diagnostic)) {
+      skipped = true;
+      continue;
+    }
     if (diagnostic) {
       priority.push(line);
       sourceFrame = true;
@@ -305,7 +424,8 @@ function utf8Limit(text: string) {
   const budget = 2048;
   if (Buffer.byteLength(text) <= budget) return text;
   const suffix = "…";
-  let size = 0, end = 0;
+  let size = 0,
+    end = 0;
   for (const character of text) {
     size += Buffer.byteLength(character);
     if (size > budget - Buffer.byteLength(suffix)) break;
@@ -327,7 +447,17 @@ export function summarizeOutput(call: OutputCall, output: unknown) {
   const stdout = extract(parts.text, policy);
   const stderr = extract(parts.stderr, { ...policy, allowsProse: false, sourceOnly: "" });
   const omitted = parts.omitted || stderr.omitted || stdout.omitted;
-  return utf8Limit([...parts.metadata, ...stderr.priority, ...stdout.priority, ...stdout.ordinary, ...stderr.ordinary,
-    omitted ? "Output body omitted" : "", parts.structured ? "Structured output" : "",
-  ].filter(Boolean).join("\n") || "Output unavailable");
+  return utf8Limit(
+    [
+      ...parts.metadata,
+      ...stderr.priority,
+      ...stdout.priority,
+      ...stdout.ordinary,
+      ...stderr.ordinary,
+      omitted ? "Output body omitted" : "",
+      parts.structured ? "Structured output" : "",
+    ]
+      .filter(Boolean)
+      .join("\n") || "Output unavailable",
+  );
 }

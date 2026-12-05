@@ -60,7 +60,7 @@ export function initWorkbench(opts: {
       if (conflicts.length > 0) {
         throw new Error(
           `Target directory already contains existing unmanaged files (${conflicts.join(", ")}). ` +
-            `Inspect/backup first or pass --force to overwrite managed files.`,
+            "Inspect/backup first or pass --force to overwrite managed files.",
         );
       }
     }
@@ -129,10 +129,16 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string }): 
     const diagnostics: string[] = [];
     for (const [id, current] of Object.entries(result.lock.skill_customizations ?? {})) {
       const old = previous.skill_customizations?.[id];
-      if (current.mode === "override" && old?.mode === "override" && old.core_base_sha256 &&
-          old.core_base_sha256 !== current.core_base_sha256)
-        diagnostics.push(`Core skill "${id}" changed; preserved the private override at ${current.source}. Review the updated core skill before changing the override.`);
+      if (
+        current.mode === "override" &&
+        old?.mode === "override" &&
+        old.core_base_sha256 &&
+        old.core_base_sha256 !== current.core_base_sha256
+      )
+        diagnostics.push(
+          `Core skill "${id}" changed; preserved the private override at ${current.source}. Review the updated core skill before changing the override.`,
+        );
     }
-    return diagnostics.length ? {...result, diagnostics} : result;
+    return diagnostics.length ? { ...result, diagnostics } : result;
   });
 }

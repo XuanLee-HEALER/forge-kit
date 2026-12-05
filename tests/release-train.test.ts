@@ -45,7 +45,8 @@ test("v3 migration preserves data, FTS rowids, chains and foreign keys", () => {
   );
   old.exec("UPDATE tasks SET rowid=27 WHERE task_id='CANCELLED'");
   const tables = ["tasks", "task_repos", "task_blockers", "events", "events_fts", "exemptions", "runbooks"];
-  const dump = (db: Database) => tables.map((t) => db.query("SELECT rowid,* FROM " + t + " ORDER BY rowid").all());
+  const dump = (db: Database) =>
+    tables.map((t) => db.query("SELECT rowid,* FROM " + t + " ORDER BY rowid").all());
   const before = dump(old);
   old.close();
   const migrated = new Ledger(root, { dbPath: path });
@@ -77,7 +78,9 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   writeFileSync(tracked, "SELECT 1;");
   const original = cmd("handoff", first.task, "--sql", "db:" + tracked);
   expect(original.trailers[0]).toBe(
-    ["Forge-Task: " + first.task, "Verified-Head: " + first.head, "Ledger-Tip: " + original.ledger_tip].join("\n"),
+    ["Forge-Task: " + first.task, "Verified-Head: " + first.head, "Ledger-Tip: " + original.ledger_tip].join(
+      "\n",
+    ),
   );
   expect(cmd("stats", "--json").tasks.by_status.HANDED_OFF).toBe(1);
   for (const hook_event_name of ["SessionStart", "PostCompact"]) {

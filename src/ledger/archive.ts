@@ -26,7 +26,10 @@ export interface CloseTaskParams {
   session_id?: string | null;
 }
 
-export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: TaskRecord; archivePath: string | null } {
+export function closeTask(
+  ledger: TaskReader,
+  params: CloseTaskParams,
+): { task: TaskRecord; archivePath: string | null } {
   withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
@@ -51,34 +54,48 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
         let effectiveSha = r.head_sha;
         const { dir: candidateDir, registered } = resolveTaskCheckout(ledger.workbenchRoot, r, true);
         if (existsSync(candidateDir)) {
-          const liveRes = runGit(
-            candidateDir,
-            ["rev-parse", "--verify", `refs/heads/${r.branch}`],
-            3000,
-          );
+          const liveRes = runGit(candidateDir, ["rev-parse", "--verify", `refs/heads/${r.branch}`], 3000);
           if (liveRes.code === 0 && liveRes.stdout.trim()) {
             effectiveSha = liveRes.stdout.trim();
           } else {
             // A deployment observer witnesses an exact artifact version independently of any Git ref.
             // Other endpoint types still require reachability from their delivery destination.
-            const remoteRefs = task.endpoint === "fat" ? ["refs/remotes/origin/fat"]
-              : task.endpoint === "pr" ? prRemoteRefs(candidateDir, r.branch)
-              : isRolloutEndpoint(task.endpoint) ? ["refs/remotes/origin/main", "refs/remotes/origin/master"] : [];
-            const observedDeployment = isRolloutEndpoint(task.endpoint) && usesV05(ledger, params.task_id) &&
+            const remoteRefs =
+              task.endpoint === "fat"
+                ? ["refs/remotes/origin/fat"]
+                : task.endpoint === "pr"
+                  ? prRemoteRefs(candidateDir, r.branch)
+                  : isRolloutEndpoint(task.endpoint)
+                    ? ["refs/remotes/origin/main", "refs/remotes/origin/master"]
+                    : [];
+            const observedDeployment =
+              isRolloutEndpoint(task.endpoint) &&
+              usesV05(ledger, params.task_id) &&
               deploymentStages(installedInstance(ledger.workbenchRoot), task.endpoint).length > 0 &&
-              r.head_sha && isOid(r.head_sha) &&
-              runGit(candidateDir, ["--no-replace-objects", "cat-file", "-e", r.head_sha + "^{commit}"]).code === 0;
-            if (r.head_sha && (observedDeployment || reachableFromRefs(candidateDir, r.head_sha, remoteRefs))) {
-              const deliveredCheck = checkReadiness(ledger, {
-                task_id: params.task_id,
-                repo: r.repo,
-                branch: r.branch,
-                head_sha: r.head_sha,
-                checkEndpoint: true,
-              }, true);
+              r.head_sha &&
+              isOid(r.head_sha) &&
+              runGit(candidateDir, ["--no-replace-objects", "cat-file", "-e", r.head_sha + "^{commit}"])
+                .code === 0;
+            if (
+              r.head_sha &&
+              (observedDeployment || reachableFromRefs(candidateDir, r.head_sha, remoteRefs))
+            ) {
+              const deliveredCheck = checkReadiness(
+                ledger,
+                {
+                  task_id: params.task_id,
+                  repo: r.repo,
+                  branch: r.branch,
+                  head_sha: r.head_sha,
+                  checkEndpoint: true,
+                },
+                true,
+              );
               if (deliveredCheck.ready) {
                 baselineWaivers.push(...deliveredCheck.baseline_waivers);
-                evidenceWaivers.push(...deliveredCheck.required_evidence.filter(item => item.status === "waived"));
+                evidenceWaivers.push(
+                  ...deliveredCheck.required_evidence.filter((item) => item.status === "waived"),
+                );
                 continue;
               }
               allMissing.push(
@@ -99,17 +116,21 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
           allMissing.push(`${r.repo}:${r.branch} has no recorded head_sha`);
           continue;
         }
-        const check = checkReadiness(ledger, {
-          task_id: params.task_id,
-          repo: r.repo,
-          branch: r.branch,
-          head_sha: effectiveSha,
-          checkoutDir: registered ? candidateDir : undefined,
-          checkEndpoint: true,
-        }, true);
+        const check = checkReadiness(
+          ledger,
+          {
+            task_id: params.task_id,
+            repo: r.repo,
+            branch: r.branch,
+            head_sha: effectiveSha,
+            checkoutDir: registered ? candidateDir : undefined,
+            checkEndpoint: true,
+          },
+          true,
+        );
         if (check.ready) {
           baselineWaivers.push(...check.baseline_waivers);
-          evidenceWaivers.push(...check.required_evidence.filter(item => item.status === "waived"));
+          evidenceWaivers.push(...check.required_evidence.filter((item) => item.status === "waived"));
         } else allMissing.push(...check.missing);
       }
       if (allMissing.length > 0) {
@@ -132,11 +153,9 @@ export function closeTask(ledger: TaskReader, params: CloseTaskParams): { task: 
       ts,
       payload: {
         summary: params.summary ?? "",
-        ...(baselineWaivers.length && {baseline_waivers: baselineWaivers}),
-        ...(evidenceWaivers.length && {evidence_waivers: evidenceWaivers}),
-        ...(params.forceIncomplete
-          ? { force_incomplete: true, force_reason: params.forceReason }
-          : {}),
+        ...(baselineWaivers.length && { baseline_waivers: baselineWaivers }),
+        ...(evidenceWaivers.length && { evidence_waivers: evidenceWaivers }),
+        ...(params.forceIncomplete ? { force_incomplete: true, force_reason: params.forceReason } : {}),
       },
     });
     ledger.db
@@ -179,20 +198,26 @@ export function cancelTask(ledger: LedgerReader, params: CancelTaskParams): Task
   return ledger.getTask(params.task_id)!;
 }
 
-export interface PruneParams { beforeDays: number; apply: boolean }
+export interface PruneParams {
+  beforeDays: number;
+  apply: boolean;
+}
 
-export function prune(ledger: LedgerReader, params: PruneParams): {
+export function prune(
+  ledger: LedgerReader,
+  params: PruneParams,
+): {
   cutoff: string;
   candidates: string[];
   deleted: string[];
   warnings?: string[];
 } {
-  const cutoff = new Date(
-    Date.now() - params.beforeDays * 86400_000,
-  ).toISOString();
-  const eligible = "status IN ('CLOSED', 'CANCELLED') AND COALESCE(closed_at, updated_at) < ? AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id) AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)";
+  const cutoff = new Date(Date.now() - params.beforeDays * 86400_000).toISOString();
+  const eligible =
+    "status IN ('CLOSED', 'CANCELLED') AND COALESCE(closed_at, updated_at) < ? AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id) AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)";
   const selectCandidates = () => {
-    const rows = ledger.db.query(`SELECT task_id FROM tasks WHERE ${eligible} ORDER BY created_at ASC`)
+    const rows = ledger.db
+      .query(`SELECT task_id FROM tasks WHERE ${eligible} ORDER BY created_at ASC`)
       .all(cutoff) as Array<{ task_id: string }>;
     return rows.map((row) => row.task_id);
   };
@@ -200,14 +225,16 @@ export function prune(ledger: LedgerReader, params: PruneParams): {
     try {
       return auditRoot(ledger.workbenchRoot, false, !params.apply);
     } catch {
-      throw Error("Audit prune could not access the audit directory safely. Retry with forge ledger prune --before <days>.");
+      throw new Error(
+        "Audit prune could not access the audit directory safely. Retry with forge ledger prune --before <days>.",
+      );
     }
   };
   if (!params.apply) {
     const warnings = reconcileStagedAudits(ledger, getAuditRoot(), false);
     return { cutoff, candidates: selectCandidates(), deleted: [], ...(warnings.length ? { warnings } : {}) };
   }
-  if (ledger.db.inTransaction) throw Error("Prune requires its own ledger transaction");
+  if (ledger.db.inTransaction) throw new Error("Prune requires its own ledger transaction");
   const staged: StagedAudit[] = [];
   let failure = "apply ledger changes";
   let failedTask = "pending audits";
@@ -238,7 +265,7 @@ export function prune(ledger: LedgerReader, params: PruneParams): {
     });
   } catch {
     const warnings = retryPruneItems(ledger, staged);
-    throw Error([auditPruneWarning(failedTask, failure), ...warnings].join("\n"));
+    throw new Error([auditPruneWarning(failedTask, failure), ...warnings].join("\n"));
   }
   result.warnings.push(...retryPruneItems(ledger, staged));
   if (result.deleted.length) ledger.db.exec("VACUUM;");

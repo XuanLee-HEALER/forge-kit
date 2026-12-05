@@ -5,42 +5,61 @@ import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import { copyDestination, tarCreateDestination } from "../shared/shell-command";
 import { isFileOutput } from "../shared/shell-segments";
 import { inspectShell } from "../shared/shell-ast";
-import { extractShellCommand, extractToolWorkdir, extractTouchedFilePaths, type CodexHookInput } from "../hook-io";
+import {
+  extractShellCommand,
+  extractToolWorkdir,
+  extractTouchedFilePaths,
+  type CodexHookInput,
+} from "../hook-io";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
 import { sqlClientInput } from "../shared/sql-client";
 
 /** Extract edited files and the backup suffix, if any, using the editor's option grammar. */
 function inPlaceEdit(bin: "sed" | "gsed" | "perl", args: string[]) {
   const files: string[] = [];
-  const bsd = bin === "sed" && process.platform === "darwin" &&
-    !args.some(arg => /^--(?:in-place|follow-symlinks)(?:=|$)/.test(arg));
-  let backup: {suffix: string; parameter: string} | undefined;
+  const bsd =
+    bin === "sed" &&
+    process.platform === "darwin" &&
+    !args.some((arg) => /^--(?:in-place|follow-symlinks)(?:=|$)/.test(arg));
+  let backup: { suffix: string; parameter: string } | undefined;
   let explicitScript = false;
   let followSymlinks = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--") { files.push(...args.slice(i + 1)); break; }
+    if (arg === "--") {
+      files.push(...args.slice(i + 1));
+      break;
+    }
     if (arg === "-" || !arg.startsWith("-")) {
       files.push(arg);
-      if (bin === "perl" || bsd) { files.push(...args.slice(i + 1)); break; }
+      if (bin === "perl" || bsd) {
+        files.push(...args.slice(i + 1));
+        break;
+      }
       continue;
     }
     if (bin !== "perl" && /^--(?:in-place|expression|file|follow-symlinks)(?:=|$)/.test(arg)) {
       if (/^--in-place(?:=|$)/.test(arg)) {
-        backup = {suffix: arg.startsWith("--in-place=") ? arg.slice("--in-place=".length) : "", parameter: arg};
+        backup = {
+          suffix: arg.startsWith("--in-place=") ? arg.slice("--in-place=".length) : "",
+          parameter: arg,
+        };
       } else if (arg === "--follow-symlinks") followSymlinks = true;
-      else { explicitScript = true; if (!arg.includes("=")) i++; }
+      else {
+        explicitScript = true;
+        if (!arg.includes("=")) i++;
+      }
       continue;
     }
     if (arg.startsWith("--")) continue;
     for (let j = 1; j < arg.length; j++) {
       const option = arg[j];
-      if (option === "i" || bsd && option === "I") {
+      if (option === "i" || (bsd && option === "I")) {
         const attached = arg.slice(j + 1);
         if (bin !== "perl" && !attached && (bsd || args[i + 1] === "")) {
           const suffix = args[++i] ?? "";
-          backup = {suffix, parameter: suffix};
-        } else backup = {suffix: attached, parameter: arg};
+          backup = { suffix, parameter: suffix };
+        } else backup = { suffix: attached, parameter: arg };
         break;
       }
       if (bin !== "perl" ? /[ef]/.test(option) : /[eEIMmF]/.test(option)) {
@@ -53,11 +72,13 @@ function inPlaceEdit(bin: "sed" | "gsed" | "perl", args: string[]) {
     }
   }
   if (!backup) return null;
-  const {suffix, parameter} = backup;
-  const backupName = (name: string) => !suffix ? undefined :
-    !bsd && suffix.includes("*") ? suffix.replaceAll("*", () => name) : name + suffix;
-  const operands = files.slice(explicitScript ? 0 : 1).filter(file => file && (bin !== "perl" || file !== "-"));
-  return {files: operands, backupName, parameter, followSymlinks};
+  const { suffix, parameter } = backup;
+  const backupName = (name: string) =>
+    !suffix ? undefined : !bsd && suffix.includes("*") ? suffix.replaceAll("*", () => name) : name + suffix;
+  const operands = files
+    .slice(explicitScript ? 0 : 1)
+    .filter((file) => file && (bin !== "perl" || file !== "-"));
+  return { files: operands, backupName, parameter, followSymlinks };
 }
 
 /** GNU sed resolves the final symlink component before applying its backup suffix. */
@@ -68,85 +89,118 @@ function followEditSymlink(file: string, cwd: string | null): string {
       const directoryEnd = file.lastIndexOf("/") + 1;
       file = isAbsolute(target) ? target : file.slice(0, directoryEnd) + target;
     } catch (error) {
-      if (error && typeof error === "object" && "code" in error && ["EINVAL", "ENOENT", "ENOTDIR"].includes(String(error.code)))
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        ["EINVAL", "ENOENT", "ENOTDIR"].includes(String(error.code))
+      )
         return file;
       throw error;
     }
   }
-  throw Error("无法确定原地编辑的符号链接目标");
+  throw new Error("无法确定原地编辑的符号链接目标");
 }
 
 function absolute(cwd: string | null, path: string): string {
-  if (cwd === null && !isAbsolute(path)) throw Error("无法确定文件写入目录");
+  if (cwd === null && !isAbsolute(path)) throw new Error("无法确定文件写入目录");
   return canonicalizeOsPath(cwd ?? "/", path) ?? canonicalizeMaybePath(resolve(cwd ?? "/", path));
 }
 
 /** Paths written by editor tools, output redirects, and recognizable filesystem operations. */
-export function writeTargets(input: CodexHookInput,
+export function writeTargets(
+  input: CodexHookInput,
   commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
 ): string[] {
   if (input.tool_name === "Read") return [];
   const workdir = extractToolWorkdir(input);
-  const targets = new Set(extractTouchedFilePaths(input).filter(Boolean).map(p => absolute(workdir, p)));
+  const targets = new Set(
+    extractTouchedFilePaths(input)
+      .filter(Boolean)
+      .map((p) => absolute(workdir, p)),
+  );
   for (const call of commands) {
-    const {prefix, words, redirs} = call;
-    const dynamic = new Set(words.filter(word => word.hasExpansion).map(word => word.value));
+    const { prefix, words, redirs } = call;
+    const dynamic = new Set(words.filter((word) => word.hasExpansion).map((word) => word.value));
     const git = prefix.bin === "git" ? extractGitSubcommand(["git", ...prefix.args]) : null;
     const bin = git ? (["mv", "rm"].includes(git.subcmd) ? git.subcmd : "git") : prefix.bin;
     const flags = [...prefix.dirs, ...(git?.gitDirFlags ?? [])];
     const args = git?.subArgs ?? prefix.args;
-    const operands = args.filter(a => a && !a.startsWith("-"));
+    const operands = args.filter((a) => a && !a.startsWith("-"));
     const paths: string[] = [];
-    const writesOperands = git ? ["mv", "rm"].includes(git.subcmd) :
-      ["chmod","chown","tee","rm","rmdir","mv","touch","truncate"].includes(bin ?? "") ||
-      bin === "find" && args.includes("-delete");
+    const writesOperands = git
+      ? ["mv", "rm"].includes(git.subcmd)
+      : ["chmod", "chown", "tee", "rm", "rmdir", "mv", "touch", "truncate"].includes(bin ?? "") ||
+        (bin === "find" && args.includes("-delete"));
     if (writesOperands) paths.push(...operands);
     const edit = bin === "sed" || bin === "gsed" || bin === "perl" ? inPlaceEdit(bin, args) : null;
-    if (edit?.files.length && dynamic.has(edit.parameter)) throw Error("无法确定原地编辑的备份路径");
+    if (edit?.files.length && dynamic.has(edit.parameter)) throw new Error("无法确定原地编辑的备份路径");
     if (bin === "tar") {
       const dest = tarCreateDestination(args);
       if (dest) paths.push(dest);
-      if (args.some(a => a === "--extract" || /^-[a-zA-Z]*x/.test(a))) {
-        const directory = args.findIndex(a => a === "-C" || a === "--directory");
-        paths.push(directory >= 0 ? args[directory + 1] ?? "." : ".");
+      if (args.some((a) => a === "--extract" || /^-[a-zA-Z]*x/.test(a))) {
+        const directory = args.findIndex((a) => a === "-C" || a === "--directory");
+        paths.push(directory >= 0 ? (args[directory + 1] ?? ".") : ".");
       }
     }
-    if (bin === "dd") paths.push(...args.filter(a => a.startsWith("of=")).map(a => a.slice(3)));
+    if (bin === "dd") paths.push(...args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3)));
     if (bin === "sqlite3") {
       const sql = sqlClientInput(call)!;
-      if (sql.unknownConnection || sql.dynamic && (sql.sqliteTargets.length ||
-          words.some(word => word.hasExpansion && word.value.startsWith("file:"))))
-        throw Error("无法确定 SQLite 数据库文件");
+      if (
+        sql.unknownConnection ||
+        (sql.dynamic &&
+          (sql.sqliteTargets.length ||
+            words.some((word) => word.hasExpansion && word.value.startsWith("file:"))))
+      )
+        throw new Error("无法确定 SQLite 数据库文件");
       if (!sql.classification.readOnly && sql.database) paths.push(sql.database);
       paths.push(...sql.sqliteTargets);
     }
     if (["python", "python3", "node", "bun"].includes(bin ?? "")) {
-      const inline = args.findIndex(a => a === "-c" || a === "-e" || a === "--eval");
+      const inline = args.findIndex((a) => a === "-c" || a === "-e" || a === "--eval");
       if (inline >= 0) {
         const program = args[inline + 1] ?? "";
-        if (dynamic.has(program)) throw Error("无法确定内联解释器代码");
-        for (const match of program.matchAll(/(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|Bun\.write|Path)\(\s*(["'])([^"'\n]+)\1/g)) {
-          if (!match[0].startsWith("Path(") || /^\s*\)\s*\.\s*(?:write_text|write_bytes|unlink)\(/.test(program.slice(match.index! + match[0].length)))
+        if (dynamic.has(program)) throw new Error("无法确定内联解释器代码");
+        for (const match of program.matchAll(
+          /(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|Bun\.write|Path)\(\s*(["'])([^"'\n]+)\1/g,
+        )) {
+          if (
+            !match[0].startsWith("Path(") ||
+            /^\s*\)\s*\.\s*(?:write_text|write_bytes|unlink)\(/.test(
+              program.slice(match.index! + match[0].length),
+            )
+          )
             paths.push(match[2]);
         }
-        for (const match of program.matchAll(/\bopen\(\s*(["'])([^"'\n]+)\1\s*,\s*(["'])[awx+][^"']*\3/g)) paths.push(match[2]);
+        for (const match of program.matchAll(/\bopen\(\s*(["'])([^"'\n]+)\1\s*,\s*(["'])[awx+][^"']*\3/g))
+          paths.push(match[2]);
       }
     }
-    const dest = ["cp","mv","rsync","ditto","install"].includes(bin ?? "") ? copyDestination(args) : undefined;
+    const dest = ["cp", "mv", "rsync", "ditto", "install"].includes(bin ?? "")
+      ? copyDestination(args)
+      : undefined;
     for (const cwd of call.cwds) {
       const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
-      const dirs = start >= 0 && !flags.some(flag => dynamic.has(flag) || words.some(w => w.hasExpansion && w.value.endsWith(flag)))
-        ? resolveGitDirFlags(cwd ?? "/", flags.slice(start)) : null;
-      for (const {op, target, explicitFd} of redirs) {
-        if (target && (isFileOutput(op) || op === Redir.DplOut && !explicitFd && !/^(?:\d+-?|-)$/.test(target.value))) {
-          if (target.hasExpansion) throw Error("无法确定重定向写入目标");
+      const dirs =
+        start >= 0 &&
+        !flags.some(
+          (flag) => dynamic.has(flag) || words.some((w) => w.hasExpansion && w.value.endsWith(flag)),
+        )
+          ? resolveGitDirFlags(cwd ?? "/", flags.slice(start))
+          : null;
+      for (const { op, target, explicitFd } of redirs) {
+        if (
+          target &&
+          (isFileOutput(op) || (op === Redir.DplOut && !explicitFd && !/^(?:\d+-?|-)$/.test(target.value)))
+        ) {
+          if (target.hasExpansion) throw new Error("无法确定重定向写入目标");
           if (target.value) targets.add(absolute(cwd, target.value));
         }
       }
       const add = (path: string) => {
         if (!path) return;
         if (dynamic.has(path) || dynamic.has("of=" + path) || dynamic.has("--target-directory=" + path))
-          throw Error("无法确定文件写入目标");
+          throw new Error("无法确定文件写入目标");
         targets.add(absolute(dirs, path));
       };
       paths.forEach(add);
@@ -160,9 +214,9 @@ export function writeTargets(input: CodexHookInput,
       }
       if (dest) {
         add(dest);
-        if (statSync(absolute(dirs, dest), {throwIfNoEntry: false})?.isDirectory()) {
-          for (const operand of operands.filter(p => p !== dest)) {
-            if (dynamic.has(operand)) throw Error("无法确定复制目标文件名");
+        if (statSync(absolute(dirs, dest), { throwIfNoEntry: false })?.isDirectory()) {
+          for (const operand of operands.filter((p) => p !== dest)) {
+            if (dynamic.has(operand)) throw new Error("无法确定复制目标文件名");
             add(resolve(absolute(dirs, dest), basename(operand)));
           }
         }

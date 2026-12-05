@@ -8,18 +8,26 @@ import { handleLedgerHook } from "../../src/ledger-hook";
 
 const shortHost = "db.prod.invalid";
 const longHost = "reports-db.prod.invalid";
-const approvals = [["short", shortHost], ["long", longHost]] as const;
+const approvals = [
+  ["short", shortHost],
+  ["long", longHost],
+] as const;
 let root: string;
 let sql: string;
 
 function registerHosts(first: string, second: string) {
-  writeFileSync(join(root, ".workbench/workbench.yaml"),
-    `repos: ["."]\nledger: {enabled: true}\nguard:\n  prod_db_hosts: [${first}, ${second}]\n`);
+  writeFileSync(
+    join(root, ".workbench/workbench.yaml"),
+    `repos: ["."]\nledger: {enabled: true}\nguard:\n  prod_db_hosts: [${first}, ${second}]\n`,
+  );
 }
 
 function decision(command: string, sessionId: string) {
   return evaluatePreToolUse(root, {
-    hook_event_name: "PreToolUse", session_id: sessionId, cwd: root, tool_name: "Bash",
+    hook_event_name: "PreToolUse",
+    session_id: sessionId,
+    cwd: root,
+    tool_name: "Bash",
     tool_input: { command },
   });
 }
@@ -33,13 +41,20 @@ beforeEach(() => {
   const ledger = new Ledger(root);
   try {
     for (const [session, host] of approvals) {
-      ledger.createRunbook({ runbook_id: `rb-${session}`, title: "Fixture migration",
-        actions: { sql_files: [{ host, path: sql, sha256: "" }] } });
+      ledger.createRunbook({
+        runbook_id: `rb-${session}`,
+        title: "Fixture migration",
+        actions: { sql_files: [{ host, path: sql, sha256: "" }] },
+      });
     }
-  } finally { ledger.closeDb(); }
+  } finally {
+    ledger.closeDb();
+  }
   for (const [session] of approvals) {
     handleLedgerHook(root, {
-      hook_event_name: "UserPromptSubmit", session_id: session, prompt: `批准 rb-${session}`,
+      hook_event_name: "UserPromptSubmit",
+      session_id: session,
+      prompt: `批准 rb-${session}`,
     });
   }
 });
@@ -53,10 +68,23 @@ test("SQL mismatch diagnostics follow the connection host when protected names o
   const cases = [
     [`psql -h ${longHost} -f '${sql}' --echo-all`, longHost, "long", "short"],
     [`psql 'postgresql://${longHost}:5432/app?connect_timeout=0' -f '${sql}'`, longHost, "long", "short"],
-    [`usql 'mysql://${shortHost}:3306/app?application_name=${longHost}&connect_timeout=0' < '${sql}'`, shortHost, "short", "long"],
-    [`psql 'postgres://${longHost}:fixture-userinfo@${shortHost}/${longHost}?connect_timeout=0' -f '${sql}'`, shortHost, "short", "long"],
+    [
+      `usql 'mysql://${shortHost}:3306/app?application_name=${longHost}&connect_timeout=0' < '${sql}'`,
+      shortHost,
+      "short",
+      "long",
+    ],
+    [
+      `psql 'postgres://${longHost}:fixture-userinfo@${shortHost}/${longHost}?connect_timeout=0' -f '${sql}'`,
+      shortHost,
+      "short",
+      "long",
+    ],
   ] as const;
-  for (const [first, second] of [[shortHost, longHost], [longHost, shortHost]]) {
+  for (const [first, second] of [
+    [shortHost, longHost],
+    [longHost, shortHost],
+  ]) {
     registerHosts(first, second);
     for (const [command, host, matchingSession, otherSession] of cases) {
       const mismatch = decision(command, matchingSession);
@@ -78,7 +106,8 @@ test("SQL mismatch diagnostics follow the connection host when protected names o
 });
 
 test("a raw tab inside connect_timeout is rejected on an otherwise approved SQL migration", () => {
-  const command = (timeout: string) => `psql 'postgresql://${shortHost}/app?connect_timeout=${timeout}' -f '${sql}'`;
+  const command = (timeout: string) =>
+    `psql 'postgresql://${shortHost}/app?connect_timeout=${timeout}' -f '${sql}'`;
   expect(decision(command("15"), "short")).toBeNull();
   expect(decision(command("1\t5"), "short")).toMatch(/已批准.*Runbook.*不匹配/);
 });

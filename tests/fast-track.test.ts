@@ -13,7 +13,17 @@ import { evaluatePreToolUse } from "../src/guard";
 import { loadShipPolicy, loadWorkbenchConfig } from "../src/config";
 import { initWorkbench, syncWorkbench, doctorWorkbench } from "../src/cli";
 import { parse, stringify } from "yaml";
-import { root, ledger, feature, git, remote, verifyFeature, useReleaseFixture, cmd, rejects } from "./helpers/release";
+import {
+  root,
+  ledger,
+  feature,
+  git,
+  remote,
+  verifyFeature,
+  useReleaseFixture,
+  cmd,
+  rejects,
+} from "./helpers/release";
 import { historicalKit } from "./helpers/historical-kit";
 import { sandbox } from "./helpers/sandbox";
 
@@ -28,7 +38,12 @@ test("v4 migrates additively with release history, FTS and valid FK/hash chains"
   db.exec(
     "INSERT INTO tasks VALUES('old','title','HANDED_OFF','pr','targeted',0,NULL,'GENESIS','t','t',NULL); INSERT INTO task_repos VALUES('api','feat',NULL,'old',NULL,NULL,'t'); INSERT INTO task_blockers VALUES('old','b','CLOSED','done','t','t'); INSERT INTO runbooks(runbook_id,title,status,actions_json,actions_hash,created_at) VALUES('rb-history','title','COMPLETED','{}','h','t');INSERT INTO releases VALUES('rel','release','VERIFIED','rb-history','[]',NULL,'t','t',NULL);INSERT INTO release_items VALUES('rel','old','api','feat','main',1,'url','head','head','tip','VERIFIED',1); INSERT INTO task_handoffs VALUES('old','t','tip','[]','[]',NULL)",
   );
-  appendEventInTx(db, { task_id: "old", event_type: "NOTE", actor: "tool", payload: { summary: "sentinel" } });
+  appendEventInTx(db, {
+    task_id: "old",
+    event_type: "NOTE",
+    actor: "tool",
+    payload: { summary: "sentinel" },
+  });
   const tables = [
     "tasks",
     "task_repos",
@@ -67,16 +82,33 @@ test("init installs the policy and runner, sync preserves edits, doctor and tamp
     "echo archive > .workbench/specs/archive.md",
     "echo archive >> .workbench/specs/archive.md",
   ]) {
-    expect(evaluatePreToolUse(dir,{hook_event_name:"PreToolUse",cwd:dir,tool_name:"Bash",tool_input:{command}})).toBeNull();
-    const r=Bun.spawnSync(["sh","-c",command],{cwd:dir});
+    expect(
+      evaluatePreToolUse(dir, {
+        hook_event_name: "PreToolUse",
+        cwd: dir,
+        tool_name: "Bash",
+        tool_input: { command },
+      }),
+    ).toBeNull();
+    const r = Bun.spawnSync(["sh", "-c", command], { cwd: dir });
     expect(r.exitCode).toBe(0);
   }
-  expect(readFileSync(join(dir,".workbench/specs/archive.md"),"utf8")).toBe("archive\narchive\n");
-  const mention = "echo 'See .workbench/ship-policy.yaml for the archive policy' >> .workbench/specs/archive.md";
-  expect(evaluatePreToolUse(dir,{hook_event_name:"PreToolUse",cwd:dir,tool_name:"Bash",tool_input:{command:mention}})).toBeNull();
-  expect(Bun.spawnSync(["sh","-c",mention],{cwd:dir}).exitCode).toBe(0);
-  expect(readFileSync(join(dir,".workbench/specs/archive.md"),"utf8")).toContain("See .workbench/ship-policy.yaml");
-  expect(readFileSync(p,"utf8")).toBe(template);
+  expect(readFileSync(join(dir, ".workbench/specs/archive.md"), "utf8")).toBe("archive\narchive\n");
+  const mention =
+    "echo 'See .workbench/ship-policy.yaml for the archive policy' >> .workbench/specs/archive.md";
+  expect(
+    evaluatePreToolUse(dir, {
+      hook_event_name: "PreToolUse",
+      cwd: dir,
+      tool_name: "Bash",
+      tool_input: { command: mention },
+    }),
+  ).toBeNull();
+  expect(Bun.spawnSync(["sh", "-c", mention], { cwd: dir }).exitCode).toBe(0);
+  expect(readFileSync(join(dir, ".workbench/specs/archive.md"), "utf8")).toContain(
+    "See .workbench/ship-policy.yaml",
+  );
+  expect(readFileSync(p, "utf8")).toBe(template);
 
   writeFileSync(p, template.replace("enabled: true", "enabled: false"));
   syncWorkbench({ targetDir: dir });
@@ -164,7 +196,12 @@ test("scope-bound runbook activation requires the exact root prompt", () => {
   expect(() => prep("src/migrations/**")).toThrow();
   expect(() => prep("src/**", "--ttl", "241")).toThrow("TTL");
   const { envelope_id: id } = prep();
-  for (const prompt of ["不要快轨批准 " + id, "快轨批准 " + id + "?", "快轨批准 " + id + "\n", "approve " + id])
+  for (const prompt of [
+    "不要快轨批准 " + id,
+    "快轨批准 " + id + "?",
+    "快轨批准 " + id + "\n",
+    "approve " + id,
+  ])
     human(prompt);
   human("快轨批准 " + id, { agent_id: "worker" });
   expect(ledger.getRunbook(rb.runbook_id)?.status).toBe("PENDING");
@@ -174,8 +211,10 @@ test("scope-bound runbook activation requires the exact root prompt", () => {
   expect(human("快轨批准 " + id)).toContain("ACTIVE");
   expect(ledger.getRunbook(rb.runbook_id)?.approved_session_id).toBe("test-session");
   expect(() => ledger.completeRunbook(rb.runbook_id)).toThrow("forge ship run --envelope " + id);
-  expect(() => fastTrackCommand(ledger, ["revoke", id])).toThrow(`approving root session: send the entire message "快轨撤销 ${id}"`);
-  expect(human("快轨撤销 " + id, {agent_id:"worker"})).toBeUndefined();
+  expect(() => fastTrackCommand(ledger, ["revoke", id])).toThrow(
+    `approving root session: send the entire message "快轨撤销 ${id}"`,
+  );
+  expect(human("快轨撤销 " + id, { agent_id: "worker" })).toBeUndefined();
   expect(human("快轨撤销 " + id, { session_id: "different-session" })).toContain("refused");
   expect(ledger.getRunbook(rb.runbook_id)?.status).toBe("APPROVED");
   expect(human("快轨撤销 " + id)).toContain("REVOKED");
@@ -198,7 +237,8 @@ for (const [path, content, why] of [
     const head = git(f.wt, "rev-parse", "HEAD");
     const policy = { ...loadShipPolicy(root).policy, forbid_db_rw: true, max_lines_changed: 2 };
     const paths = path.endsWith("package.json") ? ["./package.json"] : ["src/**"];
-    const check = () => diffScope(f.wt, {repo:f.repo,base_sha:f.base}, head, true, paths, policy, new Set());
+    const check = () =>
+      diffScope(f.wt, { repo: f.repo, base_sha: f.base }, head, true, paths, policy, new Set());
     if (why === "cap") expect(check()).toBeGreaterThan(policy.max_lines_changed);
     else expect(check).toThrow(why);
   });
@@ -214,24 +254,36 @@ test("rename checks source and destination; gitlinks are outside file budget", (
   ).toThrow();
   git(f.wt, "update-index", "--add", "--cacheinfo", "160000", f.base, "src/nested");
   git(f.wt, "commit", "-m", "gitlink");
-  expect(() => diffScope(f.wt, {repo:f.repo, base_sha:"HEAD^"}, "HEAD", true, ["src/**"], policy, new Set())).toThrow("Submodule");
+  expect(() =>
+    diffScope(f.wt, { repo: f.repo, base_sha: "HEAD^" }, "HEAD", true, ["src/**"], policy, new Set()),
+  ).toThrow("Submodule");
 });
 
 test("exact fast-forward rejects a concurrent old-value change and a divergent target", () => {
-  const f = feature("api", 1), bare = join(root, "api.git");
+  const f = feature("api", 1),
+    bare = join(root, "api.git");
   git(f.dir, "remote", "set-url", "origin", bare);
   git(f.wt, "push", bare, f.head + ":refs/heads/feature-fixture");
   git(f.wt, "commit", "--allow-empty", "-m", "second feature change");
   const head = git(f.wt, "rev-parse", "HEAD");
-  const action = {kind:"push" as const, repo:f.repo,remote:"origin" as const,ref:"refs/heads/main",
-    baseOid:f.base,head,originHash:sha256String(canonicalJson([bare,bare]))};
-  expect(() => pushFastForward(f.wt, action, () => git(bare,"update-ref",action.ref,f.head,f.base))).toThrow();
+  const action = {
+    kind: "push" as const,
+    repo: f.repo,
+    remote: "origin" as const,
+    ref: "refs/heads/main",
+    baseOid: f.base,
+    head,
+    originHash: sha256String(canonicalJson([bare, bare])),
+  };
+  expect(() =>
+    pushFastForward(f.wt, action, () => git(bare, "update-ref", action.ref, f.head, f.base)),
+  ).toThrow();
   expect(git(bare, "rev-parse", "main")).toBe(f.head);
   git(f.dir, "commit", "--allow-empty", "-m", "independent main change");
   const divergent = git(f.dir, "rev-parse", "HEAD");
   git(f.dir, "push", bare, divergent + ":refs/heads/other");
-  git(bare,"update-ref",action.ref,divergent,f.head);
-  expect(() => pushFastForward(f.wt, {...action,baseOid:divergent}, () => {})).toThrow();
+  git(bare, "update-ref", action.ref, divergent, f.head);
+  expect(() => pushFastForward(f.wt, { ...action, baseOid: divergent }, () => {})).toThrow();
   expect(git(bare, "rev-parse", "main")).toBe(divergent);
 }, 30_000);
 
@@ -240,16 +292,28 @@ test("runbook manifest positions the merge at the declared ship slot and retains
   const config = join(root, ".workbench/workbench.yaml");
   const base = parse(readFileSync(config, "utf8"));
   function order(override: boolean) {
-    const stage = {action: "inspect", observe: "readback"};
-    writeFileSync(config, stringify({...base, extensions: {
-      ...base.extensions,
-      delivery: {endpoint: "rollout", stages: ["precheck", "ship", "postcheck"]},
-      stages: {...base.extensions.stages, precheck: stage, postcheck: stage, ...(override && {ship: stage})},
-      actions: {...base.extensions.actions,
-        inspect: {argv: ["bun", "-e", "console.log('test')"], cwd: ".", purpose: "deliver", inputs: []},
-        readback: {argv: ["bun", "-e", "console.log(1)"], purpose: "observe", inputs: []},
-      },
-    }}));
+    const stage = { action: "inspect", observe: "readback" };
+    writeFileSync(
+      config,
+      stringify({
+        ...base,
+        extensions: {
+          ...base.extensions,
+          delivery: { endpoint: "rollout", stages: ["precheck", "ship", "postcheck"] },
+          stages: {
+            ...base.extensions.stages,
+            precheck: stage,
+            postcheck: stage,
+            ...(override && { ship: stage }),
+          },
+          actions: {
+            ...base.extensions.actions,
+            inspect: { argv: ["bun", "-e", "console.log('test')"], cwd: ".", purpose: "deliver", inputs: [] },
+            readback: { argv: ["bun", "-e", "console.log(1)"], purpose: "observe", inputs: [] },
+          },
+        },
+      }),
+    );
     const stages = override ? ["precheck", "ship", "postcheck"] : ["precheck", "postcheck"];
     const rb = ledger.createRunbook({
       task_id: f.task,
@@ -266,120 +330,160 @@ test("runbook manifest positions the merge at the declared ship slot and retains
 }, 30_000);
 
 // Pre-v0.7.0 could register a plan before collecting independent review.
-function previouslyRegisteredPush(task: string, title: string): {runbook_id: string} {
+function previouslyRegisteredPush(task: string, title: string): { runbook_id: string } {
   const fixture = sandbox();
   try {
     const old = historicalKit(fixture, "0.6.4");
-    const result = Bun.spawnSync([process.execPath, join(old, "dist/cli.js"), "ledger", "runbook", "create",
-      "--task", task, "--title", title, "--exact", "--push", "api:release"], {
-      cwd: root, env: {...process.env, FORGE_WORKBENCH_ROOT: root},
-    });
-    if (result.exitCode !== 0) throw Error(result.stderr.toString());
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(old, "dist/cli.js"),
+        "ledger",
+        "runbook",
+        "create",
+        "--task",
+        task,
+        "--title",
+        title,
+        "--exact",
+        "--push",
+        "api:release",
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, FORGE_WORKBENCH_ROOT: root },
+      },
+    );
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return JSON.parse(result.stdout.toString());
   } finally {
     fixture.cleanup();
   }
 }
 
-for (const outcome of ["success", "drift", "legacy-native-review", "legacy-tool-review", "legacy-no-review", "legacy-stale-review", "legacy-policy-off"] as const) {
-  test(
-    "protected fast-forward delivery to a local bare remote: " + outcome,
-    () => {
-      initWorkbench({ targetDir: root, kitRoot: join(import.meta.dir, "..") });
-      const f = feature("api", 1, outcome.startsWith("legacy") ? "0.4" : "0.5"),
-        bare = join(root, "api.git");
-      const missingReview = ["legacy-tool-review", "legacy-no-review", "legacy-stale-review", "legacy-policy-off"].includes(outcome);
-      if (outcome === "legacy-policy-off") {
-        writeFileSync(policy(), template.replace("require_independent_review: true", "require_independent_review: false"));
-      }
-      git(f.dir, "remote", "set-url", "origin", bare);
-      git(f.dir, "push", "origin", f.base + ":refs/heads/release");
+for (const outcome of [
+  "success",
+  "drift",
+  "legacy-native-review",
+  "legacy-tool-review",
+  "legacy-no-review",
+  "legacy-stale-review",
+  "legacy-policy-off",
+] as const) {
+  test("protected fast-forward delivery to a local bare remote: " + outcome, () => {
+    initWorkbench({ targetDir: root, kitRoot: join(import.meta.dir, "..") });
+    const f = feature("api", 1, outcome.startsWith("legacy") ? "0.4" : "0.5"),
+      bare = join(root, "api.git");
+    const missingReview = [
+      "legacy-tool-review",
+      "legacy-no-review",
+      "legacy-stale-review",
+      "legacy-policy-off",
+    ].includes(outcome);
+    if (outcome === "legacy-policy-off") {
       writeFileSync(
-        join(root, ".workbench/workbench.yaml"),
-        "name: fixture\nrepos: [api]\nguard: {protected_branches: [release], allow_protected_ff: [release]}\nextensions:\n  delivery: {endpoint: push, stages: [ship]}\n",
+        policy(),
+        template.replace("require_independent_review: true", "require_independent_review: false"),
       );
-      ledger.updateEndpoint({ task_id: f.task, endpoint: "push", reason: "Isolated test branch only" });
-      if (outcome.startsWith("legacy")) {
-        const spec = join(root, ".workbench/specs", f.task);
-        mkdirSync(spec, {recursive: true});
-        for (const file of ["ssot.md", "tech-spec.md", "test-spec.md"]) {
-          writeFileSync(join(spec, file), "Deliver the feature commit only to the release branch.");
-        }
+    }
+    git(f.dir, "remote", "set-url", "origin", bare);
+    git(f.dir, "push", "origin", f.base + ":refs/heads/release");
+    writeFileSync(
+      join(root, ".workbench/workbench.yaml"),
+      "name: fixture\nrepos: [api]\nguard: {protected_branches: [release], allow_protected_ff: [release]}\nextensions:\n  delivery: {endpoint: push, stages: [ship]}\n",
+    );
+    ledger.updateEndpoint({ task_id: f.task, endpoint: "push", reason: "Isolated test branch only" });
+    if (outcome.startsWith("legacy")) {
+      const spec = join(root, ".workbench/specs", f.task);
+      mkdirSync(spec, { recursive: true });
+      for (const file of ["ssot.md", "tech-spec.md", "test-spec.md"]) {
+        writeFileSync(join(spec, file), "Deliver the feature commit only to the release branch.");
       }
-      if (outcome === "legacy-stale-review") {
-        verifyFeature(f);
-        ledger.amendSpec({ task_id: f.task, scope: "requirement", reason: "Operator changed the approved scope" });
-      }
-      verifyFeature(f, { review: outcome === "legacy-tool-review" ? "historical" : !missingReview });
-      const title = "Update the exact test branch";
-      const rb = missingReview ? previouslyRegisteredPush(f.task, title) : ledger.createRunbook({
-        task_id: f.task, title, actions: {}, exact_stages: [], exact_push: ["api:release"],
+    }
+    if (outcome === "legacy-stale-review") {
+      verifyFeature(f);
+      ledger.amendSpec({
+        task_id: f.task,
+        scope: "requirement",
+        reason: "Operator changed the approved scope",
       });
-      const { envelope_id: id } = fastTrackCommand(ledger, [
-        "prepare",
-        f.task,
-        "--runbook",
-        rb.runbook_id,
-        "--to",
-        "push",
-        "--paths",
-        "src/**",
-      ]) as { envelope_id: string };
-      expect(human("快轨批准 " + id)).toContain("ACTIVE");
-      let expected = missingReview ? f.base : f.head;
-      if (outcome === "drift") {
-        git(f.dir, "commit", "--allow-empty", "-m", "external target change");
-        expected = git(f.dir, "rev-parse", "HEAD");
-        git(f.dir, "push", "origin", expected + ":refs/heads/release");
-      }
-      const trace = join(root, "ship-git.trace");
-      const cli = () =>
-        Bun.spawnSync(
-          [process.execPath, join(import.meta.dir, "../src/bin/cli.ts"), "ship", "run", "--envelope", id],
-          {
-            cwd: root,
-            env: {
-              ...process.env,
-              GIT_TRACE: trace,
-              FORGE_WORKBENCH_ROOT: root,
-              FORGE_SESSION_ID: "test-session",
-              CODEX_SESSION_ID: "test-session",
-            },
-          },
-        );
-      const result = cli(),
-        json = JSON.parse(result.stdout.toString());
-      expect(json.ok, result.stderr.toString() + result.stdout.toString()).toBe(outcome !== "drift" && !missingReview);
-      expect(git(bare, "rev-parse", "main")).toBe(f.base);
-      expect(git(bare, "rev-parse", "release")).toBe(expected);
-      const remoteCall = /built-in: git (?:ls-remote|fetch|push) /;
-      const calls = readFileSync(trace, "utf8");
-      if (missingReview) {
-        expect(calls).not.toMatch(remoteCall);
-        expect(json.reason.message).toMatch(/independent review/i);
-        expect(json.receipts).toHaveLength(0);
-      } else if (outcome !== "drift") {
-        expect(calls).toMatch(remoteCall);
-        expect(json.receipts).toHaveLength(1);
-        expect(JSON.parse(cli().stdout.toString()).receipts).toEqual(json.receipts);
-        const receipts = ledger
-          .getTaskEvents(f.task)
-          .map((e) => JSON.parse(e.payload_json))
-          .filter((p) => p.meta?.envelope_id === id);
-        expect(receipts).toHaveLength(1);
-        expect(receipts[0].meta).toMatchObject({
-          ref: "refs/heads/release",
-          old_sha: f.base,
-          new_sha: f.head,
-          delivery_endpoint: "push",
+    }
+    verifyFeature(f, { review: outcome === "legacy-tool-review" ? "historical" : !missingReview });
+    const title = "Update the exact test branch";
+    const rb = missingReview
+      ? previouslyRegisteredPush(f.task, title)
+      : ledger.createRunbook({
+          task_id: f.task,
+          title,
+          actions: {},
+          exact_stages: [],
+          exact_push: ["api:release"],
         });
-      } else {
-        expect(json.receipts).toHaveLength(0);
-        expect(json.reason.message).toMatch(/changed|drift|mismatch/i);
-      }
-    },
-    60_000,
-  );
+    const { envelope_id: id } = fastTrackCommand(ledger, [
+      "prepare",
+      f.task,
+      "--runbook",
+      rb.runbook_id,
+      "--to",
+      "push",
+      "--paths",
+      "src/**",
+    ]) as { envelope_id: string };
+    expect(human("快轨批准 " + id)).toContain("ACTIVE");
+    let expected = missingReview ? f.base : f.head;
+    if (outcome === "drift") {
+      git(f.dir, "commit", "--allow-empty", "-m", "external target change");
+      expected = git(f.dir, "rev-parse", "HEAD");
+      git(f.dir, "push", "origin", expected + ":refs/heads/release");
+    }
+    const trace = join(root, "ship-git.trace");
+    const cli = () =>
+      Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "../src/bin/cli.ts"), "ship", "run", "--envelope", id],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GIT_TRACE: trace,
+            FORGE_WORKBENCH_ROOT: root,
+            FORGE_SESSION_ID: "test-session",
+            CODEX_SESSION_ID: "test-session",
+          },
+        },
+      );
+    const result = cli(),
+      json = JSON.parse(result.stdout.toString());
+    expect(json.ok, result.stderr.toString() + result.stdout.toString()).toBe(
+      outcome !== "drift" && !missingReview,
+    );
+    expect(git(bare, "rev-parse", "main")).toBe(f.base);
+    expect(git(bare, "rev-parse", "release")).toBe(expected);
+    const remoteCall = /built-in: git (?:ls-remote|fetch|push) /;
+    const calls = readFileSync(trace, "utf8");
+    if (missingReview) {
+      expect(calls).not.toMatch(remoteCall);
+      expect(json.reason.message).toMatch(/independent review/i);
+      expect(json.receipts).toHaveLength(0);
+    } else if (outcome !== "drift") {
+      expect(calls).toMatch(remoteCall);
+      expect(json.receipts).toHaveLength(1);
+      expect(JSON.parse(cli().stdout.toString()).receipts).toEqual(json.receipts);
+      const receipts = ledger
+        .getTaskEvents(f.task)
+        .map((e) => JSON.parse(e.payload_json))
+        .filter((p) => p.meta?.envelope_id === id);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0].meta).toMatchObject({
+        ref: "refs/heads/release",
+        old_sha: f.base,
+        new_sha: f.head,
+        delivery_endpoint: "push",
+      });
+    } else {
+      expect(json.receipts).toHaveLength(0);
+      expect(json.reason.message).toMatch(/changed|drift|mismatch/i);
+    }
+  }, 60_000);
 }
 
 test("prune previews and removes ordinary closed tasks while retaining exact authorizations and audit history", () => {
@@ -405,74 +509,128 @@ test("prune previews and removes ordinary closed tasks while retaining exact aut
 }, 30_000);
 
 test("single-user instance may explicitly empty the protected-branch list", () => {
-  initWorkbench({targetDir:root,kitRoot:join(import.meta.dir,"..")});
-  writeFileSync(join(root,".workbench/workbench.yaml"),"name: single\nrepos: []\nguard: {protected_branches: []}\n");
-  syncWorkbench({targetDir:root});
+  initWorkbench({ targetDir: root, kitRoot: join(import.meta.dir, "..") });
+  writeFileSync(
+    join(root, ".workbench/workbench.yaml"),
+    "name: single\nrepos: []\nguard: {protected_branches: []}\n",
+  );
+  syncWorkbench({ targetDir: root });
   expect(doctorWorkbench(root).ok).toBe(true);
   expect(loadWorkbenchConfig(root).guard.protected_branches).toEqual([]);
 });
 
 test("pre-code approval covers B..C when remote main is A and only additive test locks preserve it", () => {
-  initWorkbench({targetDir:root,kitRoot:join(import.meta.dir,"..")});
-  const earlier=feature("api",1);
+  initWorkbench({ targetDir: root, kitRoot: join(import.meta.dir, "..") });
+  const earlier = feature("api", 1);
   // A..B contains a historical change outside the new task's approved path.
-  const a=earlier.base, b=earlier.head;
-  expect(git(join(root,"api.git"),"rev-parse","main")).toBe(a);
-  git(earlier.wt,"switch","-c","next-task");
-  const task="next-task";
-  const scope=join(root,".workbench/specs",task);
-  mkdirSync(scope,{recursive:true});
-  writeFileSync(join(scope,"scope.md"),"Review the change to src/next.ts.\n");
-  cmd("open","--id",task,"--title","new scope","--repo","api","--branch","next-task","--worktree",earlier.wt,
-    "--base",b,"--head",b,"--endpoint","pr","--depth","targeted");
-  cmd("freeze",task,"--lock-tests","example.test.ts");
-  const id=cmd("fast-track","prepare",task,"--to","pr","--paths","src/next.ts").envelope_id;
-  expect(human("快轨批准 "+id)).toContain("ACTIVE");
-  writeFileSync(join(earlier.wt,"src/next.ts"),"export const next = 3;\n");
-  git(earlier.wt,"add","--","src/next.ts");
-  git(earlier.wt,"commit","-qm","new task","--","src/next.ts");
-  const c=git(earlier.wt,"rev-parse","HEAD");
-  const target={...earlier,task,branch:"next-task",base:b,head:c};
+  const a = earlier.base,
+    b = earlier.head;
+  expect(git(join(root, "api.git"), "rev-parse", "main")).toBe(a);
+  git(earlier.wt, "switch", "-c", "next-task");
+  const task = "next-task";
+  const scope = join(root, ".workbench/specs", task);
+  mkdirSync(scope, { recursive: true });
+  writeFileSync(join(scope, "scope.md"), "Review the change to src/next.ts.\n");
+  cmd(
+    "open",
+    "--id",
+    task,
+    "--title",
+    "new scope",
+    "--repo",
+    "api",
+    "--branch",
+    "next-task",
+    "--worktree",
+    earlier.wt,
+    "--base",
+    b,
+    "--head",
+    b,
+    "--endpoint",
+    "pr",
+    "--depth",
+    "targeted",
+  );
+  cmd("freeze", task, "--lock-tests", "example.test.ts");
+  const id = cmd("fast-track", "prepare", task, "--to", "pr", "--paths", "src/next.ts").envelope_id;
+  expect(human("快轨批准 " + id)).toContain("ACTIVE");
+  writeFileSync(join(earlier.wt, "src/next.ts"), "export const next = 3;\n");
+  git(earlier.wt, "add", "--", "src/next.ts");
+  git(earlier.wt, "commit", "-qm", "new task", "--", "src/next.ts");
+  const c = git(earlier.wt, "rev-parse", "HEAD");
+  const target = { ...earlier, task, branch: "next-task", base: b, head: c };
   verifyFeature(target);
-  const locks=["example.test.ts","value.js"];
-  cmd("freeze",task,...locks.flatMap(path=>["--lock-tests",path]));
-  const policy=validateScope(ledger,envelope(ledger,id));
-  const paths=new Set<string>();
-  expect(diffScope(target.wt,{repo:"api",base_sha:b},c,true,["src/next.ts"],policy,paths)).toBe(1);
+  const locks = ["example.test.ts", "value.js"];
+  cmd("freeze", task, ...locks.flatMap((path) => ["--lock-tests", path]));
+  const policy = validateScope(ledger, envelope(ledger, id));
+  const paths = new Set<string>();
+  expect(diffScope(target.wt, { repo: "api", base_sha: b }, c, true, ["src/next.ts"], policy, paths)).toBe(1);
   expect(paths.size).toBe(1);
-  expect(()=>diffScope(target.wt,{repo:"api",base_sha:a},c,true,["src/next.ts"],policy,new Set())).toThrow(/scope/i);
-  expect(git(join(root,"api.git"),"rev-parse","main")).toBe(a);
-  const missing=ledger.checkPushReadiness({task_id:task,repo:"api",branch:"next-task",head_sha:c});
+  expect(() =>
+    diffScope(target.wt, { repo: "api", base_sha: a }, c, true, ["src/next.ts"], policy, new Set()),
+  ).toThrow(/scope/i);
+  expect(git(join(root, "api.git"), "rev-parse", "main")).toBe(a);
+  const missing = ledger.checkPushReadiness({ task_id: task, repo: "api", branch: "next-task", head_sha: c });
   expect(missing.ready).toBe(false);
-  verifyFeature(target,{review:false});
-  const staleReview=ledger.checkPushReadiness({task_id:task,repo:"api",branch:"next-task",head_sha:c});
+  verifyFeature(target, { review: false });
+  const staleReview = ledger.checkPushReadiness({
+    task_id: task,
+    repo: "api",
+    branch: "next-task",
+    head_sha: c,
+  });
   expect(staleReview.ready).toBe(false);
   expect(staleReview.missing.join(" ")).toMatch(/review/i);
   verifyFeature(target);
-  const current = ledger.checkPushReadiness({task_id:task,repo:"api",branch:"next-task",head_sha:c});
+  const current = ledger.checkPushReadiness({ task_id: task, repo: "api", branch: "next-task", head_sha: c });
   expect(current.ready, current.missing.join("; ")).toBe(true);
-  expect(()=>validateScope(ledger,envelope(ledger,id))).not.toThrow();
-  cmd("amend",task,"--scope","test_spec","--reason","operator revises the test locks");
-  cmd("freeze",task,"--lock-tests","value.js");
-  expect(()=>validateScope(ledger,envelope(ledger,id))).toThrow();
-},60_000);
+  expect(() => validateScope(ledger, envelope(ledger, id))).not.toThrow();
+  cmd("amend", task, "--scope", "test_spec", "--reason", "operator revises the test locks");
+  cmd("freeze", task, "--lock-tests", "value.js");
+  expect(() => validateScope(ledger, envelope(ledger, id))).toThrow();
+}, 60_000);
 
-test("an approved push node performs a fast-forward without a second branch allow-list",()=>{
-  initWorkbench({targetDir:root,kitRoot:join(import.meta.dir,"..")});
-  const f=feature("api",1),bare=join(root,"api.git");
-  git(f.dir,"remote","set-url","origin",bare);
-  writeFileSync(join(root,".workbench/workbench.yaml"),"name: fixture\nrepos: [api]\nguard: {protected_branches: [main], allow_protected_ff: [other]}\nextensions: {delivery: {endpoint: push, stages: [ship]}}\n");
-  ledger.updateEndpoint({task_id:f.task,endpoint:"push",reason:"single-user protected branch"});
+test("an approved push node performs a fast-forward without a second branch allow-list", () => {
+  initWorkbench({ targetDir: root, kitRoot: join(import.meta.dir, "..") });
+  const f = feature("api", 1),
+    bare = join(root, "api.git");
+  git(f.dir, "remote", "set-url", "origin", bare);
+  writeFileSync(
+    join(root, ".workbench/workbench.yaml"),
+    "name: fixture\nrepos: [api]\nguard: {protected_branches: [main], allow_protected_ff: [other]}\nextensions: {delivery: {endpoint: push, stages: [ship]}}\n",
+  );
+  ledger.updateEndpoint({ task_id: f.task, endpoint: "push", reason: "single-user protected branch" });
   verifyFeature(f);
-  const book=cmd("runbook","create","--task",f.task,"--exact","--push","api:main","--title","main");
-  const id=cmd("fast-track","prepare",f.task,"--to","push","--runbook",book.runbook_id,"--paths","src/**").envelope_id;
-  const run=()=>Bun.spawnSync([process.execPath,join(import.meta.dir,"../src/bin/cli.ts"),"ship","run","--envelope",id],{
-    cwd:root,env:{...process.env,FORGE_WORKBENCH_ROOT:root,FORGE_SESSION_ID:"test-session",CODEX_SESSION_ID:"test-session"}
-  });
+  const book = cmd("runbook", "create", "--task", f.task, "--exact", "--push", "api:main", "--title", "main");
+  const id = cmd(
+    "fast-track",
+    "prepare",
+    f.task,
+    "--to",
+    "push",
+    "--runbook",
+    book.runbook_id,
+    "--paths",
+    "src/**",
+  ).envelope_id;
+  const run = () =>
+    Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "../src/bin/cli.ts"), "ship", "run", "--envelope", id],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          FORGE_WORKBENCH_ROOT: root,
+          FORGE_SESSION_ID: "test-session",
+          CODEX_SESSION_ID: "test-session",
+        },
+      },
+    );
   expect(run().exitCode).not.toBe(0);
-  expect(git(bare,"rev-parse","main")).toBe(f.base);
-  expect(human("快轨批准 "+id)).toContain("ACTIVE");
+  expect(git(bare, "rev-parse", "main")).toBe(f.base);
+  expect(human("快轨批准 " + id)).toContain("ACTIVE");
   const result = run();
   expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
-  expect(git(bare,"rev-parse","main")).toBe(f.head);
-},30_000);
+  expect(git(bare, "rev-parse", "main")).toBe(f.head);
+}, 30_000);

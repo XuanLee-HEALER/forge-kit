@@ -27,29 +27,39 @@ import {
 } from "../shared/gh-remote";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import { type ShellWord } from "../shared/shell-words";
-import {
-  evidenceShellCalls,
-  resolveCdTarget,
-  splitLeadingEnv,
-  unwrapShellPrefix,
-} from "../shared/shell";
+import { evidenceShellCalls, resolveCdTarget, splitLeadingEnv, unwrapShellPrefix } from "../shared/shell";
 
-function diffPathGlobs(words: ShellWord[], args: string[], git: NonNullable<ReturnType<typeof extractGitSubcommand>>): boolean {
+function diffPathGlobs(
+  words: ShellWord[],
+  args: string[],
+  git: NonNullable<ReturnType<typeof extractGitSubcommand>>,
+): boolean {
   const prefix = unwrapShellPrefix(args);
-  if (prefix.bin !== "git" || prefix.ambiguous || git.hasUnsafeGlobalOverride || git.configs.length ||
-      prefix.effective("GIT_EXTERNAL_DIFF")) return false;
+  if (
+    prefix.bin !== "git" ||
+    prefix.ambiguous ||
+    git.hasUnsafeGlobalOverride ||
+    git.configs.length ||
+    prefix.effective("GIT_EXTERNAL_DIFF")
+  )
+    return false;
   const firstOperand = words.length - git.subArgs.length;
   const separator = git.subArgs.indexOf("--");
   const options = separator < 0 ? git.subArgs : git.subArgs.slice(0, separator);
-  if (options.some(arg => {
-    const flag = arg.split("=", 1)[0];
-    return flag.length > 2 && ["--output", "--ext-diff", "--textconv"].some(name => name.startsWith(flag));
-  })) return false;
+  if (
+    options.some((arg) => {
+      const flag = arg.split("=", 1)[0];
+      return (
+        flag.length > 2 && ["--output", "--ext-diff", "--textconv"].some((name) => name.startsWith(flag))
+      );
+    })
+  )
+    return false;
   return words.every((word, index) => {
     if (!word.hasExpansion) return true;
     if (!word.pathnameExpansion || index < firstOperand) return false;
     // A glob before -- must have a literal prefix that keeps matches out of option position.
-    return separator >= 0 && index - firstOperand > separator || /^[^*?\[\-]/.test(word.value);
+    return (separator >= 0 && index - firstOperand > separator) || /^[^*?\[\-]/.test(word.value);
   });
 }
 
@@ -67,23 +77,33 @@ export function classifyPostToolEvidence(
   // Attribute the observed HEAD only across literal, read-only suffixes.
   while (passed && segments.length > 1) {
     const lastCall = segments.at(-1)!;
-    if (lastCall.redirected || lastCall.words.some(word => word.hasExpansion)) break;
-    const tail = lastCall.words.map(word => word.value);
+    if (lastCall.redirected || lastCall.words.some((word) => word.hasExpansion)) break;
+    const tail = lastCall.words.map((word) => word.value);
     const last = extractGitSubcommand(tail);
     const { bin } = unwrapShellPrefix(tail);
-    if (!(bin === "echo" || bin === "true" || (bin === "git" && last && ["status", "log", "rev-parse"].includes(last.subcmd)))) break;
+    if (
+      !(
+        bin === "echo" ||
+        bin === "true" ||
+        (bin === "git" && last && ["status", "log", "rev-parse"].includes(last.subcmd))
+      )
+    )
+      break;
     segments.pop();
   }
   let curDir = workdir;
   let prevDir: string | null = null;
   for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-    const {raw: seg, words: metaToks, redirected} = segments[segIdx];
+    const { raw: seg, words: metaToks, redirected } = segments[segIdx];
     if (!metaToks.length) continue;
     const toks = metaToks.map((t) => t.value);
     const git = extractGitSubcommand(toks);
     const isEarlier = segIdx !== segments.length - 1;
-    if (metaToks.some(word => word.hasExpansion) &&
-        !(passed && isEarlier && !redirected && git?.subcmd === "diff" && diffPathGlobs(metaToks, toks, git))) return [];
+    if (
+      metaToks.some((word) => word.hasExpansion) &&
+      !(passed && isEarlier && !redirected && git?.subcmd === "diff" && diffPathGlobs(metaToks, toks, git))
+    )
+      return [];
     if (splitLeadingEnv(metaToks).cmdToks[0] === "cd") {
       const nextDir = resolveCdTarget(curDir, prevDir, metaToks);
       if (!nextDir) return [];
@@ -93,12 +113,22 @@ export function classifyPostToolEvidence(
     }
 
     if (isEarlier) {
-      if (passed && git && unwrapShellPrefix(toks).bin === "git" && ["add", "diff", "status"].includes(git.subcmd)) continue;
+      if (
+        passed &&
+        git &&
+        unwrapShellPrefix(toks).bin === "git" &&
+        ["add", "diff", "status"].includes(git.subcmd)
+      )
+        continue;
       return [];
     }
     if (git?.subcmd === "commit" && passed) {
       const prefix = unwrapShellPrefix(toks);
-      if (git.hasUnsafeGlobalOverride || git.subArgs.some(a => /^(--dry-run|--short|--porcelain(?:=.*)?|--long|--help)$/.test(a))) continue;
+      if (
+        git.hasUnsafeGlobalOverride ||
+        git.subArgs.some((a) => /^(--dry-run|--short|--porcelain(?:=.*)?|--long|--help)$/.test(a))
+      )
+        continue;
       if (prefix.effective("GIT_DIR") || prefix.effective("GIT_WORK_TREE")) continue;
       if (prefix.bin !== "git" || prefix.ambiguous || prefix.dirs.some((d) => /[$`]/.test(d))) continue;
       const baseDir = resolveGitDirFlags(curDir, prefix.dirs, true);
@@ -117,16 +147,12 @@ export function classifyPostToolEvidence(
     // 1b. gh pr create / gh pr new (standalone non-cd segment; unified pflag parser; verify PR URL & origin parity on pass!)
     const gh = extractGhPrSubcommand(toks);
     if (gh && (gh.subcmd === "create" || gh.subcmd === "new")) {
-      if (gh.prefix.bin !== "gh" || gh.prefix.ambiguous || gh.prefix.dirs.some((dir) => /[$`]/.test(dir))) continue;
+      if (gh.prefix.bin !== "gh" || gh.prefix.ambiguous || gh.prefix.dirs.some((dir) => /[$`]/.test(dir)))
+        continue;
       const targetDir = resolveGitDirFlags(curDir, gh.prefix.dirs, true);
       if (!targetDir) continue;
       const parsedGh = parseGhPrCreateArgs(gh.subArgs);
-      if (
-        parsedGh.parseError ||
-        parsedGh.help ||
-        parsedGh.dryRun ||
-        parsedGh.web
-      ) {
+      if (parsedGh.parseError || parsedGh.help || parsedGh.dryRun || parsedGh.web) {
         continue;
       }
       // Per `gh pr create --help`:
@@ -139,10 +165,7 @@ export function classifyPostToolEvidence(
         /^[ \t]*https?:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/pull\/\d+[ \t\r]*$/im,
       );
       const prCreatedWithPartialAttachFail =
-        !passed &&
-        parsedGh.hasAttach &&
-        Boolean(urlMatch) &&
-        !/already exists/i.test(outputText);
+        !passed && parsedGh.hasAttach && Boolean(urlMatch) && !/already exists/i.test(outputText);
       const prSucceeded = passed || prCreatedWithPartialAttachFail;
 
       let prUrlRepoSpec: string | null = null;
@@ -179,11 +202,12 @@ export function classifyPostToolEvidence(
         targetHost: targetRepoSpec ? null : host || null,
         prUrlRepoSpec,
         prUrl: urlMatch?.[0].trim(),
-        ghEnv: Object.fromEntries(["GH_HOST", "GH_REPO", "GH_CONFIG_DIR"].map(k => [k, gh.prefix.effective(k)])),
+        ghEnv: Object.fromEntries(
+          ["GH_HOST", "GH_REPO", "GH_CONFIG_DIR"].map((k) => [k, gh.prefix.effective(k)]),
+        ),
       });
       continue;
     }
-
   }
 
   return results;
@@ -234,10 +258,19 @@ export function handleLedgerHook(
           const originId = parseGitRemoteRepo(originUrl);
           if (item.targetHost && item.targetHost !== originId?.host) continue;
           const specs = [item.targetRepoSpec, item.prUrlRepoSpec].filter((v): v is string => !!v);
-          if (specs.some(spec => {
-            const id = parseGhRepoSpec(spec);
-            return !id || !originId || id.host !== originId.host || id.owner !== originId.owner || id.repo !== originId.repo;
-          })) continue;
+          if (
+            specs.some((spec) => {
+              const id = parseGhRepoSpec(spec);
+              return (
+                !id ||
+                !originId ||
+                id.host !== originId.host ||
+                id.owner !== originId.owner ||
+                id.repo !== originId.repo
+              );
+            })
+          )
+            continue;
         }
 
         // Resolve explicit target branch (e.g. `gh pr create --head feat/other`) instead of current checkout
@@ -305,8 +338,9 @@ export function handleLedgerHook(
               }),
             );
             item.meta = { pr_url: pr.url, pr_head_oid: pr.headRefOid };
+          } catch {
+            continue;
           }
-          catch { continue; }
         }
         ledger.recordEvidence({
           source: "hook",

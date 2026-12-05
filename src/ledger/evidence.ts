@@ -34,10 +34,7 @@ export function recordDecision(ledger: LedgerReader, params: RecordDecisionParam
     if (task.status !== "OPEN") {
       throw new Error(`Cannot record decision on ${task.status} task`);
     }
-    const event_type =
-      params.supersedes_seq !== undefined
-        ? "DECISION_SUPERSEDED"
-        : "DECISION_LOCKED";
+    const event_type = params.supersedes_seq !== undefined ? "DECISION_SUPERSEDED" : "DECISION_LOCKED";
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type,
@@ -101,8 +98,7 @@ export function recordBlocker(ledger: LedgerReader, params: RecordBlockerParams)
         .run(params.summary, ts, params.task_id, params.blocker_id);
     }
 
-    const event_type =
-      params.action === "open" ? "BLOCKER_OPENED" : "BLOCKER_CLOSED";
+    const event_type = params.action === "open" ? "BLOCKER_OPENED" : "BLOCKER_CLOSED";
     const ev = appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type,
@@ -115,9 +111,11 @@ export function recordBlocker(ledger: LedgerReader, params: RecordBlockerParams)
       },
     });
 
-    ledger.db.query(
-      "UPDATE tasks SET open_blockers = (SELECT COUNT(*) FROM task_blockers WHERE task_id = ? AND status = 'OPEN') WHERE task_id = ?",
-    ).run(params.task_id, params.task_id);
+    ledger.db
+      .query(
+        "UPDATE tasks SET open_blockers = (SELECT COUNT(*) FROM task_blockers WHERE task_id = ? AND status = 'OPEN') WHERE task_id = ?",
+      )
+      .run(params.task_id, params.task_id);
     return ev;
   });
 }
@@ -145,36 +143,63 @@ export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidencePara
     // may extend this chain without resuming development.
     let prodReceipt = false;
     let releaseId: string | undefined;
-    if (task.status === "HANDED_OFF" && params.kind === "prod" && params.repo && params.branch && params.sha) {
-      const repo = canonicalRepoPath(ledger.workbenchRoot,params.repo);
-      const snapshot = currentHandoff(ledger,task.task_id);
-      const item = snapshot.items.find(i =>
-        canonicalRepoPath(ledger.workbenchRoot,i.repo) === repo && i.branch === params.branch && i.verified_head === params.sha);
+    if (
+      task.status === "HANDED_OFF" &&
+      params.kind === "prod" &&
+      params.repo &&
+      params.branch &&
+      params.sha
+    ) {
+      const repo = canonicalRepoPath(ledger.workbenchRoot, params.repo);
+      const snapshot = currentHandoff(ledger, task.task_id);
+      const item = snapshot.items.find(
+        (i) =>
+          canonicalRepoPath(ledger.workbenchRoot, i.repo) === repo &&
+          i.branch === params.branch &&
+          i.verified_head === params.sha,
+      );
       const bookId = params.meta?.runbook_id;
       if (bookId !== undefined || params.meta?.action_id !== undefined) {
         const book = typeof bookId === "string" ? ledger.getRunbook(bookId) : null;
-        const linked = book && ledger.db.query("SELECT 1 FROM releases r JOIN release_items i USING(release_id) WHERE r.runbook_id=? AND r.status='APPROVED' AND i.task_id=? AND i.ledger_tip=?")
-          .get(book.runbook_id,task.task_id,snapshot.ledger_tip);
-        const action = book && productionActions(JSON.parse(book.actions_json)).find(a=>a.action_id===params.meta?.action_id)?.action;
-        if (!item || !linked || book?.status !== "APPROVED" || !action || !actionMatchesItem(snapshot,item,action))
-          throw Error("Production receipt must match an approved release action and handoff SHA");
+        const linked =
+          book &&
+          ledger.db
+            .query(
+              "SELECT 1 FROM releases r JOIN release_items i USING(release_id) WHERE r.runbook_id=? AND r.status='APPROVED' AND i.task_id=? AND i.ledger_tip=?",
+            )
+            .get(book.runbook_id, task.task_id, snapshot.ledger_tip);
+        const action =
+          book &&
+          productionActions(JSON.parse(book.actions_json)).find((a) => a.action_id === params.meta?.action_id)
+            ?.action;
+        if (
+          !item ||
+          !linked ||
+          book?.status !== "APPROVED" ||
+          !action ||
+          !actionMatchesItem(snapshot, item, action)
+        )
+          throw new Error("Production receipt must match an approved release action and handoff SHA");
         prodReceipt = true;
       } else if (item && isRolloutEndpoint(task.endpoint)) {
         prodReceipt = true;
-        releaseId = ledger.db.query<{ release_id: string }, [string, string]>(
-          `SELECT r.release_id FROM releases r JOIN release_items i USING(release_id)
+        releaseId = ledger.db
+          .query<{ release_id: string }, [string, string]>(
+            `SELECT r.release_id FROM releases r JOIN release_items i USING(release_id)
            WHERE i.task_id=? AND i.ledger_tip=? AND r.status IN ('DRAFT','VERIFIED','APPROVED')
            LIMIT 1`,
-        ).get(task.task_id, snapshot.ledger_tip)?.release_id;
+          )
+          .get(task.task_id, snapshot.ledger_tip)?.release_id;
       }
     }
     if (task.status !== "OPEN" && !prodReceipt) {
       throw new Error(`Cannot record evidence on ${task.status} task`);
     }
-    const event_type =
-      params.kind === "commit" ? "COMMIT_RECORDED" : "EVIDENCE_CAPTURED";
+    const event_type = params.kind === "commit" ? "COMMIT_RECORDED" : "EVIDENCE_CAPTURED";
     const normalizedMeta =
-      (params.kind === "review" || params.kind === "review_selection") && params.meta && typeof params.meta.role === "string"
+      (params.kind === "review" || params.kind === "review_selection") &&
+      params.meta &&
+      typeof params.meta.role === "string"
         ? { ...params.meta, role: normalizeReviewRole(params.meta.role) }
         : params.meta;
     const ev = appendEventInTx(ledger.db, {
@@ -199,7 +224,7 @@ export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidencePara
     if (params.repo && params.branch && params.sha && params.kind === "commit") {
       ledger.db
         .query(
-          `UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?`,
+          "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
         )
         .run(params.sha, params.task_id, params.repo, params.branch);
     }
@@ -245,14 +270,7 @@ export function addExemption(db: Database, params: AddExemptionParams): Exemptio
         `INSERT INTO exemptions (repo, branch, head_sha, reason, created_at, expires_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(
-        params.repo,
-        params.branch,
-        params.head_sha ?? null,
-        params.reason,
-        created,
-        expires,
-      );
+      .run(params.repo, params.branch, params.head_sha ?? null, params.reason, created, expires);
     return {
       id: Number(info.lastInsertRowid),
       repo: params.repo,
@@ -267,9 +285,7 @@ export function addExemption(db: Database, params: AddExemptionParams): Exemptio
 
 export function bindExemptionHeadSha(db: Database, id: number, head_sha: string): void {
   withImmediateTx(db, () => {
-    db
-      .query("UPDATE exemptions SET head_sha = ? WHERE id = ?")
-      .run(head_sha, id);
+    db.query("UPDATE exemptions SET head_sha = ? WHERE id = ?").run(head_sha, id);
   });
 }
 

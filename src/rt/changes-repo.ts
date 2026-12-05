@@ -15,7 +15,9 @@ export function registeredRepoName(root: string, value: unknown): string | null 
       const parent = realpathSync(dirname(path));
       if (parent === root) return basename(path);
       if (parent === dirname(root) && basename(path) === basename(root)) return ".";
-    } catch { /* The absolute path cannot be attributed to this workbench. */ }
+    } catch {
+      /* The absolute path cannot be attributed to this workbench. */
+    }
   }
   return null;
 }

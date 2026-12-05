@@ -2,7 +2,8 @@ import { RedirOperator as Redir, type Redirect } from "sh-syntax/sync";
 import { redactArguments, redactAuditText } from "../shared/redact";
 import { shellSource } from "../shared/shell-words";
 
-const runtimeQuery = /(?:^|[^\w.-])(?:forge|src\/bin\/cli\.ts|dist\/cli\.js|\.workbench\/bin\/cli\.js)(?:["']?\s+(?:--\s+)?["']?|["']\s*,\s*["'])rt(?:["']?\s+["']?|["']\s*,\s*["'])query\b/;
+const runtimeQuery =
+  /(?:^|[^\w.-])(?:forge|src\/bin\/cli\.ts|dist\/cli\.js|\.workbench\/bin\/cli\.js)(?:["']?\s+(?:--\s+)?["']?|["']\s*,\s*["'])rt(?:["']?\s+["']?|["']\s*,\s*["'])query\b/;
 const queryOption = /(?<![\w-])--(?:expr|param)(?=$|[=\s"'\\])/;
 
 function containsQueryArguments(text: string): boolean {
@@ -33,9 +34,10 @@ function inlineCodeEnd(line: string, position: number): number | undefined {
 
 function hasUnclosedHeredoc(node: unknown): boolean {
   if (!node || typeof node !== "object") return false;
-  if ((node as {type?: string}).type === "Redirect") {
+  if ((node as { type?: string }).type === "Redirect") {
     const redirect = node as Redirect;
-    if ((redirect.op === Redir.Hdoc || redirect.op === Redir.DashHdoc) && !redirect.closePos.line) return true;
+    if ((redirect.op === Redir.Hdoc || redirect.op === Redir.DashHdoc) && !redirect.closePos.line)
+      return true;
   }
   return Object.values(node).some(hasUnclosedHeredoc);
 }
@@ -47,9 +49,9 @@ function commandEnd(lines: string[], start: number, offset: number): number {
     if (end < lines.length && lines[end].trim()) continue;
     const input = ["forge rt query" + lines[start].slice(offset), ...lines.slice(start + 1, end)].join("\n");
     if (input.length > 65_536) break;
-    const continuations: {at: number; length: number}[] = [];
+    const continuations: { at: number; length: number }[] = [];
     const script = input.replace(/\\\r?\n/g, (splice, at: number) => {
-      continuations.push({at, length: splice.length});
+      continuations.push({ at, length: splice.length });
       return "";
     });
     try {
@@ -57,7 +59,7 @@ function commandEnd(lines: string[], start: number, offset: number): number {
       const [stmt] = source.ast.stmts;
       if (!stmt || hasUnclosedHeredoc(stmt)) continue;
       let end = source.offset(stmt.end);
-      for (const {at, length} of continuations) {
+      for (const { at, length } of continuations) {
         if (at > end) break;
         end += length;
       }
@@ -86,8 +88,11 @@ export function redactAuditRuntimeCommand(text: string): string {
       if (/["']/.test(lines[begin].charAt(argsStart))) argsStart++;
       const inline = inlineCodeEnd(lines[begin], argsStart - 1);
       // A second command or a continuation after an example may introduce more data.
-      const endOfExample = inline !== undefined && !/\\\s*$/.test(lines[begin]) &&
-        !runtimeQuery.test(lines[begin].slice(inline)) && !queryOption.test(lines[begin].slice(inline));
+      const endOfExample =
+        inline !== undefined &&
+        !/\\\s*$/.test(lines[begin]) &&
+        !runtimeQuery.test(lines[begin].slice(inline)) &&
+        !queryOption.test(lines[begin].slice(inline));
       i = endOfExample ? begin : commandEnd(lines, begin, argsStart);
       block = lines.slice(begin, i + 1).join("\n");
       if (queryOption.test(block)) {

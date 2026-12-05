@@ -7,7 +7,7 @@ type Git = (cwd: string, args: string[]) => GitRunResult;
 
 function* treeGitlinks(checkout: string, revision: string, git: Git) {
   const tree = git(checkout, ["ls-tree", "-r", "-z", revision]);
-  if (tree.code) throw Error("Cannot enumerate gitlinks at " + revision);
+  if (tree.code) throw new Error("Cannot enumerate gitlinks at " + revision);
   for (const entry of tree.stdout.split("\0")) {
     const link = /^160000 commit ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (link) yield { oid: link[1], path: link[2] };
@@ -19,11 +19,20 @@ function* treeGitlinks(checkout: string, revision: string, git: Git) {
 export function checkoutLocalRevision(source: string, target: string, oid: string, git: Git) {
   const format = oid.length === 64 ? ["--object-format=sha256"] : [];
   const init = git(target, ["init", "--quiet", "--template=", ...format]);
-  if (init.code) throw Error("Cannot initialize isolated checkout: " + init.stderr);
-  const fetch = git(target, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth=1", "--", source, oid]);
-  if (fetch.code) throw Error("Cannot fetch local objects for " + oid + ": " + fetch.stderr);
+  if (init.code) throw new Error("Cannot initialize isolated checkout: " + init.stderr);
+  const fetch = git(target, [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--depth=1",
+    "--",
+    source,
+    oid,
+  ]);
+  if (fetch.code) throw new Error("Cannot fetch local objects for " + oid + ": " + fetch.stderr);
   const select = git(target, ["checkout", "--quiet", "--no-recurse-submodules", "--detach", oid]);
-  if (select.code) throw Error("Cannot check out local revision " + oid + ": " + select.stderr);
+  if (select.code) throw new Error("Cannot check out local revision " + oid + ": " + select.stderr);
 }
 
 // The committed tree supplies paths and OIDs. A locally initialized worktree
@@ -34,7 +43,7 @@ export function materializeGitlinks(source: string, checkout: string, revision: 
     const target = localPath(checkout, path);
     const top = git(from, ["rev-parse", "--show-toplevel"]);
     if (top.code || top.stdout.replace(/\n$/, "") !== realpathSync(from))
-      throw Error("Missing local gitlink checkout for " + path + " at " + oid);
+      throw new Error("Missing local gitlink checkout for " + path + " at " + oid);
     checkoutLocalRevision(from, target, oid, git);
     materializeGitlinks(from, target, oid, git);
   }
@@ -48,9 +57,15 @@ function gitlinkIdentity(dir: string, path: string, git: Git): string | null {
   const output = revision.stdout.replace(/\n$/, "");
   const separator = output.lastIndexOf("\n");
   const head = output.slice(separator + 1);
-  if (top.code || common.code || revision.code || separator < 1 || !isOid(head) ||
-      realpathSync(top.stdout.replace(/\n$/, "")) !== realpathSync(dir))
-    throw Error("Cannot identify checkout of submodule: " + path);
+  if (
+    top.code ||
+    common.code ||
+    revision.code ||
+    separator < 1 ||
+    !isOid(head) ||
+    realpathSync(top.stdout.replace(/\n$/, "")) !== realpathSync(dir)
+  )
+    throw new Error("Cannot identify checkout of submodule: " + path);
   const gitDir = realpathSync(output.slice(0, separator));
   const commonDir = realpathSync(common.stdout.replace(/\n$/, ""));
   const repository = statSync(commonDir);
@@ -78,6 +93,6 @@ export function snapshotCheckoutGitlinks(checkout: string, revision: string, git
 export function recheckCheckoutGitlinks(checkout: string, snapshot: CheckoutGitlink[], git: Git) {
   for (const { path, identity } of snapshot) {
     if (gitlinkIdentity(localPath(checkout, path), path, git) !== identity)
-      throw Error("Verification changed the checkout submodule state: " + path);
+      throw new Error("Verification changed the checkout submodule state: " + path);
   }
 }

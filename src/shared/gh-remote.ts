@@ -7,10 +7,11 @@ import { unwrapShellPrefix } from "./shell";
  * Parse a real Git remote URL (`git@host:owner/repo.git`, `https://host/owner/repo`, `ssh://...`).
  * NEVER accepts local filesystem paths like `/acme/svc` or `../acme/svc`.
  */
-export function parseGitRemoteRepo(
-  raw: string,
-): { host: string; owner: string; repo: string } | null {
-  const cleaned = raw.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+export function parseGitRemoteRepo(raw: string): { host: string; owner: string; repo: string } | null {
+  const cleaned = raw
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "");
   if (!cleaned) return null;
   // ssh scp-style: git@github.com:owner/repo
   const scp = cleaned.match(/^[^@/\s]+@([^:\s]+):([^/\s]+)\/([^/\s]+)$/);
@@ -36,9 +37,7 @@ export function parseGitRemoteRepo(
  * Parse a `gh -R` / PR-URL repository spec (`[host/]owner/repo` or full remote URL).
  * Rejects absolute/relative filesystem paths (`/acme/svc`, `./acme/svc`, `../acme/svc`).
  */
-export function parseGhRepoSpec(
-  raw: string,
-): { host: string; owner: string; repo: string } | null {
+export function parseGhRepoSpec(raw: string): { host: string; owner: string; repo: string } | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.startsWith("/") || trimmed.startsWith(".")) return null;
   const asRemote = parseGitRemoteRepo(trimmed);
@@ -65,13 +64,51 @@ export function parseGhRepoSpec(
 }
 
 // pflag accepts joined short flags and optional "=value" for booleans.
-const valueFlags = new Set(["repo", "head", "base", "assignee", "attach", "body", "body-file",
-  "label", "milestone", "project", "recover", "reviewer", "template", "title"]);
-const boolFlags = new Set(["draft", "dry-run", "editor", "fill", "fill-first", "fill-verbose",
-  "no-maintainer-edit", "web", "help"]);
-const aliases: Record<string, string> = {R: "repo", H: "head", B: "base", a: "assignee", b: "body",
-  F: "body-file", l: "label", m: "milestone", p: "project", r: "reviewer", t: "title", T: "template",
-  d: "draft", e: "editor", f: "fill", w: "web"};
+const valueFlags = new Set([
+  "repo",
+  "head",
+  "base",
+  "assignee",
+  "attach",
+  "body",
+  "body-file",
+  "label",
+  "milestone",
+  "project",
+  "recover",
+  "reviewer",
+  "template",
+  "title",
+]);
+const boolFlags = new Set([
+  "draft",
+  "dry-run",
+  "editor",
+  "fill",
+  "fill-first",
+  "fill-verbose",
+  "no-maintainer-edit",
+  "web",
+  "help",
+]);
+const aliases: Record<string, string> = {
+  R: "repo",
+  H: "head",
+  B: "base",
+  a: "assignee",
+  b: "body",
+  F: "body-file",
+  l: "label",
+  m: "milestone",
+  p: "project",
+  r: "reviewer",
+  t: "title",
+  T: "template",
+  d: "draft",
+  e: "editor",
+  f: "fill",
+  w: "web",
+};
 
 // Go's CSV StringSlice reads one record, skips blank lines, and drops a final CR.
 function isValidPflagCsvSlice(raw: string): boolean {
@@ -97,18 +134,31 @@ export interface ParsedGhPrCreateArgs {
 }
 
 export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
-  const out: ParsedGhPrCreateArgs = {parseError: false, help: false, dryRun: false,
-    web: false, hasAttach: false, repo: null, head: null};
+  const out: ParsedGhPrCreateArgs = {
+    parseError: false,
+    help: false,
+    dryRun: false,
+    web: false,
+    hasAttach: false,
+    repo: null,
+    head: null,
+  };
   let shortHelp = false;
   function assign(name: string, value?: string) {
     if (valueFlags.has(name)) {
-      if (value === undefined || /^(?:assignee|label|project|reviewer)$/.test(name) && !isValidPflagCsvSlice(value))
+      if (
+        value === undefined ||
+        (/^(?:assignee|label|project|reviewer)$/.test(name) && !isValidPflagCsvSlice(value))
+      )
         out.parseError = true;
       else if (name === "repo" || name === "head") out[name] = value;
       else if (name === "attach") out.hasAttach = true;
       return;
     }
-    if (!boolFlags.has(name) || value !== undefined && !/^(?:1|0|[tTfF]|true|True|TRUE|false|False|FALSE)$/.test(value)) {
+    if (
+      !boolFlags.has(name) ||
+      (value !== undefined && !/^(?:1|0|[tTfF]|true|True|TRUE|false|False|FALSE)$/.test(value))
+    ) {
       out.parseError = true;
       return;
     }
@@ -119,21 +169,34 @@ export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
   }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--") { if (i + 1 < args.length) out.parseError = true; break; }
+    if (arg === "--") {
+      if (i + 1 < args.length) out.parseError = true;
+      break;
+    }
     if (arg.startsWith("--")) {
       const [, name, attached] = /^--([^=]*)(?:=([\s\S]*))?$/.exec(arg)!;
       assign(name, attached ?? (valueFlags.has(name) ? args[++i] : undefined));
     } else if (arg.startsWith("-") && arg.length > 1) {
       for (let j = 1; j < arg.length; j++) {
         const key = arg[j];
-        if (key === "h") { shortHelp = out.help = true; if (arg[j + 1] === "=") break; continue; }
+        if (key === "h") {
+          shortHelp = out.help = true;
+          if (arg[j + 1] === "=") break;
+          continue;
+        }
         const name = aliases[key];
-        if (!name) { out.parseError = true; break; }
+        if (!name) {
+          out.parseError = true;
+          break;
+        }
         if (valueFlags.has(name)) {
           assign(name, j + 1 < arg.length ? arg.slice(j + 1).replace(/^=/, "") : args[++i]);
           break;
         }
-        if (arg[j + 1] === "=") { assign(name, arg.slice(j + 2)); break; }
+        if (arg[j + 1] === "=") {
+          assign(name, arg.slice(j + 2));
+          break;
+        }
         assign(name);
       }
     } else out.parseError = true;

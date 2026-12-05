@@ -16,17 +16,9 @@ export interface CodexHookInput {
   prompt?: string;
 }
 
-export type HookReadResult =
-  | { ok: true; input: CodexHookInput | null }
-  | { ok: false; error: string };
+export type HookReadResult = { ok: true; input: CodexHookInput | null } | { ok: false; error: string };
 
-const SHELL_TOOL_NAMES = new Set([
-  "bash",
-  "exec_command",
-  "shell",
-  "run_command",
-  "terminal",
-]);
+const SHELL_TOOL_NAMES = new Set(["bash", "exec_command", "shell", "run_command", "terminal"]);
 
 const PATCH_TOOL_NAMES = new Set(["apply_patch"]);
 
@@ -66,10 +58,7 @@ export function isPatchToolInput(input: CodexHookInput): boolean {
   if (ti && typeof ti === "object") {
     const obj = ti as Record<string, unknown>;
     for (const key of ["patch", "input", "command", "cmd"]) {
-      if (
-        typeof obj[key] === "string" &&
-        (obj[key] as string).trimStart().startsWith("*** Begin Patch")
-      ) {
+      if (typeof obj[key] === "string" && (obj[key] as string).trimStart().startsWith("*** Begin Patch")) {
         return true;
       }
     }
@@ -169,9 +158,7 @@ export function extractResponseText(resp: unknown): string {
     const obj = resp as Record<string, unknown>;
     if (typeof obj.output === "string") return obj.output;
     if (typeof obj.stdout === "string") {
-      return [obj.stdout, typeof obj.stderr === "string" ? obj.stderr : ""]
-        .filter(Boolean)
-        .join("\n");
+      return [obj.stdout, typeof obj.stderr === "string" ? obj.stderr : ""].filter(Boolean).join("\n");
     }
     return JSON.stringify(resp);
   }

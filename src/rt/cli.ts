@@ -4,12 +4,33 @@ import { checkMigration } from "../managed-assets";
 import { executeAdapter, RUNTIME_ANCESTOR } from "./adapter-process";
 import type { LocalChanges } from "./changes";
 import { ChangesError, resolveChangesRefs, selectChangesRepo } from "./changes-git";
-import { RUNTIME_DEFAULTS, RuntimeConfigError, runtimeList, runtimeWarnings, type RuntimeBinding, type RuntimePrimitive } from "./config";
-import { resolveRuntimeOptions, RuntimeParameterError, type RuntimeCommand, type RuntimeInputs, type RuntimeCliOptions } from "./options";
+import {
+  RUNTIME_DEFAULTS,
+  RuntimeConfigError,
+  runtimeList,
+  runtimeWarnings,
+  type RuntimeBinding,
+  type RuntimePrimitive,
+} from "./config";
+import {
+  resolveRuntimeOptions,
+  RuntimeParameterError,
+  type RuntimeCommand,
+  type RuntimeInputs,
+  type RuntimeCliOptions,
+} from "./options";
 import { runtimeSecrets, safeAdapterOutput, safeRuntimeText, safeRuntimeValue } from "./redact";
 
-type Failure = "parameter" | "configuration" | "unconfigured" | "recursion" | "startup" | "timeout" |
-  "adapter_exit" | "partial_failure" | "git";
+type Failure =
+  | "parameter"
+  | "configuration"
+  | "unconfigured"
+  | "recursion"
+  | "startup"
+  | "timeout"
+  | "adapter_exit"
+  | "partial_failure"
+  | "git";
 
 interface Envelope {
   primitive: RuntimeCommand | null;
@@ -28,11 +49,28 @@ interface Envelope {
   error?: Failure;
 }
 
-function envelope(primitive: RuntimeCommand | null, inputs: RuntimeInputs = {}, secrets: readonly string[] = []): Envelope {
-  const visible = (value: string | undefined) => value === undefined ? null : safeRuntimeText(value, secrets);
-  return { primitive, ok: true, env: visible(inputs.env), service: visible(inputs.service), target: visible(inputs.target),
-    read_only_guarantee: null, duration_ms: 0, exit_code: null, timed_out: false, truncated: false,
-    output: null, data: null, warnings: [] };
+function envelope(
+  primitive: RuntimeCommand | null,
+  inputs: RuntimeInputs = {},
+  secrets: readonly string[] = [],
+): Envelope {
+  const visible = (value: string | undefined) =>
+    value === undefined ? null : safeRuntimeText(value, secrets);
+  return {
+    primitive,
+    ok: true,
+    env: visible(inputs.env),
+    service: visible(inputs.service),
+    target: visible(inputs.target),
+    read_only_guarantee: null,
+    duration_ms: 0,
+    exit_code: null,
+    timed_out: false,
+    truncated: false,
+    output: null,
+    data: null,
+    warnings: [],
+  };
 }
 
 function failed(result: Envelope, error: Failure, warning: string): Envelope {
@@ -42,8 +80,11 @@ function failed(result: Envelope, error: Failure, warning: string): Envelope {
 function show(result: Envelope, json: boolean) {
   if (json) console.log(JSON.stringify(result));
   else if (result.primitive === "list" && Array.isArray(result.data)) {
-    for (const row of result.data) console.log(`${row.primitive}: ${row.status} (${row.action ?? "–"}, ${row.read_only_guarantee ?? "–"}; ` +
-      `${row.timeout_ms} ms, ${row.max_bytes} bytes, ${row.max_lines} lines)`);
+    for (const row of result.data)
+      console.log(
+        `${row.primitive}: ${row.status} (${row.action ?? "–"}, ${row.read_only_guarantee ?? "–"}; ` +
+          `${row.timeout_ms} ms, ${row.max_bytes} bytes, ${row.max_lines} lines)`,
+      );
   } else {
     console.log(`rt ${result.primitive ?? ""} ${result.ok ? "OK" : `FAILED (${result.error})`}`.trim());
     if (result.output) console.log(result.output);
@@ -56,22 +97,38 @@ function show(result: Envelope, json: boolean) {
 
 function field(value: unknown, key: string): unknown {
   return value !== null && typeof value === "object" && Object.hasOwn(value, key)
-    ? (value as Record<string, unknown>)[key] : undefined;
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
 }
 
-async function runAdapter(primitive: RuntimePrimitive, binding: RuntimeBinding | undefined,
-  inputs: RuntimeInputs, secrets: readonly string[] = []): Promise<{ result: Envelope; gitSha?: string }> {
+async function runAdapter(
+  primitive: RuntimePrimitive,
+  binding: RuntimeBinding | undefined,
+  inputs: RuntimeInputs,
+  secrets: readonly string[] = [],
+): Promise<{ result: Envelope; gitSha?: string }> {
   const result = envelope(primitive, inputs, secrets);
   const fail = (error: Failure, warning: string) => ({ result: failed(result, error, warning) });
-  if (!binding) return fail("unconfigured", `Configure extensions.runtime.${primitive} in workbench.yaml to bind an observe action. See forge rt --help for the binding and adapter protocol.`);
+  if (!binding)
+    return fail(
+      "unconfigured",
+      `Configure extensions.runtime.${primitive} in workbench.yaml to bind an observe action. See forge rt --help for the binding and adapter protocol.`,
+    );
   result.read_only_guarantee = binding.read_only_guarantee;
   result.warnings = runtimeWarnings(new Map([[primitive, binding]]));
   const execution = await executeAdapter(binding, primitive, inputs);
   const safe = safeAdapterOutput(execution, binding, secrets);
-  Object.assign(result, { duration_ms: execution.duration_ms, exit_code: execution.exit_code, timed_out: execution.timed_out,
-    truncated: safe.truncated, output: safe.output, data: safe.data });
+  Object.assign(result, {
+    duration_ms: execution.duration_ms,
+    exit_code: execution.exit_code,
+    timed_out: execution.timed_out,
+    truncated: safe.truncated,
+    output: safe.output,
+    data: safe.data,
+  });
   if (safe.warning) result.warnings.push(safe.warning);
-  if (execution.startup_failure) return fail("startup", "Could not start the observe action. Check its executable and working directory.");
+  if (execution.startup_failure)
+    return fail("startup", "Could not start the observe action. Check its executable and working directory.");
   if (execution.timed_out) return fail("timeout", "The observe action exceeded its time limit.");
   if (execution.exit_code !== 0) {
     if (field(safe.data, "error") === "recursion")
@@ -96,37 +153,59 @@ async function changes(root: string, instance: RuntimeInstance, options: Options
   const repo = selectChangesRepo(root, instance.repos, options.repo);
   const refs = resolveChangesRefs(repo, { fromSha, toRef });
   const statusBinding = instance.runtime.get("status");
-  const statusObservation = live ? await runAdapter("status", statusBinding, { env: inputs.env, service: inputs.service }) : null;
+  const statusObservation = live
+    ? await runAdapter("status", statusBinding, { env: inputs.env, service: inputs.service })
+    : null;
   const status = statusObservation?.result;
   const { boundLocalChanges, readLocalChanges } = await import("./changes");
-  const raw = await readLocalChanges(root, repo, { refs, limit, live,
-    liveSha: statusObservation?.gitSha });
+  const raw = await readLocalChanges(root, repo, { refs, limit, live, liveSha: statusObservation?.gitSha });
   const local = boundLocalChanges(safeRuntimeValue(raw) as LocalChanges, RUNTIME_DEFAULTS);
   const changesBinding = instance.runtime.get("changes");
-  const adapter = withAdapter ? (await runAdapter("changes", changesBinding, { ...inputs,
-    params_json: JSON.stringify({ repo: raw.repo, from_sha: raw.git.from_sha, to_sha: raw.git.to_sha }) })).result : null;
+  const adapter = withAdapter
+    ? (
+        await runAdapter("changes", changesBinding, {
+          ...inputs,
+          params_json: JSON.stringify({ repo: raw.repo, from_sha: raw.git.from_sha, to_sha: raw.git.to_sha }),
+        })
+      ).result
+    : null;
 
   const { warnings, truncated, ...evidence } = local;
   result.warnings = warnings;
   result.truncated = truncated || !!status?.truncated || !!adapter?.truncated;
   result.timed_out = !!status?.timed_out || !!adapter?.timed_out;
-  result.read_only_guarantee = status?.read_only_guarantee === "unverified" || adapter?.read_only_guarantee === "unverified"
-    ? "unverified" : adapter?.read_only_guarantee ?? status?.read_only_guarantee ?? result.read_only_guarantee;
-  result.data = { ...evidence,
+  result.read_only_guarantee =
+    status?.read_only_guarantee === "unverified" || adapter?.read_only_guarantee === "unverified"
+      ? "unverified"
+      : (adapter?.read_only_guarantee ?? status?.read_only_guarantee ?? result.read_only_guarantee);
+  result.data = {
+    ...evidence,
     live: status ? { ...status, ...limitsFor(statusBinding) } : null,
-    adapter: adapter ? { ...adapter, ...limitsFor(changesBinding) } : null };
-  if (live && !raw.live_anchored || adapter && !adapter.ok)
-    return failed(result, "partial_failure", "One or more requested runtime observations failed. Local evidence is available.");
+    adapter: adapter ? { ...adapter, ...limitsFor(changesBinding) } : null,
+  };
+  if ((live && !raw.live_anchored) || (adapter && !adapter.ok))
+    return failed(
+      result,
+      "partial_failure",
+      "One or more requested runtime observations failed. Local evidence is available.",
+    );
   return result;
 }
 
 const recursionMessage = "An observe action attempted a nested forge rt invocation.";
 
-export function reportRuntimeParameterError(primitive: RuntimeCommand | null, warning: string, json: boolean) {
+export function reportRuntimeParameterError(
+  primitive: RuntimeCommand | null,
+  warning: string,
+  json: boolean,
+) {
   const result = envelope(primitive);
-  show(process.env[RUNTIME_ANCESTOR] === "1"
-    ? failed(result, "recursion", recursionMessage)
-    : failed(result, "parameter", warning), json);
+  show(
+    process.env[RUNTIME_ANCESTOR] === "1"
+      ? failed(result, "recursion", recursionMessage)
+      : failed(result, "parameter", warning),
+    json,
+  );
 }
 
 export async function runRuntimeCli(primitive: RuntimeCommand, values: RuntimeCliOptions) {
@@ -144,20 +223,29 @@ export async function runRuntimeCli(primitive: RuntimeCommand, values: RuntimeCl
     const secrets = runtimeSecrets(options.params);
     result = envelope(primitive, options.inputs, secrets);
     let root: string;
-    try { root = findWorkbenchRoot(); }
-    catch { throw new RuntimeConfigError("Could not find the workbench. Run forge rt from a configured workbench."); }
-    try { checkMigration(root); }
-    catch { throw new RuntimeConfigError("An interrupted workbench migration requires forge sync."); }
+    try {
+      root = findWorkbenchRoot();
+    } catch {
+      throw new RuntimeConfigError("Could not find the workbench. Run forge rt from a configured workbench.");
+    }
+    try {
+      checkMigration(root);
+    } catch {
+      throw new RuntimeConfigError("An interrupted workbench migration requires forge sync.");
+    }
     const instance = resolveRuntimeInstance(root);
     if (primitive === "list") {
       result.data = safeRuntimeValue(runtimeList(instance.runtime));
       result.warnings = runtimeWarnings(instance.runtime);
     } else if (primitive === "changes") result = await changes(root, instance, options);
-    else result = (await runAdapter(primitive, instance.runtime.get(primitive), options.inputs, secrets)).result;
+    else
+      result = (await runAdapter(primitive, instance.runtime.get(primitive), options.inputs, secrets)).result;
   } catch (error) {
-    if (error instanceof RuntimeConfigError) result = failed(result, "configuration", safeRuntimeText(error.message));
+    if (error instanceof RuntimeConfigError)
+      result = failed(result, "configuration", safeRuntimeText(error.message));
     else if (error instanceof RuntimeParameterError) result = failed(result, "parameter", error.message);
-    else if (error instanceof ChangesError) result = failed(result, error.kind, safeRuntimeText(error.message));
+    else if (error instanceof ChangesError)
+      result = failed(result, error.kind, safeRuntimeText(error.message));
     else result = failed(result, "startup", "Runtime observation could not be completed.");
   }
   result.duration_ms = Math.round(performance.now() - started);

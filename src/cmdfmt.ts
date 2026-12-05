@@ -11,23 +11,28 @@ export function summarizeCommand(
   const root = workbenchRoot ?? findWorkbenchRoot();
   const cfg = loadWorkbenchConfig(root);
 
-  const environment = Object.entries(loadDbEnvironments(root)).find(([, entry]) =>
-    entry.host && entry.host !== "localhost" && cmd.includes(entry.host));
-  const production = cfg.guard.prod_db_hosts.some(host => host && cmd.includes(host));
+  const environment = Object.entries(loadDbEnvironments(root)).find(
+    ([, entry]) => entry.host && entry.host !== "localhost" && cmd.includes(entry.host),
+  );
+  const production = cfg.guard.prod_db_hosts.some((host) => host && cmd.includes(host));
   let envLabel = environment ? environment[0] + " DB" : production ? "prod DB" : "";
-  let action = "", target = "";
+  let action = "",
+    target = "";
   let sql: NonNullable<ReturnType<typeof sqlClientInput>>[] = [];
   try {
-    sql = inspectShell(cmd, process.cwd()).flatMap(call => sqlClientInput(call) ?? []);
+    sql = inspectShell(cmd, process.cwd()).flatMap((call) => sqlClientInput(call) ?? []);
   } catch {
     // Keep the redacted command as the summary if the shell parse fails.
   }
   if (sql.length) {
-    const unsafe = sql.find(input => !input.classification.readOnly || input.unknownConnection || input.dynamic);
+    const unsafe = sql.find(
+      (input) => !input.classification.readOnly || input.unknownConnection || input.dynamic,
+    );
     const first = unsafe ?? sql[0];
-    const {verb, target: table} = first.classification;
+    const { verb, target: table } = first.classification;
     const file = first.files[0];
-    const access = first.unknownConnection || first.dynamic ? "needs verification" : unsafe ? "write" : "read";
+    const access =
+      first.unknownConnection || first.dynamic ? "needs verification" : unsafe ? "write" : "read";
     target = table ?? file ?? "";
     if (file && !verb) action = `exec file ${file} (${access})`;
     else action = `${verb ?? "SQL"}${table ? " " + table : ""} (${access})`;
@@ -46,7 +51,12 @@ export function summarizeCommand(
     action = firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine;
   }
 
-  return { env: redactSecrets(envLabel), action: redactSecrets(action), target: redactSecrets(target), redacted };
+  return {
+    env: redactSecrets(envLabel),
+    action: redactSecrets(action),
+    target: redactSecrets(target),
+    redacted,
+  };
 }
 
 export async function runCmdFmtCli(oneline = false): Promise<void> {
@@ -58,7 +68,9 @@ export async function runCmdFmtCli(oneline = false): Promise<void> {
     };
     const cmd = data.tool_input?.command ?? data.tool_input?.cmd ?? "";
     const summary = summarizeCommand(cmd);
-    console.log(oneline ? [summary.env, summary.action].filter(Boolean).join(" · ") : JSON.stringify(summary));
+    console.log(
+      oneline ? [summary.env, summary.action].filter(Boolean).join(" · ") : JSON.stringify(summary),
+    );
   } catch {
     console.log(redactSecrets(raw));
   }

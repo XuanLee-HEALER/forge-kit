@@ -22,33 +22,35 @@ export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {
   test_spec: ["test"],
 };
 
-const VALID_SPEC_AMEND_SCOPES = new Set<string>([
-  "requirement",
-  "invariant",
-  "tech_spec",
-  "test_spec",
-]);
+const VALID_SPEC_AMEND_SCOPES = new Set<string>(["requirement", "invariant", "tech_spec", "test_spec"]);
 
-function readFrozenPayload(root:string, json:string) {
+function readFrozenPayload(root: string, json: string) {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
-  const relativeKey = (path:string) => relative(resolve(root),resolve(root,path));
+  const relativeKey = (path: string) => relative(resolve(root), resolve(root, path));
   const recordedRepos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
   const repos = recordedRepos.map(relativeKey).sort((a, b) => b.length - a.length);
-  for (const field of ["locked_test_files","locked_test_blobs","locked_test_modes","tracked_locked_tests","locked_test_revisions","locked_gitlinks"] as const) {
+  for (const field of [
+    "locked_test_files",
+    "locked_test_blobs",
+    "locked_test_modes",
+    "tracked_locked_tests",
+    "locked_test_revisions",
+    "locked_gitlinks",
+  ] as const) {
     const map = payload[field];
     if (!map) continue;
     for (const key of Object.keys(map)) {
       let normalized: string;
       if (field === "locked_gitlinks") {
-        const [repo,path,oid] = JSON.parse(key);
-        normalized = JSON.stringify([canonicalRepoPath(root,repo),path,oid]);
-      } else if (field === "locked_test_revisions") normalized=canonicalRepoPath(root,key);
+        const [repo, path, oid] = JSON.parse(key);
+        normalized = JSON.stringify([canonicalRepoPath(root, repo), path, oid]);
+      } else if (field === "locked_test_revisions") normalized = canonicalRepoPath(root, key);
       else {
         // Keys consist of a repository ID and a file path. Resolving both together
         // would erase the root repository ID in "./tests/contract.ts".
         normalized = relativeKey(key);
-        const owner = recordedRepos.find(repo => key.startsWith(repo + "/"));
-        const repo = repos.find(r => normalized.startsWith(r + "/"));
+        const owner = recordedRepos.find((repo) => key.startsWith(repo + "/"));
+        const repo = repos.find((r) => normalized.startsWith(r + "/"));
         if (owner !== undefined && relativeKey(owner) === "") normalized = "./" + normalized;
         else if (repo) normalized = canonicalRepoPath(root, repo) + normalized.slice(repo.length);
       }
@@ -61,13 +63,16 @@ function readFrozenPayload(root:string, json:string) {
   return payload;
 }
 
-export function freezeSpec(ledger: LedgerReader, params: {
-  task_id: string;
-  spec_dir?: string;
-  locked_test_globs?: string[];
-  actor?: string;
-  session_id?: string | null;
-}): { event: EventRecord; spec: TaskSpecState } {
+export function freezeSpec(
+  ledger: LedgerReader,
+  params: {
+    task_id: string;
+    spec_dir?: string;
+    locked_test_globs?: string[];
+    actor?: string;
+    session_id?: string | null;
+  },
+): { event: EventRecord; spec: TaskSpecState } {
   const ev = withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
@@ -77,7 +82,8 @@ export function freezeSpec(ledger: LedgerReader, params: {
 
     const wbReal = realpathSync(ledger.workbenchRoot);
     const previous = ledger.getSpecState(params.task_id);
-    const rawDir = params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
+    const rawDir =
+      params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
     const absDir = resolve(wbReal, rawDir);
     if (!existsSync(absDir)) {
       throw new Error(`Spec directory does not exist: ${rawDir}`);
@@ -91,18 +97,25 @@ export function freezeSpec(ledger: LedgerReader, params: {
       throw new Error(`Spec directory must reside inside workbench root: ${rawDir}`);
     }
 
-    const lightweight = previous.files ? Object.hasOwn(previous.files, "scope")
+    const lightweight = previous.files
+      ? Object.hasOwn(previous.files, "scope")
       : task.verification_depth === "targeted" && usesV05(ledger, params.task_id);
-    const fileNames: Record<string, string> = lightweight ? { scope: "scope.md" }
+    const fileNames: Record<string, string> = lightweight
+      ? { scope: "scope.md" }
       : { ssot: "ssot.md", tech_spec: "tech-spec.md", test_spec: "test-spec.md" };
     // Existing tasks retain the directory policy they opened or last froze with.
-    const policy = ledger.db.query<{payload_json: string}, [string, number | null]>(
-      "SELECT payload_json FROM events WHERE task_id=? AND (event_type='TASK_OPENED' OR seq=?) ORDER BY seq DESC LIMIT 1"
-    ).get(params.task_id, previous.freeze_seq ?? null);
+    const policy = ledger.db
+      .query<{ payload_json: string }, [string, number | null]>(
+        "SELECT payload_json FROM events WHERE task_id=? AND (event_type='TASK_OPENED' OR seq=?) ORDER BY seq DESC LIMIT 1",
+      )
+      .get(params.task_id, previous.freeze_seq ?? null);
     const specsOnly = !!policy && JSON.parse(policy.payload_json).specs_only === true;
     if (specsOnly) {
-      const extras = readdirSync(realDir).filter(name => !Object.values(fileNames).includes(name));
-      if (extras.length) throw Error("Move non-specification files to .workbench/runs/" + params.task_id + ": " + extras.join(", "));
+      const extras = readdirSync(realDir).filter((name) => !Object.values(fileNames).includes(name));
+      if (extras.length)
+        throw new Error(
+          "Move non-specification files to .workbench/runs/" + params.task_id + ": " + extras.join(", "),
+        );
     }
     const files: Record<string, string> = {};
     const hashes: Record<string, string> = {};
@@ -118,9 +131,7 @@ export function freezeSpec(ledger: LedgerReader, params: {
       }
       const relToSpecDir = relative(realDir, realFile).replace(/\\/g, "/");
       if (!relToSpecDir || relToSpecDir.startsWith("..") || isAbsolute(relToSpecDir)) {
-        throw new Error(
-          `Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`,
-        );
+        throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`);
       }
       const rawText = readFileSync(realFile, "utf8");
       if (!rawText.trim()) {
@@ -201,21 +212,38 @@ export function freezeSpec(ledger: LedgerReader, params: {
     }
 
     if (prevSpec.drifted_locked_tests.length) {
-      throw new Error("冻结测试文件发生漂移 (" + prevSpec.drifted_locked_tests.join(", ") + ")，请恢复测试文件或执行 forge ledger amend " + params.task_id + " --scope test_spec --reason <原因> 后重新运行 forge ledger freeze " + params.task_id);
+      throw new Error(
+        "冻结测试文件发生漂移 (" +
+          prevSpec.drifted_locked_tests.join(", ") +
+          ")，请恢复测试文件或执行 forge ledger amend " +
+          params.task_id +
+          " --scope test_spec --reason <原因> 后重新运行 forge ledger freeze " +
+          params.task_id,
+      );
     }
-    const testsUnlocked = prevSpec.amend_scopes.some(scope => scope === "test_spec" || scope === "invariant");
+    const testsUnlocked = prevSpec.amend_scopes.some(
+      (scope) => scope === "test_spec" || scope === "invariant",
+    );
     const snapshot = scanLockedTests(ledger, params.task_id, lockedGlobs, { amendedSnapshot: testsUnlocked });
-    const activeRepos = new Set(ledger.getTaskRepos(params.task_id).map(r => r.repo));
+    const activeRepos = new Set(ledger.getTaskRepos(params.task_id).map((r) => r.repo));
     if (prevSpec.freeze_seq !== null) {
-      const row = ledger.db.query("SELECT payload_json FROM events WHERE task_id = ? AND seq = ?")
+      const row = ledger.db
+        .query("SELECT payload_json FROM events WHERE task_id = ? AND seq = ?")
         .get(params.task_id, prevSpec.freeze_seq) as { payload_json: string };
-      const prior = readFrozenPayload(ledger.workbenchRoot,row.payload_json);
+      const prior = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
       for (const [key, hash] of Object.entries(prior.locked_test_files ?? {})) {
         const slash = key.indexOf("/");
-        if (activeRepos.has(key.slice(0, slash)) || !lockedGlobs.some(g => matchesGlob(key.slice(slash + 1), g))) continue;
+        if (
+          activeRepos.has(key.slice(0, slash)) ||
+          !lockedGlobs.some((g) => matchesGlob(key.slice(slash + 1), g))
+        )
+          continue;
         snapshot.files[key] = hash;
-        for (const [target, source] of [[snapshot.blobs, prior.locked_test_blobs], [snapshot.modes, prior.locked_test_modes],
-          [snapshot.tracked, prior.tracked_locked_tests]] as const) {
+        for (const [target, source] of [
+          [snapshot.blobs, prior.locked_test_blobs],
+          [snapshot.modes, prior.locked_test_modes],
+          [snapshot.tracked, prior.tracked_locked_tests],
+        ] as const) {
           if (source?.[key] !== undefined) target[key] = source[key];
         }
       }
@@ -226,25 +254,34 @@ export function freezeSpec(ledger: LedgerReader, params: {
       }
     }
     for (const glob of lockedGlobs) {
-      if (!/[*?]/.test(glob) && !Object.keys(snapshot.files).some(key => matchesGlob(key.slice(key.indexOf("/") + 1), glob))) {
+      if (
+        !/[*?]/.test(glob) &&
+        !Object.keys(snapshot.files).some((key) => matchesGlob(key.slice(key.indexOf("/") + 1), glob))
+      ) {
         throw new Error("Cannot freeze requested test path: " + glob);
       }
     }
-    if (snapshot.drift.length) throw new Error("冻结测试文件与 Git HEAD 不一致或不是普通文件: " + snapshot.drift.join(", "));
+    if (snapshot.drift.length)
+      throw new Error("冻结测试文件与 Git HEAD 不一致或不是普通文件: " + snapshot.drift.join(", "));
     if (prevSpec.locked_test_globs.length && !testsUnlocked) {
       // Validate the actual snapshot we are about to persist, including additions under an already frozen glob.
-      const activeRepos = ledger.getTaskRepos(params.task_id).map(r => r.repo + "/");
-      for (const key of new Set([...Object.keys(prevSpec.locked_test_files), ...Object.keys(snapshot.files)])) {
-        if (!activeRepos.some(prefix => key.startsWith(prefix))) continue;
+      const activeRepos = ledger.getTaskRepos(params.task_id).map((r) => r.repo + "/");
+      for (const key of new Set([
+        ...Object.keys(prevSpec.locked_test_files),
+        ...Object.keys(snapshot.files),
+      ])) {
+        if (!activeRepos.some((prefix) => key.startsWith(prefix))) continue;
         const rel = key.slice(key.indexOf("/") + 1);
-        if (prevSpec.locked_test_globs.some(glob => matchesGlob(rel, glob)) &&
-            prevSpec.locked_test_files[key] !== snapshot.files[key]) {
+        if (
+          prevSpec.locked_test_globs.some((glob) => matchesGlob(rel, glob)) &&
+          prevSpec.locked_test_files[key] !== snapshot.files[key]
+        ) {
           throw new Error("冻结测试文件发生漂移: " + key);
         }
       }
     }
     const payload: SpecFrozenPayload = {
-      ...(specsOnly && {specs_only: true}),
+      ...(specsOnly && { specs_only: true }),
       spec_dir: relDir,
       files,
       hashes,
@@ -268,13 +305,16 @@ export function freezeSpec(ledger: LedgerReader, params: {
   return { event: ev, spec: ledger.getSpecState(params.task_id) };
 }
 
-export function amendSpec(ledger: LedgerReader, params: {
-  task_id: string;
-  scope: SpecAmendScope;
-  reason: string;
-  actor?: string;
-  session_id?: string | null;
-}): { event: EventRecord; spec: TaskSpecState } {
+export function amendSpec(
+  ledger: LedgerReader,
+  params: {
+    task_id: string;
+    scope: SpecAmendScope;
+    reason: string;
+    actor?: string;
+    session_id?: string | null;
+  },
+): { event: EventRecord; spec: TaskSpecState } {
   if (!VALID_SPEC_AMEND_SCOPES.has(params.scope)) {
     throw new Error(
       `Invalid amend scope: ${params.scope}. Must be one of: requirement, invariant, tech_spec, test_spec`,
@@ -292,13 +332,17 @@ export function amendSpec(ledger: LedgerReader, params: {
     }
     const cur = getSpecState(ledger, params.task_id, { metadataOnly: true });
     if (cur.state === "NONE") {
-      throw new Error(`Task ${params.task_id} has no frozen spec yet; run forge ledger freeze ${params.task_id} first`);
+      throw new Error(
+        `Task ${params.task_id} has no frozen spec yet; run forge ledger freeze ${params.task_id} first`,
+      );
     }
 
     const payload: SpecAmendedPayload = {
       scope: params.scope,
       reason: params.reason.trim(),
-      stale_stages: usesV05(ledger, params.task_id) ? [...SPEC_AMEND_STALE_MAP[params.scope]] : [...SPEC_AMEND_STALE_MAP[params.scope], "fat"],
+      stale_stages: usesV05(ledger, params.task_id)
+        ? [...SPEC_AMEND_STALE_MAP[params.scope]]
+        : [...SPEC_AMEND_STALE_MAP[params.scope], "fat"],
     };
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
@@ -312,7 +356,15 @@ export function amendSpec(ledger: LedgerReader, params: {
   return { event: ev, spec: ledger.getSpecState(params.task_id) };
 }
 
-export function getSpecState(ledger: LedgerReader, task_id: string, options: { metadataOnly?: boolean; closing?: boolean; delivery?: { repo: string; head_sha: string; checkoutDir?: string } } = {}): TaskSpecState {
+export function getSpecState(
+  ledger: LedgerReader,
+  task_id: string,
+  options: {
+    metadataOnly?: boolean;
+    closing?: boolean;
+    delivery?: { repo: string; head_sha: string; checkoutDir?: string };
+  } = {},
+): TaskSpecState {
   const rows = ledger.db
     .query(
       `SELECT seq, event_type, payload_json FROM events
@@ -344,7 +396,7 @@ export function getSpecState(ledger: LedgerReader, task_id: string, options: { m
   for (const row of rows) {
     try {
       if (row.event_type === "SPEC_FROZEN") {
-        const p = readFrozenPayload(ledger.workbenchRoot,row.payload_json);
+        const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
@@ -474,10 +526,21 @@ export function getSpecState(ledger: LedgerReader, task_id: string, options: { m
   }
 
   const unlocked = isAmended && (pendingAmendScopes.has("test_spec") || pendingAmendScopes.has("invariant"));
-  const driftedTests = options.metadataOnly || unlocked || !lockedTestGlobs.length ? [] : lockedFiles
-    ? scanLockedTests(ledger, task_id, lockedTestGlobs, { frozen: lockedFiles, frozenBlobs: trackedFiles,
-        delivery: options.delivery, closing: options.closing, frozenModes, frozenOids, freezeRefs, gitlinks }).drift
-    : ["legacy snapshot missing"];
+  const driftedTests =
+    options.metadataOnly || unlocked || !lockedTestGlobs.length
+      ? []
+      : lockedFiles
+        ? scanLockedTests(ledger, task_id, lockedTestGlobs, {
+            frozen: lockedFiles,
+            frozenBlobs: trackedFiles,
+            delivery: options.delivery,
+            closing: options.closing,
+            frozenModes,
+            frozenOids,
+            freezeRefs,
+            gitlinks,
+          }).drift
+        : ["legacy snapshot missing"];
   return {
     task_id,
     state: isAmended ? "AMENDED" : "FROZEN",
@@ -500,7 +563,9 @@ export function getSpecState(ledger: LedgerReader, task_id: string, options: { m
 }
 
 export function activeSpecTaskIds(ledger: LedgerReader) {
-  return ledger.db.query<{task_id:string},[]>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')").all();
+  return ledger.db
+    .query<{ task_id: string }, []>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')")
+    .all();
 }
 
 export function listActiveSpecLocks(ledger: LedgerReader, metadataOnly = false): TaskSpecState[] {

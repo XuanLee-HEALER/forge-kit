@@ -5,8 +5,22 @@ import type { RuntimeInputs } from "./options";
 export const RUNTIME_ANCESTOR = "FORGE_RT_ANCESTOR";
 
 // Known fields only. No inherited protocol value can supply an omitted option.
-const inputNames = ["env", "service", "target", "from_unix", "to_unix", "from_iso", "to_iso", "limit",
-  "level", "trace", "grep", "metric", "expr", "params_json"] as const satisfies readonly (keyof RuntimeInputs)[];
+const inputNames = [
+  "env",
+  "service",
+  "target",
+  "from_unix",
+  "to_unix",
+  "from_iso",
+  "to_iso",
+  "limit",
+  "level",
+  "trace",
+  "grep",
+  "metric",
+  "expr",
+  "params_json",
+] as const satisfies readonly (keyof RuntimeInputs)[];
 
 function adapterEnv(binding: RuntimeBinding, primitive: RuntimePrimitive, inputs: RuntimeInputs) {
   const env = { ...process.env };
@@ -44,7 +58,11 @@ export interface AdapterExecution {
   duration_ms: number;
 }
 
-export function executeAdapter(binding: RuntimeBinding, primitive: RuntimePrimitive, inputs: RuntimeInputs): Promise<AdapterExecution> {
+export function executeAdapter(
+  binding: RuntimeBinding,
+  primitive: RuntimePrimitive,
+  inputs: RuntimeInputs,
+): Promise<AdapterExecution> {
   const makeStream = (): StreamCapture => ({ chunks: [], open: false, ended: false, clipped: false });
   const stdout = makeStream();
   const stderr = makeStream();
@@ -70,17 +88,29 @@ export function executeAdapter(binding: RuntimeBinding, primitive: RuntimePrimit
   }
 
   function result(timed_out: boolean, startup_failure: boolean): AdapterExecution {
-    const output = (stream: StreamCapture) => ({ bytes: Buffer.concat(stream.chunks), clipped: stream.clipped,
-      incomplete: stream.clipped || timed_out && !stream.ended });
-    return { stdout: output(stdout), stderr: output(stderr), exit_code: exitCode, timed_out, startup_failure,
-      duration_ms: Math.round(performance.now() - started) };
+    const output = (stream: StreamCapture) => ({
+      bytes: Buffer.concat(stream.chunks),
+      clipped: stream.clipped,
+      incomplete: stream.clipped || (timed_out && !stream.ended),
+    });
+    return {
+      stdout: output(stdout),
+      stderr: output(stderr),
+      exit_code: exitCode,
+      timed_out,
+      startup_failure,
+      duration_ms: Math.round(performance.now() - started),
+    };
   }
 
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     let child;
     try {
       child = spawn(binding.argv[0], binding.argv.slice(1), {
-        cwd: binding.cwd, env: adapterEnv(binding, primitive, inputs), detached: true, shell: false,
+        cwd: binding.cwd,
+        env: adapterEnv(binding, primitive, inputs),
+        detached: true,
+        shell: false,
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch {
@@ -88,12 +118,20 @@ export function executeAdapter(binding: RuntimeBinding, primitive: RuntimePrimit
       return;
     }
     let startupFailure = false;
-    child.once("error", () => { startupFailure = true; });
-    child.once("exit", code => { if (code !== null && code >= 0) exitCode = code; });
-    child.stdout.on("data", chunk => capture(stdout, chunk));
-    child.stderr.on("data", chunk => capture(stderr, chunk));
-    child.stdout.once("end", () => { stdout.ended = true; });
-    child.stderr.once("end", () => { stderr.ended = true; });
+    child.once("error", () => {
+      startupFailure = true;
+    });
+    child.once("exit", (code) => {
+      if (code !== null && code >= 0) exitCode = code;
+    });
+    child.stdout.on("data", (chunk) => capture(stdout, chunk));
+    child.stderr.on("data", (chunk) => capture(stderr, chunk));
+    child.stdout.once("end", () => {
+      stdout.ended = true;
+    });
+    child.stderr.once("end", () => {
+      stderr.ended = true;
+    });
 
     // A descendant can retain a pipe after the group leader exits. Wait for close
     // and kill the group at the deadline even when the leader has already exited.
@@ -102,15 +140,21 @@ export function executeAdapter(binding: RuntimeBinding, primitive: RuntimePrimit
       if (settled) return;
       settled = true;
       if ((timedOut || exitCode !== 0) && child.pid !== undefined) {
-        try { process.kill(-child.pid, "SIGKILL"); }
-        catch { /* The group can disappear before cleanup. */ }
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          /* The group can disappear before cleanup. */
+        }
       }
       const outcome = result(timedOut, startupFailure);
       child.stdout.destroy();
       child.stderr.destroy();
       resolve(outcome);
     };
-    const timer = setTimeout(() => finish(!startupFailure), Math.max(0, binding.timeout_ms - (performance.now() - started)));
+    const timer = setTimeout(
+      () => finish(!startupFailure),
+      Math.max(0, binding.timeout_ms - (performance.now() - started)),
+    );
     child.once("close", () => {
       clearTimeout(timer);
       finish(!startupFailure && performance.now() - started >= binding.timeout_ms);

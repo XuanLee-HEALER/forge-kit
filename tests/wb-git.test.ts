@@ -35,7 +35,8 @@ beforeEach(() => {
   const wtActive = join(wb, "demo.worktrees", "active-fresh");
   runGit(repo, ["worktree", "add", "-b", "feat/active-fresh", wtActive, "main"]);
   const ledger = new Ledger(wb);
-  ledger.openTask({ workflow_version: "0.4",
+  ledger.openTask({
+    workflow_version: "0.4",
     task_id: "20261121-fresh",
     title: "Just claimed task",
     endpoint: "local",
@@ -91,10 +92,14 @@ describe("wb-git status & sweep", () => {
 });
 
 test("retired fat-merge command cannot start a new integration", () => {
-  const result = Bun.spawnSync([process.execPath,join(import.meta.dir,"../src/bin/cli.ts"),"git","fat-merge","demo","feat/wip"],{
-    cwd:wb,env:{...process.env,FORGE_WORKBENCH_ROOT:wb}
-  });
+  const result = Bun.spawnSync(
+    [process.execPath, join(import.meta.dir, "../src/bin/cli.ts"), "git", "fat-merge", "demo", "feat/wip"],
+    {
+      cwd: wb,
+      env: { ...process.env, FORGE_WORKBENCH_ROOT: wb },
+    },
+  );
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString()).toContain("Unknown forge git command: fat-merge");
-  expect(runGit(join(wb,"demo"),["branch","--list","fat"]).stdout).toBe("");
+  expect(runGit(join(wb, "demo"), ["branch", "--list", "fat"]).stdout).toBe("");
 });

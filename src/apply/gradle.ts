@@ -26,7 +26,12 @@ function afterComment(source: string, start: number, groovy: boolean): number {
   return at;
 }
 
-function delimiterAt(source: string, at: number, groovy: boolean, startsOperand: boolean): Delimiter | undefined {
+function delimiterAt(
+  source: string,
+  at: number,
+  groovy: boolean,
+  startsOperand: boolean,
+): Delimiter | undefined {
   if (source.startsWith('"""', at)) return '"""';
   if (source.startsWith("'''", at) && groovy) return "'''";
   const character = source[at];
@@ -63,9 +68,12 @@ function afterString(source: string, start: number, opening: Delimiter, groovy: 
     }
 
     const next = source[at + 1];
-    const escapes = delimiter === "$/" ? character === "$" && (next === "$" || next === "/") :
-      delimiter === "/" ? character === "\\" && next === "/" :
-        character === "\\" && (delimiter.length === 1 || groovy);
+    const escapes =
+      delimiter === "$/"
+        ? character === "$" && (next === "$" || next === "/")
+        : delimiter === "/"
+          ? character === "\\" && next === "/"
+          : character === "\\" && (delimiter.length === 1 || groovy);
     if (escapes) {
       at += 2;
       continue;
@@ -110,18 +118,27 @@ function* tokens(source: string, groovy: boolean): Generator<Token> {
 
     // A division operator follows an operand. A slashy literal starts an
     // operand, including a Groovy command argument with an attached slash.
-    const startsOperand = startsLine || !previous ||
+    const startsOperand =
+      startsLine ||
+      !previous ||
       (previous.kind === "symbol" && "=([{,:;!?&|+*-%~<>".includes(previous.text)) ||
       (previous.kind === "word" && /^(?:return|throw|case|assert|yield)$/.test(previous.text)) ||
-      (character === "/" && previous.startsLine && previous.kind === "word" && !/^\d/.test(previous.text) &&
-        /\s/.test(source[at - 1]) && at + 1 < source.length && !/\s/.test(source[at + 1]));
+      (character === "/" &&
+        previous.startsLine &&
+        previous.kind === "word" &&
+        !/^\d/.test(previous.text) &&
+        /\s/.test(source[at - 1]) &&
+        at + 1 < source.length &&
+        !/\s/.test(source[at + 1]));
     const delimiter = delimiterAt(source, at, groovy, startsOperand);
     let token: Token;
     if (delimiter) {
       const start = at + delimiter.length;
       at = afterString(source, at, delimiter, groovy);
-      const value = delimiter.length === 1 && delimiter !== "/" && source[at - 1] === delimiter
-        ? source.slice(start, at - 1) : "";
+      const value =
+        delimiter.length === 1 && delimiter !== "/" && source[at - 1] === delimiter
+          ? source.slice(start, at - 1)
+          : "";
       token = taskName.test(value)
         ? { kind: "literal", text: value, startsLine }
         : { kind: "string", text: "", startsLine };
@@ -144,17 +161,34 @@ export function gradleTasks(source: string, groovy: boolean): Set<string> {
   const recent: (Token | undefined)[] = Array(7).fill(undefined);
   for (const token of tokens(source, groovy)) {
     const previous = recent.at(-1);
-    if (groovy && previous?.kind === "word" && previous.text === "task" && previous.startsLine &&
-        !token.startsLine && token.kind === "word" && taskName.test(token.text)) {
+    if (
+      groovy &&
+      previous?.kind === "word" &&
+      previous.text === "task" &&
+      previous.startsLine &&
+      !token.startsLine &&
+      token.kind === "word" &&
+      taskName.test(token.text)
+    ) {
       tasks.add(token.text);
     }
     if (token.kind === "symbol" && (token.text === ")" || token.text === ",")) {
       const [receiver, operator, container, dot, method, opening, name] = recent;
-      const knownContainer = operator?.text !== "." || receiver?.text === "this" ||
-        receiver?.text === "project" || receiver?.text === "rootProject";
-      if (knownContainer && container?.kind === "word" && container.text === "tasks" && dot?.text === "." &&
-          method?.kind === "word" && (method.text === "register" || method.text === "create") &&
-          opening?.text === "(" && name?.kind === "literal") {
+      const knownContainer =
+        operator?.text !== "." ||
+        receiver?.text === "this" ||
+        receiver?.text === "project" ||
+        receiver?.text === "rootProject";
+      if (
+        knownContainer &&
+        container?.kind === "word" &&
+        container.text === "tasks" &&
+        dot?.text === "." &&
+        method?.kind === "word" &&
+        (method.text === "register" || method.text === "create") &&
+        opening?.text === "(" &&
+        name?.kind === "literal"
+      ) {
         tasks.add(name.text);
       }
     }

@@ -32,19 +32,23 @@ export function fixture(run: (s: Sandbox) => void) {
 
 export function configure(s: Sandbox, entry?: unknown, skillId = id) {
   const yaml = parse(s.read(config));
-  s.privateFile(config, stringify({...yaml, extensions: entry === undefined ? {} : {skills: {[skillId]: entry}}}));
+  s.privateFile(
+    config,
+    stringify({ ...yaml, extensions: entry === undefined ? {} : { skills: { [skillId]: entry } } }),
+  );
 }
 
 export function readSkill(document: string) {
   const [, metadata, body] = document.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)!;
-  return {...parse(metadata), body: body.trim()};
+  return { ...parse(metadata), body: body.trim() };
 }
 
 export const diskSkill = (s: Sandbox) => readSkill(s.read(skillPath));
 
-export const show = (s: Sandbox) => success(s.run([s.forge, "instance", "show", "skill", id, "--json"])).value;
+export const show = (s: Sandbox) =>
+  success(s.run([s.forge, "instance", "show", "skill", id, "--json"])).value;
 
 export function doctor(s: Sandbox) {
   const result = s.run([s.forge, "doctor", s.work, "--json"]);
-  return {...result, report: JSON.parse(result.out)};
+  return { ...result, report: JSON.parse(result.out) };
 }

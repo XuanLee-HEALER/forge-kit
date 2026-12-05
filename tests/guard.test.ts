@@ -64,14 +64,38 @@ afterEach(() => {
 });
 
 test("guard denies secret/raw, tunnels and release API writes and permits ordinary reads", () => {
-  for (const cmd of ["kubectl get --raw /api/v1/secrets", "kubectl --raw=/api/v1/secrets",
+  for (const cmd of [
+    "kubectl get --raw /api/v1/secrets",
+    "kubectl --raw=/api/v1/secrets",
     "kubectl port-forward service/db 8000:8000",
-    "gh api -X PATCH repos/acme/svc/git/refs/heads/test", "gh api -X POST repos/acme/svc/releases -f tag_name=v1",
-    "gh api -X PUT repos/acme/svc/pulls/42/merge", "gh api -X DELETE repos/acme/svc/releases/1",
-    "example-admin purge", "redis-cli FLUSHALL"]) expect(evaluatePreToolUse(wb, shellInput(cmd))).toBeTruthy();
-  for (const cmd of ['env -S "gh api -X GET repos/acme/app/issues"', "gh api --hostname git.example repos/acme/svc/forge/atomic-pr/v1/pulls/42/merge",
-    "gh api -X HEAD repos/acme/svc/forge/atomic-pr/v1/pulls/42/merge", "gh api repos/acme/svc/pulls/42/merge", "gh api https://api.github.com/repos/acme/svc/pulls/1/merge", "gh api repos/acme/svc/releases/1 -iX GET", "gh api -iH 'Accept: application/json' repos/acme/svc/releases",
-    "gh api -X GET repos/acme/svc/pulls/42/merge", "gh api -iXHEAD repos/acme/svc/pulls/42/merge", "kubectl get pods", "gh api repos/acme/svc/releases", "gh api -X POST repos/acme/releases/issues", "gh api -X GET repos/acme/app/releases -f per_page=1", "gh api graphql -f 'query=query { viewer { login } }'", "gh api graphql -f 'query=query Repo($name: String!) { repository(name: $name, owner: \"acme\") { id } }' -f name=app", "gh api graphql -f 'query=query { search(query: \"subscription\", type: ISSUE, first: 1) { issueCount } }'", "gh api graphql -f 'query=query Nodes($ids: [ID!]!) { nodes(ids: $ids) { id } }' -F 'ids[]=abc'", "redis-cli PING"])
+    "gh api -X PATCH repos/acme/svc/git/refs/heads/test",
+    "gh api -X POST repos/acme/svc/releases -f tag_name=v1",
+    "gh api -X PUT repos/acme/svc/pulls/42/merge",
+    "gh api -X DELETE repos/acme/svc/releases/1",
+    "example-admin purge",
+    "redis-cli FLUSHALL",
+  ])
+    expect(evaluatePreToolUse(wb, shellInput(cmd))).toBeTruthy();
+  for (const cmd of [
+    'env -S "gh api -X GET repos/acme/app/issues"',
+    "gh api --hostname git.example repos/acme/svc/forge/atomic-pr/v1/pulls/42/merge",
+    "gh api -X HEAD repos/acme/svc/forge/atomic-pr/v1/pulls/42/merge",
+    "gh api repos/acme/svc/pulls/42/merge",
+    "gh api https://api.github.com/repos/acme/svc/pulls/1/merge",
+    "gh api repos/acme/svc/releases/1 -iX GET",
+    "gh api -iH 'Accept: application/json' repos/acme/svc/releases",
+    "gh api -X GET repos/acme/svc/pulls/42/merge",
+    "gh api -iXHEAD repos/acme/svc/pulls/42/merge",
+    "kubectl get pods",
+    "gh api repos/acme/svc/releases",
+    "gh api -X POST repos/acme/releases/issues",
+    "gh api -X GET repos/acme/app/releases -f per_page=1",
+    "gh api graphql -f 'query=query { viewer { login } }'",
+    "gh api graphql -f 'query=query Repo($name: String!) { repository(name: $name, owner: \"acme\") { id } }' -f name=app",
+    "gh api graphql -f 'query=query { search(query: \"subscription\", type: ISSUE, first: 1) { issueCount } }'",
+    "gh api graphql -f 'query=query Nodes($ids: [ID!]!) { nodes(ids: $ids) { id } }' -F 'ids[]=abc'",
+    "redis-cli PING",
+  ])
     expect(evaluatePreToolUse(wb, shellInput(cmd))).toBeNull();
 });
 
@@ -81,14 +105,16 @@ test("static home paths are allowed for ordinary infrastructure reads without re
     "kubectl get pods --kubeconfig ~/.kube/config",
     "kubectl get pods --kubeconfig ~",
     "redis-cli --cacert ~/.redis/ca.pem PING",
-  ]) expect(decision(command), command).toBeNull();
+  ])
+    expect(decision(command), command).toBeNull();
 
   for (const command of [
     "kubectl get secrets --kubeconfig ~/.kube/config",
     "kubectl get --raw /api --kubeconfig ~/.kube/config",
     "kubectl port-forward service/fixture 8000:8000 --kubeconfig ~/.kube/config",
     "redis-cli --cacert ~/.redis/ca.pem FLUSHALL",
-  ]) expect(decision(command), command).toContain("敏感基础设施策略");
+  ])
+    expect(decision(command), command).toContain("敏感基础设施策略");
 });
 
 test("dynamic infrastructure arguments and home-relative write redirects remain blocked", () => {
@@ -105,7 +131,8 @@ test("dynamic infrastructure arguments and home-relative write redirects remain 
     "kubectl get pods --kubeconfig ~/.kube/config?.yaml",
     "kubectl get pods --kubeconfig ~/.kube/config[ab].yaml",
     "redis-cli --cacert ~/.redis/*.pem PING",
-  ]) expect(decision(command), command).toContain("无法确定敏感基础设施命令参数");
+  ])
+    expect(decision(command), command).toContain("无法确定敏感基础设施命令参数");
 
   expect(decision("printf sample > ~/fixture.txt")).toContain("写入目标");
   expect(decision("printf sample > fixture.txt")).toBeNull();
@@ -135,7 +162,8 @@ describe("Tier 1 Physical Fuses & Fail-Closed", () => {
         cwd: wb,
         tool_name: "apply_patch",
         tool_input: {
-          command: `*** Begin Patch\n*** Update File: app-api/README.md\n@@\n-old\n+Never run git push --tags without approval\n*** End Patch`,
+          command:
+            "*** Begin Patch\n*** Update File: app-api/README.md\n@@\n-old\n+Never run git push --tags without approval\n*** End Patch",
         },
       }),
     ).toBeNull();
@@ -147,17 +175,15 @@ describe("Tier 1 Physical Fuses & Fail-Closed", () => {
         cwd: wb,
         tool_name: "apply_patch",
         tool_input: {
-          command: `*** Begin Patch\n*** Update File: foo.txt\n*** Move to: .workbench/ledger/ledger.sqlite\n*** End Patch`,
+          command:
+            "*** Begin Patch\n*** Update File: foo.txt\n*** Move to: .workbench/ledger/ledger.sqlite\n*** End Patch",
         },
       }),
     ).toContain("禁止直接修改");
 
     // Regression: a known shell tool containing `*** Begin Patch` in args MUST STILL hit shell guards!
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput(`echo '*** Begin Patch' && git -C app-api push --force`),
-      ),
+      evaluatePreToolUse(wb, shellInput(`echo '*** Begin Patch' && git -C app-api push --force`)),
     ).toContain("强制");
   });
 
@@ -176,10 +202,7 @@ describe("Tier 1 Physical Fuses & Fail-Closed", () => {
       ),
     ).toBeNull();
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput("sqlite3 .workbench/ledger/ledger.sqlite 'DELETE FROM events;'"),
-      ),
+      evaluatePreToolUse(wb, shellInput("sqlite3 .workbench/ledger/ledger.sqlite 'DELETE FROM events;'")),
     ).toContain("物理保险丝");
   });
 
@@ -221,49 +244,67 @@ describe("Tier 1 Physical Fuses & Fail-Closed", () => {
       appendFileSync(join(wb, ".workbench", "workbench.yaml"), `ledger:\n  enabled: ${enabled}\n`);
       for (const namespace of ["heads", "tags"]) {
         const ref = `refs/${namespace}/*`;
-        expect(evaluatePreToolUse(wb, shellInput(`git -C app-api push origin '+${ref}:${ref}'`))).toContain("物理保险丝");
+        expect(evaluatePreToolUse(wb, shellInput(`git -C app-api push origin '+${ref}:${ref}'`))).toContain(
+          "物理保险丝",
+        );
       }
     });
   }
 
   test("blocks prod DB writes while allowing SELECT with < comparison operator", () => {
     expect(evaluatePreToolUse(wb, shellInput("curl -fsS https://pg-prod.internal/health"))).toBeNull();
-    expect(evaluatePreToolUse(wb, shellInput("curl -F field=value https://pg-prod.internal/api"))).toContain("prod 数据库");
-    expect(evaluatePreToolUse(wb, shellInput("cat migration.sql | psql -h pg-prod.internal app"))).toContain("文件或标准输入");
+    expect(evaluatePreToolUse(wb, shellInput("curl -F field=value https://pg-prod.internal/api"))).toContain(
+      "prod 数据库",
+    );
+    expect(evaluatePreToolUse(wb, shellInput("cat migration.sql | psql -h pg-prod.internal app"))).toContain(
+      "文件或标准输入",
+    );
     expect(evaluatePreToolUse(wb, shellInput("psql -h pg-prod.internal -c 'SELECT 1' | head"))).toBeNull();
-    expect(evaluatePreToolUse(wb, shellInput("http https://pg-prod.internal/jobs enabled=true"))).toContain("prod 数据库");
+    expect(evaluatePreToolUse(wb, shellInput("http https://pg-prod.internal/jobs enabled=true"))).toContain(
+      "prod 数据库",
+    );
     expect(evaluatePreToolUse(wb, shellInput("http https://pg-prod.internal/jobs limit==1"))).toBeNull();
-    for (const command of ["http https://pg-prod.internal/jobs < request.json", "cat request.json | http https://pg-prod.internal/jobs"]) {
+    for (const command of [
+      "http https://pg-prod.internal/jobs < request.json",
+      "cat request.json | http https://pg-prod.internal/jobs",
+    ]) {
       expect(evaluatePreToolUse(wb, shellInput(command))).toContain("prod 数据库");
     }
     for (const opt of ["-af", "-ef", "-Xf", "-1f", "-v ON_ERROR_STOP=1 -af"]) {
-      expect(evaluatePreToolUse(wb, shellInput(`psql -h pg-prod.internal ${opt} neutral.txt`))).toContain("文件或标准输入");
+      expect(evaluatePreToolUse(wb, shellInput(`psql -h pg-prod.internal ${opt} neutral.txt`))).toContain(
+        "文件或标准输入",
+      );
     }
     for (const query of ["SELECT 1", "SHOW TABLES", "DESCRIBE t", "EXPLAIN SELECT 1"]) {
-      expect(evaluatePreToolUse(wb, shellInput(`curl -sS https://pg-prod.internal:8123 --data-binary '${query}'`))).toBeNull();
+      expect(
+        evaluatePreToolUse(wb, shellInput(`curl -sS https://pg-prod.internal:8123 --data-binary '${query}'`)),
+      ).toBeNull();
     }
-    expect(evaluatePreToolUse(wb, shellInput("curl -H 'Content-Type: text/plain' https://pg-prod.internal --data-binary 'SELECT 1'"))).toBeNull();
+    expect(
+      evaluatePreToolUse(
+        wb,
+        shellInput("curl -H 'Content-Type: text/plain' https://pg-prod.internal --data-binary 'SELECT 1'"),
+      ),
+    ).toBeNull();
     for (const query of ["DELETE FROM t", "@q.sql", "SELECT 1; DELETE FROM t", "arbitrary body"]) {
-      expect(evaluatePreToolUse(wb, shellInput(`curl https://pg-prod.internal --data-binary '${query}'`))).toContain("prod 数据库");
+      expect(
+        evaluatePreToolUse(wb, shellInput(`curl https://pg-prod.internal --data-binary '${query}'`)),
+      ).toContain("prod 数据库");
     }
     // Regression test for `<` false positive inside SQL string!
     expect(
       evaluatePreToolUse(
         wb,
-        shellInput('usql "postgres://u@pg-prod.internal:5432/db" -c "SELECT * FROM orders WHERE amount < 100"'),
+        shellInput(
+          'usql "postgres://u@pg-prod.internal:5432/db" -c "SELECT * FROM orders WHERE amount < 100"',
+        ),
       ),
     ).toBeNull();
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('usql "postgres://u@pg-prod.internal:5432/db" < script.sql'),
-      ),
+      evaluatePreToolUse(wb, shellInput('usql "postgres://u@pg-prod.internal:5432/db" < script.sql')),
     ).toContain("文件或标准输入");
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('mysql -h mysql-prod.internal -e "DELETE FROM orders WHERE id=1"'),
-      ),
+      evaluatePreToolUse(wb, shellInput('mysql -h mysql-prod.internal -e "DELETE FROM orders WHERE id=1"')),
     ).toContain("DELETE");
     expect(
       evaluatePreToolUse(
@@ -285,19 +326,49 @@ describe("Tier 1 Physical Fuses & Fail-Closed", () => {
 // v05-delivery.test.ts exercises permission, actual hosted target and version at the ship node.
 describe("frozen evidence and delivery readiness", () => {
   test("explicit feature push allows clean sibling main and blocks dirty detached checkout", () => {
-    const rel = "frozen.hurl", file = join(repoDir, rel);
+    const rel = "frozen.hurl",
+      file = join(repoDir, rel);
     const base = runGit(repoDir, ["rev-parse", "HEAD"]).stdout.trim();
-    writeFileSync(file, "frozen"); runGit(repoDir, ["add", rel]); runGit(repoDir, ["commit", "-m", "contract"]);
-    const head = runGit(repoDir, ["rev-parse", "HEAD"]).stdout.trim(), task_id = "detached-checkout";
+    writeFileSync(file, "frozen");
+    runGit(repoDir, ["add", rel]);
+    runGit(repoDir, ["commit", "-m", "contract"]);
+    const head = runGit(repoDir, ["rev-parse", "HEAD"]).stdout.trim(),
+      task_id = "detached-checkout";
     const ledger = new Ledger(wb);
     try {
-      ledger.openTask({ workflow_version: "0.4", task_id, title: task_id, endpoint: "fat", depth: "targeted", repo: "app-api", branch: "feat/demo", base_sha: base, head_sha: head });
-      const docs = join(wb, ".workbench/specs", task_id); mkdirSync(docs, { recursive: true });
+      ledger.openTask({
+        workflow_version: "0.4",
+        task_id,
+        title: task_id,
+        endpoint: "fat",
+        depth: "targeted",
+        repo: "app-api",
+        branch: "feat/demo",
+        base_sha: base,
+        head_sha: head,
+      });
+      const docs = join(wb, ".workbench/specs", task_id);
+      mkdirSync(docs, { recursive: true });
       for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, name + ".md"), name);
       ledger.freezeSpec({ task_id, locked_test_globs: [rel] });
       nativeReview(ledger, task_id, { repo: "app-api", branch: "feat/demo", base, head });
-      ledger.recordEvidence({ task_id, repo: "app-api", sha: head, kind: "test", status: "pass", source: "tool", summary: "pass" });
-      const readiness = (checkoutDir: string) => ledger.checkPushReadiness({ task_id, repo: "app-api", branch: "feat/demo", head_sha: head, checkoutDir });
+      ledger.recordEvidence({
+        task_id,
+        repo: "app-api",
+        sha: head,
+        kind: "test",
+        status: "pass",
+        source: "tool",
+        summary: "pass",
+      });
+      const readiness = (checkoutDir: string) =>
+        ledger.checkPushReadiness({
+          task_id,
+          repo: "app-api",
+          branch: "feat/demo",
+          head_sha: head,
+          checkoutDir,
+        });
       const featureDir = join(wb, "feature-checkout");
       expect(runGit(repoDir, ["switch", "main"]).code).toBe(0);
       expect(runGit(repoDir, ["worktree", "add", featureDir, "feat/demo"]).code).toBe(0);
@@ -310,7 +381,9 @@ describe("frozen evidence and delivery readiness", () => {
       expect(readiness(repoDir).ready).toBe(true);
       writeFileSync(file, "dirty");
       expect(readiness(repoDir).missing.join(" ")).toContain(rel);
-    } finally { ledger.closeDb(); }
+    } finally {
+      ledger.closeDb();
+    }
   });
   test("an instance requiring production database registration rejects writes until configured", () => {
     // 5. `require_prod_db_hosts: true` with empty hosts blocks ALL curl/wget/http write spellings!
@@ -327,18 +400,21 @@ describe("frozen evidence and delivery readiness", () => {
     expect(
       evaluatePreToolUse(wb, shellInput('curl --data-ascii "DROP TABLE t" "http://10.0.0.5:9000/sql"')),
     ).toContain("require_prod_db_hosts");
-    expect(
-      evaluatePreToolUse(wb, shellInput('curl -d@drop.sql "http://10.0.0.5:9000/sql"')),
-    ).toContain("require_prod_db_hosts");
-    expect(
-      evaluatePreToolUse(wb, shellInput('curl -XPOST "http://10.0.0.5:9000/sql"')),
-    ).toContain("require_prod_db_hosts");
+    expect(evaluatePreToolUse(wb, shellInput('curl -d@drop.sql "http://10.0.0.5:9000/sql"'))).toContain(
+      "require_prod_db_hosts",
+    );
+    expect(evaluatePreToolUse(wb, shellInput('curl -XPOST "http://10.0.0.5:9000/sql"'))).toContain(
+      "require_prod_db_hosts",
+    );
     // Shell-wrapped HTTP writes (`bash -c 'curl ...'`) MUST also be blocked!
+    expect(evaluatePreToolUse(wb, shellInput(`bash -c 'curl -XPOST "http://10.0.0.5:9000/sql"'`))).toContain(
+      "require_prod_db_hosts",
+    );
     expect(
-      evaluatePreToolUse(wb, shellInput(`bash -c 'curl -XPOST "http://10.0.0.5:9000/sql"'`)),
-    ).toContain("require_prod_db_hosts");
-    expect(
-      evaluatePreToolUse(wb, shellInput(`sh -lc 'curl --data-ascii "DROP TABLE t" "http://10.0.0.5:9000/sql"'`)),
+      evaluatePreToolUse(
+        wb,
+        shellInput(`sh -lc 'curl --data-ascii "DROP TABLE t" "http://10.0.0.5:9000/sql"'`),
+      ),
     ).toContain("require_prod_db_hosts");
     expect(evaluatePreToolUse(wb, shellInput("curl -fsS https://db.example/health"))).toBeNull();
     // Shell-wrapped read-only GET (not ClickHouse port/query) stays allowed
@@ -358,7 +434,8 @@ describe("frozen evidence and delivery readiness", () => {
     writeFileSync(join(repoDir, "tests", "api.hurl"), "GET http://localhost/health\nHTTP 200\n");
 
     const ledger = new Ledger(wb);
-    ledger.openTask({ workflow_version: "0.4",
+    ledger.openTask({
+      workflow_version: "0.4",
       task_id: "20261123-spec",
       title: "Spec lock guard test",
       endpoint: "local",
@@ -387,17 +464,11 @@ describe("frozen evidence and delivery readiness", () => {
       }),
     ).toContain("冻结 Spec 保护");
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "tamper" >> .workbench/specs/20261123-spec/tech-spec.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "tamper" >> .workbench/specs/20261123-spec/tech-spec.md')),
     ).toContain("冻结 Spec 保护");
-    expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput(`tee .workbench/specs/20261123-spec/test-spec.md`),
-      ),
-    ).toContain("冻结 Spec 保护");
+    expect(evaluatePreToolUse(wb, shellInput("tee .workbench/specs/20261123-spec/test-spec.md"))).toContain(
+      "冻结 Spec 保护",
+    );
 
     // 2. Locked *.hurl test files inside the task repo are physically locked, while read-only `hurl` execution and app `.ts` edits are ALLOWED!
     expect(
@@ -410,12 +481,10 @@ describe("frozen evidence and delivery readiness", () => {
         },
       }),
     ).toContain("冻结测试防篡改");
-    expect(
-      evaluatePreToolUse(wb, shellInput('echo "HTTP 500" > app-api/tests/api.hurl')),
-    ).toContain("冻结测试防篡改");
-    expect(
-      evaluatePreToolUse(wb, shellInput("hurl app-api/tests/api.hurl")),
-    ).toBeNull();
+    expect(evaluatePreToolUse(wb, shellInput('echo "HTTP 500" > app-api/tests/api.hurl'))).toContain(
+      "冻结测试防篡改",
+    );
+    expect(evaluatePreToolUse(wb, shellInput("hurl app-api/tests/api.hurl"))).toBeNull();
     expect(
       evaluatePreToolUse(wb, {
         hook_event_name: "PreToolUse",
@@ -437,20 +506,14 @@ describe("frozen evidence and delivery readiness", () => {
     ledger2.closeDb();
 
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "revised" >> .workbench/specs/20261123-spec/tech-spec.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "revised" >> .workbench/specs/20261123-spec/tech-spec.md')),
     ).toBeNull();
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md')),
     ).toContain("冻结 Spec 保护");
-    expect(
-      evaluatePreToolUse(wb, shellInput('echo "HTTP 500" > app-api/tests/api.hurl')),
-    ).toContain("冻结测试防篡改");
+    expect(evaluatePreToolUse(wb, shellInput('echo "HTTP 500" > app-api/tests/api.hurl'))).toContain(
+      "冻结测试防篡改",
+    );
 
     // 4. Re-freeze, then `ledger amend --scope test_spec` unlocks ONLY test-spec.md & *.hurl while keeping ssot.md & tech-spec.md locked!
     const ledger3 = new Ledger(wb);
@@ -462,20 +525,12 @@ describe("frozen evidence and delivery readiness", () => {
     });
     ledger3.closeDb();
 
+    expect(evaluatePreToolUse(wb, shellInput('echo "HTTP 201" > app-api/tests/api.hurl'))).toBeNull();
     expect(
-      evaluatePreToolUse(wb, shellInput('echo "HTTP 201" > app-api/tests/api.hurl')),
-    ).toBeNull();
-    expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "tamper" >> .workbench/specs/20261123-spec/tech-spec.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "tamper" >> .workbench/specs/20261123-spec/tech-spec.md')),
     ).toContain("冻结 Spec 保护");
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md')),
     ).toContain("冻结 Spec 保护");
 
     // 5. Consecutive un-refrozen amends (test_spec + tech_spec) unlock the union while keeping ssot.md locked
@@ -487,19 +542,11 @@ describe("frozen evidence and delivery readiness", () => {
     });
     ledger4.closeDb();
     expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "ok" >> .workbench/specs/20261123-spec/tech-spec.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "ok" >> .workbench/specs/20261123-spec/tech-spec.md')),
     ).toBeNull();
+    expect(evaluatePreToolUse(wb, shellInput('echo "HTTP 201" > app-api/tests/api.hurl'))).toBeNull();
     expect(
-      evaluatePreToolUse(wb, shellInput('echo "HTTP 201" > app-api/tests/api.hurl')),
-    ).toBeNull();
-    expect(
-      evaluatePreToolUse(
-        wb,
-        shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md'),
-      ),
+      evaluatePreToolUse(wb, shellInput('echo "tamper" >> .workbench/specs/20261123-spec/ssot.md')),
     ).toContain("冻结 Spec 保护");
   });
 
@@ -522,7 +569,8 @@ describe("frozen evidence and delivery readiness", () => {
     writeFileSync(join(specDir, "test-spec.md"), "# Test\nok\n");
 
     const ledger = new Ledger(wb);
-    ledger.openTask({ workflow_version: "0.4",
+    ledger.openTask({
+      workflow_version: "0.4",
       task_id: "20261123-wt",
       title: "Worktree & shell mutation lock test",
       endpoint: "local",
@@ -540,8 +588,13 @@ describe("frozen evidence and delivery readiness", () => {
     // 1. Shell mutation forms on frozen ssot.md MUST all be denied
     const target = ".workbench/specs/20261123-wt/ssot.md";
     const mustDenySpec = [
-      `tee -a ${target}`, `rm ${target}`, `mv ${target} /tmp/old`, `cp /tmp/new ${target}`,
-      `sed -i.bak 's/a/b/' ${target}`, `perl -pi -e 's/a/b/' ${target}`, `echo bad >>${target}`,
+      `tee -a ${target}`,
+      `rm ${target}`,
+      `mv ${target} /tmp/old`,
+      `cp /tmp/new ${target}`,
+      `sed -i.bak 's/a/b/' ${target}`,
+      `perl -pi -e 's/a/b/' ${target}`,
+      `echo bad >>${target}`,
     ];
     for (const c of mustDenySpec) {
       expect(
@@ -555,11 +608,21 @@ describe("frozen evidence and delivery readiness", () => {
     }
 
     for (const command of [
-      "git mv tests/smoke.hurl moved.hurl", "git rm tests/smoke.hurl", "chmod -x tests/smoke.hurl",
-      "cp src tests/smoke.hurl 2>err.log", `env -C '${wtFeat}' cp src tests/smoke.hurl`,
-    ]) expect(evaluatePreToolUse(wb, shellInput(command, command.startsWith("env") ? wb : wtFeat))).toContain("冻结测试防篡改");
-    expect(evaluatePreToolUse(wb, shellInput(`env -C '${wtOther}' true >tests/smoke.hurl`, wtFeat))).toContain("冻结测试防篡改");
-    expect(evaluatePreToolUse(wb, shellInput(`env -C '${wtFeat}' true >tests/smoke.hurl`, wtOther))).toBeNull();
+      "git mv tests/smoke.hurl moved.hurl",
+      "git rm tests/smoke.hurl",
+      "chmod -x tests/smoke.hurl",
+      "cp src tests/smoke.hurl 2>err.log",
+      `env -C '${wtFeat}' cp src tests/smoke.hurl`,
+    ])
+      expect(evaluatePreToolUse(wb, shellInput(command, command.startsWith("env") ? wb : wtFeat))).toContain(
+        "冻结测试防篡改",
+      );
+    expect(
+      evaluatePreToolUse(wb, shellInput(`env -C '${wtOther}' true >tests/smoke.hurl`, wtFeat)),
+    ).toContain("冻结测试防篡改");
+    expect(
+      evaluatePreToolUse(wb, shellInput(`env -C '${wtFeat}' true >tests/smoke.hurl`, wtOther)),
+    ).toBeNull();
 
     // 2. Recursive glob `tests/**/*.hurl` inside bound worktree catches 0, 1, and 2+ nested dirs
     for (const rel of ["tests/smoke.hurl", "tests/sub/a.hurl", "tests/a/b/a.hurl"]) {
@@ -581,7 +644,8 @@ describe("frozen evidence and delivery readiness", () => {
         cwd: wtOther,
         tool_name: "apply_patch",
         tool_input: {
-          patch: "*** Begin Patch\n*** Update File: tests/smoke.hurl\n@@\n-HTTP 200\n+HTTP 201\n*** End Patch",
+          patch:
+            "*** Begin Patch\n*** Update File: tests/smoke.hurl\n@@\n-HTTP 200\n+HTTP 201\n*** End Patch",
         },
       }),
     ).toBeNull();
@@ -589,8 +653,8 @@ describe("frozen evidence and delivery readiness", () => {
     // 4. Read-only operations MUST NOT false-positive!
     const mustAllowReadOnly = [
       `sed -n '1,5p' .workbench/specs/20261123-wt/ssot.md`,
-      `cp .workbench/specs/20261123-wt/ssot.md /tmp/backup-ssot.md`,
-      `dd if=.workbench/specs/20261123-wt/ssot.md of=/tmp/backup-ssot.md`,
+      "cp .workbench/specs/20261123-wt/ssot.md /tmp/backup-ssot.md",
+      "dd if=.workbench/specs/20261123-wt/ssot.md of=/tmp/backup-ssot.md",
       `node -e 'console.log("example.hurl")'`,
       `sh -c 'cat .workbench/specs/20261123-wt/ssot.md'`,
     ];
@@ -604,7 +668,6 @@ describe("frozen evidence and delivery readiness", () => {
         }),
       ).toBeNull();
     }
-
   });
 });
 
@@ -620,10 +683,15 @@ test("policy checks use the command's effective directory and copy destination",
   expect(decision("git mv .workbench archived")).toContain("ship-policy.yaml");
   const spaced = join(wb, "bench with spaces");
   const spacedPolicy = join(spaced, ".workbench", "ship-policy.yaml");
-  mkdirSync(join(spaced, ".workbench"), {recursive: true});
-  expect(evaluatePreToolUse(spaced, {
-    hook_event_name: "PreToolUse", cwd: spaced, tool_name: "Edit", tool_input: { file_path: spacedPolicy },
-  })).toContain("ship-policy.yaml");
+  mkdirSync(join(spaced, ".workbench"), { recursive: true });
+  expect(
+    evaluatePreToolUse(spaced, {
+      hook_event_name: "PreToolUse",
+      cwd: spaced,
+      tool_name: "Edit",
+      tool_input: { file_path: spacedPolicy },
+    }),
+  ).toContain("ship-policy.yaml");
   const overwrite = "echo edited > ship-policy.yaml";
   expect(evaluatePreToolUse(wb, shellInput(overwrite, join(wb, ".workbench")))).toContain("ship-policy.yaml");
   expect(evaluatePreToolUse(wb, shellInput(overwrite, join(wb, ".workbench/specs")))).toBeNull();

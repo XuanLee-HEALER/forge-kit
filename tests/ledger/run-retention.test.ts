@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { executorFixture } from "../helpers/executor";
 
@@ -14,7 +22,26 @@ test("run retention keeps active and recent runs and preserves closed task evide
     return result.stdout.toString();
   }
   for (const id of ["expired", "recent", "task"]) {
-    if (id !== "task") cli("open", "--id", id, "--title", id, "--endpoint", "local", "--depth", "targeted", "--repo", "service", "--branch", id, "--base", f.head, "--head", f.head);
+    if (id !== "task")
+      cli(
+        "open",
+        "--id",
+        id,
+        "--title",
+        id,
+        "--endpoint",
+        "local",
+        "--depth",
+        "targeted",
+        "--repo",
+        "service",
+        "--branch",
+        id,
+        "--base",
+        f.head,
+        "--head",
+        f.head,
+      );
     const specs = join(wb, "specs", id);
     const runs = join(wb, "runs", id);
     mkdirSync(specs, { recursive: true });
@@ -35,13 +62,16 @@ test("run retention keeps active and recent runs and preserves closed task evide
     expect(readdirSync(specs)).toEqual(["scope.md"]);
   }
   // Age only the terminal timestamp in this private fixture, preserving the event chain.
-  f.ledger.db.query("UPDATE tasks SET closed_at=? WHERE task_id=?").run("2000-01-01T00:00:00.000Z", "expired");
+  f.ledger.db
+    .query("UPDATE tasks SET closed_at=? WHERE task_id=?")
+    .run("2000-01-01T00:00:00.000Z", "expired");
   const events = f.ledger.getTaskEvents("expired");
   cli("prune", "--runs-only");
   expect(existsSync(join(wb, "runs/expired/stage.log"))).toBe(true);
   cli("prune", "--runs-only", "--apply");
   expect(existsSync(join(wb, "runs/expired"))).toBe(false);
-  for (const id of ["recent", "task"]) expect(readFileSync(join(wb, "runs", id, "stage.log"), "utf8")).toBe(id);
+  for (const id of ["recent", "task"])
+    expect(readFileSync(join(wb, "runs", id, "stage.log"), "utf8")).toBe(id);
   expect(readFileSync(join(wb, "specs/expired/scope.md"), "utf8")).toBe("Check task runs\n");
   expect(f.ledger.getTaskEvents("expired")).toEqual(events);
   cli("verify", "--task", "expired");

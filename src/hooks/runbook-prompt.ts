@@ -11,8 +11,10 @@ function formatRunbookScopeSummary(actions: RunbookActions): string {
     parts.push(`tag(${t.repo}:${t.tag}@${t.sha.slice(0, 8)})`);
   }
   for (const t of actions.after_merge_tags ?? []) {
-    const prs = t.prs.map(p => `#${p.number}@${p.head.slice(0, 8)}`).join("+");
-    parts.push(`tag(${t.repo}:${t.tag}:after-merge · ${t.resource} · main@${t.base_oid.slice(0, 8)} · ${prs})`);
+    const prs = t.prs.map((p) => `#${p.number}@${p.head.slice(0, 8)}`).join("+");
+    parts.push(
+      `tag(${t.repo}:${t.tag}:after-merge · ${t.resource} · main@${t.base_oid.slice(0, 8)} · ${prs})`,
+    );
   }
   for (const p of actions.prs ?? []) {
     parts.push(`pr(${p.repo}#${p.number})`);
@@ -39,8 +41,8 @@ export function handleUserPromptRunbookDirectives(
   const singleLine = !/[\r\n\u2028\u2029]/.test(input.prompt ?? "");
   const approval = singleLine && /^(?:批准|approve)[ \t]+(.+)$/i.exec(prompt);
   const requested = approval ? approval[1].split(/[ \t]*[,，][ \t]*|[ \t]+/) : [];
-  if (requested.length && requested.every(id => waiverIdPattern.test(id))) {
-    const ledger = new Ledger(workbenchRoot, {busyTimeoutMs: 500});
+  if (requested.length && requested.every((id) => waiverIdPattern.test(id))) {
+    const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     try {
       const notes: string[] = [];
       for (const id of new Set(requested)) {
@@ -63,13 +65,20 @@ export function handleUserPromptRunbookDirectives(
   if (fast) {
     const ledger = new Ledger(workbenchRoot);
     try {
-      const e = humanFastTrack(ledger, fast[2], sessionId, ["快轨批准", "fast-track approve"].includes(fast[1]));
+      const e = humanFastTrack(
+        ledger,
+        fast[2],
+        sessionId,
+        ["快轨批准", "fast-track approve"].includes(fast[1]),
+      );
       return (
         e.envelope_id +
         " " +
         e.status +
-        (e.status==="ACTIVE" ? " · 使用 forge ship run --envelope "+e.envelope_id+" 逐项兑现。" : "") +
-        ("delivery" in e && "notice" in e && e.notice ? " " + e.notice + " " + JSON.stringify(e.delivery) : "")
+        (e.status === "ACTIVE" ? " · 使用 forge ship run --envelope " + e.envelope_id + " 逐项兑现。" : "") +
+        ("delivery" in e && "notice" in e && e.notice
+          ? " " + e.notice + " " + JSON.stringify(e.delivery)
+          : "")
       );
     } catch (error) {
       return "Fast-track directive refused: " + error;
@@ -79,58 +88,82 @@ export function handleUserPromptRunbookDirectives(
   }
   const ids = prompt.match(/rb-[a-z0-9-]+/gi);
   if (!ids) return undefined;
-  const approve = requested.length > 0 && requested.every(id => /^rb-[a-z0-9-]{1,32}$/i.test(id));
-  const revoke = !/[\r\n]/.test(input.prompt ?? "") && prompt.match(
-    /^(?:(?:请[ \t]*)?(?:撤销|取消|作废|撤回)[ \t]*|(?:please[ \t]+)?(?:revoke|cancel)(?=[ \t:：])[ \t]*)(?:(?:发版|执行|runbook|release)[ \t]*)?[:：]?[ \t]*(rb-[a-z0-9-]+(?:[ \t]+rb-[a-z0-9-]+)*)(?:，同时批准[ \t]+rb-[a-z0-9-]+)?[。.!！]?$/i,
-  );
-  const mentioned = [...new Set(ids.map(id => id.toLowerCase()))];
+  const approve = requested.length > 0 && requested.every((id) => /^rb-[a-z0-9-]{1,32}$/i.test(id));
+  const revoke =
+    !/[\r\n]/.test(input.prompt ?? "") &&
+    prompt.match(
+      /^(?:(?:请[ \t]*)?(?:撤销|取消|作废|撤回)[ \t]*|(?:please[ \t]+)?(?:revoke|cancel)(?=[ \t:：])[ \t]*)(?:(?:发版|执行|runbook|release)[ \t]*)?[:：]?[ \t]*(rb-[a-z0-9-]+(?:[ \t]+rb-[a-z0-9-]+)*)(?:，同时批准[ \t]+rb-[a-z0-9-]+)?[。.!！]?$/i,
+    );
+  const mentioned = [...new Set(ids.map((id) => id.toLowerCase()))];
   const revokeIds = revoke ? [...new Set(revoke[1].toLowerCase().split(/[ \t]+/))] : [];
-  const approveIds = approve ? [...new Set(requested.map(id => id.toLowerCase()))] : [];
+  const approveIds = approve ? [...new Set(requested.map((id) => id.toLowerCase()))] : [];
   const deadline = Date.now() + 4500;
-  const ledger = new Ledger(workbenchRoot, {busyTimeoutMs: 500});
+  const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
   const notes: string[] = [];
   try {
-    if (!approve && (/批准|approve/i.test(prompt) || !revoke && mentioned.some(id => ledger.getRunbook(id)?.status === "PENDING"))) {
-      notes.push("未识别为 Runbook 批准。请单独回复「批准 <runbook_id>」或「approve <runbook_id>」，同类单号可用空格、英文逗号或中文逗号分隔。");
+    if (
+      !approve &&
+      (/批准|approve/i.test(prompt) ||
+        (!revoke && mentioned.some((id) => ledger.getRunbook(id)?.status === "PENDING")))
+    ) {
+      notes.push(
+        "未识别为 Runbook 批准。请单独回复「批准 <runbook_id>」或「approve <runbook_id>」，同类单号可用空格、英文逗号或中文逗号分隔。",
+      );
     }
     for (const id of revokeIds) {
       try {
-        revokeRunbook(ledger,id,sessionId);
+        revokeRunbook(ledger, id, sessionId);
         notes.push(`[Forge Runbook] 已撤销发版单 ${id}，相关放行立即失效。`);
       } catch (err) {
-        notes.push(
-          `[Forge Runbook] 撤销 ${id} 失败：${err instanceof Error ? err.message : String(err)}`,
-        );
+        notes.push(`[Forge Runbook] 撤销 ${id} 失败：${err instanceof Error ? err.message : String(err)}`);
       }
     }
     for (const id of approveIds) {
       try {
-        const { record, actions, releaseId } = approveRunbookFromUserPrompt(ledger,{
-          runbook_id: id,
-          session_id: sessionId,
-        },deadline);
-        const binding=ledger.db.query<{envelope_id:string},[string]>("SELECT envelope_id FROM exact_ship_envelopes WHERE runbook_id=?").get(id);
-        if(binding) {
-          notes.push(`已批准 ${id}（APPROVED）。按本次授权激活 ${binding.envelope_id}，然后运行 forge ship run --envelope ${binding.envelope_id}。逐项回执齐备后执行器自动完成 runbook。`);
+        const { record, actions, releaseId } = approveRunbookFromUserPrompt(
+          ledger,
+          {
+            runbook_id: id,
+            session_id: sessionId,
+          },
+          deadline,
+        );
+        const binding = ledger.db
+          .query<{ envelope_id: string }, [string]>(
+            "SELECT envelope_id FROM exact_ship_envelopes WHERE runbook_id=?",
+          )
+          .get(id);
+        if (binding) {
+          notes.push(
+            `已批准 ${id}（APPROVED）。按本次授权激活 ${binding.envelope_id}，然后运行 forge ship run --envelope ${binding.envelope_id}。逐项回执齐备后执行器自动完成 runbook。`,
+          );
           continue;
         }
         if (Object.hasOwn(actions, "exact")) {
-          notes.push(`已批准 ${id}（APPROVED）。请用 forge ledger fast-track prepare 为此精确 runbook 登记执行范围，再批准返回的授权编号。逐项回执齐备后执行器自动完成 runbook。`);
+          notes.push(
+            `已批准 ${id}（APPROVED）。请用 forge ledger fast-track prepare 为此精确 runbook 登记执行范围，再批准返回的授权编号。逐项回执齐备后执行器自动完成 runbook。`,
+          );
           continue;
         }
         notes.push(
           `[Forge Runbook] 用户已在主会话批准发版单 ${record.runbook_id}（APPROVED，有效至 ${record.expires_at}，绑定当前 session）。` +
             `登记范围：${formatRunbookScopeSummary(actions)}。` +
-            (actions.prs?.some(pr => pr.pin) ? "请操作者在托管平台核对目标分支、固定 HEAD 和必需检查，手动合并带有版本绑定的 PR，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。" : "") +
-            (actions.prs?.some(pr => !pr.pin) ? "仅登记仓库和编号的 PR 由操作者在托管平台核对当前 HEAD、目标分支和必需检查。该登记项没有绑定提交 SHA。" : "") +
-            (actions.after_merge_tags?.length ? "核对登记 PR 的实际合并结果和远端 main 后，单独执行 git push origin refs/tags/<tag>。Guard 将校验本地标签目标。" : "") +
-            (releaseId ? `发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify ${releaseId} 核验远端结果。` : "") +
+            (actions.prs?.some((pr) => pr.pin)
+              ? "请操作者在托管平台核对目标分支、固定 HEAD 和必需检查，手动合并带有版本绑定的 PR，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。"
+              : "") +
+            (actions.prs?.some((pr) => !pr.pin)
+              ? "仅登记仓库和编号的 PR 由操作者在托管平台核对当前 HEAD、目标分支和必需检查。该登记项没有绑定提交 SHA。"
+              : "") +
+            (actions.after_merge_tags?.length
+              ? "核对登记 PR 的实际合并结果和远端 main 后，单独执行 git push origin refs/tags/<tag>。Guard 将校验本地标签目标。"
+              : "") +
+            (releaseId
+              ? `发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify ${releaseId} 核验远端结果。`
+              : "") +
             `完成登记项后运行 forge ledger runbook complete ${record.runbook_id}。`,
         );
       } catch (err) {
-        notes.push(
-          `[Forge Runbook] 批准 ${id} 未生效：${err instanceof Error ? err.message : String(err)}`,
-        );
+        notes.push(`[Forge Runbook] 批准 ${id} 未生效：${err instanceof Error ? err.message : String(err)}`);
       }
     }
   } finally {

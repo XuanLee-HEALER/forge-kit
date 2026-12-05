@@ -1,18 +1,21 @@
 import type { Database } from "bun:sqlite";
 import { canonicalJson, computeEntryHash, nowIso, type EventRecord } from "./types";
 
-export function appendEventInTx(db: Database, params: {
-  task_id: string;
-  event_type: string;
-  actor: string;
-  session_id?: string | null;
-  tool_use_id?: string | null;
-  repo?: string | null;
-  branch?: string | null;
-  sha?: string | null;
-  payload: Record<string, unknown>;
-  ts?: string;
-}): EventRecord {
+export function appendEventInTx(
+  db: Database,
+  params: {
+    task_id: string;
+    event_type: string;
+    actor: string;
+    session_id?: string | null;
+    tool_use_id?: string | null;
+    repo?: string | null;
+    branch?: string | null;
+    sha?: string | null;
+    payload: Record<string, unknown>;
+    ts?: string;
+  },
+): EventRecord {
   // Idempotency by (task_id, tool_use_id) so retried PostToolUse deliveries never double-write.
   if (params.tool_use_id) {
     const existing = db
@@ -23,9 +26,7 @@ export function appendEventInTx(db: Database, params: {
 
   const ts = params.ts ?? nowIso();
   const last = db
-    .query(
-      "SELECT seq, entry_hash FROM events WHERE task_id = ? ORDER BY seq DESC LIMIT 1",
-    )
+    .query("SELECT seq, entry_hash FROM events WHERE task_id = ? ORDER BY seq DESC LIMIT 1")
     .get(params.task_id) as { seq: number; entry_hash: string } | null;
 
   const seq = last ? last.seq + 1 : 1;
@@ -75,9 +76,11 @@ export function appendEventInTx(db: Database, params: {
       entry_hash,
     );
 
-  db
-    .query("UPDATE tasks SET tip_hash = ?, updated_at = ? WHERE task_id = ?")
-    .run(entry_hash, ts, params.task_id);
+  db.query("UPDATE tasks SET tip_hash = ?, updated_at = ? WHERE task_id = ?").run(
+    entry_hash,
+    ts,
+    params.task_id,
+  );
 
   return {
     id: Number(info.lastInsertRowid),

@@ -17,14 +17,19 @@ function verifyWorktree(primary: string, worktree: string) {
     throw new Error("Worktree belongs to a different repository: " + worktree);
 }
 
-export function resolveTaskCheckout(workbenchRoot: string, attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">, allowAbsent = false) {
+export function resolveTaskCheckout(
+  workbenchRoot: string,
+  attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">,
+  allowAbsent = false,
+) {
   const hasWorktree = attachment.worktree && existsSync(attachment.worktree);
   let dir = hasWorktree ? attachment.worktree! : join(workbenchRoot, attachment.repo);
   if (attachment.worktree && !hasWorktree && !existsSync(join(dir, ".git"))) {
     throw new Error("Cannot locate the attached Git repository " + attachment.repo);
   }
   const primary = join(workbenchRoot, attachment.repo);
-  if (allowAbsent && !attachment.worktree && !existsSync(primary)) return { dir, registered: false, missingWorktree: false };
+  if (allowAbsent && !attachment.worktree && !existsSync(primary))
+    return { dir, registered: false, missingWorktree: false };
   verifyRoot(primary);
   if (hasWorktree) verifyWorktree(primary, dir);
   const registry = primary;
@@ -55,18 +60,21 @@ export function resolveTaskCheckout(workbenchRoot: string, attachment: Pick<Task
   return { dir, registered: found, missingWorktree: !found && existsSync(join(registry, ".git")) };
 }
 
-export function currentTaskCheckout(root: string, attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">) {
-  const {repo, branch} = attachment;
-  const {dir, registered} = resolveTaskCheckout(root, attachment);
+export function currentTaskCheckout(
+  root: string,
+  attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">,
+) {
+  const { repo, branch } = attachment;
+  const { dir, registered } = resolveTaskCheckout(root, attachment);
   const missingCheckout = "Missing or changed attached checkout for " + repo + ":" + branch;
-  if (!registered) throw Error(missingCheckout);
+  if (!registered) throw new Error(missingCheckout);
   const ref = "refs/heads/" + branch;
   const identity = runGit(dir, ["symbolic-ref", "--quiet", "HEAD"]);
   const revision = runGit(dir, ["rev-parse", "HEAD", ref]);
   const [head, branchHead] = revision.stdout.trim().split("\n");
   if (identity.code || identity.stdout.trim() !== ref || revision.code || !isOid(head) || head !== branchHead)
-    throw Error(missingCheckout);
-  return {repo, branch, dir, head};
+    throw new Error(missingCheckout);
+  return { repo, branch, dir, head };
 }
 
 export function prRemoteRefs(dir: string, branch: string): string[] {
@@ -77,6 +85,12 @@ export function prRemoteRefs(dir: string, branch: string): string[] {
 
 export function reachableFromRefs(dir: string, sha: string, refs: string[]): boolean {
   if (!refs.length || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha)) return false;
-  const result = runGit(dir, ["for-each-ref", "--format=%(refname)", "--contains", sha + "^{commit}", ...refs]);
-  return result.code === 0 && result.stdout.split(/\r?\n/).some(ref => refs.includes(ref));
+  const result = runGit(dir, [
+    "for-each-ref",
+    "--format=%(refname)",
+    "--contains",
+    sha + "^{commit}",
+    ...refs,
+  ]);
+  return result.code === 0 && result.stdout.split(/\r?\n/).some((ref) => refs.includes(ref));
 }

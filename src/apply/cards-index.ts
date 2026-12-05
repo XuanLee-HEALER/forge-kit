@@ -53,7 +53,9 @@ function linkedPaths(lines: string[]): string[] {
   const links = /(?<![\\!])\[([^\]\n]+)\](?:(\()|\[([^\]\n]*)\])?/g;
   for (const match of text.matchAll(links)) {
     const inline = match[2] === "(";
-    const target = inline ? text.slice(match.index + match[0].length) : references.get(refKey(match[3] || match[1]));
+    const target = inline
+      ? text.slice(match.index + match[0].length)
+      : references.get(refKey(match[3] || match[1]));
     if (target === undefined) continue;
     const raw = target.trimStart();
     const parsed = linkTarget.exec(raw);
@@ -72,12 +74,12 @@ function indexTarget(root: string, card: string, link: string): string | null {
   if (!raw) return null;
   const decoded = decodeURIComponent(raw.replace(/\\([() ])/g, "$1"));
   if (isAbsolute(decoded) || /^[\w+.-]+:/.test(decoded) || /[\\\p{Cc}]/u.test(decoded))
-    throw Error("Unsafe Domain Index link");
+    throw new Error("Unsafe Domain Index link");
   const components = dirname(card).split("/");
   for (const segment of decoded.split("/")) {
     if (!segment || segment === ".") continue;
     if (segment === "..") {
-      if (!components.length) throw Error("Domain Index link escapes the workbench");
+      if (!components.length) throw new Error("Domain Index link escapes the workbench");
       components.pop();
     } else {
       components.push(segment);
@@ -95,10 +97,18 @@ export function inspectIndexLinks(root: string, card: string, lines: string[]) {
       if (target === null) continue;
       const stat = lstatSync(localPath(root, target), { throwIfNoEntry: false });
       if (!stat) issues.push({ level: "warn", message: card + ": broken Domain Index link to " + target });
-      else if (!stat.isFile()) throw Error("Domain Index link target is not a regular file");
+      else if (!stat.isFile()) throw new Error("Domain Index link target is not a regular file");
     } catch (error) {
-      issues.push({ level: "error", message: card + ": invalid Domain Index link " + JSON.stringify(link) +
-        " (" + (error instanceof Error ? error.message : String(error)) + ")" });
+      issues.push({
+        level: "error",
+        message:
+          card +
+          ": invalid Domain Index link " +
+          JSON.stringify(link) +
+          " (" +
+          (error instanceof Error ? error.message : String(error)) +
+          ")",
+      });
     }
   }
   return issues;

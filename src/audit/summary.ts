@@ -8,7 +8,9 @@ import { roles, stages, sumUsage, tokenFields, usageBuckets, type Usage } from "
 function activeDuration(intervals: [number, number][]) {
   let end = -Infinity;
   let duration = 0;
-  const valid = intervals.filter(([start, finish]) => Number.isFinite(start) && Number.isFinite(finish) && finish >= start);
+  const valid = intervals.filter(
+    ([start, finish]) => Number.isFinite(start) && Number.isFinite(finish) && finish >= start,
+  );
   for (const [start, finish] of valid.sort(([startA], [startB]) => startA - startB)) {
     duration += Math.max(0, finish - Math.max(start, end));
     end = Math.max(end, finish);
@@ -22,12 +24,14 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
   const rollout = readRollouts(evidence, captured, includeTrace);
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
-  const values = increments.map(increment => increment.usage);
-  const roleKeys = increments.map(increment => roles.find(role => role === increment.role) ?? "other");
+  const values = increments.map((increment) => increment.usage);
+  const roleKeys = increments.map((increment) => roles.find((role) => role === increment.role) ?? "other");
   const stageKeys = increments.map(({ ts, from_ts }) => classify(ts, from_ts));
-  const modelKeys = increments.map(({ model }) => model && model === redactAuditText(model) ? model : "");
+  const modelKeys = increments.map(({ model }) => (model && model === redactAuditText(model) ? model : ""));
   const modelNames = [...new Set(modelKeys)].sort();
-  const usageMissing = tokenFields.filter(field => !values.length || values.some(value => value[field] === null));
+  const usageMissing = tokenFields.filter(
+    (field) => !values.length || values.some((value) => value[field] === null),
+  );
   const active = activeDuration(rollout.intervals);
   const wall = time(task.closed_at ?? captured) - time(task.created_at);
   const warnings = [...evidence.warnings, ...rollout.warnings];
@@ -49,17 +53,24 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     wall_clock_ms: Number.isFinite(wall) && wall >= 0 ? wall : null,
     active_ms: active,
     archive_status: (!rollout.sessions.length ? "no_rollout" : warnings.length ? "partial" : "complete") as
-      "no_rollout" | "partial" | "complete",
+      | "no_rollout"
+      | "partial"
+      | "complete",
     warnings: [...new Set(warnings.map(redactAuditText))],
     shared_session: rollout.shared,
     overlapping_tasks: rollout.overlapping,
     // Retain only accounting fields. A task sharing this root may be archived later.
     usage_entries: increments.map((inc, i) => ({
       key: usageIdentityKey(inc.session_id, inc.identity),
-      session_id: inc.session_id, ts: inc.ts, role: roleKeys[i], stage: stageKeys[i], model: modelKeys[i], usage: inc.usage,
+      session_id: inc.session_id,
+      ts: inc.ts,
+      role: roleKeys[i],
+      stage: stageKeys[i],
+      model: modelKeys[i],
+      usage: inc.usage,
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
-    sessions: rollout.sessions.map(item => ({
+    sessions: rollout.sessions.map((item) => ({
       session_id: redactAuditText(item.session_id),
       role: item.role === null ? null : redactAuditText(item.role),
       model: item.model === null ? null : redactAuditText(item.model),
@@ -71,12 +82,18 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     })),
     usage: sumUsage(values),
     usage_missing: usageMissing,
-    billing_usage_incomplete: !values.length ||
-      values.some(usage => usage.uncached_input_tokens === null || usage.cached_input_tokens === null || usage.output_tokens === null) ||
+    billing_usage_incomplete:
+      !values.length ||
+      values.some(
+        (usage) =>
+          usage.uncached_input_tokens === null ||
+          usage.cached_input_tokens === null ||
+          usage.output_tokens === null,
+      ) ||
       rollout.usage_incomplete,
-    by_role: usageBuckets(roles, values, index => roleKeys[index]),
-    by_stage: usageBuckets(stages, values, index => stageKeys[index]),
-    by_model: usageBuckets(modelNames, values, index => modelKeys[index]),
+    by_role: usageBuckets(roles, values, (index) => roleKeys[index]),
+    by_stage: usageBuckets(stages, values, (index) => stageKeys[index]),
+    by_model: usageBuckets(modelNames, values, (index) => modelKeys[index]),
     rework: evidence.rework,
   };
   return { summary, trace: rollout.trace };
@@ -86,29 +103,74 @@ export type Summary = ReturnType<typeof buildAudit>["summary"];
 export type Rework = Summary["rework"];
 
 function cell(value: string | number | null) {
-  return String(value ?? "—").replace(/[\r\n]/g, " ").replace(/\|/g, "\\|");
+  return String(value ?? "—")
+    .replace(/[\r\n]/g, " ")
+    .replace(/\|/g, "\\|");
 }
 
 export function summaryMarkdown(summary: Summary) {
-  const { usage_entries, overlapping_tasks, shared_session, baseline_waivers, task_id, usage, by_role, by_stage, by_model, sessions, rework, warnings, usage_missing, billing_usage_incomplete, ...metadata } = summary;
+  const {
+    usage_entries,
+    overlapping_tasks,
+    shared_session,
+    baseline_waivers,
+    task_id,
+    usage,
+    by_role,
+    by_stage,
+    by_model,
+    sessions,
+    rework,
+    warnings,
+    usage_missing,
+    billing_usage_incomplete,
+    ...metadata
+  } = summary;
   const columns = [...tokenFields, "cache_hit_rate"] as const;
-  const header = (fields: readonly string[]) => ["| " + fields.join(" | ") + " |", "| " + fields.map(() => "---").join(" | ") + " |"];
+  const header = (fields: readonly string[]) => [
+    "| " + fields.join(" | ") + " |",
+    "| " + fields.map(() => "---").join(" | ") + " |",
+  ];
   const row = (fields: (string | number | null)[]) => "| " + fields.map(cell).join(" | ") + " |";
-  const usageRow = (value: Usage) => columns.map(field => value[field]);
+  const usageRow = (value: Usage) => columns.map((field) => value[field]);
   const result = [
-    "# Audit " + cell(task_id), "",
-    ...header(["Field", "Value"]), row(["shared_session", String(shared_session)]), row(["overlapping_tasks", overlapping_tasks.join(", ")]), ...Object.entries(metadata).map(([key, value]) => row([key, value])), "",
-    "## Token usage", "",
-    ...header(["Group", ...columns]), row(["Total", ...usageRow(usage)]),
+    "# Audit " + cell(task_id),
+    "",
+    ...header(["Field", "Value"]),
+    row(["shared_session", String(shared_session)]),
+    row(["overlapping_tasks", overlapping_tasks.join(", ")]),
+    ...Object.entries(metadata).map(([key, value]) => row([key, value])),
+    "",
+    "## Token usage",
+    "",
+    ...header(["Group", ...columns]),
+    row(["Total", ...usageRow(usage)]),
     ...Object.entries(by_role).map(([key, value]) => row(["Role " + key, ...usageRow(value)])),
     ...Object.entries(by_stage).map(([key, value]) => row(["Stage " + key, ...usageRow(value)])),
-    ...Object.entries(by_model).map(([key, value]) => row(["Model " + (key || "—"), ...usageRow(value)])), "",
-    "## Sessions", "",
+    ...Object.entries(by_model).map(([key, value]) => row(["Model " + (key || "—"), ...usageRow(value)])),
+    "",
+    "## Sessions",
+    "",
     ...header(["ID", "Role", "Model", "Effort", "Started", "Ended", "Tool calls", ...columns]),
-    ...sessions.map(item => row([item.session_id, item.role, item.model, item.effort, item.started_at, item.ended_at, item.tool_calls, ...usageRow(item.usage)])), "",
-    "## Rework", "",
-    ...header(["Metric", "Count"]), ...Object.entries(rework).map(([key, value]) => row([key, value])), "",
+    ...sessions.map((item) =>
+      row([
+        item.session_id,
+        item.role,
+        item.model,
+        item.effort,
+        item.started_at,
+        item.ended_at,
+        item.tool_calls,
+        ...usageRow(item.usage),
+      ]),
+    ),
+    "",
+    "## Rework",
+    "",
+    ...header(["Metric", "Count"]),
+    ...Object.entries(rework).map(([key, value]) => row([key, value])),
+    "",
   ];
-  if (warnings.length) result.push("## Warnings", "", ...warnings.map(warning => "- " + cell(warning)), "");
+  if (warnings.length) result.push("## Warnings", "", ...warnings.map((warning) => "- " + cell(warning)), "");
   return result.join("\n");
 }

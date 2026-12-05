@@ -1,7 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { loadModelsConfig, loadWorkbenchConfig, parseTomlFile, reviewRoleModel, reviewRoles } from "../config";
+import {
+  loadModelsConfig,
+  loadWorkbenchConfig,
+  parseTomlFile,
+  reviewRoleModel,
+  reviewRoles,
+} from "../config";
 import { ensurePrivateIgnored } from "../shared/audit-ignore";
 import { runGit } from "../git";
 import { localPath, readRequired, resolveInstance } from "../instance";
@@ -31,23 +37,26 @@ export function renderTemplate(content: string, vars: Record<string, string>): s
 }
 
 function loadBundles(kitRoot: string, names: string[]): Map<string, Buffer> {
-  const readBundles = (dist: string) => new Map(names.map(name => [name, readRequired(localPath(dist, name))]));
+  const readBundles = (dist: string) =>
+    new Map(names.map((name) => [name, readRequired(localPath(dist, name))]));
   // A checkout can have stale dist files. Build current sources without modifying the checkout.
   if (!existsSync(join(kitRoot, "src/bin/cli.ts"))) return readBundles(join(kitRoot, "dist"));
   const dist = mkdtempSync(join(tmpdir(), "forge-bundle-"));
   try {
-    const result = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], {cwd: kitRoot});
-    if (result.exitCode !== 0) throw Error("Cannot build current forge entry: " + result.stderr.toString());
+    const result = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], { cwd: kitRoot });
+    if (result.exitCode !== 0)
+      throw new Error("Cannot build current forge entry: " + result.stderr.toString());
     return readBundles(dist);
   } finally {
-    rmSync(dist, {recursive: true, force: true});
+    rmSync(dist, { recursive: true, force: true });
   }
 }
 
 function mayAlias(names: string[]) {
   // Let the target filesystem decide how non-ASCII names are folded or normalized.
-  if (names.some(name => /[^\x00-\x7f]/.test(name))) return true;
-  const leaves = new Set<string>(), parents = new Set<string>();
+  if (names.some((name) => /[^\x00-\x7f]/.test(name))) return true;
+  const leaves = new Set<string>(),
+    parents = new Set<string>();
   for (const name of names) {
     const folded = name.toLowerCase();
     if (leaves.has(folded) || parents.has(folded)) return true;
@@ -74,7 +83,9 @@ function checkPrependProjection(root: string, id: string, directory: string, nam
         writeFileSync(dest, "", { flag: "wx" });
       } catch (error) {
         if (["EEXIST", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
-          throw Error(`Skill "${id}" resource collision at ${name}: paths alias on the installation volume`);
+          throw new Error(
+            `Skill "${id}" resource collision at ${name}: paths alias on the installation volume`,
+          );
         throw error;
       }
     }
@@ -93,10 +104,8 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
     vars[prefix + "_MODEL"] = JSON.stringify(tier.model).slice(1, -1);
     vars[prefix + "_EFFORT"] = tier.effort;
   }
-  for (const [key, tier] of Object.entries(models.tiers))
-    modelVars(key.toUpperCase(), tier);
-  for (const role of reviewRoles)
-    modelVars("REVIEW_" + role.toUpperCase(), reviewRoleModel(models, role));
+  for (const [key, tier] of Object.entries(models.tiers)) modelVars(key.toUpperCase(), tier);
+  for (const role of reviewRoles) modelVars("REVIEW_" + role.toUpperCase(), reviewRoleModel(models, role));
   const assets = new Map<string, Asset>();
   function put(path: string, bytes: string | Buffer, mode = 0o644) {
     assets.set(path, { bytes: Buffer.from(bytes), mode });
@@ -110,14 +119,16 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
     put(rel, renderTemplate(readRequired(localPath(kitRoot, "core/" + rel)).toString(), vars));
   for (const [id, plan] of effective.skillPlans) {
     const directory = dirname(skillDocument(id));
-    if (plan.customization?.mode === "prepend") checkPrependProjection(root, id, directory, [...plan.files.keys()]);
+    if (plan.customization?.mode === "prepend")
+      checkPrependProjection(root, id, directory, [...plan.files.keys()]);
     for (const [rel, file] of plan.files) assets.set(join(directory, rel), file);
   }
   if ((assets.get("AGENTS.md")?.bytes.length ?? 0) >= 8000)
-    throw Error(
+    throw new Error(
       "Rendered AGENTS.md must be under 8000 bytes; shorten the workbench name or core instructions",
     );
-  for (const [name, bytes] of loadBundles(kitRoot, manifest.managed.bin_bundles)) put(".workbench/bin/" + name, bytes);
+  for (const [name, bytes] of loadBundles(kitRoot, manifest.managed.bin_bundles))
+    put(".workbench/bin/" + name, bytes);
   for (const b of manifest.managed.bin_wrappers) put(".workbench/bin/" + b, wrapper(b), 0o755);
   const skill_overrides: NonNullable<InstallLock["skill_overrides"]> = {};
   const skill_customizations: NonNullable<InstallLock["skill_customizations"]> = {};

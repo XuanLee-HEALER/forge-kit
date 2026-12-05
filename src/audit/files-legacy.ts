@@ -1,9 +1,23 @@
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { ledgerDbPath, type EventRecord, type LedgerReader, type TaskRecord, type TaskRepoRecord } from "../ledger/types";
+import {
+  ledgerDbPath,
+  type EventRecord,
+  type LedgerReader,
+  type TaskRecord,
+  type TaskRepoRecord,
+} from "../ledger/types";
 import { redactAuditText, sensitiveKey } from "../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
-import { auditChild, auditDirectory, auditFile, auditStat, requireAuditTask, tempPrefix, writePrivateFile } from "./files-path";
+import {
+  auditChild,
+  auditDirectory,
+  auditFile,
+  auditStat,
+  requireAuditTask,
+  tempPrefix,
+  writePrivateFile,
+} from "./files-path";
 
 import { tokenFields } from "./usage";
 
@@ -22,7 +36,7 @@ function safePayload(raw: string): string {
         return safe;
       }
       if (Array.isArray(value)) {
-        if (!value.every(arg => typeof arg === "string")) return value.map(clean);
+        if (!value.every((arg) => typeof arg === "string")) return value.map(clean);
         const safe = redactAuditArguments(value);
         changed ||= safe.some((arg, i) => arg !== value[i]);
         return safe;
@@ -76,25 +90,23 @@ export function legacyArchiveText(task: TaskRecord, repos: TaskRepoRecord[], eve
   return lines.join("\n") + "\n";
 }
 
-export function prepareLegacyArchive(
-  ledger: ArchiveLedger, task: string, ts: string, content: string,
-) {
+export function prepareLegacyArchive(ledger: ArchiveLedger, task: string, ts: string, content: string) {
   requireAuditTask(task);
   const month = ts.slice(0, 7);
-  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) throw Error("Invalid legacy archive month");
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) throw new Error("Invalid legacy archive month");
   const dbDir = dirname(ledger.dbPath ?? ledgerDbPath(ledger.workbenchRoot));
   const segments = relative(resolve(ledger.workbenchRoot), resolve(dbDir)).split(/[\\/]/).filter(Boolean);
-  if (segments[0] === "..") throw Error("Legacy archive is outside the workbench");
+  if (segments[0] === "..") throw new Error("Legacy archive is outside the workbench");
   const directory = (create: boolean) => {
     let path = auditDirectory(resolve(ledger.workbenchRoot), false);
     for (const segment of [...segments, "archive", month]) {
       path = path && auditDirectory(auditChild(path, segment), false, create);
     }
-    if (!path) throw Error("Legacy archive directory is unavailable");
+    if (!path) throw new Error("Legacy archive directory is unavailable");
     return path;
   };
   const dir = directory(true);
-  if (!(auditStat(dir)!.mode & 0o200)) throw Error("Legacy archive directory is not writable");
+  if (!(auditStat(dir)!.mode & 0o200)) throw new Error("Legacy archive directory is not writable");
   const file = task + ".md";
   const archivePath = auditChild(dir, file);
   auditFile(archivePath, false);
@@ -123,9 +135,11 @@ export function prepareLegacyArchive(
 export function exportArchive(ledger: ArchiveLedger, taskId: string, closedTs?: string): string {
   requireAuditTask(taskId);
   const task = ledger.getTask(taskId);
-  if (!task) throw Error("Task not found");
+  if (!task) throw new Error("Task not found");
   const draft = prepareLegacyArchive(
-    ledger, taskId, closedTs ?? task.closed_at ?? task.updated_at,
+    ledger,
+    taskId,
+    closedTs ?? task.closed_at ?? task.updated_at,
     legacyArchiveText(task, ledger.getTaskRepos(taskId), ledger.getTaskEvents(taskId)),
   );
   try {

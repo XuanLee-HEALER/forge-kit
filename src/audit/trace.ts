@@ -18,7 +18,7 @@ export type TraceEntry = {
 function content(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return null;
-  const parts = value.flatMap(item => {
+  const parts = value.flatMap((item) => {
     const entry = object(item);
     const type = string(entry.type);
     if (typeof item === "string") return [item];
@@ -29,12 +29,16 @@ function content(value: unknown): string | null {
 }
 
 function removeTemplates(text: string) {
-  return text.replace(/<(environment_context|system-reminder|developer_instructions|INSTRUCTIONS|user_shell_command)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi, "");
+  return text.replace(
+    /<(environment_context|system-reminder|developer_instructions|INSTRUCTIONS|user_shell_command)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi,
+    "",
+  );
 }
 
 function removeToolBodies(text: string) {
   return removeTemplates(text).replace(
-    /<(developer|system|file_?contents?|file_body)(?:\s[^>]*)?>[\s\S]*?(?:<\/\1>|$)/gi, "",
+    /<(developer|system|file_?contents?|file_body)(?:\s[^>]*)?>[\s\S]*?(?:<\/\1>|$)/gi,
+    "",
   );
 }
 
@@ -45,19 +49,26 @@ function toolParameters(value: unknown, key = "", depth = 0): unknown {
   if (bodyKey.test(key) || depth >= 8) return "[omitted]";
   if (typeof value === "string") {
     if (depth < 7 && /^\s*[\[{]/.test(value)) {
-      try { return toolParameters(JSON.parse(value), key, depth + 1); }
-      catch { /* An ordinary string can start with a bracket. */ }
+      try {
+        return toolParameters(JSON.parse(value), key, depth + 1);
+      } catch {
+        /* An ordinary string can start with a bracket. */
+      }
     }
     if (/\*\*\* Begin Patch|^diff --git |<<-?\s*['"]?[A-Za-z_]/m.test(value)) return "[file content omitted]";
     return redactAuditText(redactAuditRuntimeCommand(removeToolBodies(value)));
   }
   if (Array.isArray(value)) {
-    const entries = value.every(entry => typeof entry === "string") ? redactAuditArguments(value) : value;
-    return entries.map(entry => toolParameters(entry, key, depth + 1));
+    const entries = value.every((entry) => typeof entry === "string") ? redactAuditArguments(value) : value;
+    return entries.map((entry) => toolParameters(entry, key, depth + 1));
   }
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([field, entry]) =>
-      [redactAuditText(field), toolParameters(entry, field, depth + 1)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([field, entry]) => [
+        redactAuditText(field),
+        toolParameters(entry, field, depth + 1),
+      ]),
+    );
   }
   return value;
 }
@@ -98,11 +109,18 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
   for (const [index, record] of records.entries()) {
     const { type, payload, ts } = record;
     const kind = string(payload.type);
-    if (type === "turn_context" || (type === "event_msg" && ["task_started", "turn_started"].includes(kind ?? "")))
+    if (
+      type === "turn_context" ||
+      (type === "event_msg" && ["task_started", "turn_started"].includes(kind ?? ""))
+    )
       latestTurn = turnId(payload) ?? latestTurn;
     const turn = turnId(payload) ?? latestTurn;
     const id = string(payload.id);
-    if (type === "event_msg" && ["task_complete", "task_completed", "turn_completed"].includes(kind ?? "") && turn) {
+    if (
+      type === "event_msg" &&
+      ["task_complete", "task_completed", "turn_completed"].includes(kind ?? "") &&
+      turn
+    ) {
       const end = content(payload.last_agent_message);
       if (end !== null) {
         messages.set(index, { ts, role: "assistant", id: null, turn, text: end, mirror: true });
@@ -117,15 +135,34 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
     }
     if (type === "event_msg" && ["user_message", "agent_message"].includes(kind ?? "")) {
       const text = content(payload.message ?? payload.content ?? payload.text);
-      if (text !== null && (kind === "user_message" || ["final_answer", "final"].includes(string(payload.phase) ?? "")))
-        messages.set(index, { ts, role: kind === "user_message" ? "user" : "assistant", id, turn, text, mirror: true });
+      if (
+        text !== null &&
+        (kind === "user_message" || ["final_answer", "final"].includes(string(payload.phase) ?? ""))
+      )
+        messages.set(index, {
+          ts,
+          role: kind === "user_message" ? "user" : "assistant",
+          id,
+          turn,
+          text,
+          mirror: true,
+        });
     }
     if (type === "event_msg" && kind === "item_completed") {
       const item = object(payload.item);
       const text = content(item.content);
-      if (text !== null && (item.type === "UserMessage" || (item.type === "AgentMessage" && item.phase === "final_answer")))
-        messages.set(index, { ts, role: item.type === "UserMessage" ? "user" : "assistant",
-          id: string(item.id), turn, text, mirror: true });
+      if (
+        text !== null &&
+        (item.type === "UserMessage" || (item.type === "AgentMessage" && item.phase === "final_answer"))
+      )
+        messages.set(index, {
+          ts,
+          role: item.type === "UserMessage" ? "user" : "assistant",
+          id: string(item.id),
+          turn,
+          text,
+          mirror: true,
+        });
     }
     const toolType = toolKind(record);
     if (toolType === "function_call" || toolType === "custom_tool_call") {
@@ -135,8 +172,15 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
       const raw = payload.arguments ?? payload.input;
       const parameters = toolParameters(raw);
       calls.set(callId, { name, namespace: string(payload.namespace), parameters: raw });
-      entries.set(index, { ts, session_id, role, kind: "tool_call", tool: redactAuditText(name),
-        call_id: redactAuditText(callId), parameters });
+      entries.set(index, {
+        ts,
+        session_id,
+        role,
+        kind: "tool_call",
+        tool: redactAuditText(name),
+        call_id: redactAuditText(callId),
+        parameters,
+      });
     }
     if (toolType === "function_call_output" || toolType === "custom_tool_call_output") {
       const outputId = id ?? string(payload.call_id);
@@ -149,7 +193,8 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
   const primary = new Set<string>();
   const ids = new Set<string>();
   const emittedMirrors = new Set<string>();
-  const messageKey = (message: Message) => JSON.stringify([message.role, message.turn, removeTemplates(message.text)]);
+  const messageKey = (message: Message) =>
+    JSON.stringify([message.role, message.turn, removeTemplates(message.text)]);
   for (const message of messages.values()) if (!message.mirror) primary.add(messageKey(message));
   for (const [index, message] of messages) {
     const text = redactAuditText(redactAuditRuntimeCommand(removeTemplates(message.text)));
@@ -158,16 +203,30 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
     if (message.mirror && (primary.has(key) || emittedMirrors.has(key))) continue;
     if (message.mirror) emittedMirrors.add(key);
     if (message.id) ids.add(message.id);
-    entries.set(index, { ts: message.ts, session_id, role,
-      kind: message.role === "user" ? "user_message" : "assistant_final", text });
+    entries.set(index, {
+      ts: message.ts,
+      session_id,
+      role,
+      kind: message.role === "user" ? "user_message" : "assistant_final",
+      text,
+    });
   }
   for (const output of outputs) {
     const call = calls.get(output.id);
     const name = call?.name ?? "unknown";
-    entries.set(output.index, { ts: output.ts, session_id, role, kind: "tool_output", tool: redactAuditText(name),
+    entries.set(output.index, {
+      ts: output.ts,
+      session_id,
+      role,
+      kind: "tool_output",
+      tool: redactAuditText(name),
       ...(output.id ? { call_id: redactAuditText(output.id) } : {}),
-      output_summary: call && name !== "unknown"
-        ? summarizeOutput(call, output.value) : "Unmatched tool output" });
+      output_summary:
+        call && name !== "unknown" ? summarizeOutput(call, output.value) : "Unmatched tool output",
+    });
   }
-  return { tool_calls: calls.size, trace: [...entries.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry) };
+  return {
+    tool_calls: calls.size,
+    trace: [...entries.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry),
+  };
 }

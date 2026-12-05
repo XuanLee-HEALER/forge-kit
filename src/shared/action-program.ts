@@ -9,7 +9,9 @@ export function interpreterScript(argv: string[]): string | undefined {
     if (args[0] === "--bun") args = args.slice(1);
     if (args[0] === "run") args = args.slice(1);
     const entry = args[0];
-    return entry && !entry.startsWith("-") && (/\.[cm]?[jt]sx?$/.test(entry) || entry.includes("/")) ? entry : undefined;
+    return entry && !entry.startsWith("-") && (/\.[cm]?[jt]sx?$/.test(entry) || entry.includes("/"))
+      ? entry
+      : undefined;
   }
   if (["sh", "bash", "dash", "zsh"].includes(program)) {
     while (args[0] && /^-[euxv]+$/.test(args[0])) args = args.slice(1);

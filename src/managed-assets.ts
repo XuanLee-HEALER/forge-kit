@@ -39,7 +39,7 @@ exec "$BUN" "$DIR/${name === "forge" ? "cli" : name}.js" "$@"
 }
 function managedPath(root: string, path: string) {
   if (path.split("/").some((part) => !part || part === "." || part === ".."))
-    throw Error("Invalid managed path: " + path);
+    throw new Error("Invalid managed path: " + path);
   if (
     path !== "AGENTS.md" &&
     path !== ".workbench/kit-lock.json" &&
@@ -47,7 +47,7 @@ function managedPath(root: string, path: string) {
     !/^\.agents\/skills\/[\w-]+(?:\/(?:[\w. ()-]|[^\x00-\x7f\p{C}])+)*$/u.test(path) &&
     !/^\.workbench\/bin\/[\w.-]+$/.test(path)
   )
-    throw Error("Unexpected managed path: " + path);
+    throw new Error("Unexpected managed path: " + path);
   // Inspect the leaf itself so ownership checks never follow a symlink.
   return join(localPath(root, dirname(path)), basename(path));
 }
@@ -62,22 +62,34 @@ type Operation = { path: string; before: string | null; after: string | null; mo
 const journalRel = ".workbench/sync-journal";
 export function checkMigration(root: string) {
   if (existsSync(localPath(root, journalRel)))
-    throw Error("An interrupted migration is pending. From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(root));
+    throw new Error(
+      "An interrupted migration is pending. From the forge-kit release directory, run ./bin/forge sync " +
+        Bun.$.escape(root),
+    );
 }
 
 function readOperations(journal: string): Operation[] {
   const ops = JSON.parse(readRequired(localPath(journal, "operations.json")).toString()) as Operation[];
   if (!Array.isArray(ops) || ops.at(-1)?.path !== ".workbench/kit-lock.json")
-    throw Error("Invalid migration journal: " + journal);
+    throw new Error("Invalid migration journal: " + journal);
   return ops;
 }
 
 function assertSupportedLock(lock: InstallLock) {
   if (/^0\.4\./.test(lock?.kit_version))
-    throw Error("Direct upgrade from forge-kit " + lock.kit_version + " is unsupported. Migrate this workbench manually before running sync.");
-  if (!lock?.kit_version || lock.kit_name !== "forge-kit" || !lock.managed_files ||
-      typeof lock.managed_files !== "object" || Array.isArray(lock.managed_files))
-    throw Error("Unsupported or invalid .workbench/kit-lock.json; restore the recorded release metadata");
+    throw new Error(
+      "Direct upgrade from forge-kit " +
+        lock.kit_version +
+        " is unsupported. Migrate this workbench manually before running sync.",
+    );
+  if (
+    !lock?.kit_version ||
+    lock.kit_name !== "forge-kit" ||
+    !lock.managed_files ||
+    typeof lock.managed_files !== "object" ||
+    Array.isArray(lock.managed_files)
+  )
+    throw new Error("Unsupported or invalid .workbench/kit-lock.json; restore the recorded release metadata");
 }
 
 export function missingLockRecovery(root: string, path: string): string {
@@ -97,7 +109,7 @@ export function checkInstallSource(root: string, command: "init" | "sync", inspe
   }
   const journal = localPath(root, journalRel);
   if (!existsSync(journal)) {
-    if (!current && command === "sync") throw Error(missingLockRecovery(root, path));
+    if (!current && command === "sync") throw new Error(missingLockRecovery(root, path));
     return;
   }
 
@@ -116,9 +128,17 @@ export function checkInstallSource(root: string, command: "init" | "sync", inspe
 
 function stagedBytes(src: string, dest: string, digest: string | null) {
   if (!existsSync(src))
-    throw Error("Missing staged file " + src + " for " + dest + "; restore the staged bytes with SHA-256 " + digest + " and retry sync");
+    throw new Error(
+      "Missing staged file " +
+        src +
+        " for " +
+        dest +
+        "; restore the staged bytes with SHA-256 " +
+        digest +
+        " and retry sync",
+    );
   const bytes = readRequired(src);
-  if (hash(bytes) !== digest) throw Error("Damaged staged file for " + dest);
+  if (hash(bytes) !== digest) throw new Error("Damaged staged file for " + dest);
   return bytes;
 }
 
@@ -131,13 +151,21 @@ export function recoverInstall(root: string) {
       current = state(dest);
     if (current === op.after && (current === null || (lstatSync(dest).mode & 0o777) === op.mode)) continue;
     if (current !== op.before) {
-      const recovery = ["Migration conflict at " + dest + ". Preserve any conflicting path by moving it aside."];
+      const recovery = [
+        "Migration conflict at " + dest + ". Preserve any conflicting path by moving it aside.",
+      ];
       if (op.before?.startsWith("link:"))
-        recovery.push("Restore the symlink at " + dest + " with its original target " + JSON.stringify(op.before.slice(5)) + ".");
+        recovery.push(
+          "Restore the symlink at " +
+            dest +
+            " with its original target " +
+            JSON.stringify(op.before.slice(5)) +
+            ".",
+        );
       else if (op.before !== null)
         recovery.push("Copy the saved file " + join(journal, i + ".old") + " back to " + dest + ".");
       recovery.push("From the forge-kit release directory, retry ./bin/forge sync " + Bun.$.escape(root));
-      throw Error(recovery.join(" "));
+      throw new Error(recovery.join(" "));
     }
     if (op.after === null) {
       rmSync(dest);
@@ -194,7 +222,8 @@ export function installAssets(
     const tracked = previouslyManaged && previousFiles[rel] === before;
     // A damaged lock can be repaired without modifying a file whose bytes and
     // mode already match the release. Unmanaged paths still require consent.
-    if (previouslyManaged && before === after && item && (lstatSync(dest).mode & 0o777) === item.mode) continue;
+    if (previouslyManaged && before === after && item && (lstatSync(dest).mode & 0o777) === item.mode)
+      continue;
     if (
       before !== null &&
       !tracked &&
@@ -204,7 +233,7 @@ export function installAssets(
         preserved.push(rel);
         continue;
       }
-      throw Error("Ownership conflict at " + dest + "; move the local copy aside and retry");
+      throw new Error("Ownership conflict at " + dest + "; move the local copy aside and retry");
     }
     if (before === after && (!item || (lstatSync(dest).mode & 0o777) === item.mode)) continue;
     ops.push({ path: rel, before, after, mode: item?.mode });

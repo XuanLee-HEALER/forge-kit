@@ -9,12 +9,22 @@ type ChangesOptions = Parameters<typeof readChangesGit>[1];
 export async function readLocalChanges(root: string, repo: ChangesRepo, options: ChangesOptions) {
   const { git, live_anchored, truncated, warnings } = readChangesGit(repo, options);
   const history = readChangesLedger(root, repo.repo, options.limit);
-  return { repo: repo.repo, git, ledger: history.ledger, live_anchored, truncated, warnings: [...warnings, ...history.warnings] };
+  return {
+    repo: repo.repo,
+    git,
+    ledger: history.ledger,
+    live_anchored,
+    truncated,
+    warnings: [...warnings, ...history.warnings],
+  };
 }
 
 export type LocalChanges = Awaited<ReturnType<typeof readLocalChanges>>;
 
-export function boundLocalChanges(local: LocalChanges, limits: { max_bytes: number; max_lines: number }): LocalChanges {
+export function boundLocalChanges(
+  local: LocalChanges,
+  limits: { max_bytes: number; max_lines: number },
+): LocalChanges {
   const { commits } = local.git;
   const { records } = local.ledger;
   const result: LocalChanges = {

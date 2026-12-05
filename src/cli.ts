@@ -1,6 +1,11 @@
 import { Command, CommanderError } from "commander";
 import { registerApplyCommands } from "./apply/cli";
-import { CliParseFailure, currentWorkbench, installStandardParseErrors, reportParseErrors } from "./cli-options";
+import {
+  CliParseFailure,
+  currentWorkbench,
+  installStandardParseErrors,
+  reportParseErrors,
+} from "./cli-options";
 import { registerToolCommands } from "./cli-tools";
 import { registerWorkbenchCommands } from "./cli-workbench";
 import { registerLedgerCommands } from "./ledger/commands";
@@ -36,9 +41,11 @@ function createProgram() {
     .argument("[rest...]")
     .action((unknown: string | undefined, _rest: string[], _options, command: Command) => {
       if (unknown === undefined) command.outputHelp();
-      else throw Error(`Unknown command: ${unknown}`);
+      else throw new Error(`Unknown command: ${unknown}`);
     })
-    .addHelpText("after", `
+    .addHelpText(
+      "after",
+      `
   forge init <dir> [--name <name>] [--git-org <org>] [--force]
   forge add-repo <repo-path> [--workbench <dir>] [--force]
   forge sync [<dir>]
@@ -58,7 +65,8 @@ function createProgram() {
   forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
   forge ledger waiver <create|list|revoke> [--help]
-  forge ledger readiness <task-id> [--repo <repo>] [--json]`);
+  forge ledger readiness <task-id> [--repo <repo>] [--json]`,
+    );
 
   registerWorkbenchCommands(program);
   registerApplyCommands(program);
@@ -73,7 +81,7 @@ function createProgram() {
   }
   reportParseErrors(program, (error, command) => {
     const unknown = command.args[0];
-    throw Error(unknown === undefined ? error.message : `Unknown command: ${unknown}`);
+    throw new Error(unknown === undefined ? error.message : `Unknown command: ${unknown}`);
   });
   installStandardParseErrors(program);
   return program;

@@ -8,7 +8,7 @@ import { formatDbCred } from "../src/dbcred";
 import { executorFixture } from "./helpers/executor";
 const f = executorFixture();
 test("credentials select the requested account, protect production aliases and warn on legacy entries", () => {
-  initWorkbench({targetDir:f.root});
+  initWorkbench({ targetDir: f.root });
   const ro = { user: "reader", password: "a@b" },
     rw = { user: "writer", password: "x:y" };
   writeFileSync(
@@ -22,13 +22,13 @@ test("credentials select the requested account, protect production aliases and w
       prodBad: { rw },
       prodOnly: { host: "live.db", rw, user: "legacy_writer" },
       analytics_prod: { host: "analytics.db", ro, rw },
-      archive_prod: {host:"archives.db:5432, backup.db:5433", ro, rw},
+      archive_prod: { host: "archives.db:5432, backup.db:5433", ro, rw },
       main_db: { host: "ANALYTICS.DB", ro, rw },
     }),
   );
   const hosts = collectProdDbHosts(f.root, loadWorkbenchConfig(f.root));
   expect(hosts).toContain("backup.db");
-  expect(checkProdDb("psql -h dev.db,backup.db:5433 -c \"UPDATE t SET a=1\"", hosts, f.repo)).not.toBeNull();
+  expect(checkProdDb('psql -h dev.db,backup.db:5433 -c "UPDATE t SET a=1"', hosts, f.repo)).not.toBeNull();
   expect(formatDbCred(f.root, "alias")).toBe("reader:a%40b");
   expect(formatDbCred(f.root, "production")).toBe("old:legacy");
   expect(doctorWorkbench(f.root).issues.some((i) => i.level === "warn" && i.check === "db-credentials")).toBe(
@@ -63,13 +63,24 @@ test("credentials select the requested account, protect production aliases and w
   update("APPROVED", future);
   expect(get("alias", ...args).stdout.length).toBe(0);
   expect(get("alias", ...args.slice(0, 3)).exitCode).toBe(1);
-  expect(f.cli("dbcred", ["alias", ...args], {FORGE_SESSION_ID:undefined, CODEX_SESSION_ID:"session"}).exitCode).toBe(1);
-  expect(f.cli("dbcred", ["alias", ...args], {FORGE_SESSION_ID:undefined, CODEX_SESSION_ID:undefined}).exitCode).toBe(1);
-  expect(f.cli("dbcred", ["alias", ...args], {FORGE_SESSION_ID:"", CODEX_SESSION_ID:"session"}).exitCode).toBe(1);
+  expect(
+    f.cli("dbcred", ["alias", ...args], { FORGE_SESSION_ID: undefined, CODEX_SESSION_ID: "session" })
+      .exitCode,
+  ).toBe(1);
+  expect(
+    f.cli("dbcred", ["alias", ...args], { FORGE_SESSION_ID: undefined, CODEX_SESSION_ID: undefined })
+      .exitCode,
+  ).toBe(1);
+  expect(
+    f.cli("dbcred", ["alias", ...args], { FORGE_SESSION_ID: "", CODEX_SESSION_ID: "session" }).exitCode,
+  ).toBe(1);
   expect(get("failover", "--rw").exitCode).toBe(1);
   expect(get("failover", ...args).exitCode).toBe(1);
-  f.ledger.createRunbook({runbook_id:"rb-both", title:"failover", actions:{sql_files:
-    ["live.db","standby.db"].map(host => ({host, path:sql, sha256:""}))}});
+  f.ledger.createRunbook({
+    runbook_id: "rb-both",
+    title: "failover",
+    actions: { sql_files: ["live.db", "standby.db"].map((host) => ({ host, path: sql, sha256: "" })) },
+  });
   update("APPROVED", future);
   expect(get("failover", "--rw", "--runbook", "rb-both").stdout.length).toBe(0);
   expect(get("alias", ...args.slice(0, -1), "other").exitCode).toBe(1);

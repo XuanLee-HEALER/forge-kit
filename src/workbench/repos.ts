@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { githubWorkflows } from "../apply/signals";
 import { inspectApplyPath } from "../apply/catalog";
@@ -14,8 +22,11 @@ function detectRepoCommands(repoDir: string): {
   workflowCount: number | undefined;
 } {
   const exists = (path: string) => {
-    try { return inspectApplyPath(repoDir, path).stat?.isFile() ?? false; }
-    catch { return false; }
+    try {
+      return inspectApplyPath(repoDir, path).stat?.isFile() ?? false;
+    } catch {
+      return false;
+    }
   };
   const stack: string[] = [];
   const commands: string[] = [];
@@ -54,7 +65,9 @@ function detectRepoCommands(repoDir: string): {
         new RegExp(`^${target}:`, "m").test(mk),
       );
       commands.push(...targets.map((target) => "\`make " + target + "\`"));
-    } catch { /* An unreadable makefile supplies no verified commands. */ }
+    } catch {
+      /* An unreadable makefile supplies no verified commands. */
+    }
   }
   const warnings: string[] = [];
   const workflows = githubWorkflows({ dir: repoDir, boundaries: [] }, warnings);
@@ -115,8 +128,8 @@ export function addRepo(opts: { repoPath: string; workbenchDir?: string; force?:
   checkMigration(root);
   const yamlPath = localPath(root, ".workbench/workbench.yaml");
   for (const file of [yamlPath, localPath(root, ".workbench/kit-lock.json")])
-    if (!statSync(file, {throwIfNoEntry: false})?.isFile())
-      throw Error("Not an initialized workbench: missing " + file + "; use forge init");
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error("Not an initialized workbench: missing " + file + "; use forge init");
   const rel = relative(root, absRepo);
   if (rel.startsWith("..") || rel.includes("/")) {
     throw new Error(
@@ -144,8 +157,9 @@ export function addRepo(opts: { repoPath: string; workbenchDir?: string; force?:
       "",
       "## CI 与分支约束",
       "",
-      info.workflowCount === undefined ? "- GitHub Actions 清单待核实。" :
-        `- GitHub Actions 有效 workflow 共 ${info.workflowCount} 个。运行 \`forge apply --json\` 查看路径。`,
+      info.workflowCount === undefined
+        ? "- GitHub Actions 清单待核实。"
+        : `- GitHub Actions 有效 workflow 共 ${info.workflowCount} 个。运行 \`forge apply --json\` 查看路径。`,
       "- 待核实长期分支、发布标签及必需检查。",
       "",
       "## 禁区与历史旧范式",

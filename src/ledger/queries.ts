@@ -15,9 +15,11 @@ export interface TaskReader extends LedgerReader {
 }
 
 export function handedOffOwner(ledger: Pick<LedgerReader, "db">, repo: string, branch: string) {
-  return ledger.db.query<TaskRecord,[string,string]>(
-    "SELECT t.* FROM tasks t JOIN task_repos tr USING(task_id) WHERE canonical_repo(tr.repo) = canonical_repo(?) AND tr.branch=? AND t.status='HANDED_OFF'"
-  ).get(repo,branch);
+  return ledger.db
+    .query<TaskRecord, [string, string]>(
+      "SELECT t.* FROM tasks t JOIN task_repos tr USING(task_id) WHERE canonical_repo(tr.repo) = canonical_repo(?) AND tr.branch=? AND t.status='HANDED_OFF'",
+    )
+    .get(repo, branch);
 }
 
 export function findOpenTasksByRepoBranch(db: Database, repo: string, branch: string): TaskRecord[] {
@@ -45,23 +47,22 @@ export function findOpenTasksByRepoCommits(db: Database, repo: string, shas: str
 }
 
 export function getTask(db: Database, task_id: string): TaskRecord | null {
-  return (
-    (db
-      .query("SELECT * FROM tasks WHERE task_id = ?")
-      .get(task_id) as TaskRecord | null) ?? null
-  );
+  return (db.query("SELECT * FROM tasks WHERE task_id = ?").get(task_id) as TaskRecord | null) ?? null;
 }
 
 export function getTaskRepos(ledger: LedgerReader, task_id: string): TaskRepoRecord[] {
-  const rows = ledger.db.query<TaskRepoRecord,[string]>("SELECT * FROM task_repos WHERE task_id=? ORDER BY attached_at,rowid").all(task_id);
-  const unique = new Map<string,TaskRepoRecord>();
+  const rows = ledger.db
+    .query<TaskRepoRecord, [string]>("SELECT * FROM task_repos WHERE task_id=? ORDER BY attached_at,rowid")
+    .all(task_id);
+  const unique = new Map<string, TaskRepoRecord>();
   for (const row of rows) {
-    row.repo = canonicalRepoPath(ledger.workbenchRoot,row.repo);
-    const key = JSON.stringify([row.repo,row.branch]), prior=unique.get(key);
-    if (!prior) unique.set(key,row);
+    row.repo = canonicalRepoPath(ledger.workbenchRoot, row.repo);
+    const key = JSON.stringify([row.repo, row.branch]),
+      prior = unique.get(key);
+    if (!prior) unique.set(key, row);
     else {
-      if(prior.base_sha && row.base_sha && prior.base_sha!==row.base_sha)
-        throw Error("Conflicting legacy attachment baselines for "+row.repo+":"+row.branch);
+      if (prior.base_sha && row.base_sha && prior.base_sha !== row.base_sha)
+        throw new Error("Conflicting legacy attachment baselines for " + row.repo + ":" + row.branch);
       prior.base_sha ??= row.base_sha;
       prior.head_sha = row.head_sha ?? prior.head_sha;
       prior.worktree = row.worktree ?? prior.worktree;
@@ -77,15 +78,11 @@ export function getTaskBlockers(db: Database, task_id: string): TaskBlockerRecor
 }
 
 export function getTaskEvents(db: Database, task_id: string): EventRecord[] {
-  return db
-    .query("SELECT * FROM events WHERE task_id = ? ORDER BY seq ASC")
-    .all(task_id) as EventRecord[];
+  return db.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq ASC").all(task_id) as EventRecord[];
 }
 
 export function listOpenTasks(db: Database): TaskRecord[] {
-  return db
-    .query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY updated_at DESC")
-    .all() as TaskRecord[];
+  return db.query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY updated_at DESC").all() as TaskRecord[];
 }
 
 export interface QueryParams {
@@ -163,16 +160,10 @@ export function formatCompactContext(ledger: TaskReader, maxTasks = 8): string {
   for (const t of open) {
     const repos = ledger.getTaskRepos(t.task_id);
     const repoDesc =
-      repos
-        .map(
-          (r) =>
-            `${r.repo}:${r.branch}${r.head_sha ? `@${r.head_sha.slice(0, 7)}` : ""}`,
-        )
-        .join(", ") || "no-repo";
+      repos.map((r) => `${r.repo}:${r.branch}${r.head_sha ? `@${r.head_sha.slice(0, 7)}` : ""}`).join(", ") ||
+      "no-repo";
 
-    const openBlockers = ledger.getTaskBlockers(t.task_id).filter(
-      (b) => b.status === "OPEN",
-    );
+    const openBlockers = ledger.getTaskBlockers(t.task_id).filter((b) => b.status === "OPEN");
     const blockerText =
       openBlockers.length > 0
         ? ` | blockers: ${openBlockers.map((b) => `${b.blocker_id}(${b.summary.slice(0, 40)})`).join(", ")}`
@@ -212,13 +203,17 @@ export function formatCompactContext(ledger: TaskReader, maxTasks = 8): string {
       .join("; ");
 
     const specState = ledger.getSpecState(t.task_id);
-    const recentEvidence = ledger.db.query(
-      "SELECT actor, payload_json FROM events WHERE task_id = ? AND event_type = 'EVIDENCE_CAPTURED' ORDER BY seq DESC LIMIT 4",
-    ).all(t.task_id) as Pick<EventRecord, "actor" | "payload_json">[];
-    const evidence = recentEvidence.map(row => {
-      const payload = JSON.parse(row.payload_json);
-      return `[${evidenceSource(payload, row.actor)}] ${payload.kind}/${payload.status}`;
-    }).join(", ");
+    const recentEvidence = ledger.db
+      .query(
+        "SELECT actor, payload_json FROM events WHERE task_id = ? AND event_type = 'EVIDENCE_CAPTURED' ORDER BY seq DESC LIMIT 4",
+      )
+      .all(t.task_id) as Pick<EventRecord, "actor" | "payload_json">[];
+    const evidence = recentEvidence
+      .map((row) => {
+        const payload = JSON.parse(row.payload_json);
+        return `[${evidenceSource(payload, row.actor)}] ${payload.kind}/${payload.status}`;
+      })
+      .join(", ");
     const driftCount = specState.drifted_files.length + specState.drifted_locked_tests.length;
     const specBadge =
       specState.state === "FROZEN"

@@ -55,22 +55,25 @@ export function availableHandoffs(ledger: LedgerReader) {
 
 export function requireReleaseBase(ledger: LedgerReader, taskId: string, branch: string) {
   if (branch !== "main" && ledger.getTask(taskId)?.endpoint === "pr" && usesV05(ledger, taskId))
-    throw Error("PR delivery requires a pull request targeting main; found " + branch);
+    throw new Error("PR delivery requires a pull request targeting main; found " + branch);
 }
 
 export function deploymentStages(config: ReturnType<typeof installedInstance>, endpoint: string) {
   if (config?.delivery.value.endpoint !== endpoint) return [];
-  return deliveryStages(config).filter(stage => !stage.core).map(stage => stage.id);
+  return deliveryStages(config)
+    .filter((stage) => !stage.core)
+    .map((stage) => stage.id);
 }
 
 export function currentHandoff(ledger: ReleaseLedger, task: string) {
   const row = ledger.db
     .query<{ ledger_tip: string }, [string]>("SELECT ledger_tip FROM task_handoffs WHERE task_id=?")
     .get(task);
-  if (!row || ledger.getTask(task)?.status !== "HANDED_OFF") throw Error("Task is not HANDED_OFF: " + task);
+  if (!row || ledger.getTask(task)?.status !== "HANDED_OFF")
+    throw new Error("Task is not HANDED_OFF: " + task);
   const event = ledger.getTaskEvents(task).findLast((e) => e.event_type === "HANDOFF_RECORDED");
   if (!event || row.ledger_tip !== task + "@" + event.entry_hash || !ledger.verify(task).ok)
-    throw Error("Invalid handoff tip for " + task);
+    throw new Error("Invalid handoff tip for " + task);
   const snapshot: Snapshot = JSON.parse(event.payload_json);
   return { ...snapshot, task_id: task, ledger_tip: row.ledger_tip };
 }
@@ -98,7 +101,7 @@ interface Item {
 }
 export function detail(ledger: ReleaseLedger, id: string) {
   const release = ledger.db.query<Release, [string]>("SELECT * FROM releases WHERE release_id=?").get(id);
-  if (!release) throw Error("Unknown release: " + id);
+  if (!release) throw new Error("Unknown release: " + id);
   const items = ledger.db
     .query<Item, [string]>("SELECT * FROM release_items WHERE release_id=? ORDER BY merge_order")
     .all(id);
@@ -114,7 +117,7 @@ export function aggregate(snapshots: Snapshot[]) {
     if (snapshot.rollback_plan) notes.push(snapshot.rollback_plan);
     for (const file of snapshot.sql_files) {
       if (digests.has(file.path) && digests.get(file.path) !== file.sha256)
-        throw Error("Conflicting SQL digests: " + file.path);
+        throw new Error("Conflicting SQL digests: " + file.path);
       digests.set(file.path, file.sha256);
       files.set(JSON.stringify([file.host, file.path]), file);
     }
@@ -142,8 +145,10 @@ export function observe(ledger: ReleaseLedger, release: ReturnType<typeof detail
     try {
       const row = ledger
         .getTaskRepos(item.task_id)
-        .find((r) => r.repo === canonicalRepoPath(ledger.workbenchRoot, item.repo) && r.branch === item.branch);
-      if (!row) throw Error("Missing task attachment");
+        .find(
+          (r) => r.repo === canonicalRepoPath(ledger.workbenchRoot, item.repo) && r.branch === item.branch,
+        );
+      if (!row) throw new Error("Missing task attachment");
       const { dir } = resolveTaskCheckout(ledger.workbenchRoot, row);
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new PrUnavailable("Release approval verification timed out");
@@ -194,12 +199,12 @@ export function inspect(
             i.verified_head === expected_head_sha,
         )
       )
-        throw Error("Stale handoff snapshot");
-      if (ledger.getTaskBlockers(task_id).some((b) => b.status === "OPEN")) throw Error("Open blockers");
+        throw new Error("Stale handoff snapshot");
+      if (ledger.getTaskBlockers(task_id).some((b) => b.status === "OPEN")) throw new Error("Open blockers");
       const row = ledger
         .getTaskRepos(task_id)
         .find((r) => r.repo === canonicalRepoPath(ledger.workbenchRoot, repo) && r.branch === branch);
-      if (!row) throw Error("Missing task attachment");
+      if (!row) throw new Error("Missing task attachment");
       const checkout = resolveTaskCheckout(ledger.workbenchRoot, row);
       const spec = getSpecState(ledger, task_id, {
         closing: true,
@@ -209,19 +214,31 @@ export function inspect(
           checkoutDir: checkout.registered ? checkout.dir : undefined,
         },
       });
-      if (spec.state === "AMENDED" || spec.drift_detected) throw Error("Frozen specification or tests drifted");
+      if (spec.state === "AMENDED" || spec.drift_detected)
+        throw new Error("Frozen specification or tests drifted");
       const task = ledger.getTask(task_id);
-      if (!task) throw Error("Missing task " + task_id);
-      const review = checkReviewReadiness(ledger, row, expected_head_sha, spec, task.verification_depth, reviewSettings, checkout.dir);
-      if (review.missing) throw Error(review.missing + ". Resume the task, register a native review, and hand it off again.");
+      if (!task) throw new Error("Missing task " + task_id);
+      const review = checkReviewReadiness(
+        ledger,
+        row,
+        expected_head_sha,
+        spec,
+        task.verification_depth,
+        reviewSettings,
+        checkout.dir,
+      );
+      if (review.missing)
+        throw new Error(
+          review.missing + ". Resume the task, register a native review, and hand it off again.",
+        );
       const pr = observations.get(item.pr_url);
       if (pr instanceof Error) throw pr;
       if (!pr || pr.dir !== checkout.dir || pr.branch !== branch)
-        throw Error("Checkout changed during verification");
+        throw new Error("Checkout changed during verification");
       live = pr.head;
       if (live !== expected_head_sha) {
         status = "STALE_PR";
-        throw Error("Expected " + expected_head_sha + ", live " + live);
+        throw new Error("Expected " + expected_head_sha + ", live " + live);
       }
       const branchRef = "refs/heads/" + branch;
       const exists = runGit(checkout.dir, ["show-ref", "--verify", "--quiet", branchRef]);
@@ -229,16 +246,21 @@ export function inspect(
         const local = runGit(checkout.dir, ["rev-parse", "--verify", branchRef + "^{commit}"]);
         if (local.code || local.stdout.trim() !== expected_head_sha) {
           status = "STALE_PR";
-          throw Error("Local branch drift: expected " + expected_head_sha + ", found " + local.stdout.trim());
+          throw new Error(
+            "Local branch drift: expected " + expected_head_sha + ", found " + local.stdout.trim(),
+          );
         }
-      } else if (exists.code !== 1 || pr.state !== "MERGED") throw Error("Cannot verify local branch " + branch);
+      } else if (exists.code !== 1 || pr.state !== "MERGED")
+        throw new Error("Cannot verify local branch " + branch);
       requireReleaseBase(ledger, task_id, item.base_branch);
       if (pr.base !== item.base_branch)
-        throw Error("PR base branch changed: expected " + item.base_branch + ", live " + pr.base);
+        throw new Error("PR base branch changed: expected " + item.base_branch + ", live " + pr.base);
       if (pr.state === "MERGED") {
         const ref = "refs/remotes/origin/" + item.base_branch;
         if (!reachableFromRefs(checkout.dir, expected_head_sha, [ref]))
-          throw new PrUnavailable("Cannot verify reachability from pinned base " + ref + "; refresh origin refs");
+          throw new PrUnavailable(
+            "Cannot verify reachability from pinned base " + ref + "; refresh origin refs",
+          );
         status = "MERGED";
       } else status = "VERIFIED";
     } catch (e) {
@@ -271,7 +293,9 @@ export function inspect(
     if (sha256File(file.path) !== file.sha256) errors.push("SQL drift: " + file.path);
   if (errors.length) invalidate(ledger, release, "DRAFT");
   else if (!retry.length && release.status !== "APPROVED")
-    ledger.db.query("UPDATE releases SET status='VERIFIED',updated_at=? WHERE release_id=?").run(nowIso(), id);
+    ledger.db
+      .query("UPDATE releases SET status='VERIFIED',updated_at=? WHERE release_id=?")
+      .run(nowIso(), id);
   errors.push(...retry);
   return { ...detail(ledger, id), ok: !errors.length, errors };
 }
@@ -295,7 +319,7 @@ export function checkedActions(release: ReturnType<typeof detail>, rb: RunbookRe
     canonicalJson(actions.prs) !== canonicalJson(releasePrActions(release.items)) ||
     canonicalJson(actions.sql_files) !== canonicalJson(release.sql_files)
   )
-    throw Error("Runbook actions do not match the release");
+    throw new Error("Runbook actions do not match the release");
   return actions;
 }
 
@@ -316,7 +340,9 @@ export function actionMatchesItem(
   if (!snapshot.sql_files.some((file) => canonicalJson(file) === canonicalJson(action))) return false;
   const owner = snapshot.sql_owners?.find((o) => o.path === action.path);
   if (owner)
-    return owner.repo === item.repo && owner.branch === item.branch && owner.verified_head === item.verified_head;
+    return (
+      owner.repo === item.repo && owner.branch === item.branch && owner.verified_head === item.verified_head
+    );
   // Old multi-item handoffs have no trustworthy workspace/checkout attribution. Re-handoff them.
   return snapshot.sql_owners !== undefined || snapshot.items.length === 1;
 }
@@ -350,7 +376,7 @@ export function requireActionReceipts(ledger: ReleaseLedger, releaseId: string, 
   }
   for (const { action_id } of required)
     if (latest.get(action_id) !== "pass")
-      throw Error(
+      throw new Error(
         "Missing passing production execution receipt for " +
           rb.runbook_id +
           " action " +

@@ -4,7 +4,12 @@ import type { LedgerReader } from "../ledger/types";
 import { redactAuditText } from "../shared/redact";
 import { auditChild, auditDirectory, auditFile, auditRoot, backupName, validAuditTask } from "./files-path";
 import {
-  auditOwner, findStagedAudit, listStagedAudits, reclaimStagedAudit, restoreOwnedAudit, restoreStagedAudit,
+  auditOwner,
+  findStagedAudit,
+  listStagedAudits,
+  reclaimStagedAudit,
+  restoreOwnedAudit,
+  restoreStagedAudit,
   type StagedAudit,
 } from "./files-staging";
 
@@ -35,7 +40,7 @@ export function reconcileStagedAudits(ledger: LedgerReader, root: string | null,
 
 export function retryPruneItems(ledger: LedgerReader, staged: StagedAudit[]): string[] {
   if (!staged.length) return [];
-  const pending = () => staged.map(item => auditPruneWarning(item.task, "finish cleanup or recovery for"));
+  const pending = () => staged.map((item) => auditPruneWarning(item.task, "finish cleanup or recovery for"));
   if (ledger.db.inTransaction) return pending();
   try {
     return withImmediateTx(ledger.db, () => {
@@ -43,7 +48,7 @@ export function retryPruneItems(ledger: LedgerReader, staged: StagedAudit[]): st
       for (const item of staged) {
         const owned = auditOwner(ledger.db, item.task) === item.hash;
         try {
-          if (auditRoot(ledger.workbenchRoot) !== item.root) throw Error("Audit directory changed");
+          if (auditRoot(ledger.workbenchRoot) !== item.root) throw new Error("Audit directory changed");
           const current = findStagedAudit(item.root, item.task, item.hash);
           if (!current) continue;
           if (owned) restoreStagedAudit(current);
@@ -60,7 +65,7 @@ export function retryPruneItems(ledger: LedgerReader, staged: StagedAudit[]): st
 }
 
 export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: boolean) {
-  if (!Number.isFinite(days) || days < 0) throw Error("Invalid ledger.retention_days");
+  if (!Number.isFinite(days) || days < 0) throw new Error("Invalid ledger.retention_days");
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
   const scan = () => {
     const candidates: string[] = [];
@@ -68,9 +73,11 @@ export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: bool
     const warnings: string[] = [];
     const root = auditRoot(ledger.workbenchRoot, false, !apply);
     if (!root) return { cutoff, candidates, deleted, warnings };
-    const rows = ledger.db.query<{ task_id: string }, [string]>(
-      "SELECT task_id FROM tasks WHERE status IN ('CLOSED','CANCELLED') AND closed_at < ? ORDER BY task_id",
-    ).all(cutoff);
+    const rows = ledger.db
+      .query<{ task_id: string }, [string]>(
+        "SELECT task_id FROM tasks WHERE status IN ('CLOSED','CANCELLED') AND closed_at < ? ORDER BY task_id",
+      )
+      .all(cutoff);
     for (const row of rows) {
       const id = row.task_id;
       if (!validAuditTask(id)) continue;
@@ -92,7 +99,9 @@ export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: bool
           deleted.push(id);
         }
       } catch {
-        warnings.push(`Could not inspect or remove audit trace for ${redactAuditText(id)}. Retry with forge ledger prune --audit-traces-only --apply.`);
+        warnings.push(
+          `Could not inspect or remove audit trace for ${redactAuditText(id)}. Retry with forge ledger prune --audit-traces-only --apply.`,
+        );
       }
     }
     return { cutoff, candidates, deleted, warnings };
@@ -100,6 +109,8 @@ export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: bool
   try {
     return apply ? withImmediateTx(ledger.db, scan) : scan();
   } catch {
-    throw Error("Audit trace retention could not access the audit directory safely. Retry with forge ledger prune --audit-traces-only.");
+    throw new Error(
+      "Audit trace retention could not access the audit directory safely. Retry with forge ledger prune --audit-traces-only.",
+    );
   }
 }

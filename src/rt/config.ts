@@ -3,10 +3,10 @@ import { basename, join, resolve } from "node:path";
 import { interpreterScript } from "../shared/action-program";
 
 export const RUNTIME_PRIMITIVES = ["status", "changes", "logs", "query", "metrics"] as const;
-export type RuntimePrimitive = typeof RUNTIME_PRIMITIVES[number];
+export type RuntimePrimitive = (typeof RUNTIME_PRIMITIVES)[number];
 
 const guarantees = ["ro-credential", "ro-rbac", "ro-endpoint", "fixed-ro-subcommand", "unverified"] as const;
-export type ReadOnlyGuarantee = typeof guarantees[number];
+export type ReadOnlyGuarantee = (typeof guarantees)[number];
 
 export const RUNTIME_DEFAULTS = { timeout_ms: 15_000, max_bytes: 32_768, max_lines: 200 };
 const maximum = { timeout_ms: 60_000, max_bytes: 131_072, max_lines: 1_000 };
@@ -45,9 +45,11 @@ function runtimeEntrypoint(entry: string, cwd: string) {
   };
   if (isForge(path)) return true;
   try {
-    const executable = entry.includes("/") ? path : Bun.which(entry, { cwd }) ?? path;
+    const executable = entry.includes("/") ? path : (Bun.which(entry, { cwd }) ?? path);
     return isForge(realpathSync(executable));
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function recursivelyInvokesRuntime({ argv, cwd }: Pick<RuntimeBinding, "argv" | "cwd">) {
@@ -60,7 +62,9 @@ function recursivelyInvokesRuntime({ argv, cwd }: Pick<RuntimeBinding, "argv" | 
     if (command[entry] === "--") command = [...command.slice(0, entry), ...command.slice(entry + 1)];
   }
   const script = interpreterScript(command);
-  return script !== undefined && command[command.indexOf(script, 1) + 1] === "rt" && runtimeEntrypoint(script, cwd);
+  return (
+    script !== undefined && command[command.indexOf(script, 1) + 1] === "rt" && runtimeEntrypoint(script, cwd)
+  );
 }
 
 export function decodeRuntime(
@@ -70,19 +74,21 @@ export function decodeRuntime(
   const runtime = new Map<RuntimePrimitive, RuntimeBinding>();
   if (value === undefined) return runtime;
   const section = mapping(value, "extensions.runtime");
-  if (Object.keys(section).some(key => !RUNTIME_PRIMITIVES.some(name => name === key)))
-    throw new RuntimeConfigError(`Unknown primitive in extensions.runtime. Use ${RUNTIME_PRIMITIVES.join(", ")}`);
+  if (Object.keys(section).some((key) => !RUNTIME_PRIMITIVES.some((name) => name === key)))
+    throw new RuntimeConfigError(
+      `Unknown primitive in extensions.runtime. Use ${RUNTIME_PRIMITIVES.join(", ")}`,
+    );
 
   for (const primitive of RUNTIME_PRIMITIVES) {
     if (!Object.hasOwn(section, primitive)) continue;
     const path = `extensions.runtime.${primitive}`;
     const binding = mapping(section[primitive], path);
-    if (Object.keys(binding).some(key => !fields.includes(key)))
+    if (Object.keys(binding).some((key) => !fields.includes(key)))
       throw new RuntimeConfigError(`Unknown field in ${path}. Use ${fields.join(", ")}`);
     if (typeof binding.action !== "string" || !/^[a-zA-Z0-9][\w-]*$/.test(binding.action))
       throw new RuntimeConfigError(`${path}.action must name a registered extensions.actions entry`);
     const guarantee = binding.read_only_guarantee === undefined ? "unverified" : binding.read_only_guarantee;
-    if (!guarantees.some(name => name === guarantee))
+    if (!guarantees.some((name) => name === guarantee))
       throw new RuntimeConfigError(`${path}.read_only_guarantee must be one of ${guarantees.join(", ")}`);
     const budget = { ...RUNTIME_DEFAULTS };
     for (const key of limits) {
@@ -94,30 +100,41 @@ export function decodeRuntime(
     }
     const adapter = resolveAction(binding.action, `${path}.action`);
     if (recursivelyInvokesRuntime(adapter))
-      throw new RuntimeConfigError(`${path}.action recursively invokes forge rt. Configure the underlying read-only program`);
+      throw new RuntimeConfigError(
+        `${path}.action recursively invokes forge rt. Configure the underlying read-only program`,
+      );
     runtime.set(primitive, {
-      action: binding.action, ...adapter, read_only_guarantee: guarantee as ReadOnlyGuarantee, ...budget,
+      action: binding.action,
+      ...adapter,
+      read_only_guarantee: guarantee as ReadOnlyGuarantee,
+      ...budget,
     });
   }
   return runtime;
 }
 
 export function runtimeList(runtime: Map<RuntimePrimitive, RuntimeBinding>) {
-  return RUNTIME_PRIMITIVES.map(primitive => {
+  return RUNTIME_PRIMITIVES.map((primitive) => {
     const binding = runtime.get(primitive);
     const { timeout_ms, max_bytes, max_lines } = binding ?? RUNTIME_DEFAULTS;
     return {
       primitive,
       status: primitive === "changes" ? "builtin" : binding ? "configured" : "unconfigured",
       action: binding?.action ?? null,
-      read_only_guarantee: binding?.read_only_guarantee ?? (primitive === "changes" ? "fixed-ro-subcommand" : null),
-      timeout_ms, max_bytes, max_lines,
+      read_only_guarantee:
+        binding?.read_only_guarantee ?? (primitive === "changes" ? "fixed-ro-subcommand" : null),
+      timeout_ms,
+      max_bytes,
+      max_lines,
     };
   });
 }
 
 export function runtimeWarnings(runtime: Map<RuntimePrimitive, RuntimeBinding>) {
-  return [...runtime].filter(([, binding]) => binding.read_only_guarantee === "unverified").map(([primitive]) =>
-    `extensions.runtime.${primitive}.read_only_guarantee is unverified. The operator and adapter are responsible for write risk`,
-  );
+  return [...runtime]
+    .filter(([, binding]) => binding.read_only_guarantee === "unverified")
+    .map(
+      ([primitive]) =>
+        `extensions.runtime.${primitive}.read_only_guarantee is unverified. The operator and adapter are responsible for write risk`,
+    );
 }

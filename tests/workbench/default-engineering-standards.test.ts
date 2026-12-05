@@ -12,7 +12,9 @@ test("sync installs the default engineering reference and gives target repositor
   const s = sandbox();
   try {
     const source = releaseCLI(s);
-    const manifest = Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8")) as { managed: { copied_files: string[] } };
+    const manifest = Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8")) as {
+      managed: { copied_files: string[] };
+    };
     expect(manifest.managed.copied_files).toContain(reference);
     s.ok([source, "init", s.work]);
     const sync = () => JSON.parse(s.ok([source, "sync", s.work]));
@@ -32,18 +34,35 @@ test("sync installs the default engineering reference and gives target repositor
     expect(preface).toMatch(/优先|takes? precedence/i);
     expect(preface).toMatch(/尚未规定|未规定|absent|when .*no/i);
     for (const rule of [
-      /lint/i, /verify/i, /pre-commit/i, /120.*150/, /子目录|subdirector/i,
-      /业务域|domain/i, /版本号|version/i, /日期|date/i, /工单号|ticket/i, /tests\/upgrade\//,
-      /错误构造|error construction/i, /--help/, /退出 0|exit(?:s)? 0/i, /副作用|side effects/i,
-    ]) expect(baseline).toMatch(rule);
+      /lint/i,
+      /verify/i,
+      /pre-commit/i,
+      /120.*150/,
+      /子目录|subdirector/i,
+      /业务域|domain/i,
+      /版本号|version/i,
+      /日期|date/i,
+      /工单号|ticket/i,
+      /tests\/upgrade\//,
+      /错误构造|error construction/i,
+      /--help/,
+      /退出 0|exit(?:s)? 0/i,
+      /副作用|side effects/i,
+    ])
+      expect(baseline).toMatch(rule);
 
     const feature = s.read(".agents/skills/feature/SKILL.md");
     expect(feature).toContain("references/default-engineering-standards.md");
     const linkedGuidance = [
-      ".codex/agents/implementer.toml", ".codex/agents/reviewer-quality.toml", ".agents/skills/apply/SKILL.md",
+      ".codex/agents/implementer.toml",
+      ".codex/agents/reviewer-quality.toml",
+      ".agents/skills/apply/SKILL.md",
     ];
     for (const path of linkedGuidance) {
-      const pointers = s.read(path).split("\n").filter(line => line.includes(reference));
+      const pointers = s
+        .read(path)
+        .split("\n")
+        .filter((line) => line.includes(reference));
       expect(pointers).toHaveLength(1);
       expect(pointers[0]).toMatch(/未规定|absent|when .*no/i);
       if (path.includes("reviewer-quality")) {
@@ -57,8 +76,10 @@ test("sync installs the default engineering reference and gives target repositor
     s.privateFile(configPath, stringify(config));
     const localConventions = {
       "application/.prettierrc.json": '{"useTabs":true}\n',
-      "application/AGENTS.local.md": "# Local engineering rules\n\nUse tabs and keep checks in the project test runner.\n",
-      ".workbench/repos/application.md": "# Application\n\nUse the formatter and test layout already configured in this repository.\n",
+      "application/AGENTS.local.md":
+        "# Local engineering rules\n\nUse tabs and keep checks in the project test runner.\n",
+      ".workbench/repos/application.md":
+        "# Application\n\nUse the formatter and test layout already configured in this repository.\n",
     };
     for (const [path, text] of Object.entries(localConventions)) s.privateFile(path, text);
     const configured = sync();

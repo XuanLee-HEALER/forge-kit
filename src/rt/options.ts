@@ -45,14 +45,16 @@ export interface RuntimeInputs {
 
 type Instant = { second: number; fraction: string };
 const maxSecond = 8_640_000_000_000;
-const isoTime = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})$/;
+const isoTime =
+  /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})$/;
 
 function validInstant({ second, fraction }: Instant): boolean {
   return Number.isSafeInteger(second) && Math.abs(second) <= maxSecond && (second < maxSecond || !fraction);
 }
 
 function instant(input: string, option: string): Instant {
-  const invalid = () => new RuntimeParameterError(`${option} must be Unix seconds or a valid ISO timestamp with a timezone.`);
+  const invalid = () =>
+    new RuntimeParameterError(`${option} must be Unix seconds or a valid ISO timestamp with a timezone.`);
   if (input !== input.trim()) throw invalid();
   if (/^-?\d+$/.test(input)) {
     const value = { second: Number(input), fraction: "" };
@@ -88,19 +90,30 @@ function instant(input: string, option: string): Instant {
   return value;
 }
 
-function timeWindow(fromArg: string | undefined, toArg: string | undefined, minutesArg: string | undefined, now: number) {
+function timeWindow(
+  fromArg: string | undefined,
+  toArg: string | undefined,
+  minutesArg: string | undefined,
+  now: number,
+) {
   if (fromArg !== undefined && toArg !== undefined && minutesArg !== undefined)
     throw new RuntimeParameterError("--minutes conflicts with explicit --from and --to.");
   const minutes = minutesArg === undefined ? 15 : positiveInteger(minutesArg, "minutes", 1440);
   const currentSecond = Math.floor(now / 1000);
-  const current = { second: currentSecond, fraction: String(now - currentSecond * 1000).padStart(3, "0").replace(/0+$/, "") };
+  const current = {
+    second: currentSecond,
+    fraction: String(now - currentSecond * 1000)
+      .padStart(3, "0")
+      .replace(/0+$/, ""),
+  };
   const from = fromArg === undefined ? undefined : instant(fromArg, "--from");
   const to = toArg === undefined ? undefined : instant(toArg, "--to");
-  const end = to ?? (from && minutesArg !== undefined ? { ...from, second: from.second + minutes * 60 } : current);
+  const end =
+    to ?? (from && minutesArg !== undefined ? { ...from, second: from.second + minutes * 60 } : current);
   const start = from ?? { ...end, second: end.second - minutes * 60 };
   if (!validInstant(start) || !validInstant(end))
     throw new RuntimeParameterError("The calculated time window is outside the supported date range.");
-  if (start.second > end.second || start.second === end.second && start.fraction > end.fraction)
+  if (start.second > end.second || (start.second === end.second && start.fraction > end.fraction))
     throw new RuntimeParameterError("--from must be earlier than or equal to --to.");
   return {
     from_unix: start.second,
@@ -129,17 +142,31 @@ export function resolveRuntimeOptions(command: RuntimeCommand, values: RuntimeCl
   if (live && !env?.trim()) throw new RuntimeParameterError("--live requires --env.");
   const limit = positiveInteger(values.limit ?? "100", "limit", 500);
   const inputs: RuntimeInputs = {
-    env, service: values.service, target: values.target,
-    ...(command === "logs" || command === "metrics" ?
-      timeWindow(values.from, values.to, values.minutes, now) : {}),
+    env,
+    service: values.service,
+    target: values.target,
+    ...(command === "logs" || command === "metrics"
+      ? timeWindow(values.from, values.to, values.minutes, now)
+      : {}),
     limit: command === "logs" || command === "query" || command === "changes" ? limit : undefined,
-    level: values.level, trace: values.trace, grep: values.grep,
-    metric: values.metric, expr: values.expr,
-    params_json: command === "query" || command === "logs" && params.size > 0
-      ? JSON.stringify(Object.fromEntries(params)) : undefined,
+    level: values.level,
+    trace: values.trace,
+    grep: values.grep,
+    metric: values.metric,
+    expr: values.expr,
+    params_json:
+      command === "query" || (command === "logs" && params.size > 0)
+        ? JSON.stringify(Object.fromEntries(params))
+        : undefined,
   };
   return {
-    inputs, params, limit, live, withAdapter,
-    repo: values.repo, fromSha: values.fromSha, toRef: values.toRef,
+    inputs,
+    params,
+    limit,
+    live,
+    withAdapter,
+    repo: values.repo,
+    fromSha: values.fromSha,
+    toRef: values.toRef,
   };
 }

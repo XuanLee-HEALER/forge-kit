@@ -38,7 +38,11 @@ export function checkSpecAndTestLocks(
     type UnboundWorktreeMatcher = { worktreesDir: string; branch: string };
     type ResolvedLock = {
       task_id: string;
-      lockedSpecFiles: Array<{ kind: "ssot" | "tech_spec" | "test_spec" | "scope"; abs: string; rel: string }>;
+      lockedSpecFiles: Array<{
+        kind: "ssot" | "tech_spec" | "test_spec" | "scope";
+        abs: string;
+        rel: string;
+      }>;
       lockedTestGlobs: string[];
       explicitRoots: string[];
       unboundWorktrees: UnboundWorktreeMatcher[];
@@ -52,7 +56,11 @@ export function checkSpecAndTestLocks(
 
       const lockedSpecFiles: ResolvedLock["lockedSpecFiles"] = [];
       for (const kind of ["ssot", "tech_spec", "test_spec", "scope"] as const) {
-        if (!st.files?.[kind] || { ssot: unlockedSsot, tech_spec: unlockedTech, test_spec: unlockedTest, scope: unlockedSsot }[kind]) continue;
+        if (
+          !st.files?.[kind] ||
+          { ssot: unlockedSsot, tech_spec: unlockedTech, test_spec: unlockedTest, scope: unlockedSsot }[kind]
+        )
+          continue;
         const rel = st.files[kind];
         lockedSpecFiles.push({ kind, rel, abs: canonicalizeMaybePath(resolve(wbReal, rel)) });
       }
@@ -116,9 +124,13 @@ export function checkSpecAndTestLocks(
       return null;
     };
 
-    const amendTasks = new Set(commands.flatMap(({prefix: {bin, args}}) =>
-      bin === "forge" && args[0] === "ledger" && args[1] === "amend" && args[2] ? [args[2]] : []));
-    const amendHint = (id: string) => amendTasks.has(id) ? "\n请先单独运行 amend，成功后再修改冻结文件。" : "";
+    const amendTasks = new Set(
+      commands.flatMap(({ prefix: { bin, args } }) =>
+        bin === "forge" && args[0] === "ledger" && args[1] === "amend" && args[2] ? [args[2]] : [],
+      ),
+    );
+    const amendHint = (id: string) =>
+      amendTasks.has(id) ? "\n请先单独运行 amend，成功后再修改冻结文件。" : "";
     const matchLockedPath = (absTarget: string): string | null => {
       for (const lock of resolvedLocks) {
         for (const sf of lock.lockedSpecFiles) {
@@ -127,20 +139,19 @@ export function checkSpecAndTestLocks(
               sf.kind === "ssot" || sf.kind === "scope" ? "requirement|invariant" : sf.kind;
             return (
               `物理锁（冻结 Spec 保护）：任务 ${lock.task_id} 的 ${sf.rel} 处于周期冻结态，禁止直接修改。\n` +
-              `如确需变更，请先经用户确认并执行 forge ledger amend ${lock.task_id} --scope ${suggestedScope} --reason "<变更原因>"` + amendHint(lock.task_id)
+              `如确需变更，请先经用户确认并执行 forge ledger amend ${lock.task_id} --scope ${suggestedScope} --reason "<变更原因>"` +
+              amendHint(lock.task_id)
             );
           }
         }
         if (lock.lockedTestGlobs.length > 0) {
           const relFromWb = relative(wbReal, absTarget).replace(/\\/g, "/");
           const relWithinTask = resolveRelWithinLock(lock, absTarget);
-          if (
-            relWithinTask &&
-            lock.lockedTestGlobs.some((g) => matchesGlob(relWithinTask, g))
-          ) {
+          if (relWithinTask && lock.lockedTestGlobs.some((g) => matchesGlob(relWithinTask, g))) {
             return (
               `物理锁（冻结测试防篡改）：任务 ${lock.task_id} 已锁定测试文件 (${relFromWb})，实现/修 bug 阶段禁止私自修改测试断言迎合代码。\n` +
-              `如确认是测试用例本身有误，请经用户确认后执行 forge ledger amend ${lock.task_id} --scope test_spec --reason "<原因>"` + amendHint(lock.task_id)
+              `如确认是测试用例本身有误，请经用户确认后执行 forge ledger amend ${lock.task_id} --scope test_spec --reason "<原因>"` +
+              amendHint(lock.task_id)
             );
           }
         }
@@ -152,7 +163,6 @@ export function checkSpecAndTestLocks(
       const hit = matchLockedPath(abs);
       if (hit) return hit;
     }
-
   } finally {
     ledger?.closeDb();
   }

@@ -25,8 +25,8 @@ export interface RepoLocation {
 }
 
 const verificationDeadline = new AsyncLocalStorage<number>();
-export function withinProcessDeadline<T>(deadline:number, operation:()=>T):T {
-  return verificationDeadline.run(deadline,operation);
+export function withinProcessDeadline<T>(deadline: number, operation: () => T): T {
+  return verificationDeadline.run(deadline, operation);
 }
 
 export function runProcess(
@@ -42,7 +42,7 @@ export function runProcess(
 ): GitRunResult {
   try {
     const remaining = (verificationDeadline.getStore() ?? Infinity) - Date.now();
-    if (remaining <= 0) throw Error("Verification timed out");
+    if (remaining <= 0) throw new Error("Verification timed out");
     const requested = opts?.timeoutMs ?? 10000;
     const timeout = Number.isFinite(remaining) ? Math.min(requested || remaining, remaining) : requested;
     const proc = Bun.spawnSync(argv, {
@@ -55,7 +55,12 @@ export function runProcess(
       maxBuffer: opts?.maxBuffer,
     });
     if (opts?.maxBuffer !== undefined && proc.exitedDueToMaxBuffer) {
-      return { code: proc.exitCode || 1, stdout: "", stderr: "Process output limit exceeded", outputLimitExceeded: true };
+      return {
+        code: proc.exitCode || 1,
+        stdout: "",
+        stderr: "Process output limit exceeded",
+        outputLimitExceeded: true,
+      };
     }
     opts?.onOutput?.(proc.stdout, proc.stderr);
     const stderr = proc.stderr.toString();
@@ -83,33 +88,62 @@ export function runProcess(
 // Internal commands select a checkout explicitly. Git's inherited repository selectors override -C.
 export function checkoutEnvironment(source = process.env) {
   const env = { ...source };
-  for (const name of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX",
-    "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE"]) delete env[name];
+  for (const name of [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_REPLACE_REF_BASE",
+  ])
+    delete env[name];
   return env;
 }
 
 export function offlineGitInvocation(dir: string, args: string[]) {
   const env = checkoutEnvironment();
   for (const key of Object.keys(env)) {
-    if (/^GIT_(?:CONFIG(?:_|$)|TRACE|REDIRECT_|TEST_)/.test(key) ||
-        ["GIT_EXTERNAL_DIFF", "GIT_ALLOW_PROTOCOL"].includes(key)) delete env[key];
+    if (
+      /^GIT_(?:CONFIG(?:_|$)|TRACE|REDIRECT_|TEST_)/.test(key) ||
+      ["GIT_EXTERNAL_DIFF", "GIT_ALLOW_PROTOCOL"].includes(key)
+    )
+      delete env[key];
   }
   Object.assign(env, {
-    GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null",
-    GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "", GIT_ATTR_NOSYSTEM: "1", LC_ALL: "C",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_ATTR_NOSYSTEM: "1",
+    LC_ALL: "C",
   });
-  const argv: [string, ...string[]] = ["git", "-C", dir, "--no-pager", "--literal-pathspecs",
-    "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args];
+  const argv: [string, ...string[]] = [
+    "git",
+    "-C",
+    dir,
+    "--no-pager",
+    "--literal-pathspecs",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "protocol.allow=never",
+    ...args,
+  ];
   return { argv, env };
 }
 
-export function runGit(
-  dir: string,
-  args: string[],
-  timeoutMs = 10_000,
-): GitRunResult {
+export function runGit(dir: string, args: string[], timeoutMs = 10_000): GitRunResult {
   return runProcess(["git", "-C", dir, ...args], { timeoutMs, env: checkoutEnvironment() });
 }
 
@@ -118,10 +152,7 @@ export function runGit(
  * (such as a temporary checkout created via `git worktree add --detach`)
  * as long as the canonical main repo checkout lives inside workbenchRoot.
  */
-export function locateRepo(
-  workbenchRoot: string,
-  targetPath: string,
-): RepoLocation | null {
+export function locateRepo(workbenchRoot: string, targetPath: string): RepoLocation | null {
   if (!targetPath || !existsSync(targetPath)) return null;
   let canonicalRoot: string;
   let canonicalTarget: string;
@@ -147,9 +178,7 @@ export function locateRepo(
   try {
     top = realpathSync(lines[0]);
     const commonRaw = lines[1];
-    common = realpathSync(
-      commonRaw.startsWith("/") ? commonRaw : resolve(canonicalTarget, commonRaw),
-    );
+    common = realpathSync(commonRaw.startsWith("/") ? commonRaw : resolve(canonicalTarget, commonRaw));
   } catch {
     return null;
   }
@@ -161,8 +190,12 @@ export function locateRepo(
   if (relMain.startsWith("..")) return null;
   if (!relMain) {
     const config = parseYamlFile<{ repos?: unknown }>(join(canonicalRoot, ".workbench/workbench.yaml"));
-    if (common !== join(canonicalRoot, ".git") || !Array.isArray(config?.repos) ||
-        !config.repos.some(repo => repo === "." || repo === "./")) return null;
+    if (
+      common !== join(canonicalRoot, ".git") ||
+      !Array.isArray(config?.repos) ||
+      !config.repos.some((repo) => repo === "." || repo === "./")
+    )
+      return null;
   }
 
   const branch = lines[2];
@@ -193,10 +226,7 @@ export function getHeadAndParents(checkoutDir: string): string[] {
     .filter((s) => /^[0-9a-f]{7,40}$/i.test(s));
 }
 
-export function listWorkbenchRepos(
-  workbenchRoot: string,
-  excluded = new Set<string>(),
-): string[] {
+export function listWorkbenchRepos(workbenchRoot: string, excluded = new Set<string>()): string[] {
   if (!existsSync(workbenchRoot)) return [];
   const entries = readdirSync(workbenchRoot, { withFileTypes: true });
   const found: string[] = [];

@@ -2,17 +2,28 @@ import { canonicalRepoPath } from "../config";
 import { isOid } from "../git";
 import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/runbook";
 import { Ledger } from "../ledger/store";
-import { sha256String, type RunbookActions, type RunbookAfterMergeTagAction, type RunbookRecord } from "../ledger/types";
+import {
+  sha256String,
+  type RunbookActions,
+  type RunbookAfterMergeTagAction,
+  type RunbookRecord,
+} from "../ledger/types";
 
 export type ApprovedRunbookEntry = { record: RunbookRecord; actions: RunbookActions };
 
 export function loadApprovedRunbooksForSession(
-  workbenchRoot: string, sessionId?: string | null, tagPush?: TagPushTarget, deadline = Date.now() + 500,
+  workbenchRoot: string,
+  sessionId?: string | null,
+  tagPush?: TagPushTarget,
+  deadline = Date.now() + 500,
 ): ApprovedRunbookEntry[] {
   if (!sessionId?.trim()) return [];
   let ledger: Ledger | undefined;
   try {
-    ledger = new Ledger(workbenchRoot, tagPush ? { readonly: true, busyTimeoutMs: busyTimeout(deadline) } : undefined);
+    ledger = new Ledger(
+      workbenchRoot,
+      tagPush ? { readonly: true, busyTimeoutMs: busyTimeout(deadline) } : undefined,
+    );
     return listActiveApprovedRunbooks(ledger, sessionId, tagPush);
   } catch {
     return [];
@@ -26,7 +37,7 @@ type RegisteredTag = { active: boolean; approved: DeferredTagApproval[] };
 
 function busyTimeout(deadline: number) {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw Error("Tag registration lookup timed out");
+  if (remaining <= 0) throw new Error("Tag registration lookup timed out");
   return Math.min(remaining, 500);
 }
 
@@ -39,51 +50,106 @@ const oid = (value: unknown) => typeof value === "string" && isOid(value);
 const nonempty = (value: unknown) => typeof value === "string" && value.length > 0;
 
 function validDeferred(action: Record<string, unknown>) {
-  return action.remote === "origin" && nonempty(action.resource) && digest(action.origin_hash) && oid(action.base_oid) &&
-    Array.isArray(action.prs) && action.prs.length > 0 && action.prs.every(pr =>
-      record(pr) && Number.isSafeInteger(pr.number) && Number(pr.number) > 0 && nonempty(pr.task_id) &&
-      nonempty(pr.branch) && oid(pr.head) && record(pr.scope) && pr.scope.head === pr.head && oid(pr.scope.fork) &&
-      digest(pr.scope.tree_diff_sha256) && Array.isArray(pr.scope.commits) && pr.scope.commits.length > 0 &&
-      pr.scope.commits.every(commit => record(commit) && oid(commit.oid) && oid(commit.tree) &&
-        Array.isArray(commit.parents) && commit.parents.length >= 1 && commit.parents.length <= 2 &&
-        commit.parents.every(oid) && (commit.patch_id === undefined || oid(commit.patch_id))));
+  return (
+    action.remote === "origin" &&
+    nonempty(action.resource) &&
+    digest(action.origin_hash) &&
+    oid(action.base_oid) &&
+    Array.isArray(action.prs) &&
+    action.prs.length > 0 &&
+    action.prs.every(
+      (pr) =>
+        record(pr) &&
+        Number.isSafeInteger(pr.number) &&
+        Number(pr.number) > 0 &&
+        nonempty(pr.task_id) &&
+        nonempty(pr.branch) &&
+        oid(pr.head) &&
+        record(pr.scope) &&
+        pr.scope.head === pr.head &&
+        oid(pr.scope.fork) &&
+        digest(pr.scope.tree_diff_sha256) &&
+        Array.isArray(pr.scope.commits) &&
+        pr.scope.commits.length > 0 &&
+        pr.scope.commits.every(
+          (commit) =>
+            record(commit) &&
+            oid(commit.oid) &&
+            oid(commit.tree) &&
+            Array.isArray(commit.parents) &&
+            commit.parents.length >= 1 &&
+            commit.parents.length <= 2 &&
+            commit.parents.every(oid) &&
+            (commit.patch_id === undefined || oid(commit.patch_id)),
+        ),
+    )
+  );
 }
 
 // A successfully scanned snapshot can establish absence. Lookup failures and
 // malformed rows must never grant the ordinary non-production tag path.
-export function readTagRegistrations(root: string, repo: string, session: string | null | undefined, deadline: number, runbookId?: string) {
+export function readTagRegistrations(
+  root: string,
+  repo: string,
+  session: string | null | undefined,
+  deadline: number,
+  runbookId?: string,
+) {
   let ledger: Ledger | undefined;
   try {
     ledger = new Ledger(root, { readonly: true, busyTimeoutMs: busyTimeout(deadline) });
     const result = new Map<string, RegisteredTag>();
     const rows = runbookId
-      ? ledger.db.query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?").iterate(runbookId)
+      ? ledger.db
+          .query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?")
+          .iterate(runbookId)
       : ledger.db.query<RunbookRecord, []>("SELECT * FROM runbooks").iterate();
     for (const row of rows) {
       busyTimeout(deadline);
-      if (!["PENDING", "APPROVED", "COMPLETED", "REVOKED"].includes(row.status) ||
-          typeof row.actions_json !== "string" || row.actions_json.length > 32 * 1024 * 1024 ||
-          sha256String(row.actions_json) !== row.actions_hash)
-        throw Error("Invalid runbook integrity");
+      if (
+        !["PENDING", "APPROVED", "COMPLETED", "REVOKED"].includes(row.status) ||
+        typeof row.actions_json !== "string" ||
+        row.actions_json.length > 32 * 1024 * 1024 ||
+        sha256String(row.actions_json) !== row.actions_hash
+      )
+        throw new Error("Invalid runbook integrity");
       const actions: unknown = JSON.parse(row.actions_json);
-      if (!record(actions)) throw Error("Invalid runbook actions");
+      if (!record(actions)) throw new Error("Invalid runbook actions");
       for (const key of ["tags", "after_merge_tags"] as const) {
         if (!Object.hasOwn(actions, key)) continue;
         const list = actions[key];
-        if (!Array.isArray(list)) throw Error("Invalid runbook tag actions");
+        if (!Array.isArray(list)) throw new Error("Invalid runbook tag actions");
         for (const action of list) {
           const deferred = key === "after_merge_tags";
-          if (!record(action) || typeof action.repo !== "string" || !action.repo ||
-              typeof action.tag !== "string" || !action.tag ||
-              !(deferred ? validDeferred(action) : nonempty(action.sha))) throw Error("Invalid runbook tag action");
+          if (
+            !record(action) ||
+            typeof action.repo !== "string" ||
+            !action.repo ||
+            typeof action.tag !== "string" ||
+            !action.tag ||
+            !(deferred ? validDeferred(action) : nonempty(action.sha))
+          )
+            throw new Error("Invalid runbook tag action");
           if (!deferred || canonicalRepoPath(root, action.repo) !== repo) continue;
           const tag = action.tag;
           const registration = result.get(tag) ?? { active: false, approved: [] };
-          registration.active ||= row.status === "PENDING" ||
-            row.status === "APPROVED" && Date.parse(row.expires_at ?? "") > Date.now();
-          if (!Object.hasOwn(actions, "exact") && row.status === "APPROVED" && !row.revoked_at && !row.completed_at &&
-              session?.trim() && row.approved_session_id === session.trim() && Date.parse(row.expires_at ?? "") > Date.now())
-            registration.approved.push({ id: row.runbook_id, hash: row.actions_hash, action: action as unknown as RunbookAfterMergeTagAction });
+          registration.active ||=
+            row.status === "PENDING" ||
+            (row.status === "APPROVED" && Date.parse(row.expires_at ?? "") > Date.now());
+          if (
+            !Object.hasOwn(actions, "exact") &&
+            row.status === "APPROVED" &&
+            !row.revoked_at &&
+            !row.completed_at &&
+            session?.trim() &&
+            row.approved_session_id === session.trim() &&
+            Date.parse(row.expires_at ?? "") > Date.now()
+          )
+            registration.approved.push({
+              id: row.runbook_id,
+              hash: row.actions_hash,
+              action: action as unknown as RunbookAfterMergeTagAction,
+            });
           result.set(tag, registration);
         }
       }

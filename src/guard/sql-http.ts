@@ -14,10 +14,17 @@ export function isHttpWriteCommand(cmd: string | ShellInvocation[]): boolean {
 }
 
 function httpWrite(call: ShellInvocation): boolean {
-  const {prefix: {bin, args}, stdin} = call;
+  const {
+    prefix: { bin, args },
+    stdin,
+  } = call;
   if (!bin || !httpClients.has(bin)) return false;
-  if (/^https?$/.test(bin) && !args.some(a => /^(GET|HEAD|OPTIONS)$/i.test(a)) &&
-      (stdin.redirect || stdin.pipeline || stdin.unknown || args.some(a => /^[\w.-]+(?::?=(?!=)|@)/.test(a)))) return true;
+  if (
+    /^https?$/.test(bin) &&
+    !args.some((a) => /^(GET|HEAD|OPTIONS)$/i.test(a)) &&
+    (stdin.redirect || stdin.pipeline || stdin.unknown || args.some((a) => /^[\w.-]+(?::?=(?!=)|@)/.test(a)))
+  )
+    return true;
   for (const [i, arg] of args.entries()) {
     if (/:8123\b|[?&]query=/i.test(arg) || queryParameters(arg)?.length) return true;
     if (bin === "curl" && /^(?:-[fsSsvkLqI]*[dFT]|--(?:data|form|upload-file|json)\b)/.test(arg)) return true;
@@ -34,15 +41,21 @@ const inputFileOps: ReadonlySet<number> = new Set([Redir.RdrIn, Redir.RdrInOut, 
 const unknownTarget = "物理保险丝：无法确定 prod 数据库写入目标与输入。";
 
 function productionHost(prodHosts: string[], selectors: string[], settings: string[]) {
-  const literal = selectors.join(" ").replace(/%([0-9a-f]{2})/gi, (_, hex) =>
-    String.fromCharCode(parseInt(hex, 16))).toLowerCase();
-  const hosts = settings.flatMap(setting => normalizeDbHosts(setting.slice(setting.indexOf("=") + 1)));
-  return prodHosts.find(h => literal.includes(h) || hosts.includes(h));
+  const literal = selectors
+    .join(" ")
+    .replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .toLowerCase();
+  const hosts = settings.flatMap((setting) => normalizeDbHosts(setting.slice(setting.indexOf("=") + 1)));
+  return prodHosts.find((h) => literal.includes(h) || hosts.includes(h));
 }
 
 function queryParameters(arg: string): string[] | undefined {
   if (!/^https?:\/\//i.test(arg)) return;
-  try { return new URL(arg).searchParams.getAll("query"); } catch { return; }
+  try {
+    return new URL(arg).searchParams.getAll("query");
+  } catch {
+    return;
+  }
 }
 
 function literalHttpRead(bin: string, args: string[]): boolean {
@@ -67,33 +80,48 @@ function literalHttpRead(bin: string, args: string[]): boolean {
       if (!/^(GET|POST)$/i.test(args[++i] ?? "")) return false;
     } else if (!/^-[fsSkL]+$/.test(arg)) return false;
   }
-  return urls === 1 && payloads.length === 1 && !!payloads[0].trim() && classifySql(payloads[0], "clickhouse").readOnly;
+  return (
+    urls === 1 &&
+    payloads.length === 1 &&
+    !!payloads[0].trim() &&
+    classifySql(payloads[0], "clickhouse").readOnly
+  );
 }
 
-export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[], toolWorkdir = process.cwd(),
-  approvedRunbooks: ApprovedRunbookEntry[] | (() => ApprovedRunbookEntry[]) = [], workbenchRoot = toolWorkdir): string | null {
+export function checkProdDb(
+  cmd: string | ShellInvocation[],
+  prodHosts: string[],
+  toolWorkdir = process.cwd(),
+  approvedRunbooks: ApprovedRunbookEntry[] | (() => ApprovedRunbookEntry[]) = [],
+  workbenchRoot = toolWorkdir,
+): string | null {
   if (!prodHosts.length) return null;
   const hosts = prodHosts.flatMap(normalizeDbHosts).filter(Boolean);
   const commands = typeof cmd === "string" ? inspectShell(cmd, toolWorkdir) : cmd;
   let approved: ApprovedRunbookEntry[] | undefined;
   for (const call of commands) {
-    const {prefix: {bin, args, dirs, ambiguous}, words, redirs, stdin} = call;
+    const {
+      prefix: { bin, args, dirs, ambiguous },
+      words,
+      redirs,
+      stdin,
+    } = call;
     if (!bin) continue;
     if (httpClients.has(bin)) {
       if (ambiguous) return unknownTarget;
       const host = productionHost(hosts, args, []);
-      const dynamic = words.slice(words.length - args.length - 1).some(word => word.hasExpansion);
+      const dynamic = words.slice(words.length - args.length - 1).some((word) => word.hasExpansion);
       if (!host && dynamic && httpWrite(call)) return unknownTarget;
-      if (host && (dynamic || httpWrite(call) && !literalHttpRead(bin, args)))
+      if (host && (dynamic || (httpWrite(call) && !literalHttpRead(bin, args))))
         return "物理保险丝：检测到向 prod 数据库 (" + redactSecrets(host) + ") 发送写请求。";
       continue;
     }
     const sql = sqlClientInput(call);
     if (!sql) continue;
     if (ambiguous) return unknownTarget;
-    const fileInput = !!sql.files.length || sql.unknownStdin || redirs.some(r => inputFileOps.has(r.op));
+    const fileInput = !!sql.files.length || sql.unknownStdin || redirs.some((r) => inputFileOps.has(r.op));
     // File-backed migrations retain the existing fuse for ambiguous shell selectors.
-    const selectors = fileInput && !sql.explicitHost ? words.map(word => word.value) : sql.connections;
+    const selectors = fileInput && !sql.explicitHost ? words.map((word) => word.value) : sql.connections;
     const host = productionHost(hosts, selectors, sql.effectiveSettings);
     if (!host) {
       if (sql.unknownConnection || sql.dynamic) return unknownTarget;
@@ -103,16 +131,45 @@ export function checkProdDb(cmd: string | ShellInvocation[], prodHosts: string[]
     if (sql.classification.write) return destination + "包含写操作关键字 " + sql.classification.write;
     if (fileInput && (!sql.classification.readOnly || sql.files.length)) {
       approved ??= typeof approvedRunbooks === "function" ? approvedRunbooks() : approvedRunbooks;
-      if (!stdin.pipeline && !stdin.indirect && !stdin.redirect?.heredoc && stdin.redirect?.op !== Redir.WordHdoc &&
-          !sql.settings.some(setting => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
-          call.cwds.every(cwd => cwd && approved!.some(r => r.actions.sql_files?.length &&
-            migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts)))) continue;
-      const exact = sqlDiagnosticHost(sql, database => migrationCredentialUri(call, workbenchRoot,
-        call.cwds.map(cwd => cwd && (resolveGitDirFlags(cwd, dirs) ?? cwd)), database));
+      if (
+        !stdin.pipeline &&
+        !stdin.indirect &&
+        !stdin.redirect?.heredoc &&
+        stdin.redirect?.op !== Redir.WordHdoc &&
+        !sql.settings.some((setting) => /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE)=.+/.test(setting)) &&
+        call.cwds.every(
+          (cwd) =>
+            cwd &&
+            approved!.some(
+              (r) =>
+                r.actions.sql_files?.length &&
+                migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts),
+            ),
+        )
+      )
+        continue;
+      const exact = sqlDiagnosticHost(sql, (database) =>
+        migrationCredentialUri(
+          call,
+          workbenchRoot,
+          call.cwds.map((cwd) => cwd && (resolveGitDirFlags(cwd, dirs) ?? cwd)),
+          database,
+        ),
+      );
       const exactProdHost = exact && hosts.includes(exact) ? exact : undefined;
-      const fileDestination = exactProdHost ? "物理保险丝：连接 prod 数据库 (" + redactSecrets(exactProdHost) + ") 且" : destination;
-      if (exactProdHost && approved.some(({actions}) => actions.sql_files?.some(file => normalizeDbHosts(file.host).includes(exactProdHost))))
-        return fileDestination + " SQL 来自文件或标准输入。已找到已批准的 Runbook，但当前命令参数、文件路径/SHA256 或连接 URI 参数与批准单不匹配。";
+      const fileDestination = exactProdHost
+        ? "物理保险丝：连接 prod 数据库 (" + redactSecrets(exactProdHost) + ") 且"
+        : destination;
+      if (
+        exactProdHost &&
+        approved.some(({ actions }) =>
+          actions.sql_files?.some((file) => normalizeDbHosts(file.host).includes(exactProdHost)),
+        )
+      )
+        return (
+          fileDestination +
+          " SQL 来自文件或标准输入。已找到已批准的 Runbook，但当前命令参数、文件路径/SHA256 或连接 URI 参数与批准单不匹配。"
+        );
       return fileDestination + " SQL 来自文件或标准输入，请先批准对应 Runbook。";
     }
     if (sql.unknownConnection || !sql.classification.readOnly) return unknownTarget;

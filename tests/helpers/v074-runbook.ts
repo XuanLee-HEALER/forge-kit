@@ -28,7 +28,7 @@ type Pull = {
 };
 
 export function withRunbook(candidate: string, run: (fixture: ReturnType<typeof createFixture>) => void) {
-  withLifecycle(candidate, f => run(createFixture(f)));
+  withLifecycle(candidate, (f) => run(createFixture(f)));
 }
 
 function createFixture(f: Fixture) {
@@ -46,21 +46,27 @@ function createFixture(f: Fixture) {
   const platform = join(s.root, "platform");
   const gitPath = s.ok(["/bin/sh", "-c", "command -v git"]).trim();
   // Report the GitHub-style origin to PR metadata readers and keep Git transfers local.
-  writeFileSync(join(s.bin, "git"), `#!/bin/sh
+  writeFileSync(
+    join(s.bin, "git"),
+    `#!/bin/sh
 case " $* " in
   *" push "*|*" fetch "*|*" ls-remote "*)
     exec "${gitPath}" -c "url.${f.bare}.insteadOf=https://github.com/fixture/service.git" -c "url.${join(s.root, "sibling.git")}.insteadOf=https://github.com/fixture/sibling.git" "$@" ;;
   *) exec "${gitPath}" "$@" ;;
 esac
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
   const platformCalls = join(s.root, "platform-calls");
   const dbCalls = join(s.root, "db-calls");
   const offline = join(s.root, "platform-offline");
   const stateFile = (number: number) => join(platform, String(number) + ".json");
-  const platformLog = () => existsSync(platformCalls) ? readFileSync(platformCalls, "utf8") : "";
-  const sqlLog = () => existsSync(dbCalls) ? readFileSync(dbCalls, "utf8") : "";
+  const platformLog = () => (existsSync(platformCalls) ? readFileSync(platformCalls, "utf8") : "");
+  const sqlLog = () => (existsSync(dbCalls) ? readFileSync(dbCalls, "utf8") : "");
   // All platform writes go to a local bare repository. No gh or SQL client can reach a real service.
-  writeFileSync(join(s.bin, "gh"), `#!/usr/bin/env bun
+  writeFileSync(
+    join(s.bin, "gh"),
+    `#!/usr/bin/env bun
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const directory = ${JSON.stringify(platform)};
 const args = process.argv.slice(2);
@@ -82,7 +88,7 @@ else if (command === "checks") {
   if (match >= 0 && args[match + 1] !== pr.headRefOid) process.exit(46);
   const git = (...gitArgs) => {
     const result = Bun.spawnSync(["git", ...gitArgs], { cwd: command === "merge" ? pr.fixtureRepo : pr.fixtureBranch, env: process.env });
-    if (result.exitCode) throw Error(result.stderr.toString());
+    if (result.exitCode) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
   if (command === "merge") {
@@ -96,18 +102,25 @@ else if (command === "checks") {
   }
   writeFileSync(path, JSON.stringify(pr));
 } else process.exit(45);
-`, { mode: 0o755 });
-  writeFileSync(join(s.bin, "psql"), `#!/usr/bin/env bun
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(s.bin, "psql"),
+    `#!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const input = args[args.indexOf("-f") + 1];
 appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
 
   const main = f.initRepo("service");
   main.git("reset", "--hard", main.base);
   const bare = f.bare;
-  const origin = (repo: Repo) => repo.git("remote", "set-url", "origin", `https://github.com/fixture/${repo.name}.git`);
+  const origin = (repo: Repo) =>
+    repo.git("remote", "set-url", "origin", `https://github.com/fixture/${repo.name}.git`);
   origin(main);
   type Main = { repo: Repo; bare: string };
   const service = { repo: main, bare };
@@ -137,14 +150,25 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
     const task = f.open(repo, "task-" + number, endpoint);
     readyCandidate(f, task);
     if (evidence) record(f, task, "staging");
-    s.privateFile("../platform/" + number + ".json", JSON.stringify({
-      url: `https://github.com/fixture/${repo.name}/pull/${number}`,
-      state: "OPEN", headRefName: branch, headRefOid: head, baseRefName: "main", baseRefOid: registry.repo.base, mergeCommit: null, isCrossRepository: false,
-      headRepository: { name: repo.name }, headRepositoryOwner: { login: "fixture" },
-      statusCheckRollup: [{ name: "required-fixture", status: "COMPLETED", conclusion: "SUCCESS" }],
-      fixtureRepo: registry.repo.dir, fixtureBranch: repo.dir,
-      checks: [{ name: "required-fixture", bucket: "pass" }],
-    } satisfies Pull));
+    s.privateFile(
+      "../platform/" + number + ".json",
+      JSON.stringify({
+        url: `https://github.com/fixture/${repo.name}/pull/${number}`,
+        state: "OPEN",
+        headRefName: branch,
+        headRefOid: head,
+        baseRefName: "main",
+        baseRefOid: registry.repo.base,
+        mergeCommit: null,
+        isCrossRepository: false,
+        headRepository: { name: repo.name },
+        headRepositoryOwner: { login: "fixture" },
+        statusCheckRollup: [{ name: "required-fixture", status: "COMPLETED", conclusion: "SUCCESS" }],
+        fixtureRepo: registry.repo.dir,
+        fixtureBranch: repo.dir,
+        checks: [{ name: "required-fixture", bucket: "pass" }],
+      } satisfies Pull),
+    );
     expect(JSON.parse(s.ok(["gh", "pr", "view", String(number)], repo.dir)).headRefOid).toBe(head);
     return { number, repo, task, file, head };
   }
@@ -158,24 +182,35 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
   }
 
   const beforeRemote = (repo = service, tag = releaseTag) =>
-    s.git(s.root, "--git-dir", repo.bare, "for-each-ref", "--format=%(objectname)", "refs/tags/" + tag).trim();
+    s
+      .git(s.root, "--git-dir", repo.bare, "for-each-ref", "--format=%(objectname)", "refs/tags/" + tag)
+      .trim();
   const currentMain = (repo = service) =>
     s.git(s.root, "--git-dir", repo.bare, "rev-parse", "refs/heads/main").trim();
 
   function guarded(command: string, cwd = main.dir, userSession = session) {
-    const result = Bun.spawnSync([s.forge, "guard"], { cwd: s.work, env: s.env,
-      stdin: Buffer.from(JSON.stringify({
-        hook_event_name: "PreToolUse", cwd, session_id: userSession,
-        tool_name: "Bash", tool_input: { command },
-      })),
+    const result = Bun.spawnSync([s.forge, "guard"], {
+      cwd: s.work,
+      env: s.env,
+      stdin: Buffer.from(
+        JSON.stringify({
+          hook_event_name: "PreToolUse",
+          cwd,
+          session_id: userSession,
+          tool_name: "Bash",
+          tool_input: { command },
+        }),
+      ),
       timeout: 15_000,
     });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     const output = result.stdout.toString().trim();
-    return output ? JSON.parse(output).hookSpecificOutput as {
-      permissionDecision: string;
-      permissionDecisionReason: string;
-    } : undefined;
+    return output
+      ? (JSON.parse(output).hookSpecificOutput as {
+          permissionDecision: string;
+          permissionDecisionReason: string;
+        })
+      : undefined;
   }
 
   function execute(command: string, cwd = main.dir, userSession = session) {
@@ -196,9 +231,13 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
     `gh pr merge ${pr.number} --repo fixture/${target.name} --merge --match-head-commit ${pull(pr.number).headRefOid}`;
   const syncCommand = (pr: ReturnType<typeof makePull>) =>
     `gh pr update-branch ${pr.number} --repo fixture/${pr.repo.name} --rebase`;
-  const migration = s.privateFile(".workbench/runs/fixture/migrate.sql", "ALTER TABLE fixture ADD COLUMN verified int;\n");
+  const migration = s.privateFile(
+    ".workbench/runs/fixture/migrate.sql",
+    "ALTER TABLE fixture ADD COLUMN verified int;\n",
+  );
   const sqlCommand = `psql -h ${host} -f "${migration}"`;
-  const create = (...flags: string[]) => f.call("ledger", "runbook", "create", "--title", "Contract release", ...flags);
+  const create = (...flags: string[]) =>
+    f.call("ledger", "runbook", "create", "--title", "Contract release", ...flags);
   const show = (id: string) => f.ledger("runbook", "show", id);
   const list = () => f.ledger("runbook", "list");
   const approve = (id: string) => {
@@ -231,7 +270,9 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
   }
 
   function withFutureClock(run: () => void) {
-    const clock = s.privateFile(".workbench/runs/fixture/clock.ts", `
+    const clock = s.privateFile(
+      ".workbench/runs/fixture/clock.ts",
+      `
       const actualNow = Date.now();
       const future = actualNow + 7 * 24 * 60 * 60 * 1000;
       globalThis.Date = new Proxy(Date, {
@@ -239,7 +280,8 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
         construct(actual, args, target) { return Reflect.construct(actual, args.length ? args : [future], target); },
         get(actual, key) { return key === "now" ? () => future : Reflect.get(actual, key); },
       });
-    `);
+    `,
+    );
     s.env.BUN_OPTIONS = "--preload " + clock;
     try {
       run();
@@ -251,8 +293,8 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
   type PullHandle = ReturnType<typeof makePull>;
   function flags(pulls: PullHandle[], ...actions: string[]) {
     return [
-      ...pulls.flatMap(pr => ["--task", pr.task.id]),
-      ...pulls.flatMap(pr => ["--pr", `${pr.repo.name}:${pr.number}`]),
+      ...pulls.flatMap((pr) => ["--task", pr.task.id]),
+      ...pulls.flatMap((pr) => ["--pr", `${pr.repo.name}:${pr.number}`]),
       ...actions,
     ];
   }
@@ -264,9 +306,34 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
   }
 
   return {
-    f, s, service, addSibling, makePull, writeCommit, pull, patchPull, beforeRemote, currentMain, execute, deny,
-    tagCommand, tag, mergeCommand, syncCommand, sqlCommand, sqlLog, create, show, list, approve, offlinePlatform,
-    unavailableLedger, withFutureClock, flags, book, afterTag: ["--tag", `service:${releaseTag}:after-merge`] as const,
+    f,
+    s,
+    service,
+    addSibling,
+    makePull,
+    writeCommit,
+    pull,
+    patchPull,
+    beforeRemote,
+    currentMain,
+    execute,
+    deny,
+    tagCommand,
+    tag,
+    mergeCommand,
+    syncCommand,
+    sqlCommand,
+    sqlLog,
+    create,
+    show,
+    list,
+    approve,
+    offlinePlatform,
+    unavailableLedger,
+    withFutureClock,
+    flags,
+    book,
+    afterTag: ["--tag", `service:${releaseTag}:after-merge`] as const,
     sqlFlag: `${host}:${migration}`,
   };
 }

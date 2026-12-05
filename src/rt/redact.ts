@@ -11,13 +11,25 @@ function visibleText(text: string): string {
 }
 
 export function runtimeSecrets(params: ReadonlyMap<string, string>): string[] {
-  return [...new Set([...params].filter(([key, value]) => sensitiveRuntimeKey(key) && value)
-    .flatMap(([, value]) => [value, visibleText(value), ...value.split("\n"), ...visibleText(value).split("\n")]))]
-    .filter(Boolean).sort((a, b) => b.length - a.length);
+  return [
+    ...new Set(
+      [...params]
+        .filter(([key, value]) => sensitiveRuntimeKey(key) && value)
+        .flatMap(([, value]) => [
+          value,
+          visibleText(value),
+          ...value.split("\n"),
+          ...visibleText(value).split("\n"),
+        ]),
+    ),
+  ]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
 }
 
 function redactTextFields(text: string) {
-  const fields = /(?<![\w.-])(["']?)([\w.-]+(?:[ \t]+(?:key|token|number|secret|header))?)\1[ \t]*[:=][ \t]*/gi;
+  const fields =
+    /(?<![\w.-])(["']?)([\w.-]+(?:[ \t]+(?:key|token|number|secret|header))?)\1[ \t]*[:=][ \t]*/gi;
   let start = 0;
   let output = "";
   for (let field = fields.exec(text); field; field = fields.exec(text)) {
@@ -29,9 +41,14 @@ function redactTextFields(text: string) {
     const value = text.slice(valueStart, end).trim();
     output += text.slice(start, valueStart) + "***";
     // An unclosed value or block can extend past this record. Its safe boundary is unknown.
-    if (!value || /^[|>{\[]/.test(value) || /\\$/.test(value) ||
-        value.startsWith('"') && !/^"(?:\\.|[^"\\])*"/.test(value) ||
-        value.startsWith("'") && !/^'[^']*'/.test(value)) return { text: output, uncertainTail: true };
+    if (
+      !value ||
+      /^[|>{\[]/.test(value) ||
+      /\\$/.test(value) ||
+      (value.startsWith('"') && !/^"(?:\\.|[^"\\])*"/.test(value)) ||
+      (value.startsWith("'") && !/^'[^']*'/.test(value))
+    )
+      return { text: output, uncertainTail: true };
     start = end;
     while (/^[ \t]/.test(text[start + 1] ?? "")) {
       const next = text.indexOf("\n", start + 1);
@@ -60,46 +77,64 @@ export function safeRuntimeText(raw: string, secrets: readonly string[] = []): s
 // safe projection so JSON encoding cannot round large integers or decimals.
 type RawJson = { readonly rawJSON: string };
 type JsonWithSource = typeof JSON & {
-  parse(text: string, reviver: (key: string, value: unknown, context?: { source?: string }) => unknown): unknown;
+  parse(
+    text: string,
+    reviver: (key: string, value: unknown, context?: { source?: string }) => unknown,
+  ): unknown;
   rawJSON?(text: string): RawJson;
   isRawJSON?(value: unknown): value is RawJson;
 };
 const preciseJson: JsonWithSource = JSON;
 
-function parseRuntimeJson(text: string, secrets: readonly string[]): { value: unknown; omitted: boolean } | undefined {
+function parseRuntimeJson(
+  text: string,
+  secrets: readonly string[],
+): { value: unknown; omitted: boolean } | undefined {
   try {
     let omitted = false;
-    const value: unknown = preciseJson.parse(text, (_key: string, item: unknown, context?: { source?: string }) => {
-      if (typeof item !== "number") return item;
-      const source = context?.source;
-      if (sensitiveNumber(source ?? String(item), secrets)) return "***";
-      if (source && JSON.stringify(item) === source) return item;
-      if (source && preciseJson.rawJSON && preciseJson.isRawJSON) return preciseJson.rawJSON(source);
-      omitted = true;
-      return "[number omitted]";
-    });
+    const value: unknown = preciseJson.parse(
+      text,
+      (_key: string, item: unknown, context?: { source?: string }) => {
+        if (typeof item !== "number") return item;
+        const source = context?.source;
+        if (sensitiveNumber(source ?? String(item), secrets)) return "***";
+        if (source && JSON.stringify(item) === source) return item;
+        if (source && preciseJson.rawJSON && preciseJson.isRawJSON) return preciseJson.rawJSON(source);
+        omitted = true;
+        return "[number omitted]";
+      },
+    );
     return { value, omitted };
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 function sensitiveNumber(source: string, secrets: readonly string[]): boolean {
   const normalized = String(Number(source));
-  return secrets.includes(source) || secrets.includes(normalized) ||
-    redactAuditText(source) !== source || redactAuditText(normalized) !== normalized;
+  return (
+    secrets.includes(source) ||
+    secrets.includes(normalized) ||
+    redactAuditText(source) !== source ||
+    redactAuditText(normalized) !== normalized
+  );
 }
 
 export function safeRuntimeValue(value: unknown, secrets: readonly string[] = [], depth = 0): unknown {
   if (depth >= 64) return "[omitted]";
   if (typeof value === "string") return safeRuntimeText(value, secrets);
   if (preciseJson.isRawJSON?.(value)) return value;
-  if (Array.isArray(value)) return value.map(item => safeRuntimeValue(item, secrets, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => safeRuntimeValue(item, secrets, depth + 1));
   if (value !== null && typeof value === "object") {
     const projected = new Map<string, unknown>();
     for (const [key, item] of Object.entries(value)) {
       const visibleKey = visibleText(key);
       const safeKey = safeRuntimeText(visibleKey, secrets);
       if (projected.has(safeKey)) continue;
-      projected.set(safeKey, sensitiveRuntimeKey(visibleKey) ? "***" : safeRuntimeValue(item, secrets, depth + 1));
+      projected.set(
+        safeKey,
+        sensitiveRuntimeKey(visibleKey) ? "***" : safeRuntimeValue(item, secrets, depth + 1),
+      );
     }
     return Object.fromEntries(projected);
   }
@@ -112,21 +147,28 @@ type Projection = { data?: unknown; text?: string; omitted: boolean; gitSha?: st
 function reportedGitSha(data: unknown): string | undefined {
   if (data === null || typeof data !== "object" || !Object.hasOwn(data, "git_sha")) return;
   const sha = (data as Record<string, unknown>).git_sha;
-  if (typeof sha === "string" && (sha.length === 40 || sha.length === 64) && /^[a-fA-F0-9]+$/.test(sha)) return sha;
+  if (typeof sha === "string" && (sha.length === 40 || sha.length === 64) && /^[a-fA-F0-9]+$/.test(sha))
+    return sha;
 }
 
 function looksStructured(text: string): boolean {
   const trimmed = text.trimStart();
-  return trimmed.startsWith("{") || trimmed.startsWith('"') || trimmed.startsWith("[") &&
-    !/^\[[\p{L}\p{N} ._:+/\-]+\](?:\s|\[|$)/u.test(trimmed);
+  return (
+    trimmed.startsWith("{") ||
+    trimmed.startsWith('"') ||
+    (trimmed.startsWith("[") && !/^\[[\p{L}\p{N} ._:+/\-]+\](?:\s|\[|$)/u.test(trimmed))
+  );
 }
 
 function decodeRecords(bytes: Buffer, decoder: TextDecoder): string {
   const records = [];
   let start = 0;
   for (let newline = bytes.indexOf(10); newline >= 0; newline = bytes.indexOf(10, start)) {
-    try { records.push(decoder.decode(bytes.subarray(start, newline + 1))); }
-    catch { break; }
+    try {
+      records.push(decoder.decode(bytes.subarray(start, newline + 1)));
+    } catch {
+      break;
+    }
     start = newline + 1;
   }
   return records.join("");
@@ -165,21 +207,30 @@ function projectStream(stream: CapturedStream, secrets: readonly string[]): Proj
   let incomplete = stream.incomplete;
   let text: string;
   const prefix = incomplete ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes;
-  try { text = decoder.decode(prefix); }
-  catch {
+  try {
+    text = decoder.decode(prefix);
+  } catch {
     text = decodeRecords(prefix, decoder);
     incomplete = true;
   }
   if (!incomplete) {
     const parsed = parseRuntimeJson(text, secrets);
-    if (parsed) return { data: safeRuntimeValue(parsed.value, secrets), omitted: parsed.omitted, gitSha: reportedGitSha(parsed.value) };
+    if (parsed)
+      return {
+        data: safeRuntimeValue(parsed.value, secrets),
+        omitted: parsed.omitted,
+        gitSha: reportedGitSha(parsed.value),
+      };
   }
   const records = projectRecords(text, secrets);
   return { ...records, omitted: records.omitted || incomplete };
 }
 
-export function safeAdapterOutput(execution: AdapterExecution, limits: { max_bytes: number; max_lines: number },
-  secrets: readonly string[]) {
+export function safeAdapterOutput(
+  execution: AdapterExecution,
+  limits: { max_bytes: number; max_lines: number },
+  secrets: readonly string[],
+) {
   const stdout = projectStream(execution.stdout, secrets);
   const stderr = projectStream(execution.stderr, secrets);
   let bytes = limits.max_bytes;
@@ -217,5 +268,11 @@ export function safeAdapterOutput(execution: AdapterExecution, limits: { max_byt
     const json = JSON.stringify(stderr.data);
     if (reserve(JSON.stringify(json).slice(1, -1), 1)) warning = json;
   } else if (stderr.text !== undefined) warning = boundedText(stderr.text) || undefined;
-  return { data, output, warning, truncated, gitSha: reportedGitSha(data) === stdout.gitSha ? stdout.gitSha : undefined };
+  return {
+    data,
+    output,
+    warning,
+    truncated,
+    gitSha: reportedGitSha(data) === stdout.gitSha ? stdout.gitSha : undefined,
+  };
 }

@@ -12,10 +12,14 @@ export function enterVerificationScope(root: string, scope: Omit<Scope, "root">,
   const current = { ...scope, root: realpathSync(root) };
   for (const ancestor of stack) {
     if (ancestor.root !== current.root) continue;
-    const sameTask = !ancestor.task || !current.task ||
-      (ancestor.task === current.task && ancestor.head === current.head);
+    const sameTask =
+      !ancestor.task || !current.task || (ancestor.task === current.task && ancestor.head === current.head);
     if (sameTask && (!current.stage || ancestor.stage === current.stage))
-      throw Error(current.stage ? "Recursive stage invocation: " + current.stage : "Recursive verification of the same task and commit");
+      throw new Error(
+        current.stage
+          ? "Recursive stage invocation: " + current.stage
+          : "Recursive verification of the same task and commit",
+      );
   }
   return JSON.stringify([...stack, current]);
 }

@@ -41,7 +41,7 @@ export interface WorkbenchConfig {
 
 export const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export const reviewRoles = ["business", "quality", "simplify", "comments"] as const;
-export type ReviewRole = typeof reviewRoles[number];
+export type ReviewRole = (typeof reviewRoles)[number];
 
 export interface ModelPrice {
   input_per_1m: number;
@@ -50,7 +50,7 @@ export interface ModelPrice {
 }
 
 export interface ModelsConfig {
-  tiers: Record<string, { model: string; effort: typeof efforts[number] }>;
+  tiers: Record<string, { model: string; effort: (typeof efforts)[number] }>;
   review: { roles: Record<ReviewRole | "performance", string> };
   pricing?: Record<string, ModelPrice>;
 }
@@ -71,7 +71,7 @@ export function normalizeDbHosts(value: string): string[] {
 }
 
 export function isProductionDb(name: string, entry: DbEnvEntry, hosts: string[]) {
-  return /prod/i.test(name) || normalizeDbHosts(entry.host ?? "").some(host => hosts.includes(host));
+  return /prod/i.test(name) || normalizeDbHosts(entry.host ?? "").some((host) => hosts.includes(host));
 }
 
 export interface DbEnvEntry {
@@ -92,17 +92,7 @@ const DEFAULT_LEDGER: LedgerConfig = {
   exempt_max_files: 3,
   exempt_max_lines: 40,
   exempt_allowed_globs: ["*.md", "*.txt", "docs/**", "*.example", ".gitignore"],
-  protected_code_globs: [
-    "*.go",
-    "*.ts",
-    "*.tsx",
-    "*.js",
-    "*.jsx",
-    "*.svelte",
-    "*.py",
-    "*.sql",
-    "*.proto",
-  ],
+  protected_code_globs: ["*.go", "*.ts", "*.tsx", "*.js", "*.jsx", "*.svelte", "*.py", "*.sql", "*.proto"],
 };
 
 const DEFAULT_GUARD: GuardConfig = {
@@ -129,8 +119,8 @@ export function findWorkbenchRoot(startDir?: string, explicitTarget = false): st
   }
 
   let cur = resolve(startDir ?? process.cwd());
-  if (explicitTarget && !statSync(cur,{throwIfNoEntry:false})?.isDirectory())
-    throw Error("Workbench target is not a directory: "+cur);
+  if (explicitTarget && !statSync(cur, { throwIfNoEntry: false })?.isDirectory())
+    throw new Error("Workbench target is not a directory: " + cur);
   if (existsSync(cur)) {
     try {
       cur = realpathSync(cur);
@@ -154,10 +144,11 @@ export function findWorkbenchRoot(startDir?: string, explicitTarget = false): st
   // Fallback: script located at <workbench>/.workbench/bin/*.js
   const scriptDir = import.meta.dir;
   const candidate = resolve(scriptDir, "../..");
-  if (!explicitTarget && (
-    existsSync(join(candidate, ".workbench", "workbench.yaml")) ||
-    existsSync(join(candidate, ".workbench", "kit-lock.json"))
-  )) {
+  if (
+    !explicitTarget &&
+    (existsSync(join(candidate, ".workbench", "workbench.yaml")) ||
+      existsSync(join(candidate, ".workbench", "kit-lock.json")))
+  ) {
     return realpathSync(candidate);
   }
 
@@ -184,45 +175,62 @@ export function repoCardPath(root: string, repo: string): string {
 
 export function canonicalRepoPath(root: string, repo: string): string {
   const path = resolve(root, repo);
-  return existsSync(path) ? relative(realpathSync(root),realpathSync(path)) || "." : relative(resolve(root),path) || ".";
+  return existsSync(path)
+    ? relative(realpathSync(root), realpathSync(path)) || "."
+    : relative(resolve(root), path) || ".";
 }
 
 function validatePolicySection(file: string, section: "guard" | "ledger", fields: unknown) {
   if (fields === undefined) return;
   const location = file + " " + section;
-  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw Error(location + " must be a mapping");
+  if (!fields || typeof fields !== "object" || Array.isArray(fields))
+    throw new Error(location + " must be a mapping");
   const defaults = section === "guard" ? DEFAULT_GUARD : DEFAULT_LEDGER;
   const other = section === "guard" ? "ledger" : "guard";
   const otherDefaults = section === "guard" ? DEFAULT_LEDGER : DEFAULT_GUARD;
   for (const [key, value] of Object.entries(fields)) {
     const label = location + "." + key;
     if (!Object.hasOwn(defaults, key)) {
-      const hint = Object.hasOwn(otherDefaults, key) ? "move it to " + other + "." + key : "supported fields: " + Object.keys(defaults).join(", ");
-      throw Error("Unknown field " + label + "; " + hint);
+      const hint = Object.hasOwn(otherDefaults, key)
+        ? "move it to " + other + "." + key
+        : "supported fields: " + Object.keys(defaults).join(", ");
+      throw new Error("Unknown field " + label + "; " + hint);
     }
     if (key === "prod_db_targets") {
-      if (!Array.isArray(value)) throw Error(label + " must be a list of database targets");
+      if (!Array.isArray(value)) throw new Error(label + " must be a list of database targets");
       for (const [index, target] of value.entries()) {
         const path = label + "[" + index + "]";
-        if (!target || typeof target !== "object" || Array.isArray(target)) throw Error(path + " must be a mapping");
-        if (typeof target.host !== "string" || !target.host.trim()) throw Error(path + ".host must be a nonempty string");
+        if (!target || typeof target !== "object" || Array.isArray(target))
+          throw new Error(path + " must be a mapping");
+        if (typeof target.host !== "string" || !target.host.trim())
+          throw new Error(path + ".host must be a nonempty string");
         for (const [field, setting] of Object.entries(target)) {
-          if (!["host", "name", "engine"].includes(field)) throw Error("Unknown field " + path + "." + field);
-          if (typeof setting !== "string") throw Error(path + "." + field + " must be a string");
+          if (!["host", "name", "engine"].includes(field))
+            throw new Error("Unknown field " + path + "." + field);
+          if (typeof setting !== "string") throw new Error(path + "." + field + " must be a string");
         }
       }
       continue;
     }
     const defaultValue: unknown = Reflect.get(defaults, key);
-    if (typeof defaultValue === "boolean" && typeof value !== "boolean") throw Error(label + " must be a boolean");
+    if (typeof defaultValue === "boolean" && typeof value !== "boolean")
+      throw new Error(label + " must be a boolean");
     if (typeof defaultValue === "number" && (!Number.isSafeInteger(value) || Number(value) < 0))
-      throw Error(label + " must be a nonnegative integer");
+      throw new Error(label + " must be a nonnegative integer");
     if (!Array.isArray(defaultValue)) continue;
-    if (!Array.isArray(value) || !value.every(entry => typeof entry === "string")) throw Error(label + " must be a string list");
-    if (key === "prod_tag_patterns" || key === "custom_block_patterns" || key === "sensitive_infra_patterns") {
+    if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string"))
+      throw new Error(label + " must be a string list");
+    if (
+      key === "prod_tag_patterns" ||
+      key === "custom_block_patterns" ||
+      key === "sensitive_infra_patterns"
+    ) {
       for (const [index, pattern] of value.entries()) {
-        try { new RegExp(pattern); }
-        catch { throw Error(label + "[" + index + "] contains an invalid regular expression"); }
+        try {
+          new RegExp(pattern);
+        } catch {
+          throw new Error(label + "[" + index + "] contains an invalid regular expression");
+        }
       }
     }
   }
@@ -244,12 +252,12 @@ export function loadWorkbenchConfig(root: string): WorkbenchConfig {
   return {
     name: raw?.name || "workbench",
     git_org: raw?.git_org,
-    repos: Array.isArray(raw?.repos) ? raw.repos.map(repo => canonicalRepoPath(root,String(repo))) : [],
+    repos: Array.isArray(raw?.repos) ? raw.repos.map((repo) => canonicalRepoPath(root, String(repo))) : [],
     ledger: { ...DEFAULT_LEDGER, ...ledgerRaw },
     guard: {
       ...DEFAULT_GUARD,
       ...guardRaw,
-      prod_db_targets: (guardRaw.prod_db_targets ?? []).map(target => ({
+      prod_db_targets: (guardRaw.prod_db_targets ?? []).map((target) => ({
         name: target.name || target.host,
         engine: target.engine || undefined,
         host: target.host,
@@ -268,11 +276,11 @@ function dbConfigPath(root: string, rel: string) {
     const st = lstatSync(path, { throwIfNoEntry: false });
     if (!st) return undefined;
     if (st.isSymbolicLink())
-      throw Error(`DB configuration at ${file} contains a symlink at ${path}; use a local regular file`);
+      throw new Error(`DB configuration at ${file} contains a symlink at ${path}; use a local regular file`);
     if (path !== file && (!st.isDirectory() || !(st.mode & 0o111)))
-      throw Error(`Unreadable DB configuration directory ${path} for ${file}; check permissions`);
+      throw new Error(`Unreadable DB configuration directory ${path} for ${file}; check permissions`);
     if (path === file && (!st.isFile() || !(st.mode & 0o444)))
-      throw Error(`Unreadable DB configuration file ${file}; check type and permissions`);
+      throw new Error(`Unreadable DB configuration file ${file}; check type and permissions`);
   }
   return file;
 }
@@ -284,25 +292,25 @@ function readDbEnvironmentFile(path: string): Record<string, DbEnvEntry> {
   try {
     data = JSON.parse(bytes);
   } catch {
-    throw Error(`Failed to parse DB environments file ${path}; correct the JSON syntax`);
+    throw new Error(`Failed to parse DB environments file ${path}; correct the JSON syntax`);
   }
   const object = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === "object" && !Array.isArray(v);
   if (!object(data))
-    throw Error(`Invalid DB configuration ${path}; expected an object of named environments`);
+    throw new Error(`Invalid DB configuration ${path}; expected an object of named environments`);
   for (const [index, [name, entry]] of Object.entries(data).entries()) {
     const label = `${path} entry ${index + 1}`;
     if (!name.trim() || !object(entry))
-      throw Error(`Invalid DB configuration at ${label}; expected a named object`);
+      throw new Error(`Invalid DB configuration at ${label}; expected a named object`);
     for (const field of ["host", "database", "sslmode", "engine", "user", "password"]) {
       if (Object.hasOwn(entry, field) && typeof entry[field] !== "string")
-        throw Error(`Invalid DB configuration at ${label}.${field}; expected a string`);
+        throw new Error(`Invalid DB configuration at ${label}.${field}; expected a string`);
     }
     if (!["host", "user", "ro", "rw"].some((field) => Object.hasOwn(entry, field)))
-      throw Error(`Invalid DB configuration at ${label}; provide a database host or account`);
+      throw new Error(`Invalid DB configuration at ${label}; provide a database host or account`);
     for (const field of ["host", "user"]) {
       if (typeof entry[field] === "string" && !entry[field].trim())
-        throw Error(`Invalid DB configuration at ${label}.${field}; expected a nonempty string`);
+        throw new Error(`Invalid DB configuration at ${label}.${field}; expected a nonempty string`);
     }
     if (
       Object.hasOwn(entry, "port") &&
@@ -311,7 +319,7 @@ function readDbEnvironmentFile(path: string): Record<string, DbEnvEntry> {
         entry.port < 1 ||
         entry.port > 65535)
     )
-      throw Error(`Invalid DB configuration at ${label}.port; expected a valid numeric port`);
+      throw new Error(`Invalid DB configuration at ${label}.port; expected a valid numeric port`);
     for (const field of ["ro", "rw"]) {
       if (!Object.hasOwn(entry, field)) continue;
       const pair = entry[field];
@@ -321,7 +329,7 @@ function readDbEnvironmentFile(path: string): Record<string, DbEnvEntry> {
         !pair.user.trim() ||
         (Object.hasOwn(pair, "password") && typeof pair.password !== "string")
       )
-        throw Error(
+        throw new Error(
           `Invalid DB configuration at ${label}.${field}; provide a user and an optional string password`,
         );
     }
@@ -353,11 +361,11 @@ export function collectProdDbHosts(
   cfg: WorkbenchConfig,
   opts?: { strict?: boolean },
 ): string[] {
-  return productionHosts(cfg,loadDbEnvironments(root,opts));
+  return productionHosts(cfg, loadDbEnvironments(root, opts));
 }
 
-export function productionHosts(cfg: WorkbenchConfig, envs: Record<string,DbEnvEntry>) {
-  const values = [...cfg.guard.prod_db_hosts, ...cfg.guard.prod_db_targets.map(t => t.host)];
+export function productionHosts(cfg: WorkbenchConfig, envs: Record<string, DbEnvEntry>) {
+  const values = [...cfg.guard.prod_db_hosts, ...cfg.guard.prod_db_targets.map((t) => t.host)];
   for (const [key, entry] of Object.entries(envs)) {
     if (/prod/i.test(key) && entry?.host) values.push(entry.host);
   }
@@ -371,32 +379,47 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
     deep: { model: "gpt-6.2-astra", effort: "high" },
   };
   for (const key of Object.keys(parsed))
-    if (key !== "tiers" && key !== "review" && key !== "pricing") throw Error(file + ": Unknown field " + key);
+    if (key !== "tiers" && key !== "review" && key !== "pricing")
+      throw new Error(file + ": Unknown field " + key);
   const overrides = "tiers" in parsed ? parsed.tiers : {};
   if (!overrides || typeof overrides !== "object" || Array.isArray(overrides))
-    throw Error(file + ": tiers must be a mapping");
+    throw new Error(file + ": tiers must be a mapping");
   // A v0.4 instance may override one tier and inherit every other default.
   for (const [name, tier] of Object.entries(overrides)) {
     const field = "tiers." + name;
-    if (!/^[a-z][a-z0-9_-]*$/.test(name) || name in Object.prototype) throw Error(file + ": Invalid " + field);
-    if (!tier || typeof tier !== "object" || Array.isArray(tier)) throw Error(file + ": " + field + " must be a mapping");
+    if (!/^[a-z][a-z0-9_-]*$/.test(name) || name in Object.prototype)
+      throw new Error(file + ": Invalid " + field);
+    if (!tier || typeof tier !== "object" || Array.isArray(tier))
+      throw new Error(file + ": " + field + " must be a mapping");
     for (const key of Object.keys(tier))
-      if (key !== "model" && key !== "effort") throw Error(file + ": Unknown field " + field + "." + key);
+      if (key !== "model" && key !== "effort") throw new Error(file + ": Unknown field " + field + "." + key);
     const { model, effort } = tier as Record<string, unknown>;
-    if (typeof model !== "string" || !model.trim()) throw Error(file + ": Invalid " + field + ".model");
-    if (!efforts.some(e => e === effort)) throw Error(file + ": Invalid " + field + ".effort");
-    tiers[name] = {model, effort: effort as typeof efforts[number]};
+    if (typeof model !== "string" || !model.trim()) throw new Error(file + ": Invalid " + field + ".model");
+    if (!efforts.some((e) => e === effort)) throw new Error(file + ": Invalid " + field + ".effort");
+    tiers[name] = { model, effort: effort as (typeof efforts)[number] };
   }
-  const mapping: ModelsConfig["review"]["roles"] = { business: "deep", quality: "deep", simplify: "standard", comments: "mechanical", performance: "deep" };
+  const mapping: ModelsConfig["review"]["roles"] = {
+    business: "deep",
+    quality: "deep",
+    simplify: "standard",
+    comments: "mechanical",
+    performance: "deep",
+  };
   if ("review" in parsed) {
     const review = parsed.review;
-    if (!review || typeof review !== "object" || Array.isArray(review) || Object.keys(review).some(k => k !== "roles"))
-      throw Error(file + ": Invalid review mapping");
+    if (
+      !review ||
+      typeof review !== "object" ||
+      Array.isArray(review) ||
+      Object.keys(review).some((k) => k !== "roles")
+    )
+      throw new Error(file + ": Invalid review mapping");
     if ("roles" in review) {
-      if (!review.roles || typeof review.roles !== "object" || Array.isArray(review.roles)) throw Error(file + ": Invalid review.roles");
+      if (!review.roles || typeof review.roles !== "object" || Array.isArray(review.roles))
+        throw new Error(file + ": Invalid review.roles");
       for (const [role, tier] of Object.entries(review.roles)) {
-        if (!reviewRoles.some(r => r === role) || typeof tier !== "string" || !Object.hasOwn(tiers, tier))
-          throw Error(file + ": Invalid review.roles." + role);
+        if (!reviewRoles.some((r) => r === role) || typeof tier !== "string" || !Object.hasOwn(tiers, tier))
+          throw new Error(file + ": Invalid review.roles." + role);
         mapping[role as ReviewRole] = tier;
       }
     }
@@ -405,16 +428,28 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
   if (Object.hasOwn(parsed, "pricing")) {
     const pricing = (parsed as { pricing: unknown }).pricing;
     if (!pricing || typeof pricing !== "object" || Array.isArray(pricing))
-      throw Error(file + ": pricing must be a mapping");
+      throw new Error(file + ": pricing must be a mapping");
     const prices: Record<string, ModelPrice> = Object.create(null);
     const fields = ["input_per_1m", "cached_input_per_1m", "output_per_1m"] as const;
     for (const [name, entry] of Object.entries(pricing)) {
-      if (!name.trim() || !entry || typeof entry !== "object" || Array.isArray(entry) ||
-          Object.keys(entry).length !== fields.length ||
-          fields.some(field => !Object.hasOwn(entry, field) || typeof entry[field] !== "number" ||
-            !Number.isFinite(entry[field]) || entry[field] < 0))
-        throw Error(file + ": invalid model price");
-      prices[name] = Object.fromEntries(fields.map(field => [field, entry[field]])) as unknown as ModelPrice;
+      if (
+        !name.trim() ||
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        Object.keys(entry).length !== fields.length ||
+        fields.some(
+          (field) =>
+            !Object.hasOwn(entry, field) ||
+            typeof entry[field] !== "number" ||
+            !Number.isFinite(entry[field]) ||
+            entry[field] < 0,
+        )
+      )
+        throw new Error(file + ": invalid model price");
+      prices[name] = Object.fromEntries(
+        fields.map((field) => [field, entry[field]]),
+      ) as unknown as ModelPrice;
     }
     result.pricing = prices;
   }
@@ -444,10 +479,14 @@ export interface ShipPolicy {
   forbidden_paths: string[];
 }
 export function shipGlob(input: unknown): string {
-  if (typeof input !== "string") throw Error("Expected a relative path glob");
+  if (typeof input !== "string") throw new Error("Expected a relative path glob");
   const glob = input.trim().replace(/^\.\//, "");
-  if (!glob || /[\\:\x00-\x1f\[\]{}]/.test(glob) || glob.split("/").some((s) => !s || s === "." || s === ".."))
-    throw Error("Invalid relative path glob: " + input);
+  if (
+    !glob ||
+    /[\\:\x00-\x1f\[\]{}]/.test(glob) ||
+    glob.split("/").some((s) => !s || s === "." || s === "..")
+  )
+    throw new Error("Invalid relative path glob: " + input);
   return input.trim().startsWith("./") ? "./" + glob : glob;
 }
 
@@ -458,7 +497,7 @@ export function loadShipPolicy(root: string) {
   } | null;
   const policy = doc?.fast_track;
   if (!policy || typeof policy !== "object" || Object.keys(doc).length !== 1)
-    throw Error("Invalid fast_track policy");
+    throw new Error("Invalid fast_track policy");
   const bools = [
     "enabled",
     "allow_prod",
@@ -478,8 +517,9 @@ export function loadShipPolicy(root: string) {
     !["fat", "pr", "prod"].includes(String(policy.max_endpoint)) ||
     !Array.isArray(policy.forbidden_paths)
   )
-    throw Error("Invalid or missing fast_track policy fields");
-  if (policy.allow_prod && !policy.require_ci_green_for_prod) throw Error("Production fast-track requires green CI");
+    throw new Error("Invalid or missing fast_track policy fields");
+  if (policy.allow_prod && !policy.require_ci_green_for_prod)
+    throw new Error("Production fast-track requires green CI");
   return {
     policy: { ...policy, forbidden_paths: policy.forbidden_paths.map(shipGlob) } as ShipPolicy,
     hash: createHash("sha256").update(bytes).digest("hex"),

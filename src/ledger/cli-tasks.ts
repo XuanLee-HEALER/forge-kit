@@ -5,7 +5,9 @@ import { retargetTask } from "./tasks";
 import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "./types";
 
 export const taskCommands = {
-  open(ledger: Ledger, values: {
+  open(
+    ledger: Ledger,
+    values: {
       sessionId?: string;
       id?: string;
       title?: string;
@@ -17,7 +19,8 @@ export const taskCommands = {
       base?: string;
       head?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!values.id || !values.title) {
       throw new Error("--id and --title are required");
     }
@@ -37,14 +40,18 @@ export const taskCommands = {
     console.log(JSON.stringify(res.task, null, 2));
   },
 
-  attach(ledger: Ledger, task_id: string | undefined, values: {
+  attach(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       repo?: string;
       branch?: string;
       worktree?: string;
       base?: string;
       head?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id || !values.repo || !values.branch) {
       throw new Error("Usage: forge ledger attach <task_id> --repo <r> --branch <b>");
     }
@@ -60,12 +67,16 @@ export const taskCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  detach(ledger: Ledger, task_id: string | undefined, values: {
+  detach(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       repo?: string;
       branch?: string;
       reason?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id || !values.repo || !values.branch) {
       throw new Error("Usage: forge ledger detach <task_id> --repo <r> --branch <b> [--reason <text>]");
     }
@@ -79,13 +90,17 @@ export const taskCommands = {
     console.log(JSON.stringify(ev, null, 2));
   },
 
-  reopen(ledger: Ledger, task_id: string | undefined, values: {
+  reopen(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       sessionId?: string;
       endpoint?: string;
       depth?: string;
       reason?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id) {
       throw new Error(
         "Usage: forge ledger reopen <task_id> [--endpoint <ep>] [--depth <d>] [--reason <text>]",
@@ -102,11 +117,15 @@ export const taskCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  "set-endpoint"(ledger: Ledger, task_id: string | undefined, values: {
+  "set-endpoint"(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       endpoint?: string;
       reason?: string;
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id || values.endpoint === undefined) {
       throw new Error("Usage: forge ledger set-endpoint <task_id> --endpoint <ep> [--reason <text>]");
     }
@@ -119,30 +138,48 @@ export const taskCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  retarget(ledger: Ledger, task_id: string | undefined, values: {
+  retarget(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       endpoint?: string;
       depth?: string;
       reason?: string;
       actor?: string;
       sessionId?: string;
-    }) {
+    },
+  ) {
     if (!task_id || !values.endpoint || !values.reason)
-      throw Error("Usage: forge ledger retarget <task_id> --endpoint <local|pr|fat|prod> [--depth <targeted|full>] --reason <text>");
-    console.log(JSON.stringify(retargetTask(ledger, {
-      task_id, endpoint: values.endpoint, depth: values.depth, reason: values.reason,
-      actor: values.actor, session_id: lifecycleSession(values.sessionId),
-    }), null, 2));
+      throw new Error(
+        "Usage: forge ledger retarget <task_id> --endpoint <local|pr|fat|prod> [--depth <targeted|full>] --reason <text>",
+      );
+    console.log(
+      JSON.stringify(
+        retargetTask(ledger, {
+          task_id,
+          endpoint: values.endpoint,
+          depth: values.depth,
+          reason: values.reason,
+          actor: values.actor,
+          session_id: lifecycleSession(values.sessionId),
+        }),
+        null,
+        2,
+      ),
+    );
   },
 
-  freeze(ledger: Ledger, task_id: string | undefined, values: {
+  freeze(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: {
       specDir?: string;
       lockTests?: string[];
       actor: string;
-    }) {
+    },
+  ) {
     if (!task_id) {
-      throw new Error(
-        "Usage: forge ledger freeze <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...",
-      );
+      throw new Error("Usage: forge ledger freeze <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...");
     }
     const res = ledger.freezeSpec({
       task_id,
@@ -153,7 +190,11 @@ export const taskCommands = {
     console.log(JSON.stringify(res, null, 2));
   },
 
-  amend(ledger: Ledger, task_id: string | undefined, values: { scope?: string; reason?: string; actor: string }) {
+  amend(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: { scope?: string; reason?: string; actor: string },
+  ) {
     if (!task_id || !values.scope || !values.reason) {
       throw new Error(
         "Usage: forge ledger amend <task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text>",

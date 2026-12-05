@@ -6,7 +6,7 @@ function tally(counts: Record<string, number>, key: string) {
 }
 export function ledgerStats(ledger: Ledger, days?: number) {
   if (days !== undefined && (!Number.isSafeInteger(days) || days <= 0))
-    throw Error("--days must be a positive integer");
+    throw new Error("--days must be a positive integer");
   const since = days === undefined ? "" : new Date(Date.now() - days * 86400000).toISOString();
   return ledger.db
     .transaction(() => {
@@ -44,7 +44,8 @@ export function ledgerStats(ledger: Ledger, days?: number) {
           .query("SELECT actor,payload_json FROM events WHERE ts>=? AND event_type='EVIDENCE_CAPTURED'")
           .all(since) as EventRecord[]) {
           const p = JSON.parse(row.payload_json);
-          if (reviewFactKind(p) === "review_selection" || !["pass", "fail", "fallback"].includes(p.status)) continue;
+          if (reviewFactKind(p) === "review_selection" || !["pass", "fail", "fallback"].includes(p.status))
+            continue;
           const status = p.status === "fail" ? "fail" : "pass";
           const sources = (verifications[p.kind] ??= Object.create(null));
           const counts = (sources[evidenceSource(p, row.actor)] ??= { pass: 0, fail: 0 });
@@ -83,11 +84,15 @@ export function statsCli(ledger: Ledger, values: { days?: string; json?: boolean
 
 export function tipCli(ledger: Ledger, id: string | undefined) {
   const task = id !== undefined && ledger.getTask(id);
-  if (!task) throw Error("Expected an existing task ID");
+  if (!task) throw new Error("Expected an existing task ID");
   console.log("Ledger-Tip: " + task.task_id + "@" + task.tip_hash);
 }
 
-export function verifyTipCli(ledger: Ledger, witness: string | undefined, values: { task?: string; tip?: string }) {
+export function verifyTipCli(
+  ledger: Ledger,
+  witness: string | undefined,
+  values: { task?: string; tip?: string },
+) {
   const pair =
     witness !== undefined && !values.task && !values.tip
       ? witness.split("@")
@@ -96,7 +101,7 @@ export function verifyTipCli(ledger: Ledger, witness: string | undefined, values
         : [];
   const [id, hash] = pair;
   if (pair.length !== 2 || !id || !hash || !/^[0-9a-f]{64}$/.test(hash))
-    throw Error("Expected <task_id>@<tip_hash>");
+    throw new Error("Expected <task_id>@<tip_hash>");
   const match = ledger.db
     .transaction(() => {
       if (!ledger.verify(id).ok) return "mismatch";

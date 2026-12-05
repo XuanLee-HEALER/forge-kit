@@ -1,6 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { runInstanceStage } from "../../src/instance";
@@ -9,7 +23,9 @@ import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 import { message, rollout } from "../helpers/audit-cli";
 
 let s: Sandbox;
-beforeEach(() => { s = sandbox(); });
+beforeEach(() => {
+  s = sandbox();
+});
 afterEach(() => s.cleanup());
 
 function configure(extensions: object) {
@@ -20,21 +36,50 @@ function configure(extensions: object) {
 
 test("T04/T05/T12 clean installation discovers exactly the core catalog under Bun", () => {
   s.fresh();
-  const skills = ["apply", "bugfix", "feature", "grill", "pr-triage", "ready", "review", "ship", "triage", "verify"];
+  const skills = [
+    "apply",
+    "bugfix",
+    "feature",
+    "grill",
+    "pr-triage",
+    "ready",
+    "review",
+    "ship",
+    "triage",
+    "verify",
+  ];
   expect(readdirSync(join(s.work, ".agents/skills")).sort()).toEqual(skills);
   expect(readdirSync(join(s.work, ".codex/agents")).sort()).toEqual(
-    ["analyst", "implementer", "reviewer", "reviewer-business", "reviewer-quality", "reviewer-simplify", "reviewer-comments", "scanner"].map(name => name + ".toml").sort(),
+    [
+      "analyst",
+      "implementer",
+      "reviewer",
+      "reviewer-business",
+      "reviewer-quality",
+      "reviewer-simplify",
+      "reviewer-comments",
+      "scanner",
+    ]
+      .map((name) => name + ".toml")
+      .sort(),
   );
-  const duties = {business:/承诺|业务|requirements/i, quality:/正确性|失败|correctness/i,
-    simplify:/性能|performance/i, comments:/注释|文档|comments/i};
+  const duties = {
+    business: /承诺|业务|requirements/i,
+    quality: /正确性|失败|correctness/i,
+    simplify: /性能|performance/i,
+    comments: /注释|文档|comments/i,
+  };
   for (const [role, responsibility] of Object.entries(duties)) {
     const agent = Bun.TOML.parse(s.read(`.codex/agents/reviewer-${role}.toml`));
-    expect(agent).toMatchObject({name:"reviewer-" + role, sandbox_mode:"read-only"});
+    expect(agent).toMatchObject({ name: "reviewer-" + role, sandbox_mode: "read-only" });
     const instructions = String(Reflect.get(agent, "developer_instructions"));
     for (const criterion of [responsibility, /base/i, /head/i, /调用方|callers/i, /测试|tests/i])
       expect(instructions).toMatch(criterion);
   }
-  expect(Bun.TOML.parse(s.read(".codex/agents/reviewer.toml"))).toMatchObject({name:"reviewer", sandbox_mode:"read-only"});
+  expect(Bun.TOML.parse(s.read(".codex/agents/reviewer.toml"))).toMatchObject({
+    name: "reviewer",
+    sandbox_mode: "read-only",
+  });
   expect(statSync(join(s.work, "AGENTS.md")).size).toBeLessThan(8000);
   const list = JSON.parse(s.ok([s.forge, "instance", "list", "--json"]));
   for (const id of skills) expect(JSON.stringify(list)).toContain(id);
@@ -56,8 +101,15 @@ test("T02 discovery, invocation and repeated sync preserve one effective skill",
   s.fresh();
   const marker = "local-stage-receipt";
   configure({
-    actions: { smokeCheck: { argv: ["bun", "-e", `await Bun.write('${marker}', 'complete')`], cwd: ".", purpose: "verify" } },
-    stages: { smoke: { action: "smokeCheck" } }, verification: { environment: "isolated", stages: ["smoke"] },
+    actions: {
+      smokeCheck: {
+        argv: ["bun", "-e", `await Bun.write('${marker}', 'complete')`],
+        cwd: ".",
+        purpose: "verify",
+      },
+    },
+    stages: { smoke: { action: "smokeCheck" } },
+    verification: { environment: "isolated", stages: ["smoke"] },
     skills: { ready: ".workbench/overrides/ready" },
   });
   for (const revision of ["first", "second"]) {
@@ -84,34 +136,66 @@ test("T02 discovery, invocation and repeated sync preserve one effective skill",
   s.git(repo, "config", "user.email", "fixture@example.invalid");
   const configFile = join(s.work, ".workbench/workbench.yaml");
   const config = parse(s.read(".workbench/workbench.yaml"));
-  writeFileSync(configFile, stringify({...config, repos: ["app"]}));
+  writeFileSync(configFile, stringify({ ...config, repos: ["app"] }));
   const ledger = (...args: string[]) => s.ok([s.forge, "ledger", ...args]);
   for (const branch of ["feature", "sibling"])
-    ledger("open", "--id", branch, "--title", branch, "--repo", "app", "--branch", branch, "--endpoint", "local", "--depth", "targeted");
+    ledger(
+      "open",
+      "--id",
+      branch,
+      "--title",
+      branch,
+      "--repo",
+      "app",
+      "--branch",
+      branch,
+      "--endpoint",
+      "local",
+      "--depth",
+      "targeted",
+    );
   writeFileSync(join(repo, "note.md"), "one isolated change");
   s.git(repo, "add", "--", "note.md");
   const args = ["git", "-C", repo, "commit", "-m", "fixture", "--", "note.md"];
   const output = s.ok(args);
   const sha = s.git(repo, "rev-parse", "HEAD").trim();
-  const hook = s.hook("PostToolUse", {cwd: repo, session_id: "test", tool_use_id: "ordinary-commit",
-    tool_name: "Bash", tool_input: {command: args.join(" ")}, tool_response: {exit_code: 0, output}});
+  const hook = s.hook("PostToolUse", {
+    cwd: repo,
+    session_id: "test",
+    tool_use_id: "ordinary-commit",
+    tool_name: "Bash",
+    tool_input: { command: args.join(" ") },
+    tool_response: { exit_code: 0, output },
+  });
   for (const reply of hook) expect(reply.code, reply.text).toBe(0);
   const events = JSON.parse(ledger("query", "--q", "commit", "--repo", "app", "--json")).events;
-  const commit = events.filter((e: {sha: string}) => e.sha === sha);
-  expect(commit, JSON.stringify({hook, events})).toHaveLength(1);
-  expect(commit[0]).toMatchObject({task_id: "feature", repo: "app", branch: "feature", sha});
-  expect(JSON.parse(commit[0].payload_json)).toMatchObject({kind: "commit", source: "hook"});
-  const decision = s.hook("PreToolUse", {cwd: repo, tool_name: "Bash", session_id: "test",
-    tool_input: {command: "git push --force origin main"}});
-  expect(decision.some(reply => reply.code === 2 || /"permissionDecision"\s*:\s*"deny"/.test(reply.text))).toBe(true);
+  const commit = events.filter((e: { sha: string }) => e.sha === sha);
+  expect(commit, JSON.stringify({ hook, events })).toHaveLength(1);
+  expect(commit[0]).toMatchObject({ task_id: "feature", repo: "app", branch: "feature", sha });
+  expect(JSON.parse(commit[0].payload_json)).toMatchObject({ kind: "commit", source: "hook" });
+  const decision = s.hook("PreToolUse", {
+    cwd: repo,
+    tool_name: "Bash",
+    session_id: "test",
+    tool_input: { command: "git push --force origin main" },
+  });
+  expect(
+    decision.some((reply) => reply.code === 2 || /"permissionDecision"\s*:\s*"deny"/.test(reply.text)),
+  ).toBe(true);
 }, 90_000);
 
 test("instance run requires declared verify stages and protects the core ship stage", () => {
   s.fresh();
-  const actions = Object.fromEntries(["verify", "ship"].map(id => [id, {
-    purpose: "diagnose", argv: ["bun", "-e", "await Bun.write('" + id + "-ran', 'yes')"],
-  }]));
-  configure({actions});
+  const actions = Object.fromEntries(
+    ["verify", "ship"].map((id) => [
+      id,
+      {
+        purpose: "diagnose",
+        argv: ["bun", "-e", "await Bun.write('" + id + "-ran', 'yes')"],
+      },
+    ]),
+  );
+  configure({ actions });
   const direct = s.run([s.forge, "verify"]);
   const builtin = s.run([s.forge, "instance", "run", "verify"]);
   expect(builtin.code).not.toBe(0);
@@ -124,11 +208,14 @@ test("instance run requires declared verify stages and protects the core ship st
   expect(ship.err).toContain("authorized forge ship");
   expect(existsSync(join(s.work, "ship-ran"))).toBe(false);
   expect(existsSync(join(s.work, "verify-ran"))).toBe(false);
-  configure({actions, stages:{inspect:{action:"verify"}}});
+  configure({ actions, stages: { inspect: { action: "verify" } } });
   s.ok([s.forge, "instance", "run", "inspect"]);
   expect(s.read("verify-ran")).toBe("yes");
   unlinkSync(join(s.work, "verify-ran"));
-  configure({actions:{...actions, verify:{...actions.verify, purpose:"verify"}}, stages:{verify:{action:"verify"}}});
+  configure({
+    actions: { ...actions, verify: { ...actions.verify, purpose: "verify" } },
+    stages: { verify: { action: "verify" } },
+  });
   s.ok([s.forge, "instance", "run", "verify"]);
   expect(s.read("verify-ran")).toBe("yes");
 });
@@ -138,15 +225,30 @@ test("sync projects referenced Unicode resources while enforcing the skill direc
   const dir = ".workbench/overrides/ready";
   const resource = "references/验收（草案）.md";
   const header = "---\nname: ready\ndescription: 本地技能\n---\n";
-  const skill = s.privateFile(dir + "/SKILL.md", header + [
-    '[验收](' + resource + '#section "Usage")', "[Steps][guide]", "",
-    "[guide]: <references/操作 指南.md> 'Guide'", "", "![示例](assets/流程%20图.png)",
-    "[version](references/版本\\(1\\).md)", "`scripts/check.ts`", "`[Example](references/private.md)`",
-  ].join("\n"));
+  const skill = s.privateFile(
+    dir + "/SKILL.md",
+    header +
+      [
+        "[验收](" + resource + '#section "Usage")',
+        "[Steps][guide]",
+        "",
+        "[guide]: <references/操作 指南.md> 'Guide'",
+        "",
+        "![示例](assets/流程%20图.png)",
+        "[version](references/版本\\(1\\).md)",
+        "`scripts/check.ts`",
+        "`[Example](references/private.md)`",
+      ].join("\n"),
+  );
   const source = s.privateFile(dir + "/" + resource, "验收内容");
-  const supporting = ["references/操作 指南.md", "assets/流程 图.png", "references/版本(1).md", "scripts/check.ts"];
+  const supporting = [
+    "references/操作 指南.md",
+    "assets/流程 图.png",
+    "references/版本(1).md",
+    "scripts/check.ts",
+  ];
   for (const file of supporting) s.privateFile(dir + "/" + file, file);
-  configure({skills:{ready:dir}});
+  configure({ skills: { ready: dir } });
   const sync = [s.forge, "sync", s.work];
   const projected = ".agents/skills/ready/" + resource;
   s.ok(sync);
@@ -166,7 +268,7 @@ test("sync projects referenced Unicode resources while enforcing the skill direc
     ["%2e%2e/%2e%2e/验收.md", "Expected a relative path"],
     ["references", "Unreadable file"],
   ]) {
-    writeFileSync(skill, header + '[验收][guide]\n\n[guide]: <' + reference + '> "Usage"');
+    writeFileSync(skill, header + "[验收][guide]\n\n[guide]: <" + reference + '> "Usage"');
     const result = s.run(sync);
     expect(result.code).not.toBe(0);
     expect(result.err + result.out).toContain(reason);
@@ -196,9 +298,16 @@ for (const error of ["yaml", "reference", "permissions"]) {
         copyFileSync(process.execPath, runtime);
         chmodSync(s.root, 0o755);
         run = (args: string[]) => {
-          const r = spawnSync(args[0]!, args.slice(1), { cwd: s.work, env: s.env, uid, gid, encoding: "utf8" });
-          if (r.error || r.status === null) throw r.error ?? new Error("Unprivileged command failed to launch");
-          return {code: r.status, out: r.stdout, err: r.stderr};
+          const r = spawnSync(args[0]!, args.slice(1), {
+            cwd: s.work,
+            env: s.env,
+            uid,
+            gid,
+            encoding: "utf8",
+          });
+          if (r.error || r.status === null)
+            throw r.error ?? new Error("Unprivileged command failed to launch");
+          return { code: r.status, out: r.stdout, err: r.stderr };
         };
       }
       chmodSync(file, 0);
@@ -209,10 +318,15 @@ for (const error of ["yaml", "reference", "permissions"]) {
         expect(probe.code).not.toBe(0);
         expect(probe.err).toMatch(/permission denied/i);
       }
-      for (const args of [["doctor", s.work, "--json"], ["sync", s.work]]) {
+      for (const args of [
+        ["doctor", s.work, "--json"],
+        ["sync", s.work],
+      ]) {
         const result = run([s.forge, ...args]);
         expect(result.code).not.toBe(0);
-        expect(result.out + result.err).toMatch(error === "reference" ? /no-such-override|skills\.ready/ : /workbench\.yaml/);
+        expect(result.out + result.err).toMatch(
+          error === "reference" ? /no-such-override|skills\.ready/ : /workbench\.yaml/,
+        );
       }
     } finally {
       chmodSync(file, 0o600);
@@ -232,8 +346,8 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
     const input = join(kit, path);
     if (!existsSync(input) || statSync(input).isDirectory()) continue;
     const output = join(source, path);
-    mkdirSync(dirname(output), {recursive: true});
-    cpSync(input, output, {verbatimSymlinks: true});
+    mkdirSync(dirname(output), { recursive: true });
+    cpSync(input, output, { verbatimSymlinks: true });
   }
   symlinkSync(join(kit, "node_modules"), join(source, "node_modules"));
   const sourceCli = join(source, "bin/forge");
@@ -242,12 +356,32 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   const privateText = "synthetic private pack audit body";
   const sensitive = "fixture-only-pack-secret";
   s.env.FORGE_CODEX_SESSIONS_DIR = join(source, "fixture-sessions");
-  s.ok([sourceCli, "ledger", "open", "--id", "private-pack-task", "--title", "pack fixture",
-    "--endpoint", "investigation", "--session-id", session], source);
+  s.ok(
+    [
+      sourceCli,
+      "ledger",
+      "open",
+      "--id",
+      "private-pack-task",
+      "--title",
+      "pack fixture",
+      "--endpoint",
+      "investigation",
+      "--session-id",
+      session,
+    ],
+    source,
+  );
   const at = new Date().toISOString();
-  rollout(s, "../distribution-source/fixture-sessions/rollout-pack.jsonl", session,
-    [{...message(1, "user", privateText + "\nAuthorization: Bearer " + sensitive), timestamp: at}],
-    undefined, undefined, at);
+  rollout(
+    s,
+    "../distribution-source/fixture-sessions/rollout-pack.jsonl",
+    session,
+    [{ ...message(1, "user", privateText + "\nAuthorization: Bearer " + sensitive), timestamp: at }],
+    undefined,
+    undefined,
+    at,
+  );
   s.ok([sourceCli, "ledger", "close", "private-pack-task"], source);
   const privateAudit = join(source, ".workbench/audit/private-pack-task");
   const trace = readFileSync(join(privateAudit, "trace.jsonl"), "utf8");
@@ -260,13 +394,15 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.ok(["bun", "pm", "pack", "--quiet", "--ignore-scripts", "--filename", archive], source);
   const files = s.ok(["tar", "-tzf", archive], s.root).trim().split("\n");
   expect(files).toContain("package/dist/cli.js");
-  expect(files.some(file => /^package\/(review-agents|src)\//.test(file))).toBe(false);
+  expect(files.some((file) => /^package\/(review-agents|src)\//.test(file))).toBe(false);
   for (const path of files) {
     expect(path).not.toMatch(/^package\/(?:\.workbench|\.codex|\.agents|packs)(?:\/|$)/);
-    expect(path).not.toMatch(/(?:^package\/AGENTS\.local\.md|v0\.5-requirements\.md|work-communication|form-ux\/|qa-polling)/);
+    expect(path).not.toMatch(
+      /(?:^package\/AGENTS\.local\.md|v0\.5-requirements\.md|work-communication|form-ux\/|qa-polling)/,
+    );
   }
   s.ok(["tar", "-xzf", archive], s.root);
-  for (const path of files.filter(file => !file.endsWith("/"))) {
+  for (const path of files.filter((file) => !file.endsWith("/"))) {
     const candidate = readFileSync(join(s.root, path));
     for (const privateMarker of [session, privateText, sensitive, ".workbench/audit/private-pack-task"]) {
       expect(candidate.includes(privateMarker), path).toBe(false);
@@ -277,8 +413,20 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   const forge = join(s.root, "package/bin/forge");
   const release = join(s.root, "package");
   const ledgerHelp = s.ok([forge, "ledger", "--help"], release);
-  const registration = ledgerHelp.split("\n").find(line => /^\s*review-record\s/.test(line));
-  for (const flag of ["--repo", "--branch", "--role", "--base", "--head", "--status", "--report", "--summary", "--session-id", "--model", "--effort"])
+  const registration = ledgerHelp.split("\n").find((line) => /^\s*review-record\s/.test(line));
+  for (const flag of [
+    "--repo",
+    "--branch",
+    "--role",
+    "--base",
+    "--head",
+    "--status",
+    "--report",
+    "--summary",
+    "--session-id",
+    "--model",
+    "--effort",
+  ])
     expect(registration).toContain(flag);
   expect(ledgerHelp).not.toContain("review-fallback");
   expect(s.ok([forge, "--help"], release)).not.toMatch(/forge review\b/);
@@ -300,18 +448,22 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.git(s.work, "worktree", "add", "-b", "self-bootstrap", linked, "HEAD");
   for (const checkout of [s.work, linked]) expect(locateRepo(s.work, checkout)).toBeNull();
   const registered = JSON.parse(s.ok([forge, "add-repo", s.work], release));
-  expect(registered).toMatchObject({repoName: ".", registered: true});
+  expect(registered).toMatchObject({ repoName: ".", registered: true });
   expect(JSON.parse(s.ok([forge, "add-repo", s.work], release)).registered).toBe(false);
   expect(readdirSync(dirname(parentConfig))).toEqual(["workbench.yaml"]);
   expect(parse(s.read(".workbench/workbench.yaml")).repos).toEqual(["."]);
-  for (const checkout of [s.work, linked]) expect(locateRepo(s.work, checkout)).toMatchObject({
-    repo: ".", repoRoot: realpathSync(s.work), checkoutDir: realpathSync(checkout),
-  });
+  for (const checkout of [s.work, linked])
+    expect(locateRepo(s.work, checkout)).toMatchObject({
+      repo: ".",
+      repoRoot: realpathSync(s.work),
+      checkoutDir: realpathSync(checkout),
+    });
   expect(s.read(".workbench/root-repo.md")).toContain("`.`");
-  for (const retired of [["review"], ["ledger", "review-fallback"]]) expect(s.run([forge, ...retired]).code).not.toBe(0);
+  for (const retired of [["review"], ["ledger", "review-fallback"]])
+    expect(s.run([forge, ...retired]).code).not.toBe(0);
   const doctor = JSON.parse(s.ok([forge, "doctor", ".", "--json"]));
   expect(doctor.ok).toBe(true);
-  expect(doctor.issues.filter((issue: {check: string}) => issue.check === "repos")).toEqual([]);
+  expect(doctor.issues.filter((issue: { check: string }) => issue.check === "repos")).toEqual([]);
   s.ok([s.forge, "doctor", "."]);
   expect(existsSync(s.probeLog)).toBe(false);
 }, 60_000);
@@ -327,36 +479,119 @@ test("self-hosted root task routes commit, review and isolated verification evid
   const linked = join(s.root, "worktree");
   s.git(s.work, "worktree", "add", "-b", "root-task", linked, base);
   const ledger = (...args: string[]) => s.ok([s.forge, "ledger", ...args]);
-  ledger("open", "--id", "root-task", "--title", "Root task", "--repo", ".", "--branch", "root-task",
-    "--base", base, "--worktree", linked, "--depth", "targeted", "--endpoint", "local");
+  ledger(
+    "open",
+    "--id",
+    "root-task",
+    "--title",
+    "Root task",
+    "--repo",
+    ".",
+    "--branch",
+    "root-task",
+    "--base",
+    base,
+    "--worktree",
+    linked,
+    "--depth",
+    "targeted",
+    "--endpoint",
+    "local",
+  );
   s.privateFile(".workbench/specs/root-task/scope.md", "Exercise the registered root repository.");
   ledger("freeze", "root-task");
-  writeFileSync(join(linked, "root.test.ts"), 'import { test, expect } from "bun:test"; test("root", () => expect(2+2).toBe(4));');
+  writeFileSync(
+    join(linked, "root.test.ts"),
+    'import { test, expect } from "bun:test"; test("root", () => expect(2+2).toBe(4));',
+  );
   s.git(linked, "add", "--", "root.test.ts");
   const args = ["git", "-C", linked, "commit", "-m", "root-test", "--", "root.test.ts"];
   const output = s.ok(args);
   const head = s.git(linked, "rev-parse", "HEAD").trim();
-  const hook = s.hook("PostToolUse", {cwd: linked, session_id: "test", tool_use_id: "root-commit",
-    tool_name: "Bash", tool_input: {command: args.join(" ")}, tool_response: {exit_code: 0, output}});
+  const hook = s.hook("PostToolUse", {
+    cwd: linked,
+    session_id: "test",
+    tool_use_id: "root-commit",
+    tool_name: "Bash",
+    tool_input: { command: args.join(" ") },
+    tool_response: { exit_code: 0, output },
+  });
   for (const reply of hook) expect(reply.code, reply.text).toBe(0);
   const commits = JSON.parse(ledger("query", "--q", "commit", "--repo", ".", "--json")).events;
-  expect(commits).toContainEqual(expect.objectContaining({task_id: "root-task", repo: ".", branch: "root-task", sha: head}));
-  const verified = JSON.parse(s.ok([s.forge, "verify", "--task", "root-task", "--repo", ".", "--isolated", "--kind", "test",
-    "--", "bun", "test", "./root.test.ts"], linked));
-  expect(verified).toMatchObject({ok: true, task_id: "root-task", head, results: [{kind: "test", exit_code: 0}]});
-  const report = s.privateFile(".workbench/runs/root-task/quality.md", "Reviewed the linked checkout and its root test.\n");
-  s.ok([s.forge, "ledger", "review-record", "root-task", "--repo", ".", "--role", "quality", "--base", base,
-    "--head", head, "--report", report, "--status", "pass", "--summary", "Checked the linked checkout"], linked);
-  expect(JSON.parse(ledger("reviews", "root-task"))).toContainEqual(expect.objectContaining({
-    role: "quality", status: "pass", source: "subagent", repo: ".", branch: "root-task", base, head,
-  }));
-
+  expect(commits).toContainEqual(
+    expect.objectContaining({ task_id: "root-task", repo: ".", branch: "root-task", sha: head }),
+  );
+  const verified = JSON.parse(
+    s.ok(
+      [
+        s.forge,
+        "verify",
+        "--task",
+        "root-task",
+        "--repo",
+        ".",
+        "--isolated",
+        "--kind",
+        "test",
+        "--",
+        "bun",
+        "test",
+        "./root.test.ts",
+      ],
+      linked,
+    ),
+  );
+  expect(verified).toMatchObject({
+    ok: true,
+    task_id: "root-task",
+    head,
+    results: [{ kind: "test", exit_code: 0 }],
+  });
+  const report = s.privateFile(
+    ".workbench/runs/root-task/quality.md",
+    "Reviewed the linked checkout and its root test.\n",
+  );
+  s.ok(
+    [
+      s.forge,
+      "ledger",
+      "review-record",
+      "root-task",
+      "--repo",
+      ".",
+      "--role",
+      "quality",
+      "--base",
+      base,
+      "--head",
+      head,
+      "--report",
+      report,
+      "--status",
+      "pass",
+      "--summary",
+      "Checked the linked checkout",
+    ],
+    linked,
+  );
+  expect(JSON.parse(ledger("reviews", "root-task"))).toContainEqual(
+    expect.objectContaining({
+      role: "quality",
+      status: "pass",
+      source: "subagent",
+      repo: ".",
+      branch: "root-task",
+      base,
+      head,
+    }),
+  );
 }, 60_000);
 
 test("installed skills use the delivered release across source changes, removal and override rollback", () => {
   const source = join(s.root, "source");
   mkdirSync(source);
-  for (const path of ["core", "templates", "kit.toml"]) cpSync(join(kit, path), join(source, path), {recursive:true});
+  for (const path of ["core", "templates", "kit.toml"])
+    cpSync(join(kit, path), join(source, path), { recursive: true });
   s.ok(["bun", "scripts/build.ts", join(source, "dist")], kit);
   const release = ["bun", join(source, "dist/cli.js")];
   s.ok([...release, "init", s.work]);
@@ -365,7 +600,7 @@ test("installed skills use the delivered release across source changes, removal 
   const original = JSON.parse(s.ok(show));
   expect(original.value.path).toBe(join(realpathSync(s.work), projection));
   const sourceSkill = join(source, "core", projection);
-  const next = '---\nname: ready\ndescription: Second release\n---\nSecond release body\n';
+  const next = "---\nname: ready\ndescription: Second release\n---\nSecond release body\n";
   writeFileSync(sourceSkill, next);
   expect(JSON.parse(s.ok(show))).toEqual(original);
   s.ok([s.forge, "doctor", s.work, "--json"]);
@@ -379,9 +614,9 @@ test("installed skills use the delivered release across source changes, removal 
   const previousFormat = JSON.parse(before);
   delete previousFormat.skill_overrides;
   writeFileSync(join(s.work, lockFile), JSON.stringify(previousFormat));
-  expect(JSON.parse(s.ok(show))).toMatchObject({source:original.value.path,value:original.value});
+  expect(JSON.parse(s.ok(show))).toMatchObject({ source: original.value.path, value: original.value });
   writeFileSync(join(s.work, lockFile), before);
-  configure({verification: {environment: null}});
+  configure({ verification: { environment: null } });
   expect(s.run(sync).code).not.toBe(0);
   expect(s.read(lockFile)).toBe(before);
   expect(s.read(projection)).toContain(original.value.description);
@@ -389,19 +624,28 @@ test("installed skills use the delivered release across source changes, removal 
   s.ok(sync);
   expect(JSON.parse(s.ok(show)).value.description).toBe("Second release");
   const override = ".workbench/private-ready";
-  const privateFile = s.privateFile(override + "/SKILL.md", next.replaceAll("Second release","Private override"));
-  configure({skills:{ready:override}});
+  const privateFile = s.privateFile(
+    override + "/SKILL.md",
+    next.replaceAll("Second release", "Private override"),
+  );
+  configure({ skills: { ready: override } });
   expect(s.run(show).code).not.toBe(0);
   s.ok(sync);
-  expect(JSON.parse(s.ok(show))).toMatchObject({source:realpathSync(privateFile), value:{description:"Private override",path:join(realpathSync(s.work),projection)}});
+  expect(JSON.parse(s.ok(show))).toMatchObject({
+    source: realpathSync(privateFile),
+    value: { description: "Private override", path: join(realpathSync(s.work), projection) },
+  });
   const privateBytes = readFileSync(privateFile);
   configure({});
   expect(s.run(show).code).not.toBe(0);
   expect(s.run([s.forge, "doctor", s.work, "--json"]).code).not.toBe(0);
   s.ok(sync);
-  expect(JSON.parse(s.ok(show))).toMatchObject({source:"core",value:{description:"Second release",path:join(realpathSync(s.work),projection)}});
+  expect(JSON.parse(s.ok(show))).toMatchObject({
+    source: "core",
+    value: { description: "Second release", path: join(realpathSync(s.work), projection) },
+  });
   expect(readFileSync(privateFile)).toEqual(privateBytes);
-  writeFileSync(join(realpathSync(s.work), projection), next.replaceAll("Second release","Local edit"));
+  writeFileSync(join(realpathSync(s.work), projection), next.replaceAll("Second release", "Local edit"));
   expect(s.run(show).code).not.toBe(0);
   expect(s.run([s.forge, "doctor", s.work, "--json"]).out).toContain("move the edited file aside");
   expect(s.run(sync).code).not.toBe(0);
@@ -410,14 +654,21 @@ test("installed skills use the delivered release across source changes, removal 
 test("explicit null is invalid for extension fields with defaults", () => {
   s.fresh();
   const before = s.read(".workbench/kit-lock.json");
-  for (const [extensions,field] of [
-    [{ actions: { inspect: { argv:["bun","--version"], purpose:"diagnose", cwd:null } } }, "actions.inspect.cwd"],
-    [{ verification: {environment:null} }, "verification.environment"],
-    [{ delivery: {endpoint:null} }, "delivery.endpoint"],
+  for (const [extensions, field] of [
+    [
+      { actions: { inspect: { argv: ["bun", "--version"], purpose: "diagnose", cwd: null } } },
+      "actions.inspect.cwd",
+    ],
+    [{ verification: { environment: null } }, "verification.environment"],
+    [{ delivery: { endpoint: null } }, "delivery.endpoint"],
   ] as const) {
     configure(extensions);
-    for (const args of [["doctor",s.work,"--json"], ["sync",s.work], ["instance","list","--json"]]) {
-      const result = s.run([s.forge,...args]);
+    for (const args of [
+      ["doctor", s.work, "--json"],
+      ["sync", s.work],
+      ["instance", "list", "--json"],
+    ]) {
+      const result = s.run([s.forge, ...args]);
       expect(result.code).not.toBe(0);
       expect(result.err + result.out).toContain(field);
     }

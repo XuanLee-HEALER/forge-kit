@@ -5,7 +5,16 @@ import { parse, stringify } from "yaml";
 import { localPath, readRequired, relativePath } from "./shared/local-files";
 
 export const CORE_SKILLS = [
-  "ready", "apply", "grill", "feature", "bugfix", "triage", "review", "verify", "pr-triage", "ship",
+  "ready",
+  "apply",
+  "grill",
+  "feature",
+  "bugfix",
+  "triage",
+  "review",
+  "verify",
+  "pr-triage",
+  "ship",
 ] as const;
 
 const retired: Record<string, string> = {
@@ -31,7 +40,7 @@ const resourceRoot = /^(references|assets|scripts)(?:\/|$)/;
 const validId = /^[a-zA-Z0-9][\w-]*$/;
 
 export const skillDocument = (id: string) => `${discovery}/${id}/SKILL.md`;
-const isCore = (id: string) => CORE_SKILLS.some(name => name === id);
+const isCore = (id: string) => CORE_SKILLS.some((name) => name === id);
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 interface SkillSource {
@@ -59,7 +68,7 @@ interface SkillAsset {
 }
 
 function skillPath(path: string) {
-  if (/^[a-z]:|\\/i.test(path)) throw Error(`Expected a relative path: ${path}`);
+  if (/^[a-z]:|\\/i.test(path)) throw new Error(`Expected a relative path: ${path}`);
   return relativePath(path);
 }
 
@@ -68,25 +77,27 @@ export function skillSources(overrides: Record<string, unknown>, loc: string) {
   for (const [id, value] of Object.entries(overrides)) {
     const field = `${loc}.${id}`;
     if (!isCore(id))
-      throw Error(`${field}: unknown core skill; use ${Object.hasOwn(retired, id) ? retired[id] : CORE_SKILLS.join(", ")}`);
+      throw new Error(
+        `${field}: unknown core skill; use ${Object.hasOwn(retired, id) ? retired[id] : CORE_SKILLS.join(", ")}`,
+      );
     let mode: SkillSource["mode"] = "override";
     let path: unknown = value;
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const keys = Object.keys(value);
       if (keys.length !== 1 || (keys[0] !== "prepend" && keys[0] !== "append" && keys[0] !== "override"))
-        throw Error(`${field}: specify exactly one of prepend, append or override`);
+        throw new Error(`${field}: specify exactly one of prepend, append or override`);
       mode = keys[0];
       path = (value as Record<string, unknown>)[mode];
     }
-    if (typeof path !== "string" || !path.trim()) throw Error(`${field}: expected a nonempty path`);
+    if (typeof path !== "string" || !path.trim()) throw new Error(`${field}: expected a nonempty path`);
     try {
       const normalized = skillPath(path);
       const source = mode === "override" ? normalized.replace(/\/$/, "") : normalized;
       if (/^\.(agents|codex)(\/|$)/.test(source))
-        throw Error("keep private skill sources outside managed discovery directories");
+        throw new Error("keep private skill sources outside managed discovery directories");
       sources.set(id, { mode, source });
     } catch (error) {
-      throw Error(`${field}: ${(error as Error).message}`);
+      throw new Error(`${field}: ${(error as Error).message}`);
     }
   }
   return sources;
@@ -99,15 +110,15 @@ function asset(path: string): SkillAsset {
 function skillItem(id: string, path: string, bytes: Buffer, source: string): Skill {
   try {
     const m = metadata.exec(bytes.toString());
-    if (!m) throw Error("Missing YAML front matter");
+    if (!m) throw new Error("Missing YAML front matter");
     const header = parse(m[1] ?? "");
-    if (header?.name !== id) throw Error(`Expected stable skill name ${id}`);
+    if (header?.name !== id) throw new Error(`Expected stable skill name ${id}`);
     if (typeof header.description !== "string" || !header.description.trim())
-      throw Error("description must be a nonempty string");
-    if (!m[2].trim()) throw Error("body must be a nonempty string");
+      throw new Error("description must be a nonempty string");
+    if (!m[2].trim()) throw new Error("body must be a nonempty string");
     return { kind: "skill", id, source, value: { description: header.description, body: m[2], path } };
   } catch (error) {
-    throw Error(`${path}: ${(error as Error).message}`);
+    throw new Error(`${path}: ${(error as Error).message}`);
   }
 }
 
@@ -127,9 +138,9 @@ function resources(body: string, source: string, append: boolean) {
     return "";
   }
   Bun.markdown.render(body, {
-    link: (_, {href}) => link(href),
-    image: (_, {src}) => link(src),
-    codespan: path => {
+    link: (_, { href }) => link(href),
+    image: (_, { src }) => link(src),
+    codespan: (path) => {
       if (resourceRoot.test(path.replace(/^(?:\.\/)+/, ""))) add(path);
       return "";
     },
@@ -144,7 +155,7 @@ function resources(body: string, source: string, append: boolean) {
 
 function sourcePath(root: string, source: SkillSource) {
   if (source.mode !== "override" && source.source.endsWith("/"))
-    throw Error(`Expected a readable ordinary file: ${source.source}`);
+    throw new Error(`Expected a readable ordinary file: ${source.source}`);
   return localPath(root, source.mode === "override" ? join(source.source, "SKILL.md") : source.source);
 }
 
@@ -159,7 +170,12 @@ function supplement(path: string) {
   return { body, files: resources(body, path, true) };
 }
 
-export function planSkill(root: string, id: string, core: ReturnType<typeof readCoreSkill>, custom?: SkillSource) {
+export function planSkill(
+  root: string,
+  id: string,
+  core: ReturnType<typeof readCoreSkill>,
+  custom?: SkillSource,
+) {
   const source = custom ? sourcePath(root, custom) : "core";
   const path = custom?.mode === "override" ? source : core.path;
   const doc = custom?.mode === "override" ? asset(path) : core.doc;
@@ -170,9 +186,11 @@ export function planSkill(root: string, id: string, core: ReturnType<typeof read
   if (custom && custom.mode !== "override") {
     const { body, files: additions } = supplement(source);
     for (const rel of additions.keys()) {
-      const collision = [...files.keys()].find(coreRel =>
-        rel === coreRel || rel.startsWith(coreRel + "/") || coreRel.startsWith(rel + "/"));
-      if (collision) throw Error(`Skill "${id}" resource collision at ${rel} between ${path} and ${source}`);
+      const collision = [...files.keys()].find(
+        (coreRel) => rel === coreRel || rel.startsWith(coreRel + "/") || coreRel.startsWith(rel + "/"),
+      );
+      if (collision)
+        throw new Error(`Skill "${id}" resource collision at ${rel} between ${path} and ${source}`);
     }
     for (const [rel, file] of additions) files.set(rel, file);
     if (custom.mode === "prepend") {
@@ -205,38 +223,61 @@ export interface SkillLock {
   skill_customizations?: Record<string, unknown>;
 }
 
-export function installedSkill(root: string, id: string, lock: SkillLock, custom?: SkillSource): Skill | undefined {
+export function installedSkill(
+  root: string,
+  id: string,
+  lock: SkillLock,
+  custom?: SkillSource,
+): Skill | undefined {
   const projection = skillDocument(id);
   const path = localPath(root, projection);
   // Pre-triage releases have no projection for the skill.
-  if (id === "triage" && typeof lock.kit_version === "string" &&
-      /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version) && !custom &&
-      !Object.hasOwn(lock.managed_files, projection) &&
-      !Object.hasOwn(lock.skill_overrides ?? {}, id) && !existsSync(path)) return;
+  if (
+    id === "triage" &&
+    typeof lock.kit_version === "string" &&
+    /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version) &&
+    !custom &&
+    !Object.hasOwn(lock.managed_files, projection) &&
+    !Object.hasOwn(lock.skill_overrides ?? {}, id) &&
+    !existsSync(path)
+  )
+    return;
 
   const bytes = readRequired(path);
   const expected = lock.managed_files[projection];
   if (expected !== digest(bytes))
-    throw Error(path + " differs from the installed manifest; move the edited file aside, then run forge sync");
+    throw new Error(
+      path + " differs from the installed manifest; move the edited file aside, then run forge sync",
+    );
 
   checkSkillBinding(id, lock, custom);
   const source = custom ? sourcePath(root, custom) : undefined;
   if (source && custom?.mode === "override" && !readRequired(source).equals(bytes))
-    throw Error(source + " differs from its installed projection; run forge sync to apply the override");
-  return skillItem(id, path, bytes, source ?? (lock.skill_overrides || lock.skill_customizations ? "core" : path));
+    throw new Error(source + " differs from its installed projection; run forge sync to apply the override");
+  return skillItem(
+    id,
+    path,
+    bytes,
+    source ?? (lock.skill_overrides || lock.skill_customizations ? "core" : path),
+  );
 }
 
 export function checkSkillBinding(id: string, lock: SkillLock, custom?: SkillSource) {
   const entry = Object.hasOwn(lock.skill_customizations ?? {}, id)
-    ? lock.skill_customizations![id] as SkillCustomization | undefined
+    ? (lock.skill_customizations![id] as SkillCustomization | undefined)
     : undefined;
-  const legacy = lock.skill_overrides && Object.hasOwn(lock.skill_overrides, id) ? lock.skill_overrides[id] : undefined;
+  const legacy =
+    lock.skill_overrides && Object.hasOwn(lock.skill_overrides, id) ? lock.skill_overrides[id] : undefined;
   const matches = entry
     ? entry.mode === custom?.mode && entry.source === custom?.source
-    : (!custom || custom.mode === "override") && (!lock.skill_overrides && !lock.skill_customizations || legacy === custom?.source);
-  if (!matches) throw Error(`extensions.skills.${id} changed since installation; run forge sync to apply it`);
+    : (!custom || custom.mode === "override") &&
+      ((!lock.skill_overrides && !lock.skill_customizations) || legacy === custom?.source);
+  if (!matches)
+    throw new Error(`extensions.skills.${id} changed since installation; run forge sync to apply it`);
   if (entry && entry.rendered_sha256 !== lock.managed_files[skillDocument(id)])
-    throw Error(`skill_customizations.${id} disagrees with the installed manifest; restore the matching kit-lock.json`);
+    throw new Error(
+      `skill_customizations.${id} disagrees with the installed manifest; restore the matching kit-lock.json`,
+    );
 }
 
 export function checkLocalSkillSource(root: string, id: string, custom: SkillSource, lock: SkillLock) {
@@ -252,8 +293,11 @@ export function checkLocalSkillSource(root: string, id: string, custom: SkillSou
     if (custom.mode === "prepend") {
       const locked = lock.skill_customizations?.[id] as SkillCustomization | undefined;
       const body = skillItem(id, path, installed, path).value.body;
-      if (locked?.supplement_body_sha256 !== digest(Buffer.from(addition.body)) ||
-          !body.startsWith(prependHeading + addition.body + prependDivider)) throw changed();
+      if (
+        locked?.supplement_body_sha256 !== digest(Buffer.from(addition.body)) ||
+        !body.startsWith(prependHeading + addition.body + prependDivider)
+      )
+        throw changed();
     } else if (!installed.toString().endsWith(separator + addition.body)) throw changed();
     files = addition.files;
   }
@@ -263,7 +307,7 @@ export function checkLocalSkillSource(root: string, id: string, custom: SkillSou
 }
 
 export function instanceInstalledSkill(root: string, id: string) {
-  if (!validId.test(id) || isCore(id)) throw Error(`Invalid instance-installed skill name: ${id}`);
+  if (!validId.test(id) || isCore(id)) throw new Error(`Invalid instance-installed skill name: ${id}`);
   const path = localPath(root, skillDocument(id));
   return skillItem(id, path, readRequired(path), "instance-installed");
 }
@@ -274,8 +318,11 @@ export function listInstanceInstalledSkills(root: string) {
   const items: Skill[] = [];
   for (const id of readdirSync(dir).sort()) {
     if (isCore(id)) continue;
-    try { items.push(instanceInstalledSkill(root, id)); }
-    catch { /* Individual queries diagnose invalid entries. */ }
+    try {
+      items.push(instanceInstalledSkill(root, id));
+    } catch {
+      /* Individual queries diagnose invalid entries. */
+    }
   }
   return items;
 }

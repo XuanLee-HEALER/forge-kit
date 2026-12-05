@@ -24,15 +24,34 @@ function change(text: string) {
   return f.git("rev-parse", "HEAD");
 }
 function args(role = "quality", status = "pass", from = base, to = head, reviewSummary = summary) {
-  return ["review-record", task, "--base", from, "--head", to, "--role", role,
-    "--status", status, "--summary", reviewSummary, "--report", report];
+  return [
+    "review-record",
+    task,
+    "--base",
+    from,
+    "--head",
+    to,
+    "--role",
+    role,
+    "--status",
+    status,
+    "--summary",
+    reviewSummary,
+    "--report",
+    report,
+  ];
 }
 function events() {
   return f.ledger.getTaskEvents(task);
 }
 function ready(id = task) {
-  return f.ledger.checkPushReadiness({ task_id: id, repo: "service", branch: "feature",
-    head_sha: head, checkEndpoint: true });
+  return f.ledger.checkPushReadiness({
+    task_id: id,
+    repo: "service",
+    branch: "feature",
+    head_sha: head,
+    checkEndpoint: true,
+  });
 }
 function rejected(argv: string[]) {
   const history = events();
@@ -46,39 +65,84 @@ function checks(id = task) {
   const result = f.cli("verify", ["--task", id, "--repo", "service", "--cwd", f.repo]);
   expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
   expect(JSON.parse(result.stdout.toString())).toMatchObject({
-    ok: true, task_id: id, head, results: [{stage: "check", exit_code: 0}],
+    ok: true,
+    task_id: id,
+    head,
+    results: [{ stage: "check", exit_code: 0 }],
   });
 }
 beforeEach(() => {
   // The fixture's first commit is an ancestor outside this task's scope.
   ok("cancel", "task", "--reason", "Use a later task baseline");
-  writeFileSync(join(f.repo, "project.test.ts"), `
+  writeFileSync(
+    join(f.repo, "project.test.ts"),
+    `
 import {expect, test} from "bun:test";
 test("revision text is present", async () => expect((await Bun.file("code.txt").text()).trim()).not.toBe(""));
-`);
+`,
+  );
   f.git("add", "--", "project.test.ts");
   f.git("commit", "-qm", "add project verification");
   base = change("task baseline");
   head = change("first revision");
-  ok("open", "--id", task, "--title", task, "--repo", "service", "--branch", "feature",
-    "--base", base, "--head", head, "--endpoint", "local", "--depth", "targeted");
+  ok(
+    "open",
+    "--id",
+    task,
+    "--title",
+    task,
+    "--repo",
+    "service",
+    "--branch",
+    "feature",
+    "--base",
+    base,
+    "--head",
+    head,
+    "--endpoint",
+    "local",
+    "--depth",
+    "targeted",
+  );
   const specs = join(f.root, ".workbench/specs", task);
   mkdirSync(specs, { recursive: true });
   writeFileSync(join(specs, "scope.md"), "Check the observable change.\n");
   ok("freeze", task);
   const models = join(f.root, ".workbench/models.toml");
-  copyFileSync(join(import.meta.dir, "../../templates/ship-policy.yaml"), join(f.root, ".workbench/ship-policy.yaml"));
-  appendFileSync(join(f.root, ".workbench/workbench.yaml"), stringify({extensions: {
-    actions: {check: {purpose: "verify", argv: ["bun", "test", "./project.test.ts"]}},
-    stages: {check: {action: "check"}},
-    verification: {stages: ["check"]},
-  }}));
-  writeFileSync(models, [
-    '[tiers.deep]', 'model = "fixture-deep"', 'effort = "high"',
-    '[tiers.standard]', 'model = "fixture-standard"', 'effort = "low"',
-    '[tiers.mechanical]', 'model = "fixture-mechanical"', 'effort = "medium"',
-    '[review.roles]', 'business = "standard"', 'quality = "deep"', 'simplify = "standard"', 'comments = "mechanical"', '',
-  ].join("\n"));
+  copyFileSync(
+    join(import.meta.dir, "../../templates/ship-policy.yaml"),
+    join(f.root, ".workbench/ship-policy.yaml"),
+  );
+  appendFileSync(
+    join(f.root, ".workbench/workbench.yaml"),
+    stringify({
+      extensions: {
+        actions: { check: { purpose: "verify", argv: ["bun", "test", "./project.test.ts"] } },
+        stages: { check: { action: "check" } },
+        verification: { stages: ["check"] },
+      },
+    }),
+  );
+  writeFileSync(
+    models,
+    [
+      "[tiers.deep]",
+      'model = "fixture-deep"',
+      'effort = "high"',
+      "[tiers.standard]",
+      'model = "fixture-standard"',
+      'effort = "low"',
+      "[tiers.mechanical]",
+      'model = "fixture-mechanical"',
+      'effort = "medium"',
+      "[review.roles]",
+      'business = "standard"',
+      'quality = "deep"',
+      'simplify = "standard"',
+      'comments = "mechanical"',
+      "",
+    ].join("\n"),
+  );
   report = join(f.root, "评审.md");
   writeFileSync(report, "# 结论\r\n\n覆盖固定版本。\n");
 });
@@ -93,19 +157,56 @@ test("review-record persists the actual report bytes, role defaults and explicit
     ["comments", "pass", "fixture-mechanical", "medium"],
   ]) {
     const count = events().length;
-    ok(...args(role, status), ...(session ? ["--session-id", session, "--model", model, "--effort", effort] : []));
+    ok(
+      ...args(role, status),
+      ...(session ? ["--session-id", session, "--model", model, "--effort", effort] : []),
+    );
     expect(events()).toHaveLength(count + 1);
     const event = events().at(-1)!;
-    expect(event).toMatchObject({ event_type: "EVIDENCE_CAPTURED", task_id: task, repo: "service", branch: "feature", sha: head });
+    expect(event).toMatchObject({
+      event_type: "EVIDENCE_CAPTURED",
+      task_id: task,
+      repo: "service",
+      branch: "feature",
+      sha: head,
+    });
     const payload = JSON.parse(event.payload_json);
-    expect(payload).toMatchObject({ kind: "review", source: "subagent", status: status === "pass" ? "pass" : "fail", summary,
-      meta: { role, base, head, report_status: status, report_sha256: digest, model, effort, review_task_id: task,
-        review_floor_seq: spec.evidence_floor_seq.review, freeze_seq: spec.freeze_seq } });
+    expect(payload).toMatchObject({
+      kind: "review",
+      source: "subagent",
+      status: status === "pass" ? "pass" : "fail",
+      summary,
+      meta: {
+        role,
+        base,
+        head,
+        report_status: status,
+        report_sha256: digest,
+        model,
+        effort,
+        review_task_id: task,
+        review_floor_seq: spec.evidence_floor_seq.review,
+        freeze_seq: spec.freeze_seq,
+      },
+    });
     expect(payload.meta.session_id ?? null).toBe(session ?? null);
     expect(readFileSync(resolve(f.root, payload.meta.report_path))).toEqual(readFileSync(report));
     const row = ok("reviews", task).at(-1);
-    expect(row).toMatchObject({ source: "subagent", kind: "review", summary, role, status, base, head,
-      repo: "service", branch: "feature", report_sha256: digest, report_path: payload.meta.report_path, model, effort });
+    expect(row).toMatchObject({
+      source: "subagent",
+      kind: "review",
+      summary,
+      role,
+      status,
+      base,
+      head,
+      repo: "service",
+      branch: "feature",
+      report_sha256: digest,
+      report_path: payload.meta.report_path,
+      model,
+      effort,
+    });
     expect(row.session_id ?? null).toBe(session ?? null);
   }
 });
@@ -117,9 +218,17 @@ test("review-record rejects invalid parameters and Git ranges without changing r
   f.git("switch", "-qc", "side", base);
   const side = change("unmerged sibling");
   f.git("switch", "-q", "feature");
-  for (const invalid of [args("performance"), args("quality", "unknown"), args("quality", "pass", head),
-    args("quality", "pass", f.head), args("quality", "pass", side), args("quality", "pass", "missing"),
-    args("quality", "pass", base, "missing"), args("quality", "pass", base, base)]) rejected(invalid);
+  for (const invalid of [
+    args("performance"),
+    args("quality", "unknown"),
+    args("quality", "pass", head),
+    args("quality", "pass", f.head),
+    args("quality", "pass", side),
+    args("quality", "pass", "missing"),
+    args("quality", "pass", base, "missing"),
+    args("quality", "pass", base, base),
+  ])
+    rejected(invalid);
   for (const flag of ["--role", "--base", "--head", "--report", "--summary", "--status"]) {
     const invalid = args();
     invalid.splice(invalid.indexOf(flag), 2);
@@ -135,13 +244,15 @@ test("review-record rejects invalid parameters and Git ranges without changing r
   chmodSync(report, 0);
   try {
     if (process.getuid?.() !== 0) rejected(args());
-  } finally { chmodSync(report, 0o600); }
+  } finally {
+    chmodSync(report, 0o600);
+  }
   f.git("commit", "--allow-empty", "-qm", "identical tree");
   const prior = head;
   head = f.git("rev-parse", "HEAD");
   checks();
   expect(ready().ready).toBe(false);
-  expect(ok("reviews", task).at(-1)).toMatchObject({base, head: prior});
+  expect(ok("reviews", task).at(-1)).toMatchObject({ base, head: prior });
   rejected(args("quality", "pass", base, prior));
   rejected(args("quality", "pass", prior));
   ok(...args());
@@ -169,8 +280,15 @@ test("attachment selectors must identify exactly one repository and branch", () 
   ok("attach", task, "--repo", "service", "--branch", "other", "--base", base, "--head", head);
   f.git("clone", "--quiet", f.repo, join(f.root, "mirror"));
   ok("attach", task, "--repo", "mirror", "--branch", "feature", "--base", base, "--head", head);
-  for (const selector of [[], ["--repo", "service"], ["--branch", "feature"], ["--repo", "missing"],
-    ["--branch", "missing"], ["--repo", "mirror", "--branch", "other"]]) rejected([...args(), ...selector]);
+  for (const selector of [
+    [],
+    ["--repo", "service"],
+    ["--branch", "feature"],
+    ["--repo", "missing"],
+    ["--branch", "missing"],
+    ["--repo", "mirror", "--branch", "other"],
+  ])
+    rejected([...args(), ...selector]);
   checks();
   for (const [repo, branch, selector] of [
     ["mirror", "feature", ["--repo", "mirror"]],
@@ -191,7 +309,10 @@ test("attachment selectors must identify exactly one repository and branch", () 
   checks();
   f.git("branch", "-f", "other", head);
   f.git("-C", join(f.root, "mirror"), "pull", "--ff-only", "origin", "feature");
-  for (const [repo, branch] of [["mirror", "feature"], ["service", "other"]] as const) {
+  for (const [repo, branch] of [
+    ["mirror", "feature"],
+    ["service", "other"],
+  ] as const) {
     ok(...args("quality", "pass", prefix), "--repo", repo, "--branch", branch);
     const readiness = ready();
     expect(readiness.ready).toBe(false);
@@ -207,8 +328,25 @@ test("the same repository, branch and range need a report bound to the current t
   const failure = ok(...args("comments", "blocked"));
   ok("cancel", task, "--reason", "A separate task owns the same change");
   const next = "separate-task";
-  ok("open", "--id", next, "--title", next, "--repo", "service", "--branch", "feature",
-    "--base", base, "--head", head, "--endpoint", "local", "--depth", "targeted");
+  ok(
+    "open",
+    "--id",
+    next,
+    "--title",
+    next,
+    "--repo",
+    "service",
+    "--branch",
+    "feature",
+    "--base",
+    base,
+    "--head",
+    head,
+    "--endpoint",
+    "local",
+    "--depth",
+    "targeted",
+  );
   mkdirSync(join(f.root, ".workbench/specs", next));
   writeFileSync(join(f.root, ".workbench/specs", next, "scope.md"), "Review this task's range.\n");
   ok("freeze", next);
@@ -229,19 +367,23 @@ test("native findings list every unresolved sequence by role until explicitly re
   ok(...args("comments", "incomplete", base, head, "Missing public example"));
   const original = ok("reviews", task);
   expect(original).toHaveLength(3);
-  const [parser, writer, example] = original.map((row: {seq: number}) => row.seq);
-  const initial = {quality: [parser, writer], comments: [example]};
+  const [parser, writer, example] = original.map((row: { seq: number }) => row.seq);
+  const initial = { quality: [parser, writer], comments: [example] };
 
   function unresolved(expected: Record<string, number[]>) {
     const result = command("close", task, "--no-archive");
     expect(result.exitCode).not.toBe(0);
     expect(f.ledger.getTask(task)?.status).toBe("OPEN");
     const diagnostic = result.stdout.toString() + result.stderr.toString();
-    const groups = Array.from(diagnostic.matchAll(/\b(quality|comments)\b([^\n]*?)(?=\b(?:quality|comments)\b|\n|$)/g));
-    const byRole = Object.fromEntries(groups.flatMap(([, role, text]) => {
-      const sequences = Array.from(text.matchAll(/#(\d+)\b/g), ([, n]) => Number(n)).sort((a, b) => a - b);
-      return sequences.length ? [[role, sequences]] : [];
-    }));
+    const groups = Array.from(
+      diagnostic.matchAll(/\b(quality|comments)\b([^\n]*?)(?=\b(?:quality|comments)\b|\n|$)/g),
+    );
+    const byRole = Object.fromEntries(
+      groups.flatMap(([, role, text]) => {
+        const sequences = Array.from(text.matchAll(/#(\d+)\b/g), ([, n]) => Number(n)).sort((a, b) => a - b);
+        return sequences.length ? [[role, sequences]] : [];
+      }),
+    );
     expect(byRole, diagnostic).toEqual(expected);
   }
   checks();
@@ -268,12 +410,18 @@ test("native findings list every unresolved sequence by role until explicitly re
     report = join(f.root, `recheck-${seq}.md`);
     writeFileSync(report, reviewSummary + " against the original report.\n");
     ok(...args(role, "pass", from, head, reviewSummary));
-    expect(ok("reviews", task).at(-1)).toMatchObject({role, status: "pass", base: from, head, summary: reviewSummary});
+    expect(ok("reviews", task).at(-1)).toMatchObject({
+      role,
+      status: "pass",
+      base: from,
+      head,
+      summary: reviewSummary,
+    });
   }
   reassess("quality", failedHead, parser, "parser repair");
-  unresolved({quality: [writer], comments: [example]});
+  unresolved({ quality: [writer], comments: [example] });
   reassess("comments", base, example, "public example");
-  unresolved({quality: [writer]});
+  unresolved({ quality: [writer] });
   reassess("quality", failedHead, writer, "writer repair");
   expect(ready().ready).toBe(true);
   ok("close", task, "--no-archive");

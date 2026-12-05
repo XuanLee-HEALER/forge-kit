@@ -6,9 +6,9 @@ export function checkoutOriginUrls(dir: string, timeoutMs?: number): [string, st
     runGit(dir, ["remote", "get-url", "--all", "origin"], timeoutMs),
     runGit(dir, ["remote", "get-url", "--push", "--all", "origin"], timeoutMs),
   ];
-  const [fetch, push] = outputs.map(result => result.stdout.replace(/\n$/, ""));
+  const [fetch, push] = outputs.map((result) => result.stdout.replace(/\n$/, ""));
   const urls: [string, string] = [fetch, push];
-  if (outputs.some(result => result.code) || urls.some(url => !url.trim() || /[\r\n]/.test(url))) return;
+  if (outputs.some((result) => result.code) || urls.some((url) => !url.trim() || /[\r\n]/.test(url))) return;
   return urls;
 }
 

@@ -15,13 +15,18 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "bun --bun run tsc --noEmit",
+    "check": "bun --bun run tsc --noEmit && biome check .",
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",
-    "forge": "bun src/bin/cli.ts"
+    "forge": "bun src/bin/cli.ts",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "prepare": "if [ -e .git ]; then git config --local core.hooksPath .githooks 2>/dev/null || true; fi"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.5.15",
     "@types/bun": "latest",
     "typescript": "^5.8.0"
   },

@@ -13,10 +13,15 @@ test("0.5.5 review override keeps its body and gains the default rubric when upg
   try {
     const old = join(historicalKit(s, "0.5.5"), "bin/forge");
     s.ok([old, "init", s.work]);
-    const privateSkill = s.privateFile(`${override}/SKILL.md`,
-      "---\nname: review\ndescription: 私有评审规则\n---\n\n# 本地评审\n\n核对发布记录。\n");
+    const privateSkill = s.privateFile(
+      `${override}/SKILL.md`,
+      "---\nname: review\ndescription: 私有评审规则\n---\n\n# 本地评审\n\n核对发布记录。\n",
+    );
     const config = parse(s.read(".workbench/workbench.yaml"));
-    s.privateFile(".workbench/workbench.yaml", stringify({...config, extensions: {...config.extensions, skills: {review: override}}}));
+    s.privateFile(
+      ".workbench/workbench.yaml",
+      stringify({ ...config, extensions: { ...config.extensions, skills: { review: override } } }),
+    );
     s.ok([old, "sync", s.work]);
     const bytes = readFileSync(privateSkill);
     const installedSkill = join(s.work, installed, "SKILL.md");

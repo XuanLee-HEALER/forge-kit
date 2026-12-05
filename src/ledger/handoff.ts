@@ -12,18 +12,25 @@ import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import { evidenceSource, isRolloutEndpoint, nowIso } from "./types";
 
-export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback?: string, callbacks?: {
-  verifyTarget: (repo: string, branch: string, oid: string, state: string) => void;
-  beforeRecord: (items: HandoffItem[]) => void;
-  afterRecord: () => void;
-}, session_id?: string) {
+export function handoff(
+  ledger: Ledger,
+  task_id: string,
+  sql: string[],
+  rollback?: string,
+  callbacks?: {
+    verifyTarget: (repo: string, branch: string, oid: string, state: string) => void;
+    beforeRecord: (items: HandoffItem[]) => void;
+    afterRecord: () => void;
+  },
+  session_id?: string,
+) {
   function candidates() {
     const task = ledger.getTask(task_id);
     if (task?.status !== "OPEN" || (task.endpoint !== "pr" && !isRolloutEndpoint(task.endpoint)))
-      throw Error("Expected an OPEN PR or rollout task");
+      throw new Error("Expected an OPEN PR or rollout task");
     const repos = ledger.getTaskRepos(task_id);
     if (!repos.length || task.open_blockers || !ledger.verify(task_id).ok)
-      throw Error("Check task attachments, blockers and ledger integrity");
+      throw new Error("Check task attachments, blockers and ledger integrity");
     const events = ledger.getTaskEvents(task_id);
     return repos.map((row) => {
       const { repo, branch, base_sha } = row;
@@ -31,7 +38,7 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
       const ref = "refs/heads/" + branch;
       const getHead = () => runGit(checkout.dir, ["rev-parse", "--verify", ref + "^{commit}"]).stdout.trim();
       const head = getHead();
-      if (!head || !base_sha) throw Error("Cannot resolve attachment HEAD/base: " + repo + ":" + branch);
+      if (!head || !base_sha) throw new Error("Cannot resolve attachment HEAD/base: " + repo + ":" + branch);
       const check = ledger.checkPushReadiness({
         task_id,
         repo,
@@ -40,7 +47,7 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
         checkoutDir: checkout.registered ? checkout.dir : undefined,
       });
       if (!check.ready || !check.recordedReviewRoles.length)
-        throw Error("Verification required: " + (check.missing.join(", ") || "independent review"));
+        throw new Error("Verification required: " + (check.missing.join(", ") || "independent review"));
       const receipt = events
         .filter(
           (e) =>
@@ -60,7 +67,7 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
         receipt.payload.meta?.pr_head_oid !== head ||
         !receipt.payload.meta?.pr_url
       )
-        throw Error(hint);
+        throw new Error(hint);
       return {
         repo,
         branch,
@@ -76,8 +83,8 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
   const items = initial.map(({ repo, branch, base_sha, verified_head, dir, url, hint }) => {
     try {
       const pr = verifiedPr(dir, branch, verified_head, url, process.env, Boolean(callbacks));
-      callbacks?.verifyTarget(repo,branch,pr.baseRefOid,pr.state);
-      if (typeof pr.baseRefName !== "string" || !pr.baseRefName) throw Error("PR has no base branch");
+      callbacks?.verifyTarget(repo, branch, pr.baseRefOid, pr.state);
+      if (typeof pr.baseRefName !== "string" || !pr.baseRefName) throw new Error("PR has no base branch");
       requireReleaseBase(ledger, task_id, pr.baseRefName);
       return {
         repo,
@@ -89,19 +96,19 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
         pr_number: Number(pr.url.split("/").pop()),
       };
     } catch (err) {
-      throw Error(hint + ": " + err);
+      throw new Error(hint + ": " + err);
     }
   });
   const result = withImmediateTx(ledger.db, () => {
     if (JSON.stringify(candidates()) !== JSON.stringify(initial))
-      throw Error("Handoff changed; repeat forge ledger pr-sync");
+      throw new Error("Handoff changed; repeat forge ledger pr-sync");
     callbacks?.beforeRecord(items);
     const sql_owners: NonNullable<Snapshot["sql_owners"]> = [];
     const sql_files = sql.map((spec) => {
       const match = /^(\[[^\]]+\](?::\d+)?|[^:,\s]+(?::\d+)?):(.+)$/.exec(spec);
       const path = match && canonicalizeOsPath(ledger.workbenchRoot, match[2]);
       const host = match && normalizeDbHost(match[1]);
-      if (!host || !path || !statSync(path).isFile()) throw Error("Invalid SQL host or file: " + spec);
+      if (!host || !path || !statSync(path).isFile()) throw new Error("Invalid SQL host or file: " + spec);
       const bytes = readFileSync(path);
       const gitDir = dirname(path);
       const commonDir = (dir: string) =>
@@ -112,20 +119,25 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
         const rel = relative(realpathSync(top), path);
         const family = initial.filter((c) => commonDir(c.dir) === owner);
         if (!family.length && realpathSync(top) !== realpathSync(ledger.workbenchRoot))
-          throw Error("SQL belongs to an unattached checkout: " + path);
+          throw new Error("SQL belongs to an unattached checkout: " + path);
         const owning = family.filter((c) => realpathSync(c.dir) === realpathSync(top));
-        if (family.length && !owning.length) throw Error("SQL belongs to an unattached checkout: " + path);
-        if (owning.length > 1) throw Error("Ambiguous SQL checkout: use the owning worktree path");
+        if (family.length && !owning.length)
+          throw new Error("SQL belongs to an unattached checkout: " + path);
+        if (owning.length > 1) throw new Error("Ambiguous SQL checkout: use the owning worktree path");
         for (const candidate of owning) {
           const { repo, branch, verified_head } = candidate;
           sql_owners.push({ path, repo, branch, verified_head });
-          const expected = runGit(candidate.dir, ["rev-parse", "--verify", candidate.verified_head + ":" + rel]);
+          const expected = runGit(candidate.dir, [
+            "rev-parse",
+            "--verify",
+            candidate.verified_head + ":" + rel,
+          ]);
           const blob = createHash(candidate.verified_head.length === 64 ? "sha256" : "sha1")
             .update("blob " + bytes.length + "\0")
             .update(bytes)
             .digest("hex");
           if (expected.code || expected.stdout.trim() !== blob)
-            throw Error("SQL differs from verified commit: " + path);
+            throw new Error("SQL differs from verified commit: " + path);
         }
       }
       return { host, path, sha256: createHash("sha256").update(bytes).digest("hex") };
@@ -157,7 +169,9 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
       ledger_tip,
       ...snapshot,
       trailers: items.map((i) =>
-        ["Forge-Task: " + task_id, "Verified-Head: " + i.verified_head, "Ledger-Tip: " + ledger_tip].join("\n"),
+        ["Forge-Task: " + task_id, "Verified-Head: " + i.verified_head, "Ledger-Tip: " + ledger_tip].join(
+          "\n",
+        ),
       ),
     };
   });
@@ -167,10 +181,9 @@ export function handoff(ledger: Ledger, task_id: string, sql: string[], rollback
 
 function invalidateTaskReleases(ledger: Ledger, task_id: string) {
   const affected = ledger.db
-    .query<
-      { release_id: string; runbook_id: string | null },
-      [string]
-    >("SELECT DISTINCT r.release_id,r.runbook_id FROM releases r JOIN release_items i USING(release_id) WHERE i.task_id=? AND r.status IN ('DRAFT','VERIFIED','APPROVED')")
+    .query<{ release_id: string; runbook_id: string | null }, [string]>(
+      "SELECT DISTINCT r.release_id,r.runbook_id FROM releases r JOIN release_items i USING(release_id) WHERE i.task_id=? AND r.status IN ('DRAFT','VERIFIED','APPROVED')",
+    )
     .all(task_id);
   for (const release of affected) {
     if (
@@ -186,7 +199,8 @@ function invalidateTaskReleases(ledger: Ledger, task_id: string) {
 
 export function resume(ledger: Ledger, task_id: string, reason?: string) {
   return withImmediateTx(ledger.db, () => {
-    if (ledger.getTask(task_id)?.status !== "HANDED_OFF") throw Error("Expected HANDED_OFF task: " + task_id);
+    if (ledger.getTask(task_id)?.status !== "HANDED_OFF")
+      throw new Error("Expected HANDED_OFF task: " + task_id);
     invalidateTaskReleases(ledger, task_id);
     appendEventInTx(ledger.db, {
       task_id,

@@ -17,13 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import {
-  addRepo,
-  checkCodexHooksTrust,
-  doctorWorkbench,
-  initWorkbench,
-  syncWorkbench,
-} from "../src/cli";
+import { addRepo, checkCodexHooksTrust, doctorWorkbench, initWorkbench, syncWorkbench } from "../src/cli";
 import { recoverInstall } from "../src/managed-assets";
 import { loadModelsConfig, loadWorkbenchConfig } from "../src/config";
 import { runGit, withinProcessDeadline } from "../src/git";
@@ -54,26 +48,36 @@ afterEach(() => {
 
 describe("forge CLI: init / add-repo / sync / doctor", () => {
   test("verification checks the migration journal at the selected workbench", () => {
-    const first = join(target, "first"), second = join(target, "second");
+    const first = join(target, "first"),
+      second = join(target, "second");
     for (const root of [first, second]) {
-      mkdirSync(join(root, ".workbench"), {recursive:true});
+      mkdirSync(join(root, ".workbench"), { recursive: true });
       writeFileSync(join(root, ".workbench/workbench.yaml"), "repos: []\n");
     }
     mkdirSync(join(second, ".workbench/sync-journal"));
-    const env = {...process.env};
+    const env = { ...process.env };
     delete env.FORGE_WORKBENCH_ROOT;
-    const run = (cwd:string, selected:string) => Bun.spawnSync([process.execPath,
-      join(import.meta.dir,"../src/bin/cli.ts"), "verify", "--cwd", selected, "--task", "absent"], {cwd, env});
-    expect(run(first,second).stderr.toString()).toContain("interrupted migration");
-    const healthy = run(second,first);
+    const run = (cwd: string, selected: string) =>
+      Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "../src/bin/cli.ts"),
+          "verify",
+          "--cwd",
+          selected,
+          "--task",
+          "absent",
+        ],
+        { cwd, env },
+      );
+    expect(run(first, second).stderr.toString()).toContain("interrupted migration");
+    const healthy = run(second, first);
     expect(healthy.exitCode).not.toBe(0);
     expect(healthy.stderr.toString()).not.toContain("interrupted migration");
   });
   test("init refuses to overwrite existing unmanaged AGENTS.md without --force", () => {
     writeFileSync(join(target, "AGENTS.md"), "# Legacy\n");
-    expect(() =>
-      initWorkbench({ targetDir: target }),
-    ).toThrow("existing unmanaged files");
+    expect(() => initWorkbench({ targetDir: target })).toThrow("existing unmanaged files");
 
     const forced = initWorkbench({
       targetDir: target,
@@ -131,38 +135,42 @@ describe("forge CLI: init / add-repo / sync / doctor", () => {
 
     const added = addRepo({ repoPath: backend });
     expect(added.registered).toBe(true);
-    expect(loadWorkbenchConfig(res.root).repos).toEqual([
-      "existing-placeholder",
-      "backend",
-    ]);
+    expect(loadWorkbenchConfig(res.root).repos).toEqual(["existing-placeholder", "backend"]);
 
     // Sync renders updated models.toml into .codex/agents/implementer.toml while preserving private files!
     syncWorkbench({ targetDir: res.root });
     expect(readFileSync(join(res.root, ".codex", "agents", "implementer.toml"), "utf8")).toContain(
       'model_reasoning_effort = "high"',
     );
-    expect(readFileSync(join(res.root, "AGENTS.local.md"), "utf8")).toBe(
-      "# My Private Local Rules\n",
-    );
+    expect(readFileSync(join(res.root, "AGENTS.local.md"), "utf8")).toBe("# My Private Local Rules\n");
 
-    const check = Bun.spawnSync([join(res.root, ".workbench/bin/forge"), "verify", "--task", "absent"],
-      { cwd:res.root, env:{...process.env,BUN_BIN:process.execPath} });
+    const check = Bun.spawnSync([join(res.root, ".workbench/bin/forge"), "verify", "--task", "absent"], {
+      cwd: res.root,
+      env: { ...process.env, BUN_BIN: process.execPath },
+    });
     expect(check.exitCode).toBe(1);
-    expect(check.stdout.toString()+check.stderr.toString()).toMatch(/attached checkout/);
+    expect(check.stdout.toString() + check.stderr.toString()).toMatch(/attached checkout/);
     const doc = doctorWorkbench(res.root);
     expect(doc.ok).toBe(true);
-    expect(doc.issues).toEqual(["existing-placeholder", "backend"].map(repo => ({
-      level: "warn", check: "verification",
-      message: expect.stringContaining(`No verification stages configured for repository "${repo}"`),
-    })));
+    expect(doc.issues).toEqual(
+      ["existing-placeholder", "backend"].map((repo) => ({
+        level: "warn",
+        check: "verification",
+        message: expect.stringContaining(`No verification stages configured for repository "${repo}"`),
+      })),
+    );
     const config = join(res.root, ".workbench/workbench.yaml");
-    writeFileSync(config, readFileSync(config, "utf8") + `
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8") +
+        `
 extensions:
   verification: {stages: [project]}
   stages: {project: {action: project}}
   actions:
     project: {purpose: verify, argv: [bun, -e, "console.log('project check')"]}
-`);
+`,
+    );
     const configured = doctorWorkbench(res.root);
     expect(configured.ok).toBe(true);
     expect(configured.issues).toEqual([]);
@@ -177,11 +185,15 @@ extensions:
     const init = run(forge, ["init", bench]);
     expect(init.exitCode, init.stderr.toString()).toBe(0);
     const skills = readdirSync(join(bench, ".agents/skills"));
-    expect(JSON.parse(readFileSync(join(bench, ".workbench/env/environments.example.json"), "utf8"))).not.toHaveProperty("fat");
+    expect(
+      JSON.parse(readFileSync(join(bench, ".workbench/env/environments.example.json"), "utf8")),
+    ).not.toHaveProperty("fat");
     const retired = ["form-ux", "dbop", "comm-lark", "work-communication"];
     for (const name of retired) expect(skills).not.toContain(name);
     for (const path of ["AGENTS.md", ...skills.map((name) => `.agents/skills/${name}/SKILL.md`)]) {
-      expect(readFileSync(join(bench, path), "utf8"), path).not.toMatch(/form-ux|comm-lark|work-communication|\bdbop\b|qa-polling\.md/);
+      expect(readFileSync(join(bench, path), "utf8"), path).not.toMatch(
+        /form-ux|comm-lark|work-communication|\bdbop\b|qa-polling\.md/,
+      );
     }
     const help = run(join(bench, ".workbench/bin/forge"), ["--help"]);
     expect(help.exitCode).toBe(0);
@@ -207,14 +219,17 @@ extensions:
     mkdirSync(privateSkill, { recursive: true });
     writeFileSync(join(privateSkill, "SKILL.md"), "synthetic private form conventions");
     const archive = join(target, "distribution.tgz");
-    const pack = Bun.spawnSync([process.execPath, "pm", "pack", "--ignore-scripts", "--filename", archive], { cwd: stage });
+    const pack = Bun.spawnSync([process.execPath, "pm", "pack", "--ignore-scripts", "--filename", archive], {
+      cwd: stage,
+    });
     expect(pack.exitCode, pack.stderr.toString()).toBe(0);
     const listing = Bun.spawnSync(["tar", "-tzf", archive]);
     expect(listing.exitCode, listing.stderr.toString()).toBe(0);
     expect(listing.stdout.toString()).toContain("core/.agents/skills/ready/SKILL.md");
-    expect(listing.stdout.toString()).not.toMatch(/\/(form-ux|dbop|comm-lark|work-communication)(\/|$)|\/qa-polling\.md/m);
+    expect(listing.stdout.toString()).not.toMatch(
+      /\/(form-ux|dbop|comm-lark|work-communication)(\/|$)|\/qa-polling\.md/m,
+    );
   });
-
 
   test("installed forge restores managed shipping files and diagnoses policy and wrapper failures", () => {
     const kit = join(import.meta.dir, "..");
@@ -229,8 +244,8 @@ extensions:
       return JSON.parse(result.stdout.toString());
     };
     run(join(kit, "bin/forge"), ["init", root]);
-    expect(readdirSync(bin).sort()).toEqual(["cli.js","forge"]);
-    expect(lstatSync(join(bin,"forge")).mode & 0o111).toBeTruthy();
+    expect(readdirSync(bin).sort()).toEqual(["cli.js", "forge"]);
+    expect(lstatSync(join(bin, "forge")).mode & 0o111).toBeTruthy();
     const triagePath = ".agents/skills/pr-triage/SKILL.md";
     const triage = readFileSync(join(kit, "core", triagePath), "utf8");
     expect(readFileSync(join(root, triagePath), "utf8")).toBe(triage);
@@ -248,55 +263,74 @@ extensions:
       bundle = join(bin, "cli.js");
     const rendered = readFileSync(agents, "utf8");
     writeFileSync(agents, "x".repeat(8000));
-    expect(doctorWorkbench(root).issues).toContainEqual(expect.objectContaining({
-      check: "agents-md", message: expect.stringContaining("move the edited file aside"),
-    }));
+    expect(doctorWorkbench(root).issues).toContainEqual(
+      expect.objectContaining({
+        check: "agents-md",
+        message: expect.stringContaining("move the edited file aside"),
+      }),
+    );
     writeFileSync(agents, rendered);
     expect(rendered).toContain("移交");
-    writeFileSync(skill,"private edit");
-    expect(doctorWorkbench(root).issues).toContainEqual(expect.objectContaining({
-      check:"projection",message:expect.stringContaining("move the edited file aside"),
-    }));
-    expect(()=>syncWorkbench({targetDir:root})).toThrow("Ownership conflict");
-    expect(readFileSync(skill,"utf8")).toBe("private edit");
-    for (const path of [agents,skill,bundle]) rmSync(path);
+    writeFileSync(skill, "private edit");
+    expect(doctorWorkbench(root).issues).toContainEqual(
+      expect.objectContaining({
+        check: "projection",
+        message: expect.stringContaining("move the edited file aside"),
+      }),
+    );
+    expect(() => syncWorkbench({ targetDir: root })).toThrow("Ownership conflict");
+    expect(readFileSync(skill, "utf8")).toBe("private edit");
+    for (const path of [agents, skill, bundle]) rmSync(path);
     const broken = doctorWorkbench(root);
-    expect(broken.issues).toContainEqual(expect.objectContaining({
-      check:"bins",message:expect.stringContaining("From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(broken.root)),
-    }));
-    run(join(kit,"bin/forge"), ["sync", root]);
+    expect(broken.issues).toContainEqual(
+      expect.objectContaining({
+        check: "bins",
+        message: expect.stringContaining(
+          "From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(broken.root),
+        ),
+      }),
+    );
+    run(join(kit, "bin/forge"), ["sync", root]);
     expect(readFileSync(join(root, triagePath), "utf8")).toBe(triage);
     expect(readFileSync(agents, "utf8")).toBe(rendered);
-    expect(readFileSync(skill, "utf8")).toBe(readFileSync(join(kit, "core/.agents/skills/ship/SKILL.md"), "utf8"));
+    expect(readFileSync(skill, "utf8")).toBe(
+      readFileSync(join(kit, "core/.agents/skills/ship/SKILL.md"), "utf8"),
+    );
     expect(readFileSync(bundle).byteLength).toBeGreaterThan(0);
     expect(readFileSync(policy, "utf8")).toBe(custom);
-    expect(run(join(kit,"bin/forge"), ["doctor", root, "--json"]).ok).toBe(true);
+    expect(run(join(kit, "bin/forge"), ["doctor", root, "--json"]).ok).toBe(true);
     writeFileSync(policy, "fast_track: {}");
-    expect(run(join(kit,"bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
+    expect(run(join(kit, "bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
       expect.objectContaining({ check: "ship-policy" }),
     );
     writeFileSync(policy, custom);
     for (const entry of [forge, bundle]) {
       const release = join(kit, "bin/forge");
-      const repair = "From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(broken.root);
+      const repair =
+        "From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(broken.root);
       // Executable permissions alone cannot establish launcher integrity.
       writeFileSync(entry, "changed entry point");
       const moved = entry + ".saved";
       const drift = run(release, ["doctor", root, "--json"], 1);
-      expect(drift.issues).toContainEqual(expect.objectContaining({check:"projection",
-        message:expect.stringContaining(repair)}));
+      expect(drift.issues).toContainEqual(
+        expect.objectContaining({ check: "projection", message: expect.stringContaining(repair) }),
+      );
       renameSync(entry, moved);
       run(release, ["sync", root]);
       expect(run(release, ["doctor", root, "--json"]).ok).toBe(true);
       chmodSync(entry, 0o000);
       const unreadable = run(release, ["doctor", root, "--json"], 1);
-      expect(unreadable.issues).toContainEqual(expect.objectContaining({check:"bins", message:expect.stringContaining(repair)}));
-      expect(unreadable.issues).toContainEqual(expect.objectContaining({check:"projection", message:expect.stringContaining(entry)}));
+      expect(unreadable.issues).toContainEqual(
+        expect.objectContaining({ check: "bins", message: expect.stringContaining(repair) }),
+      );
+      expect(unreadable.issues).toContainEqual(
+        expect.objectContaining({ check: "projection", message: expect.stringContaining(entry) }),
+      );
       chmodSync(entry, entry === forge ? 0o755 : 0o644);
       rmSync(moved);
     }
     chmodSync(join(bin, "forge"), 0o644);
-    expect(run(join(kit,"bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
+    expect(run(join(kit, "bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
       expect.objectContaining({
         check: "bins",
         message: expect.stringContaining(".workbench/bin/forge"),
@@ -304,7 +338,7 @@ extensions:
     );
     chmodSync(join(bin, "forge"), 0o755);
     rmSync(bundle);
-    expect(run(join(kit,"bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
+    expect(run(join(kit, "bin/forge"), ["doctor", root, "--json"], 1).issues).toContainEqual(
       expect.objectContaining({
         check: "bins",
         message: expect.stringContaining(".workbench/bin/cli.js"),
@@ -312,7 +346,7 @@ extensions:
     );
     rmSync(policy);
     rmSync(join(bin, "forge"));
-    const missing = run(join(kit,"bin/forge"), ["doctor", root, "--json"], 1).issues;
+    const missing = run(join(kit, "bin/forge"), ["doctor", root, "--json"], 1).issues;
     expect(missing).toContainEqual(expect.objectContaining({ check: "ship-policy" }));
     expect(missing).toContainEqual(
       expect.objectContaining({ check: "bins", message: expect.stringContaining(".workbench/bin/forge") }),
@@ -330,11 +364,10 @@ extensions:
     lock.kit_version = "0.5.2";
     writeFileSync(lockPath, JSON.stringify(lock));
     writeFileSync(join(bench, "AGENTS.local.md"), "operator edits");
-    for (const file of ["bin/forge", "bin/cli.js"])
-      rmSync(join(wb, file));
+    for (const file of ["bin/forge", "bin/cli.js"]) rmSync(join(wb, file));
     // A source checkout must dispatch and install its current program even when dist is stale.
-    mkdirSync(join(kit, "dist"), {recursive: true});
-    writeFileSync(join(kit,"dist/cli.js"), 'throw Error("stale management CLI");');
+    mkdirSync(join(kit, "dist"), { recursive: true });
+    writeFileSync(join(kit, "dist/cli.js"), 'throw new Error("stale management CLI");');
     const run = (exe: string, ...args: string[]) =>
       Bun.spawnSync([exe, ...args], { cwd: kit, env: { ...process.env, BUN_BIN: process.execPath } });
     const sync = run(join(kit, "bin/forge"), "sync", bench);
@@ -350,7 +383,7 @@ extensions:
     const doctor = run(join(wb, "bin/forge"), "doctor", bench, "--json");
     expect(doctor.exitCode, doctor.stderr.toString()).toBe(0);
     expect(JSON.parse(doctor.stdout.toString()).ok).toBe(true);
-    const ship = run(join(wb, "bin/forge"), "ship","unknown");
+    const ship = run(join(wb, "bin/forge"), "ship", "unknown");
     expect(ship.exitCode).toBe(1);
     expect(ship.stderr.toString() + ship.stdout.toString()).toMatch(/ship/i);
   });
@@ -401,7 +434,10 @@ extensions:
     for (const observe of ["missing", "write", "check"])
       invalid({ ...legal, stages: { ...stages, roll: { action: "write", observe } } }, "roll.observe");
     invalid(
-      { ...legal, actions: { ...actions, missing: { purpose: "verify", cwd: ".workbench", argv: ["./absent"] } } },
+      {
+        ...legal,
+        actions: { ...actions, missing: { purpose: "verify", cwd: ".workbench", argv: ["./absent"] } },
+      },
       "missing.argv[0]",
     );
     writeFileSync(join(root, "input.json"), "{}");
@@ -445,7 +481,7 @@ extensions:
     writeFileSync(models, valid);
     syncWorkbench({ targetDir: root });
     expect(doctorWorkbench(root).ok).toBe(true);
-    expect(loadModelsConfig(root).tiers.standard).toEqual({model: "fixture-standard", effort: "low"});
+    expect(loadModelsConfig(root).tiers.standard).toEqual({ model: "fixture-standard", effort: "low" });
   });
 
   test("sync and doctor validate both private environment files before changing projections", () => {
@@ -509,17 +545,12 @@ extensions:
       targetDir: target,
       name: "bad-garage",
     });
-    writeFileSync(
-      join(res.root, "AGENTS.local.md"),
-      "OPENAI_API_KEY=sk-1234567890abcdefghijklmnop\n",
-    );
+    writeFileSync(join(res.root, "AGENTS.local.md"), "OPENAI_API_KEY=sk-1234567890abcdefghijklmnop\n");
     symlinkSync(
       join(res.root, ".agents", "skills", "feature"),
       join(res.root, ".agents", "skills", "abs-bad"),
     );
-    expect(
-      isAbsolute(readlinkSync(join(res.root, ".agents", "skills", "abs-bad"))),
-    ).toBe(true);
+    expect(isAbsolute(readlinkSync(join(res.root, ".agents", "skills", "abs-bad")))).toBe(true);
     expect(lstatSync(join(res.root, ".agents", "skills", "abs-bad")).isSymbolicLink()).toBe(true);
 
     const doc = doctorWorkbench(res.root);
@@ -543,11 +574,12 @@ extensions:
     Bun.spawnSync(["git", "commit", "-m", "init"], { env: process.env, cwd: repo });
 
     const linkedWt = join(res.root, "linked-wt");
-    Bun.spawnSync(["git", "worktree", "add", "-b", "feat/wt", linkedWt, "main"], { env: process.env, cwd: repo });
+    Bun.spawnSync(["git", "worktree", "add", "-b", "feat/wt", linkedWt, "main"], {
+      env: process.env,
+      cwd: repo,
+    });
 
-    expect(() => addRepo({ repoPath: linkedWt, workbenchDir: res.root })).toThrow(
-      "linked git worktree",
-    );
+    expect(() => addRepo({ repoPath: linkedWt, workbenchDir: res.root })).toThrow("linked git worktree");
   });
 
   test("checkCodexHooksTrust detects untrusted vs trusted hooks in Codex config.toml", () => {
@@ -594,13 +626,40 @@ extensions:
     });
     const ledgerBin = join(res.root, ".workbench", "bin", "forge");
     const opened = Bun.spawnSync(
-      [ledgerBin, "ledger", "open", "--id", "role-test-1", "--title", "Role test", "--endpoint", "local", "--depth", "targeted"],
+      [
+        ledgerBin,
+        "ledger",
+        "open",
+        "--id",
+        "role-test-1",
+        "--title",
+        "Role test",
+        "--endpoint",
+        "local",
+        "--depth",
+        "targeted",
+      ],
       { env: process.env, cwd: res.root },
     );
     expect(opened.exitCode).toBe(0);
 
-    const record = (kind: string, extra: string[] = []) => Bun.spawnSync(
-      [ledgerBin, "ledger", "record", "role-test-1", "--kind", kind, "--status", "pass", "--summary", "x", ...extra], { env: process.env, cwd: res.root });
+    const record = (kind: string, extra: string[] = []) =>
+      Bun.spawnSync(
+        [
+          ledgerBin,
+          "ledger",
+          "record",
+          "role-test-1",
+          "--kind",
+          kind,
+          "--status",
+          "pass",
+          "--summary",
+          "x",
+          ...extra,
+        ],
+        { env: process.env, cwd: res.root },
+      );
     for (const kind of ["test", "build", "lint", "review", "hurl"]) {
       const proc = record(kind);
       expect(proc.exitCode).not.toBe(0);
@@ -610,15 +669,14 @@ extensions:
     const fat = record("fat");
     expect(fat.exitCode).not.toBe(0);
     const manual = record("manual");
-    expect(manual.exitCode,manual.stderr.toString()).toBe(0);
+    expect(manual.exitCode, manual.stderr.toString()).toBe(0);
     expect(JSON.parse(JSON.parse(manual.stdout.toString()).payload_json).source).toBe("manual");
   });
 });
 
-
 test("interrupted migration recovery describes the original destination for absent files, links and regular files", () => {
   const journal = join(target, ".workbench/sync-journal");
-  mkdirSync(journal, {recursive:true});
+  mkdirSync(journal, { recursive: true });
   const dest = join(target, "AGENTS.md");
   const original = "previous content";
   const next = "managed replacement";
@@ -628,19 +686,23 @@ test("interrupted migration recovery describes the original destination for abse
     writeFileSync(dest, "unexpected edit");
     if (before === digest) writeFileSync(join(journal, "0.old"), original);
     writeFileSync(join(journal, "0.new"), next);
-    writeFileSync(join(journal, "operations.json"), JSON.stringify([
-      {path:"AGENTS.md", before, after:hash(next), mode:0o644},
-      {path:".workbench/kit-lock.json", before:null, after:null},
-    ]));
+    writeFileSync(
+      join(journal, "operations.json"),
+      JSON.stringify([
+        { path: "AGENTS.md", before, after: hash(next), mode: 0o644 },
+        { path: ".workbench/kit-lock.json", before: null, after: null },
+      ]),
+    );
     const attempt = () => recoverInstall(target);
     expect(attempt).toThrow("moving it aside");
     if (before === null) expect(attempt).toThrow("retry ./bin/forge sync");
-    else if (before === digest) expect(attempt).toThrow("Copy the saved file " + join(journal,"0.old") + " back to " + dest);
+    else if (before === digest)
+      expect(attempt).toThrow("Copy the saved file " + join(journal, "0.old") + " back to " + dest);
     else expect(attempt).toThrow('original target "original-link-target"');
-    expect(readFileSync(dest,"utf8")).toBe("unexpected edit");
+    expect(readFileSync(dest, "utf8")).toBe("unexpected edit");
     rmSync(dest);
-    if (before === digest) cpSync(join(journal,"0.old"),dest);
-    else if (before) symlinkSync("original-link-target",dest);
+    if (before === digest) cpSync(join(journal, "0.old"), dest);
+    else if (before) symlinkSync("original-link-target", dest);
     attempt();
     expect(readFileSync(dest, "utf8")).toBe(next);
     expect(existsSync(journal)).toBe(false);
@@ -650,8 +712,11 @@ test("interrupted migration recovery describes the original destination for abse
 
 test("a timed-out target observer reports the stage, action and manual recovery without printing child output", () => {
   const { root } = initWorkbench({ targetDir: target });
-  const file = join(root,".workbench/workbench.yaml");
-  writeFileSync(file,readFileSync(file,"utf8")+`
+  const file = join(root, ".workbench/workbench.yaml");
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8") +
+      `
 extensions:
   actions:
     submit: {purpose: deliver, argv: [bun, -e, "console.log('submit')"], inputs: []}
@@ -659,13 +724,14 @@ extensions:
   stages:
     rollout: {action: submit, observe: checkRollout}
   delivery: {endpoint: rollout, stages: [rollout]}
-`);
+`,
+  );
   const stage = stagePin(root, "rollout");
   let failure = "";
   try {
-    withinProcessDeadline(Date.now()+700, () => observeStage(root,stage,"ft-test/1","rollout",[]));
-  } catch(error) {
-    failure=String(error);
+    withinProcessDeadline(Date.now() + 700, () => observeStage(root, stage, "ft-test/1", "rollout", []));
+  } catch (error) {
+    failure = String(error);
   }
   expect(failure).toContain("stage rollout failed (Process timed out");
   expect(failure).toContain("ft-test/1");
@@ -678,16 +744,19 @@ test("a partially published install can replay a restored file after a later con
   const dest = join(target, "AGENTS.md");
   const lock = join(target, ".workbench/kit-lock.json");
   const hash = (bytes: string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-  mkdirSync(journal, {recursive: true});
+  mkdirSync(journal, { recursive: true });
   writeFileSync(dest, "old");
   writeFileSync(lock, "concurrent edit");
   writeFileSync(join(journal, "0.old"), "old");
   writeFileSync(join(journal, "0.new"), "updated");
   writeFileSync(join(journal, "1.new"), "new lock");
-  writeFileSync(join(journal, "operations.json"), JSON.stringify([
-    {path: "AGENTS.md", before: hash("old"), after: hash("updated"), mode: 0o640},
-    {path: ".workbench/kit-lock.json", before: null, after: hash("new lock"), mode: 0o600},
-  ]));
+  writeFileSync(
+    join(journal, "operations.json"),
+    JSON.stringify([
+      { path: "AGENTS.md", before: hash("old"), after: hash("updated"), mode: 0o640 },
+      { path: ".workbench/kit-lock.json", before: null, after: hash("new lock"), mode: 0o600 },
+    ]),
+  );
   const recover = () => recoverInstall(target);
   expect(recover).toThrow("Migration conflict at " + lock);
   expect(readFileSync(dest, "utf8")).toBe("updated");
@@ -706,37 +775,49 @@ test("a partially published install can replay a restored file after a later con
 });
 
 test("guard and ledger fields keep their v0.4 sections in sync, doctor and policy reads", () => {
-  const {root} = initWorkbench({targetDir: target});
+  const { root } = initWorkbench({ targetDir: target });
   const path = join(root, ".workbench/workbench.yaml");
   const lock = join(root, ".workbench/kit-lock.json");
-  const config = Bun.YAML.parse(readFileSync(path,"utf8")) as {guard: Record<string,unknown>; ledger: Record<string,unknown>};
+  const config = Bun.YAML.parse(readFileSync(path, "utf8")) as {
+    guard: Record<string, unknown>;
+    ledger: Record<string, unknown>;
+  };
   config.guard.custom_block_patterns = ["^blocked-command$"];
-  config.guard.prod_db_targets = [{host:"db-a"}, {name:"reporting", engine:"custom-engine", host:"db-b"}];
+  config.guard.prod_db_targets = [
+    { host: "db-a" },
+    { name: "reporting", engine: "custom-engine", host: "db-b" },
+  ];
   config.guard.protected_branches = ["release"];
   config.ledger.exempt_max_lines = 0;
   writeFileSync(path, JSON.stringify(config));
-  syncWorkbench({targetDir:root});
-  expect(doctorWorkbench(root).issues.filter(i=>i.check==="configuration")).toEqual([]);
+  syncWorkbench({ targetDir: root });
+  expect(doctorWorkbench(root).issues.filter((i) => i.check === "configuration")).toEqual([]);
   expect(loadWorkbenchConfig(root)).toMatchObject({
-    guard:{custom_block_patterns:["^blocked-command$"],protected_branches:["release"],
-      prod_db_targets:[{name:"db-a",host:"db-a"},{name:"reporting",engine:"custom-engine",host:"db-b"}]},
-    ledger:{exempt_max_lines:0},
+    guard: {
+      custom_block_patterns: ["^blocked-command$"],
+      protected_branches: ["release"],
+      prod_db_targets: [
+        { name: "db-a", host: "db-a" },
+        { name: "reporting", engine: "custom-engine", host: "db-b" },
+      ],
+    },
+    ledger: { exempt_max_lines: 0 },
   });
   const before = readFileSync(lock);
-  for (const [section,key,value,expected] of [
-    ["ledger","protected_branches",["release"],"move it to guard.protected_branches"],
-    ["guard","exempt_max_lines",0,"move it to ledger.exempt_max_lines"],
-    ["guard","prod_db_host",["db-a"],"guard.prod_db_host"],
-    ["ledger","enabled_tasks",true,"ledger.enabled_tasks"],
-    ["guard","prod_db_targets",[{host:"db-a",engnie:"postgres"}],"guard.prod_db_targets[0].engnie"],
+  for (const [section, key, value, expected] of [
+    ["ledger", "protected_branches", ["release"], "move it to guard.protected_branches"],
+    ["guard", "exempt_max_lines", 0, "move it to ledger.exempt_max_lines"],
+    ["guard", "prod_db_host", ["db-a"], "guard.prod_db_host"],
+    ["ledger", "enabled_tasks", true, "ledger.enabled_tasks"],
+    ["guard", "prod_db_targets", [{ host: "db-a", engnie: "postgres" }], "guard.prod_db_targets[0].engnie"],
   ] as const) {
-    writeFileSync(path,JSON.stringify({...config,[section]:{...config[section],[key]:value}}));
-    expect(()=>loadWorkbenchConfig(root)).toThrow(expected);
-    expect(()=>syncWorkbench({targetDir:root})).toThrow(expected);
+    writeFileSync(path, JSON.stringify({ ...config, [section]: { ...config[section], [key]: value } }));
+    expect(() => loadWorkbenchConfig(root)).toThrow(expected);
+    expect(() => syncWorkbench({ targetDir: root })).toThrow(expected);
     const doctor = doctorWorkbench(root);
     expect(doctor.ok).toBe(false);
-    const diagnosis=doctor.issues.map(i=>i.message).join("\n");
-    expect(diagnosis).toContain(section+"."+key);
+    const diagnosis = doctor.issues.map((i) => i.message).join("\n");
+    expect(diagnosis).toContain(section + "." + key);
     expect(diagnosis).toContain(expected);
     expect(readFileSync(lock)).toEqual(before);
   }

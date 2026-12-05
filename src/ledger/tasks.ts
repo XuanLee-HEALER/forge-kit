@@ -19,7 +19,12 @@ import {
   type VerificationDepth,
 } from "./types";
 
-function assertRepoBranchFreeForOpenTask(db: Database, repo: string, branch: string, allowedTaskId: string): void {
+function assertRepoBranchFreeForOpenTask(
+  db: Database,
+  repo: string,
+  branch: string,
+  allowedTaskId: string,
+): void {
   const conflicts = db
     .query(
       `SELECT t.task_id, t.status FROM tasks t
@@ -28,7 +33,14 @@ function assertRepoBranchFreeForOpenTask(db: Database, repo: string, branch: str
     )
     .all(repo, branch, allowedTaskId) as Array<{ task_id: string; status: string }>;
   if (conflicts[0]?.status === "HANDED_OFF") {
-    throw Error("Branch " + repo + ":" + branch + " is owned by a handed-off task; run forge ledger resume " + conflicts[0].task_id);
+    throw new Error(
+      "Branch " +
+        repo +
+        ":" +
+        branch +
+        " is owned by a handed-off task; run forge ledger resume " +
+        conflicts[0].task_id,
+    );
   }
   if (conflicts.length > 0) {
     throw new Error(
@@ -37,10 +49,17 @@ function assertRepoBranchFreeForOpenTask(db: Database, repo: string, branch: str
   }
 }
 
-function resolveBase(root: string, repo?: string, branch?: string, worktree?: string | null, ref?: string | null) {
+function resolveBase(
+  root: string,
+  repo?: string,
+  branch?: string,
+  worktree?: string | null,
+  ref?: string | null,
+) {
   if (ref == null) return null;
   if (!repo || !ref.trim()) throw new Error("--base requires an attached repository and a commit reference");
-  const dir = branch ? resolveTaskCheckout(root, { repo, branch, worktree: worktree ?? null }).dir
+  const dir = branch
+    ? resolveTaskCheckout(root, { repo, branch, worktree: worktree ?? null }).dir
     : worktree || join(root, repo);
   if (existsSync(join(dir, ".git"))) {
     const result = runGit(dir, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
@@ -71,24 +90,26 @@ export interface OpenTaskParams {
   session_id?: string | null;
 }
 
-export function openTask(ledger: LedgerReader, params: OpenTaskParams): { task: TaskRecord; event: EventRecord } {
-  if (!(params.workflow_version === "0.4" && params.endpoint === "fat") && !validEndpoint(ledger.workbenchRoot, params.endpoint)) {
+export function openTask(
+  ledger: LedgerReader,
+  params: OpenTaskParams,
+): { task: TaskRecord; event: EventRecord } {
+  if (
+    !(params.workflow_version === "0.4" && params.endpoint === "fat") &&
+    !validEndpoint(ledger.workbenchRoot, params.endpoint)
+  ) {
     throw new Error(`Invalid endpoint: ${params.endpoint}`);
   }
   if (!VALID_DEPTHS.has(params.depth)) {
     throw new Error(`Invalid verification depth: ${params.depth}`);
   }
-  if (params.repo) params = {...params, repo:canonicalRepoPath(ledger.workbenchRoot,params.repo)};
+  if (params.repo) params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   if (!/^[a-zA-Z0-9._-]{3,80}$/.test(params.task_id)) {
-    throw new Error(
-      `Invalid task_id "${params.task_id}" (use 3-80 chars of a-zA-Z0-9._-)`,
-    );
+    throw new Error(`Invalid task_id "${params.task_id}" (use 3-80 chars of a-zA-Z0-9._-)`);
   }
 
   return withImmediateTx(ledger.db, () => {
-    const existing = ledger.db
-      .query("SELECT task_id FROM tasks WHERE task_id = ?")
-      .get(params.task_id);
+    const existing = ledger.db.query("SELECT task_id FROM tasks WHERE task_id = ?").get(params.task_id);
     if (existing) {
       throw new Error(`Task already exists: ${params.task_id}`);
     }
@@ -96,7 +117,13 @@ export function openTask(ledger: LedgerReader, params: OpenTaskParams): { task: 
       assertRepoBranchFreeForOpenTask(ledger.db, params.repo, params.branch, params.task_id);
     }
 
-    const base = resolveBase(ledger.workbenchRoot, params.repo, params.branch, params.worktree, params.base_sha);
+    const base = resolveBase(
+      ledger.workbenchRoot,
+      params.repo,
+      params.branch,
+      params.worktree,
+      params.base_sha,
+    );
     const ts = nowIso();
     ledger.db
       .query(
@@ -144,7 +171,7 @@ export function openTask(ledger: LedgerReader, params: OpenTaskParams): { task: 
 }
 
 function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRecord {
-  params = {...params, repo:canonicalRepoPath(ledger.workbenchRoot,params.repo)};
+  params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   const task = ledger.getTask(params.task_id);
   if (!task) throw new Error(`Task not found: ${params.task_id}`);
   if (task.status !== "OPEN") {
@@ -152,29 +179,63 @@ function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRe
   }
   assertRepoBranchFreeForOpenTask(ledger.db, params.repo, params.branch, params.task_id);
 
-  const previous = ledger.getTaskRepos(params.task_id).find(r=>r.repo===params.repo && r.branch===params.branch);
+  const previous = ledger
+    .getTaskRepos(params.task_id)
+    .find((r) => r.repo === params.repo && r.branch === params.branch);
   // Keep historical hash-chain entries intact. Coalesce legacy attachment aliases on this write.
-  ledger.db.query("DELETE FROM task_repos WHERE task_id=? AND branch=? AND canonical_repo(repo)=? AND repo<>?")
-    .run(params.task_id,params.branch,params.repo,params.repo);
-  const history = ledger.db.query(`SELECT json_extract(payload_json, '$.base_sha') AS base_sha,
+  ledger.db
+    .query("DELETE FROM task_repos WHERE task_id=? AND branch=? AND canonical_repo(repo)=? AND repo<>?")
+    .run(params.task_id, params.branch, params.repo, params.repo);
+  const history = ledger.db
+    .query(`SELECT json_extract(payload_json, '$.base_sha') AS base_sha,
     json_type(payload_json, '$.base_repair') AS repair FROM events
     WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ? AND event_type = 'REPO_ATTACHED' ORDER BY seq`)
-    .all(params.task_id, params.repo, params.branch) as Array<{ base_sha: string | null; repair: string | null }>;
-  if (params.worktree && !existsSync(join(params.worktree, ".git"))) throw new Error("Cannot verify supplied worktree: " + params.worktree);
-  const checkout = resolveTaskCheckout(ledger.workbenchRoot, { ...params, worktree: params.worktree ?? previous?.worktree ?? null }, true);
-  const repairIndex = history.map(row => row.repair).lastIndexOf("object");
+    .all(params.task_id, params.repo, params.branch) as Array<{
+    base_sha: string | null;
+    repair: string | null;
+  }>;
+  if (params.worktree && !existsSync(join(params.worktree, ".git")))
+    throw new Error("Cannot verify supplied worktree: " + params.worktree);
+  const checkout = resolveTaskCheckout(
+    ledger.workbenchRoot,
+    { ...params, worktree: params.worktree ?? previous?.worktree ?? null },
+    true,
+  );
+  const repairIndex = history.map((row) => row.repair).lastIndexOf("object");
   const activeHistory = repairIndex < 0 ? history : history.slice(repairIndex);
   let recovered = false;
   let base = params.base_sha ?? null;
-  for (const candidate of new Set([...activeHistory, ...(previous ? [previous] : [])].map(row => row.base_sha))) {
-    if (!candidate || !/^[a-f0-9]{7,64}$/i.test(candidate) || !existsSync(join(checkout.dir, ".git"))) continue;
-    const commit = runGit(checkout.dir, ["rev-parse", "--verify", "--end-of-options", candidate + "^{commit}"]);
-    if (!commit.code) { base = commit.stdout.trim(); recovered = true; break; }
+  for (const candidate of new Set(
+    [...activeHistory, ...(previous ? [previous] : [])].map((row) => row.base_sha),
+  )) {
+    if (!candidate || !/^[a-f0-9]{7,64}$/i.test(candidate) || !existsSync(join(checkout.dir, ".git")))
+      continue;
+    const commit = runGit(checkout.dir, [
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      candidate + "^{commit}",
+    ]);
+    if (!commit.code) {
+      base = commit.stdout.trim();
+      recovered = true;
+      break;
+    }
   }
-  if (!base && (history.length || previous)) throw new Error("Recover the original attachment start with --base <commit-sha>");
-  const worktree = checkout.registered ? realpathSync(checkout.dir) : params.worktree ? realpathSync(params.worktree) : null;
+  if (!base && (history.length || previous))
+    throw new Error("Recover the original attachment start with --base <commit-sha>");
+  const worktree = checkout.registered
+    ? realpathSync(checkout.dir)
+    : params.worktree
+      ? realpathSync(params.worktree)
+      : null;
   if (!base && existsSync(join(checkout.dir, ".git"))) {
-    const start = runGit(checkout.dir, ["rev-parse", "--verify", "--end-of-options", "refs/heads/" + params.branch + "^{commit}"]);
+    const start = runGit(checkout.dir, [
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      "refs/heads/" + params.branch + "^{commit}",
+    ]);
     if (!start.code) base = start.stdout.trim();
   }
   const ts = nowIso();
@@ -209,9 +270,11 @@ function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRe
     payload: {
       worktree,
       base_sha: base,
-      ...(!recovered && params.base_sha && (history.length || previous) ? {
-        base_repair: { supersedes: previous?.base_sha ?? activeHistory.at(-1)?.base_sha ?? null },
-      } : {}),
+      ...(!recovered && params.base_sha && (history.length || previous)
+        ? {
+            base_repair: { supersedes: previous?.base_sha ?? activeHistory.at(-1)?.base_sha ?? null },
+          }
+        : {}),
       head_sha: params.head_sha ?? null,
     },
   });
@@ -229,7 +292,18 @@ export interface AttachRepoParams {
 }
 
 export function attachRepo(ledger: LedgerReader, params: AttachRepoParams): EventRecord {
-  return withImmediateTx(ledger.db, () => attachRepoInTx(ledger, { ...params, base_sha: resolveBase(ledger.workbenchRoot, params.repo, params.branch, params.worktree, params.base_sha) }));
+  return withImmediateTx(ledger.db, () =>
+    attachRepoInTx(ledger, {
+      ...params,
+      base_sha: resolveBase(
+        ledger.workbenchRoot,
+        params.repo,
+        params.branch,
+        params.worktree,
+        params.base_sha,
+      ),
+    }),
+  );
 }
 
 export interface DetachRepoParams {
@@ -254,12 +328,12 @@ export function detachRepo(ledger: LedgerReader, params: DetachRepoParams): Even
       )
       .get(params.task_id, params.repo, params.branch) as TaskRepoRecord | null;
     if (!existing) {
-      throw new Error(
-        `Branch ${params.repo}:${params.branch} is not attached to task ${params.task_id}`,
-      );
+      throw new Error(`Branch ${params.repo}:${params.branch} is not attached to task ${params.task_id}`);
     }
     ledger.db
-      .query("DELETE FROM task_repos WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?")
+      .query(
+        "DELETE FROM task_repos WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
+      )
       .run(params.task_id, params.repo, params.branch);
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
@@ -287,7 +361,10 @@ export interface ReopenTaskParams {
   session_id?: string | null;
 }
 
-export function reopenTask(ledger: LedgerReader, params: ReopenTaskParams): { task: TaskRecord; event: EventRecord } {
+export function reopenTask(
+  ledger: LedgerReader,
+  params: ReopenTaskParams,
+): { task: TaskRecord; event: EventRecord } {
   if (params.endpoint !== undefined && !validEndpoint(ledger.workbenchRoot, params.endpoint)) {
     throw new Error(`Invalid endpoint: ${params.endpoint}`);
   }
@@ -298,13 +375,13 @@ export function reopenTask(ledger: LedgerReader, params: ReopenTaskParams): { ta
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "CLOSED") {
-      throw new Error(
-        `Only CLOSED tasks can be reopened (task ${params.task_id} is ${task.status})`,
-      );
+      throw new Error(`Only CLOSED tasks can be reopened (task ${params.task_id} is ${task.status})`);
     }
     const nextEndpoint = params.endpoint !== undefined ? params.endpoint : task.endpoint;
     const nextDepth = params.depth !== undefined ? params.depth : task.verification_depth;
-    const isDowngrade = (ENDPOINT_RANK[nextEndpoint] ?? ENDPOINT_RANK.prod) < (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
+    const isDowngrade =
+      (ENDPOINT_RANK[nextEndpoint] ?? ENDPOINT_RANK.prod) <
+      (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
     if (isDowngrade) {
       if (nextEndpoint === "investigation") {
         throw new Error(
@@ -356,7 +433,10 @@ export interface UpdateEndpointParams {
   session_id?: string | null;
 }
 
-export function updateEndpoint(ledger: LedgerReader, params: UpdateEndpointParams): { task: TaskRecord; event: EventRecord } {
+export function updateEndpoint(
+  ledger: LedgerReader,
+  params: UpdateEndpointParams,
+): { task: TaskRecord; event: EventRecord } {
   if (!validEndpoint(ledger.workbenchRoot, params.endpoint)) {
     throw new Error(`Invalid endpoint: ${params.endpoint}`);
   }
@@ -366,7 +446,9 @@ export function updateEndpoint(ledger: LedgerReader, params: UpdateEndpointParam
     if (task.status !== "OPEN") {
       throw new Error(`Cannot update endpoint on ${task.status} task: ${params.task_id}`);
     }
-    const isDowngrade = (ENDPOINT_RANK[params.endpoint] ?? ENDPOINT_RANK.prod) < (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
+    const isDowngrade =
+      (ENDPOINT_RANK[params.endpoint] ?? ENDPOINT_RANK.prod) <
+      (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
     if (isDowngrade) {
       if (params.endpoint === "investigation") {
         throw new Error(
@@ -401,22 +483,35 @@ export function updateEndpoint(ledger: LedgerReader, params: UpdateEndpointParam
 }
 
 export function retargetTask(ledger: LedgerReader, params: UpdateEndpointParams & { depth?: string }) {
-  if (!["local", "pr", "fat", "prod"].includes(params.endpoint)) throw Error("Invalid retarget endpoint: " + params.endpoint);
+  if (!["local", "pr", "fat", "prod"].includes(params.endpoint))
+    throw new Error("Invalid retarget endpoint: " + params.endpoint);
   if (params.depth !== undefined && params.depth !== "targeted" && params.depth !== "full")
-    throw Error("Invalid verification depth: " + params.depth);
+    throw new Error("Invalid verification depth: " + params.depth);
   const reason = params.reason?.trim();
-  if (!reason) throw Error("Retarget requires a non-empty --reason");
+  if (!reason) throw new Error("Retarget requires a non-empty --reason");
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
-    if (!task) throw Error("Task not found: " + params.task_id);
-    if (task.status !== "OPEN") throw Error("Cannot retarget a " + task.status + " task: " + params.task_id);
+    if (!task) throw new Error("Task not found: " + params.task_id);
+    if (task.status !== "OPEN")
+      throw new Error("Cannot retarget a " + task.status + " task: " + params.task_id);
     const depth = params.depth ?? task.verification_depth;
     const ts = nowIso();
-    ledger.db.query("UPDATE tasks SET endpoint=?, verification_depth=?, updated_at=? WHERE task_id=?")
+    ledger.db
+      .query("UPDATE tasks SET endpoint=?, verification_depth=?, updated_at=? WHERE task_id=?")
       .run(params.endpoint, depth, ts, params.task_id);
     const event = appendEventInTx(ledger.db, {
-      task_id: params.task_id, event_type: "TASK_RETARGETED", actor: params.actor ?? "agent", session_id: params.session_id, ts,
-      payload: { prev_endpoint: task.endpoint, endpoint: params.endpoint, prev_depth: task.verification_depth, depth, reason },
+      task_id: params.task_id,
+      event_type: "TASK_RETARGETED",
+      actor: params.actor ?? "agent",
+      session_id: params.session_id,
+      ts,
+      payload: {
+        prev_endpoint: task.endpoint,
+        endpoint: params.endpoint,
+        prev_depth: task.verification_depth,
+        depth,
+        reason,
+      },
     });
     return { task: ledger.getTask(params.task_id)!, event };
   });

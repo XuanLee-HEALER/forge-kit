@@ -9,7 +9,18 @@ export function isolateHome() {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "forge-home-"));
     saved = {};
-    for (const key of ["HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "GH_HOST", "GH_REPO", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "FORGE_WORKBENCH_ROOT", "FORGE_MODELS_TOML", "FORGE_KIT_ROOT"]) {
+    for (const key of [
+      "HOME",
+      "GH_CONFIG_DIR",
+      "XDG_CONFIG_HOME",
+      "GH_HOST",
+      "GH_REPO",
+      "GIT_CONFIG_GLOBAL",
+      "GIT_CONFIG_NOSYSTEM",
+      "FORGE_WORKBENCH_ROOT",
+      "FORGE_MODELS_TOML",
+      "FORGE_KIT_ROOT",
+    ]) {
       saved[key] = process.env[key];
       delete process.env[key];
     }

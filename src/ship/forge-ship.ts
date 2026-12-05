@@ -1,10 +1,23 @@
 import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot } from "../config";
 import { Ledger } from "../ledger/store";
-import { shipReceipts as receipts, findExactBinding, exactRunbook, envelope, trackEvent } from "../ledger/fast-track";
+import {
+  shipReceipts as receipts,
+  findExactBinding,
+  exactRunbook,
+  envelope,
+  trackEvent,
+} from "../ledger/fast-track";
 import { sha256String, canonicalJson, nowIso } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
-import { live, type PrAction, approvedCheckouts, checkRunbookApproval, preflight, AwaitingOperator } from "./ship-preflight";
+import {
+  live,
+  type PrAction,
+  approvedCheckouts,
+  checkRunbookApproval,
+  preflight,
+  AwaitingOperator,
+} from "./ship-preflight";
 import { resolveFrontPlan } from "./ship-plan";
 import { observed, WaitingForTarget, reconcileStage, perform } from "./ship-execute";
 
@@ -50,7 +63,7 @@ function acquireRunner(ledger: Ledger, id: string) {
 }
 
 export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dryRun?: boolean }) {
-  if (!values.envelope) throw Error("Missing --envelope");
+  if (!values.envelope) throw new Error("Missing --envelope");
   const id = values.envelope,
     ledger = new Ledger(findWorkbenchRoot());
   try {
@@ -63,9 +76,20 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
       return state(ledger, id, error instanceof Error ? error.message : String(error));
     }
     if (!binding) {
-      const prepared = ledger.db.query("SELECT 1 FROM events WHERE task_id=? AND event_type='FAST_TRACK_PREPARED' AND json_extract(payload_json,'$.envelope_id')=? AND json_extract(payload_json,'$.mode')='frozen-scope-v1'")
-        .get(initial.task_id,id);
-      if (!prepared) return {ok:false,status:initial.status,reason:{message:"Legacy envelope has no exact binding. Register a new plan and request human approval."},receipts:receipts(ledger,id)};
+      const prepared = ledger.db
+        .query(
+          "SELECT 1 FROM events WHERE task_id=? AND event_type='FAST_TRACK_PREPARED' AND json_extract(payload_json,'$.envelope_id')=? AND json_extract(payload_json,'$.mode')='frozen-scope-v1'",
+        )
+        .get(initial.task_id, id);
+      if (!prepared)
+        return {
+          ok: false,
+          status: initial.status,
+          reason: {
+            message: "Legacy envelope has no exact binding. Register a new plan and request human approval.",
+          },
+          receipts: receipts(ledger, id),
+        };
     }
     if (initial.status !== "ACTIVE") return state(ledger, id);
     // A wrong session cannot revoke another session's approved envelope.
@@ -92,7 +116,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
         const claim = withImmediateTx(ledger.db, () => {
           const old = receipts(ledger, id).find((r) => r.action_index === index);
           if (old) return old;
-          if (envelope(ledger, id).status !== "ACTIVE") throw Error("Authorization is no longer active");
+          if (envelope(ledger, id).status !== "ACTIVE") throw new Error("Authorization is no longer active");
           ledger.db
             .query(
               "INSERT INTO ship_action_receipts(envelope_id,action_index,action_hash,status,owner_pid,created_at) VALUES (?,?,?,'claimed',?,?)",
@@ -101,7 +125,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
           trackEvent(ledger, current, "SHIP_ACTION_CLAIMED", { index, hash });
           return null;
         });
-        if (claim?.action_hash && claim.action_hash !== hash) throw Error("Receipt action hash mismatch");
+        if (claim?.action_hash && claim.action_hash !== hash) throw new Error("Receipt action hash mismatch");
         if (claim?.status === "confirmed") continue;
         let observation: string | null;
         if (claim) {
@@ -119,16 +143,25 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               return state(ledger, id, "Action claimed; inspect receipts");
           }
           if (action.kind === "push")
-            throw Error("Uncertain fast-forward outcome for a claimed push; inspect the remote and recover manually");
+            throw new Error(
+              "Uncertain fast-forward outcome for a claimed push; inspect the remote and recover manually",
+            );
           observation =
             action.kind === "stage"
               ? reconcileStage(ledger, current, action, plan, index)
               : observed(ledger, current, action, dirs);
           if (!observation && action.kind === "pr")
-            throw new AwaitingOperator("Manual merge or target confirmation required for " + action.url +
-              " (base " + action.baseOid + ", head " + action.head + "). The PR remains open after the original submission.");
+            throw new AwaitingOperator(
+              "Manual merge or target confirmation required for " +
+                action.url +
+                " (base " +
+                action.baseOid +
+                ", head " +
+                action.head +
+                "). The PR remains open after the original submission.",
+            );
           if (!observation)
-            throw Error(
+            throw new Error(
               "Uncertain outcome for a claimed item; inspect target and receipts before manual recovery",
             );
         } else {
@@ -152,30 +185,40 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
             });
         });
       }
-      const {verifiedMerges} = preflight(ledger, envelope(ledger, id));
+      const { verifiedMerges } = preflight(ledger, envelope(ledger, id));
       return withImmediateTx(ledger.db, () => {
         const current = envelope(ledger, id);
         if (current.status !== "ACTIVE") return state(ledger, id);
-        if (current.run_token !== expectedToken) throw Error("Delivery runner changed before confirmation");
-        const {pins} = approvedCheckouts(ledger, current, plan);
+        if (current.run_token !== expectedToken)
+          throw new Error("Delivery runner changed before confirmation");
+        const { pins } = approvedCheckouts(ledger, current, plan);
         const exact = exactRunbook(ledger, current);
         checkRunbookApproval(exact.rb, current);
-        if (canonicalJson(pins) !== canonicalJson(plan.pins)) throw Error("Approved checkout changed before confirmation");
-        if (canonicalJson(exact.plan) !== canonicalJson(plan)) throw Error("Approved plan changed before confirmation");
+        if (canonicalJson(pins) !== canonicalJson(plan.pins))
+          throw new Error("Approved checkout changed before confirmation");
+        if (canonicalJson(exact.plan) !== canonicalJson(plan))
+          throw new Error("Approved plan changed before confirmation");
         const rb = exact.rb;
         const allReceipts = receipts(ledger, id);
-        if (allReceipts.length !== plan.actions.length || plan.actions.some((action, index) => {
-          const receipt = allReceipts[index];
-          return receipt?.action_index !== index || receipt.status !== "confirmed" ||
-            receipt.action_hash !== sha256String(canonicalJson(action));
-        })) throw Error("Missing or changed delivery receipts");
+        if (
+          allReceipts.length !== plan.actions.length ||
+          plan.actions.some((action, index) => {
+            const receipt = allReceipts[index];
+            return (
+              receipt?.action_index !== index ||
+              receipt.status !== "confirmed" ||
+              receipt.action_hash !== sha256String(canonicalJson(action))
+            );
+          })
+        )
+          throw new Error("Missing or changed delivery receipts");
         const versions = plan.pins.map(({ repo, head }) => ({ repo, head }));
         const stageReceipts = plan.actions.flatMap((action, index) => {
           if (action.kind !== "stage") return [];
           const fact = { state: "completed", action_id: id + "/" + index, endpoint: plan.endpoint, versions };
           const receipt = allReceipts.find((row) => row.action_index === index && row.status === "confirmed");
           if (receipt?.observation !== canonicalJson(fact))
-            throw Error("Missing completed target receipt for " + action.stage);
+            throw new Error("Missing completed target receipt for " + action.stage);
           return [{ stage: action.stage, ...fact }];
         });
         const now = nowIso();
@@ -189,33 +232,68 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
           .run(now, rb.runbook_id);
         for (const pin of plan.pins) {
           if (plan.endpoint === "push") {
-            const index = plan.actions.findIndex(a => a.kind === "push" && a.repo === pin.repo);
+            const index = plan.actions.findIndex((a) => a.kind === "push" && a.repo === pin.repo);
             const action = plan.actions[index];
-            const receipt = allReceipts.find(r => r.action_index === index);
-            if (action?.kind !== "push" || receipt?.observation !== action.head) throw Error("Missing fast-forward receipt");
-            ledger.recordEvidence({task_id: current.task_id, repo: pin.repo, branch: pin.branch, sha: pin.head,
-              kind: "prod", status: "pass", source: "tool", actor: "tool", summary: "Verified remote fast-forward",
-              meta: {runbook_id: rb.runbook_id, envelope_id: id, delivery_endpoint: plan.endpoint,
-                remote: action.remote, ref: action.ref, old_sha: action.baseOid, new_sha: receipt.observation}});
+            const receipt = allReceipts.find((r) => r.action_index === index);
+            if (action?.kind !== "push" || receipt?.observation !== action.head)
+              throw new Error("Missing fast-forward receipt");
+            ledger.recordEvidence({
+              task_id: current.task_id,
+              repo: pin.repo,
+              branch: pin.branch,
+              sha: pin.head,
+              kind: "prod",
+              status: "pass",
+              source: "tool",
+              actor: "tool",
+              summary: "Verified remote fast-forward",
+              meta: {
+                runbook_id: rb.runbook_id,
+                envelope_id: id,
+                delivery_endpoint: plan.endpoint,
+                remote: action.remote,
+                ref: action.ref,
+                old_sha: action.baseOid,
+                new_sha: receipt.observation,
+              },
+            });
             continue;
           }
           const meta: Record<string, unknown> = {
-            runbook_id: rb.runbook_id, envelope_id: id, delivery_endpoint: plan.endpoint,
+            runbook_id: rb.runbook_id,
+            envelope_id: id,
+            delivery_endpoint: plan.endpoint,
           };
           const pr = plan.actions.find((a): a is PrAction => a.kind === "pr" && a.repo === pin.repo);
           if (pr) {
             const merge = verifiedMerges.get(pin.repo);
-            if (!merge) throw Error("Missing independent remote PR merge receipt");
-            Object.assign(meta, {pr_url: pr.url, pr_head_oid: pr.head, base_branch: pr.base,
-              merge_commit: merge.oid, target_oid: merge.targetOid, state: "MERGED"});
+            if (!merge) throw new Error("Missing independent remote PR merge receipt");
+            Object.assign(meta, {
+              pr_url: pr.url,
+              pr_head_oid: pr.head,
+              base_branch: pr.base,
+              merge_commit: merge.oid,
+              target_oid: merge.targetOid,
+              state: "MERGED",
+            });
             ledger.recordEvidence({
-              task_id: current.task_id, repo: pin.repo, branch: pin.branch, sha: pin.head,
-              kind: "pr", status: "pass", source: "tool", actor: "tool", summary: "Verified remote PR merge",
+              task_id: current.task_id,
+              repo: pin.repo,
+              branch: pin.branch,
+              sha: pin.head,
+              kind: "pr",
+              status: "pass",
+              source: "tool",
+              actor: "tool",
+              summary: "Verified remote PR merge",
               meta,
             });
           }
           if (current.target_endpoint === "prod") {
-            ledger.db.query("UPDATE task_repos SET head_sha=? WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=?")
+            ledger.db
+              .query(
+                "UPDATE task_repos SET head_sha=? WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=?",
+              )
               .run(pin.head, current.task_id, pin.repo, pin.branch);
             ledger.recordEvidence({
               task_id: current.task_id,
@@ -247,10 +325,16 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
         // Evaluation may fail after an executor has claimed its first external action.
         if (current.run_token !== expectedToken) return state(ledger, id, reason);
         if (err instanceof AwaitingOperator) {
-          if (expectedToken) ledger.db.query("UPDATE ship_action_receipts SET owner_pid=0 WHERE envelope_id=? AND owner_pid=? AND status='claimed'")
-            .run(id,Number(expectedToken));
-          ledger.db.query("UPDATE fast_track_envelopes SET run_token=NULL WHERE envelope_id=? AND run_token IS ?").run(id,expectedToken);
-          return state(ledger,id,err.message);
+          if (expectedToken)
+            ledger.db
+              .query(
+                "UPDATE ship_action_receipts SET owner_pid=0 WHERE envelope_id=? AND owner_pid=? AND status='claimed'",
+              )
+              .run(id, Number(expectedToken));
+          ledger.db
+            .query("UPDATE fast_track_envelopes SET run_token=NULL WHERE envelope_id=? AND run_token IS ?")
+            .run(id, expectedToken);
+          return state(ledger, id, err.message);
         }
         if (err instanceof WaitingForTarget) {
           ledger.db

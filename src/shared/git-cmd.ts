@@ -11,7 +11,7 @@ import { canonicalizeOsPath } from "./path";
 export function resolveGitDirFlags(baseCwd: string | null, flags: string[], strict = false): string | null {
   const start = baseCwd ? 0 : flags.findLastIndex(isAbsolute);
   if (start < 0) return null;
-  let dir = baseCwd ? canonicalizeOsPath(baseCwd, ".") ?? baseCwd : "/";
+  let dir = baseCwd ? (canonicalizeOsPath(baseCwd, ".") ?? baseCwd) : "/";
   for (const flag of flags.slice(start)) {
     if (!flag) continue;
     const physical = canonicalizeOsPath(dir, flag);
@@ -22,14 +22,22 @@ export function resolveGitDirFlags(baseCwd: string | null, flags: string[], stri
 }
 
 export function extractGitSubcommand(tokens: string[]) {
-  const gitIdx = tokens.findIndex(token => token === "git" || token.endsWith("/git"));
+  const gitIdx = tokens.findIndex((token) => token === "git" || token.endsWith("/git"));
   if (gitIdx < 0) return null;
-  const gitDirFlags: string[] = [], configs: string[] = [];
+  const gitDirFlags: string[] = [],
+    configs: string[] = [];
   let hasUnsafeGlobalOverride = false;
   for (let i = gitIdx + 1; i < tokens.length; i++) {
     const arg = tokens[i];
-    if (!arg.startsWith("-")) return {gitIdx, gitDirFlags, configs, hasUnsafeGlobalOverride,
-      subcmd: arg, subArgs: tokens.slice(i + 1)};
+    if (!arg.startsWith("-"))
+      return {
+        gitIdx,
+        gitDirFlags,
+        configs,
+        hasUnsafeGlobalOverride,
+        subcmd: arg,
+        subArgs: tokens.slice(i + 1),
+      };
     if (/^-[Cc]/.test(arg)) {
       const values = arg[1] === "C" ? gitDirFlags : configs;
       if (arg.length > 2 || i + 1 < tokens.length) values.push(arg.slice(2) || tokens[++i]);
@@ -43,11 +51,22 @@ export function extractGitSubcommand(tokens: string[]) {
 
 // Shortest accepted spellings for the push options that affect guard decisions.
 const PUSH_OPTIONS = [
-  ["--mi", "--mirror"], ["--al", "--all"], ["--br", "--branches"], ["--ta", "--tags"],
-  ["--fo", "--force"], ["--force-w", "--force-with-lease"], ["--force-i", "--force-if-includes"],
-  ["--de", "--delete"], ["--no-de", "--no-delete"], ["--pr", "--prune"], ["--rep", "--repo"],
-  ["--fol", "--follow-tags"], ["--no-fol", "--no-follow-tags"],
-  ["--pu", "--push-option"], ["--rec", "--receive-pack"], ["--ex", "--exec"],
+  ["--mi", "--mirror"],
+  ["--al", "--all"],
+  ["--br", "--branches"],
+  ["--ta", "--tags"],
+  ["--fo", "--force"],
+  ["--force-w", "--force-with-lease"],
+  ["--force-i", "--force-if-includes"],
+  ["--de", "--delete"],
+  ["--no-de", "--no-delete"],
+  ["--pr", "--prune"],
+  ["--rep", "--repo"],
+  ["--fol", "--follow-tags"],
+  ["--no-fol", "--no-follow-tags"],
+  ["--pu", "--push-option"],
+  ["--rec", "--receive-pack"],
+  ["--ex", "--exec"],
 ];
 
 function canonicalPushOption(token: string): string {
@@ -98,17 +117,26 @@ function gitDirectory(dir: string, args: string[]) {
   const result = runGit(dir, ["rev-parse", ...args], 3000);
   const path = result.stdout.replace(/\n$/, "");
   if (result.code || !path) return null;
-  try { return realpathSync.native(path); } catch { return null; }
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
 }
 
-export const getCanonicalGitCommonDir = (dir: string) => gitDirectory(dir, ["--path-format=absolute", "--git-common-dir"]);
+export const getCanonicalGitCommonDir = (dir: string) =>
+  gitDirectory(dir, ["--path-format=absolute", "--git-common-dir"]);
 export const getGitTopLevel = (dir: string) => gitDirectory(dir, ["--show-toplevel"]);
 
-const harmlessPushOptions = /^--(?:no-)?(?:verbose|quiet|porcelain|thin|set-upstream|progress|verify|signed|atomic|ipv4|ipv6)$/;
+const harmlessPushOptions =
+  /^--(?:no-)?(?:verbose|quiet|porcelain|thin|set-upstream|progress|verify|signed|atomic|ipv4|ipv6)$/;
 
 export function gitPushTargets(args: string[]) {
   const operands: string[] = [];
-  let afterOptions = false, wide = false, deleting = false, dryRun = false;
+  let afterOptions = false,
+    wide = false,
+    deleting = false,
+    dryRun = false;
   let followTags: boolean | undefined;
   let recurse: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -121,8 +149,10 @@ export function gitPushTargets(args: string[]) {
       const option = canonicalPushOption(arg);
       if (option === "--delete" || option === "--no-delete") deleting = option === "--delete";
       else if (option === "--dry-run" || option === "--no-dry-run") dryRun = option === "--dry-run";
-      else if (option === "--follow-tags" || option === "--no-follow-tags") followTags = option === "--follow-tags";
-      else if (option === "--recurse-submodules") recurse = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+      else if (option === "--follow-tags" || option === "--no-follow-tags")
+        followTags = option === "--follow-tags";
+      else if (option === "--recurse-submodules")
+        recurse = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
       else if (option === "--no-recurse-submodules") recurse = "no";
       else if (option === "--repo") {
         // A positional repository overrides this setting. Without it there
@@ -130,7 +160,11 @@ export function gitPushTargets(args: string[]) {
         if (!arg.includes("=")) i++;
       } else if (["--all", "--branches", "--mirror", "--tags", "--prune"].includes(option)) {
         wide = true;
-      } else if (!harmlessPushOptions.test(option) && !/^--no-(?:force(?:-with-lease|-if-includes)?|tags|all|branches|mirror|prune)$/.test(option)) return null;
+      } else if (
+        !harmlessPushOptions.test(option) &&
+        !/^--no-(?:force(?:-with-lease|-if-includes)?|tags|all|branches|mirror|prune)$/.test(option)
+      )
+        return null;
     } else {
       for (const flag of arg.slice(1)) {
         if (flag === "d") deleting = true;
@@ -149,17 +183,31 @@ export function gitPushTargets(args: string[]) {
       refs.push({ source: deleting ? "" : ref, destination: ref, implicit: false });
     } else {
       const [source, destination, extra] = spec.split(":");
-      if (extra !== undefined || (deleting && destination !== undefined) ||
-          /[*\x00-\x20]/.test(spec) || !(destination ?? source)) return null;
-      refs.push({ source: deleting ? "" : source, destination: destination ?? source, implicit: !deleting && destination === undefined });
+      if (
+        extra !== undefined ||
+        (deleting && destination !== undefined) ||
+        /[*\x00-\x20]/.test(spec) ||
+        !(destination ?? source)
+      )
+        return null;
+      refs.push({
+        source: deleting ? "" : source,
+        destination: destination ?? source,
+        implicit: !deleting && destination === undefined,
+      });
     }
   }
   return { remote, refs, wide, dryRun, followTags, recurse };
 }
 
 function localGit(dir: string, args: string[]) {
-  const env = {...checkoutEnvironment(), GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0"};
-  return runProcess(["git", "-C", dir, ...args], {env, timeoutMs: 1000});
+  const env = {
+    ...checkoutEnvironment(),
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_OPTIONAL_LOCKS: "0",
+  };
+  return runProcess(["git", "-C", dir, ...args], { env, timeoutMs: 1000 });
 }
 
 export function resolveLocalCommit(dir: string, source: string) {
@@ -169,32 +217,46 @@ export function resolveLocalCommit(dir: string, source: string) {
 }
 
 export function unambiguousLocalTag(dir: string, tag: string) {
-  return !localGit(dir, ["show-ref", "--verify", "--quiet", "refs/tags/" + tag]).code &&
-    localGit(dir, ["show-ref", "--verify", "--quiet", "refs/heads/" + tag]).code === 1;
+  return (
+    !localGit(dir, ["show-ref", "--verify", "--quiet", "refs/tags/" + tag]).code &&
+    localGit(dir, ["show-ref", "--verify", "--quiet", "refs/heads/" + tag]).code === 1
+  );
 }
 
-const gitBoolEnabled = (value?: string) => value !== undefined && !/^(?:|false|no|off|[+-]?0+)$/i.test(value.trim());
+const gitBoolEnabled = (value?: string) =>
+  value !== undefined && !/^(?:|false|no|off|[+-]?0+)$/i.test(value.trim());
 
 export function resolveGitPushTargets(dir: string, push: NonNullable<ReturnType<typeof gitPushTargets>>) {
-  const result = localGit(dir, ["config", "--null", "--get-regexp",
-    "^(push\\.(followtags|default|recursesubmodules)|submodule\\.recurse|remote\\..*\\.push|remotes\\..*)$"]);
+  const result = localGit(dir, [
+    "config",
+    "--null",
+    "--get-regexp",
+    "^(push\\.(followtags|default|recursesubmodules)|submodule\\.recurse|remote\\..*\\.push|remotes\\..*)$",
+  ]);
   if (result.code > 1) return null;
   const config = new Map<string, string>();
   for (const entry of result.stdout.split("\0").filter(Boolean)) {
     const newline = entry.indexOf("\n");
-    config.set(newline < 0 ? entry : entry.slice(0, newline), newline < 0 ? "true" : entry.slice(newline + 1));
+    config.set(
+      newline < 0 ? entry : entry.slice(0, newline),
+      newline < 0 ? "true" : entry.slice(newline + 1),
+    );
   }
   if (config.has("remotes." + push.remote)) return null;
   const recurse = push.recurse ?? config.get("push.recursesubmodules");
-  if (recurse ? !["no", "check"].includes(recurse) : gitBoolEnabled(config.get("submodule.recurse"))) return null;
+  if (recurse ? !["no", "check"].includes(recurse) : gitBoolEnabled(config.get("submodule.recurse")))
+    return null;
   const refs = [];
   for (const ref of push.refs) {
-    if (ref.implicit && (config.has("remote." + push.remote + ".push") || config.get("push.default") === "upstream"))
+    if (
+      ref.implicit &&
+      (config.has("remote." + push.remote + ".push") || config.get("push.default") === "upstream")
+    )
       return null;
     if (ref.implicit && ref.destination === "HEAD") {
       const head = localGit(dir, ["symbolic-ref", "--quiet", "HEAD"]);
       if (head.code) return null;
-      refs.push({...ref, destination: head.stdout.trim()});
+      refs.push({ ...ref, destination: head.stdout.trim() });
     } else refs.push(ref);
   }
   return { refs, followTags: push.followTags ?? gitBoolEnabled(config.get("push.followtags")) };

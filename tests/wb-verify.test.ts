@@ -9,14 +9,19 @@ const verify = (kind: string, ...cmd: string[]) => f.cli("verify", ["--kind", ki
 function configure(stages: Record<string, string[]>) {
   for (const name of ["models.toml", "ship-policy.yaml"])
     copyFileSync(join(import.meta.dir, "../templates", name), join(f.root, ".workbench", name));
-  writeFileSync(join(f.root, ".workbench/workbench.yaml"), stringify({
-    repos: ["service"],
-    extensions: {
-      actions: Object.fromEntries(Object.entries(stages).map(([name, argv]) => [name, {purpose: "verify", argv}])),
-      stages: Object.fromEntries(Object.keys(stages).map(name => [name, {action: name}])),
-      verification: {stages: Object.keys(stages)},
-    },
-  }));
+  writeFileSync(
+    join(f.root, ".workbench/workbench.yaml"),
+    stringify({
+      repos: ["service"],
+      extensions: {
+        actions: Object.fromEntries(
+          Object.entries(stages).map(([name, argv]) => [name, { purpose: "verify", argv }]),
+        ),
+        stages: Object.fromEntries(Object.keys(stages).map((name) => [name, { action: name }])),
+        verification: { stages: Object.keys(stages) },
+      },
+    }),
+  );
 }
 test("complete verification counts for readiness and a failing command supersedes a pass", () => {
   writeFileSync(join(f.repo, "app.ts"), "export const answer = 42;");
@@ -31,8 +36,7 @@ test("complete verification counts for readiness and a failing command supersede
   for (const file of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, file + ".md"), file);
   const freeze = f.ledger.freezeSpec({ task_id: "task" });
   const head = f.git("rev-parse", "HEAD");
-  const ready = () =>
-    f.ledger.checkPushReadiness({ task_id: "task", repo: "service", head_sha: head }).ready;
+  const ready = () => f.ledger.checkPushReadiness({ task_id: "task", repo: "service", head_sha: head }).ready;
   expect(verify("test", "bun", "test").exitCode).toBe(0);
   expect(verify("build", "bun", "build", "app.ts").exitCode).toBe(0);
   expect(f.evidence()[0]).toMatchObject({
@@ -41,7 +45,7 @@ test("complete verification counts for readiness and a failing command supersede
     meta: { review_task_id: "task", review_floor_seq: freeze.spec.evidence_floor_seq.review, exit_code: 0 },
   });
   nativeReview(f.ledger, "task", { repo: "service", branch: "feature", base: f.head, head });
-  configure({suite: ["bun", "test"]});
+  configure({ suite: ["bun", "test"] });
   expect(ready()).toBe(false);
   expect(f.cli("verify", []).exitCode).toBe(0);
   expect(ready()).toBe(true);
@@ -92,7 +96,10 @@ test("configured stages preserve raw output bytes at the attached worktree", () 
   const linked = join(f.root, "feature-linked");
   f.git("switch", "-c", "other");
   f.git("worktree", "add", linked, "feature");
-  writeFileSync(join(linked, "package.json"), JSON.stringify({ scripts: { check: "tsc", test: "bun test" } }));
+  writeFileSync(
+    join(linked, "package.json"),
+    JSON.stringify({ scripts: { check: "tsc", test: "bun test" } }),
+  );
   writeFileSync(join(linked, "tsconfig.json"), JSON.stringify({ files: ["app.ts"] }));
   writeFileSync(join(linked, "app.ts"), "export const value = 1;");
   writeFileSync(join(linked, "bunfig.toml"), "");
@@ -102,20 +109,21 @@ test("configured stages preserve raw output bytes at the attached worktree", () 
   );
   const tsc = join(linked, "node_modules/.bin/tsc");
   mkdirSync(join(linked, "node_modules/.bin"), { recursive: true });
-  writeFileSync(tsc, '#!/usr/bin/env bun\nprocess.stdout.write(Uint8Array.of(255));\n', { mode: 0o755 });
+  writeFileSync(tsc, "#!/usr/bin/env bun\nprocess.stdout.write(Uint8Array.of(255));\n", { mode: 0o755 });
   writeFileSync(join(linked, ".gitignore"), "node_modules/\n");
   f.git("-C", linked, "add", ".");
   f.git("-C", linked, "commit", "-m", "checks");
-  configure({compile: ["bun", "run", "--silent", "check"], suite: ["bun", "test"]});
+  configure({ compile: ["bun", "run", "--silent", "check"], suite: ["bun", "test"] });
   const docs = join(f.root, ".workbench/specs/task");
-  mkdirSync(docs, {recursive: true});
-  for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, name + ".md"), "Verify the linked checkout.");
-  f.ledger.freezeSpec({task_id: "task"});
+  mkdirSync(docs, { recursive: true });
+  for (const name of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(join(docs, name + ".md"), "Verify the linked checkout.");
+  f.ledger.freezeSpec({ task_id: "task" });
   const r = f.cli("verify", ["--task", "task", "--repo", "service", "--mode", "all"]);
   expect(r.exitCode, r.stderr.toString() + r.stdout.toString()).toBe(0);
   const receipt = f.evidence().at(-1);
-  expect(receipt).toMatchObject({kind: "verify", status: "pass", meta: {environment: "worktree"}});
-  expect(receipt.meta.stages.map((stage: {stage: string}) => stage.stage)).toEqual(["compile", "suite"]);
+  expect(receipt).toMatchObject({ kind: "verify", status: "pass", meta: { environment: "worktree" } });
+  expect(receipt.meta.stages.map((stage: { stage: string }) => stage.stage)).toEqual(["compile", "suite"]);
   expect(receipt.meta.stages[0].output_sha256).toBe(
     new Bun.CryptoHasher("sha256").update(Uint8Array.of(255)).digest("hex"),
   );
@@ -126,7 +134,7 @@ test("explicit command digests use the original stdout and stderr bytes", () => 
   f.git("add", ".");
   f.git("commit", "-m", "check output");
   expect(verify("build", "make", "-C", ".", "check").exitCode).toBe(0);
-  expect(f.evidence()[0]).toMatchObject({kind: "build", status: "pass"});
+  expect(f.evidence()[0]).toMatchObject({ kind: "build", status: "pass" });
   const result = verify("build", "make", "check");
   expect(result.exitCode).toBe(0);
   expect(f.evidence().at(-1).meta.output_sha256).toBe(
@@ -135,20 +143,29 @@ test("explicit command digests use the original stdout and stderr bytes", () => 
 });
 
 test("named package scripts execute and a passing suite may mention 0 tests", () => {
-  writeFileSync(join(f.repo,"suite.test.ts"),'import {test} from "bun:test"; test("0 tests failed out of 12",()=>{});');
-  writeFileSync(join(f.repo,"app.ts"),"export const docs = 1;");
-  writeFileSync(join(f.repo,"package.json"), JSON.stringify({scripts:{test:"bun test",testIntegration:"bun test",buildDocs:"bun build app.ts"}}));
-  f.git("add","."); f.git("commit","-m","named scripts");
+  writeFileSync(
+    join(f.repo, "suite.test.ts"),
+    'import {test} from "bun:test"; test("0 tests failed out of 12",()=>{});',
+  );
+  writeFileSync(join(f.repo, "app.ts"), "export const docs = 1;");
+  writeFileSync(
+    join(f.repo, "package.json"),
+    JSON.stringify({
+      scripts: { test: "bun test", testIntegration: "bun test", buildDocs: "bun build app.ts" },
+    }),
+  );
+  f.git("add", ".");
+  f.git("commit", "-m", "named scripts");
   expect(verify("test", "bun", "run", "testIntegration").exitCode).toBe(0);
   expect(verify("build", "bun", "run", "buildDocs").exitCode).toBe(0);
   expect(verify("test", "bun", "run", "test").exitCode).toBe(0);
-  expect(f.evidence().map(e => e.kind)).toEqual(["test", "build", "test"]);
+  expect(f.evidence().map((e) => e.kind)).toEqual(["test", "build", "test"]);
 });
 
 test("verbose mypy lint executes the runner", () => {
-  const mypy=join(f.root,"mypy");
-  writeFileSync(mypy,'#!/bin/sh\n[ "$1" = "-v" ] && [ -f "$2" ]\n',{mode:0o755});
-  expect(verify("lint",mypy,"-v","code.txt").exitCode).toBe(0);
+  const mypy = join(f.root, "mypy");
+  writeFileSync(mypy, '#!/bin/sh\n[ "$1" = "-v" ] && [ -f "$2" ]\n', { mode: 0o755 });
+  expect(verify("lint", mypy, "-v", "code.txt").exitCode).toBe(0);
   expect(f.evidence()[0].kind).toBe("lint");
 });
 
@@ -156,13 +173,14 @@ test("complete and targeted verification run the declared test script", () => {
   writeFileSync(join(f.repo, "package.json"), JSON.stringify({ scripts: { test: "exit 1" } }));
   f.git("add", "--", "package.json");
   f.git("commit", "-m", "declared tests");
-  configure({suite: ["bun", "run", "test"]});
+  configure({ suite: ["bun", "run", "test"] });
   const docs = join(f.root, ".workbench/specs/task");
-  mkdirSync(docs, {recursive: true});
-  for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, name + ".md"), "Check the declared test script.");
-  f.ledger.freezeSpec({task_id: "task"});
+  mkdirSync(docs, { recursive: true });
+  for (const name of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(join(docs, name + ".md"), "Check the declared test script.");
+  f.ledger.freezeSpec({ task_id: "task" });
   for (const args of [[], ["--kind", "test", "--", "bun", "run", "test"]]) {
     expect(f.cli("verify", args).exitCode).toBe(1);
   }
-  expect(f.evidence().map(e => e.status)).toEqual(["fail", "fail"]);
+  expect(f.evidence().map((e) => e.status)).toEqual(["fail", "fail"]);
 });

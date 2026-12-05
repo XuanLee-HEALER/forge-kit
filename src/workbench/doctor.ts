@@ -1,14 +1,48 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { loadApplyMap } from "../apply/cards";
-import { findWorkbenchRoot, isProductionDb, loadDbEnvironments, loadModelsConfig, loadWorkbenchConfig, productionHosts, repoCardPath, reviewRoleModel, reviewRoles } from "../config";
-import { localPath, readRequired, resolveInstanceSettings, isProjectVerification, missingVerificationStages, resolveVerificationForRepo } from "../instance";
+import {
+  findWorkbenchRoot,
+  isProductionDb,
+  loadDbEnvironments,
+  loadModelsConfig,
+  loadWorkbenchConfig,
+  productionHosts,
+  repoCardPath,
+  reviewRoleModel,
+  reviewRoles,
+} from "../config";
+import {
+  localPath,
+  readRequired,
+  resolveInstanceSettings,
+  isProjectVerification,
+  missingVerificationStages,
+  resolveVerificationForRepo,
+} from "../instance";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../managed-assets";
 import type { ExtensionKind } from "../instance-contracts";
 import { runtimeWarnings } from "../rt/config";
-import { CORE_SKILLS, checkLocalSkillSource, checkSkillBinding, planSkill, readCoreSkill, skillDocument } from "../skills";
+import {
+  CORE_SKILLS,
+  checkLocalSkillSource,
+  checkSkillBinding,
+  planSkill,
+  readCoreSkill,
+  skillDocument,
+} from "../skills";
 
 export interface DoctorIssue {
   level: "error" | "warn";
@@ -27,20 +61,25 @@ function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): Ext
   const hints: ExtensionHint[] = [];
   function missing(extension: ExtensionKind, scope: string, why: string) {
     if (config.optionalSkips.has(extension)) return;
-    hints.push({extension, scope, why, contract_cmd: "forge instance contract " + extension});
+    hints.push({ extension, scope, why, contract_cmd: "forge instance contract " + extension });
   }
   for (const repo of config.repos) {
     const { stages } = resolveVerificationForRepo(config, repo);
     if (!stages.length) missing("verification", repo, "该仓尚未配置验证阶段。");
     for (const id of stages) {
       if (!config.stages.get(id)?.value.failure_parser)
-        missing("failure_parser", repo + ":" + id,
-          "主干绿灯可跳过。存在存量失败且需要 bw- 精准匹配时，请让阶段直接输出 forge.failures.v1 或绑定 failure_parser。");
+        missing(
+          "failure_parser",
+          repo + ":" + id,
+          "主干绿灯可跳过。存在存量失败且需要 bw- 精准匹配时，请让阶段直接输出 forge.failures.v1 或绑定 failure_parser。",
+        );
     }
     if (!config.review) missing("review", repo, "可按验证深度或改动路径指定必需评审角色。");
-    const absent = (["status", "logs", "metrics", "query"] as const).filter(key => !config.runtime.has(key));
+    const absent = (["status", "logs", "metrics", "query"] as const).filter(
+      (key) => !config.runtime.has(key),
+    );
     if (absent.length) missing("runtime", repo, "尚未接入的只读查询：" + absent.join(", ") + "。");
-    if (!["ship", "review", "triage", "bugfix"].some(id => config.skillSources.has(id)))
+    if (!["ship", "review", "triage", "bugfix"].some((id) => config.skillSources.has(id)))
       missing("skill_addenda", repo, "交付、评审与排障技能均未配置项目补充说明。");
   }
   return hints;
@@ -62,7 +101,8 @@ export function doctorWorkbench(targetDir?: string): {
       root,
       ok: false,
       extension_hints: [],
-      issues: [...issues,
+      issues: [
+        ...issues,
         {
           level: "error",
           check: "configuration",
@@ -82,13 +122,16 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     try {
       const st = statSync(path);
       const executable = name === "forge";
-      if (!st.isFile() || !(st.mode & 0o444) || (executable && !(st.mode & 0o111))) throw Error("permissions");
+      if (!st.isFile() || !(st.mode & 0o444) || (executable && !(st.mode & 0o111)))
+        throw new Error("permissions");
       accessSync(path, constants.R_OK | (executable ? constants.X_OK : 0));
     } catch {
       issues.push({
         level: "error",
         check: "bins",
-        message: "Missing or inaccessible " + path +
+        message:
+          "Missing or inaccessible " +
+          path +
           ". If the file exists but cannot be read, restore read permission or move it aside. " +
           releaseRepair,
       });
@@ -112,19 +155,32 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       check: "lock",
       message: missingLockRecovery(root, lockPath),
     });
-  const lock = existsSync(lockPath) ? JSON.parse(readRequired(lockPath).toString()) as InstallLock : undefined;
+  const lock = existsSync(lockPath)
+    ? (JSON.parse(readRequired(lockPath).toString()) as InstallLock)
+    : undefined;
   if (lock) {
     for (const [path, expected] of Object.entries(lock.managed_files ?? {})) {
       try {
         const dest = localPath(root, path);
         if (!existsSync(dest))
-          issues.push({level: "error", check: "projection", message: "Missing " + dest + ". " + releaseRepair});
+          issues.push({
+            level: "error",
+            check: "projection",
+            message: "Missing " + dest + ". " + releaseRepair,
+          });
         else if (hash(readRequired(dest)) !== expected)
-          issues.push({level: "error", check: "projection",
-            message: dest + " differs from the installed manifest; move the edited file aside. " + releaseRepair});
+          issues.push({
+            level: "error",
+            check: "projection",
+            message:
+              dest + " differs from the installed manifest; move the edited file aside. " + releaseRepair,
+          });
       } catch (error) {
-        issues.push({level: "error", check: "projection",
-          message: String(error) + "; restore read permission or move the file aside. " + releaseRepair});
+        issues.push({
+          level: "error",
+          check: "projection",
+          message: String(error) + "; restore read permission or move the file aside. " + releaseRepair,
+        });
       }
     }
   }
@@ -144,27 +200,43 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     }
     for (const message of runtimeWarnings(effective.runtime))
       issues.push({ level: "warn", check: "runtime", message });
-    const projectChecks = [...isolatedActions].map(id => effective.actions.get(id)!).filter(({value}) =>
-      isProjectVerification(value, effective.repos) && (value.inputs?.length ||
-        (value.argv[0].includes("/") && !isAbsolute(value.argv[0]))));
-    if (projectChecks.length) issues.push({
-      level: "warn", check: "verification",
-      message: "forge verify checks repository-relative files at the selected commit for actions: " +
-        projectChecks.map(action => action.id).join(", "),
-    });
+    const projectChecks = [...isolatedActions]
+      .map((id) => effective.actions.get(id)!)
+      .filter(
+        ({ value }) =>
+          isProjectVerification(value, effective.repos) &&
+          (value.inputs?.length || (value.argv[0].includes("/") && !isAbsolute(value.argv[0]))),
+      );
+    if (projectChecks.length)
+      issues.push({
+        level: "warn",
+        check: "verification",
+        message:
+          "forge verify checks repository-relative files at the selected commit for actions: " +
+          projectChecks.map((action) => action.id).join(", "),
+      });
     for (const id of effective.delivery.value.stages) {
       const stage = effective.stages.get(id)!;
-      if (stage.source==="core") continue;
+      if (stage.source === "core") continue;
       const missing: string[] = [];
       const action = effective.actions.get(stage.value.action)!;
-      if (!action.value.inputs) missing.push("extensions.actions."+action.id+".inputs");
+      if (!action.value.inputs) missing.push("extensions.actions." + action.id + ".inputs");
       const observe = stage.value.observe;
-      if (!observe) missing.push("extensions.stages."+id+".observe");
-      else if (!effective.actions.get(observe)!.value.inputs) missing.push("extensions.actions."+observe+".inputs");
-      if (missing.length) issues.push({
-        level:"warn", check:"delivery",
-        message:stage.source+" stage "+id+" requires "+missing.join(", ")+" before a protected run can be registered",
-      });
+      if (!observe) missing.push("extensions.stages." + id + ".observe");
+      else if (!effective.actions.get(observe)!.value.inputs)
+        missing.push("extensions.actions." + observe + ".inputs");
+      if (missing.length)
+        issues.push({
+          level: "warn",
+          check: "delivery",
+          message:
+            stage.source +
+            " stage " +
+            id +
+            " requires " +
+            missing.join(", ") +
+            " before a protected run can be registered",
+        });
     }
     if (lock) inspectSkillSources(root, lock, effective, issues);
   } catch (err) {
@@ -224,8 +296,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     "analyst.toml": models.tiers.deep,
     "reviewer.toml": models.tiers.deep,
   };
-  for (const role of reviewRoles)
-    expectedAgentModel[`reviewer-${role}.toml`] = reviewRoleModel(models, role);
+  for (const role of reviewRoles) expectedAgentModel[`reviewer-${role}.toml`] = reviewRoleModel(models, role);
   const agentsDir = join(root, ".codex", "agents");
   if (existsSync(agentsDir)) {
     for (const f of readdirSync(agentsDir)) {
@@ -319,14 +390,18 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   for (const [name, entry] of Object.entries(dbEnvironments)) {
     if (isProductionDb(name, entry, hosts) && (!entry.ro?.user || !entry.rw?.user))
       issues.push({
-        level: "warn", check: "db-credentials", message: "Migrate production credentials to split ro/rw accounts.",
+        level: "warn",
+        check: "db-credentials",
+        message: "Migrate production credentials to split ro/rw accounts.",
       });
   }
 
   if (cfg.guard.require_prod_db_hosts && hosts.length === 0) {
     issues.push({
-      level: "error", check: "prod-guard",
-      message: "guard.require_prod_db_hosts is true but no prod_db_hosts configured in workbench.yaml or environments.json",
+      level: "error",
+      check: "prod-guard",
+      message:
+        "guard.require_prod_db_hosts is true but no prod_db_hosts configured in workbench.yaml or environments.json",
     });
   }
 
@@ -374,34 +449,49 @@ function inspectSkillSources(
   effective: ReturnType<typeof resolveInstanceSettings>,
   issues: DoctorIssue[],
 ) {
-  const release = typeof lock.kit_root === "string" && existsSync(join(lock.kit_root, "kit.toml"))
-    ? lock.kit_root : undefined;
+  const release =
+    typeof lock.kit_root === "string" && existsSync(join(lock.kit_root, "kit.toml"))
+      ? lock.kit_root
+      : undefined;
   const managed = lock.managed_files ?? {};
   const skillLock = { ...lock, managed_files: managed };
   const warn = (message: string) => issues.push({ level: "warn", check: "skills", message });
   const error = (message: string) => issues.push({ level: "error", check: "skills", message });
   if (!release)
-    warn("Forge release source unavailable; cannot reassemble skills for source verification. Installed files were checked against kit-lock.json.");
+    warn(
+      "Forge release source unavailable; cannot reassemble skills for source verification. Installed files were checked against kit-lock.json.",
+    );
 
   for (const id of CORE_SKILLS) {
     const source = effective.skillSources.get(id);
     const document = skillDocument(id);
     const directory = dirname(document);
     const locked = lock.skill_customizations?.[id];
-    try { checkSkillBinding(id, skillLock, source); }
-    catch (problem) { error((problem as Error).message); }
+    try {
+      checkSkillBinding(id, skillLock, source);
+    } catch (problem) {
+      error((problem as Error).message);
+    }
     for (const [rel, digest] of Object.entries(locked?.resources ?? {})) {
       if (managed[directory + "/" + rel] !== digest)
-        error(`skill_customizations.${id} disagrees with the installed manifest for ${rel}; restore the matching kit-lock.json`);
+        error(
+          `skill_customizations.${id} disagrees with the installed manifest for ${rel}; restore the matching kit-lock.json`,
+        );
     }
     // The first core triage projection arrived in v0.6.3.
-    if (id === "triage" && !source && !Object.hasOwn(managed, document) &&
-        /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version)) continue;
+    if (
+      id === "triage" &&
+      !source &&
+      !Object.hasOwn(managed, document) &&
+      /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version)
+    )
+      continue;
 
     let core: ReturnType<typeof readCoreSkill> | undefined;
     if (release) {
-      try { core = readCoreSkill(release, id); }
-      catch (problem) {
+      try {
+        core = readCoreSkill(release, id);
+      } catch (problem) {
         warn(`Cannot reassemble skill "${id}" from the release source. ${(problem as Error).message}`);
       }
     }
@@ -414,16 +504,21 @@ function inspectSkillSources(
       }
       const plan = planSkill(root, id, core, source);
       const expected = plan.customization;
-      const changedFiles = [...plan.files].filter(([rel, file]) =>
-        managed[join(directory, rel)] !== hash(file.bytes)).map(([rel]) => rel);
-      const metadataChanged = locked && expected && (
-        (locked.core_base_sha256 !== undefined && locked.core_base_sha256 !== expected.core_base_sha256) ||
-        locked.supplement_body_sha256 !== expected.supplement_body_sha256 ||
-        Object.keys(locked.resources ?? {}).length !== Object.keys(expected.resources).length ||
-        Object.entries(expected.resources).some(([rel, digest]) => locked.resources?.[rel] !== digest));
+      const changedFiles = [...plan.files]
+        .filter(([rel, file]) => managed[join(directory, rel)] !== hash(file.bytes))
+        .map(([rel]) => rel);
+      const metadataChanged =
+        locked &&
+        expected &&
+        ((locked.core_base_sha256 !== undefined && locked.core_base_sha256 !== expected.core_base_sha256) ||
+          locked.supplement_body_sha256 !== expected.supplement_body_sha256 ||
+          Object.keys(locked.resources ?? {}).length !== Object.keys(expected.resources).length ||
+          Object.entries(expected.resources).some(([rel, digest]) => locked.resources?.[rel] !== digest));
       if (metadataChanged || changedFiles.length) {
         const files = changedFiles.join(", ");
-        (source ? error : warn)(`Skill "${id}" sources differ from the installed projection${files ? ` (${files})` : ""}; run forge sync`);
+        (source ? error : warn)(
+          `Skill "${id}" sources differ from the installed projection${files ? ` (${files})` : ""}; run forge sync`,
+        );
       }
     } catch (problem) {
       error(`Cannot reassemble skill "${id}". ${(problem as Error).message}; then run forge sync`);

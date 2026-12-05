@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { localPath, readRequired, resolveInstance, resolveVerificationForRepo, verificationDirectory, type VerificationEnvironment } from "./instance";
+import {
+  localPath,
+  readRequired,
+  resolveInstance,
+  resolveVerificationForRepo,
+  verificationDirectory,
+  type VerificationEnvironment,
+} from "./instance";
 import { pinnedTreeFiles } from "./ledger/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "./shared/action-program";
@@ -15,19 +22,30 @@ export function installedInstance(root: string) {
   return resolveInstance(root);
 }
 
-export function verificationPolicy(root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>, environment: VerificationEnvironment, checkout = localPath(root, repo)) {
+export function verificationPolicy(
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  checkout = localPath(root, repo),
+) {
   return calculateVerificationPolicy(root, repo, head, config, environment, checkout);
 }
 
 function calculateVerificationPolicy(
-  root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>,
-  environment: VerificationEnvironment, checkout: string,
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  checkout: string,
   bindings?: Map<string, ReturnType<typeof failureParserPolicy>>,
 ) {
   root = realpathSync(root);
   const { environment: configuredEnvironment, stages } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
-  const sequence = stages.map(id => {
+  const sequence = stages.map((id) => {
     const stage = config.stages.get(id)!;
     const action = config.actions.get(stage.value.action)!.value;
     const directory = verificationDirectory(root, repo, action.cwd, config.repos);
@@ -39,16 +57,23 @@ function calculateVerificationPolicy(
     if (directory.target === "instance") {
       for (const input of action.inputs ?? []) paths.add(localPath(directory.path, input));
     } else {
-      const executable = action.argv[0].includes("/") && !isAbsolute(action.argv[0]) ? action.argv[0] : undefined;
+      const executable =
+        action.argv[0].includes("/") && !isAbsolute(action.argv[0]) ? action.argv[0] : undefined;
       const files = new Set(action.inputs ?? []);
       if (executable) files.add(executable);
       if (script && !isAbsolute(script)) files.add(script);
-      const entries = pinnedTreeFiles(checkout, head, [...files].map(file => join(directory.path, file)));
+      const entries = pinnedTreeFiles(
+        checkout,
+        head,
+        [...files].map((file) => join(directory.path, file)),
+      );
       for (const file of files) {
         const path = join(directory.path, file);
         const entry = entries.get(path);
-        if (!entry || !["100644", "100755"].includes(entry.mode)) throw Error("Missing verification file at selected commit: " + path);
-        if (file === executable && entry.mode !== "100755") throw Error("Verification program is not executable at selected commit: " + path);
+        if (!entry || !["100644", "100755"].includes(entry.mode))
+          throw new Error("Missing verification file at selected commit: " + path);
+        if (file === executable && entry.mode !== "100755")
+          throw new Error("Verification program is not executable at selected commit: " + path);
         pinned.push([path, entry.oid]);
       }
     }
@@ -68,11 +93,11 @@ function calculateVerificationPolicy(
       if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) externalPrograms.add(path);
       paths.add(path);
     }
-    const files = [...paths].sort().map(path => {
+    const files = [...paths].sort().map((path) => {
       const target = realpathSync(path);
       const rel = relative(root, target);
       if (!externalPrograms.has(path) && (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)))
-        throw Error("Verification input points outside the workbench: " + relative(root, path));
+        throw new Error("Verification input points outside the workbench: " + relative(root, path));
       let digest = digests.get(target);
       if (!digest) {
         digest = createHash("sha256").update(readRequired(target)).digest("hex");
@@ -88,18 +113,32 @@ function calculateVerificationPolicy(
     }
     return entry;
   });
-  return createHash("sha256").update(JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms])).digest("hex");
+  return createHash("sha256")
+    .update(
+      JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms]),
+    )
+    .digest("hex");
 }
 
 export function lockedFailureParser(
-  root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>,
-  environment: VerificationEnvironment, stageId: string, selectedDir: string, executionDir: string, expectedPolicySha256: string,
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  stageId: string,
+  selectedDir: string,
+  executionDir: string,
+  expectedPolicySha256: string,
 ) {
   if (!config.stages.get(stageId)?.value.failure_parser) return undefined;
   const bindings = new Map<string, ReturnType<typeof failureParserPolicy>>();
-  if (calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings) !== expectedPolicySha256)
-    throw Error("Configured failure parser policy changed");
+  if (
+    calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings) !==
+    expectedPolicySha256
+  )
+    throw new Error("Configured failure parser policy changed");
   const parser = bindings.get(stageId);
-  if (!parser) throw Error("Failure parser is outside the selected verification stages: " + stageId);
+  if (!parser) throw new Error("Failure parser is outside the selected verification stages: " + stageId);
   return parser.execution(executionDir);
 }

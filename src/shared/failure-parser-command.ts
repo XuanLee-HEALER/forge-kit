@@ -11,7 +11,9 @@ export function failureParserProgram(program: string, cwd: string) {
 }
 
 export function failureParserScript(argv: string[], executable?: string) {
-  return interpreterScript(argv) ?? (executable ? interpreterScript([executable, ...argv.slice(1)]) : undefined);
+  return (
+    interpreterScript(argv) ?? (executable ? interpreterScript([executable, ...argv.slice(1)]) : undefined)
+  );
 }
 
 function forgeEntrypoint(entry: string) {
@@ -24,27 +26,44 @@ function forgeEntrypoint(entry: string) {
     : existsSync(join(root, "kit.toml")) && existsSync(join(root, "bin/forge"));
 }
 
-export function failureParserCommandIssue(argv: string[], inputs: string[] | undefined, cwd?: string, executable?: string) {
+export function failureParserCommandIssue(
+  argv: string[],
+  inputs: string[] | undefined,
+  cwd?: string,
+  executable?: string,
+) {
   const entry = (arg: string) => {
     if (forgeEntrypoint(arg)) return true;
     if (!cwd) return false;
     const path = resolve(cwd, arg);
     if (forgeEntrypoint(path)) return true;
-    try { return forgeEntrypoint(realpathSync(path)); } catch { return false; }
+    try {
+      return forgeEntrypoint(realpathSync(path));
+    } catch {
+      return false;
+    }
   };
-  if (entry(argv[0]) || (executable && entry(executable))) return "recursively invokes Forge; configure the underlying parser";
+  if (entry(argv[0]) || (executable && entry(executable)))
+    return "recursively invokes Forge; configure the underlying parser";
   const program = basename(executable ?? argv[0]);
   const script = failureParserScript(argv, executable);
   if (script && entry(script)) return "recursively invokes Forge; configure the underlying parser";
   if (program === "env") return "must name the parser executable directly instead of wrapping it with env";
   const shell = ["sh", "bash", "dash", "zsh"].includes(program);
-  if (shell && !script && argv.slice(1).some(arg => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)))
+  if (shell && !script && argv.slice(1).some((arg) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)))
     return "must name a parser script directly; shell -c cannot lock the underlying command";
   const python = /^python(?:\d+(?:\.\d+)?)?$/.test(program);
   const interpreter = shell || ["bun", "node", "ruby", "perl"].includes(program) || python;
-  const inline = !shell && argv.slice(1).some((arg, index) => index < argv.length - 2 &&
-    (python ? arg === "-c" : ["-e", "-p", "--eval", "--print"].includes(arg)));
-  if (interpreter && !script && argv.slice(1).some(arg => !arg.startsWith("-") && entry(arg)))
+  const inline =
+    !shell &&
+    argv
+      .slice(1)
+      .some(
+        (arg, index) =>
+          index < argv.length - 2 &&
+          (python ? arg === "-c" : ["-e", "-p", "--eval", "--print"].includes(arg)),
+      );
+  if (interpreter && !script && argv.slice(1).some((arg) => !arg.startsWith("-") && entry(arg)))
     return "recursively invokes Forge; configure the underlying parser";
   if (interpreter && !script && !inline && !inputs?.length)
     return "must name its interpreter script directly or declare the loader and script files in inputs";

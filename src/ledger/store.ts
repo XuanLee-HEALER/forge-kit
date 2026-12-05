@@ -44,9 +44,10 @@ export class Ledger {
     this.dbPath = opts?.dbPath ?? ledgerDbPath(workbenchRoot);
     if (!opts?.readonly) mkdirSync(dirname(this.dbPath), { recursive: true });
     const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
-    this.db = new Database(this.dbPath, opts?.readonly ? { readonly:true } : { create:true });
-    this.db.function("canonical_repo", repo =>
-      typeof repo === "string" ? canonicalRepoPath(workbenchRoot,repo) : null);
+    this.db = new Database(this.dbPath, opts?.readonly ? { readonly: true } : { create: true });
+    this.db.function("canonical_repo", (repo) =>
+      typeof repo === "string" ? canonicalRepoPath(workbenchRoot, repo) : null,
+    );
     // Set busy_timeout FIRST (lower than outer hook timeout to prevent colliding timeouts).
     const busyMs = opts?.busyTimeoutMs ?? 2500;
     this.db.exec(`PRAGMA busy_timeout = ${busyMs};`);
@@ -98,10 +99,7 @@ export class Ledger {
     return evidence.bindExemptionHeadSha(this.db, id, head_sha);
   }
 
-  findActiveExemption(
-    repo: string,
-    branch: string,
-  ): ExemptionRecord | null {
+  findActiveExemption(repo: string, branch: string): ExemptionRecord | null {
     return evidence.findActiveExemption(this.db, repo, branch);
   }
 
@@ -245,17 +243,14 @@ export class Ledger {
    * Exclusively invoked by `ledger-hook` upon receiving a genuine root-session `UserPromptSubmit`.
    * NEVER exposed via `ledger` CLI so an agent cannot self-approve a runbook.
    */
-  approveRunbookFromUserPrompt(params: {
-    runbook_id: string;
-    session_id: string;
-    ttl_minutes?: number;
-  }): { record: RunbookRecord; actions: RunbookActions } {
+  approveRunbookFromUserPrompt(params: { runbook_id: string; session_id: string; ttl_minutes?: number }): {
+    record: RunbookRecord;
+    actions: RunbookActions;
+  } {
     return approveRunbookFromUserPrompt(this, params);
   }
 
-  listActiveApprovedRunbooks(
-    session_id: string,
-  ): Array<{ record: RunbookRecord; actions: RunbookActions }> {
+  listActiveApprovedRunbooks(session_id: string): Array<{ record: RunbookRecord; actions: RunbookActions }> {
     return listActiveApprovedRunbooks(this, session_id);
   }
 

@@ -1,18 +1,34 @@
-import { createSourceIndex, LangVariant, parse, splitBraces, type Assign, type BaseNode, type CallExpr, type Redirect, type Stmt, type Word, type WordPart } from "sh-syntax/sync";
+import {
+  createSourceIndex,
+  LangVariant,
+  parse,
+  splitBraces,
+  type Assign,
+  type BaseNode,
+  type CallExpr,
+  type Redirect,
+  type Stmt,
+  type Word,
+  type WordPart,
+} from "sh-syntax/sync";
 import { decodeAnsiC } from "./shell-ansi";
 
 export function shellSource(text: string) {
-  if (text.includes("\0")) throw Error("shell 命令包含 NUL");
-  const ast = parse(text, {variant: LangVariant.LangBash});
+  if (text.includes("\0")) throw new Error("shell 命令包含 NUL");
+  const ast = parse(text, { variant: LangVariant.LangBash });
   const offset = createSourceIndex(text);
-  const source = ({start, end}: BaseNode) => text.slice(offset(start), offset(end));
-  return {ast, source, text, offset};
+  const source = ({ start, end }: BaseNode) => text.slice(offset(start), offset(end));
+  return { ast, source, text, offset };
 }
 
 export type ShellSource = ReturnType<typeof shellSource>;
 
 export function projectShell<T>(text: string, fallback: T, project: (source: ShellSource) => T): T {
-  try { return project(shellSource(text)); } catch { return fallback; }
+  try {
+    return project(shellSource(text));
+  } catch {
+    return fallback;
+  }
 }
 
 export interface ShellToken {
@@ -28,14 +44,25 @@ export interface ShellWord extends ShellToken {
   staticHomePath?: true;
 }
 
-export function shellWord(node: Word, source: ShellSource, context: "word" | "heredoc" | "literal" = "word"): ShellWord {
-  const span = {start: node.start, end: node.end, isEnvAssign: false};
-  if (context === "literal") return {...span, value: node.parts.map(p => p.type === "Lit" ? p.value : source.source(p)).join("")};
-  let dynamic = context === "word" &&
-    node.parts.some(part => part.type === "Lit" && part.value.includes("{")) && splitBraces(node).changed;
+export function shellWord(
+  node: Word,
+  source: ShellSource,
+  context: "word" | "heredoc" | "literal" = "word",
+): ShellWord {
+  const span = { start: node.start, end: node.end, isEnvAssign: false };
+  if (context === "literal")
+    return {
+      ...span,
+      value: node.parts.map((p) => (p.type === "Lit" ? p.value : source.source(p))).join(""),
+    };
+  let dynamic =
+    context === "word" &&
+    node.parts.some((part) => part.type === "Lit" && part.value.includes("{")) &&
+    splitBraces(node).changed;
   const [first] = node.parts;
-  const homePrefix = first?.type === "Lit" &&
-    (first.value.startsWith("~/") || first.value === "~" && node.parts.length === 1);
+  const homePrefix =
+    first?.type === "Lit" &&
+    (first.value.startsWith("~/") || (first.value === "~" && node.parts.length === 1));
   let home = false;
   let glob = false;
   function partValue(part: WordPart, quote: "unquoted" | "double" | "heredoc"): string {
@@ -50,23 +77,28 @@ export function shellWord(node: Word, source: ShellSource, context: "word" | "he
       }
       return part.value.replace(
         quote === "unquoted" ? /\\([^])/g : quote === "double" ? /\\([$"\x60\\\n])/g : /\\([$\x60\\\n])/g,
-        (_, char: string) => char === "\n" ? "" : char,
+        (_, char: string) => (char === "\n" ? "" : char),
       );
     }
     if (part.type === "SglQuoted") return part.dollar ? decodeAnsiC(part.value) : part.value;
     if (part.type === "DblQuoted") {
       if (part.dollar) dynamic = true;
-      return part.parts.map(child => partValue(child, "double")).join("");
+      return part.parts.map((child) => partValue(child, "double")).join("");
     }
     dynamic = true;
     return source.source(part);
   }
-  const value = node.parts.map(part => partValue(part, context === "heredoc" ? "heredoc" : "unquoted")).join("");
+  const value = node.parts
+    .map((part) => partValue(part, context === "heredoc" ? "heredoc" : "unquoted"))
+    .join("");
   // The home directory still needs shell expansion for path-sensitive callers.
-  return {...span, value,
-    ...(dynamic || home || glob ? {hasExpansion: true} : {}),
-    ...(!dynamic && !home && glob ? {pathnameExpansion: true} : {}),
-    ...(home && !dynamic && !glob ? {staticHomePath: true} : {})};
+  return {
+    ...span,
+    value,
+    ...(dynamic || home || glob ? { hasExpansion: true } : {}),
+    ...(!dynamic && !home && glob ? { pathnameExpansion: true } : {}),
+    ...(home && !dynamic && !glob ? { staticHomePath: true } : {}),
+  };
 }
 
 export function shellAssignment(node: Assign, source: ShellSource): ShellWord {
@@ -74,8 +106,10 @@ export function shellAssignment(node: Assign, source: ShellSource): ShellWord {
   const dynamic = !!word?.hasExpansion || !!node.array || !!node.index || node.append;
   return {
     value: node.name ? node.name.value + (node.naked ? "" : "=" + (word?.value ?? "")) : source.source(node),
-    start: node.start, end: node.end, isEnvAssign: !!node.name && !node.naked,
-    ...(dynamic ? {hasExpansion: true} : {}),
+    start: node.start,
+    end: node.end,
+    isEnvAssign: !!node.name && !node.naked,
+    ...(dynamic ? { hasExpansion: true } : {}),
   };
 }
 
@@ -85,21 +119,32 @@ export function statementSource(stmt: Stmt, source: ShellSource): string {
 }
 
 export function redirectEnd(redir: Redirect): number {
-  return redir.hdoc ? redir.word?.end ?? redir.end : redir.end;
+  return redir.hdoc ? (redir.word?.end ?? redir.end) : redir.end;
 }
 
 export function callWords(cmd: CallExpr, source: ShellSource): ShellWord[] {
-  return [...cmd.assigns.map(assign => shellAssignment(assign, source)), ...cmd.args.map(arg => shellWord(arg, source))];
+  return [
+    ...cmd.assigns.map((assign) => shellAssignment(assign, source)),
+    ...cmd.args.map((arg) => shellWord(arg, source)),
+  ];
 }
 
 export function tokenizeSimpleShellCommand(raw: string): string[] | null {
   if (/[\r\n]/.test(raw)) return null;
-  return projectShell(raw, null, source => {
+  return projectShell(raw, null, (source) => {
     const [stmt, extra] = source.ast.stmts;
     if (!stmt) return [];
-    if (extra || stmt.cmd?.type !== "CallExpr" || stmt.redirs.length || stmt.negated ||
-        stmt.background || stmt.coprocess || stmt.semicolon.line) return null;
+    if (
+      extra ||
+      stmt.cmd?.type !== "CallExpr" ||
+      stmt.redirs.length ||
+      stmt.negated ||
+      stmt.background ||
+      stmt.coprocess ||
+      stmt.semicolon.line
+    )
+      return null;
     const words = callWords(stmt.cmd, source);
-    return words.some(word => word.hasExpansion) ? null : words.map(word => word.value);
+    return words.some((word) => word.hasExpansion) ? null : words.map((word) => word.value);
   });
 }

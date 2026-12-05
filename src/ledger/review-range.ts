@@ -1,8 +1,18 @@
 import { isOid, runGit } from "../git";
 
-export function compareReviewTrees(dir: string, base: string, head: string): "changed" | "equal" | "unavailable" {
+export function compareReviewTrees(
+  dir: string,
+  base: string,
+  head: string,
+): "changed" | "equal" | "unavailable" {
   function tree(sha: string) {
-    const result = runGit(dir, ["--no-replace-objects", "rev-parse", "--verify", "--end-of-options", sha + "^{tree}"]);
+    const result = runGit(dir, [
+      "--no-replace-objects",
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      sha + "^{tree}",
+    ]);
     const oid = result.stdout.trim();
     return result.code === 0 && isOid(oid) ? oid : undefined;
   }
@@ -16,7 +26,13 @@ export class ReviewGitError extends Error {}
 
 export function reviewBaseline(dir: string, recordedBase: string): string {
   const oid = /^[a-f0-9]{7,64}$/i.test(recordedBase)
-    ? runGit(dir, ["--no-replace-objects", "rev-parse", "--verify", "--end-of-options", recordedBase + "^{commit}"])
+    ? runGit(dir, [
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        recordedBase + "^{commit}",
+      ])
     : undefined;
   const sha = oid?.stdout.trim();
   if (oid?.code === 0 && sha && isOid(sha) && sha.startsWith(recordedBase.toLowerCase())) return sha;
@@ -47,7 +63,12 @@ export function reviewAncestry(dir: string): IsAncestor {
   };
 }
 
-export function reviewCoverageGap(ranges: ReviewRange[], base: string, head: string, ancestor: IsAncestor): string | undefined {
+export function reviewCoverageGap(
+  ranges: ReviewRange[],
+  base: string,
+  head: string,
+  ancestor: IsAncestor,
+): string | undefined {
   // Each range already proved strict ancestry, so exact joins need only compare endpoint IDs.
   const adjacent = new Map<string, string[]>();
   for (const range of ranges) {
@@ -66,7 +87,8 @@ export function reviewCoverageGap(ranges: ReviewRange[], base: string, head: str
   // The Set iterator visits new endpoints. Merge paths can leave several incomparable endpoints.
   for (const covered of reached) {
     for (const range of ranges) {
-      if (reached.has(range.head) || !ancestor(range.base, covered) || !ancestor(covered, range.head)) continue;
+      if (reached.has(range.head) || !ancestor(range.base, covered) || !ancestor(covered, range.head))
+        continue;
       if (range.head === head) return undefined;
       reached.add(range.head);
     }
@@ -76,7 +98,7 @@ export function reviewCoverageGap(ranges: ReviewRange[], base: string, head: str
   const endpoints = [...reached];
   for (const range of ranges) {
     if (reached.has(range.head) || reached.has(range.base)) continue;
-    if (endpoints.some(covered => ancestor(range.base, covered))) continue;
+    if (endpoints.some((covered) => ancestor(range.base, covered))) continue;
     if (!nextBase || ancestor(range.base, nextBase)) nextBase = range.base;
   }
   const next = nextBase ?? head;
