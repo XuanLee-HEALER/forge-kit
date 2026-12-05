@@ -48,6 +48,7 @@ function diagnostics(f: Fixture, task: Task, output: string) {
     expect(readFileSync(recorded.log_path, "utf8")).toBe(log);
     if (waiver) showsWaiver(ready(f, task), waiver, "baseline");
     else expect(readiness(f, task).missing.join("\n")).toMatch(/verif|完整验证|baseline/i);
+    return recorded;
   }
   function approve() {
     const {waiver_id: id} = f.ledger("waiver", "create", "--task", task.id, "--repo", task.repo.name,
@@ -67,54 +68,45 @@ function diagnostics(f: Fixture, task: Task, output: string) {
   return {verify, approve, advance};
 }
 
-const eslint = (groups: string[]) => groups.join("\n\n") + "\n\n✖ 2 problems (2 errors, 0 warnings)\n";
-const lintA = "  3:7  error  Unexpected console statement  no-console";
-const lintB = "  5:3  error  Unexpected 'debugger' statement  no-debugger";
+const failureReport = (...failures: string[]) => JSON.stringify({version: 1, failures}) + "\n";
 
-test("a grouped diagnostic keeps its file identity when whole groups are reordered", () => withDiagnostics((_f, stage) => {
-  const a = "/fixture/src/a.ts\n" + lintA;
-  const b = "/fixture/src/b.ts\n" + lintB;
-  stage.verify(eslint([a, b]));
+test("a failure identifier retains its source identity when the report is reordered", () => withDiagnostics((_f, stage) => {
+  const a = "src/a.ts:3:7:rule-one";
+  const b = "src/b.ts:5:3:rule-two";
+  const original = stage.verify(failureReport(a, b));
+  expect(original.failure_fingerprint?.features).toHaveLength(2);
   const approved = stage.approve();
-  stage.verify(eslint([b, a]), approved);
-  stage.verify(eslint(["/fixture/src/b.ts\n" + lintA + "\n" + lintB]));
-  stage.verify(eslint([b, a]), approved);
+  expect(stage.verify(failureReport(b, a), approved).failure_fingerprint).toEqual(original.failure_fingerprint);
+  stage.verify(failureReport("src/b.ts:3:7:rule-one", b));
+  stage.verify(failureReport(b, a), approved);
 }), timeout);
 
-const bunFailure = (file: string) => `bun test v1.4.4\n\n${file}:\nerror: expect(received).toBe(expected)\n\nExpected: true\nReceived: false\n\n(fail) checkout > rejects expired receipt [0.24ms]\n`;
-const bunSummary = "\n 0 pass\n 1 fail\nRan 1 test across 1 file. [2.00ms]\n";
-const bunReport = bunFailure("tests/checkout.test.ts");
+test("a truncation marker prevents a precise comparison and leaves legacy binding strict", () =>
+  withDiagnostics((f, stage) => {
+    const complete = failureReport("first-check", "second-check");
+    const incomplete = failureReport("first-check", "[output truncated]");
+    stage.verify(complete);
+    const prior = stage.approve();
+    stage.verify(complete, prior);
+    expect(stage.verify(incomplete).failure_fingerprint).toBeUndefined();
+    f.ledger("waiver", "revoke", prior);
 
-for (const reports of [
-  {label: "generic", complete: "ERROR: checkout validation failed\nERROR: invoice validation failed\n",
-    incomplete: "ERROR: checkout validation failed\n[output truncated]\n"},
-  {label: "Bun", complete: bunReport + bunSummary, incomplete: bunReport + "[output truncated]\n"},
-]) {
-  test(`an explicit ${reports.label} truncation marker invalidates the failure comparison without a terminal report`, () =>
-    withDiagnostics((f, stage) => {
-      stage.verify(reports.complete);
-      const prior = stage.approve();
-      stage.verify(reports.complete, prior);
-      stage.verify(reports.incomplete);
-      f.ledger("waiver", "revoke", prior);
+    const strict = stage.approve();
+    expect(strict).not.toBe(prior);
+    expect(stage.verify(incomplete, strict).failure_fingerprint).toBeUndefined();
+    stage.advance();
+    stage.verify(incomplete);
+  }), timeout);
 
-      const strict = stage.approve();
-      expect(strict).not.toBe(prior);
-      stage.verify(reports.incomplete, strict);
-      stage.advance();
-      stage.verify(reports.incomplete);
-    }), timeout);
-}
-
-test("a complete Bun diagnostic in a path containing spaces remains comparable across HEAD changes", () =>
+test("a stable identifier with a space-containing path remains comparable across HEAD changes", () =>
   withDiagnostics((_f, stage) => {
-    const original = bunFailure("tests/order history/checkout flow.test.ts") + bunSummary;
+    const original = failureReport("tests/fixture suite/initial check: rejects invalid input");
     stage.verify(original);
     const prior = stage.approve();
     stage.verify(original, prior);
     stage.advance();
     stage.verify(original, prior);
-    stage.verify(bunFailure("tests/order history/return flow.test.ts") + bunSummary);
+    stage.verify(failureReport("tests/fixture suite/secondary check: rejects invalid input"));
   }), timeout);
 
 test("after revoking a deferred tag, a fresh fixed SHA approval can publish the same tag name", () =>
