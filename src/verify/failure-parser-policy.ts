@@ -1,0 +1,107 @@
+import { createHash } from "node:crypto";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { offlineGitInvocation } from "../git";
+import { localPath, readRequired, verificationDirectory, type resolveInstance } from "../instance";
+import { relativePath } from "../shared/local-files";
+import { failureParserCommandIssue, failureParserProgram, failureParserScript } from "../shared/failure-parser-command";
+
+function sha256(bytes: Uint8Array) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function gitBytes(dir: string, args: string[]) {
+  const { argv, env } = offlineGitInvocation(dir, args);
+  const result = Bun.spawnSync(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  if (!result.success) throw Error("Cannot inspect failure parser files at the selected commit");
+  return result.stdout;
+}
+
+export function failureParserPolicy(
+  root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>, id: string, selectedDir: string,
+) {
+  const action = config.actions.get(id)!.value;
+  if (action.purpose !== "parse") throw Error("Invalid failure parser action: " + id);
+  const directory = verificationDirectory(root, repo, action.cwd, config.repos);
+  const [program] = action.argv;
+  const projectRelative = (path: string) => directory.target === "checkout" && !isAbsolute(path);
+  const projectProgram = program.includes("/") && projectRelative(program);
+  const executable = projectProgram ? undefined : failureParserProgram(program, directory.target === "instance" ? directory.path : root);
+  if (!projectProgram && !executable) throw Error("Failure parser program is not executable: " + program);
+  const programTarget = executable ? realpathSync(executable) : undefined;
+  const script = failureParserScript(action.argv, programTarget);
+  function checkCommand(argv: string[], cwd?: string, executable?: string) {
+    const issue = failureParserCommandIssue(argv, action.inputs, cwd, executable);
+    if (issue) throw Error("Failure parser " + id + " " + issue);
+  }
+  checkCommand(action.argv, directory.target === "instance" ? directory.path : undefined, programTarget);
+
+  const projectFiles = new Map<string, boolean>();
+  const hostFiles = new Map<string, boolean>();
+  function lock(path: string, executable = false) {
+    if (projectRelative(path)) {
+      const file = join(directory.path, relativePath(path));
+      projectFiles.set(file, executable || projectFiles.get(file) === true);
+    } else {
+      const file = isAbsolute(path) ? realpathSync(path) : localPath(directory.path, path);
+      hostFiles.set(file, executable || hostFiles.get(file) === true);
+      return file;
+    }
+  }
+  lock(programTarget ?? program, true);
+  const hostScript = script && lock(script);
+  for (const input of action.inputs ?? []) lock(input);
+
+  const tree = new Map<string, { mode: string; oid: string }>();
+  if (projectFiles.size) {
+    const rows = gitBytes(selectedDir, ["ls-tree", "-z", "--full-tree", head, "--", ...projectFiles.keys()]).toString().split("\0");
+    for (const row of rows) {
+      if (!row) continue;
+      const tab = row.indexOf("\t");
+      const [mode, type, oid] = row.slice(0, tab).split(" ");
+      if (type === "blob") tree.set(row.slice(tab + 1), { mode, oid });
+    }
+  }
+  const checkoutBindings = [...projectFiles.keys()].sort().map(path => {
+    const file = tree.get(path);
+    if (!file || !["100644", "100755"].includes(file.mode))
+      throw Error("Missing regular failure parser file at selected commit: " + path);
+    if (projectFiles.get(path) && file.mode !== "100755")
+      throw Error("Failure parser program is not executable at selected commit: " + path);
+    return { path, mode: file.mode, digest: sha256(gitBytes(selectedDir, ["cat-file", "blob", file.oid])) };
+  });
+  const hostBindings = [...hostFiles.keys()].sort().map(path => {
+    if (hostFiles.get(path)) accessSync(path, constants.X_OK);
+    return { path, digest: sha256(readRequired(path)) };
+  });
+  return {
+    policy: [id, action, executable ?? null, hostBindings, checkoutBindings],
+    execution(executionDir: string) {
+      executionDir = realpathSync(executionDir);
+      if (gitBytes(executionDir, ["rev-parse", "--verify", "HEAD"]).toString().trim() !== head)
+        throw Error("Failure parser execution checkout has a different HEAD");
+      const cwd = directory.target === "instance" ? directory.path : localPath(executionDir, directory.path);
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory() || realpathSync(cwd) !== cwd)
+        throw Error("Failure parser cwd has changed: " + action.cwd);
+      for (const { path, digest, mode } of checkoutBindings) {
+        const file = localPath(executionDir, path);
+        const actualMode = statSync(file).mode & 0o100 ? "100755" : "100644";
+        if (actualMode !== mode || sha256(readRequired(file)) !== digest)
+          throw Error("Failure parser checkout file has changed: " + path);
+      }
+      for (const { path, digest } of hostBindings) {
+        if (realpathSync(path) !== path || sha256(readRequired(path)) !== digest)
+          throw Error("Failure parser instance file has changed: " + path);
+        if (hostFiles.get(path)) accessSync(path, constants.X_OK);
+      }
+      const argv = [...action.argv];
+      argv[0] = executable ?? localPath(cwd, program);
+      if (executable && realpathSync(executable) !== programTarget)
+        throw Error("Failure parser executable path has changed: " + executable);
+      accessSync(argv[0], constants.X_OK);
+      if (script && hostScript) argv[argv.indexOf(script, 1)] = hostScript;
+      checkCommand(argv, cwd, programTarget ?? argv[0]);
+      return { argv, cwd };
+    },
+  };
+}

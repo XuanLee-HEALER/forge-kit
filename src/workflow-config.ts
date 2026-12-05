@@ -5,7 +5,7 @@ import { localPath, readRequired, resolveInstance, resolveVerificationForRepo, v
 import { pinnedTreeFiles } from "./ledger/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "./shared/action-program";
-import { failureParserPolicy } from "./failure-parser-policy";
+import { failureParserPolicy } from "./verify/failure-parser-policy";
 
 export function installedInstance(root: string) {
   if (!existsSync(join(root, ".workbench/kit-lock.json"))) {

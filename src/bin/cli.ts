@@ -44,8 +44,8 @@ async function main() {
     case "verify":
     case "ship": {
       const result = command === "ship"
-        ? (await import("../forge-ship")).shipCli(args)
-        : (await import("../wb-verify")).verifyCli(args);
+        ? (await import("../ship/forge-ship")).shipCli(args)
+        : (await import("../verify/wb-verify")).verifyCli(args);
       console.log(JSON.stringify(result));
       process.exitCode = result.ok ? 0 : 1;
     }

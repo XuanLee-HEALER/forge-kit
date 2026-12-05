@@ -6,7 +6,7 @@ import { developerGit } from "../tests/helpers/git-tool";
 const root = resolve(import.meta.dir, "..");
 const started = performance.now();
 const workers = Math.min(8, availableParallelism());
-const delivery = "tests/v05-delivery.test.ts";
+const delivery = "tests/ship/delivery.test.ts";
 const selected = process.argv.slice(2).map(path => relative(root, resolve(path)));
 const jobs: {file: string; shard: number; shards: number}[] = [];
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(root);

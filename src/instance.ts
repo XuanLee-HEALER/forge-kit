@@ -1,5 +1,5 @@
-import { enterVerificationScope } from "./verification-scope";
-import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
+import { enterVerificationScope } from "./verify/verification-scope";
+import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verify/verification-log";
 import { findKitRoot } from "./kit-root";
 import { accessSync, constants, existsSync, realpathSync, statSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative } from "node:path";

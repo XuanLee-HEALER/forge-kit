@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { sandbox } from "../v05-sandbox";
+import { sandbox } from "./sandbox";
 
 export type CommandResult = ReturnType<ReturnType<typeof sandbox>["run"]>;
 

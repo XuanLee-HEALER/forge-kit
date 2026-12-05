@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { executorFixture } from "./helpers/executor";
 import { redactArguments, redactSecrets } from "../src/shared/redact";
-import { VerificationLog, verificationLogDirectory, verificationSupervisorSource } from "../src/verification-log";
+import { VerificationLog, verificationLogDirectory, verificationSupervisorSource } from "../src/verify/verification-log";
 
 const f = executorFixture("0.5");
 function freeze() {
@@ -97,7 +97,7 @@ for (const scenario of ["drains normally", "same-group timeout", "independent-gr
 
 test("rotation preserves a live writer and expires its abandoned log after a crash", async () => {
   const dir = verificationLogDirectory(f.root, 1);
-  const module = join(import.meta.dir, "../src/verification-log.ts");
+  const module = join(import.meta.dir, "../src/verify/verification-log.ts");
   const child = Bun.spawn([process.execPath, "-e", `import {VerificationLog} from ${JSON.stringify(module)};
     new VerificationLog(${JSON.stringify(dir)}); console.log("ready"); await Bun.sleep(30000)`],
     {stdout:"pipe", stderr:"ignore"});

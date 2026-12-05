@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { sandbox } from "../v05-sandbox";
+import { sandbox } from "./sandbox";
 import { historicalKit } from "./historical-kit";
 
 interface ReviewOptions {

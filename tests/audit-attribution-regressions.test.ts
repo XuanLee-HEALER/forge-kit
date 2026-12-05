@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { auditFixture, row, timestamp, tokenCount, tokens } from "./helpers/audit-cli";
 import { historicalKit, releaseCLI } from "./helpers/historical-kit";
-import { sandbox } from "./v05-sandbox";
+import { sandbox } from "./helpers/sandbox";
 
 const bundles = sandbox();
 let candidate: string;

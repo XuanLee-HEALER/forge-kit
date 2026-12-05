@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { canonicalJson, sha256String } from "../src/ledger/types";
-import { pushFastForward } from "../src/conditional-merge";
+import { pushFastForward } from "../src/ship/conditional-merge";
 import { resolveInstance } from "../src/instance";
 import { initWorkbench } from "../src/cli";
 import { Ledger } from "../src/ledger/store";

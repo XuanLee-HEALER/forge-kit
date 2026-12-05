@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../config";
 import { isOid } from "../git";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
-import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verification-receipt";
+import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta } from "../verify/verification-receipt";
 import { installedInstance, verificationPolicy } from "../workflow-config";
 import { listWaivers, targetedTestReceipt, waivedStageTargetedReceipt, waiverForEvidence, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
 import type { TaskReader } from "./queries";

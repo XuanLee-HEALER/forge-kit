@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { kit, type Sandbox } from "../v05-sandbox";
+import { kit, type Sandbox } from "./sandbox";
 
 
 const releases = {

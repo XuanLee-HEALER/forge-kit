@@ -1,0 +1,122 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { historicalKit, releaseCLI } from "../helpers/historical-kit";
+import { readiness, ready, showsWaiver } from "../helpers/v073-evidence";
+import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { sandbox } from "../helpers/sandbox";
+import { fixture, create, listed, approve, targeted, full, blocked, protocol, timeout } from "../helpers/verification-waiver";
+
+const bundle = sandbox();
+let candidate: string;
+let v073: string;
+beforeAll(() => {
+  candidate = releaseCLI(bundle);
+  v073 = join(historicalKit(bundle, "0.7.3"), "bin/forge");
+}, 60_000);
+afterAll(() => bundle.cleanup());
+
+for (const mode of ["pass", "launch", "signal"] as const) {
+  test(`W1 v0.7.3 stage ${mode} behavior remains compatible`, () => {
+    function observe(cli: string) {
+      let outcome: unknown;
+      withLifecycle(cli, f => {
+        const control = fixture(f);
+        const runner = join(f.s.bin, "unlaunchable-stage");
+        if (mode === "launch") {
+          writeFileSync(runner, "#!/nonexistent/fixture-interpreter\n", {mode: 0o755});
+          control.configure({command: [runner]});
+        }
+        const task = f.open(f.initRepo("service"), "non-comparable-termination", "push");
+        task.review();
+        targeted(task);
+        control.output(mode === "signal" ? protocol(["alpha"]) : "fixture passed\n", 0, mode === "signal");
+        const result = task.verify();
+        const summary = JSON.parse(result.out);
+        const recorded = task.evidence().at(-1)!.receipt;
+        const failure = recorded.meta.stages.find((stage: {stage: string}) => stage.stage === "baseline");
+        expect(recorded.status).toBe(mode === "pass" ? "pass" : "fail");
+        if (mode === "launch") expect(failure.output_excerpt).toMatch(/ENOENT|spawn|启动/i);
+        if (mode === "signal") expect(failure.output_excerpt).toMatch(/SIGTERM/);
+        const creation = create(f, task);
+        expect(creation.code).toBe(1);
+        expect(creation.err).toMatch(/no executed failed|failure|失败/i);
+        expect(listed(f, task)).toEqual([]);
+        const retried = task.verify();
+        const readinessResult = readiness(f, task);
+        expect(readinessResult.ready).toBe(mode === "pass");
+        const normalize = (value: string) => value.replaceAll(f.s.root, "<fixture>");
+        outcome = {
+          verifyExit: result.code, retryExit: retried.code, creationExit: creation.code,
+          results: summary.results.map(({stage, exit_code, waiver_id}: {stage: string; exit_code: number; waiver_id?: string}) =>
+            ({stage, exit_code, waiver_id})),
+          excerpt: normalize(failure.output_excerpt ?? ""),
+          status: recorded.status, ready: readinessResult.ready,
+        };
+      });
+      return outcome;
+    }
+    expect(observe(candidate)).toEqual(observe(v073));
+  }, timeout);
+}
+
+for (const source of ["v0.7.3", "current"] as const) {
+  for (const shift of ["head", "freeze"] as const) {
+    test(`F10/W4 ${source} strict binding cannot cross ${shift} changes despite current test evidence`, () =>
+      withLifecycle(source === "v0.7.3" ? v073 : candidate, f => {
+        const control = fixture(f);
+        const task = f.open(f.initRepo("service"), "strict-stage-waiver", "push");
+        task.review();
+        targeted(task);
+        control.output(source === "current" ? "ERROR: Invalid fixture contract\n" : "");
+        if (source === "current") {
+          refusal(create(f, task), /no executed failed|失败/i);
+          expect(listed(f, task)).toEqual([]);
+        }
+        expect(full(task).failure_fingerprint).toBeUndefined();
+        const creation = create(f, task);
+        const legacy = success(creation);
+        expect(legacy).toMatchObject({status: "PENDING", stage_id: "baseline"});
+        expect(legacy.failure_fingerprint).toBeUndefined();
+        if (source === "current") expect(creation.err).toContain("forge instance contract failure_parser");
+        const revoked = legacy.waiver_id;
+        f.approve(revoked);
+        f.ledger("waiver", "revoke", revoked);
+        const valid = approve(f, task);
+        const rows = listed(f, task);
+        expect(rows).toEqual(expect.arrayContaining([
+          expect.objectContaining({waiver_id: revoked, status: "REVOKED", approval_seq: expect.any(Number)}),
+          expect.objectContaining({waiver_id: valid, status: "APPROVED", approval_seq: expect.any(Number)}),
+        ]));
+        full(task, {waiver: valid});
+        showsWaiver(ready(f, task), valid, "baseline");
+
+        if (source === "v0.7.3") {
+          f.s.ok([candidate, "sync", f.s.work]);
+          expect(listed(f, task)).toEqual(expect.arrayContaining(rows.map(row => expect.objectContaining(row))));
+          expect(f.ledger("verify", "--task", task.id, "--json").ok).toBe(true);
+          showsWaiver(ready(f, task), valid, "baseline");
+          const compatible = success(task.verify());
+          expect(compatible).toMatchObject({ok: true, head: task.repo.head()});
+          expect(task.evidence().filter(event => event.receipt.kind === "verify").at(-1)?.receipt).toMatchObject({
+            status: "pass", meta: {stages: expect.arrayContaining([
+              expect.objectContaining({stage: "baseline", exit_code: 19, waiver_id: valid}),
+            ])},
+          });
+        }
+
+        const head = task.repo.head();
+        const freeze = task.status().spec.freeze_seq;
+        if (shift === "head") f.bump(task.repo);
+        else task.amend();
+        expect(task.repo.head() === head).toBe(shift === "freeze");
+        expect(task.status().spec.freeze_seq === freeze).toBe(shift === "head");
+        task.review();
+        targeted(task);
+        full(task);
+        blocked(f, task, task.repo, valid);
+        expect(listed(f, task)).toEqual(expect.arrayContaining(rows.map(row => expect.objectContaining(row))));
+      }), timeout);
+  }
+}

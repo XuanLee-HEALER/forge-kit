@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "./historical-kit";
-import { sandbox, type Sandbox } from "../v05-sandbox";
+import { sandbox, type Sandbox } from "./sandbox";
 
 export const primitives = ["status", "changes", "logs", "query", "metrics"] as const;
 export const guarantees = ["ro-credential", "ro-rbac", "ro-endpoint", "fixed-ro-subcommand"] as const;

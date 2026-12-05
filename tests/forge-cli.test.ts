@@ -28,7 +28,7 @@ import { recoverInstall } from "../src/managed-assets";
 import { loadModelsConfig, loadWorkbenchConfig } from "../src/config";
 import { runGit, withinProcessDeadline } from "../src/git";
 import { stagePin } from "../src/ledger/ship-actions";
-import { observeStage } from "../src/stage-observation";
+import { observeStage } from "../src/verify/stage-observation";
 import { Ledger } from "../src/ledger";
 
 isolateHome();

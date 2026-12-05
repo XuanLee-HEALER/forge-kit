@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, type Sandbox } from "../v05-sandbox";
+import { sandbox, type Sandbox } from "./sandbox";
 
 export const auditEpoch = new Date(Date.now() - 3_600_000).toISOString();
 export const timestamp = (seconds: number) => new Date(Date.parse(auditEpoch) + seconds * 1_000).toISOString();

@@ -1,6 +1,6 @@
-import { pushFastForward } from "../src/conditional-merge";
+import { pushFastForward } from "../src/ship/conditional-merge";
 import { canonicalJson, sha256String } from "../src/ledger/types";
-import { diffScope } from "../src/ship-diff";
+import { diffScope } from "../src/ship/ship-diff";
 import { fastTrackCommand, envelope, validateScope } from "../src/ledger/fast-track";
 import { beforeEach, test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -15,7 +15,7 @@ import { initWorkbench, syncWorkbench, doctorWorkbench } from "../src/cli";
 import { parse, stringify } from "yaml";
 import { root, ledger, feature, git, remote, verifyFeature, useReleaseFixture, cmd, rejects } from "./helpers/release";
 import { historicalKit } from "./helpers/historical-kit";
-import { sandbox } from "./v05-sandbox";
+import { sandbox } from "./helpers/sandbox";
 
 useReleaseFixture();
 const template = readFileSync(join(import.meta.dir, "../templates/ship-policy.yaml"), "utf8");

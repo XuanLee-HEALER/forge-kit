@@ -2,7 +2,7 @@
 // registered deployment inputs, endpoints or Git identities before an executor claims an item.
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { prospectiveMergeTree } from "../ship-diff";
+import { prospectiveMergeTree } from "../ship/ship-diff";
 import { loadDbEnvironments, loadWorkbenchConfig } from "../config";
 import { localPath, resolveInstance } from "../instance";
 import { isOid, runGit } from "../git";

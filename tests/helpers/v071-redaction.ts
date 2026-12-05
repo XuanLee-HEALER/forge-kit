@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { Sandbox } from "../v05-sandbox";
+import type { Sandbox } from "./sandbox";
 
 // Synthetic only. Match both distinctive fragments to catch partial disclosure.
 export const redactionFragments = ["FixtureCanaryFirst79", "FixtureCanarySecond42"];

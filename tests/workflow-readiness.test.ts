@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox } from "./v05-sandbox";
+import { sandbox } from "./helpers/sandbox";
 import { nativeReview } from "./helpers/native-review";
 import { Ledger } from "../src/ledger";
 import { parse, stringify } from "yaml";

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { collectPrScope, proveTagRange } from "../src/git-range";
-import { sandbox } from "./v05-sandbox";
+import { sandbox } from "./helpers/sandbox";
 
 test("one integration step can include three approved edits to the same file", () => {
   const fixture = sandbox();
