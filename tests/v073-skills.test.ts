@@ -37,11 +37,12 @@ function configure(s: Sandbox, entry?: unknown, skillId = id) {
   s.privateFile(config, stringify({...yaml, extensions: entry === undefined ? {} : {skills: {[skillId]: entry}}}));
 }
 
-function diskSkill(s: Sandbox) {
-  const [, metadata, body] = s.read(skillPath).match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)!;
+function readSkill(document: string) {
+  const [, metadata, body] = document.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)!;
   return {...parse(metadata), body: body.trim()};
 }
 
+const diskSkill = (s: Sandbox) => readSkill(s.read(skillPath));
 const show = (s: Sandbox) => success(s.run([s.forge, "instance", "show", "skill", id, "--json"])).value;
 function doctor(s: Sandbox) {
   const result = s.run([s.forge, "doctor", s.work, "--json"]);
@@ -53,7 +54,10 @@ const runSync = (s: Sandbox) => s.ok([candidate, "sync", s.work]);
 test("S01 v0.7.2 skill modes and their resources survive upgrade, and invalid modes preserve installation", () => fixture(s => {
   const old = join(historicalKit(s, "0.7.2"), "bin/forge");
   s.ok([old, "init", s.work]);
-  const baselineCore = diskSkill(s);
+  const baselineBytes = s.read(skillPath);
+  const baselineCore = readSkill(baselineBytes);
+  const candidateBytes = readFileSync(join(dirname(dirname(candidate)), "core", skillPath), "utf8");
+  const candidateCore = readSkill(candidateBytes);
   expect(show(s).body.trim()).toBe(baselineCore.body);
   const override = source + "/ready";
   const append = source + "/append.md";
@@ -72,11 +76,14 @@ test("S01 v0.7.2 skill modes and their resources survive upgrade, and invalid mo
     const installed = diskSkill(s);
     const queried = show(s);
     const resourceBytes = entry === undefined ? undefined : s.read(skillDir + "/" + resource);
+    let expectedBytes = entry === undefined ? candidateBytes : bytes;
     if (entry && typeof entry === "object" && "append" in entry) {
+      expect(bytes).toStartWith(baselineBytes);
       expect(installed.description).toBe(baselineCore.description);
       expect(installed.body).toStartWith(baselineCore.body);
       expect(installed.body).toEndWith("Append fixture body.\n[Local resource](" + resource + ")");
       expect(resourceBytes).toBe("append resource\n");
+      expectedBytes = candidateBytes + bytes.slice(baselineBytes.length);
     } else if (entry) {
       expect(installed.description).toBe("Override fixture description");
       expect(installed.body).toStartWith("Override fixture body.");
@@ -84,10 +91,13 @@ test("S01 v0.7.2 skill modes and their resources survive upgrade, and invalid mo
     }
     runSync(s);
     expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.8");
-    expect(s.read(skillPath)).toBe(bytes);
-    expect(show(s).description).toBe(queried.description);
-    expect(show(s).body).toBe(queried.body);
-    expect(show(s).description).not.toContain(marker);
+    expect(s.read(skillPath)).toBe(expectedBytes);
+    const upgraded = show(s);
+    const isOverride = typeof entry === "string" || !!entry && "override" in entry;
+    expect(upgraded.description).toBe(isOverride ? queried.description : candidateCore.description);
+    if (isOverride) expect(upgraded.body).toBe(queried.body);
+    else expect(upgraded.body.trim()).toBe(readSkill(expectedBytes).body);
+    expect(upgraded.description).not.toContain(marker);
     if (resourceBytes !== undefined) expect(s.read(skillDir + "/" + resource)).toBe(resourceBytes);
     expect(doctor(s).report.ok).toBe(true);
   }
