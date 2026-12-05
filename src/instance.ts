@@ -1,7 +1,7 @@
 import { enterVerificationScope } from "./verification-scope";
 import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory } from "./verification-log";
 import { findKitRoot } from "./kit-root";
-import { accessSync, constants, existsSync, statSync, writeSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync, statSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import { parseDocument } from "yaml";
 import { locateRepo } from "./git";
@@ -10,6 +10,7 @@ import { decodeRuntime, RuntimeConfigError } from "./rt/config";
 
 import { localPath, readRequired, relativePath } from "./shared/local-files";
 import { CORE_SKILLS, installedSkill, planSkill, readCoreSkill, skillSources } from "./skills";
+import { failureParserCommandIssue, failureParserProgram, failureParserScript } from "./shared/failure-parser-command";
 
 export { localPath, readRequired } from "./shared/local-files";
 export { CORE_SKILLS } from "./skills";
@@ -66,6 +67,7 @@ interface Stage {
   action: string;
   options: string[];
   observe?: string;
+  failure_parser?: string;
 }
 const deliveryPurposes = new Set(["deliver", "delivery", "deploy", "deployment", "ship", "release", "prod-write"]);
 interface Effective<T> {
@@ -187,20 +189,35 @@ function decodeAction(root: string, repos: string[], value: unknown, path: strin
   const argv = strings(a.argv, path + ".argv");
   const cwd = str(a.cwd === undefined ? "." : a.cwd, path + ".cwd");
   const purpose = str(a.purpose, path + ".purpose");
-  const project = isProjectVerification({ purpose, cwd }, repos);
+  const parser = purpose === "parse";
+  const project = isProjectVerification({ purpose, cwd }, repos) || (parser && projectDirectory(cwd, repos) !== undefined);
   const dir = project ? root : localPath(root, cwd);
   if (!project && !statSync(dir, { throwIfNoEntry: false })?.isDirectory())
     throw Error(`${path}.cwd directory missing: ${cwd}`);
+  let executable: string | null = null;
   if (project && argv[0].includes("/") && !isAbsolute(argv[0])) {
     relativePath(argv[0]);
   } else {
-    const executable = Bun.which(argv[0], { cwd: dir, PATH: process.env.PATH });
+    executable = parser ? failureParserProgram(argv[0], dir) : Bun.which(argv[0], { cwd: dir, PATH: process.env.PATH });
     const mode = executable && statSync(executable, { throwIfNoEntry: false });
     if (!mode || !mode.isFile() || !(mode.mode & 0o111))
       throw Error(`${path}.argv[0] is not executable: ${argv[0]}; install the program or correct its path`);
   }
   if (basename(argv[0]) === "forge" && ["instance", "verify", "ship"].includes(argv[1]))
     throw Error(`${path}.argv recursively invokes a workflow; configure the underlying program`);
+  const parserProgram = parser && executable ? realpathSync(executable) : undefined;
+  if (parser) {
+    const script = failureParserScript(argv, parserProgram);
+    if (script && !isAbsolute(script)) {
+      if (project) relativePath(script);
+      else {
+        const file = localPath(dir, script);
+        if (!statSync(file, { throwIfNoEntry: false })?.isFile())
+          throw Error(`${path}.argv interpreter script is missing: ${script}`);
+        accessSync(file, constants.R_OK);
+      }
+    }
+  }
   const action: Action = { argv, cwd, purpose };
   if (a.inputs !== undefined) {
     if (!Array.isArray(a.inputs)) throw Error(path + ".inputs must be a list of relative files");
@@ -219,6 +236,10 @@ function decodeAction(root: string, repos: string[], value: unknown, path: strin
       return normalize(input);
     });
     if (new Set(action.inputs).size !== action.inputs.length) throw Error(path + ".inputs repeats a file");
+  }
+  if (parser) {
+    const issue = failureParserCommandIssue(argv, action.inputs, project ? undefined : dir, parserProgram);
+    if (issue) throw Error(path + ".argv " + issue + "; see forge instance contract failure_parser");
   }
   return action;
 }
@@ -288,15 +309,26 @@ export function resolveInstanceSettings(root: string) {
   const stages = values<Stage>("stages", (v, id) => {
     const path = `${loc}.stages.${id}`,
       s = record(v, path);
-    known(s, ["action", "options", "observe"], path);
+    known(s, ["action", "options", "observe", "failure_parser"], path);
     const action = str(s.action, path + ".action");
     if (!actions.has(action))
       throw Error(`${path}.action references unknown action ${action}; define it under actions`);
-    const options =
-      s.options === undefined || (Array.isArray(s.options) && !s.options.length)
-        ? []
-        : strings(s.options, path + ".options");
-    if (s.observe === undefined) return { action, options };
+    const purpose = actions.get(action)!.value.purpose;
+    if (purpose === "parse") throw Error(path + ".action must not run a parse action directly");
+    const stage: Stage = {
+      action,
+      options: s.options === undefined || (Array.isArray(s.options) && !s.options.length)
+        ? [] : strings(s.options, path + ".options"),
+    };
+    if (s.failure_parser !== undefined) {
+      const field = path + ".failure_parser";
+      if (purpose !== "verify") throw Error(field + " is only valid for a verification stage");
+      const parser = str(s.failure_parser, field);
+      if (actions.get(parser)?.value.purpose !== "parse")
+        throw Error(field + " must name a registered action with purpose parse; see forge instance contract failure_parser");
+      stage.failure_parser = parser;
+    }
+    if (s.observe === undefined) return stage;
     const observe = str(s.observe, path + ".observe");
     const observer = actions.get(observe)?.value;
     if (observe === action || observer?.purpose !== "observe")
@@ -306,10 +338,10 @@ export function resolveInstanceSettings(root: string) {
       throw Error(path + ".observe is only valid for a delivery action");
     if (
       normalize(observer.cwd) === normalize(write.cwd) &&
-      JSON.stringify(observer.argv) === JSON.stringify([...write.argv, ...options])
+      JSON.stringify(observer.argv) === JSON.stringify([...write.argv, ...stage.options])
     )
       throw Error(path + ".observe must use a different command from the delivery action");
-    return { action, options, observe };
+    return { ...stage, observe };
   });
   if (!stages.has("ship"))
     stages.set("ship", { kind: "stage", id: "ship", source: "core", value: { action: "ship", options: [] } });
@@ -381,10 +413,13 @@ export function resolveInstanceSettings(root: string) {
   };
   for (const repo of repos) {
     for (const id of resolveVerificationForRepo({ verification }, repo).stages) {
-      const action = actions.get(stages.get(id)!.value.action)!;
-      try { verificationDirectory(root, repo, action.value.cwd, repos); }
-      catch (error) {
-        throw Error(`Repository "${repo}", verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`);
+      const { action, failure_parser } = stages.get(id)!.value;
+      for (const actionId of failure_parser ? [action, failure_parser] : [action]) {
+        const action = actions.get(actionId)!;
+        try { verificationDirectory(root, repo, action.value.cwd, repos); }
+        catch (error) {
+          throw Error(`Repository "${repo}", verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`);
+        }
       }
     }
   }
@@ -470,6 +505,7 @@ export function runInstanceStage(
   if (!stage) throw Error(`Unknown stage ${id}`);
   if (stage.source === "core") throw Error("Stage ship requires the authorized forge ship executor");
   const action = cfg.actions.get(stage.value.action)!;
+  if (action.value.purpose === "parse") throw Error(`Stage ${id} cannot run a parse action directly`);
   if (
     cfg.delivery.value.stages.includes(id) ||
     deliveryPurposes.has(action.value.purpose) || /ship|deploy|deliver|release|prod.write/i.test(action.value.purpose)

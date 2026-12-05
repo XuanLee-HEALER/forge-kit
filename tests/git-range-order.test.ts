@@ -56,3 +56,64 @@ test("one integration step can include three approved edits to the same file", (
     fixture.cleanup();
   }
 }, 30_000);
+
+test("G01/G02 approved conflict resolution survives while extra edits in the final merge are rejected", () => {
+  const fixture = sandbox();
+  try {
+    const dir = fixture.work;
+    const git = (...args: string[]) => fixture.git(dir, ...args).trim();
+    function stage(file: string, line: string) {
+      writeFileSync(join(dir, file), line + "\n");
+      git("add", "--", file);
+    }
+
+    git("init", "-b", "main");
+    git("config", "user.name", "Range Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    stage("shared.txt", "common");
+    git("commit", "-m", "Shared baseline");
+    const fork = git("rev-parse", "HEAD");
+    stage("shared.txt", "main edit");
+    git("commit", "-m", "Edit shared line on main");
+    const mainEdit = git("rev-parse", "HEAD");
+    git("switch", "-c", "proposed", fork);
+    stage("shared.txt", "PR edit");
+    git("commit", "-m", "Edit shared line in PR");
+    const prEdit = git("rev-parse", "HEAD");
+    const conflicting = fixture.run(["git", "merge", "--no-ff", "--no-edit", mainEdit]);
+    expect(conflicting.code, conflicting.out + conflicting.err).toBe(1);
+    expect(git("diff", "--name-only", "--diff-filter=U")).toBe("shared.txt");
+    stage("shared.txt", "manually resolved");
+    git("commit", "-m", "Resolve conflict while syncing main");
+    const prHead = git("rev-parse", "HEAD");
+    const approved = collectPrScope(dir, mainEdit, prHead);
+    expect(approved.commits).toContainEqual({
+      oid: prHead, tree: git("rev-parse", prHead + "^{tree}"), parents: [prEdit, mainEdit],
+    });
+
+    git("switch", "main");
+    stage("main-only.txt", "independent main edit");
+    git("commit", "-m", "Advance main independently");
+    const base = git("rev-parse", "HEAD");
+    expect(collectPrScope(dir, base, prHead)).toEqual(approved);
+    git("merge", "--no-ff", "--no-edit", prHead);
+    const delivered = git("rev-parse", "HEAD");
+    const cleanTree = git("merge-tree", "--write-tree", "--no-messages", base, prHead);
+    expect(git("rev-parse", "HEAD^{tree}")).toBe(cleanTree);
+    expect(git("rev-list", "--parents", "-n", "1", delivered).split(" ")).toEqual([delivered, base, prHead]);
+    expect(approved.commits.map(commit => commit.oid)).not.toContain(delivered);
+    git("tag", "approved-resolution", delivered);
+    expect(() => proveTagRange(dir, "approved-resolution", base, [approved], Date.now() + 6_800)).not.toThrow();
+
+    stage("extra.txt", "unapproved change");
+    const pollutedTree = git("write-tree");
+    expect(pollutedTree).not.toBe(cleanTree);
+    const polluted = git("commit-tree", pollutedTree, "-p", base, "-p", prHead, "-m", "Include unapproved content");
+    expect(git("rev-list", "--parents", "-n", "1", polluted).split(" ")).toEqual([polluted, base, prHead]);
+    git("tag", "unapproved-resolution", polluted);
+    expect(() => proveTagRange(dir, "unapproved-resolution", base, [approved], Date.now() + 6_800))
+      .toThrow(/changes beyond a clean two-parent merge/i);
+  } finally {
+    fixture.cleanup();
+  }
+}, 30_000);

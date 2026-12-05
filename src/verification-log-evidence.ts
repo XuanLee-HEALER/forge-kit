@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { extractFailureFingerprint, failureSubset, maxFingerprintBytes } from "./verification-fingerprint";
+import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
+import { failureSubset, maxFingerprintBytes } from "./verification-fingerprint";
 import type { VerificationStageResult } from "./verification-receipt";
 
 const officialLogName = /^verify-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.log$/;
 
-export function recordedFailureFingerprint(root: string, task: string, stage: VerificationStageResult) {
+export function recordedFailureFingerprint(
+  root: string, task: string, stage: VerificationStageResult, bindParser: (checkout: string) => FailureParser | undefined,
+) {
   const witness = stage.output_boundary;
   const path = stage.log_path;
   if (witness?.version !== 1 || witness.sha256 !== stage.output_sha256 ||
@@ -39,7 +42,8 @@ export function recordedFailureFingerprint(root: string, task: string, stage: Ve
     }
     if (!unchanged(fstatSync(fd, { bigint: true })) || !unchanged(lstatSync(file, { bigint: true })) ||
         realpathSync(path) !== file || createHash("sha256").update(bytes).digest("hex") !== witness.sha256) return;
-    const fingerprint = extractFailureFingerprint(bytes, witness.checkout);
+    const checkout = witness.checkout;
+    const fingerprint = fingerprintVerificationFailure(bytes, checkout, () => bindParser(checkout));
     if ("failure_fingerprint" in stage && (!failureSubset(fingerprint, stage.failure_fingerprint) ||
         !failureSubset(stage.failure_fingerprint, fingerprint))) return;
     return fingerprint;

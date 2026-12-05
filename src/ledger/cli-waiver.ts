@@ -12,6 +12,7 @@ const usage = `Usage:
 Choose exactly one of --stage and --evidence. --baseline-log applies only to --stage.
 Stage creation requires an actual configured-stage failure at the current frozen HEAD.
 Approve in the main session with one standalone message: 批准 <waiver_id>
+To approve multiple waivers in one standalone message, use 批准 <waiver_id1> <waiver_id2>
 For a stage waiver, run the targeted test on the same HEAD and freeze:
   forge verify --task <id> --repo <repo> --kind test -- <command>
 Check the runner output for the intended tests. Even a zero-test run can pass the verification checks.
@@ -44,8 +45,12 @@ export function waiverCli(ledger: LedgerReader, args: string[]) {
     const {task, repo, stage, evidence, sha, reason, "baseline-log": baselineLog} = values;
     if (!task || !repo || !sha || !reason || (stage === undefined) === (evidence === undefined)) throw Error(usage);
     const common = {task, repo, sha, reason, session: lifecycleSession()};
-    if (stage) console.log(JSON.stringify(createWaiver(ledger, {...common, stage, baselineLog}), null, 2));
-    else if (evidence && baselineLog === undefined) console.log(JSON.stringify(createWaiver(ledger, {...common, evidence}), null, 2));
+    if (stage) {
+      const waiver = createWaiver(ledger, {...common, stage, baselineLog});
+      if (!("failure_fingerprint" in waiver)) console.error("No failure fingerprint could be extracted from the official log for stage " + stage +
+        ". This waiver applies only to the current HEAD and freeze. Configure failure_parser for precise baseline matching. See forge instance contract failure_parser");
+      console.log(JSON.stringify(waiver, null, 2));
+    } else if (evidence && baselineLog === undefined) console.log(JSON.stringify(createWaiver(ledger, {...common, evidence}), null, 2));
     else throw Error(usage);
   } else if (verb === "list") {
     const {values} = parseArgs({args: rest, options: {task: {type: "string"}}});

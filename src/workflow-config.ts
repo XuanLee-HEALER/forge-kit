@@ -5,6 +5,7 @@ import { localPath, readRequired, resolveInstance, resolveVerificationForRepo, v
 import { pinnedTreeFiles } from "./ledger/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "./shared/action-program";
+import { failureParserPolicy } from "./failure-parser-policy";
 
 export function installedInstance(root: string) {
   if (!existsSync(join(root, ".workbench/kit-lock.json"))) {
@@ -15,6 +16,14 @@ export function installedInstance(root: string) {
 }
 
 export function verificationPolicy(root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>, environment: VerificationEnvironment, checkout = localPath(root, repo)) {
+  return calculateVerificationPolicy(root, repo, head, config, environment, checkout);
+}
+
+function calculateVerificationPolicy(
+  root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment, checkout: string,
+  bindings?: Map<string, ReturnType<typeof failureParserPolicy>>,
+) {
   root = realpathSync(root);
   const { environment: configuredEnvironment, stages } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
@@ -71,7 +80,26 @@ export function verificationPolicy(root: string, repo: string, head: string, con
       }
       return [relative(root, path), digest];
     });
-    return [id, stage.value, action, files, pinned];
+    const entry = [id, stage.value, action, files, pinned];
+    if (stage.value.failure_parser) {
+      const parser = failureParserPolicy(root, repo, head, config, stage.value.failure_parser, checkout);
+      bindings?.set(id, parser);
+      return [...entry, parser.policy];
+    }
+    return entry;
   });
   return createHash("sha256").update(JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms])).digest("hex");
+}
+
+export function lockedFailureParser(
+  root: string, repo: string, head: string, config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment, stageId: string, selectedDir: string, executionDir: string, expectedPolicySha256: string,
+) {
+  if (!config.stages.get(stageId)?.value.failure_parser) return undefined;
+  const bindings = new Map<string, ReturnType<typeof failureParserPolicy>>();
+  if (calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings) !== expectedPolicySha256)
+    throw Error("Configured failure parser policy changed");
+  const parser = bindings.get(stageId);
+  if (!parser) throw Error("Failure parser is outside the selected verification stages: " + stageId);
+  return parser.execution(executionDir);
 }

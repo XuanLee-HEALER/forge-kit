@@ -79,6 +79,6 @@ owner.on("close", (code, signal) => {
     else reason = outcome?.reason ?? "Verification command returned no status";
   }
   if (reason) process.stderr.write(redactSecrets(reason));
-  else if (comparable && !partialInput && !partialLine) process.stdout.write("forge-verification-boundaries-v1\n");
+  else if (comparable) process.stdout.write("forge-verification-boundaries-v1\n");
   process.exitCode = reason || code === null || code < 0 ? 1 : code;
 });

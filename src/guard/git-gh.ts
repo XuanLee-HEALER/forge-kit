@@ -206,7 +206,9 @@ export function checkGitPushTargets(
         if (!production && !registration) continue;
         const denial = production ? productionTag : registeredTag;
         // Compound commands could change local tag state before Git uses it.
-        if (commands.length !== 1 || !standalonePush(invocation) || !repo || push.remote !== "origin" || targets.refs.length !== 1)
+        if (commands.length !== 1 || !standalonePush(invocation))
+          return "物理保险丝：推送生产标签必须作为独立单条 git push 命令执行，禁止与 &&、;、管道或重定向拼接。";
+        if (!repo || push.remote !== "origin" || targets.refs.length !== 1)
           return denial;
         const fullTag = "refs/tags/" + tag;
         if (registration) {

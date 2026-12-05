@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { printInstanceContracts } from "./instance-contracts";
 import { findWorkbenchRoot } from "./config";
 import { resolveInstance, runInstanceStage } from "./instance";
 import { checkMigration } from "./managed-assets";
@@ -25,6 +26,7 @@ Usage:
   forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]
   forge apply status [--repo <r>] [--json]
   forge instance list [--json]
+  forge instance contract [kind] [--json]
   forge instance show <kind> <id> [--json]
   forge instance show review default --json
     Shows the configured review policy in value, with source pointing to workbench.yaml.
@@ -49,6 +51,10 @@ Usage:
 
   if (cmd === "instance") {
     const [verb, ...args] = rest.filter((a) => a !== "--json");
+    if (verb === "contract") {
+      if (args.length > 1) throw Error("Usage: forge instance contract [kind] [--json]");
+      return printInstanceContracts(args[0], rest.includes("--json"));
+    }
     const root = findWorkbenchRoot();
     checkMigration(root);
     if (verb === "run" && args.length === 1) {
@@ -77,7 +83,7 @@ Usage:
       }
     }
     throw Error(
-      "Expected forge instance list, show <kind> <id>, or run <stage-id>; check IDs with forge instance list",
+      "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract",
     );
   }
   if (cmd === "init") {
@@ -130,6 +136,8 @@ Usage:
         console.log(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`);
       }
       if (res.issues.length === 0) console.log("  All checks passed.");
+      for (const hint of res.extension_hints)
+        console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
       const trust = checkCodexHooksTrust(res.root);
       if (trust.checked && trust.totalCount > 0 && trust.trustedCount < trust.totalCount) {
         console.log(

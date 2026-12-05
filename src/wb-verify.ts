@@ -22,7 +22,7 @@ import { defaultVerificationTimeout, VerificationLog, verificationLogDirectory }
 import { currentVerificationMeta, fullVerificationStatus, type FullVerificationMeta, type VerificationStageResult } from "./verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import { enterVerificationScope } from "./verification-scope";
-import { installedInstance, verificationPolicy } from "./workflow-config";
+import { installedInstance, lockedFailureParser, verificationPolicy } from "./workflow-config";
 
 type Kind = "lint" | "test" | "build" | "hurl";
 
@@ -230,8 +230,8 @@ export function verifyCli(args: string[]) {
       }
       return journal;
     }
-    function finishLog(key: string, failed: boolean, keepSuccess = false, checkout?: string) {
-      const meta = log(key).finish(failed, keepSuccess, checkout);
+    function finishLog(key: string, failed: boolean, keepSuccess = false, evidence?: Parameters<VerificationLog["finish"]>[2]) {
+      const meta = log(key).finish(failed, keepSuccess, evidence);
       logs.delete(key);
       return meta;
     }
@@ -400,7 +400,12 @@ export function verifyCli(args: string[]) {
         });
         const result: StageResult = { kind: "verify", stage: id, action: stage.value.action, command: ["forge", "instance", "run", id],
           options_sha256: createHash("sha256").update(JSON.stringify([action.value, stage.value.options])).digest("hex"),
-          exit_code: code, termination, ...finishLog(phase, code !== 0, false, dir) };
+          exit_code: code, termination, ...finishLog(phase, code !== 0, false, {
+            checkout: dir,
+            bindParser: () => stage.value.failure_parser
+              ? lockedFailureParser(root, snap.repo, snap.head, config, actualEnvironment, id, snap.dir, dir, policyDigest!)
+              : undefined,
+          }) };
         const waiver = code !== 0 && termination === "" &&
           waiverForStage(listWaivers(ledger, {task: snap.task_id}), snap, result, {policy_sha256: policyDigest, environment},
             targetedTestReceipt(ledger, snap, snap.floors.test));

@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
+import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../instance";
 import { sha256File } from "../shared/path";
 import { redactSecrets } from "../shared/redact";
-import { failureSubset, type FailureFingerprint } from "../verification-fingerprint";
+import { failureSubset, validFailureFingerprint, type FailureFingerprint } from "../verification-fingerprint";
 import { recordedFailureFingerprint } from "../verification-log-evidence";
 import { currentVerificationMeta, type FullVerificationMeta, type VerificationStageResult } from "../verification-receipt";
-import { verificationPolicy } from "../workflow-config";
-import { executionSnapshot } from "./execution";
+import { lockedFailureParser, verificationPolicy } from "../workflow-config";
+import { cleanCheckout, executionSnapshot } from "./execution";
 import { resolveTaskCheckout } from "./checkout";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import type { LedgerReader } from "./types";
@@ -193,6 +194,7 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
     }
     const stageId = params.stage;
     if (!selection.stages.includes(stageId)) throw Error("Stage is not configured for " + snap.repo + ": " + stageId);
+    const parser = config.stages.get(stageId)!.value.failure_parser;
     const policies = new Map<string, string>();
     for (const row of evidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
       const payload = JSON.parse(row.payload_json) as { status: string; meta?: FullVerificationMeta };
@@ -204,8 +206,24 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       if (meta.policy_sha256 !== policy || !Array.isArray(meta.stages)) continue;
       const stage = meta.stages.find(stage => stage?.stage === stageId);
       if (payload.status !== "fail" || stage?.termination !== "" || !Number.isInteger(stage?.exit_code) || stage.exit_code === 0) continue;
+      const parserFailure = "Cannot reproduce the failure fingerprint for stage " + stageId +
+        ". Stages with a failure_parser require a matching fingerprint from verification and log replay. " +
+        "Check the parser configuration and sandbox availability. See forge instance contract failure_parser";
+      if (parser && !validFailureFingerprint(stage.failure_fingerprint)) throw Error(parserFailure);
 
-      const fingerprint = recordedFailureFingerprint(ledger.workbenchRoot, snap.task_id, stage);
+      const fingerprint = recordedFailureFingerprint(ledger.workbenchRoot, snap.task_id, stage, checkout => {
+        if (!parser) return;
+        const recordedCheckout = lstatSync(checkout, {throwIfNoEntry: false});
+        const executionDir = recordedCheckout ? checkout : snap.dir;
+        if (executionDir !== snap.dir) {
+          if (!recordedCheckout?.isDirectory()) throw Error("Invalid recorded verification checkout");
+          cleanCheckout(executionDir);
+        }
+        return lockedFailureParser(
+          ledger.workbenchRoot, snap.repo, snap.head, config, environment, stageId, snap.dir, executionDir, policy,
+        );
+      });
+      if (parser && !fingerprint) throw Error(parserFailure);
       return appendWaiver(ledger, snap, {
         stage_id: stageId, policy_sha256: policy, environment, failure_seq: row.seq,
         ...(baselineLogDigest && { baseline_log_sha256: baselineLogDigest }),

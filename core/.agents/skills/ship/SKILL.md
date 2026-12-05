@@ -16,6 +16,8 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 3. 采用精确动作批准时，先用 `forge ledger runbook create` 登记动作。普通发版单可重复传 `--task <id>` 关联多个任务。需在合并后确定标签目标时，登记同仓目标为 main 的 PR 和 `--tag <repo>:<tag>:after-merge`。即使实例未启用快轨，也可按普通批准与回执流程完成。向用户展示仓、远端、资源、版本、内容摘要和适用时效。主会话单独发送 `批准 <rb-id>` 或 `approve <rb-id>` 后方可兑现。若由人工合并，等待远端结果并核对。使用后置标签时，核对合并后的远端 main，用 `git tag <tag> <verified-commit>` 在该提交创建本地标签；若标签已存在，先核实其实际目标。缺少 Git 对象时补齐后重试，范围漂移时按实际范围重新建单并批准。在获批会话独立执行 `git push origin refs/tags/<tag>` 并核对远端标签。
 4. 核验远端 main 包含待交付提交或相应受核验的合并结果，再登记回执。实例另有终点时按已授权的阶段、顺序和版本继续，记录实际外部状态。到达本次终点后执行 `forge ledger close <task-id>`。
 
+主会话可用一条单行消息批量批准同类单号，例如 `批准 <id1> <id2>` 或 `approve <id1>, <id2>`。发版单与豁免单均支持空格、中英文逗号分隔。执行前逐项核对批准结果。
+
 证据豁免仅满足对应的验收项，交付终点仍需实际回执。
 
 ### 生产交付
@@ -26,6 +28,8 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
    - 普通发版单在主会话收到单独的 `批准 <rb-id>` 后执行获批动作，再执行 `forge ledger runbook complete <rb-id>`。
    - 精确快轨按下文取得主会话批准，再执行 `forge ship run --envelope <ft-id>`。执行器核验动作回执并完成发版单。
 4. 读取部署目标的实际状态，核对终点及候选 SHA。有独立观察动作时使用该观察入口。按实例规则登记部署见证；普通生产任务可用 `forge ledger record <task-id> --repo <repo> --branch <branch> --sha <head> --kind prod --status pass --summary <result>`。全部仓的见证齐备后随即执行 `forge ledger close <task-id>`。
+
+5. 遇工具异常等特殊情况，经操作者明确授权改走人工发布后，先实际核验上线结果并登记 `prod/pass` 回执。若常规关账仍受阻，须再取得操作者对强制关账的明确同意，才可执行 `forge ledger close <task-id> --force-incomplete --reason "<原因>"` 归档。
 
 ## 功能线程移交与发布批次
 

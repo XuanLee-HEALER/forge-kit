@@ -4,13 +4,54 @@ import { dirname, join } from "node:path";
 import { historicalKit, releaseCLI } from "./helpers/historical-kit";
 import { record } from "./helpers/v073-evidence";
 import { refusal, success } from "./helpers/v070-lifecycle";
-import { releaseTag, timeout, withRunbook } from "./helpers/v074-runbook";
+import { releaseTag, session, timeout, withRunbook } from "./helpers/v074-runbook";
 import { sandbox } from "./v05-sandbox";
 
 const release = sandbox();
 let candidate: string;
 beforeAll(() => { candidate = releaseCLI(release); }, timeout);
 afterAll(() => release.cleanup());
+
+test("S01/S02 only a standalone, in-scope production tag push is allowed", () => withRunbook(candidate, r => {
+  const pr = r.makePull(10);
+  const id = r.book([pr], "--tag", `service:${releaseTag}:${pr.head}`).runbook_id;
+  const repo = r.service.repo;
+  const push = r.tagCommand();
+  const authorization = /需要当前会话对该标签、仓库和提交的批准/;
+  r.tag(pr.head);
+  expect(r.deny(push)).toMatch(authorization);
+  r.approve(id);
+
+  function allowed() {
+    const result = r.s.hook("PreToolUse", {
+      cwd: repo.dir, session_id: session, tool_name: "Bash", tool_input: {command: push},
+    });
+    expect(result.length).toBeGreaterThan(0);
+    for (const item of result) {
+      expect(item.code, item.text).toBe(0);
+      expect(item.text).not.toMatch(/"permissionDecision"\s*:\s*"deny"/);
+    }
+  }
+
+  allowed();
+  for (const compound of [`${push} && true`, `${push}; true`, `${push} | cat`, `${push} > stdout.log`]) {
+    const reason = r.deny(compound);
+    expect(reason).toMatch(/推送生产标签必须作为独立单条 git push 命令执行/);
+    expect(reason).not.toMatch(authorization);
+  }
+  expect(r.deny(push, repo.dir, "another-session")).toMatch(authorization);
+  repo.git("remote", "add", "other", r.service.bare);
+  expect(r.deny(r.tagCommand(releaseTag, "other"))).toMatch(authorization);
+  const sibling = r.addSibling();
+  sibling.repo.git("fetch", repo.dir, pr.head);
+  r.tag(pr.head, releaseTag, sibling.repo);
+  expect(r.deny(push, sibling.repo.dir)).toMatch(authorization);
+  r.tag(repo.base);
+  expect(r.deny(push)).toMatch(authorization);
+  r.tag(pr.head);
+  allowed();
+  expect(r.beforeRemote()).toBe("");
+}), timeout);
 
 test("R1 a single ordinary approval authorizes both same-repository PRs, SQL and a fixed tag", () => withRunbook(candidate, r => {
   const a = r.makePull(11);

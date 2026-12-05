@@ -340,12 +340,14 @@ function assignOriginals(reader: ObjectReader, scopes: PrScope[], commits: Commi
   const used = new Set(commits.filter(commit => originals.has(commit.oid)).map(commit => commit.oid));
   for (const commit of commits) {
     reader.checkBudget();
-    if (commit.parents.length > 1) reader.cleanMerge(commit);
     if (originals.has(commit.oid)) {
       assigned.set(commit.oid, commit.oid);
       continue;
     }
-    if (commit.parents.length > 1) continue;
+    if (commit.parents.length > 1) {
+      reader.cleanMerge(commit);
+      continue;
+    }
     if (!commit.parents.length) drift("Commit is outside the approved PR ranges");
     const patch = candidatePatches.get(commit.oid);
     const parent = reader.commit(commit.parents[0]);

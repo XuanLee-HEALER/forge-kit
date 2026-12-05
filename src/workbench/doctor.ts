@@ -6,6 +6,7 @@ import { findWorkbenchRoot, isProductionDb, loadDbEnvironments, loadModelsConfig
 import { localPath, readRequired, resolveInstanceSettings, isProjectVerification, missingVerificationStages, resolveVerificationForRepo } from "../instance";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../managed-assets";
+import type { ExtensionKind } from "../instance-contracts";
 import { runtimeWarnings } from "../rt/config";
 import { CORE_SKILLS, checkLocalSkillSource, checkSkillBinding, planSkill, readCoreSkill, skillDocument } from "../skills";
 
@@ -15,10 +16,40 @@ export interface DoctorIssue {
   message: string;
 }
 
+interface ExtensionHint {
+  extension: ExtensionKind;
+  scope: string;
+  why: string;
+  contract_cmd: string;
+}
+
+function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): ExtensionHint[] {
+  const hints: ExtensionHint[] = [];
+  function missing(extension: ExtensionKind, scope: string, why: string) {
+    hints.push({extension, scope, why, contract_cmd: "forge instance contract " + extension});
+  }
+  for (const repo of config.repos) {
+    const { stages } = resolveVerificationForRepo(config, repo);
+    if (!stages.length) missing("verification", repo, "该仓尚未配置验证阶段。");
+    for (const id of stages) {
+      if (!config.stages.get(id)?.value.failure_parser)
+        missing("failure_parser", repo + ":" + id,
+          "主干绿灯可跳过。存在存量失败且需要 bw- 精准匹配时，请让阶段直接输出 forge.failures.v1 或绑定 failure_parser。");
+    }
+    if (!config.review) missing("review", repo, "可按验证深度或改动路径指定必需评审角色。");
+    const absent = (["status", "logs", "metrics", "query"] as const).filter(key => !config.runtime.has(key));
+    if (absent.length) missing("runtime", repo, "尚未接入的只读查询：" + absent.join(", ") + "。");
+    if (!["ship", "review", "triage", "bugfix"].some(id => config.skillSources.has(id)))
+      missing("skill_addenda", repo, "交付、评审与排障技能均未配置项目补充说明。");
+  }
+  return hints;
+}
+
 export function doctorWorkbench(targetDir?: string): {
   ok: boolean;
   root: string;
   issues: DoctorIssue[];
+  extension_hints: ExtensionHint[];
 } {
   let root = resolve(targetDir ?? process.cwd());
   const issues: DoctorIssue[] = [];
@@ -29,6 +60,7 @@ export function doctorWorkbench(targetDir?: string): {
     return {
       root,
       ok: false,
+      extension_hints: [],
       issues: [...issues,
         {
           level: "error",
@@ -42,6 +74,7 @@ export function doctorWorkbench(targetDir?: string): {
 
 function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   // The release launcher remains usable even when an installed entry point has changed.
+  let hints: ExtensionHint[] = [];
   const releaseRepair = "From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(root);
   for (const name of ["forge", "cli.js"]) {
     const path = localPath(root, ".workbench/bin/" + name);
@@ -98,6 +131,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   try {
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
+    hints = extensionHints(effective);
     const isolatedActions = new Set<string>();
     for (const repo of effective.repos) {
       const { environment, stages } = resolveVerificationForRepo(effective, repo);
@@ -138,7 +172,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       check: String(err).includes("ship-policy") ? "ship-policy" : "configuration",
       message: String(err),
     });
-    return { ok: false, root, issues };
+    return { ok: false, root, issues, extension_hints: hints };
   }
   // 2. Codex config / hooks / agents parse + models.toml consistency checks
   for (const tomlRel of [".codex/config.toml", ".workbench/models.toml"]) {
@@ -326,6 +360,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   }
 
   return {
+    extension_hints: hints,
     ok: !issues.some((i) => i.level === "error"),
     root,
     issues,

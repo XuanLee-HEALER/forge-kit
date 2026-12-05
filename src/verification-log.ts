@@ -3,8 +3,9 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, statSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { taskRunDirectory } from "./ledger/task-runs";
+import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
 import { embeddedRedactorSource, redactSecrets } from "./shared/redact";
-import { extractFailureFingerprint, maxFingerprintBytes } from "./verification-fingerprint";
+import { maxFingerprintBytes } from "./verification-fingerprint";
 // @ts-expect-error Bun embeds this module for the child interpreter.
 import supervisor from "./verification-supervisor.ts" with {type: "text"};
 
@@ -107,13 +108,13 @@ export class VerificationLog {
     }
   }
 
-  finish(failed: boolean, keepSuccess = false, checkout?: string) {
+  finish(failed: boolean, keepSuccess = false, evidence?: {checkout: string; bindParser: () => FailureParser | undefined}) {
     const publish = failed || keepSuccess;
     const hash = createHash("sha256");
     let tail = Buffer.alloc(0);
     let bytes = 0;
     const chunks: Buffer[] = [];
-    const collect = failed && checkout !== undefined && this.witnessedFailure;
+    const collect = failed && evidence && this.witnessedFailure;
     this.read(0, chunk => {
       hash.update(chunk);
       if (publish) tail = Buffer.concat([tail, chunk]).subarray(-2048);
@@ -125,9 +126,9 @@ export class VerificationLog {
     const output = [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n");
     const output_sha256 = hash.digest("hex");
     const failure_fingerprint = collect && bytes <= maxFingerprintBytes
-      ? extractFailureFingerprint(Buffer.concat(chunks), checkout) : undefined;
+      ? fingerprintVerificationFailure(Buffer.concat(chunks), evidence.checkout, evidence.bindParser) : undefined;
     const result = { output_sha256, ...(collect && {
-      output_boundary: { version: 1, sha256: output_sha256, checkout },
+      output_boundary: { version: 1, sha256: output_sha256, checkout: evidence.checkout },
     }), ...(failure_fingerprint && { failure_fingerprint }), ...(publish && {
       output_excerpt: output || (failed ? "Verification failed without output" : ""), log_path: this.path + ".log",
     }) };
