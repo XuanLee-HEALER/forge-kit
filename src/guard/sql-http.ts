@@ -50,11 +50,12 @@ function fixedCredentialDestination(
 ) {
   const { prefix, stdin } = call;
   const original = originalShellCall(call);
+  // The classic MySQL client accepts a positional database name rather than a connection URI.
   if (
+    (prefix.bin !== "psql" && prefix.bin !== "usql") ||
     original?.node.cmd?.type !== "CallExpr" ||
     call.functionInvocation ||
     sql.connectionProfile ||
-    sql.alternateTransport ||
     call.inheritedDbSettings.some((setting) => connectionOverrides.test(setting) || /[$`]/.test(setting)) ||
     stdin.unknown ||
     (stdin.pipeline && staticStdin(call) === null) ||
@@ -66,40 +67,37 @@ function fixedCredentialDestination(
 
   // The outer shell expands credentials before an env wrapper changes directory.
   const resolvedCwds = call.cwds.map((cwd) => resolveGitDirFlags(cwd, prefix.dirs, true));
-  const expansionStarts = new Set<number>();
-  const databases: string[] = [];
-  const argvStart = call.words.length - prefix.args.length;
-  const supportedUri = prefix.bin === "psql" ? /^postgres(?:ql)?:\/\// : /^(?:postgres(?:ql)?|mysql):\/\//;
-  for (const { index, value, inline } of sql.databaseArgs) {
-    const word = call.words[argvStart + index];
-    let database = value;
-    if (word?.hasExpansion) {
-      if (inline) return;
-      const uri = migrationCredentialUri(call, workbenchRoot, [...call.cwds, ...resolvedCwds], value, word);
-      if (!uri) return;
-      database = uri;
-      expansionStarts.add(word.start);
-    }
-    if (!supportedUri.test(database) || /[\s#]/.test(database)) return;
-    const uri = URL.parse(database);
-    if (
-      !uri ||
-      (word?.hasExpansion && uri.username !== "credential") ||
-      !migrationUriOptionsAreSafe(database, uri)
-    )
-      return;
-    databases.push(database);
-  }
+  // With an explicit psql dbname, a positional argument can instead supply the username.
+  const namedDatabases = sql.databaseArgs.filter((argument) => !argument.positional);
+  const hasNamedPsqlDatabase = prefix.bin === "psql" && namedDatabases.length > 0;
   if (
-    !expansionStarts.size ||
+    hasNamedPsqlDatabase &&
+    sql.databaseArgs.some(({ positional, value }) => positional && /[:=]/.test(value))
+  )
+    return;
+  const [databaseArg, extraDatabaseArg] = hasNamedPsqlDatabase ? namedDatabases : sql.databaseArgs;
+  if (!databaseArg || extraDatabaseArg || databaseArg.inline) return;
+  const argvStart = call.words.length - prefix.args.length;
+  const word = call.words[argvStart + databaseArg.index];
+  if (
+    !word?.hasExpansion ||
     callWords(original.node.cmd, original.source).some(
-      (word) => word.hasExpansion && !expansionStarts.has(word.start),
+      (other) => other.hasExpansion && other.start !== word.start,
     )
   )
     return;
-  // The classic MySQL client treats its positional argument as a database name.
-  if (prefix.bin === "mysql" && !sql.hostOption) return;
-  return sqlDiagnosticHost({ ...sql, databases }, () => undefined);
+  const database = migrationCredentialUri(
+    call,
+    workbenchRoot,
+    [...call.cwds, ...resolvedCwds],
+    databaseArg.value,
+    word,
+  );
+  const supportedUri = prefix.bin === "psql" ? /^postgres(?:ql)?:\/\// : /^(?:postgres(?:ql)?|mysql):\/\//;
+  if (!database || !supportedUri.test(database) || /[\s#]/.test(database)) return;
+  const uri = URL.parse(database);
+  if (!uri || uri.username !== "credential" || !migrationUriOptionsAreSafe(database, uri)) return;
+  return sqlDiagnosticHost({ ...sql, databases: [database] }, () => undefined);
 }
 
 function productionHost(prodHosts: string[], selectors: string[], settings: string[]) {
