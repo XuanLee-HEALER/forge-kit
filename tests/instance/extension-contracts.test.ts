@@ -9,7 +9,15 @@ import { sandbox, type Sandbox } from "../helpers/sandbox";
 const release = sandbox();
 const timeout = 60_000;
 const configPath = ".workbench/workbench.yaml";
-const kinds = ["verification", "failure_parser", "review", "runtime", "delivery", "skill_addenda"] as const;
+const kinds = [
+  "verification",
+  "failure_parser",
+  "review",
+  "runtime",
+  "delivery",
+  "skill_addenda",
+  "tech_stack",
+] as const;
 const primitives = ["status", "logs", "metrics", "query"] as const;
 let candidate: string;
 beforeAll(() => {
@@ -31,6 +39,7 @@ test(
       runtime: /runtime:.*read_only_guarantee:/s,
       delivery: /stages:.*observe:.*delivery:.*endpoint:/s,
       skill_addenda: /skills:.*(?:append|prepend|override):/s,
+      tech_stack: /tech_stack:.*repos:/s,
     };
     const io = {
       verification: [/FORGE_VERIFY_CHECKOUT/, /FORGE_ACTIVE_STAGE/, /exit 0/i, /timeout/i],
@@ -48,6 +57,16 @@ test(
       runtime: [/FORGE_RT_PRIMITIVE/, /stdout/i, /JSON/i, /maxima/i],
       delivery: [/FORGE_ACTION_ID/, /FORGE_APPROVED_HEADS/, /completed/, /versions/, /timeout/i],
       skill_addenda: [/Markdown/i, /forge sync/, /forge instance show skill/],
+      tech_stack: [
+        /forge instance list --json/,
+        /forge instance show tech_stack\b/,
+        /## Tech Stack Check/,
+        /\bUSE\b/,
+        /N\/A/,
+        /\bDEVIATE\b/,
+        /forge ledger decide\b/,
+        /stack:<repo>:<id>/,
+      ],
     };
     const invariants = {
       verification: [/inputs/, /executable/, /relative to cwd/],
@@ -64,6 +83,7 @@ test(
       runtime: [/observe/, /read-only/, /input locks/],
       delivery: [/inputs/, /relative/, /read-only/, /versions/],
       skill_addenda: [/manifest/, /resources/, /permissions/],
+      tech_stack: [/\bid\b/i, /\bfile\b/i, /(?:\bfreeze\b|冻结)/i],
     };
     for (const kind of kinds) {
       const entry = json[kind];
@@ -90,6 +110,11 @@ test(
         expect(one).toContain(step);
       }
     }
+    expect(parse(json.tech_stack.yaml_example).extensions.tech_stack.repos).toBeObject();
+    expect(json.tech_stack.verify_steps.join("\n")).toMatch(
+      /forge ledger freeze|forge instance show tech_stack/,
+    );
+    expect(call("instance", "contract", "--help").out).toContain("tech_stack");
     const actionPurposes = {
       verification: ["verify"],
       failure_parser: ["parse", "verify"],
@@ -201,7 +226,7 @@ test(
       expect(parsing.map((hint) => hint.scope)).toEqual(["sibling:baseline"]);
       expect(parsing[0].why).toMatch(/主干.*绿灯.*跳过/);
       expect(parsing[0].why).toMatch(/存量失败.*bw-/);
-      for (const kind of ["review", "skill_addenda", "runtime"]) {
+      for (const kind of ["review", "skill_addenda", "runtime", "tech_stack"]) {
         expect(
           hintsFor(initial, kind)
             .map((hint) => hint.scope)
@@ -287,23 +312,25 @@ test(
         "forge instance contract <kind>",
       ])
         expect(draft).toContain(field);
+      expect(draft).toMatch(/可选[^\n]*tech_stack/);
+      expect(draft).toContain("forge instance contract tech_stack");
     });
   },
   timeout,
 );
 
 test(
-  "INV-06/07 the installed ship skill gates forced close and the candidate declares v0.7.9",
+  "INV-06/07 the installed ship skill gates forced close and the candidate declares v0.7.10",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.7.9");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.7.10");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.7.9" },
+        kit: { version: "0.7.10" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.9");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.10");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;

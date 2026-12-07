@@ -53,7 +53,7 @@ guard:
 # Declare verification stages for each repository or use a shared stages list.
 # Delivery defaults to PR merge to main.
 # extensions:
-#   # Optional doctor hints: runtime, review, skill_addenda, failure_parser.
+#   # Optional doctor hints: runtime, review, skill_addenda, failure_parser, tech_stack.
 #   # List each name at most once. Omit optional_skips or use [] to show all hints.
 #   # Configured extensions are still validated when their hints are skipped.
 #   optional_skips: [runtime, skill_addenda, failure_parser]
@@ -74,6 +74,9 @@ guard:
 #     repos:
 #       ".": { stages: [smoke] }  # For a registered root repository
 #       # service: { environment: isolated, stages: [smoke] }
+#   tech_stack:
+#     repos:
+#       ".": [{ id: dates, when: "Select a date", prefer: "Shared date picker" }]
 #   delivery:
 #     endpoint: pr
 #     stages: [ship]

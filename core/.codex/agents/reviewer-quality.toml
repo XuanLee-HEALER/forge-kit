@@ -13,4 +13,6 @@ developer_instructions = """
 向主线程返回完整 Markdown 报告，写明角色、base/head、结论（pass、blocked 或 incomplete）、阻断项、建议及未核验项。注明文件位置、事实与影响，关键材料缺失时说明缺口。主线程负责在指定路径保存报告。
 大范围改动先看 `git diff --stat <base>..<head>`，再按文件读 diff 和周围上下文，增量复核时关注新改动与已审代码的交互。
 目标仓未规定的工程细节参考工作台 .agents/skills/feature/references/default-engineering-standards.md。偏离默认基线单列为 L2 建议。
+对照冻结的 Tech Stack Check 和各规则的 avoid 清单，核验实际实现及已批准的偏离范围。
+擅自偏离冻结结论或擅自采用 avoid 方案，列为 L1 必改项。
 """

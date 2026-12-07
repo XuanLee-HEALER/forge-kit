@@ -17,6 +17,7 @@ async function instanceItems(root: string) {
     c.verification,
     c.delivery,
     ...(c.review ? [c.review] : []),
+    ...c.techStack.values(),
     ...c.actions.values(),
     ...c.stages.values(),
     ...c.skills.values(),
@@ -42,6 +43,7 @@ function registerInstanceCommands(program: Command) {
     .command("contract [kind]")
     .description("Show the extension contracts")
     .option("--json", "Print JSON")
+    .addHelpText("after", "\n  forge instance contract tech_stack --json")
     .action(async (kind: string | undefined, options: { json?: boolean }) => {
       const { printInstanceContracts } = await import("./instance-contracts");
       printInstanceContracts(kind, Boolean(options.json || instance.opts().json));
@@ -70,15 +72,26 @@ function registerInstanceCommands(program: Command) {
       `
   forge instance show review default --json
     Shows the configured review policy in value, with source pointing to workbench.yaml.
-    List omits the review item when extensions.review is absent.`,
+    List omits the review item when extensions.review is absent.
+
+  forge instance show tech_stack <repo> --json
+    Shows the effective technology stack rules for a repository. Use . for the root repository.`,
     )
     .action(async (kind: string, id: string) => {
       const root = await currentWorkbench();
       const items = await instanceItems(root);
       const { instanceInstalledSkill } = await import("./skills");
+      if (kind === "tech_stack") {
+        const { canonicalRepoPath } = await import("./config");
+        id = canonicalRepoPath(root, id);
+      }
       const found =
         items.find((i) => i.kind === kind && i.id === id) ??
         (kind === "skill" ? instanceInstalledSkill(root, id) : undefined);
+      if (!found && kind === "tech_stack")
+        throw new Error(
+          `No tech_stack rules configured for repository "${id}"; see forge instance contract tech_stack`,
+        );
       if (!found) throw new Error(instanceUsage);
       console.log(JSON.stringify(found, null, 2));
     });

@@ -123,7 +123,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.9");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.7.10");
       expect(readFileSync(configPath)).toEqual(configured);
       expect(receipts()).toContainEqual(old);
       const rejected = close();

@@ -50,8 +50,18 @@ export type SpecAmendScope = "requirement" | "invariant" | "tech_spec" | "test_s
 export type LockedTreeEntry = { path: string; mode: string; oid: string };
 export type LockedGitlinks = Record<string, LockedTreeEntry[]>;
 
+export interface TechStackCheck {
+  repo: string;
+  id: string;
+  status: "USE" | "N/A" | "DEVIATE";
+  reason: string;
+  decision_seq: number | null;
+}
+
 export interface SpecFrozenPayload {
   specs_only?: boolean;
+  tech_stack_checks?: TechStackCheck[];
+  tech_stack_scope_outside_sha256?: string;
   spec_dir: string;
   files: Record<string, string>;
   hashes: Record<string, string>;

@@ -129,6 +129,136 @@ export interface ReviewSettings {
   role_triggers?: { role: ReviewRole; globs: string[]; repos?: string[] }[];
 }
 
+export interface TechStackRule {
+  id: string;
+  when: string;
+  prefer: string;
+  avoid?: string[];
+  ref?: string;
+}
+
+interface TechStackSettings {
+  repo: string;
+  rules: TechStackRule[];
+}
+
+function parseInstanceYaml(bytes: Buffer): unknown {
+  const document = parseDocument(bytes.toString(), { logLevel: "silent", prettyErrors: false });
+  if (document.errors.length) throw document.errors[0];
+  return document.toJS();
+}
+
+function decodeTechStackRules(raw: unknown, path: string, seen: Set<string>): TechStackRule[] {
+  if (!Array.isArray(raw)) throw new Error(path + " must be an array of rules");
+  return raw.map((entry, index) => {
+    const field = path + "[" + index + "]";
+    const rule = record(entry, field);
+    known(rule, ["id", "when", "prefer", "avoid", "ref"], field);
+    const id = str(rule.id, field + ".id");
+    if (!instanceId.test(id)) throw new Error(field + ".id must be a valid rule ID");
+    if (seen.has(id)) throw new Error(field + ".id: duplicate rule ID " + id);
+    seen.add(id);
+    return {
+      id,
+      when: str(rule.when, field + ".when"),
+      prefer: str(rule.prefer, field + ".prefer"),
+      ...(Object.hasOwn(rule, "avoid") && { avoid: strings(rule.avoid, field + ".avoid") }),
+      ...(Object.hasOwn(rule, "ref") && { ref: str(rule.ref, field + ".ref") }),
+    };
+  });
+}
+
+function decodeTechStackEntry(root: string, raw: unknown, path: string): TechStackRule[] {
+  const seen = new Set<string>();
+  if (Array.isArray(raw)) return decodeTechStackRules(raw, path, seen);
+  const entry = record(raw, path);
+  known(entry, ["file", "rules"], path);
+  const hasFile = Object.hasOwn(entry, "file");
+  const hasRules = Object.hasOwn(entry, "rules");
+  if (!hasFile && !hasRules) throw new Error(path + " must configure file or rules");
+  const external = hasFile
+    ? loadTechStackFile(root, str(entry.file, path + ".file"), path + ".file", seen)
+    : [];
+  const inline = hasRules ? decodeTechStackRules(entry.rules, path + ".rules", seen) : [];
+  return [...external, ...inline];
+}
+
+function loadTechStackFile(root: string, name: string, field: string, seen: Set<string>) {
+  let file: string;
+  try {
+    file = localPath(root, name);
+  } catch (error) {
+    throw new Error(field + ": " + (error as Error).message);
+  }
+  return load(file, (bytes) => {
+    const raw = parseInstanceYaml(bytes);
+    if (Array.isArray(raw)) return decodeTechStackRules(raw, file, seen);
+    const cfg = record(raw, file);
+    known(cfg, ["rules"], file);
+    return decodeTechStackRules(cfg.rules, file + ".rules", seen);
+  });
+}
+
+function decodeTechStack(
+  root: string,
+  file: string,
+  raw: unknown,
+  registered: string[],
+  mounted?: Set<string>,
+): Map<string, Effective<TechStackSettings>> {
+  const result = new Map<string, Effective<TechStackSettings>>();
+  if (raw === undefined) return result;
+  const path = file + " extensions.tech_stack";
+  const cfg = record(raw, path);
+  known(cfg, ["repos"], path);
+  const reposPath = path + ".repos";
+  const originalKeys = new Map<string, string>();
+  for (const [key, entry] of Object.entries(record(cfg.repos, reposPath))) {
+    const field = reposPath + "." + key;
+    let repo: string;
+    try {
+      repo = canonicalRepoPath(root, key);
+      if (mounted && !mounted.has(repo)) continue;
+      str(key, field);
+      if (!registered.includes(repo)) {
+        relativePath(key);
+        relativePath(repo);
+      }
+    } catch (error) {
+      throw new Error(field + ": " + (error as Error).message);
+    }
+    const original = originalKeys.get(repo);
+    if (original !== undefined)
+      throw new Error(field + " and " + reposPath + "." + original + " refer to the same repository " + repo);
+    originalKeys.set(repo, key);
+    const rules = decodeTechStackEntry(root, entry, field);
+    if (rules.length)
+      result.set(repo, { kind: "tech_stack", id: repo, value: { repo, rules }, source: file });
+  }
+  return result;
+}
+
+function registeredRepoNames(cfg: Record<string, unknown>): string[] {
+  if (!("repos" in cfg)) return [];
+  if (!Array.isArray(cfg.repos) || !cfg.repos.every((repo) => typeof repo === "string"))
+    throw new RuntimeConfigError(".workbench/workbench.yaml repos must be a string list");
+  return cfg.repos;
+}
+
+export function loadTaskTechStack(root: string, repos: string[]): Map<string, Effective<TechStackSettings>> {
+  if (!repos.length) return new Map();
+  const file = localPath(root, ".workbench/workbench.yaml");
+  if (!existsSync(file)) return new Map();
+  return load(file, (bytes) => {
+    const cfg = record(parseInstanceYaml(bytes), "workbench");
+    const ext = record(cfg.extensions === undefined ? {} : cfg.extensions, file + " extensions");
+    if (ext.tech_stack === undefined) return new Map();
+    const registered = registeredRepoNames(cfg).map((repo) => canonicalRepoPath(root, repo));
+    const mounted = new Set(repos.map((repo) => canonicalRepoPath(root, repo)));
+    return decodeTechStack(root, file, ext.tech_stack, registered, mounted);
+  });
+}
+
 function decodeReviewSettings(root: string, raw: unknown, path: string): ReviewSettings {
   const settings = record(raw, path);
   known(settings, ["required_roles", "role_triggers"], path);
@@ -204,12 +334,7 @@ function readInstanceConfig(root: string) {
   let cfg: Record<string, unknown>;
   try {
     file = localPath(root, ".workbench/workbench.yaml");
-    const document = parseDocument(readRequired(file).toString(), {
-      logLevel: "silent",
-      prettyErrors: false,
-    });
-    if (document.errors.length) throw document.errors[0];
-    cfg = record(document.toJS(), "workbench");
+    cfg = record(parseInstanceYaml(readRequired(file)), "workbench");
   } catch {
     throw new RuntimeConfigError(
       "Cannot load .workbench/workbench.yaml. Use a readable local file with a valid YAML mapping",
@@ -218,19 +343,28 @@ function readInstanceConfig(root: string) {
   if ("name" in cfg) str(cfg.name, file + " name");
   if ("git_org" in cfg && typeof cfg.git_org !== "string")
     throw new Error(file + " git_org must be a string");
-  if ("repos" in cfg && (!Array.isArray(cfg.repos) || !cfg.repos.every((repo) => typeof repo === "string")))
-    throw new RuntimeConfigError(".workbench/workbench.yaml repos must be a string list");
+  const repos = registeredRepoNames(cfg);
   const loc = `${file} extensions`;
   const ext = record(cfg.extensions === undefined ? {} : cfg.extensions, loc);
   known(
     ext,
-    ["actions", "stages", "verification", "delivery", "review", "skills", "runtime", "optional_skips"],
+    [
+      "actions",
+      "stages",
+      "verification",
+      "delivery",
+      "review",
+      "skills",
+      "runtime",
+      "tech_stack",
+      "optional_skips",
+    ],
     loc,
   );
   function section(name: string) {
     return record(ext[name] === undefined ? {} : ext[name], loc + "." + name);
   }
-  return { file, cfg, ext, loc, section };
+  return { file, repos, ext, loc, section };
 }
 
 function decodeAction(root: string, repos: string[], value: unknown, path: string): Action {
@@ -332,8 +466,7 @@ function resolveRuntimeBindings(
 
 export function resolveRuntimeInstance(root: string) {
   try {
-    const { cfg, ext } = readInstanceConfig(root);
-    const repos = (cfg.repos as string[] | undefined) ?? [];
+    const { repos, ext } = readInstanceConfig(root);
     return { repos, runtime: resolveRuntimeBindings(root, repos, ext) };
   } catch (error) {
     if (error instanceof RuntimeConfigError) throw error;
@@ -347,7 +480,7 @@ export function resolveInstanceSettings(root: string) {
   const { file, ext, loc, section } = readInstanceConfig(root);
   const optionalSkips = new Set<string>();
   if (ext.optional_skips !== undefined) {
-    const allowed = ["runtime", "review", "skill_addenda", "failure_parser"];
+    const allowed = ["runtime", "review", "skill_addenda", "failure_parser", "tech_stack"];
     if (!Array.isArray(ext.optional_skips)) throw new Error(loc + ".optional_skips must be an array");
     for (const [index, name] of ext.optional_skips.entries()) {
       const field = loc + ".optional_skips[" + index + "]";
@@ -377,6 +510,7 @@ export function resolveInstanceSettings(root: string) {
       );
     }
   });
+  const techStack = decodeTechStack(root, file, ext.tech_stack, repos);
   function values<T>(name: string, decode: (v: unknown, id: string) => T) {
     const map = new Map<string, Effective<T>>();
     for (const [id, v] of Object.entries(section(name))) {
@@ -566,6 +700,7 @@ export function resolveInstanceSettings(root: string) {
     delivery,
     repos,
     runtime,
+    techStack,
     ...(review && { review }),
   };
 }

@@ -81,6 +81,32 @@ export function getTaskEvents(db: Database, task_id: string): EventRecord[] {
   return db.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq ASC").all(task_id) as EventRecord[];
 }
 
+export function getActiveDecisions(db: Database, task_id: string) {
+  const rows = db
+    .query<Pick<EventRecord, "seq" | "event_type" | "payload_json">, [string]>(
+      `SELECT seq, event_type, payload_json FROM events
+       WHERE task_id = ? AND event_type IN ('DECISION_LOCKED','DECISION_SUPERSEDED','DECISION_RECORDED')
+       ORDER BY seq ASC`,
+    )
+    .all(task_id);
+  const superseded = new Set<number>();
+  const decisions: Array<{ seq: number; event_type: string; key: unknown; summary: unknown }> = [];
+  for (const { seq, event_type, payload_json } of rows) {
+    try {
+      const payload = JSON.parse(payload_json) as {
+        key?: unknown;
+        summary?: unknown;
+        supersedes_seq?: unknown;
+      };
+      if (typeof payload.supersedes_seq === "number") superseded.add(payload.supersedes_seq);
+      decisions.push({ seq, event_type, key: payload.key, summary: payload.summary });
+    } catch {
+      // Ignore malformed payloads.
+    }
+  }
+  return decisions.filter((decision) => !superseded.has(decision.seq));
+}
+
 export function listOpenTasks(db: Database): TaskRecord[] {
   return db.query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY updated_at DESC").all() as TaskRecord[];
 }
@@ -169,35 +195,8 @@ export function formatCompactContext(ledger: TaskReader, maxTasks = 8): string {
         ? ` | blockers: ${openBlockers.map((b) => `${b.blocker_id}(${b.summary.slice(0, 40)})`).join(", ")}`
         : "";
 
-    // Filter out superseded decisions so only active effective decisions appear
-    const decRows = ledger.db
-      .query(
-        `SELECT seq, payload_json FROM events
-         WHERE task_id = ? AND event_type IN ('DECISION_LOCKED','DECISION_SUPERSEDED')
-         ORDER BY seq ASC`,
-      )
-      .all(t.task_id) as Array<{ seq: number; payload_json: string }>;
-    const supersededSeqs = new Set<number>();
-    const parsedDecs: Array<{ seq: number; key: string; summary: string }> = [];
-    for (const row of decRows) {
-      try {
-        const p = JSON.parse(row.payload_json) as {
-          key?: string;
-          summary?: string;
-          supersedes_seq?: number | null;
-        };
-        if (typeof p.supersedes_seq === "number") {
-          supersededSeqs.add(p.supersedes_seq);
-        }
-        if (p.key && p.summary) {
-          parsedDecs.push({ seq: row.seq, key: p.key, summary: p.summary });
-        }
-      } catch {
-        // Ignore
-      }
-    }
-    const activeDecs = parsedDecs
-      .filter((d) => !supersededSeqs.has(d.seq))
+    const activeDecs = getActiveDecisions(ledger.db, t.task_id)
+      .filter((d) => d.key && d.summary)
       .slice(-2)
       .map((d) => `${d.key}=${d.summary}`)
       .join("; ");

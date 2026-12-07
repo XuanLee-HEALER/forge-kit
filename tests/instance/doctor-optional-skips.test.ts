@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { bootstrap, sandbox } from "../helpers/sandbox";
+import { releaseCLI } from "../helpers/historical-kit";
+import { sandbox } from "../helpers/sandbox";
 
 type Report = {
   ok: boolean;
@@ -14,7 +15,7 @@ type Report = {
 test("doctor suppresses only expressly skipped optional hints across all repository and stage scopes", () => {
   const s = sandbox();
   try {
-    s.ok([bootstrap, "init", s.work]);
+    s.ok([releaseCLI(s), "init", s.work]);
     const configPath = ".workbench/workbench.yaml";
     const config = parse(s.read(configPath));
     config.repos = ["library", "application", "unconfigured"];
@@ -32,6 +33,11 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
         repos: { library: { stages: ["check", "build"] }, application: { stages: ["check"] } },
       },
       runtime: { status: { action: "observe", read_only_guarantee: "unverified" } },
+      tech_stack: {
+        repos: {
+          library: [{ id: "table", when: "Display records", prefer: "Shared table component" }],
+        },
+      },
     };
     function save(optionalSkips?: unknown) {
       s.privateFile(
@@ -54,7 +60,7 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
       return report;
     }
     const human = () => s.ok([s.forge, "doctor", "."]).trimEnd().split("\n");
-    const optional = ["runtime", "skill_addenda", "failure_parser", "review"];
+    const optional = ["runtime", "skill_addenda", "failure_parser", "review", "tech_stack"];
     save();
     const baseline = doctor();
     const baselineText = human();
@@ -69,6 +75,9 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
         .filter((hint) => hint.extension === "failure_parser")
         .map((hint) => hint.scope),
     ).toEqual(["library:check", "library:build", "application:check"]);
+    const stackHints = baseline.extension_hints.filter((hint) => hint.extension === "tech_stack");
+    expect(stackHints.map((hint) => hint.scope).sort()).toEqual(["application", "unconfigured"]);
+    for (const hint of stackHints) expect(hint.contract_cmd).toBe("forge instance contract tech_stack");
     for (const extension of optional) {
       expect(baseline.extension_hints.some((hint) => hint.extension === extension)).toBe(true);
       expect(baselineText.some((line) => line.includes(`forge instance contract ${extension}`))).toBe(true);
@@ -88,6 +97,24 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
     });
     const runtime = JSON.parse(s.ok([s.forge, "rt", "status", "--env", "fixture", "--json"]));
     expect(runtime).toMatchObject({ ok: true, data: { status: "ok" } });
+    const stack = JSON.parse(s.ok([s.forge, "instance", "show", "tech_stack", "library", "--json"]));
+    expect(stack).toMatchObject({
+      kind: "tech_stack",
+      id: "library",
+      value: { repo: "library", rules: extensions.tech_stack.repos.library },
+    });
+
+    extensions.tech_stack.repos.library[0].prefer = " ";
+    save(optional);
+    expect(doctor(1).issues).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        check: "configuration",
+        message: expect.stringMatching(/tech_stack.*prefer/),
+      }),
+    );
+    extensions.tech_stack.repos.library[0].prefer = "Shared table component";
+    save(optional);
 
     const agents = join(s.work, "AGENTS.md");
     renameSync(agents, agents + ".fixture");

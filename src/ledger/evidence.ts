@@ -7,6 +7,7 @@ import {
   type ReleaseLedger,
 } from "./release-inspection";
 import { appendEventInTx, withImmediateTx } from "./transactions";
+import { isTechStackDecisionKey } from "./tech-stack";
 import {
   isRolloutEndpoint,
   normalizeReviewRole,
@@ -34,7 +35,11 @@ export function recordDecision(ledger: LedgerReader, params: RecordDecisionParam
     if (task.status !== "OPEN") {
       throw new Error(`Cannot record decision on ${task.status} task`);
     }
-    const event_type = params.supersedes_seq !== undefined ? "DECISION_SUPERSEDED" : "DECISION_LOCKED";
+    const event_type = isTechStackDecisionKey(ledger.workbenchRoot, params.key)
+      ? "DECISION_RECORDED"
+      : params.supersedes_seq !== undefined
+        ? "DECISION_SUPERSEDED"
+        : "DECISION_LOCKED";
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type,

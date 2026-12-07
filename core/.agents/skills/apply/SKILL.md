@@ -33,6 +33,9 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
 
    实例配置草案还需列出可选扩展点供操作者勾选：`failure_parser`（存量失败的精准匹配）、`review`（评审角色）、`runtime`（运行时只读查询）、`skill_addenda`（项目流程补充）。用 `forge instance contract <kind>` 查看字段和验收方式。
 
+   可选的 `tech_stack` 按仓列出已有技术栈与组件选型惯例，交由操作者确认。
+   用 `forge instance contract tech_stack` 核对规则字段、外部文件形式与规格冻结要求。
+
    在同一份草案中列出 `extensions.actions` 的实际命令和 `cwd`、`extensions.stages` 的阶段绑定，以及各目标仓 `extensions.verification.repos.<repo>.stages` 的执行顺序。已登记的根仓用 `"."`。多个仓确实共用同一序列时，可用 `extensions.verification.stages` 提供继承值。按仓核对命令及依赖来源，并从项目声明的入口选择阶段。
 
 7. 等操作者删改、合并或暂缓。确认后写入薄仓卡和选定的 1~3 张领域卡，仅应用获准的配置项。暂缓时保留预览。

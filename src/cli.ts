@@ -56,6 +56,8 @@ function createProgram() {
   forge instance list [--json]
   forge instance contract [kind] [--json]
   forge instance show <kind> <id> [--json]
+  forge instance contract tech_stack --json
+  forge instance show tech_stack <repo> --json
   forge instance show review default --json
     Shows the configured review policy in value, with source pointing to workbench.yaml.
     List omits the review item when extensions.review is absent.

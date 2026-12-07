@@ -100,6 +100,37 @@ const contracts = {
       "forge instance show skill ship --json",
     ],
   },
+  tech_stack: {
+    yaml_example: `extensions:
+  tech_stack:
+    repos:
+      ".":
+        - id: date-picker
+          when: "Selecting dates"
+          prefer: "Shared date picker"
+          avoid: ["Custom calendar"]
+          ref: "docs/components.md"
+      # Alternative: file, rules, or both. File rules precede inline rules.
+      # library: {file: .workbench/conventions/library.yaml, rules: []}`,
+    io_protocol: `Query with forge instance list --json or forge instance show tech_stack <repo> --json.
+Each configured item has kind tech_stack, canonical repo id, value {repo, rules}, and source pointing to workbench.yaml. An unconfigured repo is omitted from list and show exits 1.
+In tech-spec.md (full) or scope.md (targeted), add ## Tech Stack Check or ## 技术选型核对. Write one list item or table row per rule:
+- ./date-picker: USE — Uses the shared component
+| ./date-picker | N/A | No date inputs |
+USE adopts prefer. N/A explains why the scenario does not apply. DEVIATE names an approved alternative. Status is case-insensitive and a reason is required.
+A bare id is valid only when unique among attached repos. Use <repo>/<id> across repos with duplicate IDs.
+For DEVIATE, explain why prefer cannot meet the requirement and obtain operator agreement. Before freezing, run forge ledger decide <task-id> --key stack:<repo>:<id> --summary "<reason and approved alternative>".`,
+    invariants: `Rules require id (ASCII letter or digit first, then letters, digits, _ or -), nonempty when and prefer. Optional avoid lists one or more nonempty alternatives to avoid. Optional ref names a reference.
+An external file is a readable workbench-relative YAML array or {rules: [...]}, with no symlinks or parent traversal. IDs are unique per canonical repo across file and inline rules.
+Freeze checks only attached repositories. An incomplete, duplicate, ambiguous or invalid declaration or missing decision exits 1. Fix the specification or record the approved decision and retry.
+SPEC_FROZEN stores tech_stack_checks with repo, id, status, reason and decision_seq (null for USE and N/A). Tasks without applicable rules retain the existing freeze behavior. optional_skips: [tech_stack] suppresses doctor hints only.`,
+    verify_steps: [
+      "forge doctor .",
+      "forge instance show tech_stack . --json",
+      "forge ledger freeze <task-id>",
+      "Inspect SPEC_FROZEN in forge ledger status --task <task-id> --json and match each deviation to its decision_seq.",
+    ],
+  },
 };
 
 export type ExtensionKind = keyof typeof contracts;

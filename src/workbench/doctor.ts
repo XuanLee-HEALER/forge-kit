@@ -81,6 +81,7 @@ function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): Ext
     if (absent.length) missing("runtime", repo, "尚未接入的只读查询：" + absent.join(", ") + "。");
     if (!["ship", "review", "triage", "bugfix"].some((id) => config.skillSources.has(id)))
       missing("skill_addenda", repo, "交付、评审与排障技能均未配置项目补充说明。");
+    if (!config.techStack.has(repo)) missing("tech_stack", repo, "可为该仓配置技术栈选型规则。");
   }
   return hints;
 }

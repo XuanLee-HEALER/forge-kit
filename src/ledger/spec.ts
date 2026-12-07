@@ -1,6 +1,8 @@
 import { usesV05 } from "./types";
 import { canonicalRepoPath } from "../config";
+import { loadTaskTechStack } from "../instance";
 import { scanLockedTests } from "./locked-tests";
+import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import {
   type EventRecord,
@@ -11,6 +13,7 @@ import {
   type SpecFrozenPayload,
   type TaskSpecState,
 } from "./types";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { matchesGlob, sha256File } from "../shared/path";
@@ -119,6 +122,8 @@ export function freezeSpec(
     }
     const files: Record<string, string> = {};
     const hashes: Record<string, string> = {};
+    const stackDocument = lightweight ? "scope" : "tech_spec";
+    let stackBytes = Buffer.alloc(0);
     for (const [key, fname] of Object.entries(fileNames)) {
       files[key] = relDir + "/" + fname;
       const absFile = join(realDir, fname);
@@ -133,18 +138,32 @@ export function freezeSpec(
       if (!relToSpecDir || relToSpecDir.startsWith("..") || isAbsolute(relToSpecDir)) {
         throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`);
       }
-      const rawText = readFileSync(realFile, "utf8");
-      if (!rawText.trim()) {
+      const bytes = readFileSync(realFile);
+      if (!bytes.toString("utf8").trim()) {
         throw new Error(`Spec document is empty: ${files[key]}`);
       }
-      const digest = sha256File(realFile);
-      if (!digest) {
-        throw new Error(`Failed to hash spec document: ${files[key]}`);
-      }
-      hashes[key] = digest;
+      hashes[key] = createHash("sha256").update(bytes).digest("hex");
+      if (key === stackDocument) stackBytes = bytes;
     }
 
     const prevSpec = previous;
+    const activeRepos = new Set(ledger.getTaskRepos(params.task_id).map((r) => r.repo));
+    const ruleSets = loadTaskTechStack(ledger.workbenchRoot, [...activeRepos]);
+    const rules = [...ruleSets.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .flatMap(([repo, settings]) => settings.value.rules.map((rule) => ({ ...rule, repo })));
+    const prior =
+      prevSpec.freeze_seq === null
+        ? null
+        : ledger.db
+            .query<{ payload_json: string }, [string, number]>(
+              "SELECT payload_json FROM events WHERE task_id = ? AND seq = ?",
+            )
+            .get(params.task_id, prevSpec.freeze_seq);
+    const priorFrozen = prior ? readFrozenPayload(ledger.workbenchRoot, prior.payload_json) : null;
+    const stackSection = rules.length
+      ? readTechStackSection(ledger.workbenchRoot, stackBytes, files[stackDocument], rules)
+      : null;
     const lockedGlobs =
       params.locked_test_globs !== undefined
         ? [...new Set(params.locked_test_globs.map((g) => g.trim()).filter(Boolean))]
@@ -187,7 +206,17 @@ export function freezeSpec(
       }
       const unauthorizedDocs: string[] = [];
       const scopeDoc = lightweight ? "scope" : "ssot";
-      if (!allowSsot && prevSpec.hashes && hashes[scopeDoc] !== prevSpec.hashes[scopeDoc]) {
+      const allowScopeTechEdit =
+        lightweight &&
+        scopes.has("tech_spec") &&
+        stackSection !== null &&
+        stackSection.outsideSha256 === priorFrozen?.tech_stack_scope_outside_sha256;
+      if (
+        !allowSsot &&
+        !allowScopeTechEdit &&
+        prevSpec.hashes &&
+        hashes[scopeDoc] !== prevSpec.hashes[scopeDoc]
+      ) {
         unauthorizedDocs.push(files[scopeDoc]);
       }
       if (!allowTech && prevSpec.hashes && hashes.tech_spec !== prevSpec.hashes.tech_spec) {
@@ -224,14 +253,12 @@ export function freezeSpec(
     const testsUnlocked = prevSpec.amend_scopes.some(
       (scope) => scope === "test_spec" || scope === "invariant",
     );
+    const techStackChecks = stackSection
+      ? resolveTechStackChecks(ledger, params.task_id, stackSection.declarations)
+      : null;
     const snapshot = scanLockedTests(ledger, params.task_id, lockedGlobs, { amendedSnapshot: testsUnlocked });
-    const activeRepos = new Set(ledger.getTaskRepos(params.task_id).map((r) => r.repo));
-    if (prevSpec.freeze_seq !== null) {
-      const row = ledger.db
-        .query("SELECT payload_json FROM events WHERE task_id = ? AND seq = ?")
-        .get(params.task_id, prevSpec.freeze_seq) as { payload_json: string };
-      const prior = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
-      for (const [key, hash] of Object.entries(prior.locked_test_files ?? {})) {
+    if (priorFrozen) {
+      for (const [key, hash] of Object.entries(priorFrozen.locked_test_files ?? {})) {
         const slash = key.indexOf("/");
         if (
           activeRepos.has(key.slice(0, slash)) ||
@@ -240,16 +267,16 @@ export function freezeSpec(
           continue;
         snapshot.files[key] = hash;
         for (const [target, source] of [
-          [snapshot.blobs, prior.locked_test_blobs],
-          [snapshot.modes, prior.locked_test_modes],
-          [snapshot.tracked, prior.tracked_locked_tests],
+          [snapshot.blobs, priorFrozen.locked_test_blobs],
+          [snapshot.modes, priorFrozen.locked_test_modes],
+          [snapshot.tracked, priorFrozen.tracked_locked_tests],
         ] as const) {
           if (source?.[key] !== undefined) target[key] = source[key];
         }
       }
-      for (const [repo, refs] of Object.entries(prior.locked_test_revisions ?? {}))
+      for (const [repo, refs] of Object.entries(priorFrozen.locked_test_revisions ?? {}))
         if (!activeRepos.has(repo)) snapshot.revisions[repo] = refs;
-      for (const [key, entries] of Object.entries(prior.locked_gitlinks ?? {})) {
+      for (const [key, entries] of Object.entries(priorFrozen.locked_gitlinks ?? {})) {
         if (!activeRepos.has(JSON.parse(key)[0])) snapshot.gitlinks[key] = entries;
       }
     }
@@ -282,6 +309,8 @@ export function freezeSpec(
     }
     const payload: SpecFrozenPayload = {
       ...(specsOnly && { specs_only: true }),
+      ...(techStackChecks && { tech_stack_checks: techStackChecks }),
+      ...(lightweight && stackSection && { tech_stack_scope_outside_sha256: stackSection.outsideSha256 }),
       spec_dir: relDir,
       files,
       hashes,
