@@ -1,9 +1,10 @@
 import { normalizeDbHosts } from "../config";
 import { RedirOperator as Redir } from "sh-syntax/sync";
-import { migrationCredentialUri, migrationMatches } from "../db-migration";
+import { migrationCredentialUri, migrationMatches, migrationUriOptionsAreSafe } from "../db-migration";
 import { resolveGitDirFlags } from "../shared/git-cmd";
-import { inspectShell, type ShellInvocation } from "../shared/shell-ast";
+import { inspectShell, originalShellCall, staticStdin, type ShellInvocation } from "../shared/shell-ast";
 import { redactSecrets } from "../shared/redact";
+import { callWords } from "../shared/shell-words";
 import { classifySql } from "../shared/sql";
 import { sqlClientInput, sqlDiagnosticHost } from "../shared/sql-client";
 import { type ApprovedRunbookEntry } from "./runbook-state";
@@ -39,6 +40,67 @@ function httpWrite(call: ShellInvocation): boolean {
 
 const inputFileOps: ReadonlySet<number> = new Set([Redir.RdrIn, Redir.RdrInOut, Redir.DplIn]);
 const unknownTarget = "物理保险丝：无法确定 prod 数据库写入目标与输入。";
+const connectionOverrides =
+  /^(?:PGHOSTADDR|PGSERVICE|PGSERVICEFILE|PSQLRC|USQLRC|MYSQL_HOME|MYSQL_GROUP_SUFFIX|MYSQL_TEST_LOGIN_FILE)=/;
+
+function fixedCredentialDestination(
+  call: ShellInvocation,
+  sql: NonNullable<ReturnType<typeof sqlClientInput>>,
+  workbenchRoot: string,
+) {
+  const { prefix, stdin } = call;
+  const original = originalShellCall(call);
+  if (
+    original?.node.cmd?.type !== "CallExpr" ||
+    call.functionInvocation ||
+    sql.connectionProfile ||
+    sql.alternateTransport ||
+    call.inheritedDbSettings.some((setting) => connectionOverrides.test(setting) || /[$`]/.test(setting)) ||
+    stdin.unknown ||
+    (stdin.pipeline && staticStdin(call) === null) ||
+    [...call.redirs, stdin.redirect].some(
+      (redir) => redir?.target?.hasExpansion || redir?.heredoc?.hasExpansion,
+    )
+  )
+    return;
+
+  // The outer shell expands credentials before an env wrapper changes directory.
+  const resolvedCwds = call.cwds.map((cwd) => resolveGitDirFlags(cwd, prefix.dirs, true));
+  const expansionStarts = new Set<number>();
+  const databases: string[] = [];
+  const argvStart = call.words.length - prefix.args.length;
+  const supportedUri = prefix.bin === "psql" ? /^postgres(?:ql)?:\/\// : /^(?:postgres(?:ql)?|mysql):\/\//;
+  for (const { index, value, inline } of sql.databaseArgs) {
+    const word = call.words[argvStart + index];
+    let database = value;
+    if (word?.hasExpansion) {
+      if (inline) return;
+      const uri = migrationCredentialUri(call, workbenchRoot, [...call.cwds, ...resolvedCwds], value, word);
+      if (!uri) return;
+      database = uri;
+      expansionStarts.add(word.start);
+    }
+    if (!supportedUri.test(database) || /[\s#]/.test(database)) return;
+    const uri = URL.parse(database);
+    if (
+      !uri ||
+      (word?.hasExpansion && uri.username !== "credential") ||
+      !migrationUriOptionsAreSafe(database, uri)
+    )
+      return;
+    databases.push(database);
+  }
+  if (
+    !expansionStarts.size ||
+    callWords(original.node.cmd, original.source).some(
+      (word) => word.hasExpansion && !expansionStarts.has(word.start),
+    )
+  )
+    return;
+  // The classic MySQL client treats its positional argument as a database name.
+  if (prefix.bin === "mysql" && !sql.hostOption) return;
+  return sqlDiagnosticHost({ ...sql, databases }, () => undefined);
+}
 
 function productionHost(prodHosts: string[], selectors: string[], settings: string[]) {
   const literal = selectors
@@ -124,7 +186,12 @@ export function checkProdDb(
     const selectors = fileInput && !sql.explicitHost ? words.map((word) => word.value) : sql.connections;
     const host = productionHost(hosts, selectors, sql.effectiveSettings);
     if (!host) {
-      if (sql.unknownConnection || sql.dynamic) return unknownTarget;
+      if (sql.unknownConnection) return unknownTarget;
+      if (sql.dynamic) {
+        const exact = fixedCredentialDestination(call, sql, workbenchRoot);
+        if (!exact || normalizeDbHosts(exact).some((candidate) => hosts.includes(candidate)))
+          return unknownTarget;
+      }
       continue;
     }
     const destination = "物理保险丝：连接 prod 数据库 (" + redactSecrets(host) + ") 且";

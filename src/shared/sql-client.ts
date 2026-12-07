@@ -181,11 +181,12 @@ export function sqlClientInput(call: ShellInvocation) {
   const queries: string[] = [],
     files: string[] = [],
     connections: string[] = [],
-    databases: string[] = [];
+    databaseArgs: { value: string; index: number; inline: boolean }[] = [];
   let hostOption: string | undefined;
   let batch = false,
     literalHost = false,
     connectionProfile = false,
+    alternateTransport = false,
     opaque = false,
     unsafe = ambiguous,
     list = false;
@@ -223,9 +224,15 @@ export function sqlClientInput(call: ShellInvocation) {
       hostOption = value;
       literalHost ||= literalHosts(value).length > 0;
     }
-    if (name === "dbname") databases.push(value);
+    if (name === "dbname")
+      databaseArgs.push({
+        value,
+        index: token.index + (token.inlineValue ? 0 : 1),
+        inline: !!token.inlineValue,
+      });
     if (name === "host" || name === "dbname" || external) connections.push(value);
     connectionProfile ||= external;
+    alternateTransport ||= mysql && (name === "socket" || (name === "protocol" && !/^tcp$/i.test(value)));
     opaque ||= external;
     if (!payload) continue;
     batch ||= !!(payload.execute || payload.script);
@@ -236,7 +243,8 @@ export function sqlClientInput(call: ShellInvocation) {
     first &&
     (meta || sqlite || (mysql && /^mysql:/i.test(first)) || (clickhouse && /^clickhouse:/i.test(first)))
   ) {
-    if (!sqlite) databases.push(first);
+    const positional = tokens.find((token) => token.kind === "positional");
+    if (!sqlite && positional) databaseArgs.push({ value: first, index: positional.index, inline: false });
     connections.push(positionals.shift()!);
   }
   if ((sqlite || clickhouse) && positionals.length) {
@@ -280,7 +288,9 @@ export function sqlClientInput(call: ShellInvocation) {
     dynamic,
     classification,
     hostOption,
-    databases,
+    databases: databaseArgs.map(({ value }) => value),
+    databaseArgs,
+    alternateTransport,
     connectionProfile: connectionProfile || inheritedProfile,
     database: sqlite ? sqlitePath(first) : undefined,
     sqliteTargets: sqlite && !classification.readOnly ? sqliteTargets(queries) : [],

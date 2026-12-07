@@ -1,6 +1,6 @@
 import { RedirOperator as Redir, type CmdSubst, type Stmt, type Word } from "sh-syntax/sync";
 import { originalShellCall, type ShellInvocation } from "./shared/shell-ast";
-import { shellWord, type ShellSource } from "./shared/shell-words";
+import { shellWord, type ShellSource, type ShellWord } from "./shared/shell-words";
 import { normalizeDbHosts } from "./config";
 import { canonicalizeOsPath, sha256File } from "./shared/path";
 
@@ -86,11 +86,13 @@ export function migrationCredentialUri(
   root: string,
   cwds: (string | null)[],
   database: string,
+  word?: ShellWord,
 ) {
   const original = originalShellCall(call);
   if (original?.node.cmd?.type !== "CallExpr" || !cwds.length) return;
   const { source } = original;
   for (const arg of original.node.cmd.args) {
+    if (word && (arg.start !== word.start || arg.end !== word.end)) continue;
     if (shellWord(arg, source).value !== database) continue;
     const credentials: CmdSubst[] = [];
     const uri = migrationWord(arg, source, credentials);
@@ -105,6 +107,25 @@ export function migrationCredentialUri(
     )
       return uri;
   }
+}
+
+export function migrationUriOptionsAreSafe(database: string, uri: URL): boolean {
+  const validConnectTimeout = /^[1-9]\d{0,3}$/;
+  if (uri.searchParams.has("connect_timeout")) {
+    // URL removes tabs and trailing whitespace. Validate the original query too.
+    const rawQuery = database.slice(database.indexOf("?")).split("#", 1)[0];
+    const rawTimeouts = new URLSearchParams(rawQuery).getAll("connect_timeout");
+    if (
+      rawTimeouts.length !== uri.searchParams.getAll("connect_timeout").length ||
+      rawTimeouts.some((value) => !validConnectTimeout.test(value))
+    )
+      return false;
+  }
+  for (const [key, value] of uri.searchParams) {
+    if (key === "connect_timeout" && validConnectTimeout.test(value)) continue;
+    if (key !== "sslmode" && key !== "application_name") return false;
+  }
+  return true;
 }
 
 // An approved migration binds one literal file and one destination to a pin.
@@ -207,22 +228,7 @@ export function migrationMatches(
   if (database && /^(postgres(?:ql)?|mysql):\/\//i.test(database) && bin !== "mysql") {
     try {
       const uri = new URL(database);
-      if (!uri.hostname) return false;
-      const validConnectTimeout = /^[1-9]\d{0,3}$/;
-      if (uri.searchParams.has("connect_timeout")) {
-        // URL removes tabs and trailing whitespace. Validate the original query too.
-        const rawQuery = database.slice(database.indexOf("?")).split("#", 1)[0];
-        const rawTimeouts = new URLSearchParams(rawQuery).getAll("connect_timeout");
-        if (
-          rawTimeouts.length !== uri.searchParams.getAll("connect_timeout").length ||
-          rawTimeouts.some((value) => !validConnectTimeout.test(value))
-        )
-          return false;
-      }
-      for (const [key, value] of uri.searchParams) {
-        if (key === "connect_timeout" && validConnectTimeout.test(value)) continue;
-        if (key !== "sslmode" && key !== "application_name") return false;
-      }
+      if (!uri.hostname || !migrationUriOptionsAreSafe(database, uri)) return false;
       hosts.push(decodeURIComponent(uri.hostname));
     } catch {
       return false;
