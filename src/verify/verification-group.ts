@@ -74,15 +74,20 @@ function inputHolders(witness: Input, candidates: Member[]) {
     });
   }
   const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
-  if (!lsof || !matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness)) return [];
-  const result = spawnSync(lsof, ["-nP", "-a", "-d", "0", "-t", "--", witness.path], {
-    timeout: 1_000,
-    encoding: "utf8",
-  });
-  if (result.status !== 0 || !matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness))
+  if (!lsof) return [];
+  try {
+    if (!matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness)) return [];
+    const result = spawnSync(lsof, ["-nP", "-a", "-d", "0", "-t", "--", witness.path], {
+      timeout: 1_000,
+      encoding: "utf8",
+    });
+    if (result.status !== 0 || !matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness))
+      return [];
+    const pids = new Set(result.stdout.trim().split("\n").map(Number));
+    return candidates.filter(({ pid }) => pids.has(pid));
+  } catch {
     return [];
-  const pids = new Set(result.stdout.trim().split("\n").map(Number));
-  return candidates.filter(({ pid }) => pids.has(pid));
+  }
 }
 
 function signalReparentedWriters(

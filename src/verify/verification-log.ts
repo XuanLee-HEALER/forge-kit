@@ -103,8 +103,11 @@ export class VerificationLog {
 
   run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout) {
     const ownerFd = this.scheduled?.ownerFd;
+    // The supervisor still enforces the configured command timeout. A scheduled
+    // cancellation can also need two bounded ownership checks around SIGTERM.
+    const supervisorGrace = this.scheduled ? 5_000 : 2_500;
     const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
-      timeout: Math.min(2_147_483_647, timeout + 2500),
+      timeout: Math.min(2_147_483_647, timeout + supervisorGrace),
       killSignal: "SIGKILL",
       cwd: dirname(process.execPath),
       env: { PATH: process.env.PATH },
