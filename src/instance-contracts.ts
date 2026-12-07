@@ -9,11 +9,12 @@ const contracts = {
   verification:
     repos:
       ".": {environment: worktree, stages: [check]}
+    max_concurrent: 2
     timeout_ms: 120000`,
     io_protocol:
       "Run argv followed by stage options in cwd. Full verification supplies FORGE_VERIFY_CHECKOUT, FORGE_VERIFY_HEAD, FORGE_VERIFY_ENVIRONMENT and FORGE_ACTIVE_STAGE. Exit 0 passes. stdout and stderr form the redacted verification log. The default timeout is 120000 ms. Fingerprinting uses at most 4 MiB.",
     invariants:
-      "Stages run in order against the selected revision. Policy binds the executable, recognized interpreter entry point and declared inputs relative to cwd. Declare other scripts, configuration and dependency locks in inputs.",
+      "Stages run in order against the selected revision. Optional max_concurrent is a positive integer limiting simultaneous full verifications across this workbench. Additional runs wait for a slot. Omit it for unlimited concurrency across distinct task/repository pairs. Policy binds the executable, recognized interpreter entry point and declared inputs relative to cwd. Declare other scripts, configuration and dependency locks in inputs.",
     verify_steps: [
       "forge doctor .",
       "forge instance show stage check --json",

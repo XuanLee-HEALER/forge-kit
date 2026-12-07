@@ -18,12 +18,12 @@ import { taskRunDirectory } from "../ledger/task-runs";
 import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
 import { embeddedRedactorSource, redactSecrets } from "../shared/redact";
 import { maxFingerprintBytes } from "./verification-fingerprint";
+import type { VerificationSupervisorLease } from "./verification-scheduling";
 // @ts-expect-error Bun embeds this module for the child interpreter.
 import supervisor from "./verification-supervisor.ts" with { type: "text" };
 
 // @ts-expect-error Bun embeds the separate process-group leader.
 import groupProgram from "./verification-group.ts" with { type: "text" };
-
 export const defaultVerificationTimeout = 120_000;
 export const verificationSupervisorSource = `${embeddedRedactorSource()}
 const groupProgram = ${JSON.stringify(groupProgram)};
@@ -92,7 +92,10 @@ export class VerificationLog {
   private closed = false;
   private unsavedNote = "";
   private witnessedFailure = false;
-  constructor(dir: string) {
+  constructor(
+    dir: string,
+    private readonly scheduled?: VerificationSupervisorLease,
+  ) {
     this.path = join(dir, "verify-" + randomUUID());
     this.active = this.path + "." + process.pid + ".active";
     this.fd = openSync(this.active, "wx+", 0o600);
@@ -105,7 +108,7 @@ export class VerificationLog {
       cwd: dirname(process.execPath),
       env: { PATH: process.env.PATH },
       stdio: ["pipe", "pipe", "pipe", this.fd],
-      input: JSON.stringify({ argv, cwd, env, timeout, active: this.active }),
+      input: JSON.stringify({ argv, cwd, env, timeout, active: this.active, scheduled: this.scheduled }),
       encoding: "utf8",
     });
     const termination =

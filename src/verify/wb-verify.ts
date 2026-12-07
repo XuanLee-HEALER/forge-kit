@@ -35,6 +35,7 @@ import {
 } from "../ledger/baseline-waivers";
 import { executionSnapshot, recheckExecution } from "../ledger/execution";
 import { Ledger } from "../ledger/store";
+import { withImmediateTx } from "../ledger/transactions";
 import { evidenceSource, usesV05 } from "../ledger/types";
 import { checkMigration } from "../managed-assets";
 import { redactArguments, redactSecrets } from "../shared/redact";
@@ -54,6 +55,7 @@ import {
 } from "./verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import { enterVerificationScope } from "./verification-scope";
+import { VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
 import { installedInstance, lockedFailureParser, verificationPolicy } from "../workflow-config";
 
 type Kind = "lint" | "test" | "build" | "hurl";
@@ -305,6 +307,7 @@ export interface VerifyOptions {
   repo?: string;
   cwd?: string;
   mode?: string;
+  replace?: boolean;
   offline?: boolean;
   isolated?: boolean;
   fixtureEnv?: string[];
@@ -314,6 +317,8 @@ export interface VerifyOptions {
 export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined) {
   const argv = forwarded ?? [];
   const kind = values.kind as Kind | undefined;
+  if (values.replace && values.kind !== undefined)
+    throw new Error("--replace is only available for full verification");
   if (
     (values.mode !== undefined && values.mode !== "all") ||
     ((forwarded !== undefined || kind !== undefined) &&
@@ -329,6 +334,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
   checkMigration(root);
   const ledger = new Ledger(root);
   let temporary: string | undefined;
+  let schedule: VerificationSchedule | undefined;
   let recordAborted: ((error: unknown) => Error) | undefined;
   const logs = new Map<string, VerificationLog>();
   try {
@@ -347,7 +353,10 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     function log(key: string) {
       let journal = logs.get(key);
       if (!journal) {
-        journal = new VerificationLog((logDir ??= verificationLogDirectory(root, 7, snap.task_id)));
+        journal = new VerificationLog(
+          (logDir ??= verificationLogDirectory(root, 7, snap.task_id)),
+          schedule?.lease,
+        );
         logs.set(key, journal);
       }
       return journal;
@@ -388,9 +397,17 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         },
       });
     function saveReceipt(write: () => void) {
+      const current = schedule;
       try {
-        ledger.db.transaction(write).immediate();
+        if (!current) ledger.db.transaction(write).immediate();
+        else
+          withImmediateTx(ledger.db, () => {
+            current.checkpoint();
+            write();
+            current.complete();
+          });
       } catch (error) {
+        if (error instanceof VerificationSchedulingError) throw error;
         const cause = redactSecrets(error instanceof Error ? error.message : String(error));
         const paths = results
           .filter((r) => r.log_path)
@@ -455,19 +472,30 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       throw new Error("Freeze the confirmed specification before verification");
     if (!kind && config)
       policyDigest = verificationPolicy(root, snap.repo, snap.head, config, environment, snap.dir);
-
     const commonEnv = {
       FORGE_VERIFICATION_SCOPES: enterVerificationScope(root, { task: snap.task_id, head: snap.head }),
       FORGE_VERIFY_ACTIVE_SHA: snap.head,
       FORGE_VERIFY_ENVIRONMENT: environment,
       GIT_TERMINAL_PROMPT: "0",
     };
+    if (!kind && config) {
+      schedule = new VerificationSchedule(
+        ledger,
+        snap,
+        logDir,
+        started,
+        actualEnvironment === "isolated" ? timeoutMs : 10_000,
+      );
+      schedule.acquire(Boolean(values.replace), config.verification.value.max_concurrent);
+      recheckExecution(ledger, snap);
+    }
     let baseEnv: NodeJS.ProcessEnv = { ...checkoutEnvironment(), ...commonEnv };
     phase = "fixture preparation";
     if (values.fixtureEnv?.length) {
       temporary = createTemporaryDirectory(snap.dir);
       fixtures = copyVerificationFixtures(temporary, values.fixtureEnv);
     }
+    schedule?.checkpoint();
     function recheckPolicy() {
       if (
         policyDigest &&
@@ -490,19 +518,43 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
           }
         }
     }
+    function prepareGit(argv: string[], cwd: string, env: NodeJS.ProcessEnv, current: VerificationSchedule) {
+      const journal = new VerificationLog(logDir!, current.lease);
+      try {
+        const { code, termination } = journal.run(argv, cwd, env, timeoutMs);
+        current.checkpoint();
+        const output: Buffer[] = [];
+        if (code) journal.read(0, (chunk) => output.push(Buffer.from(chunk)));
+        return { code, stdout: "", stderr: Buffer.concat(output).toString().trimEnd() || termination };
+      } finally {
+        journal.dispose();
+      }
+    }
     function isolatedGit(cwd: string, args: string[]) {
-      const result = runProcess(["git", "-c", "core.hooksPath=/dev/null", ...args], {
-        cwd,
-        timeoutMs,
-        env: {
-          ...baseEnv,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_ALLOW_PROTOCOL: "file",
-          GIT_NO_LAZY_FETCH: "1",
-          GIT_NO_REPLACE_OBJECTS: "1",
-        },
-      });
+      schedule?.checkpoint();
+      const argv = ["git", "-c", "core.hooksPath=/dev/null", ...args];
+      const env = {
+        ...baseEnv,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_ALLOW_PROTOCOL: "file",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_NO_REPLACE_OBJECTS: "1",
+      };
+      // The checkout commands are quiet and only their status and diagnostics
+      // are consumed. Keep structured metadata output on the direct Git path.
+      const preparesCheckout = args[0] === "init" || args[0] === "fetch" || args[0] === "checkout";
+      const result =
+        schedule && preparesCheckout
+          ? prepareGit(argv, cwd, env, schedule)
+          : runProcess(argv, { cwd, timeoutMs, env });
+      schedule?.checkpoint();
       if (result.code) log(phase).note(result.stdout + "\n" + result.stderr);
+      return result;
+    }
+    function worktreeGit(cwd: string, args: string[]) {
+      schedule?.checkpoint();
+      const result = runGit(cwd, args);
+      schedule?.checkpoint();
       return result;
     }
     if (environment === "isolated") {
@@ -534,6 +586,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         if (cache) installArgs.push("--cache-dir", resolve(cache), "--backend=copyfile");
         if (values.offline) installArgs.push("--offline");
         const install = log(phase).run(installArgs, dir, baseEnv, timeoutMs);
+        schedule?.checkpoint();
         if (install.code)
           throw new Error("Cannot install locked verification dependencies (exit " + install.code + ")");
         finishLog(phase, false);
@@ -546,7 +599,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         );
       }
     }
-    const checkGit = environment === "isolated" ? isolatedGit : runGit;
+    const checkGit = environment === "isolated" ? isolatedGit : worktreeGit;
     phase = "checkout preflight";
     const worktreeGitlinks =
       environment === "worktree" ? snapshotCheckoutGitlinks(dir, snap.head, checkGit) : undefined;
@@ -572,6 +625,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       reuseKey = candidateKey;
       const receipt = ledger.db
         .transaction(() => {
+          schedule?.checkpoint();
           const candidate = findReusableReceipt(
             ledger,
             snap,
@@ -589,6 +643,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         })
         .deferred();
       if (receipt) {
+        withImmediateTx(ledger.db, () => schedule?.complete());
         return {
           ok: true,
           reused: true,
@@ -619,6 +674,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       });
     } else if (config) {
       for (const id of stages) {
+        schedule?.checkpoint();
         phase = "stage " + id;
         const stage = config.stages.get(id)!;
         const action = config.actions.get(stage.value.action)!;
@@ -636,6 +692,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
             termination = result.termination;
           },
         });
+        schedule?.checkpoint();
         const result: StageResult = {
           kind: "verify",
           stage: id,
@@ -681,6 +738,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       }
     }
     phase = "post-execution checks";
+    schedule?.checkpoint();
     fixtures?.verify();
     const current = checkGit(dir, ["rev-parse", "HEAD"]);
     const changes = checkGit(dir, [
@@ -749,15 +807,21 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     });
     return { ok, task_id: snap.task_id, head: snap.head, results };
   } catch (error) {
+    if (error instanceof VerificationSchedulingError) throw error;
+    schedule?.checkpoint();
     throw recordAborted ? recordAborted(error) : error;
   } finally {
     try {
       for (const journal of logs.values()) journal.dispose();
     } finally {
       try {
-        ledger.closeDb();
-      } finally {
         if (temporary) rmSync(temporary, { recursive: true, force: true });
+      } finally {
+        try {
+          schedule?.dispose();
+        } finally {
+          ledger.closeDb();
+        }
       }
     }
   }

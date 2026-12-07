@@ -119,6 +119,7 @@ interface VerificationSelection {
   required_evidence: string[];
 }
 interface VerificationSettings extends VerificationSelection {
+  max_concurrent?: number;
   timeout_ms: number;
   failure_log_retention_days: number;
   repos: Record<string, Partial<VerificationSelection>>;
@@ -593,7 +594,15 @@ export function resolveInstanceSettings(root: string) {
   const verificationPath = loc + ".verification";
   known(
     v,
-    ["environment", "stages", "required_evidence", "timeout_ms", "failure_log_retention_days", "repos"],
+    [
+      "environment",
+      "stages",
+      "required_evidence",
+      "timeout_ms",
+      "failure_log_retention_days",
+      "max_concurrent",
+      "repos",
+    ],
     verificationPath,
   );
   known(d, ["endpoint", "stages"], loc + ".delivery");
@@ -641,6 +650,9 @@ export function resolveInstanceSettings(root: string) {
     id: "default",
     source: ext.verification === undefined ? "core" : file,
     value: {
+      ...(v.max_concurrent !== undefined && {
+        max_concurrent: positiveInteger("max_concurrent", 1, Number.MAX_SAFE_INTEGER),
+      }),
       timeout_ms: positiveInteger("timeout_ms", defaultVerificationTimeout, 2_147_483_647),
       failure_log_retention_days: positiveInteger("failure_log_retention_days", 7, Number.MAX_SAFE_INTEGER),
       environment: verificationEnvironment(

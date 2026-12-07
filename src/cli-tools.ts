@@ -16,6 +16,7 @@ function registerVerifyCommand(program: Command) {
     .option("--repo <repo>", "Select a repository")
     .option("--cwd <checkout>", "Select a checkout")
     .option("--mode <mode>", "Run configured stages with all")
+    .option("--replace", "Replace an active verification of the same SHA (full verification only)")
     .option("--isolated", "Run in an isolated checkout")
     .option("--offline", "Install dependencies offline")
     .option("--fixture-env <name>", "Allow an environment fixture", collectOption)
@@ -23,8 +24,10 @@ function registerVerifyCommand(program: Command) {
     .addHelpText(
       "after",
       `
-  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
+  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--replace]
   forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+    Full verification automatically supersedes an active run of a different SHA for the same task and
+    repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.`,
     );
 

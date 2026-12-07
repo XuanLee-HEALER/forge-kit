@@ -63,7 +63,7 @@ function createProgram() {
     List omits the review item when extensions.review is absent.
   forge instance run <stage-id>
   forge rt <list|status|changes|logs|query|metrics> [--json]
-  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated]
+  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--replace]
   forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
   forge ledger waiver <create|list|revoke> [--help]

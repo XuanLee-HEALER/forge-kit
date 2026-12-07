@@ -9,7 +9,7 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 1. 用 `forge instance list --json` 查阶段和环境，用 `forge doctor . --json` 定位配置问题。已有全局显式阶段可由各仓继承。依赖旧隐式阶段或新登记的仓，用 `$apply` 整理项目命令，或在 `.workbench/workbench.yaml` 定义验证动作和阶段，再设置 `extensions.verification.repos.<repo>.stages` 或 `extensions.verification.stages`。补齐配置后重跑。
 2. 默认 `worktree` 在干净的任务检出中执行，沿用本机 HOME、工具链和现成依赖。开发依赖由操作者准备，冷启动构建由 CI 管理。全局或仓级可配置 `environment: isolated`，也可在本次命令加 `--isolated`，以固定 SHA 重建临时检出并使用独立 HOME。
-3. 用 `forge instance show stage <id> --json` 核对动作与来源。执行 `forge verify --task "$TASK" --repo "$REPO"`，必要时传 `--cwd "$CHECKOUT"` 选择检出。核对有序阶段和退出状态。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
+3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修复期间只跑受影响的定向测试。交付前在最终候选 SHA 直接执行一次 `forge verify --task "$TASK" --repo "$REPO"`，由它运行全部配置阶段并生成正式回执，避免先手动跑同一 SHA 的全量套件。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对有序阶段和退出状态。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 

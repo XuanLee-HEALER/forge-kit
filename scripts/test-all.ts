@@ -5,8 +5,21 @@ import { developerGit } from "../tests/helpers/git-tool";
 
 const root = resolve(import.meta.dir, "..");
 const started = performance.now();
-const workers = Math.min(8, availableParallelism());
+const workerOverride = process.env.FORGE_TEST_WORKERS ?? "";
+const workers =
+  /^\d+$/.test(workerOverride) && Number(workerOverride) > 0
+    ? Math.min(32, Number(workerOverride))
+    : Math.min(8, availableParallelism());
 const delivery = "tests/ship/delivery.test.ts";
+// Measured with test:all. Give each long file one launch before additional delivery shards.
+const longest = [
+  "tests/verify/failure-fingerprint-waiver.test.ts",
+  "tests/verify/configuration-and-evidence.test.ts",
+  "tests/ledger/review-coverage.test.ts",
+  "tests/verify/baseline-waiver.test.ts",
+  delivery,
+  "tests/handoff-release.test.ts",
+];
 const selected = process.argv.slice(2).map((path) => relative(root, resolve(path)));
 const jobs: { file: string; shard: number; shards: number }[] = [];
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(
@@ -19,16 +32,53 @@ for (const file of [...files].sort()) {
 }
 if (!jobs.length || selected.some((path) => !jobs.some((job) => job.file === path)))
   throw new Error("Unknown test file");
-// Start the baseline's longest files alongside the delivery shards so none
-// becomes a serial tail after the other workers have finished.
-const longest = ["handoff-release", "fast-track", "ship-plan-regressions", "release-train"].map(
-  (name) => "tests/" + name + ".test.ts",
-);
-function priority(job: (typeof jobs)[number]) {
-  return longest.includes(job.file) ? 2 : job.file === delivery ? 1 : 0;
+function rank(job: (typeof jobs)[number]) {
+  const index = longest.indexOf(job.file);
+  if (index >= 0 && job.shard === 0) return index;
+  return longest.length + (job.file === delivery ? 0 : 1);
 }
-jobs.sort((a, b) => priority(b) - priority(a));
+jobs.sort((a, b) => rank(a) - rank(b));
+
+const groups = new Set<number>();
+let interruption: Promise<void> | undefined;
+function signalGroup(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+      process.stderr.write(`Cannot send ${signal} to test process group ${pid}: ${String(error)}\n`);
+  }
+}
+
+function interrupt(signal: "SIGTERM" | "SIGINT") {
+  if (interruption) return;
+  process.exitCode = signal === "SIGTERM" ? 143 : 130;
+  const stopped = [...groups];
+  for (const pid of stopped) signalGroup(pid, "SIGTERM");
+  // Keep these groups through the grace period even if their original child exits first.
+  interruption = (stopped.length ? Bun.sleep(500) : Promise.resolve()).then(() => {
+    for (const pid of stopped) signalGroup(pid, "SIGKILL");
+  });
+}
+
+async function run(argv: string[], env?: NodeJS.ProcessEnv) {
+  const child = Bun.spawn(argv, { cwd: root, stdout: "pipe", stderr: "pipe", env, detached: true });
+  groups.add(child.pid);
+  try {
+    return await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+  } finally {
+    await child.exited;
+    groups.delete(child.pid);
+  }
+}
+
 const temporary = mkdtempSync(join(tmpdir(), "forge-test-suite-"));
+process.on("SIGTERM", interrupt);
+process.on("SIGINT", interrupt);
 const dist = join(temporary, "dist");
 const bundle = join(dist, "cli.js");
 const totals = { pass: 0, fail: 0, skip: 0 };
@@ -41,33 +91,26 @@ try {
     path = temporary + ":" + path;
   }
   if (jobs.some((job) => job.file === delivery)) {
-    const build = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], { cwd: root });
-    if (build.exitCode !== 0) throw new Error(build.stderr.toString());
-    chmodSync(bundle, 0o444);
+    const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist]);
+    if (!interruption) {
+      if (code !== 0) throw new Error(stderr);
+      chmodSync(bundle, 0o444);
+    }
   }
   async function worker() {
-    for (let job; (job = jobs.shift()); ) {
+    for (let job; !interruption && (job = jobs.shift()); ) {
       const { file, shard, shards } = job;
       const start = performance.now();
       if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
-      const child = Bun.spawn([process.execPath, "test", "./" + file], {
-        cwd: root,
-        stdout: "pipe",
-        stderr: "pipe",
-        env: {
-          ...process.env,
-          PATH: path,
-          FORCE_COLOR: "0",
-          FORGE_DELIVERY_SHARD: String(shard),
-          FORGE_DELIVERY_SHARDS: String(shards),
-          FORGE_TEST_CLI_BUNDLE: bundle,
-        },
+      const [code, out, err] = await run([process.execPath, "test", "./" + file], {
+        ...process.env,
+        PATH: path,
+        FORCE_COLOR: "0",
+        FORGE_DELIVERY_SHARD: String(shard),
+        FORGE_DELIVERY_SHARDS: String(shards),
+        FORGE_TEST_CLI_BUNDLE: bundle,
       });
-      const [code, out, err] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
+      if (interruption) break;
       const output = out + err;
       fileTimes.get(file)!.end = performance.now();
       process.stdout.write(output);
@@ -83,15 +126,20 @@ try {
     }
   }
   const completed = await Promise.allSettled(Array.from({ length: workers }, worker));
-  for (const result of completed) if (result.status === "rejected") throw result.reason;
-  if (fileTimes.has(delivery)) {
-    const { start, end } = fileTimes.get(delivery)!;
-    console.log("File " + delivery + " (all shards) " + Math.round(end - start) + "ms");
+  if (!interruption) {
+    for (const result of completed) if (result.status === "rejected") throw result.reason;
+    if (fileTimes.has(delivery)) {
+      const { start, end } = fileTimes.get(delivery)!;
+      console.log("File " + delivery + " (all shards) " + Math.round(end - start) + "ms");
+    }
+    console.log(
+      "test:all " + JSON.stringify({ ...totals, wall_ms: Math.round(performance.now() - started), workers }),
+    );
+    if (failed) process.exitCode = 1;
   }
-  console.log(
-    "test:all " + JSON.stringify({ ...totals, wall_ms: Math.round(performance.now() - started), workers }),
-  );
-  if (failed) process.exitCode = 1;
 } finally {
+  await interruption;
   rmSync(temporary, { recursive: true, force: true });
+  process.off("SIGTERM", interrupt);
+  process.off("SIGINT", interrupt);
 }
