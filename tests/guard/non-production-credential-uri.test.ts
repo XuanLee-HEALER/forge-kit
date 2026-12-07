@@ -50,7 +50,6 @@ test("official credential URI permits SQL with a fixed non-production destinatio
     `usql ${credentialUri(ordinaryHost, relativeForge, " --ro")} -c "SELECT 1"`,
     `usql ${uri} < ${file}`,
     `usql ${uri.replace("postgres:", "mysql:")} -c "SELECT 1"`,
-    `mysql --host=${ordinaryHost} ${uri.replace("postgres:", "mysql:")} -e "SELECT 1"`,
   ]) {
     expect(decision(command), command).toBeNull();
   }
@@ -97,6 +96,7 @@ test("Guard denies target and profile overrides with credential URIs", () => {
     `PGHOST="$DB_HOST" psql ${uri} -f ${file}`,
     `psql -h other-db.example.invalid ${uri} -f ${file}`,
     `mysql ${uri.replace("postgres:", "mysql:")} -e "SELECT 1"`,
+    `mysql --host=${ordinaryHost} ${uri.replace("postgres:", "mysql:")} -e "SELECT 1"`,
   ]) {
     expect(decision(command), command).toMatch(/物理保险丝/);
   }
