@@ -77,6 +77,8 @@ function fixedCredentialDestination(
     return;
   const [databaseArg, extraDatabaseArg] = hasNamedPsqlDatabase ? namedDatabases : sql.databaseArgs;
   if (!databaseArg || extraDatabaseArg || databaseArg.inline) return;
+  // usql reads its connection URI from the first positional argument.
+  if (prefix.bin === "usql" && !databaseArg.positional) return;
   const argvStart = call.words.length - prefix.args.length;
   const word = call.words[argvStart + databaseArg.index];
   if (

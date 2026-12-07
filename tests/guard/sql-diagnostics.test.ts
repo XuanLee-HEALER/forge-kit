@@ -127,3 +127,14 @@ test("an installed dbcred substitution preserves the fixed URI host for SQL diag
     expect(decision(drift, "short")).toContain("请先批准对应 Runbook");
   }
 });
+
+test("usql accepts the credential URI only in its positional connection argument", () => {
+  mkdirSync(join(root, ".workbench/bin"));
+  writeFileSync(join(root, ".workbench/bin/forge"), "#!/bin/sh\nexit 91\n", { mode: 0o700 });
+  const uri = '"postgres://$(.workbench/bin/forge dbcred fixture)@dev-db.example.invalid/app"';
+  expect(decision(`usql ${uri} -c "SELECT 1"`, "short")).toBeNull();
+  for (const selector of [`-d ${uri}`, `--dbname ${uri}`, `--dbname=${uri}`]) {
+    const command = `usql ${selector} -c "SELECT 1"`;
+    expect(decision(command, "short"), command).toMatch(/物理保险丝/);
+  }
+});
