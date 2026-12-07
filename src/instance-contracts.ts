@@ -114,8 +114,11 @@ const contracts = {
       # library: {file: .workbench/conventions/library.yaml, rules: []}`,
     io_protocol: `Query with forge instance list --json or forge instance show tech_stack <repo> --json.
 Each configured item has kind tech_stack, canonical repo id, value {repo, rules}, and source pointing to workbench.yaml. An unconfigured repo is omitted from list and show exits 1.
-In tech-spec.md (full) or scope.md (targeted), add ## Tech Stack Check or ## 技术选型核对. Write one list item or table row per rule:
+In tech-spec.md (full) or scope.md (targeted), add ## Tech Stack Check or ## 技术选型核对. Declare each rule exactly once. For a form with date input, the list form is:
 - ./date-picker: USE — Uses the shared component
+Alternatively, use a table. A page without date input could declare the same rule as follows:
+| Rule | Status | Reason |
+| --- | --- | --- |
 | ./date-picker | N/A | No date inputs |
 USE adopts prefer. N/A explains why the scenario does not apply. DEVIATE names an approved alternative. Status is case-insensitive and a reason is required.
 A bare id is valid only when unique among attached repos. Use <repo>/<id> across repos with duplicate IDs.
@@ -123,6 +126,7 @@ For DEVIATE, explain why prefer cannot meet the requirement and obtain operator 
     invariants: `Rules require id (ASCII letter or digit first, then letters, digits, _ or -), nonempty when and prefer. Optional avoid lists one or more nonempty alternatives to avoid. Optional ref names a reference.
 An external file is a readable workbench-relative YAML array or {rules: [...]}, with no symlinks or parent traversal. IDs are unique per canonical repo across file and inline rules.
 Freeze checks only attached repositories. An incomplete, duplicate, ambiguous or invalid declaration or missing decision exits 1. Fix the specification or record the approved decision and retry.
+To revise a frozen choice, record any approved deviation and run forge ledger amend <task-id> --scope tech_spec --reason "<reason>". In a targeted task with a frozen stack check, edit only the check section of scope.md. If the scope check fails, restore the surrounding text before retrying freeze.
 SPEC_FROZEN stores tech_stack_checks with repo, id, status, reason and decision_seq (null for USE and N/A). Tasks without applicable rules retain the existing freeze behavior. optional_skips: [tech_stack] suppresses doctor hints only.`,
     verify_steps: [
       "forge doctor .",

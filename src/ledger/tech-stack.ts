@@ -56,22 +56,42 @@ function sectionLines(bytes: Buffer, document: string) {
   let sectionStart: number | undefined;
   let sectionEnd = bytes.length;
   let inSection = false;
-  let fence: string | undefined;
+  let listIndent = 0;
+  let fence: { marker: string; baseIndent: number } | undefined;
   for (let offset = 0, number = 1; offset < bytes.length; number++) {
     const newline = bytes.indexOf(10, offset);
     const end = newline === -1 ? bytes.length : newline + 1;
     const line = bytes.toString("utf8", offset, end).replace(/\r?\n$/, "");
     const start = offset;
     offset = end;
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const indent = /^[ \t]*/.exec(line)![0];
+    let column = 0;
+    for (const char of indent) column += char === "\t" ? 4 - (column % 4) : 1;
+    const text = line.slice(indent.length);
+    if (text && column < listIndent) listIndent = 0;
+    if (fence && text && column < fence.baseIndent) fence = undefined;
+    // Fences in list items allow up to three spaces beyond the item's content indentation.
+    const baseIndent = fence?.baseIndent ?? listIndent;
+    const marker = column >= baseIndent && column - baseIndent <= 3 && /^(`{3,}|~{3,})(.*)$/.exec(text);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim())
+      if (
+        marker &&
+        marker[1][0] === fence.marker[0] &&
+        marker[1].length >= fence.marker.length &&
+        !marker[2].trim()
+      )
         fence = undefined;
       continue;
     }
     if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
-      fence = marker[1];
+      fence = { marker: marker[1], baseIndent };
       continue;
+    }
+    // Ignore indented code and nested examples before row parsing trims whitespace.
+    if (column >= 4) continue;
+    if (listIndent === 0) {
+      const item = /^(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/.exec(text);
+      if (item) listIndent = column + item[0].length;
     }
     const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/.exec(line);
     if (heading && heading[1].length <= 2) {
