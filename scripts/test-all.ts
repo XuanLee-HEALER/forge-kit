@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -39,31 +40,86 @@ function rank(job: (typeof jobs)[number]) {
 }
 jobs.sort((a, b) => rank(a) - rank(b));
 
-const groups = new Set<number>();
+type TestProcess = { pid: number; parent: number; group: number; started: string };
+const active = new Set<Bun.Subprocess>();
 let interruption: Promise<void> | undefined;
-function signalGroup(pid: number, signal: NodeJS.Signals) {
+
+function testProcessTree(roots: Set<number>, previous: Map<number, TestProcess>) {
+  const snapshot = spawnSync("/bin/ps", ["-Ao", "pid=,ppid=,pgid=,stat=,lstart="], {
+    encoding: "utf8",
+    timeout: 1_000,
+    env: { LC_ALL: "C" },
+  });
+  const tree = new Map<number, TestProcess>();
+  if (snapshot.status !== 0) {
+    process.stderr.write("Cannot inspect test process tree\n");
+    return tree;
+  }
+
+  const processes: TestProcess[] = [];
+  for (const row of snapshot.stdout.trim().split("\n")) {
+    const [pid, parent, group, status, ...started] = row.trim().split(/\s+/);
+    if (!started.length || status.startsWith("Z")) continue;
+    const member = {
+      pid: Number(pid),
+      parent: Number(parent),
+      group: Number(group),
+      started: started.join(" "),
+    };
+    processes.push(member);
+    if (
+      (roots.has(member.pid) && member.parent === process.pid) ||
+      previous.get(member.pid)?.started === member.started
+    )
+      tree.set(member.pid, member);
+  }
+
+  // A verified member also identifies its live group if its parent has already exited.
+  const visitedGroups = new Set<number>();
+  for (const member of tree.values()) {
+    const scanGroup = member.group > 0 && !visitedGroups.has(member.group);
+    visitedGroups.add(member.group);
+    for (const candidate of processes) {
+      if (candidate.parent === member.pid || (scanGroup && candidate.group === member.group))
+        tree.set(candidate.pid, candidate);
+    }
+  }
+  return tree;
+}
+
+function signalProcess(pid: number, signal: NodeJS.Signals) {
   try {
-    process.kill(-pid, signal);
+    process.kill(pid, signal);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH")
-      process.stderr.write(`Cannot send ${signal} to test process group ${pid}: ${String(error)}\n`);
+      process.stderr.write(`Cannot send ${signal} to test process ${pid}: ${String(error)}\n`);
+  }
+}
+
+async function stopTests(children: Bun.Subprocess[]) {
+  const roots = new Set(children.map((child) => child.pid));
+  const original = testProcessTree(roots, new Map());
+  for (const pid of [...original.keys()].reverse()) signalProcess(pid, "SIGTERM");
+  for (const child of children) {
+    if (!original.has(child.pid)) child.kill("SIGTERM");
+  }
+  await Bun.sleep(500);
+  const remaining = testProcessTree(roots, original);
+  for (const pid of [...remaining.keys()].reverse()) signalProcess(pid, "SIGKILL");
+  for (const child of children) {
+    if (!remaining.has(child.pid)) child.kill("SIGKILL");
   }
 }
 
 function interrupt(signal: "SIGTERM" | "SIGINT") {
   if (interruption) return;
   process.exitCode = signal === "SIGTERM" ? 143 : 130;
-  const stopped = [...groups];
-  for (const pid of stopped) signalGroup(pid, "SIGTERM");
-  // Keep these groups through the grace period even if their original child exits first.
-  interruption = (stopped.length ? Bun.sleep(500) : Promise.resolve()).then(() => {
-    for (const pid of stopped) signalGroup(pid, "SIGKILL");
-  });
+  interruption = active.size ? stopTests([...active]) : Promise.resolve();
 }
 
 async function run(argv: string[], env?: NodeJS.ProcessEnv) {
   const child = Bun.spawn(argv, { cwd: root, stdout: "pipe", stderr: "pipe", env, detached: true });
-  groups.add(child.pid);
+  active.add(child);
   try {
     return await Promise.all([
       child.exited,
@@ -72,7 +128,7 @@ async function run(argv: string[], env?: NodeJS.ProcessEnv) {
     ]);
   } finally {
     await child.exited;
-    groups.delete(child.pid);
+    active.delete(child);
   }
 }
 
@@ -138,8 +194,11 @@ try {
     if (failed) process.exitCode = 1;
   }
 } finally {
-  await interruption;
-  rmSync(temporary, { recursive: true, force: true });
-  process.off("SIGTERM", interrupt);
-  process.off("SIGINT", interrupt);
+  try {
+    await interruption;
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+    process.off("SIGTERM", interrupt);
+    process.off("SIGINT", interrupt);
+  }
 }

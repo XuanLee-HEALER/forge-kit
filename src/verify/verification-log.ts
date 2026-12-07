@@ -102,12 +102,13 @@ export class VerificationLog {
   }
 
   run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout) {
+    const ownerFd = this.scheduled?.ownerFd;
     const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
       timeout: Math.min(2_147_483_647, timeout + 2500),
       killSignal: "SIGKILL",
       cwd: dirname(process.execPath),
       env: { PATH: process.env.PATH },
-      stdio: ["pipe", "pipe", "pipe", this.fd],
+      stdio: ["pipe", "pipe", "pipe", this.fd, ...(ownerFd === undefined ? [] : [ownerFd])],
       input: JSON.stringify({ argv, cwd, env, timeout, active: this.active, scheduled: this.scheduled }),
       encoding: "utf8",
     });

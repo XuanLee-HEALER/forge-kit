@@ -1,11 +1,26 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { runGit } from "../git";
 import type { executionSnapshot } from "../ledger/execution";
 import type { Ledger } from "../ledger/store";
 import { withImmediateTx } from "../ledger/transactions";
-import { verificationProcessIdentity } from "./verification-process-identity";
+import {
+  resumeVerificationOwner,
+  resumeVerificationSupervisor,
+  verificationProcessIdentity,
+  verifyPausedVerificationOwner,
+} from "./verification-process-identity";
 
 type ProcessOwner = { pid: number; process_identity?: string };
 type Owner = ProcessOwner & {
@@ -20,7 +35,7 @@ type Owner = ProcessOwner & {
 type SupervisorOwner = { supervisor_pid: number; process_identity: string };
 type Lease = { owner?: Owner; contender?: string };
 type Slot = { lease: string; token: string };
-export type VerificationSupervisorLease = { path: string; token: string; pid: number };
+export type VerificationSupervisorLease = { path: string; token: string; pid: number; ownerFd?: number };
 
 export class VerificationSchedulingError extends Error {}
 
@@ -55,9 +70,18 @@ function alive(owner: ProcessOwner | undefined) {
   return identity !== undefined && (!owner.process_identity || owner.process_identity === identity);
 }
 
+function tokenFile(path: string, token: string, kind: "owner" | "supervisor") {
+  if (/^[a-zA-Z0-9-]{1,80}$/.test(token)) return path + "." + token + "." + kind;
+}
+
+function supervisorFor(path: string, token: string) {
+  const registration = tokenFile(path, token, "supervisor");
+  return registration ? read<SupervisorOwner>(registration) : undefined;
+}
+
 function active(path: string, owner: Owner) {
   if (alive(owner)) return true;
-  const supervisor = read<SupervisorOwner>(path + "." + owner.token + ".supervisor");
+  const supervisor = supervisorFor(path, owner.token);
   return (
     !!supervisor && alive({ pid: supervisor.supervisor_pid, process_identity: supervisor.process_identity })
   );
@@ -91,7 +115,7 @@ export class VerificationSchedule {
       mode: "all",
       metadata_timeout_ms: metadataTimeout,
     };
-    this.slotDirectory = join(dirname(logDirectory), "..", ".verify-slots");
+    this.slotDirectory = join(dirname(logDirectory), "..", "@verify-slots");
   }
 
   private leaseState() {
@@ -126,16 +150,22 @@ export class VerificationSchedule {
     let waiting = false;
     let deadline = 0;
     for (;;) {
-      const acquired = withImmediateTx(this.ledger.db, () => {
+      const waitingFor = withImmediateTx(this.ledger.db, () => {
         const lease = this.leaseState();
         if (waiting && lease.contender !== this.lease.token)
           throw new VerificationSchedulingError("Verification superseded by a newer request");
         this.verifyCandidate();
         const old = lease.owner;
         if (!old || !active(this.lease.path, old)) {
-          if (old) rmSync(this.lease.path + "." + old.token + ".supervisor", { force: true });
+          if (old)
+            for (const type of ["owner", "supervisor"] as const) {
+              const stale = tokenFile(this.lease.path, old.token, type);
+              if (stale) rmSync(stale, { force: true });
+            }
+          const witness = tokenFile(this.lease.path, this.lease.token, "owner")!;
+          this.lease.ownerFd = openSync(witness, "wx", 0o600);
           this.writeLease({ owner: this.owner });
-          return true;
+          return;
         }
         if (!waiting && old.sha === this.owner.sha && !replace)
           throw new VerificationSchedulingError(
@@ -152,6 +182,11 @@ export class VerificationSchedule {
               "). Use --replace to replace it.",
           );
         if (!waiting) {
+          const witness = tokenFile(this.lease.path, old.token, "owner");
+          verifyPausedVerificationOwner(old.pid, old.process_identity, witness);
+          const supervisor = supervisorFor(this.lease.path, old.token);
+          if (supervisor)
+            verifyPausedVerificationOwner(supervisor.supervisor_pid, supervisor.process_identity, witness);
           // Structured Git metadata still uses the direct subprocess path.
           // Allow the existing operation timeout plus stage-tree cleanup time.
           const timeout = old.metadata_timeout_ms ?? 10_000;
@@ -160,17 +195,27 @@ export class VerificationSchedule {
           if (!old.completed) old.superseded = true;
           this.writeLease(lease);
         }
-        return false;
+        return old;
       });
-      if (acquired) {
+      if (!waitingFor) {
         this.held = true;
         return;
       }
       waiting = true;
+      this.resumeStopped(waitingFor);
       if (performance.now() >= deadline)
         throw new VerificationSchedulingError("Previous verification did not release its lease in time");
       Bun.sleepSync(200);
     }
+  }
+
+  private resumeStopped(owner: Owner) {
+    const witness = tokenFile(this.lease.path, owner.token, "owner");
+    if (!witness) return;
+    if (owner.process_identity) resumeVerificationOwner(owner.pid, owner.process_identity, witness);
+    const supervisor = supervisorFor(this.lease.path, owner.token);
+    if (supervisor?.process_identity)
+      resumeVerificationSupervisor(supervisor.supervisor_pid, supervisor.process_identity, witness);
   }
 
   private acquireSlot(limit: number) {
@@ -228,14 +273,23 @@ export class VerificationSchedule {
   }
 
   dispose() {
-    withImmediateTx(this.ledger.db, () => {
-      if (this.slot && read<Slot>(this.slot)?.token === this.lease.token) rmSync(this.slot, { force: true });
-      const lease = this.leaseState();
-      const owned = lease.owner?.token === this.lease.token;
-      const queued = lease.contender === this.lease.token;
-      if (owned) delete lease.owner;
-      if (queued) delete lease.contender;
-      if (owned || queued) this.writeLease(lease);
-    });
+    try {
+      withImmediateTx(this.ledger.db, () => {
+        if (this.slot && read<Slot>(this.slot)?.token === this.lease.token)
+          rmSync(this.slot, { force: true });
+        const lease = this.leaseState();
+        const owned = lease.owner?.token === this.lease.token;
+        const queued = lease.contender === this.lease.token;
+        if (owned) delete lease.owner;
+        if (queued) delete lease.contender;
+        if (owned || queued) this.writeLease(lease);
+      });
+    } finally {
+      if (this.lease.ownerFd !== undefined) {
+        closeSync(this.lease.ownerFd);
+        const witness = tokenFile(this.lease.path, this.lease.token, "owner");
+        if (witness) rmSync(witness, { force: true });
+      }
+    }
   }
 }

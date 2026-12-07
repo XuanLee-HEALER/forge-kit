@@ -61,6 +61,11 @@ if (scheduled) {
     process.exit(1);
   }
 }
+const inputPath = scheduled && writer + ".input";
+if (inputPath) {
+  writeFileSync(inputPath, "", { flag: "wx", mode: 0o400 });
+  process.on("exit", () => rmSync(inputPath, { force: true }));
+}
 const owner = spawn(process.execPath, ["-e", groupProgram], {
   stdio: ["ignore", "pipe", "pipe", "ipc"],
   detached: true,
@@ -70,7 +75,7 @@ let reason = "";
 owner.on("message", (message) => {
   outcome = message as { reason: string };
 });
-owner.send({ argv, cwd, env }, (error) => {
+owner.send({ argv, cwd, env, inputPath }, (error) => {
   if (error) stop(error.message);
 });
 

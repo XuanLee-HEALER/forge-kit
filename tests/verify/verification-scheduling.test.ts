@@ -50,7 +50,7 @@ function filesUnder(dir: string): string[] {
 
 type Checkout = { id: string; repo: string; dir: string; branch: string; base: string; head: string };
 type ProcessMarker = {
-  role: "stage" | "child" | "grandchild" | "suite" | "git" | "git-child" | "git-grandchild";
+  role: "stage" | "child" | "grandchild" | "suite" | "git" | "git-child" | "git-grandchild" | "writer";
   sha: string;
   pid: number;
 };
@@ -90,6 +90,24 @@ function fixture() {
     const directory = ${JSON.stringify(s.root)};
     const sha = Bun.spawnSync(["git","rev-parse","HEAD"]).stdout.toString().trim();
     const role = process.env.PROBE_ROLE ?? "stage";
+    if (role === "writer") {
+      process.on("SIGTERM", () => {});
+      console.log("Detached writer retained its output pipe");
+      appendFileSync(trace, JSON.stringify({ role, sha, pid: process.pid }) + "\\n");
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && !existsSync(directory + "/" + sha + ".writer-release")) await Bun.sleep(30);
+      process.exit(0);
+    }
+    if (role === "stage" && existsSync(directory + "/" + sha + ".writer")) {
+      spawn(process.execPath, ["-e", process.env.PROBE_PROGRAM], {
+        env: { ...process.env, PROBE_ROLE: "writer" },
+        detached: true,
+        stdio: "inherit",
+      }).unref();
+      appendFileSync(trace, JSON.stringify({ role, sha, pid: process.pid }) + "\\n");
+      while (!existsSync(directory + "/" + sha + ".release")) await Bun.sleep(30);
+      process.exit(0);
+    }
     const hold = existsSync(directory + "/" + sha + ".hold");
     if (hold) process.on("SIGTERM", () => writeFileSync(directory + "/" + sha + ".term", ""));
     const next = role === "stage" ? "child" : role === "child" ? "grandchild" : "";
@@ -137,7 +155,7 @@ exec ${Bun.$.escape(git)} "$@"
   const call = (...args: string[]) => s.run([bootstrap, ...args]);
   const ledger = (...args: string[]) => JSON.parse(s.ok([bootstrap, "ledger", ...args]));
   const repos = new Set<string>(["."]);
-  function configure(max?: unknown, suite = false) {
+  function configure(max?: unknown, suite = false, stageTimeout = 30_000) {
     const argv = suite ? ["bun", "run", "test:all"] : ["bun", "-e", probeArg];
     const inputs = suite ? ["package.json", "scripts/test-all.ts", "tests/probe.test.ts"] : [];
     writeFileSync(
@@ -150,7 +168,7 @@ exec ${Bun.$.escape(git)} "$@"
           stages: { probe: { action: "probe" } },
           verification: {
             stages: ["probe"],
-            timeout_ms: 30_000,
+            timeout_ms: stageTimeout,
             ...(max === undefined ? {} : { max_concurrent: max }),
           },
         },
@@ -314,6 +332,8 @@ exec ${Bun.$.escape(git)} "$@"
     runs,
     lease,
     blockIsolatedCheckout,
+    createDetachedWriter: (sha: string) => writeFileSync(join(s.root, sha + ".writer"), ""),
+    releaseDetachedWriter: (sha: string) => writeFileSync(join(s.root, sha + ".writer-release"), ""),
     hold: (sha: string) => writeFileSync(holding(sha), ""),
     signaled: (sha: string) => existsSync(signalSeen(sha)),
     release: (sha: string) => writeFileSync(gate(sha), ""),
@@ -593,11 +613,17 @@ test(
     try {
       f.repo(".");
       f.configure(1);
+      const reservedLookingTask = f.checkout(".verify-slots");
+      const artifacts = join(f.runs, reservedLookingTask.id);
+      mkdirSync(artifacts, { recursive: true });
+      const artifact = join(artifacts, "1.json");
+      writeFileSync(artifact, "null");
       const candidate = f.checkout("stale");
       const initial = f.launch(candidate);
       const initialTree = await f.observed(candidate);
       const { path: leasePath, value: lease } = f.lease(candidate);
-      const slotDir = join(f.runs, ".verify-slots");
+      expect(readFileSync(artifact, "utf8")).toBe("null");
+      const slotDir = join(f.runs, "@verify-slots");
       const stale = [leasePath, ...filesUnder(slotDir)].map((path) => ({
         path,
         body: readFileSync(path),
@@ -786,6 +812,243 @@ test(
       expect(successful(await replacement.finish()).head).toBe(next.head);
       expect(readdirSync(f.s.root).filter((entry) => entry.startsWith("forge-test-suite-"))).toEqual([]);
     } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+function resumeIfPresent(pid: number) {
+  try {
+    process.kill(pid, "SIGCONT");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+test(
+  "a newer candidate reclaims the sole slot when both the owner and supervisor are stopped",
+  async () => {
+    const f = fixture();
+    const suspended: number[] = [];
+    try {
+      f.repo(".");
+      f.configure(1);
+      const first = f.checkout("job-control");
+      const peer = f.checkout("after-job-control");
+      const original = f.launch(first);
+      const tree = await f.observed(first);
+      const { pid, supervisor_pid: supervisor } = f.lease(first).value;
+      expect(pid).toBe(original.child.pid);
+      if (!supervisor) throw new Error("Expected a registered supervisor for the active stage");
+      suspended.push(pid, supervisor);
+
+      for (const processId of suspended) process.kill(processId, "SIGSTOP");
+      await waitFor("both verification processes to be suspended", () =>
+        suspended.every((processId) =>
+          /^[Tt]/.test(
+            Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(processId)])
+              .stdout.toString()
+              .trim(),
+          ),
+        ),
+      );
+      expect(tree.every(({ pid: processId }) => alive(processId))).toBe(true);
+
+      const next = f.advance(first, "new candidate after suspend");
+      const replacement = f.launch(next);
+      await f.observed(next);
+      expect(tree.map(({ pid: processId }) => alive(processId))).toEqual([false, false, false]);
+      expect(suspended.map(alive)).toEqual([false, false]);
+      expect((await original.finish()).code).not.toBe(0);
+      expect(
+        f
+          .evidence(first.id)
+          .filter(
+            ({ kind, sha, status }) =>
+              kind === "verify" && sha === first.head && ["pass", "fail"].includes(status),
+          ),
+      ).toEqual([]);
+
+      f.release(next.head);
+      expect(successful(await replacement.finish())).toMatchObject({ ok: true, head: next.head });
+      f.release(peer.head);
+      expect(successful(await f.launch(peer).finish())).toMatchObject({ ok: true, head: peer.head });
+    } finally {
+      try {
+        suspended.forEach(resumeIfPresent);
+      } finally {
+        await f.cleanup();
+      }
+    }
+  },
+  processTestTimeout,
+);
+
+function processCoordinates(pid: number) {
+  const [parent, group] = Bun.spawnSync(["/bin/ps", "-o", "ppid=,pgid=", "-p", String(pid)])
+    .stdout.toString()
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  return { parent, group };
+}
+
+async function reparentWriter(f: ReturnType<typeof fixture>, candidate: Checkout) {
+  const markers = await f.observed(candidate, 2);
+  const stage = markers.find(({ role }) => role === "stage");
+  const writer = markers.find(({ role }) => role === "writer");
+  if (!stage || !writer) throw new Error("The stage and its detached output writer must both start");
+
+  expect(processCoordinates(writer.pid)).toEqual({ parent: stage.pid, group: writer.pid });
+  expect(processCoordinates(stage.pid).group).not.toBe(writer.pid);
+  f.release(candidate.head);
+  await waitFor("stage exit and reparenting of detached writer", () => {
+    const { parent, group } = processCoordinates(writer.pid);
+    return !alive(stage.pid) && parent > 0 && parent !== stage.pid && group === writer.pid;
+  });
+  expect(alive(writer.pid)).toBe(true);
+  return writer.pid;
+}
+
+test(
+  "new SHA preemption terminates a reparented writer holding the stage output pipes",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(1);
+      const first = f.checkout("detached-writer");
+      f.createDetachedWriter(first.head);
+      const original = f.launch(first);
+      const writerPid = await reparentWriter(f, first);
+      expect(original.child.exitCode).toBeNull();
+
+      const next = f.advance(first, "replace stage with detached writer");
+      const replacement = f.launch(next);
+      await f.observed(next);
+      expect(alive(writerPid)).toBe(false);
+      expectSuperseded(await original.finish());
+      expect(
+        f
+          .evidence(first.id)
+          .filter(
+            ({ kind, sha, status }) =>
+              kind === "verify" && sha === first.head && ["pass", "fail"].includes(status),
+          ),
+      ).toEqual([]);
+      f.release(next.head);
+      expect(successful(await replacement.finish())).toMatchObject({ ok: true, head: next.head });
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "output drain timeout retains ordinary failure evidence when no candidate supersedes the run",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(1, false, 4_000);
+      const candidate = f.checkout("writer-timeout");
+      f.createDetachedWriter(candidate.head);
+      const original = f.launch(candidate);
+      const writerPid = await reparentWriter(f, candidate);
+      const result = await original.finish();
+      expect(result.code).not.toBe(0);
+      expect(result.out + result.err).toContain("Verification output drain timed out after 4000 ms");
+      expect(result.out + result.err).toContain("Detached writer retained its output pipe");
+      expect(f.evidence(candidate.id)).toContainEqual(
+        expect.objectContaining({
+          kind: "verify",
+          repo: candidate.repo,
+          sha: candidate.head,
+          status: "fail",
+        }),
+      );
+      expect(alive(writerPid)).toBe(true);
+      f.releaseDetachedWriter(candidate.head);
+      await waitFor("independent writer to exit on fixture release", () => !alive(writerPid));
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "a stopped process with matching lease identity still needs the verification witness",
+  async () => {
+    const f = fixture();
+    const ready = join(f.s.root, "unrelated-ready");
+    const signaled = join(f.s.root, "unrelated-signal");
+    const unrelated = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { writeFileSync } from "node:fs";
+         for (const signal of ["SIGCONT", "SIGTERM", "SIGINT", "SIGHUP"])
+           process.on(signal, () => writeFileSync(${JSON.stringify(signaled)}, signal));
+         writeFileSync(${JSON.stringify(ready)}, "");
+         await Bun.sleep(30_000);`,
+      ],
+      { cwd: f.s.work, env: f.s.env, stdout: "ignore", stderr: "ignore", detached: true },
+    );
+    try {
+      f.repo(".");
+      f.configure(1);
+      const first = f.checkout("unrelated-owner");
+      const original = f.launch(first);
+      await f.observed(first);
+      const { path, value } = f.lease(first);
+      const witness = path + "." + value.token + ".owner";
+      expect(existsSync(witness)).toBe(true);
+      expect(value.pid).not.toBe(unrelated.pid);
+
+      await waitFor("unrelated signal handlers to be installed", () => existsSync(ready), 2_000);
+      unrelated.kill("SIGSTOP");
+      const status = () =>
+        Bun.spawnSync(["/bin/ps", "-o", "stat=,lstart=", "-p", String(unrelated.pid)], {
+          env: { LC_ALL: "C" },
+        })
+          .stdout.toString()
+          .trim();
+      const identity = await waitFor(
+        "unrelated process to stop with a readable start identity",
+        () => {
+          const [state, ...started] = status().split(/\s+/);
+          return /^T/.test(state) && started.length > 0 && started.join(" ");
+        },
+        2_000,
+      );
+      const lease = JSON.parse(readFileSync(path, "utf8"));
+      const modified = JSON.stringify({ ...lease, pid: unrelated.pid, process_identity: identity }) + "\n";
+      writeFileSync(path, modified);
+
+      const next = f.advance(first, "attempt to replace unrelated recorded process");
+      const replacement = f.launch(next);
+      await waitFor(
+        "replacement to reject a paused process without the verification witness",
+        () => replacement.child.exitCode !== null || replacement.child.signalCode !== null,
+        6_000,
+      );
+      const result = await replacement.finish();
+      expect(result.code).not.toBe(0);
+      expect(result.err).toMatch(/cannot verify ownership.*paused verification process/i);
+      expect(result.err).toContain(String(unrelated.pid));
+      expect(readFileSync(path, "utf8")).toBe(modified);
+      expect(existsSync(witness)).toBe(true);
+      expect(status()).toMatch(/^T/);
+      expect(existsSync(signaled)).toBe(false);
+      expect(original.child.exitCode).toBeNull();
+      expect(f.markers(next.head)).toEqual([]);
+      expect(f.evidence(first.id)).toEqual([]);
+    } finally {
+      if (unrelated.exitCode === null && unrelated.signalCode === null) unrelated.kill("SIGKILL");
+      await unrelated.exited;
       await f.cleanup();
     }
   },
