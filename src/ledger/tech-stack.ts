@@ -70,9 +70,16 @@ function sectionLines(bytes: Buffer, document: string) {
     const text = line.slice(indent.length);
     if (text && column < listIndent) listIndent = 0;
     if (fence && text && column < fence.baseIndent) fence = undefined;
-    // Fences in list items allow up to three spaces beyond the item's content indentation.
-    const baseIndent = fence?.baseIndent ?? listIndent;
-    const marker = column >= baseIndent && column - baseIndent <= 3 && /^(`{3,}|~{3,})(.*)$/.exec(text);
+    const item = !fence && column - listIndent <= 3 ? /^(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/.exec(text) : null;
+    const prefixLength = item ? item[0].length : 0;
+    const contentColumn = column + prefixLength;
+    if (item && listIndent === 0) listIndent = contentColumn;
+    // Treat a fence after a list marker like any other fence at the item's content indentation.
+    const baseIndent = fence?.baseIndent ?? (item ? contentColumn : listIndent);
+    const marker =
+      contentColumn >= baseIndent &&
+      contentColumn - baseIndent <= 3 &&
+      /^(`{3,}|~{3,})(.*)$/.exec(text.slice(prefixLength));
     if (fence) {
       if (
         marker &&
@@ -89,10 +96,6 @@ function sectionLines(bytes: Buffer, document: string) {
     }
     // Ignore indented code and nested examples before row parsing trims whitespace.
     if (column >= 4) continue;
-    if (listIndent === 0) {
-      const item = /^(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/.exec(text);
-      if (item) listIndent = column + item[0].length;
-    }
     const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/.exec(line);
     if (heading && heading[1].length <= 2) {
       const title = heading[2].replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
