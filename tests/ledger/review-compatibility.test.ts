@@ -10,7 +10,10 @@ test("an interrupted Git comparison cannot register a passing review", () => {
   f.ledger.attachRepo({ task_id: "task", repo: "service", branch: "feature", base_sha: base });
   const specs = join(f.root, ".workbench/specs/task");
   mkdirSync(specs, { recursive: true });
-  writeFileSync(join(specs, "scope.md"), "Review changes to the tracked content.\n");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Review changes to the tracked content.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
   const report = join(f.root, "quality.md");
   writeFileSync(report, "Verified tracked content.\n");

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { reviewRoles, type ReviewRole } from "../config";
+import type { ReviewRole } from "../config";
 import { isOid } from "../git";
 import type { ReviewSettings } from "../instance";
 import { requiredReviewRoles, reviewTriggerSummary } from "./review-policy";
@@ -11,23 +11,9 @@ import {
   ReviewGitError,
   type ReviewRange,
 } from "./review-range";
+import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";
+import { waivedReviewSequences } from "./risk-waivers";
 import type { LedgerReader, TaskRepoRecord, TaskSpecState, VerificationDepth } from "./types";
-
-interface ReviewReceipt {
-  status?: string;
-  summary?: string;
-  meta?: {
-    role?: string;
-    base?: string;
-    head?: string;
-    report_status?: string;
-    report_path?: string;
-    report_sha256?: string;
-    freeze_seq?: number;
-    review_task_id?: string;
-    review_floor_seq?: number;
-  };
-}
 
 interface AttachedReview extends ReviewRange {
   role: string;
@@ -70,11 +56,12 @@ export function checkReviewReadiness(
         seq: number;
         sha: string | null;
         event_type: string;
+        actor: string;
         payload_json: string;
       },
       [string, string, string, number]
     >(
-      `SELECT seq, sha, event_type, payload_json FROM events
+      `SELECT seq, sha, event_type, actor, payload_json FROM events
      WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?
        AND (event_type IN ('REPO_ATTACHED','REPO_DETACHED') OR (event_type = 'EVIDENCE_CAPTURED' AND seq >= ?
          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.kind') = 'review'
@@ -82,7 +69,7 @@ export function checkReviewReadiness(
      ORDER BY seq`,
     )
     .all(task_id, repo, branch, Math.max(floor, spec.freeze_seq + 1));
-  const issues = new Map<number, AttachedReview & { status: "blocked" | "incomplete" }>();
+  const issues = new Map<number, ReviewReceipt & { attachedBase: string | null }>();
   const passes: (AttachedReview & { seq: number; summary: string })[] = [];
   const byRole = new Map<string, ReviewRange[]>();
   let attachedBase: string | null | undefined;
@@ -95,33 +82,12 @@ export function checkReviewReadiness(
       attachedBase = (JSON.parse(ev.payload_json) as { base_sha?: string }).base_sha ?? null;
       continue;
     }
-    if (attachedBase === undefined || !ev.sha || !isOid(ev.sha)) continue;
-    const p = JSON.parse(ev.payload_json) as ReviewReceipt;
-    const m = p.meta;
-    if (
-      !m ||
-      m.freeze_seq !== spec.freeze_seq ||
-      m.review_floor_seq !== floor ||
-      m.review_task_id !== task_id ||
-      m.head !== ev.sha ||
-      typeof m.base !== "string" ||
-      !isOid(m.base) ||
-      !m.role ||
-      !reviewRoles.some((role) => role === m.role) ||
-      typeof m.report_path !== "string" ||
-      !m.report_path ||
-      typeof m.report_sha256 !== "string" ||
-      !/^[a-f0-9]{64}$/.test(m.report_sha256)
-    )
-      continue;
-    const range = { role: m.role, base: m.base, head: ev.sha, attachedBase };
-    if (p.status === "fail" && (m.report_status === "blocked" || m.report_status === "incomplete")) {
-      issues.set(ev.seq, { ...range, status: m.report_status });
-    } else if (p.status === "pass" && m.report_status === "pass") {
-      passes.push({ ...range, seq: ev.seq, summary: typeof p.summary === "string" ? p.summary : "" });
-    } else {
-      continue;
-    }
+    if (attachedBase === undefined) continue;
+    const review = readReviewReceipt(ev, spec);
+    if (!review) continue;
+    const range = { role: review.role, base: review.base, head: review.head, attachedBase };
+    if (review.status === "pass") passes.push({ ...range, seq: ev.seq, summary: review.summary });
+    else issues.set(ev.seq, { ...review, attachedBase });
     if (!byRole.has(range.role)) byRole.set(range.role, []);
   }
 
@@ -165,6 +131,15 @@ export function checkReviewReadiness(
       }
     }
 
+    for (const seq of waivedReviewSequences(ledger, attachment, spec, head, issues)) {
+      const issue = issues.get(seq)!;
+      if (applies(issue)) {
+        byRole.get(issue.role)!.push(issue);
+        if (issue.head === head) roles.add(issue.role);
+      }
+      issues.delete(seq);
+    }
+
     if (!ancestor(base, head)) {
       coverageMissing = required + ". The task baseline is not an ancestor of delivery HEAD";
     } else {
@@ -184,7 +159,7 @@ export function checkReviewReadiness(
         if (gaps.length) coverageMissing = [required, ...gaps].join(". ");
       } else {
         const gaps: string[] = [];
-        // A complete role needs a passing receipt at HEAD, even if its final segment was a repaired failure.
+        // Check roles with a passing or waived receipt at HEAD first.
         const orderedRoles = [...byRole].sort(([a], [b]) => Number(roles.has(b)) - Number(roles.has(a)));
         for (const [role, ranges] of orderedRoles) {
           const gap = reviewCoverageGap(ranges, base, head, ancestor);

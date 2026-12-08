@@ -1,5 +1,6 @@
 import { waiverUsage } from "./command-help";
 import { createWaiver, listWaivers, revokeWaiver, waiverIdPattern } from "./baseline-waivers";
+import { createRiskWaiver, listRiskWaivers, revokeRiskWaiver, riskWaiverIdPattern } from "./risk-waivers";
 import { lifecycleSession } from "./session";
 import type { LedgerReader } from "./types";
 
@@ -13,9 +14,35 @@ export function createWaiverCli(
     reason?: string;
     evidence?: string;
     baselineLog?: string;
+    review?: string;
+    revisit?: string;
   },
 ) {
-  const { task, repo, stage, evidence, sha, reason, baselineLog } = values;
+  const { task, repo, stage, evidence, sha, reason, baselineLog, review, revisit } = values;
+  if (review !== undefined) {
+    if (
+      !task ||
+      !repo ||
+      reason === undefined ||
+      revisit === undefined ||
+      stage !== undefined ||
+      evidence !== undefined ||
+      sha !== undefined ||
+      baselineLog !== undefined
+    )
+      throw new Error(waiverUsage);
+    const waiver = createRiskWaiver(ledger, {
+      task,
+      repo,
+      review,
+      reason,
+      revisit,
+      session: lifecycleSession(),
+    });
+    console.log(JSON.stringify(waiver, null, 2));
+    return;
+  }
+  if (revisit !== undefined) throw new Error(waiverUsage);
   if (!task || !repo || !sha || !reason || (stage === undefined) === (evidence === undefined))
     throw new Error(waiverUsage);
   const common = { task, repo, sha, reason, session: lifecycleSession() };
@@ -34,10 +61,17 @@ export function createWaiverCli(
 }
 
 export function listWaiversCli(ledger: LedgerReader, values: { task?: string }) {
-  console.log(JSON.stringify(listWaivers(ledger, { task: values.task }), null, 2));
+  const waivers = [...listWaivers(ledger, values), ...listRiskWaivers(ledger, values)];
+  console.log(JSON.stringify(waivers, null, 2));
 }
 
-export function revokeWaiverCli(ledger: LedgerReader, id: string | undefined) {
-  if (id === undefined || !waiverIdPattern.test(id)) throw new Error(waiverUsage);
-  console.log(JSON.stringify(revokeWaiver(ledger, id, lifecycleSession()), null, 2));
+export function revokeWaiverCli(ledger: LedgerReader, id: string | undefined, reason?: string) {
+  if (id === undefined) throw new Error(waiverUsage);
+  const revoke = waiverIdPattern.test(id)
+    ? revokeWaiver
+    : riskWaiverIdPattern.test(id)
+      ? revokeRiskWaiver
+      : null;
+  if (!revoke) throw new Error(waiverUsage);
+  console.log(JSON.stringify(revoke(ledger, id, lifecycleSession(), reason), null, 2));
 }

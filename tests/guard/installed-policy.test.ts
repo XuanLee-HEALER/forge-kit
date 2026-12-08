@@ -53,7 +53,10 @@ function setup(s: Sandbox) {
     "full",
   );
   for (const file of ["ssot.md", "tech-spec.md", "test-spec.md"]) {
-    s.privateFile(`.workbench/specs/${task}/${file}`, "before\n");
+    s.privateFile(
+      `.workbench/specs/${task}/${file}`,
+      file === "ssot.md" ? "before\n" + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : "before\n",
+    );
   }
   ledger("freeze", task, "--lock-tests", lockTest);
   return { release, ledger };

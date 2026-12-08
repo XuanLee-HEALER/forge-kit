@@ -98,7 +98,7 @@ try {
   );
   s.privateFile(
     `.workbench/specs/${task}/scope.md`,
-    "The checkout must report the specified forge-kit commit.\n",
+    "The checkout must report the specified forge-kit commit.\n\n## Assumptions & Missing Inputs\n- NONE\n",
   );
   ledger("freeze", task);
   type Receipt = {

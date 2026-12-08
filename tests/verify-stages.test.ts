@@ -64,7 +64,10 @@ test("configured stages execute in declaration order against one isolated revisi
   writeFileSync(file, stringify(config));
   const docs = join(configDir, "specs/task");
   mkdirSync(docs, { recursive: true });
-  writeFileSync(join(docs, "scope.md"), "Check the configured stages in order.");
+  writeFileSync(
+    join(docs, "scope.md"),
+    "Check the configured stages in order.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
   const operatorHome = join(f.root, "operator-home");
   const operatorTmp = join(f.root, "operator-tmp");
@@ -259,7 +262,10 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
     f.git("commit", "-m", "offline fixture");
     const docs = join(f.root, ".workbench/specs/task");
     mkdirSync(docs, { recursive: true });
-    writeFileSync(join(docs, "scope.md"), "Exercise preloaded packages.");
+    writeFileSync(
+      join(docs, "scope.md"),
+      "Exercise preloaded packages.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
     f.ledger.freezeSpec({ task_id: "task" });
     const args = ["--isolated", "--kind", "test", "--", "bun", "test"];
     const freshCache = join(f.root, "cold-cache");
@@ -345,7 +351,10 @@ test("project verification resolves inputs and programs from the selected linked
   writeFileSync(configFile, stringify(config));
   const docs = join(configDir, "specs/task");
   mkdirSync(docs, { recursive: true });
-  writeFileSync(join(docs, "scope.md"), "Use files from the verified commit.");
+  writeFileSync(
+    join(docs, "scope.md"),
+    "Use files from the verified commit.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
   f.git("switch", "-c", "main");
   const linked = join(f.root, "service.worktrees/topic");
@@ -446,7 +455,10 @@ test("verification materializes nested fixed gitlinks locally and stops before s
   };
   writeFileSync(cfgFile, stringify(cfg));
   mkdirSync(join(configDir, "specs/task"), { recursive: true });
-  writeFileSync(join(configDir, "specs/task/scope.md"), "Read pinned submodule revisions.");
+  writeFileSync(
+    join(configDir, "specs/task/scope.md"),
+    "Read pinned submodule revisions.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
   const pass = f.cli("verify", []);
   expect(pass.exitCode, pass.stderr.toString() + pass.stdout.toString()).toBe(0);
@@ -481,7 +493,10 @@ test("forge verify passes only declared read-only fixture copies into a pinned t
   const configDir = configureInstance();
   const specs = join(configDir, "specs/task");
   mkdirSync(specs, { recursive: true });
-  writeFileSync(join(specs, "scope.md"), "Use the authenticated test archive.");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Use the authenticated test archive.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   const source = join(f.root, "input.tar");
   const trace = join(f.root, "fixture-location");
   writeFileSync(source, "pinned bytes\n");
@@ -547,7 +562,10 @@ test("direct and delegated Go runners execute in the isolated checkout environme
   mkdirSync(specs, { recursive: true });
   mkdirSync(operator);
   writeFileSync(settings, "-tags=operator_saved");
-  writeFileSync(join(specs, "scope.md"), "Verify the committed Go checks in isolation.");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Verify the committed Go checks in isolation.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   writeFileSync(
     join(f.root, "go"),
     `#!/usr/bin/env bun

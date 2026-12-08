@@ -305,7 +305,11 @@ for (const scope of ["requirement", "test_spec"])
         const history = f.reviews();
         const original = f.ledger("spec-status", f.task);
         f.ledger("amend", f.task, "--scope", scope, "--reason", "Update fixture criteria");
-        if (scope === "requirement") f.s.privateFile(f.scope, "Review the updated user-facing criteria.\n");
+        if (scope === "requirement")
+          f.s.privateFile(
+            f.scope,
+            "Review the updated user-facing criteria.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+          );
         f.freeze();
         const current = f.ledger("spec-status", f.task);
         expect(current.freeze_seq).toBeGreaterThan(original.freeze_seq);

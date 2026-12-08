@@ -36,4 +36,13 @@ test("a task opened under 0.5.2 can first freeze with its historical working fil
   expect(f.ledger.getSpecState(id).state).toBe("FROZEN");
   expect(readFileSync(join(dir, "old-run.log"), "utf8")).toBe("original\n");
   cli("ledger", ["verify", "--task", id]);
+
+  const current = "task";
+  const currentDir = scope(current);
+  expect(readFileSync(join(currentDir, "scope.md"))).toEqual(readFileSync(join(dir, "scope.md")));
+  const before = JSON.parse(cli("ledger", ["status", "--task", current, "--json"]));
+  const rejected = f.cli("ledger", ["freeze", current]);
+  expect(rejected.exitCode).not.toBe(0);
+  expect(rejected.stderr.toString() + rejected.stdout.toString()).toMatch(/Assumptions & Missing Inputs/);
+  expect(JSON.parse(cli("ledger", ["status", "--task", current, "--json"]))).toEqual(before);
 });

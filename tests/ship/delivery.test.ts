@@ -118,7 +118,8 @@ function preparePullRequest(
   for (const file of files)
     s.privateFile(
       ".workbench/specs/ship-task/" + file,
-      "Return the lowercase ready message. Verify actual CLI output and the existing contract.\n",
+      "Return the lowercase ready message. Verify actual CLI output and the existing contract.\n" +
+        (file === files[0] ? "\n\n## Assumptions & Missing Inputs\n- NONE\n" : ""),
     );
   ledger(
     "decide",
@@ -132,7 +133,7 @@ function preparePullRequest(
   if (defect) {
     ledger("amend", "ship-task", "--scope", "invariant", "--reason", "confirmed exact case requirement");
     const key = ".workbench/specs/ship-task/" + files[0];
-    s.privateFile(key, s.read(key) + "INV-1: preserve the exact lowercase spelling ready.\n");
+    s.privateFile(key, "INV-1: preserve the exact lowercase spelling ready.\n\n" + s.read(key));
     ledger("freeze", "ship-task", "--lock-tests", "example.test.ts");
   }
   let approvalId: string | undefined;
@@ -736,7 +737,7 @@ test("T13 release keeps both handoff identities across stale-head rejection and 
   );
   s.privateFile(
     ".workbench/specs/second/scope.md",
-    "Add the plain output format and verify the existing CLI contract.\n",
+    "Add the plain output format and verify the existing CLI contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
   );
   ledger("freeze", "second", "--lock-tests", "example.test.ts");
   s.ok([s.forge, "verify", "--task", "second", "--cwd", repo]);

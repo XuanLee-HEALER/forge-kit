@@ -125,7 +125,7 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
     if (f === second) {
       const dir = join(root, ".workbench", "specs", f.task);
       mkdirSync(dir, { recursive: true });
-      for (const file of ["scope.md"]) writeFileSync(join(dir, file), "contract");
+      writeFileSync(join(dir, "scope.md"), "contract\n\n## Assumptions & Missing Inputs\n- NONE\n");
       ledger.freezeSpec({ task_id: f.task, locked_test_globs: ["example.test.ts"] });
     }
     verifyFeature(f);

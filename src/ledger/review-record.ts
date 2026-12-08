@@ -5,9 +5,11 @@ import { canonicalRepoPath, efforts, loadModelsConfig, reviewRoleModel, reviewRo
 import { isOid, runGit } from "../git";
 import { resolveTaskCheckout } from "./checkout";
 import { compareReviewTrees } from "./review-range";
+import { readReviewReceipt } from "./review-receipt";
 import { getSpecState } from "./spec";
 import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
+import type { EventRecord, TaskSpecState } from "./types";
 
 interface ReviewOptions {
   repo?: string;
@@ -16,12 +18,22 @@ interface ReviewOptions {
   base?: string;
   head?: string;
   status?: string;
+  risk?: string;
   report?: string;
   summary?: string;
   "session-id"?: string;
   model?: string;
   effort?: string;
 }
+
+type ReviewRecord = EventRecord & {
+  circuit_breaker?: {
+    triggered: true;
+    consecutive_blocked: number;
+    latest_risk: "L3";
+    guidance: string;
+  };
+};
 
 function commit(dir: string, revision: string) {
   const result = runGit(dir, [
@@ -56,7 +68,37 @@ function readReport(file: string) {
   }
 }
 
-export function recordReview(ledger: Ledger, task: string, options: ReviewOptions) {
+function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpecState) {
+  const records = ledger.db
+    .query<EventRecord, [string, string | null, string | null, number]>(
+      `SELECT * FROM events
+       WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=? AND seq>=?
+         AND event_type='EVIDENCE_CAPTURED' AND actor='subagent'
+         AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.kind')='review'
+           AND json_extract(payload_json, '$.source')='subagent' END
+       ORDER BY seq DESC`,
+    )
+    .iterate(
+      current.task_id,
+      current.repo,
+      current.branch,
+      Math.max(spec.evidence_floor_seq.review, (spec.freeze_seq ?? 0) + 1),
+    );
+  let blocked = 0;
+  for (const event of records) {
+    const review = readReviewReceipt(event, spec);
+    if (!review?.native) continue;
+    if (review.status === "pass") break;
+    if (review.status === "blocked") blocked++;
+  }
+  return blocked;
+}
+
+export function recordReview(
+  ledger: Ledger,
+  task: string,
+  { risk: suppliedRisk, ...options }: ReviewOptions,
+): ReviewRecord {
   const role = reviewRoles.find((role) => role === options.role);
   const { base, head, status, report, summary } = options;
   if (
@@ -69,6 +111,13 @@ export function recordReview(ledger: Ledger, task: string, options: ReviewOption
     !summary?.trim()
   )
     throw new Error("Expected --role, --base, --head, --status, --report and a nonempty --summary");
+  const risk = suppliedRisk?.toUpperCase();
+  if (status === "blocked") {
+    if (risk !== "L1" && risk !== "L2" && risk !== "L3")
+      throw new Error("Blocked review requires --risk L1, L2 or L3");
+  } else if (risk !== undefined) {
+    throw new Error("--risk is only allowed for a blocked review");
+  }
   for (const [name, value] of Object.entries(options)) {
     if (!value.trim()) throw new Error("Empty --" + name);
   }
@@ -108,7 +157,7 @@ export function recordReview(ledger: Ledger, task: string, options: ReviewOption
     if (commit(dir, "refs/heads/" + attachment.branch) !== to)
       throw new Error("Review HEAD differs from attached branch HEAD");
     const session = options["session-id"] ?? null;
-    return appendEventInTx(ledger.db, {
+    const event = appendEventInTx(ledger.db, {
       task_id: task,
       repo: attachment.repo,
       branch: attachment.branch,
@@ -126,6 +175,7 @@ export function recordReview(ledger: Ledger, task: string, options: ReviewOption
           base: from,
           head: to,
           report_status: status,
+          ...(risk !== undefined ? { risk } : {}),
           report_path: reportPath,
           report_sha256: digest,
           session_id: session,
@@ -137,5 +187,18 @@ export function recordReview(ledger: Ledger, task: string, options: ReviewOption
         },
       },
     });
+    if (risk !== "L3") return event;
+    const blocked = consecutiveBlocked(ledger, event, spec);
+    if (blocked < 2) return event;
+    return {
+      ...event,
+      circuit_breaker: {
+        triggered: true,
+        consecutive_blocked: blocked,
+        latest_risk: "L3",
+        guidance:
+          "L3 circuit breaker triggered: stop auto-patching and escalate to the operator to decide whether to continue fixing or approve an rw- risk waiver.",
+      },
+    };
   });
 }

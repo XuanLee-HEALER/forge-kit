@@ -8,7 +8,14 @@ import {
   preserveOptionValueSyntax,
   reportParseErrors,
 } from "../cli-options";
-import { commandHelp, ledgerUsage, reviewRecordUsage, runbookUsage, waiverUsage } from "./command-help";
+import {
+  assumptionsHelp,
+  commandHelp,
+  ledgerUsage,
+  reviewRecordUsage,
+  runbookUsage,
+  waiverUsage,
+} from "./command-help";
 import { fastTrackCommands, fastTrackHelp } from "./commands-fast-track";
 import type { Ledger } from "./store";
 
@@ -198,6 +205,7 @@ function registerTaskCommands(ledger: Command) {
 
   taskLeaf(ledger, "freeze", "Freeze a task specification")
     .usage("<task_id> [--spec-dir <dir>] [--lock-tests <glob>]... [--actor <name>]")
+    .addHelpText("after", "\n" + assumptionsHelp)
     .option("--spec-dir <dir>")
     .option("--lock-tests <glob>", "Repeat for each value", collectOption)
     .option("--actor <name>", undefined, "agent")
@@ -288,6 +296,7 @@ function registerEvidenceCommands(ledger: Command) {
     .option("--base <sha>")
     .option("--head <sha>")
     .option("--status <status>", "Required. One of pass, blocked or incomplete.")
+    .option("--risk <L1|L2|L3>", "Required for blocked; omit for pass or incomplete. Case-insensitive.")
     .option("--report <file>")
     .option("--summary <text>", "Required. Must not be empty.")
     .option("--session-id <id>")
@@ -296,6 +305,7 @@ function registerEvidenceCommands(ledger: Command) {
     .addHelpText(
       "after",
       "\n" +
+        "On a blocked L3, two or more blocked reviews since the last pass in this task, repo, branch and freeze return circuit_breaker.triggered, consecutive_blocked, latest_risk and guidance. Stop auto-patching and ask the operator to choose a fix or an rw- waiver.\n" +
         "To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.",
     )
     .action((taskId, options) =>
@@ -801,7 +811,7 @@ function registerWaiverCommands(parent: Command) {
   const waiver = parserErrors(
     parent
       .command("waiver")
-      .description("Manage verification and evidence waivers")
+      .description("Manage verification, evidence and L3 review waivers")
       .argument("[operation]")
       .addHelpText("after", "\n" + waiverUsage)
       .allowExcessArguments()
@@ -814,12 +824,14 @@ function registerWaiverCommands(parent: Command) {
       }),
   );
 
-  leaf(waiver, "create", "Request a verification or evidence waiver")
+  leaf(waiver, "create", "Request a verification, evidence or L3 review waiver")
     .usage(
-      "--task <id> --repo <repo> --sha <head> --reason <text> (--stage <stage> [--baseline-log <path>] | --evidence <configured-kind>)",
+      "--task <id> --repo <repo> --reason <text> (--review <seq> --revisit <text> | --sha <head> (--stage <stage> [--baseline-log <path>] | --evidence <configured-kind>))",
     )
     .option("--task <id>")
     .option("--repo <repo>")
+    .option("--review <seq>", "Sequence of the current blocked L3 review")
+    .option("--revisit <text>", "Conditions for reconsidering the accepted risk")
     .option("--stage <stage>")
     .option("--evidence <configured-kind>")
     .option("--sha <head>")
@@ -844,12 +856,12 @@ function registerWaiverCommands(parent: Command) {
     );
 
   leaf(waiver, "revoke [id]", "Revoke a waiver", waiverUsage)
-    .usage("<id>")
-    .allowUnknownOption()
-    .action((id) =>
+    .usage("<id> [--reason <text>]")
+    .option("--reason <text>", "Record the reason for revocation")
+    .action((id, options) =>
       withLedger(async (db) => {
         const { revokeWaiverCli } = await import("./cli-waiver");
-        revokeWaiverCli(db, id);
+        revokeWaiverCli(db, id, options.reason);
       }),
     );
 }

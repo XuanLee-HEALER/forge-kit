@@ -1,5 +1,10 @@
+export const assumptionsHelp = `For tasks opened with v0.8.0 or later, ssot.md (full) or scope.md (targeted)
+must contain one ## Assumptions & Missing Inputs or ## 假设与缺失输入 section.
+Use - NONE, or list - CONFIRMED: <boundary> and - OPEN: <missing input>.
+Resolve every OPEN with the operator before freezing. See the grill skill for table examples.`;
+
 export const reviewRecordUsage =
-  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
+  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
 
 export const commandHelp = {
   handoff: `Usage: forge ledger handoff <task-id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]
@@ -34,6 +39,7 @@ Use forge verify for executable evidence and forge ledger review-record for inde
   readiness: `Usage: forge ledger readiness <task-id> [--repo <repo>] [--json]
 Check all attached HEADs of an OPEN task, or limit the check to one attached repository.
 The JSON report includes bindings, required_evidence, applicable baseline waivers and missing items.
+An approved rw- accepts one blocked L3 review at the exact HEAD and freeze. Its role gains the reviewed range.
 When the review policy can be evaluated, each binding includes required_review_roles for its HEAD.
 Each listed role must cover the task baseline through that HEAD. An empty list uses the default
 review gate requiring continuous coverage by at least one role.
@@ -59,6 +65,7 @@ Commands:
   reviews <task_id>
   pr-sync <task_id> --repo <repo> [--pr <number-or-url>] [--branch <branch>]
   review-record ${reviewRecordUsage}
+                --risk is required for blocked and forbidden for pass/incomplete.
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
   exempt    --repo <r> --branch <b> --reason <text> [--sha <sha> --ttl-hours <n>]
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
@@ -120,13 +127,22 @@ The user approves in the main session with the standalone reply "批准 <runbook
 export const waiverUsage = `Usage:
   forge ledger waiver create --task <id> --repo <repo> --stage <stage> --sha <head> --reason <text> [--baseline-log <path>]
   forge ledger waiver create --task <id> --repo <repo> --evidence <configured-kind> --sha <head> --reason <text>
+  forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason <text> --revisit <text>
   forge ledger waiver list [--task <id>]
-  forge ledger waiver revoke <id>
+  forge ledger waiver revoke <id> [--reason <text>]
 
-Choose exactly one of --stage and --evidence. --baseline-log applies only to --stage.
+--baseline-log applies only to --stage.
 Stage creation requires an actual configured-stage failure at the current frozen HEAD.
+Select exactly one of --stage, --evidence and --review. For --review, supply the review seq
+from ledger reviews on an OPEN task with a FROZEN specification. Only a blocked subagent
+review recorded at L3 on the attached branch's current HEAD qualifies. Give the accepted
+risk and its prerequisites in --reason and the reconsideration condition in --revisit.
+Creation returns a PENDING rw- ID. Approval covers only that report, HEAD and freeze.
+A new commit, a new freeze or revocation invalidates its coverage. List includes bw- and rw-.
+
 Approve in the main session with one standalone message: 批准 <waiver_id>
-To approve multiple waivers in one standalone message, use 批准 <waiver_id1> <waiver_id2>
+To approve multiple waivers in one standalone message, use 批准 <waiver_id1> <waiver_id2>.
+You can mix rw- and bw- IDs, use approve in English, and separate IDs with spaces or commas.
 For a stage waiver, run the targeted test on the same HEAD and freeze:
   forge verify --task <id> --repo <repo> --kind test -- <command>
 Check the runner output for the intended tests. Even a zero-test run can pass the verification checks.

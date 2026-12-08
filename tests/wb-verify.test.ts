@@ -33,7 +33,11 @@ test("complete verification counts for readiness and a failing command supersede
   f.git("commit", "-m", "verification suite");
   const docs = join(f.root, ".workbench/specs/task");
   mkdirSync(docs, { recursive: true });
-  for (const file of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, file + ".md"), file);
+  for (const file of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(
+      join(docs, file + ".md"),
+      file === "ssot" ? file + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : file,
+    );
   const freeze = f.ledger.freezeSpec({ task_id: "task" });
   const head = f.git("rev-parse", "HEAD");
   const ready = () => f.ledger.checkPushReadiness({ task_id: "task", repo: "service", head_sha: head }).ready;
@@ -84,7 +88,11 @@ test("rejects dirty trees, changed HEAD, post-check edits and skipped phases", (
 test("verification rejects committed frozen-test drift", () => {
   const docs = join(f.root, ".workbench/specs/task");
   mkdirSync(docs, { recursive: true });
-  for (const file of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, file + ".md"), file);
+  for (const file of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(
+      join(docs, file + ".md"),
+      file === "ssot" ? file + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : file,
+    );
   f.ledger.freezeSpec({ task_id: "task", locked_test_globs: ["code.txt"] });
   writeFileSync(join(f.repo, "code.txt"), "changed");
   f.git("commit", "-am", "changed contract");
@@ -117,7 +125,12 @@ test("configured stages preserve raw output bytes at the attached worktree", () 
   const docs = join(f.root, ".workbench/specs/task");
   mkdirSync(docs, { recursive: true });
   for (const name of ["ssot", "tech-spec", "test-spec"])
-    writeFileSync(join(docs, name + ".md"), "Verify the linked checkout.");
+    writeFileSync(
+      join(docs, name + ".md"),
+      name === "ssot"
+        ? "Verify the linked checkout." + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+        : "Verify the linked checkout.",
+    );
   f.ledger.freezeSpec({ task_id: "task" });
   const r = f.cli("verify", ["--task", "task", "--repo", "service", "--mode", "all"]);
   expect(r.exitCode, r.stderr.toString() + r.stdout.toString()).toBe(0);
@@ -177,7 +190,12 @@ test("complete and targeted verification run the declared test script", () => {
   const docs = join(f.root, ".workbench/specs/task");
   mkdirSync(docs, { recursive: true });
   for (const name of ["ssot", "tech-spec", "test-spec"])
-    writeFileSync(join(docs, name + ".md"), "Check the declared test script.");
+    writeFileSync(
+      join(docs, name + ".md"),
+      name === "ssot"
+        ? "Check the declared test script." + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+        : "Check the declared test script.",
+    );
   f.ledger.freezeSpec({ task_id: "task" });
   for (const args of [[], ["--kind", "test", "--", "bun", "run", "test"]]) {
     expect(f.cli("verify", args).exitCode).toBe(1);

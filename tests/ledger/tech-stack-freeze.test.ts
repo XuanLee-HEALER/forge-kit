@@ -11,6 +11,7 @@ import { sandbox } from "../helpers/sandbox";
 
 const release = sandbox();
 const timeout = 60_000;
+const assumptions = "\n\n## Assumptions & Missing Inputs\n- NONE\n";
 const configPath = ".workbench/workbench.yaml";
 const lockPath = "contract.txt";
 const lockContent = "Observable fixture contract\n";
@@ -110,7 +111,11 @@ function createFixture(s: ReturnType<typeof sandbox>) {
       ledger("open", "--id", id, "--title", id, "--depth", mode, "--endpoint", "local", ...repoOptions(repo)),
     );
     const specDir = `.workbench/specs/${id}`;
-    const write = (file: string, contents: string) => s.privateFile(`${specDir}/${file}`, contents);
+    const write = (file: string, contents: string) =>
+      s.privateFile(
+        `${specDir}/${file}`,
+        contents + (file === "ssot.md" || file === "scope.md" ? assumptions : ""),
+      );
     const document = mode === "full" ? "tech-spec.md" : "scope.md";
     const body = "# Scope\n\nKeep the existing public contract.\n";
     if (mode === "full") {

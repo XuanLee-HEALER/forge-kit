@@ -291,7 +291,7 @@ try {
     );
     const docs: Record<string, string> = {};
     if (track === "full") {
-      docs["ssot.md"] = contract;
+      docs["ssot.md"] = contract + "\n\n## Assumptions & Missing Inputs\n- NONE\n";
       ledger(
         "decide",
         track,
@@ -330,7 +330,8 @@ try {
     } else
       docs["scope.md"] =
         "Scope: update normalize.ts only. Main already tests normalized labels in existing.test.ts. Supplemental regression cases: " +
-        contract;
+        contract +
+        "\n\n## Assumptions & Missing Inputs\n- NONE\n";
     for (const [file, content] of Object.entries(docs))
       s.privateFile(".workbench/specs/" + track + "/" + file, content);
     assert.notEqual(JSON.parse(ledger("spec-status", track)).state, "FROZEN");

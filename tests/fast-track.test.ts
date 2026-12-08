@@ -157,7 +157,10 @@ function exactFixture() {
   const f = feature("api", 1);
   const specs = join(root, ".workbench/specs", f.task);
   mkdirSync(specs, { recursive: true });
-  writeFileSync(join(specs, "scope.md"), "Existing behavior has coverage. Add a regression check.");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Existing behavior has coverage. Add a regression check.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ledger.freezeSpec({ task_id: f.task });
   verifyFeature(f);
   remote(f.n, { baseRefOid: f.base });
@@ -397,7 +400,13 @@ for (const outcome of [
       const spec = join(root, ".workbench/specs", f.task);
       mkdirSync(spec, { recursive: true });
       for (const file of ["ssot.md", "tech-spec.md", "test-spec.md"]) {
-        writeFileSync(join(spec, file), "Deliver the feature commit only to the release branch.");
+        writeFileSync(
+          join(spec, file),
+          file === "ssot.md"
+            ? "Deliver the feature commit only to the release branch." +
+                "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+            : "Deliver the feature commit only to the release branch.",
+        );
       }
     }
     if (outcome === "legacy-stale-review") {
@@ -530,7 +539,10 @@ test("pre-code approval covers B..C when remote main is A and only additive test
   const task = "next-task";
   const scope = join(root, ".workbench/specs", task);
   mkdirSync(scope, { recursive: true });
-  writeFileSync(join(scope, "scope.md"), "Review the change to src/next.ts.\n");
+  writeFileSync(
+    join(scope, "scope.md"),
+    "Review the change to src/next.ts.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   cmd(
     "open",
     "--id",

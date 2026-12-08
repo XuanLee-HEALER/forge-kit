@@ -25,7 +25,10 @@ const f = executorFixture("0.5");
 function freeze() {
   const dir = join(f.root, ".workbench/specs/task");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "scope.md"), "Exercise isolated verification diagnostics.");
+  writeFileSync(
+    join(dir, "scope.md"),
+    "Exercise isolated verification diagnostics.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
 }
 

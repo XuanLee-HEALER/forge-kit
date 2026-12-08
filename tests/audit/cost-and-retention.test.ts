@@ -360,7 +360,10 @@ test(
       ] as const) {
         f.open(id, ["--session-id", id]);
         f.put(id, [tokenCount(1, tokens(1, 0, 0, 0, 0))]);
-        f.s.privateFile(".workbench/specs/" + id + "/scope.md", "Case scope\n");
+        f.s.privateFile(
+          ".workbench/specs/" + id + "/scope.md",
+          "Case scope\n\n## Assumptions & Missing Inputs\n- NONE\n",
+        );
         for (let index = 0; index < score; index++) {
           f.json("freeze", id);
           f.json("amend", id, "--scope", "test_spec", "--reason", "Fixture amendment " + index);

@@ -136,7 +136,10 @@ function verificationFixture() {
         "--endpoint",
         "local",
       );
-      s.privateFile(".workbench/specs/" + id + "/scope.md", "Verify the project at its target revision.\n");
+      s.privateFile(
+        ".workbench/specs/" + id + "/scope.md",
+        "Verify the project at its target revision.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       const freeze = ledger("freeze", id, ...(lock ? ["--lock-tests", "locked.txt"] : [])).spec.freeze_seq;
       if (review) {
         const report = s.privateFile(

@@ -46,7 +46,10 @@ if (${requireHeader} && content !== ${JSON.stringify(header)}) process.exit(19);
   writeFileSync(configFile, stringify(config));
   const spec = join(workbench, "specs/task");
   mkdirSync(spec, { recursive: true });
-  writeFileSync(join(spec, "scope.md"), "Run the project probe at the pinned revision.\n");
+  writeFileSync(
+    join(spec, "scope.md"),
+    "Run the project probe at the pinned revision.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   f.ledger.freezeSpec({ task_id: "task" });
 
   const head = f.git("rev-parse", "HEAD");

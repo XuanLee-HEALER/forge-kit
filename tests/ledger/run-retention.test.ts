@@ -46,7 +46,7 @@ test("run retention keeps active and recent runs and preserves closed task evide
     const runs = join(wb, "runs", id);
     mkdirSync(specs, { recursive: true });
     mkdirSync(runs, { recursive: true });
-    writeFileSync(join(specs, "scope.md"), "Check task runs\n");
+    writeFileSync(join(specs, "scope.md"), "Check task runs\n\n## Assumptions & Missing Inputs\n- NONE\n");
     if (id === "task") {
       const misplaced = join(specs, "stage.log");
       writeFileSync(misplaced, id);
@@ -72,7 +72,9 @@ test("run retention keeps active and recent runs and preserves closed task evide
   expect(existsSync(join(wb, "runs/expired"))).toBe(false);
   for (const id of ["recent", "task"])
     expect(readFileSync(join(wb, "runs", id, "stage.log"), "utf8")).toBe(id);
-  expect(readFileSync(join(wb, "specs/expired/scope.md"), "utf8")).toBe("Check task runs\n");
+  expect(readFileSync(join(wb, "specs/expired/scope.md"), "utf8")).toBe(
+    "Check task runs\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   expect(f.ledger.getTaskEvents("expired")).toEqual(events);
   cli("verify", "--task", "expired");
 });

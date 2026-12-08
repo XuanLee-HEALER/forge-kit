@@ -212,7 +212,10 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
     const detach = (other: Repo) => ledger("detach", id, "--repo", other.name, "--branch", other.branch);
     for (const other of attached) attach(other);
     beforeFreeze?.();
-    const scope = s.privateFile(".workbench/specs/" + id + "/scope.md", "Verify and review this candidate.");
+    const scope = s.privateFile(
+      ".workbench/specs/" + id + "/scope.md",
+      "Verify and review this candidate.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
     const freeze = () => ledger("freeze", id, "--lock-tests", "contract.txt").spec.freeze_seq as number;
     freeze();
     const status = () => ledger("status", "--task", id, "--json");
@@ -272,7 +275,10 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
     };
     const amend = () => {
       ledger("amend", id, "--scope", "requirement", "--reason", "Revision of fixture specification");
-      writeFileSync(scope, "Verify and review the revised contract.");
+      writeFileSync(
+        scope,
+        "Verify and review the revised contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       return freeze();
     };
     return {

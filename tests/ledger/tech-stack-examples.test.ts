@@ -49,6 +49,9 @@ for (const indent of [4, 5]) {
       const contentPadding = indent === 5 ? "   " : padding;
       const identity = `${repo.name}/${rule.id}`;
       const example = [
+        "## Assumptions & Missing Inputs",
+        "- NONE",
+        "",
         "## Tech Stack Check",
         "",
         "1. Example declaration",

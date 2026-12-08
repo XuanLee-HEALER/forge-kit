@@ -47,7 +47,12 @@ for (const version of ["0.4", "0.5"] as const)
       const dir = join(root, ".workbench/specs", f.task);
       mkdirSync(dir, { recursive: true });
       for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"])
-        writeFileSync(join(dir, name), "legacy release scope");
+        writeFileSync(
+          join(dir, name),
+          name === "ssot.md"
+            ? "legacy release scope" + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+            : "legacy release scope",
+        );
       ledger.freezeSpec({ task_id: f.task });
       // A newer installation's observer policy does not reclassify a historical task.
       writeFileSync(
@@ -274,7 +279,11 @@ test("v0.4 local branch drift blocks approval, verification and close; deleted m
   f.head = git(f.wt, "rev-parse", "HEAD");
   const spec = join(root, ".workbench/specs", f.task);
   mkdirSync(spec, { recursive: true });
-  for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"]) writeFileSync(join(spec, name), "spec");
+  for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"])
+    writeFileSync(
+      join(spec, name),
+      name === "ssot.md" ? "spec" + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : "spec",
+    );
   const freeze = ledger.freezeSpec({ task_id: f.task, locked_test_globs: ["example.test.ts"] });
   const legacy = JSON.parse(freeze.event.payload_json);
   for (const k of [

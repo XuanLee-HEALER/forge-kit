@@ -88,7 +88,10 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     "targeted",
   );
   const scope = `.workbench/specs/${task}/scope.md`;
-  s.privateFile(scope, "A nonempty revision is successfully reviewed and verified.\n");
+  s.privateFile(
+    scope,
+    "A nonempty revision is successfully reviewed and verified.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   const freeze = () => ledger("freeze", task, "--lock-tests", "check.ts");
   freeze();
   const status = () => ledger("status", "--task", task, "--json");
@@ -129,6 +132,7 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
       to,
       "--status",
       status,
+      ...(status === "blocked" ? ["--risk", "L2"] : []),
       "--summary",
       summary,
       "--report",

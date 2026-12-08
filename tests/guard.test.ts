@@ -349,7 +349,11 @@ describe("frozen evidence and delivery readiness", () => {
       });
       const docs = join(wb, ".workbench/specs", task_id);
       mkdirSync(docs, { recursive: true });
-      for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, name + ".md"), name);
+      for (const name of ["ssot", "tech-spec", "test-spec"])
+        writeFileSync(
+          join(docs, name + ".md"),
+          name === "ssot" ? name + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : name,
+        );
       ledger.freezeSpec({ task_id, locked_test_globs: [rel] });
       nativeReview(ledger, task_id, { repo: "app-api", branch: "feat/demo", base, head });
       ledger.recordEvidence({
@@ -427,7 +431,10 @@ describe("frozen evidence and delivery readiness", () => {
     const head = runGit(repoDir, ["rev-parse", "HEAD"]).stdout.trim();
     const specDir = join(wb, ".workbench", "specs", "20261123-spec");
     mkdirSync(specDir, { recursive: true });
-    writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: server decides price\n");
+    writeFileSync(
+      join(specDir, "ssot.md"),
+      "# SSOT\nINV-1: server decides price\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
     writeFileSync(join(specDir, "tech-spec.md"), "# Tech Spec\nUse SQLite WAL\n");
     writeFileSync(join(specDir, "test-spec.md"), "# Test Spec\nHurl case for INV-1\n");
     mkdirSync(join(repoDir, "tests"), { recursive: true });
@@ -564,7 +571,10 @@ describe("frozen evidence and delivery readiness", () => {
 
     const specDir = join(wb, ".workbench", "specs", "20261123-wt");
     mkdirSync(specDir, { recursive: true });
-    writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: immutable\n");
+    writeFileSync(
+      join(specDir, "ssot.md"),
+      "# SSOT\nINV-1: immutable\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
     writeFileSync(join(specDir, "tech-spec.md"), "# Tech\nok\n");
     writeFileSync(join(specDir, "test-spec.md"), "# Test\nok\n");
 

@@ -104,6 +104,14 @@ function help(s: Sandbox, entry: string, command: string[], flag = "--help") {
       : displayed;
   expect(usage ?? "", context).toMatch(new RegExp(`^forge ${name}(?:\\s|$)`));
   expect(result.out, context).toContain("--help");
+  const fields: Record<string, string[]> = {
+    "ledger freeze": ["ssot.md", "scope.md", "Assumptions & Missing Inputs", "OPEN"],
+    "ledger review-record": ["--risk", "L1|L2|L3", "blocked", "circuit_breaker"],
+    "ledger waiver create": ["--review", "--stage", "--evidence", "--revisit", "rw-"],
+    "ledger waiver revoke": ["--reason"],
+    "ledger readiness": ["rw-", "HEAD"],
+  };
+  for (const field of fields[displayed] ?? []) expect(result.out, context).toContain(field);
 }
 
 function tree(root: string) {

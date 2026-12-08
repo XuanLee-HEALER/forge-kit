@@ -83,7 +83,10 @@ test(
         "--depth",
         "targeted",
       );
-      s.privateFile(`.workbench/specs/${id}/scope.md`, "Review the fixture change.\n");
+      s.privateFile(
+        `.workbench/specs/${id}/scope.md`,
+        "Review the fixture change.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       const binding = { repo: repo.name, branch: repo.branch, head: repo.head() };
       const repoBranch = `${binding.repo}:${binding.branch}`;
       const verifyGap = `${repoBranch} · Missing completed verification for the configured environment and stages; run forge verify --task ${id} --repo ${binding.repo}`;

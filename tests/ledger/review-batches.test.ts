@@ -1,0 +1,705 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parse, stringify } from "yaml";
+import { Ledger } from "../../src/ledger/store";
+import { releaseCLI } from "../helpers/historical-kit";
+import { sandbox } from "../helpers/sandbox";
+import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
+import {
+  configure,
+  createWaiver,
+  listWaivers,
+  readiness,
+  ready,
+  record,
+  type Fixture,
+  type Repo,
+  type Task,
+  verify,
+} from "../helpers/v073-evidence";
+
+const timeout = 60_000;
+const release = sandbox();
+let candidate: string;
+
+beforeAll(() => {
+  candidate = releaseCLI(release);
+}, timeout);
+
+afterAll(() => {
+  release.cleanup();
+  expect(existsSync(release.root)).toBe(false);
+});
+
+const reportText = "# Findings\r\n\n核对指定版本和交付范围。\n";
+const summary = "Reviewed the candidate behavior";
+const reason = "Accept limited exposure while the rollout is supervised";
+const revisit = "Revisit before increasing the rollout";
+const guidance =
+  "L3 circuit breaker triggered: stop auto-patching and escalate to the operator to decide whether to continue fixing or approve an rw- risk waiver.";
+
+function change(repo: Repo, description: string) {
+  writeFileSync(join(repo.dir, "product.txt"), description + "\n");
+  repo.git("add", "--", "product.txt");
+  repo.git("commit", "-m", description);
+  return repo.head();
+}
+
+type Status = "blocked" | "pass" | "incomplete";
+function reviewArgs(
+  f: Fixture,
+  t: Task,
+  status: Status,
+  {
+    repo = t.repo,
+    base = repo.base,
+    role = "quality",
+    risk,
+    note = summary,
+  }: {
+    repo?: Repo;
+    base?: string;
+    role?: string;
+    risk?: string;
+    note?: string;
+  } = {},
+) {
+  const report = f.s.privateFile(`.workbench/runs/${t.id}/risk-report.md`, reportText);
+  return [
+    "review-record",
+    t.id,
+    "--repo",
+    repo.name,
+    "--branch",
+    repo.branch,
+    "--base",
+    base,
+    "--head",
+    repo.head(),
+    "--status",
+    status,
+    "--role",
+    role,
+    "--report",
+    report,
+    "--summary",
+    note,
+    "--session-id",
+    "fixture-reviewer",
+    "--model",
+    "fixture-model",
+    "--effort",
+    "medium",
+    ...(risk === undefined ? [] : ["--risk", risk]),
+  ];
+}
+
+type ReviewOptions = Parameters<typeof reviewArgs>[3];
+function review(f: Fixture, t: Task, status: Status, options?: ReviewOptions) {
+  return f.ledger(...reviewArgs(f, t, status, options));
+}
+
+function circuit(receipt: { circuit_breaker?: { triggered?: boolean } }, count?: number) {
+  if (count === undefined) {
+    expect(receipt.circuit_breaker?.triggered).not.toBe(true);
+    return;
+  }
+  expect(receipt.circuit_breaker).toMatchObject({
+    triggered: true,
+    consecutive_blocked: count,
+    latest_risk: "L3",
+    guidance,
+  });
+}
+
+function reviews(f: Fixture, t: Task) {
+  return f.ledger("reviews", t.id);
+}
+
+function waiverArgs(t: Task, seq: number, extra = ["--reason", reason, "--revisit", revisit]) {
+  return ["waiver", "create", "--task", t.id, "--repo", t.repo.name, "--review", String(seq), ...extra];
+}
+
+function waive(f: Fixture, t: Task, seq: number) {
+  const row = f.ledger(...waiverArgs(t, seq));
+  expect(row.waiver_id).toMatch(/^rw-\d{4}-[0-9a-f]{4}$/);
+  expect(row.status).toBe("PENDING");
+  return row.waiver_id as string;
+}
+
+function waiverEvents(t: Task, type: string) {
+  return t
+    .events()
+    .filter((event) => event.event_type === type)
+    .map((event) => ({
+      ...event,
+      payload: JSON.parse(event.payload_json),
+    }));
+}
+
+function unchanged(f: Fixture, t: Task, args: string[], message: RegExp, checkReadiness = false) {
+  const before = { status: t.status(), reviews: reviews(f, t), waivers: listWaivers(f, t) };
+  const gate = checkReadiness ? readiness(f, t, t.repo) : undefined;
+  refusal(f.call("ledger", ...args), message);
+  expect({ status: t.status(), reviews: reviews(f, t), waivers: listWaivers(f, t) }).toEqual(before);
+  if (gate) expect(readiness(f, t, t.repo)).toEqual(gate);
+}
+
+function setRoles(f: Fixture, roles: string[]) {
+  const path = ".workbench/workbench.yaml";
+  const config = parse(f.s.read(path));
+  config.extensions.review = { required_roles: { targeted: roles } };
+  f.s.privateFile(path, stringify(config));
+}
+
+function finding(seq: number) {
+  return new RegExp(`#${seq}\\b`);
+}
+
+function diagnostics(f: Fixture, t: Task) {
+  const view = readiness(f, t, t.repo);
+  expect(view.ready, JSON.stringify(view)).toBe(false);
+  expect(view.freeze_seq).toBe(t.status().spec.freeze_seq);
+  return view.missing.join("\n");
+}
+
+test(
+  "R1 blocked review normalizes risk and keeps the native receipt contract",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const t = f.open(f.initRepo("service"), "review-risk");
+      const { name: repo, branch, base, head } = t.repo;
+      const { freeze_seq, evidence_floor_seq } = t.status().spec;
+      const bytes = Buffer.from(reportText);
+      const report_sha256 = createHash("sha256").update(bytes).digest("hex");
+      for (const [risk, role] of [
+        ["l1", "quality"],
+        ["L2", "business"],
+        ["l3", "comments"],
+      ]) {
+        const event = review(f, t, "blocked", { risk, role });
+        const stored = t.evidence().at(-1)!;
+        const receiptFields = {
+          role,
+          base,
+          head: head(),
+          report_sha256,
+          risk: risk.toUpperCase(),
+          model: "fixture-model",
+          effort: "medium",
+          session_id: "fixture-reviewer",
+        };
+        expect(event.seq).toBe(stored.seq);
+        expect(stored).toMatchObject({
+          task_id: t.id,
+          repo,
+          branch,
+          sha: head(),
+          receipt: {
+            kind: "review",
+            source: "subagent",
+            status: "fail",
+            summary,
+            meta: {
+              ...receiptFields,
+              report_status: "blocked",
+              freeze_seq,
+              review_task_id: t.id,
+              review_floor_seq: evidence_floor_seq.review,
+            },
+          },
+        });
+        const report_path = stored.receipt.meta.report_path;
+        expect(readFileSync(resolve(f.s.work, report_path))).toEqual(bytes);
+        expect(reviews(f, t).at(-1)).toMatchObject({
+          ...receiptFields,
+          seq: event.seq,
+          repo,
+          branch,
+          kind: "review",
+          source: "subagent",
+          status: "blocked",
+          summary,
+          report_path,
+        });
+      }
+      for (const [status, risk] of [
+        ["blocked", undefined],
+        ["blocked", "high"],
+        ["pass", "L3"],
+        ["incomplete", "L1"],
+      ] as const) {
+        unchanged(f, t, reviewArgs(f, t, status, { risk }), /risk/i, true);
+      }
+      for (const status of ["pass", "incomplete"] as const) {
+        const receipt = review(f, t, status);
+        const row = reviews(f, t).at(-1);
+        expect(row).toMatchObject({ seq: receipt.seq, status });
+        expect(row.risk ?? undefined).toBeUndefined();
+        expect(t.evidence().at(-1)!.receipt.meta.risk).toBeUndefined();
+      }
+    });
+  },
+  timeout,
+);
+
+test(
+  "R2 circuit breaker follows event order across HEAD changes and resets on pass",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const t = f.open(f.initRepo("service"), "review-threshold");
+      const headA = t.repo.head();
+      circuit(review(f, t, "blocked", { risk: "L2" }));
+      const headB = change(t.repo, "Review feedback update");
+      expect(headB).not.toBe(headA);
+      circuit(review(f, t, "blocked", { risk: "L3", role: "business" }), 2);
+      expect(reviews(f, t)).toMatchObject([{ head: headA }, { head: headB }]);
+      circuit(review(f, t, "blocked", { risk: "L2", role: "business" }));
+      circuit(review(f, t, "incomplete", { role: "business" }));
+      circuit(review(f, t, "blocked", { risk: "L3" }), 4);
+      circuit(review(f, t, "pass", { role: "business" }));
+      circuit(review(f, t, "blocked", { risk: "L3" }));
+      circuit(review(f, t, "blocked", { risk: "L3", role: "comments" }), 2);
+    });
+  },
+  timeout,
+);
+
+test(
+  "R3 foreign task, repo, branch and freeze events neither increment nor reset the circuit breaker",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const sibling = f.siblingClone(repo);
+      const branch = f.checkout(repo, "parallel", repo.head());
+      const other = f.open(repo, "other-task");
+      review(f, other, "blocked", { risk: "L2" });
+      f.ledger("cancel", other.id, "--reason", "The target task takes ownership of this branch");
+      const t = f.open(repo, "review-isolation", "local", [sibling, branch]);
+      const before = review(f, t, "blocked", { risk: "L2" });
+      expect(t.amend()).toBeGreaterThan(before.seq);
+      review(f, t, "blocked", { risk: "L2", repo: sibling });
+      review(f, t, "blocked", { risk: "L2", repo: branch });
+      circuit(review(f, t, "blocked", { risk: "L3" }));
+      review(f, t, "pass", { repo: sibling });
+      review(f, t, "pass", { repo: branch });
+      circuit(review(f, t, "blocked", { risk: "L3" }), 2);
+    });
+  },
+  timeout,
+);
+
+test(
+  "W1 one current native L3 permits a pending waiver bound to the report and exact review",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const t = f.open(f.initRepo("service"), "risk-waiver");
+      const reviewed = review(f, t, "blocked", { risk: "L3", role: "business" });
+      circuit(reviewed);
+      const before = new Date();
+      const id = waive(f, t, reviewed.seq);
+      const after = new Date();
+      const date = (instant: Date) =>
+        `${instant.getMonth() + 1}`.padStart(2, "0") + `${instant.getDate()}`.padStart(2, "0");
+      expect([date(before), date(after)]).toContain(id.split("-")[1]);
+      const report = join(f.s.work, ".workbench/runs", t.id, "risk-report.md");
+      const report_sha256 = createHash("sha256").update(readFileSync(report)).digest("hex");
+      expect(reviews(f, t)).toMatchObject([{ seq: reviewed.seq, report_sha256 }]);
+      const binding = {
+        repo: t.repo.name,
+        branch: t.repo.branch,
+        head: t.repo.head(),
+        freeze_seq: t.status().spec.freeze_seq,
+        review_seq: reviewed.seq,
+        role: "business",
+        report_sha256,
+      };
+      expect(listWaivers(f, t)).toMatchObject([
+        {
+          waiver_id: id,
+          status: "PENDING",
+          task_id: t.id,
+          ...binding,
+          reason,
+          revisit,
+        },
+      ]);
+      expect(waiverEvents(t, "RISK_WAIVER_CREATED")).toMatchObject([
+        {
+          task_id: t.id,
+          repo: binding.repo,
+          branch: binding.branch,
+          sha: binding.head,
+          payload: { ...binding, waiver_id: id, reason, revisit },
+        },
+      ]);
+    });
+  },
+  timeout,
+);
+
+test(
+  "W2 invalid waiver parameters or task state leave no write behind",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const t = f.open(f.initRepo("service"), "waiver-parameters");
+      const reviewed = review(f, t, "blocked", { risk: "L3" });
+      for (const [extra, message] of [
+        [["--revisit", revisit], /reason/i],
+        [["--reason", "   ", "--revisit", revisit], /reason/i],
+        [["--reason", reason], /revisit/i],
+        [["--reason", reason, "--revisit", "   "], /revisit/i],
+        [["--reason", reason, "--revisit", revisit, "--stage", "baseline"], /stage|exclusive|exactly one/i],
+        [
+          ["--reason", reason, "--revisit", revisit, "--evidence", "staging"],
+          /evidence|exclusive|exactly one/i,
+        ],
+      ] as const) {
+        unchanged(f, t, waiverArgs(t, reviewed.seq, [...extra]), message);
+      }
+
+      const closed = f.open(f.initRepo("sibling"), "closed-waiver-task");
+      const closedReview = review(f, closed, "blocked", { risk: "L3" });
+      f.ledger("cancel", closed.id, "--reason", "Fixture task cancelled");
+      unchanged(f, closed, waiverArgs(closed, closedReview.seq), /\bOPEN\b/i);
+
+      const unfrozen = f.open(closed.repo, "unfrozen-waiver-task");
+      const unfrozenReview = review(f, unfrozen, "blocked", { risk: "L3" });
+      f.ledger("amend", unfrozen.id, "--scope", "requirement", "--reason", "Revise fixture specification");
+      unchanged(f, unfrozen, waiverArgs(unfrozen, unfrozenReview.seq), /FROZEN|freeze|冻结/i);
+
+      expect(waiverEvents(t, "RISK_WAIVER_CREATED")).toEqual([]);
+      waive(f, t, reviewed.seq);
+      expect(waiverEvents(t, "RISK_WAIVER_CREATED")).toHaveLength(1);
+    });
+  },
+  timeout,
+);
+
+test(
+  "W3 only native L3 review identity and the live attachment can qualify",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const sibling = f.siblingClone(repo);
+      const branch = f.checkout(repo, "detached", repo.head());
+      const other = f.open(repo, "other-waiver-task");
+      const foreign = review(f, other, "blocked", { risk: "L3" });
+      f.ledger("cancel", other.id, "--reason", "The target task takes ownership of this branch");
+      const t = f.open(repo, "waiver-identity", "local", [sibling, branch]);
+      const previous = review(f, t, "blocked", { risk: "L3" });
+      t.amend();
+      const detached = review(f, t, "blocked", { risk: "L3", repo: branch });
+      t.detach(branch);
+      const current = review(f, t, "blocked", { risk: "L3" });
+      const native = t.evidence().find((event) => event.seq === current.seq)!;
+      // Seed a historical tool receipt with the same metadata a native review would carry.
+      const db = new Ledger(f.s.work);
+      let forged: number;
+      try {
+        forged = db.recordEvidence({
+          task_id: t.id,
+          repo: repo.name,
+          branch: repo.branch,
+          sha: repo.head(),
+          kind: "review",
+          source: "tool",
+          actor: "tool",
+          status: "fail",
+          summary,
+          meta: native.receipt.meta,
+        }).seq;
+      } finally {
+        db.closeDb();
+      }
+      const rejected = [
+        review(f, t, "pass").seq,
+        review(f, t, "incomplete").seq,
+        review(f, t, "blocked", { risk: "L1" }).seq,
+        review(f, t, "blocked", { risk: "L2" }).seq,
+        foreign.seq,
+        review(f, t, "blocked", { risk: "L3", repo: sibling }).seq,
+        detached.seq,
+        previous.seq,
+        forged,
+      ];
+      for (const seq of rejected) unchanged(f, t, waiverArgs(t, seq), /review|L3|评审/i);
+      const prior = reviews(f, t);
+      const registeredHead = repo.head();
+      const boundHead = { repo: repo.name, branch: repo.branch, head_sha: registeredHead };
+      expect(t.status().repos).toContainEqual(expect.objectContaining(boundHead));
+      const movedHead = change(repo, "Change without updating ledger attachment");
+      expect(movedHead).not.toBe(registeredHead);
+      expect(t.status().repos).toContainEqual(expect.objectContaining(boundHead));
+      unchanged(f, t, waiverArgs(t, current.seq), /HEAD|stale|head|版本/i);
+      expect(reviews(f, t)).toEqual(prior);
+      waive(f, t, review(f, t, "blocked", { risk: "L3" }).seq);
+    });
+  },
+  timeout,
+);
+
+test(
+  "W3 two attached branches in one repo are distinguished by review sequence",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const other = f.checkout(repo, "other-branch", repo.head());
+      change(other, "Second branch candidate");
+      const t = f.open(repo, "waiver-branch", "local", [other]);
+      const first = review(f, t, "blocked", { risk: "L3" });
+      const second = review(f, t, "blocked", { risk: "L3", repo: other });
+      const id = waive(f, t, second.seq);
+      expect(listWaivers(f, t)).toMatchObject([
+        {
+          waiver_id: id,
+          branch: other.branch,
+          head: other.head(),
+          review_seq: second.seq,
+        },
+      ]);
+      f.approve(id);
+      expect(listWaivers(f, t)).toMatchObject([{ waiver_id: id, status: "APPROVED" }]);
+      const view = readiness(f, t);
+      expect(view.bindings).toContainEqual(
+        expect.objectContaining({ branch: repo.branch, head: repo.head() }),
+      );
+      expect(view.bindings).toContainEqual(
+        expect.objectContaining({ branch: other.branch, head: other.head() }),
+      );
+      expect(view.missing.join("\n")).toMatch(finding(first.seq));
+      expect(view.missing.join("\n")).not.toMatch(finding(second.seq));
+    });
+  },
+  timeout,
+);
+
+test(
+  "W4 one list includes both waiver categories and revoke preserves the review",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ endpoint: "push", passes: true });
+      configure(f, ["staging"]);
+      const t = f.open(f.initRepo("service"), "mixed-waiver-list", "push");
+      const other = f.open(f.initRepo("sibling"), "unrelated-waivers", "push");
+      const bw = createWaiver(f, t, "staging");
+      const rw = waive(f, t, review(f, t, "blocked", { risk: "L3" }).seq);
+      const unrelated = waive(f, other, review(f, other, "blocked", { risk: "L3" }).seq);
+      const original = reviews(f, t);
+      const ids = (rows: { waiver_id: string }[]) => rows.map((row) => row.waiver_id).sort();
+      expect(ids(f.ledger("waiver", "list"))).toEqual([bw, rw, unrelated].sort());
+      expect(ids(listWaivers(f, t))).toEqual([bw, rw].sort());
+
+      f.ledger("waiver", "revoke", bw);
+      const revokeReason = "Risk was reassessed after a rollout change";
+      f.ledger("waiver", "revoke", rw, "--reason", revokeReason);
+      expect(listWaivers(f, t)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ waiver_id: bw, status: "REVOKED" }),
+          expect.objectContaining({ waiver_id: rw, status: "REVOKED" }),
+        ]),
+      );
+      expect(waiverEvents(t, "BASELINE_WAIVER_REVOKED")).toMatchObject([{ payload: { waiver_id: bw } }]);
+      expect(waiverEvents(t, "RISK_WAIVER_REVOKED")).toMatchObject([
+        {
+          payload: { waiver_id: rw, reason: revokeReason },
+        },
+      ]);
+      expect(reviews(f, t)).toEqual(original);
+    });
+  },
+  timeout,
+);
+
+for (const [verb, separator] of [
+  ["批准", " "],
+  ["approve", ", "],
+] as const) {
+  test(
+    `A1 ${verb} accepts one mixed list only from a single-line root prompt`,
+    () => {
+      withLifecycle(candidate, (f) => {
+        f.configure({ endpoint: "push", passes: true });
+        configure(f, ["staging"]);
+        const t = f.open(f.initRepo("service"), "mixed-approval", "push");
+        const baseline = createWaiver(f, t, "staging");
+        const first = waive(f, t, review(f, t, "blocked", { risk: "L3" }).seq);
+        const second = waive(f, t, review(f, t, "blocked", { risk: "L3", role: "business" }).seq);
+        const excluded = waive(f, t, review(f, t, "blocked", { risk: "L3", role: "comments" }).seq);
+        const prompt = verb + " " + [first, baseline, second].join(separator);
+        const submit = (prompt: string, agent_id?: string) =>
+          f.s.hook("UserPromptSubmit", {
+            session_id: "fixture-main",
+            prompt,
+            ...(agent_id ? { agent_id } : {}),
+          });
+        const before = { events: t.events(), waivers: listWaivers(f, t) };
+        submit(prompt, "fixture-child-agent");
+        submit(verb + " " + first + "\n" + verb + " " + [baseline, second].join(separator));
+        submit(prompt + "\n");
+        submit(prompt + " please");
+        expect({ events: t.events(), waivers: listWaivers(f, t) }).toEqual(before);
+
+        const output = submit(prompt);
+        expect(
+          output.every((hook) => hook.code === 0),
+          JSON.stringify(output),
+        ).toBe(true);
+        const text = output.map((hook) => hook.text).join("\n");
+        for (const id of [first, baseline, second]) {
+          expect(text.match(new RegExp(id + " APPROVED", "g"))).toHaveLength(1);
+        }
+        const baselineEvents = waiverEvents(t, "BASELINE_WAIVER_APPROVED");
+        const riskEvents = waiverEvents(t, "RISK_WAIVER_APPROVED");
+        expect(baselineEvents.map((event) => event.payload.waiver_id)).toEqual([baseline]);
+        expect(riskEvents.map((event) => event.payload.waiver_id).sort()).toEqual([first, second].sort());
+        const rows = listWaivers(f, t);
+        for (const event of [...baselineEvents, ...riskEvents]) {
+          expect(rows).toContainEqual(
+            expect.objectContaining({
+              waiver_id: event.payload.waiver_id,
+              status: "APPROVED",
+              approval_seq: event.seq,
+            }),
+          );
+        }
+        expect(rows).toContainEqual(expect.objectContaining({ waiver_id: excluded, status: "PENDING" }));
+      });
+    },
+    timeout,
+  );
+}
+
+test(
+  "A2 an approval clears exactly its finding and preserves independent delivery gates",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ passes: true, endpoint: "push" });
+      setRoles(f, ["quality", "business", "comments"]);
+      configure(f, ["staging"]);
+      const t = f.open(f.initRepo("service"), "waiver-readiness", "push");
+      verify(f, t);
+      const quality = review(f, t, "blocked", { risk: "L3" });
+      const business = review(f, t, "blocked", { risk: "L3", role: "business" });
+      const qualityId = waive(f, t, quality.seq);
+      const businessId = waive(f, t, business.seq);
+      const original = reviews(f, t);
+      const frozen = waiverEvents(t, "SPEC_FROZEN");
+      const initial = diagnostics(f, t);
+      expect(initial).toMatch(finding(quality.seq));
+      expect(initial).toMatch(finding(business.seq));
+      expect(initial).toContain("comments");
+      expect(initial).toContain("staging");
+
+      f.approve(qualityId);
+      const afterFirst = diagnostics(f, t);
+      expect(afterFirst).not.toMatch(finding(quality.seq));
+      expect(afterFirst).toMatch(finding(business.seq));
+      expect(afterFirst).toContain("comments");
+      expect(afterFirst).toContain("staging");
+      expect(reviews(f, t)).toEqual(original);
+
+      record(f, t, "staging");
+      expect(diagnostics(f, t)).not.toContain("staging");
+      review(f, t, "pass", { role: "comments" });
+      const last = diagnostics(f, t);
+      expect(last).toMatch(finding(business.seq));
+      expect(last).not.toContain("comments");
+
+      f.approve(businessId);
+      expect(ready(f, t).bindings).toContainEqual(
+        expect.objectContaining({
+          repo: t.repo.name,
+          branch: t.repo.branch,
+          head: t.repo.head(),
+          required_review_roles: ["quality", "business", "comments"],
+        }),
+      );
+      expect(reviews(f, t).slice(0, original.length)).toEqual(original);
+      expect(reviews(f, t)).toHaveLength(original.length + 1);
+      expect(waiverEvents(t, "SPEC_FROZEN")).toEqual(frozen);
+    });
+  },
+  timeout,
+);
+
+test(
+  "A2 approval cannot cover the same role's earlier unreviewed commits",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ passes: true });
+      setRoles(f, ["quality"]);
+      const t = f.open(f.initRepo("service"), "waiver-range");
+      const prefix = t.repo.head();
+      change(t.repo, "Review only this suffix");
+      verify(f, t);
+      const reviewed = review(f, t, "blocked", { risk: "L3", base: prefix });
+      f.approve(waive(f, t, reviewed.seq));
+      const gap = diagnostics(f, t);
+      expect(gap).not.toMatch(finding(reviewed.seq));
+      expect(gap).toContain("quality");
+      expect(gap).toContain(t.repo.base.slice(0, 7));
+      expect(gap).toContain(prefix.slice(0, 7));
+      review(f, t, "pass");
+      ready(f, t);
+    });
+  },
+  timeout,
+);
+
+for (const invalidation of ["revoke", "head", "freeze"] as const) {
+  test(
+    `A3 ${invalidation} invalidates a risk approval and a current qualifying review restores readiness`,
+    () => {
+      withLifecycle(candidate, (f) => {
+        f.configure({ passes: true });
+        setRoles(f, ["quality", "business"]);
+        const t = f.open(f.initRepo("service"), "waiver-invalidation");
+        const beforeHead = t.repo.head();
+        const beforeFreeze = t.status().spec.freeze_seq;
+        const reviewed = review(f, t, "blocked", { risk: "L3" });
+        const original = reviews(f, t);
+        const id = waive(f, t, reviewed.seq);
+        f.approve(id);
+        const approval = waiverEvents(t, "RISK_WAIVER_APPROVED");
+        expect(approval).toHaveLength(1);
+        review(f, t, "pass", { role: "business" });
+        verify(f, t);
+        ready(f, t);
+
+        if (invalidation === "revoke") {
+          f.ledger("waiver", "revoke", id);
+        } else {
+          if (invalidation === "head") {
+            expect(change(t.repo, "Advance the actual reviewed branch")).not.toBe(beforeHead);
+            expect(t.status().spec.freeze_seq).toBe(beforeFreeze);
+          } else {
+            expect(t.amend()).toBeGreaterThan(beforeFreeze);
+            expect(t.repo.head()).toBe(beforeHead);
+          }
+          review(f, t, "pass", { role: "business" });
+          verify(f, t);
+        }
+        const gaps = diagnostics(f, t);
+        expect(gaps).toContain("quality");
+        expect(gaps).not.toContain("business");
+        if (invalidation === "freeze") {
+          expect(gaps).not.toMatch(finding(reviewed.seq));
+        } else {
+          expect(gaps).toMatch(finding(reviewed.seq));
+        }
+        expect(waiverEvents(t, "RISK_WAIVER_APPROVED")).toEqual(approval);
+        expect(listWaivers(f, t)).toMatchObject([
+          { waiver_id: id, status: invalidation === "revoke" ? "REVOKED" : "APPROVED" },
+        ]);
+        expect(reviews(f, t).slice(0, original.length)).toEqual(original);
+
+        review(f, t, "pass", { note: `Independently checked finding #${reviewed.seq}` });
+        ready(f, t);
+      });
+    },
+    timeout,
+  );
+}

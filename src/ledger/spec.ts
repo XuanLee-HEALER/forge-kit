@@ -2,6 +2,7 @@ import { usesV05 } from "./types";
 import { canonicalRepoPath } from "../config";
 import { loadTaskTechStack } from "../instance";
 import { scanLockedTests } from "./locked-tests";
+import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import {
@@ -122,6 +123,12 @@ export function freezeSpec(
     }
     const files: Record<string, string> = {};
     const hashes: Record<string, string> = {};
+    const assumptionsDocument = assumptionsGateEnabled(ledger, params.task_id)
+      ? lightweight
+        ? "scope"
+        : "ssot"
+      : null;
+    let assumptionsBytes: Buffer | undefined;
     const stackDocument = lightweight ? "scope" : "tech_spec";
     let stackBytes = Buffer.alloc(0);
     for (const [key, fname] of Object.entries(fileNames)) {
@@ -139,7 +146,9 @@ export function freezeSpec(
         throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`);
       }
       const bytes = readFileSync(realFile);
+      if (key === assumptionsDocument) assumptionsBytes = bytes;
       if (!bytes.toString("utf8").trim()) {
+        if (key === assumptionsDocument) readSpecAssumptions(bytes, files[key]);
         throw new Error(`Spec document is empty: ${files[key]}`);
       }
       hashes[key] = createHash("sha256").update(bytes).digest("hex");
@@ -307,8 +316,13 @@ export function freezeSpec(
         }
       }
     }
+    const assumptions =
+      assumptionsDocument && assumptionsBytes
+        ? readSpecAssumptions(assumptionsBytes, files[assumptionsDocument])
+        : null;
     const payload: SpecFrozenPayload = {
       ...(specsOnly && { specs_only: true }),
+      ...(assumptions && { assumptions }),
       ...(techStackChecks && { tech_stack_checks: techStackChecks }),
       ...(lightweight && stackSection && { tech_stack_scope_outside_sha256: stackSection.outsideSha256 }),
       spec_dir: relDir,

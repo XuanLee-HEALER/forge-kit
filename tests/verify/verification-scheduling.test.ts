@@ -237,7 +237,10 @@ exec ${Bun.$.escape(git)} "$@"
     if (attach) ledger("attach", id, ...binding);
     else {
       ledger("open", "--id", id, "--title", id, ...binding, "--depth", "targeted", "--endpoint", "local");
-      s.privateFile(".workbench/specs/" + id + "/scope.md", "Verify this candidate.\n");
+      s.privateFile(
+        ".workbench/specs/" + id + "/scope.md",
+        "Verify this candidate.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       ledger("freeze", id);
     }
     return created;

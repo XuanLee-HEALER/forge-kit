@@ -6,7 +6,7 @@ import { verificationLocaleFixture } from "../helpers/verification-locale-fixtur
 const { f, scope, cli } = verificationLocaleFixture();
 
 test("verification uses fresh evidence when the stage locale changes", () => {
-  scope("task");
+  appendFileSync(join(scope("task"), "scope.md"), "\n## Assumptions & Missing Inputs\n- NONE\n");
   cli("ledger", ["freeze", "task"]);
   const workbench = join(f.root, ".workbench");
   for (const file of ["models.toml", "ship-policy.yaml"])

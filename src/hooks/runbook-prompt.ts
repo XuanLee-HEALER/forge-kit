@@ -1,5 +1,6 @@
 import { type CodexHookInput } from "../hook-io";
 import { approveWaiverFromPrompt, waiverIdPattern } from "../ledger/baseline-waivers";
+import { approveRiskWaiverFromPrompt, riskWaiverIdPattern } from "../ledger/risk-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/runbook";
 import { humanFastTrack } from "../ledger/fast-track";
 import { Ledger } from "../ledger/store";
@@ -41,16 +42,18 @@ export function handleUserPromptRunbookDirectives(
   const singleLine = !/[\r\n\u2028\u2029]/.test(input.prompt ?? "");
   const approval = singleLine && /^(?:批准|approve)[ \t]+(.+)$/i.exec(prompt);
   const requested = approval ? approval[1].split(/[ \t]*[,，][ \t]*|[ \t]+/) : [];
-  if (requested.length && requested.every((id) => waiverIdPattern.test(id))) {
+  if (requested.length && requested.every((id) => waiverIdPattern.test(id) || riskWaiverIdPattern.test(id))) {
     const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     try {
       const notes: string[] = [];
       for (const id of new Set(requested)) {
+        const risk = riskWaiverIdPattern.test(id);
         try {
-          const record = approveWaiverFromPrompt(ledger, id, sessionId);
+          const approve = risk ? approveRiskWaiverFromPrompt : approveWaiverFromPrompt;
+          const record = approve(ledger, id, sessionId);
           notes.push(record.waiver_id + " " + record.status);
         } catch (error) {
-          notes.push(id + " baseline waiver approval refused: " + error);
+          notes.push(id + (risk ? " risk" : " baseline") + " waiver approval refused: " + error);
         }
       }
       return notes.join("\n");

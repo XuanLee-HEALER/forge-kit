@@ -49,7 +49,12 @@ function freezeFixture(ledger: Ledger, task_id: string) {
   const specs = join(dir, ".workbench/specs", task_id);
   mkdirSync(specs, { recursive: true });
   for (const document of ["ssot", "tech-spec", "test-spec"])
-    writeFileSync(join(specs, document + ".md"), "Exercise the ledger workflow.");
+    writeFileSync(
+      join(specs, document + ".md"),
+      document === "ssot"
+        ? "Exercise the ledger workflow." + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+        : "Exercise the ledger workflow.",
+    );
   ledger.freezeSpec({ task_id });
 }
 
@@ -157,7 +162,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       writeFileSync(join(root, file), "original");
       const docs = join(root, ".workbench/specs", task_id);
       mkdirSync(docs, { recursive: true });
-      writeFileSync(join(docs, "scope.md"), "Root CLI contract");
+      writeFileSync(join(docs, "scope.md"), "Root CLI contract\n\n## Assumptions & Missing Inputs\n- NONE\n");
       ledger.openTask({
         task_id,
         title: task_id,
@@ -225,7 +230,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       });
       const docs = join(dir, ".workbench/specs", task_id);
       mkdirSync(docs, { recursive: true });
-      for (const doc of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, doc + ".md"), doc);
+      for (const doc of ["ssot", "tech-spec", "test-spec"])
+        writeFileSync(
+          join(docs, doc + ".md"),
+          doc === "ssot" ? doc + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : doc,
+        );
       ledger.attachRepo({ task_id, repo: "contract-repo", branch: "main" });
       const frozen = ledger.freezeSpec({ task_id, locked_test_globs: ["*.hurl"] }).spec;
       expect(frozen.locked_test_files["contract-repo/api.hurl"]).toBeDefined();
@@ -932,7 +941,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       );
 
       const { writeFileSync } = require("node:fs") as typeof import("node:fs");
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: server decides billing\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: server decides billing\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       writeFileSync(join(specDir, "tech-spec.md"), "# Tech Spec\nTransactional debit\n");
       writeFileSync(join(specDir, "test-spec.md"), "# Test Spec\nHurl case for INV-1\n");
 
@@ -999,7 +1011,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       ).toBe(true);
 
       // Silent disk tamper of ssot.md is caught immediately as drift!
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: TAMPERED\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: TAMPERED\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       const drifted = ledger.checkPushReadiness({
         task_id: "20261123-cycle",
         repo: "api-svc",
@@ -1009,7 +1024,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(drifted.missing.join(" ")).toContain("frozen spec drifted");
 
       // Restore ssot.md, then run explicit `amend --scope test_spec` -> blocks until re-frozen
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: server decides billing\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: server decides billing\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       const amended = ledger.amendSpec({
         task_id: "20261123-cycle",
         scope: "test_spec",
@@ -1144,7 +1162,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
 
       // Replace symlink with real file and perform first freeze -> MUST invalidate pre-freeze evidence!
       unlinkSync(join(specDir, "ssot.md"));
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: server decides\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: server decides\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       const f1 = ledger.freezeSpec({ task_id: "20261123-hard", spec_dir: specDir });
       expect(f1.spec.evidence_floor_seq.lint).toBe(f1.event.seq);
       expect(f1.spec.evidence_floor_seq.test).toBe(f1.event.seq);
@@ -1198,7 +1219,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       );
 
       // Silent drift cannot be approved by calling freezeSpec again without amend!
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: DRIFTED\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: DRIFTED\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       expect(() => ledger.freezeSpec({ task_id: "20261123-hard" })).toThrow(
         "Cannot re-freeze drifted spec document(s)",
       );
@@ -1214,7 +1238,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       );
 
       // Restoring ssot.md and editing only test-spec.md allows re-freeze cleanly
-      writeFileSync(join(specDir, "ssot.md"), "# SSOT\nINV-1: server decides\n");
+      writeFileSync(
+        join(specDir, "ssot.md"),
+        "# SSOT\nINV-1: server decides\n\n## Assumptions & Missing Inputs\n- NONE\n",
+      );
       writeFileSync(join(specDir, "test-spec.md"), "# Test\nok v2\n");
       const f2 = ledger.freezeSpec({ task_id: "20261123-hard" });
       expect(f2.spec.state).toBe("FROZEN");
@@ -1222,7 +1249,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       // Replacing the entire spec directory with a symlink pointing outside workbench MUST be caught as drift!
       const outsideDir = mkdtempSync(join(tmpdir(), "forge-outside-spec-"));
       try {
-        writeFileSync(join(outsideDir, "ssot.md"), "# SSOT\nINV-1: server decides\n");
+        writeFileSync(
+          join(outsideDir, "ssot.md"),
+          "# SSOT\nINV-1: server decides\n\n## Assumptions & Missing Inputs\n- NONE\n",
+        );
         writeFileSync(join(outsideDir, "tech-spec.md"), "# Tech\nok\n");
         writeFileSync(join(outsideDir, "test-spec.md"), "# Test\nok v2\n");
         rmSync(specDir, { recursive: true, force: true });

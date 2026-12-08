@@ -432,7 +432,7 @@ export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, sessio
   });
 }
 
-export function revokeWaiver(ledger: LedgerReader, id: string, session?: string) {
+export function revokeWaiver(ledger: LedgerReader, id: string, session?: string, reason?: string) {
   return withImmediateTx(ledger.db, () => {
     const waiver = listWaivers(ledger, { id })[0];
     if (!waiver) throw new Error("Baseline waiver not found: " + id);
@@ -445,7 +445,11 @@ export function revokeWaiver(ledger: LedgerReader, id: string, session?: string)
         repo: waiver.repo,
         branch: waiver.branch,
         sha: waiver.head,
-        payload: { waiver_id: id, created_seq: waiver.created_seq },
+        payload: {
+          waiver_id: id,
+          created_seq: waiver.created_seq,
+          ...(reason === undefined ? {} : { reason: redactSecrets(reason.trim()) }),
+        },
       });
     return listWaivers(ledger, { id })[0];
   });

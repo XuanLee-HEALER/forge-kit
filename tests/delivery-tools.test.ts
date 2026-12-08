@@ -86,7 +86,11 @@ beforeEach(() => {
   git("switch", "-c", "feature");
   const docs = join(root, ".workbench/specs/fix");
   mkdirSync(docs, { recursive: true });
-  for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(docs, name + ".md"), name);
+  for (const name of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(
+      join(docs, name + ".md"),
+      name === "ssot" ? name + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : name,
+    );
   ledger = new Ledger(root);
 });
 afterEach(() => {
@@ -280,7 +284,11 @@ test("a replacement task requires its own native review for the shared revision"
   });
   const specs = join(root, ".workbench/specs", task_id);
   mkdirSync(specs);
-  for (const name of ["ssot", "tech-spec", "test-spec"]) writeFileSync(join(specs, name + ".md"), name);
+  for (const name of ["ssot", "tech-spec", "test-spec"])
+    writeFileSync(
+      join(specs, name + ".md"),
+      name === "ssot" ? name + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : name,
+    );
   ledger.freezeSpec({ task_id });
   const roles = () => ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).recordedReviewRoles;
   expect(roles()).toEqual([]);
@@ -628,7 +636,10 @@ test("a v0.5 task can close at the PR endpoint only with confirmed membership in
   });
   const specs = join(root, ".workbench/specs/fix");
   for (const name of ["ssot", "tech-spec", "test-spec"]) rmSync(join(specs, name + ".md"));
-  writeFileSync(join(specs, "scope.md"), "Fix one covered behavior.");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Fix one covered behavior.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ledger.freezeSpec({ task_id: "fix" });
   tool(
     "gh",

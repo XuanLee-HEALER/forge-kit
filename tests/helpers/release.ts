@@ -145,7 +145,7 @@ export function verifyFeature(f: Feature, { review = true }: { review?: boolean 
     mkdirSync(spec, { recursive: true });
     writeFileSync(
       join(spec, "scope.md"),
-      "The local release fixture changes the feature branch. Existing baseline tests cover arithmetic; verify target and review receipt.",
+      "The local release fixture changes the feature branch. Existing baseline tests cover arithmetic; verify target and review receipt.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
     ledger.freezeSpec({ task_id: f.task });
   }

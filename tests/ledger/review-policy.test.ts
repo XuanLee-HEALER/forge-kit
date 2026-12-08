@@ -179,7 +179,12 @@ function open(f: Fixture, repo: Repo, id: string, depth = "targeted") {
 function freeze(f: Fixture, id: string, depth: "targeted" | "full") {
   const docs = depth === "targeted" ? ["scope.md"] : ["ssot.md", "tech-spec.md", "test-spec.md"];
   for (const doc of docs)
-    f.s.privateFile(`.workbench/specs/${id}/${doc}`, `${doc} for the synthetic change.\n`);
+    f.s.privateFile(
+      `.workbench/specs/${id}/${doc}`,
+      doc === "ssot.md" || doc === "scope.md"
+        ? `${doc} for the synthetic change.\n` + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
+        : `${doc} for the synthetic change.\n`,
+    );
   return f.ledger("freeze", id, "--lock-tests", "contract.txt").spec;
 }
 
@@ -212,6 +217,7 @@ function review(
     head,
     "--status",
     status,
+    ...(status === "blocked" ? ["--risk", "L2"] : []),
     "--summary",
     summary,
     "--report",

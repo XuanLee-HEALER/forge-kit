@@ -54,7 +54,10 @@ function verificationInstance(s: Sandbox, days: number) {
     "--head",
     sha,
   );
-  s.privateFile(".workbench/specs/probe/scope.md", "Exercise a verification subprocess.\n");
+  s.privateFile(
+    ".workbench/specs/probe/scope.md",
+    "Exercise a verification subprocess.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ledger("freeze", "probe");
   const verify = [s.forge, "verify", "--task", "probe", "--cwd", repo, "--mode", "all", "--offline"];
   return { sha, configure, verify, ledger, run: () => s.run(verify) };

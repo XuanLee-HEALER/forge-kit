@@ -498,7 +498,10 @@ test("self-hosted root task routes commit, review and isolated verification evid
     "--endpoint",
     "local",
   );
-  s.privateFile(".workbench/specs/root-task/scope.md", "Exercise the registered root repository.");
+  s.privateFile(
+    ".workbench/specs/root-task/scope.md",
+    "Exercise the registered root repository.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ledger("freeze", "root-task");
   writeFileSync(
     join(linked, "root.test.ts"),

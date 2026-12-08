@@ -75,6 +75,7 @@ export const evidenceCommands = {
           head: event.sha,
           role: meta.role,
           status: meta.report_status ?? evidence.status,
+          risk: meta.risk,
           backend: meta.backend,
           attempts: meta.attempts,
           coverage: meta.coverage,
@@ -114,6 +115,7 @@ export const evidenceCommands = {
       base?: string;
       head?: string;
       status?: string;
+      risk?: string;
       report?: string;
       summary?: string;
       sessionId?: string;

@@ -16,13 +16,13 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
   --report "$REPORT" --summary "$SUMMARY" --session-id "$SESSION_ID"
 ```
 
-登记角色为 business、quality、simplify 或 comments。状态为 pass、blocked 或 incomplete。
+登记角色为 business、quality、simplify 或 comments。`review-record --status blocked --risk L1|L2|L3` 必须选择一个等级；pass 和 incomplete 须省略 `--risk`。用 `ledger reviews` 查看序号和风险等级。
 
 修复后先查历史，续聊所有必需角色，以及受修复影响的其他角色。以 `followup_task` 唤回已完成的审稿人，或以 `send_message` 联系仍在审查的审稿人。给出该角色上次实际审到的 H1、新提交 H2 和对应问题序号，可附简短变更说明或短 diff。按实际审查的 H1..H2 和原会话 ID 登记本轮报告。原会话不可续聊或规格 amend 后，以 `fork_turns="none"` 新开会话全审任务基线至 HEAD。操作者改写已审历史时，走 amend 和重冻流程，从基线重新评审。
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 
-触发风险标尺的 L3 熔断条件后，`blocked` 无须一律续修到 `pass`。若操作者选择接受边界，须明确确认，用 `forge ledger decide` 记录裁决并将允许的边界回写规格，再由原审稿人按新边界复核通过后方可解除（规格 amend 后沿用上文约定，由原评审角色在新会话按新边界全审任务基线至 HEAD）。
+登记结果出现 L3 熔断提示 `circuit_breaker.triggered: true` 时停止自动续修，向操作者说明触发前提、损失和修复代价。操作者可选择继续修复或接受当前 L3 边界。接受时用 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<接受理由与触发前提>" --revisit "<重议条件>"` 申请，由操作者在主会话单行发送 `批准 rw-...` 或 `approve rw-...`，再核对 readiness。批准只解除精确 HEAD 和冻结轮上该条阻断并计入适用的已审范围，无需重冻或重审。撤销、提交或重冻后旧批准失效。实际改变冻结承诺时仍按 amend 流程处理。
 
 ## 按实例策略派发
 

@@ -53,7 +53,10 @@ test("custom delivery and verification keep the configured receipts and each rev
       ]),
     );
     expect(task.endpoint).toBe("rollout");
-    s.privateFile(".workbench/specs/regression/scope.md", "Exercise readiness.\n");
+    s.privateFile(
+      ".workbench/specs/regression/scope.md",
+      "Exercise readiness.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
     const db = new Ledger(s.work);
     try {
       const spec = db.freezeSpec({ task_id: task.task_id }).spec;
@@ -188,7 +191,7 @@ test("a targeted scope stays frozen through test-only and technical amendments",
       "--depth",
       "targeted",
     );
-    const original = "Deliver the approved scope.";
+    const original = "Deliver the approved scope.\n\n## Assumptions & Missing Inputs\n- NONE\n";
     const file = s.privateFile(".workbench/specs/scope/scope.md", original);
     const freeze = () => JSON.parse(ledger("freeze", "scope")).spec.hashes.scope;
     const amend = (scope: string) =>
@@ -206,7 +209,7 @@ test("a targeted scope stays frozen through test-only and technical amendments",
     for (const scope of ["test_spec", "tech_spec"]) {
       amend(scope);
       expect(locked()).toBe(true);
-      writeFileSync(file, "Replace entire task.");
+      writeFileSync(file, "Replace entire task.\n\n## Assumptions & Missing Inputs\n- NONE\n");
       const failed = s.run([s.forge, "ledger", "freeze", "scope"]);
       expect(failed.code).not.toBe(0);
       expect(failed.err + failed.out).toContain(
@@ -218,7 +221,7 @@ test("a targeted scope stays frozen through test-only and technical amendments",
     for (const scope of ["requirement", "invariant"]) {
       amend(scope);
       expect(locked()).toBe(false);
-      writeFileSync(file, "Authorized " + scope);
+      writeFileSync(file, "Authorized " + scope + "\n\n## Assumptions & Missing Inputs\n- NONE\n");
       const next = freeze();
       expect(next).not.toBe(digest);
       digest = next;

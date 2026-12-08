@@ -35,6 +35,7 @@ function args(role = "quality", status = "pass", from = base, to = head, reviewS
     role,
     "--status",
     status,
+    ...(status === "blocked" ? ["--risk", "L2"] : []),
     "--summary",
     reviewSummary,
     "--report",
@@ -106,7 +107,10 @@ test("revision text is present", async () => expect((await Bun.file("code.txt").
   );
   const specs = join(f.root, ".workbench/specs", task);
   mkdirSync(specs, { recursive: true });
-  writeFileSync(join(specs, "scope.md"), "Check the observable change.\n");
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Check the observable change.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ok("freeze", task);
   const models = join(f.root, ".workbench/models.toml");
   copyFileSync(
@@ -348,7 +352,10 @@ test("the same repository, branch and range need a report bound to the current t
     "targeted",
   );
   mkdirSync(join(f.root, ".workbench/specs", next));
-  writeFileSync(join(f.root, ".workbench/specs", next, "scope.md"), "Review this task's range.\n");
+  writeFileSync(
+    join(f.root, ".workbench/specs", next, "scope.md"),
+    "Review this task's range.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
   ok("freeze", next);
   checks(next);
   expect(ready(next).ready).toBe(false);

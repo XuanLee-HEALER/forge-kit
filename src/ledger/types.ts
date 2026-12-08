@@ -60,6 +60,13 @@ export interface TechStackCheck {
 
 export interface SpecFrozenPayload {
   specs_only?: boolean;
+  assumptions?:
+    | { status: "NONE"; description?: string }
+    | {
+        status: "CONFIRMED";
+        description: string;
+        topic?: string;
+      }[];
   tech_stack_checks?: TechStackCheck[];
   tech_stack_scope_outside_sha256?: string;
   spec_dir: string;
