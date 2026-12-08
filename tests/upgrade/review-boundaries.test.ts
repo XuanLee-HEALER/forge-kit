@@ -2,39 +2,13 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
+import { containsPrivateName } from "../helpers/private-names";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 
 const skills = ".agents/skills";
 const grillPath = `${skills}/grill/SKILL.md`;
 const rubricResource = "references/risk-rubric.md";
 const rubricPath = `${skills}/review/${rubricResource}`;
-
-// SHA-256 by token length keeps the excluded private names out of tracked fixtures.
-const privateNameDigests = new Map([
-  [4, ["f78ea752822b648940d5137187d3093feba05902b2fa1b7a099ff176c88810bb"]],
-  [
-    6,
-    [
-      "a457e8f04aa796dc50770f109d184aaa9b389b8429eda73d49bd7dfdb199aa9c",
-      "3d47e9b32f552de7e76ebff825be59175be6690937188ca085f4223252240023",
-      "da3a456ba70b340ad4038f5748ed4b17f832208abfec2d454ea1f9f4b6985ceb",
-    ],
-  ],
-  [7, ["3d8f22b29d3abea553bb158516f00938359a9cf0d42545c92e089c799dced7d9"]],
-  [16, ["76ab20791a0d9fe0da9ab24f3d23b7ebafd57c3708c6dd17727de94a191d2773"]],
-]);
-
-function containsPrivateName(body: string) {
-  for (const [word] of body.toLowerCase().matchAll(/[a-z-]+/g)) {
-    for (const [length, excluded] of privateNameDigests) {
-      for (let index = 0; index + length <= word.length; index++) {
-        const hash = Bun.CryptoHasher.hash("sha256", word.slice(index, index + length), "hex");
-        if (excluded.includes(hash)) return true;
-      }
-    }
-  }
-  return false;
-}
 
 function numberedStep(body: string, number: number) {
   return body.split(/^(?=\d+\. |## )/m).find((section) => section.startsWith(`${number}. `)) ?? "";
@@ -144,7 +118,7 @@ function recordHistoricalReview(s: Sandbox) {
   return { ledger, task, history };
 }
 
-test("sync installs the v0.8.1 delegation and review guidance and preserves historical review", () => {
+test("sync installs the released delegation and review guidance and preserves historical review", () => {
   const s = sandbox();
   try {
     const previous = join(historicalKit(s, "0.7.6"), "bin/forge");
@@ -156,7 +130,7 @@ test("sync installs the v0.8.1 delegation and review guidance and preserves hist
     const release = dirname(dirname(candidate));
     const sync = () => JSON.parse(s.ok([candidate, "sync", s.work])).lock;
     const lock = sync();
-    expect(lock.kit_version).toBe("0.8.1");
+    expect(lock.kit_version).toBe("0.8.2");
     expect(JSON.parse(s.read(".workbench/kit-lock.json"))).toEqual(lock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(lock.kit_version);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({

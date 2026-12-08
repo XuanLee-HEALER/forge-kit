@@ -13,6 +13,7 @@ import {
   readHookStdinStrict,
   type CodexHookInput,
 } from "../hook-io";
+import { formatPostCompactMessage } from "./post-compact";
 import { handleUserPromptRunbookDirectives } from "./runbook-prompt";
 import type { CapturedEvidence } from "./types";
 import { Ledger } from "../ledger/store";
@@ -229,6 +230,9 @@ export function handleLedgerHook(
   }
 
   const cfg = loadWorkbenchConfig(workbenchRoot);
+  if (evName === "PostCompact") {
+    return { compactMessage: formatPostCompactMessage(workbenchRoot, cfg.ledger.enabled), recorded: 0 };
+  }
   if (!cfg.ledger.enabled) return { recorded: 0 };
 
   // FAST PATH for PostToolUse: do NOT open SQLite for non-shell or non-dev commands!
@@ -364,14 +368,11 @@ export function handleLedgerHook(
     }
   }
 
-  if (evName === "SessionStart" || evName === "PostCompact") {
+  if (evName === "SessionStart") {
     const ledger = new Ledger(workbenchRoot);
     try {
       const summary = ledger.formatCompactContext(8);
-      if (evName === "SessionStart") {
-        return { sessionContext: summary || undefined, recorded: 0 };
-      }
-      return { compactMessage: summary || undefined, recorded: 0 };
+      return { sessionContext: summary || undefined, recorded: 0 };
     } finally {
       ledger.closeDb();
     }

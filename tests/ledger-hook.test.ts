@@ -1,16 +1,47 @@
 import { isolateHome } from "./helpers/hermetic";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runGit } from "../src/git";
 import { Ledger } from "../src/ledger";
 import { classifyPostToolEvidence, handleLedgerHook } from "../src/ledger-hook";
+import { containsPrivateName } from "./helpers/private-names";
 
 isolateHome();
 
 let wb: string;
 let repoDir: string;
+
+const coreHeader = "[Workbench Post-Compact Rules]";
+const localHeader = "[Workbench Local Rules (AGENTS.local.md)]";
+const ledgerHeader = "[Workbench Active Task Ledgers]";
+const localRules = "Use the project check before delivery.\n\nKeep local logs in the workbench.";
+
+function compactSections(message: string) {
+  return message.split(/\n\n(?=\[Workbench )/);
+}
+
+function compactMessage() {
+  const result = handleLedgerHook(wb, { hook_event_name: "PostCompact", cwd: repoDir, trigger: "auto" });
+  expect(result.recorded).toBe(0);
+  return result.compactMessage ?? "";
+}
+
+function sessionStart() {
+  return handleLedgerHook(wb, { hook_event_name: "SessionStart", cwd: repoDir, source: "startup" });
+}
+
+function postToolCommit() {
+  return handleLedgerHook(wb, {
+    hook_event_name: "PostToolUse",
+    cwd: repoDir,
+    tool_name: "Bash",
+    tool_use_id: "commit-id",
+    tool_input: { command: "git commit -m update" },
+    tool_response: { exit_code: 0, output: "" },
+  });
+}
 
 let savedPath: string | undefined;
 beforeEach(() => {
@@ -194,20 +225,149 @@ describe("Ledger Passive Hooks (PostToolUse / SessionStart / PostCompact)", () =
     expect(Date.now() - start).toBeLessThan(5000);
   }, 15000);
 
-  test("injects compact active ledger summary on SessionStart and PostCompact", () => {
-    const start = handleLedgerHook(wb, {
-      hook_event_name: "SessionStart",
-      cwd: wb,
-      source: "startup",
-    });
+  test("PostCompact emits core rules, local rules and the unchanged active ledger summary in order", () => {
+    writeFileSync(join(wb, "AGENTS.local.md"), ` \n${localRules}\n \n`);
+    const start = sessionStart();
+    expect(start.recorded).toBe(0);
+    expect(start.sessionContext).toStartWith(ledgerHeader + "\n");
     expect(start.sessionContext).toContain("20261121-work");
     expect(start.sessionContext).toContain("svc:feat/work");
+    expect(start.sessionContext).not.toContain(coreHeader);
+    expect(start.sessionContext).not.toContain(localHeader);
+    expect(start.sessionContext).not.toContain(localRules);
 
-    const compact = handleLedgerHook(wb, {
-      hook_event_name: "PostCompact",
-      cwd: wb,
-      trigger: "auto",
-    });
-    expect(compact.compactMessage).toContain("20261121-work");
+    const hook = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "../src/bin/cli.ts"), "ledger-hook"],
+      {
+        cwd: repoDir,
+        stdin: Buffer.from(JSON.stringify({ hook_event_name: "PostCompact", cwd: repoDir, trigger: "auto" })),
+      },
+    );
+    expect(hook.exitCode, hook.stderr.toString()).toBe(0);
+    const parts = compactSections(JSON.parse(hook.stdout.toString()).systemMessage);
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toStartWith(coreHeader + "\n");
+    expect(parts[1]).toBe(localHeader + "\n" + localRules);
+    expect(parts[2]).toBe(start.sessionContext ?? "");
+    for (const term of [
+      ".workbench/specs/<task-id>/",
+      "AGENTS.local.md",
+      "scanner",
+      "analyst",
+      "implementer",
+      "reviewer",
+      'fork_turns="none"',
+      "forge ledger readiness",
+      "reviewer-simplify",
+      "followup_task",
+      "send_message",
+      "H1..H2",
+      "circuit_breaker.triggered: true",
+      "rw-",
+      "tech_stack",
+      "git add -A",
+      "stash",
+      "reset",
+      "checkout --",
+      "restore",
+      "commit --amend",
+    ]) {
+      expect(parts[0], term).toContain(term);
+    }
+    expect(containsPrivateName(parts[0])).toBe(false);
+  });
+
+  test("PostCompact omits absent, whitespace-only and directory local rules", () => {
+    const localPath = join(wb, "AGENTS.local.md");
+    const absent = compactMessage();
+    const parts = compactSections(absent);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toStartWith(coreHeader + "\n");
+    expect(parts[1]).toBe(sessionStart().sessionContext ?? "");
+
+    writeFileSync(localPath, " \n\t\n");
+    expect(compactMessage()).toBe(absent);
+    rmSync(localPath);
+    mkdirSync(localPath);
+    expect(compactMessage()).toBe(absent);
+  });
+
+  test("only PostCompact emits rules when the ledger is disabled", () => {
+    appendFileSync(join(wb, ".workbench", "workbench.yaml"), "ledger:\n  enabled: false\n");
+    writeFileSync(join(wb, "AGENTS.local.md"), localRules);
+
+    const parts = compactSections(compactMessage());
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toStartWith(coreHeader + "\n");
+    expect(parts[1]).toBe(localHeader + "\n" + localRules);
+    expect(sessionStart()).toEqual({ recorded: 0 });
+    expect(postToolCommit()).toEqual({ recorded: 0 });
+  });
+
+  test("only PostCompact emits rules when there are no open tasks", () => {
+    const ledger = new Ledger(wb);
+    try {
+      ledger.cancelTask({ task_id: "20261121-work", reason: "fixture has no open task" });
+    } finally {
+      ledger.closeDb();
+    }
+    writeFileSync(join(wb, "AGENTS.local.md"), localRules);
+
+    const parts = compactSections(compactMessage());
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toStartWith(coreHeader + "\n");
+    expect(parts[1]).toBe(localHeader + "\n" + localRules);
+    const start = sessionStart();
+    expect(start.recorded).toBe(0);
+    expect(start.sessionContext).toBeUndefined();
+    expect(postToolCommit()).toEqual({ recorded: 0 });
+  });
+
+  test.each([
+    { label: "a complete UTF-8 character", contents: "规".repeat(6000), prefix: undefined },
+    {
+      label: "the preceding newline when available",
+      contents: "规".repeat(5000) + "\n" + "则".repeat(1000),
+      prefix: "规".repeat(5000),
+    },
+  ])("PostCompact truncates local rules at $label and adds a notice", ({ contents, prefix }) => {
+    writeFileSync(join(wb, "AGENTS.local.md"), contents);
+
+    const message = compactMessage();
+    const parts = compactSections(message);
+    expect(parts).toHaveLength(3);
+    expect(parts[1]).toStartWith(localHeader + "\n");
+    expect(message).not.toContain("\uFFFD");
+    const localSection = parts[1].slice(localHeader.length + 1);
+    const [body, notice] = localSection.trimEnd().split(/\n+/);
+    expect(body).toBe(prefix ?? contents.slice(0, body.length));
+    expect(Buffer.byteLength(localSection, "utf8")).toBeLessThanOrEqual(16384);
+    if (prefix === undefined) {
+      // Three-byte characters can leave at most two free bytes after including the notice.
+      expect(Buffer.byteLength(localSection, "utf8")).toBeGreaterThanOrEqual(16384 - 2);
+    }
+    expect(notice).toMatch(/截断|truncat/i);
+    expect(notice).toContain("AGENTS.local.md");
+    expect(parts[2]).toBe(sessionStart().sessionContext ?? "");
+  });
+
+  test("PostCompact accepts an internal local rules symlink and skips an external one", () => {
+    const localPath = join(wb, "AGENTS.local.md");
+    const internal = join(wb, "fixture-rules.md");
+    const outside = mkdtempSync(wb + "-outside-");
+    try {
+      const absent = compactMessage();
+      writeFileSync(internal, localRules);
+      symlinkSync(internal, localPath);
+      expect(compactSections(compactMessage())[1]).toBe(localHeader + "\n" + localRules);
+
+      rmSync(localPath);
+      const external = join(outside, "fixture-rules.md");
+      writeFileSync(external, "EXTERNAL_RULES_FIXTURE");
+      symlinkSync(external, localPath);
+      expect(compactMessage()).toBe(absent);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
