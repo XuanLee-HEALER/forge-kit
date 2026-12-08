@@ -36,6 +36,51 @@ function containsPrivateName(body: string) {
   return false;
 }
 
+function numberedStep(body: string, number: number) {
+  return body.split(/^(?=\d+\. |## )/m).find((section) => section.startsWith(`${number}. `)) ?? "";
+}
+
+function expectDelegationGuidance(feature: string, bugfix: string) {
+  expect(numberedStep(feature, 2)).toMatch(
+    /首次派发[^。]*`implementer`[^。]*`reviewer`[^。]*fork_turns="none"/,
+  );
+  const implementation = numberedStep(feature, 3);
+  expect(implementation).toMatch(/首次派发每位 `implementer`[^。]*fork_turns="none"/);
+  expect(implementation).toMatch(/`implementer`[^。]*限单阶段或单轮修复/);
+  expect(implementation).toMatch(/禁止[^。]*`followup_task`[^。]*长期续用/);
+
+  const diagnosis = numberedStep(bugfix, 1);
+  expect(diagnosis).toMatch(
+    /首次派发[^。]*`scanner`[^。]*`analyst`[^。]*`implementer`[^。]*fork_turns="none"/,
+  );
+  const rotation = /跨阶段、跨天或复修超过 1 轮[^。]*须[^。]*fork_turns="none"[^。]*新开干净的 `implementer`/;
+  expect(implementation, "feature implementer rotation").toMatch(rotation);
+  expect(diagnosis, "bugfix implementer rotation").toMatch(rotation);
+}
+
+function expectReviewDispatchGuidance(review: string) {
+  const dispatch = numberedStep(review, 2);
+  const strategy =
+    review
+      .split("## 按实例策略派发")[1]
+      ?.split("\n\n")
+      .find((paragraph) => paragraph.includes("bindings[].required_review_roles")) ?? "";
+  expect(dispatch).toMatch(/默认仅派发[^。]*forge ledger readiness[^。]*必需角色/);
+  expect(strategy).toMatch(/forge ledger readiness[^。]*默认仅派发[^。]*required_review_roles[^。]*必需角色/);
+  for (const guidance of [dispatch, strategy]) {
+    expect(guidance).toMatch(/必需角色[^。]*`required_roles`[^。]*命中的 `role_triggers`/);
+    expect(guidance).toMatch(
+      /不默认附带 `reviewer-simplify`[^。]*仅在大型重构、性能专项或操作者要求时额外追加/,
+    );
+  }
+
+  const recheck = review.split("\n\n").find((paragraph) => paragraph.startsWith("修复后先查历史")) ?? "";
+  expect(recheck).toMatch(/同一冻结轮[^。]*原会话可续聊[^。]*必须优先[^。]*唤回首轮审稿人[^。]*H1\.\.H2/);
+  expect(recheck).toMatch(/`followup_task`[^。]*已完成的审稿人[^。]*`send_message`[^。]*仍在审查的审稿人/);
+  expect(recheck).toMatch(/禁止逐轮[^。]*`spawn_agent`[^。]*全量评审/);
+  expect(recheck).toMatch(/原会话不可续聊或规格 amend 后[^。]*fork_turns="none"[^。]*全审任务基线至 HEAD/);
+}
+
 function recordHistoricalReview(s: Sandbox) {
   const repo = join(s.work, "app");
   s.privateFile("app/contract.txt", "Previous behavior\n");
@@ -99,7 +144,7 @@ function recordHistoricalReview(s: Sandbox) {
   return { ledger, task, history };
 }
 
-test("sync installs the v0.8.0 specification and risk guidance and preserves historical review", () => {
+test("sync installs the v0.8.1 delegation and review guidance and preserves historical review", () => {
   const s = sandbox();
   try {
     const previous = join(historicalKit(s, "0.7.6"), "bin/forge");
@@ -111,7 +156,7 @@ test("sync installs the v0.8.0 specification and risk guidance and preserves his
     const release = dirname(dirname(candidate));
     const sync = () => JSON.parse(s.ok([candidate, "sync", s.work])).lock;
     const lock = sync();
-    expect(lock.kit_version).toBe("0.8.0");
+    expect(lock.kit_version).toBe("0.8.1");
     expect(JSON.parse(s.read(".workbench/kit-lock.json"))).toEqual(lock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(lock.kit_version);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
@@ -125,7 +170,9 @@ test("sync installs the v0.8.0 specification and risk guidance and preserves his
       const projected = s.read(path);
       expect(projected, path).toBe(source);
       expect(lock.managed_files[path], path).toBe(digest(join(s.work, path)));
-      expect(containsPrivateName(projected), path).toBe(false);
+    }
+    for (const path of Object.keys(lock.managed_files)) {
+      if (path.startsWith(`${skills}/`)) expect(containsPrivateName(s.read(path)), path).toBe(false);
     }
 
     const showSkill = (id: string) => {
@@ -136,11 +183,13 @@ test("sync installs the v0.8.0 specification and risk guidance and preserves his
       expect(digest(value.path)).toBe(lock.managed_files[path]);
       return value as { body: string; path: string };
     };
-    for (const id of specSkills) {
-      const { body } = showSkill(id);
+    const { body: feature } = showSkill("feature");
+    const { body: bugfix } = showSkill("bugfix");
+    for (const body of [showSkill("grill").body, feature, bugfix]) {
       expect(body).toMatch(/ssot\.md.*scope\.md.*Assumptions & Missing Inputs/);
       expect(body).toMatch(/NONE.*CONFIRMED.*OPEN.*操作者.*冻结/);
     }
+    expectDelegationGuidance(feature, bugfix);
 
     const conflict = s.read(grillPath).match(/^1\. .*/m)?.[0] ?? "";
     for (const rule of [
@@ -171,6 +220,7 @@ test("sync installs the v0.8.0 specification and risk guidance and preserves his
     expect(rubric).toMatch(/L1 是.*L2 是.*L3 是/);
 
     const { body: review, path: reviewPath } = showSkill("review");
+    expectReviewDispatchGuidance(review);
     expect(review).toContain(`](${rubricResource})`);
     expect(digest(join(dirname(reviewPath), rubricResource))).toBe(lock.managed_files[rubricPath]);
     const unblock =

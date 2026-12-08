@@ -28,7 +28,7 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
     const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
-    const expectedLock = { kit_version: "0.8.0", managed_files: hashes };
+    const expectedLock = { kit_version: "0.8.1", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(

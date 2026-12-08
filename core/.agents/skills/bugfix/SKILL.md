@@ -9,7 +9,8 @@ description: 收到 QA 缺陷、生产缺陷或报警时，先在对应环境只
 
 按目标仓和拟改路径运行 `forge apply check --repo <repo> --path <path> --json`：UNCHANGED 可直接读卡了解已提交版本，涉及未提交改动时核对工作树差异，CHANGED 或 BROKEN 交给 apply 复核，UNMAPPED 的长期关注域或复杂陌生域用 focus 快绘，一次性小修可跳过建卡。工程约定记录一次；仅在核心实体、入口、边界变化或发现未记录禁区时回写实例卡并更新已核验 SHA。
 
-1. 优先用 `forge rt list --json` 核对可用原语和只读保障并在该环境取证，或用 `forge instance list --json` 查找实例只读诊断阶段、核对来源后运行 `forge instance run <stage-id>`。缺入口或权限时报告环境、缺失事实及需要的只读能力。避免跨环境推断或取得写凭据。需要委派时，用命名角色 `scanner` 定位入口和只读证据，用命名角色 `analyst` 分析触发条件与影响。实施与测试分别派给独立的 `implementer`，修复评审按影响选择 `reviewer-business`、`reviewer-quality`、`reviewer-simplify` 或 `reviewer-comments`。
+1. 优先用 `forge rt list --json` 核对可用原语和只读保障并在该环境取证，或用 `forge instance list --json` 查找实例只读诊断阶段、核对来源后运行 `forge instance run <stage-id>`。缺入口或权限时报告环境、缺失事实及需要的只读能力。避免跨环境推断或取得写凭据。需要委派时，用命名角色 `scanner` 定位入口和只读证据，用命名角色 `analyst` 分析触发条件与影响。实施与测试分别派给独立的 `implementer`。首次派发 `scanner`、`analyst` 和每位 `implementer` 时均显式使用 `fork_turns="none"`。修复评审按 review 的实例策略从 `reviewer-business`、`reviewer-quality`、`reviewer-simplify` 和 `reviewer-comments` 中选择适用角色。
+   `implementer` 跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话。
 2. 重建触发路径，界定影响、既有承诺和可恢复性。若需改变用户权益或业务承诺，交给 grill 裁决后按 feature 的完整流程推进。
 3. 对既有承诺内的缺陷，核对任务和冻结范围。定位技术方案、用例或实现中的具体违反项。存在已冻结产物的实质变化时，经人工确认后执行 `forge ledger amend`，回写遗漏的不变量与回归场景，按影响重冻。新增正式修复任务按 feature 的条件定档。根因明确、修复范围局部单纯、未触及核心不变量或关键契约及业务承诺、且主干已有覆盖时，优先用 `--depth targeted` 建账，以操作者确认的 `scope.md` 冻结。
    完整模式在 `ssot.md`、轻量模式在 `scope.md` 写唯一的二级章节 `## Assumptions & Missing Inputs` 或 `## 假设与缺失输入`。无未确认假设可写 `- NONE`；已确认边界逐条写 `- CONFIRMED: ...`；缺失输入写 `- OPEN: ...`。存在 OPEN 时先向操作者取证，将结论写入正式正文或转为 CONFIRMED，清零后冻结。
