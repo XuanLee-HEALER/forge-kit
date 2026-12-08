@@ -354,7 +354,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
   }, 20000);
 
   test("full lifecycle: unique branch ownership, multi-repo attach, decisions, idempotent blockers, latest-status readiness, close & archive", () => {
-    const canvas = fixtureHistory("canvas", "fix/audio-billing"),
+    const api = fixtureHistory("api", "fix/audio-billing"),
       web = fixtureHistory("web-app", "fix/audio-billing");
     const ledger = new Ledger(dir);
     try {
@@ -364,10 +364,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         title: "Audio billing settlement fix",
         endpoint: "fat",
         depth: "full",
-        repo: "canvas",
+        repo: "api",
         branch: "fix/audio-billing",
-        base_sha: canvas.base,
-        head_sha: canvas.head,
+        base_sha: api.base,
+        head_sha: api.head,
       });
       expect(opened.task.status).toBe("OPEN");
       expect(opened.event.prev_hash).toBe("GENESIS");
@@ -380,7 +380,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
           title: "Conflicting owner",
           endpoint: "local",
           depth: "targeted",
-          repo: "canvas",
+          repo: "api",
           branch: "fix/audio-billing",
         }),
       ).toThrow("already owned by OPEN task");
@@ -460,9 +460,9 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         kind: "test",
         status: "pass",
         summary: "go test pass 1",
-        repo: "canvas",
+        repo: "api",
         branch: "fix/audio-billing",
-        sha: canvas.head,
+        sha: api.head,
       });
       ledger.recordEvidence({
         source: "tool",
@@ -470,22 +470,22 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         kind: "test",
         status: "fail",
         summary: "go test fail 2",
-        repo: "canvas",
+        repo: "api",
         branch: "fix/audio-billing",
-        sha: canvas.head,
+        sha: api.head,
       });
       expect(
         ledger.checkPushReadiness({
           task_id: "20261121-audio-billing",
-          repo: "canvas",
-          head_sha: canvas.head,
+          repo: "api",
+          head_sha: api.head,
         }).ready,
       ).toBe(false);
 
       // Re-pass executable checks and register each branch review before FAT delivery.
       freezeFixture(ledger, "20261121-audio-billing");
       for (const [repo, sha] of [
-        ["canvas", canvas.head],
+        ["api", api.head],
         ["web-app", web.head],
       ] as const) {
         ledger.recordEvidence({
@@ -512,7 +512,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
           repo,
           branch: "fix/audio-billing",
           head: sha,
-          base: repo === "canvas" ? canvas.base : web.base,
+          base: repo === "api" ? api.base : web.base,
         });
       }
 
@@ -522,7 +522,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       );
 
       for (const [repo, sha] of [
-        ["canvas", canvas.head],
+        ["api", api.head],
         ["web-app", web.head],
       ] as const) {
         ledger.recordEvidence({
@@ -549,7 +549,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       ledger.cancelTask({ task_id: "20261121-empty-dev", reason: "test cleanup" });
 
       // FTS5 query respects repo & status filters!
-      const ftsMatch = ledger.query({ q: "bankers", repo: "canvas", status: "OPEN" });
+      const ftsMatch = ledger.query({ q: "bankers", repo: "api", status: "OPEN" });
       expect(ftsMatch.events.length).toBe(1);
       const ftsMiss = ledger.query({ q: "bankers", repo: "other-repo", status: "OPEN" });
       expect(ftsMiss.events.length).toBe(0);

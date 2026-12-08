@@ -22,6 +22,8 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 
+触发风险标尺的 L3 熔断条件后，`blocked` 无须一律续修到 `pass`。若操作者选择接受边界，须明确确认，用 `forge ledger decide` 记录裁决并将允许的边界回写规格，再由原审稿人按新边界复核通过后方可解除（规格 amend 后沿用上文约定，由原评审角色在新会话按新边界全审任务基线至 HEAD）。
+
 ## 按实例策略派发
 
 从工作台根运行 `forge instance list --json` 查看生效策略。实例维护者可在 `.workbench/workbench.yaml` 中声明必跑角色。例如：
