@@ -47,7 +47,7 @@ function findSection(bytes: Buffer, fail: (number: number, explanation: string) 
   let collecting = false;
   let continuedComment = false;
   let fence: { marker: string; indent: number } | undefined;
-  let listIndent = 0;
+  const listIndents: number[] = [];
   let previous: Line | undefined;
   const body: Line[] = [];
   const lines = bytes
@@ -71,7 +71,8 @@ function findSection(bytes: Buffer, fail: (number: number, explanation: string) 
     let column = 0;
     for (const char of indent) column += char === "\t" ? 4 - (column % 4) : 1;
     const text = line.slice(indent.length);
-    if (text && column < listIndent) listIndent = 0;
+    while (text && listIndents.length && column < listIndents.at(-1)!) listIndents.pop();
+    const listIndent = listIndents.at(-1) ?? 0;
     if (fence && text && column < fence.indent) fence = undefined;
     const item =
       !fence && !continuedComment && column - listIndent <= 3
@@ -100,7 +101,7 @@ function findSection(bytes: Buffer, fail: (number: number, explanation: string) 
       previous = undefined;
       continue;
     }
-    if (!continuedComment && (column >= 4 || text.startsWith(">"))) {
+    if (!continuedComment && (column - listIndent >= 4 || text.startsWith(">"))) {
       previous = undefined;
       continue;
     }
@@ -124,7 +125,7 @@ function findSection(bytes: Buffer, fail: (number: number, explanation: string) 
       handleHeading(setext[1][0] === "=" ? 1 : 2, previous);
       previous = undefined;
     } else {
-      if (item && listIndent === 0) listIndent = contentColumn;
+      if (item) listIndents.push(contentColumn);
       const current = { number, text: visible };
       if (collecting) body.push(current);
       previous = listIndent === 0 && /^[^\s#|>+*-]/.test(visible) ? current : undefined;

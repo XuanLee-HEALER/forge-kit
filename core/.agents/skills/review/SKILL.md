@@ -11,8 +11,12 @@ description: 需要独立审查固定版本的变更或复核修复时，查看�
 4. 主线程依据[风险标尺](references/risk-rubric.md)处理意见。逐角色记录可核验的原生会话 ID、派发及收稿时间与耗时，将报告原样保存后逐份登记。角色或会话无法核验时保留现场，接续到可核验的原生会话。单次覆盖模型或 effort 时登记实际值。
 
 ```bash
+risk_args=()
+if [[ "$STATUS" == blocked ]]; then
+  risk_args=(--risk "${RISK:?选择 L1、L2 或 L3}")
+fi
 forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
-  --role "$ROLE" --base "$BASE" --head "$HEAD" --status "$STATUS" \
+  --role "$ROLE" --base "$BASE" --head "$HEAD" --status "$STATUS" "${risk_args[@]}" \
   --report "$REPORT" --summary "$SUMMARY" --session-id "$SESSION_ID"
 ```
 
