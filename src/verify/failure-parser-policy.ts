@@ -1,8 +1,8 @@
 import { sha256Hex } from "../shared/hash";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { offlineGitInvocation } from "../git";
-import { localPath, readRequired, verificationDirectory, type resolveInstance } from "../instance";
+import { offlineGitInvocation } from "../git/git";
+import { localPath, readRequired, verificationDirectory, type resolveInstance } from "../workbench/instance";
 import { relativePath } from "../shared/local-files";
 import {
   failureParserCommandIssue,

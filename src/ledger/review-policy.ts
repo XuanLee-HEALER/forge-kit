@@ -1,6 +1,6 @@
-import type { ReviewRole } from "../config";
-import { offlineGitInvocation, runProcess } from "../git";
-import type { ReviewSettings } from "../instance";
+import type { ReviewRole } from "../workbench/config";
+import { offlineGitInvocation, runProcess } from "../git/git";
+import type { ReviewSettings } from "../workbench/instance";
 import { matchesGlob } from "../shared/path";
 import { ReviewGitError } from "./review-range";
 import type { VerificationDepth } from "./types";

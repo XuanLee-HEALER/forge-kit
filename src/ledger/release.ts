@@ -2,8 +2,8 @@ import { autoAudit } from "../audit/files";
 import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "./types";
 import { stagePin } from "./ship-actions";
 import { observeStage } from "../verify/stage-observation";
-import { installedInstance } from "../workflow-config";
-import { canonicalRepoPath } from "../config";
+import { installedInstance } from "../workbench/workflow-config";
+import { canonicalRepoPath } from "../workbench/config";
 import { randomBytes } from "node:crypto";
 import {
   currentHandoff,

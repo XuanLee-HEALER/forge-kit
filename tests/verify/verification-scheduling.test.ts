@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { resolveInstance } from "../../src/instance";
+import { resolveInstance } from "../../src/workbench/instance";
 import { bootstrap, kit, sandbox } from "../helpers/sandbox";
 
 const timeout = 15_000;

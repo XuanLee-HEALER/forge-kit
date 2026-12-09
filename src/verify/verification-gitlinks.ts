@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { localPath } from "../instance";
-import { isOid, type GitRunResult } from "../git";
+import { localPath } from "../workbench/instance";
+import { isOid, type GitRunResult } from "../git/git";
 
 type Git = (cwd: string, args: string[]) => GitRunResult;
 

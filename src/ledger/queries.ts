@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { canonicalRepoPath } from "../config";
+import { canonicalRepoPath } from "../workbench/config";
+import { getActiveDecisions } from "./decision-queries";
 import { availableHandoffs } from "./release-inspection";
 import {
   evidenceSource,
@@ -9,6 +10,8 @@ import {
   type TaskRecord,
   type TaskRepoRecord,
 } from "./types";
+
+export { getActiveDecisions } from "./decision-queries";
 
 export interface TaskReader extends LedgerReader {
   getTaskBlockers(task_id: string): TaskBlockerRecord[];
@@ -79,32 +82,6 @@ export function getTaskBlockers(db: Database, task_id: string): TaskBlockerRecor
 
 export function getTaskEvents(db: Database, task_id: string): EventRecord[] {
   return db.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq ASC").all(task_id) as EventRecord[];
-}
-
-export function getActiveDecisions(db: Database, task_id: string) {
-  const rows = db
-    .query<Pick<EventRecord, "seq" | "event_type" | "payload_json">, [string]>(
-      `SELECT seq, event_type, payload_json FROM events
-       WHERE task_id = ? AND event_type IN ('DECISION_LOCKED','DECISION_SUPERSEDED','DECISION_RECORDED')
-       ORDER BY seq ASC`,
-    )
-    .all(task_id);
-  const superseded = new Set<number>();
-  const decisions: Array<{ seq: number; event_type: string; key: unknown; summary: unknown }> = [];
-  for (const { seq, event_type, payload_json } of rows) {
-    try {
-      const payload = JSON.parse(payload_json) as {
-        key?: unknown;
-        summary?: unknown;
-        supersedes_seq?: unknown;
-      };
-      if (typeof payload.supersedes_seq === "number") superseded.add(payload.supersedes_seq);
-      decisions.push({ seq, event_type, key: payload.key, summary: payload.summary });
-    } catch {
-      // Ignore malformed payloads.
-    }
-  }
-  return decisions.filter((decision) => !superseded.has(decision.seq));
 }
 
 export function listOpenTasks(db: Database): TaskRecord[] {

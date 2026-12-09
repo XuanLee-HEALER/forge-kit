@@ -1,8 +1,8 @@
 import { git } from "./ship-diff";
 import { repoOrigin } from "../shared/gh-remote";
-import { resolveInstance } from "../instance";
+import { resolveInstance } from "../workbench/instance";
 import { remoteBranch, deliveryStages, buildPlan, isOid, type ExactPlan } from "../ledger/ship-actions";
-import { runProcess, checkoutEnvironment } from "../git";
+import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
 import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/fast-track";
 import { inspectPr } from "../ledger/pr";

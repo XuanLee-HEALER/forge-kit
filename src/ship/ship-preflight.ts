@@ -12,7 +12,7 @@ import {
   type ShipAction,
   type ExactPlan,
 } from "../ledger/ship-actions";
-import { runGit, runProcess, checkoutEnvironment } from "../git";
+import { runGit, runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
 import {
   shipReceipts as receipts,

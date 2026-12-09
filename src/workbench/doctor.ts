@@ -22,7 +22,7 @@ import {
   repoCardPath,
   reviewRoleModel,
   reviewRoles,
-} from "../config";
+} from "./config";
 import {
   localPath,
   readRequired,
@@ -30,10 +30,10 @@ import {
   isProjectVerification,
   missingVerificationStages,
   resolveVerificationForRepo,
-} from "../instance";
+} from "./instance";
 import { Ledger } from "../ledger/store";
-import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../managed-assets";
-import type { ExtensionKind } from "../instance-contracts";
+import { hash, checkMigration, missingLockRecovery, type InstallLock } from "./managed-assets";
+import type { ExtensionKind } from "./instance-contracts";
 import { runtimeWarnings } from "../rt/config";
 import {
   CORE_SKILLS,
@@ -42,7 +42,7 @@ import {
   planSkill,
   readCoreSkill,
   skillDocument,
-} from "../skills";
+} from "./skills";
 
 export interface DoctorIssue {
   level: "error" | "warn";

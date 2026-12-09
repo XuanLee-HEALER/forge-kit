@@ -1,5 +1,5 @@
-import { parseYamlFile } from "../config";
-import { runGit } from "../git";
+import { parseYamlFile } from "../workbench/config";
+import { runGit } from "../git/git";
 import { join, resolve } from "node:path";
 import { unwrapShellPrefix } from "./shell";
 

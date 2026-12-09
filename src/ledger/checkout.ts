@@ -1,7 +1,7 @@
 import { getCanonicalGitCommonDir, getGitTopLevel } from "../shared/git-cmd";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { isOid, runGit } from "../git";
+import { isOid, runGit } from "../git/git";
 import type { TaskRepoRecord } from "./types";
 
 function verifyRoot(dir: string) {

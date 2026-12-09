@@ -1,4 +1,4 @@
-import type { CodexHookInput } from "../hook-io";
+import type { CodexHookInput } from "./hook-io";
 import { approveWaiverFromPrompt, waiverIdPattern } from "../ledger/baseline-waivers";
 import { approveRiskWaiverFromPrompt, riskWaiverIdPattern } from "../ledger/risk-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/runbook";

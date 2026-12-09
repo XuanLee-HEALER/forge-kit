@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Ledger } from "../../src/ledger";
+import type { Ledger } from "../../src/ledger/ledger";
 import { recordReview } from "../../src/ledger/review-record";
 
 // Background evidence for tests that exercise other ledger behavior.

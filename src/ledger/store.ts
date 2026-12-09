@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { canonicalRepoPath } from "../config";
+import { canonicalRepoPath } from "../workbench/config";
 import * as archive from "./archive";
 import * as evidence from "./evidence";
 import * as queries from "./queries";

@@ -7,7 +7,7 @@ import {
   preserveLeadingOperands,
   preserveOptionValueSyntax,
   reportParseErrors,
-} from "../cli-options";
+} from "../cli/cli-options";
 import {
   assumptionsHelp,
   commandHelp,
@@ -20,7 +20,7 @@ import { fastTrackCommands, fastTrackHelp } from "./commands-fast-track";
 import type { Ledger } from "./store";
 
 async function withLedger<T>(handle: (ledger: Ledger) => T | Promise<T>, readonly = false) {
-  const { findWorkbenchRoot } = await import("../config");
+  const { findWorkbenchRoot } = await import("../workbench/config");
   const { Ledger } = await import("./store");
   const ledger = new Ledger(findWorkbenchRoot(), { readonly });
   try {
@@ -31,7 +31,7 @@ async function withLedger<T>(handle: (ledger: Ledger) => T | Promise<T>, readonl
 }
 
 async function ledgerExists() {
-  const { findWorkbenchRoot } = await import("../config");
+  const { findWorkbenchRoot } = await import("../workbench/config");
   const { ledgerDbPath } = await import("./types");
   return existsSync(ledgerDbPath(findWorkbenchRoot()));
 }
@@ -508,7 +508,7 @@ function registerInspectionCommands(ledger: Command) {
     .option("--days <n>")
     .option("--json")
     .action(async (taskId, options) => {
-      const { findWorkbenchRoot } = await import("../config");
+      const { findWorkbenchRoot } = await import("../workbench/config");
       const { costCli } = await import("../audit/cost");
       costCli(findWorkbenchRoot(), taskId, options);
     });

@@ -1,7 +1,7 @@
-import { canonicalRepoPath } from "../config";
+import { canonicalRepoPath } from "../workbench/config";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { locateRepo, runGit } from "../git";
+import { locateRepo, runGit } from "../git/git";
 import { getCanonicalGitCommonDir } from "../shared/git-cmd";
 import { resolveTaskCheckout } from "./checkout";
 import { findOpenTasksByRepoBranch, findOpenTasksByRepoCommits } from "./queries";

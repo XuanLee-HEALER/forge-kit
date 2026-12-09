@@ -10,9 +10,9 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { parse, stringify } from "yaml";
-import { Ledger } from "../../src/ledger";
+import { Ledger } from "../../src/ledger/ledger";
 import { appendEventInTx } from "../../src/ledger/transactions";
-import { resolveInstance, resolveVerificationForRepo } from "../../src/instance";
+import { resolveInstance, resolveVerificationForRepo } from "../../src/workbench/instance";
 import { digest, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 

@@ -2,8 +2,8 @@ import { beforeEach, afterEach } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { runGit } from "../../src/git";
-import { Ledger } from "../../src/ledger";
+import { runGit } from "../../src/git/git";
+import { Ledger } from "../../src/ledger/ledger";
 import { isolateHome } from "./hermetic";
 
 // The outer verification process instruments its checkout. Each fixture has

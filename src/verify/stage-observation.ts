@@ -1,4 +1,4 @@
-import { runProcess } from "../git";
+import { runProcess } from "../git/git";
 import { stagePin, type ShipAction } from "../ledger/ship-actions";
 import { canonicalJson } from "../ledger/types";
 

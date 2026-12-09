@@ -2,7 +2,7 @@
 // the parent's already-open private log. The project never inherits that fd.
 import { linkSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import type { VerificationSupervisorLease } from "./verification-scheduling";
+import type { VerificationSupervisorLease } from "./verification-lease";
 declare const groupProgram: string;
 declare function secretRedactor(
   write: (data: string) => void,

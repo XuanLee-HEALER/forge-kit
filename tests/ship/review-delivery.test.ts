@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Ledger } from "../../src/ledger";
+import { Ledger } from "../../src/ledger/ledger";
 import { withReviewDelivery } from "../helpers/review-delivery";
 
 for (const scenario of ["pass", "fallback"] as const)

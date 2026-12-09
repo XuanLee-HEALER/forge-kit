@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluatePreToolUse } from "../../src/guard";
-import { Ledger } from "../../src/ledger";
-import { handleLedgerHook } from "../../src/ledger-hook";
+import { evaluatePreToolUse } from "../../src/guard/guard";
+import { Ledger } from "../../src/ledger/ledger";
+import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 
 const shortHost = "db.prod.invalid";
 const longHost = "reports-db.prod.invalid";

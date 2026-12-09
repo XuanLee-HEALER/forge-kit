@@ -1,7 +1,7 @@
 import { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
 export { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
 import { redactSecrets } from "../shared/redact";
-import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../config";
+import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../workbench/config";
 import { checkGitPhysicalFuse, checkGitPushTargets } from "./git-gh";
 import { inspectShell, sqlClients, type ShellInvocation } from "../shared/shell-ast";
 import { loadApprovedRunbooksForSession } from "./runbook-state";
@@ -15,10 +15,10 @@ import {
   extractToolWorkdir,
   readHookStdinStrict,
   type CodexHookInput,
-} from "../hook-io";
+} from "../hooks/hook-io";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { withinProcessDeadline } from "../git";
+import { withinProcessDeadline } from "../git/git";
 
 export function evaluatePreToolUse(workbenchRoot: string, input: CodexHookInput): string | null {
   const start = performance.now();

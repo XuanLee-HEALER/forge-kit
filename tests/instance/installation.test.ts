@@ -17,8 +17,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
-import { runInstanceStage } from "../../src/instance";
-import { locateRepo } from "../../src/git";
+import { runInstanceStage } from "../../src/workbench/instance";
+import { locateRepo } from "../../src/git/git";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 import { message, rollout } from "../helpers/audit-cli";
 

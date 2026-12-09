@@ -19,7 +19,7 @@ const longest = [
   "tests/ledger/review-coverage.test.ts",
   "tests/verify/baseline-waiver.test.ts",
   delivery,
-  "tests/handoff-release.test.ts",
+  "tests/ledger/handoff-release.test.ts",
 ];
 const selected = process.argv.slice(2).map((path) => relative(root, resolve(path)));
 const jobs: { file: string; shard: number; shards: number }[] = [];

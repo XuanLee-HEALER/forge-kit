@@ -17,8 +17,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { basename, join, resolve } from "node:path";
 import { isPathWithin } from "../shared/fs-safe";
-import { findWorkbenchRoot } from "../config";
-import { checkoutEnvironment, runGit, runProcess } from "../git";
+import { findWorkbenchRoot } from "../workbench/config";
+import { checkoutEnvironment, runGit, runProcess } from "../git/git";
 import {
   missingVerificationStages,
   resolveInstance,
@@ -26,7 +26,7 @@ import {
   runInstanceStage,
   verificationStageCwd,
   type VerificationEnvironment,
-} from "../instance";
+} from "../workbench/instance";
 import {
   listWaivers,
   targetedTestReceipt,
@@ -38,7 +38,7 @@ import { executionSnapshot, recheckExecution } from "../ledger/execution";
 import { Ledger } from "../ledger/store";
 import { withImmediateTx } from "../ledger/transactions";
 import { evidenceSource, usesV05 } from "../ledger/types";
-import { checkMigration } from "../managed-assets";
+import { checkMigration } from "../workbench/managed-assets";
 import { redactArguments, redactSecrets } from "../shared/redact";
 import { copyVerificationFixtures } from "./verification-fixtures";
 import {
@@ -57,7 +57,7 @@ import {
 import { verificationReuseKey } from "./verification-reuse";
 import { enterVerificationScope } from "./verification-scope";
 import { VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
-import { installedInstance, lockedFailureParser, verificationPolicy } from "../workflow-config";
+import { installedInstance, lockedFailureParser, verificationPolicy } from "../workbench/workflow-config";
 
 type Kind = "lint" | "test" | "build" | "hurl";
 

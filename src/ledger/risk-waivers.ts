@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { canonicalRepoPath } from "../config";
-import { isOid, runGit } from "../git";
+import { canonicalRepoPath } from "../workbench/config";
+import { isOid, runGit } from "../git/git";
 import { redactSecrets } from "../shared/redact";
 import { resolveTaskCheckout } from "./checkout";
 import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";

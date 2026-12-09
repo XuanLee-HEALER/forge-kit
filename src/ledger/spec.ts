@@ -1,7 +1,7 @@
 import { sha256Hex } from "../shared/hash";
 import { usesV05 } from "./types";
-import { canonicalRepoPath } from "../config";
-import { loadTaskTechStack } from "../instance";
+import { canonicalRepoPath } from "../workbench/config";
+import { loadTaskTechStack } from "../workbench/instance";
 import { scanLockedTests } from "./locked-tests";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";

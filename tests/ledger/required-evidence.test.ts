@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resolveInstance, resolveVerificationForRepo } from "../../src/instance";
+import { resolveInstance, resolveVerificationForRepo } from "../../src/workbench/instance";
 import { releaseCLI } from "../helpers/historical-kit";
 import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
 import {

@@ -1,4 +1,4 @@
-import { isOid, runGit } from "../git";
+import { isOid, runGit } from "../git/git";
 
 export function compareReviewTrees(
   dir: string,

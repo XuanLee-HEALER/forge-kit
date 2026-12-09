@@ -1,14 +1,14 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { canonicalRepoPath, loadShipPolicy } from "../config";
-import { isOid } from "../git";
-import { resolveVerificationForRepo, type VerificationEnvironment } from "../instance";
+import { canonicalRepoPath, loadShipPolicy } from "../workbench/config";
+import { isOid } from "../git/git";
+import { resolveVerificationForRepo, type VerificationEnvironment } from "../workbench/instance";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
   type FullVerificationMeta,
 } from "../verify/verification-receipt";
-import { installedInstance, verificationPolicy } from "../workflow-config";
+import { installedInstance, verificationPolicy } from "../workbench/workflow-config";
 import {
   listWaivers,
   targetedTestReceipt,

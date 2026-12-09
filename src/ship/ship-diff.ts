@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { ShipPolicy } from "../config";
+import type { ShipPolicy } from "../workbench/config";
 import type { TaskRepoRecord } from "../ledger/types";
-import { isOid, runGit, runProcess, checkoutEnvironment } from "../git";
+import { isOid, runGit, runProcess, checkoutEnvironment } from "../git/git";
 import { matchesGlob } from "../shared/path";
 
 export function git(dir: string, args: string[], env?: Record<string, string | undefined>) {

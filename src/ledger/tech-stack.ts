@@ -1,7 +1,7 @@
 import { createSha256 } from "../shared/hash";
-import { canonicalRepoPath } from "../config";
-import type { TechStackRule } from "../instance";
-import { getActiveDecisions } from "./queries";
+import { canonicalRepoPath } from "../workbench/config";
+import type { TechStackRule } from "../workbench/instance";
+import { getActiveDecisions } from "./decision-queries";
 import type { LedgerReader, TechStackCheck } from "./types";
 
 type Rule = TechStackRule & { repo: string };

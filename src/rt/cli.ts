@@ -1,6 +1,6 @@
-import { findWorkbenchRoot } from "../config";
-import { resolveRuntimeInstance } from "../instance";
-import { checkMigration } from "../managed-assets";
+import { findWorkbenchRoot } from "../workbench/config";
+import { resolveRuntimeInstance } from "../workbench/instance";
+import { checkMigration } from "../workbench/managed-assets";
 import { executeAdapter, RUNTIME_ANCESTOR } from "./adapter-process";
 import type { LocalChanges } from "./changes";
 import { ChangesError, resolveChangesRefs, selectChangesRepo } from "./changes-git";

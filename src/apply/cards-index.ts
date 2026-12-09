@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { localPath } from "../instance";
+import { localPath } from "../workbench/instance";
 
 const heading = /^ {0,3}(#{1,6})[\t ]+(.+?)[\t ]*#*[\t ]*$/;
 const linkTarget = /^(?:<([^<>]*)>|((?:\\[() ]|[^\s()]|\([^()\n]*\))+))/;

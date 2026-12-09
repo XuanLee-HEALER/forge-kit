@@ -1,5 +1,5 @@
-import { reviewRoles } from "../config";
-import { isOid } from "../git";
+import { reviewRoles } from "../workbench/config";
+import { isOid } from "../git/git";
 import { reviewFactKind, type EventRecord, type TaskSpecState } from "./types";
 
 type ReviewEvent = Pick<EventRecord, "seq" | "sha" | "event_type" | "actor" | "payload_json">;

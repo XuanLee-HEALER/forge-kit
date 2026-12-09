@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { localPath } from "../instance";
+import { localPath } from "./instance";
 
 /**
  * Kernel-enforced exclusive lock using SQLite `BEGIN IMMEDIATE` (OS POSIX fcntl byte-range lock).

@@ -10,7 +10,7 @@ import {
   extractToolWorkdir,
   extractTouchedFilePaths,
   type CodexHookInput,
-} from "../hook-io";
+} from "../hooks/hook-io";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
 import { sqlClientInput } from "../shared/sql-client";
 

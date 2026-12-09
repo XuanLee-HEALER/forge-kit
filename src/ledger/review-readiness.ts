@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import type { ReviewRole } from "../config";
-import { isOid } from "../git";
-import type { ReviewSettings } from "../instance";
+import type { ReviewRole } from "../workbench/config";
+import { isOid } from "../git/git";
+import type { ReviewSettings } from "../workbench/instance";
 import { requiredReviewRoles, reviewTriggerSummary } from "./review-policy";
 import {
   compareReviewTrees,

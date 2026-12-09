@@ -1,4 +1,4 @@
-import { canonicalRepoPath, type ReviewRole } from "../config";
+import { canonicalRepoPath, type ReviewRole } from "../workbench/config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { currentTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";

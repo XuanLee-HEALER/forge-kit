@@ -19,7 +19,7 @@ import { taskRunDirectory } from "../ledger/task-runs";
 import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
 import { embeddedRedactorSource, redactSecrets } from "../shared/redact";
 import { maxFingerprintBytes } from "./verification-fingerprint";
-import type { VerificationSupervisorLease } from "./verification-scheduling";
+import type { VerificationSupervisorLease } from "./verification-lease";
 // @ts-expect-error Bun embeds this module for the child interpreter.
 import supervisor from "./verification-supervisor.ts" with { type: "text" };
 

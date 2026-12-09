@@ -1,4 +1,4 @@
-import { checkoutEnvironment, isOid, runGit, runProcess } from "../git";
+import { checkoutEnvironment, isOid, runGit, runProcess } from "../git/git";
 import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { canonicalizeOsPath } from "./path";

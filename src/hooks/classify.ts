@@ -1,7 +1,7 @@
 import { verifiedPr } from "../ledger/pr";
 import { redactSecrets } from "../shared/redact";
-import { findWorkbenchRoot, loadWorkbenchConfig } from "../config";
-import { getHeadAndParents, locateRepo, runGit, withinProcessDeadline } from "../git";
+import { findWorkbenchRoot, loadWorkbenchConfig } from "../workbench/config";
+import { getHeadAndParents, locateRepo, runGit, withinProcessDeadline } from "../git/git";
 import {
   emitPostCompactMessage,
   emitSessionStartContext,
@@ -12,7 +12,7 @@ import {
   extractToolWorkdir,
   readHookStdinStrict,
   type CodexHookInput,
-} from "../hook-io";
+} from "./hook-io";
 import { formatPostCompactMessage } from "./post-compact";
 import { handleUserPromptRunbookDirectives } from "./runbook-prompt";
 import type { CapturedEvidence } from "./types";

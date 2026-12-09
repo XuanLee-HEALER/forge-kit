@@ -1,8 +1,14 @@
 import { sha256Hex } from "../shared/hash";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { canonicalRepoPath, efforts, loadModelsConfig, reviewRoleModel, reviewRoles } from "../config";
-import { isOid, runGit } from "../git";
+import {
+  canonicalRepoPath,
+  efforts,
+  loadModelsConfig,
+  reviewRoleModel,
+  reviewRoles,
+} from "../workbench/config";
+import { isOid, runGit } from "../git/git";
 import { resolveTaskCheckout } from "./checkout";
 import { compareReviewTrees } from "./review-range";
 import { readReviewReceipt } from "./review-receipt";

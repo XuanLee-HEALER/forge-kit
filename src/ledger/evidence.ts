@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { canonicalRepoPath } from "../config";
+import { canonicalRepoPath } from "../workbench/config";
 import {
   actionMatchesItem,
   currentHandoff,

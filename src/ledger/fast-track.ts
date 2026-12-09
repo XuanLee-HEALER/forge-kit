@@ -1,11 +1,17 @@
 import { deliveryStages, stagePin, type ExactPlan } from "./ship-actions";
-import { resolveInstance } from "../instance";
+import { resolveInstance } from "../workbench/instance";
 import { randomBytes } from "node:crypto";
 import { Command } from "commander";
 import { fastTrackCommands } from "./commands-fast-track";
-import { preserveLeadingOperands, preserveOptionValueSyntax } from "../cli-options";
-import { canonicalRepoPath, loadShipPolicy, loadWorkbenchConfig, shipGlob, type ShipPolicy } from "../config";
-import { isOid, runGit } from "../git";
+import { preserveLeadingOperands, preserveOptionValueSyntax } from "../cli/cli-options";
+import {
+  canonicalRepoPath,
+  loadShipPolicy,
+  loadWorkbenchConfig,
+  shipGlob,
+  type ShipPolicy,
+} from "../workbench/config";
+import { isOid, runGit } from "../git/git";
 import { matchesGlob } from "../shared/path";
 import { resolveTaskCheckout } from "./checkout";
 import type { Ledger } from "./store";

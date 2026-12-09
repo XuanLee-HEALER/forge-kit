@@ -1,6 +1,6 @@
-import { normalizeDbHosts } from "../config";
+import { normalizeDbHosts } from "../workbench/config";
 import { RedirOperator as Redir } from "sh-syntax/sync";
-import { migrationCredentialUri, migrationMatches, migrationUriOptionsAreSafe } from "../db-migration";
+import { migrationCredentialUri, migrationMatches, migrationUriOptionsAreSafe } from "./db-migration";
 import { resolveGitDirFlags } from "../shared/git-cmd";
 import { inspectShell, originalShellCall, staticStdin, type ShellInvocation } from "../shared/shell-ast";
 import { redactSecrets } from "../shared/redact";

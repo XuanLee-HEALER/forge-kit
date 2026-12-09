@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluatePreToolUse } from "../../src/guard";
+import { evaluatePreToolUse } from "../../src/guard/guard";
 
 const protectedHost = "prod-db.example.invalid";
 const ordinaryHost = "dev-db.example.invalid";

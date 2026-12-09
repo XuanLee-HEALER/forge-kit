@@ -1,5 +1,5 @@
 import { lifecycleSession } from "./session";
-import { installedInstance } from "../workflow-config";
+import { installedInstance } from "../workbench/workflow-config";
 import type { Ledger } from "./store";
 import { retargetTask } from "./tasks";
 import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "./types";

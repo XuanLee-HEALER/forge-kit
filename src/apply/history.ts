@@ -2,7 +2,7 @@ import { dirname, relative } from "node:path";
 import { applyGit, byPath, relativeApplyPath, scanExcluded, type ApplyRepo } from "./catalog";
 import { isBusinessSource, pickStyleSamples } from "./history-samples";
 import { pathIsIn } from "./inventory";
-import { isOid } from "../git";
+import { isOid } from "../git/git";
 
 const top = 20;
 const commitLimit = 800;

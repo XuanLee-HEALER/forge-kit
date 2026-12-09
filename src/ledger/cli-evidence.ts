@@ -1,7 +1,7 @@
-import { canonicalRepoPath } from "../config";
-import { isOid } from "../git";
-import { resolveVerificationForRepo } from "../instance";
-import { installedInstance } from "../workflow-config";
+import { canonicalRepoPath } from "../workbench/config";
+import { isOid } from "../git/git";
+import { resolveVerificationForRepo } from "../workbench/instance";
+import { installedInstance } from "../workbench/workflow-config";
 import { syncPr } from "./delivery-tools";
 import { recordReview } from "./review-record";
 import type { Ledger } from "./store";

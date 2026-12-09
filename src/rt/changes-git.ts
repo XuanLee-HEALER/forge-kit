@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { isOid, offlineGitInvocation } from "../git";
+import { isOid, offlineGitInvocation } from "../git/git";
 import { relativePathWithin } from "../shared/fs-safe";
 import { registeredRepoName } from "./changes-repo";
 

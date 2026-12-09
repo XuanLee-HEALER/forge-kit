@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { isOid } from "../git";
-import { collectPrScope, observeRangeBase, readRangeOrigin } from "../git-range";
+import { isOid } from "../git/git";
+import { collectPrScope, observeRangeBase, readRangeOrigin } from "../git/git-range";
 import { parseGitRemoteRepo, repoOrigin } from "../shared/gh-remote";
 import { currentTaskCheckout } from "./checkout";
 import { inspectPr, requiredChecksPending } from "./pr";

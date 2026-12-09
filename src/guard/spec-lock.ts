@@ -1,7 +1,7 @@
-import type { WorkbenchConfig } from "../config";
+import type { WorkbenchConfig } from "../workbench/config";
 import { writeTargets } from "./write-targets";
-import { runGit } from "../git";
-import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hook-io";
+import { runGit } from "../git/git";
+import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hooks/hook-io";
 import { activeSpecTaskIds, listActiveSpecLocks } from "../ledger/spec";
 import { Ledger } from "../ledger/store";
 import { inspectShell } from "../shared/shell-ast";

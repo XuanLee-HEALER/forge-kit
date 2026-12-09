@@ -7,8 +7,8 @@ import {
   observe,
   type ReleaseLedger,
 } from "./release-inspection";
-import { isOid, runGit, withinProcessDeadline } from "../git";
-import { canonicalRepoPath } from "../config";
+import { isOid, runGit, withinProcessDeadline } from "../git/git";
+import { canonicalRepoPath } from "../workbench/config";
 import type { TaskReader } from "./queries";
 import {
   checkExactRunbookCi,

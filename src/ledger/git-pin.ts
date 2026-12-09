@@ -1,4 +1,4 @@
-import { runGit } from "../git";
+import { runGit } from "../git/git";
 import { canonicalJson, sha256String } from "./types";
 
 export function checkoutOriginUrls(dir: string, timeoutMs?: number): [string, string] | undefined {

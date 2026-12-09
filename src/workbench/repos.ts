@@ -3,9 +3,9 @@ import { dirname, join } from "node:path";
 import { githubWorkflows } from "../apply/signals";
 import { inspectApplyPath } from "../apply/catalog";
 import { readApplyManifest } from "../apply/facts";
-import { findWorkbenchRoot, repoCardPath } from "../config";
-import { localPath } from "../instance";
-import { checkMigration } from "../managed-assets";
+import { findWorkbenchRoot, repoCardPath } from "./config";
+import { localPath } from "./instance";
+import { checkMigration } from "./managed-assets";
 import { atomicWriteFile, relativePathWithin } from "../shared/fs-safe";
 import { withConfigWriteLock } from "./config-lock";
 

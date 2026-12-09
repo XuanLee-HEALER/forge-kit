@@ -1,4 +1,4 @@
-import { loadWorkbenchConfig } from "../config";
+import { loadWorkbenchConfig } from "../workbench/config";
 import { currentTaskCheckout } from "./checkout";
 import { requiredChecksPending } from "./pr";
 import type { TaskReader } from "./queries";

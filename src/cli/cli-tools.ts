@@ -1,0 +1,247 @@
+import { type Command, Option } from "commander";
+import {
+  collectOption,
+  currentWorkbench,
+  legacyParseError,
+  preserveOptionValueSyntax,
+  reportParseErrors,
+} from "./cli-options";
+import type { VerifyOptions } from "../verify/wb-verify";
+
+function registerVerifyCommand(program: Command) {
+  const verify = program
+    .command("verify")
+    .description("Run configured or targeted verification")
+    .option("--task <task-id>", "Select an OPEN task; defaults to the unique match for this checkout")
+    .option("--repo <repo>", "Select a repository")
+    .option("--cwd <checkout>", "Select a checkout")
+    .option("--mode <mode>", "Run configured stages with all")
+    .option("--replace", "Replace an active verification of the same SHA (full verification only)")
+    .option("--isolated", "Run in an isolated checkout")
+    .option("--offline", "Install dependencies offline")
+    .option("--fixture-env <name>", "Allow an environment fixture", collectOption)
+    .option("--kind <kind>", "Record targeted lint, test, build, or hurl evidence")
+    .addHelpText(
+      "after",
+      `
+  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--replace]
+  forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+    Full verification automatically supersedes an active run of a different SHA for the same task and
+    repository. A concurrent run of the same SHA is rejected unless you pass --replace.
+    A run with zero tests can pass when the command exits 0 and verification checks succeed.`,
+    );
+
+  let forwarded: string[] | undefined;
+  const parseOptions = verify.parseOptions.bind(verify);
+  verify.parseOptions = (argv) => {
+    // Commander owns the options to the left of its separator. Keep everything
+    // to the right verbatim, including flags, separators, and empty operands.
+    const separator = argv.indexOf("--");
+    forwarded = separator === -1 ? undefined : argv.slice(separator + 1);
+    return parseOptions(separator === -1 ? argv : argv.slice(0, separator));
+  };
+  preserveOptionValueSyntax(verify);
+  verify.action(async (options: VerifyOptions) => {
+    const { verifyCli } = await import("../verify/wb-verify");
+    printResult(verifyCli(options, forwarded));
+  });
+}
+
+function printResult(result: { ok: boolean }) {
+  console.log(JSON.stringify(result));
+  process.exitCode = result.ok ? 0 : 1;
+}
+
+function registerShipCommands(program: Command) {
+  const ship = program
+    .command("ship")
+    .description("Evaluate or execute an approved delivery")
+    .enablePositionalOptions()
+    .action(async () => {
+      await currentWorkbench();
+      throw new Error("Expected forge ship evaluate|run --envelope <id>");
+    });
+  for (const action of ["evaluate", "run"] as const) {
+    const command = ship
+      .command(action)
+      .description(action === "evaluate" ? "Check delivery eligibility" : "Execute an approved delivery")
+      .usage("--envelope <id> [--dry-run] [--json]")
+      .option("--envelope <id>", "Required. Select an approval envelope")
+      .option("--json", "Print JSON")
+      .option("--dry-run", "Evaluate eligibility without executing")
+      .action(async (options: { envelope?: string; dryRun?: boolean }) => {
+        await currentWorkbench();
+        const { shipCli } = await import("../ship/forge-ship");
+        printResult(shipCli(action, options));
+      });
+    preserveOptionValueSyntax(command);
+    reportParseErrors(command, async (error, cmd) => {
+      await currentWorkbench();
+      throw legacyParseError(error, cmd);
+    });
+  }
+  reportParseErrors(ship, async () => {
+    await currentWorkbench();
+    throw new Error("Expected forge ship evaluate|run --envelope <id>");
+  });
+}
+
+function registerGitCommands(program: Command) {
+  const git = program
+    .command("git")
+    .description("Inspect and sweep workbench repositories")
+    .enablePositionalOptions()
+    .addHelpText(
+      "after",
+      `
+  forge git <status|sweep> [options]
+  status [--prs] [--json] [--repo <name>] [--all-discovered]
+  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered]`,
+    )
+    .action((_options, command: Command) => command.outputHelp());
+  const status = git
+    .command("status")
+    .alias("git")
+    .description("Show worktree and branch status")
+    .option("--prs", "Include pull requests")
+    .option("--json", "Print JSON")
+    .option("--repo <name>", "Select a repository")
+    .option("--all-discovered", "Include unregistered repositories")
+    .action(async (options: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean }) => {
+      const root = await currentWorkbench();
+      const { showGitStatus } = await import("../git/wb-git");
+      showGitStatus(root, options);
+    });
+  const sweep = git
+    .command("sweep")
+    .description("Inspect or remove merged branches and worktrees")
+    .option("--apply", "Apply the proposed cleanup")
+    .option("--repo <name>", "Select a repository")
+    .option("--keep <regex>", "Keep matching branches")
+    .option("--no-fetch", "Skip fetching remotes")
+    .option("--all-discovered", "Include unregistered repositories")
+    .action(
+      async (options: {
+        apply?: boolean;
+        repo?: string;
+        keep?: string;
+        fetch?: boolean;
+        allDiscovered?: boolean;
+      }) => {
+        const root = await currentWorkbench();
+        const { sweepMergedBranches } = await import("../git/wb-git");
+        sweepMergedBranches(root, {
+          apply: Boolean(options.apply),
+          repo: options.repo,
+          keepPattern: options.keep,
+          fetch: options.fetch,
+          includeUnregistered: Boolean(options.allDiscovered),
+        });
+      },
+    );
+  reportParseErrors(git, async (_error, cmd) => {
+    await currentWorkbench();
+    throw new Error(`Unknown forge git command: ${cmd.args[0]}`);
+  });
+  for (const command of [status, sweep]) {
+    preserveOptionValueSyntax(command);
+    reportParseErrors(command, async (error, cmd) => {
+      await currentWorkbench();
+      throw legacyParseError(error, cmd);
+    });
+  }
+}
+
+async function runGuard(evaluate: boolean) {
+  const { emitPreToolUseDeny } = await import("../hooks/hook-io");
+  try {
+    await currentWorkbench();
+  } catch {
+    emitPreToolUseDeny("工作台迁移未完成，请恢复 forge sync。");
+    return;
+  }
+  if (evaluate) {
+    try {
+      const { runGuardCli } = await import("../guard/evaluate");
+      await runGuardCli();
+    } catch {
+      emitPreToolUseDeny("安全守卫异常，已阻止执行。");
+    }
+    return;
+  }
+  const { spawnSync } = await import("node:child_process");
+  const { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } = await import("../guard/budget");
+  const child = spawnSync(process.execPath, [process.argv[1], "guard", "--evaluate"], {
+    stdio: ["inherit", "pipe", "pipe"],
+    timeout: GUARD_BUDGET_MS,
+    killSignal: "SIGKILL",
+  });
+  if (child.error || child.status !== 0) emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);
+  else process.stdout.write(child.stdout);
+}
+
+export function registerToolCommands(program: Command) {
+  registerVerifyCommand(program);
+  registerShipCommands(program);
+  registerGitCommands(program);
+
+  const dbcred = program
+    .command("dbcred <env>")
+    .description("Print credentials for a configured database")
+    .option("--ro", "Use read-only credentials (default)")
+    .option("--rw", "Use read-write credentials")
+    .addOption(new Option("--runbook <id>").hideHelp())
+    .addOption(new Option("--session <id>").hideHelp())
+    .action(
+      async (env: string, options: { ro?: boolean; rw?: boolean; runbook?: string; session?: string }) => {
+        const root = await currentWorkbench();
+        const { runDbCredCli } = await import("../guard/dbcred");
+        runDbCredCli(root, env, options);
+      },
+    );
+  preserveOptionValueSyntax(dbcred);
+  reportParseErrors(dbcred, async () => {
+    await currentWorkbench();
+    const { reportDbCredFailure } = await import("../guard/dbcred");
+    reportDbCredFailure();
+  });
+
+  program
+    .command("cmdfmt")
+    .description("Summarize a hook command from stdin")
+    .option("--oneline", "Print a one-line summary")
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action(async (options: { oneline?: boolean }, command: Command) => {
+      await currentWorkbench();
+      const { runCmdFmtCli } = await import("./cmdfmt");
+      await runCmdFmtCli(options.oneline || command.args.includes("--oneline"));
+    });
+
+  program
+    .command("ledger-hook")
+    .description("Process a Codex ledger hook from stdin")
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action(async () => {
+      await currentWorkbench();
+      const { runLedgerHookCli } = await import("../hooks/ledger-hook");
+      await runLedgerHookCli();
+    });
+
+  let evaluate = false;
+  const guard = program
+    .command("guard")
+    .description("Evaluate a Codex pre-tool hook from stdin")
+    .addOption(new Option("--evaluate").hideHelp())
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action((options: { evaluate?: boolean }) => runGuard(evaluate && Boolean(options.evaluate)));
+  const parseGuardOptions = guard.parseOptions.bind(guard);
+  guard.parseOptions = (argv) => {
+    // The parent launches the timed evaluation process. Only the original
+    // internal invocation enters the evaluator directly.
+    evaluate = argv[0] === "--evaluate";
+    return parseGuardOptions(argv);
+  };
+}

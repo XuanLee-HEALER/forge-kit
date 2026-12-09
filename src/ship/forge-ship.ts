@@ -1,5 +1,5 @@
 import { redactSecrets } from "../shared/redact";
-import { findWorkbenchRoot } from "../config";
+import { findWorkbenchRoot } from "../workbench/config";
 import { Ledger } from "../ledger/store";
 import {
   shipReceipts as receipts,

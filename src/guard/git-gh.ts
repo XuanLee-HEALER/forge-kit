@@ -1,9 +1,9 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { runGit } from "../git";
-import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git-range";
+import { runGit } from "../git/git";
+import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
-import { canonicalRepoPath, type WorkbenchConfig } from "../config";
+import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
 import { relativePathWithin } from "../shared/fs-safe";
 import {
   extractGitSubcommand,

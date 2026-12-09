@@ -1,6 +1,7 @@
 import { sha256Hex } from "../shared/hash";
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
+import type { PrScope } from "../git/pr-scope";
 
 export function normalizeReviewRole(role?: string | null): string {
   const raw = (role ?? "").trim().toLowerCase();
@@ -201,7 +202,7 @@ export interface RunbookAfterMergeTagAction {
     task_id: string;
     branch: string;
     head: string;
-    scope: import("../git-range").PrScope;
+    scope: PrScope;
   }[];
 }
 

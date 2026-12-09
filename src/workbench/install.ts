@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { findWorkbenchRoot, loadDbEnvironments } from "../config";
-import { localPath, readRequired } from "../instance";
-import { findKitRoot } from "../kit-root";
+import { findWorkbenchRoot, loadDbEnvironments } from "./config";
+import { localPath, readRequired } from "./instance";
+import { findKitRoot } from "./kit-root";
 import { Ledger } from "../ledger/store";
-import { recoverInstall, checkInstallSource, type InstallLock } from "../managed-assets";
+import { recoverInstall, checkInstallSource, type InstallLock } from "./managed-assets";
 import { withConfigWriteLock } from "./config-lock";
 import { renderTemplate, install } from "./install-plan";
 

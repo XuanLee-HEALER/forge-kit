@@ -1,0 +1,99 @@
+import { Command, CommanderError } from "commander";
+import { registerApplyCommands } from "../apply/cli";
+import {
+  CliParseFailure,
+  currentWorkbench,
+  installStandardParseErrors,
+  reportParseErrors,
+} from "./cli-options";
+import { registerToolCommands } from "./cli-tools";
+import { registerWorkbenchCommands } from "./cli-workbench";
+import { registerLedgerCommands } from "../ledger/commands";
+import { registerRuntimeCommands } from "../rt/commands";
+
+export { findKitRoot } from "../workbench/kit-root";
+export type { DoctorIssue } from "../workbench/doctor";
+
+// Preserve the synchronous library entry points without loading their modules
+// when registering the command tree or printing help.
+type DoctorApi = typeof import("../workbench/doctor");
+type InstallApi = typeof import("../workbench/install");
+type ReposApi = typeof import("../workbench/repos");
+
+export const initWorkbench: InstallApi["initWorkbench"] = (...args) =>
+  (require("../workbench/install") as InstallApi).initWorkbench(...args);
+export const syncWorkbench: InstallApi["syncWorkbench"] = (...args) =>
+  (require("../workbench/install") as InstallApi).syncWorkbench(...args);
+export const doctorWorkbench: DoctorApi["doctorWorkbench"] = (...args) =>
+  (require("../workbench/doctor") as DoctorApi).doctorWorkbench(...args);
+export const checkCodexHooksTrust: DoctorApi["checkCodexHooksTrust"] = (...args) =>
+  (require("../workbench/doctor") as DoctorApi).checkCodexHooksTrust(...args);
+export const addRepo: ReposApi["addRepo"] = (...args) =>
+  (require("../workbench/repos") as ReposApi).addRepo(...args);
+
+function createProgram() {
+  const program = new Command("forge")
+    .description("forge-kit CLI")
+    .usage("[options] [command]")
+    .enablePositionalOptions()
+    .showSuggestionAfterError(false)
+    .argument("[command]")
+    .argument("[rest...]")
+    .action((unknown: string | undefined, _rest: string[], _options, command: Command) => {
+      if (unknown === undefined) command.outputHelp();
+      else throw new Error(`Unknown command: ${unknown}`);
+    })
+    .addHelpText(
+      "after",
+      `
+  forge init <dir> [--name <name>] [--git-org <org>] [--force]
+  forge add-repo <repo-path> [--workbench <dir>] [--force]
+  forge sync [<dir>]
+  forge doctor [<dir>] [--json]
+  forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
+  forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]
+  forge apply status [--repo <r>] [--json]
+  forge instance list [--json]
+  forge instance contract [kind] [--json]
+  forge instance show <kind> <id> [--json]
+  forge instance contract tech_stack --json
+  forge instance show tech_stack <repo> --json
+  forge instance show review default --json
+    Shows the configured review policy in value, with source pointing to workbench.yaml.
+    List omits the review item when extensions.review is absent.
+  forge instance run <stage-id>
+  forge rt <list|status|changes|logs|query|metrics> [--json]
+  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--replace]
+  forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+    A run with zero tests can pass when the command exits 0 and verification checks succeed.
+  forge ledger waiver <create|list|revoke> [--help]
+  forge ledger readiness <task-id> [--repo <repo>] [--json]`,
+    );
+
+  registerWorkbenchCommands(program);
+  registerApplyCommands(program);
+  registerRuntimeCommands(program);
+  registerToolCommands(program);
+  registerLedgerCommands(program);
+  for (const command of program.commands) {
+    if (command.name() !== "ledger" && command.name() !== "waiver") continue;
+    command.hook("preAction", async (_parent, action) => {
+      if (!action.commands.length) await currentWorkbench();
+    });
+  }
+  reportParseErrors(program, (error, command) => {
+    const unknown = command.args[0];
+    throw new Error(unknown === undefined ? error.message : `Unknown command: ${unknown}`);
+  });
+  installStandardParseErrors(program);
+  return program;
+}
+
+export async function runForgeCli(argv = process.argv.slice(2)): Promise<void> {
+  try {
+    await createProgram().parseAsync(argv, { from: "user" });
+  } catch (error) {
+    if (error instanceof CliParseFailure) await error.report();
+    else if (!(error instanceof CommanderError && error.exitCode === 0)) throw error;
+  }
+}

@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
-import { isOid, offlineGitInvocation, runProcess } from "../git";
+import { isOid, offlineGitInvocation, runProcess } from "../git/git";
 import { isPathWithin } from "../shared/fs-safe";
 
 export type ApplyRepo = { repo: string; dir: string; slug: string; boundaries: string[] };

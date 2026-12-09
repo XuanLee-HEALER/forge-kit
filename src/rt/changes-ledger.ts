@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { isOid } from "../git";
+import { isOid } from "../git/git";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath } from "../ledger/types";
 import { registeredRepoName } from "./changes-repo";

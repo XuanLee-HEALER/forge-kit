@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { loadModelsConfig, type ModelsConfig } from "../config";
+import { loadModelsConfig, type ModelsConfig } from "../workbench/config";
 import { redactAuditText } from "../shared/redact";
 import { disjointMeasurements } from "./cost-overlap";
 import { validateSummary } from "./cost-summary";

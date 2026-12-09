@@ -1,18 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  loadModelsConfig,
-  loadWorkbenchConfig,
-  parseTomlFile,
-  reviewRoleModel,
-  reviewRoles,
-} from "../config";
+import { loadModelsConfig, loadWorkbenchConfig, parseTomlFile, reviewRoleModel, reviewRoles } from "./config";
 import { ensurePrivateIgnored } from "../shared/audit-ignore";
-import { runGit } from "../git";
-import { localPath, readRequired, resolveInstance } from "../instance";
-import { installAssets, wrapper, type Asset, type InstallLock } from "../managed-assets";
-import { skillDocument } from "../skills";
+import { runGit } from "../git/git";
+import { localPath, readRequired, resolveInstance } from "./instance";
+import { installAssets, wrapper, type Asset, type InstallLock } from "./managed-assets";
+import { skillDocument } from "./skills";
 
 interface KitManifest {
   kit: { name: string; version: string; runtime: string };

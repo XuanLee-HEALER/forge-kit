@@ -1,5 +1,5 @@
-import { canonicalRepoPath } from "../config";
-import { isOid, checkoutEnvironment, runGit, runProcess } from "../git";
+import { canonicalRepoPath } from "../workbench/config";
+import { isOid, checkoutEnvironment, runGit, runProcess } from "../git/git";
 import { usesV05 } from "./types";
 import { verifiedPr } from "./pr";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";

@@ -13,7 +13,7 @@ const measuredLongest = [
   "tests/ledger/review-coverage.test.ts",
   "tests/verify/baseline-waiver.test.ts",
   delivery,
-  "tests/handoff-release.test.ts",
+  "tests/ledger/handoff-release.test.ts",
 ];
 const defaultWorkers = Math.min(8, availableParallelism());
 const waitMs = 8_000;

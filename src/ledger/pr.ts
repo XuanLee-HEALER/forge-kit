@@ -1,5 +1,5 @@
 import { repoOrigin } from "../shared/gh-remote";
-import { isOid, checkoutEnvironment, runProcess } from "../git";
+import { isOid, checkoutEnvironment, runProcess } from "../git/git";
 
 export class PrUnavailable extends Error {}
 

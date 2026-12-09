@@ -1,9 +1,9 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isMap, parseDocument } from "yaml";
-import { repoCardPath } from "../config";
-import { isOid } from "../git";
-import { localPath, readRequired } from "../instance";
+import { repoCardPath } from "../workbench/config";
+import { isOid } from "../git/git";
+import { localPath, readRequired } from "../workbench/instance";
 import { loadApplyCatalog, validateApplyPath, type ApplyRepo } from "./catalog";
 import { inspectIndexLinks } from "./cards-index";
 

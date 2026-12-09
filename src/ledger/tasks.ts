@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalRepoPath } from "../config";
-import { runGit } from "../git";
-import { installedInstance } from "../workflow-config";
+import { canonicalRepoPath } from "../workbench/config";
+import { runGit } from "../git/git";
+import { installedInstance } from "../workbench/workflow-config";
 import { resolveTaskCheckout } from "./checkout";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import {

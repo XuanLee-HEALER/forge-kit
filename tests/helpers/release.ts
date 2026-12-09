@@ -10,8 +10,8 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
-import { Ledger } from "../../src/ledger";
-import { runGit } from "../../src/git";
+import { Ledger } from "../../src/ledger/ledger";
+import { runGit } from "../../src/git/git";
 import { parse, stringify } from "yaml";
 import { isolateHome } from "./hermetic";
 export let root: string, ledger: Ledger;

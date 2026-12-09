@@ -2,7 +2,7 @@ import { sha256Hex } from "../shared/hash";
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runGit } from "../git";
+import { runGit } from "../git/git";
 import type { executionSnapshot } from "../ledger/execution";
 import type { Ledger } from "../ledger/store";
 import { withImmediateTx } from "../ledger/transactions";
@@ -13,6 +13,10 @@ import {
   verificationProcessIdentity,
   verifyPausedVerificationOwner,
 } from "./verification-process-identity";
+
+import type { VerificationSupervisorLease } from "./verification-lease";
+
+export type { VerificationSupervisorLease } from "./verification-lease";
 
 type ProcessOwner = { pid: number; process_identity?: string };
 type Owner = ProcessOwner & {
@@ -27,7 +31,6 @@ type Owner = ProcessOwner & {
 type SupervisorOwner = { supervisor_pid: number; process_identity: string };
 type Lease = { owner?: Owner; contender?: string };
 type Slot = { lease: string; token: string };
-export type VerificationSupervisorLease = { path: string; token: string; pid: number; ownerFd?: number };
 
 export class VerificationSchedulingError extends Error {}
 

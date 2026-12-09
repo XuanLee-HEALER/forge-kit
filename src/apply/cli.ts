@@ -4,7 +4,7 @@ import {
   legacyParseError,
   preserveOptionValueSyntax,
   reportParseErrors,
-} from "../cli-options";
+} from "../cli/cli-options";
 
 const applyUsage = `forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
 forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]
@@ -42,7 +42,7 @@ export function registerApplyCommands(program: Command) {
           days <= 0
         )
           throw new Error("--days must be a positive integer.");
-        const { findWorkbenchRoot } = await import("../config");
+        const { findWorkbenchRoot } = await import("../workbench/config");
         const { formatApplyScan, scanApply } = await import("./scan");
         const output = scanApply(findWorkbenchRoot(target, target !== undefined), {
           repos: options.repo ?? [],
@@ -88,7 +88,7 @@ export function registerApplyCommands(program: Command) {
           throw new Error("--domain and --path apply only to check.");
         if ((options.domain?.length ?? 0) > 1) throw new Error("--domain may only be supplied once.");
         if (options.domain && options.path) throw new Error("Use either --domain or --path.");
-        const { findWorkbenchRoot } = await import("../config");
+        const { findWorkbenchRoot } = await import("../workbench/config");
         const { runApplyProbe, formatApplyProbe } = await import("./probe");
         const output = runApplyProbe(findWorkbenchRoot(), mode, {
           repo: options.repo?.[0],

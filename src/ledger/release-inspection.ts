@@ -1,6 +1,6 @@
-import { installedInstance } from "../workflow-config";
-import { canonicalRepoPath } from "../config";
-import { runGit } from "../git";
+import { installedInstance } from "../workbench/workflow-config";
+import { canonicalRepoPath } from "../workbench/config";
+import { runGit } from "../git/git";
 import { sha256File } from "../shared/path";
 import { reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import { deliveryStages } from "./ship-actions";

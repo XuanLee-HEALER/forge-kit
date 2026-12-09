@@ -2,7 +2,7 @@ import { auditTask } from "../audit/files";
 import { pruneAuditTraces } from "../audit/prune";
 import { lifecycleSession } from "./session";
 import { redactAuditText } from "../shared/redact";
-import { loadWorkbenchConfig } from "../config";
+import { loadWorkbenchConfig } from "../workbench/config";
 import { handedOffOwner } from "./queries";
 import type { Ledger } from "./store";
 import { pruneTaskRuns } from "./task-runs";

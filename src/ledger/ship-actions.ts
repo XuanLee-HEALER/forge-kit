@@ -3,10 +3,10 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { prospectiveMergeTree } from "../ship/ship-diff";
-import { loadDbEnvironments, loadWorkbenchConfig } from "../config";
-import { localPath, resolveInstance } from "../instance";
-import { isOid, runGit } from "../git";
-export { isOid } from "../git";
+import { loadDbEnvironments, loadWorkbenchConfig } from "../workbench/config";
+import { localPath, resolveInstance } from "../workbench/instance";
+import { isOid, runGit } from "../git/git";
+export { isOid } from "../git/git";
 import { interpreterScript } from "../shared/action-program";
 import { sha256File } from "../shared/path";
 import { checkoutOriginHash } from "./git-pin";

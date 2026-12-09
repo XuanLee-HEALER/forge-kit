@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
-import { resolveInstance, resolveVerificationForRepo } from "../instance";
+import { resolveInstance, resolveVerificationForRepo } from "../workbench/instance";
 import { sha256File } from "../shared/path";
 import { redactSecrets } from "../shared/redact";
 import {
@@ -15,7 +15,7 @@ import {
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../verify/verification-receipt";
-import { lockedFailureParser, verificationPolicy } from "../workflow-config";
+import { lockedFailureParser, verificationPolicy } from "../workbench/workflow-config";
 import { cleanCheckout, executionSnapshot } from "./execution";
 import { resolveTaskCheckout } from "./checkout";
 import { appendEventInTx, withImmediateTx } from "./transactions";
