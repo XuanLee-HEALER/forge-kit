@@ -103,7 +103,7 @@ function filesIn(root: string, note: Note) {
 
 function recordsIn(
   path: string,
-  visit: (record: RolloutRecord) => boolean | void,
+  visit: (record: RolloutRecord) => false | undefined,
   note: Note,
   onEncrypted?: (count: number) => void,
 ) {
@@ -112,7 +112,7 @@ function recordsIn(
   const decode = new TextDecoder("utf-8", { fatal: true });
   const gap = () => visit({ type: "rollout_gap", ts: null, ordinal: null, payload: {} });
   function line(bytes: Buffer) {
-    let raw;
+    let raw: ReturnType<typeof object>;
     try {
       const text = decode.decode(bytes);
       if (!text.trim()) return;
@@ -339,7 +339,7 @@ function mergedRecords(files: SessionFile[], note: Note, onEncrypted: (count: nu
       const seen = new Map<number, RolloutRecord>();
       recordsIn(
         file.path,
-        (record) => {
+        (record): undefined => {
           if (record.ordinal !== null) {
             const duplicate = seen.get(record.ordinal);
             if (duplicate) {

@@ -135,7 +135,7 @@ export class VerificationLog {
 
   read(offset: number, consume: (chunk: Buffer) => void) {
     const buffer = Buffer.allocUnsafe(64 * 1024);
-    let bytes;
+    let bytes: number;
     while ((bytes = readSync(this.fd, buffer, 0, buffer.length, offset)) > 0) {
       offset += bytes;
       consume(buffer.subarray(0, bytes));

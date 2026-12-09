@@ -65,6 +65,7 @@ const stableDiffOptions = [
   "--ignore-submodules=none",
 ];
 type Failure = "budget" | "objects" | "range";
+// biome-ignore lint/suspicious/noShadowRestrictedNames: Preserve the exported proof error's constructor name.
 export class RangeError extends Error {
   constructor(
     readonly kind: Failure,

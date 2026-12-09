@@ -7,7 +7,7 @@ import { redactSecrets } from "../shared/redact";
 import { callWords } from "../shared/shell-words";
 import { classifySql } from "../shared/sql";
 import { sqlClientInput, sqlDiagnosticHost } from "../shared/sql-client";
-import { type ApprovedRunbookEntry } from "./runbook-state";
+import type { ApprovedRunbookEntry } from "./runbook-state";
 
 const httpClients = new Set(["curl", "wget", "http", "https"]);
 export function isHttpWriteCommand(cmd: string | ShellInvocation[]): boolean {

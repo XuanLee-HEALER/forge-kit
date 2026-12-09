@@ -27,7 +27,7 @@ import {
   qualifyGhRepoSpec,
 } from "../shared/gh-remote";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
-import { type ShellWord } from "../shared/shell-words";
+import type { ShellWord } from "../shared/shell-words";
 import { evidenceShellCalls, resolveCdTarget, splitLeadingEnv, unwrapShellPrefix } from "../shared/shell";
 
 function diffPathGlobs(

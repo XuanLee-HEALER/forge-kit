@@ -246,7 +246,9 @@ function offline() {
 beforeAll(() => {
   epoch = Date.now();
   initialize();
-  names.forEach((name) => repo(name));
+  names.forEach((name) => {
+    repo(name);
+  });
   repo("unregistered", false);
   write("unregistered", { "not-selected.txt": "unregistered" });
   write("empty", { "pyproject.toml": '[project]\nname = "empty-v062"\n' });

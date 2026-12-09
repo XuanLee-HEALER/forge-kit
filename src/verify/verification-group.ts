@@ -148,7 +148,7 @@ process.on("message", (message: Job | { cancel: true }) => {
     return;
   }
   const stdin = message.inputPath ? openSync(message.inputPath, "r") : "ignore";
-  let command;
+  let command: ReturnType<typeof spawn>;
   try {
     if (message.inputPath && typeof stdin === "number") {
       const { dev, ino } = fstatSync(stdin);

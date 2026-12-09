@@ -72,7 +72,7 @@ export function runtimeFixture(s: Sandbox) {
   }
   function call(...args: string[]) {
     const result = raw(...args, "--json");
-    let json;
+    let json: ReturnType<typeof JSON.parse>;
     try {
       json = JSON.parse(result.out);
     } catch {

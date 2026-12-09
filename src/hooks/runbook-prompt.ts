@@ -1,10 +1,10 @@
-import { type CodexHookInput } from "../hook-io";
+import type { CodexHookInput } from "../hook-io";
 import { approveWaiverFromPrompt, waiverIdPattern } from "../ledger/baseline-waivers";
 import { approveRiskWaiverFromPrompt, riskWaiverIdPattern } from "../ledger/risk-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/runbook";
 import { humanFastTrack } from "../ledger/fast-track";
 import { Ledger } from "../ledger/store";
-import { type RunbookActions } from "../ledger/types";
+import type { RunbookActions } from "../ledger/types";
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];

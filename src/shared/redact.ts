@@ -49,8 +49,8 @@ function createRedaction() {
     return (text: string) => {
       const match = wordBoundary.exec(state + text)!;
       const length = match[0].length - state.length;
-      const { double, single, ansi, escape, dollar } = match.groups!;
-      state = single ? "'" : dollar ? "$" : escape ? "\\" : ansi ? "$'" : double ? '"' : "";
+      const { double, single, ansi, escape: escaped, dollar } = match.groups!;
+      state = single ? "'" : dollar ? "$" : escaped ? "\\" : ansi ? "$'" : double ? '"' : "";
       if ((ansi || double) && /(?<!\\)(?:\\\\)*\\$/.test(match[0])) state += "\\";
       return length < text.length ? length : -1;
     };

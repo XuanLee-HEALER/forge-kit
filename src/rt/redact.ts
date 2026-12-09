@@ -263,7 +263,7 @@ export function safeAdapterOutput(
     if (reserve(JSON.stringify(stdout.data), 1)) data = stdout.data;
   }
   const output = stdout.text === undefined ? null : boundedText(stdout.text) || null;
-  let warning;
+  let warning: string | undefined;
   if (stderr.data !== undefined) {
     const json = JSON.stringify(stderr.data);
     if (reserve(JSON.stringify(json).slice(1, -1), 1)) warning = json;

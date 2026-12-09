@@ -162,7 +162,7 @@ export function scanFacts(repo: ApplyRepo, focus: string[], options = { focusReq
   const inventory = inventoryApplyRepo(repo, rootFiles, warnings, !options.focusRequested);
   const { files, dirs, boundaries } = inventory;
   const scope = { ...repo, boundaries: [...boundaries].sort(byPath) };
-  let tree;
+  let tree: ReturnType<typeof skeletonApplyTree>;
   if (options.focusRequested) {
     const {
       tree: entries,

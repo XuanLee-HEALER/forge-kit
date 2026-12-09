@@ -5,14 +5,14 @@ import { scanLockedTests } from "./locked-tests";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "./transactions";
-import {
-  type EventRecord,
-  type LedgerReader,
-  type LockedGitlinks,
-  type SpecAmendedPayload,
-  type SpecAmendScope,
-  type SpecFrozenPayload,
-  type TaskSpecState,
+import type {
+  EventRecord,
+  LedgerReader,
+  LockedGitlinks,
+  SpecAmendedPayload,
+  SpecAmendScope,
+  SpecFrozenPayload,
+  TaskSpecState,
 } from "./types";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";

@@ -238,7 +238,7 @@ export function prune(
   const staged: StagedAudit[] = [];
   let failure = "apply ledger changes";
   let failedTask = "pending audits";
-  let result;
+  let result: { cutoff: string; candidates: string[]; deleted: string[]; warnings: string[] };
   try {
     result = withImmediateTx(ledger.db, () => {
       const root = getAuditRoot();

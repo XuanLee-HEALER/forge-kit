@@ -68,7 +68,7 @@ export function shellWord(
   function partValue(part: WordPart, quote: "unquoted" | "double" | "heredoc"): string {
     if (part.type === "Lit") {
       if (quote === "unquoted") {
-        const unescaped = part.value.replace(/\\[^]/g, "");
+        const unescaped = part.value.replace(/\\./gs, "");
         if (unescaped.startsWith("~")) {
           if (part === first && homePrefix) home = true;
           else dynamic = true;
@@ -76,7 +76,7 @@ export function shellWord(
         glob ||= /[*?\[]/.test(unescaped);
       }
       return part.value.replace(
-        quote === "unquoted" ? /\\([^])/g : quote === "double" ? /\\([$"\x60\\\n])/g : /\\([$\x60\\\n])/g,
+        quote === "unquoted" ? /\\(.)/gs : quote === "double" ? /\\([$"\x60\\\n])/g : /\\([$\x60\\\n])/g,
         (_, char: string) => (char === "\n" ? "" : char),
       );
     }

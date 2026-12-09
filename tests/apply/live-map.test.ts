@@ -154,7 +154,9 @@ test(
       });
       s.privateFile("unregistered/package.json", '{"name":"unregistered-only"}\n');
       s.git(api, "worktree", "add", "-b", "linked", join(s.work, "linked"), apiHead);
-      [api, root, ops].forEach((path) => register(s, path));
+      [api, root, ops].forEach((path) => {
+        register(s, path);
+      });
 
       const scan = apply(s, s.work);
       contains(scan, [

@@ -154,7 +154,7 @@ try {
     }
   }
   async function worker() {
-    for (let job; !interruption && (job = jobs.shift()); ) {
+    for (let job: (typeof jobs)[number] | undefined; !interruption && (job = jobs.shift()); ) {
       const { file, shard, shards } = job;
       const start = performance.now();
       if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });

@@ -23,21 +23,21 @@ function goQuotedPath(text: string) {
     '"': '"',
     "\\": "\\",
   };
-  for (const [part, escape] of text.matchAll(
+  for (const [part, escaped] of text.matchAll(
     /[^\\]+|\\([0-7]{3}|x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|U[\dA-Fa-f]{8}|.)/g,
   )) {
-    if (escape?.length === 3) {
-      const byte = escape.startsWith("x") ? parseInt(escape.slice(1), 16) : parseInt(escape, 8);
+    if (escaped?.length === 3) {
+      const byte = escaped.startsWith("x") ? parseInt(escaped.slice(1), 16) : parseInt(escaped, 8);
       if (byte > 255) throw new Error();
       bytes.push(byte);
       continue;
     }
     const characters =
-      escape === undefined
+      escaped === undefined
         ? part
-        : escape.length > 1
-          ? String.fromCodePoint(parseInt(escape.slice(1), 16))
-          : simpleEscapes[escape];
+        : escaped.length > 1
+          ? String.fromCodePoint(parseInt(escaped.slice(1), 16))
+          : simpleEscapes[escaped];
     if (characters === undefined || /\p{Cs}/u.test(characters)) throw new Error();
     for (const byte of encoder.encode(characters)) bytes.push(byte);
   }

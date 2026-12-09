@@ -9,7 +9,7 @@ import { sandbox, type Sandbox } from "../helpers/sandbox";
 const shard = Number(process.env.FORGE_DELIVERY_SHARD ?? 0);
 const shards = Number(process.env.FORGE_DELIVERY_SHARDS ?? 1);
 let ordinal = 0;
-function test(name: string, body: () => void | Promise<unknown>, timeout?: number) {
+function test(name: string, body: Parameters<typeof register>[1], timeout?: number) {
   if (ordinal++ % shards === shard) register(name, body, timeout);
 }
 

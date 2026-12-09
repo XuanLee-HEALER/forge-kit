@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { auditFixture, row, timestamp, tokenCount, tokens } from "./audit-cli";
 import { sandbox } from "./sandbox";
 

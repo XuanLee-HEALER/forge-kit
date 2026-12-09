@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import type { RuntimeBinding, RuntimePrimitive } from "./config";
 import type { RuntimeInputs } from "./options";
 
@@ -104,7 +105,7 @@ export function executeAdapter(
   }
 
   return new Promise((resolve) => {
-    let child;
+    let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
       child = spawn(binding.argv[0], binding.argv.slice(1), {
         cwd: binding.cwd,

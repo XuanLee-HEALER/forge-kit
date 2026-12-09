@@ -6,7 +6,7 @@ import {
 } from "./verify/verification-log";
 import { findKitRoot } from "./kit-root";
 import { accessSync, constants, existsSync, realpathSync, statSync, writeSync } from "node:fs";
-import { basename, isAbsolute, join, normalize, relative } from "node:path";
+import { basename, isAbsolute, normalize, relative } from "node:path";
 import { parseDocument } from "yaml";
 import { locateRepo } from "./git";
 import {

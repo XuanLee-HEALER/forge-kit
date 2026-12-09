@@ -1,4 +1,4 @@
-import { type WorkbenchConfig } from "../config";
+import type { WorkbenchConfig } from "../config";
 import { writeTargets } from "./write-targets";
 import { runGit } from "../git";
 import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hook-io";

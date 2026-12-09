@@ -159,7 +159,7 @@ export const evidenceCommands = {
       sha,
       meta: Object.keys(parsedMeta).length > 0 ? parsedMeta : undefined,
     };
-    let ev;
+    let ev: ReturnType<Ledger["recordEvidence"]>;
     if (manualKinds.includes(kind)) {
       const attestation =
         ["deploy", "smoke", "manual"].includes(kind) &&

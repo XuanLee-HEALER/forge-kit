@@ -6,7 +6,6 @@ import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { refusal } from "../helpers/v070-lifecycle";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 import {
-  id,
   skillDir,
   skillPath,
   config,

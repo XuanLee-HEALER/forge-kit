@@ -13,17 +13,7 @@ import { evaluatePreToolUse } from "../src/guard";
 import { loadShipPolicy, loadWorkbenchConfig } from "../src/config";
 import { initWorkbench, syncWorkbench, doctorWorkbench } from "../src/cli";
 import { parse, stringify } from "yaml";
-import {
-  root,
-  ledger,
-  feature,
-  git,
-  remote,
-  verifyFeature,
-  useReleaseFixture,
-  cmd,
-  rejects,
-} from "./helpers/release";
+import { root, ledger, feature, git, remote, verifyFeature, useReleaseFixture, cmd } from "./helpers/release";
 import { historicalKit } from "./helpers/historical-kit";
 import { sandbox } from "./helpers/sandbox";
 
@@ -193,7 +183,7 @@ function human(prompt: string, extra = {}) {
   }).userPromptContext;
 }
 test("scope-bound runbook activation requires the exact root prompt", () => {
-  const { prep, f, rb } = exactFixture();
+  const { prep, rb } = exactFixture();
   expect(() => prep("**")).toThrow("unrestricted");
   expect(() => prep("../src")).toThrow();
   expect(() => prep("src/migrations/**")).toThrow();

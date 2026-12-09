@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { runGit } from "../git";
-import { proveTagRange, RangeError, readRangeOrigin } from "../git-range";
+import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../config";
 import {
@@ -157,10 +157,10 @@ function checkDeferredTag(
         return "物理保险丝：标签的有效 origin 地址发生变化，请重新建单并批准。";
       return null;
     } catch (error) {
-      if (Date.now() >= deadline || (error instanceof RangeError && error.kind === "budget"))
+      if (Date.now() >= deadline || (error instanceof GitRangeError && error.kind === "budget"))
         return tagProofTimeout;
       failure ??=
-        error instanceof RangeError && error.kind === "range"
+        error instanceof GitRangeError && error.kind === "range"
           ? "物理保险丝：标签变更超出或缺少获批 PR 范围，请按实际范围重新建单并批准。"
           : "物理保险丝：标签范围证据或本地 Git 对象不足，补齐后可重试。";
     }

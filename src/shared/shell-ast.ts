@@ -15,7 +15,6 @@ import {
 import { parseEnvSplitString, resolveCdTarget, unwrapShellPrefix } from "./shell-command";
 import {
   callWords,
-  redirectEnd,
   shellAssignment,
   shellSource,
   shellWord,
@@ -319,7 +318,7 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
     successful = false,
     onFailure?: (scope: Scope) => void,
     effects?: Effects,
-  ): boolean | void {
+  ): boolean | undefined {
     if (!value || typeof value !== "object" || effects?.seen.has(value)) return;
     effects?.seen.add(value);
     if (++steps > 65_536) throw new Error("shell 命令超过安全检查上限");

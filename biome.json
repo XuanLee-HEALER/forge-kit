@@ -21,9 +21,29 @@
     "enabled": true,
     "rules": {
       "preset": "none",
-      "correctness": { "noConstAssign": "error", "noUnreachable": "error", "noUnsafeFinally": "error" },
-      "suspicious": { "noDebugger": "error", "noDuplicateCase": "error" },
-      "style": { "useThrowNewError": "error", "noUnusedTemplateLiteral": "error" }
+      "correctness": {
+        "noConstAssign": "error",
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error",
+        "noEmptyCharacterClassInRegex": "error"
+      },
+      "suspicious": {
+        "noDebugger": "error",
+        "noDuplicateCase": "error",
+        "noImplicitAnyLet": "error",
+        "noShadowRestrictedNames": "error",
+        "useIterableCallbackReturn": "error",
+        "noConfusingVoidType": "error"
+      },
+      "style": {
+        "useThrowNewError": "error",
+        "noUnusedTemplateLiteral": "error",
+        "useImportType": "error",
+        "useExportType": "error"
+      }
     }
   }
 }

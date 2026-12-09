@@ -4,7 +4,7 @@ export function formatDbCred(
   root: string,
   envName: string,
   mode: "ro" | "rw" = "ro",
-  runbook?: string,
+  _runbook?: string,
   session?: string,
 ): string {
   try {

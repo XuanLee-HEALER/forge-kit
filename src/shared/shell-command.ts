@@ -1,5 +1,5 @@
 import { accessSync, constants as fsConstants, realpathSync, statSync } from "node:fs";
-import { type ShellToken } from "./shell-words";
+import type { ShellToken } from "./shell-words";
 
 export function unwrapShellPrefix(toks: string[]) {
   let i = 0,

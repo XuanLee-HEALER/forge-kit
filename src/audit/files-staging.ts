@@ -9,7 +9,6 @@ import {
   recoverBackup,
   removeBatch,
   requireAuditTask,
-  validAuditTask,
 } from "./files-path";
 
 const creationHash = /^[0-9a-f]{64}$/;

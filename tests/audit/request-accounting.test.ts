@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { appendFileSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { row, timestamp, tokens } from "../helpers/audit-cli";
+import { row, tokens } from "../helpers/audit-cli";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 import {

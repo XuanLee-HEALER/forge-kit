@@ -52,7 +52,7 @@ export function observeStage(
         " on the target and repair the observer before manual recovery.",
     );
   }
-  let fact;
+  let fact: TargetObservation | null;
   try {
     fact = JSON.parse(r.stdout);
   } catch {

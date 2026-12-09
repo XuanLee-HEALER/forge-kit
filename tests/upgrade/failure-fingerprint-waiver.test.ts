@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "yaml";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { readiness, ready, showsWaiver } from "../helpers/v073-evidence";
 import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";

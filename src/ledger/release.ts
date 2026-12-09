@@ -114,7 +114,7 @@ export function createRelease(
     const insert = ledger.db.query(
       "INSERT INTO release_items(release_id,task_id,repo,branch,base_branch,pr_number,pr_url,expected_head_sha,ledger_tip,status,merge_order) VALUES(?,?,?,?,?,?,?,?,?,'PENDING',?)",
     );
-    items.forEach((i, k) =>
+    items.forEach((i, k) => {
       insert.run(
         id,
         i.task_id,
@@ -126,8 +126,8 @@ export function createRelease(
         i.verified_head,
         i.ledger_tip,
         k + 1,
-      ),
-    );
+      );
+    });
     return detail(ledger, id);
   });
 }

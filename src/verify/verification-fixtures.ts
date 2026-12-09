@@ -10,7 +10,7 @@ function digestFile(path: string, destination?: number) {
     if (!fstatSync(source).isFile()) throw new Error("Expected a regular file");
     const hash = createHash("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
-    let bytes;
+    let bytes: number;
     while ((bytes = readSync(source, buffer, 0, buffer.length, null)) > 0) {
       const chunk = buffer.subarray(0, bytes);
       hash.update(chunk);
