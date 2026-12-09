@@ -1,9 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
+import { failureParserSource } from "./embedded-scripts";
 import { extractFailureFingerprint, maxFingerprintBytes } from "./verification-fingerprint";
-
-// @ts-expect-error Bun embeds the bounded runner in the bundled CLI.
-import runner from "./failure-parser-process.ts" with { type: "text" };
 
 export const failureParserTimeoutMs = 5_000;
 
@@ -21,7 +19,7 @@ export function fingerprintVerificationFailure(
   try {
     const parser = bindParser();
     if (!parser) return extractFailureFingerprint(bytes);
-    const result = spawnSync(process.execPath, ["-e", runner], {
+    const result = spawnSync(process.execPath, ["-e", failureParserSource()], {
       cwd: dirname(process.execPath),
       env: {
         FORGE_PARSER_JOB: JSON.stringify({

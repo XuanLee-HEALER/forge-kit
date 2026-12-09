@@ -16,19 +16,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { taskRunDirectory } from "../ledger/task-runs";
+import { redactSecrets } from "../shared/redact";
+import { verificationSupervisorSource } from "./embedded-scripts";
 import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
-import { embeddedRedactorSource, redactSecrets } from "../shared/redact";
 import { maxFingerprintBytes } from "./verification-fingerprint";
 import type { VerificationSupervisorLease } from "./verification-lease";
-// @ts-expect-error Bun embeds this module for the child interpreter.
-import supervisor from "./verification-supervisor.ts" with { type: "text" };
 
-// @ts-expect-error Bun embeds the separate process-group leader.
-import groupProgram from "./verification-group.ts" with { type: "text" };
 export const defaultVerificationTimeout = 120_000;
-export const verificationSupervisorSource = `${embeddedRedactorSource()}
-const groupProgram = ${JSON.stringify(groupProgram)};
-${supervisor}`;
 
 function writerGone(path: string, pid?: string) {
   if (pid) {
@@ -107,7 +101,7 @@ export class VerificationLog {
     // The supervisor still enforces the configured command timeout. A scheduled
     // cancellation can also need two bounded ownership checks around SIGTERM.
     const supervisorGrace = this.scheduled ? 5_000 : 2_500;
-    const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
+    const proc = spawnSync(process.execPath, ["-e", verificationSupervisorSource()], {
       timeout: Math.min(2_147_483_647, timeout + supervisorGrace),
       killSignal: "SIGKILL",
       cwd: dirname(process.execPath),

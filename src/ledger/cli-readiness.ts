@@ -1,9 +1,33 @@
+import { realpathSync } from "node:fs";
 import { canonicalRepoPath, type ReviewRole } from "../workbench/config";
 import type { WaiverReceipt } from "./baseline-waivers";
-import { currentTaskCheckout } from "./checkout";
+import { currentTaskCheckout, resolveTaskCheckout } from "./checkout";
+import { hasLocalPushCommit, hasPushReceipt, pushBranchHead } from "./push-receipt";
 import type { TaskReader } from "./queries";
 import { checkReadiness, requiresProductionCi, type RequiredEvidenceResult } from "./readiness";
 import { getSpecState } from "./spec";
+import type { TaskRepoRecord } from "./types";
+
+/** Preserve live checkout readiness, allowing a matching push receipt to cover an unregistered checkout. */
+function readinessCheckout(ledger: TaskReader, row: TaskRepoRecord, endpoint: string) {
+  const root = ledger.workbenchRoot;
+  if (endpoint !== "push") return { ...currentTaskCheckout(root, row), registered: true, branchExists: true };
+  const { dir: resolvedDir, registered } = resolveTaskCheckout(root, row);
+  if (registered) return { ...currentTaskCheckout(root, row), registered, branchExists: true };
+  const dir = realpathSync(resolvedDir);
+  const { repo, branch } = row;
+  const live = pushBranchHead(dir, branch);
+  const head = live ?? row.head_sha;
+  if (!head || (!live && !hasLocalPushCommit(dir, head)) || !hasPushReceipt(ledger, row, head, dir))
+    throw new Error(
+      "Missing or changed attached checkout for " +
+        repo +
+        ":" +
+        branch +
+        " (requires a matching push-sync receipt)",
+    );
+  return { dir, head, repo, branch, registered, branchExists: live !== null };
+}
 
 export function readinessCli(
   ledger: TaskReader,
@@ -37,7 +61,8 @@ export function readinessCli(
         for (const row of repos) {
           const label = row.repo + ":" + row.branch;
           try {
-            const { dir, head, repo, branch } = currentTaskCheckout(root, row);
+            const candidate = readinessCheckout(ledger, row, task.endpoint);
+            const { dir, head, repo, branch, branchExists } = candidate;
             const check = checkReadiness(
               ledger,
               {
@@ -46,13 +71,19 @@ export function readinessCli(
                 branch,
                 head_sha: head,
                 checkoutDir: dir,
+                postPush: !candidate.registered,
                 checkEndpoint: false,
                 requireDeploymentCi,
               },
               false,
             );
-            const current = currentTaskCheckout(root, row);
-            if (current.head !== head || current.dir !== dir)
+            const current = readinessCheckout(ledger, row, task.endpoint);
+            if (
+              current.head !== head ||
+              current.dir !== dir ||
+              current.registered !== candidate.registered ||
+              current.branchExists !== branchExists
+            )
               throw new Error("Attached checkout changed during readiness check");
             bindings.push({ repo, branch, head, required_review_roles: check.required_review_roles });
             missing.push(...check.missing.map((message) => label + " · " + message));

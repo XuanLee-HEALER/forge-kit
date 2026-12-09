@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { buildVerificationScripts, embeddedVerificationPlugin } from "../src/verify/embedded-script-build";
 
 const root = join(import.meta.dir, "..");
 const dist = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist");
@@ -16,6 +17,8 @@ for (const entry of entries) {
 }
 
 const parserEntry = import.meta.resolve("sh-syntax/sync");
+const { verificationSupervisorSource, failureParserSource } = await buildVerificationScripts();
+const verificationScripts = embeddedVerificationPlugin({ verificationSupervisorSource, failureParserSource });
 let parserLoads = 0;
 const result = await Bun.build({
   entrypoints: [join(root, "src/bin/cli.ts")],
@@ -24,6 +27,7 @@ const result = await Bun.build({
   outdir: dist,
   naming: "cli.js",
   plugins: [
+    verificationScripts.plugin,
     {
       name: "embedded-shell-parser",
       setup(builder) {
@@ -70,6 +74,7 @@ const result = await Bun.build({
   ],
 });
 if (!result.success || parserLoads !== 1) throw new Error("Expected a CLI with one embedded shell parser");
+verificationScripts.checkLoaded();
 for (const entry of entries) if (entry.name !== "cli.js") unlinkSync(join(dist, entry.name));
 const outputs = readdirSync(dist, { withFileTypes: true });
 if (outputs.length !== 1 || !outputs[0].isFile() || outputs[0].name !== "cli.js")

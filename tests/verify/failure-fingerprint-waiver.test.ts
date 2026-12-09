@@ -14,7 +14,8 @@ import {
   type Repo,
 } from "../helpers/v073-evidence";
 import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
-import { sandbox } from "../helpers/sandbox";
+import { bootstrap, sandbox } from "../helpers/sandbox";
+import { verificationEntry, verificationModes, type VerificationMode } from "../helpers/verification-cli";
 import {
   fixture,
   create,
@@ -33,6 +34,25 @@ beforeAll(() => {
   candidate = releaseCLI(bundle);
 }, 60_000);
 afterAll(() => bundle.cleanup());
+const entry = verificationEntry(() => candidate);
+
+function withParserCli(mode: VerificationMode, run: (f: Fixture) => void) {
+  let cli: ReturnType<typeof entry>;
+  withLifecycle(
+    mode === "source" ? bootstrap : candidate,
+    (f) => {
+      try {
+        run(f);
+      } finally {
+        cli.check();
+      }
+    },
+    (root) => {
+      cli = entry(mode, root);
+      return cli.argv;
+    },
+  );
+}
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const expectedFingerprint = (...identifiers: string[]) => ({
@@ -158,27 +178,30 @@ test(
   timeout,
 );
 
-test(
-  "F04 parser receives complete log bytes and the stage checkout without a direct-protocol fallback",
-  () =>
-    withLifecycle(candidate, (f) => {
+test.each(verificationModes)(
+  "%s: F04 parser receives complete log bytes and the stage checkout without a direct-protocol fallback",
+  (mode) =>
+    withParserCli(mode, (f) => {
       const control = fixture(f);
       const repo = f.initRepo("service");
       const task = f.open(repo, "parser-input", "push");
-      const diagnostic = Buffer.from("failure=检查\r\n\x1b[31mfixture\x1b[0m");
+      const secret = "SyntheticParserToken4276";
+      const diagnostic = Buffer.from("failure=检查\r\n\x1b[31mfixture\x1b[0m API_TOKEN=*** end\n");
       const parser = `
-    import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-    const bytes = readFileSync(0);
-    if (bytes.toString("hex") !== ${JSON.stringify(diagnostic.toString("hex"))}) process.exit(5);
-    if (realpathSync(process.env.FORGE_VERIFY_CHECKOUT) !== realpathSync(${JSON.stringify(repo.dir)})) process.exit(6);
-    if (process.env.FORGE_SESSION_ID || process.env.PROBE_LOG) process.exit(7);
-    writeFileSync(2, "Parser stderr is separate from the official log");
-    writeFileSync(1, ${JSON.stringify(protocol(["检查", "alpha", "beta"]))});
-  `;
+  import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+  const bytes = readFileSync(0);
+  if (bytes.toString("hex") !== ${JSON.stringify(diagnostic.toString("hex"))}) process.exit(5);
+  if (realpathSync(process.env.FORGE_VERIFY_CHECKOUT) !== realpathSync(${JSON.stringify(repo.dir)})) process.exit(6);
+  if (process.env.FORGE_SESSION_ID || process.env.PROBE_LOG) process.exit(7);
+  writeFileSync(2, "Parser stderr is separate from the official log");
+  writeFileSync(1, ${JSON.stringify(protocol(["检查", "alpha", "beta"]))});
+`;
       control.configure({ parser: instanceParser(f, parser) });
-      control.output(diagnostic);
+      control.output(diagnostic.toString().replace("***", secret));
       const observed = full(task);
       expect(readFileSync(observed.log_path)).toEqual(diagnostic);
+      expect(observed.output_excerpt).toContain("API_TOKEN=*** end");
+      expect(JSON.stringify(task.evidence())).not.toContain(secret);
       expect(observed.failure_fingerprint).toEqual(expectedFingerprint("检查", "alpha", "beta"));
 
       control.output(protocol(["alpha"]));
@@ -190,10 +213,10 @@ test(
   timeout,
 );
 
-test(
-  "F05 parser execution and protocol failures cannot create a stage waiver",
-  () =>
-    withLifecycle(candidate, (f) => {
+test.each(verificationModes)(
+  "%s: F05 parser execution and protocol failures cannot create a stage waiver",
+  (mode) =>
+    withParserCli(mode, (f) => {
       const control = fixture(f);
       const task = f.open(f.initRepo("service"), "parser-fail-closed", "push");
       const outputs = {
@@ -217,18 +240,20 @@ test(
         ),
       );
       const parser = `
-    import { readFileSync, writeFileSync } from "node:fs";
-    const mode = readFileSync(0, "utf8").trim();
-    const output = JSON.parse(readFileSync(${JSON.stringify(responsePath)}, "utf8"))[mode];
-    writeFileSync(1, Buffer.from(output, "base64"));
-    if (mode === "timeout") await Bun.sleep(30000);
-    if (mode === "nonzero") process.exit(7);
-  `;
+  import { readFileSync, writeFileSync } from "node:fs";
+  const mode = readFileSync(0, "utf8").trim();
+  const output = JSON.parse(readFileSync(${JSON.stringify(responsePath)}, "utf8"))[mode];
+  writeFileSync(1, Buffer.from(output, "base64"));
+  if (mode === "timeout") await Bun.sleep(30000);
+  if (mode === "nonzero") process.exit(7);
+`;
       control.configure({ parser: instanceParser(f, parser, ["parser-responses.json"]) });
       function denied(label: string) {
         control.output(label + "\n");
         const started = performance.now();
-        expect(full(task).failure_fingerprint, label).toBeUndefined();
+        const stage = full(task);
+        expect(stage.failure_fingerprint, label).toBeUndefined();
+        expect(readFileSync(stage.log_path, "utf8")).toBe(label + "\n");
         const elapsed = performance.now() - started;
         if (label === "timeout") expect(elapsed).toBeGreaterThanOrEqual(4_500);
         expect(elapsed, label).toBeLessThan(12_000);
@@ -247,6 +272,10 @@ test(
       control.configure({ parser: { argv: ["./broken-parser"], cwd: "parser-fixture" } });
       denied("unlaunchable");
       blocked(f, task);
+
+      control.configure({ parser: instanceParser(f, parserProgram) });
+      control.output("parser recovered\n");
+      expect(full(task).failure_fingerprint).toEqual(expectedFingerprint("parser recovered"));
     }),
   timeout,
 );

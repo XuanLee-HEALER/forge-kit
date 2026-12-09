@@ -130,7 +130,7 @@ test("sync installs the released delegation and review guidance and preserves hi
     const release = dirname(dirname(candidate));
     const sync = () => JSON.parse(s.ok([candidate, "sync", s.work])).lock;
     const lock = sync();
-    expect(lock.kit_version).toBe("0.8.3");
+    expect(lock.kit_version).toBe("0.8.4");
     expect(JSON.parse(s.read(".workbench/kit-lock.json"))).toEqual(lock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(lock.kit_version);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({

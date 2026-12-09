@@ -1,14 +1,11 @@
-// Embedded alongside the shared redactor in a separate Bun process. fd 3 is
-// the parent's already-open private log. The project never inherits that fd.
-import { linkSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+// This Bun process owns fd 3, the parent's already-open private log.
+// The project never inherits that descriptor.
 import { spawn, spawnSync } from "node:child_process";
+import { linkSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { atomicWriteFile } from "../shared/fs-safe";
+import { redactSecrets, secretRedactor } from "../shared/redact";
+import { verificationGroupSource } from "./embedded-scripts";
 import type { VerificationSupervisorLease } from "./verification-lease";
-declare const groupProgram: string;
-declare function secretRedactor(
-  write: (data: string) => void,
-  latin1: boolean,
-): { write(data: string): void; finish(): void };
-declare function redactSecrets(text: string): string;
 
 const { argv, cwd, env, timeout, active, scheduled } = JSON.parse(readFileSync(0, "utf8")) as {
   argv: string[];
@@ -45,15 +42,10 @@ if (scheduled) {
   });
   const identity = probe.stdout?.trim().replace(/\s+/g, " ");
   if (probe.status !== 0 || !identity) throw new Error("Cannot identify verification supervisor");
-  try {
-    writeFileSync(pending, JSON.stringify({ supervisor_pid: process.pid, process_identity: identity }), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    renameSync(pending, registration);
-  } finally {
-    rmSync(pending, { force: true });
-  }
+  atomicWriteFile(registration, JSON.stringify({ supervisor_pid: process.pid, process_identity: identity }), {
+    mode: 0o600,
+    temporaryPath: pending,
+  });
   process.on("exit", () => rmSync(registration, { force: true }));
   const cancellation = schedulingCancellation();
   if (cancellation) {
@@ -66,7 +58,7 @@ if (inputPath) {
   writeFileSync(inputPath, "", { flag: "wx", mode: 0o400 });
   process.on("exit", () => rmSync(inputPath, { force: true }));
 }
-const owner = spawn(process.execPath, ["-e", groupProgram], {
+const owner = spawn(process.execPath, ["-e", verificationGroupSource()], {
   stdio: ["ignore", "pipe", "pipe", "ipc"],
   detached: true,
 });

@@ -8,16 +8,19 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { resolveInstance } from "../../src/workbench/instance";
 import { bootstrap, kit, sandbox } from "../helpers/sandbox";
+import { verificationEntry, verificationModes, type VerificationMode } from "../helpers/verification-cli";
 
 const timeout = 15_000;
 const processTestTimeout = 45_000;
 const queued = /queue|waiting|排队|等待/i;
+const entry = verificationEntry();
 
 async function waitFor<T>(label: string, observe: () => T | false, limit = timeout): Promise<T> {
   const end = Date.now() + limit;
@@ -64,7 +67,7 @@ type Lease = {
   supervisor_pid?: number;
 };
 
-function fixture() {
+function fixture(mode?: VerificationMode) {
   const s = sandbox();
   try {
     s.fresh();
@@ -72,6 +75,8 @@ function fixture() {
     s.cleanup();
     throw error;
   }
+  const verification = mode && entry(mode, s.root);
+  const verifyCommand = verification ? verification.argv : [bootstrap];
   s.env.FORGE_WORKBENCH_ROOT = realpathSync(s.work);
   const configFile = join(s.work, ".workbench/workbench.yaml");
   const config = parse(readFileSync(configFile, "utf8"));
@@ -256,7 +261,7 @@ exec ${Bun.$.escape(git)} "$@"
     const err = openSync(stderr, "w");
     let child: Bun.Subprocess;
     try {
-      child = Bun.spawn([bootstrap, ...verifyArgs(candidate, args)], {
+      child = Bun.spawn([...verifyCommand, ...verifyArgs(candidate, args)], {
         cwd: s.work,
         env: s.env,
         stdout: out,
@@ -343,7 +348,8 @@ exec ${Bun.$.escape(git)} "$@"
     markFail: (sha: string) => writeFileSync(fail(sha), ""),
     readiness: (candidate: Checkout) =>
       call("ledger", "readiness", candidate.id, "--repo", candidate.repo, "--json").out,
-    verify: (candidate: Checkout, ...args: string[]) => call(...verifyArgs(candidate, args)),
+    verify: (candidate: Checkout, ...args: string[]) =>
+      s.run([...verifyCommand, ...verifyArgs(candidate, args)]),
     cleanup: async () => {
       for (const child of started) {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -357,7 +363,11 @@ exec ${Bun.$.escape(git)} "$@"
           if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
         }
       }
-      s.cleanup();
+      try {
+        if (verification) verification.check();
+      } finally {
+        s.cleanup();
+      }
     },
   };
 }
@@ -829,10 +839,10 @@ function resumeIfPresent(pid: number) {
   }
 }
 
-test(
-  "a newer candidate reclaims the sole slot when both the owner and supervisor are stopped",
-  async () => {
-    const f = fixture();
+test.each(verificationModes)(
+  "%s: a newer candidate reclaims the sole slot when both the owner and supervisor are stopped",
+  async (mode) => {
+    const f = fixture(mode);
     const suspended: number[] = [];
     try {
       f.repo(".");
@@ -841,9 +851,24 @@ test(
       const peer = f.checkout("after-job-control");
       const original = f.launch(first);
       const tree = await f.observed(first);
-      const { pid, supervisor_pid: supervisor } = f.lease(first).value;
+      const {
+        path,
+        value: { pid, token, supervisor_pid: supervisor },
+      } = f.lease(first);
+      const registration = path + "." + token + ".supervisor";
       expect(pid).toBe(original.child.pid);
       if (!supervisor) throw new Error("Expected a registered supervisor for the active stage");
+      const identity = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(supervisor)], {
+        env: { LC_ALL: "C" },
+      });
+      expect(identity.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(registration, "utf8"))).toEqual({
+        supervisor_pid: supervisor,
+        process_identity: identity.stdout.toString().trim().replace(/\s+/g, " "),
+      });
+      expect(statSync(registration).mode & 0o777).toBe(0o600);
+      const registrationFiles = () => filesUnder(f.runs).filter((file) => file.startsWith(registration));
+      expect(registrationFiles()).toEqual([registration]);
       suspended.push(pid, supervisor);
 
       for (const processId of suspended) process.kill(processId, "SIGSTOP");
@@ -863,6 +888,7 @@ test(
       await f.observed(next);
       expect(tree.map(({ pid: processId }) => alive(processId))).toEqual([false, false, false]);
       expect(suspended.map(alive)).toEqual([false, false]);
+      expect(registrationFiles()).toEqual([]);
       expect((await original.finish()).code).not.toBe(0);
       expect(
         f
@@ -875,6 +901,7 @@ test(
 
       f.release(next.head);
       expect(successful(await replacement.finish())).toMatchObject({ ok: true, head: next.head });
+      expect(filesUnder(f.runs).filter((file) => /lease-|[/]@verify-slots[/]/.test(file))).toEqual([]);
       f.release(peer.head);
       expect(successful(await f.launch(peer).finish())).toMatchObject({ ok: true, head: peer.head });
     } finally {
@@ -982,10 +1009,10 @@ test(
   processTestTimeout,
 );
 
-test(
-  "a stopped process with matching lease identity still needs the verification witness",
-  async () => {
-    const f = fixture();
+test.each(verificationModes)(
+  "%s: a stopped process with matching lease identity still needs the verification witness",
+  async (mode) => {
+    const f = fixture(mode);
     const ready = join(f.s.root, "unrelated-ready");
     const signaled = join(f.s.root, "unrelated-signal");
     const unrelated = Bun.spawn(
@@ -993,10 +1020,10 @@ test(
         process.execPath,
         "-e",
         `import { writeFileSync } from "node:fs";
-         for (const signal of ["SIGCONT", "SIGTERM", "SIGINT", "SIGHUP"])
-           process.on(signal, () => writeFileSync(${JSON.stringify(signaled)}, signal));
-         writeFileSync(${JSON.stringify(ready)}, "");
-         await Bun.sleep(30_000);`,
+       for (const signal of ["SIGCONT", "SIGTERM", "SIGINT", "SIGHUP"])
+         process.on(signal, () => writeFileSync(${JSON.stringify(signaled)}, signal));
+       writeFileSync(${JSON.stringify(ready)}, "");
+       await Bun.sleep(30_000);`,
       ],
       { cwd: f.s.work, env: f.s.env, stdout: "ignore", stderr: "ignore", detached: true },
     );

@@ -1,5 +1,4 @@
-// Keep the rules in one self-contained function so the Bun supervisor can
-// use the same matcher after the CLI has been bundled into a single file.
+// Share the matching rules between whole-text and streaming redaction.
 function createRedaction() {
   type Sink = (text: string) => void;
 
@@ -264,10 +263,6 @@ function createRedaction() {
 
 export const { sensitiveKey, secretRedactor, redactSecrets, redactArguments, redactAuditOutputLabels } =
   createRedaction();
-
-export function embeddedRedactorSource(): string {
-  return `const { secretRedactor, redactSecrets } = (${createRedaction.toString()})();`;
-}
 
 const phoneNumber = String.raw`(?:(?:\+?86[ -]?)?1[3-9]\d{9}|(?:\+?1[ .-]?)?(?:(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}|[2-9]\d{2}[2-9]\d{6})|\+(?:\d[ -]?){8,14}\d)(?![\w/-]|\.[\w-])`;
 const standalonePhone = new RegExp(String.raw`(?<![\w/.:+-])` + phoneNumber, "g");

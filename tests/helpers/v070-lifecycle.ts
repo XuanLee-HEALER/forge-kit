@@ -26,17 +26,22 @@ export function refusal(result: CommandResult, diagnostic: RegExp) {
   expect(result.out + result.err).toMatch(diagnostic);
 }
 
-export function withLifecycle(candidate: string, run: (f: ReturnType<typeof lifecycle>) => void) {
+/** Open an isolated installation, allowing a regression to select the public verify entry point. */
+export function withLifecycle(
+  candidate: string,
+  run: (f: ReturnType<typeof lifecycle>) => void,
+  verifyEntry?: (root: string) => string[],
+) {
   const s = sandbox();
   try {
-    run(lifecycle(s, candidate));
+    run(lifecycle(s, candidate, verifyEntry?.(s.root)));
   } finally {
     s.cleanup();
     expect(existsSync(s.root)).toBe(false);
   }
 }
 
-function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
+function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyCommand?: string[]) {
   s.ok([candidate, "init", s.work]);
   s.ok([candidate, "sync", s.work]);
   s.env.FORGE_SESSION_ID = "fixture-main";
@@ -103,7 +108,10 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string) {
     );
   }
   configure();
-  const call = (...args: string[]) => s.run([s.forge, ...args]);
+  const call = (...args: string[]) => {
+    const command = args[0] === "verify" && verifyCommand ? verifyCommand : [s.forge];
+    return s.run([...command, ...args]);
+  };
   const json = (...args: string[]) => success(call(...args));
   const ledger = (...args: string[]) => json("ledger", ...args);
   const bare = join(s.root, "origin.git");

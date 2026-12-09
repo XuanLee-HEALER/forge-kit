@@ -13,6 +13,8 @@ export interface ReadinessParams {
   head_sha: string;
   branch?: string;
   checkoutDir?: string;
+  /** Use the receipt-bound commit to check locks when its branch has no checkout. */
+  postPush?: boolean;
   checkEndpoint?: boolean;
   requireDeploymentCi?: boolean;
 }
@@ -30,6 +32,10 @@ export function readinessContext(ledger: TaskReader, params: ReadinessParams, ta
   const verification = instance && resolveVerificationForRepo(instance, params.repo);
   const rolloutStages =
     currentWorkflow && isRolloutEndpoint(task.endpoint) ? deploymentStages(config, task.endpoint) : [];
+  const acceptsPushReceipt =
+    task.endpoint === "push" &&
+    instance?.delivery.value.endpoint === "push" &&
+    (currentWorkflow ? rolloutStages : deploymentStages(instance, task.endpoint)).length === 0;
   const repoAttachments = ledger.getTaskRepos(params.task_id).filter((r) => r.repo === params.repo);
   const attachments = repoAttachments.filter((r) =>
     params.branch
@@ -100,6 +106,7 @@ export function readinessContext(ledger: TaskReader, params: ReadinessParams, ta
     verification,
     requireFullVerification,
     rolloutStages,
+    acceptsPushReceipt,
     specState,
     floors: specState.evidence_floor_seq,
     waiverBinding,

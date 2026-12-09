@@ -3,6 +3,7 @@ import { isOid } from "../git/git";
 import { resolveVerificationForRepo } from "../workbench/instance";
 import { installedInstance } from "../workbench/workflow-config";
 import { syncPr } from "./delivery-tools";
+import { syncPush } from "./push-sync";
 import { recordReview } from "./review-record";
 import type { Ledger } from "./store";
 import { withImmediateTx } from "./transactions";
@@ -103,6 +104,15 @@ export const evidenceCommands = {
   ) {
     if (!task || !values.repo) throw new Error("Expected task ID and --repo");
     console.log(syncPr(ledger, task, values.repo, values.pr, values.branch).payload_json);
+  },
+
+  "push-sync"(
+    ledger: Ledger,
+    task: string | undefined,
+    values: { repo?: string; branch?: string; ref?: string },
+  ) {
+    if (!task || !values.repo) throw new Error("Expected task ID and --repo");
+    console.log(syncPush(ledger, task, values.repo, values.ref, values.branch).payload_json);
   },
 
   "review-record"(

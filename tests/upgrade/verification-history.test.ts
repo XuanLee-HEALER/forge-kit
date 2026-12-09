@@ -13,6 +13,7 @@ for (const explicit of [true, false]) {
     try {
       const previous = join(historicalKit(s, "0.6.3"), "bin/forge");
       s.ok([previous, "init", s.work]);
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.6.3");
       const repo = join(s.work, "service");
       const trace = join(s.root, "command-runs");
       const tracked = ["package.json", "check.ts", "suite.test.ts"];
@@ -62,6 +63,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
       const verify = ["verify", "--task", "upgrade", "--repo", "service"];
       const close = () => tool("ledger", "close", "upgrade", "--no-archive");
       const status = () => ledger("status", "--task", "upgrade", "--json");
+      const verifyChain = () => expect(ledger("verify", "--task", "upgrade", "--json").ok).toBe(true);
       const receipts = () =>
         status().events.filter(
           (e: { event_type: string; payload_json: string }) =>
@@ -89,7 +91,11 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
         "--depth",
         "targeted",
       );
-      s.privateFile(".workbench/specs/upgrade/scope.md", "Run the fixed checks on the reviewed fixture.");
+      const scopePath = s.privateFile(
+        ".workbench/specs/upgrade/scope.md",
+        "Run the fixed checks on the reviewed fixture.",
+      );
+      const scope = readFileSync(scopePath);
       const freeze = ledger("freeze", "upgrade", "--lock-tests", "suite.test.ts").spec.freeze_seq;
       ledger(
         "review-record",
@@ -120,12 +126,17 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
         meta: { freeze_seq: freeze },
       });
       expect(readFileSync(trace, "utf8")).toBe("static\nsuite\n");
+      verifyChain();
+      const { repos: bindings, spec: frozenSpec } = status();
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.8.3");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.8.4");
       expect(readFileSync(configPath)).toEqual(configured);
+      expect(readFileSync(scopePath)).toEqual(scope);
+      expect(status()).toMatchObject({ repos: bindings, spec: frozenSpec });
       expect(receipts()).toContainEqual(old);
+      verifyChain();
       const rejected = close();
       expect(rejected.code).not.toBe(0);
       expect(rejected.err + rejected.out).toContain("forge verify --task upgrade --repo service");
@@ -154,11 +165,13 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
         status: "pass",
         meta: { environment: "worktree", freeze_seq: freeze },
       });
+      expect(newReceipt.meta.stages.map(({ stage }: { stage: string }) => stage)).toEqual(["check", "suite"]);
       expect(newReceipt.meta.policy_sha256).not.toBe(JSON.parse(old.payload_json).meta.policy_sha256);
       expect(receipts()).toContainEqual(old);
       const closed = close();
       expect(closed.code, closed.err + closed.out).toBe(0);
       expect(status().task.status).toBe("CLOSED");
+      verifyChain();
     } finally {
       s.cleanup();
     }

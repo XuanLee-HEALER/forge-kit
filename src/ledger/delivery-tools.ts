@@ -5,7 +5,8 @@ import { verifiedPr } from "./pr";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import type { Ledger } from "./store";
 
-function attached(ledger: Ledger, task: string, repo: string, branch?: string) {
+/** Select a unique attachment on an open task, with optional branch disambiguation. */
+export function attached(ledger: Ledger, task: string, repo: string, branch?: string) {
   const rows = ledger
     .getTaskRepos(task)
     .filter(

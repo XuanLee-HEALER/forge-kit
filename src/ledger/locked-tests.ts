@@ -117,7 +117,7 @@ type ScanOptions = {
   frozen?: Hashes;
   frozenModes?: Hashes;
   frozenBlobs?: Hashes;
-  delivery?: { repo: string; head_sha: string; checkoutDir?: string };
+  delivery?: { repo: string; branch?: string; head_sha: string; checkoutDir?: string; postPush?: boolean };
   closing?: boolean;
   gitlinks?: LockedGitlinks;
   frozenOids?: Hashes;
@@ -226,7 +226,7 @@ export function scanLockedTests(
             (capture && archived ? missingOnDisk : drift).add(key);
         }
       }
-      // Close separately verifies remote reachability and endpoint evidence for each deleted branch.
+      // Close and post-push readiness establish delivery separately for deleted branches.
       const branchRef = "refs/heads/" + attachment.branch;
       const surviving = missingWorktree && runGit(dir, ["rev-parse", "--verify", branchRef]).stdout.trim();
       const delivered = surviving || attachment.head_sha;
@@ -239,11 +239,13 @@ export function scanLockedTests(
         throw new Error(
           "Cannot capture a working-tree snapshot: restore the worktree for " + attachment.branch,
         );
+      const candidate = delivery?.repo === attachment.repo ? delivery : undefined;
+      const postPush = candidate?.postPush && candidate.branch === attachment.branch;
       const archived =
         delivered &&
         existsSync(join(dir, ".git")) &&
         ((frozen && missingWorktree && surviving) ||
-          (closing && runGit(dir, ["show-ref", "--verify", "--quiet", branchRef]).code === 1));
+          ((closing || postPush) && runGit(dir, ["show-ref", "--verify", "--quiet", branchRef]).code === 1));
       const scannedDiskPath = !archived && existsSync(dir) ? realpathSync(dir) : null;
       if (scannedDiskPath) scanCheckout(dir, true);
       if (!frozen) {
@@ -255,8 +257,11 @@ export function scanLockedTests(
           }
         } else attachmentPaths.set(attachment.repo, disk);
       }
-      const candidate = delivery?.repo === attachment.repo ? delivery : undefined;
-      if (candidate?.checkoutDir && realpathSync(candidate.checkoutDir) !== scannedDiskPath) {
+      if (
+        candidate?.checkoutDir &&
+        !(postPush && archived) &&
+        realpathSync(candidate.checkoutDir) !== scannedDiskPath
+      ) {
         scanCheckout(candidate.checkoutDir, false);
       }
       if (!existsSync(join(dir, ".git"))) {

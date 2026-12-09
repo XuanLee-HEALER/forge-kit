@@ -7,6 +7,7 @@ import { isOid, runGit } from "../git/git";
 import { installedInstance } from "../workbench/workflow-config";
 import type { WaiverReceipt } from "./baseline-waivers";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
+import { hasLocalPushCommit, hasPushReceipt, pushBranchHead } from "./push-receipt";
 import type { TaskReader } from "./queries";
 import { checkReadiness, type RequiredEvidenceResult } from "./readiness";
 import { deploymentStages } from "./release-inspection";
@@ -76,9 +77,15 @@ export function closeTask(
               isOid(r.head_sha) &&
               runGit(candidateDir, ["--no-replace-objects", "cat-file", "-e", r.head_sha + "^{commit}"])
                 .code === 0;
+            const observedPush =
+              task.endpoint === "push" &&
+              r.head_sha &&
+              hasPushReceipt(ledger, r, r.head_sha, candidateDir) &&
+              pushBranchHead(candidateDir, r.branch) === null &&
+              hasLocalPushCommit(candidateDir, r.head_sha);
             if (
               r.head_sha &&
-              (observedDeployment || reachableFromRefs(candidateDir, r.head_sha, remoteRefs))
+              (observedPush || observedDeployment || reachableFromRefs(candidateDir, r.head_sha, remoteRefs))
             ) {
               const deliveredCheck = checkReadiness(
                 ledger,

@@ -194,6 +194,23 @@ export function registerEvidenceCommands(ledger: Command) {
       }),
     );
 
+  taskLeaf(
+    ledger,
+    "push-sync",
+    "Verify and record a Git push to origin",
+    "Expected one leading task ID and --repo. See forge ledger push-sync --help.",
+  )
+    .usage("<task_id> --repo <repo> [--branch <branch>] [--ref <remote-ref>]")
+    .option("--repo <repo>")
+    .option("--branch <branch>")
+    .option("--ref <remote-ref>", "Verify a specific origin ref, using refs/heads/ for branch names.")
+    .action((taskId, options) =>
+      withLedger(async (db) => {
+        const { evidenceCommands } = await import("./cli-evidence");
+        evidenceCommands["push-sync"](db, taskId, options);
+      }),
+    );
+
   taskLeaf(ledger, "review-record", "Register an independent review")
     .usage(reviewRecordUsage)
     .option("--repo <repo>")

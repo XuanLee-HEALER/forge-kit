@@ -35,8 +35,13 @@ export function executorFixture(version: "0.4" | "0.5" = "0.4") {
     if (res.code) throw new Error(res.stderr);
     return res.stdout.trim();
   }
-  function cli(bin: string, args: string[], env: Record<string, string | undefined> = {}) {
-    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../../src/bin/cli.ts"), bin, ...args], {
+  function cli(
+    bin: string,
+    args: string[],
+    env: Record<string, string | undefined> = {},
+    argv = [process.execPath, join(import.meta.dir, "../../src/bin/cli.ts")],
+  ) {
+    return Bun.spawnSync([...argv, bin, ...args], {
       cwd: repo,
       env: childEnvironment(root, env),
     });

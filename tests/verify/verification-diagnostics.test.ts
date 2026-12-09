@@ -14,14 +14,13 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { executorFixture } from "../helpers/executor";
+import { verificationEntry, verificationModes } from "../helpers/verification-cli";
 import { redactArguments, redactSecrets } from "../../src/shared/redact";
-import {
-  VerificationLog,
-  verificationLogDirectory,
-  verificationSupervisorSource,
-} from "../../src/verify/verification-log";
+import { verificationSupervisorSource } from "../../src/verify/embedded-scripts";
+import { VerificationLog, verificationLogDirectory } from "../../src/verify/verification-log";
 
 const f = executorFixture("0.5");
+const entry = verificationEntry();
 function freeze() {
   const dir = join(f.root, ".workbench/specs/task");
   mkdirSync(dir, { recursive: true });
@@ -86,70 +85,128 @@ test("Git preparation keeps the tool diagnostic in the failure log after cleanup
   expect(readFileSync(meta.log_path, "utf8")).toContain("Cannot enumerate gitlinks");
 });
 
-for (const scenario of ["drains normally", "same-group timeout", "independent-group timeout"]) {
-  test("an inherited stage pipe " + scenario, async () => {
-    const wb = join(f.root, ".workbench");
-    for (const file of ["models.toml", "ship-policy.yaml"])
-      copyFileSync(join(import.meta.dir, "../../templates", file), join(wb, file));
-    const normal = scenario === "drains normally",
-      detached = scenario === "independent-group timeout";
-    const pidFile = join(f.root, "writer.pid"),
-      release = join(f.root, "release-writer");
-    const writer = normal
-      ? 'await Bun.sleep(120);console.log("late output")'
-      : 'const end=Date.now()+10000;while(Date.now()<end&&!require("fs").existsSync(' +
-        JSON.stringify(release) +
-        "))await Bun.sleep(25)";
-    const code =
-      'console.log("stage finished");const p=require("child_process").spawn(process.execPath,["-e",' +
-      JSON.stringify(writer) +
-      "],{detached:" +
-      detached +
-      ',stdio:"inherit"});require("fs").writeFileSync(' +
-      JSON.stringify(pidFile) +
-      ",String(p.pid));p.unref();process.exit(0)";
-    writeFileSync(
-      join(wb, "workbench.yaml"),
-      stringify({
+const sha256 = (data: string | Buffer) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+
+for (const mode of verificationModes) {
+  for (const scenario of ["drains normally", "same-group timeout", "independent-group timeout"]) {
+    test(`${mode}: an inherited stage pipe ${scenario}`, async () => {
+      const cli = entry(mode, f.root);
+      const wb = join(f.root, ".workbench");
+      for (const file of ["models.toml", "ship-policy.yaml"])
+        copyFileSync(join(import.meta.dir, "../../templates", file), join(wb, file));
+      const normal = scenario === "drains normally";
+      const detached = scenario === "independent-group timeout";
+      const pidFile = join(f.root, "writer.pid");
+      const release = join(f.root, "release-writer");
+      const trace = join(f.root, "stage-order");
+      const token = "fixture-token-4276";
+      const writer = normal
+        ? 'await Bun.sleep(120);console.log("late output")'
+        : `const end=Date.now()+10000;
+           while(Date.now()<end&&!require("fs").existsSync(${JSON.stringify(release)}))await Bun.sleep(25)`;
+      const code = `
+        const {appendFileSync,writeSync,writeFileSync}=require("node:fs");
+        appendFileSync(${JSON.stringify(trace)}, "probe\\n");
+        if (${!normal}) {
+          writeSync(1,"检查 API_TO");
+          await Bun.sleep(75);
+          writeSync(1,${JSON.stringify("KEN=" + token.slice(0, 9))});
+          await Bun.sleep(75);
+          writeSync(1,${JSON.stringify(token.slice(9) + " ordinary bytes\r\n")});
+        }
+        console.log("stage finished");
+        const p=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(writer)}],
+          {detached:${detached},stdio:"inherit"});
+        writeFileSync(${JSON.stringify(pidFile)},String(p.pid));
+        p.unref();
+        process.exit(0);
+      `;
+      const config = {
         repos: ["service"],
         extensions: {
-          verification: { stages: ["probe"], timeout_ms: normal ? 3000 : 600 },
-          stages: { probe: { action: "run" } },
-          actions: { run: { purpose: "verify", cwd: ".", argv: [process.execPath, "-e", code] } },
+          verification: { stages: ["before", "probe"], timeout_ms: normal ? 3000 : 900 },
+          stages: { before: { action: "prepare" }, probe: { action: "run" } },
+          actions: {
+            prepare: {
+              purpose: "verify",
+              cwd: ".",
+              argv: [
+                process.execPath,
+                "-e",
+                `require("node:fs").appendFileSync(${JSON.stringify(trace)}, "before\\n");console.log("ready")`,
+              ],
+            },
+            run: { purpose: "verify", cwd: ".", argv: [process.execPath, "-e", code] },
+          },
         },
-      }),
-    );
-    freeze();
-    const running = () => {
-      const id = readFileSync(pidFile, "utf8");
-      const ps = spawnSync("/bin/ps", ["-o", "stat=", "-p", id], { encoding: "utf8" });
-      return ps.status === 0 && !ps.stdout.trim().startsWith("Z");
-    };
-    try {
-      const start = Date.now(),
-        r = f.cli("verify", []);
-      expect(Date.now() - start).toBeLessThan(6000);
-      expect(r.exitCode, r.stderr.toString() + r.stdout.toString()).toBe(normal ? 0 : 1);
-      const stage = f.evidence().at(-1).meta.stages[0];
-      if (normal) {
-        expect(stage.output_sha256).toBe(
-          new Bun.CryptoHasher("sha256").update("stage finished\nlate output\n").digest("hex"),
-        );
-      } else {
-        expect(stage.output_excerpt).toMatch(/output drain timed out/i);
-        expect(readFileSync(stage.log_path, "utf8")).toContain("stage finished");
+      };
+      const configPath = join(wb, "workbench.yaml");
+      writeFileSync(configPath, stringify(config));
+      freeze();
+      const running = () => {
+        const id = readFileSync(pidFile, "utf8");
+        const ps = spawnSync("/bin/ps", ["-o", "stat=", "-p", id], { encoding: "utf8" });
+        return ps.status === 0 && !ps.stdout.trim().startsWith("Z");
+      };
+      const verify = () => f.cli("verify", ["--mode", "all"], {}, cli.argv);
+      try {
+        const start = Date.now();
+        const r = verify();
+        expect(Date.now() - start).toBeLessThan(6000);
+        expect(r.exitCode, r.stderr.toString() + r.stdout.toString()).toBe(normal ? 0 : 1);
+        expect(readFileSync(trace, "utf8")).toBe("before\nprobe\n");
+        const result = JSON.parse(r.stdout.toString());
+        expect(result).toMatchObject({ ok: normal, head: f.head });
+        const event = f.ledger
+          .getTaskEvents("task")
+          .filter((e) => e.event_type === "EVIDENCE_CAPTURED")
+          .at(-1)!;
+        const evidence = JSON.parse(event.payload_json);
+        expect(event.sha).toBe(f.head);
+        expect(evidence).toMatchObject({ kind: "verify", source: "tool", status: normal ? "pass" : "fail" });
+        expect(evidence.meta.stages.map(({ stage }: { stage: string }) => stage)).toEqual([
+          "before",
+          "probe",
+        ]);
+        expect(evidence.meta.stages[0]).toMatchObject({ exit_code: 0, output_sha256: sha256("ready\n") });
+        const stage = evidence.meta.stages[1];
+        if (normal) {
+          expect(stage).toMatchObject({
+            exit_code: 0,
+            output_sha256: sha256("stage finished\nlate output\n"),
+          });
+        } else {
+          expect(stage.exit_code).not.toBe(0);
+          expect(stage.output_excerpt).toMatch(/output drain timed out/i);
+          const log = readFileSync(stage.log_path);
+          expect(log.toString()).toContain("检查 API_TOKEN=*** ordinary bytes\r\nstage finished\n");
+          expect(stage.output_sha256).toBe(sha256(log));
+          for (const text of [log.toString(), event.payload_json, r.stdout.toString(), r.stderr.toString()]) {
+            expect(text).not.toContain(token.slice(0, 9));
+            expect(text).not.toContain(token.slice(9));
+          }
+        }
+        expect(running()).toBe(detached);
+      } finally {
+        // Release the independent fixture by its own marker, never a stale PID.
+        writeFileSync(release, "");
+        if (existsSync(pidFile)) {
+          const end = Date.now() + 1500;
+          while (running() && Date.now() < end) await Bun.sleep(25);
+          expect(running()).toBe(false);
+        }
+        cli.check();
       }
-      expect(running()).toBe(detached);
-    } finally {
-      // Release the independent fixture by its own marker, never a stale PID.
-      writeFileSync(release, "");
-      if (existsSync(pidFile)) {
-        const end = Date.now() + 1500;
-        while (running() && Date.now() < end) await Bun.sleep(25);
-        expect(running()).toBe(false);
+      if (!normal) {
+        config.extensions.actions.run.argv[2] = 'console.log("recovered")';
+        writeFileSync(configPath, stringify(config));
+        const recovered = verify();
+        expect(recovered.exitCode, recovered.stderr.toString() + recovered.stdout.toString()).toBe(0);
+        expect(f.evidence().at(-1)).toMatchObject({ status: "pass" });
+        cli.check();
       }
-    }
-  }, 20_000);
+    }, 20_000);
+  }
 }
 
 test("rotation preserves a live writer and expires its abandoned log after a crash", async () => {
@@ -218,7 +275,7 @@ test("a rejected write to the log terminates the active verification child", () 
     JSON.stringify(marker) +
     ',String(process.pid));fs.writeSync(1,"data".repeat(8192));await Bun.sleep(10000)';
   try {
-    const r = spawnSync(process.execPath, ["-e", verificationSupervisorSource], {
+    const r = spawnSync(process.execPath, ["-e", verificationSupervisorSource()], {
       input: JSON.stringify({
         argv: [process.execPath, "-e", code],
         cwd: f.root,

@@ -90,8 +90,8 @@ export function leaf(parent: Command, name: string, description: string, excessM
 }
 
 /** Keep the leading task ID separate from flags consumed by the action. */
-export function taskLeaf(ledger: Command, name: string, description: string) {
-  return preserveLeadingOperands(leaf(ledger, name + " [task_id]", description), 1);
+export function taskLeaf(ledger: Command, name: string, description: string, excessMessage?: string) {
+  return preserveLeadingOperands(leaf(ledger, name + " [task_id]", description, excessMessage), 1);
 }
 
 /** Validate the release ID and its required state before reporting argument errors. */

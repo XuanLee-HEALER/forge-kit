@@ -6,6 +6,7 @@ import {
   type FullVerificationMeta,
 } from "../verify/verification-receipt";
 import { waivedStageTargetedReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
+import { hasLocalPushCommit, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "./types";
 
@@ -28,6 +29,10 @@ type Payload = {
     target_oid?: string;
     pr_url?: string;
     delivery_endpoint?: string;
+    remote?: unknown;
+    remote_ref?: unknown;
+    remote_oid?: unknown;
+    pushed_head?: unknown;
   };
 };
 export type BranchEvidence = {
@@ -138,11 +143,32 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
 
 /** Apply delivery receipts only when their endpoint, candidate, branch, and stage evidence qualify. */
 function recordEndpoint(
-  { task, attachments, rolloutStages, currentWorkflow, config, params, floors }: Context,
+  {
+    task,
+    attachments,
+    rolloutStages,
+    acceptsPushReceipt,
+    currentWorkflow,
+    config,
+    params,
+    floors,
+    ledger,
+  }: Context,
   p: Payload,
   ev: ReceiptEvent,
   evidence: BranchEvidence,
 ) {
+  if (
+    params.checkEndpoint &&
+    acceptsPushReceipt &&
+    p.kind === "push" &&
+    attachments.length === 1 &&
+    matchesPushReceipt(ledger.workbenchRoot, ev, p, params.repo, attachments[0].branch, params.head_sha) &&
+    hasLocalPushCommit(params.checkoutDir ?? resolve(ledger.workbenchRoot, params.repo), params.head_sha)
+  ) {
+    evidence.endpoint = "pass";
+    return;
+  }
   if (
     (task.endpoint === "pr" &&
       p.kind === "pr" &&
