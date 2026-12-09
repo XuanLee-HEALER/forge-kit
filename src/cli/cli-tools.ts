@@ -8,6 +8,10 @@ import {
 } from "./cli-options";
 import type { VerifyOptions } from "../verify/wb-verify";
 
+/**
+ * Register verification options and preserve the explicit command after the first separator verbatim.
+ * Load the verifier during execution and derive the exit status from its result.
+ */
 function registerVerifyCommand(program: Command) {
   const verify = program
     .command("verify")
@@ -52,6 +56,10 @@ function printResult(result: { ok: boolean }) {
   process.exitCode = result.ok ? 0 : 1;
 }
 
+/**
+ * Register evaluation and execution against a supplied approval envelope.
+ * Check the current workbench before running the action or reporting legacy parse errors.
+ */
 function registerShipCommands(program: Command) {
   const ship = program
     .command("ship")
@@ -86,6 +94,10 @@ function registerShipCommands(program: Command) {
   });
 }
 
+/**
+ * Register status inspection and branch or worktree cleanup. Cleanup applies only with the
+ * explicit apply option, and command actions resolve the workbench before loading Git logic.
+ */
 function registerGitCommands(program: Command) {
   const git = program
     .command("git")
@@ -152,6 +164,10 @@ function registerGitCommands(program: Command) {
   }
 }
 
+/**
+ * Check migration state, then evaluate in the internal child or supervise that child with a deadline.
+ * Emit a PreToolUse denial on migration, evaluation or child failure.
+ */
 async function runGuard(evaluate: boolean) {
   const { emitPreToolUseDeny } = await import("../hooks/hook-io");
   try {
@@ -180,6 +196,10 @@ async function runGuard(evaluate: boolean) {
   else process.stdout.write(child.stdout);
 }
 
+/**
+ * Attach verification, delivery, Git, credential and hook commands. Handler modules load
+ * when their actions run so help and command registration need no workbench access.
+ */
 export function registerToolCommands(program: Command) {
   registerVerifyCommand(program);
   registerShipCommands(program);

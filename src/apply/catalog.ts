@@ -56,6 +56,11 @@ export function hasRepositoryMarker(dir: string, includeLinks = false): boolean 
 }
 
 type ApplyPath = { path: string; stat?: Stats; excluded?: true; inaccessible?: true; symbolicLink?: true };
+/**
+ * Walk a repository-relative path from the canonical root, enforcing nested repository boundaries.
+ * Scan mode may return an excluded, inaccessible or unfollowed link result without stats.
+ * Escaping paths, boundary crossings and unsafe or excessive link traversal throw.
+ */
 export function inspectApplyPath(
   root: string,
   path: string,
@@ -284,6 +289,11 @@ function registeredRepos(root: string, repos: ApplyRepo[], warnings: string[]): 
   return [...selected].sort(byPath);
 }
 
+/**
+ * Discover eligible checkouts and nested repository boundaries under a local directory.
+ * Return discovered and registered repositories with warnings for unavailable candidates.
+ * Failure to resolve or enumerate the input directory propagates.
+ */
 export function loadApplyCatalog(input: string): ApplyCatalog {
   const root = realpathSync(input);
   const warnings: string[] = [];

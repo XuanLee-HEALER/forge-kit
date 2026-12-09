@@ -34,6 +34,11 @@ export function verificationPolicy(
   return calculateVerificationPolicy(root, repo, head, config, environment, checkout);
 }
 
+/**
+ * Hash the ordered verification stages, environment, bound inputs, executables and parser policies.
+ * Pin project files to the selected commit and hash instance files from disk. Reject missing or
+ * out-of-bound inputs and, when requested, populate stage parser bindings.
+ */
 function calculateVerificationPolicy(
   root: string,
   repo: string,

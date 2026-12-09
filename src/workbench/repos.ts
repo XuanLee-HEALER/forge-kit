@@ -68,6 +68,10 @@ function detectRepoCommands(repoDir: string): {
   return { stack, commands: [...new Set(commands)], workflowCount };
 }
 
+/**
+ * Append a repository under the config write lock and verify it by rereading the replaced YAML.
+ * Return false if already listed, and propagate parse, publish or readback errors.
+ */
 function updateReposInWorkbenchYaml(yamlPath: string, repoName: string): boolean {
   return withConfigWriteLock(yamlPath, () => {
     const raw = readFileSync(yamlPath, "utf8");
@@ -100,6 +104,11 @@ function updateReposInWorkbenchYaml(yamlPath: string, repoName: string): boolean
   });
 }
 
+/**
+ * Register a primary checkout at the workbench root or one level below it. Return the
+ * repository name, card path and whether the configuration gained a new entry.
+ * Create the card if missing, replace it only with force, and throw on invalid paths or writes.
+ */
 export function addRepo(opts: { repoPath: string; workbenchDir?: string; force?: boolean }): {
   repoName: string;
   cardPath: string;

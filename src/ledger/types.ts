@@ -108,6 +108,7 @@ export interface TaskSpecState {
   evidence_floor_seq: { lint: number; test: number; review: number; fat: number };
 }
 
+/** Hash UTF-8 text to a lowercase SHA-256 digest using the ledger’s existing string API. */
 export function sha256String(input: string): string {
   return sha256Hex(input);
 }
@@ -288,6 +289,10 @@ export function canonicalJson(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
 }
 
+/**
+ * Hash the ordered JSON array of event fields, including the prior hash and exact payload JSON text.
+ * Normalize absent optional fields to null to preserve the ledger chain format.
+ */
 export function computeEntryHash(fields: {
   prev_hash: string;
   task_id: string;
@@ -302,7 +307,6 @@ export function computeEntryHash(fields: {
   sha: string | null;
   payload_json: string;
 }): string {
-  // Length-prefixed canonical framing prevents field-delimiter collision attacks.
   const preimage = JSON.stringify([
     fields.prev_hash,
     fields.task_id,

@@ -20,14 +20,19 @@ type DoctorApi = typeof import("../workbench/doctor");
 type InstallApi = typeof import("../workbench/install");
 type ReposApi = typeof import("../workbench/repos");
 
+/** Install a release into a target directory through the synchronous library entry point. */
 export const initWorkbench: InstallApi["initWorkbench"] = (...args) =>
   (require("../workbench/install") as InstallApi).initWorkbench(...args);
+/** Refresh an existing installation and return its resulting lock and preserved paths. */
 export const syncWorkbench: InstallApi["syncWorkbench"] = (...args) =>
   (require("../workbench/install") as InstallApi).syncWorkbench(...args);
+/** Inspect an installation and return its health, issues and extension hints. */
 export const doctorWorkbench: DoctorApi["doctorWorkbench"] = (...args) =>
   (require("../workbench/doctor") as DoctorApi).doctorWorkbench(...args);
+/** Report configured and trusted hook counts, including whether the trust check could run. */
 export const checkCodexHooksTrust: DoctorApi["checkCodexHooksTrust"] = (...args) =>
   (require("../workbench/doctor") as DoctorApi).checkCodexHooksTrust(...args);
+/** Register a local primary checkout and return its repository card and registration status. */
 export const addRepo: ReposApi["addRepo"] = (...args) =>
   (require("../workbench/repos") as ReposApi).addRepo(...args);
 

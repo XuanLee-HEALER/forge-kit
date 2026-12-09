@@ -8,6 +8,11 @@ import type { VerificationStageResult } from "./verification-receipt";
 
 const officialLogName = /^verify-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.log$/;
 
+/**
+ * Recompute a stage’s failure fingerprint from its witnessed log in the task’s verification directory.
+ * Bind the bounded read to the inspected file and require unchanged metadata, path and digest.
+ * Return undefined when the evidence is missing, invalid, unreadable or disagrees with the stage.
+ */
 export function recordedFailureFingerprint(
   root: string,
   task: string,
@@ -43,8 +48,10 @@ export function recordedFailureFingerprint(
     const before = lstatSync(file, { bigint: true });
     if (!before.isFile() || before.size > maxFingerprintBytes) return;
     return withBoundRegularFile(file, before, (fd, opened) => {
+      /** Compare observed size and nanosecond change times before trusting the digest check. */
       const sameContents = (after: typeof before) =>
         before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+      /** Require the same regular file identity as well as unchanged content metadata. */
       const unchanged = (after: typeof before) =>
         after.isFile() && before.dev === after.dev && before.ino === after.ino && sameContents(after);
       if (!sameContents(opened)) return;

@@ -49,6 +49,10 @@ function readLease(path: string): Lease {
   return { ...(owner.token && { owner: owner as Owner }), contender };
 }
 
+/**
+ * Publish a newline-terminated scheduling record by atomic replacement. Write and rename
+ * errors propagate to the surrounding lease or slot operation.
+ */
 function write(path: string, value: object) {
   atomicWriteFile(path, JSON.stringify(value) + "\n");
 }
@@ -83,6 +87,10 @@ export class VerificationSchedule {
   private slot?: string;
   private held = false;
 
+  /**
+   * Prepare the repository-scoped lease and its process identity before acquisition.
+   * Throw if the process identity needed to recognize the lease owner is unavailable.
+   */
   constructor(
     private readonly ledger: Ledger,
     private readonly snap: ReturnType<typeof executionSnapshot>,

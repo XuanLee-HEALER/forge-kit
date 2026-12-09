@@ -217,6 +217,10 @@ export function printGitFacts(facts: { repos: RepoGitFact[] }): void {
   }
 }
 
+/**
+ * Collect branch destinations from recorded runbooks and branches or worktrees from active tasks.
+ * A missing ledger yields empty sets. Errors from an existing ledger propagate to the sweep.
+ */
 function loadProtectedOpenTaskRefs(workbenchRoot: string): {
   branches: Set<string>;
   worktrees: Set<string>;

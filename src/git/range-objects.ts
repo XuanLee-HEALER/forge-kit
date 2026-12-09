@@ -26,6 +26,7 @@ const stableDiffOptions = [
 type Failure = "budget" | "objects" | "range";
 // biome-ignore lint/suspicious/noShadowRestrictedNames: Preserve the exported proof error's constructor name.
 export class RangeError extends Error {
+  /** Classify a proof failure so callers can distinguish budget, object availability and range drift. */
   constructor(
     readonly kind: Failure,
     message: string,
@@ -157,11 +158,13 @@ export class ObjectReader {
   private temporaryCommits = new Map<string, string>();
   private explicitMergeBase = true;
 
+  /** Bind all object reads and cached proof data to one directory and a shared absolute deadline. */
   constructor(
     private dir: string,
     private deadline: number,
   ) {}
 
+  /** Throw a budget error once the proof deadline is reached, including during search between Git calls. */
   checkBudget() {
     checkBudget(this.deadline);
   }

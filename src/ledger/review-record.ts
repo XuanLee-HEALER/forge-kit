@@ -61,6 +61,10 @@ function pinnedCommit(dir: string, sha: string) {
   return oid;
 }
 
+/**
+ * Hash the original bytes of a nonblank regular report. Open without blocking on special files,
+ * reject nonregular or blank input, and close the descriptor on success or failure.
+ */
 function readReport(file: string) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
   try {

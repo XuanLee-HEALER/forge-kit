@@ -143,6 +143,7 @@ export function reconcileSpan(
     return [{ ...span, usage: budget }];
   }
   const missing = (key: TokenField) => assigned.filter((entry) => entry.usage[key] === null);
+  /** Accept an inferred request counter only if its rederived breakdown remains consistent. */
   const fill = (request: RolloutIncrement, key: TokenField, value: number) => {
     const usage = rederive({ ...request.usage, [key]: value });
     if (consistent(usage)) request.usage = usage;

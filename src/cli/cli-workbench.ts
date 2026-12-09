@@ -10,6 +10,10 @@ import {
 const instanceUsage =
   "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract";
 
+/**
+ * Return resolved instance items in CLI listing order, omitting review settings when absent.
+ * Configuration errors propagate to the command action.
+ */
 async function instanceItems(root: string) {
   const { resolveInstance } = await import("../workbench/instance");
   const c = resolveInstance(root);
@@ -29,6 +33,10 @@ async function rejectInstanceOperation() {
   throw new Error(instanceUsage);
 }
 
+/**
+ * Register instance inspection and stage execution. The contract command works without
+ * a workbench, while effective settings and stage actions require a resolved instance.
+ */
 function registerInstanceCommands(program: Command) {
   const instance = program
     .command("instance")
@@ -109,6 +117,10 @@ function registerInstanceCommands(program: Command) {
   }
 }
 
+/**
+ * Register workbench installation, repository registration, diagnostics and instance commands.
+ * Defer installation and inspection modules until their actions execute.
+ */
 export function registerWorkbenchCommands(program: Command) {
   const init = program
     .command("init <dir>")

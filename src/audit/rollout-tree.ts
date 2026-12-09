@@ -5,6 +5,7 @@ export function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[
   const aliases = new Map<string, Set<string>>();
   const children = new Map<string, Set<string>>();
   const parents = new Map<string, Set<string>>();
+  /** Collect distinct relationships while retaining every candidate for ambiguous aliases and parents. */
   function add(map: Map<string, Set<string>>, key: string, value: string) {
     const values = map.get(key) ?? new Set<string>();
     values.add(value);

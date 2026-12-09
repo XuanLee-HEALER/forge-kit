@@ -29,15 +29,25 @@ function truncateLocalRules(body: string): string {
   return bytes.subarray(0, end).toString("utf8").trimEnd() + TRUNCATION_NOTICE;
 }
 
+/**
+ * Return the labeled, truncated local rules for PostCompact context. Resolve beneath the
+ * workbench and verify the opened regular file still matches the inspected identity and path.
+ * Missing, empty, unsafe or unreadable rules yield an empty string.
+ */
 function readLocalRules(workbenchRoot: string): string {
   try {
     const path = realpathWithin(resolve(workbenchRoot), join(workbenchRoot, "AGENTS.local.md"), {
       includeRoot: false,
     });
     if (!path) return "";
-    const before = lstatSync(path);
+    const stat = lstatSync(path);
+    // Use exact identifiers on filesystems whose inode or device number exceeds Number precision.
+    const before =
+      Number.isSafeInteger(stat.ino) && Number.isSafeInteger(stat.dev)
+        ? stat
+        : lstatSync(path, { bigint: true });
     if (!before.isFile()) return "";
-    return withBoundRegularFile(path, before, (fd) => {
+    return withBoundRegularFile<string, number | bigint>(path, before, (fd) => {
       if (realpathSync(path) !== path) return "";
       const body = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd)).trim();
       return body ? `[Workbench Local Rules (AGENTS.local.md)]\n${truncateLocalRules(body)}` : "";

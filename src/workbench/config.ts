@@ -112,6 +112,11 @@ const DEFAULT_GUARD: GuardConfig = {
   block_ledger_direct_edits: true,
 };
 
+/**
+ * Find the nearest marked workbench from the requested directory, or return the resolved start
+ * when no marker is found. Implicit searches can use the environment override or installed
+ * entry fallback. An explicit target must exist as a directory.
+ */
 export function findWorkbenchRoot(startDir?: string, explicitTarget = false): string {
   const explicit = process.env.FORGE_WORKBENCH_ROOT;
   if (!explicitTarget && explicit && existsSync(explicit)) {
@@ -490,6 +495,10 @@ export function shipGlob(input: unknown): string {
   return input.trim().startsWith("./") ? "./" + glob : glob;
 }
 
+/**
+ * Validate the installed fast-track YAML and return normalized path rules with the SHA-256
+ * of the source bytes. Missing, invalid or unsafe policy files throw.
+ */
 export function loadShipPolicy(root: string) {
   const bytes = readFileSync(join(root, ".workbench/ship-policy.yaml"));
   const doc = parseStrictYaml(bytes.toString("utf8"), { uniqueKeys: true }) as {

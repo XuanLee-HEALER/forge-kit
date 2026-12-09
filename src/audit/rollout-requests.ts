@@ -85,6 +85,7 @@ export function counterSource(sample: Sample) {
 /** Match native and event observations in order and map capture positions to the deduplicated requests. */
 export function alignRequests(samples: Sample[], note: Note) {
   const byId = new Map<string, Sample | null>();
+  /** Keep response and request identifiers in separate namespaces when matching mirrors. */
   const requestKeys = (sample: Sample) => [
     sample.responseId && "response:" + sample.responseId,
     sample.requestId && "request:" + sample.requestId,
@@ -94,6 +95,7 @@ export function alignRequests(samples: Sample[], note: Note) {
     for (const key of requestKeys(sample)) if (key) byId.set(key, byId.has(key) ? null : sample);
   }
   const peers = new Map<Sample, Sample>();
+  /** Record a bidirectional mirror match and warn when the two observations disagree on shared counters. */
   function pair(a: Sample, b: Sample) {
     peers.set(a, b);
     peers.set(b, a);
@@ -184,6 +186,7 @@ export function alignRequests(samples: Sample[], note: Note) {
   /** Index unique cumulative fingerprints, marking duplicate fingerprints as ambiguous. */
   function byTotals(source: Sample[]) {
     const byTotal = new Map<string, Sample | null>();
+    /** Fingerprint a cumulative observation with an optional turn to distinguish repeated totals. */
     const key = (sample: Sample, turn: string | null) =>
       JSON.stringify([...coreFields.map((field) => sample.total![field]), turn]);
     for (const sample of source) {

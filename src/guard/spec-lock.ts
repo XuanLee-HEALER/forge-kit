@@ -9,6 +9,11 @@ import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
 import { relativePathWithin } from "../shared/fs-safe";
+
+/**
+ * Return the first frozen specification or test lock denial for the hook’s write targets.
+ * Return null when no active lock applies. Ledger and path-check errors propagate.
+ */
 export function checkSpecAndTestLocks(
   workbenchRoot: string,
   input: CodexHookInput,
@@ -99,6 +104,11 @@ export function checkSpecAndTestLocks(
       return b;
     };
 
+    /**
+     * Translate a canonical write target to a checkout-relative test path for this lock.
+     * Use the workbench for unattached tasks and match unbound worktrees by branch.
+     * Return null when the target is outside the applicable checkout.
+     */
     const resolveRelWithinLock = (lock: ResolvedLock, absTarget: string): string | null => {
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
         const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");

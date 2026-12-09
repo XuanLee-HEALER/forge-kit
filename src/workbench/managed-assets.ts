@@ -52,6 +52,10 @@ function managedPath(root: string, path: string) {
   // Inspect the leaf itself so ownership checks never follow a symlink.
   return join(localPath(root, dirname(path)), basename(path));
 }
+/**
+ * Describe a managed leaf for drift checks, using null for absence, the literal link
+ * target for a symlink, a directory marker for other nonfiles or a SHA-256 for a regular file.
+ */
 function state(path: string) {
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st) return null;
@@ -100,6 +104,11 @@ export function missingLockRecovery(root: string, path: string): string {
   return "Missing " + path + ". " + recovery;
 }
 
+/**
+ * Validate the current install lock or the staged lock needed to resume an interrupted migration.
+ * Inspect the pending journal explicitly once the caller holds the write lock. Invalid metadata
+ * or a missing lock required for sync throws.
+ */
 export function checkInstallSource(root: string, command: "init" | "sync", inspectPending = false) {
   const path = localPath(root, ".workbench/kit-lock.json");
   const current = existsSync(path) ? readRequired(path) : undefined;
@@ -127,6 +136,10 @@ export function checkInstallSource(root: string, command: "init" | "sync", inspe
   assertSupportedLock(JSON.parse(pending.toString()));
 }
 
+/**
+ * Return staged bytes only when the source exists and matches the recorded digest.
+ * Identify the affected destination in missing or damaged staging errors.
+ */
 function stagedBytes(src: string, dest: string, digest: string | null) {
   if (!existsSync(src))
     throw new Error(

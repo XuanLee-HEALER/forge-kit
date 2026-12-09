@@ -55,8 +55,10 @@ type AtomicWriteOptions = { mode?: number; temporaryPath?: string; fsync?: boole
 /**
  * Publish UTF-8 text or raw bytes by renaming a new file within the target directory.
  * Callers validate the destination and supply a trusted parent directory. The mode
- * defaults to 0600 and is subject to umask. On failure, remove the temporary file
- * created by this call and propagate the publication error.
+ * defaults to 0600 and is subject to umask. By default no fsync is issued. With
+ * fsync enabled, sync only the temporary file before rename. The parent directory
+ * receives no sync in either case. On failure, remove the temporary file created
+ * by this call and propagate the publication error.
  */
 export function atomicWriteFile(
   path: string,

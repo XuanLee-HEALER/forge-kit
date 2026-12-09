@@ -35,6 +35,10 @@ export class VerificationRun {
   temporary?: string;
   schedule?: VerificationSchedule;
 
+  /**
+   * Bind the run to an execution snapshot and start time. Logs, temporary files and the lease
+   * are acquired only as the run progresses.
+   */
   constructor(
     readonly root: string,
     readonly ledger: Ledger,

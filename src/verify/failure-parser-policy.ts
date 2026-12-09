@@ -23,6 +23,11 @@ function gitBytes(dir: string, args: string[]) {
   return result.stdout;
 }
 
+/**
+ * Bind a configured parse action to host files and repository blobs at the selected commit.
+ * Return hashable policy data and an execution resolver that checks those pins again.
+ * Invalid parser setup, missing inputs or incompatible executable modes throw.
+ */
 export function failureParserPolicy(
   root: string,
   repo: string,
@@ -95,6 +100,10 @@ export function failureParserPolicy(
   });
   return {
     policy: [id, action, executable ?? null, hostBindings, checkoutBindings],
+    /**
+     * Resolve argv and cwd after checking checkout HEAD, file contents, modes and executable paths.
+     * Throw if the current checkout or host no longer matches the parser policy.
+     */
     execution(executionDir: string) {
       executionDir = realpathSync(executionDir);
       if (gitBytes(executionDir, ["rev-parse", "--verify", "HEAD"]).toString().trim() !== head)

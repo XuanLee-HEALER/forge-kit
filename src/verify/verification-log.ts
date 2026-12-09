@@ -156,6 +156,11 @@ export class VerificationLog {
     }
   }
 
+  /**
+   * Finalize the output digest, publish failed or requested successful logs and close the journal.
+   * Include a failure fingerprint only for witnessed output within the parser’s byte limit.
+   * Read or publication errors propagate to the caller.
+   */
   finish(
     failed: boolean,
     keepSuccess = false,

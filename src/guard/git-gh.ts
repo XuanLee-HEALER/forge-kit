@@ -169,6 +169,10 @@ function checkDeferredTag(
   return failure ?? "物理保险丝：标签的有效 origin 地址与批准不一致，请重新建单并批准。";
 }
 
+/**
+ * Match the checkout’s Git common directory to a registered repository. If discovery yields
+ * no metadata, fall back to containment under a registered path. Return null without a match.
+ */
 function repoForPush(root: string, dir: string, repos: Set<string>) {
   const common = getCanonicalGitCommonDir(dir);
   if (common) {

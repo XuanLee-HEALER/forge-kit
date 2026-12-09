@@ -32,6 +32,11 @@ export const childPath = (dir: string, name: string) => (dir === "." ? name : di
 export const pathIsIn = (parent: string, path: string) =>
   parent === "." || parent === path || path.startsWith(parent + "/");
 
+/**
+ * Read a canonical repository-relative manifest as UTF-8 text. The scan must find a
+ * readable regular file, and the open descriptor must match its device and inode.
+ * Missing or unsafe paths, read failures and files exceeding the byte limit throw.
+ */
 export function readApplyManifest(repo: Pick<ApplyRepo, "dir" | "boundaries">, path: string) {
   const present = inspectScanPath(repo, path);
   if (!present.stat?.isFile() || !(present.stat.mode & 0o444) || present.stat.size > maxManifestBytes)

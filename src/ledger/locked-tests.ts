@@ -125,6 +125,10 @@ type ScanOptions = {
   amendedSnapshot?: boolean;
 };
 
+/**
+ * Capture or compare locked test hashes, modes and Git object identities across task attachments.
+ * Return sorted drift paths alongside the snapshot. Enumeration and Git inspection failures throw.
+ */
 export function scanLockedTests(
   ledger: LedgerReader,
   task: string,
@@ -157,6 +161,10 @@ export function scanLockedTests(
       const byRepository = new Map<string, string[]>();
       const matches = (path: string) => globs.some((glob) => matchesGlob(path, glob));
       const missingOnDisk = new Set<string>();
+      /**
+       * Compare matching on-disk tests with the lock, collecting hashes and Git roots only for the
+       * primary capture. A delivery checkout can expose drift without replacing captured values.
+       */
       function scanCheckout(root: string, capture: boolean) {
         const seen = new Set<string>();
         // Follow tracked paths and literal locks even inside otherwise pruned dependencies.
@@ -173,6 +181,10 @@ export function scanLockedTests(
           const parts = rel.replace(/^\.\//, "").split("/");
           for (let i = 1; i <= parts.length; i++) inspect.add(parts.slice(0, i).join("/"));
         }
+        /**
+         * Recurse through scan-eligible entries, retaining tracked or literal test paths inside pruned
+         * dependencies. Only regular files can contribute captured hashes.
+         */
         function visit(parent: string, gitRoot: string, pruned = false) {
           for (const entry of readdirSync(join(root, parent), { withFileTypes: true })) {
             const path = parent ? parent + "/" + entry.name : entry.name;

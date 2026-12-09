@@ -1,6 +1,10 @@
 import { existsSync, realpathSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+/**
+ * Find the canonical release directory using a valid environment override, the current source
+ * or bundle location, then the installed lock. Throw if the release source cannot be located.
+ */
 export function findKitRoot(): string {
   const fromEnv = process.env.FORGE_KIT_ROOT;
   if (fromEnv && existsSync(join(fromEnv, "kit.toml"))) {

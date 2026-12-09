@@ -4,6 +4,10 @@ import { isAbsolute, join } from "node:path";
 
 const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
+/**
+ * Stream a regular file into SHA-256, optionally copying the same bytes to a caller-owned
+ * descriptor. Reject a symlink or nonregular source and propagate read or write failures.
+ */
 function digestFile(path: string, destination?: number) {
   const source = openSync(path, fileFlags);
   try {

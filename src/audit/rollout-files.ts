@@ -91,6 +91,7 @@ function recordsIn(
   let invalid = 0;
   let encrypted = 0;
   const decode = new TextDecoder("utf-8", { fatal: true });
+  /** Mark a discontinuity so consumers can break a cumulative counter sequence at a malformed record. */
   const gap = () => visit({ type: "rollout_gap", ts: null, ordinal: null, payload: {} });
   /** Dispatch one complete line, recording malformed gaps and counting encrypted records. */
   function line(bytes: Buffer) {
@@ -244,6 +245,7 @@ export function indexRollouts(note: Note) {
 
 /** Prefer the most complete copy and merge additional record occurrences without reusing an ordinal. */
 export function mergedRecords(files: SessionFile[], note: Note, onEncrypted: (count: number) => void) {
+  /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
   const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
   const copies = files
     .map((file) => {

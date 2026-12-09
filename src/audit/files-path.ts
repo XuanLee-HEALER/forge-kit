@@ -83,6 +83,11 @@ export function auditFile(path: string, privateMode: boolean | "read" = true) {
   return entry;
 }
 
+/**
+ * Read an archive file at a caller-validated path as strict UTF-8, or return null for a missing entry.
+ * Require a singly linked regular file with mode 0600 or 0400 and bind the open descriptor
+ * to the inspected identity. Unsafe attributes, identity changes, invalid UTF-8 and I/O errors throw.
+ */
 export function readPrivateFile(path: string): string | null {
   const entry = auditFile(path, "read");
   if (!entry) return null;

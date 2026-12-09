@@ -27,6 +27,7 @@ export function reportParseErrors(
   return command;
 }
 
+/** Resolve the active workbench and reject pending migrations before command actions proceed. */
 export async function currentWorkbench() {
   const { findWorkbenchRoot } = await import("../workbench/config");
   const { checkMigration } = await import("../workbench/managed-assets");

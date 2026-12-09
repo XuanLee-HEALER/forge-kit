@@ -128,6 +128,11 @@ function sectionLines(bytes: Buffer, document: string) {
   return { lines, sectionStart, sectionEnd };
 }
 
+/**
+ * Read one supported declaration per applicable rule and return them in rule order, with a
+ * digest of the original bytes outside the section. Invalid, ambiguous or missing entries throw
+ * with the document location.
+ */
 export function readTechStackSection(root: string, bytes: Buffer, document: string, rules: Rule[]) {
   const byKey = new Map<string, Rule>();
   const byId = new Map<string, string[]>();

@@ -88,6 +88,11 @@ function checkMetadata(path: string) {
   if (lstatSync(join(path, "commondir"), { throwIfNoEntry: false })) throw new Error();
 }
 
+/**
+ * Resolve an absorbed submodule’s Git metadata from a small readable marker. Require
+ * metadata under the parent’s modules directory, a reciprocal worktree binding and an
+ * indexed gitlink for the repository. Rejected or unreadable metadata throws.
+ */
 function submoduleMetadata(root: string, repo: string, cwd: string, marker: string, entry: Stats): string {
   if (repo === "." || !entry.isFile() || !(entry.mode & 0o444) || entry.size > 4096) throw new Error();
   const destination = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(utf8.decode(readFileSync(marker)))?.[1];

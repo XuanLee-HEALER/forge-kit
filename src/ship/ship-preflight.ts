@@ -169,6 +169,11 @@ export function checkRunbookApproval(rb: RunbookRecord, e: Envelope) {
     throw new Error("Runbook approval expired, revoked or changed");
 }
 
+/**
+ * Reconcile an envelope’s exact plan, or a preview candidate, against current pins and receipts.
+ * Return the plan, checkout directories and confirmed merge observations when ready.
+ * Pending CI or manual work raises AwaitingOperator, while mismatched pins or policy throw.
+ */
 export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
   const exact = candidate ? undefined : exactRunbook(ledger, e);
   const plan = candidate ?? exact!.plan;

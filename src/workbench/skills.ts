@@ -169,6 +169,10 @@ function supplement(path: string) {
   return { body, files: resources(body, path, true) };
 }
 
+/**
+ * Build the installed document, resource set and customization digests from a core skill
+ * and optional local source. Throw on invalid sources or overlapping resource paths.
+ */
 export function planSkill(
   root: string,
   id: string,
@@ -222,6 +226,11 @@ export interface SkillLock {
   skill_customizations?: Record<string, unknown>;
 }
 
+/**
+ * Read and validate the installed skill against its managed digest and customization binding.
+ * Return undefined only for a recognized legacy install without a triage projection.
+ * Missing or changed files in other cases throw.
+ */
 export function installedSkill(
   root: string,
   id: string,
@@ -279,6 +288,10 @@ export function checkSkillBinding(id: string, lock: SkillLock, custom?: SkillSou
     );
 }
 
+/**
+ * Verify that a configured override or supplement and its resources still match the installed
+ * projection and lock. Throw when source content drift requires sync.
+ */
 export function checkLocalSkillSource(root: string, id: string, custom: SkillSource, lock: SkillLock) {
   const path = sourcePath(root, custom);
   const installed = readRequired(localPath(root, skillDocument(id)));

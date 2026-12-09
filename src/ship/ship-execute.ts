@@ -91,6 +91,11 @@ export function reconcileStage(
   throw new Error(absentAfterIntent);
 }
 
+/**
+ * Execute or reconcile one pinned delivery action and return its observed result or commit receipt.
+ * Recheck authorization before external writes. Pending manual work raises AwaitingOperator,
+ * and unresolved or drifted outcomes throw.
+ */
 export function perform(
   ledger: Ledger,
   e: Envelope,

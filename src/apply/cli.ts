@@ -19,6 +19,10 @@ interface ProbeOptions {
   json?: boolean;
 }
 
+/**
+ * Attach offline scanning and saved-map commands to the supplied CLI tree.
+ * Resolve the workbench and load scan or card logic when the selected action runs.
+ */
 export function registerApplyCommands(program: Command) {
   const apply = program
     .command("apply [dir]")

@@ -54,6 +54,10 @@ function unreliableIdentifier(identifier: string): boolean {
   );
 }
 
+/**
+ * Decode bounded version-1 parser output and return sorted, deduplicated hashes of reliable
+ * failure identifiers. Return undefined for invalid, empty or oversized input.
+ */
 export function extractFailureFingerprint(bytes: Uint8Array): FailureFingerprint | undefined {
   if (bytes.length === 0 || bytes.length > maxFingerprintBytes) return;
   let payload: unknown;

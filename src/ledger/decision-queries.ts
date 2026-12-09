@@ -1,6 +1,10 @@
 import type { Database } from "bun:sqlite";
 import type { EventRecord } from "./types";
 
+/**
+ * Read task decisions in event sequence order. Skip malformed payloads and decisions
+ * whose sequence number is recorded as superseded.
+ */
 export function getActiveDecisions(db: Database, task_id: string) {
   const rows = db
     .query<Pick<EventRecord, "seq" | "event_type" | "payload_json">, [string]>(

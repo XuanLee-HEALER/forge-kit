@@ -220,6 +220,7 @@ function replayOverlaps(
   const seen = new Set<string>();
   let result: string | undefined;
 
+  /** Resolve and cache the replay boundary for the heads that can affect this scope. */
   function boundaryAt(i: number, mask: bigint, scope: PrScope) {
     // A head sharing only the locked fork's ancestry cannot contribute a
     // later common ancestor. It need not be part of a merge-base query.

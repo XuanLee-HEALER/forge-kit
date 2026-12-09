@@ -13,6 +13,11 @@ import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import { evidenceSource, isRolloutEndpoint, nowIso } from "./types";
 
+/**
+ * Record verified PR and optional SQL bindings for an open PR or rollout task in one ledger transaction.
+ * Reject stale readiness, PR evidence or attached SQL content. Return the handed-off snapshot,
+ * ledger tip and PR trailers.
+ */
 export function handoff(
   ledger: Ledger,
   task_id: string,
