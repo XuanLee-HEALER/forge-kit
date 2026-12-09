@@ -1,6 +1,6 @@
 {
   "name": "forge-kit",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "private": true,
   "type": "module",
   "files": [
@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "bun --bun run tsc --noEmit && biome check .",
+    "check": "bun --bun run tsc --noEmit && biome check . && bun scripts/check-structure.ts",
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",

@@ -65,7 +65,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.8.2");
+    expect(manifest.version).toBe("0.8.3");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version: manifest.version },
@@ -75,7 +75,12 @@ test("current distribution removes stale JS bundles and retired protocol configu
     const result = Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     expect(readdirSync(join(temp, "dist"))).toEqual(["cli.js"]);
-    const out = Bun.spawnSync([process.execPath, join(temp, "dist/cli.js"), "--help"], { cwd: temp });
+    const bundlePath = join(temp, "dist/cli.js");
+    const bundle = readFileSync(bundlePath, "utf8");
+    const license = readFileSync(join(temp, "node_modules/sh-syntax/LICENSE"), "utf8");
+    const notices = readFileSync(join(temp, "scripts/wasm-licenses.txt"), "utf8");
+    expect(bundle.match(/\/\*! sh-syntax license\n([\s\S]*?)\n\*\//)?.[1]).toBe(`${license}\n${notices}`);
+    const out = Bun.spawnSync([process.execPath, bundlePath, "--help"], { cwd: temp });
     expect(out.exitCode, out.stderr.toString()).toBe(0);
     for (const path of ["core/AGENTS.md", "core/.agents/skills/ship/SKILL.md", "templates/workbench.yaml"]) {
       const source = readFileSync(join(kit, path), "utf8");
@@ -88,9 +93,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
     })) {
       expect(readFileSync(join(kit, "core", path), "utf8"), path).not.toMatch(/\bFAT\b|\bHurl\b/i);
     }
-    expect(readFileSync(join(temp, "dist/cli.js"), "utf8")).not.toMatch(
-      /forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/,
-    );
+    expect(bundle).not.toMatch(/forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/);
     for (const path of [
       "review-agents/package.json",
       "review-agents/src",

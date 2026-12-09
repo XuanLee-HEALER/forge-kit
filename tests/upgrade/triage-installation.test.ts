@@ -53,7 +53,7 @@ for (const version of ["0.5.7", "0.6.2"] as const)
 
       for (let i = 0; i < 2; i++) {
         sync();
-        expect(lock()).toBe("0.8.2");
+        expect(lock()).toBe("0.8.3");
         expect(s.read(config)).toBe(originalConfig);
         for (const [path, bytes] of saved) expect(s.read(path)).toBe(bytes);
         expect(f.status("existing")).toEqual(originalStatus);
