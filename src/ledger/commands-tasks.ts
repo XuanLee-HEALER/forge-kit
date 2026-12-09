@@ -201,9 +201,10 @@ export function registerEvidenceCommands(ledger: Command) {
     "Expected one leading task ID and --repo. See forge ledger push-sync --help.",
   )
     .usage("<task_id> --repo <repo> [--branch <branch>] [--ref <remote-ref>]")
-    .option("--repo <repo>")
-    .option("--branch <branch>")
+    .option("--repo <repo>", "Required. Repository attached to the task.")
+    .option("--branch <branch>", "Select the attachment when the repository has multiple branches.")
     .option("--ref <remote-ref>", "Verify a specific origin ref, using refs/heads/ for branch names.")
+    .addHelpText("after", "\n" + commandHelp.pushSync)
     .action((taskId, options) =>
       withLedger(async (db) => {
         const { evidenceCommands } = await import("./cli-evidence");

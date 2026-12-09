@@ -1,4 +1,5 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { isOid, offlineGitInvocation, runProcess } from "../git/git";
 import { resolveTaskCheckout } from "./checkout";
 import type { TaskReader } from "./queries";
@@ -20,12 +21,34 @@ export function isFullPushRef(dir: string, ref: unknown): ref is string {
   );
 }
 
+/** Distinguish an absent ref from an unreadable ref that quiet verification could not resolve. */
+function pushRefIsAbsent(dir: string, ref: string): boolean {
+  const lookup = inspectPushGit(dir, ["show-ref", "--exists", ref]);
+  if (lookup.termination) return false;
+  if (lookup.code === 2) return true;
+  if (lookup.code !== 129 || !lookup.stderr.startsWith("error: unknown option `exists'")) return false;
+
+  // Older Git uses file-based refs. A failed verified lookup may still have a broken loose ref.
+  const location = inspectPushGit(dir, ["rev-parse", "--git-path", ref]);
+  const path = location.stdout.replace(/\n$/, "");
+  if (location.code || location.termination || !path) return false;
+  const entry = lstatSync(resolve(dir, path), { throwIfNoEntry: false });
+  return !entry || entry.isDirectory();
+}
+
 /** Read the exact attachment ref. Only a definite absence permits a recorded-head fallback. */
 export function pushBranchHead(dir: string, branch: string): string | null {
   const ref = "refs/heads/" + branch;
   if (!isFullPushRef(dir, ref)) throw new Error("Invalid attached Git branch: " + branch);
   const exists = inspectPushGit(dir, ["show-ref", "--verify", "--quiet", ref]);
-  if (exists.code === 1 && !exists.stderr && !exists.stdout && !exists.termination) return null;
+  if (
+    exists.code === 1 &&
+    !exists.stderr &&
+    !exists.stdout &&
+    !exists.termination &&
+    pushRefIsAbsent(dir, ref)
+  )
+    return null;
   if (exists.code || exists.termination) throw new Error("Cannot inspect attached Git ref " + ref);
   const result = inspectPushGit(dir, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
   const head = result.stdout.trim();

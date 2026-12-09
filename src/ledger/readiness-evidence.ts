@@ -262,7 +262,9 @@ export function collectEvidence(ctx: Context) {
         (p.kind === "fat"
           ? ev.seq >= floors.fat
           : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
-        (p.status === "pass" || p.status === "fail")
+        (p.status === "pass" || p.status === "fail") &&
+        // A Git delivery receipt cannot replace a configured environment check named push.
+        !matchesPushReceipt(ledger.workbenchRoot, ev, p, params.repo, waiverBinding.branch, params.head_sha)
       ) {
         latestRequired.set(p.kind, { seq: ev.seq, status: p.status });
       }

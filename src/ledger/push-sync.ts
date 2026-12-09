@@ -15,7 +15,7 @@ function originReadUrl(dir: string): string {
 /** Return the unique exact advertised ref, or null if origin does not advertise it. */
 function remoteOid(dir: string, ref: string): string | null {
   const result = runGit(dir, ["ls-remote", "--exit-code", "--refs", "origin", ref]);
-  if (result.code === 2 && !result.termination && !result.stdout && !result.stderr) return null;
+  if (result.code === 2 && !result.termination && !result.stdout) return null;
   if (result.code || result.termination) throw new Error("Cannot query origin ref " + ref);
   let oid = null;
   const seen = new Set<string>();
@@ -65,9 +65,11 @@ function verifyRemoteHead(dir: string, branch: string, head: string, requestedRe
   if (!tip) throw new Error("Origin ref does not exist: " + ref);
   if (tip !== head) {
     if (!hasLocalPushCommit(dir, head)) throw new Error("Cannot resolve local attached commit " + head);
-    if (!hasLocalPushCommit(dir, tip))
+    const peeled = inspectPushGit(dir, ["rev-parse", "--verify", "--end-of-options", tip + "^{commit}"]);
+    const remoteCommit = peeled.stdout.trim();
+    if (peeled.code || peeled.termination || !isOid(remoteCommit))
       throw new Error("Origin tip " + tip + " for " + ref + " is not a locally available commit object");
-    const result = inspectPushGit(dir, ["merge-base", "--is-ancestor", head, tip]);
+    const result = inspectPushGit(dir, ["merge-base", "--is-ancestor", head, remoteCommit]);
     if (result.termination || (result.code && (result.code !== 1 || result.stderr)))
       throw new Error("Git cannot prove whether origin ref " + ref + " contains " + head);
     if (result.code === 1) throw new Error("Origin ref " + ref + " does not contain attached commit " + head);

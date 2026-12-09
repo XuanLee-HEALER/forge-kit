@@ -7,6 +7,36 @@ export const reviewRecordUsage =
   "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
 
 export const commandHelp = {
+  pushSync: `Push with Git first. This command reads origin and records evidence in the local ledger.
+Select one attached repository and branch on an OPEN task. Use --branch when the
+repository has multiple attached branches on that task.
+
+With --ref, verify that exact origin ref. A short name such as main means
+refs/heads/main. A full ref such as refs/tags/v1.2.3 is used as supplied.
+With no --ref, check the attached branch on origin. If the branch is absent,
+check origin's default branch. Use refs/heads/main if origin advertises no
+usable default branch. A missing explicit --ref is an error.
+
+The target must contain the attached commit. If the local branch was deleted,
+the ledger's recorded attachment HEAD must pass the same check. If Git lacks
+objects to prove containment, fetch the checked ref yourself and retry.
+For example, run git fetch origin refs/heads/main when checking main.
+
+Each successful call appends an evidence event and prints one JSON object to
+stdout with kind (push), status (pass), source (tool), summary, and meta.
+The meta object contains remote (origin), remote_ref (full ref), remote_oid
+(advertised object ID), and pushed_head (attached commit). Errors go to stderr
+and exit 1. The task stays OPEN until you close it. Run ledger readiness and
+satisfy the other applicable checks before running ledger close.
+
+  git push origin topic
+  forge ledger push-sync task-example --repo . --branch topic
+
+After fast-forwarding main to include the attached commit, push main and check it explicitly.
+  git push origin main
+  forge ledger push-sync task-example --repo . --branch topic --ref main
+  forge ledger readiness task-example --repo .
+  forge ledger close task-example`,
   handoff: `Usage: forge ledger handoff <task-id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]
 Hand off an OPEN PR or rollout task. Each attachment needs a verified HEAD, an independent
 review and a matching PR receipt from forge ledger pr-sync. Run forge ledger readiness
