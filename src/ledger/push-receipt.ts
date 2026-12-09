@@ -71,6 +71,11 @@ type PushPayload = {
   meta?: { remote?: unknown; remote_ref?: unknown; remote_oid?: unknown; pushed_head?: unknown };
 };
 
+/** Classify tool push evidence by its explicit provenance, independent of Git and receipt validity. */
+export function isToolPushEvidence(payload: Pick<PushPayload, "kind" | "source">, actor: string): boolean {
+  return actor === "tool" && payload?.source === "tool" && payload.kind === "push";
+}
+
 /** Recognize a push-sync receipt only for the exact repository, branch and revision it attests. */
 export function matchesPushReceipt(
   dir: string,
@@ -82,12 +87,10 @@ export function matchesPushReceipt(
 ): boolean {
   const meta = payload?.meta;
   return (
-    event.actor === "tool" &&
+    isToolPushEvidence(payload, event.actor) &&
     event.repo === repo &&
     event.branch === branch &&
     event.sha === head &&
-    payload?.source === "tool" &&
-    payload.kind === "push" &&
     payload.status === "pass" &&
     meta?.remote === "origin" &&
     meta.pushed_head === head &&

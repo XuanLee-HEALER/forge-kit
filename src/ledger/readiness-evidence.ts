@@ -6,7 +6,7 @@ import {
   type FullVerificationMeta,
 } from "../verify/verification-receipt";
 import { waivedStageTargetedReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
-import { hasLocalPushCommit, matchesPushReceipt } from "./push-receipt";
+import { hasLocalPushCommit, isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "./types";
 
@@ -263,8 +263,8 @@ export function collectEvidence(ctx: Context) {
           ? ev.seq >= floors.fat
           : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
         (p.status === "pass" || p.status === "fail") &&
-        // A Git delivery receipt cannot replace a configured environment check named push.
-        !matchesPushReceipt(ledger.workbenchRoot, ev, p, params.repo, waiverBinding.branch, params.head_sha)
+        // Classify push delivery evidence by its recorded source before validating the receipt.
+        !isToolPushEvidence(p, ev.actor)
       ) {
         latestRequired.set(p.kind, { seq: ev.seq, status: p.status });
       }
