@@ -1,6 +1,7 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Ledger } from "../ledger/store";
+import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 
 const CORE_RULES = `[Workbench Post-Compact Rules]
 - 继续执行前，核对当前任务的冻结规格（.workbench/specs/<task-id>/）和 AGENTS.local.md。不得凭压缩摘要猜测需求或私改范围。
@@ -30,26 +31,17 @@ function truncateLocalRules(body: string): string {
 
 function readLocalRules(workbenchRoot: string): string {
   try {
-    const root = realpathSync(workbenchRoot);
-    const path = realpathSync(join(workbenchRoot, "AGENTS.local.md"));
-    const relativePath = relative(root, path);
-    if (
-      !relativePath ||
-      relativePath === ".." ||
-      relativePath.startsWith(".." + sep) ||
-      isAbsolute(relativePath)
-    ) {
-      return "";
-    }
-    // Read the checked descriptor even if a sync replaces the rules file mid-hook.
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-    try {
-      if (!fstatSync(fd).isFile() || realpathSync(path) !== path) return "";
+    const path = realpathWithin(resolve(workbenchRoot), join(workbenchRoot, "AGENTS.local.md"), {
+      includeRoot: false,
+    });
+    if (!path) return "";
+    const before = lstatSync(path);
+    if (!before.isFile()) return "";
+    return withBoundRegularFile(path, before, (fd) => {
+      if (realpathSync(path) !== path) return "";
       const body = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd)).trim();
       return body ? `[Workbench Local Rules (AGENTS.local.md)]\n${truncateLocalRules(body)}` : "";
-    } finally {
-      closeSync(fd);
-    }
+    });
   } catch {
     return "";
   }

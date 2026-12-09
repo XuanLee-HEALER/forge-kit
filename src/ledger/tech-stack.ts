@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createSha256 } from "../shared/hash";
 import { canonicalRepoPath } from "../config";
 import type { TechStackRule } from "../instance";
 import { getActiveDecisions } from "./queries";
@@ -187,11 +187,7 @@ export function readTechStackSection(root: string, bytes: Buffer, document: stri
   // Keep surrounding bytes exactly as read, including original line endings.
   const before = bytes.subarray(0, sectionStart ?? 0);
   const after = bytes.subarray(sectionEnd);
-  const outsideSha256 = createHash("sha256")
-    .update(`${before.length}:`)
-    .update(before)
-    .update(after)
-    .digest("hex");
+  const outsideSha256 = createSha256().update(`${before.length}:`).update(before).update(after).digest("hex");
   return { declarations: [...byKey.keys()].map((key) => declarations.get(key)!), outsideSha256 };
 }
 

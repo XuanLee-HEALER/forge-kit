@@ -1,7 +1,8 @@
 import { parseYamlFile } from "./config";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { relativePathWithin } from "./shared/fs-safe";
 
 export const isOid = (value: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
@@ -186,8 +187,8 @@ export function locateRepo(workbenchRoot: string, targetPath: string): RepoLocat
   const mainCheckout = resolve(common, "..");
 
   // A host checkout also owns its linked worktrees, but is a business repository only by explicit opt-in.
-  const relMain = relative(canonicalRoot, mainCheckout);
-  if (relMain.startsWith("..")) return null;
+  const relMain = relativePathWithin(canonicalRoot, mainCheckout);
+  if (relMain === null || relMain.startsWith("..")) return null;
   if (!relMain) {
     const config = parseYamlFile<{ repos?: unknown }>(join(canonicalRoot, ".workbench/workbench.yaml"));
     if (

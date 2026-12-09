@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { isOid, offlineGitInvocation, runProcess } from "../git";
+import { isPathWithin } from "../shared/fs-safe";
 
 export type ApplyRepo = { repo: string; dir: string; slug: string; boundaries: string[] };
 export type ApplyCatalog = { repos: ApplyRepo[]; registered: string[]; warnings: string[] };
@@ -29,10 +30,7 @@ export const scanExcluded = (path: string) =>
     );
 export const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-export function containsPath(parent: string, child: string): boolean {
-  const offset = relative(parent, child);
-  return offset !== ".." && !offset.startsWith("../") && !isAbsolute(offset);
-}
+export { isPathWithin as containsPath } from "../shared/fs-safe";
 
 export function relativeApplyPath(input: string): string {
   if (
@@ -79,16 +77,16 @@ export function inspectApplyPath(
       continue;
     }
     let next = join(at, segment);
-    if (boundaries?.some((boundary) => containsPath(boundary, next)))
+    if (boundaries?.some((boundary) => isPathWithin(boundary, next)))
       throw new Error("Path crosses a repository boundary: " + JSON.stringify(path));
     if (scan && stat?.isDirectory() && !(stat.mode & 0o111)) return { path: next, inaccessible: true };
     stat = stat?.isDirectory() ? lstatSync(next, { throwIfNoEntry: false }) : undefined;
     if (!stat?.isSymbolicLink()) {
       if (scan && stat) {
         next = realpathSync(next);
-        if (!containsPath(root, next)) throw new Error("Path escapes repository: " + JSON.stringify(path));
+        if (!isPathWithin(root, next)) throw new Error("Path escapes repository: " + JSON.stringify(path));
         if (scanExcluded(relative(root, next))) return { path: root, excluded: true };
-        if (boundaries?.some((boundary) => containsPath(boundary, next)))
+        if (boundaries?.some((boundary) => isPathWithin(boundary, next)))
           throw new Error("Path crosses a repository boundary: " + JSON.stringify(path));
       }
       if (
@@ -302,7 +300,7 @@ export function loadApplyCatalog(input: string): ApplyCatalog {
   for (const name of children) {
     const dir = join(root, name);
     try {
-      if (relativeApplyPath(name) !== name || (rootRepo && containsPath(rootRepo, dir))) continue;
+      if (relativeApplyPath(name) !== name || (rootRepo && isPathWithin(rootRepo, dir))) continue;
       if (!hasRepositoryMarker(dir)) continue;
       boundaries.add(dir);
       const gitDir = gitSetup(dir, root);
@@ -314,7 +312,7 @@ export function loadApplyCatalog(input: string): ApplyCatalog {
       warnings.push("Could not inspect repository candidate: " + JSON.stringify(name));
     }
   }
-  const projects = candidates.filter(({ dir }) => ![...metadata].some((gitDir) => containsPath(gitDir, dir)));
+  const projects = candidates.filter(({ dir }) => ![...metadata].some((gitDir) => isPathWithin(gitDir, dir)));
   for (const name of [...links].sort(byPath))
     if (!projects.some((repo) => repo.repo === name))
       warnings.push("Submodule is unavailable locally: " + JSON.stringify(name));
@@ -324,7 +322,7 @@ export function loadApplyCatalog(input: string): ApplyCatalog {
     repo,
     dir,
     slug: repo === "." ? "root" : repo,
-    boundaries: nested.filter((path) => path !== dir && containsPath(dir, path)),
+    boundaries: nested.filter((path) => path !== dir && isPathWithin(dir, path)),
   }));
   return { repos, registered: registeredRepos(root, repos, warnings), warnings };
 }

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonicalRepoPath, efforts, loadModelsConfig, reviewRoleModel, reviewRoles } from "../config";
@@ -62,7 +62,7 @@ function readReport(file: string) {
     const bytes = readFileSync(fd);
     const text = bytes.toString("utf8");
     if (!text.trim()) throw new Error("Review report is empty");
-    return createHash("sha256").update(bytes).digest("hex");
+    return sha256Hex(bytes);
   } finally {
     closeSync(fd);
   }

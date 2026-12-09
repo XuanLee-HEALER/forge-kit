@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "./shared/hash";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
@@ -41,7 +41,6 @@ const validId = /^[a-zA-Z0-9][\w-]*$/;
 
 export const skillDocument = (id: string) => `${discovery}/${id}/SKILL.md`;
 const isCore = (id: string) => CORE_SKILLS.some((name) => name === id);
-const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 interface SkillSource {
   mode: "prepend" | "append" | "override";
@@ -199,7 +198,7 @@ export function planSkill(
       if (!header.description.includes(supplementMarker)) header.description += supplementMarker;
       const headerText = stringify(header, { blockQuote: false, lineWidth: 0 });
       rendered = Buffer.from(`---\n${headerText}---\n${prependHeading}${body}${prependDivider}${coreBody}`);
-      supplementBodyDigest = digest(Buffer.from(body));
+      supplementBodyDigest = sha256Hex(Buffer.from(body));
     } else {
       rendered = Buffer.concat([rendered, Buffer.from(separator + body)]);
     }
@@ -207,9 +206,9 @@ export function planSkill(
   }
   const customization: SkillCustomization | undefined = custom && {
     ...custom,
-    rendered_sha256: digest(rendered),
-    resources: Object.fromEntries([...files].map(([rel, file]) => [rel, digest(file.bytes)])),
-    core_base_sha256: digest(core.doc.bytes),
+    rendered_sha256: sha256Hex(rendered),
+    resources: Object.fromEntries([...files].map(([rel, file]) => [rel, sha256Hex(file.bytes)])),
+    core_base_sha256: sha256Hex(core.doc.bytes),
     ...(supplementBodyDigest && { supplement_body_sha256: supplementBodyDigest }),
   };
   files.set("SKILL.md", { ...doc, bytes: rendered });
@@ -245,7 +244,7 @@ export function installedSkill(
 
   const bytes = readRequired(path);
   const expected = lock.managed_files[projection];
-  if (expected !== digest(bytes))
+  if (expected !== sha256Hex(bytes))
     throw new Error(
       path + " differs from the installed manifest; move the edited file aside, then run forge sync",
     );
@@ -294,7 +293,7 @@ export function checkLocalSkillSource(root: string, id: string, custom: SkillSou
       const locked = lock.skill_customizations?.[id] as SkillCustomization | undefined;
       const body = skillItem(id, path, installed, path).value.body;
       if (
-        locked?.supplement_body_sha256 !== digest(Buffer.from(addition.body)) ||
+        locked?.supplement_body_sha256 !== sha256Hex(Buffer.from(addition.body)) ||
         !body.startsWith(prependHeading + addition.body + prependDivider)
       )
         throw changed();
@@ -303,7 +302,7 @@ export function checkLocalSkillSource(root: string, id: string, custom: SkillSou
   }
   const directory = dirname(skillDocument(id));
   for (const [rel, file] of files)
-    if (lock.managed_files[join(directory, rel)] !== digest(file.bytes)) throw changed();
+    if (lock.managed_files[join(directory, rel)] !== sha256Hex(file.bytes)) throw changed();
 }
 
 export function instanceInstalledSkill(root: string, id: string) {

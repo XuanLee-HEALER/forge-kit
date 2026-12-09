@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createSha256 } from "../shared/hash";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
@@ -8,7 +8,7 @@ function digestFile(path: string, destination?: number) {
   const source = openSync(path, fileFlags);
   try {
     if (!fstatSync(source).isFile()) throw new Error("Expected a regular file");
-    const hash = createHash("sha256");
+    const hash = createSha256();
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let bytes: number;
     while ((bytes = readSync(source, buffer, 0, buffer.length, null)) > 0) {

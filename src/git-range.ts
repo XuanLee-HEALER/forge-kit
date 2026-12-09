@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "./shared/hash";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, join } from "node:path";
+import { isPathWithin } from "./shared/fs-safe";
 import {
   checkoutEnvironment,
   isOid,
@@ -160,12 +161,7 @@ function withObjectReader<T>(dir: string, deadline: number, operation: (reader: 
     const top = checked(git(dir, ["rev-parse", "--show-toplevel"], deadline), "checkout location");
     const worktree = realpathSync(top.stdout.replace(/\n$/, ""));
     const temporaryRoot = realpathSync(tmpdir());
-    if (
-      [worktree, dirname(objects)].some((path) => {
-        const below = relative(path, temporaryRoot);
-        return below === "" || (!isAbsolute(below) && below !== ".." && !below.startsWith("../"));
-      })
-    )
+    if ([worktree, dirname(objects)].some((path) => isPathWithin(path, temporaryRoot)))
       unavailable("temporary object store must be outside the checkout and Git directory");
     // Keep the caller's config, refs, index and object database out of merge-tree.
     // The bare repository can read existing objects through its alternates file.
@@ -401,7 +397,7 @@ class ObjectReader {
     return {
       fork,
       head,
-      tree_diff_sha256: createHash("sha256").update(this.diff(from, to)).digest("hex"),
+      tree_diff_sha256: sha256Hex(this.diff(from, to)),
       commits,
     };
   }

@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256Hex } from "./shared/hash";
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -16,7 +17,7 @@ import { localPath, readRequired } from "./shared/local-files";
 import type { SkillCustomization } from "./skills";
 
 export type Asset = { bytes: Buffer; mode: number };
-export const hash = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+export { sha256Hex as hash };
 export interface InstallLock {
   kit_name: string;
   kit_version: string;
@@ -56,7 +57,7 @@ function state(path: string) {
   if (!st) return null;
   if (st.isSymbolicLink()) return "link:" + readlinkSync(path);
   if (!st.isFile()) return "directory";
-  return hash(readRequired(path));
+  return sha256Hex(readRequired(path));
 }
 type Operation = { path: string; before: string | null; after: string | null; mode?: number };
 const journalRel = ".workbench/sync-journal";
@@ -117,7 +118,7 @@ export function checkInstallSource(root: string, command: "init" | "sync", inspe
   const ops = readOperations(journal);
   const index = ops.length - 1;
   const lock = ops[index];
-  if (current && hash(current) === lock.after) return;
+  if (current && sha256Hex(current) === lock.after) return;
   if (!current && lock.before !== null) {
     const original = stagedBytes(localPath(journal, index + ".old"), path, lock.before);
     assertSupportedLock(JSON.parse(original.toString()));
@@ -138,7 +139,7 @@ function stagedBytes(src: string, dest: string, digest: string | null) {
         " and retry sync",
     );
   const bytes = readRequired(src);
-  if (hash(bytes) !== digest) throw new Error("Damaged staged file for " + dest);
+  if (sha256Hex(bytes) !== digest) throw new Error("Damaged staged file for " + dest);
   return bytes;
 }
 
@@ -216,7 +217,7 @@ export function installAssets(
     const dest = managedPath(root, rel),
       before = state(dest),
       item = assets.get(rel);
-    const after = item ? hash(item.bytes) : null;
+    const after = item ? sha256Hex(item.bytes) : null;
     if (before === null && !item) continue;
     const previouslyManaged = Object.hasOwn(previousFiles, rel);
     const tracked = previouslyManaged && previousFiles[rel] === before;
@@ -238,14 +239,14 @@ export function installAssets(
     if (before === after && (!item || (lstatSync(dest).mode & 0o777) === item.mode)) continue;
     ops.push({ path: rel, before, after, mode: item?.mode });
   }
-  lock.managed_files = Object.fromEntries([...assets].map(([p, a]) => [p, hash(a.bytes)]));
+  lock.managed_files = Object.fromEntries([...assets].map(([p, a]) => [p, sha256Hex(a.bytes)]));
   const lockPath = ".workbench/kit-lock.json",
     lockBytes = Buffer.from(JSON.stringify(lock, null, 2) + "\n");
   assets.set(lockPath, { bytes: lockBytes, mode: 0o644 });
   ops.push({
     path: lockPath,
     before: state(managedPath(root, lockPath)),
-    after: hash(lockBytes),
+    after: sha256Hex(lockBytes),
     mode: 0o644,
   });
   const tmp = mkdtempSync(localPath(root, ".workbench/sync-stage-"));

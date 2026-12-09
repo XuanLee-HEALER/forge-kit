@@ -1,20 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  closeSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { sha256Hex } from "../shared/hash";
+import { randomUUID } from "node:crypto";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runGit } from "../git";
 import type { executionSnapshot } from "../ledger/execution";
 import type { Ledger } from "../ledger/store";
 import { withImmediateTx } from "../ledger/transactions";
+import { atomicWriteFile } from "../shared/fs-safe";
 import {
   resumeVerificationOwner,
   resumeVerificationSupervisor,
@@ -55,13 +47,7 @@ function readLease(path: string): Lease {
 }
 
 function write(path: string, value: object) {
-  const temporary = path + "." + randomUUID() + ".tmp";
-  try {
-    writeFileSync(temporary, JSON.stringify(value) + "\n", { flag: "wx", mode: 0o600 });
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  atomicWriteFile(path, JSON.stringify(value) + "\n");
 }
 
 function alive(owner: ProcessOwner | undefined) {
@@ -104,7 +90,7 @@ export class VerificationSchedule {
     const identity = verificationProcessIdentity(process.pid);
     if (!identity) throw new VerificationSchedulingError("Cannot identify the current verification process");
     const token = randomUUID();
-    const key = createHash("sha256").update(snap.repo).digest("hex");
+    const key = sha256Hex(snap.repo);
     this.lease = { path: join(logDirectory, "lease-" + key + ".json"), token, pid: process.pid };
     this.owner = {
       pid: process.pid,

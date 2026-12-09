@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { sha256Hex } from "../shared/hash";
+import { fstatSync, lstatSync, readSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { withBoundRegularFile } from "../shared/fs-safe";
 import { fingerprintVerificationFailure, type FailureParser } from "./failure-parser";
 import { failureSubset, maxFingerprintBytes } from "./verification-fingerprint";
 import type { VerificationStageResult } from "./verification-receipt";
@@ -24,8 +25,8 @@ export function recordedFailureFingerprint(
     !officialLogName.test(basename(path))
   )
     return;
+  const checkout = witness.checkout;
 
-  let fd: number | undefined;
   try {
     let directory = realpathSync(root);
     for (const name of [".workbench", "runs", task, "verify"]) {
@@ -41,42 +42,36 @@ export function recordedFailureFingerprint(
       return;
     const before = lstatSync(file, { bigint: true });
     if (!before.isFile() || before.size > maxFingerprintBytes) return;
-    // NONBLOCK avoids waiting on a FIFO substituted between lstat and open.
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const unchanged = (after: typeof before) =>
-      after.isFile() &&
-      before.dev === after.dev &&
-      before.ino === after.ino &&
-      before.size === after.size &&
-      before.mtimeNs === after.mtimeNs &&
-      before.ctimeNs === after.ctimeNs;
-    if (!unchanged(fstatSync(fd, { bigint: true }))) return;
-    const bytes = Buffer.alloc(Number(before.size));
-    let offset = 0;
-    while (offset < bytes.length) {
-      const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
-      if (!read) return;
-      offset += read;
-    }
-    if (
-      !unchanged(fstatSync(fd, { bigint: true })) ||
-      !unchanged(lstatSync(file, { bigint: true })) ||
-      realpathSync(path) !== file ||
-      createHash("sha256").update(bytes).digest("hex") !== witness.sha256
-    )
-      return;
-    const checkout = witness.checkout;
-    const fingerprint = fingerprintVerificationFailure(bytes, checkout, () => bindParser(checkout));
-    if (
-      "failure_fingerprint" in stage &&
-      (!failureSubset(fingerprint, stage.failure_fingerprint) ||
-        !failureSubset(stage.failure_fingerprint, fingerprint))
-    )
-      return;
-    return fingerprint;
+    return withBoundRegularFile(file, before, (fd, opened) => {
+      const sameContents = (after: typeof before) =>
+        before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+      const unchanged = (after: typeof before) =>
+        after.isFile() && before.dev === after.dev && before.ino === after.ino && sameContents(after);
+      if (!sameContents(opened)) return;
+      const bytes = Buffer.alloc(Number(before.size));
+      let offset = 0;
+      while (offset < bytes.length) {
+        const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
+        if (!read) return;
+        offset += read;
+      }
+      if (
+        !unchanged(fstatSync(fd, { bigint: true })) ||
+        !unchanged(lstatSync(file, { bigint: true })) ||
+        realpathSync(path) !== file ||
+        sha256Hex(bytes) !== witness.sha256
+      )
+        return;
+      const fingerprint = fingerprintVerificationFailure(bytes, checkout, () => bindParser(checkout));
+      if (
+        "failure_fingerprint" in stage &&
+        (!failureSubset(fingerprint, stage.failure_fingerprint) ||
+          !failureSubset(stage.failure_fingerprint, fingerprint))
+      )
+        return;
+      return fingerprint;
+    });
   } catch {
     return;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }

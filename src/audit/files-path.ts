@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { withBoundRegularFile } from "../shared/fs-safe";
 
 const internal = ".forge-";
 export const pruneDirectoryName = internal + "prune";
@@ -85,21 +86,16 @@ export function auditFile(path: string, privateMode: boolean | "read" = true) {
 export function readPrivateFile(path: string): string | null {
   const entry = auditFile(path, "read");
   if (!entry) return null;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const opened = fstatSync(fd);
-    if (
-      !opened.isFile() ||
-      opened.nlink !== 1 ||
-      !privateFileMode(opened.mode, true) ||
-      opened.dev !== entry.dev ||
-      opened.ino !== entry.ino
-    )
-      throw new Error("Archive file changed during read");
-    return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd));
-  } finally {
-    closeSync(fd);
-  }
+  return withBoundRegularFile(
+    path,
+    entry,
+    (fd, opened) => {
+      if (opened.nlink !== 1 || !privateFileMode(opened.mode, true))
+        throw new Error("Archive file changed during read");
+      return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd));
+    },
+    "Archive file changed during read",
+  );
 }
 
 export function writePrivateFile(path: string, content: string): void {

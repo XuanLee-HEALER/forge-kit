@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 
 export const maxFingerprintBytes = 4 * 1024 * 1024;
 const maxFeatures = 4096;
@@ -70,7 +70,7 @@ export function extractFailureFingerprint(bytes: Uint8Array): FailureFingerprint
     if (typeof failure !== "string") return;
     const identifier = failure.trim();
     if (!identifier || !identifier.isWellFormed() || unreliableIdentifier(identifier)) return;
-    features.add(createHash("sha256").update(identifier).digest("hex"));
+    features.add(sha256Hex(identifier));
     if (features.size > maxFeatures) return;
   }
   return { version: 1, features: [...features].sort() };

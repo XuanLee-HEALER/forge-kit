@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export function matchesGlob(
@@ -74,14 +73,4 @@ export function canonicalizeOsPath(cwd: string, rawPath: string): string | null 
   }
 }
 
-export function sha256File(absPath: string): string | null {
-  if (!existsSync(absPath)) return null;
-  try {
-    const st = statSync(absPath);
-    if (!st.isFile()) return null;
-    const buf = readFileSync(absPath);
-    return createHash("sha256").update(buf).digest("hex");
-  } catch {
-    return null;
-  }
-}
+export { sha256File } from "./hash";

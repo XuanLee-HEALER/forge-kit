@@ -1,3 +1,4 @@
+import { createSha256, sha256Hex } from "../shared/hash";
 import { autoAudit } from "../audit/files";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -132,7 +133,8 @@ export function handoff(
             "--verify",
             candidate.verified_head + ":" + rel,
           ]);
-          const blob = createHash(candidate.verified_head.length === 64 ? "sha256" : "sha1")
+          const digest = verified_head.length === 64 ? createSha256() : createHash("sha1");
+          const blob = digest
             .update("blob " + bytes.length + "\0")
             .update(bytes)
             .digest("hex");
@@ -140,7 +142,7 @@ export function handoff(
             throw new Error("SQL differs from verified commit: " + path);
         }
       }
-      return { host, path, sha256: createHash("sha256").update(bytes).digest("hex") };
+      return { host, path, sha256: sha256Hex(bytes) };
     });
     const snapshot: Snapshot = { items, sql_files, sql_owners, rollback_plan: rollback?.trim() || null };
     const event = appendEventInTx(ledger.db, {

@@ -1,5 +1,5 @@
+import { sha256Hex } from "./shared/hash";
 import { parse as parseStrictYaml } from "yaml";
-import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -522,6 +522,6 @@ export function loadShipPolicy(root: string) {
     throw new Error("Production fast-track requires green CI");
   return {
     policy: { ...policy, forbidden_paths: policy.forbidden_paths.map(shipGlob) } as ShipPolicy,
-    hash: createHash("sha256").update(bytes).digest("hex"),
+    hash: sha256Hex(bytes),
   };
 }

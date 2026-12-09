@@ -1,19 +1,12 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { githubWorkflows } from "../apply/signals";
 import { inspectApplyPath } from "../apply/catalog";
 import { readApplyManifest } from "../apply/facts";
 import { findWorkbenchRoot, repoCardPath } from "../config";
 import { localPath } from "../instance";
 import { checkMigration } from "../managed-assets";
+import { atomicWriteFile, relativePathWithin } from "../shared/fs-safe";
 import { withConfigWriteLock } from "./config-lock";
 
 function detectRepoCommands(repoDir: string): {
@@ -96,9 +89,7 @@ function updateReposInWorkbenchYaml(yamlPath: string, repoName: string): boolean
       next = `${raw.trimEnd()}\n\n${block}`;
     }
 
-    const tmp = `${yamlPath}.${process.pid}.tmp`;
-    writeFileSync(tmp, next, "utf8");
-    renameSync(tmp, yamlPath);
+    atomicWriteFile(yamlPath, next, { mode: 0o666, temporaryPath: `${yamlPath}.${process.pid}.tmp` });
 
     const verify = (Bun.YAML.parse(readFileSync(yamlPath, "utf8")) ?? {}) as Record<string, unknown>;
     const verifiedList = Array.isArray(verify.repos) ? verify.repos.map(String) : [];
@@ -130,8 +121,8 @@ export function addRepo(opts: { repoPath: string; workbenchDir?: string; force?:
   for (const file of [yamlPath, localPath(root, ".workbench/kit-lock.json")])
     if (!statSync(file, { throwIfNoEntry: false })?.isFile())
       throw new Error("Not an initialized workbench: missing " + file + "; use forge init");
-  const rel = relative(root, absRepo);
-  if (rel.startsWith("..") || rel.includes("/")) {
+  const rel = relativePathWithin(root, absRepo);
+  if (rel === null || rel.startsWith("..") || rel.includes("/")) {
     throw new Error(
       `Repository ${absRepo} must be the workbench root or a direct subdirectory inside workbench root ${root} so guard/ledger/wb-git can track it consistently.`,
     );

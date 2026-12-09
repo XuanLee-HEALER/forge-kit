@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createSha256 } from "../shared/hash";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -161,7 +162,7 @@ export class VerificationLog {
     evidence?: { checkout: string; bindParser: () => FailureParser | undefined },
   ) {
     const publish = failed || keepSuccess;
-    const hash = createHash("sha256");
+    const hash = createSha256();
     let tail = Buffer.alloc(0);
     let bytes = 0;
     const chunks: Buffer[] = [];

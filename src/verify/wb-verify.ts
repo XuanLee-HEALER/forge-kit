@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 import {
   accessSync,
   constants,
@@ -15,7 +15,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { isPathWithin } from "../shared/fs-safe";
 import { findWorkbenchRoot } from "../config";
 import { checkoutEnvironment, runGit, runProcess } from "../git";
 import {
@@ -223,8 +224,7 @@ type StageResult = ReturnType<VerificationLog["finish"]> &
 
 function createTemporaryDirectory(checkout: string) {
   const parent = realpathSync(tmpdir());
-  const path = relative(realpathSync(checkout), parent);
-  if (!(path === ".." || path.startsWith(".." + sep) || isAbsolute(path)))
+  if (isPathWithin(realpathSync(checkout), parent))
     throw new Error(
       "Verification needs a temporary directory outside the target checkout; set TMPDIR to an external directory",
     );
@@ -698,9 +698,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
           stage: id,
           action: stage.value.action,
           command: ["forge", "instance", "run", id],
-          options_sha256: createHash("sha256")
-            .update(JSON.stringify([action.value, stage.value.options]))
-            .digest("hex"),
+          options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
           exit_code: code,
           termination,
           ...finishLog(phase, code !== 0, false, {

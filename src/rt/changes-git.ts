@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { isOid, offlineGitInvocation } from "../git";
+import { relativePathWithin } from "../shared/fs-safe";
 import { registeredRepoName } from "./changes-repo";
 
 export type ChangesRepo = { repo: string; cwd: string; root: string; identity: string };
@@ -93,8 +94,8 @@ function submoduleMetadata(root: string, repo: string, cwd: string, marker: stri
   if (!destination) throw new Error();
   const modules = join(root, ".git", "modules");
   const metadata = resolve(cwd, destination);
-  const name = relative(modules, metadata);
-  if (!name || name === ".." || name.startsWith("../") || isAbsolute(name)) throw new Error();
+  const name = relativePathWithin(modules, metadata);
+  if (!name) throw new Error();
   if (destination !== metadata && destination !== relative(cwd, metadata)) throw new Error();
   const parentMetadata = join(root, ".git");
   realDirectory(parentMetadata);

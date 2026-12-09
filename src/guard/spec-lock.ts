@@ -8,6 +8,7 @@ import { inspectShell } from "../shared/shell-ast";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
+import { relativePathWithin } from "../shared/fs-safe";
 export function checkSpecAndTestLocks(
   workbenchRoot: string,
   input: CodexHookInput,
@@ -99,8 +100,8 @@ export function checkSpecAndTestLocks(
     };
 
     const resolveRelWithinLock = (lock: ResolvedLock, absTarget: string): string | null => {
-      const relFromWb = relative(wbReal, absTarget).replace(/\\/g, "/");
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
+        const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
         return relFromWb && !relFromWb.startsWith("..") ? relFromWb : null;
       }
       for (const rr of lock.explicitRoots) {

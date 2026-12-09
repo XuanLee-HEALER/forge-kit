@@ -1,5 +1,5 @@
+import { sha256Hex } from "../shared/hash";
 import type { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 export function normalizeReviewRole(role?: string | null): string {
@@ -108,7 +108,7 @@ export interface TaskSpecState {
 }
 
 export function sha256String(input: string): string {
-  return createHash("sha256").update(input, "utf8").digest("hex");
+  return sha256Hex(input);
 }
 
 export const ENDPOINT_RANK: Record<DeliveryEndpoint, number> = {
@@ -316,7 +316,7 @@ export function computeEntryHash(fields: {
     fields.sha ?? null,
     fields.payload_json,
   ]);
-  return createHash("sha256").update(preimage).digest("hex");
+  return sha256Hex(preimage);
 }
 
 export function ledgerDbPath(workbenchRoot: string): string {

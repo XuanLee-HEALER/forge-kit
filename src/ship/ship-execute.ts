@@ -1,8 +1,8 @@
+import { sha256Hex } from "../shared/hash";
 import { checkStagePin, observeStage, stageEnvironment } from "../verify/stage-observation";
 import { pushFastForward } from "./conditional-merge";
 import { git } from "./ship-diff";
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { checkPushPermission, databaseTarget, type ShipAction, type ExactPlan } from "../ledger/ship-actions";
 import { loadDbEnvironments } from "../config";
 import { runProcess, checkoutEnvironment } from "../git";
@@ -150,7 +150,7 @@ export function perform(
   if (a.kind === "stage") return reconcileStage(ledger, e, a, plan, index);
   const sql = readFileSync(a.path);
   if (
-    createHash("sha256").update(sql).digest("hex") !== a.sha256 ||
+    sha256Hex(sql) !== a.sha256 ||
     canonicalJson(databaseTarget(ledger.workbenchRoot, a.target.host)) !== canonicalJson(a.target)
   )
     throw new Error("SQL changed");

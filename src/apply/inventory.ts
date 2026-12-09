@@ -1,14 +1,6 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-  type Stats,
-} from "node:fs";
+import { fstatSync, lstatSync, readSync, readdirSync, type Stats } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { withBoundRegularFile } from "../shared/fs-safe";
 import {
   byPath,
   hasRepositoryMarker,
@@ -44,30 +36,25 @@ export function readApplyManifest(repo: Pick<ApplyRepo, "dir" | "boundaries">, p
   const present = inspectScanPath(repo, path);
   if (!present.stat?.isFile() || !(present.stat.mode & 0o444) || present.stat.size > maxManifestBytes)
     throw new Error("Manifest is inaccessible or exceeds the read limit.");
-  const fd = openSync(present.path, constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY);
-  try {
-    const opened = fstatSync(fd);
-    if (
-      !opened.isFile() ||
-      !(opened.mode & 0o444) ||
-      opened.dev !== present.stat.dev ||
-      opened.ino !== present.stat.ino ||
-      opened.size > maxManifestBytes
-    )
-      throw new Error("Manifest changed before it could be read.");
-    const contents = Buffer.allocUnsafe(maxManifestBytes + 1);
-    let length = 0;
-    while (length < contents.length) {
-      const copied = readSync(fd, contents, length, contents.length - length, null);
-      if (!copied) break;
-      length += copied;
-    }
-    if (length > maxManifestBytes || fstatSync(fd).size > maxManifestBytes)
-      throw new Error("Manifest grew beyond the read limit.");
-    return contents.toString("utf8", 0, length);
-  } finally {
-    closeSync(fd);
-  }
+  return withBoundRegularFile(
+    present.path,
+    present.stat,
+    (fd, opened) => {
+      if (!(opened.mode & 0o444) || opened.size > maxManifestBytes)
+        throw new Error("Manifest changed before it could be read.");
+      const contents = Buffer.allocUnsafe(maxManifestBytes + 1);
+      let length = 0;
+      while (length < contents.length) {
+        const copied = readSync(fd, contents, length, contents.length - length, null);
+        if (!copied) break;
+        length += copied;
+      }
+      if (length > maxManifestBytes || fstatSync(fd).size > maxManifestBytes)
+        throw new Error("Manifest grew beyond the read limit.");
+      return contents.toString("utf8", 0, length);
+    },
+    "Manifest changed before it could be read.",
+  );
 }
 
 function entryType(stat: Stats) {

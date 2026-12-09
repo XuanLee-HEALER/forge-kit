@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { offlineGitInvocation } from "../git";
@@ -9,10 +9,6 @@ import {
   failureParserProgram,
   failureParserScript,
 } from "../shared/failure-parser-command";
-
-function sha256(bytes: Uint8Array) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 
 function gitBytes(dir: string, args: string[]) {
   const { argv, env } = offlineGitInvocation(dir, args);
@@ -87,11 +83,15 @@ export function failureParserPolicy(
       throw new Error("Missing regular failure parser file at selected commit: " + path);
     if (projectFiles.get(path) && file.mode !== "100755")
       throw new Error("Failure parser program is not executable at selected commit: " + path);
-    return { path, mode: file.mode, digest: sha256(gitBytes(selectedDir, ["cat-file", "blob", file.oid])) };
+    return {
+      path,
+      mode: file.mode,
+      digest: sha256Hex(gitBytes(selectedDir, ["cat-file", "blob", file.oid])),
+    };
   });
   const hostBindings = [...hostFiles.keys()].sort().map((path) => {
     if (hostFiles.get(path)) accessSync(path, constants.X_OK);
-    return { path, digest: sha256(readRequired(path)) };
+    return { path, digest: sha256Hex(readRequired(path)) };
   });
   return {
     policy: [id, action, executable ?? null, hostBindings, checkoutBindings],
@@ -105,11 +105,11 @@ export function failureParserPolicy(
       for (const { path, digest, mode } of checkoutBindings) {
         const file = localPath(executionDir, path);
         const actualMode = statSync(file).mode & 0o100 ? "100755" : "100644";
-        if (actualMode !== mode || sha256(readRequired(file)) !== digest)
+        if (actualMode !== mode || sha256Hex(readRequired(file)) !== digest)
           throw new Error("Failure parser checkout file has changed: " + path);
       }
       for (const { path, digest } of hostBindings) {
-        if (realpathSync(path) !== path || sha256(readRequired(path)) !== digest)
+        if (realpathSync(path) !== path || sha256Hex(readRequired(path)) !== digest)
           throw new Error("Failure parser instance file has changed: " + path);
         if (hostFiles.get(path)) accessSync(path, constants.X_OK);
       }

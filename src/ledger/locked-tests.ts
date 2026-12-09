@@ -1,5 +1,5 @@
+import { sha256Hex } from "../shared/hash";
 import { resolveTaskCheckout } from "./checkout";
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runGit } from "../git";
@@ -195,9 +195,7 @@ export function scanLockedTests(
               (options.frozenModes?.[key] && options.frozenModes[key] !== mode)
             )
               drift.add(key);
-            const hash = createHash("sha256")
-              .update(readFileSync(join(root, path)))
-              .digest("hex");
+            const hash = sha256Hex(readFileSync(join(root, path)));
             if ((files[key] !== undefined && files[key] !== hash) || (frozen && frozen[key] !== hash))
               drift.add(key);
             if (capture) {

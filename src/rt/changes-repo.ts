@@ -1,13 +1,14 @@
 import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { relativePathWithin } from "../shared/fs-safe";
 
 // Registration identifies a workbench slot. Following symlinks would give that
 // slot a different name after a directory is moved or replaced.
 export function registeredRepoName(root: string, value: unknown): string | null {
   if (typeof value !== "string" || !value || /[\\\p{Cc}]/u.test(value)) return null;
   const path = resolve(root, value);
-  const repo = relative(root, path);
-  if (repo !== ".." && !repo.includes("/") && !isAbsolute(repo)) return repo || ".";
+  const repo = relativePathWithin(root, path);
+  if (repo !== null && !repo.includes("/")) return repo || ".";
   if (isAbsolute(value)) {
     try {
       // Absolute spellings can use a system alias for the workbench path (e.g. /var).

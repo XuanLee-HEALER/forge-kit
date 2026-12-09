@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 import { redactAuditText } from "../shared/redact";
 import { object, string, turnId, type RolloutRecord } from "./rollout-record";
 import { sumUsage, tokenFields, type TokenField, type Usage } from "./usage";
@@ -17,11 +17,7 @@ export type RolloutIncrement = {
 };
 
 export function usageIdentityKey(session: string, identity?: string) {
-  return identity
-    ? createHash("sha256")
-        .update(JSON.stringify([session, identity]))
-        .digest("hex")
-    : null;
+  return identity ? sha256Hex(JSON.stringify([session, identity])) : null;
 }
 
 export type MirrorIdentity = {

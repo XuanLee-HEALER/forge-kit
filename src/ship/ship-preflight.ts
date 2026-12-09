@@ -1,7 +1,7 @@
+import { sha256Hex } from "../shared/hash";
 import { checkStagePin } from "../verify/stage-observation";
 import { diffScope, prospectiveMergeTree, git } from "./ship-diff";
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import {
   remoteBranch,
   checkPushPermission,
@@ -182,7 +182,7 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
     if (
       a.kind === "sql" &&
       (validateScope(ledger, e).forbid_db_rw ||
-        createHash("sha256").update(readFileSync(a.path)).digest("hex") !== a.sha256 ||
+        sha256Hex(readFileSync(a.path)) !== a.sha256 ||
         canonicalJson(databaseTarget(ledger.workbenchRoot, a.target.host)) !== canonicalJson(a.target))
     )
       throw new Error("SQL target or content changed, or writes forbidden");

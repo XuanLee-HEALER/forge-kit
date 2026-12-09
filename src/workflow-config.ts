@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "./shared/hash";
 import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   localPath,
   readRequired,
@@ -12,6 +12,7 @@ import {
 import { pinnedTreeFiles } from "./ledger/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "./shared/action-program";
+import { isPathWithin } from "./shared/fs-safe";
 import { failureParserPolicy } from "./verify/failure-parser-policy";
 
 export function installedInstance(root: string) {
@@ -89,18 +90,16 @@ function calculateVerificationPolicy(
         path = executable && realpathSync(executable);
       }
       if (!path) continue;
-      const rel = relative(root, path);
-      if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) externalPrograms.add(path);
+      if (!isPathWithin(root, path)) externalPrograms.add(path);
       paths.add(path);
     }
     const files = [...paths].sort().map((path) => {
       const target = realpathSync(path);
-      const rel = relative(root, target);
-      if (!externalPrograms.has(path) && (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)))
+      if (!externalPrograms.has(path) && !isPathWithin(root, target))
         throw new Error("Verification input points outside the workbench: " + relative(root, path));
       let digest = digests.get(target);
       if (!digest) {
-        digest = createHash("sha256").update(readRequired(target)).digest("hex");
+        digest = sha256Hex(readRequired(target));
         digests.set(target, digest);
       }
       return [relative(root, path), digest];
@@ -113,11 +112,9 @@ function calculateVerificationPolicy(
     }
     return entry;
   });
-  return createHash("sha256")
-    .update(
-      JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms]),
-    )
-    .digest("hex");
+  return sha256Hex(
+    JSON.stringify([environment, configuredEnvironment, sequence, config.verification.value.timeout_ms]),
+  );
 }
 
 export function lockedFailureParser(

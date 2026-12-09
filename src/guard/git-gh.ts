@@ -1,9 +1,10 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { runGit } from "../git";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../config";
+import { relativePathWithin } from "../shared/fs-safe";
 import {
   extractGitSubcommand,
   getCanonicalGitCommonDir,
@@ -181,8 +182,8 @@ function repoForPush(root: string, dir: string, repos: Set<string>) {
   // establish that the registration policy does not apply.
   if (!common) {
     for (const repo of repos) {
-      const below = relative(resolve(root, repo), dir);
-      if (below === "" || (!below.startsWith("..") && !isAbsolute(below))) return repo;
+      const below = relativePathWithin(resolve(root, repo), dir);
+      if (below !== null && !below.startsWith("..")) return repo;
     }
   }
   return null;

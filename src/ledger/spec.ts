@@ -1,3 +1,4 @@
+import { sha256Hex } from "../shared/hash";
 import { usesV05 } from "./types";
 import { canonicalRepoPath } from "../config";
 import { loadTaskTechStack } from "../instance";
@@ -14,9 +15,9 @@ import type {
   SpecFrozenPayload,
   TaskSpecState,
 } from "./types";
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { relativePathWithin } from "../shared/fs-safe";
 import { matchesGlob, sha256File } from "../shared/path";
 
 export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {
@@ -27,6 +28,12 @@ export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {
 };
 
 const VALID_SPEC_AMEND_SCOPES = new Set<string>(["requirement", "invariant", "tech_spec", "test_spec"]);
+
+/** Return the recorded relative spelling allowed by the spec directory policy. */
+function relativeSpecPath(root: string, path: string): string | null {
+  const rel = relativePathWithin(root, path)?.replace(/\\/g, "/");
+  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : null;
+}
 
 function readFrozenPayload(root: string, json: string) {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
@@ -96,8 +103,8 @@ export function freezeSpec(
     if (!statSync(realDir).isDirectory()) {
       throw new Error(`Spec path is not a directory: ${rawDir}`);
     }
-    const relDir = relative(wbReal, realDir).replace(/\\/g, "/");
-    if (!relDir || relDir.startsWith("..") || isAbsolute(relDir)) {
+    const relDir = relativeSpecPath(wbReal, realDir);
+    if (!relDir) {
       throw new Error(`Spec directory must reside inside workbench root: ${rawDir}`);
     }
 
@@ -141,8 +148,7 @@ export function freezeSpec(
       if (!statSync(realFile).isFile()) {
         throw new Error(`Spec document is not a regular file: ${files[key]}`);
       }
-      const relToSpecDir = relative(realDir, realFile).replace(/\\/g, "/");
-      if (!relToSpecDir || relToSpecDir.startsWith("..") || isAbsolute(relToSpecDir)) {
+      if (!relativeSpecPath(realDir, realFile)) {
         throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`);
       }
       const bytes = readFileSync(realFile);
@@ -151,7 +157,7 @@ export function freezeSpec(
         if (key === assumptionsDocument) readSpecAssumptions(bytes, files[key]);
         throw new Error(`Spec document is empty: ${files[key]}`);
       }
-      hashes[key] = createHash("sha256").update(bytes).digest("hex");
+      hashes[key] = sha256Hex(bytes);
       if (key === stackDocument) stackBytes = bytes;
     }
 
@@ -519,14 +525,8 @@ export function getSpecState(
       if (existsSync(specDirAbs)) {
         try {
           const candidateReal = realpathSync(specDirAbs);
-          const relRealDir = relative(wbReal, candidateReal).replace(/\\/g, "/");
-          if (
-            statSync(candidateReal).isDirectory() &&
-            relRealDir &&
-            !relRealDir.startsWith("..") &&
-            !isAbsolute(relRealDir) &&
-            relRealDir === specDir
-          ) {
+          const relRealDir = relativeSpecPath(wbReal, candidateReal);
+          if (statSync(candidateReal).isDirectory() && relRealDir === specDir) {
             realSpecDir = candidateReal;
           }
         } catch {
@@ -556,8 +556,7 @@ export function getSpecState(
         driftedFiles.push(relPath);
         continue;
       }
-      const relToDir = relative(realSpecDir, realFile).replace(/\\/g, "/");
-      if (!relToDir || relToDir.startsWith("..") || isAbsolute(relToDir)) {
+      if (!relativeSpecPath(realSpecDir, realFile)) {
         driftedFiles.push(relPath);
         continue;
       }

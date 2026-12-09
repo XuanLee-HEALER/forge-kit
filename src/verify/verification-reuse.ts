@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../shared/hash";
 import { statSync } from "node:fs";
 import type { CheckoutGitlink } from "./verification-gitlinks";
 
@@ -15,22 +15,20 @@ export function verificationReuseKey(
     const stat = path && statSync(path, { throwIfNoEntry: false });
     return stat ? [path, stat.size, stat.mtimeMs] : [command, null];
   });
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        1,
-        Bun.version,
-        process.platform,
-        process.arch,
-        policy,
-        offline,
-        tools,
-        process.env.PATH,
-        process.env.LANG,
-        process.env.BUN_INSTALL_CACHE_DIR,
-        Object.entries(fixtures).sort(),
-        ...(worktree ? [worktree] : []),
-      ]),
-    )
-    .digest("hex");
+  return sha256Hex(
+    JSON.stringify([
+      1,
+      Bun.version,
+      process.platform,
+      process.arch,
+      policy,
+      offline,
+      tools,
+      process.env.PATH,
+      process.env.LANG,
+      process.env.BUN_INSTALL_CACHE_DIR,
+      Object.entries(fixtures).sort(),
+      ...(worktree ? [worktree] : []),
+    ]),
+  );
 }
