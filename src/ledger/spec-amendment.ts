@@ -1,0 +1,154 @@
+import type { readFreezeDocuments } from "./spec-documents";
+import { getSpecState, VALID_SPEC_AMEND_SCOPES } from "./spec-state";
+import type { readTechStackSection } from "./tech-stack";
+import { appendEventInTx, withImmediateTx } from "./transactions";
+import {
+  usesV05,
+  type EventRecord,
+  type LedgerReader,
+  type SpecAmendedPayload,
+  type SpecAmendScope,
+  type SpecFrozenPayload,
+  type TaskSpecState,
+} from "./types";
+
+/** Evidence invalidated by each amendment scope in the current workflow. */
+export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {
+  requirement: ["ssot", "tech_spec", "test_spec", "lint", "test", "review"],
+  invariant: ["tech_spec", "test_spec", "lint", "test", "review"],
+  tech_spec: ["lint", "test", "review"],
+  test_spec: ["test"],
+};
+
+/** Enforce the recorded amendment scopes before a new snapshot can replace a frozen one. */
+export function checkRefreezeScope(
+  prevSpec: TaskSpecState,
+  params: { task_id: string; locked_test_globs?: string[] },
+  { relDir, lightweight, files, hashes }: ReturnType<typeof readFreezeDocuments>,
+  stackSection: ReturnType<typeof readTechStackSection> | null,
+  priorFrozen: Partial<SpecFrozenPayload> | null,
+  lockedGlobs: string[],
+) {
+  if (prevSpec.state === "FROZEN") {
+    if (prevSpec.spec_dir && relDir !== prevSpec.spec_dir) {
+      throw new Error(
+        `Cannot change spec_dir from ${prevSpec.spec_dir} to ${relDir} while spec is FROZEN; run \`forge ledger amend ${params.task_id} --scope requirement --reason "..."\` first`,
+      );
+    }
+    const changedDocs: string[] = [];
+    for (const key of Object.keys(files)) {
+      if (prevSpec.hashes && hashes[key] !== prevSpec.hashes[key]) {
+        changedDocs.push(files[key]);
+      }
+    }
+    if (changedDocs.length > 0) {
+      throw new Error(
+        `Cannot re-freeze drifted spec document(s) (${changedDocs.join(", ")}) without an explicit amendment; restore files or run \`forge ledger amend ${params.task_id} --scope ... --reason "..."\` first`,
+      );
+    }
+    if (params.locked_test_globs !== undefined) {
+      const dropped = prevSpec.locked_test_globs.filter((g) => !lockedGlobs.includes(g));
+      if (dropped.length > 0) {
+        throw new Error(
+          `Cannot remove locked test glob(s) (${dropped.join(", ")}) while spec is FROZEN; run \`forge ledger amend ${params.task_id} --scope test_spec --reason "..."\` first`,
+        );
+      }
+    }
+  } else if (prevSpec.state === "AMENDED") {
+    const scopes = new Set<SpecAmendScope>(prevSpec.amend_scopes);
+    const allowSsot = scopes.has("requirement") || scopes.has("invariant");
+    const allowTech = allowSsot || scopes.has("tech_spec");
+    const allowTest = allowSsot || scopes.has("test_spec");
+    if (!allowSsot && prevSpec.spec_dir && relDir !== prevSpec.spec_dir) {
+      throw new Error(
+        `Cannot change spec_dir from ${prevSpec.spec_dir} to ${relDir} outside requirement/invariant amend scope`,
+      );
+    }
+    const unauthorizedDocs: string[] = [];
+    const scopeDoc = lightweight ? "scope" : "ssot";
+    const allowScopeTechEdit =
+      lightweight &&
+      scopes.has("tech_spec") &&
+      stackSection !== null &&
+      stackSection.outsideSha256 === priorFrozen?.tech_stack_scope_outside_sha256;
+    if (
+      !allowSsot &&
+      !allowScopeTechEdit &&
+      prevSpec.hashes &&
+      hashes[scopeDoc] !== prevSpec.hashes[scopeDoc]
+    ) {
+      unauthorizedDocs.push(files[scopeDoc]);
+    }
+    if (!allowTech && prevSpec.hashes && hashes.tech_spec !== prevSpec.hashes.tech_spec) {
+      unauthorizedDocs.push(files.tech_spec);
+    }
+    if (!allowTest && prevSpec.hashes && hashes.test_spec !== prevSpec.hashes.test_spec) {
+      unauthorizedDocs.push(files.test_spec);
+    }
+    if (unauthorizedDocs.length > 0) {
+      throw new Error(
+        `Cannot re-freeze: out-of-scope spec document(s) changed (${unauthorizedDocs.join(", ")}) outside amend scope(s) [${[...scopes].join(", ")}]; restore them or add an authorizing \`forge ledger amend\``,
+      );
+    }
+    if (!scopes.has("test_spec") && !scopes.has("invariant") && params.locked_test_globs !== undefined) {
+      const dropped = prevSpec.locked_test_globs.filter((g) => !lockedGlobs.includes(g));
+      if (dropped.length > 0) {
+        throw new Error(
+          `Cannot remove locked test glob(s) (${dropped.join(", ")}) outside test_spec/invariant amend scope`,
+        );
+      }
+    }
+  }
+}
+
+/** Record an authorized amendment for an open task and return its updated spec state. */
+export function amendSpec(
+  ledger: LedgerReader,
+  params: {
+    task_id: string;
+    scope: SpecAmendScope;
+    reason: string;
+    actor?: string;
+    session_id?: string | null;
+  },
+): { event: EventRecord; spec: TaskSpecState } {
+  if (!VALID_SPEC_AMEND_SCOPES.has(params.scope)) {
+    throw new Error(
+      `Invalid amend scope: ${params.scope}. Must be one of: requirement, invariant, tech_spec, test_spec`,
+    );
+  }
+  if (!params.reason?.trim()) {
+    throw new Error("forge ledger amend requires a non-empty --reason");
+  }
+
+  const ev = withImmediateTx(ledger.db, () => {
+    const task = ledger.getTask(params.task_id);
+    if (!task) throw new Error(`Task not found: ${params.task_id}`);
+    if (task.status !== "OPEN") {
+      throw new Error(`Cannot amend spec on ${task.status} task ${params.task_id}`);
+    }
+    const cur = getSpecState(ledger, params.task_id, { metadataOnly: true });
+    if (cur.state === "NONE") {
+      throw new Error(
+        `Task ${params.task_id} has no frozen spec yet; run forge ledger freeze ${params.task_id} first`,
+      );
+    }
+
+    const payload: SpecAmendedPayload = {
+      scope: params.scope,
+      reason: params.reason.trim(),
+      stale_stages: usesV05(ledger, params.task_id)
+        ? [...SPEC_AMEND_STALE_MAP[params.scope]]
+        : [...SPEC_AMEND_STALE_MAP[params.scope], "fat"],
+    };
+    return appendEventInTx(ledger.db, {
+      task_id: params.task_id,
+      event_type: "SPEC_AMENDED",
+      actor: params.actor ?? "agent",
+      session_id: params.session_id,
+      payload: payload as unknown as Record<string, unknown>,
+    });
+  });
+
+  return { event: ev, spec: ledger.getSpecState(params.task_id) };
+}

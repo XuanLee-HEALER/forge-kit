@@ -1,0 +1,293 @@
+import { resolve } from "node:path";
+import { isOid } from "../git/git";
+import {
+  currentVerificationMeta,
+  fullVerificationStatus,
+  type FullVerificationMeta,
+} from "../verify/verification-receipt";
+import { waivedStageTargetedReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
+import type { Context } from "./readiness-context";
+import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "./types";
+
+export type EvidenceResult = { seq: number; status: "pass" | "fail" };
+
+type Payload = {
+  source?: EvidenceSource;
+  kind?: string;
+  status?: string;
+  meta?: FullVerificationMeta & {
+    stage_receipts?: {
+      stage: string;
+      state: string;
+      endpoint: string;
+      versions: { repo: string; head: string }[];
+    }[];
+    pr_head_oid?: string;
+    state?: string;
+    base_branch?: string;
+    target_oid?: string;
+    pr_url?: string;
+    delivery_endpoint?: string;
+  };
+};
+export type BranchEvidence = {
+  checks: Map<string, string>;
+  baselineWaivers?: WaiverReceipt[];
+  needsTargetedTest?: boolean;
+  unexecutedStages?: string[];
+  endpoint?: string;
+};
+
+/** Read attachment history and evidence for the candidate SHA in event order. */
+function readEvents({ ledger, params }: Context) {
+  return ledger.db
+    .query(
+      `SELECT seq, actor, repo, branch, sha, event_type, payload_json FROM events
+       WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?)
+         AND (event_type IN ('REPO_ATTACHED','REPO_DETACHED') OR (event_type='EVIDENCE_CAPTURED' AND sha=?))
+       ORDER BY seq ASC`,
+    )
+    .all(params.task_id, params.repo, params.head_sha) as Array<{
+    seq: number;
+    event_type: string;
+    repo: string | null;
+    branch: string | null;
+    sha: string | null;
+    actor: string;
+    payload_json: string;
+  }>;
+}
+type ReceiptEvent = ReturnType<typeof readEvents>[number];
+
+/** Apply an eligible verification receipt with its policy and waiver checks to the branch record. */
+function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence: BranchEvidence) {
+  const {
+    requireFullVerification,
+    params,
+    specState,
+    floors,
+    verification,
+    expectedPolicy,
+    waiverBinding,
+    ledger,
+  } = ctx;
+  if (
+    requireFullVerification &&
+    p.status &&
+    p.kind === "verify" &&
+    ev.actor === "tool" &&
+    evidenceSource(p, ev.actor) === "tool" &&
+    ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)
+  ) {
+    const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
+    if (meta) {
+      const references: WaiverReceipt[] = [];
+      let needsTargetedTest = false;
+      const status = fullVerificationStatus(
+        p.status,
+        meta,
+        verification?.stages ?? [],
+        expectedPolicy(meta.environment),
+        (result) => {
+          if (!waiverBinding || ev.branch !== waiverBinding.branch) return false;
+          const waivers = ctx.getWaivers(true);
+          const waiver = waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta);
+          if (!waiver) return false;
+          const targetedSeq = waivedStageTargetedReceipt(
+            ledger,
+            waiver,
+            waiverBinding,
+            result,
+            ev.seq,
+            floors.test,
+            ctx.targeted,
+          );
+          if (targetedSeq === undefined) {
+            needsTargetedTest = true;
+            return false;
+          }
+          references.push({
+            repo: params.repo,
+            head: params.head_sha,
+            stage_id: result.stage,
+            waiver_id: waiver.waiver_id,
+            verification_seq: ev.seq,
+            targeted_seq: targetedSeq,
+          });
+          return true;
+        },
+      );
+      if (status === "fail") {
+        evidence.checks.set("verify", "fail");
+        evidence.baselineWaivers = undefined;
+        evidence.needsTargetedTest = needsTargetedTest;
+        const executed = new Set(
+          Array.isArray(meta.stages) ? meta.stages.map((result) => result?.stage) : [],
+        );
+        evidence.unexecutedStages = verification?.stages.filter((stage) => !executed.has(stage));
+      }
+      if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
+        evidence.checks.set("verify", "pass");
+        evidence.baselineWaivers = references;
+        evidence.needsTargetedTest = false;
+        evidence.unexecutedStages = undefined;
+      }
+    }
+  }
+}
+
+/** Apply delivery receipts only when their endpoint, candidate, branch, and stage evidence qualify. */
+function recordEndpoint(
+  { task, attachments, rolloutStages, currentWorkflow, config, params, floors }: Context,
+  p: Payload,
+  ev: ReceiptEvent,
+  evidence: BranchEvidence,
+) {
+  if (
+    (task.endpoint === "pr" &&
+      p.kind === "pr" &&
+      attachments.length === 1 &&
+      ev.branch === attachments[0].branch) ||
+    (task.endpoint === "fat" &&
+      !rolloutStages.length &&
+      (p.kind === "fat" || (p.kind === "hurl" && evidenceSource(p, ev.actor) === "hook"))) ||
+    (isRolloutEndpoint(task.endpoint) &&
+      p.kind === "prod" &&
+      (task.endpoint === "prod" ||
+        (evidenceSource(p, ev.actor) === "tool" && p.meta?.delivery_endpoint === task.endpoint)))
+  ) {
+    if (
+      currentWorkflow &&
+      p.kind === "prod" &&
+      p.status === "pass" &&
+      task.endpoint !== "prod" &&
+      config?.delivery.value.endpoint !== task.endpoint
+    )
+      return;
+    if (
+      p.kind === "prod" &&
+      p.status === "pass" &&
+      rolloutStages.length &&
+      (evidenceSource(p, ev.actor) !== "tool" ||
+        p.meta?.delivery_endpoint !== task.endpoint ||
+        !rolloutStages.every((id) =>
+          p.meta?.stage_receipts?.some(
+            (receipt) =>
+              receipt.stage === id &&
+              receipt.state === "completed" &&
+              receipt.endpoint === task.endpoint &&
+              receipt.versions.some(
+                (version) => version.repo === params.repo && version.head === params.head_sha,
+              ),
+          ),
+        ))
+    )
+      return;
+    if (p.kind === "pr" && p.status === "pass" && (p.meta?.pr_head_oid !== params.head_sha || !p.meta.pr_url))
+      return;
+    if (currentWorkflow && p.kind === "pr" && p.status === "pass") {
+      if (evidenceSource(p, ev.actor) !== "tool") return;
+      if (p.meta?.state !== "MERGED" || p.meta.base_branch !== "main" || !isOid(p.meta.target_oid ?? "")) {
+        evidence.endpoint = undefined;
+        return;
+      }
+    }
+    const endpointFloor = task.endpoint === "fat" && !rolloutStages.length ? floors.fat : 0;
+    if (ev.seq >= endpointFloor && (p.status === "pass" || p.status === "fail")) {
+      evidence.endpoint = p.status;
+    }
+  }
+}
+
+/** Fold admissible events into branch evidence and required receipt statuses, keeping event order. */
+export function collectEvidence(ctx: Context) {
+  const { params, ledger, requiredKinds, waiverBinding, floors, specState } = ctx;
+  const requiredRepoPath = resolve(ledger.workbenchRoot, params.repo);
+  const latestRequired = new Map<string, EvidenceResult>();
+  const byBranch = new Map<string | null, BranchEvidence>();
+  const attachedAtEvent = new Set<string>();
+  for (const ev of readEvents(ctx)) {
+    if (ev.event_type === "REPO_ATTACHED" || ev.event_type === "REPO_DETACHED") {
+      if (ev.branch) {
+        if (ev.event_type === "REPO_ATTACHED") attachedAtEvent.add(ev.branch);
+        else attachedAtEvent.delete(ev.branch);
+      }
+      continue;
+    }
+    const branch =
+      ev.branch ?? (attachedAtEvent.size === 1 ? (attachedAtEvent.keys().next().value ?? null) : null);
+    if (params.branch && branch && branch !== params.branch) continue;
+    let evidence = byBranch.get(branch);
+    if (!evidence) {
+      evidence = { checks: new Map() };
+      byBranch.set(branch, evidence);
+    }
+    try {
+      const p = JSON.parse(ev.payload_json) as Payload;
+      if (!p.kind || !p.status) continue;
+      if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
+      // Legacy evidence may store a repo alias. Its current symlink target cannot attest the candidate.
+      if (
+        requiredKinds.has(p.kind) &&
+        ev.repo &&
+        resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath &&
+        waiverBinding &&
+        ev.branch === waiverBinding.branch &&
+        (p.kind === "fat"
+          ? ev.seq >= floors.fat
+          : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
+        (p.status === "pass" || p.status === "fail")
+      ) {
+        latestRequired.set(p.kind, { seq: ev.seq, status: p.status });
+      }
+      recordVerification(ctx, p, ev, evidence);
+      if (p.kind === "lint") {
+        if (ev.seq >= floors.lint) evidence.checks.set("lint", p.status);
+      } else if (p.kind === "test" || p.kind === "build") {
+        if (ev.seq >= floors.test) evidence.checks.set(p.kind, p.status);
+      } else if (p.kind === "hurl") {
+        if (ev.seq >= floors.test) evidence.checks.set("hurl", p.status);
+      }
+      recordEndpoint(ctx, p, ev, evidence);
+    } catch {
+      // Ignore malformed payload
+    }
+  }
+
+  return { byBranch, latestRequired };
+}
+
+/** Retain failures across branches while crediting passing evidence only to the selected attachment. */
+export function summarizeBranches(
+  byBranch: Map<string | null, BranchEvidence>,
+  attachments: Context["attachments"],
+) {
+  // A detached merge must honor failures at its own SHA before trying a verified parent.
+  // Positive evidence is credited only to the selected attachment or its unambiguous legacy receipts.
+  const failedKinds = new Set<string>();
+  const passingKinds = new Set<string>();
+  let latestEndpointStatus: string | undefined;
+  for (const [branch, evidence] of byBranch) {
+    const eligible = attachments.length === 1 && branch === attachments[0].branch;
+    for (const [kind, status] of evidence.checks) {
+      if (status === "fail") failedKinds.add(kind);
+      if (eligible && status === "pass") passingKinds.add(kind);
+    }
+    if (evidence.endpoint === "fail" || (eligible && latestEndpointStatus !== "fail" && evidence.endpoint)) {
+      latestEndpointStatus = evidence.endpoint;
+    }
+  }
+  const hasPassingVerify = passingKinds.size > 0;
+  const hasPassingExecVerify = ["test", "build", "hurl"].some((kind) => passingKinds.has(kind));
+  const hasFullReceipt = passingKinds.has("verify");
+
+  return {
+    failedKinds,
+    passingKinds,
+    latestEndpointStatus,
+    hasPassingVerify,
+    hasPassingExecVerify,
+    hasFullReceipt,
+  };
+}
+export type Summary = ReturnType<typeof summarizeBranches>;

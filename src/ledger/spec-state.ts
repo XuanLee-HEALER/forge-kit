@@ -1,0 +1,229 @@
+import { relative, resolve } from "node:path";
+import { canonicalRepoPath } from "../workbench/config";
+import { scanLockedTests } from "./locked-tests";
+import { findSpecDocumentDrift } from "./spec-documents";
+import type {
+  LedgerReader,
+  LockedGitlinks,
+  SpecAmendedPayload,
+  SpecAmendScope,
+  SpecFrozenPayload,
+  TaskSpecState,
+} from "./types";
+
+export const VALID_SPEC_AMEND_SCOPES = new Set<string>([
+  "requirement",
+  "invariant",
+  "tech_spec",
+  "test_spec",
+]);
+
+/** Decode a frozen event and normalize historical repository keys while preserving root-repository lock paths. */
+export function readFrozenPayload(root: string, json: string) {
+  const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
+  const relativeKey = (path: string) => relative(resolve(root), resolve(root, path));
+  const recordedRepos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
+  const repos = recordedRepos.map(relativeKey).sort((a, b) => b.length - a.length);
+  for (const field of [
+    "locked_test_files",
+    "locked_test_blobs",
+    "locked_test_modes",
+    "tracked_locked_tests",
+    "locked_test_revisions",
+    "locked_gitlinks",
+  ] as const) {
+    const map = payload[field];
+    if (!map) continue;
+    for (const key of Object.keys(map)) {
+      let normalized: string;
+      if (field === "locked_gitlinks") {
+        const [repo, path, oid] = JSON.parse(key);
+        normalized = JSON.stringify([canonicalRepoPath(root, repo), path, oid]);
+      } else if (field === "locked_test_revisions") normalized = canonicalRepoPath(root, key);
+      else {
+        // Keys consist of a repository ID and a file path. Resolving both together
+        // would erase the root repository ID in "./tests/contract.ts".
+        normalized = relativeKey(key);
+        const owner = recordedRepos.find((repo) => key.startsWith(repo + "/"));
+        const repo = repos.find((r) => normalized.startsWith(r + "/"));
+        if (owner !== undefined && relativeKey(owner) === "") normalized = "./" + normalized;
+        else if (repo) normalized = canonicalRepoPath(root, repo) + normalized.slice(repo.length);
+      }
+      if (normalized !== key) {
+        map[normalized] = map[key];
+        delete map[key];
+      }
+    }
+  }
+  return payload;
+}
+
+/** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */
+export function getSpecState(
+  ledger: LedgerReader,
+  task_id: string,
+  options: {
+    metadataOnly?: boolean;
+    closing?: boolean;
+    delivery?: { repo: string; head_sha: string; checkoutDir?: string };
+  } = {},
+): TaskSpecState {
+  const rows = ledger.db
+    .query(
+      `SELECT seq, event_type, payload_json FROM events
+         WHERE task_id = ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED')
+         ORDER BY seq ASC`,
+    )
+    .all(task_id) as Array<{ seq: number; event_type: string; payload_json: string }>;
+
+  let freezeSeq: number | null = null;
+  let amendSeq: number | null = null;
+  let specDir: string | null = null;
+  let specsOnly = false;
+  let files: Record<string, string> | null = null;
+  let hashes: Record<string, string> | null = null;
+  let lockedFiles: Record<string, string> | undefined;
+  let gitlinks: LockedGitlinks = {};
+  let freezeRefs: Record<string, string[]> = {};
+  let frozenModes: Record<string, string> | undefined;
+  let frozenOids: Record<string, string> = {};
+  let trackedFiles: Record<string, string> = {};
+  let lockedTestGlobs: string[] = [];
+  let amendScope: SpecAmendScope | null = null;
+  let amendReason: string | null = null;
+  let firstFreezeSeen = false;
+  let pendingAmendScopes = new Set<SpecAmendScope>();
+  let pendingStaleStages = new Set<string>();
+  const floors = { lint: 0, test: 0, review: 0, fat: 0 };
+
+  for (const row of rows) {
+    try {
+      if (row.event_type === "SPEC_FROZEN") {
+        const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
+        freezeSeq = row.seq;
+        specDir = p.spec_dir ?? specDir;
+        specsOnly = p.specs_only === true;
+        if (p.files) files = p.files;
+        lockedFiles = p.locked_test_files;
+        gitlinks = p.locked_gitlinks ?? {};
+        freezeRefs = p.locked_test_revisions ?? {};
+        frozenModes = p.locked_test_modes;
+        frozenOids = p.locked_test_blobs ?? {};
+        trackedFiles = p.tracked_locked_tests ?? {};
+        if (p.hashes) hashes = p.hashes;
+        if (Array.isArray(p.locked_test_globs)) {
+          lockedTestGlobs = p.locked_test_globs.map(String);
+        }
+        if (!firstFreezeSeen) {
+          firstFreezeSeen = true;
+          floors.lint = Math.max(floors.lint, row.seq);
+          floors.test = Math.max(floors.test, row.seq);
+          floors.review = Math.max(floors.review, row.seq);
+          floors.fat = Math.max(floors.fat, row.seq);
+        } else {
+          if (pendingStaleStages.has("lint")) floors.lint = Math.max(floors.lint, row.seq);
+          if (pendingStaleStages.has("test")) floors.test = Math.max(floors.test, row.seq);
+          if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
+          if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
+        }
+        pendingStaleStages = new Set<string>();
+        pendingAmendScopes = new Set<SpecAmendScope>();
+      } else if (row.event_type === "SPEC_AMENDED") {
+        const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
+        amendSeq = row.seq;
+        if (p.scope && VALID_SPEC_AMEND_SCOPES.has(p.scope)) {
+          amendScope = p.scope;
+          pendingAmendScopes.add(p.scope);
+        }
+        amendReason = p.reason ?? null;
+        for (const st of p.stale_stages ?? []) {
+          pendingStaleStages.add(String(st));
+        }
+      }
+    } catch {
+      // Ignore malformed payload
+    }
+  }
+
+  if (freezeSeq === null) {
+    return {
+      task_id,
+      state: "NONE",
+      freeze_seq: null,
+      amend_seq: null,
+      spec_dir: null,
+      files: null,
+      hashes: null,
+      locked_test_globs: [],
+      locked_test_files: {},
+      drifted_locked_tests: [],
+      drift_detected: false,
+      amend_scope: null,
+      amend_scopes: [],
+      amend_reason: null,
+      stale_stages: [],
+      drifted_files: [],
+      evidence_floor_seq: floors,
+    };
+  }
+
+  const isAmended = amendSeq !== null && amendSeq > freezeSeq;
+  const driftedFiles =
+    !options.metadataOnly && !isAmended && files && hashes
+      ? findSpecDocumentDrift(ledger.workbenchRoot, specDir, specsOnly, files, hashes)
+      : [];
+
+  const unlocked = isAmended && (pendingAmendScopes.has("test_spec") || pendingAmendScopes.has("invariant"));
+  const driftedTests =
+    options.metadataOnly || unlocked || !lockedTestGlobs.length
+      ? []
+      : lockedFiles
+        ? scanLockedTests(ledger, task_id, lockedTestGlobs, {
+            frozen: lockedFiles,
+            frozenBlobs: trackedFiles,
+            delivery: options.delivery,
+            closing: options.closing,
+            frozenModes,
+            frozenOids,
+            freezeRefs,
+            gitlinks,
+          }).drift
+        : ["legacy snapshot missing"];
+  return {
+    task_id,
+    state: isAmended ? "AMENDED" : "FROZEN",
+    freeze_seq: freezeSeq,
+    amend_seq: amendSeq,
+    spec_dir: specDir,
+    files,
+    hashes,
+    locked_test_globs: lockedTestGlobs,
+    locked_test_files: lockedFiles ?? {},
+    drifted_locked_tests: driftedTests,
+    drift_detected: Boolean(driftedTests.length || driftedFiles.length),
+    amend_scope: isAmended ? amendScope : null,
+    amend_scopes: isAmended ? [...pendingAmendScopes] : [],
+    amend_reason: isAmended ? amendReason : null,
+    stale_stages: isAmended ? [...pendingStaleStages] : [],
+    drifted_files: driftedFiles,
+    evidence_floor_seq: floors,
+  };
+}
+
+/** List task IDs whose specification locks are still active under task lifecycle rules. */
+export function activeSpecTaskIds(ledger: LedgerReader) {
+  return ledger.db
+    .query<{ task_id: string }, []>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')")
+    .all();
+}
+
+/** Return frozen or amended specifications for active tasks, optionally skipping drift reads. */
+export function listActiveSpecLocks(ledger: LedgerReader, metadataOnly = false): TaskSpecState[] {
+  const open = activeSpecTaskIds(ledger);
+  const out: TaskSpecState[] = [];
+  for (const t of open) {
+    const st = getSpecState(ledger, t.task_id, { metadataOnly });
+    if (st.state !== "NONE") out.push(st);
+  }
+  return out;
+}

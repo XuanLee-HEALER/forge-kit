@@ -1,0 +1,266 @@
+import { rmSync } from "node:fs";
+import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../ledger/baseline-waivers";
+import { recheckExecution, type executionSnapshot } from "../ledger/execution";
+import type { Ledger } from "../ledger/store";
+import { withImmediateTx } from "../ledger/transactions";
+import { redactArguments, redactSecrets } from "../shared/redact";
+import { resolveInstance, type VerificationEnvironment } from "../workbench/instance";
+import { verificationPolicy } from "../workbench/workflow-config";
+import type { copyVerificationFixtures } from "./verification-fixtures";
+import { VerificationLog, verificationLogDirectory } from "./verification-log";
+import { fullVerificationStatus, type VerificationStageResult } from "./verification-receipt";
+import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
+
+export type VerificationKind = "lint" | "test" | "build" | "hurl";
+
+export type StageResult = ReturnType<VerificationLog["finish"]> &
+  VerificationStageResult & {
+    kind: VerificationKind | "verify";
+    action?: string;
+    options_sha256?: string;
+    command: string[];
+  };
+
+/** Own the run’s journal, temporary directory, lease and publication metadata. */
+export class VerificationRun {
+  readonly results: StageResult[] = [];
+  private readonly logs = new Map<string, VerificationLog>();
+  phase = "instance configuration";
+  canRecordAborted = true;
+  environment?: VerificationEnvironment;
+  fixtures?: ReturnType<typeof copyVerificationFixtures>;
+  policyDigest?: string;
+  reuseKey?: string;
+  logDir?: string;
+  temporary?: string;
+  schedule?: VerificationSchedule;
+
+  constructor(
+    readonly root: string,
+    readonly ledger: Ledger,
+    readonly snap: ReturnType<typeof executionSnapshot>,
+    readonly started: number,
+    readonly kind: VerificationKind | undefined,
+    readonly argv: string[],
+    readonly fixtureEnv?: string[],
+  ) {}
+
+  /** Create a phase journal lazily, using the acquired lease when one is active. */
+  log(key: string) {
+    let journal = this.logs.get(key);
+    if (!journal) {
+      journal = new VerificationLog(
+        (this.logDir ??= verificationLogDirectory(this.root, 7, this.snap.task_id)),
+        this.schedule?.lease,
+      );
+      this.logs.set(key, journal);
+    }
+    return journal;
+  }
+
+  /** Release the active journal only after the log metadata has been finalized. */
+  finishLog(
+    key: string,
+    failed: boolean,
+    keepSuccess = false,
+    evidence?: Parameters<VerificationLog["finish"]>[2],
+  ) {
+    const meta = this.log(key).finish(failed, keepSuccess, evidence);
+    this.logs.delete(key);
+    return meta;
+  }
+
+  /** Re-read the locked policy before accepting or publishing evidence for configured stages. */
+  recheckPolicy() {
+    const { root, snap, policyDigest, environment } = this;
+    if (
+      policyDigest &&
+      verificationPolicy(root, snap.repo, snap.head, resolveInstance(root), environment!, snap.dir) !==
+        policyDigest
+    )
+      throw new Error("Configured verification inputs changed during this run");
+  }
+
+  /** Dispose journals, temporary checkout and lease in order, continuing if an earlier release throws. */
+  dispose() {
+    try {
+      for (const journal of this.logs.values()) journal.dispose();
+    } finally {
+      try {
+        if (this.temporary) rmSync(this.temporary, { recursive: true, force: true });
+      } finally {
+        this.schedule?.dispose();
+      }
+    }
+  }
+
+  /** Include fixture evidence only when fixture preparation completed. */
+  private fixtureMetadata() {
+    return this.fixtures ? { fixture_sha256: this.fixtures.digests } : {};
+  }
+
+  /** Record a configured verification receipt, including any stage results collected before abort. */
+  private recordRun(passed: boolean, aborted = false) {
+    const { ledger, snap, started, phase, reuseKey, environment, policyDigest, results } = this;
+    ledger.recordEvidence({
+      task_id: snap.task_id,
+      repo: snap.repo,
+      branch: snap.branch,
+      sha: snap.head,
+      kind: "verify",
+      source: "tool",
+      actor: "tool",
+      status: passed ? "pass" : "fail",
+      summary: aborted ? "Verification failed during " + phase : "Configured verification stages",
+      meta: {
+        mode: "all",
+        ...(reuseKey && { reuse_key: reuseKey }),
+        ...this.fixtureMetadata(),
+        ...(environment && { environment }),
+        ...(policyDigest && { policy_sha256: policyDigest }),
+        stages: results,
+        review_task_id: snap.task_id,
+        freeze_seq: snap.freeze_seq,
+        started_at: new Date(started).toISOString(),
+        duration_ms: Date.now() - started,
+        ...(aborted && { startup_failure: true, failed_phase: phase }),
+      },
+    });
+  }
+
+  /** Save evidence and complete an acquired lease in the same immediate transaction. */
+  private saveReceipt(write: () => void) {
+    const { schedule: current, ledger, results } = this;
+    try {
+      if (!current) ledger.db.transaction(write).immediate();
+      else
+        withImmediateTx(ledger.db, () => {
+          current.checkpoint();
+          write();
+          current.complete();
+        });
+    } catch (error) {
+      if (error instanceof VerificationSchedulingError) throw error;
+      const cause = redactSecrets(error instanceof Error ? error.message : String(error));
+      const paths: string[] = [];
+      for (const result of results) {
+        if (result.log_path)
+          paths.push(
+            result.stage +
+              " (exit " +
+              result.exit_code +
+              "): " +
+              result.output_excerpt +
+              "\n" +
+              result.log_path,
+          );
+      }
+      paths.push("Cannot save verification receipt: " + cause);
+      throw new Error(paths.join("\n"));
+    }
+  }
+
+  /** Finalize the failed phase and record an abort only for a frozen attempt. */
+  abort(error: unknown) {
+    const { phase, logs, kind, argv, results, snap, ledger, started } = this;
+    const message = redactSecrets(error instanceof Error ? error.message : String(error));
+    const key = logs.has(phase) ? phase : ([...logs.keys()].at(-1) ?? phase);
+    this.log(key).note(message);
+    const failure = this.finishLog(key, true);
+    const command = kind ? redactArguments(argv) : ["forge", "verify"];
+    const executed = kind && results.find((result) => result.kind === kind);
+    results.push({ kind: kind ?? "verify", stage: phase, command, exit_code: 1, ...failure });
+    if (snap.freeze_seq)
+      this.saveReceipt(() => {
+        recheckExecution(ledger, snap);
+        if (!kind) this.recordRun(false, true);
+        else
+          ledger.recordEvidence({
+            task_id: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            sha: snap.head,
+            kind,
+            source: "tool",
+            actor: "tool",
+            status: "fail",
+            summary: "Verification failed during " + phase,
+            meta: {
+              ...failure,
+              command,
+              stage: phase,
+              exit_code: executed ? executed.exit_code : 1,
+              ...(executed && { executed }),
+              freeze_seq: snap.freeze_seq,
+              review_task_id: snap.task_id,
+              mode: "targeted",
+              ...(executed ? { failed_phase: phase } : { startup_failure: true }),
+              started_at: new Date(started).toISOString(),
+              duration_ms: Date.now() - started,
+            },
+          });
+      });
+    return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path);
+  }
+
+  /** Recheck the snapshot, revalidate waivers and publish the final configured or targeted receipt. */
+  publish(stages: string[]) {
+    const { kind, results, ledger, snap, started, environment, policyDigest } = this;
+    let ok = kind ? results[0].exit_code === 0 && !results[0].termination : false;
+    this.saveReceipt(() => {
+      recheckExecution(ledger, snap);
+      this.recheckPolicy();
+      this.canRecordAborted = false;
+      if (!kind) {
+        const waivers = results.some((result) => result.waiver_id)
+          ? listWaivers(ledger, { task: snap.task_id })
+          : [];
+        const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
+        ok =
+          fullVerificationStatus(
+            "pass",
+            { stages: results, policy_sha256: policyDigest, environment },
+            stages,
+            policyDigest,
+            (result) => {
+              if (
+                targeted === undefined ||
+                !waiverReferenceValid(waivers, snap, result, Infinity, {
+                  policy_sha256: policyDigest,
+                  environment,
+                })
+              )
+                return false;
+              result.targeted_seq = targeted;
+              return true;
+            },
+          ) === "pass";
+        this.recordRun(ok);
+      } else {
+        const [{ kind: _kind, ...meta }] = results;
+        ledger.recordEvidence({
+          task_id: snap.task_id,
+          repo: snap.repo,
+          branch: snap.branch,
+          sha: snap.head,
+          kind,
+          source: "tool",
+          actor: "tool",
+          status: ok ? "pass" : "fail",
+          summary: kind + " verification",
+          meta: {
+            ...meta,
+            ...this.fixtureMetadata(),
+            duration_ms: Date.now() - started,
+            started_at: new Date(started).toISOString(),
+            mode: "targeted",
+            freeze_seq: snap.freeze_seq,
+            review_task_id: snap.task_id,
+            review_floor_seq: snap.floors.review,
+          },
+        });
+      }
+    });
+    return ok;
+  }
+}

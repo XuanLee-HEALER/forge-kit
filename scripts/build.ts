@@ -20,8 +20,7 @@ let parserLoads = 0;
 const result = await Bun.build({
   entrypoints: [join(root, "src/bin/cli.ts")],
   target: "bun",
-  // Omit generated source-path comments when dependencies are linked from another checkout.
-  minify: { whitespace: true },
+  minify: true,
   outdir: dist,
   naming: "cli.js",
   plugins: [

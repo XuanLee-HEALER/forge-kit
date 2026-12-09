@@ -1,0 +1,151 @@
+import {
+  listWaivers,
+  targetedTestReceipt,
+  waivedStageTargetedReceipt,
+  waiverReferenceValid,
+} from "../ledger/baseline-waivers";
+import { recheckExecution, type executionSnapshot } from "../ledger/execution";
+import type { Ledger } from "../ledger/store";
+import { withImmediateTx } from "../ledger/transactions";
+import { evidenceSource } from "../ledger/types";
+import type { VerificationEnvironment, resolveInstance } from "../workbench/instance";
+import { verificationPolicy } from "../workbench/workflow-config";
+import { recheckCheckoutGitlinks } from "./verification-gitlinks";
+import {
+  currentVerificationMeta,
+  fullVerificationStatus,
+  type FullVerificationMeta,
+} from "./verification-receipt";
+import { verificationReuseKey } from "./verification-reuse";
+import type { VerificationCheckout } from "./verification-checkout";
+import type { VerificationRun } from "./verification-run";
+
+/** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */
+function findReusableReceipt(
+  ledger: Ledger,
+  snap: ReturnType<typeof executionSnapshot>,
+  environment: VerificationEnvironment,
+  stages: string[],
+  expectedPolicy: (environment?: string) => string | undefined,
+  reuseKey: string,
+) {
+  const waivers = listWaivers(ledger, { task: snap.task_id });
+  const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
+  const rows = ledger.db
+    .query<{ seq: number; actor: string; payload_json: string }, [string, string, string, string, number]>(
+      `SELECT seq, actor, payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND sha=? AND seq>=?
+     AND event_type='EVIDENCE_CAPTURED'
+     AND (json_extract(payload_json,'$.kind')='verify' OR
+       (json_extract(payload_json,'$.kind') IN ('lint','test','build','hurl') AND json_extract(payload_json,'$.status')='fail'))
+     ORDER BY seq DESC`,
+    )
+    .iterate(
+      snap.task_id,
+      snap.repo,
+      snap.branch,
+      snap.head,
+      Math.max((snap.freeze_seq ?? 0) + 1, snap.floors.lint, snap.floors.test),
+    );
+  for (const row of rows) {
+    const receipt = JSON.parse(row.payload_json) as {
+      kind: string;
+      status: string;
+      source?: string;
+      meta?: FullVerificationMeta;
+    };
+    const source = evidenceSource(receipt, row.actor);
+    if (receipt.kind !== "verify") {
+      if (source !== "manual") return undefined;
+      continue;
+    }
+    if (row.actor !== "tool" || source !== "tool") continue;
+    const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq);
+    if (!meta) continue;
+    const sameExecution = meta.environment === environment && meta.reuse_key === reuseKey;
+    if (
+      receipt.status === "pass" &&
+      !sameExecution &&
+      !(Array.isArray(meta.stages) && meta.stages.some((result) => result?.waiver_id))
+    )
+      continue;
+    let fingerprintsUsed = false;
+    const status = fullVerificationStatus(
+      receipt.status,
+      meta,
+      stages,
+      expectedPolicy(meta.environment),
+      (result) => {
+        const waiver = waiverReferenceValid(waivers, snap, result, row.seq, meta);
+        if (waiver && "failure_fingerprint" in waiver) fingerprintsUsed = true;
+        return (
+          !!waiver &&
+          waivedStageTargetedReceipt(ledger, waiver, snap, result, row.seq, snap.floors.test, targeted) !==
+            undefined
+        );
+      },
+    );
+    if (status === "fail") return undefined;
+    // A waived failure can change under the same HEAD and policy. Run the
+    // candidate again to collect its current fingerprint before accepting it.
+    if (status === "pass" && sameExecution)
+      return fingerprintsUsed ? undefined : { seq: row.seq, results: meta.stages };
+  }
+}
+
+/** Bind the invocation to a reuse key and accept a receipt only after the live inputs are rechecked. */
+export function reuseVerification(
+  run: VerificationRun,
+  config: ReturnType<typeof resolveInstance>,
+  configuredEnvironment: VerificationEnvironment,
+  actualEnvironment: VerificationEnvironment,
+  stages: string[],
+  policyDigest: string,
+  checkout: VerificationCheckout,
+  offline: boolean,
+) {
+  const { root, snap, schedule, fixtures } = run;
+  const ledger = run.ledger;
+  const { dir, worktreeGitlinks, checkGit } = checkout;
+  run.phase = "receipt reuse";
+  const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
+  /** Resolve policy fingerprints on demand for the configured environment or an isolated invocation. */
+  const expectedPolicy = (candidate?: string) => {
+    if (candidate !== "isolated" && candidate !== configuredEnvironment) return undefined;
+    if (!policies.has(candidate))
+      policies.set(candidate, verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir));
+    return policies.get(candidate);
+  };
+  const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
+  const candidateKey = verificationReuseKey(policyDigest, offline, fixtures?.digests ?? {}, worktree);
+  run.reuseKey = candidateKey;
+  const receipt = ledger.db
+    .transaction(() => {
+      schedule?.checkpoint();
+      const candidate = findReusableReceipt(
+        ledger,
+        snap,
+        actualEnvironment,
+        stages,
+        expectedPolicy,
+        candidateKey,
+      );
+      if (!candidate) return;
+      fixtures?.verify();
+      recheckExecution(ledger, snap);
+      run.recheckPolicy();
+      if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
+      return candidate;
+    })
+    .deferred();
+  if (receipt) {
+    withImmediateTx(ledger.db, () => schedule?.complete());
+    return {
+      ok: true,
+      reused: true,
+      receipt_seq: receipt.seq,
+      task_id: snap.task_id,
+      head: snap.head,
+      results: receipt.results,
+    };
+  }
+}
