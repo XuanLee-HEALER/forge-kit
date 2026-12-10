@@ -16,6 +16,7 @@ const kinds = [
   "runtime",
   "delivery",
   "skill_addenda",
+  "pr_template",
   "tech_stack",
 ] as const;
 const primitives = ["status", "logs", "metrics", "query"] as const;
@@ -39,6 +40,7 @@ test(
       runtime: /runtime:.*read_only_guarantee:/s,
       delivery: /stages:.*observe:.*delivery:.*endpoint:/s,
       skill_addenda: /skills:.*(?:append|prepend|override):/s,
+      pr_template: /pr_template:.*required_headings:/s,
       tech_stack: /tech_stack:.*repos:/s,
     };
     const io = {
@@ -57,6 +59,7 @@ test(
       runtime: [/FORGE_RT_PRIMITIVE/, /stdout/i, /JSON/i, /maxima/i],
       delivery: [/FORGE_ACTION_ID/, /FORGE_APPROVED_HEADS/, /completed/, /versions/, /timeout/i],
       skill_addenda: [/Markdown/i, /forge sync/, /forge instance show skill/],
+      pr_template: [/PreToolUse/, /gh pr create/, /--body-file/],
       tech_stack: [
         /forge instance list --json/,
         /forge instance show tech_stack\b/,
@@ -83,6 +86,7 @@ test(
       runtime: [/observe/, /read-only/, /input locks/],
       delivery: [/inputs/, /relative/, /read-only/, /versions/],
       skill_addenda: [/manifest/, /resources/, /permissions/],
+      pr_template: [/title_pattern/, /required_headings/, /disallow_draft/, /ordered/],
       tech_stack: [/\bid\b/i, /\bfile\b/i, /(?:\bfreeze\b|冻结)/i],
     };
     for (const kind of kinds) {
