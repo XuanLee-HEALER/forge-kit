@@ -4,6 +4,7 @@ import { locateRepo } from "../git/git";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import {
   extractGhPrSubcommand,
+  type GhPrParseIssue,
   parseGhPrArgs,
   parseGhRepoSpec,
   qualifyGhRepoSpec,
@@ -30,13 +31,23 @@ function prCandidate(call: ShellInvocation, index: number) {
   if (!gh || (gh.subcmd !== "create" && gh.subcmd !== "new" && gh.subcmd !== "edit")) return;
   const edit = gh.subcmd === "edit";
   const positions: NonNullable<Parameters<typeof parseGhPrArgs>[2]> = {};
-  const args = parseGhPrArgs(gh.subArgs, edit, positions);
+  const issues: GhPrParseIssue[] = [];
+  const args = parseGhPrArgs(gh.subArgs, edit, positions, issues);
   const expanded = (key: keyof typeof positions) => {
     const position = positions[key];
     return position !== undefined && !!words[indices[position]]?.hasExpansion;
   };
   if ((args.help && !expanded("help")) || (!edit && args.dryRun && !expanded("dryRun"))) return;
-  return { call, index, subcmd: gh.subcmd, edit, args, expanded, hasRepoFlag: positions.repo !== undefined };
+  return {
+    call,
+    index,
+    subcmd: gh.subcmd,
+    edit,
+    args,
+    expanded,
+    hasRepoFlag: positions.repo !== undefined,
+    issues,
+  };
 }
 
 type Candidate = NonNullable<ReturnType<typeof prCandidate>>;
@@ -105,7 +116,7 @@ function readBodyFile(root: string, checkout: string, cwd: string, value: string
   try {
     if (!value) return { gap: "请用 --body-file <path> 指定已写入的 PR 正文文件" };
     const path = allowedPath();
-    if (!path) return { gap: "--body-file 路径超出工作台或目标仓检出目录，请改用范围内的正文文件" };
+    if (!path) return { gap: "--body-file 路径越界，请改用工作台或目标仓检出目录内的正文文件" };
     const expected = lstatSync(path, { bigint: true });
     if (!expected.isFile()) return { gap: "--body-file 必须指向可读取的普通文件" };
     const tooLarge = { gap: "--body-file 超过 256 KiB，请缩减正文文件" };
@@ -185,6 +196,22 @@ function headingGaps(body: string, required: string[], ordered: boolean): string
   return gaps;
 }
 
+/** Explain how to correct a parse issue using only recognized option names. */
+function describeParseIssue(issue: GhPrParseIssue): string {
+  switch (issue.kind) {
+    case "missing-value":
+      return `--${issue.flag} 缺少选项值，请补齐后重试`;
+    case "invalid-list":
+      return `--${issue.flag} 的列表格式不正确，请检查逗号分隔值及引号后重试`;
+    case "invalid-boolean":
+      return `--${issue.flag} 的布尔值无效，请使用 true 或 false`;
+    case "unknown-option":
+      return "gh pr 命令包含不支持的选项，请按命令帮助修正后重试";
+    case "extra-operand":
+      return "gh pr 命令包含多余的位置参数，请移除后重试";
+  }
+}
+
 /** Check only the fields governed by this template and report each concrete defect. */
 function prGaps(
   candidate: Candidate,
@@ -193,9 +220,8 @@ function prGaps(
   loadBody: (path: string) => BodyFile,
   needsSeparateWrite: () => boolean,
 ): string[] {
-  const { args, expanded, edit, subcmd } = candidate;
-  const gaps = [];
-  if (args.parseError) gaps.push("无法解析 gh pr 参数，请检查不支持的选项、缺失的选项值或多余的位置参数");
+  const { args, expanded, edit, subcmd, issues } = candidate;
+  const gaps = Array.from(new Set(issues.map(describeParseIssue)));
   if (!edit && rule.disallow_draft && args.draft) gaps.push("当前仓库禁止使用 --draft");
   if (titlePattern && (!edit || args.title !== null)) {
     if (expanded("title")) gaps.push("请用 --title 提供字面标题，标题参数含有 shell 展开");

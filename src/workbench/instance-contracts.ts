@@ -110,14 +110,28 @@ const contracts = {
     ordered: true
     disallow_draft: false
     guidance: "Describe the change and its impact."`,
-    io_protocol:
-      "The PreToolUse Guard checks gh pr create, new and edit in registered repositories. Explicit --repo or GH_REPO is matched by host, owner and name against local origins. Otherwise the command directory identifies the checkout. Help and create/new dry runs are exempt. Provide literal --title and --body values or a literal --body-file path. Write the file first in a separate command inside the workbench or target checkout. The limit is 256 KiB. A denial describes the defects and includes the required headings and guidance, when configured.",
-    invariants:
-      "Omit repos or use an empty list to cover all registered repositories. At least one of title_pattern, required_headings, or disallow_draft: true is required. Heading lines are matched outside fenced code and each section needs content. ordered defaults to true and disallow_draft to false. Edit validates only the explicit fields it changes. An unconfigured extension is omitted from instance list and has no doctor hint.",
+    io_protocol: `The PreToolUse Guard uses local data to check gh pr create, new and edit. --help and create/new --dry-run are exempt.
+An explicit -R/--repo takes precedence over GH_REPO. The target must uniquely match a registered repository's local origin by host, owner and name. GH_HOST or the default host supplies a missing host. The Guard uses the command directory to find a registered checkout only when neither target is supplied. The template check skips unresolved or ambiguous targets and repositories outside repos.
+For create/new, title_pattern requires a literal --title that matches the regular expression. required_headings requires a literal --body or --body-file path. --fill, --fill-first, --fill-verbose and --web alone cannot supply required values. Edit checks each governed field only when supplied. Shell expansion in governed title, body or file path arguments is rejected. With required_headings, --body-file - (stdin) is rejected and a supplied file takes precedence over --body.
+Use a readable regular file of at most 256 KiB inside the workbench or target checkout. Relative paths are resolved from the command directory. Write the file in a separate command before running gh pr with --body-file. A denial identifies each defect and includes the required headings and guidance when configured.`,
+    invariants: `Omit repos or use an empty list to cover all registered repositories. A nonempty repos list must name registered repositories. Unknown fields are rejected. title_pattern must be a nonblank valid JavaScript regular expression string. required_headings must be a nonempty array of strings that are nonblank and unique after trimming. At least one of title_pattern, required_headings, or disallow_draft: true is required.
+ordered and disallow_draft are booleans. ordered defaults to true and disallow_draft defaults to false. disallow_draft: true rejects --draft on create/new. guidance is an optional string.
+Each required heading must match a trimmed line outside fenced code. Its section needs nonblank content outside fences before the next same-level or higher-level ATX heading, a standalone --- line or the end of the body. Heading lines alone do not count as content. With ordered: true, headings with content must occur in the configured order. An unconfigured extension is omitted from instance list and has no doctor hint.`,
     verify_steps: [
       "forge doctor .",
       "forge instance list --json",
       "forge instance show pr_template default --json",
+      "To diagnose a skipped check, compare the target repository with the effective repos scope shown above. For an explicit target, run git remote get-url origin in the registered checkouts and use the host, owner and name that uniquely identify the intended in-scope repository.",
+      `With the example configuration and from the registered root checkout, the template check accepts this command.
+gh pr create --title 'feat: Add search' --body '## Summary
+Add search to the results page.
+
+## Changes
+Add a search field and filter results.'`,
+      `The template check rejects this command because it lacks ## Changes.
+gh pr create --title 'feat: Add search' --body '## Summary
+Add search to the results page.'
+Add ## Changes and its description from the accepted example, then retry.`,
     ],
   },
   tech_stack: {

@@ -174,11 +174,16 @@ export function parseGhPrEditArgs(args: string[]): ParsedGhPrEditArgs {
 
 type TrackedPrFlag = "repo" | "title" | "body" | "bodyFile" | "dryRun" | "help";
 
-/** Report the effective argv slot for each tracked option so callers can inspect original shell words. */
+export type GhPrParseIssue =
+  | { kind: "missing-value" | "invalid-list" | "invalid-boolean"; flag: string }
+  | { kind: "unknown-option" | "extra-operand" };
+
+/** Track effective argv slots and optionally report parse issues without exposing argument values. */
 export function parseGhPrArgs(
   args: string[],
   edit: boolean,
   positions?: Partial<Record<TrackedPrFlag, number>>,
+  issues?: GhPrParseIssue[],
 ): ParsedGhPrCreateArgs {
   const valueFlags = edit ? editValues : createValues;
   const boolFlags = edit ? editBooleans : createBooleans;
@@ -200,6 +205,10 @@ export function parseGhPrArgs(
   };
   let shortHelp = false;
   let operands = 0;
+  function report(issue: GhPrParseIssue) {
+    out.parseError = true;
+    issues?.push(issue);
+  }
   function assign(name: string, index: number, value?: string) {
     if (positions && name === "dry-run") positions.dryRun = index;
     if (positions && name === "help" && !shortHelp) positions.help = index;
@@ -209,21 +218,22 @@ export function parseGhPrArgs(
         if (positions) positions[key] = index;
         if (value !== undefined) out[key] = value;
       }
-      if (
-        value === undefined ||
-        (/^(?:(?:add|remove)-)?(?:assignee|label|project|reviewer)$/.test(name) &&
-          !isValidPflagCsvSlice(value))
+      if (value === undefined) report({ kind: "missing-value", flag: name });
+      else if (
+        /^(?:(?:add|remove)-)?(?:assignee|label|project|reviewer)$/.test(name) &&
+        !isValidPflagCsvSlice(value)
       )
-        out.parseError = true;
+        report({ kind: "invalid-list", flag: name });
       else if (name === "head") out.head = value;
       else if (name === "attach") out.hasAttach = true;
       return;
     }
-    if (
-      !boolFlags.has(name) ||
-      (value !== undefined && !/^(?:1|0|[tTfF]|true|True|TRUE|false|False|FALSE)$/.test(value))
-    ) {
-      out.parseError = true;
+    if (!boolFlags.has(name)) {
+      report({ kind: "unknown-option" });
+      return;
+    }
+    if (value !== undefined && !/^(?:1|0|[tTfF]|true|True|TRUE|false|False|FALSE)$/.test(value)) {
+      report({ kind: "invalid-boolean", flag: name });
       return;
     }
     const enabled = value === undefined || /^(?:1|[tT]|true|True|TRUE)$/.test(value);
@@ -241,7 +251,7 @@ export function parseGhPrArgs(
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--") {
-      if (operands + args.length - i - 1 > Number(edit)) out.parseError = true;
+      if (operands + args.length - i - 1 > Number(edit)) report({ kind: "extra-operand" });
       break;
     }
     if (arg.startsWith("--")) {
@@ -261,7 +271,7 @@ export function parseGhPrArgs(
         }
         const name = aliases[key];
         if (!name) {
-          out.parseError = true;
+          report({ kind: "unknown-option" });
           break;
         }
         if (valueFlags.has(name)) {
@@ -278,7 +288,7 @@ export function parseGhPrArgs(
         }
         assign(name, i);
       }
-    } else if (++operands > Number(edit)) out.parseError = true;
+    } else if (++operands > Number(edit)) report({ kind: "extra-operand" });
   }
   return out;
 }
