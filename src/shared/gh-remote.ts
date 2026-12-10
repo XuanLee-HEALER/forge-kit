@@ -64,7 +64,7 @@ export function parseGhRepoSpec(raw: string): { host: string; owner: string; rep
 }
 
 // pflag accepts joined short flags and optional "=value" for booleans.
-const valueFlags = new Set([
+const createValues = new Set([
   "repo",
   "head",
   "base",
@@ -80,7 +80,7 @@ const valueFlags = new Set([
   "template",
   "title",
 ]);
-const boolFlags = new Set([
+const createBooleans = new Set([
   "draft",
   "dry-run",
   "editor",
@@ -91,6 +91,24 @@ const boolFlags = new Set([
   "web",
   "help",
 ]);
+const editValues = new Set([
+  "repo",
+  "base",
+  "attach",
+  "body",
+  "body-file",
+  "milestone",
+  "title",
+  "add-assignee",
+  "remove-assignee",
+  "add-label",
+  "remove-label",
+  "add-project",
+  "remove-project",
+  "add-reviewer",
+  "remove-reviewer",
+]);
+const editBooleans = new Set(["help", "remove-milestone"]);
 const aliases: Record<string, string> = {
   R: "repo",
   H: "head",
@@ -123,17 +141,47 @@ function isValidPflagCsvSlice(raw: string): boolean {
   }
 }
 
-export interface ParsedGhPrCreateArgs {
+export interface ParsedGhPrEditArgs {
   parseError: boolean;
   help: boolean;
+  repo: string | null;
+  title: string | null;
+  body: string | null;
+  bodyFile: string | null;
+}
+
+export interface ParsedGhPrCreateArgs extends ParsedGhPrEditArgs {
   dryRun: boolean;
   web: boolean;
   hasAttach: boolean;
-  repo: string | null;
   head: string | null;
+  draft: boolean;
+  fill: boolean;
+  fillFirst: boolean;
+  fillVerbose: boolean;
 }
 
+/** Parse create/new flags for callers that only have literal argument strings. */
 export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
+  return parseGhPrArgs(args, false);
+}
+
+/** Parse edit flags, consuming at most one PR selector without treating it as a flag value. */
+export function parseGhPrEditArgs(args: string[]): ParsedGhPrEditArgs {
+  const { parseError, help, repo, title, body, bodyFile } = parseGhPrArgs(args, true);
+  return { parseError, help, repo, title, body, bodyFile };
+}
+
+type TrackedPrFlag = "repo" | "title" | "body" | "bodyFile" | "dryRun" | "help";
+
+/** Report the effective argv slot for each tracked option so callers can inspect original shell words. */
+export function parseGhPrArgs(
+  args: string[],
+  edit: boolean,
+  positions?: Partial<Record<TrackedPrFlag, number>>,
+): ParsedGhPrCreateArgs {
+  const valueFlags = edit ? editValues : createValues;
+  const boolFlags = edit ? editBooleans : createBooleans;
   const out: ParsedGhPrCreateArgs = {
     parseError: false,
     help: false,
@@ -142,16 +190,32 @@ export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
     hasAttach: false,
     repo: null,
     head: null,
+    title: null,
+    body: null,
+    bodyFile: null,
+    draft: false,
+    fill: false,
+    fillFirst: false,
+    fillVerbose: false,
   };
   let shortHelp = false;
-  function assign(name: string, value?: string) {
+  let operands = 0;
+  function assign(name: string, index: number, value?: string) {
+    if (positions && name === "dry-run") positions.dryRun = index;
+    if (positions && name === "help" && !shortHelp) positions.help = index;
     if (valueFlags.has(name)) {
+      const key = name === "body-file" ? "bodyFile" : name;
+      if (key === "repo" || key === "title" || key === "body" || key === "bodyFile") {
+        if (positions) positions[key] = index;
+        if (value !== undefined) out[key] = value;
+      }
       if (
         value === undefined ||
-        (/^(?:assignee|label|project|reviewer)$/.test(name) && !isValidPflagCsvSlice(value))
+        (/^(?:(?:add|remove)-)?(?:assignee|label|project|reviewer)$/.test(name) &&
+          !isValidPflagCsvSlice(value))
       )
         out.parseError = true;
-      else if (name === "repo" || name === "head") out[name] = value;
+      else if (name === "head") out.head = value;
       else if (name === "attach") out.hasAttach = true;
       return;
     }
@@ -163,24 +227,35 @@ export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
       return;
     }
     const enabled = value === undefined || /^(?:1|[tT]|true|True|TRUE)$/.test(value);
-    if (name === "help") out.help = shortHelp || enabled;
+    if (name === "help" && !shortHelp) {
+      out.help = enabled;
+    }
     if (name === "web") out.web = enabled;
-    if (name === "dry-run") out.dryRun = enabled;
+    if (name === "dry-run") {
+      out.dryRun = enabled;
+    }
+    if (name === "draft" || name === "fill") out[name] = enabled;
+    if (name === "fill-first") out.fillFirst = enabled;
+    if (name === "fill-verbose") out.fillVerbose = enabled;
   }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--") {
-      if (i + 1 < args.length) out.parseError = true;
+      if (operands + args.length - i - 1 > Number(edit)) out.parseError = true;
       break;
     }
     if (arg.startsWith("--")) {
       const [, name, attached] = /^--([^=]*)(?:=([\s\S]*))?$/.exec(arg)!;
-      assign(name, attached ?? (valueFlags.has(name) ? args[++i] : undefined));
+      if (attached === undefined && valueFlags.has(name) && i + 1 < args.length) {
+        i++;
+        assign(name, i, args[i]);
+      } else assign(name, i, attached);
     } else if (arg.startsWith("-") && arg.length > 1) {
       for (let j = 1; j < arg.length; j++) {
         const key = arg[j];
         if (key === "h") {
           shortHelp = out.help = true;
+          if (positions) positions.help = i;
           if (arg[j + 1] === "=") break;
           continue;
         }
@@ -190,16 +265,20 @@ export function parseGhPrCreateArgs(args: string[]): ParsedGhPrCreateArgs {
           break;
         }
         if (valueFlags.has(name)) {
-          assign(name, j + 1 < arg.length ? arg.slice(j + 1).replace(/^=/, "") : args[++i]);
+          if (j + 1 < arg.length) assign(name, i, arg.slice(j + 1).replace(/^=/, ""));
+          else if (i + 1 < args.length) {
+            i++;
+            assign(name, i, args[i]);
+          } else assign(name, i);
           break;
         }
         if (arg[j + 1] === "=") {
-          assign(name, arg.slice(j + 2));
+          assign(name, i, arg.slice(j + 2));
           break;
         }
-        assign(name);
+        assign(name, i);
       }
-    } else out.parseError = true;
+    } else if (++operands > Number(edit)) out.parseError = true;
   }
   return out;
 }
@@ -229,20 +308,33 @@ export function qualifyGhRepoSpec(spec: string, effective: (key: string) => stri
   return HOSTLESS_GH_REPO.test(spec) ? `${resolveGhDefaultHost(effective, cwd)}/${spec}` : spec;
 }
 
-export function extractGhPrSubcommand(toks: string[], prefix = unwrapShellPrefix(toks)) {
+/** Extract the PR action and retain input token indices when the caller needs shell metadata. */
+export function extractGhPrSubcommand(
+  toks: string[],
+  prefix = unwrapShellPrefix(toks),
+  positions?: number[],
+) {
   const index = toks.findIndex((tok) => tok === "gh" || tok.endsWith("/gh"));
   if (index < 0) return null;
   const args = prefix.bin === "gh" ? prefix.args : toks.slice(index + 1);
+  const offset = toks.length - args.length;
   const flags: string[] = [];
   let sawPr = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith("-")) {
       flags.push(arg);
-      if (arg === "-R" || arg === "--repo") flags.push(args[++i] ?? "");
+      positions?.push(offset + i);
+      if (arg === "-R" || arg === "--repo") {
+        flags.push(args[++i] ?? "");
+        positions?.push(offset + i);
+      }
       continue;
     }
-    if (sawPr) return { subcmd: arg, subArgs: [...flags, ...args.slice(i + 1)], prefix };
+    if (sawPr) {
+      if (positions) for (let j = i + 1; j < args.length; j++) positions.push(offset + j);
+      return { subcmd: arg, subArgs: [...flags, ...args.slice(i + 1)], prefix };
+    }
     if (arg !== "pr") return null;
     sawPr = true;
   }

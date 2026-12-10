@@ -87,6 +87,7 @@ export function readInstanceConfig(root: string) {
       "runtime",
       "tech_stack",
       "optional_skips",
+      "pr_template",
     ],
     loc,
   );

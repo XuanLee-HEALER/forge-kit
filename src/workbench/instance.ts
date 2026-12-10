@@ -25,6 +25,7 @@ import {
   type Effective,
 } from "./instance-config";
 import { decodeReviewSettings, decodeTechStack, type ReviewSettings } from "./instance-policy";
+import { resolvePrTemplate } from "./instance-pr-template";
 import {
   decodeVerificationSettings,
   projectDirectory,
@@ -52,10 +53,11 @@ export { CORE_SKILLS } from "./skills";
 
 /** Resolve instance settings in validation order before loading installed or release skill projections. */
 export function resolveInstanceSettings(root: string) {
-  const { file, ext, loc, section } = readInstanceConfig(root);
+  const snapshot = readInstanceConfig(root);
+  const { file, ext, loc, section } = snapshot;
   const optionalSkips = new Set<string>();
   if (ext.optional_skips !== undefined) {
-    const allowed = ["runtime", "review", "skill_addenda", "failure_parser", "tech_stack"];
+    const allowed = ["runtime", "review", "skill_addenda", "failure_parser", "tech_stack", "pr_template"];
     if (!Array.isArray(ext.optional_skips)) throw new Error(loc + ".optional_skips must be an array");
     for (const [index, name] of ext.optional_skips.entries()) {
       const field = loc + ".optional_skips[" + index + "]";
@@ -86,6 +88,7 @@ export function resolveInstanceSettings(root: string) {
     }
   });
   const techStack = decodeTechStack(root, file, ext.tech_stack, repos);
+  const prTemplate = resolvePrTemplate(root, snapshot)?.item;
   /** Decode named entries in input order and keep their source for diagnostics and inspection. */
   function values<T>(name: string, decode: (v: unknown, id: string) => T) {
     const map = new Map<string, Effective<T>>();
@@ -162,6 +165,7 @@ export function resolveInstanceSettings(root: string) {
     runtime,
     techStack,
     ...(review && { review }),
+    ...(prTemplate && { prTemplate }),
   };
 }
 

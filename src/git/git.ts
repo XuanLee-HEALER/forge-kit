@@ -152,8 +152,13 @@ export function runGit(dir: string, args: string[], timeoutMs = 10_000): GitRunR
  * Locate git repo identity for any path, INCLUDING detached/external worktrees
  * (such as a temporary checkout created via `git worktree add --detach`)
  * as long as the canonical main repo checkout lives inside workbenchRoot.
+ * Callers with a validated configuration can supply its canonical registrations.
  */
-export function locateRepo(workbenchRoot: string, targetPath: string): RepoLocation | null {
+export function locateRepo(
+  workbenchRoot: string,
+  targetPath: string,
+  registeredRepos?: ReadonlySet<string>,
+): RepoLocation | null {
   if (!targetPath || !existsSync(targetPath)) return null;
   let canonicalRoot: string;
   let canonicalTarget: string;
@@ -190,13 +195,17 @@ export function locateRepo(workbenchRoot: string, targetPath: string): RepoLocat
   const relMain = relativePathWithin(canonicalRoot, mainCheckout);
   if (relMain === null || relMain.startsWith("..")) return null;
   if (!relMain) {
-    const config = parseYamlFile<{ repos?: unknown }>(join(canonicalRoot, ".workbench/workbench.yaml"));
-    if (
-      common !== join(canonicalRoot, ".git") ||
-      !Array.isArray(config?.repos) ||
-      !config.repos.some((repo) => repo === "." || repo === "./")
-    )
-      return null;
+    if (registeredRepos) {
+      if (common !== join(canonicalRoot, ".git") || !registeredRepos.has(".")) return null;
+    } else {
+      const config = parseYamlFile<{ repos?: unknown }>(join(canonicalRoot, ".workbench/workbench.yaml"));
+      if (
+        common !== join(canonicalRoot, ".git") ||
+        !Array.isArray(config?.repos) ||
+        !config.repos.some((repo) => repo === "." || repo === "./")
+      )
+        return null;
+    }
   }
 
   const branch = lines[2];

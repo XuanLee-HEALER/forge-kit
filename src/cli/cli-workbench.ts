@@ -11,7 +11,7 @@ const instanceUsage =
   "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract";
 
 /**
- * Return resolved instance items in CLI listing order, omitting review settings when absent.
+ * Return resolved instance items in CLI listing order, omitting absent optional settings.
  * Configuration errors propagate to the command action.
  */
 async function instanceItems(root: string) {
@@ -21,6 +21,7 @@ async function instanceItems(root: string) {
     c.verification,
     c.delivery,
     ...(c.review ? [c.review] : []),
+    ...(c.prTemplate ? [c.prTemplate] : []),
     ...c.techStack.values(),
     ...c.actions.values(),
     ...c.stages.values(),

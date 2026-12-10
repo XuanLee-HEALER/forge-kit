@@ -37,6 +37,7 @@ export interface WorkbenchConfig {
   repos: string[];
   ledger: LedgerConfig;
   guard: GuardConfig;
+  hasPrTemplate?: true;
 }
 
 export const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
@@ -249,11 +250,14 @@ export function deliverySettings(raw: Record<string, unknown>): Record<string, u
 
 export function loadWorkbenchConfig(root: string): WorkbenchConfig {
   const file = join(root, ".workbench", "workbench.yaml");
-  const raw = parseYamlFile<Partial<WorkbenchConfig>>(file);
+  const raw = parseYamlFile<Partial<WorkbenchConfig> & { extensions?: unknown }>(file);
   validatePolicySection(file, "guard", raw?.guard);
   validatePolicySection(file, "ledger", raw?.ledger);
   const ledgerRaw: Partial<LedgerConfig> = raw?.ledger ?? {};
   const guardRaw: Partial<GuardConfig> = raw?.guard ?? {};
+  const extensions = raw?.extensions;
+  const hasPrTemplate =
+    extensions !== null && typeof extensions === "object" && Object.hasOwn(extensions, "pr_template");
   return {
     name: raw?.name || "workbench",
     git_org: raw?.git_org,
@@ -268,6 +272,7 @@ export function loadWorkbenchConfig(root: string): WorkbenchConfig {
         host: target.host,
       })),
     },
+    ...(hasPrTemplate && { hasPrTemplate: true }),
   };
 }
 

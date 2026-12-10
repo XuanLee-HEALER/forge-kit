@@ -9,6 +9,7 @@ import { checkSpecAndTestLocks } from "./spec-lock";
 import { checkProdDb, isHttpWriteCommand } from "./sql-http";
 import { writeTargets } from "./write-targets";
 import { checkLedgerTamper } from "./tamper";
+import { checkPrTemplate } from "./pr-template";
 import {
   emitPreToolUseDeny,
   extractShellCommand,
@@ -84,12 +85,12 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
     () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id),
     workbenchRoot,
   );
-  return (
+  const existing =
     db ??
     (commands.some(({ prefix, uncertainScript }) => prefix.ambiguous || uncertainScript)
       ? "安全守卫无法确定 shell 包装命令参数（fail-closed）。"
-      : null)
-  );
+      : null);
+  return existing ?? (cfg.hasPrTemplate ? checkPrTemplate(workbenchRoot, commands) : null);
 }
 
 function logGuardError(root: string, err: unknown): void {

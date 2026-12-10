@@ -248,7 +248,7 @@ for (const version of [
       for (let i = 0; i < 3; i++) {
         if (i === 1) writeFileSync(models, renderModels(true));
         s.ok([bootstrap, "sync", s.work]);
-        expect(lockVersion()).toBe("0.8.4");
+        expect(lockVersion()).toBe("0.9.0");
         expect(readFileSync(models, "utf8")).toBe(renderModels(i > 0));
         const roles = Object.entries(roleTiers).map(([role, tier]) => {
           const path = join(s.work, ".codex/agents/reviewer-" + role + ".toml");

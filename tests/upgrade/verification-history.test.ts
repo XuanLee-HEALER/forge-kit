@@ -131,7 +131,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.8.4");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.9.0");
       expect(readFileSync(configPath)).toEqual(configured);
       expect(readFileSync(scopePath)).toEqual(scope);
       expect(status()).toMatchObject({ repos: bindings, spec: frozenSpec });

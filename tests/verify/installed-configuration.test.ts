@@ -22,9 +22,9 @@ test("T08 candidate package and installed skills carry the public verification c
     expect(verify).toMatch(/\$apply|extensions\.verification/);
     const template = readFileSync(join(release, "templates/workbench.yaml"), "utf8");
     for (const text of ["verification:", "worktree", "isolated", "stages:"]) expect(template).toContain(text);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.8.4");
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.9.0");
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
-      kit: { version: "0.8.4" },
+      kit: { version: "0.9.0" },
     });
 
     const sentinel = "PRIVATE_VERIFICATION_FIXTURE_SENTINEL";
