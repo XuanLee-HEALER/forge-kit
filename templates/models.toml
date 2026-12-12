@@ -3,7 +3,7 @@
 
 [tiers.mechanical]
 model = "gpt-6.1-terra"
-effort = "medium"
+effort = "high"
 
 [tiers.standard]
 model = "gpt-6.2-sol"

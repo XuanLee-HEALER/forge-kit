@@ -1,6 +1,6 @@
 [kit]
 name = "forge-kit"
-version = "0.9.0"
+version = "0.10.0"
 runtime = "codex"
 
 [managed]
@@ -11,7 +11,7 @@ rendered_files = [
 ]
 
 agent_files = [
-  "scanner.toml", "analyst.toml", "implementer.toml", "reviewer.toml",
+  "scanner.toml", "executor.toml", "analyst.toml", "implementer.toml", "reviewer.toml",
   "reviewer-business.toml", "reviewer-quality.toml", "reviewer-simplify.toml", "reviewer-comments.toml",
 ]
 copied_files = [

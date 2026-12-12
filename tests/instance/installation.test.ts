@@ -52,6 +52,7 @@ test("T04/T05/T12 clean installation discovers exactly the core catalog under Bu
   expect(readdirSync(join(s.work, ".codex/agents")).sort()).toEqual(
     [
       "analyst",
+      "executor",
       "implementer",
       "reviewer",
       "reviewer-business",
@@ -394,6 +395,7 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.ok(["bun", "pm", "pack", "--quiet", "--ignore-scripts", "--filename", archive], source);
   const files = s.ok(["tar", "-tzf", archive], s.root).trim().split("\n");
   expect(files).toContain("package/dist/cli.js");
+  expect(files).toContain("package/core/.codex/agents/executor.toml");
   expect(files.some((file) => /^package\/(review-agents|src)\//.test(file))).toBe(false);
   for (const path of files) {
     expect(path).not.toMatch(/^package\/(?:\.workbench|\.codex|\.agents|packs)(?:\/|$)/);
@@ -444,6 +446,7 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   expect(readFileSync(parentConfig, "utf8")).toBe("repos: []\n");
   expect(readdirSync(dirname(parentConfig))).toEqual(["workbench.yaml"]);
   s.ok([forge, "init", s.work], release);
+  expect(Bun.TOML.parse(s.read(".codex/agents/executor.toml"))).toMatchObject({ name: "executor" });
   const linked = join(s.root, "worktree");
   s.git(s.work, "worktree", "add", "-b", "self-bootstrap", linked, "HEAD");
   for (const checkout of [s.work, linked]) expect(locateRepo(s.work, checkout)).toBeNull();

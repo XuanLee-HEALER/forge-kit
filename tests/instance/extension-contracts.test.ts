@@ -324,17 +324,17 @@ test(
 );
 
 test(
-  "INV-06/07 the installed ship skill gates forced close and the candidate declares v0.9.0",
+  "INV-06/07 the installed ship skill gates forced close and the candidate declares v0.10.0",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.9.0");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.10.0");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.9.0" },
+        kit: { version: "0.10.0" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.9.0");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.10.0");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;

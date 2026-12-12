@@ -294,6 +294,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   const expectedAgentModel: Record<string, { model: string; effort: string }> = {
     "implementer.toml": models.tiers.standard,
     "scanner.toml": models.tiers.mechanical,
+    "executor.toml": models.tiers.mechanical,
     "analyst.toml": models.tiers.deep,
     "reviewer.toml": models.tiers.deep,
   };

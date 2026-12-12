@@ -9,6 +9,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 **输入**为需求、目标仓及分支、授权终点和实例工作说明。先用 `forge ledger status` 恢复既有任务，或用 `forge ledger open` 登记 repo、branch、endpoint 和 depth。endpoint 取操作者授权的最终交付目标，缺省取实例终点。阶段性停在中间环境验证时沿用该终点。一项正式任务沿用同一账本。
 
+多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令和主会话审批及绑定执行由主控负责。
+
 1. **定档和确认。** 默认完整模式。只有改动局部单纯、未触及核心不变量或关键契约、主干已有覆盖三者均满足才用轻量模式。用 grill 收敛需求。
 2. **冻结。** 完整模式先由操作者确认 SSOT 并授权开工。用命名角色 `implementer` 将同一 SSOT 分别交给两个无共享历史的作者，一位产出技术规格，另一位产出测试规格，互不读取对方产物。独立命名角色 `reviewer` 按正确性、性能、兼容性和简单性评技术规格，另按下文双向核对测试规格。首次派发每位 `implementer` 和 `reviewer` 时均显式使用 `fork_turns="none"`。修正阻断项并复核。两份派生规格独立评审通过、SSOT 承诺及风险边界一致时，自动冻结三份文件并进入双轨实施。发现新分歧时先由操作者裁决。轻量模式以用户确认的 `scope.md` 冻结。变更其中的交付范围须经用户确认，以 `requirement` 或 `invariant` 范围 amend。仅修订测试或技术方案时保留已冻结的范围承诺。使用 `forge ledger freeze <task-id>`。
    用 `forge instance show tech_stack <repo> --json` 查每个挂载仓。已配置规则时，在完整模式的 `tech-spec.md` 或轻量模式的 `scope.md` 写入 `## Tech Stack Check`，按 `<repo>/<id>` 逐条标注 `USE`、`N/A` 或 `DEVIATE` 并说明理由。

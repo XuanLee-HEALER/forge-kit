@@ -384,7 +384,7 @@ export function productionHosts(cfg: WorkbenchConfig, envs: Record<string, DbEnv
 
 export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
   const tiers: ModelsConfig["tiers"] = {
-    mechanical: { model: "gpt-6.1-terra", effort: "medium" },
+    mechanical: { model: "gpt-6.1-terra", effort: "high" },
     standard: { model: "gpt-6.2-sol", effort: "medium" },
     deep: { model: "gpt-6.2-astra", effort: "high" },
   };

@@ -1,5 +1,5 @@
 name = "scanner"
-description = "Fast read-only exploration and mechanical lookup agent (mechanical/medium) for locating callers, configs, and symbols."
+description = "Fast read-only exploration and mechanical lookup agent (mechanical) for locating callers, configs, and symbols."
 model = "{{MECHANICAL_MODEL}}"
 model_reasoning_effort = "{{MECHANICAL_EFFORT}}"
 sandbox_mode = "read-only"

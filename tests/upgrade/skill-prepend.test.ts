@@ -82,7 +82,7 @@ test(
           expect(resourceBytes).toBe("override resource\n");
         }
         runSync(s);
-        expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.9.0");
+        expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.10.0");
         expect(s.read(skillPath)).toBe(expectedBytes);
         const upgraded = show(s);
         const isOverride = typeof entry === "string" || (!!entry && "override" in entry);

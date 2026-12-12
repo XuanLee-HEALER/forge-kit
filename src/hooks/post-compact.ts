@@ -5,7 +5,7 @@ import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 
 const CORE_RULES = `[Workbench Post-Compact Rules]
 - 继续执行前，核对当前任务的冻结规格（.workbench/specs/<task-id>/）和 AGENTS.local.md。不得凭压缩摘要猜测需求或私改范围。
-- 首轮派发 scanner、analyst、implementer、reviewer 时，均显式使用 fork_turns="none"。implementer 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，以 fork_turns="none" 新开干净会话。
+- 首轮派发 scanner、analyst、implementer、reviewer、executor 时，均显式使用 fork_turns="none"。implementer 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，以 fork_turns="none" 新开干净会话。
 - 默认只派发 forge ledger readiness 要求的必需评审角色。仅在要求时派发 reviewer-simplify。同一冻结轮且原会话可续聊时，必须优先用 followup_task 或 send_message 复核 H1..H2。
 - 登记 blocked 评审遇到 L3 熔断（circuit_breaker.triggered: true）时，立即停止自动续修，由操作者裁决续修或走 rw- 批准。
 - 发现需求矛盾或输入缺失时先停下向操作者取证，禁止自行折中。修改代码前核对目标仓卡和 tech_stack。

@@ -7,6 +7,8 @@ description: 收到 QA 缺陷、生产缺陷或报警时，先在对应环境只
 
 **输入**为报告、问题发生的环境和版本、实际与预期行为、适用的任务和规格。
 
+多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，单条轻量命令和主会话审批及绑定执行由主控负责。
+
 按目标仓和拟改路径运行 `forge apply check --repo <repo> --path <path> --json`：UNCHANGED 可直接读卡了解已提交版本，涉及未提交改动时核对工作树差异，CHANGED 或 BROKEN 交给 apply 复核，UNMAPPED 的长期关注域或复杂陌生域用 focus 快绘，一次性小修可跳过建卡。工程约定记录一次；仅在核心实体、入口、边界变化或发现未记录禁区时回写实例卡并更新已核验 SHA。
 
 1. 优先用 `forge rt list --json` 核对可用原语和只读保障并在该环境取证，或用 `forge instance list --json` 查找实例只读诊断阶段、核对来源后运行 `forge instance run <stage-id>`。缺入口或权限时报告环境、缺失事实及需要的只读能力。避免跨环境推断或取得写凭据。需要委派时，用命名角色 `scanner` 定位入口和只读证据，用命名角色 `analyst` 分析触发条件与影响。实施与测试分别派给独立的 `implementer`。首次派发 `scanner`、`analyst` 和每位 `implementer` 时均显式使用 `fork_turns="none"`。修复评审按 review 的实例策略从 `reviewer-business`、`reviewer-quality`、`reviewer-simplify` 和 `reviewer-comments` 中选择适用角色。
