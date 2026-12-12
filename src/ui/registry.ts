@@ -6,6 +6,7 @@ import { sha256Hex } from "../shared/hash";
 import { localPath, readRequired } from "../shared/local-files";
 import { findWorkbenchRoot } from "../workbench/config";
 import { parseInstanceYaml } from "../workbench/instance-config";
+import { redactUiText } from "./response-redaction";
 
 export const uiHost = "127.0.0.1";
 export const uiPort = 4318;
@@ -66,6 +67,26 @@ function timestamp(value: unknown): boolean {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
 }
 
+function slug(name: string): string {
+  return (
+    name
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "workbench"
+  );
+}
+
+/** Detect IDs that disclose credentials directly or through a prior unsanitized name. */
+function safeId(id: string, name: string, root: string): boolean {
+  if (redactUiText(id) !== id) return false;
+  const safeName = redactUiText(name);
+  if (safeName === name) return true;
+  const original = slug(name);
+  if (slug(safeName) === original) return true;
+  return id !== original && id !== original + "-" + sha256Hex(root).slice(0, 4);
+}
+
 function validInstance(value: unknown): value is Instance {
   return (
     record(value) &&
@@ -73,7 +94,9 @@ function validInstance(value: unknown): value is Instance {
     /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.id) &&
     typeof value.name === "string" &&
     !!value.name.trim() &&
+    typeof value.root === "string" &&
     pathValue(value.root) &&
+    safeId(value.id, value.name, value.root) &&
     timestamp(value.registered_at) &&
     timestamp(value.last_seen_at)
   );
@@ -155,14 +178,10 @@ export function previewInstance(root: string): Instance {
     const config = parseInstanceYaml(readRequired(localPath(canonical, ".workbench/workbench.yaml")));
     if (!record(config) || typeof config.name !== "string" || !config.name.trim()) throw new Error();
     const name = config.name;
-    const id = name
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
+    const id = redactUiText(name) === name ? slug(name) : "workbench";
     const timestamp = new Date().toISOString();
     return {
-      id: id || "workbench",
+      id,
       name,
       root: canonical,
       registered_at: timestamp,

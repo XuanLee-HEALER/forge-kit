@@ -148,7 +148,12 @@ function readAttachment(
       const endpoint = endpointStatus(context);
       const ship = gaps();
       checkEndpoint(context, endpoint, ship);
-      if (!endpoint && !ship.missing.length) ship.missing.push("No applicable delivery receipt is recorded.");
+      if (!endpoint && !ship.missing.length)
+        ship.missing.push(
+          task.endpoint === "local"
+            ? "本地终点不适用外部交付回执，交付阶段不标记为通过。"
+            : "No applicable delivery receipt is recorded.",
+        );
       const delivery =
         ship.hasExplicitFailure || specification.state === "pass"
           ? outcome(ship)

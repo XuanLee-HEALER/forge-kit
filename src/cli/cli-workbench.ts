@@ -7,6 +7,15 @@ import {
   reportParseErrors,
 } from "./cli-options";
 
+const uiRegistrationHelp = `
+A successful command normally registers the workbench for Forge UI.
+Skip registration with --no-ui-register or FORGE_UI_DISABLE_REGISTRY=1.
+In CI or tests (BUN_ENV=test, NODE_ENV=test, or bun test), registration requires
+an explicit FORGE_UI_REGISTRY file path. That path selects the registry to use.
+A registration failure only warns on stderr and leaves the command's exit code unchanged.
+Use forge ui list to check the registry and forge ui register <dir> to register manually.
+`;
+
 const instanceUsage =
   "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract";
 
@@ -131,6 +140,7 @@ export function registerWorkbenchCommands(program: Command) {
     .option("--git-org <org>", "Set the Git organization")
     .option("--force", "Overwrite existing unmanaged files")
     .option("--no-ui-register", "Skip automatic Forge UI registration")
+    .addHelpText("after", uiRegistrationHelp)
     .action(
       async (
         targetDir: string,
@@ -179,6 +189,7 @@ export function registerWorkbenchCommands(program: Command) {
     .command("sync [dir]")
     .description("Synchronize managed workbench assets")
     .option("--no-ui-register", "Skip automatic Forge UI registration")
+    .addHelpText("after", uiRegistrationHelp)
     .allowExcessArguments()
     .allowUnknownOption()
     .action(async (targetDir: string | undefined, options: { uiRegister?: boolean }) => {

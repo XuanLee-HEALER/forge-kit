@@ -8,6 +8,7 @@ type Revisions = Partial<Record<Notice, number>>;
 interface LiveState {
   binding: string;
   status: Connection;
+  connectionRevision: number;
   general: Revisions;
   broadcast: Revisions;
   focused: { taskId: string; revisions: Revisions } | null;
@@ -17,7 +18,15 @@ interface LiveState {
 const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health"];
 
 function initialState(binding: string): LiveState {
-  return { binding, status: "connecting", general: {}, broadcast: {}, focused: null, initialized: false };
+  return {
+    binding,
+    status: "connecting",
+    connectionRevision: 0,
+    general: {},
+    broadcast: {},
+    focused: null,
+    initialized: false,
+  };
 }
 
 /** One EventSource per binding, with native replay and revisions scoped to the current task. */
@@ -39,14 +48,26 @@ export function useLive(
     const url = id ? `/api/events?${new URLSearchParams({ instance: id })}` : "/api/events";
     const source = new EventSource(url);
     source.onopen = () => {
-      if (live) setState((current) => ({ ...current, status: "connected", initialized: true }));
+      if (!live) return;
+      setState((current) => ({
+        ...current,
+        status: "connected",
+        connectionRevision:
+          current.connectionRevision + Number(disconnected && current.status !== "connected"),
+        initialized: true,
+      }));
     };
     source.onerror = () => {
       disconnected = true;
       if (!live) return;
       const closed = source.readyState === EventSource.CLOSED;
       if (closed && id) refreshRegistry();
-      setState((current) => ({ ...current, status: closed ? "closed" : "reconnecting", initialized: true }));
+      setState((current) => ({
+        ...current,
+        status: closed ? "closed" : "reconnecting",
+        connectionRevision: current.connectionRevision + Number(current.status === "connected"),
+        initialized: true,
+      }));
     };
     source.addEventListener("registry.updated", () => {
       if (live) refreshRegistry();
@@ -92,6 +113,7 @@ export function useLive(
   return {
     status: current?.status ?? "connecting",
     initialized: current?.initialized ?? false,
+    connectionRevision: current?.connectionRevision ?? 0,
     revision(watched: readonly Topic[], requestedTask?: string) {
       if (!current) return 0;
       const focused = requestedTask === current.focused?.taskId ? current.focused?.revisions : undefined;

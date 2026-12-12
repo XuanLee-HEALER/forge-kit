@@ -123,13 +123,20 @@ export function SpecRunViewer({ instanceId, taskId, open, revision, target }: Mo
   );
 }
 
-export function LedgerEventsDrawer({ instanceId, taskId, open, revision, target }: ModuleProps) {
+export function LedgerEventsDrawer({
+  instanceId,
+  taskId,
+  open,
+  revision,
+  connectionRevision,
+  target,
+}: ModuleProps) {
   const selectedSeq = target?.kind === "event" ? target.seq : undefined;
   const [focused, setFocused] = useState(selectedSeq);
   const [terms, setTerms] = useState({ q: "", type: "" });
   const [filters, setFilters] = useState(terms);
   const [pages, setPages] = useState<Array<string | number>>([]);
-  const [checks, setChecks] = useState(0);
+  const [check, setCheck] = useState<{ revision: number; connectionRevision?: number; attempt: number }>();
   useEffect(() => {
     if (selectedSeq != null) {
       setFocused(selectedSeq);
@@ -144,7 +151,11 @@ export function LedgerEventsDrawer({ instanceId, taskId, open, revision, target 
   if (focused == null && filters.q) parameters.set("q", filters.q);
   if (focused == null && filters.type) parameters.set("type", filters.type);
   const events = useResource<EventPage>(base ? `${base}/events?${parameters}` : null, revision);
-  const chain = useResource<ChainVerification>(base && checks > 0 ? `${base}/verify-chain` : null, checks);
+  const showChain = check?.revision === revision && check.connectionRevision === connectionRevision;
+  const chain = useResource<ChainVerification>(
+    base && showChain ? `${base}/verify-chain` : null,
+    check?.attempt,
+  );
   if (!open) return null;
   return (
     <div class="event-browser">
@@ -180,12 +191,18 @@ export function LedgerEventsDrawer({ instanceId, taskId, open, revision, target 
         <button class="control" type="submit">
           筛选
         </button>
-        <button class="control chain-trigger" type="button" onClick={() => setChecks((count) => count + 1)}>
+        <button
+          class="control chain-trigger"
+          type="button"
+          onClick={() =>
+            setCheck((previous) => ({ revision, connectionRevision, attempt: (previous?.attempt ?? 0) + 1 }))
+          }
+        >
           <ShieldCheck size={16} />
           验证链完整性
         </button>
       </form>
-      {checks > 0 && (
+      {showChain && (
         <ResourceView {...chain}>
           {(value) => (
             <div class="chain-result" role="status">

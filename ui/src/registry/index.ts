@@ -3,6 +3,7 @@ import { LedgerEventsDrawer, SpecRunViewer } from "../modules/task-dig";
 import { GateMatrix, MilestoneTimeline } from "../modules/task-summary";
 import type { Slot, UiModule } from "./types";
 
+// Add module declarations here at build time. See ui/API.md for a complete example.
 const entries: UiModule[] = [
   {
     id: "attention",
@@ -76,6 +77,6 @@ const entries: UiModule[] = [
   },
 ];
 
-/** Extension registration is the only entry point for adding a module to a standard slot. */
+/** Return the modules declared for a standard slot, in ascending display order. */
 export const modulesFor = (slot: Slot): UiModule[] =>
   entries.filter((entry) => entry.slot === slot).sort((a, b) => a.order - b.order);

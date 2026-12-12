@@ -2,7 +2,7 @@
 
 打开工作台总览后，先用实例列表取 ID，再用总览中的任务 ID 取门禁、事件和文件。服务只在本机 IPv4 回环地址监听，默认端口 4318。浏览器可使用 `127.0.0.1`、`localhost` 或 `forge.localhost`，请求的 Host 须带实际端口。直接 GET 可省略 Origin，带 Origin 时必须与地址栏的 HTTP 来源完全一致，包括主机别名和端口。
 
-接口没有登录、令牌或逐用户鉴权。同一台机器上能访问该端口的其他进程也能读取已登记的工作台。只在可信本机运行，不要转发端口。文本经过脱敏，仍应把返回数据视为私有且不可信。用文本节点展示文件和事件。仅支持 GET，包括静态页面和事件流。读取不会执行验证、批准、交付或修复。
+接口没有登录、令牌或逐用户鉴权。同一台机器上能访问该端口的其他进程也能读取已登记的工作台。只在可信本机运行，不要转发端口。文本经过脱敏，仍应把返回数据视为私有且不可信。用文本节点展示文件和事件。仅支持 GET，包括静态页面和事件流。读取不会执行 `forge verify` 阶段、批准、交付或修复。仅显式请求 `/verify-chain` 时执行当前任务的只读链校验。
 
 ## 从实例到任务
 
@@ -72,3 +72,60 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
 | 404 | 重新读取登记、任务或文件树，确认目标仍存在。 |
 | 405 | 改用 GET，服务不接受写请求。 |
 | 503 | 根据错误检查登记、根、库版本及可读性。库忙可稍后重试，缺库或不兼容须由操作者在工作台处理。 |
+
+## 前端模块接入
+
+在 `ui/src/modules/` 实现 Preact 组件，在 `ui/src/registry/index.ts` 导入组件并把声明加入 `entries`，然后运行 `bun run build`。壳层通过 `modulesFor(slot)` 读取编译期声明，无需改动壳层。每个模块有独立的渲染错误边界和重试按钮。
+
+| 插槽 | 展示位置和刷新范围 |
+|---|---|
+| `cockpit` | 实例总览。接收该实例内匹配主题的变化。 |
+| `task-summary` | 任务详情正文。接收匹配当前任务及整个实例的主题变化。 |
+| `task-dig` | 任务详情抽屉。任务页顶栏按声明生成入口，刷新范围同 `task-summary`。 |
+| `global` | 实例总览和任务详情正文，接在页面专属模块之后。刷新范围同 `cockpit`。 |
+
+- `id` 是全局唯一的稳定标识，`slot` 选定插槽，`title` 用于折叠入口、抽屉标题和错误提示。壳层在各插槽内按 `order` 从小到大排列。
+- `defaultOpen: true` 让正文模块直接展开。设为 `false` 时显示折叠按钮。抽屉一次只打开一个，新进入任务时选用按顺序排列的第一个 `defaultOpen: true` 抽屉。
+- `lazy: true` 在关闭时跳过组件挂载。抽屉仅在打开时挂载。静态导入的组件随前端构建，`lazy` 控制挂载和由挂载触发的请求。非懒的折叠正文模块可在 `open: false` 时继续挂载，需要等展开才读取的组件可传空请求路径。
+- `topics` 选择 `ledger.milestone`、`approval.changed`、`instance.health` 中与数据有关的主题。实例或任务范围内的匹配通知会更新 `revision`。快照恢复同样更新打开模块的 `revision`，`registry.updated` 交给壳层刷新实例列表。模块使用共享 HTTP 客户端接收修订信号，无需自行建立 EventSource。
+- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径，把 `revision` 传给 `useResource`，并用 `open` 判断是否启用按需请求。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
+- 任务页模块调用 `openDig({ kind: "artifact", scope: "spec", path })` 或 `openDig({ kind: "event", seq })` 可打开内置文件或事件抽屉。相应抽屉通过可选的 `target` 接收定位信息。自定义抽屉通过任务页为该模块生成的按钮打开。
+
+例如，把下面的组件保存到 `ui/src/modules/artifact-summary.tsx`，按需读取任务文件树并显示规格与运行目录的顶层条目数。
+
+```tsx
+import { taskApi, useResource } from "../client";
+import { ResourceView } from "../components";
+import type { ArtifactTree } from "../contracts";
+import type { ModuleProps } from "../registry/types";
+
+export function ArtifactSummary({ instanceId, taskId, open, revision }: ModuleProps) {
+  const path = open && taskId ? `${taskApi(instanceId, taskId)}/artifacts` : null;
+  const { resource, retry } = useResource<ArtifactTree>(path, revision);
+  if (!path) return null;
+  return (
+    <ResourceView resource={resource} retry={retry}>
+      {({ spec, run }) => (
+        <p>
+          规格条目 {spec.length} · 运行条目 {run.length}
+        </p>
+      )}
+    </ResourceView>
+  );
+}
+```
+
+在 `ui/src/registry/index.ts` 添加导入 `import { ArtifactSummary } from "../modules/artifact-summary";`，再向 `entries` 添加以下声明。
+
+```ts
+  {
+    id: "artifact-summary",
+    slot: "task-dig",
+    title: "任务文件概览",
+    order: 30,
+    defaultOpen: false,
+    lazy: true,
+    topics: ["ledger.milestone", "instance.health"],
+    component: ArtifactSummary,
+  },
+```

@@ -93,11 +93,17 @@ export function registerUiCommands(program: Command): void {
     .action(async () => (await import("../ui/cli")).pruneUi());
 
   ui.command("open [dir]")
-    .description("Open a registered workbench in the browser (default: current workbench)")
+    .description("Open a workbench in the browser (default: current workbench)")
     .option("--no-ui-register", "Require an existing registration")
     .addHelpText(
       "after",
-      "\nUses the configured service port. Start the service separately.\nExample: forge ui open . --no-ui-register",
+      `
+By default, this registers the workbench or updates its existing registration.
+With --no-ui-register, the workbench must already be registered.
+The URL uses the configured service port. Start the service separately.
+Run forge ui unregister <dir> to remove the registration.
+
+Example: forge ui open . --no-ui-register`,
     )
     .action(async (directory: string | undefined, options: { uiRegister?: boolean }) =>
       (await import("../ui/cli")).openUi(directory, options),

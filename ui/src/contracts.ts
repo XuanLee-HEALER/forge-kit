@@ -86,6 +86,7 @@ export interface Milestone {
   task_id: string;
   seq: number;
   event_type: string;
+  kind: string | null;
   status: string | null;
   ts: string;
   repo: string | null;

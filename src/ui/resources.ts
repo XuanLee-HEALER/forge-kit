@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { realpathWithin } from "../shared/fs-safe";
 import { localPath, readRequired } from "../shared/local-files";
 import { findWorkbenchRoot } from "../workbench/config";
@@ -49,11 +49,11 @@ export function resolveUiResources({
   install?: boolean;
   env?: NodeJS.ProcessEnv;
 } = {}): UiResources {
-  const candidates = [
-    env.FORGE_KIT_ROOT,
-    resolve(import.meta.dir, import.meta.file === "resources.ts" ? "../.." : ".."),
-  ];
-  for (const candidate of [...candidates, lockedKit(cwd)]) {
+  const location = resolve(import.meta.dir, import.meta.file === "resources.ts" ? "../.." : "..");
+  // A managed .workbench/bin/cli.js belongs to its installing workspace even when invoked elsewhere.
+  const managed = basename(location) === ".workbench" && basename(import.meta.dir) === "bin";
+  const release = managed ? lockedKit(dirname(location)) : location;
+  for (const candidate of [env.FORGE_KIT_ROOT, release, managed ? undefined : lockedKit(cwd)]) {
     if (!candidate) continue;
     try {
       const root = realpathSync(candidate);

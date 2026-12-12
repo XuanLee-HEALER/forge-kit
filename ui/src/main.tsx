@@ -298,56 +298,51 @@ function TaskHeader({
   openDrawer: (id: string, target?: DigTarget) => void;
 }) {
   const request = useTask(instance.id, taskId, revision);
+  const detail = request.resource.state === "ready" ? request.resource.value : null;
   return (
     <header class="task-heading">
       <a class="back-link" href={instanceHref(instance.id)}>
         <ArrowLeft size={16} />
         工作台总览
       </a>
+      <div class="task-heading-title">
+        <div>
+          <code>{taskId}</code>
+          {detail && <h1>{detail.task.title}</h1>}
+        </div>
+        {detail && <State state={detail.readiness.state} />}
+      </div>
       <ResourceView {...request}>
         {(detail) => (
-          <>
-            <div class="task-heading-title">
-              <div>
-                <code>{taskId}</code>
-                <h1>{detail.task.title}</h1>
-              </div>
-              <State state={detail.readiness.state} />
-            </div>
-            <div class="task-attachments" aria-label="当前仓库版本">
-              {detail.readiness.attachments.length > 0
-                ? detail.readiness.attachments.map((entry, index) => (
-                    <BindingLine
-                      key={index}
-                      repo={entry.repo}
-                      branch={entry.branch}
-                      sha={entry.head_sha}
-                      freeze={entry.freeze_seq}
-                    />
-                  ))
-                : detail.task_repos.map((entry, index) => (
-                    <BindingLine key={index} repo={entry.repo} branch={entry.branch} sha={entry.head_sha} />
-                  ))}
-            </div>
-            <div class="drawer-toolbar">
-              {digModules.map((entry) => {
-                const Icon =
-                  entry.id === "spec-run-viewer"
-                    ? FileText
-                    : entry.id === "ledger-events"
-                      ? ListTree
-                      : CircleDot;
-                return (
-                  <button class="control" type="button" key={entry.id} onClick={() => openDrawer(entry.id)}>
-                    <Icon size={16} />
-                    {entry.title}
-                  </button>
-                );
-              })}
-            </div>
-          </>
+          <div class="task-attachments" aria-label="当前仓库版本">
+            {detail.readiness.attachments.length > 0
+              ? detail.readiness.attachments.map((entry, index) => (
+                  <BindingLine
+                    key={index}
+                    repo={entry.repo}
+                    branch={entry.branch}
+                    sha={entry.head_sha}
+                    freeze={entry.freeze_seq}
+                  />
+                ))
+              : detail.task_repos.map((entry, index) => (
+                  <BindingLine key={index} repo={entry.repo} branch={entry.branch} sha={entry.head_sha} />
+                ))}
+          </div>
         )}
       </ResourceView>
+      <div class="drawer-toolbar">
+        {digModules.map((entry) => {
+          const Icon =
+            entry.id === "spec-run-viewer" ? FileText : entry.id === "ledger-events" ? ListTree : CircleDot;
+          return (
+            <button class="control" type="button" key={entry.id} onClick={() => openDrawer(entry.id)}>
+              <Icon size={16} />
+              {entry.title}
+            </button>
+          );
+        })}
+      </div>
     </header>
   );
 }
@@ -420,6 +415,7 @@ function InstancePage({
                   ...props,
                   open: true,
                   revision: live.revision(current.topics, taskId),
+                  connectionRevision: live.connectionRevision,
                   target: drawer?.target,
                 }}
               />

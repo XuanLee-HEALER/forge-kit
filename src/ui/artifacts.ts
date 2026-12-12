@@ -1,7 +1,6 @@
 import { type BigIntStats, lstatSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
-import { secretRedactor, sensitiveRuntimeKey } from "../shared/redact";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
 import { missingPath } from "./ledger-reader";
 import { redactUiText } from "./response-redaction";
@@ -101,12 +100,6 @@ export function listArtifacts(root: string, taskId: string) {
   return { spec: readScope("spec"), run: readScope("run") };
 }
 
-/** Remove a partial sensitive JSON field before the UTF-8 preview is cut. */
-function trimPartialField(text: string): string {
-  const suffix = /"([^"\\\r\n]+)"\s*:\s*"(?:[^"\\]|\\[\s\S])*\\?$/.exec(text);
-  return suffix && sensitiveRuntimeKey(suffix[1]) ? text.slice(0, suffix.index) : text;
-}
-
 /** Truncate only after redaction and discard the last unverified chunk at the preview boundary. */
 function previewText(buffer: Uint8Array, truncated: boolean): string {
   let decoded: string;
@@ -118,14 +111,8 @@ function previewText(buffer: Uint8Array, truncated: boolean): string {
   if (nonTextCharacters.test(decoded)) throw unsupportedArtifact();
   if (!truncated) return redactUiText(decoded);
 
-  const completeLines = trimPartialField(decoded.slice(0, decoded.lastIndexOf("\n") + 1));
-  let confirmed = "";
-  const redactor = secretRedactor((safe) => {
-    confirmed += safe;
-  });
-  redactor.write(completeLines);
-  // Without finishing the redactor, credential tokens that touch the cut stay buffered.
-  return redactUiText(trimPartialField(confirmed));
+  // Retain whole lines. The text redactor also masks sensitive values that span the cut.
+  return redactUiText(decoded.slice(0, decoded.lastIndexOf("\n") + 1));
 }
 
 /** Read a bound regular file and return only redacted text within the published byte limit. */

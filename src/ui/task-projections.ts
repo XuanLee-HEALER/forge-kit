@@ -25,6 +25,10 @@ const milestoneTypes = new Set([
   "FAST_TRACK_PREPARED",
   "FAST_TRACK_APPROVED",
   "FAST_TRACK_REVOKED",
+  "BASELINE_WAIVER_APPROVED",
+  "BASELINE_WAIVER_REVOKED",
+  "RISK_WAIVER_APPROVED",
+  "RISK_WAIVER_REVOKED",
   "REPO_ATTACHED",
   "REPO_DETACHED",
   "ENDPOINT_UPDATED",
@@ -151,7 +155,18 @@ function evidenceHistory(ledger: Ledger, task: TaskRecord) {
     const kind = string(data.kind);
     const summary = string(data.summary) ?? string(data.reason) ?? string(data.title);
     if (event_type === "SPEC_FROZEN") freeze = seq;
-    milestones.push({ task_id, seq, event_type, status, ts, repo, branch, sha, summary });
+    milestones.push({
+      task_id,
+      seq,
+      event_type,
+      kind: event_type === "EVIDENCE_CAPTURED" ? kind : null,
+      status,
+      ts,
+      repo,
+      branch,
+      sha,
+      summary,
+    });
     if (event_type !== "EVIDENCE_CAPTURED" || !repo || !branch || !sha || !kind || !status) continue;
     const meta = data.meta && typeof data.meta === "object" ? (data.meta as Record<string, unknown>) : {};
     const entry = {

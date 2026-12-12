@@ -1,4 +1,3 @@
-import { redactAuditText } from "../shared/redact";
 import { findWorkbenchRoot } from "../workbench/config";
 import {
   instanceOnline,
@@ -11,15 +10,16 @@ import {
   unregisterInstance,
 } from "./registry";
 import { parseUiPort, resolveUiResources } from "./resources";
+import { redactUiText, redactUiValue } from "./response-redaction";
 import { runUiCommand, ServiceManager } from "./service";
 
 function writeJson(value: unknown): void {
-  console.log(redactAuditText(JSON.stringify(value, null, 2)));
+  console.log(JSON.stringify(redactUiValue(value), null, 2));
 }
 
 function text(value: string): string {
-  // Encode terminal control characters before applying shared secret redaction.
-  return redactAuditText(value.replace(/[\x00-\x1f\x7f]/g, (ch) => JSON.stringify(ch).slice(1, -1)));
+  // Redact first so terminal escapes cannot conceal line or credential boundaries.
+  return redactUiText(value).replace(/[\x00-\x1f\x7f]/g, (ch) => JSON.stringify(ch).slice(1, -1));
 }
 
 function currentRoot(directory?: string): string {
@@ -94,14 +94,14 @@ RSS (bytes): ${status.rss_bytes ?? "unknown"}`);
 /** Register the selected workbench regardless of automatic registration settings. */
 export function registerUi(directory?: string): void {
   const instance = registerInstance(registryPath(), currentRoot(directory));
-  console.log(text(`Registered ${instance.name} (${instance.id}).`));
+  console.log(`Registered ${text(instance.name)} (${instance.id}).`);
 }
 
 /** Remove a registration by its canonical root. */
 export function unregisterUi(directory?: string): void {
   const instance = unregisterInstance(registryPath(), currentRoot(directory));
   console.log(
-    instance ? text(`Unregistered ${instance.name} (${instance.id}).`) : "Workbench is not registered.",
+    instance ? `Unregistered ${text(instance.name)} (${instance.id}).` : "Workbench is not registered.",
   );
 }
 
@@ -116,7 +116,7 @@ export function listUi(options: { json?: boolean }): void {
   if (!listed.length) console.log("No workbenches registered.");
   for (const instance of listed) {
     const state = instance.online === null ? "unknown" : instance.online ? "online" : "offline";
-    console.log(text(`${instance.id}  ${instance.name}  ${instance.root}  ${state}`));
+    console.log(`${instance.id}  ${text(instance.name)}  ${text(instance.root)}  ${state}`);
   }
 }
 
