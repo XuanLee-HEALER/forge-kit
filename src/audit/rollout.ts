@@ -112,7 +112,7 @@ function sessionTime(records: RolloutRecord[], note: Note) {
 
 /** Attribute captured records and usage to task anchors within their time window. Trace inclusion is optional. */
 export function readRollouts(evidence: Evidence, captured: number, includeTrace: boolean) {
-  const { anchors, roles, task } = evidence;
+  const { anchors, lifecycleSessions, roles, task } = evidence;
   const start = Date.parse(task.created_at),
     end = task.closed_at ? Date.parse(task.closed_at) : captured;
   const inWindow = (ts: string | null) => ts !== null && Date.parse(ts) >= start && Date.parse(ts) <= end;
@@ -145,6 +145,7 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
   }
   const { sessions: selected, canonical, roots, parents } = sessionTree(indexRollouts(note), anchors, note);
   const currentAnchors = new Set(anchors.map(canonical));
+  const lifecycleAnchors = new Set(Array.from(lifecycleSessions, canonical));
   const foreign = new Set<string>();
   const rootMembership = new Map<string, boolean>();
   /** Walk known parents with cycle protection and cache whether this session shares the selected root. */
@@ -197,19 +198,23 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     }
     if (child && started && !inWindow(started)) continue;
     const observed: string[] = [];
+    let unrecognizedRole = false;
     for (const file of files) {
       for (const value of file.roles) {
+        if (value === null) continue;
         const role = roleBucket(value);
         if (role !== null) observed.push(role);
+        else unrecognizedRole = true;
       }
     }
     for (const role of rolesBySession.get(id) ?? []) observed.push(role);
     const conflicting = new Set(observed);
     if (conflicting.size > 1) note("Conflicting rollout roles");
     const first = observed[0];
+    // A lifecycle event identifies its caller and supplies a fallback for missing role metadata.
     const role =
       (first === "reviewer" ? (observed.find((value) => value.startsWith("reviewer-")) ?? first) : first) ??
-      (child ? "other" : "main");
+      (child && (unrecognizedRole || !lifecycleAnchors.has(id)) ? "other" : "main");
     if (role === "other" && !observed.length)
       note(`Session role is missing or unknown: ${redactAuditText(id)}`);
     const records = mergedRecords(

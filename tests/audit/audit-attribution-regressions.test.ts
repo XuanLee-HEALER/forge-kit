@@ -67,6 +67,46 @@ output_per_1m = 1000000
 }
 
 test(
+  "an executor closing a task preserves complete archive coverage and role usage",
+  () =>
+    withInstalled((f) => {
+      const task = "executor-close-attribution";
+      const main = "main-session";
+      const executor = "executor-session";
+      const turn = (at: number, session: string, usage: number) => [
+        row(at, "event_msg", { type: "task_started", turn_id: session }),
+        row(at, "turn_context", {
+          turn_id: session,
+          model: "fixture-attribution-model",
+          effort: "high",
+        }),
+        request(at + 1, session, session + "-request", usage),
+        row(at + 2, "event_msg", { type: "task_complete", turn_id: session }),
+      ];
+      f.open(task, ["--session-id", main]);
+      f.put(main, turn(1, main, 5));
+      f.put(executor, turn(4, executor, 14), { parent: main, role: "executor", startedAt: timestamp(3) });
+
+      f.s.env.CODEX_THREAD_ID = executor;
+      expect(f.json("close", task).task.status).toBe("CLOSED");
+      expect(f.status(task).events.at(-1)).toMatchObject({ event_type: "TASK_CLOSED", session_id: executor });
+      const summary = f.summary(task);
+      expect(summary.warnings).toEqual([]);
+      expect(summary).toMatchObject({
+        archive_status: "complete",
+        billing_usage_incomplete: false,
+        usage: { total_tokens: 19 },
+        by_role: { main: { total_tokens: 5 }, executor: { total_tokens: 14 } },
+      });
+      expect(f.json("cost", task, "--json")).toMatchObject({
+        coverage: { readable_summaries: 1, partial_summaries: 0 },
+        by_role: { main: { total_tokens: 5 }, executor: { total_tokens: 14 } },
+      });
+    }),
+  30_000,
+);
+
+test(
   "independent measured requests survive an unaligned first cumulative report",
   () =>
     withInstalled((f) => {

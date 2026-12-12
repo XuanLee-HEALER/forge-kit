@@ -97,6 +97,7 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
       const events = ledger.getTaskEvents(taskId);
       const approvalRows = approvals(ledger, taskId);
       const anchors = new Set<string>();
+      const lifecycleSessions = new Set<string>();
       const roles: Record<string, string> = Object.create(null);
       const warnings: string[] = [];
       const reviews: Review[] = [];
@@ -124,7 +125,7 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
       anchor(explicitSession);
       for (const event of events) {
         const id = anchor(event.session_id);
-        if (id && lifecycle.has(event.event_type)) roles[id] ??= "main";
+        if (id && lifecycle.has(event.event_type)) lifecycleSessions.add(id);
         if (event.event_type === "SPEC_FROZEN") freeze = event.seq;
         if (event.event_type === "SPEC_AMENDED") {
           rework.spec_amendments++;
@@ -245,6 +246,7 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
         events,
         approvalRows,
         anchors: [...anchors].sort(),
+        lifecycleSessions,
         roles,
         reviews,
         receipts,
