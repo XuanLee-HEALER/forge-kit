@@ -4,6 +4,7 @@ import { findWorkbenchRoot, loadDbEnvironments } from "./config";
 import { localPath, readRequired } from "./instance";
 import { findKitRoot } from "./kit-root";
 import { Ledger } from "../ledger/store";
+import { autoRegisterWorkbench } from "../ui/auto-register";
 import { recoverInstall, checkInstallSource, type InstallLock } from "./managed-assets";
 import { withConfigWriteLock } from "./config-lock";
 import { renderTemplate, install } from "./install-plan";
@@ -35,13 +36,14 @@ export function initWorkbench(opts: {
   gitOrg?: string;
   force?: boolean;
   kitRoot?: string;
+  uiRegister?: boolean;
 }) {
   const kitRoot = opts.kitRoot ?? findKitRoot();
   mkdirSync(opts.targetDir, { recursive: true });
   const targetRoot = realpathSync(opts.targetDir);
   checkInstallSource(targetRoot, "init");
 
-  return withConfigWriteLock(localPath(targetRoot, ".workbench/workbench.yaml"), () => {
+  const result = withConfigWriteLock(localPath(targetRoot, ".workbench/workbench.yaml"), () => {
     checkInstallSource(targetRoot, "init", true);
     loadDbEnvironments(targetRoot, { strict: true, validateShadowed: true });
     recoverInstall(targetRoot);
@@ -108,9 +110,11 @@ export function initWorkbench(opts: {
     ledger.closeDb();
     return result;
   });
+  autoRegisterWorkbench(targetRoot, opts.uiRegister);
+  return result;
 }
 
-export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string }): {
+export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string; uiRegister?: boolean }): {
   root: string;
   lock: InstallLock;
   preserved: string[];
@@ -120,7 +124,7 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string }): 
   const path = localPath(root, ".workbench/kit-lock.json");
   checkInstallSource(root, "sync");
   const kitRoot = opts?.kitRoot ?? findKitRoot();
-  return withConfigWriteLock(localPath(root, ".workbench/workbench.yaml"), () => {
+  const result = withConfigWriteLock(localPath(root, ".workbench/workbench.yaml"), () => {
     checkInstallSource(root, "sync", true);
     loadDbEnvironments(root, { strict: true, validateShadowed: true });
     recoverInstall(root);
@@ -141,4 +145,6 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string }): 
     }
     return diagnostics.length ? { ...result, diagnostics } : result;
   });
+  autoRegisterWorkbench(root, opts?.uiRegister);
+  return result;
 }

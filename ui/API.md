@@ -1,0 +1,74 @@
+# Forge Observatory 本地读取接口
+
+打开工作台总览后，先用实例列表取 ID，再用总览中的任务 ID 取门禁、事件和文件。服务只在本机 IPv4 回环地址监听，默认端口 4318。浏览器可使用 `127.0.0.1`、`localhost` 或 `forge.localhost`，请求的 Host 须带实际端口。直接 GET 可省略 Origin，带 Origin 时必须与地址栏的 HTTP 来源完全一致，包括主机别名和端口。
+
+接口没有登录、令牌或逐用户鉴权。同一台机器上能访问该端口的其他进程也能读取已登记的工作台。只在可信本机运行，不要转发端口。文本经过脱敏，仍应把返回数据视为私有且不可信。用文本节点展示文件和事件。仅支持 GET，包括静态页面和事件流。读取不会执行验证、批准、交付或修复。
+
+## 从实例到任务
+
+以下示例假设已经启动服务并登记过名为 demo 的工作台。请以实际返回的 ID 为准，每个路径段分别做 URL 编码。除事件流外，响应采用 JSON。
+
+```sh
+base=http://127.0.0.1:4318/api
+curl -fsS "$base/health"
+curl -fsS "$base/instances"
+curl -fsS "$base/instances/demo/overview"
+task="$base/instances/demo/tasks/example"
+curl -fsS "$task"
+curl -fsS "$task/events?limit=10&type=TASK_OPENED"
+curl -fsS "$task/artifacts"
+curl -fsSG "$task/artifact" --data-urlencode scope=spec --data-urlencode path=ssot.md
+curl -fsS "$task/verify-chain"
+```
+
+健康探测返回示例
+
+```json
+{"status":"running","pid":712,"host":"127.0.0.1","port":4318,"rss_bytes":55967744,"active_sse_clients":1,"instance_count":2}
+```
+
+- `/api/health` 提供进程号、监听地址、常驻内存字节数、客户端及实例计数。登记表不可读时实例数未知。
+- `/api/instances` 每次读取当前登记，返回 `instances` 数组。预览进程只返回选中的根。每项包括 id、name、root、online、active_task_count、kit_version、unavailable_reason。缺根仍保留登记，未知值用 null 表示。ID 仅在当前登记绑定内有效，注销后不得继续复用该实例缓存。
+- `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性检查的范围和时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档仅含库中保留的 CLOSED、CANCELLED。
+- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。历史里程碑仅作追溯。五阶段 spec、impl、review、verify、ship 的 state 分别可为 unfrozen、in_progress、pass、fail 或 insufficient。提交存在只表示实现有进展，交付须有对应终点的有效回执。缺口见 missing。
+
+## 任务子资源
+
+下表路径均接在上述任务 URL 后。空列表表示没有对应记录，错误另行返回。
+
+| 路径 | 请求与结果 |
+|---|---|
+| /events | 可选 q 为 SQLite FTS5 查询，type 精确匹配事件类型，条件取交集。limit 为 1 至 100，默认 50。首次省略 cursor，续页传上页 next_cursor（正整数 seq，不含该条），保持筛选条件不变。events 按任务内 seq 降序，含事件标识、时间、类型、来源、版本、链哈希及脱敏 payload。next_cursor 为 null 时结束。新事件从首页查询。 |
+| /verify-chain | 只检查当前任务。成功执行返回 ok、checked_tasks、checked_events、errors。HTTP 200 且 ok 为 false 表示链校验未通过。应保留现场检查错误。脱敏后的事件正文不能用于重算原始哈希。 |
+| /artifacts | 返回 spec、run 两组树节点，含相对 path、name、kind（file 或 directory）及目录 children。缺目录为空数组。 |
+| /artifact | 必填 scope 为 spec 或 run，path 为该组树中返回的相对文件路径。返回 scope、path、text、truncated。只预览安全文本，最多 256 KiB。截断时在本机查看原文件。 |
+
+## 持续观察
+
+```sh
+curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
+```
+
+省略 instance 仅订阅登记表。每个 SSE 通知有事件名、流内 ID 和 JSON data。ID 为不透明字符串，重连用 Last-Event-ID 请求续传，不能用作原始事件分页游标。
+
+| 事件名 | 接收方操作 |
+|---|---|
+| registry.updated | 重读实例列表。注销或改绑时丢弃旧数据，关闭原订阅。 |
+| ledger.milestone | 依据 instance_id、task_id 刷新任务及总览。seq、event_type、status、ts 指示变更。 |
+| approval.changed | 按 instance_id、kind、id 及可空 task_id 刷新审批状态 status。 |
+| instance.health | 按 instance_id、available、reason 显示异常或重新取数。 |
+| snapshot.required | 按 instance_id 重取当前可见数据。reason 说明重建快照的原因。 |
+
+通知按约 200 毫秒防抖，可能合并或重复。重启、游标失效或断开期间未持续观察时重新取快照。需要完整历史时使用任务的 /events。关闭最后一个订阅后不再后台跟踪变化。
+
+## 异常
+
+错误对象包含 `error.code`、可展示的 `error.message` 和表示能否重试的 `error.retryable`。先按 HTTP 状态判断处理方式。
+
+| 状态 | 处理 |
+|---|---|
+| 400 | 修正参数、全文语法或改选可预览的文本文件。 |
+| 403 | 检查本机来源、端口与安全文件范围。 |
+| 404 | 重新读取登记、任务或文件树，确认目标仍存在。 |
+| 405 | 改用 GET，服务不接受写请求。 |
+| 503 | 根据错误检查登记、根、库版本及可读性。库忙可稍后重试，缺库或不兼容须由操作者在工作台处理。 |

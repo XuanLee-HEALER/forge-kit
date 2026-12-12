@@ -57,7 +57,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
   const temp = mkdtempSync(join(tmpdir(), "forge-dist-contract-"));
   try {
     // Build a private copy so a failed or interrupted check cannot alter a developer's dist.
-    for (const part of ["package.json", "kit.toml", "src", "scripts"]) {
+    for (const part of ["package.json", "kit.toml", "src", "scripts", "ui"]) {
       cpSync(join(kit, part), join(temp, part), {
         recursive: true,
         filter: (path) => !/(?:^|\/)(node_modules|dist)(?:\/|$)/.test(path),
@@ -65,16 +65,44 @@ test("current distribution removes stale JS bundles and retired protocol configu
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.10.0");
+    expect(manifest.version).toBe("0.10.1");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version: manifest.version },
+      managed: { bin_bundles: ["cli.js"] },
     });
     mkdirSync(join(temp, "dist"));
     writeFileSync(join(temp, "dist/stale.js"), "stale");
-    const result = Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });
+    const build = () => Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });
+    const readOutput = () =>
+      ["cli.js", "ui-server.js", "ui/index.html", "ui/app.js", "ui/app.css"].map((path) =>
+        readFileSync(join(temp, "dist", path), "utf8"),
+      );
+    const unknown = join(temp, "dist/operator.txt");
+    writeFileSync(unknown, "operator data");
+    const refused = build();
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr.toString()).toContain("operator.txt");
+    expect(readFileSync(unknown, "utf8")).toBe("operator data");
+    expect(readFileSync(join(temp, "dist/stale.js"), "utf8")).toBe("stale");
+    rmSync(unknown);
+    const result = build();
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    expect(readdirSync(join(temp, "dist"))).toEqual(["cli.js"]);
+    expect(readdirSync(join(temp, "dist")).sort()).toEqual(["cli.js", "ui", "ui-server.js"]);
+    expect(readdirSync(join(temp, "dist", "ui")).sort()).toEqual(["app.css", "app.js", "index.html"]);
+    const first = readOutput();
+    const repeated = build();
+    expect(repeated.exitCode, repeated.stderr.toString()).toBe(0);
+    expect(readOutput()).toEqual(first);
+    const [, service, index, application, css] = first;
+    expect(service).toContain("Forge UI listening on");
+    expect(service).toContain("text/event-stream");
+    expect(index).toContain("app.js");
+    expect(index).toContain("app.css");
+    expect(application).toContain("/api/instances");
+    expect(css).toMatch(/(?:^|[{},])\.steps\s*\{/);
+    expect(css).not.toContain(".skew-y-12");
+    expect(css).not.toMatch(/(?:^|[{},])\.carousel\s*\{/);
     const bundlePath = join(temp, "dist/cli.js");
     const bundle = readFileSync(bundlePath, "utf8");
     const license = readFileSync(join(temp, "node_modules/sh-syntax/LICENSE"), "utf8");
@@ -108,7 +136,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
-}, 30_000);
+}, 45_000);
 
 test("D1 effective review skill and read-only roles can load the installed rubrics", () => {
   const s = sandbox();

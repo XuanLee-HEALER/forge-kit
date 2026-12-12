@@ -31,25 +31,33 @@ export function requiresProductionCi(root: string, endpoint: string) {
 
 /** Evaluate the requested task revision and return its gaps, review status, and admissible waivers in gate order. */
 export function checkReadiness(ledger: TaskReader, params: ReadinessParams, closing: boolean) {
+  return inspectReadiness(ledger, params, closing).result;
+}
+
+/** Inspect the same readiness evaluation with its individual gate results and binding context. */
+export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, closing: boolean) {
   const task = ledger.getTask(params.task_id);
   if (!task) {
     return {
-      ready: false,
-      missing: [`Task ${params.task_id} not found`],
-      hasExplicitFailure: false,
-      recordedReviewRoles: [],
-      required_review_roles: undefined,
-      baseline_waivers: [] as WaiverReceipt[],
-      required_evidence: [] as RequiredEvidenceResult[],
+      result: {
+        ready: false,
+        missing: [`Task ${params.task_id} not found`],
+        hasExplicitFailure: false,
+        recordedReviewRoles: [],
+        required_review_roles: undefined,
+        baseline_waivers: [] as WaiverReceipt[],
+        required_evidence: [] as RequiredEvidenceResult[],
+      },
     };
   }
 
-  const result: Gaps = { missing: [], hasExplicitFailure: false };
-  checkBlockers(ledger, params, result);
+  const blockers: Gaps = { missing: [], hasExplicitFailure: false };
+  checkBlockers(ledger, params, blockers);
   params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   const ctx = readinessContext(ledger, params, task, closing);
   const { attachments, specState, instance, policyCheckout, waiverBinding } = ctx;
-  checkSpecification(ctx, result);
+  const specification: Gaps = { missing: [], hasExplicitFailure: false };
+  checkSpecification(ctx, specification);
   const review =
     attachments.length === 1
       ? checkReviewReadiness(
@@ -69,23 +77,47 @@ export function checkReadiness(ledger: TaskReader, params: ReadinessParams, clos
         };
   const { byBranch, latestRequired } = collectEvidence(ctx);
   const summary = summarizeBranches(byBranch, attachments);
-  checkVerification(ctx, byBranch, summary, result);
-  checkDeploymentCi(ctx, summary, result);
-  if (review.missing) result.missing.push(review.missing);
-  result.hasExplicitFailure ||= review.failed;
-  const required_evidence = checkRequiredEvidence(ctx, latestRequired, result);
-  checkEndpoint(ctx, summary.latestEndpointStatus, result);
-  const { missing, hasExplicitFailure } = result;
+  const verification: Gaps = { missing: [], hasExplicitFailure: false };
+  checkVerification(ctx, byBranch, summary, verification);
+  checkDeploymentCi(ctx, summary, verification);
+  const requirements: Gaps = { missing: [], hasExplicitFailure: false };
+  const required_evidence = checkRequiredEvidence(ctx, latestRequired, requirements);
+  const endpoint: Gaps = { missing: [], hasExplicitFailure: false };
+  checkEndpoint(ctx, summary.latestEndpointStatus, endpoint);
+
+  const missing = [
+    ...blockers.missing,
+    ...specification.missing,
+    ...verification.missing,
+    ...(review.missing ? [review.missing] : []),
+    ...requirements.missing,
+    ...endpoint.missing,
+  ];
+  const hasExplicitFailure =
+    specification.hasExplicitFailure ||
+    verification.hasExplicitFailure ||
+    review.failed ||
+    requirements.hasExplicitFailure ||
+    endpoint.hasExplicitFailure;
   return {
-    ready: missing.length === 0,
-    missing,
-    hasExplicitFailure,
-    recordedReviewRoles: review.roles,
-    required_review_roles: review.requiredRoles,
-    baseline_waivers:
-      missing.length === 0 && waiverBinding
-        ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [])
-        : [],
-    required_evidence,
+    result: {
+      ready: missing.length === 0,
+      missing,
+      hasExplicitFailure,
+      recordedReviewRoles: review.roles,
+      required_review_roles: review.requiredRoles,
+      baseline_waivers:
+        missing.length === 0 && waiverBinding
+          ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [])
+          : [],
+      required_evidence,
+    },
+    context: ctx,
+    specification,
+    review,
+    verification: {
+      missing: [...verification.missing, ...requirements.missing],
+      hasExplicitFailure: verification.hasExplicitFailure || requirements.hasExplicitFailure,
+    },
   };
 }

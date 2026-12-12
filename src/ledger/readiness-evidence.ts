@@ -142,7 +142,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
 }
 
 /** Apply delivery receipts only when their endpoint, candidate, branch, and stage evidence qualify. */
-function recordEndpoint(
+export function recordEndpoint(
   {
     task,
     attachments,

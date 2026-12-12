@@ -9,7 +9,7 @@ import { getSpecState } from "./spec";
 import type { TaskRepoRecord } from "./types";
 
 /** Preserve live checkout readiness, allowing a matching push receipt to cover an unregistered checkout. */
-function readinessCheckout(ledger: TaskReader, row: TaskRepoRecord, endpoint: string) {
+export function readinessCheckout(ledger: TaskReader, row: TaskRepoRecord, endpoint: string) {
   const root = ledger.workbenchRoot;
   if (endpoint !== "push") return { ...currentTaskCheckout(root, row), registered: true, branchExists: true };
   const { dir: resolvedDir, registered } = resolveTaskCheckout(root, row);

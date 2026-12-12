@@ -7,6 +7,7 @@ import {
   reportParseErrors,
 } from "./cli-options";
 import { registerToolCommands } from "./cli-tools";
+import { registerUiCommands } from "./cli-ui";
 import { registerWorkbenchCommands } from "./cli-workbench";
 import { registerLedgerCommands } from "../ledger/commands";
 import { registerRuntimeCommands } from "../rt/commands";
@@ -51,9 +52,10 @@ function createProgram() {
     .addHelpText(
       "after",
       `
-  forge init <dir> [--name <name>] [--git-org <org>] [--force]
+  forge init <dir> [--name <name>] [--git-org <org>] [--force] [--no-ui-register]
   forge add-repo <repo-path> [--workbench <dir>] [--force]
-  forge sync [<dir>]
+  forge sync [<dir>] [--no-ui-register]
+  forge ui [--help]
   forge doctor [<dir>] [--json]
   forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
   forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]
@@ -80,6 +82,7 @@ function createProgram() {
   registerRuntimeCommands(program);
   registerToolCommands(program);
   registerLedgerCommands(program);
+  registerUiCommands(program);
   for (const command of program.commands) {
     if (command.name() !== "ledger" && command.name() !== "waiver") continue;
     command.hook("preAction", async (_parent, action) => {

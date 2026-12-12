@@ -89,12 +89,14 @@ To specify an option argument starting with a dash use '${flag}=-XYZ'.`,
 
 // Keep commands with a legacy positional prefix from interpreting that prefix
 // as flags. Commander still validates argument counts and binds each operand.
-export function preserveLeadingOperands(command: Command, count: number): Command {
+export function preserveLeadingOperands(command: Command, count: number, leadingSwitch?: string): Command {
   const parse = command.parseOptions.bind(command);
   command.parseOptions = (argv) => {
-    const prefix = argv.slice(0, count);
+    let start = 0;
+    if (leadingSwitch) while (argv[start] === leadingSwitch) start++;
+    const prefix = argv.slice(start, start + count);
     if (prefix.some((token) => token === "--help" || token === "-h")) command.help();
-    const parsed = parse(argv.slice(count));
+    const parsed = parse([...argv.slice(0, start), ...argv.slice(start + count)]);
     return { operands: [...prefix, ...parsed.operands], unknown: parsed.unknown };
   };
   return command;

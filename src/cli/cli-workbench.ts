@@ -130,13 +130,19 @@ export function registerWorkbenchCommands(program: Command) {
     .option("--name <name>", "Set the workbench name")
     .option("--git-org <org>", "Set the Git organization")
     .option("--force", "Overwrite existing unmanaged files")
-    .action(async (targetDir: string, options: { name?: string; gitOrg?: string; force?: boolean }) => {
-      if (!targetDir) throw new Error("Usage: forge init <dir>");
-      const { initWorkbench } = await import("../workbench/install");
-      console.log(
-        JSON.stringify(initWorkbench({ targetDir, ...options, force: Boolean(options.force) }), null, 2),
-      );
-    });
+    .option("--no-ui-register", "Skip automatic Forge UI registration")
+    .action(
+      async (
+        targetDir: string,
+        options: { name?: string; gitOrg?: string; force?: boolean; uiRegister?: boolean },
+      ) => {
+        if (!targetDir) throw new Error("Usage: forge init <dir>");
+        const { initWorkbench } = await import("../workbench/install");
+        console.log(
+          JSON.stringify(initWorkbench({ targetDir, ...options, force: Boolean(options.force) }), null, 2),
+        );
+      },
+    );
   const addRepo = program
     .command("add-repo <repo-path>")
     .description("Add a repository to a workbench")
@@ -159,7 +165,7 @@ export function registerWorkbenchCommands(program: Command) {
     [addRepo, "Usage: forge add-repo <repo-path>"],
   ] as const) {
     preserveOptionValueSyntax(command, true);
-    preserveLeadingOperands(command, 1);
+    preserveLeadingOperands(command, 1, command === init ? "--no-ui-register" : undefined);
     reportParseErrors(command, (error, cmd) => {
       if (error.code === "commander.missingArgument") throw new Error(usage);
       if (error.code === "commander.excessArguments")
@@ -172,13 +178,14 @@ export function registerWorkbenchCommands(program: Command) {
   const sync = program
     .command("sync [dir]")
     .description("Synchronize managed workbench assets")
+    .option("--no-ui-register", "Skip automatic Forge UI registration")
     .allowExcessArguments()
     .allowUnknownOption()
-    .action(async (targetDir: string | undefined) => {
+    .action(async (targetDir: string | undefined, options: { uiRegister?: boolean }) => {
       const { syncWorkbench } = await import("../workbench/install");
-      console.log(JSON.stringify(syncWorkbench({ targetDir }), null, 2));
+      console.log(JSON.stringify(syncWorkbench({ targetDir, uiRegister: options.uiRegister }), null, 2));
     });
-  preserveLeadingOperands(sync, 1);
+  preserveLeadingOperands(sync, 1, "--no-ui-register");
   let hasLeadingDirectory = false;
   const doctor = program
     .command("doctor [dir]")

@@ -1,12 +1,14 @@
 {
   "name": "forge-kit",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": true,
   "type": "module",
   "files": [
     "bin",
     "core",
     "dist/cli.js",
+    "dist/ui-server.js",
+    "dist/ui",
     "kit.toml",
     "templates"
   ],
@@ -15,7 +17,7 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "bun --bun run tsc --noEmit && biome check . && bun scripts/check-structure.ts",
+    "check": "bun --bun run tsc --noEmit && bun --bun run tsc --project ui/tsconfig.json && biome check . && bun scripts/check-structure.ts",
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",
@@ -27,7 +29,12 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
+    "@tailwindcss/cli": "^4",
     "@types/bun": "latest",
+    "daisyui": "^5",
+    "lucide-preact": "^1.91.0",
+    "preact": "^10",
+    "tailwindcss": "^4",
     "typescript": "^5.8.0"
   },
   "dependencies": {

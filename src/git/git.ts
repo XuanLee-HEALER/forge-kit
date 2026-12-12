@@ -107,7 +107,19 @@ export function checkoutEnvironment(source = process.env) {
   return env;
 }
 
-export function offlineGitInvocation(dir: string, args: string[]) {
+type OfflineInvocation = { argv: [string, ...string[]]; env: NodeJS.ProcessEnv };
+type GitReadScope = {
+  prepare: (dir: string, args: string[], invocation: OfflineInvocation) => OfflineInvocation;
+  run: (dir: string, args: string[], invocation: OfflineInvocation, timeoutMs: number) => GitRunResult;
+};
+const gitReadScope = new AsyncLocalStorage<GitReadScope>();
+
+/** Apply one request-local Git read policy to regular and explicitly offline Git calls. */
+export function withGitReadScope<T>(scope: GitReadScope, operation: () => T): T {
+  return gitReadScope.run(scope, operation);
+}
+
+export function offlineGitInvocation(dir: string, args: string[]): OfflineInvocation {
   const env = checkoutEnvironment();
   for (const key of Object.keys(env)) {
     if (
@@ -141,10 +153,13 @@ export function offlineGitInvocation(dir: string, args: string[]) {
     "protocol.allow=never",
     ...args,
   ];
-  return { argv, env };
+  const invocation = { argv, env };
+  return gitReadScope.getStore()?.prepare(dir, args, invocation) ?? invocation;
 }
 
 export function runGit(dir: string, args: string[], timeoutMs = 10_000): GitRunResult {
+  const scope = gitReadScope.getStore();
+  if (scope) return scope.run(dir, args, offlineGitInvocation(dir, args), timeoutMs);
   return runProcess(["git", "-C", dir, ...args], { timeoutMs, env: checkoutEnvironment() });
 }
 

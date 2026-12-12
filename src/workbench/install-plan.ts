@@ -37,7 +37,9 @@ function loadBundles(kitRoot: string, names: string[]): Map<string, Buffer> {
   if (!existsSync(join(kitRoot, "src/bin/cli.ts"))) return readBundles(join(kitRoot, "dist"));
   const dist = mkdtempSync(join(tmpdir(), "forge-bundle-"));
   try {
-    const result = Bun.spawnSync([process.execPath, "scripts/build.ts", dist], { cwd: kitRoot });
+    const result = Bun.spawnSync([process.execPath, "scripts/build.ts", dist, "--cli-only"], {
+      cwd: kitRoot,
+    });
     if (result.exitCode !== 0)
       throw new Error("Cannot build current forge entry: " + result.stderr.toString());
     return readBundles(dist);

@@ -22,9 +22,9 @@ test("T08 candidate package and installed skills carry the public verification c
     expect(verify).toMatch(/\$apply|extensions\.verification/);
     const template = readFileSync(join(release, "templates/workbench.yaml"), "utf8");
     for (const text of ["verification:", "worktree", "isolated", "stages:"]) expect(template).toContain(text);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.10.0");
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.10.1");
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
-      kit: { version: "0.10.0" },
+      kit: { version: "0.10.1" },
     });
 
     const sentinel = "PRIVATE_VERIFICATION_FIXTURE_SENTINEL";
@@ -45,6 +45,10 @@ test("T08 candidate package and installed skills carry the public verification c
     for (const expected of [
       "bin/forge",
       "dist/cli.js",
+      "dist/ui-server.js",
+      "dist/ui/index.html",
+      "dist/ui/app.js",
+      "dist/ui/app.css",
       "kit.toml",
       "package.json",
       "core/AGENTS.md",
@@ -55,6 +59,11 @@ test("T08 candidate package and installed skills carry the public verification c
     const unpacked = join(s.root, "unpacked");
     mkdirSync(unpacked);
     s.ok(["tar", "-xf", tar, "-C", unpacked]);
+    for (const asset of ["cli.js", "ui-server.js", "ui/index.html", "ui/app.js", "ui/app.css"]) {
+      expect(readFileSync(join(unpacked, "package/dist", asset))).toEqual(
+        readFileSync(join(release, "dist", asset)),
+      );
+    }
     for (const path of new Bun.Glob("**/*").scanSync({ cwd: unpacked, dot: true, onlyFiles: true }))
       expect(readFileSync(join(unpacked, path), "utf8"), path).not.toContain(sentinel);
     const obsolete = "lang-check";

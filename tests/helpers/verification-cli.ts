@@ -24,7 +24,11 @@ export function verificationEntry(existing?: () => string) {
       "templates",
     ]);
     const files = readdirSync(join(candidate, "dist"), { withFileTypes: true });
-    expect(files.map((entry) => [entry.name, entry.isFile()])).toEqual([["cli.js", true]]);
+    expect(files.map((entry) => [entry.name, entry.isFile()]).sort()).toEqual([
+      ["cli.js", true],
+      ["ui", false],
+      ["ui-server.js", true],
+    ]);
     bundle = join(candidate, "dist/cli.js");
   }, 45_000);
   afterAll(() => release?.cleanup());
