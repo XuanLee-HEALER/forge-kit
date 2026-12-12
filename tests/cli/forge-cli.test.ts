@@ -1,4 +1,5 @@
 import { isolateHome } from "../helpers/hermetic";
+import { bootstrap, sandbox } from "../helpers/sandbox";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -108,7 +109,7 @@ describe("forge CLI: init / add-repo / sync / doctor", () => {
     expect(lstatSync(join(res.root, ".workbench/bin/forge")).mode & 0o111).toBeTruthy();
 
     const defaults = readFileSync(join(res.root, ".codex/config.toml"), "utf8");
-    expect(defaults).toContain('model = "gpt-6.2-astra"');
+    expect(defaults).toContain('model = "gpt-6.3-astra"');
     expect(defaults).toContain('model_reasoning_effort = "medium"');
 
     // Customize private rules + models.toml + inline YAML repos array
@@ -181,6 +182,57 @@ extensions:
     expect(configured.ok).toBe(true);
     expect(configured.issues).toEqual([]);
   });
+
+  test("public init and sync render model defaults and preserve explicit model tiers", () => {
+    const s = sandbox();
+    const models = ".workbench/models.toml";
+    const sync = [bootstrap, "sync", s.work];
+    const expectModel = (file: string, model: string, effort: string) => {
+      expect(Bun.TOML.parse(s.read(`.codex/${file}`)), file).toMatchObject({
+        model,
+        model_reasoning_effort: effort,
+      });
+    };
+    const expectDeep = (model: string, effort: string) => {
+      expectModel("config.toml", model, "medium");
+      for (const role of ["analyst", "reviewer", "reviewer-business"])
+        expectModel(`agents/${role}.toml`, model, effort);
+    };
+
+    try {
+      s.fresh();
+      expect(Bun.TOML.parse(s.read(models))).toMatchObject({
+        tiers: {
+          deep: { model: "gpt-6.3-astra", effort: "high" },
+          standard: { model: "gpt-6.2-sol", effort: "medium" },
+          mechanical: { model: "gpt-6.1-terra", effort: "high" },
+        },
+      });
+      expectDeep("gpt-6.3-astra", "high");
+      expectModel("agents/reviewer-quality.toml", "gpt-6.3-astra", "high");
+      expectModel("agents/implementer.toml", "gpt-6.2-sol", "medium");
+      expectModel("agents/scanner.toml", "gpt-6.1-terra", "high");
+
+      const explicit =
+        '[tiers.deep]\nmodel = "gpt-6.2-astra"\neffort = "low"\n\n[review.roles]\nquality = "standard"\n';
+      s.privateFile(models, explicit);
+      s.ok(sync);
+      expect(s.read(models)).toBe(explicit);
+      expectDeep("gpt-6.2-astra", "low");
+      expectModel("agents/reviewer-quality.toml", "gpt-6.2-sol", "medium");
+
+      const partial = '[review.roles]\nquality = "deep"\n';
+      s.privateFile(models, partial);
+      s.ok(sync);
+      expect(s.read(models)).toBe(partial);
+      expectDeep("gpt-6.3-astra", "high");
+      expectModel("agents/reviewer-quality.toml", "gpt-6.3-astra", "high");
+      expectModel("agents/implementer.toml", "gpt-6.2-sol", "medium");
+      expectModel("agents/scanner.toml", "gpt-6.1-terra", "high");
+    } finally {
+      s.cleanup();
+    }
+  }, 30_000);
 
   test("retired domain skills are absent from clean installs and CLI help", () => {
     const kit = join(import.meta.dir, "../..");

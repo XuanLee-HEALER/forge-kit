@@ -386,7 +386,7 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
   const tiers: ModelsConfig["tiers"] = {
     mechanical: { model: "gpt-6.1-terra", effort: "high" },
     standard: { model: "gpt-6.2-sol", effort: "medium" },
-    deep: { model: "gpt-6.2-astra", effort: "high" },
+    deep: { model: "gpt-6.3-astra", effort: "high" },
   };
   for (const key of Object.keys(parsed))
     if (key !== "tiers" && key !== "review" && key !== "pricing")

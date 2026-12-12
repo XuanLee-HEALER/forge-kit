@@ -27,3 +27,5 @@ review 根据固定变更范围给出独立报告。派发原生只读角色前�
 ready 生成现场摘要。广度只读检索与日志整理交给 scanner，原因与影响分析交给 analyst，实现与测试分别交给独立的 implementer。常规多步事务和高频机械修复循环打包交给 executor，首次派发显式使用 `fork_turns="none"`。单条轻量命令、主会话人工审批及绑定执行由主控负责。
 
 reviewer 独立审查规格与用例，reviewer-business、reviewer-quality、reviewer-simplify、reviewer-comments 分别审查固定提交的业务、质量、简单性与性能、注释与接口文档。任务书指明输入、权限、输出和完成条件。实例在 `.workbench/models.toml` 配置模型档位。
+
+`deep` 默认使用 `gpt-6.3-astra` 和 `high`。主控使用 `deep` 的模型，推理强度固定为 `medium`。细分评审角色按 `review.roles` 选择档位。`forge sync` 保留实例显式配置的模型和推理强度。
