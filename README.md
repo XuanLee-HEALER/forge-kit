@@ -107,6 +107,8 @@ flowchart TD
 
 常规关账自动归档。黑匣子保留经过脱敏的事件及有界工具摘要；成本报告汇总可观察到的角色、阶段和模型用量，并标明历史记录的覆盖情况。
 
+角色用量按 `main`、`implementer`、`reviewer`、`reviewer-business`、`reviewer-quality`、`reviewer-simplify`、`reviewer-comments`、`analyst`、`scanner` 和 `executor` 单列，未知角色归入 `other`。查询有效旧摘要时，缺失的 `executor` 计数补零，保留原归因与归档文件。
+
 Guard 为受保护分支、敏感操作和审批节点提供薄安全带。实际命令权限来自执行平台和目标系统，分支保护、所需 CI 及生产凭据由部署方配置。
 
 ## 本地开始

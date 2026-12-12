@@ -9,6 +9,17 @@ import { roles, stages, sumUsage, tokenFields, type Usage } from "./usage";
 
 type Summary = ReturnType<typeof validateSummary>;
 
+const legacyExecutorUsage: Usage = {
+  input_tokens: 0,
+  cached_input_tokens: 0,
+  uncached_input_tokens: 0,
+  cache_write_input_tokens: 0,
+  output_tokens: 0,
+  reasoning_output_tokens: 0,
+  total_tokens: 0,
+  cache_hit_rate: null,
+};
+
 function taskDates(root: string, warnings: string[]) {
   const dates = new Map<string, number>();
   let db: Database | null = null;
@@ -79,7 +90,8 @@ function aggregate(summaries: Summary[], observations = summaries) {
         sumUsage(
           summaries.flatMap((summary) => {
             const bucket = (summary[key] as Record<string, Usage | undefined>)[name];
-            return bucket ? [bucket] : [];
+            const usage = bucket ?? (key === "by_role" && name === "executor" ? legacyExecutorUsage : null);
+            return usage ? [usage] : [];
           }),
           true,
         ),
@@ -200,6 +212,9 @@ function costReport(root: string, task: string | undefined, since: number | unde
     const summary = summaries[0];
     return {
       ...summary,
+      ...(summary && {
+        by_role: { ...summary.by_role, executor: summary.by_role.executor ?? legacyExecutorUsage },
+      }),
       task_id: redactAuditText(task),
       since_at,
       coverage,

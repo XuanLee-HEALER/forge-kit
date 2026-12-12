@@ -1,6 +1,6 @@
 import type { ReadSummary } from "./cost-summary";
 import { readMirrorIdentities } from "./rollout";
-import { roles, stages, sumUsage, usageBuckets } from "./usage";
+import { roles, rolesBeforeExecutor, stages, sumUsage, usageBuckets } from "./usage";
 
 type Entry = NonNullable<ReadSummary["usage_entries"]>[number];
 type IndexedEntries = Map<string | Entry, Entry>;
@@ -247,6 +247,8 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
       entries.push(entry);
     }
     const values = entries.map((entry) => entry.usage);
+    // Keep an absent historical executor bucket eligible for the cost report's zero default.
+    const roleKeys = summary.by_role.executor ? roles : rolesBeforeExecutor;
     result.push({
       ...summary,
       usage: sumUsage(values),
@@ -255,7 +257,7 @@ export function disjointMeasurements(summaries: ReadSummary[], warnings: string[
         values,
         (i) => entries[i].model,
       ),
-      by_role: usageBuckets(roles, values, (i) => entries[i].role),
+      by_role: usageBuckets(roleKeys, values, (i) => entries[i].role),
       by_stage: usageBuckets(stages, values, (i) => entries[i].stage),
     });
   }

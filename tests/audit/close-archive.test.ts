@@ -148,6 +148,7 @@ test(
         "reviewer-simplify",
         "reviewer-comments",
         "unknown-reviewer",
+        "executor",
       ];
       const samples = roles.map((role, index) => ({
         role,
@@ -168,6 +169,13 @@ test(
       const cost = f.json("cost", id, "--json");
       expect(cost.by_role).toEqual(archived.by_role);
       expect(cost.by_role.main).toMatchObject(main);
+      expect(archived.sessions).toContainEqual(
+        expect.objectContaining({ session_id: "executor", role: "executor" }),
+      );
+      expect(archived.usage_entries).toContainEqual(
+        expect.objectContaining({ session_id: "executor", role: "executor" }),
+      );
+      expect(f.call("cost", id)).toMatch(/^executor\t/m);
       for (const { role, counter } of samples) {
         const bucket = role === "unknown-reviewer" ? "other" : role;
         expect(cost.by_role[bucket]).toMatchObject(counter);

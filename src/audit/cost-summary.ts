@@ -1,6 +1,6 @@
 import { redactAuditText } from "../shared/redact";
 import type { Rework, Summary } from "./summary";
-import { roles, stages, sumUsage, tokenFields, type Usage } from "./usage";
+import { roles, rolesBeforeExecutor, stages, sumUsage, tokenFields, type Usage } from "./usage";
 
 const reworkFields = [
   "review_records",
@@ -15,7 +15,7 @@ const reworkFields = [
 ] as const;
 const statuses = ["OPEN", "HANDED_OFF", "CLOSED", "CANCELLED"];
 const archiveStatuses = ["complete", "partial", "no_rollout"];
-const legacyRoles = roles.filter((role) => role !== "reviewer");
+const rolesBeforeReviewer = rolesBeforeExecutor.filter((role) => role !== "reviewer");
 type ReadEntry = Omit<Summary["usage_entries"][number], "session_id"> & { session_id?: string };
 export type ReadSummary = Omit<
   Summary,
@@ -23,7 +23,8 @@ export type ReadSummary = Omit<
 > &
   Partial<Pick<Summary, "shared_session" | "overlapping_tasks">> & {
     usage_entries?: ReadEntry[];
-    by_role: Omit<Summary["by_role"], "reviewer"> & { reviewer?: Usage };
+    by_role: Omit<Summary["by_role"], "reviewer" | "executor"> &
+      Partial<Pick<Summary["by_role"], "reviewer" | "executor">>;
   };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -66,7 +67,15 @@ function safeString(value: unknown) {
   return typeof value === "string" && redactAuditText(value) === value;
 }
 
+/** Accept only the current role keys or one of the two historical key sets. */
+function summaryRoleKeys(buckets: unknown) {
+  if (!record(buckets) || Object.hasOwn(buckets, "executor")) return roles;
+  return Object.hasOwn(buckets, "reviewer") ? rolesBeforeExecutor : rolesBeforeReviewer;
+}
+
+/** Validate archived totals and preserve historical role keys for cost reporting. */
 export function validateSummary(value: unknown, id: string): ReadSummary {
+  const roleKeys = summaryRoleKeys(record(value) ? value.by_role : null);
   if (
     !record(value) ||
     value.schema_version !== 1 ||
@@ -84,11 +93,7 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
     !value.usage_missing.every((field) => tokenFields.includes(field)) ||
     typeof value.billing_usage_incomplete !== "boolean" ||
     !validUsage(value.usage) ||
-    !validBuckets(
-      value.by_role,
-      value.usage,
-      record(value.by_role) && Object.hasOwn(value.by_role, "reviewer") ? roles : legacyRoles,
-    ) ||
+    !validBuckets(value.by_role, value.usage, roleKeys) ||
     !validBuckets(value.by_stage, value.usage, stages) ||
     !validBuckets(value.by_model, value.usage) ||
     !Object.keys(value.by_model as object).every(safeString) ||
@@ -114,6 +119,7 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
   if (value.usage_entries !== undefined) {
     if (!Array.isArray(value.usage_entries)) throw new Error("Invalid audit usage entries");
     const sessions = new Set(value.sessions.map((session) => session.session_id));
+    const entryRoles = roleKeys === roles ? roles : rolesBeforeExecutor;
     entries = value.usage_entries.map((entry) => {
       if (
         !record(entry) ||
@@ -121,7 +127,7 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
         (entry.session_id !== undefined &&
           !(typeof entry.session_id === "string" && sessions.has(entry.session_id))) ||
         !(entry.ts === null || timestamp(entry.ts)) ||
-        !roles.some((role) => role === entry.role) ||
+        !entryRoles.some((role) => role === entry.role) ||
         !stages.some((stage) => stage === entry.stage) ||
         !safeString(entry.model) ||
         !validUsage(entry.usage)

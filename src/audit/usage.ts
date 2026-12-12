@@ -20,8 +20,10 @@ export const roles = [
   "reviewer-comments",
   "analyst",
   "scanner",
+  "executor",
   "other",
 ] as const;
+export const rolesBeforeExecutor = roles.filter((role) => role !== "executor");
 export type Role = (typeof roles)[number];
 export const stages = ["grill", "impl", "review", "verify", "ship", "unclassified"] as const;
 export type Stage = (typeof stages)[number];

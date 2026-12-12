@@ -5,6 +5,12 @@ import { auditFixture, message, tokenCount, tokens } from "../helpers/audit-cli"
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 
+const zeroUsage = {
+  ...tokens(0, 0, 0, 0, 0),
+  uncached_input_tokens: 0,
+  cache_hit_rate: null,
+};
+
 test("T17 0.5.7 ledger, chain, Markdown and private model settings survive sync", () => {
   const s = sandbox();
   try {
@@ -91,7 +97,10 @@ test("INV-08/09 sync preserves a 0.6.0 map-free workspace and reads old and new 
       expect(s.read(".workbench/root-repo.md")).toBe(oldCard);
       expect(JSON.parse(s.ok([s.forge, "instance", "show", "skill", "apply", "--json"])).source).toBe("core");
       expect(f.json("verify", "--task", "old-cost").ok).toBe(true);
-      expect(f.json("cost", "old-cost", "--json").by_role.other).toEqual(legacy.by_role.other);
+      const cost = f.json("cost", "old-cost", "--json");
+      expect(cost.by_role.other).toEqual(legacy.by_role.other);
+      expect(cost.by_role).toEqual({ ...legacy.by_role, executor: zeroUsage });
+      expect(cost.usage).toEqual(legacy.usage);
       expect(digest(archive)).toBe(original);
     }
 
@@ -103,6 +112,7 @@ test("INV-08/09 sync preserves a 0.6.0 map-free workspace and reads old and new 
     expect(cost.coverage).toMatchObject({ matched_tasks: 2, readable_summaries: 2, damaged_summaries: 0 });
     expect(cost.by_role.other.total_tokens).toBe(13);
     expect(cost.by_role.reviewer.total_tokens).toBe(30);
+    expect(cost.by_role.executor).toEqual(zeroUsage);
     expect(cost.usage.total_tokens).toBe(100);
     expect(digest(archive)).toBe(original);
 
@@ -120,6 +130,63 @@ test("INV-08/09 sync preserves a 0.6.0 map-free workspace and reads old and new 
     const partial = f.json("cost", "--days", "1", "--json");
     expect(partial.coverage).toMatchObject({ readable_summaries: 1, damaged_summaries: 1 });
     expect(partial.usage.total_tokens).toBe(72);
+  } finally {
+    s.cleanup();
+  }
+}, 30_000);
+
+test("cost reads a pre-executor summary with a reviewer bucket and aggregates it with executor usage", () => {
+  const s = sandbox();
+  try {
+    const old = join(historicalKit(s, "0.7.6"), "bin/forge");
+    s.ok([old, "init", s.work]);
+    const f = auditFixture(s);
+    f.open("old-cost", ["--session-id", "old-cost"]);
+    f.put("old-cost", [tokenCount(1, tokens(12, 3, 1, 8, 2))]);
+    f.put("old-review", [tokenCount(2, tokens(7, 2, 0, 3, 1))], { parent: "old-cost", role: "reviewer" });
+    f.json("close", "old-cost");
+    const legacy = f.summary("old-cost");
+    const archive = f.path("old-cost", "summary.json");
+    const original = digest(archive);
+    expect(legacy.by_role.reviewer.total_tokens).toBe(10);
+    expect(legacy.by_role).not.toHaveProperty("executor");
+
+    s.ok([releaseCLI(s), "sync", s.work]);
+    const cost = f.json("cost", "old-cost", "--json");
+    expect(cost.coverage).toMatchObject({ matched_tasks: 1, readable_summaries: 1, damaged_summaries: 0 });
+    expect(cost.by_role).toEqual({ ...legacy.by_role, executor: zeroUsage });
+    expect(cost.usage).toEqual(legacy.usage);
+    expect(f.json("cost", "--days", "1", "--json").by_role.executor).toEqual(zeroUsage);
+
+    f.open("new-cost", ["--session-id", "new-cost"]);
+    f.put("new-cost", [tokenCount(1, tokens(16, 5, 2, 4, 1))]);
+    f.put("new-executor", [tokenCount(2, tokens(11, 2, 0, 4, 1))], {
+      parent: "new-cost",
+      role: "executor",
+    });
+    f.put("new-unknown", [tokenCount(3, tokens(5, 1, 0, 2, 1))], {
+      parent: "new-cost",
+      role: "unmanaged",
+    });
+    f.json("close", "new-cost");
+
+    const aggregate = f.json("cost", "--days", "1", "--json");
+    expect(aggregate.coverage).toMatchObject({
+      matched_tasks: 2,
+      readable_summaries: 2,
+      damaged_summaries: 0,
+    });
+    expect(aggregate.usage).toEqual({
+      ...tokens(51, 13, 3, 21, 6),
+      uncached_input_tokens: 38,
+      cache_hit_rate: 13 / 51,
+    });
+    expect(aggregate.by_role.main.total_tokens).toBe(40);
+    expect(aggregate.by_role.reviewer.total_tokens).toBe(10);
+    expect(aggregate.by_role.executor.total_tokens).toBe(15);
+    expect(aggregate.by_role.other.total_tokens).toBe(7);
+    expect(aggregate.role_shares.executor).toBeCloseTo(15 / 72);
+    expect(digest(archive)).toBe(original);
   } finally {
     s.cleanup();
   }
