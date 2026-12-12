@@ -18,7 +18,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 3. 采用精确动作批准时，先用 `forge ledger runbook create` 登记动作。普通发版单可重复传 `--task <id>` 关联多个任务。需在合并后确定标签目标时，登记同仓目标为 main 的 PR 和 `--tag <repo>:<tag>:after-merge`。即使实例未启用快轨，也可按普通批准与回执流程完成。向用户展示仓、远端、资源、版本、内容摘要和适用时效。主会话单独发送 `批准 <rb-id>` 或 `approve <rb-id>` 后方可兑现。若由人工合并，等待远端结果并核对。使用后置标签时，核对合并后的远端 main，用 `git tag <tag> <verified-commit>` 在该提交创建本地标签；若标签已存在，先核实其实际目标。缺少 Git 对象时补齐后重试，范围漂移时按实际范围重新建单并批准。在获批会话独立执行 `git push origin refs/tags/<tag>` 并核对远端标签。
 4. 核验远端 main 包含待交付提交或相应受核验的合并结果，再登记回执。实例另有终点时按已授权的阶段、顺序和版本继续，记录实际外部状态。到达本次终点后执行 `forge ledger close <task-id>`。
 
-常规账本操作可按授权委派。`status`、`readiness`、`tip` 用于读取状态和见证，`pr-sync`、`push-sync` 核对远端，`record` 仅登记允许的手工证据，`review-record` 绑定实际评审会话和版本，`close` 仍受就绪条件、阻断项及强制关账授权约束。
+常规账本操作可按授权委派。`status`、`readiness`、`tip` 用于读取状态和见证，`pr-sync`、`push-sync` 核对远端，`record` 仅登记允许的手工证据，`review-record` 如实登记实际评审会话和版本，`close` 核对就绪条件及阻断项。强制关账须另获操作者授权并填写原因。
 
 主会话可用一条单行消息批量批准同类单号，例如 `批准 <id1> <id2>` 或 `approve <id1>, <id2>`。发版单与豁免单均支持空格、中英文逗号分隔。执行前逐项核对批准结果。
 
