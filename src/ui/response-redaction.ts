@@ -14,7 +14,11 @@ const separator = /\s*:\s*/y;
 const scalar = new RegExp(String.raw`(?:${quoted}|${unfinishedQuote}|[^\s,}\]]+)`, "y");
 const assignment = new RegExp(String.raw`(?:${quoted}|\\[\s\S]|[^\s\x27"\\])*(?:${unfinishedQuote})?`, "y");
 const lineTail = /[^\r\n]+/y;
-const cookieHeader = /[^\r\n]*(?:\r\n[ \t]+[^\r\n]*)*/y;
+const nextLine = /\r?\n([ \t]*)([^\r\n]*)/y;
+const authorizationScheme = /\s*(?:Bearer|Basic)\s+/iy;
+const basicScheme = /\s*Basic\s+/iy;
+const horizontalSeparator = /[ \t]*:[ \t]*/y;
+const yamlBlock = /[|>](?:[+-][1-9]?|[1-9][+-]?)?(?=[ \t]*(?:#|\r?\n|$))/y;
 
 function plainText(text: string): string {
   return redactAuditOutputLabels(redactAuditText(text));
@@ -27,6 +31,22 @@ function decodedString(token: string): string {
   } catch {
     return token.slice(1, -1);
   }
+}
+
+/** Include indented continuation lines and intervening blanks, stopping at the next peer line. */
+function continuationEnd(text: string, end: number, indent: number): number {
+  nextLine.lastIndex = end;
+  for (let line = nextLine.exec(text); line; line = nextLine.exec(text)) {
+    if (!line[2]) continue;
+    if (line[1].length <= indent) break;
+    end = nextLine.lastIndex;
+  }
+  return end;
+}
+
+function fieldIndent(text: string, index: number): number {
+  const start = text.lastIndexOf("\n", index - 1) + 1;
+  return /^[ \t]*(?:-[ \t]+)?/.exec(text.slice(start, index))![0].length;
 }
 
 /** Find a compound value's end while ignoring braces within quoted strings. */
@@ -78,38 +98,96 @@ function redactRecord(text: string, start: number, standalone: boolean): { end: 
   return { end: limit, text: result + plainText(record.slice(cursor)) };
 }
 
-/** Redact sensitive labels and structured records before applying shared audit redaction to plaintext. */
-export function redactUiText(text: string): string {
-  const markers = new RegExp(boundaries, "gm");
+type PlainField = { start: number; end: number; scheme?: string; protectBoundary?: boolean };
+
+/** Find a sensitive plaintext value, including its indented continuation or unfinished compound. */
+function plainField(text: string, match: RegExpExecArray, start: number): PlainField | undefined {
+  const [marker, key, delimiter] = match;
+  if (!key) {
+    if (!/^["']/.test(marker) || !sensitiveRuntimeKey(decodedString(marker))) return;
+    horizontalSeparator.lastIndex = start;
+    if (!horizontalSeparator.test(text)) return;
+    start = horizontalSeparator.lastIndex;
+    lineTail.lastIndex = start;
+    const lineEnd = lineTail.test(text) ? lineTail.lastIndex : start;
+    const end = continuationEnd(text, lineEnd, fieldIndent(text, match.index));
+    yamlBlock.lastIndex = start;
+    if (end > lineEnd || yamlBlock.test(text)) return { start, end };
+    return;
+  }
+
+  const cookie = /^(?:set-)?cookies?$/i.test(key);
+  if (!cookie && !sensitiveKey(key)) return;
+  const colon = delimiter.includes(":");
+  const authorization = /^authorization$/i.test(key);
+  authorizationScheme.lastIndex = start;
+  const scheme = authorization ? authorizationScheme.exec(text)?.[0] : undefined;
+  const value = start + (scheme?.length ?? 0);
+  const boundary = colon || cookie || scheme ? lineTail : assignment;
+  boundary.lastIndex = value;
+  let end = boundary.test(text) ? boundary.lastIndex : value;
+  if (colon || cookie) end = continuationEnd(text, end, cookie ? 0 : fieldIndent(text, match.index));
+
+  const compoundValue = text[start] === "{" || text[start] === "[";
+  if (compoundValue) end = Math.max(end, compoundEnd(text, start));
+  if (colon && (text[start] === '"' || text[start] === "'")) {
+    assignment.lastIndex = start;
+    if (assignment.test(text)) end = Math.max(end, assignment.lastIndex);
+  }
+  if (start === end) return;
+  basicScheme.lastIndex = start;
+  return {
+    start,
+    end,
+    scheme: colon && scheme && !/[\r\n]/.test(scheme) ? scheme : undefined,
+    // Shared shell masking consumes the first word of an assignment. Keep a
+    // Basic credential or compound together before it loses its boundary.
+    protectBoundary: !colon && (compoundValue || (authorization && basicScheme.test(text))),
+  };
+}
+
+/** Run shared audit redaction on a continuous plaintext span before masking UI-specific fields. */
+function redactPlainText(source: string, hasPlainFields: boolean): string {
+  if (!hasPlainFields) return plainText(source);
+  const text = redactAuditText(source);
+  const markers = new RegExp(String.raw`${plainLabel}|(?:${quoted})(?=[ \t]*:)`, "g");
   let cursor = 0;
   let result = "";
   for (let match = markers.exec(text); match; match = markers.exec(text)) {
-    const [marker, key, delimiter] = match;
-    if (key) {
-      const cookie = /^(?:set-)?cookies?$/i.test(key);
-      if (!cookie && !sensitiveKey(key)) continue;
-      const colon = delimiter.includes(":");
-      const start = markers.lastIndex;
-      const end = cookie && colon ? cookieHeader : colon || cookie ? lineTail : assignment;
-      end.lastIndex = start;
-      let stop = end.exec(text) ? end.lastIndex : start;
-      if (text[start] === "{" || text[start] === "[") stop = Math.max(stop, compoundEnd(text, start));
-      if (colon && (text[start] === '"' || text[start] === "'")) {
-        assignment.lastIndex = start;
-        if (assignment.exec(text)) stop = Math.max(stop, assignment.lastIndex);
-      }
-      if (stop === start) continue;
-      const auth = /^authorization$/i.test(key) && colon;
-      const scheme = auth ? /^(Bearer|Basic)[ \t]+/i.exec(text.slice(start, stop))?.[0] : undefined;
-      result += plainText(text.slice(cursor, match.index)) + marker + (scheme ?? "") + "***";
-      cursor = markers.lastIndex = stop;
-    } else {
-      const record = redactRecord(text, match.index, marker !== "{" && marker !== "[");
-      result += plainText(text.slice(cursor, match.index)) + record.text;
-      cursor = markers.lastIndex = record.end;
-    }
+    const field = plainField(text, match, markers.lastIndex);
+    if (!field) continue;
+    result += text.slice(cursor, field.start) + (field.scheme ?? "") + "***";
+    cursor = markers.lastIndex = field.end;
   }
-  return result + plainText(text.slice(cursor));
+  return redactAuditOutputLabels(result + text.slice(cursor));
+}
+
+/** Keep JSON structure intact and redact each complete plaintext span or decoded string. */
+export function redactUiText(text: string): string {
+  const markers = new RegExp(boundaries, "gm");
+  let cursor = 0;
+  let plain = "";
+  let hasPlainFields = false;
+  let result = "";
+  for (let match = markers.exec(text); match; match = markers.exec(text)) {
+    const field = plainField(text, match, markers.lastIndex);
+    if (field) {
+      if (field.protectBoundary) {
+        plain += text.slice(cursor, field.start) + "***";
+        cursor = field.end;
+      } else hasPlainFields = true;
+      markers.lastIndex = field.end;
+      continue;
+    }
+    if (match[1]) continue;
+    const marker = match[0];
+    const record = redactRecord(text, match.index, marker !== "{" && marker !== "[");
+    result += redactPlainText(plain + text.slice(cursor, match.index), hasPlainFields) + record.text;
+    plain = "";
+    hasPlainFields = false;
+    cursor = markers.lastIndex = record.end;
+  }
+  return result + redactPlainText(plain + text.slice(cursor), hasPlainFields);
 }
 
 /** Redact strings, sensitive object members, and field names before JSON encoding. */

@@ -298,6 +298,8 @@ test(
       const t = f.open(f.initRepo("service"), "risk-waiver");
       const reviewed = review(f, t, "blocked", { risk: "L3", role: "business" });
       circuit(reviewed);
+      // Bun tests default to UTC, while the sandboxed CLI otherwise uses the host's local date.
+      f.s.env.TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const before = new Date();
       const id = waive(f, t, reviewed.seq);
       const after = new Date();

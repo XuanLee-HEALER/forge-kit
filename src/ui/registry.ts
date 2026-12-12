@@ -34,6 +34,9 @@ export interface Registry {
 
 class RegistryError extends Error {}
 
+const fallbackId = "workbench";
+const idAssignmentError = "Cannot assign a unique Forge UI instance ID. Rename the workbench and retry.";
+
 /** Resolve the explicit registry or its per-user default without touching the filesystem. */
 export function registryPath(env: NodeJS.ProcessEnv = process.env): string {
   return resolve(
@@ -73,7 +76,7 @@ function slug(name: string): string {
       .normalize("NFKD")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "workbench"
+      .replace(/^-|-$/g, "") || fallbackId
   );
 }
 
@@ -171,14 +174,15 @@ function updateRegistry<T>(path: string, update: (registry: Registry) => T): T {
   }
 }
 
-/** Read the nearest workbench's canonical root and strictly parsed name. */
+/** Read the nearest workbench's canonical root and name, deriving a safe preview ID. */
 export function previewInstance(root: string): Instance {
   try {
     const canonical = realpathSync(findWorkbenchRoot(root, true));
     const config = parseInstanceYaml(readRequired(localPath(canonical, ".workbench/workbench.yaml")));
     if (!record(config) || typeof config.name !== "string" || !config.name.trim()) throw new Error();
     const name = config.name;
-    const id = redactUiText(name) === name ? slug(name) : "workbench";
+    const preferredId = slug(name);
+    const id = redactUiText(name) === name && safeId(preferredId, name, canonical) ? preferredId : fallbackId;
     const timestamp = new Date().toISOString();
     return {
       id,
@@ -192,20 +196,22 @@ export function previewInstance(root: string): Instance {
   }
 }
 
-/** Insert or refresh an instance, keeping the original ID and registration time for its root. */
+/** Insert or refresh an instance, preserving its original ID and time or rejecting an unsafe refresh. */
 export function registerInstance(path: string, root: string): Instance {
   const next = previewInstance(root);
   return updateRegistry(path, (registry) => {
     const previous = registry.instances.find((instance) => instance.root === next.root);
     if (previous) {
+      if (!safeId(previous.id, next.name, next.root)) throw new RegistryError(idAssignmentError);
       previous.name = next.name;
       previous.last_seen_at = new Date().toISOString();
       return previous;
     }
-    if (registry.instances.some((instance) => instance.id === next.id))
-      next.id += "-" + sha256Hex(next.root).slice(0, 4);
-    if (registry.instances.some((instance) => instance.id === next.id))
-      throw new RegistryError("Cannot assign a unique Forge UI instance ID. Rename the workbench and retry.");
+    const taken = (id: string) => registry.instances.some((instance) => instance.id === id);
+    const collisionId = (id: string) => (taken(id) ? id + "-" + sha256Hex(next.root).slice(0, 4) : id);
+    const candidate = collisionId(next.id);
+    next.id = safeId(candidate, next.name, next.root) ? candidate : collisionId(fallbackId);
+    if (!safeId(next.id, next.name, next.root) || taken(next.id)) throw new RegistryError(idAssignmentError);
     registry.instances.push(next);
     return next;
   });
