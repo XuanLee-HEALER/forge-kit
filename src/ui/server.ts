@@ -1,14 +1,16 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { listArtifacts, readArtifact, validTaskId } from "./artifacts";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
 import { instancesAt, summarizeInstance } from "./instances";
 import { withReadLedger } from "./ledger-reader";
 import { events, overview, task, verifyChain } from "./projections";
-import { previewInstance, registryPath, uiHost, uiPort } from "./registry";
+import { type Instance, previewInstance, registryPath, uiHost, uiPort } from "./registry";
 import { parseUiPort } from "./resources";
 import { redactUiText, redactUiValue } from "./response-redaction";
+import { listSessions } from "./sessions/sessions";
+import { sessionTranscript, transcriptOptions } from "./sessions/transcript";
 import { createSseHub } from "./sse";
 
 const securityHeaders = {
@@ -34,9 +36,33 @@ type ServerOptions = {
 };
 
 function json(value: unknown, status = 200): Response {
+  return jsonResponse(redactUiValue(value), status);
+}
+
+function jsonResponse(value: unknown, status: number): Response {
   const headers: Record<string, string> = { ...securityHeaders, "Cache-Control": "no-store" };
   if (status === 405) headers.Allow = "GET";
-  return Response.json(redactUiValue(value), { status, headers });
+  return Response.json(value, { status, headers });
+}
+
+/** Restore only validated numeric counters after the uniform response redaction. */
+function sessionsResponse(value: ReturnType<typeof listSessions>): Response {
+  const safe = redactUiValue(value) as typeof value;
+  const counter = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  for (const [index, session] of safe.sessions.entries()) {
+    const usage = value.sessions[index].usage;
+    const rate = usage.cache_hit_rate;
+    session.usage = {
+      uncached_input_tokens: counter(usage.uncached_input_tokens),
+      cached_input_tokens: counter(usage.cached_input_tokens),
+      output_tokens: counter(usage.output_tokens),
+      total_tokens: counter(usage.total_tokens),
+      cache_hit_rate:
+        typeof rate === "number" && Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : null,
+    };
+  }
+  return jsonResponse(safe, 200);
 }
 
 function errorResponse(error: unknown): Response {
@@ -81,8 +107,8 @@ function instanceId(raw: string, decoded = false): string {
   return id;
 }
 
-function taskId(raw: string): string {
-  const id = decodePart(raw);
+function taskId(raw: string, decoded = false): string {
+  const id = decoded ? raw : decodePart(raw);
   if (!validTaskId(id)) throw invalidRequest("The task ID is invalid.");
   return id;
 }
@@ -176,6 +202,20 @@ function taskResponse(url: URL, root: string, rawId: string, resource: string | 
   return json(result);
 }
 
+/** Resolve session authorization through the same task-scoped request entry as other task resources. */
+function taskSessionsResponse(url: URL, instance: Instance, rawTask: string, rest: string[]): Response {
+  if (!rest.length) {
+    query(url, []);
+    return sessionsResponse(listSessions(instance, taskId(rawTask)));
+  }
+  if (rest.length !== 2 || !rest[0] || rest[1] !== "transcript") throw notFound();
+  const id = taskId(rawTask);
+  const session = decodePart(rest[0]);
+  if (/[\/\\\0]/.test(session) || session === "." || session === "..") throw invalidRequest();
+  const options = transcriptOptions(query(url, ["view", "cursor", "limit", "q", "kind"]));
+  return json(sessionTranscript(instance, id, session, options));
+}
+
 /** Start the local UI with a stop method that also disposes event streams and watchers. */
 export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
   const { host, port } = options;
@@ -212,9 +252,18 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
       });
     }
     if (group === "events" && id === undefined) {
-      const selection = query(url, ["instance"]).get("instance");
+      const params = query(url, ["instance", "task"]);
+      const selection = params.get("instance");
       const selected = selection === null ? null : instanceId(selection, true);
-      const stream = hub.subscribe(selected, request.headers.get("last-event-id"), request.signal);
+      const taskSelection = params.get("task");
+      if (taskSelection !== null && selected === null) throw invalidRequest();
+      const selectedTask = taskSelection === null ? null : taskId(taskSelection, true);
+      const stream = hub.subscribe(
+        selected,
+        request.headers.get("last-event-id"),
+        request.signal,
+        selectedTask,
+      );
       server.timeout(request, 0);
       return new Response(stream, {
         headers: {
@@ -229,7 +278,8 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
       query(url, []);
       return json({ instances: instances().map((instance) => summarizeInstance(instance)) });
     }
-    if (rest.length || (taskResource !== undefined && !taskResource)) throw notFound();
+    const sessionsRoute = resource === "tasks" && taskKey !== undefined && taskResource === "sessions";
+    if ((!sessionsRoute && rest.length) || (taskResource !== undefined && !taskResource)) throw notFound();
     const key = instanceId(id);
     const instance = instances().find((entry) => entry.id === key);
     if (!instance) throw notFound("The instance is not registered.");
@@ -239,6 +289,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
         withReadLedger(instance.root, (ledger) => overview(ledger, summarizeInstance(instance, ledger))),
       );
     }
+    if (sessionsRoute) return taskSessionsResponse(url, instance, taskKey, rest);
     if (resource === "tasks" && taskKey !== undefined)
       return taskResponse(url, instance.root, taskKey, taskResource);
     throw notFound();
@@ -287,6 +338,10 @@ function runEntry(argv: string[]) {
     resolve(import.meta.dir, import.meta.file === "server.ts" ? "../../dist/ui" : "ui"),
   );
   for (const name of Object.keys(contentTypes) as StaticFile[]) staticBytes(staticRoot, name);
+  const bunDirectory = dirname(process.execPath);
+  const path = process.env.PATH;
+  if (path === undefined) process.env.PATH = bunDirectory;
+  else if (!path.split(delimiter).includes(bunDirectory)) process.env.PATH = path + delimiter + bunDirectory;
   const server = startUiServer({ host, port, staticRoot, registryPath: registryPath(), previewRoot });
   console.log(
     `Forge UI listening on http://${uiHost}:${server.port} (http://forge.localhost:${server.port})`,

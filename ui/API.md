@@ -43,10 +43,53 @@ curl -fsS "$task/verify-chain"
 | /artifacts | 返回 spec、run 两组树节点，含相对 path、name、kind（file 或 directory）及目录 children。缺目录为空数组。 |
 | /artifact | 必填 scope 为 spec 或 run，path 为该组树中返回的相对文件路径。返回 scope、path、text、truncated。只预览安全文本，最多 256 KiB。截断时在本机查看原文件。 |
 
+## 会话与转录
+
+先在当前任务列出会话，再将返回的 `session_id` 作为单独的路径段编码。以下示例沿用上面的 `task`，用列表中的实际 ID 替换 `example-session`。
+
+```sh
+curl -fsS "$task/sessions"
+transcript="$task/sessions/example-session/transcript"
+curl -fsSG "$transcript" --data-urlencode kind=errors --data-urlencode limit=10
+curl -fsSG "$transcript" --data-urlencode view=raw --data-urlencode q=build
+```
+
+### GET /sessions
+
+返回 `{ task_id, source, sessions, warnings }`。来源 live 表示活动索引，archive 表示归档摘要，mixed 表示两者共同提供数据。列表缺失或不完整时检查 warnings。已关闭或取消的任务只读静态摘要，打开指定会话后才查找转录。历史摘要缺少父关系时按未知层级展示，不能按角色猜测父会话。
+
+| 节点字段 | 解释 |
+|---|---|
+| session_id、parent_session_id | 当前会话和可确认的父会话。根或父未知时父 ID 为 null。 |
+| role、model、effort、status | 角色、模型、推理强度。状态为 running、completed、aborted、archived 或 unknown。 |
+| started_at、ended_at、duration_ms | 起止时间和毫秒时长，缺失值为 null。 |
+| turns、tool_calls、encrypted_count | 轮次、工具调用次数、加密记录数。未知计数为 null。 |
+| usage | uncached_input_tokens、cached_input_tokens、output_tokens、total_tokens 和 cache_hit_rate。命中率为缓存输入占总输入的比例，分母无效时为 null。 |
+| transcript_available | true 表示可读，false 表示已知不可读，null 表示尚未探测。 |
+
+### GET /sessions/{sessionId}/transcript
+
+每次读取重新核验任务归属。无关和不存在的会话均返回 404。共享会话仅展示本任务时间窗内可确认归属的记录。两种视图均脱敏，密文只保留提示或计数。Raw 不提供原文件下载。
+
+| 参数 | 取值 |
+|---|---|
+| view | structured（默认）或 raw。 |
+| kind | 仅 structured。all（默认）、messages、tools、errors。异常包括失败工具及异常或中止生命周期记录。 |
+| q | 可选，最多 512 个 UTF-8 字节。对脱敏内容做不区分大小写的子串匹配。 |
+| limit | 每页 1 至 100 条，默认 30。受响应字节限制，一页可能提前结束。 |
+| cursor | 首页省略。续页原样传回上一页 next_cursor，保持实例、任务、会话及查询参数不变。 |
+
+两种视图都按源顺序返回 `items`，`next_cursor` 为 null 表示结束。客户端保存各页起点用于回退。追加的内容从首页刷新获取。文件替换、授权变化或服务重启后如收到 400 `transcript_cursor_invalid`，清空游标并重取首页。已授权会话的文件暂不可用时返回 404 `transcript_unavailable`，可在文件恢复后重试。
+
+- structured 另有 `total_encrypted` 和 `warnings`。每项带 line、turn_index、ts、kind 和 truncated。kind 为 user_message、agent_message、tool_call、lifecycle 或 encrypted。消息见 text，工具详情见 tool_name、arguments、output 和 failed。
+- raw 每项带 line、ts、type、payload 和 truncated。payload 仍须作为不可信数据展示。
+- 单字段最多 8 KiB，单项序列化最多 24 KiB，响应最多 1 MiB。超限内容标记 `truncated: true`。过长或过深的记录可能只保留安全提示。不可安全归属的记录不展示。
+
 ## 持续观察
 
 ```sh
 curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
+curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 ```
 
 省略 instance 仅订阅登记表。每个 SSE 通知有事件名、流内 ID 和 JSON data。ID 为不透明字符串，重连用 Last-Event-ID 请求续传，不能用作原始事件分页游标。
@@ -57,9 +100,12 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
 | ledger.milestone | 依据 instance_id、task_id 刷新任务及总览。seq、event_type、status、ts 指示变更。 |
 | approval.changed | 按 instance_id、kind、id 及可空 task_id 刷新审批状态 status。 |
 | instance.health | 按 instance_id、available、reason 显示异常或重新取数。 |
+| session.activity | 仅带 instance 和 task 的订阅接收对应任务的会话里程碑。刷新会话树和当前已打开的转录。 |
 | snapshot.required | 按 instance_id 重取当前可见数据。reason 说明重建快照的原因。 |
 
-通知按约 200 毫秒防抖，可能合并或重复。重启、游标失效或断开期间未持续观察时重新取快照。需要完整历史时使用任务的 /events。关闭最后一个订阅后不再后台跟踪变化。
+会话发现、轮次开始或结束、工具调用和用量变化按实例、任务、会话约 1.5 秒合并。会话帧仅含 instance_id、task_id、session_id、parent_session_id、role、model、effort、phase、tool_calls、last_activity_at，不发送正文或工具数据。任务终态或最后一个相关订阅断开时停止对应的 Codex 观察。
+
+账本通知按约 200 毫秒防抖，可能合并或重复。重启、游标失效或断开期间未持续观察时重新取快照。需要完整账本历史时使用任务的 /events。关闭最后一个订阅后不再后台跟踪变化。
 
 ## 异常
 
@@ -87,9 +133,9 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
 - `id` 是全局唯一的稳定标识，`slot` 选定插槽，`title` 用于折叠入口、抽屉标题和错误提示。壳层在各插槽内按 `order` 从小到大排列。
 - `defaultOpen: true` 让正文模块直接展开。设为 `false` 时显示折叠按钮。抽屉一次只打开一个，新进入任务时选用按顺序排列的第一个 `defaultOpen: true` 抽屉。
 - `lazy: true` 在关闭时跳过组件挂载。抽屉仅在打开时挂载。静态导入的组件随前端构建，`lazy` 控制挂载和由挂载触发的请求。非懒的折叠正文模块可在 `open: false` 时继续挂载，需要等展开才读取的组件可传空请求路径。
-- `topics` 选择 `ledger.milestone`、`approval.changed`、`instance.health` 中与数据有关的主题。实例或任务范围内的匹配通知会更新 `revision`。快照恢复同样更新打开模块的 `revision`，`registry.updated` 交给壳层刷新实例列表。模块使用共享 HTTP 客户端接收修订信号，无需自行建立 EventSource。
+- `topics` 选择 `ledger.milestone`、`approval.changed`、`session.activity`、`instance.health` 中与数据有关的主题。实例或任务范围内的匹配通知会更新 `revision`。快照恢复同样更新打开模块的 `revision`，`registry.updated` 交给壳层刷新实例列表。模块使用共享 HTTP 客户端接收修订信号，无需自行建立 EventSource。
 - `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径，把 `revision` 传给 `useResource`，并用 `open` 判断是否启用按需请求。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
-- 任务页模块调用 `openDig({ kind: "artifact", scope: "spec", path })` 或 `openDig({ kind: "event", seq })` 可打开内置文件或事件抽屉。相应抽屉通过可选的 `target` 接收定位信息。自定义抽屉通过任务页为该模块生成的按钮打开。
+- 任务页模块调用 `openDig({ kind: "artifact", scope: "spec", path })`、`openDig({ kind: "event", seq })` 或 `openDig({ kind: "session", sessionId })` 可打开内置文件、事件或会话抽屉。相应抽屉通过可选的 `target` 接收定位信息。自定义抽屉通过任务页为该模块生成的按钮打开。
 
 例如，把下面的组件保存到 `ui/src/modules/artifact-summary.tsx`，按需读取任务文件树并显示规格与运行目录的顶层条目数。
 
@@ -122,7 +168,7 @@ export function ArtifactSummary({ instanceId, taskId, open, revision }: ModulePr
     id: "artifact-summary",
     slot: "task-dig",
     title: "任务文件概览",
-    order: 30,
+    order: 40,
     defaultOpen: false,
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],

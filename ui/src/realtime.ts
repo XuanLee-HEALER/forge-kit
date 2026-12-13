@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Instance, Topic } from "./contracts";
 
 export type Connection = "connecting" | "connected" | "reconnecting" | "closed";
@@ -15,7 +15,7 @@ interface LiveState {
   initialized: boolean;
 }
 
-const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health"];
+const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health", "session.activity"];
 
 function initialState(binding: string): LiveState {
   return {
@@ -36,17 +36,17 @@ export function useLive(
   refreshRegistry: () => void,
 ) {
   const id = instance?.id;
-  const key = JSON.stringify([id, instance?.root]);
-  const currentTask = useRef(taskId);
-  currentTask.current = taskId;
+  const observedTask = id ? taskId : undefined;
+  const key = JSON.stringify([id, instance?.root, observedTask]);
   const [state, setState] = useState<LiveState>(() => initialState(""));
   useEffect(() => {
     setState(initialState(key));
     let live = true;
     let disconnected = false;
     let sequence = 0;
-    const url = id ? `/api/events?${new URLSearchParams({ instance: id })}` : "/api/events";
-    const source = new EventSource(url);
+    const params = id ? new URLSearchParams({ instance: id }) : null;
+    if (observedTask) params?.set("task", observedTask);
+    const source = new EventSource(params ? `/api/events?${params}` : "/api/events");
     source.onopen = () => {
       if (!live) return;
       setState((current) => ({
@@ -86,18 +86,18 @@ export function useLive(
         // The first open reads modules after observation is installed. Refresh only the pre-stream list here.
         if (topic === "snapshot.required" && data.reason === "initial" && !disconnected) return;
         if (!id) return;
-        const next = ++sequence;
         const affectedTask = typeof data.task_id === "string" ? data.task_id : null;
-        const activeTask = currentTask.current;
+        if (topic === "session.activity" && (!observedTask || affectedTask !== observedTask)) return;
+        const next = ++sequence;
         setState((current) => {
-          const previous = current.focused?.taskId === activeTask ? current.focused : null;
+          const previous = current.focused?.taskId === observedTask ? current.focused : null;
           return {
             ...current,
             general: { ...current.general, [topic]: next },
             broadcast: affectedTask === null ? { ...current.broadcast, [topic]: next } : current.broadcast,
             focused:
-              activeTask && affectedTask === activeTask
-                ? { taskId: activeTask, revisions: { ...previous?.revisions, [topic]: next } }
+              observedTask && affectedTask === observedTask
+                ? { taskId: observedTask, revisions: { ...previous?.revisions, [topic]: next } }
                 : previous,
           };
         });
@@ -107,7 +107,7 @@ export function useLive(
       live = false;
       source.close();
     };
-  }, [key, id, refreshRegistry]);
+  }, [key, id, observedTask, refreshRegistry]);
 
   const current = state.binding === key ? state : undefined;
   return {

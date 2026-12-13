@@ -153,6 +153,7 @@ export function watchLedger(
   root: string,
   isCurrent: () => boolean,
   publish: (notice: Notice) => void,
+  sourceChanged?: () => void,
 ) {
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -222,6 +223,7 @@ export function watchLedger(
     observer.refresh();
     const source = sourceStamp(root);
     if (source.revision === previousSource?.revision && baseline) return;
+    const alreadySampled = previousSource !== undefined;
     const replaced = previousSource !== undefined && source.identity !== previousSource.identity;
     previousSource = source;
     try {
@@ -238,6 +240,7 @@ export function watchLedger(
       if (!isCurrent() || closed) return;
       reportHealth(ledgerError(error).code);
     }
+    if (alreadySampled && !closed) sourceChanged?.();
   }
 
   return {

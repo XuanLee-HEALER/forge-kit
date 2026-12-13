@@ -1,4 +1,6 @@
 import { ActiveTasksGrid, ArchivedTasksTable, AttentionQueue } from "../modules/cockpit";
+import { SessionInspector } from "../modules/sessions/inspector";
+import { AgentSessionTree, sessionListTopics } from "../modules/sessions/list";
 import { LedgerEventsDrawer, SpecRunViewer } from "../modules/task-dig";
 import { GateMatrix, MilestoneTimeline } from "../modules/task-summary";
 import type { Slot, UiModule } from "./types";
@@ -56,6 +58,16 @@ const entries: UiModule[] = [
     component: MilestoneTimeline,
   },
   {
+    id: "session-tree",
+    slot: "task-summary",
+    title: "会话树",
+    order: 30,
+    defaultOpen: true,
+    lazy: false,
+    topics: sessionListTopics,
+    component: AgentSessionTree,
+  },
+  {
     id: "spec-run-viewer",
     slot: "task-dig",
     title: "规格与运行文件",
@@ -74,6 +86,16 @@ const entries: UiModule[] = [
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],
     component: LedgerEventsDrawer,
+  },
+  {
+    id: "session-inspector",
+    slot: "task-dig",
+    title: "会话检查",
+    order: 30,
+    defaultOpen: false,
+    lazy: true,
+    topics: ["session.activity", "instance.health"],
+    component: SessionInspector,
   },
 ];
 

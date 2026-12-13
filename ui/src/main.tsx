@@ -6,6 +6,7 @@ import {
   CircleDot,
   FileText,
   ListTree,
+  MessageSquareText,
   Monitor,
   X,
 } from "lucide-preact";
@@ -14,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { BindingLine, Empty, ResourceView, State, timestamp } from "./components";
 import type { Instance, Overview, Topic } from "./contracts";
+import { sessionListTopics } from "./modules/sessions/list";
 import { useTask } from "./modules/task-summary";
 import { useLive } from "./realtime";
 import { modulesFor } from "./registry";
@@ -22,6 +24,16 @@ import type { DigTarget, ModuleProps, UiModule } from "./registry/types";
 
 const allTopics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health"];
 const digModules = modulesFor("task-dig");
+const digTargets: Record<DigTarget["kind"], string> = {
+  artifact: "spec-run-viewer",
+  event: "ledger-events",
+  session: "session-inspector",
+};
+const digIcons = {
+  "spec-run-viewer": FileText,
+  "ledger-events": ListTree,
+  "session-inspector": MessageSquareText,
+};
 
 type Theme = "system" | "light" | "dark";
 interface Route {
@@ -333,8 +345,7 @@ function TaskHeader({
       </ResourceView>
       <div class="drawer-toolbar">
         {digModules.map((entry) => {
-          const Icon =
-            entry.id === "spec-run-viewer" ? FileText : entry.id === "ledger-events" ? ListTree : CircleDot;
+          const Icon = digIcons[entry.id as keyof typeof digIcons] ?? CircleDot;
           return (
             <button class="control" type="button" key={entry.id} onClick={() => openDrawer(entry.id)}>
               <Icon size={16} />
@@ -366,11 +377,11 @@ function InstancePage({
     return taskId && initial ? { id: initial.id } : undefined;
   });
   const openDrawer = (id: string, target?: DigTarget) => setDrawer({ id, target });
-  const openDig = (target: DigTarget) =>
-    openDrawer(target.kind === "artifact" ? "spec-run-viewer" : "ledger-events", target);
+  const openDig = (target: DigTarget) => openDrawer(digTargets[target.kind], target);
   const current = digModules.find((entry) => entry.id === drawer?.id);
   const connected = live.initialized;
-  const props = { instanceId: instance.id, taskId, openDig };
+  const sessionRevision = live.revision(sessionListTopics, taskId) + live.connectionRevision;
+  const props = { instanceId: instance.id, taskId, openDig, sessionRevision };
   return (
     <SnapshotContext.Provider value={client}>
       <div class="view-intro">

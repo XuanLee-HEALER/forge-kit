@@ -6,6 +6,7 @@ import { instancesAt } from "./instances";
 import { type Notice, watchLedger } from "./ledger-watcher";
 import type { Instance } from "./registry";
 import { redactUiValue } from "./response-redaction";
+import { watchSessions } from "./sessions/observer";
 
 const bufferLimit = 128;
 const encoder = new TextEncoder();
@@ -18,14 +19,17 @@ type Client = {
 type Frame = { seq: number; bytes: Uint8Array };
 type Scope = {
   instance: Instance | null;
+  taskId: string | null;
   token: string;
   seq: number;
   buffer: Frame[];
   clients: Set<Client>;
-  ledger?: ReturnType<typeof watchLedger>;
+  sessions?: ReturnType<typeof watchSessions>;
 };
+type LedgerWatch = { scopes: Set<Scope>; watcher: ReturnType<typeof watchLedger>; health?: Notice };
 
-const scopeKey = (instance: Instance | null) => instance?.id ?? "";
+const scopeKey = (instance: Instance | null, taskId: string | null) =>
+  taskId === null ? (instance?.id ?? "") : JSON.stringify([instance?.id, taskId]);
 const sameBinding = (left: Instance, right: Instance | undefined) =>
   left.root === right?.root && left.registered_at === right.registered_at;
 
@@ -39,6 +43,7 @@ function eventFrame(scope: Scope, seq: number, { event, data }: Notice): Uint8Ar
 export function createSseHub(registryPath: string, preview?: Instance) {
   const generation = randomUUID();
   const scopes = new Map<string, Scope>();
+  const ledgers = new Map<string, LedgerWatch>();
   let registry: ReturnType<typeof directoryObserver> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let currentRegistry: string | undefined;
@@ -84,6 +89,7 @@ export function createSseHub(registryPath: string, preview?: Instance) {
   }
 
   function schedule() {
+    if (closed || !activeClients) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
@@ -112,13 +118,55 @@ export function createSseHub(registryPath: string, preview?: Instance) {
   }
 
   function stillBound(scope: Scope): boolean {
-    if (scopes.get(scopeKey(scope.instance)) !== scope) return false;
+    const key = scopeKey(scope.instance, scope.taskId);
+    if (scopes.get(key) !== scope) return false;
     try {
       scanRegistry();
-      return scopes.get(scopeKey(scope.instance)) === scope;
+      return scopes.get(key) === scope;
     } catch {
       return false;
     }
+  }
+
+  /** Share M1 ledger signals between the instance stream and all subscribed task streams. */
+  function attachLedger(instance: Instance, scope: Scope): (() => void) | undefined {
+    const existing = ledgers.get(instance.id);
+    if (existing) {
+      existing.scopes.add(scope);
+      return () => {
+        if (existing.health) record(scope, existing.health);
+      };
+    }
+    const subscribers = new Set([scope]);
+    const watcher = watchLedger(
+      instance.id,
+      instance.root,
+      () => {
+        const current = subscribers.values().next().value;
+        return current !== undefined && stillBound(current);
+      },
+      (notice) => {
+        if (notice.event === "instance.health") ledger.health = notice;
+        for (const subscriber of subscribers) record(subscriber, notice);
+      },
+      () => {
+        for (const subscriber of subscribers) subscriber.sessions?.refresh();
+      },
+    );
+    const ledger: LedgerWatch = { scopes: subscribers, watcher };
+    ledgers.set(instance.id, ledger);
+    return watcher.start;
+  }
+
+  function detachLedger(scope: Scope) {
+    if (!scope.instance) return;
+    const id = scope.instance.id;
+    const ledger = ledgers.get(id);
+    if (!ledger) return;
+    ledger.scopes.delete(scope);
+    if (ledger.scopes.size) return;
+    ledger.watcher.close();
+    ledgers.delete(id);
   }
 
   function resume(scope: Scope, lastId: string | null, client: Client) {
@@ -142,7 +190,12 @@ export function createSseHub(registryPath: string, preview?: Instance) {
   }
 
   /** Install observation before taking the first snapshot. End both stream and observation on cleanup. */
-  function subscribe(instanceId: string | null, lastId: string | null, signal: AbortSignal) {
+  function subscribe(
+    instanceId: string | null,
+    lastId: string | null,
+    signal: AbortSignal,
+    taskId: string | null = null,
+  ) {
     if (closed) throw notFound();
     watchRegistry();
     let instance: Instance | null = null;
@@ -157,12 +210,14 @@ export function createSseHub(registryPath: string, preview?: Instance) {
       throw error;
     }
 
-    const key = scopeKey(instance);
+    const key = scopeKey(instance, taskId);
     let scope = scopes.get(key);
+    const first = scope === undefined;
     if (!scope) {
       scope = {
         instance,
-        token: `${generation}.${key || "registry"}.${randomUUID()}`,
+        taskId,
+        token: `${generation}.${instance?.id ?? "registry"}.${randomUUID()}`,
         seq: 0,
         buffer: [],
         clients: new Set(),
@@ -170,6 +225,24 @@ export function createSseHub(registryPath: string, preview?: Instance) {
       scopes.set(key, scope);
     }
     const subscribed = scope;
+    if (instance && taskId !== null && first) {
+      subscribed.sessions = watchSessions(
+        instance,
+        taskId,
+        () => stillBound(subscribed),
+        (notice) => record(subscribed, notice),
+        () => {
+          subscribed.buffer.length = 0;
+          record(subscribed, {
+            event: "snapshot.required",
+            data: { instance_id: instance?.id, task_id: taskId, reason: "sessions_changed" },
+          });
+        },
+      );
+    } else if (lastId !== null) {
+      subscribed.sessions?.refresh();
+      if (scopes.get(key) !== subscribed) throw notFound("The instance is not registered.");
+    }
     let release = () => {};
     return new ReadableStream<Uint8Array>({
       start(controller) {
@@ -181,7 +254,8 @@ export function createSseHub(registryPath: string, preview?: Instance) {
           subscribed.clients.delete(client);
           activeClients--;
           if (!subscribed.clients.size) {
-            subscribed.ledger?.close();
+            subscribed.sessions?.close();
+            detachLedger(subscribed);
             scopes.delete(key);
           }
           if (!activeClients) stopRegistry();
@@ -206,18 +280,12 @@ export function createSseHub(registryPath: string, preview?: Instance) {
           client.close();
           return;
         }
-        const firstWatch = instance !== null && !subscribed.ledger;
+        const startLedger = first && instance ? attachLedger(instance, subscribed) : undefined;
+        if (first) subscribed.sessions?.refresh();
+        if (ended) return;
         client.send(connected);
         resume(subscribed, lastId, client);
-        if (firstWatch && instance !== null && !ended) {
-          subscribed.ledger = watchLedger(
-            instance.id,
-            instance.root,
-            () => stillBound(subscribed),
-            (notice) => record(subscribed, notice),
-          );
-          subscribed.ledger.start();
-        }
+        if (!ended) startLedger?.();
       },
       cancel() {
         release();

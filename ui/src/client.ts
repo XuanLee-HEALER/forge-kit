@@ -1,10 +1,11 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
-import type { Overview, TaskDetail } from "./contracts";
+import type { Overview, SessionList, TaskDetail } from "./contracts";
 
 interface Failure {
   message: string;
   retryable: boolean;
+  code?: string;
 }
 
 export type Resource<T> =
@@ -20,7 +21,14 @@ async function fetchResource<T>(path: string, signal: AbortSignal): Promise<Reso
     const body = await response.json();
     if (response.ok) return { state: "ready", value: body as T };
     const message = typeof body?.error?.message === "string" ? body.error.message : "请求未完成";
-    return { state: "failed", error: { message, retryable: body?.error?.retryable ?? true } };
+    return {
+      state: "failed",
+      error: {
+        message,
+        retryable: body?.error?.retryable ?? true,
+        code: typeof body?.error?.code === "string" ? body.error.code : undefined,
+      },
+    };
   } catch {
     return { state: "failed", error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true } };
   }
@@ -31,7 +39,7 @@ interface SharedRequest {
   promise: Promise<Resource<unknown>>;
 }
 
-/** Share overview and detail by route and revision; dispose invalidates every request for the old route. */
+/** Share snapshots by route and revision; dispose invalidates every request for the old route. */
 export class SnapshotClient {
   private requests = new Map<string, SharedRequest>();
   private pending = new Set<AbortController>();
@@ -91,6 +99,9 @@ export class SnapshotClient {
     }
     if (taskId && path === taskApi(instanceId, taskId)) {
       return (value as TaskDetail | null)?.task?.task_id === taskId;
+    }
+    if (taskId && path === `${taskApi(instanceId, taskId)}/sessions`) {
+      return (value as SessionList | null)?.task_id === taskId;
     }
     return true;
   }

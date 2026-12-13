@@ -1,0 +1,316 @@
+import { timestamp } from "../../audit/rollout-record";
+import { notFound, UiError } from "../http-error";
+import type { Instance } from "../registry";
+import { redactUiValue } from "../response-redaction";
+import { discoverSessions, revalidateCapture, type Capture, type Discovery } from "./discovery";
+import { authorizeSessions } from "./graph";
+import {
+  makeScope,
+  publicSessionId,
+  scopeAllows,
+  sessionEvidence,
+  type SessionEvidence,
+  type SessionScope,
+  taskWindow,
+  terminalTask,
+} from "./scope";
+import type { BoundSessionFile } from "./session-file";
+import { displayField, safeCount, type SessionNode, sessionStats, sessionUsage } from "./statistics";
+import { readSessionSummary } from "./summary";
+
+export type { SessionNode, SessionUsage } from "./statistics";
+export type SessionsResponse = {
+  task_id: string;
+  source: "live" | "archive" | "mixed";
+  sessions: SessionNode[];
+  warnings: string[];
+};
+export type SessionActivity = Pick<
+  SessionNode,
+  "session_id" | "parent_session_id" | "role" | "model" | "effort" | "tool_calls"
+> & {
+  phase: SessionNode["status"];
+  last_activity_at: string | null;
+  milestone: string;
+  authorization: string;
+};
+export type SessionInspection = {
+  response: SessionsResponse;
+  watchDirectories: string[];
+  activities: SessionActivity[];
+  discovery?: Discovery;
+};
+export type AuthorizedSession = { file: BoundSessionFile; scope: SessionScope; warnings: string[] };
+const maxWarnings = 32;
+const maxResponseBytes = 1024 * 1024;
+const maxLiveStatistics = 64;
+const unavailable = () =>
+  new UiError(
+    404,
+    "transcript_unavailable",
+    "The session transcript is unavailable. Retry after the session file is available.",
+    true,
+  );
+
+function diagnostics() {
+  const warnings = new Set<string>();
+  return {
+    note: (warning: string) => {
+      if (warnings.size < maxWarnings) warnings.add(warning);
+    },
+    values: () => [...warnings],
+  };
+}
+
+/** Apply the list envelope's exact byte budget after UI projection of every candidate node. */
+function boundedList(response: SessionsResponse): SessionsResponse {
+  const base = Buffer.byteLength(JSON.stringify(redactUiValue({ ...response, sessions: [] })));
+  const sessions: SessionNode[] = [];
+  let bytes = base + 128; // Space for the truncation diagnostic and the fixed numeric usage fields.
+  for (const node of response.sessions) {
+    const redacted = redactUiValue(node) as SessionNode;
+    redacted.usage = node.usage;
+    bytes += Buffer.byteLength(JSON.stringify(redacted)) + 1;
+    if (bytes > maxResponseBytes) {
+      response.warnings = [
+        ...response.warnings.slice(0, maxWarnings - 1),
+        "The session list reached its size limit.",
+      ];
+      break;
+    }
+    sessions.push(node);
+  }
+  response.sessions = sessions;
+  return response;
+}
+
+/** Read a static terminal-task projection without resolving the Codex directory. */
+function archiveList(instance: Instance, taskId: string, evidence: SessionEvidence): SessionsResponse {
+  const { summary, warnings } = readSessionSummary(instance.root, taskId);
+  const { start, end } = taskWindow(evidence.task, evidence.captured);
+  const ids = new Set(summary?.sessions.map(({ session_id }) => session_id) ?? []);
+  const overlapping = new Set<string>();
+  for (const peer of evidence.peers) {
+    const bounds = taskWindow(peer, evidence.captured);
+    if (!(bounds.end < start || bounds.start > end)) overlapping.add(peer.session_id);
+  }
+  if (summary?.sessions.some((node) => !Object.hasOwn(node, "parent_session_id")))
+    warnings.push("Some archived parent relationships are unknown.");
+  const sessions = (summary?.sessions ?? [])
+    .map((node): SessionNode => {
+      const id = node.session_id as string;
+      const uncertain =
+        summary!.overlaps.length > 0 ||
+        overlapping.has(id) ||
+        (summary!.shared === true && overlapping.size > 0);
+      if (uncertain && !warnings.includes("Archived statistics may cover overlapping task windows."))
+        warnings.push("Archived statistics may cover overlapping task windows.");
+      const started_at = uncertain ? null : timestamp(node.started_at);
+      const ended_at = uncertain ? null : timestamp(node.ended_at);
+      const parent = node.parent_session_id;
+      return {
+        session_id: id,
+        parent_session_id: publicSessionId(parent) && parent !== id && ids.has(parent) ? parent : null,
+        role: displayField(node.role),
+        model: uncertain ? null : displayField(node.model),
+        effort: uncertain ? null : displayField(node.effort),
+        status: "archived",
+        started_at,
+        ended_at,
+        duration_ms: started_at && ended_at ? safeCount(Date.parse(ended_at) - Date.parse(started_at)) : null,
+        turns: uncertain ? null : safeCount(node.turns),
+        tool_calls: uncertain ? null : safeCount(node.tool_calls),
+        encrypted_count: uncertain ? null : safeCount(node.encrypted_count),
+        usage: sessionUsage(uncertain ? null : node.usage),
+        transcript_available: null,
+      };
+    })
+    .sort((a, b) => a.session_id.localeCompare(b.session_id));
+
+  // Archived links are accepted only when the full relationship stays inside this summary.
+  const parents = new Map(sessions.map((session) => [session.session_id, session]));
+  const checked = new Set<string>();
+  for (const node of sessions) {
+    const path = new Set<string>();
+    let cursor: SessionNode | undefined = node;
+    while (cursor?.parent_session_id && !checked.has(cursor.session_id)) {
+      if (path.has(cursor.session_id)) {
+        if (!warnings.includes("A cycle was found in the session tree."))
+          warnings.push("A cycle was found in the session tree.");
+        let next = cursor;
+        do {
+          const parent = parents.get(next.parent_session_id!)!;
+          next.parent_session_id = null;
+          next = parent;
+        } while (next !== cursor);
+        break;
+      }
+      path.add(cursor.session_id);
+      cursor = parents.get(cursor.parent_session_id);
+    }
+    for (const id of path) checked.add(id);
+  }
+  return boundedList({ task_id: taskId, source: "archive", sessions, warnings });
+}
+
+/** Read an active snapshot plus the physical directories and activity eligible for observation. */
+export function inspectSessions(
+  instance: Instance,
+  taskId: string,
+  refresh?: string | null,
+  previous?: SessionInspection,
+  arm?: (directories: string[]) => void,
+): SessionInspection {
+  const evidence = sessionEvidence(instance, taskId);
+  if (terminalTask(evidence.task))
+    return {
+      response: arm
+        ? { task_id: taskId, source: "archive", sessions: [], warnings: [] }
+        : archiveList(instance, taskId, evidence),
+      watchDirectories: [],
+      activities: [],
+    };
+  const { note, values } = diagnostics();
+  const discovery = discoverSessions(
+    evidence,
+    evidence.captured,
+    note,
+    undefined,
+    refresh && previous?.discovery ? { path: refresh, previous: previous.discovery } : undefined,
+    arm,
+  );
+  const { captures, directories } = discovery;
+  const { members, direct } = authorizeSessions(
+    discovery.limited ? [] : captures,
+    evidence,
+    evidence.captured,
+    note,
+  );
+  if (!evidence.anchors.length) note("The task has no known session anchors.");
+  if (!members.size) note("No matching rollout sessions were available.");
+  const stats = new Map<string, ReturnType<typeof sessionStats>>();
+  const ordered = [...members.values()].sort(
+    (a, b) =>
+      Number(direct.has(b.id)) - Number(direct.has(a.id)) ||
+      Number(b.capture.file.mtime - a.capture.file.mtime) ||
+      a.id.localeCompare(b.id),
+  );
+  for (const member of ordered.slice(0, maxLiveStatistics)) {
+    const { capture, id, role, scope } = member;
+    stats.set(id, sessionStats(capture.file, id, role, scope, capture.meta.started, note));
+  }
+  if (ordered.length > maxLiveStatistics)
+    note("Some session statistics are not retained in the active index.");
+  const activities: SessionActivity[] = [];
+  const sessions: SessionNode[] = [];
+  for (const { id, role, capture, parent, scope, authorization } of members.values()) {
+    const observed = stats.get(id);
+    const node: SessionNode = {
+      session_id: id,
+      parent_session_id: parent,
+      role,
+      ...(observed?.stats ?? {
+        model: null,
+        effort: null,
+        status: "unknown",
+        ended_at: null,
+        duration_ms: null,
+        turns: null,
+        tool_calls: null,
+        encrypted_count: null,
+        usage: sessionUsage(null),
+        transcript_available: true,
+        started_at: scopeAllows(scope, capture.meta.started) ? capture.meta.started : null,
+      }),
+    };
+    sessions.push(node);
+    activities.push({
+      session_id: id,
+      parent_session_id: parent,
+      role,
+      model: node.model,
+      effort: node.effort,
+      phase: node.status,
+      tool_calls: node.tool_calls,
+      last_activity_at: observed?.activity ?? node.started_at,
+      authorization,
+      milestone: JSON.stringify([node.status, node.turns, node.ended_at, node.tool_calls, node.usage]),
+    });
+  }
+  return {
+    response: boundedList({ task_id: taskId, source: "live", sessions, warnings: values() }),
+    watchDirectories: directories,
+    activities,
+    discovery,
+  };
+}
+
+/** Select the list data source by task state and return only the public projection. */
+export function listSessions(instance: Instance, taskId: string): SessionsResponse {
+  return inspectSessions(instance, taskId).response;
+}
+
+function sameMetadata(old: Capture, fresh: Capture) {
+  return (
+    old.file.dev === fresh.file.dev &&
+    old.file.ino === fresh.file.ino &&
+    JSON.stringify(old.meta) === JSON.stringify(fresh.meta)
+  );
+}
+
+/** Recheck task membership, matching metadata and the immutable read binding for one transcript. */
+export function openSession(
+  instance: Instance,
+  taskId: string,
+  sessionId: string,
+  asOf?: number,
+): AuthorizedSession {
+  if (!publicSessionId(sessionId)) throw notFound();
+  const evidence = sessionEvidence(instance, taskId);
+  const captured = asOf ?? evidence.captured;
+  const archived = terminalTask(evidence.task);
+  const { note, values } = diagnostics();
+  const summary = archived ? readSessionSummary(instance.root, taskId, sessionId).summary : null;
+  if (archived && !summary?.sessions.length) throw notFound();
+  const { captures, limited } = discoverSessions(evidence, captured, note, archived ? sessionId : undefined);
+  if (limited) throw notFound();
+  let graph = authorizeSessions(captures, evidence, captured, note);
+  if (graph.canonical(sessionId) !== sessionId) throw notFound();
+  let member = graph.members.get(sessionId);
+  let choice = member?.capture ?? (archived ? captures.find(({ meta }) => meta.id === sessionId) : undefined);
+  if (!choice) {
+    if (archived || graph.direct.has(sessionId)) throw unavailable();
+    throw notFound();
+  }
+  const verified = revalidateCapture(choice, note);
+  if (!verified) throw unavailable();
+  if (!sameMetadata(choice, verified)) {
+    const current = captures.map((capture) => (capture === choice ? verified : capture));
+    graph = authorizeSessions(current, evidence, captured, note);
+    member = graph.members.get(sessionId);
+    choice = member?.capture ?? (archived && verified.meta.id === sessionId ? verified : undefined);
+    if (!choice || choice !== verified) throw notFound();
+  }
+  const exactPeers = evidence.peers.filter((peer) => graph.canonical(peer.session_id) === sessionId);
+  if (
+    !member &&
+    exactPeers.length &&
+    (verified.meta.parent || verified.meta.subagent) &&
+    !graph.direct.has(sessionId)
+  )
+    throw notFound();
+  const historicalPeers = new Set(summary?.overlaps ?? []);
+  const known = new Set(evidence.peers.map(({ task_id }) => task_id));
+  const uncertain = summary && (summary.limited || [...historicalPeers].some((id) => !known.has(id)));
+  const peers = [
+    ...(member?.peers ?? exactPeers),
+    ...evidence.peers.filter(({ task_id }) => historicalPeers.has(task_id)),
+  ];
+  if (uncertain) peers.push({ ...evidence.task, session_id: sessionId });
+  const scope =
+    archived || !member
+      ? makeScope(evidence, captured, peers, [sessionId, member?.parent ?? verified.meta.parent, archived])
+      : member.scope;
+  if (scope.excluded.length) note("Records in overlapping task windows cannot be attributed.");
+  return { file: verified.file, scope, warnings: values() };
+}

@@ -4,7 +4,8 @@ import type { Topic } from "../contracts";
 export type Slot = "cockpit" | "task-summary" | "task-dig" | "global";
 export type DigTarget =
   | { kind: "artifact"; scope: "spec" | "run"; path?: string }
-  | { kind: "event"; seq?: number };
+  | { kind: "event"; seq?: number }
+  | { kind: "session"; sessionId: string };
 
 /** Route, visibility, and refresh state supplied by the shell to a mounted module. */
 export interface ModuleProps {
@@ -13,10 +14,12 @@ export interface ModuleProps {
   open: boolean;
   /** Pass through to useResource to refresh on matching notices and snapshot recovery. */
   revision: number;
+  /** Shared revision for the task session snapshot used by the tree and inspector. */
+  sessionRevision?: number;
   /** Changes when the drawer loses or regains continuity with the live ledger. */
   connectionRevision?: number;
   target?: DigTarget;
-  /** From a task page, open the built-in artifact or event drawer at the given target. */
+  /** From a task page, open the built-in artifact, event, or session drawer at the given target. */
   openDig: (target: DigTarget) => void;
 }
 

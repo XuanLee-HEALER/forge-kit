@@ -1,117 +1,64 @@
-import { ChevronRight, File, Folder, Search, ShieldCheck } from "lucide-preact";
-import { useEffect, useState } from "preact/hooks";
+import { ChevronRight, Search, ShieldCheck } from "lucide-preact";
+import { useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import { taskApi, useResource } from "../client";
 import { DataBlock, Empty, ResourceView, State, timestamp } from "../components";
-import type {
-  ArtifactNode,
-  ArtifactScope,
-  ArtifactText,
-  ArtifactTree,
-  ChainVerification,
-  EventPage,
-} from "../contracts";
+import type { ArtifactText, ArtifactTree, ChainVerification, EventPage } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { type FileFilter, type FileSelection, FileTree } from "../shared/file-tree";
+import { MarkdownView } from "../shared/markdown-view";
 
-type FileSelection = { scope: ArtifactScope; path: string };
-
-function FolderTree({
-  nodes,
-  scope,
-  selected,
-  select,
-}: {
-  nodes: ArtifactNode[];
-  scope: ArtifactScope;
-  selected?: FileSelection;
-  select: (file: FileSelection) => void;
-}) {
-  return (
-    <ul class="file-tree">
-      {nodes.map((node) => (
-        <li key={node.path}>
-          {node.kind === "directory" ? (
-            <details open={selected?.scope === scope && selected.path.startsWith(`${node.path}/`)}>
-              <summary>
-                <Folder size={16} />
-                {node.name}
-              </summary>
-              <FolderTree nodes={node.children ?? []} scope={scope} selected={selected} select={select} />
-            </details>
-          ) : (
-            <button
-              class="file-node"
-              type="button"
-              aria-pressed={selected?.scope === scope && selected.path === node.path}
-              onClick={() => select({ scope, path: node.path })}
-            >
-              <File size={16} />
-              {node.name}
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
+/** Browse both artifact roots and open only the selected, server-verified file. */
 export function SpecRunViewer({ instanceId, taskId, open, revision, target }: ModuleProps) {
-  const [selected, setSelected] = useState<FileSelection | undefined>(
-    target?.kind === "artifact" && target.path ? { scope: target.scope, path: target.path } : undefined,
+  const locate = useMemo<FileSelection | undefined>(
+    () =>
+      target?.kind === "artifact" && target.path ? { scope: target.scope, path: target.path } : undefined,
+    [target],
   );
-  const [scope, setScope] = useState<ArtifactScope>(target?.kind === "artifact" ? target.scope : "spec");
-  useEffect(() => {
-    if (target?.kind === "artifact") {
-      setScope(target.scope);
-      if (target.path) setSelected({ scope: target.scope, path: target.path });
-    }
-  }, [target]);
+  const targetFilter = target?.kind === "artifact" ? target.scope : undefined;
+  const [selected, setSelected] = useState(locate);
+  const [filter, setFilter] = useState<FileFilter>(targetFilter ?? "all");
+  useLayoutEffect(() => {
+    if (targetFilter) setFilter((current) => (current === "all" ? current : targetFilter));
+    if (locate) setSelected(locate);
+  }, [targetFilter, locate]);
 
   const base = open && taskId ? taskApi(instanceId, taskId) : null;
   const tree = useResource<ArtifactTree>(base ? `${base}/artifacts` : null, revision);
-  const current = selected?.scope === scope ? selected : undefined;
-  const fileUrl = base && current ? `${base}/artifact?${new URLSearchParams(current)}` : null;
-  const file = useResource<ArtifactText>(fileUrl, revision);
+  const current = selected && (filter === "all" || selected.scope === filter) ? selected : undefined;
   if (!open) return null;
   return (
     <div class="file-browser">
       <div class="drawer-toolbar" role="group" aria-label="文件来源">
-        <button
-          class="control"
-          type="button"
-          aria-pressed={scope === "spec"}
-          onClick={() => setScope("spec")}
-        >
-          规格
-        </button>
-        <button class="control" type="button" aria-pressed={scope === "run"} onClick={() => setScope("run")}>
-          运行记录
-        </button>
+        {fileFilters.map(({ value, label }) => (
+          <button
+            class="control"
+            type="button"
+            key={value}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
       <ResourceView {...tree}>
         {(groups) => (
           <div class="file-columns">
-            <nav aria-label="任务文件">
-              {groups[scope].length > 0 ? (
-                <FolderTree nodes={groups[scope]} scope={scope} selected={current} select={setSelected} />
-              ) : (
-                <Empty>这一组没有可浏览的文件。</Empty>
-              )}
-            </nav>
+            <FileTree
+              groups={groups}
+              filter={filter}
+              selected={current}
+              target={locate}
+              select={setSelected}
+            />
             <div class="file-preview">
-              {current ? (
-                <ResourceView {...file}>
-                  {(value) => (
-                    <>
-                      <p class="file-path mono">{value.path}</p>
-                      {value.truncated && (
-                        <p class="warning-note" role="status">
-                          预览已截断，完整内容请查看本地源文件。
-                        </p>
-                      )}
-                      <pre class="data-block">{value.text}</pre>
-                    </>
-                  )}
-                </ResourceView>
+              {current && base ? (
+                <FilePreview
+                  key={JSON.stringify([current.scope, current.path])}
+                  base={base}
+                  file={current}
+                  revision={revision}
+                />
               ) : (
                 <Empty>选择一个文件查看内容。</Empty>
               )}
@@ -120,6 +67,55 @@ export function SpecRunViewer({ instanceId, taskId, open, revision, target }: Mo
         )}
       </ResourceView>
     </div>
+  );
+}
+
+const fileFilters: ReadonlyArray<{ value: FileFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "spec", label: "规格" },
+  { value: "run", label: "运行记录" },
+];
+
+function FilePreview({ base, file, revision }: { base: string; file: FileSelection; revision: number }) {
+  const preview = useResource<ArtifactText>(`${base}/artifact?${new URLSearchParams(file)}`, revision);
+  const [mode, setMode] = useState<"rendered" | "source">("rendered");
+  const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
+  return (
+    <ResourceView {...preview}>
+      {(value) => (
+        <>
+          <div class="file-preview-header">
+            <p class="file-path mono">{value.path}</p>
+            {markdown && (
+              <div class="drawer-toolbar" role="group" aria-label="Markdown 预览模式">
+                <button
+                  class="control"
+                  type="button"
+                  aria-pressed={mode === "rendered"}
+                  onClick={() => setMode("rendered")}
+                >
+                  渲染视图
+                </button>
+                <button
+                  class="control"
+                  type="button"
+                  aria-pressed={mode === "source"}
+                  onClick={() => setMode("source")}
+                >
+                  原文
+                </button>
+              </div>
+            )}
+          </div>
+          {value.truncated && (
+            <p class="warning-note" role="status">
+              预览已截断，完整内容请查看本地源文件。
+            </p>
+          )}
+          <MarkdownView text={value.text} mode={markdown ? mode : "source"} />
+        </>
+      )}
+    </ResourceView>
   );
 }
 

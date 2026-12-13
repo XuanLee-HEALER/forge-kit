@@ -1,0 +1,111 @@
+import { ChevronRight, LockKeyhole } from "lucide-preact";
+import { Fragment } from "preact";
+import { timestamp } from "../../components";
+import type { RawItem, StructuredItem } from "../../contracts";
+import { MarkdownView } from "../../shared/markdown-view";
+
+function display(value: unknown, pretty = false): string {
+  if (value === undefined) return "无记录";
+  return typeof value === "string" ? value : JSON.stringify(value, null, pretty ? 2 : undefined);
+}
+
+function excerpt(value: string): string {
+  return value.length > 160 ? `${value.slice(0, 160)}…` : value;
+}
+
+function Truncated() {
+  return <span class="transcript-flag warning-note">已截断</span>;
+}
+
+function ToolCard({ item }: { item: StructuredItem }) {
+  return (
+    <details class="transcript-record transcript-tool">
+      <summary>
+        <ChevronRight size={15} aria-hidden="true" />
+        <strong>{item.tool_name ?? "工具调用"}</strong>
+        {item.failed && <span class="transcript-flag failure-flag">失败</span>}
+        {item.truncated && <Truncated />}
+        <code class="transcript-excerpt">{excerpt(display(item.arguments))}</code>
+        {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
+      </summary>
+      <div class="transcript-details">
+        <h4>参数</h4>
+        <pre class="data-block">{display(item.arguments, true)}</pre>
+        <h4>输出</h4>
+        <pre class="data-block">{display(item.output, true)}</pre>
+      </div>
+    </details>
+  );
+}
+
+function StructuredRecord({ item }: { item: StructuredItem }) {
+  if (item.kind === "tool_call") return <ToolCard item={item} />;
+
+  if (item.kind === "encrypted") {
+    return (
+      <div class="transcript-record transcript-encrypted">
+        <LockKeyhole size={16} aria-hidden="true" />
+        <span>加密内容已隐藏。</span>
+        {item.truncated && <Truncated />}
+        {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
+      </div>
+    );
+  }
+
+  const name = { user_message: "用户", agent_message: "助手", lifecycle: "会话事件" }[item.kind];
+  return (
+    <article class="transcript-record" data-record-kind={item.kind}>
+      <header>
+        <strong>{name}</strong>
+        {item.failed && <span class="transcript-flag failure-flag">失败</span>}
+        {item.truncated && <Truncated />}
+        {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
+      </header>
+      {item.text &&
+        (item.kind === "agent_message" ? (
+          <MarkdownView text={item.text} />
+        ) : (
+          <p class="transcript-text">{item.text}</p>
+        ))}
+    </article>
+  );
+}
+
+/** Display redacted records in server order with a divider when the turn changes. */
+export function StructuredRecords({ items }: { items: StructuredItem[] }) {
+  return (
+    <div aria-label="结构化转录" class="transcript-records">
+      {items.map((item, index) => (
+        <Fragment key={item.line}>
+          {(index === 0 || item.turn_index !== items[index - 1].turn_index) && (
+            <p class="transcript-turn">{item.turn_index == null ? "轮次未知" : `第 ${item.turn_index} 轮`}</p>
+          )}
+          <StructuredRecord item={item} />
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** Display bounded, redacted JSONL as individually expandable lines. */
+export function RawRecords({ items }: { items: RawItem[] }) {
+  return (
+    <ol aria-label="Raw JSONL 转录" class="transcript-records raw-records mono">
+      {items.map((item) => (
+        <li key={item.line}>
+          <details class="transcript-record">
+            <summary>
+              <ChevronRight size={15} aria-hidden="true" />
+              <span>#{item.line}</span>
+              <strong>{item.type}</strong>
+              {item.truncated && <Truncated />}
+              <code class="transcript-excerpt">{excerpt(display(item.payload))}</code>
+              {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
+            </summary>
+            <pre class="data-block">{JSON.stringify(item.payload, null, 2)}</pre>
+          </details>
+        </li>
+      ))}
+    </ol>
+  );
+}

@@ -1,0 +1,206 @@
+import { CircleAlert, GitFork } from "lucide-preact";
+import { taskApi, useResource } from "../../client";
+import { Empty, ResourceView, Section } from "../../components";
+import type { SessionList, SessionNode } from "../../contracts";
+import type { ModuleProps } from "../../registry/types";
+
+export const sessionListTopics = ["session.activity", "ledger.milestone", "instance.health"] as const;
+
+const statuses: Record<SessionNode["status"], string> = {
+  running: "进行中",
+  completed: "已完成",
+  aborted: "已中止",
+  archived: "已归档",
+  unknown: "未知",
+};
+
+const counts = new Intl.NumberFormat("zh-CN");
+const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+
+/** Share the route-bound session snapshot between the tree and the open inspector. */
+export function useSessionList(instanceId: string, taskId: string | undefined, revision: number) {
+  return useResource<SessionList>(taskId ? `${taskApi(instanceId, taskId)}/sessions` : null, revision, true);
+}
+
+/** Present the server's redacted diagnostics together with partial or empty results. */
+export function SessionWarnings({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null;
+  return (
+    <ul class="session-warnings warning-note" aria-label="会话提示">
+      {warnings.map((warning) => (
+        <li key={warning}>
+          <CircleAlert size={14} aria-hidden="true" />
+          {warning}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function count(value: number | null): string {
+  return value === null ? "未知" : counts.format(value);
+}
+
+function duration(value: number | null): string {
+  if (value === null) return "未知";
+  if (value < 1_000) return `${counts.format(value)} ms`;
+  const seconds = Math.floor(value / 1_000);
+  if (seconds < 60) return `${(value / 1_000).toFixed(1)} 秒`;
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+  return `${Math.floor(seconds / 3_600)} 小时 ${Math.floor(seconds / 60) % 60} 分`;
+}
+
+function SessionBranch({
+  node,
+  childNodes,
+  total,
+  unknownParent,
+  openSession,
+}: {
+  node: SessionNode;
+  childNodes: ReadonlyMap<string, SessionNode[]>;
+  total: number;
+  unknownParent: boolean;
+  openSession: (sessionId: string) => void;
+}) {
+  const known = node.usage.total_tokens;
+  const share = known === null || total === 0 ? null : known / total;
+  const children = childNodes.get(node.session_id);
+  return (
+    <li class="session-node">
+      <button class="session-card" type="button" onClick={() => openSession(node.session_id)}>
+        <span class="session-line">
+          <strong>{node.role ?? "角色未知"}</strong>
+          <span class="state session-status" data-state={node.status}>
+            <i />
+            {statuses[node.status]}
+          </span>
+          {unknownParent && <span class="muted">层级未知</span>}
+        </span>
+        <code class="session-id" title={node.session_id}>
+          {node.session_id}
+        </code>
+        <span class="session-metrics">
+          <span>
+            {node.model ?? "模型未知"} · {node.effort ?? "推理强度未知"}
+          </span>
+          <span>
+            轮次 <b>{count(node.turns)}</b>
+          </span>
+          <span>
+            工具 <b>{count(node.tool_calls)}</b>
+          </span>
+          <span>
+            时长 <b>{duration(node.duration_ms)}</b>
+          </span>
+          {node.encrypted_count != null && (
+            <span>
+              加密 <b>{count(node.encrypted_count)}</b>
+            </span>
+          )}
+          {node.transcript_available === false && <span class="warning-note">转录不可用</span>}
+        </span>
+        <span class="session-usage">
+          <span>
+            Token <b>{count(known)}</b>
+          </span>
+          <span>
+            输入 <b>{count(node.usage.uncached_input_tokens)}</b>
+          </span>
+          <span>
+            缓存 <b>{count(node.usage.cached_input_tokens)}</b>
+          </span>
+          <span>
+            输出 <b>{count(node.usage.output_tokens)}</b>
+          </span>
+          {node.usage.cache_hit_rate !== null && (
+            <span>
+              缓存命中率 <b>{percent.format(node.usage.cache_hit_rate)}</b>
+            </span>
+          )}
+          {share !== null && (
+            <span class="session-share">
+              <progress max={1} value={share} aria-label="已知 Token 占比" />
+              <span>{percent.format(share)}</span>
+            </span>
+          )}
+        </span>
+      </button>
+      {children && (
+        <ul class="session-branches">
+          {children.map((child) => (
+            <SessionBranch
+              key={child.session_id}
+              node={child}
+              childNodes={childNodes}
+              total={total}
+              unknownParent={false}
+              openSession={openSession}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function SessionForest({ value, openSession }: { value: SessionList; openSession: (id: string) => void }) {
+  const ids = new Set(value.sessions.map((node) => node.session_id));
+  const children = new Map<string, SessionNode[]>();
+  const roots: SessionNode[] = [];
+  let total = 0;
+  let incomplete = false;
+  for (const node of value.sessions) {
+    if (node.usage.total_tokens === null) incomplete = true;
+    else total += node.usage.total_tokens;
+    const parent = node.parent_session_id;
+    if (parent && ids.has(parent)) {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(node);
+      children.set(parent, siblings);
+    } else {
+      roots.push(node);
+    }
+  }
+
+  return (
+    <>
+      <SessionWarnings warnings={value.warnings} />
+      {value.sessions.length === 0 ? (
+        <Empty>没有可用的会话。</Empty>
+      ) : (
+        <>
+          {incomplete && (
+            <p class="session-incomplete warning-note">部分 Token 统计未知，占比按已知用量计算。</p>
+          )}
+          <ul class="session-branches">
+            {roots.map((node) => (
+              <SessionBranch
+                key={node.session_id}
+                node={node}
+                childNodes={children}
+                total={total}
+                unknownParent={node.parent_session_id !== null || value.source === "archive"}
+                openSession={openSession}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Show the task's session evidence as an expanded hierarchy linked to the inspector. */
+export function AgentSessionTree({ instanceId, taskId, revision, sessionRevision, openDig }: ModuleProps) {
+  const request = useSessionList(instanceId, taskId, sessionRevision ?? revision);
+  return (
+    <Section title="会话树" label={<GitFork size={19} aria-hidden="true" />}>
+      <ResourceView {...request}>
+        {(value) => (
+          <SessionForest value={value} openSession={(sessionId) => openDig({ kind: "session", sessionId })} />
+        )}
+      </ResourceView>
+    </Section>
+  );
+}

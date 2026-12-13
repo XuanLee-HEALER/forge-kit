@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { atomicWriteFile, withBoundRegularFile } from "../shared/fs-safe";
 import { readRegistry, registryPath, setRegistryService, uiHost, uiPort } from "./registry";
 import { parseUiPort, resolveUiResources } from "./resources";
@@ -63,7 +63,31 @@ function xml(value: string): string {
     .replaceAll("\r", "&#13;");
 }
 
-function agentPlist(argv: string[], registry: string, logs: string): string {
+/** Keep the installation search order while supplying the paths launchd may omit. */
+function launchPath(bun: string, requestedBun?: string): string {
+  const entries = new Set<string>();
+  for (const directory of [
+    ...(process.env.PATH ?? "").split(delimiter),
+    dirname(bun),
+    ...(requestedBun === undefined ? [] : [dirname(resolve(requestedBun))]),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ]) {
+    if (
+      isAbsolute(directory) &&
+      !directory.includes(delimiter) &&
+      !/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/u.test(directory)
+    )
+      entries.add(directory);
+  }
+  return [...entries].join(delimiter);
+}
+
+function agentPlist(argv: string[], registry: string, logs: string, path: string): string {
   const args = argv.map((item) => "      <string>" + xml(item) + "</string>").join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,6 +101,7 @@ ${args}
     <key>EnvironmentVariables</key>
     <dict>
       <key>FORGE_UI_REGISTRY</key><string>${xml(registry)}</string>
+      <key>PATH</key><string>${xml(path)}</string>
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
@@ -177,6 +202,7 @@ export class ServiceManager {
       [bun, kit.entry, "--host", uiHost, "--port", String(port)],
       this.registry,
       this.logs,
+      launchPath(bun, this.options.bunPath),
     );
     const { installed } = this.agentConfig();
     const { loaded } = this.launchState();

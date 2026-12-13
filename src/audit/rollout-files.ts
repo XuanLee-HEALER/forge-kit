@@ -173,7 +173,7 @@ function recordsIn(
 }
 
 /** Decode capture metadata using current and historical session and subagent field names. */
-function sessionMeta(payload: Record<string, unknown>, path: string, ts: string | null) {
+export function sessionMeta(payload: Record<string, unknown>, path: string, ts: string | null) {
   const source = object(payload.source);
   const subagent = object(source.subagent);
   const spawn = object(subagent.thread_spawn);

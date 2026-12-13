@@ -1,4 +1,4 @@
-export type Topic = "ledger.milestone" | "approval.changed" | "instance.health";
+export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";
 export type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient";
 export type StageId = "spec" | "impl" | "review" | "verify" | "ship";
 export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED";
@@ -163,4 +163,69 @@ export interface ChainVerification {
   checked_tasks: number;
   checked_events: number;
   errors: unknown[];
+}
+
+export interface SessionNode {
+  session_id: string;
+  parent_session_id: string | null;
+  role: string | null;
+  model: string | null;
+  effort: string | null;
+  status: "running" | "completed" | "aborted" | "archived" | "unknown";
+  started_at: string | null;
+  ended_at: string | null;
+  duration_ms: number | null;
+  turns: number | null;
+  tool_calls: number | null;
+  encrypted_count: number | null;
+  usage: {
+    uncached_input_tokens: number | null;
+    cached_input_tokens: number | null;
+    output_tokens: number | null;
+    total_tokens: number | null;
+    cache_hit_rate: number | null;
+  };
+  transcript_available: boolean | null;
+}
+
+export interface SessionList {
+  task_id: string;
+  source: "live" | "archive" | "mixed";
+  sessions: SessionNode[];
+  warnings: string[];
+}
+
+export type TranscriptKind = "all" | "messages" | "tools" | "errors";
+
+export interface StructuredItem {
+  line: number;
+  turn_index: number | null;
+  ts: string | null;
+  kind: "user_message" | "agent_message" | "tool_call" | "lifecycle" | "encrypted";
+  text?: string;
+  tool_name?: string;
+  arguments?: unknown;
+  output?: unknown;
+  failed?: boolean;
+  truncated: boolean;
+}
+
+export interface RawItem {
+  line: number;
+  ts: string | null;
+  type: string;
+  payload: unknown;
+  truncated: boolean;
+}
+
+export interface StructuredPage {
+  items: StructuredItem[];
+  next_cursor: string | null;
+  total_encrypted: number;
+  warnings: string[];
+}
+
+export interface RawPage {
+  items: RawItem[];
+  next_cursor: string | null;
 }
