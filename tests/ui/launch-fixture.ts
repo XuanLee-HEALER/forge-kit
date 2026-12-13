@@ -97,7 +97,7 @@ export async function launchFixture() {
     }
     writeFixtureFile(
       join(path, ".workbench/kit-lock.json"),
-      JSON.stringify({ kit_version: "0.10.2", managed_files: installedSkills }),
+      JSON.stringify({ kit_version: "0.10.3", managed_files: installedSkills }),
     );
     const repo = join(path, "app");
     mkdirSync(repo);
