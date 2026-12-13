@@ -44,7 +44,9 @@ function JumpOption({
     >
       <div class="quick-jump-label">
         <strong>{entry.label}</strong>
-        {entry.kind === "task" && <code>{entry.id}</code>}
+        {(entry.kind === "task" || (entry.kind === "instance" && entry.id !== entry.label)) && (
+          <code>{entry.id}</code>
+        )}
       </div>
       {entry.kind === "task" && <State state={entry.status} />}
       {entry.kind === "instance" && entry.current && <span class="state">当前</span>}
@@ -97,18 +99,17 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
   const active = matches[activeIndex];
 
   const close = () => {
-    dialog.current?.close();
     setSession(undefined);
+    if (session?.scope !== readScope().key) return;
+    dialog.current?.close();
     const trigger = session?.trigger;
     if (trigger && canFocus(trigger)) trigger.focus({ preventScroll: true });
   };
   const show = (trigger: HTMLElement | null) => {
-    if (!dialog.current || dialog.current.open) return;
+    if (dialog.current?.open) return;
     setQuery("");
     setHighlight(undefined);
     setSession({ scope: readScope().key, trigger });
-    dialog.current.showModal();
-    input.current?.focus();
   };
   const choose = (entry: JumpTarget) => {
     if (
@@ -124,7 +125,13 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
   };
 
   useLayoutEffect(() => {
-    if (session && !open) close();
+    if (!open) {
+      // Binding changes remove the modal without returning focus to the previous binding.
+      if (session) setSession(undefined);
+      return;
+    }
+    dialog.current?.showModal();
+    input.current?.focus();
   }, [session, open]);
   useLayoutEffect(() => {
     if (!open) return;
@@ -161,64 +168,71 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
   return (
     <>
       <TopBar {...navbar} openQuickJump={show} />
-      <dialog
-        ref={dialog}
-        class="quick-jump"
-        aria-label={panelName}
-        // Only the guarded key handler may turn an Escape into a dismissal.
-        onCancel={(event) => event.preventDefault()}
-        onClick={(event) => {
-          if (event.target !== event.currentTarget) return;
-          const { top, right, bottom, left } = event.currentTarget.getBoundingClientRect();
-          if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom)
-            close();
-        }}
-      >
-        <div class="quick-jump-surface">
-          <label class="control quick-jump-search">
-            <Search size={16} aria-hidden="true" />
-            <input
-              ref={input}
-              type="text"
-              role="combobox"
-              aria-label="搜索快速跳转"
-              aria-controls={listId}
-              aria-expanded={matches.length > 0}
-              aria-autocomplete="list"
-              aria-activedescendant={active ? optionId(active) : undefined}
-              placeholder="搜索工作台、任务或页面"
-              value={query}
-              onInput={(event) => {
-                setQuery(event.currentTarget.value);
-                setHighlight(undefined);
-              }}
-            />
-          </label>
-          <div class="quick-jump-list" id={listId} role="listbox" aria-label="快速跳转结果">
-            {groups.map(({ label, entries }) => (
-              <div key={label} role="group" aria-label={label}>
-                <div class="quick-jump-group-label" aria-hidden="true">
-                  {label}
+      {open && (
+        <dialog
+          ref={dialog}
+          class="quick-jump"
+          aria-label={panelName}
+          // Only the guarded key handler may turn an Escape into a dismissal.
+          onCancel={(event) => event.preventDefault()}
+          onClick={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const { top, right, bottom, left } = event.currentTarget.getBoundingClientRect();
+            if (
+              event.clientX < left ||
+              event.clientX > right ||
+              event.clientY < top ||
+              event.clientY > bottom
+            )
+              close();
+          }}
+        >
+          <div class="quick-jump-surface">
+            <label class="control quick-jump-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                ref={input}
+                type="text"
+                role="combobox"
+                aria-label="搜索快速跳转"
+                aria-controls={listId}
+                aria-expanded={matches.length > 0}
+                aria-autocomplete="list"
+                aria-activedescendant={active ? optionId(active) : undefined}
+                placeholder="搜索工作台、任务或页面"
+                value={query}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setHighlight(undefined);
+                }}
+              />
+            </label>
+            <div class="quick-jump-list" id={listId} role="listbox" aria-label="快速跳转结果">
+              {groups.map(({ label, entries }) => (
+                <div key={label} role="group" aria-label={label}>
+                  <div class="quick-jump-group-label" aria-hidden="true">
+                    {label}
+                  </div>
+                  {entries.map((entry) => (
+                    <JumpOption
+                      key={entry.key}
+                      entry={entry}
+                      selected={entry.key === active?.key}
+                      choose={choose}
+                    />
+                  ))}
                 </div>
-                {entries.map((entry) => (
-                  <JumpOption
-                    key={entry.key}
-                    entry={entry}
-                    selected={entry.key === active?.key}
-                    choose={choose}
-                  />
-                ))}
-              </div>
-            ))}
+              ))}
+            </div>
+            {matches.length === 0 && (
+              <p class="quick-jump-empty" role="status">
+                没有匹配的结果。
+              </p>
+            )}
+            <footer class="quick-jump-hint">1–5 切标签 · / 聚焦搜索 · Esc 关闭</footer>
           </div>
-          {open && matches.length === 0 && (
-            <p class="quick-jump-empty" role="status">
-              没有匹配的结果。
-            </p>
-          )}
-          <footer class="quick-jump-hint">1–5 切标签 · / 聚焦搜索 · Esc 关闭</footer>
-        </div>
-      </dialog>
+        </dialog>
+      )}
     </>
   );
 }
