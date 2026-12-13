@@ -26,6 +26,8 @@ import {
   sessionUrl,
   taskHref,
 } from "./browser-fixture";
+import { seedBrowserGates } from "./browser-gate-fixture";
+import { checkBrowserGates } from "./browser-gates";
 import { writeFixtureFile } from "./http-fixture";
 import { noMarkers, rolloutBody, toolCall, toolOutput } from "./session-fixture";
 
@@ -167,16 +169,26 @@ async function runBrowser(
     page: Page;
     traffic: ReturnType<typeof observeBrowser>;
   }) => Promise<void>,
+  options?: {
+    viewport: { width: number; height: number };
+    entry: string;
+    localGit: boolean;
+    seed: (fixture: ReturnType<typeof browserFixture>) => void;
+  },
 ) {
-  const fixture = browserFixture(build.dist);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: theme });
+  const fixture = browserFixture(build.dist, { localGit: options?.localGit });
+  const context = await browser.newContext({
+    viewport: options?.viewport ?? { width: 1280, height: 720 },
+    colorScheme: theme,
+  });
   try {
+    options?.seed(fixture);
     await fixture.start();
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const traffic = observeBrowser(page);
-    await page.goto(fixture.origin + taskHref("alpha"));
-    await shown(title(page, primaryTask));
+    await page.goto(fixture.origin + (options?.entry ?? taskHref("alpha")));
+    if (!options) await shown(title(page, primaryTask));
     await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
     await check({ fixture, page, traffic });
     expect(traffic.errors).toEqual([]);
@@ -880,4 +892,20 @@ for (const theme of ["light", "dark"] as const) {
       await checkReconnect(page, fixture, traffic);
     });
   }, 60_000);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  for (const [cases, viewport, narrow] of [
+    ["T06/T07", { width: 1280, height: 720 }, false],
+    ["T08", { width: 375, height: 812 }, true],
+  ] as const) {
+    test(`${cases} built gates and binding layout · ${theme} · ${viewport.width}×${viewport.height}`, async () => {
+      await runBrowser(theme, cases, ({ page }) => checkBrowserGates(page, theme, narrow), {
+        viewport,
+        entry: "/w/alpha",
+        localGit: true,
+        seed: ({ alpha }) => seedBrowserGates(alpha),
+      });
+    }, 30_000);
+  }
 }

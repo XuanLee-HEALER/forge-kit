@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { accessSync, constants } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { type Browser, chromium, type Page, type Request } from "playwright-core";
 import { buildUi } from "../../scripts/build-ui";
 import { tokenCount, tokens } from "../helpers/audit-cli";
@@ -103,7 +103,7 @@ function reservePort(): number {
 }
 
 /** Start the built service over disjoint disposable workbenches and a disposable Codex root. */
-export function browserFixture(dist: string) {
+export function browserFixture(dist: string, { localGit = false } = {}) {
   const f = sessionFixture();
   const alpha = f.workspace("alpha");
   const bravo = f.workspace("bravo");
@@ -168,11 +168,18 @@ export function browserFixture(dist: string) {
   f.registry();
 
   const origin = "http://127.0.0.1:" + reservePort();
+  const env: Record<string, string> = {
+    ...f.env,
+    CODEX_HOME: f.codexHome,
+    FORGE_CODEX_SESSIONS_DIR: f.sessions,
+  };
+  // Only gate tests need real Git. Preserve the sentinel for the other browser fixtures.
+  if (localGit) env.PATH = env.PATH.split(delimiter).slice(1).join(delimiter);
   let service: ReturnType<typeof spawn>;
   function spawn() {
     return Bun.spawn([process.execPath, join(dist, "ui-server.js"), "--port", new URL(origin).port], {
       cwd: f.root,
-      env: { ...f.env, CODEX_HOME: f.codexHome, FORGE_CODEX_SESSIONS_DIR: f.sessions },
+      env,
       stdout: "ignore",
       stderr: "ignore",
     });
