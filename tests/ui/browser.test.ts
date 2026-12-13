@@ -1,0 +1,883 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync, renameSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import type { Browser, Locator, Page, Response } from "playwright-core";
+import {
+  allowedLinks,
+  archiveTask,
+  blockedLinks,
+  childSession,
+  cipherSecret,
+  embeddingMarker,
+  fileSecret,
+  mainSession,
+  missingSession,
+  outputSecret,
+  primaryTask,
+  toolSecret,
+  unknownSession,
+} from "./browser-content";
+import {
+  browserBuild,
+  browserFixture,
+  childRecords,
+  observeBrowser,
+  requestAfter,
+  sessionUrl,
+  taskHref,
+} from "./browser-fixture";
+import { writeFixtureFile } from "./http-fixture";
+import { noMarkers, rolloutBody, toolCall, toolOutput } from "./session-fixture";
+
+const build = browserBuild();
+let browser: Browser;
+let components: string;
+
+beforeAll(async () => {
+  components = await build.prepare();
+  browser = await build.launch();
+}, 30_000);
+afterAll(async () => {
+  try {
+    await browser?.close();
+  } finally {
+    build.cleanup();
+  }
+});
+
+type Theme = "light" | "dark";
+const exact = { exact: true };
+const filesTitle = "规格与运行文件";
+const eventsTitle = "账本事件";
+const transcriptTitle = "会话检查";
+const taskApi = "/api/instances/alpha/tasks/" + primaryTask;
+const secrets = [fileSecret, toolSecret, outputSecret, cipherSecret];
+
+const button = (at: Locator | Page, name: string) => at.getByRole("button", { name, ...exact });
+const title = (at: Locator | Page, name: string) => at.getByRole("heading", { name, ...exact });
+
+async function shown(locator: Locator) {
+  await locator.waitFor({ state: "visible" });
+}
+
+async function closeDrawer(page: Page) {
+  await button(page.getByRole("dialog"), "关闭抽屉").click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+}
+
+async function openDrawer(page: Page, name: string) {
+  await button(page.locator(".task-heading"), name).click();
+  const dialog = page.getByRole("dialog", { name });
+  await shown(dialog);
+  return dialog;
+}
+
+async function checkMarkdown(rendered: Locator) {
+  for (let level = 1; level <= 6; level++) {
+    await shown(rendered.getByRole("heading", { level, name: "Heading " + level, ...exact }));
+  }
+  expect(await rendered.locator("p").filter({ hasText: "A fixture paragraph" }).count()).toBe(1);
+  for (const [selector, value] of [
+    ["strong", "bold fixture"],
+    ["em", "italic fixture"],
+    ["del", "struck fixture"],
+    ["ol li:first-child", "ordered fixture"],
+    ["ul li", "unordered fixture"],
+    ["blockquote", "quoted fixture"],
+    ["p code", "inline fixture"],
+    ["pre code", "const fencedFixture = true;"],
+    ["thead th", "Fixture column"],
+    ["tbody td", "Fixture cell"],
+  ]) {
+    await shown(rendered.locator(selector).getByText(value, exact));
+  }
+  expect(await rendered.locator("hr").count()).toBe(1);
+  const boxes = rendered.getByRole("checkbox");
+  expect(await boxes.count()).toBe(2);
+  expect(await boxes.nth(0).isChecked()).toBe(true);
+  expect(await boxes.nth(1).isChecked()).toBe(false);
+  expect((await boxes.nth(0).isDisabled()) && (await boxes.nth(1).isDisabled())).toBe(true);
+}
+
+async function readable(locator: Locator) {
+  expect(
+    await locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      let ancestor: Element | null = element;
+      while (ancestor && getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)") {
+        ancestor = ancestor.parentElement;
+      }
+      const luminance = (value: string) => {
+        const channels =
+          value
+            .match(/[\d.]+/g)
+            ?.slice(0, 3)
+            .map(Number) ?? [];
+        return channels.reduce((total, channel, index) => {
+          const rgb = channel / 255;
+          return (
+            total +
+            [0.2126, 0.7152, 0.0722][index] * (rgb <= 0.04045 ? rgb / 12.92 : ((rgb + 0.055) / 1.055) ** 2.4)
+          );
+        }, 0);
+      };
+      const fore = luminance(style.color);
+      const back = luminance(ancestor ? getComputedStyle(ancestor).backgroundColor : "rgb(255, 255, 255)");
+      const bounds = element.getBoundingClientRect();
+      return (
+        style.visibility === "visible" &&
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        (Math.max(fore, back) + 0.05) / (Math.min(fore, back) + 0.05) >= 4.5
+      );
+    }),
+  ).toBe(true);
+}
+
+async function inertMarkdown(page: Page, rendered: Locator) {
+  const literal = await rendered.innerText();
+  expect(literal).toContain("<script>window.__browserMarkdownRan = true</script>");
+  expect(literal).toContain('<iframe src="' + embeddingMarker + '/html"></iframe>');
+  expect(literal).toContain("Markdown image fixture");
+  expect(await rendered.locator("script, iframe, img").count()).toBe(0);
+  expect(await page.evaluate(() => Reflect.get(globalThis, "__browserMarkdownRan") === undefined)).toBe(true);
+}
+
+async function checkLinks(rendered: Locator) {
+  for (const [label, href] of allowedLinks) {
+    const link = rendered.getByRole("link", { name: label, ...exact });
+    await shown(link);
+    expect(await link.getAttribute("href")).toBe(href);
+    expect(await link.getAttribute("target")).toBe("_blank");
+    expect((await link.getAttribute("rel"))?.split(/\s+/).sort()).toEqual(["noopener", "noreferrer"]);
+  }
+  for (const markdownLink of blockedLinks) {
+    const label = markdownLink.slice(1, markdownLink.indexOf("]"));
+    await shown(rendered.getByText(label, { exact: false }));
+    expect(await rendered.getByRole("link", { name: label, ...exact }).count()).toBe(0);
+  }
+  expect(await rendered.getByRole("link").count()).toBe(allowedLinks.length);
+}
+
+async function runBrowser(
+  theme: Theme,
+  cases: string,
+  check: (scope: {
+    fixture: ReturnType<typeof browserFixture>;
+    page: Page;
+    traffic: ReturnType<typeof observeBrowser>;
+  }) => Promise<void>,
+) {
+  const fixture = browserFixture(build.dist);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: theme });
+  try {
+    await fixture.start();
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const traffic = observeBrowser(page);
+    await page.goto(fixture.origin + taskHref("alpha"));
+    await shown(title(page, primaryTask));
+    await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
+    await check({ fixture, page, traffic });
+    expect(traffic.errors).toEqual([]);
+    expect([...traffic.methods]).toEqual(["GET"]);
+    expect(traffic.paths.filter((url) => url.pathname.startsWith(embeddingMarker))).toHaveLength(0);
+    const responseCounts: Record<string, number> = {};
+    for (const { path, status } of traffic.responses) {
+      const resource = path.split("/").at(-1);
+      const key = (resource === primaryTask || resource === archiveTask ? "task" : resource) + "/" + status;
+      responseCounts[key] = (responseCounts[key] ?? 0) + 1;
+    }
+    console.info(
+      "Browser " +
+        cases +
+        " " +
+        theme +
+        " " +
+        JSON.stringify({
+          responses: responseCounts,
+          pageErrors: traffic.errors.length,
+          embedRequests: 0,
+        }),
+    );
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+}
+
+test("B01/B02/B03 component contracts keep scoped targets, Markdown links, and module declarations", async () => {
+  await runBrowser("light", "B01/B02/B03 components", async ({ fixture, page }) => {
+    await page.route("**/browser-components", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><div id="components"></div>',
+      }),
+    );
+    await page.goto(fixture.origin + "/browser-components");
+    await page.addScriptTag({ path: components });
+    const values = await page.evaluate(() => Reflect.get(globalThis, "browserComponentContracts"));
+    expect(values).toEqual({
+      sorted: ["alpha", "zeta", "a.txt", "z.txt"],
+      specAncestors: ["spec:", "spec:alpha", "spec:alpha/middle"],
+      runAncestors: ["run:", "run:alpha", "run:alpha/middle"],
+      registry: [
+        {
+          id: "session-tree",
+          slot: "task-summary",
+          order: 30,
+          defaultOpen: true,
+          lazy: false,
+          topics: ["session.activity", "ledger.milestone", "instance.health"],
+        },
+        {
+          id: "session-inspector",
+          slot: "task-dig",
+          order: 30,
+          defaultOpen: false,
+          lazy: true,
+          topics: ["session.activity", "instance.health"],
+        },
+      ],
+    });
+    const docs = readFileSync(join(import.meta.dir, "../../ui/API.md"), "utf8");
+    for (const anchor of [
+      "GET /sessions",
+      "GET /sessions/{sessionId}/transcript",
+      "session.activity",
+      "snapshot.required",
+      "Last-Event-ID",
+      "transcript_cursor_invalid",
+      "transcript_unavailable",
+      'openDig({ kind: "artifact"',
+      'openDig({ kind: "event"',
+      'openDig({ kind: "session"',
+    ])
+      expect(docs).toContain(anchor);
+
+    const tree = page.getByRole("navigation", { name: "任务文件" });
+    await button(tree, "runs/").click();
+    await button(page.getByRole("group", { name: "文件来源" }), "规格").click();
+    expect(await button(tree, "runs/").count()).toBe(0);
+    await button(page, "Reveal fixture target").click();
+    await shown(page.getByText("Nested Alpha run fixture", exact));
+    expect(await button(tree, "specs/").count()).toBe(0);
+    for (const folder of ["runs/", "alpha", "middle"]) {
+      expect(await button(tree, folder).getAttribute("aria-expanded")).toBe("true");
+    }
+    expect(await tree.locator('[title="alpha/middle/shared.txt"]').getAttribute("aria-pressed")).toBe("true");
+
+    const rendered = page.getByRole("region", { name: "Fixture markdown" }).locator(".markdown-view");
+    await checkMarkdown(rendered);
+    await checkLinks(rendered);
+  });
+}, 30_000);
+
+async function checkFileTree(dialog: Locator) {
+  const tree = dialog.getByRole("navigation", { name: "任务文件" });
+  const spec = button(tree, "specs/").locator("..");
+  const run = button(tree, "runs/").locator("..");
+  await shown(button(tree, "runs/"));
+  expect(await tree.locator(":scope > ul > li > button").allTextContents()).toEqual(["specs/", "runs/"]);
+  expect(await spec.locator(":scope > ul > li > button").allTextContents()).toEqual([
+    "alpha",
+    "zeta",
+    "a.txt",
+    "binary.bin",
+    "guide.markdown",
+    "guide.md",
+    "large.txt",
+    "missing.txt",
+    "z.txt",
+  ]);
+  expect(await run.locator(":scope > ul > li > button").allTextContents()).toEqual([
+    "alpha",
+    "zeta",
+    "a.txt",
+  ]);
+  const alpha = button(spec, "alpha");
+  const closedIcons = await alpha
+    .locator("svg")
+    .evaluateAll((items) => items.map((item) => item.getAttribute("class")));
+  expect(closedIcons.map((value) => value?.match(/lucide-(?:chevron-right|folder)\b/)?.[0])).toEqual([
+    "lucide-chevron-right",
+    "lucide-folder",
+  ]);
+  await alpha.click();
+  expect(await alpha.getAttribute("aria-expanded")).toBe("true");
+  const openIcons = await alpha
+    .locator("svg")
+    .evaluateAll((items) => items.map((item) => item.getAttribute("class")));
+  expect(openIcons.map((value) => value?.match(/lucide-(?:chevron-down|folder-open)\b/)?.[0])).toEqual([
+    "lucide-chevron-down",
+    "lucide-folder-open",
+  ]);
+  const nested = alpha.locator("..").locator(":scope > ul");
+  expect(await nested.evaluate((node) => parseFloat(getComputedStyle(node).borderLeftWidth))).toBeGreaterThan(
+    0,
+  );
+  expect(await nested.locator(":scope > li > button").allTextContents()).toEqual([
+    "middle",
+    "zeta",
+    "a.txt",
+    "b.txt",
+  ]);
+  await button(nested, "middle").click();
+  const sameSpec = spec.locator('[title="alpha/middle/shared.txt"]');
+  await sameSpec.click();
+  await shown(dialog.getByText("Nested Alpha spec fixture", exact));
+  expect(await sameSpec.getAttribute("aria-pressed")).toBe("true");
+  expect(await sameSpec.locator("svg.lucide-file").count()).toBe(1);
+  await alpha.click();
+  expect(await alpha.getAttribute("aria-expanded")).toBe("false");
+  expect(await sameSpec.count()).toBe(0);
+
+  const filters = dialog.getByRole("group", { name: "文件来源" });
+  await button(filters, "运行记录").click();
+  expect(await spec.count()).toBe(0);
+  await button(run, "alpha").click();
+  await button(run, "middle").click();
+  const sameRun = run.locator('[title="alpha/middle/shared.txt"]');
+  await sameRun.click();
+  await shown(dialog.getByText("Nested Alpha run fixture", exact));
+  expect(await sameRun.getAttribute("aria-pressed")).toBe("true");
+  await button(filters, "规格").click();
+  expect(await run.count()).toBe(0);
+  expect(await button(spec, "alpha").getAttribute("aria-expanded")).toBe("false");
+  await button(filters, "全部").click();
+  await shown(button(tree, "runs/"));
+  await shown(button(tree, "specs/"));
+  return spec;
+}
+
+async function expectStatus(response: Promise<Response | null>, status: number) {
+  expect((await response)?.status()).toBe(status);
+}
+
+async function checkFileReads(page: Page, dialog: Locator, spec: Locator, removed: string) {
+  const scope = dialog.getByRole("group", { name: "文件来源" });
+  await button(scope, "规格").click();
+  unlinkSync(removed);
+  const select = (name: string) => button(spec.locator(":scope > ul"), name).click();
+  const missing = await requestAfter(
+    page,
+    taskApi + "/artifact",
+    () => select("missing.txt"),
+    (q) => q.get("path") === "missing.txt",
+  );
+  await expectStatus(missing.response(), 404);
+  const error = dialog.getByRole("alert");
+  await shown(error);
+  expect(await error.innerText()).toMatch(/artifact was not found/i);
+  writeFixtureFile(removed, "Restored file fixture");
+  await button(error, "重试").click();
+  await shown(dialog.getByText("Restored file fixture", exact));
+
+  const binary = await requestAfter(
+    page,
+    taskApi + "/artifact",
+    () => select("binary.bin"),
+    (q) => q.get("path") === "binary.bin",
+  );
+  await expectStatus(binary.response(), 400);
+  await shown(error);
+  expect(await error.innerText()).toMatch(/safe UTF-8 text/);
+
+  const large = await requestAfter(
+    page,
+    taskApi + "/artifact",
+    () => select("large.txt"),
+    (q) => q.get("path") === "large.txt",
+  );
+  const response = (await large.response())!;
+  expect(response.status()).toBe(200);
+  const preview = (await response.json()) as { text: string; truncated: boolean };
+  expect(preview.truncated).toBe(true);
+  expect(Buffer.byteLength(preview.text)).toBeLessThanOrEqual(256 * 1024);
+  await shown(dialog.getByText("预览已截断，完整内容请查看本地源文件。", exact));
+  const displayed = await dialog.locator("pre").textContent();
+  expect(displayed?.startsWith("Large file fixture\n")).toBe(true);
+  noMarkers(displayed ?? "", ["BEYOND_PREVIEW_FIXTURE"]);
+  await select("a.txt");
+  await shown(dialog.getByText("Plain file fixture", exact));
+  expect(await dialog.getByRole("group", { name: "Markdown 预览模式" }).count()).toBe(0);
+
+  for (const file of ["guide.md", "guide.markdown"]) {
+    const request = await requestAfter(
+      page,
+      taskApi + "/artifact",
+      () => select(file),
+      (q) => q.get("path") === file,
+    );
+    const artifact = (await (await request.response())!.json()) as { text: string };
+    noMarkers(artifact.text, [fileSecret]);
+    const rendered = dialog.locator(".markdown-view");
+    await checkMarkdown(rendered);
+    await inertMarkdown(page, rendered);
+    expect(await button(dialog, "渲染视图").getAttribute("aria-pressed")).toBe("true");
+    for (const selector of ["p", "pre", "table", "a"]) await readable(rendered.locator(selector).first());
+    await button(dialog, "原文").click();
+    const source = dialog.locator(".file-preview pre");
+    await shown(source);
+    expect((await source.textContent()) === artifact.text).toBe(true);
+    await readable(source);
+  }
+}
+
+async function bounds(page: Page) {
+  return page.evaluate(() => {
+    const scroller = document.scrollingElement!;
+    const header = document.querySelector(".task-heading")!;
+    const masthead = document.querySelector(".masthead")!;
+    const body = document.querySelector(".module-stack")!;
+    return {
+      scroller: scroller.tagName,
+      scroll: scroller.scrollTop,
+      viewportTop: 0,
+      viewportHeight: document.documentElement.clientHeight,
+      extent: scroller.scrollHeight - document.documentElement.clientHeight,
+      headerTop: header.getBoundingClientRect().top,
+      headerBottom: header.getBoundingClientRect().bottom,
+      headerPosition: getComputedStyle(header).position,
+      mastheadTop: masthead.getBoundingClientRect().top,
+      mastheadPosition: getComputedStyle(masthead).position,
+      bodyTop: body.getBoundingClientRect().top,
+      bodyPosition: getComputedStyle(body).position,
+    };
+  });
+}
+
+async function checkScroll(page: Page) {
+  await page.evaluate(() => scrollTo(0, 0));
+  const initial = await bounds(page);
+  expect(initial.headerTop).toBeGreaterThanOrEqual(initial.viewportTop);
+  expect(initial.headerBottom).toBeLessThan(initial.viewportHeight);
+  expect(initial.extent).toBeGreaterThan(initial.headerBottom + 10);
+  expect(initial.headerPosition).not.toBe("sticky");
+  expect(initial.scroller).toBe("HTML");
+  expect(initial.mastheadPosition).toBe("static");
+  expect(initial.bodyPosition).toBe("static");
+  const before = await openDrawer(page, eventsTitle);
+  const drawerAtTop = await before.evaluate((node) => ({
+    position: getComputedStyle(node).position,
+    x: node.getBoundingClientRect().x,
+  }));
+  expect(drawerAtTop.position).toBe("fixed");
+  await closeDrawer(page);
+  for (const target of [initial.headerTop / 2, initial.headerBottom + 10]) {
+    await page.evaluate((y) => scrollTo(0, y), target);
+    const moved = await bounds(page);
+    expect(moved.scroll).toBeGreaterThan(initial.scroll);
+    expect(moved.headerTop - initial.headerTop).toBeCloseTo(-moved.scroll, 0);
+    expect(moved.mastheadPosition).toBe(initial.mastheadPosition);
+    expect(moved.bodyPosition).toBe(initial.bodyPosition);
+    expect(moved.mastheadTop - initial.mastheadTop).toBeCloseTo(-moved.scroll, 0);
+    expect(moved.bodyTop - initial.bodyTop).toBeCloseTo(-moved.scroll, 0);
+  }
+  const offscreen = await bounds(page);
+  expect(offscreen.headerBottom).toBeLessThan(initial.viewportTop);
+  const specGate = page
+    .locator(".gate")
+    .filter({ has: page.getByText("Grill / Spec", exact) })
+    .locator(":scope > summary");
+  await specGate.click();
+  await button(page, "查看规格文件").click();
+  const files = page.getByRole("dialog", { name: filesTitle });
+  await shown(files.getByRole("navigation", { name: "任务文件" }));
+  await closeDrawer(page);
+  await button(page, "原始事件").first().click();
+  const events = page.getByRole("dialog", { name: eventsTitle });
+  await shown(events.getByText(/^事件 #\d+$/));
+  await shown(events.getByText("TASK_OPENED", exact));
+  expect(
+    await events.evaluate((node) => ({
+      position: getComputedStyle(node).position,
+      x: node.getBoundingClientRect().x,
+    })),
+  ).toEqual(drawerAtTop);
+  expect((await bounds(page)).headerBottom).toBeLessThan(initial.viewportTop);
+  await button(events, "查看全部事件").click();
+  await shown(button(events, "验证链完整性"));
+  await closeDrawer(page);
+  await page.evaluate(() => scrollTo(0, 0));
+  const returned = await bounds(page);
+  expect(returned.headerTop).toBeCloseTo(initial.headerTop, 0);
+  expect(returned.headerBottom).toBeCloseTo(initial.headerBottom, 0);
+  console.info(
+    "Browser B04 heading " +
+      JSON.stringify({
+        scroller: initial.scroller,
+        viewportHeight: initial.viewportHeight,
+        initialBottom: initial.headerBottom,
+        scroll: offscreen.scroll,
+        scrolledBottom: offscreen.headerBottom,
+        returnedBottom: returned.headerBottom,
+      }),
+  );
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test("B01/B02/B04 built file preview, M1 drawers and natural scrolling · " + theme, async () => {
+    await runBrowser(theme, "B01/B02/B04", async ({ fixture, page }) => {
+      const dialog = await openDrawer(page, filesTitle);
+      const spec = await checkFileTree(dialog);
+      await checkFileReads(page, dialog, spec, fixture.removed);
+      await closeDrawer(page);
+      await checkScroll(page);
+    });
+  }, 45_000);
+}
+
+function card(page: Page, id: string) {
+  return page.locator(".session-card").filter({ has: page.getByText(id, exact) });
+}
+
+async function checkSessionTree(page: Page, traffic: ReturnType<typeof observeBrowser>) {
+  await shown(title(page, "会话树"));
+  const main = card(page, mainSession);
+  const child = card(page, childSession);
+  await shown(main);
+  await shown(child);
+  await shown(card(page, unknownSession));
+  expect(traffic.transcripts()).toHaveLength(0);
+  const children = main.locator("..").locator(":scope > ul");
+  await shown(children.getByText(childSession, exact));
+  expect(
+    await children.evaluate((node) => parseFloat(getComputedStyle(node).borderLeftWidth)),
+  ).toBeGreaterThan(0);
+  expect(
+    await child
+      .locator("..")
+      .evaluate((node) => parseFloat(getComputedStyle(node, "::before").borderTopWidth)),
+  ).toBeGreaterThan(0);
+  expect(await main.innerText()).toMatch(/main[\s\S]+已完成[\s\S]+Token 100[\s\S]+25%/);
+  expect(await child.innerText()).toMatch(
+    /implementer[\s\S]+已中止[\s\S]+browser-model · high[\s\S]+轮次 2[\s\S]+工具 2[\s\S]+时长 15\.0 秒[\s\S]+Token 300[\s\S]+75%/,
+  );
+  expect(await main.getByRole("progressbar").getAttribute("value")).toBe("0.25");
+  expect(await child.getByRole("progressbar").getAttribute("value")).toBe("0.75");
+  await shown(page.getByText("部分 Token 统计未知，占比按已知用量计算。", exact));
+  expect(await card(page, unknownSession).getByRole("progressbar").count()).toBe(0);
+}
+
+const firstPage = (query: URLSearchParams) => !query.has("cursor");
+const nextPage = (query: URLSearchParams) => Boolean(query.get("cursor"));
+const noQuery = (query: URLSearchParams) => !query.has("q");
+
+function searchTranscript(dialog: Locator, text: string) {
+  return async () => {
+    await dialog.getByRole("searchbox", { name: "搜索转录" }).fill(text);
+    await button(dialog, "搜索").click();
+  };
+}
+
+async function checkStructured(page: Page, dialog: Locator) {
+  const transcript = sessionUrl(childSession);
+  const choose = dialog.getByRole("combobox", { name: "会话" });
+  expect(await choose.inputValue()).toBe(childSession);
+  expect(
+    (
+      await choose
+        .locator("option")
+        .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value))
+    ).sort(),
+  ).toEqual([childSession, mainSession, unknownSession].sort());
+
+  const structured = dialog.getByLabel("结构化转录");
+  await shown(structured.getByText("Child question fixture", exact));
+  const assistant = structured.locator('article[data-record-kind="agent_message"] .markdown-view').first();
+  await checkMarkdown(assistant);
+  await inertMarkdown(page, assistant);
+  for (const selector of ["p", "pre", "table", "a"]) await readable(assistant.locator(selector).first());
+  expect(await structured.locator(".transcript-turn").allTextContents()).toEqual([
+    "轮次未知",
+    "第 1 轮",
+    "第 2 轮",
+  ]);
+  await shown(structured.getByText("Second turn question", exact));
+  await shown(structured.getByText("Second turn answer", exact));
+  await shown(structured.getByText("加密内容已隐藏。", exact));
+  await shown(dialog.getByText("当前会话有 1 条加密记录，已隐藏密文。", exact));
+  const failedTool = structured.locator(".transcript-tool").filter({ hasText: "build-fixture" });
+  const summary = failedTool.locator("summary");
+  await shown(summary.getByText("shell", exact));
+  await shown(summary.getByText("失败", exact));
+  await shown(summary.getByText("已截断", exact));
+  expect(await failedTool.getAttribute("open")).toBeNull();
+  await summary.click();
+  await shown(failedTool.getByRole("heading", { name: "参数", exact: true }));
+  await shown(failedTool.getByRole("heading", { name: "输出", exact: true }));
+  expect(JSON.parse(await failedTool.locator("pre").nth(0).innerText()).API_TOKEN === "***").toBe(true);
+  expect((await failedTool.locator("pre").nth(1).innerText()).includes("Failed output fixture")).toBe(true);
+  noMarkers(await failedTool.innerText(), secrets);
+
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  await shown(dialog.getByText("第 2 页", exact));
+  await requestAfter(page, transcript, () => button(dialog, "上一页").click(), firstPage);
+  await shown(structured.getByText("Child question fixture", exact));
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  const filters = dialog.getByRole("group", { name: "结构化转录筛选" });
+  for (const [label, kind] of [
+    ["对话", "messages"],
+    ["工具", "tools"],
+    ["异常", "errors"],
+    ["全部", null],
+  ] as const) {
+    await requestAfter(
+      page,
+      transcript,
+      () => button(filters, label).click(),
+      (q) => firstPage(q) && q.get("kind") === kind,
+    );
+    await shown(dialog.getByText("第 1 页", exact));
+    if (kind === "messages") {
+      await shown(structured.getByText("Child question fixture", exact));
+      expect(await structured.locator(".transcript-tool").count()).toBe(0);
+    }
+    if (kind === "tools" || kind === "errors") {
+      await shown(structured.locator(".transcript-tool").first());
+      expect(await structured.getByText("Child question fixture", exact).count()).toBe(0);
+      expect(await structured.locator(".transcript-tool").count()).toBe(kind === "tools" ? 2 : 1);
+      if (kind === "errors")
+        await shown(structured.locator('[data-record-kind="lifecycle"]').getByText("turn_aborted", exact));
+    }
+  }
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  await requestAfter(
+    page,
+    transcript,
+    () => button(dialog, "Raw JSONL").click(),
+    (q) => q.get("view") === "raw" && firstPage(q),
+  );
+}
+
+async function checkRaw(page: Page, dialog: Locator, childPath: string) {
+  const transcript = sessionUrl(childSession);
+  const raw = dialog.getByLabel("Raw JSONL 转录");
+  await shown(raw.locator("summary").first());
+  expect(await raw.evaluate((node) => getComputedStyle(node).fontFamily)).toContain("monospace");
+  const config = raw.locator("details").first();
+  await config.locator("summary").click();
+  expect(await config.locator("pre").innerText()).toContain(childSession);
+  const args = raw.locator("details").filter({ hasText: "build-fixture" });
+  await args.locator("summary").click();
+  expect((await args.locator("pre").innerText()).includes("***")).toBe(true);
+  noMarkers((await raw.textContent()) ?? "", secrets);
+
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  await requestAfter(
+    page,
+    transcript,
+    searchTranscript(dialog, "nEeDlE hIt"),
+    (q) => q.get("q") === "nEeDlE hIt" && firstPage(q),
+  );
+  await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
+  expect(await raw.locator("details").count()).toBe(30);
+  expect(await raw.getByText(/Nonmatching separator/).count()).toBe(0);
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  await shown(raw.locator("summary").filter({ hasText: "Needle hit 31" }));
+  expect(await raw.locator("details").count()).toBe(2);
+  expect(await button(dialog, "下一页").isDisabled()).toBe(true);
+  await shown(dialog.getByText("没有下一页。", exact));
+  await requestAfter(page, transcript, () => button(dialog, "上一页").click(), firstPage);
+  await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
+  await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  const picker = dialog.getByRole("combobox", { name: "会话" });
+  await requestAfter(page, sessionUrl(mainSession), () => picker.selectOption(mainSession), firstPage);
+  await shown(dialog.getByText("没有匹配的记录。", exact));
+  await requestAfter(page, transcript, () => picker.selectOption(childSession), firstPage);
+  await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
+  await requestAfter(page, transcript, searchTranscript(dialog, ""), (q) => noQuery(q) && firstPage(q));
+  await shown(raw.locator("summary").filter({ hasText: /session_meta/ }));
+  await shown(dialog.getByText("第 1 页", exact));
+
+  const replaced = childPath + ".next";
+  writeFixtureFile(
+    replaced,
+    rolloutBody(childSession, childRecords, { parent: mainSession, role: "implementer" }),
+  );
+  renameSync(replaced, childPath);
+  const stale = await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
+  await expectStatus(stale.response(), 400);
+  await shown(dialog.getByText("转录分页已失效，请从首页重新加载。", exact));
+  await requestAfter(page, transcript, () => button(dialog, "从首页重新加载").click(), firstPage);
+  await shown(raw.locator("summary").filter({ hasText: /session_meta/ }));
+  await shown(dialog.getByText("第 1 页", exact));
+  await closeDrawer(page);
+}
+
+/** Dispatch the SPA's usual back/forward event so delayed callbacks stay in the same JS document. */
+async function navigate(page: Page, path: string) {
+  await page.evaluate((href) => {
+    history.pushState(null, "", href);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+  await shown(page.locator('.connection[data-connection="connected"]'));
+}
+
+async function openSession(page: Page, id: string, instance = "alpha", task = primaryTask) {
+  const request = await requestAfter(
+    page,
+    sessionUrl(id, instance, task),
+    () => card(page, id).click(),
+    firstPage,
+  );
+  await expectStatus(request.response(), task === archiveTask ? 404 : 200);
+  return page.getByRole("dialog", { name: transcriptTitle });
+}
+
+async function checkLateResponses(page: Page) {
+  await page.evaluate(() => {
+    const nativeFetch = globalThis.fetch.bind(globalThis);
+    const gates = new Map<string, { arrived: boolean; released: boolean; release: () => void }>();
+    Object.assign(globalThis, {
+      browserDelay(path: string) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const gate = { arrived: false, released: false, release: resolve };
+        gates.set(path, gate);
+        const delayedFetch: typeof globalThis.fetch = Object.assign(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (typeof input !== "string" || new URL(input, location.href).pathname !== path)
+              return nativeFetch(input, init);
+            globalThis.fetch = nativeFetch;
+            const response = await nativeFetch(input, { ...init, signal: undefined });
+            gate.arrived = response.ok;
+            await promise;
+            gate.released = true;
+            return response;
+          },
+          { preconnect: nativeFetch.preconnect },
+        );
+        globalThis.fetch = delayedFetch;
+      },
+      browserDelayed: (path: string, stage: "arrived" | "released") => gates.get(path)?.[stage],
+      browserRelease: (path: string) => gates.get(path)?.release(),
+    });
+  });
+  const delay = (path: string) => page.evaluate((url) => Reflect.get(globalThis, "browserDelay")(url), path);
+  const wait = (path: string, state: string) =>
+    page.waitForFunction(
+      ([url, stage]) => Reflect.get(globalThis, "browserDelayed")(url, stage),
+      [path, state],
+    );
+  const release = async (path: string) => {
+    await page.evaluate((url) => Reflect.get(globalThis, "browserRelease")(url), path);
+    await wait(path, "released");
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  };
+
+  const childPath = sessionUrl(childSession);
+  await delay(childPath);
+  await card(page, childSession).click();
+  await wait(childPath, "arrived");
+  const inspector = page.getByRole("dialog", { name: transcriptTitle });
+  const picker = inspector.getByRole("combobox", { name: "会话" });
+  await picker.selectOption(mainSession);
+  await shown(inspector.getByText("Main transcript fixture", exact));
+  await release(childPath);
+  expect(await picker.inputValue()).toBe(mainSession);
+  await shown(inspector.getByText("Main transcript fixture", exact));
+  expect(await inspector.getByText("Child question fixture", exact).count()).toBe(0);
+
+  await delay(childPath);
+  await picker.selectOption(childSession);
+  await wait(childPath, "arrived");
+  await navigate(page, taskHref("bravo"));
+  const switched = await openSession(page, "bravo-main", "bravo");
+  await shown(switched.getByText("Bravo transcript fixture", exact));
+  await release(childPath);
+  expect(await switched.getByRole("combobox").inputValue()).toBe("bravo-main");
+  expect(await switched.getByText("Child question fixture", exact).count()).toBe(0);
+  expect(await card(page, "bravo-main").getByRole("progressbar").count()).toBe(0);
+  await closeDrawer(page);
+  await navigate(page, taskHref("alpha", archiveTask));
+  const historic = card(page, missingSession);
+  await shown(historic);
+  expect(await historic.innerText()).toMatch(/已归档[\s\S]+historic-model · low[\s\S]+工具 3[\s\S]+Token 0/);
+  expect(await historic.getByRole("progressbar").count()).toBe(0);
+  const archive = await openSession(page, missingSession, "alpha", archiveTask);
+  const unavailable = archive.getByRole("alert");
+  await shown(unavailable);
+  expect(await unavailable.innerText()).toMatch(/unavailable|不可用/i);
+  await closeDrawer(page);
+  await navigate(page, taskHref("alpha"));
+}
+
+async function checkReconnect(
+  page: Page,
+  fixture: ReturnType<typeof browserFixture>,
+  traffic: ReturnType<typeof observeBrowser>,
+) {
+  const inspector = await openSession(page, childSession);
+  await shown(inspector.getByText("Child question fixture", exact));
+  await closeDrawer(page);
+  const requests = traffic.transcripts().length;
+  writeFixtureFile(
+    fixture.child,
+    rolloutBody(
+      childSession,
+      [...childRecords, toolCall(90, "third"), toolOutput(91, "third", "SSE update fixture")],
+      { parent: mainSession, role: "implementer" },
+    ),
+  );
+  await shown(card(page, childSession).getByText("3", exact));
+  expect(traffic.transcripts()).toHaveLength(requests);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  const recovery: string[] = [];
+  cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
+    if (eventName === "snapshot.required") recovery.push((JSON.parse(data) as { reason: string }).reason);
+  });
+  try {
+    await fixture.stop();
+    await shown(page.locator('.connection[data-connection="reconnecting"]'));
+    writeFixtureFile(
+      fixture.child,
+      rolloutBody(
+        childSession,
+        [
+          ...childRecords,
+          ...[90, 92].flatMap((at) => [
+            toolCall(at, String(at)),
+            toolOutput(at + 1, String(at), "Recovered fixture"),
+          ]),
+        ],
+        { parent: mainSession, role: "implementer" },
+      ),
+    );
+    const before = traffic.paths.length;
+    await fixture.start();
+    await shown(page.locator('.connection[data-connection="connected"]'));
+    await shown(card(page, childSession).getByText("4", exact));
+    expect(recovery.includes("cursor_unavailable")).toBe(true);
+    const refreshed = traffic.paths.slice(before).map(({ pathname }) => pathname);
+    expect(refreshed).toContain(taskApi);
+    expect(refreshed).toContain(taskApi + "/sessions");
+    expect(refreshed.some((path) => path.includes("/bravo/") || path.includes("/other-task"))).toBe(false);
+    expect(traffic.transcripts()).toHaveLength(requests);
+    expect(await page.getByRole("dialog").count()).toBe(0);
+    const reopened = await openSession(page, childSession);
+    await shown(reopened.getByText("Child question fixture", exact));
+    await closeDrawer(page);
+    console.info("Browser B03 recovery cursor_unavailable, tools 2 → 3 → 4, closed transcript requests 0");
+  } finally {
+    await cdp.detach();
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test("B03 built session tree, transcript accordions, cursors, stale results and SSE recovery · " +
+    theme, async () => {
+    await runBrowser(theme, "B03", async ({ fixture, page, traffic }) => {
+      await checkSessionTree(page, traffic);
+      const inspector = await openSession(page, childSession);
+      await checkStructured(page, inspector);
+      await checkRaw(page, inspector, fixture.child);
+      await checkLateResponses(page);
+      await checkReconnect(page, fixture, traffic);
+    });
+  }, 60_000);
+}

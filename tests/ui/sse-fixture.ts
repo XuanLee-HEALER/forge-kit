@@ -7,10 +7,18 @@ import type { httpFixture } from "./http-fixture";
 type Frame = { id: string; event: string; data: Record<string, unknown>; raw: string };
 
 /** Collect real SSE frames in wire order with a bounded, independently cancellable wait. */
-export async function subscribe(server: ReturnType<typeof startUiServer>, id: string, lastId?: string) {
+export async function subscribe(
+  server: ReturnType<typeof startUiServer>,
+  id: string | null,
+  lastId?: string,
+  taskId?: string,
+) {
   const controller = new AbortController();
-  let expiry: ReturnType<typeof setTimeout> | undefined = setTimeout(() => controller.abort(), 3500);
-  const response = await fetch(`http://127.0.0.1:${server.port}/api/events?instance=${id}`, {
+  const expiry = setTimeout(() => controller.abort(), 3500);
+  const query = new URLSearchParams();
+  if (id !== null) query.set("instance", id);
+  if (taskId !== undefined) query.set("task", taskId);
+  const response = await fetch(`http://127.0.0.1:${server.port}/api/events?${query}`, {
     signal: controller.signal,
     headers: lastId === undefined ? {} : { "Last-Event-ID": lastId },
     proxy: "",
@@ -69,7 +77,7 @@ export async function subscribe(server: ReturnType<typeof startUiServer>, id: st
         await Bun.sleep(15);
       }
       throw new Error(
-        `Timed out waiting for ${id} ${topic}. Received ${JSON.stringify(frames.map(({ event, data }) => ({ event, data })))}`,
+        `Timed out waiting for ${id} ${topic}. Received topics: ${frames.map(({ event }) => event).join(", ")}`,
       );
     },
     async close() {
@@ -81,7 +89,7 @@ export async function subscribe(server: ReturnType<typeof startUiServer>, id: st
 
 /** Use a separate Bun process like a Forge CLI writer while retaining explicit fixture inputs. */
 export function externalWriter(
-  f: ReturnType<typeof httpFixture>,
+  f: Pick<ReturnType<typeof httpFixture>, "env">,
   path: string,
   script: string,
   args: string[] = [],
