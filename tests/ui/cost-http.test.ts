@@ -1,0 +1,407 @@
+import { expect, spyOn, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Summary } from "../../src/audit/summary";
+import { appendEventInTx } from "../../src/ledger/transactions";
+import { sensitiveRuntimeKey } from "../../src/shared/redact";
+import { redactUiText } from "../../src/ui/response-redaction";
+import { row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
+import { auditCommand } from "./audit-http-fixture";
+import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
+import { noMarkers, rolloutBody, taskWithSession, turn } from "./session-fixture";
+
+const day = 86_400_000;
+const clock = Date.parse(timestamp(90));
+const instanceCost = instancePath("alpha") + "/cost";
+const taskCost = (task: string) => taskPath("alpha", task) + "/cost";
+const instanceFields = [
+  "average_usage",
+  "average_usage_denominators",
+  "by_role",
+  "by_stage",
+  "coverage",
+  "estimated_cost",
+  "rework_top",
+  "role_shares",
+  "since_at",
+  "stage_shares",
+  "usage",
+  "warnings",
+];
+
+type Report = Partial<Summary> & {
+  days?: number | "all";
+  since_at: string | null;
+  coverage: Record<string, number>;
+  estimated_cost: number | null;
+  warnings: string[];
+  rework_top?: { task_id: string; score: number }[];
+};
+
+// Report counters are already public. Apply the UI text rules to the CLI's labels and strings.
+function publicCost(value: unknown): unknown {
+  if (typeof value === "string") return redactUiText(value);
+  if (Array.isArray(value)) return value.map(publicCost);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [
+      redactUiText(key),
+      child !== null && typeof child !== "number" && sensitiveRuntimeKey(key) ? "***" : publicCost(child),
+    ]),
+  );
+}
+
+function fixture() {
+  const f = httpFixture();
+  const alpha = f.workspace("alpha");
+  const bravo = f.workspace("bravo");
+  const ledger = alpha.ledger!;
+  const sessions = join(f.root, "codex", "sessions");
+  const env = { ...f.env, FORGE_CODEX_SESSIONS_DIR: sessions };
+  const preload = join(f.root, "clock.ts");
+  writeFixtureFile(preload, `Date.now = () => ${clock};\n`);
+  f.registry();
+
+  const created = (id: string, at: string) =>
+    ledger.db.query("UPDATE tasks SET created_at = ? WHERE task_id = ?").run(at, id);
+  const open = (id: string, session?: string) => taskWithSession(ledger, id, { session, start: -20 });
+  const put = (
+    id: string,
+    model: string,
+    usage: ReturnType<typeof tokens> | null,
+    options: { parent?: string; role?: string; malformed?: boolean } = {},
+  ) =>
+    writeFixtureFile(
+      join(sessions, `rollout-${id}.jsonl`),
+      rolloutBody(
+        id,
+        [
+          turn(2, "work", "task_started"),
+          row(2, "turn_context", { turn_id: "work", model, effort: "low" }),
+          ...(usage ? [{ ...tokenCount(3, usage), ordinal: 3 }] : []),
+          ...(options.malformed ? ["malformed usage evidence"] : []),
+          turn(4, "work", "task_complete"),
+        ],
+        options,
+      ),
+    );
+  const archivePath = (id: string) => join(alpha.path, ".workbench/audit", id, "summary.json");
+  const archive = (id: string, ...args: string[]) =>
+    auditCommand(alpha.path, env, ["ledger", "archive", id, ...args]);
+  const cli = (...args: string[]) =>
+    auditCommand<Report>(alpha.path, env, ["ledger", "cost", ...args, "--json"], preload);
+  const price = (model: string, input: number, cached: number, output: number) =>
+    `\n[pricing."${model}"]\ninput_per_1m = ${input}\ncached_input_per_1m = ${cached}\noutput_per_1m = ${output}\n`;
+  const config = join(alpha.path, ".workbench/models.toml");
+  writeFixtureFile(
+    config,
+    f.read(config) + price("model-fixture-a", 2, 1, 4) + price("model-fixture-b", 3, 2, 5),
+  );
+
+  function rework(task_id: string) {
+    appendEventInTx(ledger.db, {
+      task_id,
+      event_type: "SPEC_AMENDED",
+      actor: "user",
+      ts: timestamp(10),
+      payload: { reason: "Fixture amendment after rollout" },
+    });
+    for (const kind of ["verify", "test", "lint", "build"]) {
+      appendEventInTx(ledger.db, {
+        task_id,
+        event_type: "EVIDENCE_CAPTURED",
+        actor: "tool",
+        ts: timestamp(11),
+        payload: {
+          kind,
+          status: "fail",
+          source: "tool",
+          meta: { started_at: timestamp(10), ended_at: timestamp(11) },
+        },
+      });
+    }
+    for (const report_status of ["blocked", "incomplete"]) {
+      appendEventInTx(ledger.db, {
+        task_id,
+        event_type: "EVIDENCE_CAPTURED",
+        actor: "subagent",
+        ts: timestamp(12),
+        repo: ".",
+        branch: "fixture",
+        payload: {
+          kind: "review",
+          source: "subagent",
+          meta: {
+            report_status,
+            report_sha256: "fixture",
+            base_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+          },
+        },
+      });
+    }
+  }
+
+  return { ...f, alpha, bravo, open, put, created, archivePath, archive, cli, config, rework };
+}
+
+const rootTokens = tokens(100, 20, 0, 30, 0);
+const childTokens = tokens(40, 10, 0, 10, 0);
+
+function shared(f: ReturnType<typeof fixture>) {
+  f.open("priced-one", "shared-root");
+  f.open("priced-two", "shared-root");
+  f.rework("priced-one");
+  f.put("shared-root", "model-fixture-a", rootTokens);
+  f.put("shared-child", "model-fixture-b", childTokens, { parent: "shared-root", role: "executor" });
+  f.archive("priced-one");
+  f.archive("priced-two");
+}
+
+test("M3 C01 instance windows and model buckets share CLI accounting at the exact same clock", async () => {
+  const f = fixture();
+  const now = spyOn(Date, "now").mockReturnValue(clock);
+  try {
+    shared(f);
+    const server = f.start();
+    async function compare(raw?: string) {
+      const http = await f.json<Report>(server, instanceCost + (raw ? "?days=" + raw : ""));
+      const expectedDays = raw === "all" ? raw : Number(raw ?? 30);
+      const cli = f.cli(...(expectedDays === "all" ? [] : ["--days", String(expectedDays)]));
+      expect(Object.keys(cli).sort()).toEqual(instanceFields);
+      expect(http.days).toBe(expectedDays);
+      expect(http.since_at).toBe(
+        expectedDays === "all" ? null : new Date(clock - expectedDays * day).toISOString(),
+      );
+      const { days: _days, by_model: _models, ...common } = http;
+      expect(common).toEqual(publicCost(cli));
+      return http;
+    }
+
+    const baseline = await compare("7");
+    expect(baseline).toMatchObject({
+      usage: {
+        input_tokens: 140,
+        cached_input_tokens: 30,
+        output_tokens: 40,
+        total_tokens: 180,
+        cache_hit_rate: 30 / 140,
+      },
+      average_usage: { total_tokens: 90 },
+      average_usage_denominators: { total_tokens: 2 },
+      by_role: { main: { total_tokens: 130 }, executor: { total_tokens: 50 } },
+      by_stage: { unclassified: { total_tokens: 180 } },
+      role_shares: { main: 130 / 180, executor: 50 / 180 },
+      stage_shares: { unclassified: 1 },
+      by_model: {
+        "model-fixture-a": {
+          input_tokens: 100,
+          cached_input_tokens: 20,
+          output_tokens: 30,
+          total_tokens: 130,
+        },
+        "model-fixture-b": { input_tokens: 40, cached_input_tokens: 10, output_tokens: 10, total_tokens: 50 },
+      },
+      coverage: { matched_tasks: 2, readable_summaries: 2, missing_summaries: 0 },
+    });
+    expect(baseline.estimated_cost).toBeCloseTo(0.00046, 12);
+    expect(baseline.rework_top?.map(({ task_id, score }) => [task_id, score])).toEqual([
+      ["priced-one", 7],
+      ["priced-two", 0],
+    ]);
+    expect(baseline.warnings.join(" ")).toMatch(/shared session/i);
+
+    const originalPriceArchive = f.read(f.archivePath("priced-two"));
+    f.put("shared-root", "model-fixture-a", tokens(101, 20, 0, 30, 0));
+    f.archive("priced-two");
+    const conflict = await compare("7");
+    expect(conflict).toMatchObject({
+      usage: null,
+      average_usage: null,
+      by_model: null,
+      by_role: null,
+      by_stage: null,
+      role_shares: null,
+      stage_shares: null,
+      estimated_cost: null,
+      coverage: { readable_summaries: 2, damaged_summaries: 0 },
+    });
+    expect(conflict.warnings.join(" ")).toMatch(/conflicting measurements/i);
+    writeFixtureFile(f.archivePath("priced-two"), originalPriceArchive);
+
+    // An unreadable ledger date falls back to a valid creation time in the summary.
+    f.created("priced-two", "invalid ledger date with valid summary date");
+    for (const [id, created] of [
+      ["on-seven-day-boundary", new Date(clock - 7 * day).toISOString()],
+      ["before-seven-day-boundary", new Date(clock - 7 * day - 1).toISOString()],
+      ["before-thirty-days", new Date(clock - 30 * day - 1).toISOString()],
+      ["before-ninety-days", new Date(clock - 90 * day - 1).toISOString()],
+      ["unknown-date", "invalid creation time"],
+    ]) {
+      f.open(id);
+      f.created(id, created);
+    }
+    for (const [window, matched] of [
+      [undefined, 4],
+      ["7", 3],
+      ["30", 4],
+      ["90", 5],
+      ["all", 7],
+      ["11", 4],
+    ] as const) {
+      const result = await compare(window);
+      expect(result.coverage).toMatchObject({
+        matched_tasks: matched,
+        readable_summaries: 2,
+        missing_summaries: matched - 2,
+        unknown_creation_time: window === "all" ? 0 : 1,
+      });
+      expect(result.estimated_cost).toBeNull();
+    }
+    for (const raw of [
+      "0",
+      "-1",
+      "1.5",
+      "fixture-invalid-cost-marker",
+      "100100000",
+      "99999999999999999999",
+    ]) {
+      const bad = await f.exchange(server, instanceCost + "?days=" + encodeURIComponent(raw));
+      expect(bad.status).toBe(400);
+      noMarkers(bad.body, ["fixture-invalid-cost-marker"]);
+    }
+  } finally {
+    now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
+
+test("M3 C02 task cost preserves coverage, unknown estimates, labels and the existing request boundary", async () => {
+  const f = fixture();
+  const now = spyOn(Date, "now").mockReturnValue(clock);
+  try {
+    shared(f);
+    f.created("priced-one", new Date(clock - 100 * day).toISOString());
+    f.open("missing");
+    f.open("damaged");
+    writeFixtureFile(f.archivePath("damaged"), "{ invalid archive");
+    f.open("partial", "partial");
+    f.put("partial", "model-fixture-a", rootTokens, { malformed: true });
+    f.archive("partial");
+    f.open("no-usage", "no-usage");
+    f.put("no-usage", "model-fixture-a", null);
+    f.archive("no-usage");
+    f.open("no-rollout");
+    f.archive("no-rollout");
+    f.open("unpriced", "unpriced");
+    const label = '{"contact_email":"fixture-cost-label"}';
+    f.put("unpriced", label, rootTokens);
+    f.archive("unpriced");
+    taskWithSession(f.bravo.ledger!, "outside-instance");
+
+    const protectedFiles = [
+      f.alpha.dbPath,
+      f.alpha.dbPath + "-wal",
+      f.bravo.dbPath,
+      f.bravo.dbPath + "-wal",
+      f.config,
+      join(f.alpha.path, ".workbench/workbench.yaml"),
+      f.registryPath,
+      ...[
+        "priced-one",
+        "priced-two",
+        "damaged",
+        "partial",
+        "missing",
+        "unpriced",
+        "no-usage",
+        "no-rollout",
+      ].map(f.archivePath),
+    ];
+    const snapshots = protectedFiles.map((path) => (existsSync(path) ? readFileSync(path) : null));
+    const server = f.start();
+    const read = async (id: string) => {
+      const http = await f.json<Report>(server, taskCost(id));
+      expect(http).toEqual(publicCost(f.cli(id)));
+      expect(http.since_at).toBeNull();
+      expect(http.coverage.matched_tasks).toBe(1);
+      return http;
+    };
+    expect(
+      (await f.json<Report>(server, instanceCost)).rework_top?.some(
+        ({ task_id }) => task_id === "priced-one",
+      ),
+    ).toBe(false);
+    const full = await read("priced-one");
+    expect(full).toMatchObject({
+      shared_session: true,
+      overlapping_tasks: ["priced-two"],
+      by_model: { "model-fixture-a": { total_tokens: 130 }, "model-fixture-b": { total_tokens: 50 } },
+      usage: { total_tokens: 180 },
+      rework: {
+        review_records: 2,
+        review_rounds: 1,
+        review_blocked: 1,
+        review_incomplete: 1,
+        verify_failures: 1,
+        test_failures: 1,
+        lint_failures: 1,
+        build_failures: 1,
+        spec_amendments: 1,
+      },
+    });
+    expect(full.estimated_cost).toBeCloseTo(0.00046, 12);
+    const cases = [
+      ["missing", { missing_summaries: 1, readable_summaries: 0 }, /no audit summary/i, undefined],
+      ["damaged", { damaged_summaries: 1, missing_summaries: 0 }, /damaged or unreadable/i, undefined],
+      ["partial", { partial_summaries: 1, readable_summaries: 1 }, /coverage is incomplete/i, 130],
+      [
+        "no-usage",
+        { readable_summaries: 1, no_rollout_summaries: 0 },
+        /complete estimate is unavailable/i,
+        null,
+      ],
+      ["no-rollout", { no_rollout_summaries: 1, readable_summaries: 1 }, /coverage is incomplete/i, null],
+      ["unpriced", { readable_summaries: 1 }, /complete estimate is unavailable/i, 130],
+    ] as const;
+    for (const [id, coverage, warning, total] of cases) {
+      const report = await read(id);
+      expect(report.coverage, id).toMatchObject(coverage);
+      expect(report.estimated_cost, id).toBeNull();
+      expect(report.usage?.total_tokens, id).toBe(total);
+      expect(report.warnings.join(" "), id).toMatch(warning);
+    }
+    const unpriced = await read("unpriced");
+    expect(Object.keys(f.cli("unpriced").by_model ?? {})).toContain(label);
+    noMarkers(JSON.stringify(unpriced), ["fixture-cost-label"]);
+    expect(Object.keys(unpriced.by_model ?? {})).toContain('{"contact_email":"***"}');
+
+    for (const path of [instanceCost, taskCost("priced-one")]) {
+      expect((await f.exchange(server, path, { method: "POST" })).status).toBe(405);
+      expect((await f.exchange(server, path, { origin: "https://outside.invalid" })).status).toBe(403);
+    }
+    for (const path of [
+      taskCost("outside-instance"),
+      taskCost("unknown"),
+      instancePath("unknown") + "/cost",
+    ]) {
+      expect((await f.exchange(server, path)).status).toBe(404);
+    }
+
+    await f.json(server, instanceCost + "?days=all");
+    for (const [index, path] of protectedFiles.entries()) {
+      expect(existsSync(path) ? readFileSync(path) : null).toEqual(snapshots[index]);
+    }
+    expect(existsSync(f.calls)).toBe(false);
+
+    f.put("missing", "model-fixture-a", rootTokens);
+    f.archive("missing", "--session", "missing");
+    const recovered = await read("missing");
+    expect(recovered.coverage).toMatchObject({ missing_summaries: 0, readable_summaries: 1 });
+    expect(recovered.usage?.total_tokens).toBe(130);
+    expect(recovered.estimated_cost).toBeCloseTo(0.0003, 12);
+  } finally {
+    now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
