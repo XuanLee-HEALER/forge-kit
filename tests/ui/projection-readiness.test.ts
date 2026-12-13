@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { prune } from "../../src/ledger/archive";
@@ -8,10 +7,11 @@ import { checkReadiness } from "../../src/ledger/readiness";
 import { recordReview } from "../../src/ledger/review-record";
 import { resolveInstance } from "../../src/workbench/instance";
 import { verificationPolicy } from "../../src/workbench/workflow-config";
-import type { Instance, Overview, TaskDetail } from "../../ui/src/contracts";
+import type { Instance, Overview, StageId, TaskDetail } from "../../ui/src/contracts";
 import { developerGit } from "../helpers/git-tool";
 import { isolateHome } from "../helpers/hermetic";
 import { fixtureTime, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
+import { activeDetail, expectStageContract, installProjectionSkills } from "./projection-fixture";
 import { seedApproval } from "./sse-fixture";
 
 isolateHome();
@@ -106,6 +106,9 @@ test("H05 projects the true attention queue, instance health, activity, retained
       ["spec_drift", `${taskId}:${frozen.freeze_seq}`, taskId, "DRIFTED"],
     ]);
     const detail = await f.json<TaskDetail>(server, taskPath("alpha", taskId));
+    expectStageContract(detail.stages);
+    for (const row of cockpit.active_tasks) expectStageContract(row.stages);
+    expect(cockpit.active_tasks.find(({ task_id }) => task_id === taskId)?.stages).toEqual(detail.stages);
     expect(detail.spec).toMatchObject(ledger.getSpecState(taskId));
     expect(detail.readiness.attachments).toEqual([]);
     expect(detail.readiness.missing).toEqual(expect.arrayContaining([expect.stringMatching(/no attached/i)]));
@@ -126,28 +129,13 @@ test("H05 projects the true attention queue, instance health, activity, retained
   }
 });
 
-test("H05 binds live gates to every repository, branch, SHA, and freeze and never executes Git filters", async () => {
+test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze and never executes Git filters", async () => {
   const f = httpFixture();
   try {
     const a = f.workspace("alpha");
     const ledger = a.ledger!;
     const taskId = "multi-repo-task";
-    const core = join(import.meta.dir, "../../core/.agents/skills");
-    const managedFiles: Record<string, string> = {};
-    for (const entry of readdirSync(core, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const path = join(".agents/skills", entry.name, "SKILL.md");
-      const bytes = readFileSync(join(core, entry.name, "SKILL.md"));
-      writeFixtureFile(join(a.path, path), bytes);
-      managedFiles[path] = createHash("sha256").update(bytes).digest("hex");
-    }
-    writeFixtureFile(
-      join(a.path, ".workbench/kit-lock.json"),
-      JSON.stringify({
-        kit_version: "0.10.1-fixture",
-        managed_files: managedFiles,
-      }),
-    );
+    installProjectionSkills(a.path);
 
     const checkScript = join(a.path, ".workbench/fixture-check");
     writeFixtureFile(checkScript, `#!/bin/sh\nprintf action >> "${f.calls}"\nexit 42\n`);
@@ -261,8 +249,10 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
     f.registry();
     const server = f.start();
     const url = taskPath("alpha", taskId);
-    const stage = (detail: TaskDetail, id: string) => detail.stages.find((entry) => entry.id === id)!;
-    expect(stage(await f.json<TaskDetail>(server, url), "spec").state).toBe("unfrozen");
+    const stage = (detail: TaskDetail, id: StageId) => detail.stages.find((entry) => entry.id === id)!;
+    const unfrozen = await f.json<TaskDetail>(server, url);
+    expectStageContract(unfrozen.stages);
+    expect(stage(unfrozen, "spec").state).toBe("unfrozen");
 
     const previous = freeze();
     verify(alternate, previous, "pass");
@@ -286,10 +276,9 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
     ship(app);
     verify(alternate, current, "pass", alternate.base);
     verify(api, current, "fail");
-    const detail = await f.json<TaskDetail>(server, url);
+    const detail = await activeDetail(f, server, "alpha", taskId);
     expect(detail.stages.map(({ id, state }) => [id, state])).toEqual([
       ["spec", "pass"],
-      ["impl", "in_progress"],
       ["review", "insufficient"],
       ["verify", "fail"],
       ["ship", "insufficient"],
@@ -299,6 +288,19 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
       "app/contract.test",
     ]);
     expect(detail.spec).toMatchObject({ state: "FROZEN", freeze_seq: current, drift_detected: false });
+    for (const gate of detail.stages) {
+      expect(gate.attachments).toHaveLength(mounts.length);
+      for (const mount of mounts) {
+        expect(gate.attachments).toContainEqual({
+          repo: mount.repo,
+          branch: mount.branch,
+          head_sha: mount.head,
+          freeze_seq: current,
+          state: expect.any(String),
+          missing: expect.any(Array),
+        });
+      }
+    }
     for (const mount of mounts) {
       const actual = detail.readiness.attachments.find(
         ({ repo, branch }) => repo === mount.repo && branch === mount.branch,
@@ -321,6 +323,7 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
         branch: mount.branch,
         head_sha: mount.head,
         freeze_seq: current,
+        reason: null,
         result: { ...expected, required_review_roles: expected.required_review_roles ?? null },
       });
     }
@@ -364,7 +367,15 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
         expect.objectContaining({ repo: "app", branch: "feature", freeze_seq: current, status: "pass" }),
       ]),
     );
+    expect(stage(detail, "verify").attachments.find(({ repo }) => repo === "api")).toMatchObject({
+      state: "fail",
+    });
     expect(detail.readiness.state).toBe("fail");
+    for (const { repo, branch, result } of detail.readiness.attachments) {
+      for (const gap of result!.missing) {
+        expect(detail.readiness.missing).toContain(`${repo}:${branch} · ${gap}`);
+      }
+    }
     expect(ledger.verify(taskId).ok).toBe(true);
     expect(existsSync(f.calls)).toBe(false);
 
@@ -375,6 +386,7 @@ test("H05 binds live gates to every repository, branch, SHA, and freeze and neve
     const config = readFileSync(join(app.dir, ".git/config"));
     const index = readFileSync(join(app.dir, ".git/index"));
     const denied = await f.json<TaskDetail>(server, url);
+    expectStageContract(denied.stages);
     expect(denied.readiness.attachments.find(({ repo }) => repo === "app")).toMatchObject({
       state: "insufficient",
       result: null,
