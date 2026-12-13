@@ -123,7 +123,7 @@ export function browserFixture(dist: string, { localGit = false } = {}) {
     parent: mainSession,
     role: "explorer",
   });
-  f.rollout("alpha-outside", [message(2, "assistant", "Outside task fixture")]);
+  const outside = f.rollout("alpha-outside", [message(2, "assistant", "Outside task fixture")]);
   f.rollout("bravo-main", [message(2, "assistant", "Bravo transcript fixture"), usage(3, 0, 0)]);
   f.summary(alpha.path, archiveTask, {
     schema_version: 1,
@@ -206,6 +206,7 @@ export function browserFixture(dist: string, { localGit = false } = {}) {
     stop,
     origin,
     child,
+    outside,
     removed,
     alpha,
     bravo,

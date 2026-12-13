@@ -1,0 +1,70 @@
+.session-workspace,
+.file-browser .file-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+  gap: .85rem;
+  align-items: start;
+}
+
+.session-sidebar,
+.session-detail,
+.file-browser,
+.event-browser,
+.git-viewer {
+  min-width: 0;
+}
+
+.session-sidebar,
+.file-browser .file-columns nav {
+  max-height: 65dvh;
+  overflow: auto;
+}
+
+.session-sidebar {
+  border-radius: 13px;
+}
+
+.session-inspector,
+.file-browser,
+.event-browser,
+.git-viewer {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--paper);
+  padding: clamp(.75rem, 2vw, 1.2rem);
+}
+
+.session-card[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.transcript-session-select code,
+.change-repo > .mono,
+.event-browser .empty,
+.file-browser .empty {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.git-viewer .change-totals {
+  margin: .25rem 0 .65rem;
+}
+
+.diff-preview .diff-scroll {
+  max-height: 68dvh;
+}
+
+@media (max-width: 760px) {
+  .session-workspace,
+  .file-browser .file-columns,
+  .git-viewer .change-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .session-sidebar,
+  .file-browser .file-columns nav,
+  .git-viewer .change-sidebar nav {
+    max-height: 12rem;
+  }
+}

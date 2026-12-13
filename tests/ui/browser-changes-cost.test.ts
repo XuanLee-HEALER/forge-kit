@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { renameSync } from "node:fs";
+import { appendFileSync, renameSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import type { Browser, Locator, Page, Request } from "playwright-core";
 import { join } from "node:path";
 import { archiveTask, childSession, primaryTask } from "./browser-content";
@@ -20,7 +21,9 @@ import {
   sameFile,
   taskApi,
 } from "./browser-changes-cost-fixture";
+import { settleFrames, snapshotProxy } from "./browser-snapshot-fixture";
 import { writeFixtureFile } from "./http-fixture";
+import { encodeRecord, turn } from "./session-fixture";
 
 const build = browserBuild();
 let browser: Browser;
@@ -65,25 +68,60 @@ async function withPage(
   check: (scope: {
     page: Page;
     fixture: ReturnType<typeof browserFixture>;
+    proxy: ReturnType<typeof snapshotProxy>;
     traffic: ReturnType<typeof observeBrowser>;
     data: Awaited<ReturnType<typeof installM3Data>>;
   }) => Promise<void>,
 ) {
   const fixture = browserFixture(build.dist);
+  const proxy = snapshotProxy(fixture.origin);
   const context = await browser.newContext({ viewport: { width: 1360, height: 820 }, colorScheme: theme });
   try {
     await fixture.start();
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     await page.addInitScript(() => {
-      const frames: { topic: string; data: Record<string, unknown> }[] = [];
+      const frames: {
+        topic: string;
+        data: Record<string, unknown>;
+        source: number;
+        path: string;
+        at: number;
+      }[] = [];
       Object.assign(globalThis, { m3TestFrames: frames });
+      let connection = 0;
       globalThis.EventSource = class extends EventSource {
         constructor(url: string | URL, options?: EventSourceInit) {
           super(url, options);
-          for (const topic of ["ledger.milestone", "instance.health"]) {
+          const source = ++connection;
+          const address = new URL(url, location.href);
+          const record = (topic: string, data: Record<string, unknown> = {}) =>
+            frames.push({
+              topic,
+              data,
+              source,
+              path: address.pathname + address.search,
+              at: performance.now(),
+            });
+          record("create");
+          this.addEventListener("open", () => record("open"));
+          this.addEventListener("error", () => record("error"));
+          const close = this.close.bind(this);
+          this.close = () => {
+            record("close");
+            close();
+          };
+          for (const topic of [
+            "ledger.milestone",
+            "instance.health",
+            "session.activity",
+            "snapshot.required",
+          ]) {
             this.addEventListener(topic, (event) => {
-              frames.push({ topic, data: JSON.parse((event as MessageEvent).data) });
+              const { instance_id, task_id, session_id, seq, available, reason } = JSON.parse(
+                (event as MessageEvent).data,
+              );
+              record(topic, { instance_id, task_id, session_id, seq, available, reason });
             });
           }
         }
@@ -98,8 +136,8 @@ async function withPage(
       );
     });
     const traffic = observeBrowser(page);
-    const data = await installM3Data(page, fixture.origin);
-    await check({ page, fixture, traffic, data });
+    const data = await installM3Data(page, proxy.origin);
+    await check({ page, fixture: { ...fixture, origin: proxy.origin }, proxy, traffic, data });
     expect(traffic.errors).toEqual([]);
     expect([...traffic.methods]).toEqual(["GET"]);
     console.info(
@@ -116,25 +154,21 @@ async function withPage(
     );
   } finally {
     await context.close();
+    await proxy.close();
     await fixture.close();
   }
 }
 
-async function openDrawer(page: Page, name: string) {
-  await button(page.locator(".task-heading"), name).click();
-  const dialog = page.getByRole("dialog", { name });
-  await show(dialog);
-  return dialog;
+async function activate(page: Page, name: string) {
+  await page.getByRole("tab", { name, ...exact }).click();
+  const panel = page.getByRole("tabpanel", { name, ...exact });
+  await show(panel);
+  return panel;
 }
 
-async function closeDrawer(dialog: Locator) {
-  await button(dialog, "关闭抽屉").click();
-  await dialog.waitFor({ state: "detached" });
-}
-
-async function selectFile(dialog: Locator, path: string) {
-  await leaf(dialog, path).click();
-  expect(await leaf(dialog, path).getAttribute("aria-pressed")).toBe("true");
+async function selectFile(panel: Locator, path: string) {
+  await leaf(panel, path).click();
+  expect(await leaf(panel, path).getAttribute("aria-pressed")).toBe("true");
 }
 
 async function literalAndInert(page: Page, at: Locator, text: string) {
@@ -167,7 +201,9 @@ for (const theme of ["light", "dark"] as const) {
         .click();
       await page.waitForURL(`${fixture.origin}${taskHref("alpha")}`);
       await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
-      await show(title(page, "变更文件"));
+      await show(title(page, primaryTask));
+      expect([listCount(traffic), diffCount(traffic)]).toEqual([0, 0]);
+      const changePanel = await activate(page, "变更");
       const summaryTree = tree(page);
       await show(button(summaryTree, "./"));
       expect(await button(summaryTree, "./").getAttribute("aria-expanded")).toBe("true");
@@ -193,7 +229,7 @@ for (const theme of ["light", "dark"] as const) {
         path: sameFile,
       });
       expect((await request.response())?.status()).toBe(200);
-      const dialog = page.getByRole("dialog", { name: "代码差异" });
+      const dialog = changePanel;
       const unified = patch(dialog).locator('[data-view="unified"]');
       await show(unified);
       expect(await button(dialog, "Unified").getAttribute("aria-pressed")).toBe("true");
@@ -237,7 +273,6 @@ for (const theme of ["light", "dark"] as const) {
 
       const filter = dialog.getByRole("group", { name: "变更文件筛选" });
       await button(filter, "锁定测试").click();
-      await button(tree(dialog), "z-suite").click();
       await show(leaf(dialog, lockedFile));
       expect(await leaf(dialog, sameFile).count()).toBe(0);
       await dialog.getByRole("searchbox", { name: "搜索文件" }).fill("old-test.ts");
@@ -254,18 +289,18 @@ for (const theme of ["light", "dark"] as const) {
       await show(dialog.getByText("补丁超过显示上限，正文已省略。", exact));
       await show(dialog.getByText("Fixture patch limit reached.", exact));
       expect(await patch(dialog).count()).toBe(0);
-      await closeDrawer(dialog);
+      await activate(page, "门禁与进展");
       expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 3, 0]);
       console.info(`M3 diff colors ${theme} ${JSON.stringify(unifiedStyle)}`);
     });
   }, 25_000);
 }
 
-async function emptySelection(dialog: Locator) {
-  await show(dialog.getByText("选择一个文件查看代码差异。", exact));
-  expect(await leaf(dialog, sameFile).getAttribute("aria-pressed")).toBe("false");
-  expect(await patch(dialog).count()).toBe(0);
-  expect(await tree(dialog).locator('[aria-pressed="true"]').count()).toBe(0);
+async function emptySelection(panel: Locator) {
+  await show(panel.getByText("选择一个文件查看代码差异。", exact));
+  expect(await leaf(panel, sameFile).getAttribute("aria-pressed")).toBe("false");
+  expect(await patch(panel).count()).toBe(0);
+  expect(await tree(panel).locator('[aria-pressed="true"]').count()).toBe(0);
 }
 
 /** Wait until Chrome has consumed the finalized request or reported that it aborted. */
@@ -302,12 +337,14 @@ async function waitFrame(page: Page, topic: string, match: Record<string, unknow
   }
 }
 
-test("M3 B02 built comparison scopes, superseded responses, real SSE and manual recovery", async () => {
-  await withPage("light", "B02", async ({ page, fixture, traffic, data }) => {
+test("T06 M3 B02 built comparison scopes, superseded responses, real SSE and manual recovery", async () => {
+  await withPage("light", "B02", async ({ page, fixture, proxy, traffic, data }) => {
     data.working = false;
     await page.goto(fixture.origin + taskHref("alpha"));
-    await show(leaf(page, sameFile));
-    const dialog = await openDrawer(page, "代码差异");
+    await show(title(page, primaryTask));
+    expect([listCount(traffic), diffCount(traffic)]).toEqual([0, 0]);
+    const dialog = await activate(page, "变更");
+    await show(leaf(dialog, sameFile));
     await emptySelection(dialog);
     expect([listCount(traffic), diffCount(traffic)]).toEqual([1, 0]);
     const repo = dialog.getByRole("combobox", { name: "仓库" });
@@ -346,7 +383,14 @@ test("M3 B02 built comparison scopes, superseded responses, real SSE and manual 
     await show(leaf(dialog, "other-only.txt"));
     await getPatch("other range fixture patch");
     data.working = true;
-    await switchScope(() => refresh.click(), { mode: "range", repo: "other" });
+    const refreshDirectory = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === `${taskApi}/changes` && url.searchParams.get("mode") === "range";
+    });
+    const refreshedRange = await requestAfter(page, `${taskApi}/diff`, () => refresh.click());
+    expect((await (await refreshDirectory).response())?.status()).toBe(200);
+    expect((await refreshedRange.response())?.status()).toBe(200);
+    expect(diffCount(traffic)).toBe(++reads);
     expect(await working.isEnabled()).toBe(true);
     await switchScope(() => working.click(), { mode: "working", repo: "other" });
     await show(leaf(dialog, "work-first.txt"));
@@ -354,6 +398,25 @@ test("M3 B02 built comparison scopes, superseded responses, real SSE and manual 
 
     const oldDiff = deferredResponse();
     data.delayedDiff = oldDiff;
+    await page.evaluate(() => {
+      const present = () => {
+        const text = document.querySelector('[role="region"][aria-label="文件补丁"]')?.textContent ?? "";
+        const repo = document.querySelector<HTMLSelectElement>('select[aria-label="仓库"]')?.value;
+        return text.includes("obsolete patch text") || (repo === "." && text.includes("working first patch"));
+      };
+      const seen: boolean[] = [];
+      Reflect.set(window, "stalePatchSamples", seen);
+      new MutationObserver(() => seen.push(present())).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      const sample = () => {
+        seen.push(present());
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
     const obsoleteDiffRequest = await requestAfter(page, `${taskApi}/diff`, () =>
       selectFile(dialog, "work-first.txt"),
     );
@@ -369,6 +432,8 @@ test("M3 B02 built comparison scopes, superseded responses, real SSE and manual 
     const obsoleteDiffStatus = await observeSuperseded(obsoleteDiffRequest);
     await show(patch(dialog).getByText(`. range ${marker} patch`));
     expect(await dialog.getByText("obsolete patch text", exact).count()).toBe(0);
+    await settleFrames(page);
+    expect(await page.evaluate(() => Reflect.get(window, "stalePatchSamples"))).not.toContain(true);
 
     const oldList = deferredResponse();
     data.delayedList = oldList;
@@ -388,27 +453,54 @@ test("M3 B02 built comparison scopes, superseded responses, real SSE and manual 
     await getPatch("working first patch");
 
     const waiting = dialog.getByText("变更数据待刷新", exact);
-    const beforeMilestone = [listCount(traffic), diffCount(traffic)];
+    const counts = () => ({ changes: listCount(traffic), diff: diffCount(traffic) });
+    type Counts = ReturnType<typeof counts>;
+    const recorded: Record<string, { before: Counts; after: Counts }> = {};
+    const verifyUnchanged = async (label: string, before: Counts) => {
+      await settleFrames(page);
+      const after = counts();
+      recorded[label] = { before, after };
+      expect(after, label).toEqual(before);
+    };
+    const beforeMilestone = counts();
     const event = fixture.alpha.ledger!.recordDecision({
       task_id: primaryTask,
       key: "browser-m3-live",
       summary: "Chrome fixture commit",
     });
-    // Flush the disposable database so the service's filesystem watcher sees the committed event.
     fixture.alpha.ledger!.db.exec("PRAGMA wal_checkpoint(FULL)");
     await waitFrame(page, "ledger.milestone", { task_id: primaryTask, seq: event.seq });
     await show(waiting);
-    expect([listCount(traffic), diffCount(traffic)]).toEqual(beforeMilestone);
     await show(patch(dialog).getByText("working first patch"));
+    await verifyUnchanged("ledger.milestone", beforeMilestone);
 
+    // A successful directory refresh acknowledges the notice and refreshes the selected patch.
+    const refreshPatch = async (generation: string) => {
+      const dir = requestAfter(page, `${taskApi}/changes`, () => refresh.click());
+      const diff = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === `${taskApi}/diff` && url.searchParams.get("path") === sameFile;
+      });
+      expect((await (await dir).response())?.status()).toBe(200);
+      expect((await (await diff).response())?.status()).toBe(200);
+      await show(leaf(dialog, `work-${generation}.txt`));
+      await show(patch(dialog).getByText(`working ${generation} patch`));
+      await waiting.waitFor({ state: "hidden" });
+      expect(diffCount(traffic)).toBe(++reads);
+    };
     data.generation = "updated";
-    await switchScope(() => refresh.click(), { mode: "working", repo: "." });
-    await show(leaf(dialog, "work-updated.txt"));
+    await refreshPatch(data.generation);
     expect(await leaf(dialog, "work-first.txt").count()).toBe(0);
-    expect(await waiting.count()).toBe(0);
-    await getPatch("working updated patch");
 
-    const beforeHealth = [listCount(traffic), diffCount(traffic)];
+    const beforeActivity = counts();
+    appendFileSync(fixture.child, encodeRecord(turn(90, "live-fixture", "task_started")));
+    await waitFrame(page, "session.activity", { task_id: primaryTask, session_id: childSession });
+    await show(waiting);
+    await show(patch(dialog).getByText("working updated patch"));
+    await verifyUnchanged("session.activity", beforeActivity);
+    await refreshPatch(data.generation);
+
+    const beforeHealth = counts();
     const database = fixture.alpha.dbPath;
     fixture.alpha.ledger!.db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
     renameSync(database, `${database}.m3-backup`);
@@ -416,27 +508,74 @@ test("M3 B02 built comparison scopes, superseded responses, real SSE and manual 
     try {
       await waitFrame(page, "instance.health", { available: false });
       await show(waiting);
-      expect([listCount(traffic), diffCount(traffic)]).toEqual(beforeHealth);
+      await verifyUnchanged("instance.health unavailable", beforeHealth);
     } finally {
       renameSync(`${database}.m3-backup`, database);
     }
     await waitFrame(page, "instance.health", { available: true });
-    expect([listCount(traffic), diffCount(traffic)]).toEqual(beforeHealth);
+    await verifyUnchanged("instance.health recovered", beforeHealth);
+    await show(patch(dialog).getByText("working updated patch"));
+
+    const beforeReconnect = counts();
+    const detail = page.waitForResponse((response) => new URL(response.url()).pathname === taskApi);
+    proxy.disconnect();
+    await page.waitForFunction(() =>
+      (Reflect.get(window, "m3TestFrames") as { topic: string }[]).some(({ topic }) => topic === "error"),
+    );
+    await page.waitForFunction(() => {
+      const frames = Reflect.get(window, "m3TestFrames") as { topic: string }[];
+      const error = frames.findLastIndex(({ topic }) => topic === "error");
+      return error >= 0 && frames.slice(error + 1).some(({ topic }) => topic === "open");
+    });
+    const reconciled = await detail;
+    expect(reconciled.status()).toBe(200);
+    expect(await reconciled.finished()).toBeNull();
     await show(waiting);
+    await show(patch(dialog).getByText("working updated patch"));
+    await verifyUnchanged("reconnect", beforeReconnect);
+    data.generation = "recovered";
+    await refreshPatch(data.generation);
 
     data.failDiff = true;
-    const failed = await requestAfter(page, `${taskApi}/diff`, () => selectFile(dialog, "work-updated.txt"));
+    const failed = await requestAfter(page, `${taskApi}/diff`, () =>
+      selectFile(dialog, "work-recovered.txt"),
+    );
     expect((await failed.response())?.status()).toBe(503);
     expect(diffCount(traffic)).toBe(++reads);
     const error = dialog.getByRole("alert");
     await show(error.getByText("Fixture diff unavailable", exact));
     const retry = await requestAfter(page, `${taskApi}/diff`, () => button(error, "重试").click());
     expect((await retry.response())?.status()).toBe(200);
-    await show(patch(dialog).getByText("working updated patch"));
+    await show(patch(dialog).getByText("working recovered patch"));
     expect(diffCount(traffic)).toBe(++reads);
-    console.info(
-      `M3 real SSE ledger.milestone seq=${event.seq}, instance.health false/true, no Git requests at either event`,
-    );
+    data.unavailableDiff = true;
+    await selectFile(dialog, sameFile);
+    await show(dialog.getByText("Fixture comparison unavailable.", exact));
+    expect(await patch(dialog).count()).toBe(0);
+    console.info(`T06 Chrome SSE seq=${event.seq} Git request counts ${JSON.stringify(recorded)}`);
+    const evidenceDir = process.env.FORGE_BROWSER_SNAPSHOT_EVIDENCE;
+    if (evidenceDir) {
+      await mkdir(evidenceDir, { recursive: true });
+      const frames = await page.evaluate(() => Reflect.get(window, "m3TestFrames"));
+      const requests = traffic.paths
+        .filter(({ pathname }) => pathname.startsWith("/api/"))
+        .map(({ pathname, search }) => ({ method: "GET", path: pathname + search }));
+      await Bun.write(
+        join(evidenceDir, "chrome-T06-git.json"),
+        JSON.stringify(
+          {
+            chrome: browser.version(),
+            requests,
+            responses: traffic.responses,
+            upstream: proxy.exchanges,
+            frames,
+            git: recorded,
+          },
+          null,
+          2,
+        ),
+      );
+    }
   });
 }, 30_000);
 
@@ -475,7 +614,7 @@ async function checkBuckets(at: Locator | Page, roleShare: string | null, totals
   expect(await bucket(at, "按角色", "unknown").getByRole("progressbar").count()).toBe(0);
 }
 
-test("M3 B03 built cost navigation, concrete windows, lazy drawers and existing task deep links", async () => {
+test("M3 B03 built cost navigation, concrete windows, lazy panels and existing task deep links", async () => {
   await withPage("light", "B03", async ({ page, fixture, traffic }) => {
     const url = fixture.origin + costHref;
     await page.goto(`${fixture.origin}/w/alpha`);
@@ -541,15 +680,17 @@ test("M3 B03 built cost navigation, concrete windows, lazy drawers and existing 
     const taskCost = `${taskApi}/cost`;
     const archiveCost = `${instanceApi}/tasks/${archiveTask}/cost`;
     expect([count(traffic, taskCost), count(traffic, archiveCost)]).toEqual([0, 0]);
-    const taskDrawer = await openDrawer(page, "成本与返工");
-    await metrics(taskDrawer, ["1,000", "25%", "$0.0123", "1 / 1"]);
-    await checkBuckets(taskDrawer, "0.5", ["500", "1,000", "1,000"]);
+    const taskPanel = await activate(page, "成本");
+    await metrics(taskPanel, ["1,000", "25%", "$0.0123", "1 / 1"]);
+    await checkBuckets(taskPanel, "0.5", ["500", "1,000", "1,000"]);
     expect(count(traffic, taskCost)).toBe(1);
-    await show(taskDrawer.getByText("此任务与其他任务共享会话。", exact));
-    expect(await taskDrawer.getByRole("link", { name: archiveTask, ...exact }).getAttribute("href")).toBe(
+    await show(taskPanel.getByText("此任务与其他任务共享会话。", exact));
+    expect(await taskPanel.getByRole("link", { name: archiveTask, ...exact }).getAttribute("href")).toBe(
       taskHref("alpha", archiveTask),
     );
-    expect(await taskDrawer.getByLabel("返工明细").locator("dd").allTextContents()).toEqual([
+    expect(await taskPanel.getByLabel("返工明细").locator("dd").allTextContents()).toEqual([
+      "11",
+      "3",
       "1",
       "2",
       "3",
@@ -558,8 +699,9 @@ test("M3 B03 built cost navigation, concrete windows, lazy drawers and existing 
       "6",
       "7",
     ]);
-    expect(await taskDrawer.getByText("完整估价不可用", exact).count()).toBe(0);
-    await closeDrawer(taskDrawer);
+    expect(await taskPanel.getByText("完整估价不可用", exact).count()).toBe(0);
+    await page.goBack();
+    await page.waitForURL(fixture.origin + taskHref("alpha"));
     await page.goBack();
     await page.waitForURL(url);
     await metrics(page, ["2,000", "50%", "$0.0456", "2 / 3"]);
@@ -568,28 +710,52 @@ test("M3 B03 built cost navigation, concrete windows, lazy drawers and existing 
     await page.waitForURL(fixture.origin + taskHref("alpha", archiveTask));
     await show(title(page, archiveTask));
     expect(count(traffic, archiveCost)).toBe(0);
-    const archiveDrawer = await openDrawer(page, "成本与返工");
-    await metrics(archiveDrawer, ["2,000", "50%", "—", "3 / 5"]);
-    await checkBuckets(archiveDrawer, "0.25", ["500", "2,000", "2,000"]);
-    await show(archiveDrawer.getByText("完整估价不可用", exact));
-    await show(archiveDrawer.getByText(missingPrice, exact));
+    const archivePanel = await activate(page, "成本");
+    await metrics(archivePanel, ["2,000", "50%", "—", "3 / 5"]);
+    await checkBuckets(archivePanel, "0.25", ["500", "2,000", "2,000"]);
+    await show(archivePanel.getByText("完整估价不可用", exact));
+    await show(archivePanel.getByText(missingPrice, exact));
+    const archiveRework = archivePanel.getByLabel("返工明细");
+    expect(await archiveRework.locator("dt").allTextContents()).toEqual([
+      "评审记录数",
+      "评审轮数",
+      "评审受阻",
+      "评审未完成",
+      "验证失败",
+      "测试失败",
+      "Lint 失败",
+      "构建失败",
+      "规格修订",
+    ]);
+    expect(await archiveRework.locator("dd").allTextContents()).toEqual([
+      "—",
+      "—",
+      "0",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+    ]);
     expect(count(traffic, archiveCost)).toBe(1);
-    await closeDrawer(archiveDrawer);
+    await page.goBack();
+    await page.waitForURL(fixture.origin + taskHref("alpha", archiveTask));
     await page.goBack();
     await page.waitForURL(url);
     await show(title(page, "成本与返工"));
 
     await page.goto(fixture.origin + taskHref("alpha"));
     await page.reload();
+    await activate(page, "会话");
     await show(title(page, "会话树"));
     expect(await page.getByRole("dialog").count()).toBe(0);
     const session = page.locator(".session-card").filter({ has: page.getByText(childSession, exact) });
     await session.click();
-    const inspector = page.getByRole("dialog", { name: "会话检查" });
+    const inspector = page.getByRole("tabpanel", { name: "会话", ...exact });
     await show(inspector.getByText("Child question fixture", exact));
-    expect(await inspector.getByRole("combobox", { name: "会话" }).inputValue()).toBe(childSession);
-    await closeDrawer(inspector);
-    const artifacts = await openDrawer(page, "规格与运行文件");
+    expect(await inspector.locator(".transcript-session-select code").textContent()).toBe(childSession);
+    const artifacts = await activate(page, "文件与事件");
     const artifactTree = artifacts.getByRole("navigation", { name: "任务文件" });
     await show(button(artifactTree, "specs/"));
     await show(button(artifactTree, "runs/"));
@@ -611,16 +777,31 @@ test("M3 B04 registered task modules use frozen slots, subscriptions and lazy mo
     await page.goto(`${fixture.origin}/browser-changes-cost-registry`);
     await page.addScriptTag({ content: registryScript });
     const registered = await page.evaluate(() => Reflect.get(globalThis, "changeCostRegistry"));
-    const topics = ["ledger.milestone", "instance.health"];
     expect(registered).toEqual([
-      { id: "changed-files", slot: "task-summary", order: 40, defaultOpen: true, lazy: false, topics },
-      { id: "git-diff", slot: "task-dig", order: 40, defaultOpen: false, lazy: true, topics },
-      { id: "cost-analytics", slot: "task-dig", order: 50, defaultOpen: false, lazy: true, topics },
+      {
+        id: "changed-files",
+        slot: "changes",
+        order: 10,
+        defaultOpen: true,
+        lazy: true,
+        topics: ["ledger.milestone", "approval.changed", "instance.health", "session.activity"],
+      },
+      {
+        id: "cost-analytics",
+        slot: "cost",
+        order: 10,
+        defaultOpen: true,
+        lazy: true,
+        topics: ["ledger.milestone", "instance.health"],
+      },
     ]);
 
     await page.goto(fixture.origin + taskHref("alpha"));
-    await show(leaf(page, sameFile));
+    await show(title(page, primaryTask));
     expect(await page.getByRole("dialog").count()).toBe(0);
+    expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([0, 0, 0]);
+    const diff = await activate(page, "变更");
+    await show(leaf(page, sameFile));
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 0, 0]);
     const root = button(tree(page), "./");
     await root.click();
@@ -629,16 +810,17 @@ test("M3 B04 registered task modules use frozen slots, subscriptions and lazy mo
     await root.click();
     await show(leaf(page, sameFile));
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 0, 0]);
-    const diff = await openDrawer(page, "代码差异");
     await emptySelection(diff);
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 0, 0]);
     await selectFile(diff, sameFile);
     await show(patch(diff));
-    await closeDrawer(diff);
+    await activate(page, "门禁与进展");
+    await show(title(page, "门禁矩阵"));
+    await settleFrames(page);
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 1, 0]);
-    const cost = await openDrawer(page, "成本与返工");
+    const cost = await activate(page, "成本");
     await metrics(cost, ["1,000", "25%", "$0.0123", "1 / 1"]);
-    await closeDrawer(cost);
+    await activate(page, "门禁与进展");
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 1, 1]);
   });
 }, 25_000);

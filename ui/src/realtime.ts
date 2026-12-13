@@ -10,6 +10,7 @@ interface LiveState {
   stream: string;
   status: Connection;
   connectionRevision: number;
+  revalidationRevision: number;
   general: Revisions;
   broadcast: Revisions;
   focused: { taskId: string; revisions: Revisions } | null;
@@ -23,6 +24,7 @@ function initialState(binding: string, stream: string): LiveState {
     stream,
     status: "connecting",
     connectionRevision: 0,
+    revalidationRevision: 0,
     general: {},
     broadcast: {},
     focused: null,
@@ -55,14 +57,24 @@ export function useLive(
     source.onopen = () => {
       if (!live) return;
       const connectionRevision = ++sequence.current;
-      setState((current) => ({ ...current, status: "connected", connectionRevision }));
+      setState((current) => ({
+        ...current,
+        status: "connected",
+        connectionRevision,
+        revalidationRevision: connectionRevision,
+      }));
     };
     source.onerror = () => {
       if (!live) return;
       disconnected = true;
       const closed = source.readyState === EventSource.CLOSED;
       if (closed && id) refreshRegistry();
-      setState((current) => ({ ...current, status: closed ? "closed" : "reconnecting" }));
+      const connectionRevision = ++sequence.current;
+      setState((current) => ({
+        ...current,
+        status: closed ? "closed" : "reconnecting",
+        connectionRevision,
+      }));
     };
     source.addEventListener("registry.updated", () => {
       if (live) refreshRegistry();
@@ -114,7 +126,7 @@ export function useLive(
       const focused = requestedTask === current.focused?.taskId ? current.focused?.revisions : undefined;
       const scope = requestedTask === undefined ? current.general : current.broadcast;
       return Math.max(
-        includeConnection ? connectionRevision : 0,
+        includeConnection ? (current.revalidationRevision ?? 0) : 0,
         scope["snapshot.required"] ?? 0,
         focused?.["snapshot.required"] ?? 0,
         ...watched.map((topic) => Math.max(scope[topic] ?? 0, focused?.[topic] ?? 0)),

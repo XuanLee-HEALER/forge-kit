@@ -13,6 +13,7 @@ import {
   settleFrames,
   snapshotProxy,
   traceAt,
+  tracedSnapshotApplication,
 } from "./browser-snapshot-fixture";
 import { fixtureTime, instancePath, taskPath } from "./http-fixture";
 import { seedApproval } from "./sse-fixture";
@@ -70,6 +71,9 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ..
 const show = (page: Page, text: string) => page.getByText(text, exact).first().waitFor({ state: "visible" });
 const visible = (page: Page, marker: string) => heading(page, marker).waitFor({ state: "visible" });
 const link = (page: Page, href: string) => page.locator(`a[href="${href}"]`).first();
+const tab = (page: Page, id: string) => page.locator(`#task-tab-${id}`);
+const panel = (page: Page, id: string) => page.locator(`#task-panel-${id}`);
+
 const scopeFlow = (page: Page, path: string) =>
   page.evaluate((path) => {
     history.pushState(null, "", path);
@@ -110,8 +114,18 @@ async function exercise(label: string, run: (scenario: Scenario) => Promise<void
   const traffic = observeBrowser(page);
   const phases: Record<string, Report> = {};
   try {
+    if (label === "B01" || label === "B02") {
+      const app = await tracedSnapshotApplication();
+      await page.route("**/app.js", (route) => route.fulfill({ body: app, contentType: "text/javascript" }));
+    }
     await fixture.start();
-    await installSnapshotTrace(page, [...Object.values(mark), "更新失败", bindingError, missingTask]);
+    await installSnapshotTrace(page, [
+      ...Object.values(mark),
+      "更新失败",
+      bindingError,
+      missingTask,
+      "Fixture resource denied",
+    ]);
     await run({
       fixture,
       page,
@@ -196,18 +210,44 @@ test("B01 native Chrome keeps same-instance snapshots and task-scoped streams ac
     await visible(page, mark.initialGap);
     await observedSource(page, "close", stream);
     await observedSource(page, "open", streamA);
-    expect(await page.locator(".module-stack h2").allTextContents()).toEqual([
-      "门禁矩阵",
-      "关键里程碑",
-      "会话树",
-      "变更文件",
-    ]);
     expect(await page.locator("dialog").count()).toBe(0);
-    expect(requests(s, detailA + "/cost")).toBe(0);
-    await show(page, mark.session);
+    expect(s.traffic.paths.filter(({ pathname }) => pathname.startsWith(detailA + "/"))).toEqual([]);
+    const traceBeforeTabs = await traceAt(page);
+    const activeSources = (trace: Awaited<ReturnType<typeof traceAt>>) =>
+      trace.sources.filter(({ kind }) => ["create", "open", "close"].includes(kind));
+    const instanceClient = traceBeforeTabs.clients.find(
+      ({ path, state }) => path === overview && state === "ready",
+    )?.id;
+    if (instanceClient === undefined) throw new Error("Overview did not publish a ready instance snapshot");
+    expect(traceBeforeTabs.clients.find(({ path, state }) => path === detailA && state === "ready")?.id).toBe(
+      instanceClient,
+    );
+    const lifecycleBeforeTabs = traceBeforeTabs.clients.filter(({ kind }) => kind !== "publish");
+    await beginFrames(page);
+    for (const [id, marker] of [
+      ["sessions", mark.session],
+      ["changes", "此任务没有仓库挂载。"],
+      ["artifacts", "specs/"],
+      ["cost", "Token 明细"],
+      ["overview", mark.initialGap],
+      ["sessions", mark.session],
+    ]) {
+      await tab(page, id).click();
+      await panel(page, id).waitFor({ state: "visible" });
+      await show(page, marker);
+      expect(await page.getByRole("tabpanel").count()).toBe(1);
+    }
+    expect(activeSources(await traceAt(page))).toEqual(activeSources(traceBeforeTabs));
+    expect((await traceAt(page)).clients.filter(({ kind }) => kind !== "publish")).toEqual(
+      traceBeforeTabs.clients.filter(({ kind }) => kind !== "publish"),
+    );
+    await checkFrames(page, hrefA, { required: [mark.initialGap], noDialog: true }, (frames) => {
+      expect(frames.every(({ panels }) => panels.length === 1)).toBe(true);
+      record("same-task-tab-transitions")(frames);
+    });
 
-    await button(page, "规格与运行文件").click();
-    const drawer = page.getByRole("dialog", { name: "规格与运行文件" });
+    await tab(page, "artifacts").click();
+    const drawer = panel(page, "artifacts");
     await drawer
       .getByRole("button", { name: "specs/", exact: true })
       .locator("..")
@@ -315,19 +355,26 @@ test("B01 native Chrome keeps same-instance snapshots and task-scoped streams ac
       { required: [mark.initialGap], forbidden: [mark.b, mark.bGap], noDialog: true },
       record("A-return"),
     );
-    expect(requests(s, detailA + "/cost")).toBe(0);
+    expect(requests(s, detailA + "/cost")).toBe(1);
+    const sameClient = (await traceAt(page)).clients.filter(({ kind }) => kind !== "publish");
+    expect(sameClient).toEqual(lifecycleBeforeTabs);
+    const taskAndCostReads = (await traceAt(page)).clients.filter(
+      ({ path, state }) => (path?.startsWith(api) ?? false) && state === "ready",
+    );
+    expect([...new Set(taskAndCostReads.map(({ id }) => id))]).toEqual([instanceClient]);
     const taskCost = proxy.hold(detailA + "/cost");
-    await page.locator(".task-heading button").getByText("成本与返工", exact).click();
+    await tab(page, "cost").click();
     const data = await replyWithin(taskCost.arrived, "task cost");
     expect(data?.status).toBe(200);
     expect(JSON.parse(data!.body)).not.toHaveProperty("usage_entries");
+    const costPanel = panel(page, "cost");
+    await costPanel.getByRole("heading", { name: "Token 明细", ...exact }).waitFor({ state: "visible" });
     await taskCost.release();
-    const costDrawer = page.getByRole("dialog", { name: "成本与返工" });
-    for (const section of ["Token 明细", "按角色", "按阶段", "按模型", "返工明细"]) {
-      await costDrawer.getByRole("heading", { name: section, ...exact }).waitFor({ state: "visible" });
+    for (const section of ["按角色", "按阶段", "按模型", "返工明细"]) {
+      await costPanel.getByRole("heading", { name: section, ...exact }).waitFor({ state: "visible" });
     }
-    await costDrawer.getByText("完整估价不可用", exact).waitFor({ state: "visible" });
-    expect(requests(s, detailA + "/cost")).toBe(1);
+    await costPanel.getByText("完整估价不可用", exact).waitFor({ state: "visible" });
+    expect(requests(s, detailA + "/cost")).toBe(2);
   });
 }, 45_000);
 
@@ -416,6 +463,8 @@ test("B02 native Chrome rejects out-of-order and cross-binding snapshots", async
     await scopeFlow(page, hrefA);
     await visible(page, mark.a);
     await observedSource(page, "open", streamA, 2);
+    await tab(page, "sessions").click();
+    await show(page, mark.session);
     const wrongSession = proxy.hold(
       detailA + "/sessions",
       false,
@@ -428,10 +477,7 @@ test("B02 native Chrome rejects out-of-order and cross-binding snapshots", async
     advance(fixture, fixture.alpha.path, primaryTask, mark.a);
     await replyWithin(wrongSession.arrived, detailA + "/sessions");
     await wrongSession.release();
-    const sessionPane = page
-      .locator(".module-stack section")
-      .filter({ has: heading(page, "会话树") })
-      .first();
+    const sessionPane = panel(page, "sessions");
     const sessionError = sessionPane.getByRole("alert").filter({ hasText: bindingError });
     await sessionError.waitFor({ state: "visible" });
     await sessionError.getByRole("button", { name: "重试" }).click();
@@ -466,9 +512,42 @@ test("B02 native Chrome rejects out-of-order and cross-binding snapshots", async
     await pendingAlpha.release();
     expect((await traceAt(page)).aborts.some(({ path }) => path === overview)).toBe(true);
     await checkFrames(page, "/w/bravo", { forbidden: [mark.a, mark.invalid] }, record("switch-instance"));
+    const bravoTask = taskHref(bravo);
+    await beginFrames(page);
+    await link(page, bravoTask).click();
+    await visible(page, mark.bravo);
+    await observedSource(page, "open", streamBravo + "&task=" + primaryTask);
+    await checkFrames(
+      page,
+      bravoTask,
+      { forbidden: [mark.a, mark.next, mark.session, mark.invalid] },
+      record("same-task-id-across-instances"),
+    );
 
     await page.getByLabel("工作台", exact).selectOption(alpha);
     await show(page, mark.a);
+    const clients = (await traceAt(page)).clients;
+    const taskOwners = [
+      ...new Set(
+        clients
+          .filter(
+            ({ path, state }) =>
+              (path === detailA || path === taskPath(bravo, primaryTask)) && state === "ready",
+          )
+          .map(({ id }) => id),
+      ),
+    ];
+    const overviewOwner = clients.findLast(({ path, state }) => path === overview && state === "ready")?.id;
+    expect(taskOwners).toHaveLength(2);
+    expect(overviewOwner).toBeDefined();
+    expect(taskOwners).not.toContain(overviewOwner);
+    expect(clients.filter(({ kind }) => kind === "dispose").map(({ id }) => id)).toEqual(taskOwners);
+    for (const id of taskOwners) {
+      const disposed = clients.findIndex((event) => event.id === id && event.kind === "dispose");
+      expect(clients.slice(disposed + 1).some((event) => event.id === id && event.kind === "publish")).toBe(
+        false,
+      );
+    }
     await observedSource(page, "open", stream, 2);
     proxy.hold(stream, true);
     proxy.disconnect();
@@ -524,11 +603,15 @@ test("B02 native Chrome rejects out-of-order and cross-binding snapshots", async
     );
     await page.getByLabel("工作台", exact).selectOption(alpha);
     await show(page, mark.bravo);
+    const freshBinding = proxy.hold(detailA);
     await link(page, hrefA).click();
+    expect((await replyWithin(freshBinding.arrived, "re-registered task"))?.status).toBe(200);
+    await freshBinding.release();
     await visible(page, mark.bravo);
-    const notFound = proxy.hold(detailA);
     await beginFrames(page);
     rootLedger.db.query("DELETE FROM tasks WHERE task_id=?").run(primaryTask);
+    rootLedger.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
+    const notFound = proxy.hold(detailA);
     const refresh = async () => {
       await scopeFlow(page, overviewHref);
       await scopeFlow(page, hrefA);
@@ -560,19 +643,16 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
   await exercise("B03", async (s) => {
     const { fixture, page, proxy, record } = s;
     const ledger = fixture.alpha.ledger!;
-    const changes = detailA + "/changes?mode=range";
+    const subresources = () => s.traffic.paths.filter(({ pathname }) => pathname.startsWith(detailA + "/"));
     await enter(s, hrefA, mark.a);
     await observedSource(page, "open", streamA);
-    await show(page, "此任务没有仓库挂载。");
-
-    const sessionsBefore = requests(s, detailA + "/sessions");
-    const changesBefore = requests(s, changes);
+    expect(subresources()).toEqual([]);
     const detailBefore = requests(s, detailA);
     advance(fixture, fixture.alpha.path, taskB, mark.b);
     await observedSource(page, "ledger.milestone", streamA, 1, taskB);
     await settleFrames(page);
     expect(requests(s, detailA)).toBe(detailBefore);
-    expect(requests(s, detailA + "/sessions")).toBe(sessionsBefore);
+    expect(subresources()).toEqual([]);
 
     const fresh = proxy.hold(detailA);
     await beginFrames(page);
@@ -580,9 +660,7 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
     await observedSource(page, "ledger.milestone", streamA, 1, primaryTask);
     await replyWithin(fresh.arrived, detailA);
     await visible(page, mark.a);
-    await show(page, "变更数据待刷新");
-    expect(requests(s, changes)).toBe(changesBefore);
-    expect(s.traffic.paths.filter(({ pathname }) => pathname === detailA + "/diff")).toHaveLength(0);
+    expect(subresources()).toEqual([]);
     await fresh.release();
     await visible(page, mark.real);
     await checkFrames(
@@ -591,14 +669,7 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
       { required: [mark.a, mark.real], noLoading: true, noDialog: true },
       record("milestone"),
     );
-    await Promise.all([
-      page.waitForRequest((request) => {
-        const url = new URL(request.url());
-        return url.pathname + url.search === changes;
-      }),
-      button(page, "刷新变更").click(),
-    ]);
-    expect(requests(s, changes)).toBe(changesBefore + 1);
+    expect(subresources()).toEqual([]);
 
     const fail = (reply: { status: number; body: string }) => {
       reply.status = 503;
@@ -652,6 +723,8 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
       record("reconnect"),
     );
 
+    expect(subresources()).toEqual([]);
+
     const noSnapshot = api + "/cost?days=30";
     const firstFailure = proxy.hold(noSnapshot, false, fail);
     const costStream = proxy.hold(stream, true);
@@ -675,3 +748,56 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
     await checkFrames(page, costHref, { forbidden: [mark.retry, mark.reconnect] }, record("first-failure"));
   });
 }, 45_000);
+
+test("T10 resource denial withdraws the selected workspace content and leaves task navigation usable", async () => {
+  await exercise("T10-resource-denial", async (s) => {
+    const { fixture, page, proxy, record } = s;
+    const sessions = detailA + "/sessions";
+    const forbidden = (reply: { status: number; headers: Headers; body: string }) => {
+      reply.status = 403;
+      reply.headers.set("X-Forge-Error-Scope", "resource");
+      reply.body = JSON.stringify({
+        error: { code: "forbidden", message: "Fixture resource denied", retryable: false },
+      });
+    };
+
+    await enter(s, hrefA, mark.a);
+    await observedSource(page, "open", streamA);
+    const first = proxy.hold(sessions, false, forbidden);
+    await tab(page, "sessions").click();
+    await replyWithin(first.arrived, sessions);
+    const sessionPanel = panel(page, "sessions");
+    await sessionPanel.locator(".loading-note").waitFor({ state: "visible" });
+    await first.release();
+    const error = sessionPanel.getByRole("alert").filter({ hasText: "Fixture resource denied" });
+    await error.waitFor({ state: "visible" });
+    expect(await error.getByRole("button", { name: "重试", ...exact }).count()).toBe(0);
+    await visible(page, mark.a);
+    await tab(page, "overview").click();
+    await tab(page, "sessions").click();
+    await show(page, mark.session);
+
+    const late = proxy.hold(sessions);
+    advance(fixture, fixture.alpha.path, primaryTask, mark.a);
+    await replyWithin(late.arrived, sessions);
+    const denied = proxy.hold(sessions, false, forbidden);
+    await beginFrames(page);
+    advance(fixture, fixture.alpha.path, primaryTask, mark.real);
+    await replyWithin(denied.arrived, sessions);
+    await denied.release();
+    await error.waitFor({ state: "visible" });
+    expect(await sessionPanel.getByText(mark.session, exact).count()).toBe(0);
+    await visible(page, mark.real);
+    await late.release();
+    await checkFrames(page, hrefA, { required: [mark.a, mark.real] }, (frames) => {
+      const removed = frames.findIndex(({ texts }) => texts.includes("Fixture resource denied"));
+      expect(removed).toBeGreaterThanOrEqual(0);
+      expect(frames.slice(removed).every(({ texts }) => !texts.includes(mark.session))).toBe(true);
+      record("denied-cached-sessions")(frames);
+    });
+
+    await tab(page, "overview").click();
+    await tab(page, "sessions").click();
+    await show(page, mark.session);
+  });
+}, 30_000);

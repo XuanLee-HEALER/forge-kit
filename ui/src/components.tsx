@@ -87,7 +87,7 @@ export function ResourceView<T>({
     return (
       <ResourceFailure
         message={resource.error.message}
-        retry={!resource.invalidated || resource.error.retryable ? retry : undefined}
+        retry={resource.error.retryable ? retry : undefined}
       />
     );
   return (

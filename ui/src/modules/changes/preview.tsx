@@ -131,20 +131,33 @@ function DiffBody({ value, view }: { value: FileDiff; view: DiffView }) {
   );
 }
 
+/** An unavailable diff may omit file and SHA data, but must answer the requested scope. */
+function matchesDiff(value: FileDiff, path: string, selection: NonNullable<ChangeList["selected"]>) {
+  return (
+    value.repo === selection.repo &&
+    value.mode === selection.mode &&
+    value.commit === selection.commit &&
+    (!value.available ||
+      (value.path === path && value.base_sha === selection.base_sha && value.head_sha === selection.head_sha))
+  );
+}
+
 /** Read a single clicked file and switch its presentation without another request. */
 export function DiffPreview({
   base,
   path,
   selection,
+  revision,
 }: {
   base: string;
   path: string;
   selection: NonNullable<ChangeList["selected"]>;
+  revision: number;
 }) {
   const [view, setView] = useState<DiffView>("unified");
   const params = changeParameters({ ...selection, commit: selection.commit ?? undefined });
   params.set("path", path);
-  const request = useResource<FileDiff>(`${base}/diff?${params}`);
+  const request = useResource<FileDiff>(`${base}/diff?${params}`, revision);
   return (
     <section class="diff-preview" aria-label="代码差异内容">
       <div class="diff-preview-toolbar">
@@ -164,18 +177,22 @@ export function DiffPreview({
         </div>
       </div>
       <ResourceView {...request}>
-        {(value) => (
-          <>
-            {value.old_path && value.old_path !== value.path && (
-              <p class="diff-previous-path muted">
-                原路径 <code>{value.old_path}</code>
-              </p>
-            )}
-            {value.available && <ChangeCounts added={value.added} deleted={value.deleted} />}
-            <ObservationWarnings warnings={value.warnings} />
-            <DiffBody value={value} view={view} />
-          </>
-        )}
+        {(value) =>
+          matchesDiff(value, path, selection) ? (
+            <>
+              {value.old_path && value.old_path !== value.path && (
+                <p class="diff-previous-path muted">
+                  原路径 <code>{value.old_path}</code>
+                </p>
+              )}
+              {value.available && <ChangeCounts added={value.added} deleted={value.deleted} />}
+              <ObservationWarnings warnings={value.warnings} />
+              <DiffBody value={value} view={view} />
+            </>
+          ) : (
+            <Empty>文件差异与当前比较范围不一致，请刷新变更。</Empty>
+          )
+        }
       </ResourceView>
     </section>
   );

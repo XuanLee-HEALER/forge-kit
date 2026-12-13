@@ -8,6 +8,7 @@ import { writeFixtureFile } from "./http-fixture";
 import { installProjectionSkills } from "./projection-fixture";
 
 export const gatesTask = "browser-gates";
+export const gatesTitle = "Browser gates " + "LongUnbrokenTaskTitleForResponsiveWrap".repeat(3);
 export const shortGate = { repo: "app", branch: "work" };
 export const longGate = {
   repo: "client",
@@ -34,7 +35,7 @@ export function seedBrowserGates({ path, ledger }: Workbench) {
         },
       }),
     );
-    task.openTask({ task_id: gatesTask, title: gatesTask, endpoint: "push", depth: "targeted" });
+    task.openTask({ task_id: gatesTask, title: gatesTitle, endpoint: "push", depth: "targeted" });
 
     const mounts = [shortGate, longGate].map((binding) => {
       const dir = join(path, binding.repo);
@@ -47,7 +48,7 @@ export function seedBrowserGates({ path, ledger }: Workbench) {
       git.git(dir, "add", "--", "file.txt");
       git.git(dir, "commit", "-m", "Base");
       const base = git.git(dir, "rev-parse", "HEAD").trim();
-      writeFixtureFile(file, binding.repo + " candidate\n");
+      writeFixtureFile(file, binding.repo + " candidate " + "wide-fixture-".repeat(100) + "\n");
       git.git(dir, "add", "--", "file.txt");
       git.git(dir, "commit", "-m", "Candidate");
       const head = git.git(dir, "rev-parse", "HEAD").trim();
@@ -64,15 +65,24 @@ export function seedBrowserGates({ path, ledger }: Workbench) {
     writeFixtureFile(report, "Browser review fixture\n");
     for (const { repo, branch, base, head } of mounts) {
       const receipt = repo === shortGate.repo ? { status: "pass" } : { status: "blocked", risk: "L1" };
-      recordReview(task, gatesTask, {
+      const record = {
         repo,
         branch,
         base,
         head,
         role: "quality",
         report,
-        summary: "Browser review fixture",
         "session-id": "browser-gates-review",
+      };
+      if (repo === longGate.repo)
+        recordReview(task, gatesTask, {
+          ...record,
+          status: "pass",
+          summary: "Historical arm accepted fixture",
+        });
+      recordReview(task, gatesTask, {
+        ...record,
+        summary: "Browser review fixture",
         ...receipt,
       });
     }

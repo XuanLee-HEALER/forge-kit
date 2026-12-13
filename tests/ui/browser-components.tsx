@@ -18,6 +18,12 @@ function ComponentFixture() {
       >
         Reveal fixture target
       </button>
+      <button
+        type="button"
+        onClick={() => openDig({ kind: "artifact", scope: "spec", path: "alpha/middle/missing.txt" })}
+      >
+        Reveal missing fixture target
+      </button>
       <SpecRunViewer
         instanceId="alpha"
         taskId={primaryTask}
@@ -43,17 +49,18 @@ const contracts = {
   sorted: sortFileNodes(nodes).map(({ path }) => path),
   specAncestors: fileAncestors({ scope: "spec", path: "alpha/middle/shared.txt" }),
   runAncestors: fileAncestors({ scope: "run", path: "alpha/middle/shared.txt" }),
-  registry: (["task-summary", "task-dig"] as const)
-    .flatMap((slot) => modulesFor(slot))
-    .filter(({ id }) => id === "session-tree" || id === "session-inspector")
-    .map(({ id, slot, order, defaultOpen, lazy, topics }) => ({
+  registry: (["overview", "sessions", "artifacts"] as const).flatMap((slot) => {
+    const entries =
+      slot === "artifacts" ? [...modulesFor(slot, "files"), ...modulesFor(slot, "events")] : modulesFor(slot);
+    return entries.map(({ id, slot, order, defaultOpen, lazy, topics }) => ({
       id,
       slot,
       order,
       defaultOpen,
       lazy,
       topics,
-    })),
+    }));
+  }),
 };
 Object.assign(globalThis, { browserComponentContracts: contracts });
 render(<ComponentFixture />, document.querySelector("#components")!);

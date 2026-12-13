@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync, renameSync, unlinkSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Locator, Page, Response } from "playwright-core";
+import { checkEventTargets, checkSpecTargets, seedArtifactTargets } from "./browser-artifact-targets";
 import {
   allowedLinks,
   archiveTask,
@@ -26,10 +27,11 @@ import {
   sessionUrl,
   taskHref,
 } from "./browser-fixture";
+import { checkTabHistory, checkTabRequestBoundaries, holdTabStream } from "./browser-focused-tabs";
 import { seedBrowserGates } from "./browser-gate-fixture";
-import { checkBrowserGates } from "./browser-gates";
+import { checkBrowserGates, checkDoctorUnavailableStates, checkGateInitialStates } from "./browser-gates";
 import { writeFixtureFile } from "./http-fixture";
-import { noMarkers, rolloutBody, toolCall, toolOutput } from "./session-fixture";
+import { encodeRecord, message, noMarkers, rolloutBody, toolCall, toolOutput, turn } from "./session-fixture";
 
 const build = browserBuild();
 let browser: Browser;
@@ -50,8 +52,6 @@ afterAll(async () => {
 type Theme = "light" | "dark";
 const exact = { exact: true };
 const filesTitle = "规格与运行文件";
-const eventsTitle = "账本事件";
-const transcriptTitle = "会话检查";
 const taskApi = "/api/instances/alpha/tasks/" + primaryTask;
 const secrets = [fileSecret, toolSecret, outputSecret, cipherSecret];
 
@@ -62,16 +62,18 @@ async function shown(locator: Locator) {
   await locator.waitFor({ state: "visible" });
 }
 
-async function closeDrawer(page: Page) {
-  await button(page.getByRole("dialog"), "关闭抽屉").click();
-  await page.getByRole("dialog").waitFor({ state: "detached" });
+async function openPanel(page: Page, name: string) {
+  await page.getByRole("tab", { name, ...exact }).click();
+  const panel = page.getByRole("tabpanel", { name, ...exact });
+  await shown(panel);
+  expect(await page.getByRole("dialog").count()).toBe(0);
+  return panel;
 }
 
-async function openDrawer(page: Page, name: string) {
-  await button(page.locator(".task-heading"), name).click();
-  const dialog = page.getByRole("dialog", { name });
-  await shown(dialog);
-  return dialog;
+async function openFiles(page: Page) {
+  const panel = await openPanel(page, "文件与事件");
+  await button(panel, filesTitle).click();
+  return panel.locator(".file-browser");
 }
 
 async function checkMarkdown(rendered: Locator) {
@@ -169,12 +171,13 @@ async function runBrowser(
     page: Page;
     traffic: ReturnType<typeof observeBrowser>;
   }) => Promise<void>,
-  options?: {
+  options?: Partial<{
     viewport: { width: number; height: number };
     entry: string;
     localGit: boolean;
     seed: (fixture: ReturnType<typeof browserFixture>) => void;
-  },
+    setup: (page: Page) => Promise<void>;
+  }>,
 ) {
   const fixture = browserFixture(build.dist, { localGit: options?.localGit });
   const context = await browser.newContext({
@@ -182,11 +185,12 @@ async function runBrowser(
     colorScheme: theme,
   });
   try {
-    options?.seed(fixture);
+    options?.seed?.(fixture);
     await fixture.start();
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const traffic = observeBrowser(page);
+    await options?.setup?.(page);
     await page.goto(fixture.origin + (options?.entry ?? taskHref("alpha")));
     if (!options) await shown(title(page, primaryTask));
     await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
@@ -218,8 +222,8 @@ async function runBrowser(
   }
 }
 
-test("B01/B02/B03 component contracts keep scoped targets, Markdown links, and module declarations", async () => {
-  await runBrowser("light", "B01/B02/B03 components", async ({ fixture, page }) => {
+test("T11 component contracts keep scoped targets, Markdown links, and module declarations", async () => {
+  await runBrowser("light", "T11 components", async ({ fixture, page }) => {
     await page.route("**/browser-components", (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -235,21 +239,37 @@ test("B01/B02/B03 component contracts keep scoped targets, Markdown links, and m
       runAncestors: ["run:", "run:alpha", "run:alpha/middle"],
       registry: [
         {
-          id: "session-tree",
-          slot: "task-summary",
-          order: 30,
+          id: "gate-matrix",
+          slot: "overview",
+          order: 10,
           defaultOpen: true,
           lazy: false,
-          topics: ["session.activity", "ledger.milestone", "instance.health"],
+          topics: ["ledger.milestone", "approval.changed", "instance.health"],
         },
         {
-          id: "session-inspector",
-          slot: "task-dig",
-          order: 30,
-          defaultOpen: false,
-          lazy: true,
-          topics: ["session.activity", "instance.health"],
+          id: "milestone-timeline",
+          slot: "overview",
+          order: 20,
+          defaultOpen: true,
+          lazy: false,
+          topics: ["ledger.milestone", "instance.health"],
         },
+        {
+          id: "session-tree",
+          slot: "sessions",
+          order: 10,
+          defaultOpen: true,
+          lazy: true,
+          topics: ["session.activity", "ledger.milestone", "instance.health"],
+        },
+        ...["spec-run-viewer", "ledger-events"].map((id) => ({
+          id,
+          slot: "artifacts",
+          order: 10,
+          defaultOpen: true,
+          lazy: true,
+          topics: ["ledger.milestone", "instance.health"],
+        })),
       ],
     });
     const docs = readFileSync(join(import.meta.dir, "../../ui/API.md"), "utf8");
@@ -261,9 +281,12 @@ test("B01/B02/B03 component contracts keep scoped targets, Markdown links, and m
       "Last-Event-ID",
       "transcript_cursor_invalid",
       "transcript_unavailable",
-      'openDig({ kind: "artifact"',
-      'openDig({ kind: "event"',
-      'openDig({ kind: "session"',
+      'kind: "artifact", scope, path?',
+      'kind: "event", seq?',
+      'kind: "session", sessionId',
+      'kind: "diff", repo, path, mode, commit?',
+      "modulesFor(slot, artifactView?)",
+      "从原有插槽迁移",
     ])
       expect(docs).toContain(anchor);
 
@@ -279,6 +302,14 @@ test("B01/B02/B03 component contracts keep scoped targets, Markdown links, and m
     }
     expect(await tree.locator('[title="alpha/middle/shared.txt"]').getAttribute("aria-pressed")).toBe("true");
 
+    writeFixtureFile(
+      join(fixture.alpha.path, ".workbench/runs", primaryTask, "alpha/middle/missing.txt"),
+      "Wrong scope fixture",
+    );
+    await button(page, "Reveal missing fixture target").click();
+    await shown(page.getByText("找不到文件 alpha/middle/missing.txt。请选择其他文件。", exact));
+    expect(await page.getByText("Wrong scope fixture", exact).count()).toBe(0);
+    expect(await page.getByText("Nested Alpha run fixture", exact).count()).toBe(0);
     const rendered = page.getByRole("region", { name: "Fixture markdown" }).locator(".markdown-view");
     await checkMarkdown(rendered);
     await checkLinks(rendered);
@@ -336,7 +367,12 @@ async function checkFileTree(dialog: Locator) {
   ]);
   await button(nested, "middle").click();
   const sameSpec = spec.locator('[title="alpha/middle/shared.txt"]');
-  await sameSpec.click();
+  await requestAfter(
+    sameSpec.page(),
+    taskApi + "/artifact",
+    () => sameSpec.click(),
+    (q) => q.get("scope") === "spec" && q.get("path") === "alpha/middle/shared.txt",
+  );
   await shown(dialog.getByText("Nested Alpha spec fixture", exact));
   expect(await sameSpec.getAttribute("aria-pressed")).toBe("true");
   expect(await sameSpec.locator("svg.lucide-file").count()).toBe(1);
@@ -350,7 +386,12 @@ async function checkFileTree(dialog: Locator) {
   await button(run, "alpha").click();
   await button(run, "middle").click();
   const sameRun = run.locator('[title="alpha/middle/shared.txt"]');
-  await sameRun.click();
+  await requestAfter(
+    sameRun.page(),
+    taskApi + "/artifact",
+    () => sameRun.click(),
+    (q) => q.get("scope") === "run" && q.get("path") === "alpha/middle/shared.txt",
+  );
   await shown(dialog.getByText("Nested Alpha run fixture", exact));
   expect(await sameRun.getAttribute("aria-pressed")).toBe("true");
   await button(filters, "规格").click();
@@ -382,7 +423,15 @@ async function checkFileReads(page: Page, dialog: Locator, spec: Locator, remove
   await shown(error);
   expect(await error.innerText()).toMatch(/artifact was not found/i);
   writeFixtureFile(removed, "Restored file fixture");
-  await button(error, "重试").click();
+  expect(await button(error, "重试").count()).toBe(0);
+  await select("a.txt");
+  await shown(dialog.getByText("Plain file fixture", exact));
+  await requestAfter(
+    page,
+    taskApi + "/artifact",
+    () => select("missing.txt"),
+    (q) => q.get("scope") === "spec" && q.get("path") === "missing.txt",
+  );
   await shown(dialog.getByText("Restored file fixture", exact));
 
   const binary = await requestAfter(
@@ -441,7 +490,7 @@ async function bounds(page: Page) {
     const scroller = document.scrollingElement!;
     const header = document.querySelector(".task-heading")!;
     const masthead = document.querySelector(".masthead")!;
-    const body = document.querySelector(".module-stack")!;
+    const body = document.querySelector("[role=tabpanel]")!;
     return {
       scroller: scroller.tagName,
       scroll: scroller.scrollTop,
@@ -469,13 +518,6 @@ async function checkScroll(page: Page) {
   expect(initial.scroller).toBe("HTML");
   expect(initial.mastheadPosition).toBe("static");
   expect(initial.bodyPosition).toBe("static");
-  const before = await openDrawer(page, eventsTitle);
-  const drawerAtTop = await before.evaluate((node) => ({
-    position: getComputedStyle(node).position,
-    x: node.getBoundingClientRect().x,
-  }));
-  expect(drawerAtTop.position).toBe("fixed");
-  await closeDrawer(page);
   for (const target of [initial.headerTop / 2, initial.headerBottom + 10]) {
     await page.evaluate((y) => scrollTo(0, y), target);
     const moved = await bounds(page);
@@ -492,25 +534,19 @@ async function checkScroll(page: Page) {
     .locator(".gate")
     .filter({ has: page.getByText("Grill / Spec", exact) })
     .locator(":scope > summary");
-  await specGate.click();
+  if ((await specGate.locator("..").getAttribute("open")) === null) await specGate.click();
   await button(page, "查看规格文件").click();
-  const files = page.getByRole("dialog", { name: filesTitle });
+  const files = page.getByRole("tabpanel", { name: "文件与事件", ...exact });
   await shown(files.getByRole("navigation", { name: "任务文件" }));
-  await closeDrawer(page);
+  await openPanel(page, "门禁与进展");
   await button(page, "原始事件").first().click();
-  const events = page.getByRole("dialog", { name: eventsTitle });
+  const events = files.locator(".event-browser");
   await shown(events.getByText(/^事件 #\d+$/));
   await shown(events.getByText("TASK_OPENED", exact));
-  expect(
-    await events.evaluate((node) => ({
-      position: getComputedStyle(node).position,
-      x: node.getBoundingClientRect().x,
-    })),
-  ).toEqual(drawerAtTop);
-  expect((await bounds(page)).headerBottom).toBeLessThan(initial.viewportTop);
+  expect(await events.evaluate((node) => getComputedStyle(node).position)).not.toBe("fixed");
   await button(events, "查看全部事件").click();
   await shown(button(events, "验证链完整性"));
-  await closeDrawer(page);
+  await openPanel(page, "门禁与进展");
   await page.evaluate(() => scrollTo(0, 0));
   const returned = await bounds(page);
   expect(returned.headerTop).toBeCloseTo(initial.headerTop, 0);
@@ -529,12 +565,14 @@ async function checkScroll(page: Page) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test("B01/B02/B04 built file preview, M1 drawers and natural scrolling · " + theme, async () => {
-    await runBrowser(theme, "B01/B02/B04", async ({ fixture, page }) => {
-      const dialog = await openDrawer(page, filesTitle);
-      const spec = await checkFileTree(dialog);
-      await checkFileReads(page, dialog, spec, fixture.removed);
-      await closeDrawer(page);
+  test("T07/T10/T11 built file preview, inline navigation and natural scrolling · " + theme, async () => {
+    await runBrowser(theme, "T07/T10/T11", async ({ fixture, page, traffic }) => {
+      const files = await openFiles(page);
+      await shown(files.getByText("选择一个文件查看内容。", exact));
+      expect(traffic.paths.some((url) => url.pathname === taskApi + "/artifact")).toBe(false);
+      const spec = await checkFileTree(files);
+      await checkFileReads(page, files, spec, fixture.removed);
+      await openPanel(page, "门禁与进展");
       await checkScroll(page);
     });
   }, 45_000);
@@ -585,15 +623,15 @@ function searchTranscript(dialog: Locator, text: string) {
 
 async function checkStructured(page: Page, dialog: Locator) {
   const transcript = sessionUrl(childSession);
-  const choose = dialog.getByRole("combobox", { name: "会话" });
-  expect(await choose.inputValue()).toBe(childSession);
-  expect(
-    (
-      await choose
-        .locator("option")
-        .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value))
-    ).sort(),
-  ).toEqual([childSession, mainSession, unknownSession].sort());
+  expect(await card(page, childSession).getAttribute("aria-pressed")).toBe("true");
+  for (const id of [mainSession, unknownSession]) {
+    expect(await card(page, id).getAttribute("aria-pressed")).toBe("false");
+  }
+  const tree = (await page.locator(".session-sidebar").boundingBox())!;
+  const detail = (await page.locator(".session-detail").boundingBox())!;
+  const narrow = page.viewportSize()!.width === 375;
+  expect(narrow ? detail.y >= tree.y + tree.height : detail.x >= tree.x + tree.width).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
 
   const structured = dialog.getByLabel("结构化转录");
   await shown(structured.getByText("Child question fixture", exact));
@@ -694,10 +732,11 @@ async function checkRaw(page: Page, dialog: Locator, childPath: string) {
   await requestAfter(page, transcript, () => button(dialog, "上一页").click(), firstPage);
   await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
   await requestAfter(page, transcript, () => button(dialog, "下一页").click(), nextPage);
-  const picker = dialog.getByRole("combobox", { name: "会话" });
-  await requestAfter(page, sessionUrl(mainSession), () => picker.selectOption(mainSession), firstPage);
+  const initialSearchPage = (q: URLSearchParams) =>
+    firstPage(q) && q.get("view") === "raw" && q.get("q") === "nEeDlE hIt";
+  await requestAfter(page, sessionUrl(mainSession), () => card(page, mainSession).click(), initialSearchPage);
   await shown(dialog.getByText("没有匹配的记录。", exact));
-  await requestAfter(page, transcript, () => picker.selectOption(childSession), firstPage);
+  await requestAfter(page, transcript, () => card(page, childSession).click(), initialSearchPage);
   await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
   const first = await requestAfter(
     page,
@@ -723,7 +762,6 @@ async function checkRaw(page: Page, dialog: Locator, childPath: string) {
   await requestAfter(page, transcript, () => button(dialog, "从首页重新加载").click(), firstPage);
   await shown(raw.locator("summary").filter({ hasText: /session_meta/ }));
   await shown(dialog.getByText("第 1 页", exact));
-  await closeDrawer(page);
 }
 
 /** Dispatch the SPA's usual back/forward event so delayed callbacks stay in the same JS document. */
@@ -743,14 +781,36 @@ async function openSession(page: Page, id: string, instance = "alpha", task = pr
     firstPage,
   );
   await expectStatus(request.response(), task === archiveTask ? 404 : 200);
-  return page.getByRole("dialog", { name: transcriptTitle });
+  return page.locator(".session-inspector");
 }
 
 async function checkLateResponses(page: Page) {
   await page.evaluate(() => {
     const nativeFetch = globalThis.fetch.bind(globalThis);
+    const samples: Array<{ source: string; stale: boolean }> = [];
+    let observer: MutationObserver | undefined;
+    let frame: number;
+    const sample = (source: string) => {
+      const text = document.querySelector(".session-inspector")?.textContent ?? "";
+      samples.push({ source, stale: text.includes("Child question fixture") });
+    };
+    const onFrame = () => {
+      sample("frame");
+      frame = requestAnimationFrame(onFrame);
+    };
     const gates = new Map<string, { arrived: boolean; released: boolean; release: () => void }>();
     Object.assign(globalThis, {
+      browserWatchSelection() {
+        samples.length = 0;
+        observer = new MutationObserver(() => sample("mutation"));
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        frame = requestAnimationFrame(onFrame);
+      },
+      browserWatchResult() {
+        observer?.disconnect();
+        cancelAnimationFrame(frame);
+        return samples;
+      },
       browserDelay(path: string) {
         const { promise, resolve } = Promise.withResolvers<void>();
         const gate = { arrived: false, released: false, release: resolve };
@@ -788,31 +848,48 @@ async function checkLateResponses(page: Page) {
     );
   };
 
+  async function assertCleanFrames() {
+    const samples = (await page.evaluate(() => Reflect.get(globalThis, "browserWatchResult")())) as {
+      source: string;
+      stale: boolean;
+    }[];
+    expect(samples.some(({ source }) => source === "frame")).toBe(true);
+    expect(samples.filter(({ stale }) => stale)).toEqual([]);
+  }
+  const watch = () => page.evaluate(() => Reflect.get(globalThis, "browserWatchSelection")());
   const childPath = sessionUrl(childSession);
+  await watch();
   await delay(childPath);
   await card(page, childSession).click();
   await wait(childPath, "arrived");
-  const inspector = page.getByRole("dialog", { name: transcriptTitle });
-  const picker = inspector.getByRole("combobox", { name: "会话" });
-  await picker.selectOption(mainSession);
+  const inspector = page.locator(".session-inspector");
+  const mainRequest = await requestAfter(
+    page,
+    sessionUrl(mainSession),
+    () => card(page, mainSession).click(),
+    firstPage,
+  );
+  await expectStatus(mainRequest.response(), 200);
   await shown(inspector.getByText("Main transcript fixture", exact));
   await release(childPath);
-  expect(await picker.inputValue()).toBe(mainSession);
+  expect(await card(page, mainSession).getAttribute("aria-pressed")).toBe("true");
   await shown(inspector.getByText("Main transcript fixture", exact));
   expect(await inspector.getByText("Child question fixture", exact).count()).toBe(0);
+  await assertCleanFrames();
 
+  await watch();
   await delay(childPath);
-  await picker.selectOption(childSession);
+  await card(page, childSession).click();
   await wait(childPath, "arrived");
-  await navigate(page, taskHref("bravo"));
+  await navigate(page, taskHref("bravo") + "?tab=sessions");
   const switched = await openSession(page, "bravo-main", "bravo");
   await shown(switched.getByText("Bravo transcript fixture", exact));
   await release(childPath);
-  expect(await switched.getByRole("combobox").inputValue()).toBe("bravo-main");
+  expect(await card(page, "bravo-main").getAttribute("aria-pressed")).toBe("true");
   expect(await switched.getByText("Child question fixture", exact).count()).toBe(0);
+  await assertCleanFrames();
   expect(await card(page, "bravo-main").getByRole("progressbar").count()).toBe(0);
-  await closeDrawer(page);
-  await navigate(page, taskHref("alpha", archiveTask));
+  await navigate(page, taskHref("alpha", archiveTask) + "?tab=sessions");
   const historic = card(page, missingSession);
   await shown(historic);
   expect(await historic.innerText()).toMatch(/已归档[\s\S]+historic-model · low[\s\S]+工具 3[\s\S]+Token 0/);
@@ -821,8 +898,7 @@ async function checkLateResponses(page: Page) {
   const unavailable = archive.getByRole("alert");
   await shown(unavailable);
   expect(await unavailable.innerText()).toMatch(/unavailable|不可用/i);
-  await closeDrawer(page);
-  await navigate(page, taskHref("alpha"));
+  await navigate(page, taskHref("alpha") + "?tab=sessions");
 }
 
 async function checkReconnect(
@@ -832,21 +908,51 @@ async function checkReconnect(
 ) {
   const inspector = await openSession(page, childSession);
   await shown(inspector.getByText("Child question fixture", exact));
-  await closeDrawer(page);
+  const cdp = await page.context().newCDPSession(page);
+  const activityTasks: string[] = [];
+  const hiddenActivity = Promise.withResolvers<boolean>();
+  let hidden = false;
+  await cdp.send("Network.enable");
+  cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
+    if (eventName !== "session.activity") return;
+    const { task_id, session_id } = JSON.parse(data) as { task_id: string; session_id: string };
+    activityTasks.push(task_id);
+    if (hidden && task_id === primaryTask && session_id === childSession) hiddenActivity.resolve(true);
+  });
+  const marker = "Live transcript update fixture";
+  await requestAfter(
+    page,
+    sessionUrl(childSession),
+    searchTranscript(inspector, marker),
+    (q) => q.get("q") === marker,
+  );
+  await shown(inspector.getByText("没有匹配的记录。", exact));
   const requests = traffic.transcripts().length;
-  writeFixtureFile(
+  appendFileSync(fixture.outside, encodeRecord(turn(90, "outside-turn", "task_started")));
+  appendFileSync(
     fixture.child,
-    rolloutBody(
-      childSession,
-      [...childRecords, toolCall(90, "third"), toolOutput(91, "third", "SSE update fixture")],
-      { parent: mainSession, role: "implementer" },
-    ),
+    [message(90, "assistant", marker), toolCall(91, "third"), toolOutput(92, "third", "SSE update fixture")]
+      .map(encodeRecord)
+      .join(""),
   );
   await shown(card(page, childSession).getByText("3", exact));
-  expect(traffic.transcripts()).toHaveLength(requests);
+  await shown(inspector.getByText("Live transcript update fixture", exact));
+  expect(activityTasks).toContain(primaryTask);
+  expect(activityTasks.every((task) => task === primaryTask)).toBe(true);
+  expect(await card(page, childSession).getAttribute("aria-pressed")).toBe("true");
+  expect(traffic.transcripts().length).toBeGreaterThan(requests);
+  await openPanel(page, "门禁与进展");
+  const hiddenRequests = traffic.transcripts().length;
+  const hiddenStart = traffic.paths.length;
+  hidden = true;
+  appendFileSync(fixture.child, encodeRecord(turn(93, "hidden-turn", "task_started")));
+  expect(await Promise.race([hiddenActivity.promise, Bun.sleep(5000).then(() => false)])).toBe(true);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(traffic.transcripts()).toHaveLength(hiddenRequests);
+  expect(traffic.paths.slice(hiddenStart).some((url) => url.pathname === taskApi + "/sessions")).toBe(false);
 
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Network.enable");
   const recovery: string[] = [];
   cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
     if (eventName === "snapshot.required") recovery.push((JSON.parse(data) as { reason: string }).reason);
@@ -869,43 +975,53 @@ async function checkReconnect(
       ),
     );
     const before = traffic.paths.length;
+    const recalibrated = page.waitForResponse((response) => new URL(response.url()).pathname === taskApi);
     await fixture.start();
     await shown(page.locator('.connection[data-connection="connected"]'));
-    await shown(card(page, childSession).getByText("4", exact));
-    expect(recovery.includes("cursor_unavailable")).toBe(true);
+    await recalibrated;
+    expect(recovery).toContain("cursor_unavailable");
     const refreshed = traffic.paths.slice(before).map(({ pathname }) => pathname);
     expect(refreshed).toContain(taskApi);
-    expect(refreshed).toContain(taskApi + "/sessions");
+    expect(refreshed).not.toContain(taskApi + "/sessions");
     expect(refreshed.some((path) => path.includes("/bravo/") || path.includes("/other-task"))).toBe(false);
-    expect(traffic.transcripts()).toHaveLength(requests);
+    expect(traffic.transcripts()).toHaveLength(hiddenRequests);
     expect(await page.getByRole("dialog").count()).toBe(0);
+    await openPanel(page, "会话");
+    await shown(card(page, childSession).getByText("4", exact));
     const reopened = await openSession(page, childSession);
     await shown(reopened.getByText("Child question fixture", exact));
-    await closeDrawer(page);
-    console.info("Browser B03 recovery cursor_unavailable, tools 2 → 3 → 4, closed transcript requests 0");
+    console.info("Browser T05 recovery cursor_unavailable, tools 2 → 3 → 4, hidden transcript requests 0");
   } finally {
     await cdp.detach();
   }
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test("B03 built session tree, transcript accordions, cursors, stale results and SSE recovery · " +
+  test("T05 built session tree, transcript accordions, cursors, stale results and SSE recovery · " +
     theme, async () => {
-    await runBrowser(theme, "B03", async ({ fixture, page, traffic }) => {
-      await checkSessionTree(page, traffic);
-      const inspector = await openSession(page, childSession);
-      await checkStructured(page, inspector);
-      await checkRaw(page, inspector, fixture.child);
-      await checkLateResponses(page);
-      await checkReconnect(page, fixture, traffic);
-    });
+    await runBrowser(
+      theme,
+      "T05",
+      async ({ fixture, page, traffic }) => {
+        await openPanel(page, "会话");
+        await checkSessionTree(page, traffic);
+        const inspector = await openSession(page, childSession);
+        await checkStructured(page, inspector);
+        await checkRaw(page, inspector, fixture.child);
+        await openPanel(page, "门禁与进展");
+        await openPanel(page, "会话");
+        await checkLateResponses(page);
+        await checkReconnect(page, fixture, traffic);
+      },
+      { viewport: theme === "dark" ? { width: 375, height: 812 } : { width: 1280, height: 720 } },
+    );
   }, 60_000);
 }
 
 for (const theme of ["light", "dark"] as const) {
   for (const [cases, viewport, narrow] of [
-    ["T06/T07", { width: 1280, height: 720 }, false],
-    ["T08", { width: 375, height: 812 }, true],
+    ["T01/T02", { width: 1280, height: 720 }, false],
+    ["T01/T02", { width: 375, height: 812 }, true],
   ] as const) {
     test(`${cases} built gates and binding layout · ${theme} · ${viewport.width}×${viewport.height}`, async () => {
       await runBrowser(theme, cases, ({ page }) => checkBrowserGates(page, theme, narrow), {
@@ -917,3 +1033,66 @@ for (const theme of ["light", "dark"] as const) {
     }, 30_000);
   }
 }
+
+test("T03 built routing, keyboard activation and browser history", async () => {
+  await runBrowser("light", "T03", ({ page, fixture, traffic }) =>
+    checkTabHistory(page, fixture.origin, traffic),
+  );
+}, 45_000);
+
+test("T04 built default overview and foreground-only task requests", async () => {
+  let stream: Awaited<ReturnType<typeof holdTabStream>> | undefined;
+  try {
+    await runBrowser(
+      "light",
+      "T04",
+      ({ page, fixture, traffic }) => checkTabRequestBoundaries(page, fixture, traffic, stream!),
+      {
+        setup: async (page) => {
+          stream = await holdTabStream(page);
+        },
+      },
+    );
+  } finally {
+    stream?.dispose();
+  }
+}, 30_000);
+
+test("T07 built specification targets prioritize exact scope and default documents", async () => {
+  await runBrowser(
+    "light",
+    "T07 files",
+    ({ page, fixture, traffic }) => checkSpecTargets(page, fixture, traffic),
+    {
+      seed: seedArtifactTargets,
+    },
+  );
+}, 30_000);
+
+test("T07 built event filters, deep targets, missing event and read-only chain verification", async () => {
+  await runBrowser(
+    "light",
+    "T07 events",
+    ({ page, fixture, traffic }) => checkEventTargets(page, fixture, traffic),
+    {
+      seed: seedArtifactTargets,
+    },
+  );
+}, 45_000);
+
+test("T01/T10 built Doctor healthy, unknown and offline states with a usable instance picker", async () => {
+  await runBrowser(
+    "light",
+    "T01/T10 Doctor",
+    ({ page, fixture }) => checkDoctorUnavailableStates(page, fixture.origin, fixture.alpha.path),
+    {
+      viewport: { width: 375, height: 812 },
+    },
+  );
+}, 30_000);
+
+test("T02 built gate collapse policy and passed-stage jump", async () => {
+  await runBrowser("light", "T02 states", ({ page, fixture }) =>
+    checkGateInitialStates(page, fixture.origin, primaryTask),
+  );
+}, 30_000);

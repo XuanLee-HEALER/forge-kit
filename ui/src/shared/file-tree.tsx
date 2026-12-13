@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-preact";
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Empty } from "../components";
 import type { ArtifactNode, ArtifactScope, ArtifactTree } from "../contracts";
 
@@ -157,6 +157,16 @@ function FileTreeRoots<Scope extends string>({
     const expanded = new Set([...state.expanded, ...(target ? fileAncestors(target) : [])]);
     setState({ target, expanded });
   }
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!nav.current || !target || selected?.scope !== target.scope || selected.path !== target.path) return;
+    const button = nav.current.querySelector<HTMLButtonElement>('.file-node[aria-pressed="true"]');
+    if (!button) return;
+    const bounds = nav.current.getBoundingClientRect();
+    const file = button.getBoundingClientRect();
+    if (file.top < bounds.top) nav.current.scrollTop += file.top - bounds.top;
+    else if (file.bottom > bounds.bottom) nav.current.scrollTop += file.bottom - bounds.bottom;
+  }, [target, selected]);
   const branch: BranchProps<Scope> = {
     expanded: state.expanded,
     toggle: (key) => {
@@ -173,7 +183,7 @@ function FileTreeRoots<Scope extends string>({
   };
 
   return (
-    <nav aria-label={label}>
+    <nav ref={nav} aria-label={label}>
       <ul class="file-tree">
         {roots
           .filter(({ scope }) => filter === "all" || filter === scope)

@@ -15,7 +15,7 @@ const moneyFormat = new Intl.NumberFormat("en-US", {
 });
 const formatCount = (count: number | null | undefined) => (count == null ? "—" : countFormat.format(count));
 const formatPercent = (rate: number | null | undefined) => (rate == null ? "—" : percentFormat.format(rate));
-const formatCost = (amount: number | null) =>
+const formatCost = (amount: number | null | undefined) =>
   amount == null ? "—" : amount > 0 && amount < 0.0001 ? "< $0.0001" : moneyFormat.format(amount);
 
 const windowChoices = [
@@ -85,7 +85,7 @@ function CostMetrics({ report }: { report: CostReport }) {
           摘要覆盖
         </span>
         <strong class="mono">
-          {formatCount(coverage.readable_summaries)} <small>/ {formatCount(coverage.matched_tasks)}</small>
+          {formatCount(coverage?.readable_summaries)} <small>/ {formatCount(coverage?.matched_tasks)}</small>
         </strong>
         <small>可读摘要 / 匹配任务</small>
       </div>
@@ -95,8 +95,8 @@ function CostMetrics({ report }: { report: CostReport }) {
 
 function CostCoverage({ report }: { report: CostReport }) {
   const counters = Object.entries(coverageNames)
-    .map(([key, label]) => ({ label, count: report.coverage[key as keyof typeof coverageNames] }))
-    .filter(({ count }) => count > 0);
+    .map(([key, label]) => ({ label, count: report.coverage?.[key as keyof typeof coverageNames] }))
+    .filter(({ count }) => count != null && count > 0);
   return (
     <>
       {counters.length > 0 && (
@@ -108,7 +108,7 @@ function CostCoverage({ report }: { report: CostReport }) {
           ))}
         </ul>
       )}
-      <ObservationWarnings warnings={report.warnings} />
+      <ObservationWarnings warnings={report.warnings ?? []} />
     </>
   );
 }
@@ -196,18 +196,15 @@ function CostBreakdown({ report }: { report: CostReport }) {
   );
 }
 
-function ReworkDetails({ rework }: { rework: Rework }) {
+function ReworkDetails({ rework }: { rework?: Rework | null }) {
   return (
     <dl class="cost-usage" aria-label="返工明细">
-      {Object.entries(reworkNames).map(
-        ([key, label]) =>
-          Object.hasOwn(rework, key) && (
-            <div key={key}>
-              <dt>{label}</dt>
-              <dd class="mono">{formatCount(rework[key as keyof Rework])}</dd>
-            </div>
-          ),
-      )}
+      {Object.entries(reworkNames).map(([key, label]) => (
+        <div key={key}>
+          <dt>{label}</dt>
+          <dd class="mono">{formatCount(rework?.[key as keyof Rework])}</dd>
+        </div>
+      ))}
     </dl>
   );
 }
@@ -285,7 +282,7 @@ export function InstanceCostPage({ instanceId, revision }: { instanceId: string;
   );
 }
 
-/** Load task cost only while the drawer is mounted and open. */
+/** Load single-task cost only while its workspace is active. */
 export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) {
   const request = useResource<TaskCost>(
     open && taskId ? `${taskApi(instanceId, taskId)}/cost` : null,
@@ -318,7 +315,8 @@ export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) 
           </Section>
           <CostBreakdown report={report} />
           <Section title="返工明细">
-            {report.rework ? <ReworkDetails rework={report.rework} /> : <Empty>没有可用的返工记录。</Empty>}
+            {report.rework == null && <Empty>没有可用的返工记录。</Empty>}
+            <ReworkDetails rework={report.rework} />
           </Section>
         </div>
       )}

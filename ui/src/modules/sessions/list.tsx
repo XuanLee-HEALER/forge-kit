@@ -1,8 +1,6 @@
 import { CircleAlert, GitFork } from "lucide-preact";
-import { taskApi, useResource } from "../../client";
-import { Empty, ResourceView, Section } from "../../components";
+import { Empty, Section } from "../../components";
 import type { SessionList, SessionNode } from "../../contracts";
-import type { ModuleProps } from "../../registry/types";
 
 export const sessionListTopics = ["session.activity", "ledger.milestone", "instance.health"] as const;
 
@@ -16,11 +14,6 @@ const statuses: Record<SessionNode["status"], string> = {
 
 const counts = new Intl.NumberFormat("zh-CN");
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
-
-/** Share the route-bound session snapshot between the tree and the open inspector. */
-export function useSessionList(instanceId: string, taskId: string | undefined, revision: number) {
-  return useResource<SessionList>(taskId ? `${taskApi(instanceId, taskId)}/sessions` : null, revision);
-}
 
 /** Present the server's redacted diagnostics together with partial or empty results. */
 export function SessionWarnings({ warnings }: { warnings: string[] }) {
@@ -55,12 +48,14 @@ function SessionBranch({
   childNodes,
   total,
   unknownParent,
+  selectedId,
   openSession,
 }: {
   node: SessionNode;
   childNodes: ReadonlyMap<string, SessionNode[]>;
   total: number;
   unknownParent: boolean;
+  selectedId?: string;
   openSession: (sessionId: string) => void;
 }) {
   const known = node.usage.total_tokens;
@@ -68,7 +63,12 @@ function SessionBranch({
   const children = childNodes.get(node.session_id);
   return (
     <li class="session-node">
-      <button class="session-card" type="button" onClick={() => openSession(node.session_id)}>
+      <button
+        class="session-card"
+        type="button"
+        aria-pressed={selectedId === node.session_id}
+        onClick={() => openSession(node.session_id)}
+      >
         <span class="session-line">
           <strong>{node.role ?? "角色未知"}</strong>
           <span class="state session-status" data-state={node.status}>
@@ -135,6 +135,7 @@ function SessionBranch({
               childNodes={childNodes}
               total={total}
               unknownParent={false}
+              selectedId={selectedId}
               openSession={openSession}
             />
           ))}
@@ -144,7 +145,15 @@ function SessionBranch({
   );
 }
 
-function SessionForest({ value, openSession }: { value: SessionList; openSession: (id: string) => void }) {
+function SessionForest({
+  value,
+  selectedId,
+  openSession,
+}: {
+  value: SessionList;
+  selectedId?: string;
+  openSession: (id: string) => void;
+}) {
   const ids = new Set(value.sessions.map((node) => node.session_id));
   const children = new Map<string, SessionNode[]>();
   const roots: SessionNode[] = [];
@@ -181,6 +190,7 @@ function SessionForest({ value, openSession }: { value: SessionList; openSession
                 childNodes={children}
                 total={total}
                 unknownParent={node.parent_session_id !== null || value.source === "archive"}
+                selectedId={selectedId}
                 openSession={openSession}
               />
             ))}
@@ -191,16 +201,19 @@ function SessionForest({ value, openSession }: { value: SessionList; openSession
   );
 }
 
-/** Show the task's session evidence as an expanded hierarchy linked to the inspector. */
-export function AgentSessionTree({ instanceId, taskId, revision, sessionRevision, openDig }: ModuleProps) {
-  const request = useSessionList(instanceId, taskId, sessionRevision ?? revision);
+/** Show the task's session hierarchy and mark the session visible in the inspector. */
+export function AgentSessionTree({
+  value,
+  selectedId,
+  openSession,
+}: {
+  value: SessionList;
+  selectedId?: string;
+  openSession: (id: string) => void;
+}) {
   return (
     <Section title="会话树" label={<GitFork size={19} aria-hidden="true" />}>
-      <ResourceView {...request}>
-        {(value) => (
-          <SessionForest value={value} openSession={(sessionId) => openDig({ kind: "session", sessionId })} />
-        )}
-      </ResourceView>
+      <SessionForest value={value} selectedId={selectedId} openSession={openSession} />
     </Section>
   );
 }

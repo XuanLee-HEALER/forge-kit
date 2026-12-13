@@ -163,27 +163,39 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 | 405 | 改用 GET，服务不接受写请求。 |
 | 503 | 根据错误检查登记、根、库版本及可读性。库忙可稍后重试，缺库或不兼容须由操作者在工作台处理。 |
 
+## 页面与工作区
+
+总览为 `/w/:instanceId`，实例成本与返工为 `/w/:instanceId/cost`。任务页为 `/w/:instanceId/tasks/:taskId`，可加 `?tab=` 恢复工作区。每个路径段分别编码。未指定、空值和未知值都显示门禁与进展。文件、会话和事件的具体定位仅在打开它们的当前页面有效。
+
+| `tab` | 工作区 | 在共享任务详情之外读取 |
+|---|---|---|
+| `overview` | 门禁与进展 | 使用已取得的任务详情。 |
+| `sessions` | 会话 | 会话树，选中后读取对应转录。 |
+| `changes` | 变更 | 变更目录，选中文件后读取对应补丁。 |
+| `artifacts` | 文件与事件 | 默认规格与运行文件。仅读取所选子面板。选中文件后读取正文，验链由按钮触发。 |
+| `cost` | 成本 | 单任务成本。 |
+
+任务详情供任务头、门禁条和当前工作区共享。总览内容和顶栏 Doctor 共享实例 `/overview` 的一次观测。切换工作区沿用实例的快照客户端及当前任务订阅。实时通知可让变更目录和补丁显示待刷新提示。通过变更工作区手动刷新，或调整仓库、范围、提交和文件来读取对应 Git 结果。
+
 ## 前端模块接入
 
-在 `ui/src/modules/` 实现 Preact 组件，在 `ui/src/registry/index.ts` 导入组件并把声明加入 `entries`，然后运行 `bun run build`。壳层通过 `modulesFor(slot)` 读取编译期声明，无需改动壳层。每个模块有独立的渲染错误边界和重试按钮。
+在 `ui/src/modules/` 实现 Preact 组件，在 `ui/src/registry/index.ts` 导入组件并把声明加入 `entries`，然后运行 `bun run build`。壳层通过 `modulesFor(slot, artifactView?)` 读取编译期声明。每个模块有独立的渲染错误边界和重试按钮。
 
 | 插槽 | 展示位置和刷新范围 |
 |---|---|
 | `cockpit` | 实例总览。接收该实例内匹配主题的变化。 |
-| `task-summary` | 任务详情正文。接收匹配当前任务及整个实例的主题变化。 |
-| `task-dig` | 任务详情抽屉。任务页顶栏按声明生成入口，刷新范围同 `task-summary`。 |
-| `global` | 实例总览和任务详情正文，接在页面专属模块之后。刷新范围同 `cockpit`。 |
+| `overview`、`sessions`、`changes`、`artifacts`、`cost` | 对应当前激活的任务工作区。接收匹配当前任务及整个实例的主题变化。 |
+| `global` | 实例总览和任务的门禁与进展，接在页面专属模块之后。刷新范围同 `cockpit`。 |
 
-- `id` 是全局唯一的稳定标识，`slot` 选定插槽，`title` 用于折叠入口、抽屉标题和错误提示。壳层在各插槽内按 `order` 从小到大排列。
-- `defaultOpen: true` 让正文模块直接展开。设为 `false` 时显示折叠按钮。抽屉一次只打开一个，新进入任务时选用按顺序排列的第一个 `defaultOpen: true` 抽屉。
-- `lazy: true` 在关闭时跳过组件挂载。抽屉仅在打开时挂载。静态导入的组件随前端构建，`lazy` 控制挂载和由挂载触发的请求。非懒的折叠正文模块可在 `open: false` 时继续挂载，需要等展开才读取的组件可传空请求路径。
-- `topics` 选择 `ledger.milestone`、`approval.changed`、`session.activity`、`instance.health` 中与数据有关的主题。实例或任务范围内的匹配通知会更新 `revision`。快照恢复同样更新打开模块的 `revision`，`registry.updated` 交给壳层刷新实例列表。模块使用共享 HTTP 客户端接收修订信号，无需自行建立 EventSource。
-- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径，把 `revision` 传给 `useResource`，并用 `open` 判断是否启用按需请求。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
-- 任务页模块调用 `openDig({ kind: "artifact", scope: "spec", path })`、`openDig({ kind: "event", seq })` 或 `openDig({ kind: "session", sessionId })` 可打开内置文件、事件或会话抽屉。相应抽屉通过可选的 `target` 接收定位信息。自定义抽屉通过任务页为该模块生成的按钮打开。
+- `id` 是全局唯一的稳定标识，`slot` 选定工作区，`title` 用于折叠入口和错误提示。壳层在当前插槽内按 `order` 从小到大排列。文件与事件下另用 `artifactView: "files" | "events"` 指定子面板。
+- `defaultOpen: true` 让已激活工作区的模块直接显示。设为 `false` 时显示折叠按钮。`lazy: true` 在关闭时跳过组件挂载，非懒的折叠模块可在 `open: false` 时继续挂载。工作区及子面板切换时离开的模块卸载。
+- `topics` 选择 `ledger.milestone`、`approval.changed`、`session.activity`、`instance.health` 中与数据有关的主题。匹配的通知与快照校对会推进 `revision`。`registry.updated` 由壳层处理。`connectionRevision` 标记连接断续和恢复。模块共享客户端和 EventSource 订阅。
+- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径。按工作区的资源约束，用 `open` 判断是否启用请求，将 `revision` 传给需要实时校对的 `useResource`。任务详情从 `task` 读取，实例总览的读数从 `overview` 读取。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
+- 任务页的 `openDig` 接受 `{ kind: "artifact", scope, path? }`、`{ kind: "event", seq? }`、`{ kind: "session", sessionId }` 和 `{ kind: "diff", repo, path, mode, commit? }`。壳层切换到对应工作区和子面板，组件经可选的 `target` 获取定位。规格范围无路径时，优先打开顶层 `ssot.md`，其次 `scope.md`，否则停留在规格目录。传入精确目标时，缺失会提示用户。直接打开网址或前进、后退仅恢复该网址的一级工作区。
 
-### 变更与成本模块
+### 从原有插槽迁移
 
-`ChangedFiles`（changed-files，task-summary，40）默认展开并加载目录。点文件时调用 `openDig({ kind: "diff", repo, path, mode })` 定位到 `GitDiffViewer`（git-diff，task-dig，40）。切换仓或范围清空选择，重新点文件才取正文。`CostDrawer`（cost-analytics，task-dig，50）首次打开才取任务成本。两个抽屉默认关闭、懒挂载。三个模块均订阅 ledger.milestone 和 instance.health。Git 模块仅提示待刷新，不用 revision 自动重取清单或补丁。
+把 `task-summary` 或 `task-dig` 声明改为模块需要的任务工作区插槽。`GateMatrix` 和 `MilestoneTimeline` 在 `overview` 使用共享详情。会话树与转录合入 `sessions`。目录与补丁合入 `changes`，通知与连接变化只更新待刷新提示，目录和补丁通过选择与手动刷新读取。`SpecRunViewer` 和 `LedgerEventsDrawer` 分别位于 `artifacts` 的 `files` 和 `events`。`CostDrawer` 是 `cost` 的内联单任务模块。迁移自定义模块时，选定对应资源的工作区并保留 `openDig` 定位调用。
 
 ### 注册示例
 
@@ -216,7 +228,8 @@ export function ArtifactSummary({ instanceId, taskId, open, revision }: ModulePr
 ```ts
   {
     id: "artifact-summary",
-    slot: "task-dig",
+    slot: "artifacts",
+    artifactView: "files",
     title: "任务文件概览",
     order: 60,
     defaultOpen: false,

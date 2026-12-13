@@ -1,31 +1,56 @@
 import { ChevronRight, Search, ShieldCheck } from "lucide-preact";
-import { useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
-import { taskApi, useResource } from "../client";
+import { useContext, useMemo, useState } from "preact/hooks";
+import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
 import { DataBlock, Empty, ResourceView, State, timestamp } from "../components";
 import type { ArtifactText, ArtifactTree, ChainVerification, EventPage } from "../contracts";
-import type { ModuleProps } from "../registry/types";
+import type { DigTarget, ModuleProps } from "../registry/types";
 import { type FileFilter, type FileSelection, FileTree } from "../shared/file-tree";
 import { MarkdownView } from "../shared/markdown-view";
 
-/** Browse both artifact roots and open only the selected, server-verified file. */
-export function SpecRunViewer({ instanceId, taskId, open, revision, target }: ModuleProps) {
-  const locate = useMemo<FileSelection | undefined>(
-    () =>
-      target?.kind === "artifact" && target.path ? { scope: target.scope, path: target.path } : undefined,
-    [target],
-  );
-  const targetFilter = target?.kind === "artifact" ? target.scope : undefined;
-  const [selected, setSelected] = useState(locate);
-  const [filter, setFilter] = useState<FileFilter>(targetFilter ?? "all");
-  useLayoutEffect(() => {
-    if (targetFilter) setFilter((current) => (current === "all" ? current : targetFilter));
-    if (locate) setSelected(locate);
-  }, [targetFilter, locate]);
+type ArtifactTarget = Extract<DigTarget, { kind: "artifact" }>;
 
-  const base = open && taskId ? taskApi(instanceId, taskId) : null;
-  const tree = useResource<ArtifactTree>(base ? `${base}/artifacts` : null, revision);
-  const current = selected && (filter === "all" || selected.scope === filter) ? selected : undefined;
-  if (!open) return null;
+/** Follow the tree a segment at a time and accept only an exact file in the requested scope. */
+function containsFile(groups: ArtifactTree, { scope, path }: FileSelection) {
+  let level = groups[scope];
+  let partial = "";
+  const segments = path.split("/");
+  for (const [index, segment] of segments.entries()) {
+    partial = partial ? `${partial}/${segment}` : segment;
+    const node = level.find((entry) => entry.path === partial);
+    if (!node) return false;
+    if (index === segments.length - 1) return node.kind === "file";
+    level = node.children ?? [];
+  }
+  return false;
+}
+
+function ArtifactBrowser({
+  base,
+  revision,
+  target,
+}: {
+  base: string;
+  revision: number;
+  target?: ArtifactTarget;
+}) {
+  const [filter, setFilter] = useState<FileFilter>(target?.scope ?? "all");
+  const [selection, select] = useState<{ file: FileSelection; attempt: number }>();
+  const tree = useResource<ArtifactTree>(`${base}/artifacts`, revision);
+  const groups = tree.resource.state === "ready" ? tree.resource.value : undefined;
+  const targetScope = target?.scope;
+  const targetPath =
+    target?.path ??
+    (targetScope === "spec" && groups
+      ? ["ssot.md", "scope.md"].find((path) => containsFile(groups, { scope: "spec", path }))
+      : undefined);
+  const locate = useMemo<FileSelection | undefined>(
+    () => (targetScope && targetPath !== undefined ? { scope: targetScope, path: targetPath } : undefined),
+    [targetScope, targetPath],
+  );
+  const desired = selection?.file ?? locate;
+  const visible = desired && (filter === "all" || desired.scope === filter) ? desired : undefined;
+  const current = visible && groups && containsFile(groups, visible) ? visible : undefined;
+
   return (
     <div class="file-browser">
       <div class="drawer-toolbar" role="group" aria-label="文件来源">
@@ -49,18 +74,20 @@ export function SpecRunViewer({ instanceId, taskId, open, revision, target }: Mo
               filter={filter}
               selected={current}
               target={locate}
-              select={setSelected}
+              select={(file) => select((previous) => ({ file, attempt: (previous?.attempt ?? 0) + 1 }))}
             />
             <div class="file-preview">
-              {current && base ? (
+              {current ? (
                 <FilePreview
                   key={JSON.stringify([current.scope, current.path])}
                   base={base}
                   file={current}
-                  revision={revision}
+                  revision={revision + (selection?.attempt ?? 0)}
                 />
               ) : (
-                <Empty>选择一个文件查看内容。</Empty>
+                <Empty>
+                  {visible ? `找不到文件 ${visible.path}。请选择其他文件。` : "选择一个文件查看内容。"}
+                </Empty>
               )}
             </div>
           </div>
@@ -68,6 +95,22 @@ export function SpecRunViewer({ instanceId, taskId, open, revision, target }: Mo
       </ResourceView>
     </div>
   );
+}
+
+/** Browse the active artifact tree and open only a selected file present in that scope. */
+export function SpecRunViewer({ instanceId, taskId, open, revision, target }: ModuleProps) {
+  const artifactTarget = target?.kind === "artifact" ? target : undefined;
+  const [jump, setJump] = useState({ target: artifactTarget, version: 0 });
+  const version = jump.target === artifactTarget ? jump.version : jump.version + 1;
+  if (jump.target !== artifactTarget) setJump({ target: artifactTarget, version });
+  return open && taskId ? (
+    <ArtifactBrowser
+      key={version}
+      base={taskApi(instanceId, taskId)}
+      revision={revision}
+      target={artifactTarget}
+    />
+  ) : null;
 }
 
 const fileFilters: ReadonlyArray<{ value: FileFilter; label: string }> = [
@@ -82,43 +125,55 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
   const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
   return (
     <ResourceView {...preview}>
-      {(value) => (
-        <>
-          <div class="file-preview-header">
-            <p class="file-path mono">{value.path}</p>
-            {markdown && (
-              <div class="drawer-toolbar" role="group" aria-label="Markdown 预览模式">
-                <button
-                  class="control"
-                  type="button"
-                  aria-pressed={mode === "rendered"}
-                  onClick={() => setMode("rendered")}
-                >
-                  渲染视图
-                </button>
-                <button
-                  class="control"
-                  type="button"
-                  aria-pressed={mode === "source"}
-                  onClick={() => setMode("source")}
-                >
-                  原文
-                </button>
-              </div>
+      {(value) =>
+        value.scope === file.scope && value.path === file.path ? (
+          <>
+            <div class="file-preview-header">
+              <p class="file-path mono">{value.path}</p>
+              {markdown && (
+                <div class="drawer-toolbar" role="group" aria-label="Markdown 预览模式">
+                  <button
+                    class="control"
+                    type="button"
+                    aria-pressed={mode === "rendered"}
+                    onClick={() => setMode("rendered")}
+                  >
+                    渲染视图
+                  </button>
+                  <button
+                    class="control"
+                    type="button"
+                    aria-pressed={mode === "source"}
+                    onClick={() => setMode("source")}
+                  >
+                    原文
+                  </button>
+                </div>
+              )}
+            </div>
+            {value.truncated && (
+              <p class="warning-note" role="status">
+                预览已截断，完整内容请查看本地源文件。
+              </p>
             )}
-          </div>
-          {value.truncated && (
-            <p class="warning-note" role="status">
-              预览已截断，完整内容请查看本地源文件。
-            </p>
-          )}
-          <MarkdownView text={value.text} mode={markdown ? mode : "source"} />
-        </>
-      )}
+            <MarkdownView text={value.text} mode={markdown ? mode : "source"} />
+          </>
+        ) : (
+          <Empty>返回的文件与所选路径不一致。请选择文件重新读取。</Empty>
+        )
+      }
     </ResourceView>
   );
 }
 
+interface ChainCheck {
+  revision: number;
+  connectionRevision?: number;
+  attempt: number;
+  before?: Resource<ChainVerification>;
+}
+
+/** Keep focused event lookup separate from normal filters, paging, and explicit chain checks. */
 export function LedgerEventsDrawer({
   instanceId,
   taskId,
@@ -127,31 +182,40 @@ export function LedgerEventsDrawer({
   connectionRevision,
   target,
 }: ModuleProps) {
-  const selectedSeq = target?.kind === "event" ? target.seq : undefined;
-  const [focused, setFocused] = useState(selectedSeq);
+  const eventTarget = target?.kind === "event" ? target : undefined;
+  const [selection, setSelection] = useState({ target: eventTarget, seq: eventTarget?.seq });
+  const focused = selection.target === eventTarget ? selection.seq : eventTarget?.seq;
+  if (selection.target !== eventTarget) setSelection({ target: eventTarget, seq: focused });
+  const clearFocus = () => setSelection({ target: eventTarget, seq: undefined });
   const [terms, setTerms] = useState({ q: "", type: "" });
   const [filters, setFilters] = useState(terms);
   const [pages, setPages] = useState<Array<string | number>>([]);
-  const [check, setCheck] = useState<{ revision: number; connectionRevision?: number; attempt: number }>();
-  useEffect(() => {
-    if (selectedSeq != null) {
-      setFocused(selectedSeq);
-      setPages([]);
-    }
-  }, [selectedSeq]);
+  const [check, setCheck] = useState<ChainCheck>();
+  const client = useContext(SnapshotContext);
 
   const base = open && taskId ? taskApi(instanceId, taskId) : null;
   const parameters = new URLSearchParams({ limit: focused == null ? "50" : "1" });
-  const cursor = focused == null ? pages.at(-1) : focused + 1;
+  const cursor = focused == null ? pages.at(-1) : focused < Number.MAX_SAFE_INTEGER ? focused + 1 : null;
   if (cursor != null) parameters.set("cursor", String(cursor));
   if (focused == null && filters.q) parameters.set("q", filters.q);
   if (focused == null && filters.type) parameters.set("type", filters.type);
   const events = useResource<EventPage>(base ? `${base}/events?${parameters}` : null, revision);
-  const showChain = check?.revision === revision && check.connectionRevision === connectionRevision;
-  const chain = useResource<ChainVerification>(
-    base && showChain ? `${base}/verify-chain` : null,
-    check?.attempt,
-  );
+  const chainPath = base ? `${base}/verify-chain` : null;
+  const showChain = open && check?.revision === revision && check.connectionRevision === connectionRevision;
+  const chain = useResource<ChainVerification>(showChain ? chainPath : null, check?.attempt);
+  const checkChain = () =>
+    setCheck((previous) => ({
+      revision,
+      connectionRevision,
+      attempt: (previous?.attempt ?? 0) + 1,
+      before: chainPath ? (client?.get<ChainVerification>(chainPath) ?? chain.resource) : undefined,
+    }));
+  const result =
+    chain.resource === check?.before
+      ? { state: "loading" as const }
+      : chain.resource.state === "ready" && chain.resource.updateError
+        ? { state: "failed" as const, error: chain.resource.updateError }
+        : chain.resource;
   if (!open) return null;
   return (
     <div class="event-browser">
@@ -161,7 +225,7 @@ export function LedgerEventsDrawer({
           event.preventDefault();
           setFilters({ q: terms.q.trim(), type: terms.type.trim() });
           setPages([]);
-          setFocused(undefined);
+          clearFocus();
         }}
       >
         <label class="control search">
@@ -187,19 +251,13 @@ export function LedgerEventsDrawer({
         <button class="control" type="submit">
           筛选
         </button>
-        <button
-          class="control chain-trigger"
-          type="button"
-          onClick={() =>
-            setCheck((previous) => ({ revision, connectionRevision, attempt: (previous?.attempt ?? 0) + 1 }))
-          }
-        >
+        <button class="control chain-trigger" type="button" onClick={checkChain}>
           <ShieldCheck size={16} />
           验证链完整性
         </button>
       </form>
       {showChain && (
-        <ResourceView {...chain}>
+        <ResourceView resource={result} retry={checkChain}>
           {(value) => (
             <div class="chain-result" role="status">
               <State state={value.ok ? "pass" : "fail"} /> 核验了 {value.checked_tasks} 个任务、
@@ -212,7 +270,7 @@ export function LedgerEventsDrawer({
       {focused != null && (
         <div class="drawer-toolbar">
           <strong class="mono">事件 #{focused}</strong>
-          <button class="control" type="button" onClick={() => setFocused(undefined)}>
+          <button class="control" type="button" onClick={clearFocus}>
             查看全部事件
           </button>
         </div>
@@ -224,7 +282,7 @@ export function LedgerEventsDrawer({
           return (
             <>
               {rows.length === 0 ? (
-                <Empty>没有匹配的事件。</Empty>
+                <Empty>{focused == null ? "没有匹配的事件。" : `找不到事件 #${focused}。`}</Empty>
               ) : (
                 <ol class="event-list">
                   {rows.map((event) => (

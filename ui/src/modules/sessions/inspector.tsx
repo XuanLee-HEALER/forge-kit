@@ -1,10 +1,9 @@
 import { RotateCw, Search } from "lucide-preact";
-import { useLayoutEffect, useState } from "preact/hooks";
-import { taskApi, useResource } from "../../client";
+import { useState } from "preact/hooks";
+import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
-import type { RawPage, SessionList, SessionNode, StructuredPage, TranscriptKind } from "../../contracts";
-import type { ModuleProps } from "../../registry/types";
-import { SessionWarnings, useSessionList } from "./list";
+import type { RawPage, SessionNode, StructuredPage, TranscriptKind } from "../../contracts";
+import { SessionWarnings } from "./list";
 import { RawRecords, StructuredRecords } from "./records";
 
 type TranscriptView = "structured" | "raw";
@@ -16,47 +15,20 @@ const filters: ReadonlyArray<{ id: TranscriptKind; label: string }> = [
   { id: "errors", label: "异常" },
 ];
 
-interface Inspection {
-  sessionId?: string;
+export interface TranscriptPreferences {
   view: TranscriptView;
   kind: TranscriptKind;
   q: string;
-  pages: string[];
+  search: string;
 }
 
-function SessionPicker({
-  sessions,
-  active,
-  choose,
+function TranscriptContent({
+  page,
+  query,
 }: {
-  sessions: SessionNode[];
-  active?: SessionNode;
-  choose: (id: string) => void;
+  page: StructuredPage | RawPage;
+  query: TranscriptPreferences;
 }) {
-  return (
-    <label class="transcript-session-select">
-      <span>会话</span>
-      <select
-        class="control mono"
-        value={active?.session_id ?? ""}
-        onChange={(event) => choose(event.currentTarget.value)}
-      >
-        {!active && (
-          <option value="" disabled>
-            选择会话
-          </option>
-        )}
-        {sessions.map((session) => (
-          <option value={session.session_id} key={session.session_id}>
-            {session.role ?? "角色未知"} · {session.session_id}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function TranscriptContent({ page, query }: { page: StructuredPage | RawPage; query: Inspection }) {
   const filtered = query.q.trim() || (query.view === "structured" && query.kind !== "all");
   const structured = "warnings" in page ? page : null;
   return (
@@ -109,173 +81,124 @@ function TranscriptPager({
   );
 }
 
-function transcriptPath(base: string, session: SessionNode, query: Inspection): string {
+function transcriptPath(
+  base: string,
+  session: SessionNode,
+  query: TranscriptPreferences,
+  cursor?: string,
+): string {
   const params = new URLSearchParams({ view: query.view });
   if (query.view === "structured" && query.kind !== "all") params.set("kind", query.kind);
   if (query.q.trim()) params.set("q", query.q);
-  const cursor = query.pages.at(-1);
   if (cursor) params.set("cursor", cursor);
   return `${base}/sessions/${encodeURIComponent(session.session_id)}/transcript?${params}`;
 }
 
-function SessionBrowser({
+/** Apply the task's transcript preferences and keep the cursor stack local to the selected session. */
+export function SessionInspector({
   base,
-  sessions,
-  targetId,
+  active,
   revision,
+  preferences: query,
+  updatePreferences,
 }: {
   base: string;
-  sessions?: SessionList;
-  targetId?: string;
+  active: SessionNode;
   revision: number;
+  preferences: TranscriptPreferences;
+  updatePreferences: (patch: Partial<TranscriptPreferences>) => void;
 }) {
-  const [query, setQuery] = useState<Inspection>({
-    sessionId: targetId,
-    view: "structured",
-    kind: "all",
-    q: "",
-    pages: [],
-  });
-  const [search, setSearch] = useState("");
-  const active = query.sessionId
-    ? sessions?.sessions.find((session) => session.session_id === query.sessionId)
-    : sessions?.sessions[0];
-  useLayoutEffect(() => {
-    if (!query.sessionId && active) setQuery((current) => ({ ...current, sessionId: active.session_id }));
-  }, [query.sessionId, active]);
-  const change = (patch: Partial<Inspection>) => setQuery((current) => ({ ...current, pages: [], ...patch }));
+  const [pages, setPages] = useState<string[]>([]);
+  const change = (patch: Partial<TranscriptPreferences>) => {
+    setPages([]);
+    updatePreferences(patch);
+  };
   const request = useResource<StructuredPage | RawPage>(
-    active ? transcriptPath(base, active, query) : null,
+    transcriptPath(base, active, query, pages.at(-1)),
     revision,
   );
-  if (!sessions) return null;
 
   return (
     <div class="session-inspector">
-      {sessions.sessions.length === 0 ? (
-        <>
-          <SessionWarnings warnings={sessions.warnings} />
-          <Empty>没有可用的会话。</Empty>
-        </>
-      ) : (
-        <SessionPicker
-          sessions={sessions.sessions}
-          active={active}
-          choose={(sessionId) => change({ sessionId })}
-        />
+      <p class="transcript-session-select">
+        会话 <code>{active.session_id}</code>
+      </p>
+      <div class="drawer-toolbar" role="group" aria-label="转录视图">
+        <button
+          type="button"
+          class="control"
+          aria-pressed={query.view === "structured"}
+          onClick={() => change({ view: "structured" })}
+        >
+          结构化视图
+        </button>
+        <button
+          type="button"
+          class="control"
+          aria-pressed={query.view === "raw"}
+          onClick={() => change({ view: "raw" })}
+        >
+          Raw JSONL
+        </button>
+      </div>
+      <form
+        class="drawer-toolbar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          change({ q: query.search });
+        }}
+      >
+        <label class="control search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="搜索转录"
+            placeholder="搜索转录"
+            value={query.search}
+            onInput={(event) => updatePreferences({ search: event.currentTarget.value })}
+          />
+        </label>
+        <button class="control" type="submit">
+          搜索
+        </button>
+      </form>
+      {query.view === "structured" && (
+        <div class="drawer-toolbar" role="group" aria-label="结构化转录筛选">
+          {filters.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              class="control"
+              aria-pressed={query.kind === id}
+              onClick={() => change({ kind: id })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
-      {!active && query.sessionId && <Empty>此会话已不可用。</Empty>}
-      {active && (
-        <>
-          <div class="drawer-toolbar" role="group" aria-label="转录视图">
-            <button
-              type="button"
-              class="control"
-              aria-pressed={query.view === "structured"}
-              onClick={() => change({ view: "structured" })}
-            >
-              结构化视图
-            </button>
-            <button
-              type="button"
-              class="control"
-              aria-pressed={query.view === "raw"}
-              onClick={() => change({ view: "raw" })}
-            >
-              Raw JSONL
-            </button>
-          </div>
-          <form
-            class="drawer-toolbar"
-            onSubmit={(event) => {
-              event.preventDefault();
-              change({ q: search });
-            }}
+      {request.resource.state === "failed" && request.resource.error.code === "transcript_cursor_invalid" ? (
+        <div class="failure" role="alert">
+          <span>转录分页已失效，请从首页重新加载。</span>
+          <button
+            class="control"
+            type="button"
+            onClick={() => (pages.length ? setPages([]) : request.retry())}
           >
-            <label class="control search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="搜索转录"
-                placeholder="搜索转录"
-                value={search}
-                onInput={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
-            <button class="control" type="submit">
-              搜索
-            </button>
-          </form>
-          {query.view === "structured" && (
-            <div class="drawer-toolbar" role="group" aria-label="结构化转录筛选">
-              {filters.map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  class="control"
-                  aria-pressed={query.kind === id}
-                  onClick={() => change({ kind: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <RotateCw size={14} aria-hidden="true" />
+            从首页重新加载
+          </button>
+        </div>
+      ) : (
+        <ResourceView {...request}>
+          {(page) => (
+            <>
+              <TranscriptContent page={page} query={query} />
+              <TranscriptPager pages={pages} next={page.next_cursor} setPages={setPages} />
+            </>
           )}
-          {request.resource.state === "failed" &&
-          request.resource.error.code === "transcript_cursor_invalid" ? (
-            <div class="failure" role="alert">
-              <span>转录分页已失效，请从首页重新加载。</span>
-              <button
-                class="control"
-                type="button"
-                onClick={() => (query.pages.length ? change({}) : request.retry())}
-              >
-                <RotateCw size={14} aria-hidden="true" />
-                从首页重新加载
-              </button>
-            </div>
-          ) : (
-            <ResourceView {...request}>
-              {(page) => (
-                <>
-                  <TranscriptContent page={page} query={query} />
-                  <TranscriptPager
-                    pages={query.pages}
-                    next={page.next_cursor}
-                    setPages={(pages) => change({ pages })}
-                  />
-                </>
-              )}
-            </ResourceView>
-          )}
-        </>
+        </ResourceView>
       )}
     </div>
-  );
-}
-
-/** Fetch transcript pages only while the drawer has an active member of this task selected. */
-export function SessionInspector({
-  instanceId,
-  taskId,
-  open,
-  revision,
-  sessionRevision,
-  target,
-}: ModuleProps) {
-  const request = useSessionList(instanceId, open ? taskId : undefined, sessionRevision ?? revision);
-  if (!open || !taskId) return null;
-  const targetId = target?.kind === "session" ? target.sessionId : undefined;
-  return (
-    <>
-      <ResourceView {...request}>{() => null}</ResourceView>
-      <SessionBrowser
-        key={targetId}
-        base={taskApi(instanceId, taskId)}
-        sessions={request.resource.state === "ready" ? request.resource.value : undefined}
-        targetId={targetId}
-        revision={revision}
-      />
-    </>
   );
 }

@@ -6,8 +6,63 @@ import type { Page } from "playwright-core";
 import type { browserFixture, observeBrowser } from "./browser-fixture";
 import { externalWriter } from "./sse-fixture";
 
+/** Add a browser-only observation to the standard application entry for the client identity test. */
+export async function tracedSnapshotApplication() {
+  const ui = join(import.meta.dir, "../../ui");
+  const bundle = await Bun.build({
+    entrypoints: [join(ui, "src/main.tsx")],
+    tsconfig: join(ui, "tsconfig.json"),
+    target: "browser",
+    minify: true,
+    plugins: [
+      {
+        name: "observe snapshot client in Chrome",
+        setup(build) {
+          build.onLoad({ filter: /[/\\]ui[/\\]src[/\\]client\.ts$/ }, async ({ path }) => {
+            let contents = await Bun.file(path).text();
+            const hooks = [
+              [
+                "constructor(private scope?: SnapshotScope) {}",
+                "constructor(private scope?: SnapshotScope) { traceClient(this, 'create'); }",
+              ],
+              ["dispose(): void {", "dispose(): void { traceClient(this, 'dispose');"],
+              [
+                "private publish(path: string, resource: Resource<unknown>): void {",
+                "private publish(path: string, resource: Resource<unknown>): void { traceClient(this, 'publish', path, resource.state);",
+              ],
+            ];
+            for (const [signature, observed] of hooks) {
+              if (!contents.includes(signature))
+                throw new Error("Snapshot Chrome observation point missing: " + signature);
+              contents = contents.replace(signature, observed);
+            }
+            return {
+              loader: "ts",
+              contents:
+                contents +
+                `
+                const fixtureClients = new WeakMap();
+                let nextFixtureClient = 0;
+                function traceClient(client, kind, path, state) {
+                  if (!fixtureClients.has(client)) fixtureClients.set(client, ++nextFixtureClient);
+                  window.fixtureTrace.clients.push({
+                    id: fixtureClients.get(client), kind, path, state, at: performance.now()
+                  });
+                }
+              `,
+            };
+          });
+        },
+      },
+    ],
+  });
+  expect(bundle.success).toBe(true);
+  expect(bundle.outputs).toHaveLength(1);
+  return bundle.outputs[0].text();
+}
+
 type Reply = { status: number; headers: Headers; body: string };
-type Exchange = { path: string; status?: number; phase: string; lastId?: string | null };
+type Exchange = { path: string; method?: string; status?: number; phase: string; lastId?: string | null };
 type Rule = {
   path: string;
   arrived: PromiseWithResolvers<Reply | undefined>;
@@ -34,7 +89,7 @@ export function snapshotProxy(upstream: string) {
       const sse = url.pathname === "/api/events";
       const api = url.pathname.startsWith("/api/");
       const lastId = request.headers.get("Last-Event-ID");
-      if (api) exchanges.push({ path, phase: "request", ...(sse ? { lastId } : {}) });
+      if (api) exchanges.push({ path, method: request.method, phase: "request", ...(sse ? { lastId } : {}) });
       const rule = rules.find((entry) => entry.path === path);
       if (rule) rules.splice(rules.indexOf(rule), 1);
       if (rule?.before) {
@@ -146,6 +201,9 @@ type Dom = {
   signal: string;
   at: number;
   path: string;
+  tab: string | null;
+  panels: string[];
+  focus: string | undefined;
   days: string | undefined;
   pane: string;
   texts: string[];
@@ -162,7 +220,8 @@ type Source = {
   event?: string;
 };
 type Abort = { path: string; at: number };
-type Trace = { frames: Dom[]; sources: Source[]; aborts: Abort[]; begin: () => void };
+type ClientEvent = { id: number; kind: string; path?: string; state?: string; at: number };
+type Trace = { frames: Dom[]; sources: Source[]; clients: ClientEvent[]; aborts: Abort[]; begin: () => void };
 declare global {
   interface Window {
     fixtureTrace: Trace;
@@ -175,6 +234,7 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
     const trace: Trace = {
       frames: [],
       sources: [],
+      clients: [],
       aborts: [],
       begin() {
         trace.frames = [];
@@ -188,7 +248,7 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
       const pane = workspace.querySelector(".task-heading, .cost-page, .module-stack, .landing");
       const targets = Array.from(
         workspace.querySelectorAll(
-          "h1, h2, .module-stack a, .session-id, .cost-sections, .drawer-body, [role=alert]",
+          "h1, h2, .module-stack a, .session-id, [role=tabpanel], .cost-sections, [role=alert]",
         ),
       );
       const lines = targets.map((target) => target.textContent ?? "");
@@ -197,6 +257,13 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
         signal,
         at: performance.now(),
         path: location.pathname,
+        tab: new URLSearchParams(location.search).get("tab"),
+        panels: Array.from(
+          workspace.querySelectorAll('[role="tabpanel"]:not([hidden])'),
+          (panel) => panel.id,
+        ),
+        focus: document.activeElement?.id,
+
         days: workspace.querySelector('.cost-windows [aria-pressed="true"]')?.textContent ?? undefined,
         pane: pane?.className.toString() ?? "",
         texts,
@@ -247,6 +314,8 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
           "ledger.milestone",
           "snapshot.required",
           "approval.changed",
+          "instance.health",
+          "session.activity",
           "registry.updated",
         ]) {
           this.addEventListener(kind, (event) => {
@@ -267,8 +336,8 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
 export const beginFrames = (page: Page) => page.evaluate(() => window.fixtureTrace.begin());
 export const traceAt = (page: Page) =>
   page.evaluate(() => {
-    const { frames, sources, aborts } = window.fixtureTrace;
-    return { frames, sources, aborts };
+    const { frames, sources, clients, aborts } = window.fixtureTrace;
+    return { frames, sources, clients, aborts };
   });
 
 export async function settleFrames(page: Page) {
@@ -357,6 +426,9 @@ export async function saveSnapshotTrace(
       elapsed_ms: Math.round(performance.now() - started),
       phases: Object.fromEntries(Object.entries(phases).map(([name, records]) => [name, records.length])),
       http: http.length,
+      clients: timeline.clients
+        .filter(({ kind }) => kind !== "publish")
+        .map(({ id, kind }) => ({ id, kind })),
       sources: timeline.sources.map(({ kind, path }) => ({ kind, path })),
     })}`,
   );

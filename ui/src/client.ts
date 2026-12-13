@@ -11,10 +11,7 @@ interface Failure {
 }
 
 type Ready<T> = { state: "ready"; value: T; binding: string | null; updateError?: Failure };
-export type Resource<T> =
-  | { state: "loading" }
-  | Ready<T>
-  | { state: "failed"; error: Failure; invalidated?: boolean };
+export type Resource<T> = { state: "loading" } | Ready<T> | { state: "failed"; error: Failure };
 
 const loading = { state: "loading" } as const;
 const snapshotLimit = 64;
@@ -34,7 +31,7 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
       state: "failed",
       error: {
         message,
-        retryable: body?.error?.retryable ?? true,
+        retryable: typeof body?.error?.retryable === "boolean" ? body.error.retryable : status >= 500,
         code: typeof body?.error?.code === "string" ? body.error.code : undefined,
         status,
         scope,
@@ -43,7 +40,12 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
   } catch {
     return {
       state: "failed",
-      error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true, status, scope },
+      error: {
+        message: "无法读取观测服务，请检查连接后重试。",
+        retryable: status === undefined || status < 400 || status >= 500,
+        status,
+        scope,
+      },
     };
   }
 }
@@ -178,13 +180,8 @@ export class SnapshotClient {
   private invalidate(matches: (path: string) => boolean, error: Failure): void {
     for (const path of this.requests.keys()) if (matches(path)) this.cancel(path);
     for (const path of this.snapshots.keys()) if (matches(path)) this.snapshots.delete(path);
-    for (const [path, observation] of this.observations) {
-      if (matches(path))
-        this.publish(path, {
-          state: "failed",
-          error,
-          invalidated: observation.resource?.state === "ready",
-        });
+    for (const path of this.observations.keys()) {
+      if (matches(path)) this.publish(path, { state: "failed", error });
     }
   }
 

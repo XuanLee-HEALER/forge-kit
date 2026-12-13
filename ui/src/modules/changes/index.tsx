@@ -1,12 +1,15 @@
 import { GitBranch, RotateCw, Search } from "lucide-preact";
-import { useState } from "preact/hooks";
-import { Empty, ResourceView, Section } from "../../components";
+import { useLayoutEffect, useState } from "preact/hooks";
+import { taskApi } from "../../client";
+import { Empty, ResourceView } from "../../components";
 import type { ChangeList } from "../../contracts";
-import type { ModuleProps } from "../../registry/types";
+import type { DigTarget, ModuleProps } from "../../registry/types";
 import { ObservationWarnings } from "../observation-warnings";
 import { DiffPreview } from "./preview";
-import { useChanges } from "./state";
+import { type ChangeScope, matchesScope, useChangeRequest } from "./state";
 import { ChangeCounts, ChangedFileTree } from "./tree";
+
+export { changeTopics } from "./state";
 
 const filters = [
   ["all", "全部"],
@@ -33,18 +36,27 @@ function ChangeRefresh({ stale, refresh }: { stale: boolean; refresh: () => void
   );
 }
 
-function RepoPicker({ list, select }: { list: ChangeList; select: (repo: string) => void }) {
-  if (!list.selected) return null;
+function RepoPicker({
+  list,
+  repo,
+  select,
+}: {
+  list: ChangeList;
+  repo?: string;
+  select: (repo: string) => void;
+}) {
+  if (!repo) return null;
+  const branch = list.repos.find((row) => row.repo === repo)?.branch;
   return (
     <label class="change-repo">
       <GitBranch size={15} aria-hidden="true" />
       {list.repos.length === 1 ? (
-        <span class="mono">{list.selected.repo}</span>
+        <span class="mono">{repo}</span>
       ) : (
         <select
           class="control mono"
           aria-label="仓库"
-          value={list.selected.repo}
+          value={repo}
           onChange={(event) => select(event.currentTarget.value)}
         >
           {list.repos.map(({ repo }) => (
@@ -54,9 +66,9 @@ function RepoPicker({ list, select }: { list: ChangeList; select: (repo: string)
           ))}
         </select>
       )}
-      {list.selected.branch && (
-        <span class="change-branch mono" title={list.selected.branch}>
-          {list.selected.branch}
+      {branch && (
+        <span class="change-branch mono" title={branch}>
+          {branch}
         </span>
       )}
     </label>
@@ -75,58 +87,24 @@ function ChangeEmpty({ list }: { list: ChangeList }) {
   );
 }
 
-/** Show the default directory snapshot and open the drawer only after explicit action. */
-export function ChangedFiles({ openDig }: ModuleProps) {
-  const state = useChanges();
-  if (!state) return null;
-  return (
-    <Section title="变更文件" label={<ChangeRefresh {...state} />}>
-      <ResourceView {...state.list}>
-        {(list) => {
-          const { selected, totals } = list;
-          return (
-            <div class="change-summary">
-              <ObservationWarnings warnings={list.warnings} />
-              <div class="change-summary-top">
-                <RepoPicker list={list} select={(repo) => state.selectScope({ repo, mode: "range" })} />
-                {selected && list.available && (
-                  <p class="change-totals">
-                    <strong>{totals.files}</strong> 个文件
-                    <ChangeCounts added={totals.added} deleted={totals.deleted} />
-                  </p>
-                )}
-              </div>
-              {selected && list.available && list.files.length ? (
-                <ChangedFileTree
-                  key={state.version}
-                  files={list.files}
-                  repo={selected.repo}
-                  select={(path) => openDig({ kind: "diff", repo: selected.repo, path, mode: selected.mode })}
-                />
-              ) : (
-                <ChangeEmpty list={list} />
-              )}
-            </div>
-          );
-        }}
-      </ResourceView>
-    </Section>
-  );
-}
-
 function ScopeControls({
   list,
+  scope,
   selectScope,
 }: {
   list: ChangeList;
-  selectScope: NonNullable<ReturnType<typeof useChanges>>["selectScope"];
+  scope: ChangeScope;
+  selectScope: ReturnType<typeof useChangeRequest>["selectScope"];
 }) {
-  const { selected, commits } = list;
-  if (!selected) return null;
-  const { repo, mode, working_available, working_unavailable_reason } = selected;
+  const repo = scope.repo ?? list.selected?.repo;
+  if (!repo) return null;
+  const comparison = list.selected?.repo === repo ? list.selected : undefined;
+  const { mode, commit } = scope;
+  const { working_available, working_unavailable_reason } = comparison ?? {};
+  const commits = comparison ? list.commits : [];
   return (
     <div class="change-scope">
-      <RepoPicker list={list} select={(repo) => selectScope({ repo, mode: "range" })} />
+      <RepoPicker list={list} repo={repo} select={(repo) => selectScope({ repo, mode: "range" })} />
       <div class="change-scope-buttons" role="group" aria-label="比较范围">
         <button
           class="control"
@@ -139,7 +117,7 @@ function ScopeControls({
         <select
           class="control"
           aria-label="单提交"
-          value={mode === "commit" ? (selected.commit ?? "") : ""}
+          value={mode === "commit" ? (commit ?? "") : ""}
           disabled={!commits.length}
           onChange={(event) => {
             const commit = event.currentTarget.value;
@@ -166,7 +144,7 @@ function ScopeControls({
           工作区
         </button>
       </div>
-      {!working_available && (
+      {comparison && !working_available && (
         <p class="warning-note">{working_unavailable_reason ?? "当前挂载没有可比较的工作区。"}</p>
       )}
     </div>
@@ -177,15 +155,21 @@ function ChangeBrowser({
   base,
   list,
   initialPath,
+  patchVersion,
 }: {
   base: string;
   list: ChangeList;
   initialPath?: string;
+  patchVersion: number;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [selectedPath, setPath] = useState(initialPath);
   const { selected, files } = list;
+  const path = list.available && files.some((file) => file.path === selectedPath) ? selectedPath : undefined;
+  useLayoutEffect(() => {
+    if (!path && selectedPath) setPath(undefined);
+  }, [path, selectedPath]);
   if (!selected || !list.available || !files.length) return <ChangeEmpty list={list} />;
   const term = search.trim().toLowerCase();
   const visible = files.filter(
@@ -193,7 +177,6 @@ function ChangeBrowser({
       (filter === "all" || file[filter]) &&
       (!term || file.path.toLowerCase().includes(term) || file.old_path?.toLowerCase().includes(term)),
   );
-  const path = files.some((file) => file.path === selectedPath) ? selectedPath : undefined;
   return (
     <div class="change-browser">
       <aside class="change-sidebar">
@@ -228,7 +211,7 @@ function ChangeBrowser({
       </aside>
       <div class="change-detail">
         {path ? (
-          <DiffPreview base={base} path={path} selection={selected} />
+          <DiffPreview base={base} path={path} selection={selected} revision={patchVersion} />
         ) : (
           <Empty>选择一个文件查看代码差异。</Empty>
         )}
@@ -237,35 +220,80 @@ function ChangeBrowser({
   );
 }
 
-/** Reuse the summary snapshot; discard the current file when a new comparison starts. */
-export function GitDiffViewer({ target }: ModuleProps) {
-  const state = useChanges();
-  const [openedAt] = useState(state?.version);
-  if (!state?.base) return null;
-  const base = state.base;
+type DiffTarget = Extract<DigTarget, { kind: "diff" }>;
+
+function ChangeComparison({
+  instanceId,
+  taskId,
+  revision,
+  connectionRevision,
+  target,
+}: Pick<ModuleProps, "instanceId" | "revision" | "connectionRevision"> & {
+  taskId: string;
+  target?: DiffTarget;
+}) {
+  const base = taskApi(instanceId, taskId);
+  const needsCommit = target?.mode === "commit" && !target.commit;
+  const state = useChangeRequest(
+    base,
+    taskId,
+    { repo: target?.repo, mode: needsCommit ? "range" : (target?.mode ?? "range"), commit: target?.commit },
+    revision,
+    connectionRevision,
+  );
   return (
     <div class="git-viewer">
       <div class="change-view-header">
         <ChangeRefresh {...state} />
       </div>
+      {state.controls && (
+        <ScopeControls list={state.controls} scope={state.scope} selectScope={state.selectScope} />
+      )}
       <ResourceView {...state.list}>
         {(list) => {
+          if (!matchesScope(list, taskId, state.scope)) return <Empty>当前范围的变更不可用。</Empty>;
+          const { selected, totals } = list;
           const initialPath =
-            target?.kind === "diff" &&
-            openedAt === state.version &&
-            target.repo === list.selected?.repo &&
-            target.mode === list.selected.mode
-              ? target.path
+            !needsCommit &&
+            state.scopeVersion === 0 &&
+            selected?.repo === target?.repo &&
+            selected?.mode === target?.mode
+              ? target?.path
               : undefined;
           return (
             <>
-              <ScopeControls list={list} selectScope={state.selectScope} />
               <ObservationWarnings warnings={list.warnings} />
-              <ChangeBrowser key={state.version} base={base} list={list} initialPath={initialPath} />
+              {needsCommit && state.scopeVersion === 0 && (
+                <p class="warning-note">选择单提交后可查看文件差异。</p>
+              )}
+              {selected && list.available && (
+                <p class="change-totals">
+                  <strong>{totals.files}</strong> 个文件
+                  <ChangeCounts added={totals.added} deleted={totals.deleted} />
+                </p>
+              )}
+              <ChangeBrowser
+                key={JSON.stringify([state.scopeVersion, selected?.repo, selected?.mode, selected?.commit])}
+                base={base}
+                list={list}
+                initialPath={initialPath}
+                patchVersion={state.patchVersion}
+              />
             </>
           );
         }}
       </ResourceView>
     </div>
   );
+}
+
+/** Keep the comparison selectors, directory, and selected patch in the active workspace. */
+export function ChangesWorkspace({ target, open, taskId, ...props }: ModuleProps) {
+  const diffTarget = target?.kind === "diff" ? target : undefined;
+  const [jump, setJump] = useState({ target: diffTarget, version: 0 });
+  const version = jump.target === diffTarget ? jump.version : jump.version + 1;
+  if (jump.target !== diffTarget) setJump({ target: diffTarget, version });
+  return open && taskId ? (
+    <ChangeComparison key={version} {...props} taskId={taskId} target={diffTarget} />
+  ) : null;
 }

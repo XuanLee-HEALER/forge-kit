@@ -1,22 +1,8 @@
 import { ChevronDown, FileText, ListTree } from "lucide-preact";
 import { useState } from "preact/hooks";
-import { taskApi, useResource } from "../client";
-import {
-  BindingLine,
-  DataBlock,
-  Empty,
-  ResourceView,
-  Section,
-  StageRail,
-  stageNames,
-  State,
-  timestamp,
-} from "../components";
+import { BindingLine, DataBlock, Empty, Section, stageNames, State, timestamp } from "../components";
 import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
-
-export const useTask = (instanceId: string, taskId: string | undefined, revision: number) =>
-  useResource<TaskDetail>(taskId ? taskApi(instanceId, taskId) : null, revision);
 
 function Missing({ values }: { values: string[] }) {
   return (
@@ -30,52 +16,34 @@ function Missing({ values }: { values: string[] }) {
   );
 }
 
-export function GateMatrix({ instanceId, taskId, revision, openDig }: ModuleProps) {
-  const { resource, retry } = useTask(instanceId, taskId, revision);
+/** Render gate evidence from the task observation and preserve each stage's expansion in the shell. */
+export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
+  if (!detail) return null;
   return (
-    <ResourceView resource={resource} retry={retry}>
-      {(detail) => (
-        <Section title="门禁矩阵" label={<State state={detail.readiness.state} />}>
-          <StageRail stages={detail.stages} />
-          <div class="gate-list">
-            {detail.stages.map((stage) => (
-              <details key={stage.id} class="gate">
-                <summary>
-                  <strong>{stageNames[stage.id]}</strong>
-                  <State state={stage.state} />
-                  <span class="mono muted">{stage.missing.length} 项缺口</span>
-                  <ChevronDown size={17} />
-                </summary>
-                <div class="gate-content">
-                  <Missing values={stage.missing} />
-                  {stage.attachments.map((binding, index) => (
-                    <div class="gate-binding" key={index}>
-                      <div class="gate-binding-header">
-                        <BindingLine
-                          repo={binding.repo}
-                          branch={binding.branch}
-                          sha={binding.head_sha}
-                          freeze={binding.freeze_seq}
-                        />
-                        <State state={binding.state} />
-                      </div>
-                      <Missing values={binding.missing} />
-                    </div>
-                  ))}
-                  {stage.id === "spec" && <SpecGate detail={detail} openDig={openDig} />}
-                  {stage.id === "review" && <ReviewGate detail={detail} />}
-                  {stage.id === "verify" && <EvidenceTable evidence={detail.verification} />}
-                  {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
-                </div>
-              </details>
-            ))}
-          </div>
-          <div class="gate-extras">
-            <details>
-              <summary>就绪详情</summary>
-              <Missing values={detail.readiness.missing} />
-              {detail.readiness.attachments.length === 0 && <p class="muted">没有可核对的仓库挂载。</p>}
-              {detail.readiness.attachments.map((binding, index) => (
+    <Section title="门禁矩阵">
+      <div class="gate-list">
+        {detail.stages.map((stage) => (
+          <details
+            id={`gate-${stage.id}`}
+            key={stage.id}
+            class="gate"
+            open={gateOpen?.[stage.id] ?? (stage.state === "fail" || stage.state === "insufficient")}
+          >
+            <summary
+              onClick={(event) => {
+                if (!toggleGate) return;
+                event.preventDefault();
+                toggleGate(stage.id);
+              }}
+            >
+              <strong>{stageNames[stage.id]}</strong>
+              <State state={stage.state} />
+              <span class="mono muted">{stage.missing.length} 项缺口</span>
+              <ChevronDown size={17} />
+            </summary>
+            <div class="gate-content">
+              <Missing values={stage.missing} />
+              {stage.attachments.map((binding, index) => (
                 <div class="gate-binding" key={index}>
                   <div class="gate-binding-header">
                     <BindingLine
@@ -86,36 +54,61 @@ export function GateMatrix({ instanceId, taskId, revision, openDig }: ModuleProp
                     />
                     <State state={binding.state} />
                   </div>
-                  {binding.reason && <p>{binding.reason}</p>}
-                  {binding.result && <Missing values={binding.result.missing} />}
-                  {binding.result && (
-                    <details>
-                      <summary>完整就绪记录</summary>
-                      <DataBlock value={binding.result} />
-                    </details>
-                  )}
+                  <Missing values={binding.missing} />
                 </div>
               ))}
-            </details>
-            <details>
-              <summary>审批</summary>
-              {detail.approvals.length === 0 ? (
-                <p class="muted">没有待处理的审批。</p>
-              ) : (
-                <ul class="plain-list">
-                  {detail.approvals.map((item, index) => (
-                    <li key={index}>
-                      <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />
-                      <time>{timestamp(item.ts)}</time>
-                    </li>
-                  ))}
-                </ul>
+              {stage.id === "spec" && <SpecGate detail={detail} openDig={openDig} />}
+              {stage.id === "review" && <ReviewGate detail={detail} />}
+              {stage.id === "verify" && <EvidenceTable evidence={detail.verification} />}
+              {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
+            </div>
+          </details>
+        ))}
+      </div>
+      <div class="gate-extras">
+        <details>
+          <summary>就绪详情</summary>
+          <Missing values={detail.readiness.missing} />
+          {detail.readiness.attachments.length === 0 && <p class="muted">没有可核对的仓库挂载。</p>}
+          {detail.readiness.attachments.map((binding, index) => (
+            <div class="gate-binding" key={index}>
+              <div class="gate-binding-header">
+                <BindingLine
+                  repo={binding.repo}
+                  branch={binding.branch}
+                  sha={binding.head_sha}
+                  freeze={binding.freeze_seq}
+                />
+                <State state={binding.state} />
+              </div>
+              {binding.reason && <p>{binding.reason}</p>}
+              {binding.result && <Missing values={binding.result.missing} />}
+              {binding.result && (
+                <details>
+                  <summary>完整就绪记录</summary>
+                  <DataBlock value={binding.result} />
+                </details>
               )}
-            </details>
-          </div>
-        </Section>
-      )}
-    </ResourceView>
+            </div>
+          ))}
+        </details>
+        <details>
+          <summary>审批</summary>
+          {detail.approvals.length === 0 ? (
+            <p class="muted">没有待处理的审批。</p>
+          ) : (
+            <ul class="plain-list">
+              {detail.approvals.map((item, index) => (
+                <li key={index}>
+                  <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />
+                  <time>{timestamp(item.ts)}</time>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      </div>
+    </Section>
   );
 }
 
@@ -235,93 +228,88 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
   );
 }
 
-export function MilestoneTimeline({ instanceId, taskId, revision, openDig }: ModuleProps) {
-  const { resource, retry } = useTask(instanceId, taskId, revision);
+/** Render task milestones from the shared detail snapshot, with exact event navigation. */
+export function MilestoneTimeline({ task, openDig }: ModuleProps) {
   const [filter, setFilter] = useState("");
+  if (!task) return null;
+  const { milestones } = task;
+  const types = new Set<string>();
+  const evidenceKinds = new Set<string>();
+  for (const item of milestones) {
+    types.add(item.event_type);
+    if (item.kind) evidenceKinds.add(item.kind);
+  }
+  const items = milestones.filter(
+    (item) => !filter || item.event_type === filter || (item.kind && `evidence:${item.kind}` === filter),
+  );
   return (
-    <ResourceView resource={resource} retry={retry}>
-      {({ milestones }) => {
-        const types = new Set<string>();
-        const evidenceKinds = new Set<string>();
-        for (const item of milestones) {
-          types.add(item.event_type);
-          if (item.kind) evidenceKinds.add(item.kind);
-        }
-        const items = milestones.filter(
-          (item) =>
-            !filter || item.event_type === filter || (item.kind && `evidence:${item.kind}` === filter),
-        );
-        return (
-          <Section
-            title="关键里程碑"
-            label={
-              <select
-                class="control"
-                aria-label="里程碑类型"
-                value={filter}
-                onChange={(event) => setFilter(event.currentTarget.value)}
-              >
-                <option value="">全部类型</option>
-                {[...types].sort().map((type) => (
-                  <option key={type}>{type}</option>
-                ))}
-                {evidenceKinds.size > 0 && (
-                  <optgroup label="EVIDENCE_CAPTURED">
-                    {[...evidenceKinds].sort().map((kind) => (
-                      <option key={kind} value={`evidence:${kind}`}>
-                        {kind}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            }
-          >
-            {items.length === 0 ? (
-              <Empty>没有符合条件的里程碑。</Empty>
-            ) : (
-              <ol class="timeline-list">
-                {items.map((item) => (
-                  <li key={item.seq}>
-                    <div class="timeline-meta">
-                      <time>{timestamp(item.ts)}</time>
-                      <code>#{item.seq}</code>
-                    </div>
-                    <div class="timeline-entry">
-                      <div>
-                        <code>{item.event_type}</code> {item.kind && <code>{item.kind}</code>}{" "}
-                        {item.status && <State state={item.status} />}
-                      </div>
-                      {item.summary && <p>{item.summary}</p>}
-                      {item.repo && <BindingLine repo={item.repo} branch={item.branch} sha={item.sha} />}
-                      <div class="timeline-actions">
-                        <button
-                          class="control"
-                          type="button"
-                          onClick={() => openDig({ kind: "event", seq: item.seq })}
-                        >
-                          <ListTree size={15} />
-                          原始事件
-                        </button>
-                        {item.event_type.startsWith("SPEC_") && (
-                          <button
-                            class="control"
-                            type="button"
-                            onClick={() => openDig({ kind: "artifact", scope: "spec" })}
-                          >
-                            <FileText size={15} />
-                            规格文件
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Section>
-        );
-      }}
-    </ResourceView>
+    <Section
+      title="关键里程碑"
+      label={
+        <select
+          class="control"
+          aria-label="里程碑类型"
+          value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+        >
+          <option value="">全部类型</option>
+          {[...types].sort().map((type) => (
+            <option key={type}>{type}</option>
+          ))}
+          {evidenceKinds.size > 0 && (
+            <optgroup label="EVIDENCE_CAPTURED">
+              {[...evidenceKinds].sort().map((kind) => (
+                <option key={kind} value={`evidence:${kind}`}>
+                  {kind}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      }
+    >
+      {items.length === 0 ? (
+        <Empty>没有符合条件的里程碑。</Empty>
+      ) : (
+        <ol class="timeline-list">
+          {items.map((item) => (
+            <li key={item.seq}>
+              <div class="timeline-meta">
+                <time>{timestamp(item.ts)}</time>
+                <code>#{item.seq}</code>
+              </div>
+              <div class="timeline-entry">
+                <div>
+                  <code>{item.event_type}</code> {item.kind && <code>{item.kind}</code>}{" "}
+                  {item.status && <State state={item.status} />}
+                </div>
+                {item.summary && <p>{item.summary}</p>}
+                {item.repo && <BindingLine repo={item.repo} branch={item.branch} sha={item.sha} />}
+                <div class="timeline-actions">
+                  <button
+                    class="control"
+                    type="button"
+                    onClick={() => openDig({ kind: "event", seq: item.seq })}
+                  >
+                    <ListTree size={15} />
+                    原始事件
+                  </button>
+                  {item.event_type.startsWith("SPEC_") && (
+                    <button
+                      class="control"
+                      type="button"
+                      onClick={() => openDig({ kind: "artifact", scope: "spec" })}
+                    >
+                      <FileText size={15} />
+                      规格文件
+                    </button>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Section>
   );
 }

@@ -1,12 +1,11 @@
-import { ChangedFiles, GitDiffViewer } from "../modules/changes";
-import { changeTopics } from "../modules/changes/state";
+import { changeTopics, ChangesWorkspace } from "../modules/changes";
 import { CostDrawer } from "../modules/cost";
 import { ActiveTasksGrid, ArchivedTasksTable, AttentionQueue } from "../modules/cockpit";
-import { SessionInspector } from "../modules/sessions/inspector";
-import { AgentSessionTree, sessionListTopics } from "../modules/sessions/list";
+import { SessionsWorkspace } from "../modules/sessions";
+import { sessionListTopics } from "../modules/sessions/list";
 import { LedgerEventsDrawer, SpecRunViewer } from "../modules/task-dig";
 import { GateMatrix, MilestoneTimeline } from "../modules/task-summary";
-import type { Slot, UiModule } from "./types";
+import type { ArtifactView, Slot, UiModule } from "./types";
 
 // Add module declarations here at build time. See ui/API.md for a complete example.
 const entries: UiModule[] = [
@@ -42,7 +41,7 @@ const entries: UiModule[] = [
   },
   {
     id: "gate-matrix",
-    slot: "task-summary",
+    slot: "overview",
     title: "门禁矩阵",
     order: 10,
     defaultOpen: true,
@@ -52,7 +51,7 @@ const entries: UiModule[] = [
   },
   {
     id: "milestone-timeline",
-    slot: "task-summary",
+    slot: "overview",
     title: "关键里程碑",
     order: 20,
     defaultOpen: true,
@@ -62,76 +61,62 @@ const entries: UiModule[] = [
   },
   {
     id: "session-tree",
-    slot: "task-summary",
+    slot: "sessions",
     title: "会话树",
-    order: 30,
+    order: 10,
     defaultOpen: true,
-    lazy: false,
+    lazy: true,
     topics: sessionListTopics,
-    component: AgentSessionTree,
+    component: SessionsWorkspace,
   },
   {
     id: "changed-files",
-    slot: "task-summary",
+    slot: "changes",
     title: "变更文件",
-    order: 40,
+    order: 10,
     defaultOpen: true,
-    lazy: false,
+    lazy: true,
     topics: changeTopics,
-    component: ChangedFiles,
+    component: ChangesWorkspace,
   },
   {
     id: "spec-run-viewer",
-    slot: "task-dig",
+    slot: "artifacts",
+    artifactView: "files",
     title: "规格与运行文件",
     order: 10,
-    defaultOpen: false,
+    defaultOpen: true,
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],
     component: SpecRunViewer,
   },
   {
     id: "ledger-events",
-    slot: "task-dig",
+    slot: "artifacts",
+    artifactView: "events",
     title: "账本事件",
-    order: 20,
-    defaultOpen: false,
+    order: 10,
+    defaultOpen: true,
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],
     component: LedgerEventsDrawer,
   },
   {
-    id: "session-inspector",
-    slot: "task-dig",
-    title: "会话检查",
-    order: 30,
-    defaultOpen: false,
-    lazy: true,
-    topics: ["session.activity", "instance.health"],
-    component: SessionInspector,
-  },
-  {
-    id: "git-diff",
-    slot: "task-dig",
-    title: "代码差异",
-    order: 40,
-    defaultOpen: false,
-    lazy: true,
-    topics: changeTopics,
-    component: GitDiffViewer,
-  },
-  {
     id: "cost-analytics",
-    slot: "task-dig",
+    slot: "cost",
     title: "成本与返工",
-    order: 50,
-    defaultOpen: false,
+    order: 10,
+    defaultOpen: true,
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],
     component: CostDrawer,
   },
 ];
 
-/** Return the modules declared for a standard slot, in ascending display order. */
-export const modulesFor = (slot: Slot): UiModule[] =>
-  entries.filter((entry) => entry.slot === slot).sort((a, b) => a.order - b.order);
+/** Return ordered modules for the active workspace and, when applicable, the selected artifact view. */
+export const modulesFor = (slot: Slot, artifactView: ArtifactView = "files"): UiModule[] =>
+  entries
+    .filter(
+      (entry) => entry.slot === slot && (entry.slot !== "artifacts" || entry.artifactView === artifactView),
+    )
+    .sort((a, b) => a.order - b.order);

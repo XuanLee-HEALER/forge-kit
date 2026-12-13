@@ -89,7 +89,18 @@ const unknown: CostUsage = {
   cache_hit_rate: null,
 };
 const rework: Rework = {
+  review_records: 11,
+  review_rounds: 3,
   review_blocked: 1,
+  review_incomplete: 2,
+  verify_failures: 3,
+  test_failures: 4,
+  lint_failures: 5,
+  build_failures: 6,
+  spec_amendments: 7,
+};
+
+const archiveRework = {
   review_incomplete: 2,
   verify_failures: 3,
   test_failures: 4,
@@ -137,7 +148,7 @@ function taskCost(task: string): TaskCost {
     ...report(task === primaryTask ? "7" : "90"),
     since_at: null,
     task_id: task,
-    rework,
+    rework: task === primaryTask ? rework : { review_rounds: null, review_blocked: 0, ...archiveRework },
     shared_session: task === primaryTask,
     overlapping_tasks: task === primaryTask ? [archiveTask] : [],
   };
@@ -162,6 +173,7 @@ export async function installM3Data(page: Page, origin: string) {
     delayedList: undefined as ReturnType<typeof deferredResponse> | undefined,
     delayedDiff: undefined as ReturnType<typeof deferredResponse> | undefined,
     failDiff: false,
+    unavailableDiff: false,
   };
   await page.route(
     /\/api\/instances\/alpha\/(?:tasks\/[^/]+\/)?(?:changes|diff|cost)(?:\?|$)/,
@@ -218,6 +230,7 @@ export async function installM3Data(page: Page, origin: string) {
       const path = query.get("path")!;
       const selectedFile = files.find((item) => item.path === path) ?? file(path);
       const truncated = path === largeFile;
+      const available = !state.unavailableDiff;
       const text = delayed
         ? "obsolete patch text"
         : chosen.mode === "working"
@@ -226,11 +239,15 @@ export async function installM3Data(page: Page, origin: string) {
       const diff: FileDiff = {
         ...chosen,
         ...selectedFile,
-        available: true,
+        available,
         truncated,
-        warnings: truncated ? ["Fixture patch limit reached."] : [],
+        warnings: !available
+          ? ["Fixture comparison unavailable."]
+          : truncated
+            ? ["Fixture patch limit reached."]
+            : [],
         hunks:
-          selectedFile.binary || truncated
+          !available || selectedFile.binary || truncated
             ? []
             : [
                 {
