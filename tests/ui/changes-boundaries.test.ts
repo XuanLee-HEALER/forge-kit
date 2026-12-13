@@ -68,7 +68,8 @@ test("G02 G03 an attached checkout with a damaged .git cannot use its parent rep
     f.mount("nested", [{ repo: "app", branch: "feature", base_sha: base, head_sha: head, worktree: nested }]);
 
     const server = f.start();
-    const comparison = (mode: "range" | "commit") => (mode === "commit" ? { mode, commit: head } : { mode });
+    const comparison = (mode: "range" | "commit"): Record<string, string> =>
+      mode === "commit" ? { mode, commit: head } : { mode };
     const listing = (mode: "range" | "commit") =>
       f.http.json<Changes>(server, f.request("nested", "changes", comparison(mode)));
     const diff = (mode: "range" | "commit") =>
