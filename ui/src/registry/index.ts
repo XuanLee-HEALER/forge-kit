@@ -1,3 +1,6 @@
+import { ChangedFiles, GitDiffViewer } from "../modules/changes";
+import { changeTopics } from "../modules/changes/state";
+import { CostDrawer } from "../modules/cost";
 import { ActiveTasksGrid, ArchivedTasksTable, AttentionQueue } from "../modules/cockpit";
 import { SessionInspector } from "../modules/sessions/inspector";
 import { AgentSessionTree, sessionListTopics } from "../modules/sessions/list";
@@ -68,6 +71,16 @@ const entries: UiModule[] = [
     component: AgentSessionTree,
   },
   {
+    id: "changed-files",
+    slot: "task-summary",
+    title: "变更文件",
+    order: 40,
+    defaultOpen: true,
+    lazy: false,
+    topics: changeTopics,
+    component: ChangedFiles,
+  },
+  {
     id: "spec-run-viewer",
     slot: "task-dig",
     title: "规格与运行文件",
@@ -96,6 +109,26 @@ const entries: UiModule[] = [
     lazy: true,
     topics: ["session.activity", "instance.health"],
     component: SessionInspector,
+  },
+  {
+    id: "git-diff",
+    slot: "task-dig",
+    title: "代码差异",
+    order: 40,
+    defaultOpen: false,
+    lazy: true,
+    topics: changeTopics,
+    component: GitDiffViewer,
+  },
+  {
+    id: "cost-analytics",
+    slot: "task-dig",
+    title: "成本与返工",
+    order: 50,
+    defaultOpen: false,
+    lazy: true,
+    topics: ["ledger.milestone", "instance.health"],
+    component: CostDrawer,
   },
 ];
 

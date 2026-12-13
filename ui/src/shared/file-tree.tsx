@@ -1,15 +1,19 @@
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-preact";
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { Empty } from "../components";
 import type { ArtifactNode, ArtifactScope, ArtifactTree } from "../contracts";
 
-export type FileSelection = { scope: ArtifactScope; path: string };
+export type FileSelection<Scope extends string = ArtifactScope> = { scope: Scope; path: string };
 export type FileFilter = "all" | ArtifactScope;
 
-const names: Record<ArtifactScope, string> = { spec: "specs/", run: "runs/" };
+const artifactRoots = [
+  { scope: "spec", name: "specs/" },
+  { scope: "run", name: "runs/" },
+] as const;
 const alphabet = new Intl.Collator("en", { sensitivity: "base" });
 
-function directoryKey(scope: ArtifactScope, path: string) {
+function directoryKey(scope: string, path: string) {
   return `${scope}:${path}`;
 }
 
@@ -22,7 +26,7 @@ export function sortFileNodes(nodes: readonly ArtifactNode[]): ArtifactNode[] {
 }
 
 /** Return the scoped paths for the root and each lexical ancestor of a file target. */
-export function fileAncestors(target: FileSelection): string[] {
+export function fileAncestors(target: FileSelection<string>): string[] {
   const parts = target.path.split("/");
   const keys = [directoryKey(target.scope, "")];
   let path = "";
@@ -33,22 +37,23 @@ export function fileAncestors(target: FileSelection): string[] {
   return keys;
 }
 
-interface BranchProps {
+interface BranchProps<Scope extends string> {
   expanded: ReadonlySet<string>;
   toggle: (key: string) => void;
-  selected?: FileSelection;
-  select: (file: FileSelection) => void;
+  selected?: FileSelection<Scope>;
+  select: (file: FileSelection<Scope>) => void;
+  renderFile?: (node: ArtifactNode) => ComponentChildren;
 }
 
-function FolderBranch({
+function FolderBranch<Scope extends string>({
   branch,
   scope,
   path,
   name,
   nodes,
 }: {
-  branch: BranchProps;
-  scope: ArtifactScope;
+  branch: BranchProps<Scope>;
+  scope: Scope;
   path: string;
   name: string;
   nodes: ArtifactNode[];
@@ -70,7 +75,7 @@ function FolderBranch({
         ) : (
           <ul class="file-tree">
             {sortFileNodes(nodes).map((node) => (
-              <li key={node.path}>
+              <li key={`${node.kind}:${node.path}`}>
                 {node.kind === "directory" ? (
                   <FolderBranch
                     branch={branch}
@@ -88,7 +93,7 @@ function FolderBranch({
                     onClick={() => branch.select({ scope, path: node.path })}
                   >
                     <File size={16} aria-hidden="true" />
-                    {node.name}
+                    {branch.renderFile ? branch.renderFile(node) : node.name}
                   </button>
                 )}
               </li>
@@ -99,24 +104,52 @@ function FolderBranch({
   );
 }
 
-/** Browse the supplied roots and reveal the ancestors whenever a new external target arrives. */
-export function FileTree({
-  groups,
-  filter,
+type TreeSelection<Scope extends string> = Pick<BranchProps<Scope>, "selected" | "select"> & {
+  target?: FileSelection<Scope>;
+};
+
+type ArtifactTreeProps = TreeSelection<ArtifactScope> & {
+  groups: ArtifactTree;
+  filter: FileFilter;
+};
+
+type SingleRootTreeProps = TreeSelection<"changes"> & {
+  root: { name: string; nodes: ArtifactNode[] };
+  label: string;
+  renderFile: NonNullable<BranchProps<"changes">["renderFile"]>;
+};
+
+/** Browse artifact roots or one changes root with the same ordering and target expansion. */
+export function FileTree(props: ArtifactTreeProps): ReturnType<typeof FileTreeRoots>;
+export function FileTree(props: SingleRootTreeProps): ReturnType<typeof FileTreeRoots>;
+export function FileTree(props: ArtifactTreeProps | SingleRootTreeProps) {
+  if ("root" in props) {
+    const { root, label, ...selection } = props;
+    return <FileTreeRoots roots={[{ scope: "changes", ...root }]} label={label} {...selection} />;
+  }
+  const { groups, filter, ...selection } = props;
+  const roots = artifactRoots.map((root) => ({ ...root, nodes: groups[root.scope] }));
+  return <FileTreeRoots roots={roots} filter={filter} label="任务文件" {...selection} />;
+}
+
+function FileTreeRoots<Scope extends string>({
+  roots,
+  filter = "all",
+  label,
   selected,
   target,
   select,
-}: {
-  groups: ArtifactTree;
-  filter: FileFilter;
-  selected?: FileSelection;
-  target?: FileSelection;
-  select: (file: FileSelection) => void;
+  renderFile,
+}: TreeSelection<Scope> & {
+  roots: readonly { scope: Scope; name: string; nodes: ArtifactNode[] }[];
+  filter?: "all" | Scope;
+  label: string;
+  renderFile?: BranchProps<Scope>["renderFile"];
 }) {
   const [state, setState] = useState(() => ({
     target,
     expanded: new Set([
-      ...Object.keys(names).map((scope) => directoryKey(scope as ArtifactScope, "")),
+      ...roots.map(({ scope }) => directoryKey(scope, "")),
       ...(target ? fileAncestors(target) : []),
     ]),
   }));
@@ -124,7 +157,7 @@ export function FileTree({
     const expanded = new Set([...state.expanded, ...(target ? fileAncestors(target) : [])]);
     setState({ target, expanded });
   }
-  const branch: BranchProps = {
+  const branch: BranchProps<Scope> = {
     expanded: state.expanded,
     toggle: (key) => {
       setState((previous) => {
@@ -136,16 +169,17 @@ export function FileTree({
     },
     selected,
     select,
+    renderFile,
   };
 
   return (
-    <nav aria-label="任务文件">
+    <nav aria-label={label}>
       <ul class="file-tree">
-        {(["spec", "run"] as const)
-          .filter((scope) => filter === "all" || filter === scope)
-          .map((scope) => (
+        {roots
+          .filter(({ scope }) => filter === "all" || filter === scope)
+          .map(({ scope, name, nodes }) => (
             <li key={scope}>
-              <FolderBranch branch={branch} scope={scope} path="" name={names[scope]} nodes={groups[scope]} />
+              <FolderBranch branch={branch} scope={scope} path="" name={name} nodes={nodes} />
             </li>
           ))}
       </ul>

@@ -229,3 +229,116 @@ export interface RawPage {
   items: RawItem[];
   next_cursor: string | null;
 }
+
+export type ChangeMode = "range" | "commit" | "working";
+
+export interface ChangedFile {
+  path: string;
+  old_path: string | null;
+  status: "A" | "M" | "D" | "R" | "C" | "T" | "U";
+  added: number | null;
+  deleted: number | null;
+  binary: boolean;
+  locked_test: boolean;
+  restricted_path: boolean;
+}
+
+export interface ChangeList {
+  task_id: string;
+  available: boolean;
+  repos: { repo: string; branch: string | null }[];
+  selected: {
+    repo: string;
+    branch: string | null;
+    base_sha: string | null;
+    head_sha: string | null;
+    mode: ChangeMode;
+    commit: string | null;
+    working_available: boolean;
+    working_unavailable_reason: string | null;
+  } | null;
+  commits: { sha: string; title: string }[];
+  files: ChangedFile[];
+  totals: { files: number; added: number; deleted: number };
+  warnings: string[];
+}
+
+export interface DiffLine {
+  type: "context" | "delete" | "add" | "no-newline";
+  old_line: number | null;
+  new_line: number | null;
+  text: string;
+}
+
+export interface DiffHunk {
+  old_start: number;
+  old_count: number;
+  new_start: number;
+  new_count: number;
+  lines: DiffLine[];
+}
+
+export interface FileDiff
+  extends Pick<ChangedFile, "path" | "old_path" | "status" | "added" | "deleted" | "binary"> {
+  available: boolean;
+  repo: string;
+  mode: ChangeMode;
+  base_sha: string | null;
+  head_sha: string | null;
+  commit: string | null;
+  truncated: boolean;
+  hunks: DiffHunk[];
+  warnings: string[];
+}
+
+export interface CostUsage {
+  input_tokens: number | null;
+  cached_input_tokens: number | null;
+  uncached_input_tokens: number | null;
+  cache_write_input_tokens: number | null;
+  output_tokens: number | null;
+  reasoning_output_tokens: number | null;
+  total_tokens: number | null;
+  cache_hit_rate: number | null;
+}
+
+export interface Rework {
+  review_blocked: number;
+  review_incomplete: number;
+  verify_failures: number;
+  test_failures: number;
+  lint_failures: number;
+  build_failures: number;
+  spec_amendments: number;
+}
+
+export interface CostReport {
+  usage?: CostUsage | null;
+  estimated_cost: number | null;
+  coverage: {
+    matched_tasks: number;
+    readable_summaries: number;
+    missing_summaries: number;
+    damaged_summaries: number;
+    partial_summaries: number;
+    unknown_creation_time: number;
+    no_rollout_summaries: number;
+  };
+  by_role?: Record<string, CostUsage> | null;
+  by_stage?: Record<string, CostUsage> | null;
+  by_model?: Record<string, CostUsage> | null;
+  since_at: string | null;
+  warnings: string[];
+}
+
+export interface InstanceCost extends CostReport {
+  days: number | "all";
+  rework_top: { task_id: string; score: number; rework: Rework }[];
+}
+
+export interface TaskCost extends CostReport {
+  task_id: string;
+  rework?: Rework;
+  shared_session?: boolean;
+  overlapping_tasks?: string[];
+}

@@ -1,11 +1,12 @@
 import type { ComponentType } from "preact";
-import type { Topic } from "../contracts";
+import type { ChangeMode, Topic } from "../contracts";
 
 export type Slot = "cockpit" | "task-summary" | "task-dig" | "global";
 export type DigTarget =
   | { kind: "artifact"; scope: "spec" | "run"; path?: string }
   | { kind: "event"; seq?: number }
-  | { kind: "session"; sessionId: string };
+  | { kind: "session"; sessionId: string }
+  | { kind: "diff"; repo: string; path: string; mode: ChangeMode };
 
 /** Route, visibility, and refresh state supplied by the shell to a mounted module. */
 export interface ModuleProps {
@@ -19,7 +20,7 @@ export interface ModuleProps {
   /** Changes when the drawer loses or regains continuity with the live ledger. */
   connectionRevision?: number;
   target?: DigTarget;
-  /** From a task page, open the built-in artifact, event, or session drawer at the given target. */
+  /** From a task page, open the built-in artifact, event, session, or diff drawer at the given target. */
   openDig: (target: DigTarget) => void;
 }
 

@@ -44,6 +44,43 @@ curl -fsS "$task/verify-chain"
 | /artifacts | 返回 spec、run 两组树节点，含相对 path、name、kind（file 或 directory）及目录 children。缺目录为空数组。 |
 | /artifact | 必填 scope 为 spec 或 run，path 为该组树中返回的相对文件路径。返回 scope、path、text、truncated。只预览安全文本，最多 256 KiB。截断时在本机查看原文件。 |
 
+## 从变更目录查看单文件差异
+
+先请求 `GET /api/instances/{id}/tasks/{taskId}/changes`。用户选中文件后，向同任务的 `GET /api/instances/{id}/tasks/{taskId}/diff` 传入相同的仓和范围，另带目录返回的 `path`。以下示例假设任务挂载根仓且变更包含 src/index.ts。
+
+```sh
+curl -fsSG "$task/changes" --data-urlencode repo=. --data-urlencode mode=range
+curl -fsSG "$task/diff" --data-urlencode repo=. --data-urlencode mode=range --data-urlencode path=src/index.ts
+```
+
+| 参数 | 选择规则 |
+|---|---|
+| repo | 省略时选首个挂载仓。使用 repos 返回的规范名称，根仓为点号。 |
+| mode=range | 默认，比较任务 base_sha 与 head_sha 指向的树。活动任务未记录 head 时解析挂载分支。 |
+| mode=commit | 另传 commit，取 commits 中的完整 SHA。比较第一父与该提交，根提交与空树比较。 |
+| mode=working | 当前绑定工作树内已跟踪文件相对 HEAD 的净变化，包括暂存与未暂存，不含未跟踪文件。先检查 working_available。 |
+| path | 仅 /diff 必填，精确使用 files 中的相对路径。重命名选新名。不要传绝对路径、上级目录、路径模式或任意修订式。 |
+
+`/changes` 返回 task_id、repos（repo、branch）、selected、commits（sha、title）、files、totals、available 和 warnings。selected 标明 repo、branch、base_sha、head_sha、mode、commit、working_available 及工作区不可用原因 working_unavailable_reason，无挂载时为空。每个文件有 path、old_path、status（A/M/D/R/C/T/U）、added、deleted、binary、locked_test 和 restricted_path。新旧路径任一匹配冻结测试或快轨禁区即显示相应徽标。totals 的 files 包括二进制文件，added 与 deleted 只累加可计行数，不可计的文件行数为 null。
+
+`/diff` 返回 repo、mode、base_sha、head_sha、commit、path、old_path、status、binary、added、deleted、truncated、hunks、available 和 warnings。片段包含 old_start、old_count、new_start、new_count 和 lines。行以 type（context、delete、add、no-newline）、old_line、new_line、text 表示，缺侧行号为 null。Unified 按原顺序展示，Split 将相邻删增块分列。二进制不返回原始字节。为识别跨行敏感内容，按完整上下文读取并脱敏，最终展示变更前后各三行。完整补丁超过 200 KiB 或显示行数超过 5,000 时省略正文并标记 truncated。仅不可变提交的脱敏补丁使用进程内缓存（至多 64 项、8 MiB），工作区每次重读。工作区比较使用临时的已跟踪文件快照，输入上限 128 MiB，准备时间上限 4 秒。无法安全隔离过滤器、检出或属性时返回不可用原因。
+
+每次读取均检查任务归属。无权访问的仓、提交或文件返回 400 或 404。检出或对象在本地不可用时检查 available 和 warnings，恢复后手动刷新。不要将读取失败解释为没有改动。
+
+## 成本与返工
+
+实例导航中的成本与返工页面可直接打开或刷新 `/w/:instanceId/cost`。下列示例沿用 demo 实例和任务。
+
+```sh
+curl -fsS "$base/instances/demo/cost?days=7"
+curl -fsS "$task/cost"
+```
+
+- `GET /api/instances/{id}/cost` 按任务创建时间筛选，days 默认 30，支持 CLI 日期范围内的正整数或 all。页面提供 7、30、90 天和全部。每一天按 24 小时计算，all 的 since_at 为 null。无效窗口返回 400。
+- 结果与同一截止时点的 `forge ledger cost --json` 共用汇总和估价。除 days 回显外，UI 从同一去重结果补充 by_model。usage、average_usage、average_usage_denominators、by_role、by_stage、role_shares、stage_shares、rework_top、estimated_cost、coverage、since_at 和 warnings 保留 CLI 口径。点击返工排行进入 `/w/:instanceId/tasks/:taskId`。
+- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一口径。单任务报告提供用量、角色、阶段、模型和 rework 分项。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
+- 以 coverage.readable_summaries 和 matched_tasks 判断覆盖。未归档的已知任务计入 missing_summaries，损坏摘要计入 damaged_summaries。用量缺失、无法去重或缺价时查看 warnings，estimated_cost 为 null 时不能按零美元展示。比例缺少有效分母时不画占比条。
+
 ## 会话与转录
 
 先在当前任务列出会话，再将返回的 `session_id` 作为单独的路径段编码。以下示例沿用上面的 `task`，用列表中的实际 ID 替换 `example-session`。
@@ -57,7 +94,7 @@ curl -fsSG "$transcript" --data-urlencode view=raw --data-urlencode q=build
 
 ### GET /sessions
 
-返回 `{ task_id, source, sessions, warnings }`。来源 live 表示活动索引，archive 表示归档摘要，mixed 表示两者共同提供数据。列表缺失或不完整时检查 warnings。已关闭或取消的任务只读静态摘要，打开指定会话后才查找转录。历史摘要缺少父关系时按未知层级展示，不能按角色猜测父会话。
+返回 `{ task_id, source, sessions, warnings }`。来源 live 表示活动索引，archive 表示归档摘要，mixed 表示两者共同提供数据。列表缺失或不完整时检查 warnings。已关闭或取消的任务只读静态摘要，打开指定会话后才查找转录。新建或重建的 v1 摘要逐会话记录 parent_session_id、turns 和 encrypted_count。明确为 null 的父 ID 表示没有可证父边，重叠时统计仍可能被遮蔽。历史摘要缺少父关系时按未知层级展示，不能按角色猜测父会话。
 
 | 节点字段 | 解释 |
 |---|---|
@@ -138,6 +175,12 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 - `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径，把 `revision` 传给 `useResource`，并用 `open` 判断是否启用按需请求。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
 - 任务页模块调用 `openDig({ kind: "artifact", scope: "spec", path })`、`openDig({ kind: "event", seq })` 或 `openDig({ kind: "session", sessionId })` 可打开内置文件、事件或会话抽屉。相应抽屉通过可选的 `target` 接收定位信息。自定义抽屉通过任务页为该模块生成的按钮打开。
 
+### 变更与成本模块
+
+`ChangedFiles`（changed-files，task-summary，40）默认展开并加载目录。点文件时调用 `openDig({ kind: "diff", repo, path, mode })` 定位到 `GitDiffViewer`（git-diff，task-dig，40）。切换仓或范围清空选择，重新点文件才取正文。`CostDrawer`（cost-analytics，task-dig，50）首次打开才取任务成本。两个抽屉默认关闭、懒挂载。三个模块均订阅 ledger.milestone 和 instance.health。Git 模块仅提示待刷新，不用 revision 自动重取清单或补丁。
+
+### 注册示例
+
 例如，把下面的组件保存到 `ui/src/modules/artifact-summary.tsx`，按需读取任务文件树并显示规格与运行目录的顶层条目数。
 
 ```tsx
@@ -169,7 +212,7 @@ export function ArtifactSummary({ instanceId, taskId, open, revision }: ModulePr
     id: "artifact-summary",
     slot: "task-dig",
     title: "任务文件概览",
-    order: 40,
+    order: 60,
     defaultOpen: false,
     lazy: true,
     topics: ["ledger.milestone", "instance.health"],

@@ -146,5 +146,6 @@ export const instanceApi = (instanceId: string) => `/api/instances/${encodeURICo
 export const taskApi = (instanceId: string, taskId: string) =>
   `${instanceApi(instanceId)}/tasks/${encodeURIComponent(taskId)}`;
 export const instanceHref = (instanceId: string) => `/w/${encodeURIComponent(instanceId)}`;
+export const costHref = (instanceId: string) => `${instanceHref(instanceId)}/cost`;
 export const taskHref = (instanceId: string, taskId: string) =>
   `${instanceHref(instanceId)}/tasks/${encodeURIComponent(taskId)}`;

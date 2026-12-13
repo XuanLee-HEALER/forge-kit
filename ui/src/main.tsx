@@ -5,16 +5,20 @@ import {
   ChevronDown,
   CircleDot,
   FileText,
+  GitCompare,
   ListTree,
   MessageSquareText,
   Monitor,
+  ReceiptText,
   X,
 } from "lucide-preact";
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource } from "./client";
+import { costHref, instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { BindingLine, Empty, ResourceView, State, timestamp } from "./components";
 import type { Instance, Overview, Topic } from "./contracts";
+import { changeTopics, ChangesProvider } from "./modules/changes/state";
+import { InstanceCostPage } from "./modules/cost";
 import { sessionListTopics } from "./modules/sessions/list";
 import { useTask } from "./modules/task-summary";
 import { useLive } from "./realtime";
@@ -28,26 +32,31 @@ const digTargets: Record<DigTarget["kind"], string> = {
   artifact: "spec-run-viewer",
   event: "ledger-events",
   session: "session-inspector",
+  diff: "git-diff",
 };
 const digIcons = {
   "spec-run-viewer": FileText,
   "ledger-events": ListTree,
   "session-inspector": MessageSquareText,
+  "git-diff": GitCompare,
+  "cost-analytics": ReceiptText,
 };
 
 type Theme = "system" | "light" | "dark";
 interface Route {
   instanceId?: string;
   taskId?: string;
+  cost?: boolean;
 }
 
 function readRoute(): Route {
-  const match = /^\/w\/([^/]+)(?:\/tasks\/([^/]+))?\/?$/.exec(location.pathname);
+  const match = /^\/w\/([^/]+)(?:\/tasks\/([^/]+)|(\/cost))?\/?$/.exec(location.pathname);
   try {
     return match
       ? {
           instanceId: decodeURIComponent(match[1]),
           taskId: match[2] ? decodeURIComponent(match[2]) : undefined,
+          cost: Boolean(match[3]),
         }
       : {};
   } catch {
@@ -216,6 +225,19 @@ function App() {
             </div>
           </div>
           {instance && (
+            <nav class="instance-links" aria-label="工作台页面">
+              <a
+                href={instanceHref(instance.id)}
+                aria-current={!route.taskId && !route.cost ? "page" : undefined}
+              >
+                总览
+              </a>
+              <a href={costHref(instance.id)} aria-current={route.cost ? "page" : undefined}>
+                成本与返工
+              </a>
+            </nav>
+          )}
+          {instance && (
             <div class="instance-meta">
               <span class="state" data-state={instance.online === true ? "healthy" : "unavailable"}>
                 <i />
@@ -230,9 +252,10 @@ function App() {
         {request.resource.state === "failed" && <ResourceView {...request}>{() => null}</ResourceView>}
         {instance ? (
           <InstancePage
-            key={JSON.stringify([instance.id, instance.root, route.taskId])}
+            key={JSON.stringify([instance.id, instance.root, route.taskId, route.cost])}
             instance={instance}
             taskId={route.taskId}
+            cost={route.cost}
             live={live}
           />
         ) : (
@@ -361,10 +384,12 @@ function TaskHeader({
 function InstancePage({
   instance,
   taskId,
+  cost,
   live,
 }: {
   instance: Instance;
   taskId?: string;
+  cost?: boolean;
   live: ReturnType<typeof useLive>;
 }) {
   const client = useMemo(
@@ -382,11 +407,11 @@ function InstancePage({
   const connected = live.initialized;
   const sessionRevision = live.revision(sessionListTopics, taskId) + live.connectionRevision;
   const props = { instanceId: instance.id, taskId, openDig, sessionRevision };
-  return (
-    <SnapshotContext.Provider value={client}>
+  const content = (
+    <>
       <div class="view-intro">
         <div>
-          {!taskId && <h1>工作台总览</h1>}
+          {!taskId && !cost && <h1>工作台总览</h1>}
           <p class="instance-path mono">{instance.root}</p>
           {instance.unavailable_reason && <p class="warning-note">{instance.unavailable_reason}</p>}
         </div>
@@ -396,6 +421,8 @@ function InstancePage({
         <div class="loading-note" role="status">
           正在连接工作台…
         </div>
+      ) : cost ? (
+        <InstanceCostPage instanceId={instance.id} revision={live.revision(changeTopics)} />
       ) : (
         <>
           {taskId && (
@@ -419,7 +446,12 @@ function InstancePage({
             ))}
           </div>
           {current && (
-            <Drawer key={current.id} title={current.title} close={() => setDrawer(undefined)}>
+            <Drawer
+              key={current.id}
+              title={current.title}
+              wide={current.id === "git-diff"}
+              close={() => setDrawer(undefined)}
+            >
               <ModuleMount
                 entry={current}
                 props={{
@@ -433,6 +465,22 @@ function InstancePage({
             </Drawer>
           )}
         </>
+      )}
+    </>
+  );
+  return (
+    <SnapshotContext.Provider value={client}>
+      {taskId ? (
+        <ChangesProvider
+          instanceId={instance.id}
+          taskId={taskId}
+          revision={live.revision(changeTopics, taskId)}
+          enabled={connected}
+        >
+          {content}
+        </ChangesProvider>
+      ) : (
+        content
       )}
     </SnapshotContext.Provider>
   );
@@ -454,10 +502,12 @@ function SlotModule({ entry, props }: { entry: UiModule; props: Omit<ModuleProps
 
 function Drawer({
   title,
+  wide,
   close,
   children,
 }: {
   title: string;
+  wide: boolean;
   close: () => void;
   children: import("preact").ComponentChildren;
 }) {
@@ -470,7 +520,7 @@ function Drawer({
   return (
     <dialog
       ref={element}
-      class="drawer-dialog"
+      class={wide ? "drawer-dialog change-dialog" : "drawer-dialog"}
       aria-labelledby="drawer-title"
       onCancel={(event) => {
         event.preventDefault();
