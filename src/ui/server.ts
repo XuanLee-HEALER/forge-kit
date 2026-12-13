@@ -2,6 +2,8 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { listArtifacts, readArtifact, validTaskId } from "./artifacts";
+import { gitChanges } from "./changes/index";
+import { instanceCost, taskCost } from "./cost-response";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
 import { instancesAt, summarizeInstance } from "./instances";
 import { withReadLedger } from "./ledger-reader";
@@ -151,7 +153,12 @@ function eventQuery(url: URL) {
 function staticName(parts: string[]): StaticFile {
   if (parts.length === 1 && !parts[0]) return "index.html";
   if (parts.length === 1 && Object.hasOwn(contentTypes, parts[0])) return parts[0] as StaticFile;
-  if (parts[0] === "w" && (parts.length === 2 || (parts.length === 4 && parts[2] === "tasks"))) {
+  if (
+    parts[0] === "w" &&
+    (parts.length === 2 ||
+      (parts.length === 3 && parts[2] === "cost") ||
+      (parts.length === 4 && parts[2] === "tasks"))
+  ) {
     instanceId(parts[1]);
     if (parts.length === 4) taskId(parts[3]);
     return "index.html";
@@ -185,17 +192,31 @@ function readStatic(root: string, parts: string[]) {
 
 function taskResponse(url: URL, root: string, rawId: string, resource: string | undefined): Response {
   const id = taskId(rawId);
+  const changes = resource === "changes" || resource === "diff";
   const eventOptions = resource === "events" ? eventQuery(url) : null;
-  const params = eventOptions ? null : query(url, resource === "artifact" ? ["scope", "path"] : []);
+  const params = eventOptions
+    ? null
+    : query(
+        url,
+        resource === "artifact"
+          ? ["scope", "path"]
+          : changes
+            ? ["repo", "mode", "commit", ...(resource === "diff" ? ["path"] : [])]
+            : [],
+      );
   if (resource === "artifact" && (!params?.get("scope") || !params.get("path"))) throw invalidRequest();
-  if (resource && !["events", "verify-chain", "artifacts", "artifact"].includes(resource)) throw notFound();
+  if (resource && !changes && !["events", "verify-chain", "artifacts", "artifact", "cost"].includes(resource))
+    throw notFound();
   const result = withReadLedger(root, (ledger) => {
     if (!ledger.getTask(id)) throw notFound("The task was not found in this instance.");
     if (!resource) return task(ledger, id);
     if (resource === "verify-chain") return verifyChain(ledger, id);
     if (eventOptions) return events(ledger, id, eventOptions);
+    if (changes) return gitChanges(ledger, id, params!, resource === "diff");
     return null;
   });
+  if (changes) return jsonResponse(result, 200);
+  if (resource === "cost") return jsonResponse(taskCost(root, id), 200);
   if (resource === "artifacts") return json(listArtifacts(root, id));
   if (resource === "artifact")
     return json(readArtifact(root, id, params!.get("scope")!, params!.get("path")!));
@@ -289,6 +310,8 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
         withReadLedger(instance.root, (ledger) => overview(ledger, summarizeInstance(instance, ledger))),
       );
     }
+    if (resource === "cost" && taskKey === undefined)
+      return jsonResponse(instanceCost(instance.root, query(url, ["days"]).get("days")), 200);
     if (sessionsRoute) return taskSessionsResponse(url, instance, taskKey, rest);
     if (resource === "tasks" && taskKey !== undefined)
       return taskResponse(url, instance.root, taskKey, taskResource);

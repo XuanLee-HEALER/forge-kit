@@ -1,5 +1,5 @@
 import { sha256Hex } from "../shared/hash";
-import { parse as parseStrictYaml } from "yaml";
+import { parseDocument } from "yaml";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -506,7 +506,9 @@ export function shipGlob(input: unknown): string {
  */
 export function loadShipPolicy(root: string) {
   const bytes = readFileSync(join(root, ".workbench/ship-policy.yaml"));
-  const doc = parseStrictYaml(bytes.toString("utf8"), { uniqueKeys: true }) as {
+  const parsed = parseDocument(bytes.toString("utf8"), { uniqueKeys: true });
+  if (parsed.errors.length) throw parsed.errors[0];
+  const doc = parsed.toJS() as {
     fast_track?: Record<string, unknown>;
   } | null;
   const policy = doc?.fast_track;
