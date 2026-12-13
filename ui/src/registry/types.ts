@@ -10,6 +10,7 @@ export const taskTabs = {
 } as const;
 
 export type TaskTab = keyof typeof taskTabs;
+export const taskTabOrder: readonly TaskTab[] = Object.keys(taskTabs) as TaskTab[];
 export type Slot = "cockpit" | "global" | TaskTab;
 export type ArtifactView = "files" | "events";
 export type DigTarget =

@@ -4,11 +4,12 @@ import { instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource
 import { Empty, ResourceView } from "./components";
 import type { Instance, Overview } from "./contracts";
 import { InstanceCostPage } from "./modules/cost";
+import { QuickJump } from "./quick-jump";
 import { useLive } from "./realtime";
 import { ModuleStack } from "./registry/stack";
 import { useRoute } from "./route";
 import { detailTopics, TaskPage } from "./task-workspace";
-import { TopBar, type TopBarProps, useTheme } from "./top-bar";
+import { type TopBarProps, useTheme } from "./top-bar";
 
 type RegisteredInstance = Instance & { binding: string };
 type Selection = { id: string; root: string; binding?: string; lost: boolean };
@@ -94,7 +95,7 @@ function App() {
   }
   return (
     <>
-      <TopBar {...navbar} />
+      <QuickJump {...{ navbar, route, navigate }} />
       <main class="workspace">
         {registryNotice}
         {request.resource.state !== "failed" && <UnavailableLanding count={instances?.length} />}
@@ -158,20 +159,22 @@ function InstancePage({
   useLayoutEffect(() => () => client.dispose(), [client]);
   return (
     <SnapshotContext.Provider key={binding} value={client}>
-      <InstanceWorkspace {...{ instance, route, navigate, live, navbar, registryNotice }} />
+      <InstanceWorkspace {...{ instance, client, route, navigate, live, navbar, registryNotice }} />
     </SnapshotContext.Provider>
   );
 }
 
 function InstanceWorkspace({
   instance,
+  client,
   route,
   navigate,
   live,
   navbar,
   registryNotice,
 }: {
-  instance: Instance;
+  instance: RegisteredInstance;
+  client: SnapshotClient;
   route: ReturnType<typeof useRoute>["route"];
   navigate: ReturnType<typeof useRoute>["navigate"];
   live: ReturnType<typeof useLive>;
@@ -182,7 +185,11 @@ function InstanceWorkspace({
   const overview = useResource<Overview>(`${instanceApi(id)}/overview`, live.revision(detailTopics));
   return (
     <>
-      <TopBar {...navbar} overview={overview} />
+      <QuickJump
+        navbar={{ ...navbar, overview }}
+        {...{ route, navigate, client }}
+        binding={instance.binding}
+      />
       <main class="workspace">
         {registryNotice}
         {(instance.online === false || instance.unavailable_reason) && (

@@ -84,8 +84,15 @@ export class SnapshotClient {
   private observations = new Map<string, Observation>();
   private generation = 0;
   private disposed = false;
+  private bindingVersion = 0;
+  private bindingInvalid = false;
 
   constructor(private scope?: SnapshotScope) {}
+
+  /** Preserve instance invalidation across resource loading transitions and subsequent recovery. */
+  get bindingState() {
+    return { version: this.bindingVersion, valid: !this.bindingInvalid && !this.disposed };
+  }
 
   /** An active panel retains its own current value even when the revisit cache fills up. */
   get<T>(path: string): Resource<T> {
@@ -109,11 +116,12 @@ export class SnapshotClient {
       if (resource.state === "ready") {
         const mismatch = this.mismatch(path, resource);
         if (mismatch === "instance") {
-          this.invalidate(() => true, bindingFailure);
-          this.scope?.refreshRegistry();
+          this.invalidateInstance(bindingFailure);
         } else if (mismatch === "resource") {
           this.invalidateResource(path, bindingFailure);
         } else {
+          if (this.scope && path === `${instanceApi(this.scope.instanceId)}/overview`)
+            this.bindingInvalid = false;
           this.remember(path, resource);
           this.publish(path, resource);
         }
@@ -188,6 +196,14 @@ export class SnapshotClient {
     }
   }
 
+  /** Withdraw the instance binding before notifying observers or refreshing registration. */
+  private invalidateInstance(error: Failure): void {
+    this.bindingVersion += 1;
+    this.bindingInvalid = true;
+    this.invalidate(() => true, error);
+    this.scope?.refreshRegistry();
+  }
+
   /** A denied or mismatched task root also withdraws the task's dependent snapshots. */
   private invalidateResource(path: string, error: Failure): void {
     const task = taskPath.exec(path.split("?")[0]);
@@ -213,8 +229,7 @@ export class SnapshotClient {
       error.code === "instance_offline" ||
       error.code === "registry_unavailable"
     ) {
-      this.invalidate(() => true, error);
-      this.scope?.refreshRegistry();
+      this.invalidateInstance(error);
       return;
     }
     if (error.status === 403 || error.status === 404 || (task && !task[3] && !error.retryable)) {

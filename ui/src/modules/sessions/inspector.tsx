@@ -152,6 +152,7 @@ export function SessionInspector({
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
+            data-main-search
             aria-label="搜索转录"
             placeholder="搜索转录"
             value={query.search}

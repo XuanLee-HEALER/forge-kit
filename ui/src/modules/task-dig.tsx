@@ -232,6 +232,7 @@ export function LedgerEventsDrawer({
           <Search size={16} />
           <input
             type="search"
+            data-main-search
             placeholder="全文搜索"
             aria-label="事件全文搜索"
             value={terms.q}

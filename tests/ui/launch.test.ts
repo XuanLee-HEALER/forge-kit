@@ -51,8 +51,8 @@ test("C01 independently built artifacts keep service, session indexing and brows
   expect(cliOutput).not.toContain("/api/instances");
   const manifest = Bun.TOML.parse(readFileSync(join(bundle.root, "kit.toml"), "utf8"));
   const packageJson = JSON.parse(readFileSync(join(bundle.root, "package.json"), "utf8"));
-  expect(manifest).toMatchObject({ kit: { version: "0.10.7" }, managed: { bin_bundles: ["cli.js"] } });
-  expect(packageJson.version).toBe("0.10.7");
+  expect(manifest).toMatchObject({ kit: { version: "0.10.8" }, managed: { bin_bundles: ["cli.js"] } });
+  expect(packageJson.version).toBe("0.10.8");
 });
 
 test("C01 packaged CLI cold start performs no UI reads, observations or service startup", () => {

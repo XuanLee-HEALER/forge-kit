@@ -1,4 +1,4 @@
-import { Activity, Blocks, ChevronDown, Monitor } from "lucide-preact";
+import { Activity, Blocks, ChevronDown, Monitor, Search } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 import { costHref, instanceHref, type useResource } from "./client";
 import { ResourceView, State, timestamp } from "./components";
@@ -93,6 +93,8 @@ export interface TopBarProps {
   overview?: OverviewRequest;
 }
 
+const quickJumpShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+
 /** Display instance navigation, registration health and display controls on every route. */
 export function TopBar({
   instance,
@@ -104,7 +106,8 @@ export function TopBar({
   theme,
   setTheme,
   overview,
-}: TopBarProps) {
+  openQuickJump,
+}: TopBarProps & { openQuickJump: (trigger: HTMLButtonElement) => void }) {
   return (
     <header class="masthead">
       <div class="masthead-inner">
@@ -197,6 +200,16 @@ export function TopBar({
             </select>
             <ChevronDown size={14} aria-hidden="true" />
           </label>
+          <button
+            class="control quick-jump-trigger"
+            type="button"
+            aria-label="快速跳转"
+            aria-haspopup="dialog"
+            onClick={(event) => openQuickJump(event.currentTarget)}
+          >
+            <Search size={14} aria-hidden="true" />
+            <kbd>{quickJumpShortcut}</kbd>
+          </button>
         </div>
       </div>
     </header>

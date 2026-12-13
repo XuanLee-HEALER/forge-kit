@@ -135,6 +135,7 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
             <Search size={16} aria-hidden="true" />
             <input
               type="search"
+              data-main-search
               placeholder="搜索任务 ID 或标题"
               aria-label="搜索归档任务"
               value={query}

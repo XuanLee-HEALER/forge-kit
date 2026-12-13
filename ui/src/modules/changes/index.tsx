@@ -103,7 +103,7 @@ function ScopeControls({
   const { working_available, working_unavailable_reason } = comparison ?? {};
   const commits = comparison ? list.commits : [];
   return (
-    <div class="change-scope">
+    <>
       <RepoPicker list={list} repo={repo} select={(repo) => selectScope({ repo, mode: "range" })} />
       <div class="change-scope-buttons" role="group" aria-label="比较范围">
         <button
@@ -147,7 +147,7 @@ function ScopeControls({
       {comparison && !working_available && (
         <p class="warning-note">{working_unavailable_reason ?? "当前挂载没有可比较的工作区。"}</p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -198,6 +198,7 @@ function ChangeBrowser({
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
+            data-main-search
             aria-label="搜索文件"
             placeholder="搜索文件"
             value={search}
@@ -258,12 +259,12 @@ function ChangeComparison({
   );
   return (
     <div class="git-viewer">
-      <div class="change-view-header">
+      <div class="change-scope">
+        {state.controls && (
+          <ScopeControls list={state.controls} scope={state.scope} selectScope={state.selectScope} />
+        )}
         <ChangeRefresh {...state} />
       </div>
-      {state.controls && (
-        <ScopeControls list={state.controls} scope={state.scope} selectScope={state.selectScope} />
-      )}
       <ResourceView {...state.list}>
         {(list) => {
           if (!matchesScope(list, taskId, state.scope)) return <Empty>当前范围的变更不可用。</Empty>;

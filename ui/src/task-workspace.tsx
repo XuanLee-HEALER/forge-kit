@@ -1,14 +1,14 @@
 import { ArrowLeft } from "lucide-preact";
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
-import { instanceHref, taskApi, taskHref, useResource } from "./client";
+import { instanceHref, taskApi, useResource } from "./client";
 import { BindingLine, ResourceView, stageNames, State } from "./components";
 import type { StageId, TaskDetail, Topic } from "./contracts";
 import { sessionListTopics } from "./modules/sessions/list";
 import type { useLive } from "./realtime";
 import { ModuleStack } from "./registry/stack";
-import { type DigTarget, type TaskTab, taskTabs } from "./registry/types";
-import type { TaskTarget } from "./route";
+import { type DigTarget, type TaskTab, taskTabOrder, taskTabs } from "./registry/types";
+import { selectTaskTab, taskTabHref, type TaskTarget } from "./route";
 
 export const detailTopics: readonly Topic[] = ["ledger.milestone", "approval.changed", "instance.health"];
 const digTabs: Record<DigTarget["kind"], TaskTab> = {
@@ -17,7 +17,7 @@ const digTabs: Record<DigTarget["kind"], TaskTab> = {
   session: "sessions",
   diff: "changes",
 };
-const tabs = Object.keys(taskTabs) as TaskTab[];
+const tabs = taskTabOrder;
 const stages = Object.keys(stageNames) as StageId[];
 
 function TaskHeader({
@@ -154,9 +154,13 @@ function TaskChanges({
   }
   if (!needsRefresh) return children;
   return ready ? (
-    <button class="control" type="button" onClick={() => setNeedsRefresh(false)}>
-      刷新变更
-    </button>
+    <div class="change-scope">
+      <div class="change-refresh">
+        <button class="control" type="button" onClick={() => setNeedsRefresh(false)}>
+          刷新变更
+        </button>
+      </div>
+    </div>
   ) : null;
 }
 
@@ -199,7 +203,7 @@ export function TaskPage({
   }, [gateTarget, visibleGate]);
 
   const activate = (next: TaskTab, position?: TaskTarget) =>
-    navigate(`${taskHref(instanceId, taskId)}?tab=${next}`, false, position);
+    navigate(taskTabHref(instanceId, taskId, next), false, position);
 
   const showEvents = tab === "artifacts" && target?.kind === "event";
   const moduleProps = {
@@ -226,7 +230,10 @@ export function TaskPage({
           activate("overview", { kind: "gate", stage });
         }}
       />
-      <TaskTabs tab={tab} activate={(next) => activate(next, next === tab ? target : undefined)} />
+      <TaskTabs
+        tab={tab}
+        activate={(next) => selectTaskTab({ instanceId, taskId, tab, target }, navigate, next)}
+      />
       <ResourceView {...request}>{() => null}</ResourceView>
       {tabs.map((id) => (
         <div

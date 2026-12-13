@@ -1,15 +1,33 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
+import { taskHref } from "./client";
 import type { StageId } from "./contracts";
 import { type DigTarget, type TaskTab, taskTabs } from "./registry/types";
 
 export type TaskTarget = DigTarget | { kind: "gate"; stage: StageId };
 
-interface Route {
+export interface Route {
   instanceId?: string;
   taskId?: string;
   cost?: boolean;
   tab: TaskTab;
   target?: TaskTarget;
+}
+
+export type Navigate = (href: string, replace?: boolean, target?: TaskTarget) => void;
+
+/** Navigate within the task and retain its detail target only when reselecting its current tab. */
+export function selectTaskTab(route: Route, navigate: Navigate, tab: TaskTab): void {
+  if (!route.instanceId || !route.taskId) return;
+  navigate(
+    taskTabHref(route.instanceId, route.taskId, tab),
+    false,
+    tab === route.tab ? route.target : undefined,
+  );
+}
+
+/** Build the same encoded task-tab deep link for tab selection and detail targets. */
+export function taskTabHref(instanceId: string, taskId: string, tab: TaskTab): string {
+  return `${taskHref(instanceId, taskId)}?tab=${tab}`;
 }
 
 function readRoute(target?: TaskTarget): Route {

@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "./panels.css";
+@import "./quick-jump.css";
 @source "./";
 @plugin "daisyui" {
   themes: false;
@@ -400,9 +401,9 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
 .change-status[data-status="D"] { background: var(--red-soft); color: var(--red); }
 .change-mark { background: var(--amber-soft); color: var(--amber); }
 
-.change-view-header { display: flex; justify-content: flex-end; margin-bottom: .6rem; }
 .change-scope { display: flex; flex-wrap: wrap; gap: .4rem .65rem; align-items: center; padding: .48rem; margin-bottom: .6rem; background: var(--muted-paper); border-radius: 6px; }
-.change-scope > .warning-note { flex-basis: 100%; }
+.change-scope > .change-refresh { margin-inline-start: auto; }
+.change-scope > .warning-note { order: 1; flex-basis: 100%; }
 .change-scope-buttons, .change-filters, .diff-view-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: .34rem; }
 .change-scope-buttons { min-width: 0; }
 .change-scope-buttons select { max-width: min(22rem, 100%); }
