@@ -282,7 +282,7 @@ function limitFields(value: unknown, truncated: () => void): unknown {
   );
 }
 
-/** Mask split credentials while preserving array structure and unchanged serialized fields. */
+/** Mask complete credential arguments while preserving array structure and unchanged serialized fields. */
 function maskArgumentArrays(value: unknown): unknown {
   if (typeof value === "string") {
     const parsed = embeddedJson(value);
@@ -291,11 +291,19 @@ function maskArgumentArrays(value: unknown): unknown {
     return safe === parsed ? value : JSON.stringify(safe);
   }
   if (Array.isArray(value)) {
-    // Keep non-string entries in place so a malformed vector cannot expose a following value.
-    const masked = value.some((entry) => typeof entry === "string" && entry.startsWith("--"))
-      ? redactArguments(value.map((entry) => (typeof entry === "string" ? entry : "")))
-      : undefined;
-    const safe = value.map((entry, index) => (masked?.[index] === "***" ? "***" : maskArgumentArrays(entry)));
+    const embedded = value.map((entry) => (typeof entry === "string" ? embeddedJson(entry) : undefined));
+    // Keep every slot for split credentials and redact embedded JSON at its own argument boundaries.
+    const masked = redactArguments(
+      value.map((entry, index) => (typeof entry === "string" && embedded[index] === undefined ? entry : "")),
+    );
+    const safe = value.map((entry, index) => {
+      if (masked[index] === "***") return "***";
+      if (typeof entry !== "string") return maskArgumentArrays(entry);
+      const parsed = embedded[index];
+      if (parsed === undefined) return masked[index];
+      const safeJson = maskArgumentArrays(parsed);
+      return safeJson === parsed ? entry : JSON.stringify(safeJson);
+    });
     return safe.some((entry, index) => entry !== value[index]) ? safe : value;
   }
   if (value === null || typeof value !== "object") return value;

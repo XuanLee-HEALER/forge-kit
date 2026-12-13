@@ -49,6 +49,7 @@ type Overflow = {
 };
 type Cursor = {
   file: BoundSessionFile;
+  headerDigest: string;
   lines: LineState;
   facts: Observation[];
   cost: number;
@@ -277,12 +278,13 @@ function retainMilestone(overflow: Overflow, fact: Observation, line: number) {
   if (toolRecord(type, kind)) overflow.tools = includeTime(overflow.tools, ts);
 }
 
-/** Extend existing state only after a stable read. A shorter or rewritten file starts a new state. */
-function update(file: BoundSessionFile): Cursor {
+/** Reuse state only for the attested header and physical file. A shorter file starts fresh. */
+function update(file: BoundSessionFile, headerDigest: string): Cursor {
   const key = file.path;
   const previous = cache.get(key);
   const same =
     previous &&
+    previous.headerDigest === headerDigest &&
     previous.file.dev === file.dev &&
     previous.file.ino === file.ino &&
     previous.file.chain.length === file.chain.length &&
@@ -350,6 +352,7 @@ function update(file: BoundSessionFile): Cursor {
   );
   const cursor = {
     file,
+    headerDigest,
     lines,
     facts: added.length ? (base?.facts ?? []).concat(added) : (base?.facts ?? []),
     cost,
@@ -370,6 +373,7 @@ function update(file: BoundSessionFile): Cursor {
 /** Project only authorized lifecycle, call, encryption and usage records. */
 export function sessionStats(
   file: BoundSessionFile,
+  headerDigest: string,
   id: string,
   role: string,
   scope: SessionScope,
@@ -379,7 +383,7 @@ export function sessionStats(
   const stats = unknownStats(true);
   let cursor: Cursor;
   try {
-    cursor = update(file);
+    cursor = update(file, headerDigest);
   } catch {
     note("A session file or directory could not be safely read.");
     return { stats: unknownStats(false), activity: null };

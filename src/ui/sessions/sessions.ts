@@ -202,7 +202,10 @@ export function inspectSessions(
   );
   for (const member of ordered.slice(0, maxLiveStatistics)) {
     const { capture, id, role, scope } = member;
-    stats.set(id, sessionStats(capture.file, id, role, scope, capture.meta.started, note));
+    stats.set(
+      id,
+      sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note),
+    );
   }
   if (ordered.length > maxLiveStatistics)
     note("Some session statistics are not retained in the active index.");
