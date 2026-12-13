@@ -62,6 +62,7 @@ export function failureParserPolicy(
 
   const projectFiles = new Map<string, boolean>();
   const hostFiles = new Map<string, boolean>();
+  let programOnlyPath: string | undefined;
   function lock(path: string, executable = false) {
     if (projectRelative(path)) {
       const file = join(directory.path, relativePath(path));
@@ -69,12 +70,19 @@ export function failureParserPolicy(
     } else {
       const file = isAbsolute(path) ? realpathSync(path) : localPath(directory.path, path);
       hostFiles.set(file, executable || hostFiles.get(file) === true);
+      if (executable) programOnlyPath = file;
+      else if (file === programOnlyPath) programOnlyPath = undefined;
       return file;
     }
   }
   lock(programTarget ?? program, true);
   const hostScript = script && lock(script);
   for (const input of action.inputs ?? []) lock(input);
+
+  function hostDigest(path: string) {
+    // Program-only inputs use a file version witness. Scripts and declared inputs still require content.
+    return sha256Hex(readRequired(path, path === programOnlyPath ? "executable" : "content"));
+  }
 
   const tree = new Map<string, { mode: string; oid: string }>();
   if (projectFiles.size) {
@@ -102,7 +110,7 @@ export function failureParserPolicy(
   });
   const hostBindings = [...hostFiles.keys()].sort().map((path) => {
     if (hostFiles.get(path)) accessSync(path, constants.X_OK);
-    return { path, digest: sha256Hex(readRequired(path)) };
+    return { path, digest: hostDigest(path) };
   });
   return {
     policy: [id, action, executable ?? null, hostBindings, checkoutBindings],
@@ -124,7 +132,7 @@ export function failureParserPolicy(
           throw new Error("Failure parser checkout file has changed: " + path);
       }
       for (const { path, digest } of hostBindings) {
-        if (realpathSync(path) !== path || sha256Hex(readRequired(path)) !== digest)
+        if (realpathSync(path) !== path || hostDigest(path) !== digest)
           throw new Error("Failure parser instance file has changed: " + path);
         if (hostFiles.get(path)) accessSync(path, constants.X_OK);
       }
