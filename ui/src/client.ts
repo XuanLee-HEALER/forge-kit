@@ -7,6 +7,7 @@ interface Failure {
   retryable: boolean;
   code?: string;
   status?: number;
+  scope?: string;
 }
 
 type Ready<T> = { state: "ready"; value: T; binding: string | null; updateError?: Failure };
@@ -21,9 +22,11 @@ const taskPath = /^(\/api\/instances\/[^/]+\/tasks\/([^/]+))(?:\/(.*))?$/;
 
 async function fetchResource(path: string, signal: AbortSignal): Promise<Resource<unknown>> {
   let status: number | undefined;
+  let scope: string | undefined;
   try {
     const response = await fetch(path, { signal, redirect: "error" });
     status = response.status;
+    scope = response.headers.get("X-Forge-Error-Scope") ?? undefined;
     const body = await response.json();
     if (response.ok) return { state: "ready", value: body, binding: response.headers.get("X-Forge-Binding") };
     const message = typeof body?.error?.message === "string" ? body.error.message : "请求未完成";
@@ -34,12 +37,13 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
         retryable: body?.error?.retryable ?? true,
         code: typeof body?.error?.code === "string" ? body.error.code : undefined,
         status,
+        scope,
       },
     };
   } catch {
     return {
       state: "failed",
-      error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true, status },
+      error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true, status, scope },
     };
   }
 }
@@ -185,19 +189,29 @@ export class SnapshotClient {
   }
 
   private publishFailure(path: string, error: Failure): void {
+    const address = path.split("?")[0];
+    const task = taskPath.exec(address);
+    if (task && (error.scope === "task" || (error.status === 404 && !error.scope && !task[3]))) {
+      this.invalidate((key) => this.inTask(key, task[1]), error);
+      return;
+    }
+    if (error.scope === "session") {
+      this.invalidate((key) => key.split("?")[0] === address, error);
+      return;
+    }
     if (
+      error.scope === "instance" ||
       error.status === 401 ||
-      error.status === 403 ||
+      (error.status === 403 && error.scope !== "resource") ||
       error.code === "instance_offline" ||
       error.code === "registry_unavailable"
     ) {
       this.invalidate(() => true, error);
+      this.scope?.refreshRegistry();
       return;
     }
-    if (error.status === 404) {
-      const task = taskPath.exec(path.split("?")[0]);
-      this.invalidate(task && !task[3] ? (key) => this.inTask(key, task[1]) : (key) => key === path, error);
-      this.scope?.refreshRegistry();
+    if (error.status === 403 || error.status === 404) {
+      this.invalidate((key) => key === path, error);
       return;
     }
     const current = this.get(path);

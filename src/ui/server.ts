@@ -4,7 +4,7 @@ import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { listArtifacts, readArtifact, validTaskId } from "./artifacts";
 import { gitChanges } from "./changes/index";
 import { instanceCost, taskCost } from "./cost-response";
-import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
+import { forbidden, invalidRequest, notFound, taskNotFound, UiError } from "./http-error";
 import { InstanceBindings } from "./instance-binding";
 import { instancesAt, summarizeInstance } from "./instances";
 import { ledgerError, withReadLedger } from "./ledger-reader";
@@ -74,7 +74,7 @@ function errorResponse(error: unknown): Response {
     error instanceof UiError
       ? error
       : new UiError(503, "ledger_unavailable", "The requested resource is unavailable. Retry shortly.", true);
-  return json(
+  const response = json(
     {
       error: {
         code: failure.code,
@@ -84,6 +84,8 @@ function errorResponse(error: unknown): Response {
     },
     failure.status,
   );
+  if (failure.scope) response.headers.set("X-Forge-Error-Scope", failure.scope);
+  return response;
 }
 
 /** Require an allowlisted authority and a matching HTTP Origin before checking the method. */
@@ -210,7 +212,7 @@ function taskResponse(url: URL, root: string, rawId: string, resource: string): 
   if (!changes && !["events", "verify-chain", "artifacts", "artifact", "cost"].includes(resource))
     throw notFound();
   const result = withReadLedger(root, (ledger) => {
-    if (!ledger.getTask(id)) throw notFound("The task was not found in this instance.");
+    if (!ledger.getTask(id)) throw taskNotFound();
     if (resource === "verify-chain") return verifyChain(ledger, id);
     if (eventOptions) return events(ledger, id, eventOptions);
     if (changes) return gitChanges(ledger, id, params!, resource === "diff");
@@ -257,8 +259,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
     const key = JSON.stringify([revision, instance.id, binding, id === undefined ? "overview" : "task", id]);
     function read(allowHit: boolean, excluded?: ReadonlySet<string>) {
       const result = withReadLedger(instance.root, (ledger, database) => {
-        if (id !== undefined && !ledger.getTask(id))
-          throw notFound("The task was not found in this instance.");
+        if (id !== undefined && !ledger.getTask(id)) throw taskNotFound();
         return projections.read(
           ledger,
           database,

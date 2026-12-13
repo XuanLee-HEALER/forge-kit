@@ -44,13 +44,13 @@ function checkPath(root: string, names: string[]) {
   const identity: BigIntStats[] = [lstatSync(root, { bigint: true })];
   if (!identity[0].isDirectory() || realpathSync.native(root) !== root) throw forbidden();
   for (const name of names) {
-    if (!identity.at(-1)?.isDirectory()) throw forbidden();
+    if (!identity.at(-1)?.isDirectory()) throw forbidden("resource");
     path = join(path, name);
     const stat = lstatSync(path, { bigint: true });
-    if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw forbidden();
+    if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw forbidden("resource");
     identity.push(stat);
   }
-  if (realpathWithin(root, path, { includeRoot: false }) !== path) throw forbidden();
+  if (realpathWithin(root, path, { includeRoot: false }) !== path) throw forbidden("resource");
   return { path, stat: identity.at(-1)!, identity };
 }
 
@@ -61,13 +61,13 @@ function checkUnchanged(root: string, names: string[], original: ReturnType<type
       ({ dev, ino }, i) => dev !== original.identity[i].dev || ino !== original.identity[i].ino,
     )
   )
-    throw forbidden();
+    throw forbidden("resource");
 }
 
 /** Build a tree of safe names. Each subtree is verified before its contents are included. */
 function tree(root: string, names: string[], prefix: string): ArtifactNode[] {
   const checked = checkPath(root, names);
-  if (!checked.stat.isDirectory()) throw forbidden();
+  if (!checked.stat.isDirectory()) throw forbidden("resource");
   const children: ArtifactNode[] = [];
   for (const name of readdirSync(checked.path).sort()) {
     if (!safeSegment(name)) continue;
@@ -94,7 +94,8 @@ export function listArtifacts(root: string, taskId: string) {
       return tree(root, [".workbench", scopeDirectory[scope], taskId], "");
     } catch (error) {
       if (missingPath(error)) return [];
-      throw forbidden();
+      if (error instanceof UiError) throw error;
+      throw forbidden("resource");
     }
   };
   return { spec: readScope("spec"), run: readScope("run") };
@@ -119,7 +120,7 @@ function previewText(buffer: Uint8Array, truncated: boolean): string {
 export function readArtifact(root: string, taskId: string, scope: string, path: string) {
   if (!validTaskId(taskId)) throw invalidRequest("The task ID is invalid.");
   const components = path.split("/");
-  if (components.some((name) => !safeSegment(name))) throw forbidden();
+  if (components.some((name) => !safeSegment(name))) throw forbidden("resource");
   const names = [".workbench", scopePath(scope), taskId, ...components];
   try {
     const checked = checkPath(root, names);
@@ -151,6 +152,6 @@ export function readArtifact(root: string, taskId: string, scope: string, path: 
   } catch (error) {
     if (error instanceof UiError) throw error;
     if (missingPath(error)) throw notFound("The artifact was not found.");
-    throw forbidden();
+    throw forbidden("resource");
   }
 }

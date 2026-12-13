@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readSync } from "node:fs";
 import { createSha256, sha256Hex } from "../../shared/hash";
-import { invalidRequest, notFound, UiError } from "../http-error";
+import { type ErrorScope, invalidRequest, notFound, UiError } from "../http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
 import { publicSessionId, type SessionScope, scopeAllows } from "./scope";
@@ -56,12 +56,13 @@ const responseLimit = 1024 * 1024;
 const warningLimit = 32;
 const pairLimit = 512;
 
-function invalidCursor() {
+function invalidCursor(scope?: ErrorScope) {
   return new UiError(
     400,
     "transcript_cursor_invalid",
     "This transcript page changed. Reload the first page.",
     true,
+    scope,
   );
 }
 
@@ -71,6 +72,7 @@ function unavailable() {
     "transcript_unavailable",
     "The session transcript is unavailable. Retry shortly.",
     true,
+    "session",
   );
 }
 
@@ -280,7 +282,7 @@ function readPage(
   const structured = options.view === "structured";
   const scanEnd = cursor?.end ?? file.size;
   const prefix = cursor ? prefixDigest(fd, scanEnd) : null;
-  if (cursor && prefix !== cursor.prefix) throw invalidCursor();
+  if (cursor && prefix !== cursor.prefix) throw invalidCursor("session");
   const completeEnd = cursor?.end ?? completeLineEnd(fd, scanEnd);
   if (structured) {
     ownedLines(
@@ -376,7 +378,7 @@ export function sessionTranscript(
   sessionId: string,
   options: Options,
 ): TranscriptPage {
-  if (!publicSessionId(sessionId)) throw notFound();
+  if (!publicSessionId(sessionId)) throw notFound(undefined, "session");
   const { view, kind, q, limit } = options;
   const request = sha256Hex(
     JSON.stringify([
@@ -398,7 +400,7 @@ export function sessionTranscript(
     const { file, scope, warnings } = authorization;
     const identity = fileIdentity(file);
     if (cursor && (scope.digest !== cursor.scope || identity !== cursor.file || file.size < cursor.size))
-      throw invalidCursor();
+      throw invalidCursor("session");
     const initial = {
       version: 1 as const,
       request,
@@ -426,8 +428,8 @@ export function sessionTranscript(
       throw new SessionFileChanged();
     return page;
   } catch (error) {
-    if (cursor && (error instanceof SessionFileChanged || (error instanceof UiError && error.status === 404)))
-      throw invalidCursor();
+    if (cursor && error instanceof SessionFileChanged) throw invalidCursor("session");
+    if (cursor && error instanceof UiError && error.status === 404) throw invalidCursor(error.scope);
     if (
       error instanceof SessionFileChanged ||
       (error instanceof Error && "code" in error && !(error instanceof UiError))

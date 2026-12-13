@@ -50,12 +50,14 @@ export type AuthorizedSession = { file: BoundSessionFile; scope: SessionScope; w
 const maxWarnings = 32;
 const maxResponseBytes = 1024 * 1024;
 const maxLiveStatistics = 64;
+const sessionNotFound = () => notFound(undefined, "session");
 const unavailable = () =>
   new UiError(
     404,
     "transcript_unavailable",
     "The session transcript is unavailable. Retry after the session file is available.",
     true,
+    "session",
   );
 
 function diagnostics() {
@@ -268,7 +270,7 @@ function openArchivedSession(
   { note, values }: ReturnType<typeof diagnostics>,
 ): AuthorizedSession {
   const { summary } = readSessionSummary(instance.root, taskId, sessionId);
-  if (!summary?.sessions.length) throw notFound();
+  if (!summary?.sessions.length) throw sessionNotFound();
   const captures = discoverArchivedSession(sessionId, note);
   if (!captures.length) throw unavailable();
   if (captures.length > 1) note("Multiple rollout files describe the same session.");
@@ -286,7 +288,7 @@ function openArchivedSession(
     evidence.peers.some(({ session_id }) => exact.has(session_id)) &&
     !evidence.anchors.some((id) => exact.has(id))
   )
-    throw notFound();
+    throw sessionNotFound();
 
   const archived = evidence.peers.length ? readSessionSummary(instance.root, taskId).summary : null;
   const nodes = new Map(archived?.sessions.map((node) => [node.session_id as string, node]));
@@ -338,7 +340,7 @@ export function openSession(
   sessionId: string,
   asOf?: number,
 ): AuthorizedSession {
-  if (!publicSessionId(sessionId)) throw notFound();
+  if (!publicSessionId(sessionId)) throw sessionNotFound();
   const evidence = sessionEvidence(instance, taskId);
   const captured = asOf ?? evidence.captured;
   const diagnosticsForRead = diagnostics();
@@ -346,13 +348,13 @@ export function openSession(
     return openArchivedSession(instance, taskId, sessionId, evidence, captured, diagnosticsForRead);
   const { note, values } = diagnosticsForRead;
   const { captures, limited } = discoverSessions(evidence, captured, note);
-  if (limited) throw notFound();
+  if (limited) throw sessionNotFound();
   const graph = authorizeSessions(captures, evidence, captured, note);
-  if (graph.canonical(sessionId) !== sessionId) throw notFound();
+  if (graph.canonical(sessionId) !== sessionId) throw sessionNotFound();
   let member = graph.members.get(sessionId);
   if (!member) {
     if (graph.direct.has(sessionId)) throw unavailable();
-    throw notFound();
+    throw sessionNotFound();
   }
   const choice = member.capture;
   const verified = revalidateCapture(choice, note);
@@ -360,7 +362,7 @@ export function openSession(
   if (!sameCapture(choice, verified)) {
     const current = captures.map((capture) => (capture === choice ? verified : capture));
     member = authorizeSessions(current, evidence, captured, note).members.get(sessionId);
-    if (member?.capture !== verified) throw notFound();
+    if (member?.capture !== verified) throw sessionNotFound();
   }
   return { file: verified.file, scope: member.scope, warnings: values() };
 }

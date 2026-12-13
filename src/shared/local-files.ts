@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, statSync } from "./read-observer";
+import { lstatSync, readExecutableSync, readFileSync, statSync } from "./read-observer";
 import { isAbsolute, join, normalize } from "node:path";
 
 export function relativePath(rel: string): string {
@@ -18,10 +18,11 @@ export function localPath(root: string, rel: string): string {
   return path;
 }
 
-export function readRequired(file: string): Buffer {
+/** Read a required regular file, preserving its full bytes for the caller's digest. */
+export function readRequired(file: string, kind: "content" | "executable" = "content"): Buffer {
   const st = statSync(file, { throwIfNoEntry: false });
   if (!st) throw new Error(`Missing file ${file}; restore it and retry`);
   if (!st.isFile() || !(st.mode & 0o444))
     throw new Error(`Unreadable file ${file}; check type and permissions`);
-  return readFileSync(file);
+  return kind === "executable" ? readExecutableSync(file) : readFileSync(file);
 }

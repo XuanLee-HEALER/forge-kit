@@ -153,6 +153,8 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 
 错误对象包含 `error.code`、可展示的 `error.message` 和表示能否重试的 `error.retryable`。先按 HTTP 状态判断处理方式。
 
+`X-Forge-Error-Scope` 标明需要失效的浏览器快照范围。`instance` 表示实例登记失效，`task` 表示任务及其子资源失效，`session` 表示同一会话的所有转录查询失效，`resource` 表示文件树或文件预览的当前请求被拒。转录分页的 400 响应保留底层的任务或会话失效范围。该响应头不改变状态码、错误对象或重试约定。
+
 | 状态 | 处理 |
 |---|---|
 | 400 | 修正参数、全文语法或改选可预览的文本文件。 |

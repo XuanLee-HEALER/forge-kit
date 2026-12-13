@@ -69,7 +69,7 @@ export class InstanceBindings {
   get(id: string): BoundInstance {
     const { instances, revision } = this.load();
     const instance = instances.find((candidate) => candidate.id === id);
-    if (!instance) throw notFound("The instance is not registered.");
+    if (!instance) throw notFound("The instance is not registered.", "instance");
     return this.bind(instance, revision);
   }
 

@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 
-export type ReadKind = "entry" | "content" | "directory";
+export type ReadKind = "entry" | "content" | "directory" | "executable";
 type ProgramOptions = { cwd?: string; PATH?: string };
 type ReadObserver = {
   path: (path: string, kind: ReadKind) => void;
@@ -71,11 +71,12 @@ export const existsSync: typeof fs.existsSync = (path) => {
   return fs.existsSync(path);
 };
 
-export const readFileSync = ((
+function readFile(
   path: fs.PathOrFileDescriptor,
-  options?: Parameters<typeof fs.readFileSync>[1],
-) => {
-  if (typeof path === "string") observePath(path, "content");
+  options: Parameters<typeof fs.readFileSync>[1] | undefined,
+  kind: "content" | "executable",
+) {
+  if (typeof path === "string") observePath(path, kind);
   try {
     return Reflect.apply(fs.readFileSync, fs, [path, options]);
   } catch (error) {
@@ -83,7 +84,17 @@ export const readFileSync = ((
     if (code !== "ENOENT" && code !== "ENOTDIR") incompleteRead();
     throw error;
   }
-}) as typeof fs.readFileSync;
+}
+
+export const readFileSync = ((
+  path: fs.PathOrFileDescriptor,
+  options?: Parameters<typeof fs.readFileSync>[1],
+) => readFile(path, options, "content")) as typeof fs.readFileSync;
+
+/** Read the full bytes of an already resolved executable while observing its file version. */
+export function readExecutableSync(path: string): Buffer {
+  return readFile(path, undefined, "executable") as Buffer;
+}
 
 export const readdirSync = ((path, options) => {
   if (typeof path === "string") observePath(path, "directory");

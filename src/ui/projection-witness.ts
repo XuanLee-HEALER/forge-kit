@@ -1,4 +1,12 @@
-import { type BigIntStats, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  accessSync,
+  type BigIntStats,
+  constants,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { withBoundRegularFile } from "../shared/fs-safe";
 import { createSha256, sha256Hex } from "../shared/hash";
@@ -72,6 +80,13 @@ function fingerprint(path: string, kind: FileInput[1]): string {
     if (!stat.isFile() || stat.size > BigInt(maximumContent) || !(stat.mode & 0o444n))
       throw new Error("Input cannot be fingerprinted");
     digest = withBoundRegularFile(real, stat, (fd) => sha256Hex(readFileSync(fd)));
+  } else if (kind === "executable") {
+    if (!stat.isFile() || !(stat.mode & 0o111n) || !(stat.mode & 0o444n))
+      throw new Error("Executable cannot be fingerprinted");
+    withBoundRegularFile(real, stat, (_fd, opened) => {
+      accessSync(real, constants.X_OK);
+      if (revision(opened) !== version) throw new Error("Executable changed during inspection");
+    });
   } else if (kind === "directory" && stat.isDirectory()) {
     digest = sha256Hex(
       JSON.stringify(readdirSync(real, { encoding: "buffer" }).map((entry) => entry.toString("hex"))),

@@ -1,7 +1,7 @@
 import { normalizeReviewRole, type LedgerReader, type TaskRecord } from "../../ledger/types";
 import { sha256Hex } from "../../shared/hash";
 import { roles } from "../../audit/usage";
-import { notFound } from "../http-error";
+import { taskNotFound } from "../http-error";
 import { withReadLedger } from "../ledger-reader";
 import type { Instance } from "../registry";
 import { redactUiText } from "../response-redaction";
@@ -31,7 +31,7 @@ export function publicSessionId(value: unknown): value is string {
 /** Collect the task, lifecycle and review anchors and competing task windows from one M1 snapshot. */
 function readEvidence(ledger: LedgerReader, taskId: string) {
   const task = ledger.getTask(taskId);
-  if (!task) throw notFound("The task was not found in this instance.");
+  if (!task) throw taskNotFound();
   const rows = ledger.db
     .query<Anchor, [string]>(`
     SELECT task_id, session_id, event_type, NULL AS role

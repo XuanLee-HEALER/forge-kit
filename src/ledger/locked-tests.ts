@@ -1,6 +1,13 @@
 import { sha256Hex } from "../shared/hash";
 import { resolveTaskCheckout } from "./checkout";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "../shared/read-observer";
+import {
+  existsSync,
+  incompleteRead,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "../shared/read-observer";
 import { join } from "node:path";
 import { runGit } from "../git/git";
 import { matchesGlob } from "../shared/path";
@@ -228,7 +235,13 @@ export function scanLockedTests(
       }
       // Close and post-push readiness establish delivery separately for deleted branches.
       const branchRef = "refs/heads/" + attachment.branch;
-      const surviving = missingWorktree && runGit(dir, ["rev-parse", "--verify", branchRef]).stdout.trim();
+      const branch = missingWorktree
+        ? runGit(dir, ["rev-parse", "--verify", "--quiet", branchRef])
+        : undefined;
+      // Quiet verification reports a missing ref as exit 1 without a diagnostic.
+      if (branch?.code && (branch.code !== 1 || branch.stderr || branch.stdout || branch.termination))
+        incompleteRead();
+      const surviving = branch?.stdout.trim();
       const delivered = surviving || attachment.head_sha;
       if (
         !frozen &&

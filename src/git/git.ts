@@ -45,6 +45,8 @@ export function runProcess(
     timeoutMs?: number;
     maxBuffer?: number;
     onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void;
+    /** Recognize an expected diagnostic when deciding whether the read can be reused. */
+    expectedDiagnostic?: (result: GitRunResult) => boolean;
   },
 ): GitRunResult {
   try {
@@ -85,8 +87,9 @@ export function runProcess(
         stderr: stderr ? cause + ": " + stderr : cause,
       };
     }
-    if (proc.exitCode && stderr) incompleteRead();
-    return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr };
+    const result = { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr };
+    if (result.code && stderr && !opts?.expectedDiagnostic?.(result)) incompleteRead();
+    return result;
   } catch (err) {
     incompleteRead();
     return {

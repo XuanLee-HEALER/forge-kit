@@ -1,5 +1,5 @@
 import { sha256Hex } from "../shared/hash";
-import { existsSync, realpathSync, resolveProgram } from "../shared/read-observer";
+import { existsSync, observePath, realpathSync, resolveProgram } from "../shared/read-observer";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   localPath,
@@ -84,6 +84,7 @@ function calculateVerificationPolicy(
       }
     }
     // Keep mutable arguments (including output paths) bound as argv values only.
+    let executablePath: string | undefined;
     for (const [i, arg] of [argv[0], script].entries()) {
       if (!arg) continue;
       let path: string | null = null;
@@ -96,15 +97,20 @@ function calculateVerificationPolicy(
       }
       if (!path) continue;
       if (!isPathWithin(root, path)) externalPrograms.add(path);
+      if (i === 0 && !paths.has(path)) executablePath = path;
+      if (i === 1 && executablePath === path) executablePath = undefined;
       paths.add(path);
     }
     const files = [...paths].sort().map((path) => {
       const target = realpathSync(path);
       if (!externalPrograms.has(path) && !isPathWithin(root, target))
         throw new Error("Verification input points outside the workbench: " + relative(root, path));
+      // Program-only inputs use a file version witness. Scripts and declared inputs still require content.
+      const kind = path === executablePath ? "executable" : "content";
       let digest = digests.get(target);
-      if (!digest) {
-        digest = sha256Hex(readRequired(target));
+      if (digest) observePath(target, kind);
+      else {
+        digest = sha256Hex(readRequired(target, kind));
         digests.set(target, digest);
       }
       return [relative(root, path), digest];
