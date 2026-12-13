@@ -1,0 +1,94 @@
+import { costReport, costWindow } from "../audit/cost";
+import { tokenFields } from "../audit/usage";
+import { invalidRequest } from "./http-error";
+import { redactUiText, redactUiValue } from "./response-redaction";
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function nonnegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function counter(value: unknown): value is number {
+  return nonnegative(value) && Number.isSafeInteger(value);
+}
+
+function rate(value: unknown): value is number {
+  return nonnegative(value) && value <= 1;
+}
+
+function restoreMetrics(
+  raw: unknown,
+  safe: unknown,
+  fields: readonly string[],
+  valid: (value: unknown) => boolean,
+) {
+  if (!record(raw) || !record(safe)) return;
+  for (const field of fields)
+    if (Object.hasOwn(raw, field)) safe[field] = valid(raw[field]) ? raw[field] : null;
+}
+
+function restoreUsage(raw: unknown, safe: unknown) {
+  restoreMetrics(raw, safe, tokenFields, counter);
+  restoreMetrics(raw, safe, ["cache_hit_rate"], rate);
+}
+
+/** Restore trusted usage under public bucket labels, preserving whole-bucket redaction. */
+function restoreBuckets(raw: unknown, safe: unknown) {
+  if (!record(raw) || !record(safe)) return;
+  const labels = new Map<string, unknown>();
+  for (const [key, usage] of Object.entries(raw)) {
+    const label = redactUiText(key);
+    labels.set(label, labels.has(label) ? null : usage);
+  }
+  for (const [label, usage] of labels) {
+    if (!Object.hasOwn(safe, label) || !record(safe[label])) continue;
+    if (usage === null) safe[label] = null;
+    else restoreUsage(usage, safe[label]);
+  }
+}
+
+/** Redact all labels and text, then restore only verified metrics from fixed report positions. */
+function redactReport(report: ReturnType<typeof costReport>): Record<string, unknown> {
+  const raw: Record<string, unknown> = report;
+  const safe = redactUiValue(report) as Record<string, unknown>;
+  restoreUsage(raw.usage, safe.usage);
+  restoreMetrics(raw.average_usage, safe.average_usage, tokenFields, nonnegative);
+  restoreMetrics(raw.average_usage_denominators, safe.average_usage_denominators, tokenFields, counter);
+  restoreMetrics(raw, safe, ["estimated_cost"], nonnegative);
+  for (const name of ["by_role", "by_stage", "by_model"]) restoreBuckets(raw[name], safe[name]);
+  for (const name of ["role_shares", "stage_shares"])
+    if (record(raw[name])) restoreMetrics(raw[name], safe[name], Object.keys(raw[name]), rate);
+  for (const list of ["sessions", "usage_entries"]) {
+    const rawEntries = raw[list];
+    const safeEntries = safe[list];
+    if (!Array.isArray(rawEntries) || !Array.isArray(safeEntries)) continue;
+    for (const [index, entry] of rawEntries.entries()) {
+      const safeEntry = safeEntries[index];
+      if (record(entry) && record(safeEntry)) restoreUsage(entry.usage, safeEntry.usage);
+    }
+  }
+  return safe;
+}
+
+/** Project the shared CLI report using the instance UI's default date window and D1 model totals. */
+export function instanceCost(root: string, selected: string | null) {
+  const window = selected === "all" ? null : uiCostWindow(selected ?? "30");
+  const report = costReport(root, undefined, window?.since, { includeModelBuckets: true });
+  return { ...redactReport(report), days: window?.days ?? "all" };
+}
+
+/** Project cost for a task whose membership has already been checked by the route. */
+export function taskCost(root: string, taskId: string) {
+  return redactReport(costReport(root, taskId, undefined));
+}
+
+function uiCostWindow(days: string) {
+  try {
+    return costWindow(days);
+  } catch {
+    throw invalidRequest("Use all or a positive day count within the supported date range.");
+  }
+}

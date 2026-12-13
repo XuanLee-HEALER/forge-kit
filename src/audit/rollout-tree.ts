@@ -79,3 +79,47 @@ export function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[
     canonical,
   };
 }
+
+/** Resolve archived parent links within the final capture set, with no ambiguous public ID or cycle. */
+export function archivedParents(
+  written: Map<string, { files: SessionFile[]; session: { session_id: string } }>,
+  canonical: (ref: string) => string,
+) {
+  const publicCounts = new Map<string, number>();
+  for (const { session } of written.values()) {
+    const { session_id } = session;
+    publicCounts.set(session_id, (publicCounts.get(session_id) ?? 0) + 1);
+  }
+  const parents = new Map<string, string>();
+  for (const [id, { files }] of written) {
+    if (files.some((file) => !file.parentRefs.length)) continue;
+    const candidates = new Set(files.flatMap(({ parentRefs }) => parentRefs.map(canonical)));
+    const parent = candidates.values().next().value;
+    if (candidates.size === 1 && parent && written.has(parent)) parents.set(id, parent);
+  }
+  const checked = new Set<string>();
+  for (const id of parents.keys()) {
+    const chain = new Set<string>();
+    let cursor: string | undefined = id;
+    while (cursor !== undefined && !checked.has(cursor)) {
+      if (chain.has(cursor)) {
+        let member = cursor;
+        do {
+          const next = parents.get(member)!;
+          parents.delete(member);
+          member = next;
+        } while (member !== cursor);
+        break;
+      }
+      chain.add(cursor);
+      cursor = parents.get(cursor);
+    }
+    for (const member of chain) checked.add(member);
+  }
+  const result = new Map<string, string>();
+  for (const [id, parent] of parents) {
+    const publicParent = written.get(parent)!.session.session_id;
+    if (publicParent.trim() && publicCounts.get(publicParent) === 1) result.set(id, publicParent);
+  }
+  return result;
+}

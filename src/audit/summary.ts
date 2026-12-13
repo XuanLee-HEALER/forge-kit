@@ -71,7 +71,10 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
     sessions: rollout.sessions.map((item) => ({
-      session_id: redactAuditText(item.session_id),
+      session_id: item.session_id,
+      parent_session_id: item.parent_session_id,
+      turns: item.turns,
+      encrypted_count: item.encrypted_count,
       role: item.role === null ? null : redactAuditText(item.role),
       model: item.model === null ? null : redactAuditText(item.model),
       effort: item.effort === null ? null : redactAuditText(item.effort),

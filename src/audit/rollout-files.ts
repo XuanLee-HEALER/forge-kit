@@ -178,16 +178,19 @@ export function sessionMeta(payload: Record<string, unknown>, path: string, ts: 
   const subagent = object(source.subagent);
   const spawn = object(subagent.thread_spawn);
   const threadSource = object(payload.thread_source);
+  const parentRefs = [
+    string(payload.parent_thread_id),
+    string(spawn.parent_thread_id),
+    string(subagent.parent_thread_id),
+    string(source.parent_thread_id),
+    string(threadSource.parent_thread_id),
+  ].filter((ref): ref is string => ref !== null);
   return {
     id: string(payload.id) ?? string(payload.thread_id) ?? string(payload.session_id),
     alias: string(payload.session_id),
     started: timestamp(payload.timestamp ?? payload.started_at) ?? ts,
-    parent:
-      string(payload.parent_thread_id) ??
-      string(spawn.parent_thread_id) ??
-      string(subagent.parent_thread_id) ??
-      string(source.parent_thread_id) ??
-      string(threadSource.parent_thread_id),
+    parent: parentRefs[0] ?? null,
+    parentRefs,
     roles: [string(payload.agent_role), string(spawn.agent_role)],
     subagent:
       payload.source === "subagent" ||

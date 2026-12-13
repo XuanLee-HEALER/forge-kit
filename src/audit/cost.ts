@@ -123,7 +123,13 @@ function aggregate(summaries: Summary[], observations = summaries) {
   };
 }
 
-function costReport(root: string, task: string | undefined, since: number | undefined) {
+/** Run the existing audit cost calculation. The optional UI projection includes model totals. */
+export function costReport(
+  root: string,
+  task: string | undefined,
+  since: number | undefined,
+  options?: { includeModelBuckets: boolean },
+) {
   const warnings: string[] = [];
   const dates = taskDates(root, warnings);
   let listed: string[] = [];
@@ -213,6 +219,18 @@ function costReport(root: string, task: string | undefined, since: number | unde
     return {
       ...summary,
       ...(summary && {
+        sessions: summary.sessions.map(
+          ({ session_id, role, model, effort, started_at, ended_at, tool_calls, usage }) => ({
+            session_id,
+            role,
+            model,
+            effort,
+            started_at,
+            ended_at,
+            tool_calls,
+            usage,
+          }),
+        ),
         by_role: { ...summary.by_role, executor: summary.by_role.executor ?? legacyExecutorUsage },
       }),
       task_id: redactAuditText(task),
@@ -225,6 +243,9 @@ function costReport(root: string, task: string | undefined, since: number | unde
   const totals = aggregate(disjoint ?? [], summaries);
   return {
     ...totals,
+    ...(options?.includeModelBuckets && {
+      by_model: disjoint ? modelBuckets(disjoint) : null,
+    }),
     ...(!disjoint && { usage: null, average_usage: null, rework_top: aggregate(summaries).rework_top }),
     ...(!disjoint || overlap?.roleConflict ? { by_role: null, role_shares: null } : {}),
     ...(!disjoint || overlap?.stageConflict ? { by_stage: null, stage_shares: null } : {}),
@@ -233,6 +254,19 @@ function costReport(root: string, task: string | undefined, since: number | unde
     estimated_cost,
     warnings,
   };
+}
+
+/** Aggregate only the model measurements retained by the same deduplication pass as pricing. */
+function modelBuckets(summaries: Summary[]): Record<string, Usage> {
+  const groups = new Map<string, Usage[]>();
+  for (const summary of summaries) {
+    for (const [model, usage] of Object.entries(summary.by_model)) {
+      const values = groups.get(model) ?? [];
+      values.push(usage);
+      groups.set(model, values);
+    }
+  }
+  return Object.fromEntries([...groups].map(([model, values]) => [model, sumUsage(values, true)]));
 }
 
 function printCost(report: ReturnType<typeof costReport>) {
@@ -294,14 +328,17 @@ function printCost(report: ReturnType<typeof costReport>) {
   }
 }
 
+/** Validate CLI day syntax and compute its cutoff from one captured clock reading. */
+export function costWindow(rawDays: string, now = Date.now()) {
+  const days = Number(rawDays);
+  const since = now - days * 86400000;
+  if (!/^\d+$/.test(rawDays) || !Number.isSafeInteger(days) || days <= 0 || since < -8640000000000000)
+    throw new Error("--days must be a positive integer within the supported date range");
+  return { days, since };
+}
+
 export function costCli(root: string, task: string | undefined, values: { days?: string; json?: boolean }) {
-  let since: number | undefined;
-  if (values.days !== undefined) {
-    const days = Number(values.days);
-    since = Date.now() - days * 86400000;
-    if (!/^\d+$/.test(values.days) || !Number.isSafeInteger(days) || days <= 0 || since < -8640000000000000)
-      throw new Error("--days must be a positive integer within the supported date range");
-  }
+  const since = values.days === undefined ? undefined : costWindow(values.days).since;
   const report = costReport(root, task, since);
   if (values.json) console.log(JSON.stringify(report));
   else printCost(report);

@@ -1,5 +1,6 @@
 import { readSync } from "node:fs";
 import { join } from "node:path";
+import { validArchiveSessionFields } from "../../audit/cost-summary";
 import { object } from "../../audit/rollout-record";
 import { validAuditTask } from "../../audit/files-path";
 import { publicSessionId } from "./scope";
@@ -141,6 +142,7 @@ function extractSummary(fd: number, size: number, taskId: string, requested?: st
           skip();
           const nodeBytes = position - nodeStart;
           const candidate = object(decode(nodeStart, 32 * 1024));
+          if (!validArchiveSessionFields(candidate)) bad();
           if (!publicSessionId(candidate.session_id)) {
             if (nodeBytes > 32 * 1024) limited = true;
             continue;
