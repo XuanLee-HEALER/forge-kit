@@ -30,7 +30,8 @@ curl -fsS "$task/verify-chain"
 - `/api/health` 提供进程号、监听地址、常驻内存字节数、客户端及实例计数。登记表不可读时实例数未知。
 - `/api/instances` 每次读取当前登记，返回 `instances` 数组。预览进程只返回选中的根。每项包括 id、name、root、online、active_task_count、kit_version、unavailable_reason。缺根仍保留登记，未知值用 null 表示。ID 仅在当前登记绑定内有效，注销后不得继续复用该实例缓存。
 - `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性检查的范围和时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档仅含库中保留的 CLOSED、CANCELLED。
-- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。历史里程碑仅作追溯。五阶段 spec、impl、review、verify、ship 的 state 分别可为 unfrozen、in_progress、pass、fail 或 insufficient。提交存在只表示实现有进展，交付须有对应终点的有效回执。缺口见 missing。
+- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。历史里程碑仅作追溯。
+- 概览 `active_tasks[].stages` 和详情 `stages` 均按 `spec`、`review`、`verify`、`ship` 顺序返回四道门禁。每项包含 `id`、`state`、`missing` 和 `attachments`。`state` 可为 `unfrozen`、`in_progress`、`pass`、`fail` 或 `insufficient`。交付须有对应终点的有效回执。
 
 ## 任务子资源
 

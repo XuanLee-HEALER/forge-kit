@@ -18,7 +18,7 @@ import {
 import { GitReadUnavailable, withTaskGit } from "./readonly-git";
 
 type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient";
-type StageId = "spec" | "impl" | "review" | "verify" | "ship";
+type StageId = "spec" | "review" | "verify" | "ship";
 type StageOutcome = { state: StageState; missing: string[] };
 type Binding = { repo: string; branch: string; head_sha: string | null; freeze_seq: number | null };
 type Check = ReturnType<typeof inspectReadiness>["result"];
@@ -36,7 +36,7 @@ type Attachment = {
   spec?: TaskSpecState;
   stages: Record<StageId, StageOutcome>;
 };
-const stages: StageId[] = ["spec", "impl", "review", "verify", "ship"];
+const stages: StageId[] = ["spec", "review", "verify", "ship"];
 const noAttachments = "Task has no attached repositories.";
 const disposition = (state: StageState, missing: string[] = []): StageOutcome => ({ state, missing });
 const gaps = () => ({ missing: [] as string[], hasExplicitFailure: false });
@@ -192,7 +192,6 @@ function readAttachment(
         },
         stages: {
           spec: specification,
-          impl: disposition("in_progress"),
           review: reviewStage,
           verify: verifyStage,
           ship: delivery,
@@ -210,7 +209,6 @@ function readAttachment(
       readiness: { ...binding, state: "insufficient", result: null, reason },
       stages: {
         spec: specStage.state === "unfrozen" ? specStage : unknown,
-        impl: unknown,
         review: unknown,
         verify: unknown,
         ship: unknown,

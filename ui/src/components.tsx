@@ -15,7 +15,6 @@ import type { Stage, StageId, StageState } from "./contracts";
 
 const stageLabels: Record<StageId, string> = {
   spec: "Grill / Spec",
-  impl: "Impl",
   review: "Review",
   verify: "Verify",
   ship: "Ship",
@@ -128,7 +127,7 @@ export function StageRail({ stages }: { stages: Stage[] }) {
     insufficient: CircleHelp,
   };
   return (
-    <ol class="steps stage-rail" aria-label="五阶段进度">
+    <ol class="steps stage-rail" aria-label="四阶段门禁进度">
       {stages.map((stage) => {
         const Icon = icons[stage.state] ?? CircleHelp;
         return (

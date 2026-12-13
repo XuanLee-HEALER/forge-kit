@@ -145,7 +145,7 @@ details[open] > .attention-row::after { content: "−"; }
 .task-card footer { display: flex; align-items: center; flex-wrap: wrap; gap: .58rem .9rem; padding: .55rem .8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
 .task-card footer a { margin-left: auto; }
 .gap-count { color: var(--amber); font-weight: 700; }
-.stage-rail.steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; margin: .12rem 0 .6rem; padding: .3rem 0; overflow: visible; }
+.stage-rail.steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; margin: .12rem 0 .6rem; padding: .3rem 0; overflow: visible; }
 .stage-rail .step { min-width: 0; grid-template-rows: 2rem auto auto; grid-template-columns: minmax(0, 1fr); color: var(--muted); }
 .stage-rail .step::before { height: .16rem; background: var(--track); width: 100%; }
 .stage-rail .step::after { display: none; }
@@ -199,9 +199,11 @@ details[open] > .attention-row::after { content: "−"; }
 .gate[open] > summary > svg { rotate: 180deg; }
 .gate-content, .gate-extras { padding: .25rem .45rem .65rem; }
 .gate-binding { border-radius: 6px; padding: .55rem .65rem; margin: .42rem 0; background: var(--muted-paper); }
-.gate-binding > .state { margin-left: .55rem; }
+.gate-binding-header { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .65rem; }
+.gate-binding-header > .binding { max-width: 100%; }
 .gate-binding p, .spec-gate p { margin: .32rem 0; }
 .gap-list, .plain-list { list-style: disc; padding-left: 1.35rem; font-size: .86rem; margin: .3rem 0; }
+.gate-content > .gap-list, .gate-extras > details > .gap-list, .gate-binding-header ~ .gap-list { overflow-wrap: anywhere; }
 .gap-list li, .plain-list li { margin: .26rem 0; }
 .spec-gate summary, .gate-extras summary { color: var(--teal); padding: .38rem 0; font-weight: 650; }
 .spec-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }

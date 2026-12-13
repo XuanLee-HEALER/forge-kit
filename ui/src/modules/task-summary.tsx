@@ -50,13 +50,15 @@ export function GateMatrix({ instanceId, taskId, revision, openDig }: ModuleProp
                   <Missing values={stage.missing} />
                   {stage.attachments.map((binding, index) => (
                     <div class="gate-binding" key={index}>
-                      <BindingLine
-                        repo={binding.repo}
-                        branch={binding.branch}
-                        sha={binding.head_sha}
-                        freeze={binding.freeze_seq}
-                      />
-                      <State state={binding.state} />
+                      <div class="gate-binding-header">
+                        <BindingLine
+                          repo={binding.repo}
+                          branch={binding.branch}
+                          sha={binding.head_sha}
+                          freeze={binding.freeze_seq}
+                        />
+                        <State state={binding.state} />
+                      </div>
                       <Missing values={binding.missing} />
                     </div>
                   ))}
@@ -75,13 +77,15 @@ export function GateMatrix({ instanceId, taskId, revision, openDig }: ModuleProp
               {detail.readiness.attachments.length === 0 && <p class="muted">没有可核对的仓库挂载。</p>}
               {detail.readiness.attachments.map((binding, index) => (
                 <div class="gate-binding" key={index}>
-                  <BindingLine
-                    repo={binding.repo}
-                    branch={binding.branch}
-                    sha={binding.head_sha}
-                    freeze={binding.freeze_seq}
-                  />
-                  <State state={binding.state} />
+                  <div class="gate-binding-header">
+                    <BindingLine
+                      repo={binding.repo}
+                      branch={binding.branch}
+                      sha={binding.head_sha}
+                      freeze={binding.freeze_seq}
+                    />
+                    <State state={binding.state} />
+                  </div>
                   {binding.reason && <p>{binding.reason}</p>}
                   {binding.result && <Missing values={binding.result.missing} />}
                   {binding.result && (
