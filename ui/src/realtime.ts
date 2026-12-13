@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Instance, Topic } from "./contracts";
 
 export type Connection = "connecting" | "connected" | "reconnecting" | "closed";
@@ -7,67 +7,62 @@ type Revisions = Partial<Record<Notice, number>>;
 
 interface LiveState {
   binding: string;
+  stream: string;
   status: Connection;
   connectionRevision: number;
   general: Revisions;
   broadcast: Revisions;
   focused: { taskId: string; revisions: Revisions } | null;
-  initialized: boolean;
 }
 
 const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health", "session.activity"];
 
-function initialState(binding: string): LiveState {
+function initialState(binding: string, stream: string): LiveState {
   return {
     binding,
+    stream,
     status: "connecting",
     connectionRevision: 0,
     general: {},
     broadcast: {},
     focused: null,
-    initialized: false,
   };
 }
 
-/** One EventSource per binding, with native replay and revisions scoped to the current task. */
+/** Observe the current task scope and publish monotonic revisions across stream handoffs. */
 export function useLive(
-  instance: Instance | undefined,
+  instance: (Instance & { binding: string }) | undefined,
   taskId: string | undefined,
   refreshRegistry: () => void,
 ) {
   const id = instance?.id;
   const observedTask = id ? taskId : undefined;
-  const key = JSON.stringify([id, instance?.root, observedTask]);
-  const [state, setState] = useState<LiveState>(() => initialState(""));
-  useEffect(() => {
-    setState(initialState(key));
+  const binding = JSON.stringify([id, instance?.root, instance?.binding]);
+  const stream = JSON.stringify([binding, observedTask]);
+  const sequence = useRef(0);
+  const [state, setState] = useState<LiveState>(() => initialState(binding, stream));
+  useLayoutEffect(() => {
+    setState((current) =>
+      current.binding === binding
+        ? { ...current, stream, status: "connecting", focused: null }
+        : initialState(binding, stream),
+    );
     let live = true;
     let disconnected = false;
-    let sequence = 0;
     const params = id ? new URLSearchParams({ instance: id }) : null;
     if (observedTask) params?.set("task", observedTask);
     const source = new EventSource(params ? `/api/events?${params}` : "/api/events");
     source.onopen = () => {
       if (!live) return;
-      setState((current) => ({
-        ...current,
-        status: "connected",
-        connectionRevision:
-          current.connectionRevision + Number(disconnected && current.status !== "connected"),
-        initialized: true,
-      }));
+      const connectionRevision = ++sequence.current;
+      setState((current) => ({ ...current, status: "connected", connectionRevision }));
     };
     source.onerror = () => {
-      disconnected = true;
       if (!live) return;
+      disconnected = true;
       const closed = source.readyState === EventSource.CLOSED;
       if (closed && id) refreshRegistry();
-      setState((current) => ({
-        ...current,
-        status: closed ? "closed" : "reconnecting",
-        connectionRevision: current.connectionRevision + Number(current.status === "connected"),
-        initialized: true,
-      }));
+      setState((current) => ({ ...current, status: closed ? "closed" : "reconnecting" }));
     };
     source.addEventListener("registry.updated", () => {
       if (live) refreshRegistry();
@@ -83,12 +78,12 @@ export function useLive(
         }
         if (!data || data.instance_id !== (id ?? null)) return;
         if (topic === "snapshot.required" || topic === "instance.health") refreshRegistry();
-        // The first open reads modules after observation is installed. Refresh only the pre-stream list here.
+        // Open already covers the gap before the first subscription was established.
         if (topic === "snapshot.required" && data.reason === "initial" && !disconnected) return;
         if (!id) return;
         const affectedTask = typeof data.task_id === "string" ? data.task_id : null;
         if (topic === "session.activity" && (!observedTask || affectedTask !== observedTask)) return;
-        const next = ++sequence;
+        const next = ++sequence.current;
         setState((current) => {
           const previous = current.focused?.taskId === observedTask ? current.focused : null;
           return {
@@ -107,18 +102,19 @@ export function useLive(
       live = false;
       source.close();
     };
-  }, [key, id, observedTask, refreshRegistry]);
+  }, [binding, stream, id, observedTask, refreshRegistry]);
 
-  const current = state.binding === key ? state : undefined;
+  const current = state.binding === binding ? state : undefined;
+  const connectionRevision = current?.connectionRevision ?? 0;
   return {
-    status: current?.status ?? "connecting",
-    initialized: current?.initialized ?? false,
-    connectionRevision: current?.connectionRevision ?? 0,
-    revision(watched: readonly Topic[], requestedTask?: string) {
+    status: current?.stream === stream ? current.status : "connecting",
+    connectionRevision,
+    revision(watched: readonly Topic[], requestedTask?: string, includeConnection = true) {
       if (!current) return 0;
       const focused = requestedTask === current.focused?.taskId ? current.focused?.revisions : undefined;
       const scope = requestedTask === undefined ? current.general : current.broadcast;
       return Math.max(
+        includeConnection ? connectionRevision : 0,
         scope["snapshot.required"] ?? 0,
         focused?.["snapshot.required"] ?? 0,
         ...watched.map((topic) => Math.max(scope[topic] ?? 0, focused?.[topic] ?? 0)),

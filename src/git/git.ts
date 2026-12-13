@@ -1,6 +1,12 @@
 import { parseYamlFile } from "../workbench/config";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  incompleteRead,
+  observeProgram,
+  readdirSync,
+  realpathSync,
+} from "../shared/read-observer";
 import { join, resolve } from "node:path";
 import { relativePathWithin } from "../shared/fs-safe";
 
@@ -46,6 +52,7 @@ export function runProcess(
     if (remaining <= 0) throw new Error("Verification timed out");
     const requested = opts?.timeoutMs ?? 10000;
     const timeout = Number.isFinite(remaining) ? Math.min(requested || remaining, remaining) : requested;
+    observeProgram(argv[0], { cwd: opts?.cwd, PATH: (opts?.env ?? process.env).PATH });
     const proc = Bun.spawnSync(argv, {
       cwd: opts?.cwd,
       env: opts?.env ?? process.env,
@@ -56,6 +63,7 @@ export function runProcess(
       maxBuffer: opts?.maxBuffer,
     });
     if (opts?.maxBuffer !== undefined && proc.exitedDueToMaxBuffer) {
+      incompleteRead();
       return {
         code: proc.exitCode || 1,
         stdout: "",
@@ -66,6 +74,7 @@ export function runProcess(
     opts?.onOutput?.(proc.stdout, proc.stderr);
     const stderr = proc.stderr.toString();
     if (proc.exitedDueToTimeout || proc.signalCode) {
+      incompleteRead();
       const cause = proc.exitedDueToTimeout
         ? "Process timed out after " + timeout + " ms"
         : "Process terminated by " + proc.signalCode;
@@ -76,8 +85,10 @@ export function runProcess(
         stderr: stderr ? cause + ": " + stderr : cause,
       };
     }
+    if (proc.exitCode && stderr) incompleteRead();
     return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr };
   } catch (err) {
+    incompleteRead();
     return {
       code: 1,
       stdout: "",

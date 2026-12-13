@@ -1,8 +1,17 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  captureReadPaths,
+  existsSync,
+  observePath,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "../shared/read-observer";
 import { isAbsolute, join, resolve } from "node:path";
 import { relativePathWithin } from "../shared/fs-safe";
 import { sha256Hex, sha256File } from "../shared/hash";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
+import { readSpecOnce } from "./spec-read-scope";
 import { usesV05, type LedgerReader, type TaskSpecState } from "./types";
 
 /** Return the recorded relative spelling allowed by the spec directory policy. */
@@ -102,6 +111,21 @@ export function readFreezeDocuments(
 
 /** Compare frozen documents against their recorded real directory and report drift in scan order. */
 export function findSpecDocumentDrift(
+  root: string,
+  specDir: string | null,
+  specsOnly: boolean,
+  files: Record<string, string>,
+  hashes: Record<string, string>,
+) {
+  const { value, paths } = readSpecOnce(
+    () => JSON.stringify(["documents", root, specDir, specsOnly, files, hashes]),
+    () => captureReadPaths(() => inspectSpecDocumentDrift(root, specDir, specsOnly, files, hashes)),
+  );
+  for (const [path, kind] of paths) observePath(path, kind);
+  return value;
+}
+
+function inspectSpecDocumentDrift(
   root: string,
   specDir: string | null,
   specsOnly: boolean,

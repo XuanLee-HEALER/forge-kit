@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync } from "../shared/read-observer";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../workbench/instance";
 import { installedInstance, verificationPolicy } from "../workbench/workflow-config";
 import { listWaivers, targetedTestReceipt } from "./baseline-waivers";

@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "./read-observer";
 import { isAbsolute, join, normalize } from "node:path";
 
 export function relativePath(rel: string): string {

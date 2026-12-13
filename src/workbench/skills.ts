@@ -1,5 +1,5 @@
 import { sha256Hex } from "../shared/hash";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "../shared/read-observer";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { localPath, readRequired, relativePath } from "../shared/local-files";

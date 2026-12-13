@@ -47,16 +47,14 @@ export function ChangesProvider({
   instanceId,
   taskId,
   revision,
-  enabled,
   children,
 }: {
   instanceId: string;
   taskId: string;
   revision: number;
-  enabled: boolean;
   children: ComponentChildren;
 }) {
-  const request = useChangeRequest(enabled ? taskApi(instanceId, taskId) : null, revision);
+  const request = useChangeRequest(taskApi(instanceId, taskId), revision);
   return <ChangesContext.Provider value={request}>{children}</ChangesContext.Provider>;
 }
 

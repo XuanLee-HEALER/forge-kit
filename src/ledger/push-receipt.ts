@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "../shared/read-observer";
 import { resolve } from "node:path";
 import { isOid, offlineGitInvocation, runProcess } from "../git/git";
 import { resolveTaskCheckout } from "./checkout";

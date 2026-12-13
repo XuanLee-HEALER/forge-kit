@@ -261,7 +261,6 @@ export function SessionInspector({
   open,
   revision,
   sessionRevision,
-  connectionRevision,
   target,
 }: ModuleProps) {
   const request = useSessionList(instanceId, open ? taskId : undefined, sessionRevision ?? revision);
@@ -269,13 +268,13 @@ export function SessionInspector({
   const targetId = target?.kind === "session" ? target.sessionId : undefined;
   return (
     <>
-      {request.resource.state !== "ready" && <ResourceView {...request}>{() => null}</ResourceView>}
+      <ResourceView {...request}>{() => null}</ResourceView>
       <SessionBrowser
         key={targetId}
         base={taskApi(instanceId, taskId)}
         sessions={request.resource.state === "ready" ? request.resource.value : undefined}
         targetId={targetId}
-        revision={revision + (connectionRevision ?? 0)}
+        revision={revision}
       />
     </>
   );

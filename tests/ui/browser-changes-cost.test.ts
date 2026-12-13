@@ -98,7 +98,7 @@ async function withPage(
       );
     });
     const traffic = observeBrowser(page);
-    const data = await installM3Data(page);
+    const data = await installM3Data(page, fixture.origin);
     await check({ page, fixture, traffic, data });
     expect(traffic.errors).toEqual([]);
     expect([...traffic.methods]).toEqual(["GET"]);

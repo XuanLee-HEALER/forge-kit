@@ -1,6 +1,6 @@
 import { sha256Hex } from "../shared/hash";
 import { parseDocument } from "yaml";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "../shared/read-observer";
 import { dirname, join, relative, resolve } from "node:path";
 
 export interface ProdDbTarget {

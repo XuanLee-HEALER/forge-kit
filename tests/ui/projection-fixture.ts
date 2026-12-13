@@ -63,12 +63,12 @@ export function installProjectionSkills(root: string) {
 }
 
 /** Set up disposable checkouts and a local bare remote for exact push receipts. */
-export function projectionFixture(f: ReturnType<typeof httpFixture>) {
-  const workspace = f.workspace(instanceId);
+export function projectionFixture(f: ReturnType<typeof httpFixture>, id = instanceId) {
+  const workspace = f.workspace(id);
   const ledger = workspace.ledger!;
   installProjectionSkills(workspace.path);
   const dir = join(workspace.path, "app");
-  const bare = join(f.root, "origin.git");
+  const bare = join(f.root, id + "-origin.git");
   const lockContents = "Fixture locked test\n";
   const testFile = join(dir, "contract.test");
   const { PATH, ...env }: Sandbox["env"] = f.env;
@@ -98,7 +98,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
   writeFixtureFile(
     join(workspace.path, ".workbench/workbench.yaml"),
     stringify({
-      name: instanceId,
+      name: id,
       repos: ["app", "api"],
       ledger: { enabled: true },
       extensions: {
@@ -125,18 +125,19 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
     ledger.openTask({ task_id, title: task_id, endpoint: "push", depth: "targeted" });
     attach(task_id);
   };
-  const freeze = (task_id: string) => {
+  const freeze = (task_id: string, locked_test_globs = ["contract.test"]) => {
     writeFixtureFile(
       join(workspace.path, ".workbench/specs", task_id, "scope.md"),
       "Fixture scope\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
-    return ledger.freezeSpec({ task_id, locked_test_globs: ["contract.test"] }).spec.freeze_seq!;
+    return ledger.freezeSpec({ task_id, locked_test_globs }).spec.freeze_seq!;
   };
-  const evidence = (task_id: string, freeze_seq: number) => {
-    const report = join(workspace.path, ".workbench/runs", task_id, "review.md");
+  const evidence = (task_id: string, freeze_seq: number, mount = app) => {
+    const { repo, branch, base, head, dir } = mount;
+    const report = join(workspace.path, ".workbench/runs", task_id, mount.repo + "-review.md");
     writeFixtureFile(report, "Reviewed fixture candidate.\n");
     recordReview(ledger, task_id, {
-      repo: app.repo,
+      repo,
       branch,
       base,
       head,
@@ -148,7 +149,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
     });
     ledger.recordEvidence({
       task_id,
-      repo: app.repo,
+      repo,
       branch,
       sha: head,
       kind: "verify",
@@ -163,7 +164,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
         environment: "isolated",
         policy_sha256: verificationPolicy(
           workspace.path,
-          app.repo,
+          repo,
           head,
           resolveInstance(workspace.path),
           "isolated",
@@ -197,6 +198,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
   };
 
   return {
+    workspace,
     ledger,
     app,
     attach,
@@ -214,13 +216,13 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>) {
       f.registry();
       const server = f.start();
       return {
-        active: (id: string) => activeDetail(f, server, instanceId, id),
-        detail: async (id: string) => {
-          const detail = await f.json<TaskDetail>(server, taskPath(instanceId, id));
+        active: (taskId: string) => activeDetail(f, server, id, taskId),
+        detail: async (taskId: string) => {
+          const detail = await f.json<TaskDetail>(server, taskPath(id, taskId));
           expectStageContract(detail.stages);
           return detail;
         },
-        overview: () => f.json<Overview>(server, `${instancePath(instanceId)}/overview`),
+        overview: () => f.json<Overview>(server, `${instancePath(id)}/overview`),
       };
     },
   };

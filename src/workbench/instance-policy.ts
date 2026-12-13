@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync } from "../shared/read-observer";
 import { localPath, relativePath } from "../shared/local-files";
 import { canonicalRepoPath, reviewRoles, type ReviewRole } from "./config";
 import {

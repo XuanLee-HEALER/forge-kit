@@ -19,7 +19,7 @@ const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFracti
 
 /** Share the route-bound session snapshot between the tree and the open inspector. */
 export function useSessionList(instanceId: string, taskId: string | undefined, revision: number) {
-  return useResource<SessionList>(taskId ? `${taskApi(instanceId, taskId)}/sessions` : null, revision, true);
+  return useResource<SessionList>(taskId ? `${taskApi(instanceId, taskId)}/sessions` : null, revision);
 }
 
 /** Present the server's redacted diagnostics together with partial or empty results. */

@@ -29,9 +29,11 @@ curl -fsS "$task/verify-chain"
 
 - `/api/health` 提供进程号、监听地址、常驻内存字节数、客户端及实例计数。登记表不可读时实例数未知。
 - `/api/instances` 每次读取当前登记，返回 `instances` 数组。预览进程只返回选中的根。每项包括 id、name、root、online、active_task_count、kit_version、unavailable_reason。缺根仍保留登记，未知值用 null 表示。ID 仅在当前登记绑定内有效，注销后不得继续复用该实例缓存。
-- `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性检查的范围和时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档仅含库中保留的 CLOSED、CANCELLED。
-- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。历史里程碑仅作追溯。
+- `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性实际检查的范围和时间。命中缓存时保留该次检查的时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档仅含库中保留的 CLOSED、CANCELLED。待办中会隐藏唯一归属归档任务的未解决阻断、待批准快轨及待处理 runbook 和 release。共享或归属不明的待办继续显示。
+- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。approvals 保留关联历史，包括强关遗留、已解决、已撤销和共享记录。历史里程碑仅作追溯。
 - 概览 `active_tasks[].stages` 和详情 `stages` 均按 `spec`、`review`、`verify`、`ship` 顺序返回四道门禁。每项包含 `id`、`state`、`missing` 和 `attachments`。`state` 可为 `unfrozen`、`in_progress`、`pass`、`fail` 或 `insufficient`。交付须有对应终点的有效回执。
+
+实例列表的 `X-Forge-Binding` 响应头按 `instances` 的顺序提供逗号分隔的不透明绑定标识。实例资源的成功响应头提供该资源所属实例的单个标识。客户端应将标识与当前实例登记比对。登记失效或标识变化时丢弃旧快照并重查登记。HTTP 响应使用 `Cache-Control: no-store`。服务端仅在当前账本事务和相关外部输入可确认等价时，才从有界进程缓存复用总览或任务详情。
 
 ## 任务子资源
 
@@ -80,7 +82,7 @@ curl -fsS "$task/cost"
 
 - `GET /api/instances/{id}/cost` 按任务创建时间筛选，days 默认 30，支持 CLI 日期范围内的正整数或 all。页面提供 7、30、90 天和全部。每一天按 24 小时计算，all 的 since_at 为 null。无效窗口返回 400。
 - 结果与同一截止时点的 `forge ledger cost --json` 共用汇总和估价。除 days 回显外，UI 从同一去重结果补充 by_model。usage、average_usage、average_usage_denominators、by_role、by_stage、role_shares、stage_shares、rework_top、estimated_cost、coverage、since_at 和 warnings 保留 CLI 口径。点击返工排行进入 `/w/:instanceId/tasks/:taskId`。
-- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一口径。单任务报告提供用量、角色、阶段、模型和 rework 分项，其中 review_records 和 review_rounds 分别为评审记录数和轮数。review_rounds 为 null 时表示轮数未知。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
+- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一统计口径。该 HTTP 响应省略 `usage_entries`，保留会话摘要、用量、估价、角色、阶段、模型、覆盖、警告及 rework 分项。review_records 和 review_rounds 分别为评审记录数和轮数。review_rounds 为 null 时表示轮数未知。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
 - 以 coverage.readable_summaries 和 matched_tasks 判断覆盖。未归档的已知任务计入 missing_summaries，损坏摘要计入 damaged_summaries。用量缺失、无法去重或缺价时查看 warnings，estimated_cost 为 null 时不能按零美元展示。比例缺少有效分母时不画占比条。
 
 ## 会话与转录

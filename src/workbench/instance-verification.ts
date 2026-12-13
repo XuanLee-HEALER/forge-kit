@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { statSync } from "../shared/read-observer";
 import { normalize, relative } from "node:path";
 import { localPath, relativePath } from "../shared/local-files";
 import { defaultVerificationTimeout } from "../verify/verification-log";

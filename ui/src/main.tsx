@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-preact";
 import { render } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { costHref, instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { BindingLine, Empty, ResourceView, State, timestamp } from "./components";
 import type { Instance, Overview, Topic } from "./contracts";
@@ -48,6 +48,16 @@ interface Route {
   taskId?: string;
   cost?: boolean;
 }
+
+type RegisteredInstance = Instance & { binding: string };
+type Selection = { id: string; root: string; binding?: string; lost: boolean };
+
+const selectedInstance = (instance: RegisteredInstance): Selection => ({
+  id: instance.id,
+  root: instance.root,
+  binding: instance.online === true ? instance.binding : undefined,
+  lost: false,
+});
 
 function readRoute(): Route {
   const match = /^\/w\/([^/]+)(?:\/tasks\/([^/]+)|(\/cost))?\/?$/.exec(location.pathname);
@@ -121,35 +131,40 @@ function useInstances() {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((count) => count + 1), []);
   const request = useResource<{ instances: Instance[] }>("/api/instances", revision);
-  const [previous, setPrevious] = useState<Instance[]>();
-  useEffect(() => {
-    if (request.resource.state === "ready") setPrevious(request.resource.value.instances);
-  }, [request.resource]);
-  return {
-    instances: request.resource.state === "ready" ? request.resource.value.instances : previous,
-    request,
-    refresh,
-  };
+  const resource = request.resource;
+  const instances = useMemo(() => {
+    if (resource.state !== "ready") return undefined;
+    const bindings = resource.binding?.split(",").map((binding) => binding.trim());
+    return resource.value.instances.map((instance, index) => ({
+      ...instance,
+      binding: bindings?.[index] ?? "",
+    }));
+  }, [resource]);
+  return { instances, request, refresh };
 }
 
 function App() {
   const { route, navigate } = useRoute();
   const { theme, setTheme } = useTheme();
   const { instances, request, refresh } = useInstances();
-  const [selection, setSelection] = useState<{ id: string; root: string; lost: boolean }>();
+  const [selection, setSelection] = useState<Selection>();
   const requested = instances?.find((instance) => instance.id === route.instanceId);
   const retained = selection?.id === route.instanceId ? selection : undefined;
-  const instance = retained?.lost || (retained && retained.root !== requested?.root) ? undefined : requested;
+  const changed =
+    retained &&
+    (retained.root !== requested?.root ||
+      (retained.binding && requested?.online === true && retained.binding !== requested.binding));
+  const instance = retained?.lost || changed ? undefined : requested;
   useEffect(() => {
     if (!instances) return;
     if (!route.instanceId && instances.length > 0) {
       navigate(instanceHref(instances[0].id), true);
       return;
     }
-    if (!retained && requested) setSelection({ id: requested.id, root: requested.root, lost: false });
-    else if (retained && !retained.lost && retained.root !== requested?.root)
-      setSelection({ ...retained, lost: true });
-  }, [instances, route.instanceId, retained, requested, navigate]);
+    if (retained && !retained.lost && changed) setSelection({ ...retained, lost: true });
+    else if (instance && (!retained || (!retained.binding && instance.binding && instance.online === true)))
+      setSelection(selectedInstance(instance));
+  }, [instances, route.instanceId, retained, changed, instance, navigate]);
   const live = useLive(instance, route.taskId, refresh);
   const connectionLabels = {
     connected: "实时连接",
@@ -160,7 +175,7 @@ function App() {
   const selectInstance = (id: string) => {
     const selected = instances?.find((entry) => entry.id === id);
     if (!selected) return;
-    setSelection({ id, root: selected.root, lost: false });
+    setSelection(selectedInstance(selected));
     navigate(instanceHref(id));
   };
   return (
@@ -249,14 +264,15 @@ function App() {
             </div>
           )}
         </div>
-        {request.resource.state === "failed" && <ResourceView {...request}>{() => null}</ResourceView>}
+        {request.resource.state !== "loading" && <ResourceView {...request}>{() => null}</ResourceView>}
         {instance ? (
           <InstancePage
-            key={JSON.stringify([instance.id, instance.root, route.taskId, route.cost])}
+            key={JSON.stringify([instance.id, instance.root])}
             instance={instance}
             taskId={route.taskId}
             cost={route.cost}
             live={live}
+            refreshRegistry={refresh}
           />
         ) : (
           request.resource.state !== "failed" &&
@@ -291,7 +307,7 @@ function App() {
 }
 
 function Health({ instance, revision }: { instance: Instance; revision: number }) {
-  const request = useResource<Overview>(`${instanceApi(instance.id)}/overview`, revision, true);
+  const request = useResource<Overview>(`${instanceApi(instance.id)}/overview`, revision);
   return (
     <ResourceView {...request}>
       {({ doctor }) => (
@@ -386,103 +402,116 @@ function InstancePage({
   taskId,
   cost,
   live,
+  refreshRegistry,
 }: {
-  instance: Instance;
+  instance: RegisteredInstance;
   taskId?: string;
   cost?: boolean;
   live: ReturnType<typeof useLive>;
+  refreshRegistry: () => void;
 }) {
+  const { id, root, binding } = instance;
   const client = useMemo(
-    () => new SnapshotClient({ instanceId: instance.id, root: instance.root, taskId }),
-    [instance.id, instance.root, taskId],
+    () => new SnapshotClient({ instanceId: id, root, binding, refreshRegistry }),
+    [id, root, binding, refreshRegistry],
   );
-  useEffect(() => () => client.dispose(), [client]);
+  useLayoutEffect(() => () => client.dispose(), [client]);
+  return (
+    <SnapshotContext.Provider key={binding} value={client}>
+      <div class="view-intro">
+        <div>
+          {!taskId && !cost && <h1>工作台总览</h1>}
+          <p class="instance-path mono">{root}</p>
+          {instance.unavailable_reason && <p class="warning-note">{instance.unavailable_reason}</p>}
+        </div>
+        <Health instance={instance} revision={live.revision(allTopics)} />
+      </div>
+      {cost ? (
+        <InstanceCostPage instanceId={id} revision={live.revision(changeTopics)} />
+      ) : taskId ? (
+        <TaskPage key={taskId} instance={instance} taskId={taskId} live={live} />
+      ) : (
+        <ModuleStack live={live} props={{ instanceId: id, openDig: () => undefined }} />
+      )}
+    </SnapshotContext.Provider>
+  );
+}
+
+/** Task-local controls and lazy drawers begin with their defaults for each task route. */
+function TaskPage({
+  instance,
+  taskId,
+  live,
+}: {
+  instance: Instance;
+  taskId: string;
+  live: ReturnType<typeof useLive>;
+}) {
   const [drawer, setDrawer] = useState<{ id: string; target?: DigTarget } | undefined>(() => {
     const initial = digModules.find((entry) => entry.defaultOpen);
-    return taskId && initial ? { id: initial.id } : undefined;
+    return initial ? { id: initial.id } : undefined;
   });
   const openDrawer = (id: string, target?: DigTarget) => setDrawer({ id, target });
   const openDig = (target: DigTarget) => openDrawer(digTargets[target.kind], target);
   const current = digModules.find((entry) => entry.id === drawer?.id);
-  const connected = live.initialized;
-  const sessionRevision = live.revision(sessionListTopics, taskId) + live.connectionRevision;
+  const sessionRevision = live.revision(sessionListTopics, taskId);
   const props = { instanceId: instance.id, taskId, openDig, sessionRevision };
-  const content = (
-    <>
-      <div class="view-intro">
-        <div>
-          {!taskId && !cost && <h1>工作台总览</h1>}
-          <p class="instance-path mono">{instance.root}</p>
-          {instance.unavailable_reason && <p class="warning-note">{instance.unavailable_reason}</p>}
-        </div>
-        {connected && <Health instance={instance} revision={live.revision(allTopics)} />}
-      </div>
-      {!connected ? (
-        <div class="loading-note" role="status">
-          正在连接工作台…
-        </div>
-      ) : cost ? (
-        <InstanceCostPage instanceId={instance.id} revision={live.revision(changeTopics)} />
-      ) : (
-        <>
-          {taskId && (
-            <TaskHeader
-              instance={instance}
-              taskId={taskId}
-              revision={live.revision(allTopics, taskId)}
-              openDrawer={openDrawer}
-            />
-          )}
-          <div class="module-stack">
-            {[...modulesFor(taskId ? "task-summary" : "cockpit"), ...modulesFor("global")].map((entry) => (
-              <SlotModule
-                key={entry.id}
-                entry={entry}
-                props={{
-                  ...props,
-                  revision: live.revision(entry.topics, entry.slot === "task-summary" ? taskId : undefined),
-                }}
-              />
-            ))}
-          </div>
-          {current && (
-            <Drawer
-              key={current.id}
-              title={current.title}
-              wide={current.id === "git-diff"}
-              close={() => setDrawer(undefined)}
-            >
-              <ModuleMount
-                entry={current}
-                props={{
-                  ...props,
-                  open: true,
-                  revision: live.revision(current.topics, taskId),
-                  connectionRevision: live.connectionRevision,
-                  target: drawer?.target,
-                }}
-              />
-            </Drawer>
-          )}
-        </>
-      )}
-    </>
-  );
   return (
-    <SnapshotContext.Provider value={client}>
-      {taskId ? (
-        <ChangesProvider
-          instanceId={instance.id}
-          taskId={taskId}
-          revision={live.revision(changeTopics, taskId)}
-          enabled={connected}
+    <ChangesProvider
+      instanceId={instance.id}
+      taskId={taskId}
+      revision={live.revision(changeTopics, taskId, false)}
+    >
+      <TaskHeader
+        instance={instance}
+        taskId={taskId}
+        revision={live.revision(allTopics, taskId)}
+        openDrawer={openDrawer}
+      />
+      <ModuleStack live={live} props={props} />
+      {current && (
+        <Drawer
+          key={current.id}
+          title={current.title}
+          wide={current.id === "git-diff"}
+          close={() => setDrawer(undefined)}
         >
-          {content}
-        </ChangesProvider>
-      ) : (
-        content
+          <ModuleMount
+            entry={current}
+            props={{
+              ...props,
+              open: true,
+              revision: live.revision(current.topics, taskId),
+              connectionRevision: live.connectionRevision,
+              target: drawer?.target,
+            }}
+          />
+        </Drawer>
       )}
-    </SnapshotContext.Provider>
+    </ChangesProvider>
+  );
+}
+
+function ModuleStack({
+  live,
+  props,
+}: {
+  live: ReturnType<typeof useLive>;
+  props: Omit<ModuleProps, "open" | "revision">;
+}) {
+  return (
+    <div class="module-stack">
+      {[...modulesFor(props.taskId ? "task-summary" : "cockpit"), ...modulesFor("global")].map((entry) => (
+        <SlotModule
+          key={entry.id}
+          entry={entry}
+          props={{
+            ...props,
+            revision: live.revision(entry.topics, entry.slot === "task-summary" ? props.taskId : undefined),
+          }}
+        />
+      ))}
+    </div>
   );
 }
 

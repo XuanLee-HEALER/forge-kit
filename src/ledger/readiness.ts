@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync } from "../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../workbench/config";
 import type { WaiverReceipt } from "./baseline-waivers";

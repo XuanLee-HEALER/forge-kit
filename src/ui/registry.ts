@@ -107,17 +107,31 @@ function validInstance(value: unknown): value is Instance {
 
 /** Return a validated v1 snapshot. Missing files have empty defaults and cause no writes. */
 export function readRegistry(path: string): Registry {
+  return readRegistrySnapshot(path).registry;
+}
+
+/** Read registry content and a physical version from the same validated file binding. */
+export function readRegistrySnapshot(path: string): { registry: Registry; revision: string } {
   let data: unknown;
+  let revision: string;
   try {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat)
       return {
-        schema_version: 1,
-        service: { host: uiHost, port: uiPort, kit_root: null, kit_version: null },
-        instances: [],
+        registry: {
+          schema_version: 1,
+          service: { host: uiHost, port: uiPort, kit_root: null, kit_version: null },
+          instances: [],
+        },
+        revision: "missing",
       };
-    if (!stat.isFile() || !(stat.mode & 0o444)) throw new Error();
-    data = withBoundRegularFile(path, stat, (fd) => JSON.parse(readFileSync(fd, "utf8")));
+    if (!stat.isFile() || !(stat.mode & 0o444n)) throw new Error();
+    const version = (value: typeof stat) =>
+      [value.dev, value.ino, value.ctimeNs, value.mtimeNs, value.size].join(":");
+    const bytes = withBoundRegularFile(path, stat, (fd) => readFileSync(fd));
+    if (version(lstatSync(path, { bigint: true })) !== version(stat)) throw new Error();
+    revision = version(stat) + ":" + sha256Hex(bytes);
+    data = JSON.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof SyntaxError)
       throw new RegistryError("Invalid Forge UI registry JSON. Repair the file and retry.");
@@ -137,7 +151,7 @@ export function readRegistry(path: string): Registry {
     ids.add(instance.id);
     roots.add(instance.root);
   }
-  return { schema_version: 1, service: data.service, instances: data.instances };
+  return { registry: { schema_version: 1, service: data.service, instances: data.instances }, revision };
 }
 
 /**

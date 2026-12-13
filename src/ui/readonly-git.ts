@@ -12,6 +12,8 @@ import {
 } from "../git/git";
 import type { TaskRepoRecord } from "../ledger/types";
 import { isPathWithin, relativePathWithin, withBoundRegularFile } from "../shared/fs-safe";
+import { incompleteRead, observePath, observeProgram } from "../shared/read-observer";
+import { observeGitLayout, observeGitTree } from "./projection-witness";
 
 const readCommands = new Set([
   "rev-parse",
@@ -94,6 +96,7 @@ class GitRead {
   }
 
   track(path: string): BigIntStats | null {
+    observePath(path);
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false }) ?? null;
     if (stat && (stat.isSymbolicLink() || realpathSync.native(path) !== path))
       unavailable("A Git input resolves through a symbolic link.");
@@ -107,12 +110,14 @@ class GitRead {
     const stat = this.track(path);
     if (!stat) return null;
     if (!stat.isFile()) return unavailable("A Git input is not a regular file.");
+    observePath(path, "content");
     return withBoundRegularFile(path, stat, (fd) => readFileSync(fd));
   }
 
   repo(dir: string): Repository {
     const prior = this.repositories.get(dir);
     if (prior) return prior;
+    observePath(dir);
     if (realpathSync.native(dir) !== dir || !lstatSync(dir).isDirectory())
       return unavailable("The attached Git checkout could not be safely resolved.");
     const dotGit = join(dir, ".git");
@@ -165,6 +170,15 @@ class GitRead {
     )
       return unavailable("The Git checkout does not belong to a verified task attachment.");
 
+    for (const parent of new Set([common, privateDir])) {
+      for (const name of ["refs", "logs", "info"]) observeGitTree(join(parent, name));
+      for (const name of ["packed-refs", "HEAD", "shallow", "index", "config.worktree", ".gitmodules"])
+        observePath(join(parent, name));
+      observeGitLayout(parent);
+    }
+    for (const name of ["objects", "worktrees"]) observeGitTree(join(common, name));
+    observePath(join(dir, ".gitattributes"));
+    if (module) incompleteRead();
     for (const path of [join(common, "config"), join(privateDir, "config.worktree")]) {
       const config = this.read(path);
       // Parse with Git's config reader without includes, before any regular Git command sees the file.
@@ -174,8 +188,11 @@ class GitRead {
         });
         if (result.code) return unavailable("Git configuration could not be verified.");
         for (const entry of result.stdout.split("\0")) {
-          if (/^(?:include(?:if)?\.|extensions\.partialclone|remote\..*\.promisor)/i.test(entry))
+          if (/^(?:include(?:if)?\.|extensions\.partialclone|remote\..*\.promisor)/i.test(entry)) {
+            incompleteRead();
             return unavailable("Git configuration requires unverified includes or objects.");
+          }
+          if (/^extensions\.refstorage\n(?!files$)/i.test(entry)) incompleteRead();
           if (
             entry.startsWith("core.worktree\n") &&
             dir !== privateDir &&
@@ -198,9 +215,12 @@ class GitRead {
       join(dir, ".gitmodules"),
     ])
       this.track(path);
-    for (const alternates of ["alternates", "http-alternates"])
-      if (this.read(join(common, "objects", "info", alternates))?.length)
+    for (const alternates of ["alternates", "http-alternates"]) {
+      if (this.read(join(common, "objects", "info", alternates))?.length) {
+        incompleteRead();
         return unavailable("External Git object stores cannot be verified.");
+      }
+    }
     const found = { common, privateDir };
     this.repositories.set(dir, found);
     return found;
@@ -247,6 +267,7 @@ class GitRead {
     if (index.code) unavailable("The attached Git index could not be inspected.");
     for (const line of index.stdout.split("\0")) {
       if (!line.startsWith("160000 ")) continue;
+      incompleteRead();
       const path = line.slice(line.indexOf("\t") + 1);
       const child = resolve(dir, path);
       if (!relativePathWithin(dir, child) || isAbsolute(path))
@@ -285,6 +306,7 @@ class GitRead {
         }
       }
       isolateEnvironment(invocation.env);
+      observeProgram(invocation.argv[0], { PATH: invocation.env.PATH });
       invocation.argv.splice(
         invocation.argv.length - args.length,
         0,
@@ -332,6 +354,7 @@ class GitRead {
     ];
     for (const path of userConfig) {
       if (!this.track(path)) continue;
+      observePath(path, "content");
       const read = this.inspect(dir, [
         "config",
         "--file",
@@ -366,7 +389,8 @@ class GitRead {
       if (isAbsolute(path) || !relativePathWithin(dir, full))
         return unavailable("A locked test path is unsafe.");
       for (let parent = dirname(full); isPathWithin(dir, parent); parent = dirname(parent)) {
-        this.track(join(parent, ".gitattributes"));
+        const attrs = join(parent, ".gitattributes");
+        if (this.track(attrs)?.isFile()) observePath(attrs, "content");
         if (parent === dir) break;
       }
       const bytes = this.read(full);
@@ -426,6 +450,9 @@ class GitRead {
     try {
       if (args[0] === "hash-object") return this.hash(dir, args.slice(2));
       const result = runProcess(invocation.argv, { env: invocation.env, timeoutMs });
+      const command = args.find((arg) => !globalArgs.has(arg));
+      if (result.code && !["rev-parse", "symbolic-ref", "show-ref", "merge-base"].includes(command ?? ""))
+        incompleteRead();
       if (result.termination) return unavailable("An attached Git read could not complete.");
       return result;
     } catch (error) {

@@ -85,16 +85,37 @@ export function ResourceView<T>({
     );
   if (resource.state === "failed")
     return (
-      <div class="failure" role="alert">
-        <AlertCircle size={18} />
-        <span>{resource.error.message}</span>
+      <ResourceFailure
+        message={resource.error.message}
+        retry={!resource.invalidated || resource.error.retryable ? retry : undefined}
+      />
+    );
+  return (
+    <>
+      {children(resource.value)}
+      {resource.updateError && (
+        <ResourceFailure
+          message={`更新失败：${resource.updateError.message}`}
+          retry={resource.updateError.retryable ? retry : undefined}
+        />
+      )}
+    </>
+  );
+}
+
+function ResourceFailure({ message, retry }: { message: string; retry?: () => void }) {
+  return (
+    <div class="failure" role="alert">
+      <AlertCircle size={18} />
+      <span>{message}</span>
+      {retry && (
         <button class="control" type="button" onClick={retry}>
           <RotateCw size={14} />
           重试
         </button>
-      </div>
-    );
-  return children(resource.value);
+      )}
+    </div>
+  );
 }
 
 export function Section({

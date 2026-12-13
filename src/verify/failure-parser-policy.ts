@@ -1,5 +1,6 @@
 import { sha256Hex } from "../shared/hash";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { constants } from "node:fs";
+import { accessSync, incompleteRead, realpathSync, statSync } from "../shared/read-observer";
 import { isAbsolute, join } from "node:path";
 import { offlineGitInvocation } from "../git/git";
 import { localPath, readRequired, verificationDirectory, type resolveInstance } from "../workbench/instance";
@@ -12,15 +13,20 @@ import {
 
 function gitBytes(dir: string, args: string[]) {
   const { argv, env } = offlineGitInvocation(dir, args);
-  const result = Bun.spawnSync(argv, {
-    env,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 10_000,
-  });
-  if (!result.success) throw new Error("Cannot inspect failure parser files at the selected commit");
-  return result.stdout;
+  try {
+    const result = Bun.spawnSync(argv, {
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 10_000,
+    });
+    if (!result.success) throw new Error("Cannot inspect failure parser files at the selected commit");
+    return result.stdout;
+  } catch (error) {
+    incompleteRead();
+    throw error;
+  }
 }
 
 /**

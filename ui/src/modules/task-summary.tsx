@@ -16,7 +16,7 @@ import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
 
 export const useTask = (instanceId: string, taskId: string | undefined, revision: number) =>
-  useResource<TaskDetail>(taskId ? taskApi(instanceId, taskId) : null, revision, true);
+  useResource<TaskDetail>(taskId ? taskApi(instanceId, taskId) : null, revision);
 
 function Missing({ values }: { values: string[] }) {
   return (

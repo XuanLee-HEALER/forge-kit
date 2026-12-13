@@ -5,8 +5,10 @@ import { listArtifacts, readArtifact, validTaskId } from "./artifacts";
 import { gitChanges } from "./changes/index";
 import { instanceCost, taskCost } from "./cost-response";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
+import { InstanceBindings } from "./instance-binding";
 import { instancesAt, summarizeInstance } from "./instances";
-import { withReadLedger } from "./ledger-reader";
+import { ledgerError, withReadLedger } from "./ledger-reader";
+import { ProjectionCache } from "./projection-cache";
 import { events, overview, task, verifyChain } from "./projections";
 import { type Instance, previewInstance, registryPath, uiHost, uiPort } from "./registry";
 import { parseUiPort } from "./resources";
@@ -190,7 +192,7 @@ function readStatic(root: string, parts: string[]) {
   });
 }
 
-function taskResponse(url: URL, root: string, rawId: string, resource: string | undefined): Response {
+function taskResponse(url: URL, root: string, rawId: string, resource: string): Response {
   const id = taskId(rawId);
   const changes = resource === "changes" || resource === "diff";
   const eventOptions = resource === "events" ? eventQuery(url) : null;
@@ -205,11 +207,10 @@ function taskResponse(url: URL, root: string, rawId: string, resource: string | 
             : [],
       );
   if (resource === "artifact" && (!params?.get("scope") || !params.get("path"))) throw invalidRequest();
-  if (resource && !changes && !["events", "verify-chain", "artifacts", "artifact", "cost"].includes(resource))
+  if (!changes && !["events", "verify-chain", "artifacts", "artifact", "cost"].includes(resource))
     throw notFound();
   const result = withReadLedger(root, (ledger) => {
     if (!ledger.getTask(id)) throw notFound("The task was not found in this instance.");
-    if (!resource) return task(ledger, id);
     if (resource === "verify-chain") return verifyChain(ledger, id);
     if (eventOptions) return events(ledger, id, eventOptions);
     if (changes) return gitChanges(ledger, id, params!, resource === "diff");
@@ -248,6 +249,47 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
   const preview = options.previewRoot === undefined ? undefined : previewInstance(options.previewRoot);
   const hub = createSseHub(registryFile, preview);
   const instances = () => instancesAt(registryFile, preview);
+  const projections = new ProjectionCache();
+  const bindings = new InstanceBindings(registryFile, preview, () => projections.invalidate());
+
+  function project(bound: ReturnType<InstanceBindings["get"]>, id?: string): Response {
+    const { instance, revision, binding } = bound;
+    const key = JSON.stringify([revision, instance.id, binding, id === undefined ? "overview" : "task", id]);
+    function read(allowHit: boolean, excluded?: ReadonlySet<string>) {
+      const result = withReadLedger(instance.root, (ledger, database) => {
+        if (id !== undefined && !ledger.getTask(id))
+          throw notFound("The task was not found in this instance.");
+        return projections.read(
+          ledger,
+          database,
+          key,
+          id,
+          () => (id === undefined ? overview(ledger, summarizeInstance(instance, ledger)) : task(ledger, id)),
+          allowHit,
+          excluded,
+        );
+      });
+      bindings.verify(bound);
+      return result;
+    }
+
+    let result = read(true);
+    let checked = result.check();
+    if (result.hit && !checked.stable) {
+      result = read(false);
+      checked = result.check();
+    }
+    if (checked.repair) {
+      result = read(false, checked.repair);
+      checked = result.check();
+    }
+    if (!checked.stable) throw ledgerError(new Error());
+    bindings.verify(bound);
+    const response = jsonResponse(result.value, 200);
+    response.headers.set("X-Forge-Binding", binding);
+    result.publish();
+    return response;
+  }
 
   function handle(request: Request, server: Bun.Server<undefined>) {
     verifyRequest(request, server.port!);
@@ -297,25 +339,34 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
     if (group !== "instances") throw notFound();
     if (id === undefined) {
       query(url, []);
-      return json({ instances: instances().map((instance) => summarizeInstance(instance)) });
+      const registered = bindings.list();
+      const response = json({ instances: registered.map(({ instance }) => summarizeInstance(instance)) });
+      response.headers.set("X-Forge-Binding", registered.map(({ binding }) => binding).join(","));
+      return response;
     }
     const sessionsRoute = resource === "tasks" && taskKey !== undefined && taskResource === "sessions";
     if ((!sessionsRoute && rest.length) || (taskResource !== undefined && !taskResource)) throw notFound();
-    const key = instanceId(id);
-    const instance = instances().find((entry) => entry.id === key);
-    if (!instance) throw notFound("The instance is not registered.");
+    const bound = bindings.get(instanceId(id));
+    const { instance, binding } = bound;
+    let response: Response;
     if (resource === "overview" && taskKey === undefined) {
       query(url, []);
-      return json(
-        withReadLedger(instance.root, (ledger) => overview(ledger, summarizeInstance(instance, ledger))),
-      );
-    }
-    if (resource === "cost" && taskKey === undefined)
-      return jsonResponse(instanceCost(instance.root, query(url, ["days"]).get("days")), 200);
-    if (sessionsRoute) return taskSessionsResponse(url, instance, taskKey, rest);
-    if (resource === "tasks" && taskKey !== undefined)
-      return taskResponse(url, instance.root, taskKey, taskResource);
-    throw notFound();
+      return project(bound);
+    } else if (resource === "cost" && taskKey === undefined) {
+      response = jsonResponse(instanceCost(instance.root, query(url, ["days"]).get("days")), 200);
+    } else if (sessionsRoute) {
+      response = taskSessionsResponse(url, instance, taskKey, rest);
+    } else if (resource === "tasks" && taskKey !== undefined) {
+      if (taskResource === undefined) {
+        const id = taskId(taskKey);
+        query(url, []);
+        return project(bound, id);
+      } else response = taskResponse(url, instance.root, taskKey, taskResource);
+    } else throw notFound();
+
+    bindings.verify(bound);
+    response.headers.set("X-Forge-Binding", binding);
+    return response;
   }
 
   const server = Bun.serve({
@@ -335,6 +386,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
   const stop = server.stop.bind(server);
   server.stop = (closeActiveConnections?: boolean) => {
     hub.close();
+    projections.close();
     return stop(closeActiveConnections);
   };
   return server;

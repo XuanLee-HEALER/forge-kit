@@ -1,13 +1,13 @@
-import { existsSync, realpathSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { interpreterScript } from "./action-program";
 import { localPath } from "./local-files";
+import { existsSync, realpathSync, resolveProgram } from "./read-observer";
 
 export function failureParserProgram(program: string, cwd: string) {
   const path = program.includes("/") && !isAbsolute(program) ? localPath(cwd, program) : program;
   // A cwd-dependent PATH would resolve verification and replay to different programs.
   const searchPath = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter);
-  return Bun.which(path, { cwd, PATH: searchPath });
+  return resolveProgram(path, { cwd, PATH: searchPath });
 }
 
 export function failureParserScript(argv: string[], executable?: string) {

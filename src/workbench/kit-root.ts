@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, readFileSync } from "node:fs";
+import { existsSync, realpathSync, readFileSync } from "../shared/read-observer";
 import { join, resolve } from "node:path";
 
 /**

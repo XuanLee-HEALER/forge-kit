@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "./read-observer";
 
 /** Start an independent SHA-256 digest for ordered chunks or framed inputs. */
 export function createSha256() {

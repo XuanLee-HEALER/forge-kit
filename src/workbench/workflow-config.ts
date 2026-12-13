@@ -1,5 +1,5 @@
 import { sha256Hex } from "../shared/hash";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, resolveProgram } from "../shared/read-observer";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   localPath,
@@ -91,7 +91,7 @@ function calculateVerificationPolicy(
       else if (directory.target === "instance") path = resolve(directory.path, arg);
       if (i === 0 && !arg.includes("/")) {
         const cwd = directory.target === "instance" ? directory.path : join(checkout, directory.path);
-        const executable = Bun.which(arg, { cwd, PATH: process.env.PATH });
+        const executable = resolveProgram(arg, { cwd, PATH: process.env.PATH });
         path = executable && realpathSync(executable);
       }
       if (!path) continue;

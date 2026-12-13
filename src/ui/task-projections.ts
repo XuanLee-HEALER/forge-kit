@@ -8,7 +8,7 @@ import type { InstanceSummary } from "./instances";
 import { type Attention, attentionRows } from "./task-attention";
 import { taskGates } from "./task-gates";
 
-const milestoneTypes = new Set([
+export const milestoneTypes = [
   "TASK_OPENED",
   "TASK_REOPENED",
   "TASK_CLOSED",
@@ -32,7 +32,7 @@ const milestoneTypes = new Set([
   "REPO_ATTACHED",
   "REPO_DETACHED",
   "ENDPOINT_UPDATED",
-]);
+] as const;
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
@@ -140,7 +140,7 @@ function evidenceHistory(ledger: Ledger, task: TaskRecord) {
   const rows = ledger.db
     .query<EventRecord, [string]>(
       `SELECT * FROM events WHERE task_id=? AND event_type IN (
-      ${[...milestoneTypes].map((type) => "'" + type + "'").join(",")}
+      ${milestoneTypes.map((type) => "'" + type + "'").join(",")}
     ) ORDER BY seq ASC`,
     )
     .all(task.task_id);

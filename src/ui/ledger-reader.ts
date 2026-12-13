@@ -137,14 +137,14 @@ function checkSchema(ledger: Ledger): void {
 }
 
 /** Open an existing compatible ledger for one synchronous snapshot and always close it. */
-export function withReadLedger<T>(root: string, read: (ledger: Ledger) => T): T {
+export function withReadLedger<T>(root: string, read: (ledger: Ledger, database: string) => T): T {
   try {
     const checked = checkLedger(root);
     const ledger = new Ledger(root, { dbPath: checked.path, readonly: true, busyTimeoutMs: 2000 });
     try {
       const result = ledger.db.transaction(() => {
         checkSchema(ledger);
-        return read(ledger);
+        return read(ledger, checked.identities.map(({ dev, ino }) => dev + ":" + ino).join("/"));
       })();
       const current = checkLedger(root);
       if (

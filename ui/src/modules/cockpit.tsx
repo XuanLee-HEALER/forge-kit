@@ -6,7 +6,7 @@ import type { Attention, Overview, TaskStatus } from "../contracts";
 import type { ModuleProps } from "../registry/types";
 
 const useOverview = (instanceId: string, revision: number) =>
-  useResource<Overview>(`${instanceApi(instanceId)}/overview`, revision, true);
+  useResource<Overview>(`${instanceApi(instanceId)}/overview`, revision);
 
 const attentionLabels: Record<Attention["kind"], string> = {
   runbook: "发版单",

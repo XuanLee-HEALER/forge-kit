@@ -1,5 +1,5 @@
 import { checkoutEnvironment, isOid, runGit, runProcess } from "../git/git";
-import { realpathSync } from "node:fs";
+import { realpathSync } from "./read-observer";
 import { isAbsolute, resolve } from "node:path";
 import { canonicalizeOsPath } from "./path";
 

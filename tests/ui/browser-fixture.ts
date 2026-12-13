@@ -209,6 +209,9 @@ export function browserFixture(dist: string, { localGit = false } = {}) {
     removed,
     alpha,
     bravo,
+    env: f.env,
+    entries: f.entries,
+    registry: f.registry,
     async close() {
       await stop();
       await f.close();

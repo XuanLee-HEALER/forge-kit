@@ -15,6 +15,7 @@ import {
   type TaskRepoRecord,
   type TaskSpecState,
 } from "../ledger/types";
+import { withAttachmentInputs } from "./projection-witness";
 import { GitReadUnavailable, withTaskGit } from "./readonly-git";
 
 type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient";
@@ -123,7 +124,7 @@ function readAttachment(
 ): Attachment {
   let binding: Binding = { repo: row.repo, branch: row.branch, head_sha: null, freeze_seq: spec.freeze_seq };
   try {
-    return withTaskGit(ledger.workbenchRoot, repos, () => {
+    function read(): Attachment {
       const candidate = readinessCheckout(ledger, row, task.endpoint);
       if (!hasLocalPushCommit(candidate.dir, candidate.head))
         throw new GitReadUnavailable("The attached commit is unavailable locally.");
@@ -197,7 +198,9 @@ function readAttachment(
           ship: delivery,
         },
       };
-    });
+    }
+    const attachment = JSON.stringify([row.task_id, row.repo, row.branch]);
+    return withAttachmentInputs(attachment, () => withTaskGit(ledger.workbenchRoot, repos, read));
   } catch (error) {
     const reason =
       error instanceof GitReadUnavailable

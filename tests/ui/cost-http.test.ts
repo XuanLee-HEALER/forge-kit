@@ -1,10 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Summary } from "../../src/audit/summary";
+import { roles, stages, sumUsage, usageBuckets } from "../../src/audit/usage";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { sensitiveRuntimeKey } from "../../src/shared/redact";
-import { redactUiText } from "../../src/ui/response-redaction";
+import * as redaction from "../../src/ui/response-redaction";
 import { row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
 import { auditCommand } from "./audit-http-fixture";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
@@ -40,18 +41,18 @@ type Report = Partial<Summary> & {
 
 // Report counters are already public. Apply the UI text rules to the CLI's labels and strings.
 function publicCost(value: unknown): unknown {
-  if (typeof value === "string") return redactUiText(value);
+  if (typeof value === "string") return redaction.redactUiText(value);
   if (Array.isArray(value)) return value.map(publicCost);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
-      redactUiText(key),
+      redaction.redactUiText(key),
       child !== null && typeof child !== "number" && sensitiveRuntimeKey(key) ? "***" : publicCost(child),
     ]),
   );
 }
 
-function fixture() {
+function fixture(nowAt = clock) {
   const f = httpFixture();
   const alpha = f.workspace("alpha");
   const bravo = f.workspace("bravo");
@@ -59,7 +60,7 @@ function fixture() {
   const sessions = join(f.root, "codex", "sessions");
   const env = { ...f.env, FORGE_CODEX_SESSIONS_DIR: sessions };
   const preload = join(f.root, "clock.ts");
-  writeFixtureFile(preload, `Date.now = () => ${clock};\n`);
+  writeFixtureFile(preload, `Date.now = () => ${nowAt};\n`);
   f.registry();
 
   const created = (id: string, at: string) =>
@@ -322,7 +323,9 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
     const server = f.start();
     const read = async (id: string) => {
       const http = await f.json<Report>(server, taskCost(id));
-      expect<unknown>(http).toEqual(publicCost(f.cli(id)));
+      const { usage_entries: _entries, ...legacy } = f.cli(id);
+      expect(Object.hasOwn(http, "usage_entries")).toBe(false);
+      expect<unknown>(http).toEqual(publicCost(legacy));
       expect(http.since_at).toBeNull();
       expect(http.coverage.matched_tasks).toBe(1);
       return http;
@@ -372,6 +375,8 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
       expect(report.warnings.join(" "), id).toMatch(warning);
     }
     const unpriced = await read("unpriced");
+    expect(unpriced.rework?.review_rounds).toBe(0);
+    expect(Object.hasOwn(await read("missing"), "rework")).toBe(false);
     expect(Object.keys(f.cli("unpriced").by_model ?? {})).toContain(label);
     noMarkers(JSON.stringify(unpriced), ["fixture-cost-label"]);
     expect(Object.keys(unpriced.by_model ?? {})).toContain('{"contact_email":"***"}');
@@ -401,6 +406,150 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
     expect(recovered.usage?.total_tokens).toBe(130);
     expect(recovered.estimated_cost).toBeCloseTo(0.0003, 12);
   } finally {
+    now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
+
+/** Create a fixed archive and a shared copy for a sizable but fully verifiable report. */
+function largeReport(f: ReturnType<typeof fixture>, marker: string) {
+  const at = "2026-01-01T00:00:00.000Z";
+  const usage = {
+    ...tokens(100, 20, 0, 30, 0),
+    uncached_input_tokens: 80,
+    cache_hit_rate: 0.2,
+  };
+  const entries: Summary["usage_entries"] = Array.from({ length: 2_048 }, (_, index) => ({
+    key: Bun.CryptoHasher.hash("sha256", String(index), "hex"),
+    session_id: "fixture-cost-session",
+    ts: at,
+    role: "main",
+    stage: "impl",
+    model: "model-fixture-a",
+    usage,
+  }));
+  const totals = entries.map((entry) => entry.usage);
+  const summary = {
+    schema_version: 1,
+    status: "OPEN",
+    endpoint: "local",
+    created_at: at,
+    closed_at: null,
+    captured_at: at,
+    wall_clock_ms: 0,
+    active_ms: null,
+    archive_status: "complete",
+    warnings: ["Synthetic archive warning."],
+    shared_session: true,
+    usage_entries: entries,
+    sessions: [
+      {
+        session_id: "fixture-cost-session",
+        parent_session_id: null,
+        turns: 1,
+        encrypted_count: 0,
+        role: "main",
+        model: "model-fixture-a",
+        effort: JSON.stringify({ contact_email: marker }),
+        started_at: at,
+        ended_at: at,
+        tool_calls: 0,
+        usage: sumUsage(totals),
+      },
+    ],
+    usage: sumUsage(totals),
+    usage_missing: [],
+    billing_usage_incomplete: false,
+    by_role: usageBuckets(roles, totals, () => "main"),
+    by_stage: usageBuckets(stages, totals, () => "impl"),
+    by_model: usageBuckets(["model-fixture-a"], totals, () => "model-fixture-a"),
+    rework: {
+      review_records: 2,
+      review_rounds: null,
+      review_blocked: 1,
+      review_incomplete: 1,
+      verify_failures: 1,
+      test_failures: 1,
+      lint_failures: 0,
+      build_failures: 1,
+      spec_amendments: 1,
+    },
+  };
+  for (const [task_id, other] of [
+    ["large-report", "shared-report"],
+    ["shared-report", "large-report"],
+  ] as const) {
+    f.open(task_id);
+    f.created(task_id, at);
+    const path = f.archivePath(task_id);
+    writeFixtureFile(path, JSON.stringify({ ...summary, task_id, overlapping_tasks: [other] }));
+    chmodSync(path, 0o600);
+    chmodSync(dirname(path), 0o700);
+    chmodSync(dirname(dirname(path)), 0o700);
+  }
+  return entries.length;
+}
+
+/** Compare complete parsed fixture payloads, including every detail entry, with 0.10.4. */
+const reportDigest = (report: unknown) => Bun.CryptoHasher.hash("sha256", JSON.stringify(report), "hex");
+
+test("H06 task cost omits accounting entries before redaction while preserving complete cost reports", async () => {
+  const fixedClock = Date.parse("2026-01-02T00:00:00.000Z");
+  const f = fixture(fixedClock);
+  const now = spyOn(Date, "now").mockReturnValue(fixedClock);
+  const redact = spyOn(redaction, "redactUiValue");
+  try {
+    const marker = "fixture-cost-redaction";
+    const count = largeReport(f, marker);
+    const server = f.start();
+    const exchange = await f.exchange(server, taskCost("large-report"));
+    expect(exchange.status).toBe(200);
+    expect(exchange.headers["content-encoding"]).toBeUndefined();
+    const taskHttp = JSON.parse(exchange.body) as Report;
+    const instanceHttp = await f.json<Report>(server, instanceCost + "?days=7");
+    const taskCli = f.cli("large-report");
+    const instanceCli = f.cli();
+    const legacyTask = publicCost(taskCli) as Report;
+    expect(legacyTask.usage_entries).toHaveLength(count);
+    const { usage_entries: _entries, ...expectedTask } = legacyTask;
+    const oldBytes = Buffer.byteLength(JSON.stringify(legacyTask), "utf8");
+    const newBytes = Buffer.byteLength(exchange.body, "utf8");
+    expect(newBytes).toBeLessThan(oldBytes);
+    expect(Object.hasOwn(taskHttp, "usage_entries")).toBe(false);
+    expect(taskHttp).toEqual(expectedTask);
+    // Captured from the real 0.10.4 HTTP and CLI entry points at the same fixture clock.
+    expect({
+      taskHttpWithoutEntries: reportDigest(taskHttp),
+      taskCli: reportDigest(taskCli),
+      instanceHttp: reportDigest(instanceHttp),
+      instanceCli: reportDigest(instanceCli),
+    }).toEqual({
+      taskHttpWithoutEntries: "d08eb0bbec2e255b499c2a503c16da68ad265e43ffb734cec3ce58750a21069f",
+      taskCli: "efcb5878df9530f05492d111419302443e34dfe68b8218f27bfff41d20ccf60d",
+      instanceHttp: "54b6bd97f2d408ff5a94ee92032a5c523954d4f416dc57ffee3a2f66e93f2cd2",
+      instanceCli: "0ee693039802760b6f6489f702f1f38c9b47eb266b784b16d5cd91b7f8b685c3",
+    });
+    expect(taskHttp.rework?.review_rounds).toBeNull();
+    expect(taskHttp.rework?.lint_failures).toBe(0);
+    expect(taskHttp.estimated_cost).toBeGreaterThan(0);
+
+    const taskRedactionInputs = redact.mock.calls
+      .map(([value]) => value)
+      .filter(
+        (value): value is Report =>
+          !!value &&
+          typeof value === "object" &&
+          "task_id" in value &&
+          value.task_id === "large-report" &&
+          "coverage" in value,
+      );
+    expect(taskRedactionInputs).toHaveLength(1);
+    expect(Object.hasOwn(taskRedactionInputs[0]!, "usage_entries")).toBe(false);
+    expect(taskRedactionInputs[0]?.sessions?.[0]?.effort).toContain(marker);
+    expect(taskHttp.sessions?.[0]?.effort).toBe('{"contact_email":"***"}');
+    noMarkers(exchange.body, [marker]);
+  } finally {
+    redact.mockRestore();
     now.mockRestore();
     await f.close();
   }

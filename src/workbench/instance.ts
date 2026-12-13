@@ -1,4 +1,5 @@
-import { existsSync, writeSync } from "node:fs";
+import { writeSync } from "node:fs";
+import { existsSync } from "../shared/read-observer";
 import { locateRepo } from "../git/git";
 import { RuntimeConfigError } from "../rt/config";
 import { localPath } from "../shared/local-files";

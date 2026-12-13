@@ -1,4 +1,5 @@
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { constants } from "node:fs";
+import { accessSync, realpathSync, statSync, resolveProgram } from "../shared/read-observer";
 import { basename, isAbsolute, normalize } from "node:path";
 import { decodeRuntime, RuntimeConfigError } from "../rt/config";
 import {
@@ -51,7 +52,7 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
   } else {
     executable = parser
       ? failureParserProgram(argv[0], dir)
-      : Bun.which(argv[0], { cwd: dir, PATH: process.env.PATH });
+      : resolveProgram(argv[0], { cwd: dir, PATH: process.env.PATH });
     const mode = executable && statSync(executable, { throwIfNoEntry: false });
     if (!mode || !mode.isFile() || !(mode.mode & 0o111))
       throw new Error(

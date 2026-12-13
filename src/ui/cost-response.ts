@@ -51,8 +51,10 @@ function restoreBuckets(raw: unknown, safe: unknown) {
   }
 }
 
+type CostProjection = ReturnType<typeof costReport> & { usage_entries?: unknown };
+
 /** Redact all labels and text, then restore only verified metrics from fixed report positions. */
-function redactReport(report: ReturnType<typeof costReport>): Record<string, unknown> {
+function redactReport(report: CostProjection): Record<string, unknown> {
   const raw: Record<string, unknown> = report;
   const safe = redactUiValue(report) as Record<string, unknown>;
   restoreUsage(raw.usage, safe.usage);
@@ -82,9 +84,11 @@ export function instanceCost(root: string, selected: string | null) {
   return { ...redactReport(report), days: window?.days ?? "all" };
 }
 
-/** Project cost for a task whose membership has already been checked by the route. */
+/** Project cost without raw usage entries for a task whose membership the route has checked. */
 export function taskCost(root: string, taskId: string) {
-  return redactReport(costReport(root, taskId, undefined));
+  const full: CostProjection = costReport(root, taskId, undefined);
+  const { usage_entries: _usageEntries, ...report } = full;
+  return redactReport(report);
 }
 
 function uiCostWindow(days: string) {

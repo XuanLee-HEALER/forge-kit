@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, resolveProgram } from "../shared/read-observer";
 import { basename, join, resolve } from "node:path";
 import { interpreterScript } from "../shared/action-program";
 
@@ -45,7 +45,7 @@ function runtimeEntrypoint(entry: string, cwd: string) {
   };
   if (isForge(path)) return true;
   try {
-    const executable = entry.includes("/") ? path : (Bun.which(entry, { cwd }) ?? path);
+    const executable = entry.includes("/") ? path : (resolveProgram(entry, { cwd }) ?? path);
     return isForge(realpathSync(executable));
   } catch {
     return false;

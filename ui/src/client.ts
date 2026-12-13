@@ -1,25 +1,31 @@
 import { createContext } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import type { Overview, SessionList, TaskDetail } from "./contracts";
 
 interface Failure {
   message: string;
   retryable: boolean;
   code?: string;
+  status?: number;
 }
 
+type Ready<T> = { state: "ready"; value: T; binding: string | null; updateError?: Failure };
 export type Resource<T> =
   | { state: "loading" }
-  | { state: "ready"; value: T }
-  | { state: "failed"; error: Failure };
+  | Ready<T>
+  | { state: "failed"; error: Failure; invalidated?: boolean };
 
 const loading = { state: "loading" } as const;
+const snapshotLimit = 64;
+const taskPath = /^(\/api\/instances\/[^/]+\/tasks\/([^/]+))(?:\/(.*))?$/;
 
-async function fetchResource<T>(path: string, signal: AbortSignal): Promise<Resource<T>> {
+async function fetchResource(path: string, signal: AbortSignal): Promise<Resource<unknown>> {
+  let status: number | undefined;
   try {
-    const response = await fetch(path, { signal });
+    const response = await fetch(path, { signal, redirect: "error" });
+    status = response.status;
     const body = await response.json();
-    if (response.ok) return { state: "ready", value: body as T };
+    if (response.ok) return { state: "ready", value: body, binding: response.headers.get("X-Forge-Binding") };
     const message = typeof body?.error?.message === "string" ? body.error.message : "请求未完成";
     return {
       state: "failed",
@@ -27,117 +33,230 @@ async function fetchResource<T>(path: string, signal: AbortSignal): Promise<Reso
         message,
         retryable: body?.error?.retryable ?? true,
         code: typeof body?.error?.code === "string" ? body.error.code : undefined,
+        status,
       },
     };
   } catch {
-    return { state: "failed", error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true } };
+    return {
+      state: "failed",
+      error: { message: "无法读取观测服务，请检查连接后重试。", retryable: true, status },
+    };
   }
 }
 
-interface SharedRequest {
+interface PendingRequest {
+  generation: number;
   revision: number;
-  promise: Promise<Resource<unknown>>;
+  controller: AbortController;
+  promise: Promise<void>;
 }
 
-/** Share snapshots by route and revision; dispose invalidates every request for the old route. */
+interface Observation {
+  listeners: Set<() => void>;
+  resource?: Resource<unknown>;
+}
+
+interface SnapshotScope {
+  instanceId: string;
+  root: string;
+  binding: string;
+  refreshRegistry: () => void;
+}
+
+const bindingFailure: Failure = {
+  message: "工作台或任务已变化，请重新选择后重试。",
+  retryable: true,
+};
+
+/** Revalidate observed GET paths and retain at most 64 successful snapshots for later visits. */
 export class SnapshotClient {
-  private requests = new Map<string, SharedRequest>();
-  private pending = new Set<AbortController>();
-  private subscribers = new Map<string, Set<() => void>>();
+  private snapshots = new Map<string, Ready<unknown>>();
+  private requests = new Map<string, PendingRequest>();
+  private observations = new Map<string, Observation>();
+  private generation = 0;
+  private disposed = false;
 
-  constructor(private scope: { instanceId: string; root: string; taskId?: string }) {}
+  constructor(private scope?: SnapshotScope) {}
 
-  read<T>(path: string, revision: number): Promise<Resource<T>> {
+  /** An active panel retains its own current value even when the revisit cache fills up. */
+  get<T>(path: string): Resource<T> {
+    return (this.observations.get(path)?.resource ?? this.snapshots.get(path) ?? loading) as Resource<T>;
+  }
+
+  /** Concurrent readers share an in-flight request unless a newer notice supersedes it. */
+  read(path: string, revision: number, force = false): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     const previous = this.requests.get(path);
-    if (previous && previous.revision >= revision) return previous.promise as Promise<Resource<T>>;
+    if (!force && previous && previous.revision >= revision) return previous.promise;
+    this.cancel(path);
+    const snapshot = this.snapshots.get(path);
+    if (snapshot) this.remember(path, snapshot);
+    if (this.get(path).state === "failed") this.publish(path, loading);
     const controller = new AbortController();
-    this.pending.add(controller);
-    const promise = fetchResource<T>(path, controller.signal)
-      .then((resource): Resource<T> => {
-        if (resource.state !== "ready" || this.matchesScope(path, resource.value)) return resource;
-        return {
-          state: "failed",
-          error: { message: "工作台或任务已变化，请重新选择后重试。", retryable: true },
-        };
-      })
-      .finally(() => {
-        this.pending.delete(controller);
-      });
-    this.requests.set(path, { revision, promise });
+    const generation = ++this.generation;
+    const promise = fetchResource(path, controller.signal).then((resource) => {
+      if (this.requests.get(path)?.generation !== generation) return;
+      this.requests.delete(path);
+      if (resource.state === "ready") {
+        const mismatch = this.mismatch(path, resource);
+        if (mismatch === "instance") {
+          this.invalidate(() => true, bindingFailure);
+          this.scope?.refreshRegistry();
+        } else if (mismatch === "resource") {
+          this.invalidate((key) => key === path, bindingFailure);
+        } else {
+          this.remember(path, resource);
+          this.publish(path, resource);
+        }
+      } else if (resource.state === "failed") {
+        this.publishFailure(path, resource.error);
+      }
+    });
+    this.requests.set(path, {
+      revision: Math.max(revision, previous?.revision ?? revision),
+      generation,
+      controller,
+      promise,
+    });
     return promise;
   }
 
-  retry(path: string): void {
-    const revision = this.requests.get(path)?.revision ?? 0;
-    this.requests.delete(path);
-    void this.read(path, revision);
-    for (const update of this.subscribers.get(path) ?? []) update();
+  retry(path: string, revision = 0): void {
+    void this.read(path, revision, true);
   }
 
+  /** Unobserved requests surrender publication rights, including responses that ignore abort. */
   subscribe(path: string, update: () => void): () => void {
-    const subscribers = this.subscribers.get(path) ?? new Set();
-    subscribers.add(update);
-    this.subscribers.set(path, subscribers);
+    const observation = this.observations.get(path) ?? {
+      listeners: new Set<() => void>(),
+      resource: this.snapshots.get(path),
+    };
+    observation.listeners.add(update);
+    this.observations.set(path, observation);
     return () => {
-      subscribers.delete(update);
-      if (subscribers.size === 0) this.subscribers.delete(path);
+      observation.listeners.delete(update);
+      if (observation.listeners.size > 0) return;
+      this.observations.delete(path);
+      this.cancel(path);
     };
   }
 
+  /** Release all data and requests owned by an instance whose selection is no longer current. */
   dispose(): void {
-    for (const controller of this.pending) controller.abort();
-    this.pending.clear();
-    this.requests.clear();
-    this.subscribers.clear();
+    this.disposed = true;
+    for (const path of this.requests.keys()) this.cancel(path);
+    this.snapshots.clear();
+    this.observations.clear();
   }
 
-  private matchesScope(path: string, value: unknown): boolean {
-    const { instanceId, root, taskId } = this.scope;
-    if (path === instanceApi(instanceId) + "/overview") {
-      const instance = (value as Overview | null)?.instance;
-      return instance?.id === instanceId && instance.root === root;
+  private cancel(path: string): void {
+    const request = this.requests.get(path);
+    this.requests.delete(path);
+    request?.controller.abort();
+  }
+
+  private remember(path: string, resource: Ready<unknown>): void {
+    this.snapshots.delete(path);
+    this.snapshots.set(path, resource);
+    if (this.snapshots.size > snapshotLimit) {
+      const oldest = this.snapshots.keys().next();
+      if (!oldest.done) this.snapshots.delete(oldest.value);
     }
-    if (taskId && path === taskApi(instanceId, taskId)) {
-      return (value as TaskDetail | null)?.task?.task_id === taskId;
+  }
+
+  private publish(path: string, resource: Resource<unknown>): void {
+    const observation = this.observations.get(path);
+    if (!observation) return;
+    observation.resource = resource;
+    for (const update of observation.listeners) update();
+  }
+
+  private invalidate(matches: (path: string) => boolean, error: Failure): void {
+    for (const path of this.requests.keys()) if (matches(path)) this.cancel(path);
+    for (const path of this.snapshots.keys()) if (matches(path)) this.snapshots.delete(path);
+    for (const [path, observation] of this.observations) {
+      if (matches(path))
+        this.publish(path, {
+          state: "failed",
+          error,
+          invalidated: observation.resource?.state === "ready",
+        });
     }
-    if (taskId && path === `${taskApi(instanceId, taskId)}/sessions`) {
-      return (value as SessionList | null)?.task_id === taskId;
+  }
+
+  private publishFailure(path: string, error: Failure): void {
+    if (
+      error.status === 401 ||
+      error.status === 403 ||
+      error.code === "instance_offline" ||
+      error.code === "registry_unavailable"
+    ) {
+      this.invalidate(() => true, error);
+      return;
     }
-    return true;
+    if (error.status === 404) {
+      const task = taskPath.exec(path.split("?")[0]);
+      this.invalidate(task && !task[3] ? (key) => this.inTask(key, task[1]) : (key) => key === path, error);
+      this.scope?.refreshRegistry();
+      return;
+    }
+    const current = this.get(path);
+    if (current.state === "ready" && error.status !== 400) {
+      this.publish(path, { ...current, updateError: error });
+    } else {
+      this.snapshots.delete(path);
+      this.publish(path, { state: "failed", error });
+    }
+  }
+
+  private inTask(path: string, base: string): boolean {
+    const address = path.split("?")[0];
+    return address === base || address.startsWith(`${base}/`);
+  }
+
+  /** Check the physical binding for every instance response and the embedded identities where available. */
+  private mismatch(path: string, resource: Ready<unknown>): "instance" | "resource" | null {
+    if (!this.scope) return null;
+    const { instanceId, root, binding } = this.scope;
+    const address = path.split("?")[0];
+    const base = instanceApi(instanceId);
+    if (!binding || resource.binding !== binding || !address.startsWith(`${base}/`)) return "instance";
+    if (address === `${base}/overview`) {
+      const instance = (resource.value as Overview | null)?.instance;
+      if (instance?.id !== instanceId || instance.root !== root) return "instance";
+    }
+    const task = taskPath.exec(address);
+    if (!task) return null;
+    if (!task[3] && (resource.value as TaskDetail | null)?.task?.task_id !== decodeURIComponent(task[2]))
+      return "resource";
+    if (
+      task[3] === "sessions" &&
+      (resource.value as SessionList | null)?.task_id !== decodeURIComponent(task[2])
+    )
+      return "resource";
+    return null;
   }
 }
 
 export const SnapshotContext = createContext<SnapshotClient | null>(null);
 
-/** Read one revision of a GET endpoint; ignore responses from a superseded request or route. */
-export function useResource<T>(path: string | null, revision = 0, shared = false) {
-  const client = useContext(SnapshotContext);
-  const [attempt, setAttempt] = useState(0);
-  const increment = () => setAttempt((count) => count + 1);
-  const key = JSON.stringify([path, revision, attempt]);
-  const [result, setResult] = useState<{ key: string; resource: Resource<T> }>({
-    key,
-    resource: loading,
-  });
-  useEffect(() => {
-    if (shared && path && client) return client.subscribe(path, () => setAttempt((count) => count + 1));
-  }, [client, path, shared]);
-  useEffect(() => {
+/** Read the current path immediately and revalidate on mount, path changes, or live notices. */
+export function useResource<T>(path: string | null, revision = 0) {
+  const shared = useContext(SnapshotContext);
+  const client = useMemo(() => shared ?? new SnapshotClient(), [shared]);
+  const [, setUpdates] = useState(0);
+  useLayoutEffect(() => {
     if (!path) return;
-    const controller = new AbortController();
-    const promise =
-      shared && client ? client.read<T>(path, revision) : fetchResource<T>(path, controller.signal);
-    void promise.then((resource) => {
-      if (!controller.signal.aborted) setResult({ key, resource });
-    });
-    return () => controller.abort();
-  }, [path, revision, attempt, client, shared, key]);
+    return client.subscribe(path, () => setUpdates((count) => count + 1));
+  }, [client, path]);
+  useLayoutEffect(() => {
+    if (path) void client.read(path, revision);
+  }, [path, revision, client]);
 
   return {
-    resource: result.key === key ? result.resource : loading,
+    resource: path ? client.get<T>(path) : loading,
     retry() {
-      if (shared && path && client) client.retry(path);
-      else increment();
+      if (path) client.retry(path, revision);
     },
   };
 }

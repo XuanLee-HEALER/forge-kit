@@ -49,7 +49,7 @@ const approvals = [
   },
 ];
 
-/** Read actual approval and blocker state. Task details also include already resolved rows. */
+/** Read pending items for the overview or full approval and blocker history for a task. */
 export function attentionRows(ledger: Ledger, taskId?: string) {
   const values: SQLQueryBindings[] = [];
   const selects = approvals.map((row, index) => {
@@ -58,7 +58,15 @@ export function attentionRows(ledger: Ledger, taskId?: string) {
     if (index === 0) values.push(taskId, taskId);
     return row.select + " WHERE " + row.task;
   });
+  const candidates = selects.join(" UNION ALL ");
+  // Only the overview hides pending items whose unique owner is a retained terminal task.
+  const selected =
+    taskId === undefined
+      ? `SELECT attention.* FROM (${candidates}) AS attention WHERE NOT EXISTS (
+          SELECT 1 FROM tasks WHERE tasks.task_id=attention.task_id
+          AND tasks.status IN ('CLOSED','CANCELLED'))`
+      : candidates;
   return ledger.db
-    .query<Attention, SQLQueryBindings[]>(selects.join(" UNION ALL ") + " ORDER BY ts DESC, kind, id")
+    .query<Attention, SQLQueryBindings[]>(selected + " ORDER BY ts DESC, kind, id")
     .all(...values);
 }

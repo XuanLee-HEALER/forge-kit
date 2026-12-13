@@ -152,7 +152,10 @@ export function deferredResponse() {
 }
 
 /** Serve deterministic change and cost snapshots while leaving navigation and SSE on the real service. */
-export async function installM3Data(page: Page) {
+export async function installM3Data(page: Page, origin: string) {
+  const overview = await page.request.get(origin + instanceApi + "/overview");
+  const binding = overview.headers()["x-forge-binding"];
+  const headers = binding ? { "x-forge-binding": binding } : undefined;
   const state = {
     working: true,
     generation: "first",
@@ -169,6 +172,7 @@ export async function installM3Data(page: Page) {
       if (endpoint === "cost") {
         const task = url.pathname.split("/").at(-2)!;
         return route.fulfill({
+          headers,
           json: task === "alpha" ? instanceCost(query.get("days") ?? "30") : taskCost(task),
         });
       }
@@ -202,7 +206,7 @@ export async function installM3Data(page: Page) {
           },
           warnings: [],
         };
-        return serve(route, list, delayed);
+        return serve(route, list, headers, delayed);
       }
       if (state.failDiff) {
         state.failDiff = false;
@@ -243,7 +247,7 @@ export async function installM3Data(page: Page) {
                 },
               ],
       };
-      return serve(route, diff, delayed);
+      return serve(route, diff, headers, delayed);
     },
   );
   return state;
@@ -252,13 +256,14 @@ export async function installM3Data(page: Page) {
 async function serve(
   route: Route,
   json: ChangeList | FileDiff,
+  headers: Record<string, string> | undefined,
   delayed?: ReturnType<typeof deferredResponse>,
 ) {
-  if (!delayed) return route.fulfill({ json });
+  if (!delayed) return route.fulfill({ json, headers });
   delayed.arrival.resolve();
   await delayed.release.promise;
   try {
-    await route.fulfill({ json });
+    await route.fulfill({ json, headers });
   } finally {
     delayed.done.resolve();
   }

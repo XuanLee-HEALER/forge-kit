@@ -1,6 +1,6 @@
 import { sha256Hex } from "../shared/hash";
 import { resolveTaskCheckout } from "./checkout";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "../shared/read-observer";
 import { join } from "node:path";
 import { runGit } from "../git/git";
 import { matchesGlob } from "../shared/path";

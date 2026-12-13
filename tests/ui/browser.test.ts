@@ -699,7 +699,15 @@ async function checkRaw(page: Page, dialog: Locator, childPath: string) {
   await shown(dialog.getByText("没有匹配的记录。", exact));
   await requestAfter(page, transcript, () => picker.selectOption(childSession), firstPage);
   await shown(raw.locator("summary").filter({ hasText: "Needle hit 00" }));
-  await requestAfter(page, transcript, searchTranscript(dialog, ""), (q) => noQuery(q) && firstPage(q));
+  const first = await requestAfter(
+    page,
+    transcript,
+    searchTranscript(dialog, ""),
+    (q) => noQuery(q) && firstPage(q),
+  );
+  const firstResponse = await first.response();
+  expect(firstResponse?.status()).toBe(200);
+  await firstResponse?.finished();
   await shown(raw.locator("summary").filter({ hasText: /session_meta/ }));
   await shown(dialog.getByText("第 1 页", exact));
 

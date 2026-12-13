@@ -2,6 +2,7 @@ import { relative, resolve } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
 import { scanLockedTests } from "./locked-tests";
 import { findSpecDocumentDrift } from "./spec-documents";
+import { readSpecOnce } from "./spec-read-scope";
 import type {
   LedgerReader,
   LockedGitlinks,
@@ -20,6 +21,13 @@ export const VALID_SPEC_AMEND_SCOPES = new Set<string>([
 
 /** Decode a frozen event and normalize historical repository keys while preserving root-repository lock paths. */
 export function readFrozenPayload(root: string, json: string) {
+  return readSpecOnce(
+    () => JSON.stringify(["payload", root, json]),
+    () => decodeFrozenPayload(root, json),
+  );
+}
+
+function decodeFrozenPayload(root: string, json: string) {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
   const relativeKey = (path: string) => relative(resolve(root), resolve(root, path));
   const recordedRepos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
@@ -58,16 +66,8 @@ export function readFrozenPayload(root: string, json: string) {
   return payload;
 }
 
-/** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */
-export function getSpecState(
-  ledger: LedgerReader,
-  task_id: string,
-  options: {
-    metadataOnly?: boolean;
-    closing?: boolean;
-    delivery?: { repo: string; head_sha: string; checkoutDir?: string };
-  } = {},
-): TaskSpecState {
+/** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
+function replaySpecEvents(ledger: LedgerReader, task_id: string) {
   const rows = ledger.db
     .query(
       `SELECT seq, event_type, payload_json FROM events
@@ -145,6 +145,61 @@ export function getSpecState(
     }
   }
 
+  return {
+    freezeSeq,
+    amendSeq,
+    specDir,
+    specsOnly,
+    files,
+    hashes,
+    lockedFiles,
+    gitlinks,
+    freezeRefs,
+    frozenModes,
+    frozenOids,
+    trackedFiles,
+    lockedTestGlobs,
+    amendScope,
+    amendReason,
+    pendingAmendScopes,
+    pendingStaleStages,
+    floors,
+  };
+}
+
+/** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */
+export function getSpecState(
+  ledger: LedgerReader,
+  task_id: string,
+  options: {
+    metadataOnly?: boolean;
+    closing?: boolean;
+    delivery?: { repo: string; head_sha: string; checkoutDir?: string };
+  } = {},
+): TaskSpecState {
+  const {
+    freezeSeq,
+    amendSeq,
+    specDir,
+    specsOnly,
+    files,
+    hashes,
+    lockedFiles,
+    gitlinks,
+    freezeRefs,
+    frozenModes,
+    frozenOids,
+    trackedFiles,
+    lockedTestGlobs,
+    amendScope,
+    amendReason,
+    pendingAmendScopes,
+    pendingStaleStages,
+    floors,
+  } = readSpecOnce(
+    () => JSON.stringify(["events", ledger.workbenchRoot, task_id]),
+    () => replaySpecEvents(ledger, task_id),
+  );
   if (freezeSeq === null) {
     return {
       task_id,

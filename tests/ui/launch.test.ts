@@ -31,12 +31,28 @@ test("C01 independently built artifacts keep service, session indexing and brows
   expect(bundle.graphs.get("ui/src/main.tsx")).toContain("ui/src/main.tsx");
   const cli = bundle.graphs.get("src/bin/cli.ts");
   expect(cli).toContain("src/bin/cli.ts");
-  expect(cli?.filter((path) => /^(src\/ui\/(?:server\.ts$|sessions\/)|ui\/src\/)/.test(path))).toEqual([]);
-  expect(cli?.filter((path) => /^src\/ui\/(?:changes\/|cost-response\.ts$)/.test(path))).toEqual([]);
+  // The CLI may launch and register the independent service using these shared entry modules.
+  expect(cli?.filter((path) => /^(?:src\/)?ui\//.test(path)).sort()).toEqual([
+    "src/ui/auto-register.ts",
+    "src/ui/cli.ts",
+    "src/ui/registry.ts",
+    "src/ui/resources.ts",
+    "src/ui/response-redaction.ts",
+    "src/ui/service.ts",
+  ]);
+  const cliOutput = readFileSync(bundle.cli, "utf8");
+  const serviceOutput = readFileSync(bundle.service, "utf8");
+  const applicationOutput = readFileSync(join(bundle.dist, "ui/app.js"), "utf8");
+  for (const marker of ["Forge UI listening on", "text/event-stream"]) {
+    expect(serviceOutput).toContain(marker);
+    expect(cliOutput).not.toContain(marker);
+  }
+  expect(applicationOutput).toContain("/api/instances");
+  expect(cliOutput).not.toContain("/api/instances");
   const manifest = Bun.TOML.parse(readFileSync(join(bundle.root, "kit.toml"), "utf8"));
   const packageJson = JSON.parse(readFileSync(join(bundle.root, "package.json"), "utf8"));
-  expect(manifest).toMatchObject({ kit: { version: "0.10.4" }, managed: { bin_bundles: ["cli.js"] } });
-  expect(packageJson.version).toBe("0.10.4");
+  expect(manifest).toMatchObject({ kit: { version: "0.10.5" }, managed: { bin_bundles: ["cli.js"] } });
+  expect(packageJson.version).toBe("0.10.5");
 });
 
 test("C01 packaged CLI cold start performs no UI reads, observations or service startup", () => {
