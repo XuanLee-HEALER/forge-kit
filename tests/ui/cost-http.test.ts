@@ -174,7 +174,7 @@ test("M3 C01 instance windows and model buckets share CLI accounting at the exac
         expectedDays === "all" ? null : new Date(clock - expectedDays * day).toISOString(),
       );
       const { days: _days, by_model: _models, ...common } = http;
-      expect(common).toEqual(publicCost(cli));
+      expect<unknown>(common).toEqual(publicCost(cli));
       return http;
     }
 
@@ -322,7 +322,7 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
     const server = f.start();
     const read = async (id: string) => {
       const http = await f.json<Report>(server, taskCost(id));
-      expect(http).toEqual(publicCost(f.cli(id)));
+      expect<unknown>(http).toEqual(publicCost(f.cli(id)));
       expect(http.since_at).toBeNull();
       expect(http.coverage.matched_tasks).toBe(1);
       return http;
