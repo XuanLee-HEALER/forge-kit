@@ -1,11 +1,20 @@
 import { expect, test } from "bun:test";
 import { readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { fixturePage, httpFixture, openTask, taskPath, writeFixtureFile } from "./http-fixture";
+import type { Overview, TaskDetail } from "../../ui/src/contracts";
+import { fixturePage, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 
-test("H01 enforces the loopback authority, same origin and GET on every resource", async () => {
+test("H01 / T10 enforces loopback, method, instance scope and redaction on the task routes", async () => {
   const f = httpFixture();
   try {
+    const alpha = f.workspace("alpha");
+    const bravo = f.workspace("bravo");
+    const privateTitle = "PRIVATE_OTHER_INSTANCE_TASK";
+    const visible = "Visible local fixture";
+    const secret = "SYNTHETIC_TASK_ROUTE_TOKEN";
+    const responseCanaries = [visible, secret, privateTitle, alpha.path, bravo.path];
+    openTask(alpha.ledger!, "alpha-task", `${visible} API_TOKEN=${secret}`);
+    openTask(bravo.ledger!, "bravo-task", privateTitle);
     f.registry();
     for (const host of ["0.0.0.0", "::", "192.0.2.9"]) {
       expect(() => f.start({ host })).toThrow(/127\.0\.0\.1/);
@@ -25,7 +34,33 @@ test("H01 enforces the loopback authority, same origin and GET on every resource
       }
     }
 
-    for (const path of ["/app.js", "/api/health", "/api/events", "/w/demo/tasks/demo-task"]) {
+    const overviewPath = `${instancePath("alpha")}/overview`;
+    const detailPath = taskPath("alpha", "alpha-task");
+    const overview = await f.json<Overview>(server, overviewPath);
+    const detail = await f.json<TaskDetail>(server, detailPath);
+    const safeTitle = `${visible} API_TOKEN=***`;
+    expect(overview.active_tasks).toEqual([
+      expect.objectContaining({ task_id: "alpha-task", title: safeTitle }),
+    ]);
+    expect(detail.task.title).toBe(safeTitle);
+    for (const result of [overview, detail]) {
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(JSON.stringify(result)).not.toContain(privateTitle);
+    }
+    expect((await f.json<TaskDetail>(server, taskPath("bravo", "bravo-task"))).task.title).toBe(privateTitle);
+    const deniedTask = await f.exchange(server, taskPath("alpha", "bravo-task"));
+    expect(deniedTask.status).toBe(404);
+    expect(deniedTask.body).not.toContain(privateTitle);
+    expect(deniedTask.body).not.toContain(bravo.path);
+
+    for (const path of [
+      "/app.js",
+      "/api/health",
+      "/api/events",
+      "/w/demo/tasks/demo-task",
+      overviewPath,
+      detailPath,
+    ]) {
       for (const headers of [
         { host: `attacker.invalid:${port}` },
         { host: `127.0.0.1:${port === 9 ? 10 : 9}` },
@@ -41,11 +76,13 @@ test("H01 enforces the loopback authority, same origin and GET on every resource
         expect(denied.headers["content-type"]).toMatch(/^application\/json/);
         expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
         expect(denied.body).not.toMatch(/fixtureJS|Fixture Observatory|active_sse_clients|event:|data:/);
+        for (const value of responseCanaries) expect(denied.body).not.toContain(value);
       }
       for (const method of ["HEAD", "OPTIONS", "POST"]) {
         const denied = await f.exchange(server, path, { method, origin: `http://127.0.0.1:${port}` });
         expect(denied.status, `${method} ${path}`).toBe(405);
         expect(denied.headers.allow).toBe("GET");
+        for (const value of responseCanaries) expect(denied.body).not.toContain(value);
       }
     }
     const empty = f.workspace("empty", { missing: true });

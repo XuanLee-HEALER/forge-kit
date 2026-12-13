@@ -1,13 +1,25 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Ledger } from "../../src/ledger/store";
+import type { Overview, StageId, TaskDetail } from "../../ui/src/contracts";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 
 type Failure = { error: { code: string; message: string; retryable: boolean } };
 
-/** Capture every persistent table, schema object, file and ledger byte for the read-only comparison. */
+/** Include directory entries and file bytes so a new sidecar or an archive rewrite changes the snapshot. */
+function fileSnapshot(directory: string) {
+  return readdirSync(directory, { encoding: "utf8", recursive: true })
+    .sort()
+    .map((name) => {
+      const path = join(directory, name);
+      const stat = lstatSync(path);
+      return { name, mode: stat.mode, bytes: stat.isFile() ? readFileSync(path) : null };
+    });
+}
+
+/** Capture the schema, table rows (including the event chain), ledger files and instance records. */
 function ledgerSnapshot(ledger: Ledger) {
   const schema = ledger.db
     .query<{ type: string; name: string; sql: string | null }, []>(
@@ -19,12 +31,11 @@ function ledgerSnapshot(ledger: Ledger) {
     tables: schema
       .filter(({ type }) => type === "table")
       .map(({ name }) => [name, ledger.db.query(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all()]),
-    files: readdirSync(dirname(ledger.dbPath)).sort(),
-    bytes: readFileSync(ledger.dbPath),
+    files: fileSnapshot(join(ledger.workbenchRoot, ".workbench")),
   };
 }
 
-test("H02 reads snapshots with no persistent writes, migrations, background verification or workbench actions", async () => {
+test("H02 / T09 reads current and historical snapshots without writes, migrations or workbench actions", async () => {
   const f = httpFixture();
   const verify = spyOn(Ledger.prototype, "verify");
   const close = Ledger.prototype.closeDb;
@@ -71,17 +82,51 @@ test("H02 reads snapshots with no persistent writes, migrations, background veri
       depth: "targeted",
       endpoint: "local",
     });
+    const current = openTask(a.ledger!, "current-task", "Current workflow").task;
+    const historical = a.ledger!.openTask({
+      task_id: "archived-task",
+      title: "Archived legacy workflow",
+      workflow_version: "0.4",
+      depth: "targeted",
+      endpoint: "investigation",
+    }).task;
+    const { task: archived, archivePath } = a.ledger!.closeTask({ task_id: historical.task_id });
+    expect(archivePath).not.toBeNull();
+    expect(readFileSync(archivePath!, "utf8")).toContain(archived.title);
     openTask(busy.ledger!, "busy-task");
     const before = ledgerSnapshot(a.ledger!);
-    const oldBytes = readFileSync(incompat.dbPath);
+    const incompatibleFiles = fileSnapshot(dirname(incompat.dbPath));
     f.registry();
+    const registryBytes = readFileSync(f.registryPath);
     const server = f.start();
     const route = taskPath("alpha", task.task_id);
+    const overviewRoute = `${instancePath("alpha")}/overview`;
+    const ids: StageId[] = ["spec", "review", "verify", "ship"];
 
-    for (const path of [`${instancePath("alpha")}/overview`, route, `${route}/events`]) {
+    for (const path of [overviewRoute, route, `${route}/events`]) {
       const result = await f.exchange(server, path);
       expect(result.status, path).toBe(200);
       expect(result.body).toContain(task.task_id);
+    }
+    for (let read = 0; read < 3; read++) {
+      const overview = await f.json<Overview>(server, overviewRoute);
+      expect(overview.active_tasks.map(({ task_id }) => task_id).sort()).toEqual(
+        [task.task_id, current.task_id].sort(),
+      );
+      expect(overview.archived_tasks).toEqual([
+        expect.objectContaining({ task_id: archived.task_id, status: "CLOSED" }),
+      ]);
+      expect(overview.archived_tasks[0]).not.toHaveProperty("stages");
+      for (const row of overview.active_tasks) expect(row.stages.map(({ id }) => id)).toEqual(ids);
+      for (const row of [current, archived]) {
+        const detail = await f.json<TaskDetail>(server, taskPath("alpha", row.task_id));
+        expect(detail.task).toMatchObject({
+          task_id: row.task_id,
+          title: row.title,
+          status: row.status,
+        });
+        expect(detail.stages.map(({ id }) => id)).toEqual(ids);
+      }
     }
     expect(verify).toHaveBeenCalledTimes(0);
     expect(await f.json(server, `${route}/verify-chain`)).toEqual({
@@ -101,13 +146,15 @@ test("H02 reads snapshots with no persistent writes, migrations, background veri
       ["corrupt", "ledger_unavailable"],
       ["incompatible", "ledger_incompatible"],
     ]) {
-      const bad = await f.json<Failure>(server, `${instancePath(id)}/overview`, 503);
-      expect(bad.error).toMatchObject({ code, retryable: true, message: expect.stringMatching(/retry/i) });
-      expect((await f.exchange(server, `${instancePath("alpha")}/overview`)).status).toBe(200);
+      for (const path of [`${instancePath(id)}/overview`, taskPath(id, task.task_id)]) {
+        const bad = await f.json<Failure>(server, path, 503);
+        expect(bad.error).toMatchObject({ code, retryable: true, message: expect.stringMatching(/retry/i) });
+      }
+      expect((await f.exchange(server, overviewRoute)).status).toBe(200);
     }
     expect(existsSync(missing.dbPath)).toBe(false);
     expect(readFileSync(corrupt.dbPath)).toEqual(corruptBytes);
-    expect(readFileSync(incompat.dbPath)).toEqual(oldBytes);
+    expect(fileSnapshot(dirname(incompat.dbPath))).toEqual(incompatibleFiles);
 
     blocker = new Database(busy.dbPath);
     blocker.exec("BEGIN EXCLUSIVE");
@@ -119,9 +166,11 @@ test("H02 reads snapshots with no persistent writes, migrations, background veri
     });
     blocker.exec("ROLLBACK");
     expect((await f.exchange(server, `${instancePath("busy")}/overview`)).status).toBe(200);
-    expect((await f.exchange(server, `${instancePath("alpha")}/overview`)).status).toBe(200);
+    expect((await f.exchange(server, overviewRoute)).status).toBe(200);
     expect(verify.mock.calls).toEqual([[task.task_id]]);
     expect(existsSync(f.calls)).toBe(false);
+    expect(ledgerSnapshot(a.ledger!)).toEqual(before);
+    expect(readFileSync(f.registryPath)).toEqual(registryBytes);
   } finally {
     blocker?.close();
     closeProbe.mockRestore();
