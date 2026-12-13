@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-preact";
-import type { JSX } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { instanceHref, taskApi, taskHref, useResource } from "./client";
 import { BindingLine, ResourceView, stageNames, State } from "./components";
@@ -137,6 +137,29 @@ function ArtifactViews({
   );
 }
 
+/** Keep an activated Git panel across temporary detail errors and require a fresh action after invalidation. */
+function TaskChanges({
+  invalidated,
+  ready,
+  children,
+}: {
+  invalidated: boolean;
+  ready: boolean;
+  children: ComponentChildren;
+}) {
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  if (invalidated) {
+    if (!needsRefresh) setNeedsRefresh(true);
+    return null;
+  }
+  if (!needsRefresh) return children;
+  return ready ? (
+    <button class="control" type="button" onClick={() => setNeedsRefresh(false)}>
+      刷新变更
+    </button>
+  ) : null;
+}
+
 /** Own one task detail observation and mount only the active workspace's resource consumers. */
 export function TaskPage({
   instanceId,
@@ -190,6 +213,8 @@ export function TaskPage({
     target: target?.kind === "gate" ? undefined : target,
     openDig: (position: DigTarget) => activate(digTabs[position.kind], position),
   };
+  const detailFailed = request.resource.state === "failed";
+  const detailInvalidated = request.resource.state === "failed" && request.resource.invalidated === true;
   return (
     <>
       <TaskHeader
@@ -212,7 +237,12 @@ export function TaskPage({
           aria-labelledby={`task-tab-${id}`}
           hidden={tab !== id}
         >
-          {tab === id && request.resource.state !== "failed" && (
+          {tab === id && id === "changes" && (
+            <TaskChanges invalidated={detailInvalidated} ready={detail !== undefined}>
+              <ModuleStack slot="changes" live={live} props={moduleProps} />
+            </TaskChanges>
+          )}
+          {tab === id && id !== "changes" && !detailFailed && (
             <>
               {id === "artifacts" && (
                 <ArtifactViews

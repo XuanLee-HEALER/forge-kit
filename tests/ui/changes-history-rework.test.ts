@@ -68,7 +68,7 @@ test("shallow history does not authorize a single commit as a root", async () =>
   }
 }, 25_000);
 
-test("Chrome cost drawer presents all nine archived rework metrics and an unknown review round count", async () => {
+test("Chrome cost tab presents all nine archived rework metrics and an unknown review round count", async () => {
   const build = browserBuild();
   const fixture = browserFixture(build.dist);
   const cli = sandbox();
@@ -99,7 +99,7 @@ test("Chrome cost drawer presents all nine archived rework metrics and an unknow
     await fixture.start();
     const browser = await build.launch();
     try {
-      console.info(`Cost drawer browser Chrome ${browser.version()}`);
+      console.info(`Cost tab browser Chrome ${browser.version()}`);
       const page = await browser.newPage();
       page.setDefaultTimeout(5000);
       const cost = `${taskPath("alpha", archiveTask)}/cost`;
@@ -107,14 +107,14 @@ test("Chrome cost drawer presents all nine archived rework metrics and an unknow
         const counters = { ...rework, review_rounds: rounds };
         writeFixtureFile(path, JSON.stringify({ ...summary, rework: counters }));
         await page.goto(fixture.origin + taskHref("alpha", archiveTask));
-        const open = page.getByRole("button", { name: "成本与返工", exact: true });
+        const open = page.getByRole("tab", { name: "成本", exact: true });
         const request = await requestAfter(page, cost, () => open.click());
         const response = await request.response();
         expect(response?.status()).toBe(200);
         expect(await response?.json()).toMatchObject({ rework: counters });
 
-        const dialog = page.getByRole("dialog", { name: "成本与返工" });
-        const details = dialog.getByLabel("返工明细");
+        const panel = page.getByRole("tabpanel", { name: "成本", exact: true });
+        const details = panel.getByLabel("返工明细");
         await details.waitFor({ state: "visible" });
         const rows = await details
           .locator("div")

@@ -11,7 +11,10 @@ interface Failure {
 }
 
 type Ready<T> = { state: "ready"; value: T; binding: string | null; updateError?: Failure };
-export type Resource<T> = { state: "loading" } | Ready<T> | { state: "failed"; error: Failure };
+export type Resource<T> =
+  | { state: "loading" }
+  | Ready<T>
+  | { state: "failed"; error: Failure; invalidated?: true };
 
 const loading = { state: "loading" } as const;
 const snapshotLimit = 64;
@@ -109,7 +112,7 @@ export class SnapshotClient {
           this.invalidate(() => true, bindingFailure);
           this.scope?.refreshRegistry();
         } else if (mismatch === "resource") {
-          this.invalidate((key) => key === path, bindingFailure);
+          this.invalidateResource(path, bindingFailure);
         } else {
           this.remember(path, resource);
           this.publish(path, resource);
@@ -181,8 +184,15 @@ export class SnapshotClient {
     for (const path of this.requests.keys()) if (matches(path)) this.cancel(path);
     for (const path of this.snapshots.keys()) if (matches(path)) this.snapshots.delete(path);
     for (const path of this.observations.keys()) {
-      if (matches(path)) this.publish(path, { state: "failed", error });
+      if (matches(path)) this.publish(path, { state: "failed", error, invalidated: true });
     }
+  }
+
+  /** A denied or mismatched task root also withdraws the task's dependent snapshots. */
+  private invalidateResource(path: string, error: Failure): void {
+    const task = taskPath.exec(path.split("?")[0]);
+    if (task && !task[3]) this.invalidate((key) => this.inTask(key, task[1]), error);
+    else this.invalidate((key) => key === path, error);
   }
 
   private publishFailure(path: string, error: Failure): void {
@@ -207,8 +217,8 @@ export class SnapshotClient {
       this.scope?.refreshRegistry();
       return;
     }
-    if (error.status === 403 || error.status === 404) {
-      this.invalidate((key) => key === path, error);
+    if (error.status === 403 || error.status === 404 || (task && !task[3] && !error.retryable)) {
+      this.invalidateResource(path, error);
       return;
     }
     const current = this.get(path);

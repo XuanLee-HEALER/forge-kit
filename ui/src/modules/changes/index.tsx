@@ -170,7 +170,21 @@ function ChangeBrowser({
   useLayoutEffect(() => {
     if (!path && selectedPath) setPath(undefined);
   }, [path, selectedPath]);
-  if (!selected || !list.available || !files.length) return <ChangeEmpty list={list} />;
+  const missingTarget =
+    list.available && !path && initialPath && !files.some((file) => file.path === initialPath);
+  const missingNote = missingTarget && (
+    <p class="warning-note" role="status">
+      当前变更范围内没有目标文件 <code>{initialPath}</code>。
+    </p>
+  );
+  if (!selected || !list.available || !files.length) {
+    return (
+      <>
+        {missingNote}
+        <ChangeEmpty list={list} />
+      </>
+    );
+  }
   const term = search.trim().toLowerCase();
   const visible = files.filter(
     (file) =>
@@ -210,6 +224,7 @@ function ChangeBrowser({
         )}
       </aside>
       <div class="change-detail">
+        {missingNote}
         {path ? (
           <DiffPreview base={base} path={path} selection={selected} revision={patchVersion} />
         ) : (

@@ -185,9 +185,11 @@ test("B03 task-scoped snapshot.required refreshes the session tree and open tran
         Reflect.set(globalThis, "EventSource", FixtureEventSource);
       });
       await page.goto(fixture.origin + taskHref("alpha"));
-      await page.locator(".session-card").getByText(mainSession, { exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "会话检查" });
-      await dialog.getByText("Main transcript fixture", { exact: true }).waitFor();
+      await page.getByRole("tab", { name: "会话", exact: true }).click();
+      const panel = page.getByRole("tabpanel", { name: "会话", exact: true });
+      const tree = panel.locator(".session-card");
+      await tree.getByText(mainSession, { exact: true }).click();
+      await panel.getByText("Main transcript fixture", { exact: true }).waitFor();
       const marker = "Refreshed on task snapshot fixture";
       const newChild = "snapshot-child-fixture";
       const day = dirname(fixture.child);
@@ -209,8 +211,8 @@ test("B03 task-scoped snapshot.required refreshes the session tree and open tran
       const before = traffic.paths.length;
       await signalSnapshot(primaryTask);
       const refreshed = await Promise.allSettled([
-        page.locator(".session-card").getByText(newChild, { exact: true }).waitFor(),
-        dialog.getByText(marker, { exact: true }).waitFor(),
+        tree.getByText(newChild, { exact: true }).waitFor(),
+        panel.getByText(marker, { exact: true }).waitFor(),
       ]);
       const paths = traffic.paths.slice(before).map(({ pathname }) => pathname);
       expect({
