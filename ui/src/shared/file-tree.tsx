@@ -183,7 +183,7 @@ function FileTreeRoots<Scope extends string>({
   };
 
   return (
-    <nav ref={nav} aria-label={label}>
+    <nav ref={nav} aria-label={label} tabIndex={0}>
       <ul class="file-tree">
         {roots
           .filter(({ scope }) => filter === "all" || filter === scope)

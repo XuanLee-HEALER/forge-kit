@@ -47,7 +47,7 @@ function TaskHeader({
         {detail && <State state={detail.readiness.state} />}
       </div>
       {bindings && (
-        <div class="task-attachments" aria-label="当前仓库版本">
+        <div class="task-attachments" role="region" aria-label="当前仓库版本" tabIndex={0}>
           {bindings.length === 0 && <span class="muted">没有可核对的仓库挂载。</span>}
           {bindings.map((entry, index) => (
             <BindingLine

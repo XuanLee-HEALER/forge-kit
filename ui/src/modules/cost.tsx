@@ -150,7 +150,7 @@ function CostBuckets({
   return (
     <Section title={title}>
       {rows.length ? (
-        <div class="table-scroll">
+        <div class="table-scroll" role="region" aria-label={title} tabIndex={0}>
           <table class="table data-table cost-table" aria-label={title}>
             <thead>
               <tr>

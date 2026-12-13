@@ -40,7 +40,7 @@ export function SessionsWorkspace({
         const active = value.sessions.find((session) => session.session_id === selectedId);
         return (
           <div class="session-workspace">
-            <div class="session-sidebar">
+            <div class="session-sidebar" role="region" aria-label="会话树" tabIndex={0}>
               <AgentSessionTree
                 value={value}
                 selectedId={selectedId}

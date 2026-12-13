@@ -54,7 +54,7 @@ function renderNode(node: RootContent, key: number, links: ReadonlyMap<string, s
       return <code key={key}>{node.value}</code>;
     case "code":
       return (
-        <pre key={key}>
+        <pre key={key} tabIndex={0} role="region" aria-label="代码块">
           <code>{node.value}</code>
         </pre>
       );
@@ -77,7 +77,7 @@ function renderNode(node: RootContent, key: number, links: ReadonlyMap<string, s
       const [header, ...rows] = node.children;
       if (!header) return null;
       return (
-        <div key={key} class="markdown-table-scroll">
+        <div key={key} class="markdown-table-scroll" tabIndex={0} role="region" aria-label="Markdown 表格">
           <table>
             <thead>
               <tr>

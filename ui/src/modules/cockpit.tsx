@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, FolderGit2, Search } from "lucide-preact";
+import { ArrowUpRight, Bell, Search } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { taskHref } from "../client";
 import { Empty, GoIcon, Section, StageRail, State, taskStatus, timestamp } from "../components";
@@ -71,34 +71,39 @@ export function ActiveTasksGrid({ instanceId, overview }: ModuleProps) {
             <li key={task.task_id}>
               <article class="task-card">
                 <div class="task-card-heading">
-                  <FolderGit2 size={20} aria-hidden="true" />
                   <div>
                     <div class="task-id mono">{task.task_id}</div>
                     <h3>
                       <a href={taskHref(instanceId, task.task_id)}>{task.title}</a>
                     </h3>
                   </div>
-                  <State state={task.status} />
+                  <div class="task-card-actions">
+                    <State state={task.status} />
+                    <a
+                      class="icon-control"
+                      href={taskHref(instanceId, task.task_id)}
+                      aria-label={`查看任务 ${task.title}`}
+                    >
+                      <GoIcon />
+                    </a>
+                  </div>
                 </div>
                 <StageRail stages={task.stages} />
                 <footer>
-                  <span class={task.gap_count > 0 ? "gap-count" : "muted"}>{task.gap_count} 项缺口</span>
-                  <span>
-                    终点 <code>{task.endpoint}</code>
-                  </span>
-                  <span>
-                    验证深度 <code>{task.verification_depth}</code>
-                  </span>
-                  <span>
-                    最后活动 <time>{timestamp(task.updated_at)}</time>
-                  </span>
-                  <a
-                    class="icon-control"
-                    href={taskHref(instanceId, task.task_id)}
-                    aria-label={`查看任务 ${task.title}`}
-                  >
-                    <GoIcon />
-                  </a>
+                  <div class="task-card-meta mono" tabIndex={0} role="region" aria-label="任务摘要">
+                    <span class={task.gap_count > 0 ? "gap-count" : "muted"}>{task.gap_count} 项缺口</span>
+                    <span>
+                      终点 <code>{task.endpoint}</code>
+                    </span>
+                    <span>
+                      <span class="meta-label-detail">验证深度 </span>
+                      <code>{task.verification_depth}</code>
+                    </span>
+                    <span>
+                      <span class="meta-label-detail">最后活动 </span>
+                      <time title={task.updated_at}>{timestamp(task.updated_at)}</time>
+                    </span>
+                  </div>
                 </footer>
               </article>
             </li>
@@ -121,33 +126,38 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
       (!status || task.status === status) && `${task.task_id} ${task.title}`.toLowerCase().includes(needle),
   );
   return (
-    <Section title="归档任务" label={<span class="count">{archived_tasks.length}</span>}>
-      <div class="filters">
-        <label class="control search">
-          <Search size={16} aria-hidden="true" />
-          <input
-            type="search"
-            placeholder="搜索任务 ID 或标题"
-            aria-label="搜索归档任务"
-            value={query}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-          />
-        </label>
-        <select
-          class="control"
-          aria-label="归档状态"
-          value={status}
-          onChange={(event) => setStatus(event.currentTarget.value as TaskStatus | "")}
-        >
-          <option value="">全部状态</option>
-          <option value="CLOSED">{taskStatus.CLOSED}</option>
-          <option value="CANCELLED">{taskStatus.CANCELLED}</option>
-        </select>
-      </div>
+    <Section
+      title="归档任务"
+      label={<span class="count">{archived_tasks.length}</span>}
+      actions={
+        <div class="filters archive-filters">
+          <label class="control search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="搜索任务 ID 或标题"
+              aria-label="搜索归档任务"
+              value={query}
+              onInput={(event) => setQuery(event.currentTarget.value)}
+            />
+          </label>
+          <select
+            class="control"
+            aria-label="归档状态"
+            value={status}
+            onChange={(event) => setStatus(event.currentTarget.value as TaskStatus | "")}
+          >
+            <option value="">全部状态</option>
+            <option value="CLOSED">{taskStatus.CLOSED}</option>
+            <option value="CANCELLED">{taskStatus.CANCELLED}</option>
+          </select>
+        </div>
+      }
+    >
       {rows.length === 0 ? (
         <Empty>{archived_tasks.length === 0 ? "当前没有保留的归档任务。" : "没有符合筛选条件的任务。"}</Empty>
       ) : (
-        <div class="table-scroll">
+        <div class="table-scroll" role="region" aria-label="归档任务表格" tabIndex={0}>
           <table class="table data-table">
             <thead>
               <tr>

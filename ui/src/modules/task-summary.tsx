@@ -193,7 +193,7 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
 function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
   if (evidence.length === 0) return <p class="muted">没有回执记录。</p>;
   return (
-    <div class="table-scroll">
+    <div class="table-scroll" role="region" aria-label="门禁回执" tabIndex={0}>
       <table class="table data-table evidence-table">
         <caption>回执记录</caption>
         <thead>

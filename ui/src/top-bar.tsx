@@ -49,7 +49,7 @@ function Health({ root, request }: { root: string; request: OverviewRequest }) {
         )}
         <ChevronDown size={14} aria-hidden="true" />
       </summary>
-      <div class="health-details">
+      <div class="health-details" role="region" aria-label="Doctor" tabIndex={0}>
         <p class="instance-path mono">{root}</p>
         <ResourceView {...request}>
           {({ doctor }) => (
@@ -163,7 +163,7 @@ export function TopBar({
                 <i />
                 {instance.online === true ? "在线" : instance.online === false ? "离线" : "状态未知"}
               </span>
-              <span class="mono">
+              <span class="mono" title={instance.kit_version ? `Kit ${instance.kit_version}` : undefined}>
                 {instance.kit_version ? `Kit ${instance.kit_version}` : "Kit 版本未知"}
               </span>
             </div>

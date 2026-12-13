@@ -121,10 +121,12 @@ function ResourceFailure({ message, retry }: { message: string; retry?: () => vo
 export function Section({
   title,
   label,
+  actions,
   children,
 }: {
   title: string;
   label?: ComponentChildren;
+  actions?: ComponentChildren;
   children: ComponentChildren;
 }) {
   return (
@@ -132,6 +134,7 @@ export function Section({
       <header class="section-heading">
         <h2>{title}</h2>
         {label}
+        {actions}
       </header>
       {children}
     </section>

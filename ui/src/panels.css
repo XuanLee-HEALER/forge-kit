@@ -1,70 +1,122 @@
 .session-workspace,
-.file-browser .file-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-  gap: .85rem;
-  align-items: start;
-}
-
-.session-sidebar,
-.session-detail,
-.file-browser,
-.event-browser,
-.git-viewer {
-  min-width: 0;
-}
-
-.session-sidebar,
-.file-browser .file-columns nav {
-  max-height: 65dvh;
-  overflow: auto;
-}
-
-.session-sidebar {
-  border-radius: 13px;
-}
-
-.session-inspector,
 .file-browser,
 .event-browser,
 .git-viewer {
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 8px;
   background: var(--paper);
-  padding: clamp(.75rem, 2vw, 1.2rem);
+  min-width: 0;
+}
+
+.file-browser,
+.event-browser,
+.git-viewer {
+  padding: clamp(.75rem, 1.5vw, 1.15rem);
+}
+
+.session-workspace,
+.file-columns,
+.change-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+  align-items: start;
+}
+
+.file-columns {
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+}
+
+.session-sidebar,
+.file-columns nav,
+.change-sidebar {
+  min-width: 0;
+  border-inline-end: 1px solid var(--line);
+  align-self: stretch;
+}
+
+.session-sidebar,
+.file-columns nav,
+.change-sidebar nav {
+  max-height: 65dvh;
+  overflow: auto;
+}
+
+.session-sidebar,
+.session-detail {
+  padding: clamp(.75rem, 1.5vw, 1.15rem);
+}
+
+.session-sidebar > .surface {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.session-detail,
+.file-preview,
+.change-detail {
+  min-width: 0;
+}
+
+.file-columns nav {
+  padding: .3rem .6rem .3rem .3rem;
+}
+
+.change-sidebar {
+  padding-inline-end: .75rem;
+}
+
+.change-sidebar nav {
+  padding: .3rem;
+}
+
+.file-preview,
+.change-detail {
+  padding-inline-start: .75rem;
 }
 
 .session-card[aria-pressed="true"] {
-  border-color: var(--teal);
-  background: var(--teal-soft);
+  border-inline-start-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .transcript-session-select code,
-.change-repo > .mono,
-.event-browser .empty,
-.file-browser .empty {
+.change-repo > .mono {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .git-viewer .change-totals {
-  margin: .25rem 0 .65rem;
-}
-
-.diff-preview .diff-scroll {
-  max-height: 68dvh;
+  margin: .25rem 0 .55rem;
 }
 
 @media (max-width: 760px) {
   .session-workspace,
-  .file-browser .file-columns,
-  .git-viewer .change-browser {
+  .file-columns,
+  .change-browser {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .session-sidebar,
-  .file-browser .file-columns nav,
-  .git-viewer .change-sidebar nav {
+  .file-columns nav,
+  .change-sidebar {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .session-sidebar,
+  .file-columns nav,
+  .change-sidebar nav {
     max-height: 12rem;
+  }
+
+  .change-sidebar {
+    padding-inline-end: 0;
+  }
+
+  .file-preview,
+  .change-detail {
+    padding-inline-start: 0;
+    padding-block-start: .65rem;
   }
 }
