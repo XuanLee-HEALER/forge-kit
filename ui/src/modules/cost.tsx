@@ -35,6 +35,8 @@ const usageDetails = {
 } as const;
 
 const reworkNames: Record<keyof Rework, string> = {
+  review_records: "评审记录数",
+  review_rounds: "评审轮数",
   review_blocked: "评审受阻",
   review_incomplete: "评审未完成",
   verify_failures: "验证失败",
@@ -141,7 +143,7 @@ function CostBuckets({
   total,
 }: {
   title: string;
-  buckets?: Record<string, CostUsage> | null;
+  buckets?: Record<string, CostUsage | null> | null;
   total?: number | null;
 }) {
   const rows = Object.entries(buckets ?? {});
@@ -164,12 +166,12 @@ function CostBuckets({
               {rows.map(([name, row]) => (
                 <tr key={name}>
                   <th scope="row">{name || "未知"}</th>
-                  <td>{formatCount(row.total_tokens)}</td>
-                  <td>{formatCount(row.input_tokens)}</td>
-                  <td>{formatCount(row.cached_input_tokens)}</td>
-                  <td>{formatCount(row.output_tokens)}</td>
+                  <td>{formatCount(row?.total_tokens)}</td>
+                  <td>{formatCount(row?.input_tokens)}</td>
+                  <td>{formatCount(row?.cached_input_tokens)}</td>
+                  <td>{formatCount(row?.output_tokens)}</td>
                   <td>
-                    <Share count={row.total_tokens} total={total} />
+                    <Share count={row?.total_tokens ?? null} total={total} />
                   </td>
                 </tr>
               ))}
@@ -197,12 +199,15 @@ function CostBreakdown({ report }: { report: CostReport }) {
 function ReworkDetails({ rework }: { rework: Rework }) {
   return (
     <dl class="cost-usage" aria-label="返工明细">
-      {Object.entries(reworkNames).map(([key, label]) => (
-        <div key={key}>
-          <dt>{label}</dt>
-          <dd class="mono">{formatCount(rework[key as keyof Rework])}</dd>
-        </div>
-      ))}
+      {Object.entries(reworkNames).map(
+        ([key, label]) =>
+          Object.hasOwn(rework, key) && (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd class="mono">{formatCount(rework[key as keyof Rework])}</dd>
+            </div>
+          ),
+      )}
     </dl>
   );
 }

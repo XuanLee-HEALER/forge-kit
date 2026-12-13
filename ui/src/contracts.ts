@@ -303,6 +303,8 @@ export interface CostUsage {
 }
 
 export interface Rework {
+  review_records?: number;
+  review_rounds?: number | null;
   review_blocked: number;
   review_incomplete: number;
   verify_failures: number;
@@ -324,9 +326,9 @@ export interface CostReport {
     unknown_creation_time: number;
     no_rollout_summaries: number;
   };
-  by_role?: Record<string, CostUsage> | null;
-  by_stage?: Record<string, CostUsage> | null;
-  by_model?: Record<string, CostUsage> | null;
+  by_role?: Record<string, CostUsage | null> | null;
+  by_stage?: Record<string, CostUsage | null> | null;
+  by_model?: Record<string, CostUsage | null> | null;
   since_at: string | null;
   warnings: string[];
 }

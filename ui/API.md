@@ -67,6 +67,8 @@ curl -fsSG "$task/diff" --data-urlencode repo=. --data-urlencode mode=range --da
 
 每次读取均检查任务归属。无权访问的仓、提交或文件返回 400 或 404。检出或对象在本地不可用时检查 available 和 warnings，恢复后手动刷新。不要将读取失败解释为没有改动。
 
+浅仓的提交目录为空，warnings 会说明提交历史不可用。单提交清单和补丁返回 `available: false`。固定树和绑定工作区仍可在所需输入可验证时比较。
+
 ## 成本与返工
 
 实例导航中的成本与返工页面可直接打开或刷新 `/w/:instanceId/cost`。下列示例沿用 demo 实例和任务。
@@ -78,7 +80,7 @@ curl -fsS "$task/cost"
 
 - `GET /api/instances/{id}/cost` 按任务创建时间筛选，days 默认 30，支持 CLI 日期范围内的正整数或 all。页面提供 7、30、90 天和全部。每一天按 24 小时计算，all 的 since_at 为 null。无效窗口返回 400。
 - 结果与同一截止时点的 `forge ledger cost --json` 共用汇总和估价。除 days 回显外，UI 从同一去重结果补充 by_model。usage、average_usage、average_usage_denominators、by_role、by_stage、role_shares、stage_shares、rework_top、estimated_cost、coverage、since_at 和 warnings 保留 CLI 口径。点击返工排行进入 `/w/:instanceId/tasks/:taskId`。
-- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一口径。单任务报告提供用量、角色、阶段、模型和 rework 分项。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
+- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一口径。单任务报告提供用量、角色、阶段、模型和 rework 分项，其中 review_records 和 review_rounds 分别为评审记录数和轮数。review_rounds 为 null 时表示轮数未知。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
 - 以 coverage.readable_summaries 和 matched_tasks 判断覆盖。未归档的已知任务计入 missing_summaries，损坏摘要计入 damaged_summaries。用量缺失、无法去重或缺价时查看 warnings，estimated_cost 为 null 时不能按零美元展示。比例缺少有效分母时不画占比条。
 
 ## 会话与转录

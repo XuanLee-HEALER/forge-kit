@@ -27,6 +27,7 @@ type Selection = {
 const emptyTotals = { files: 0, added: 0, deleted: 0 };
 const patchCache = new PatchCache<PatchBody>();
 const cannotBind = "No verified checkout is on the attached branch.";
+const shallowHistory = "Commit history is unavailable in the shallow Git repository.";
 
 function describe(error: unknown, fallback: string) {
   return error instanceof GitReadUnavailable ? error.message : fallback;
@@ -64,11 +65,15 @@ function verifyTreeLink(git: ChangeGit, oid: string, path: string) {
     for (let parent = posix.dirname(current); parent !== "."; parent = posix.dirname(parent))
       ancestors.push(parent);
     const tree = git.objects({ kind: "tree", oid, paths: ancestors });
-    const links = tree.split("\0").filter((record) => record.startsWith("120000 blob "));
-    if (!links.length) return;
-    const [link] = links;
+    const link = tree
+      .split("\0")
+      .find(
+        (record) =>
+          record.startsWith("120000 blob ") && ancestors.includes(record.slice(record.indexOf("\t") + 1)),
+      );
+    if (!link) return;
     const match = /^120000 blob ([a-f0-9]{40}(?:[a-f0-9]{24})?)\t([\s\S]+)$/.exec(link);
-    if (!match || !ancestors.includes(match[2]) || visited.has(current) || visited.size >= 16)
+    if (!match || visited.has(current) || visited.size >= 16)
       throw notFound("The changed path could not be verified.");
     visited.add(current);
     const target = git.objects({ kind: "blob", oid: match[1] });
@@ -196,10 +201,13 @@ export function gitChanges(ledger: LedgerReader, taskId: string, params: URLSear
       selected.base_sha = base;
       selected.head_sha = head;
 
-      const commits =
-        mode === "commit" || !diff
-          ? commitsFromGit(git.objects({ kind: "history", base, head }), length)
-          : [];
+      let commits: ReturnType<typeof commitsFromGit> = [];
+      if (mode === "commit" || !diff) {
+        if (git.hasShallowHistory()) {
+          if (mode === "commit") throw new GitReadUnavailable(shallowHistory);
+          warnings.push(shallowHistory);
+        } else commits = commitsFromGit(git.objects({ kind: "history", base, head }), length);
+      }
       const revision: { head: string; base: string | null } = { head, base };
       let checkout = git.directory;
       if (mode === "commit") {

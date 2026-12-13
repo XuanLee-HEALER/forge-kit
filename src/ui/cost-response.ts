@@ -1,6 +1,7 @@
 import { costReport, costWindow } from "../audit/cost";
 import { tokenFields } from "../audit/usage";
 import { invalidRequest } from "./http-error";
+import { requireOnlineRoot } from "./ledger-reader";
 import { redactUiText, redactUiValue } from "./response-redaction";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -76,6 +77,7 @@ function redactReport(report: ReturnType<typeof costReport>): Record<string, unk
 /** Project the shared CLI report using the instance UI's default date window and D1 model totals. */
 export function instanceCost(root: string, selected: string | null) {
   const window = selected === "all" ? null : uiCostWindow(selected ?? "30");
+  requireOnlineRoot(root);
   const report = costReport(root, undefined, window?.since, { includeModelBuckets: true });
   return { ...redactReport(report), days: window?.days ?? "all" };
 }

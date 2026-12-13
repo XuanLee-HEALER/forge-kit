@@ -221,6 +221,8 @@ class GitRead {
         const { argv, env } = offlineGitInvocation(dir, args);
         isolateEnvironment(env);
         Object.assign(env, options.env);
+        const repo = this.repositories.get(dir);
+        if (repo) env.GIT_DIR = repo.privateDir;
         argv.splice(argv.length - args.length, 0, "--no-optional-locks", ...(options.config ?? []));
         if (!options.maxBuffer) return runProcess(argv, { env, timeoutMs: 3000 });
         let output: string | undefined;
@@ -267,7 +269,9 @@ class GitRead {
       )
         unavailable("The requested Git operation is outside the read policy.");
       // Syntax-only check-ref-format also serves multi-repo workbench roots with no Git checkout.
-      if (command !== "check-ref-format" || dir !== this.root || this.primary.has(dir)) this.repo(dir);
+      // An explicit Git directory prevents discovery of a parent repository if metadata is incomplete.
+      if (command !== "check-ref-format" || dir !== this.root || this.primary.has(dir))
+        invocation.env.GIT_DIR = this.repo(dir).privateDir;
       else invocation.argv[2] = "/";
       if (command === "ls-files" && operands.includes("--recurse-submodules")) this.validateSubmodules(dir);
       if (command === "rev-parse" || command === "show-ref") {
@@ -519,6 +523,14 @@ export class ChangeGit {
     }
     this.store = root;
     return root;
+  }
+
+  /** A shallow boundary can hide parents and invalidate commit range membership. */
+  hasShallowHistory(): boolean {
+    const result = this.scope.inspect(this.directory, ["rev-parse", "--is-shallow-repository"]);
+    if (result.code || result.termination || !["true\n", "false\n"].includes(result.stdout))
+      return unavailable("The attached Git history boundary could not be verified.");
+    return result.stdout === "true\n";
   }
 
   /** Read only the object or exact path requested by one of the fixed comparison operations. */

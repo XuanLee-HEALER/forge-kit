@@ -90,8 +90,8 @@ function sidecar(path: string): BigIntStats | null {
   }
 }
 
-/** Identify the directory and main file before SQLite opens them, and reject unsafe SQLite sidecars. */
-function checkLedger(root: string) {
+/** Refuse a missing or redirected registered root using the instance's standard error contract. */
+export function requireOnlineRoot(root: string): void {
   const online = rootOnline(root);
   if (online === false)
     throw new UiError(503, "instance_offline", "The instance root is missing. Restore it and retry.", true);
@@ -102,7 +102,11 @@ function checkLedger(root: string) {
       "The instance root cannot be verified. Check it locally and retry.",
       true,
     );
+}
 
+/** Identify the directory and main file before SQLite opens them, and reject unsafe SQLite sidecars. */
+function checkLedger(root: string) {
+  requireOnlineRoot(root);
   try {
     const directory = join(root, ".workbench", "ledger");
     const workbench = checkDirectory(join(root, ".workbench"));
