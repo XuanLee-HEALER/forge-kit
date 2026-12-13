@@ -69,6 +69,22 @@ function readEvidence(ledger: LedgerReader, taskId: string) {
       FROM events WHERE task_id <> ?1 AND event_type = 'EVIDENCE_CAPTURED'
         AND CASE WHEN json_valid(payload_json)
                  THEN json_extract(payload_json, '$.kind') = 'review' ELSE 0 END
+      UNION
+      SELECT task_id, approved_session_id FROM runbooks WHERE task_id <> ?1
+      UNION
+      SELECT task_id, approved_session_id FROM fast_track_envelopes WHERE task_id <> ?1
+      UNION
+      SELECT i.task_id, b.approved_session_id
+      FROM release_items i JOIN releases USING (release_id) JOIN runbooks b USING (runbook_id)
+      WHERE i.task_id <> ?1
+      UNION
+      SELECT f.task_id, b.approved_session_id
+      FROM fast_track_envelopes f JOIN runbooks b ON b.runbook_id = f.redeemed_runbook_id
+      WHERE f.task_id <> ?1
+      UNION
+      SELECT f.task_id, b.approved_session_id
+      FROM fast_track_envelopes f JOIN exact_ship_envelopes USING (envelope_id)
+      JOIN runbooks b USING (runbook_id) WHERE f.task_id <> ?1
     )
     SELECT task_id, session_id, created_at, closed_at
     FROM anchors JOIN tasks USING (task_id) WHERE session_id IS NOT NULL

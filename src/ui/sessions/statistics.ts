@@ -34,21 +34,36 @@ export type SessionNode = {
 
 type Note = (warning: string) => void;
 type SessionStats = Omit<SessionNode, "session_id" | "parent_session_id" | "role">;
-type Observation = { record: RolloutRecord; encrypted: boolean };
+type Observation = { record: RolloutRecord; encrypted: boolean; digest?: string };
+type Range = { first: string; last: string };
+type Milestone = { fact: Observation; line: number; bytes: number };
+type Overflow = {
+  milestones: Milestone[];
+  cost: number;
+  activity: Range | null;
+  lifecycle: Range | null;
+  lifecycleGap: number;
+  tools: Range | null;
+  encrypted: Range | null;
+  forgottenOrdinal: number;
+};
 type Cursor = {
   file: BoundSessionFile;
   lines: LineState;
   facts: Observation[];
   cost: number;
   incomplete: boolean;
-  full: boolean;
+  overflow: Overflow | null;
 };
 const stateBudget = 256 * 1024;
+const milestoneBudget = 32 * 1024;
+const accountingBudget = stateBudget - milestoneBudget;
 const filesBudget = 64;
 const cache = new Map<string, Cursor>();
 const cacheBudget = 16 * 1024 * 1024;
 let retainedBytes = 0;
-const cursorBytes = ({ cost, lines }: Cursor) => 512 + cost + (lines.pending?.byteLength ?? 0);
+const cursorBytes = ({ cost, lines, overflow }: Cursor) =>
+  512 + cost + (overflow?.cost ?? 0) + (lines.pending?.byteLength ?? 0);
 const starts = new Set(["task_started", "turn_started"]);
 const finishes = new Set(["task_complete", "task_completed", "turn_completed", "turn_aborted"]);
 const tools = new Set(["function_call", "custom_tool_call", "item_tool_call", "tool_call"]);
@@ -172,7 +187,7 @@ function observation(text: string): Observation | null {
         kind === "thread_settings_applied" ||
         starts.has(kind ?? "") ||
         finishes.has(kind ?? "")));
-  const tool = tools.has(type) || (type === "response_item" && tools.has(kind ?? ""));
+  const tool = toolRecord(type, kind ?? "");
   if (!accounting && !tool) return null;
   const payload: Record<string, unknown> = {};
   for (const key of textKeys) {
@@ -197,13 +212,74 @@ function observation(text: string): Observation | null {
   return { encrypted: false, record: { type, ts, ordinal, payload } };
 }
 
-function statsKey(file: BoundSessionFile) {
-  return file.path;
+/** Evict all retained state for a path whose snapshot or session metadata changed. */
+export function invalidateStatistics(path: string): void {
+  const cursor = cache.get(path);
+  if (cursor) retainedBytes -= cursorBytes(cursor);
+  cache.delete(path);
+}
+
+function includeTime(range: Range | null, ts: string): Range {
+  if (!range) return { first: ts, last: ts };
+  if (ts < range.first) return { first: ts, last: range.last };
+  if (ts > range.last) return { first: range.first, last: ts };
+  return range;
+}
+
+function overlapsScope(scope: SessionScope, range: Range | null): boolean {
+  if (!range) return false;
+  const start = Math.max(scope.start, Date.parse(range.first));
+  const end = Math.min(scope.end, Date.parse(range.last));
+  return start <= end && !scope.excluded.some((window) => window.start <= start && window.end >= end);
+}
+
+function toolRecord(type: string, kind: string) {
+  return tools.has(type) || (type === "response_item" && tools.has(kind));
+}
+
+function discardMilestone(overflow: Overflow, { fact: { record }, line }: Milestone) {
+  if (record.ordinal !== null)
+    overflow.forgottenOrdinal = Math.max(overflow.forgottenOrdinal, record.ordinal);
+  if (record.ts) overflow.lifecycle = includeTime(overflow.lifecycle, record.ts);
+  overflow.lifecycleGap = Math.max(overflow.lifecycleGap, line);
+}
+
+/** After losing accounting evidence, retain a bounded tail of independently checked lifecycle facts. */
+function retainMilestone(overflow: Overflow, fact: Observation, line: number) {
+  const { ts, type, payload, ordinal } = fact.record;
+  const kind = string(payload.type) ?? "";
+  if (type === "event_msg" && (starts.has(kind) || finishes.has(kind)) && ts) {
+    if (ordinal !== null && ordinal <= overflow.forgottenOrdinal) {
+      discardMilestone(overflow, { fact, line, bytes: 0 });
+      return;
+    }
+    const record = {
+      type,
+      ts,
+      ordinal,
+      payload: { type: kind, turn_id: turnId(payload), completed_at: timestamp(payload.completed_at) },
+    };
+    const digest = ordinal === null ? undefined : sha256Hex(JSON.stringify(fact.record));
+    const bytes = 512 + 2 * Buffer.byteLength(JSON.stringify(record));
+    while (overflow.cost + bytes > milestoneBudget) {
+      const oldest = overflow.milestones.shift()!;
+      overflow.cost -= oldest.bytes;
+      discardMilestone(overflow, oldest);
+    }
+    overflow.milestones.push({ fact: { record, encrypted: false, digest }, line, bytes });
+    overflow.cost += bytes;
+    return;
+  }
+  if (ordinal !== null) overflow.forgottenOrdinal = Math.max(overflow.forgottenOrdinal, ordinal);
+  if (!ts) return;
+  overflow.activity = includeTime(overflow.activity, ts);
+  if (fact.encrypted) overflow.encrypted = includeTime(overflow.encrypted, ts);
+  if (toolRecord(type, kind)) overflow.tools = includeTime(overflow.tools, ts);
 }
 
 /** Extend existing state only after a stable read. A shorter or rewritten file starts a new state. */
 function update(file: BoundSessionFile): Cursor {
-  const key = statsKey(file);
+  const key = file.path;
   const previous = cache.get(key);
   const same =
     previous &&
@@ -227,7 +303,7 @@ function update(file: BoundSessionFile): Cursor {
   const added: Observation[] = [];
   let cost = base?.cost ?? 0;
   let incomplete = base?.incomplete ?? false;
-  let full = base?.full ?? false;
+  let overflow = base?.overflow ? { ...base.overflow, milestones: base.overflow.milestones.slice() } : null;
   const offset = base?.lines.offset ?? 0;
   const lines = withSessionFile(file, (fd, size) =>
     scanSessionLines(
@@ -235,8 +311,7 @@ function update(file: BoundSessionFile): Cursor {
       offset,
       size,
       base?.lines.line ?? 1,
-      ({ text }) => {
-        if (full) return;
+      ({ text, line }) => {
         if (text === null) {
           incomplete = true;
           return;
@@ -250,13 +325,25 @@ function update(file: BoundSessionFile): Cursor {
           return;
         }
         if (!fact) return;
-        const bytes = 416 + 2 * Buffer.byteLength(JSON.stringify(fact));
-        if (cost + bytes > stateBudget) {
-          full = true;
-          return;
+        if (!overflow) {
+          const bytes = 416 + 2 * Buffer.byteLength(JSON.stringify(fact));
+          if (cost + bytes <= accountingBudget) {
+            added.push(fact);
+            cost += bytes;
+            return;
+          }
+          overflow = {
+            milestones: [],
+            cost: 0,
+            activity: null,
+            lifecycle: null,
+            lifecycleGap: 0,
+            tools: null,
+            encrypted: null,
+            forgottenOrdinal: -1,
+          };
         }
-        added.push(fact);
-        cost += bytes;
+        retainMilestone(overflow, fact, line);
       },
       base?.lines,
     ),
@@ -264,18 +351,16 @@ function update(file: BoundSessionFile): Cursor {
   const cursor = {
     file,
     lines,
-    facts: full ? [] : (base?.facts ?? []).concat(added),
-    cost: full ? 0 : cost,
+    facts: added.length ? (base?.facts ?? []).concat(added) : (base?.facts ?? []),
+    cost,
     incomplete,
-    full,
+    overflow,
   };
-  if (previous) retainedBytes -= cursorBytes(previous);
-  cache.delete(key);
+  invalidateStatistics(key);
   const needed = cursorBytes(cursor);
   while (cache.size >= filesBudget || retainedBytes + needed > cacheBudget) {
     const oldest = cache.keys().next().value!;
-    retainedBytes -= cursorBytes(cache.get(oldest)!);
-    cache.delete(oldest);
+    invalidateStatistics(oldest);
   }
   cache.set(key, cursor);
   retainedBytes += needed;
@@ -300,10 +385,8 @@ export function sessionStats(
     return { stats: unknownStats(false), activity: null };
   }
 
-  if (cursor.full) {
-    note("Session statistics reached their reading limit.");
-    return { stats, activity: null };
-  }
+  const { overflow } = cursor;
+  if (overflow) note("Session statistics reached their reading limit.");
   if (cursor.incomplete) note("Some session records could not be read safely; statistics may be incomplete.");
   const records: RolloutRecord[] = [];
   const ordinalRecords = new Map<number, string>();
@@ -311,35 +394,38 @@ export function sessionStats(
   const calls = new Set<string>();
   const models = new Set<string>();
   const efforts = new Set<string>();
-  let incomplete = cursor.incomplete;
+  let incomplete = cursor.incomplete || overflow !== null;
   let callsIncomplete = false;
   let activity: string | null = null;
   let lastEnd: string | null = null;
   let first: string | null = scopeAllows(scope, started) ? started : null;
   let encrypted = 0;
-  let completed = 0;
   let implicit = 0;
   let currentTurn: string | null = null;
   let phase: SessionStatus = "unknown";
-  for (const { record, encrypted: cipher } of cursor.facts) {
+  const lostLifecycle = overlapsScope(scope, overflow?.lifecycle ?? null);
+  const observeTime = (ts: string) => {
+    if (!activity || ts > activity) activity = ts;
+    if (!first || ts < first) first = ts;
+  };
+  const project = ({ record, encrypted: cipher, digest }: Observation, trackLifecycle: boolean) => {
     const { ts, type, payload, ordinal } = record;
     if (ordinal !== null) {
-      const digest = sha256Hex(JSON.stringify(record));
+      digest ??= sha256Hex(JSON.stringify(record));
       const prior = ordinalRecords.get(ordinal);
       if (prior) {
         if (prior !== digest) incomplete = true;
-        continue;
+        return;
       }
       ordinalRecords.set(ordinal, digest);
     }
     const inside = scopeAllows(scope, ts);
-    if (!cipher) records.push(record);
-    if (!inside || !ts) continue;
-    if (!activity || ts > activity) activity = ts;
-    if (!first || ts < first) first = ts;
+    if (!overflow && !cipher) records.push(record);
+    if (!inside || !ts) return;
+    observeTime(ts);
     if (cipher) {
       encrypted++;
-      continue;
+      return;
     }
     const kind = string(payload.type) ?? "";
     if (
@@ -355,7 +441,7 @@ export function sessionStats(
       if (model) models.add(model);
       if (effort) efforts.add(effort);
     }
-    if (type === "event_msg" && (starts.has(kind) || finishes.has(kind))) {
+    if (trackLifecycle && type === "event_msg" && (starts.has(kind) || finishes.has(kind))) {
       const turn = turnId(payload);
       if (starts.has(kind)) {
         const key =
@@ -377,16 +463,32 @@ export function sessionStats(
           phase = kind === "turn_aborted" ? "aborted" : "completed";
           const ended = timestamp(payload.completed_at) ?? ts;
           lastEnd = scopeAllows(scope, ended) ? ended : null;
-          completed++;
         }
       }
     }
-    if (tools.has(type) || (type === "response_item" && tools.has(kind))) {
+    if (toolRecord(type, kind)) {
       const key =
         string(payload.call_id) ?? string(payload.id) ?? (ordinal !== null ? "ordinal:" + ordinal : null);
       if (key) calls.add(key);
       else callsIncomplete = true;
     }
+  };
+  for (const fact of cursor.facts) project(fact, true);
+  if (overflow) {
+    if (overflow.activity && scopeAllows(scope, overflow.activity.first))
+      observeTime(overflow.activity.first);
+    if (overflow.activity && scopeAllows(scope, overflow.activity.last)) observeTime(overflow.activity.last);
+    if (overflow.lifecycle && scopeAllows(scope, overflow.lifecycle.first))
+      observeTime(overflow.lifecycle.first);
+    if (overflow.lifecycle && scopeAllows(scope, overflow.lifecycle.last))
+      observeTime(overflow.lifecycle.last);
+    if (lostLifecycle) {
+      phase = "unknown";
+      currentTurn = null;
+      lastEnd = null;
+    }
+    for (const { fact, line } of overflow.milestones)
+      project(fact, !lostLifecycle || line > overflow.lifecycleGap);
   }
 
   const used = rolloutUsage(records, id, role, (warning) => {
@@ -411,11 +513,13 @@ export function sessionStats(
   stats.effort = displayField([...efforts].join(", "));
   stats.status = phase;
   stats.started_at = first;
-  stats.ended_at = completed ? lastEnd : null;
+  stats.ended_at = lastEnd;
   stats.duration_ms = first && lastEnd ? safeCount(Date.parse(lastEnd) - Date.parse(first)) : null;
-  stats.turns = cursor.incomplete ? null : observedTurns.size;
-  stats.tool_calls = callsIncomplete || cursor.incomplete ? null : calls.size;
-  stats.encrypted_count = cursor.incomplete ? null : encrypted;
+  stats.turns = cursor.incomplete || lostLifecycle ? null : observedTurns.size;
+  stats.tool_calls =
+    callsIncomplete || cursor.incomplete || overlapsScope(scope, overflow?.tools ?? null) ? null : calls.size;
+  stats.encrypted_count =
+    cursor.incomplete || overlapsScope(scope, overflow?.encrypted ?? null) ? null : encrypted;
   if (!incomplete) stats.usage = sessionUsage(sumUsage(usable.map((increment) => increment.usage)));
   return { stats, activity };
 }

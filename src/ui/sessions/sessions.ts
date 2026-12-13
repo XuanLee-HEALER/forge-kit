@@ -2,8 +2,14 @@ import { timestamp } from "../../audit/rollout-record";
 import { notFound, UiError } from "../http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
-import { discoverSessions, revalidateCapture, type Capture, type Discovery } from "./discovery";
-import { authorizeSessions } from "./graph";
+import {
+  discoverArchivedSession,
+  discoverSessions,
+  revalidateCapture,
+  sameCapture,
+  type Discovery,
+} from "./discovery";
+import { authorizeSessions, preferredCapture } from "./graph";
 import {
   makeScope,
   publicSessionId,
@@ -175,7 +181,6 @@ export function inspectSessions(
     evidence,
     evidence.captured,
     note,
-    undefined,
     refresh && previous?.discovery ? { path: refresh, previous: previous.discovery } : undefined,
     arm,
   );
@@ -250,12 +255,77 @@ export function listSessions(instance: Instance, taskId: string): SessionsRespon
   return inspectSessions(instance, taskId).response;
 }
 
-function sameMetadata(old: Capture, fresh: Capture) {
-  return (
-    old.file.dev === fresh.file.dev &&
-    old.file.ino === fresh.file.ino &&
-    JSON.stringify(old.meta) === JSON.stringify(fresh.meta)
+/** Build terminal authorization from the summary, the selected rollout, and current ledger competition. */
+function openArchivedSession(
+  instance: Instance,
+  taskId: string,
+  sessionId: string,
+  evidence: SessionEvidence,
+  asOf: number,
+  { note, values }: ReturnType<typeof diagnostics>,
+): AuthorizedSession {
+  const { summary } = readSessionSummary(instance.root, taskId, sessionId);
+  if (!summary?.sessions.length) throw notFound();
+  const captures = discoverArchivedSession(sessionId, note);
+  if (!captures.length) throw unavailable();
+  if (captures.length > 1) note("Multiple rollout files describe the same session.");
+  const choice = preferredCapture(captures);
+  const exact = new Set([sessionId]);
+  const related = new Set([sessionId]);
+  let child = false;
+  for (const { meta } of captures) {
+    if (meta.alias) exact.add(meta.alias);
+    if (publicSessionId(meta.parent)) related.add(meta.parent);
+    child ||= Boolean(meta.parent || meta.subagent);
+  }
+  if (
+    child &&
+    evidence.peers.some(({ session_id }) => exact.has(session_id)) &&
+    !evidence.anchors.some((id) => exact.has(id))
+  )
+    throw notFound();
+
+  const archived = evidence.peers.length ? readSessionSummary(instance.root, taskId).summary : null;
+  const nodes = new Map(archived?.sessions.map((node) => [node.session_id as string, node]));
+  nodes.set(sessionId, summary.sessions[0]);
+
+  // The current header supplies only the first edge. Follow further links solely from the summary.
+  const parentOf = (id: string) => {
+    const parent = nodes.get(id)?.parent_session_id;
+    return publicSessionId(parent) ? parent : undefined;
+  };
+  for (const id of related) {
+    const parent = parentOf(id);
+    if (parent) related.add(parent);
+  }
+  const relatedPeer = (id: string) => {
+    const visited = new Set<string>();
+    for (let ref: string | undefined = id; ref && !visited.has(ref); ref = parentOf(ref)) {
+      if (exact.has(ref) || related.has(ref)) return true;
+      visited.add(ref);
+    }
+    // Legacy nodes may omit the parent field. A competing anchor in that same archive
+    // cannot be placed in a separate component with that evidence alone.
+    return (
+      nodes.has(id) && [...visited].some((ref) => !Object.hasOwn(nodes.get(ref) ?? {}, "parent_session_id"))
+    );
+  };
+  const historicalPeers = new Set(summary.overlaps);
+  const known = new Set(evidence.peers.map(({ task_id }) => task_id));
+  const peers = evidence.peers.filter(
+    ({ task_id, session_id }) => historicalPeers.has(task_id) || relatedPeer(session_id),
   );
+  if (summary.limited || [...historicalPeers].some((id) => !known.has(id)))
+    peers.push({ ...evidence.task, session_id: sessionId });
+  const scope = makeScope(evidence, asOf, peers, [
+    sessionId,
+    [...exact].sort(),
+    [...related].sort(),
+    choice.headerDigest,
+    true,
+  ]);
+  if (scope.excluded.length) note("Records in overlapping task windows cannot be attributed.");
+  return { file: choice.file, scope, warnings: values() };
 }
 
 /** Recheck task membership, matching metadata and the immutable read binding for one transcript. */
@@ -268,49 +338,26 @@ export function openSession(
   if (!publicSessionId(sessionId)) throw notFound();
   const evidence = sessionEvidence(instance, taskId);
   const captured = asOf ?? evidence.captured;
-  const archived = terminalTask(evidence.task);
-  const { note, values } = diagnostics();
-  const summary = archived ? readSessionSummary(instance.root, taskId, sessionId).summary : null;
-  if (archived && !summary?.sessions.length) throw notFound();
-  const { captures, limited } = discoverSessions(evidence, captured, note, archived ? sessionId : undefined);
+  const diagnosticsForRead = diagnostics();
+  if (terminalTask(evidence.task))
+    return openArchivedSession(instance, taskId, sessionId, evidence, captured, diagnosticsForRead);
+  const { note, values } = diagnosticsForRead;
+  const { captures, limited } = discoverSessions(evidence, captured, note);
   if (limited) throw notFound();
-  let graph = authorizeSessions(captures, evidence, captured, note);
+  const graph = authorizeSessions(captures, evidence, captured, note);
   if (graph.canonical(sessionId) !== sessionId) throw notFound();
   let member = graph.members.get(sessionId);
-  let choice = member?.capture ?? (archived ? captures.find(({ meta }) => meta.id === sessionId) : undefined);
-  if (!choice) {
-    if (archived || graph.direct.has(sessionId)) throw unavailable();
+  if (!member) {
+    if (graph.direct.has(sessionId)) throw unavailable();
     throw notFound();
   }
+  const choice = member.capture;
   const verified = revalidateCapture(choice, note);
   if (!verified) throw unavailable();
-  if (!sameMetadata(choice, verified)) {
+  if (!sameCapture(choice, verified)) {
     const current = captures.map((capture) => (capture === choice ? verified : capture));
-    graph = authorizeSessions(current, evidence, captured, note);
-    member = graph.members.get(sessionId);
-    choice = member?.capture ?? (archived && verified.meta.id === sessionId ? verified : undefined);
-    if (!choice || choice !== verified) throw notFound();
+    member = authorizeSessions(current, evidence, captured, note).members.get(sessionId);
+    if (member?.capture !== verified) throw notFound();
   }
-  const exactPeers = evidence.peers.filter((peer) => graph.canonical(peer.session_id) === sessionId);
-  if (
-    !member &&
-    exactPeers.length &&
-    (verified.meta.parent || verified.meta.subagent) &&
-    !graph.direct.has(sessionId)
-  )
-    throw notFound();
-  const historicalPeers = new Set(summary?.overlaps ?? []);
-  const known = new Set(evidence.peers.map(({ task_id }) => task_id));
-  const uncertain = summary && (summary.limited || [...historicalPeers].some((id) => !known.has(id)));
-  const peers = [
-    ...(member?.peers ?? exactPeers),
-    ...evidence.peers.filter(({ task_id }) => historicalPeers.has(task_id)),
-  ];
-  if (uncertain) peers.push({ ...evidence.task, session_id: sessionId });
-  const scope =
-    archived || !member
-      ? makeScope(evidence, captured, peers, [sessionId, member?.parent ?? verified.meta.parent, archived])
-      : member.scope;
-  if (scope.excluded.length) note("Records in overlapping task windows cannot be attributed.");
-  return { file: verified.file, scope, warnings: values() };
+  return { file: verified.file, scope: member.scope, warnings: values() };
 }

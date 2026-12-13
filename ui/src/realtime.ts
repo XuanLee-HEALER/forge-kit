@@ -120,6 +120,7 @@ export function useLive(
       const scope = requestedTask === undefined ? current.general : current.broadcast;
       return Math.max(
         scope["snapshot.required"] ?? 0,
+        focused?.["snapshot.required"] ?? 0,
         ...watched.map((topic) => Math.max(scope[topic] ?? 0, focused?.[topic] ?? 0)),
       );
     },

@@ -3,6 +3,7 @@ import { basename, extname, join } from "node:path";
 import { isPathWithin } from "../../shared/fs-safe";
 import type { Notice } from "../ledger-watcher";
 import type { Instance } from "../registry";
+import { onCaptureInvalidated } from "./discovery";
 import { physicalDirectories, sessionDirectories } from "./session-file";
 import { inspectSessions, type SessionActivity, type SessionInspection } from "./sessions";
 
@@ -24,6 +25,7 @@ export function watchSessions(
   let delivered = new Map<string, SessionActivity>();
   let roots: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopCaptureInvalidation: (() => void) | undefined;
   let closed = false;
 
   function drop(path: string) {
@@ -36,6 +38,8 @@ export function watchSessions(
     timer = undefined;
     changed.clear();
     for (const path of watched.keys()) drop(path);
+    stopCaptureInvalidation?.();
+    stopCaptureInvalidation = undefined;
     snapshot = undefined;
     delivered.clear();
   }
@@ -138,6 +142,11 @@ export function watchSessions(
   function save(next: SessionInspection) {
     const previous = snapshot;
     snapshot = next;
+    stopCaptureInvalidation ??= onCaptureInvalidated((path) => {
+      if (!snapshot?.discovery?.captures.some(({ file }) => file.path === path) || !current()) return;
+      invalidate();
+      queue(path);
+    });
     const desired = new Set(next.watchDirectories);
     for (const path of watched.keys()) if (!desired.has(path)) drop(path);
     const latest = new Map(next.activities.map((activity) => [activity.session_id, activity]));

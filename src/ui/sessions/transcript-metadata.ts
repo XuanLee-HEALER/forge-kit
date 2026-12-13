@@ -13,6 +13,11 @@ const metadata = new Set(["type", "timestamp", "ts", "ordinal", "role"]);
 const primitive = /^(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?)$/;
 const limit = 256;
 
+/** Match the encrypted type family counted by session statistics. */
+export function encryptedTranscriptType(value: unknown): boolean {
+  return typeof value === "string" && /^encrypted(?:_|$)/i.test(value);
+}
+
 /**
  * Recover only bounded metadata from a large line. Validate the whole structure so
  * a timestamp or type before a large payload cannot be overridden later on the line.
@@ -77,8 +82,7 @@ export function oversizedMetadata(fd: number, row: SessionLine): RolloutObject |
       frame.phase = "colon";
       return;
     }
-    if (frame.key === "type" && typeof parsed === "string" && parsed.toLowerCase() === "encrypted")
-      encrypted = true;
+    if (frame.key === "type" && encryptedTranscriptType(parsed)) encrypted = true;
     if (frame.target && frame.key !== null && metadata.has(frame.key)) frame.target[frame.key] = parsed;
   }
 

@@ -1,6 +1,7 @@
 import { opendirSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { isPathWithin } from "../../shared/fs-safe";
+import { sha256Hex } from "../../shared/hash";
 import { sessionMeta, type SessionFile } from "../../audit/rollout-files";
 import { object, timestamp } from "../../audit/rollout-record";
 import { publicSessionId, type SessionEvidence, taskWindow } from "./scope";
@@ -13,46 +14,82 @@ import {
   sessionDirectories,
   withSessionFile,
 } from "./session-file";
+import { invalidateStatistics } from "./statistics";
 
 type Note = (warning: string) => void;
-export type Capture = { file: BoundSessionFile; meta: SessionFile & { id: string } };
-type CacheEntry = Capture & { metadataEnd: number };
+export type Capture = { file: BoundSessionFile; meta: SessionFile & { id: string }; headerDigest: string };
 export type Discovery = { captures: Capture[]; directories: string[]; limited: boolean };
-const headers = new Map<string, CacheEntry>();
+const headers = new Map<string, Capture>();
+const invalidationListeners = new Set<(path: string) => void>();
 const fileLimit = 64;
 const directoryLimit = 256;
 const day = 24 * 60 * 60 * 1000;
 const maxMetadata = 1024;
 
+/** Reconcile observers when another request proves that a previously bound file changed. */
+export function onCaptureInvalidated(listener: (path: string) => void) {
+  invalidationListeners.add(listener);
+  return () => invalidationListeners.delete(listener);
+}
+
+function forgetCapture(path: string) {
+  headers.delete(path);
+  invalidateStatistics(path);
+  for (const listener of invalidationListeners) listener(path);
+}
+
+function sameFile(a: BoundSessionFile, b: BoundSessionFile) {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.chain.length === b.chain.length &&
+    a.chain.every((dir, index) => dir.dev === b.chain[index].dev && dir.ino === b.chain[index].ino)
+  );
+}
+
+/** Compare the physical file and attested header while allowing append-only growth. */
+export function sameCapture(prior: Capture, next: Capture) {
+  return (
+    sameFile(prior.file, next.file) &&
+    next.file.size >= prior.file.size &&
+    prior.headerDigest === next.headerDigest
+  );
+}
+
+function rememberCapture(capture: Capture) {
+  const path = capture.file.path;
+  headers.delete(path);
+  if (headers.size >= fileLimit) headers.delete(headers.keys().next().value!);
+  headers.set(path, capture);
+}
+
 /** Read and attest only the initial capture header, never using names as evidence. */
-function capture(root: string, path: string, note: Note, fresh: boolean): Capture | null {
+function capture(root: string, path: string, note: Note, fresh = false, fallback?: Capture): Capture | null {
+  const prior = headers.get(path) ?? fallback;
   try {
     const file = bindSessionFile(root, path);
-    if (!file) return null;
-    const prior = headers.get(path);
-    const chainMatches =
-      prior?.file.chain.length === file.chain.length &&
-      prior.file.chain.every(
-        (dir, index) => dir.dev === file.chain[index].dev && dir.ino === file.chain[index].ino,
-      );
+    if (!file) {
+      if (prior) forgetCapture(path);
+      return null;
+    }
+    const replaced = prior && (!sameFile(prior.file, file) || file.size < prior.file.size);
+    if (replaced) forgetCapture(path);
     if (
       prior &&
-      chainMatches &&
-      file.dev === prior.file.dev &&
-      file.ino === prior.file.ino &&
+      !replaced &&
       (file.size > prior.file.size ||
         (file.size === prior.file.size &&
           file.mtime === prior.file.mtime &&
           file.ctime === prior.file.ctime)) &&
       !fresh
     ) {
-      headers.delete(path);
-      headers.set(path, { ...prior, file });
-      return { file, meta: prior.meta };
+      const updated = { ...prior, file };
+      rememberCapture(updated);
+      return updated;
     }
-    let found: CacheEntry | null = null;
+    let found: Capture | null = null;
     withSessionFile(file, (fd, size) =>
-      scanSessionLines(fd, 0, Math.min(size, lineBudget + 1), 1, ({ text, end, line }) => {
+      scanSessionLines(fd, 0, Math.min(size, lineBudget + 1), 1, ({ text, line }) => {
         if (line > 128) return false;
         if (text === null || !text.trim()) return;
         let raw: Record<string, unknown>;
@@ -82,7 +119,7 @@ function capture(root: string, path: string, note: Note, fresh: boolean): Captur
           const alias = typeof payload.session_id === "string" ? payload.session_id : null;
           found = {
             file,
-            metadataEnd: end,
+            headerDigest: sha256Hex(text),
             meta: {
               ...parsed,
               id: parsed.id,
@@ -96,11 +133,8 @@ function capture(root: string, path: string, note: Note, fresh: boolean): Captur
         return false;
       }),
     );
-    if (found && !fresh) {
-      headers.delete(path);
-      if (headers.size >= fileLimit) headers.delete(headers.keys().next().value!);
-      headers.set(path, found);
-    }
+    if (prior && !replaced && (!found || !sameCapture(prior, found))) forgetCapture(path);
+    if (found) rememberCapture(found);
     return found;
   } catch {
     note("A session file or directory could not be safely read.");
@@ -143,7 +177,6 @@ export function discoverSessions(
   evidence: SessionEvidence,
   asOf: number,
   note: Note,
-  requested?: string,
   refresh?: { path: string; previous: Discovery },
   arm?: (directories: string[]) => void,
 ): Discovery {
@@ -151,7 +184,7 @@ export function discoverSessions(
   const { start, end } = taskWindow(evidence.task, asOf);
   const captures = new Map<string, Capture>();
   const directories = new Set<string>();
-  const names = requested ? [requested] : evidence.anchors;
+  const names = evidence.anchors;
   const dates = anchorDates(names);
   const inWindow = (root: string, path: string) =>
     path === root ||
@@ -169,10 +202,10 @@ export function discoverSessions(
       limited = true;
       return;
     }
-    const result = capture(root, path, note, false);
+    const result = capture(root, path, note);
     if (result) captures.set(path, result);
   };
-  function walk(root: string, initial: string, older: boolean, namedOnly: boolean) {
+  function walk(root: string, initial: string, older: boolean) {
     const pending = [initial];
     while (pending.length) {
       const path = pending.pop()!;
@@ -188,12 +221,7 @@ export function discoverSessions(
             if (item.isDirectory()) pending.push(child);
             else if (item.isSymbolicLink() && related)
               note("A session file or directory could not be safely read.");
-            else if (
-              item.isFile() &&
-              extname(item.name) === ".jsonl" &&
-              (!namedOnly || names.some((id) => basename(child).includes(id)))
-            )
-              addFile(root, child);
+            else if (item.isFile() && extname(item.name) === ".jsonl") addFile(root, child);
           }
         } finally {
           dir.closeSync();
@@ -222,16 +250,16 @@ export function discoverSessions(
     for (const root of roots) {
       if (isPathWithin(path, root)) {
         watchParent(root);
-        walk(root, root, false, false);
+        walk(root, root, false);
       } else if (isPathWithin(root, path)) {
         if (extname(path) === ".jsonl") addFile(root, path);
-        else walk(root, path, previous.directories.includes(path), false);
+        else walk(root, path, previous.directories.includes(path));
       }
     }
   } else {
     for (const root of roots) {
       watchParent(root);
-      walk(root, root, false, Boolean(requested));
+      walk(root, root, false);
     }
     const observed = new Set([...captures.values()].map(({ meta }) => meta.id));
     const missing =
@@ -240,7 +268,7 @@ export function discoverSessions(
         ({ meta }) => meta.parent && publicSessionId(meta.parent) && !observed.has(meta.parent),
       );
     if (missing) {
-      for (const root of roots) walk(root, root, true, false);
+      for (const root of roots) walk(root, root, true);
     }
   }
 
@@ -250,8 +278,46 @@ export function discoverSessions(
   return { captures: [...captures.values()], directories: [...directories].sort(), limited };
 }
 
+/** Locate only exact bare, rollout, or timestamp-prefixed Codex names and verify the requested ID. */
+export function discoverArchivedSession(id: string, note: Note): Capture[] {
+  const matches: Capture[] = [];
+  const requested = `${id}.jsonl`;
+  let candidates = 0;
+  for (const root of new Set(sessionDirectories())) {
+    const pending = [root];
+    while (pending.length) {
+      const path = pending.pop()!;
+      try {
+        if (!physicalDirectories(path)) continue;
+        const dir = opendirSync(path);
+        try {
+          for (let item = dir.readSync(); item; item = dir.readSync()) {
+            const child = join(path, item.name);
+            if (item.isDirectory()) pending.push(child);
+            else if (item.isFile()) {
+              const name = item.name.replace(/^rollout-(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-)?/, "");
+              if (item.name !== requested && name !== requested) continue;
+              if (++candidates > candidateLimit) {
+                note("The session discovery limit was reached.");
+                return [];
+              }
+              const found = capture(root, child, note, true);
+              if (found?.meta.id === id) matches.push(found);
+            }
+          }
+        } finally {
+          dir.closeSync();
+        }
+      } catch {
+        note("A session file or directory could not be safely read.");
+      }
+    }
+  }
+  return matches;
+}
+
 /** Revalidate the chosen file's exact metadata rather than reopening all other candidates. */
 export function revalidateCapture(chosen: Capture, note: Note): Capture | null {
-  const root = sessionDirectories().find((directory) => chosen.file.path.startsWith(directory + "/"));
-  return root ? capture(root, chosen.file.path, note, true) : null;
+  const root = sessionDirectories().find((directory) => isPathWithin(directory, chosen.file.path));
+  return root ? capture(root, chosen.file.path, note, true, chosen) : null;
 }

@@ -1,6 +1,8 @@
 import { object, string, timestamp, type RolloutObject } from "../../audit/rollout-record";
+import { redactArguments } from "../../shared/redact";
 import { redactUiText, redactUiValue } from "../response-redaction";
 import type { SessionLine } from "./session-file";
+import { encryptedTranscriptType } from "./transcript-metadata";
 
 const fieldLimit = 8 * 1024;
 const itemLimit = 24 * 1024;
@@ -33,6 +35,7 @@ const metadataTypes = new Set([
   "token_count",
   "token_usage_record",
   "encrypted",
+  "encrypted_content",
   "user_message",
   "agent_message",
 ]);
@@ -82,6 +85,16 @@ function normalizedKey(key: string): string {
   return key.replaceAll("-", "_").toLowerCase();
 }
 
+/** Decode complete nested JSON strings without interpreting ordinary transcript text as JSON. */
+function embeddedJson(value: string): unknown {
+  if (!/^\s*["\[{]/.test(value)) return;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Scan the bounded parsed record before redaction. Nothing from an encrypted record is projected. */
 function inspection(root: unknown) {
   let encrypted = false;
@@ -93,21 +106,15 @@ function inspection(root: unknown) {
     if (typeof value === "string") {
       // Embedded labels in non-JSON tool text cannot carry a visible ciphertext value.
       if (/encrypted[-_]content["']?\s*[:=]/i.test(value)) encrypted = true;
-      // Some tool exporters serialize structured arguments/output as JSON strings.
-      if (/^\s*[\[{]/.test(value)) {
-        try {
-          pending.push({ value: JSON.parse(value), depth: depth + 1 });
-        } catch {
-          // Plain text can begin with a bracket.
-        }
-      }
+      const decoded = embeddedJson(value);
+      if (decoded !== undefined) pending.push({ value: decoded, depth: depth + 1 });
     } else if (Array.isArray(value)) {
       for (const item of value) pending.push({ value: item, depth: depth + 1 });
     } else if (value !== null && typeof value === "object") {
       for (const [key, content] of Object.entries(value)) {
         if (
           normalizedKey(key) === "encrypted_content" ||
-          (key === "type" && typeof content === "string" && normalizedKey(content) === "encrypted")
+          (key === "type" && encryptedTranscriptType(content))
         ) {
           encrypted = true;
         } else {
@@ -174,7 +181,12 @@ export function decodeTranscriptLine(row: SessionLine, oversized?: RolloutObject
   return {
     line: row.line,
     ts: timestamp(raw.timestamp ?? raw.ts ?? payload.timestamp),
-    type: truncated && !metadataTypes.has(type) ? "record_truncated" : type,
+    type:
+      encrypted && encryptedTranscriptType(type) && !metadataTypes.has(type)
+        ? "encrypted"
+        : truncated && !metadataTypes.has(type)
+          ? "record_truncated"
+          : type,
     subtype,
     payload: encrypted || truncated ? null : raw.payload,
     ordinal:
@@ -270,8 +282,34 @@ function limitFields(value: unknown, truncated: () => void): unknown {
   );
 }
 
+/** Mask split credentials while preserving array structure and unchanged serialized fields. */
+function maskArgumentArrays(value: unknown): unknown {
+  if (typeof value === "string") {
+    const parsed = embeddedJson(value);
+    if (parsed === undefined) return value;
+    const safe = maskArgumentArrays(parsed);
+    return safe === parsed ? value : JSON.stringify(safe);
+  }
+  if (Array.isArray(value)) {
+    // Keep non-string entries in place so a malformed vector cannot expose a following value.
+    const masked = value.some((entry) => typeof entry === "string" && entry.startsWith("--"))
+      ? redactArguments(value.map((entry) => (typeof entry === "string" ? entry : "")))
+      : undefined;
+    const safe = value.map((entry, index) => (masked?.[index] === "***" ? "***" : maskArgumentArrays(entry)));
+    return safe.some((entry, index) => entry !== value[index]) ? safe : value;
+  }
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value);
+  const safe = entries.map(([key, entry]) => [key, maskArgumentArrays(entry)] as const);
+  return safe.some(([, entry], index) => entry !== entries[index][1]) ? Object.fromEntries(safe) : value;
+}
+
+function redactTranscriptValue(value: unknown): unknown {
+  return redactUiValue(maskArgumentArrays(value));
+}
+
 function toolField(value: unknown, truncated: () => void) {
-  const safe = limitFields(redactUiValue(value), truncated);
+  const safe = limitFields(redactTranscriptValue(value), truncated);
   if (safe === undefined || jsonBytes(safe) <= fieldLimit) return safe;
   truncated();
   return clip(JSON.stringify(safe), fieldLimit);
@@ -292,7 +330,7 @@ export function rawItem(record: TranscriptRecord): RawItem {
       ? encryptedText
       : record.truncated
         ? truncatedText
-        : limitFields(redactUiValue(record.payload ?? null), () => {
+        : limitFields(redactTranscriptValue(record.payload ?? null), () => {
             itemTruncated = true;
           }),
     truncated: record.truncated,
@@ -323,7 +361,7 @@ export function structuredItem(
   const truncate = () => {
     item.truncated = true;
   };
-  const text = (value: string) => limitFields(redactUiText(value), truncate) as string;
+  const text = (value: string) => limitFields(redactTranscriptValue(value), truncate) as string;
   const payload = object(record.payload);
   if (record.encrypted) item.text = encryptedText;
   else if (record.truncated) item.text = truncatedText;

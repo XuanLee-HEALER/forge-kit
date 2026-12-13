@@ -13,13 +13,23 @@ type Member = {
   role: string;
   scope: SessionScope;
   authorization: string;
-  peers: SessionEvidence["peers"];
 };
 type Graph = {
   members: Map<string, Member>;
   canonical: (ref: string) => string | null;
   direct: Set<string>;
 };
+
+/** Prefer the current capture, then the most complete copy, with a stable tie break. */
+export function preferredCapture(group: Capture[]): Capture {
+  return group.sort(
+    (a, b) =>
+      Number(a.file.path.includes("/archived_sessions/")) -
+        Number(b.file.path.includes("/archived_sessions/")) ||
+      b.file.size - a.file.size ||
+      a.file.path.localeCompare(b.file.path),
+  )[0];
+}
 
 /** Resolve complete IDs before aliases and suppress relationships that cannot be established uniquely. */
 export function authorizeSessions(
@@ -164,14 +174,7 @@ export function authorizeSessions(
   for (const id of [...selected].sort()) {
     const group = groups.get(id)!;
     if (group.length > 1) note("Multiple rollout files describe the same session.");
-    group.sort(
-      (a, b) =>
-        Number(a.file.path.includes("/archived_sessions/")) -
-          Number(b.file.path.includes("/archived_sessions/")) ||
-        b.file.size - a.file.size ||
-        a.file.path.localeCompare(b.file.path),
-    );
-    const capture = group[0];
+    const capture = preferredCapture(group);
     const roleChoices = new Set<string>();
     for (const { meta } of group)
       for (const value of meta.roles) {
@@ -203,9 +206,11 @@ export function authorizeSessions(
         capture.file.path,
         String(capture.file.dev),
         String(capture.file.ino),
+        capture.file.chain.map(({ dev, ino }) => [String(dev), String(ino)]),
         evidence.task.created_at,
         evidence.task.closed_at,
         capture.meta.started,
+        capture.headerDigest,
         peers.map((peer) => [peer.task_id, peer.session_id, peer.created_at, peer.closed_at]),
       ]),
     );
@@ -216,7 +221,6 @@ export function authorizeSessions(
       role: role ?? (child && !life.has(id) ? "other" : "main"),
       scope,
       authorization,
-      peers,
     });
   }
   return { members, canonical, direct };
