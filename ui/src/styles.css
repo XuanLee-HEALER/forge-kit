@@ -233,7 +233,7 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
 .gate-binding-header > .binding { max-width: 100%; }
 .gate-binding p, .spec-gate p { margin: .32rem 0; }
 .gap-list, .plain-list { list-style: disc; padding-left: 1.25rem; font-size: .875rem; margin: .3rem 0; }
-.gate-content > .gap-list, .gate-extras > details > .gap-list, .gate-binding-header ~ .gap-list { overflow-wrap: anywhere; }
+.gap-list { overflow-wrap: anywhere; }
 .gap-list li, .plain-list li { margin: .26rem 0; }
 .spec-gate summary, .gate-extras summary { color: var(--accent); padding: .38rem 0; font-weight: 650; }
 .spec-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
