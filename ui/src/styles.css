@@ -404,6 +404,7 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
   .header-navigation, .header-controls { gap: .18rem; }
   .instance-picker { min-width: 2.25rem; }
   .instance-meta .mono { max-width: 2.8rem; }
+  .instance-version-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .instance-meta > .state { padding-inline: .05rem; }
   .instance-meta > .state i, .health summary > .state i { display: none; }
   .health summary { padding: 0 .14rem; }

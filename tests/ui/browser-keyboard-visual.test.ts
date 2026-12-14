@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { installM3Data, sameFile } from "./browser-changes-cost-fixture";
 import { requestAfter } from "./browser-fixture";
@@ -27,10 +28,12 @@ import {
   type Theme,
   tolerance,
 } from "./browser-visual-measure";
+import { writeFixtureFile } from "./http-fixture";
 
 const withPage = keyboardBrowser();
 const refreshName = "刷新变更";
 const hint = "1–5 切标签 · / 聚焦搜索 · Esc 关闭";
+const kitVersion = "0.11.7";
 
 type Box = Awaited<ReturnType<typeof boxes>>[number];
 const centerY = (box: Box) => box.y + box.height / 2;
@@ -77,6 +80,16 @@ async function checkGeometry(page: Page, width: number, evidence: Evidence) {
     expect(banner.height).toBeLessThanOrEqual(56);
   } else {
     expect(spread).toBeGreaterThan(20);
+  }
+  if (width === 375) {
+    const version = bar.locator(".instance-meta .mono");
+    await shown(version);
+    expect(await version.innerText()).toContain(kitVersion);
+    const { contentWidth, availableWidth } = await version.evaluate((node) => ({
+      contentWidth: node.scrollWidth,
+      availableWidth: node.clientWidth,
+    }));
+    expect(contentWidth).toBeLessThanOrEqual(availableWidth);
   }
 
   const scope = page.locator(".change-scope");
@@ -230,6 +243,12 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
       await withPage(
         async (page, fixture) => {
           nameCatalog(fixture);
+          if (width === 375) {
+            writeFixtureFile(
+              join(fixture.alpha.path, ".workbench/kit-lock.json"),
+              JSON.stringify({ kit_version: kitVersion, managed_files: {} }),
+            );
+          }
           await installM3Data(page, fixture.origin);
           await page.goto(fixture.origin + taskPath + "?tab=changes");
           await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
