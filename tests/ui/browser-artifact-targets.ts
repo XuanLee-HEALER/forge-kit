@@ -103,10 +103,20 @@ async function eventRequest(
   action: () => Promise<void>,
   query?: (q: URLSearchParams) => boolean,
 ) {
-  const request = await requestAfter(page, taskPath("alpha", primaryTask) + "/events", action, query);
-  const response = (await request.response())!;
-  expect(response.status()).toBe(200);
-  return (await response.json()) as EventPage;
+  const path = taskPath("alpha", primaryTask) + "/events";
+  // Refreshes can cancel an event fetch after headers arrive. Read the first completed match.
+  const pending = page
+    .waitForEvent("requestfinished", (request) => {
+      const url = new URL(request.url());
+      return url.pathname === path && (query?.(url.searchParams) ?? true);
+    })
+    .then(async (request) => {
+      const response = (await request.response())!;
+      expect(response.status()).toBe(200);
+      return (await response.json()) as EventPage;
+    });
+  const [events] = await Promise.all([pending, action()]);
+  return events;
 }
 
 export async function checkEventTargets(
