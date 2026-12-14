@@ -58,7 +58,7 @@ export function closedReviewSources(
       closeSeq,
     );
   const refs: ReviewReference[] = [];
-  const issues = new Map<number, ReviewReceipt>();
+  const issues = new Map<number, ReviewReceipt & { entry_hash: string }>();
   const ancestor = reviewAncestry(dir);
   const base = reviewBaseline(dir, child.base_sha);
   for (const ev of rows) {
@@ -72,7 +72,7 @@ export function closedReviewSources(
     )
       continue;
     if (receipt.status !== "pass") {
-      issues.set(ev.seq, receipt);
+      issues.set(ev.seq, { ...receipt, entry_hash: ev.entry_hash });
       continue;
     }
     refs.push({
@@ -91,8 +91,21 @@ export function closedReviewSources(
         ancestor(issue.head, receipt.head) &&
         (ancestor(receipt.base, issue.base) ||
           (issue.status === "blocked" && ancestor(issue.head, receipt.base)))
-      )
+      ) {
+        // Match native readiness: an explicit incremental repair also closes the reviewed prefix.
+        // An incomplete review or a waiver never supplies independent coverage here.
+        if (issue.status === "blocked" && ancestor(issue.head, receipt.base))
+          refs.push({
+            seq,
+            entry_hash: issue.entry_hash,
+            role: issue.role,
+            base: issue.base,
+            head: issue.head,
+            report_sha256: issue.report_sha256,
+            resolved_by: { seq: ev.seq, entry_hash: ev.entry_hash },
+          });
         issues.delete(seq);
+      }
     }
   }
   // A role whose later review remains unresolved has not passed its affected scope.
@@ -111,12 +124,22 @@ export function readAbsorbedReviewSources(ledger: LedgerReader, binding: BoundAb
   return proof.review_sources.filter((ref) => {
     const ev = referencedEvent(ledger, child.task_id, ref);
     const receipt = ev && sourceReceipt(ev, child, close, close_seq);
+    if (
+      !receipt ||
+      receipt.role !== ref.role ||
+      receipt.base !== ref.base ||
+      receipt.head !== ref.head ||
+      receipt.report_sha256 !== ref.report_sha256
+    )
+      return false;
+    if (!ref.resolved_by) return receipt.status === "pass";
+    if (receipt.status !== "blocked" || ref.resolved_by.seq <= ref.seq) return false;
+    const resolution = referencedEvent(ledger, child.task_id, ref.resolved_by);
+    const pass = resolution && sourceReceipt(resolution, child, close, close_seq);
     return (
-      receipt?.status === "pass" &&
-      receipt.role === ref.role &&
-      receipt.base === ref.base &&
-      receipt.head === ref.head &&
-      receipt.report_sha256 === ref.report_sha256
+      pass?.status === "pass" &&
+      pass.role === ref.role &&
+      [...pass.summary.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi)].some((match) => Number(match[1]) === ref.seq)
     );
   });
 }

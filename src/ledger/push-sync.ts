@@ -59,7 +59,8 @@ function verifyRemoteHead(dir: string, branch: string, head: string, requestedRe
   if (!ref.startsWith("refs/")) ref = "refs/heads/" + ref;
   if (!isFullPushRef(dir, ref)) throw new Error("Invalid remote ref");
   let tip = remoteOid(dir, ref);
-  if (!tip && requestedRef === undefined) {
+  const defaultTarget = !tip && requestedRef === undefined;
+  if (defaultTarget) {
     ref = defaultRef(dir);
     tip = remoteOid(dir, ref);
   }
@@ -75,7 +76,7 @@ function verifyRemoteHead(dir: string, branch: string, head: string, requestedRe
       throw new Error("Git cannot prove whether origin ref " + ref + " contains " + head);
     if (result.code === 1) throw new Error("Origin ref " + ref + " does not contain attached commit " + head);
   }
-  return { ref, tip };
+  return { ref, tip, defaultTarget };
 }
 
 /** Record a tool receipt only after verifying origin and rechecking the attachment under a write transaction. */
@@ -88,7 +89,7 @@ export function syncPush(ledger: Ledger, task: string, repo: string, ref?: strin
   return withImmediateTx(ledger.db, () => {
     requireChildDelivery(ledger, [task], {
       endpoint: ledger.getTask(task)?.endpoint === "push" ? "push" : undefined,
-      branches: [{ repo: attachment.repo, branch: remote.ref }],
+      branches: [{ repo: attachment.repo, branch: remote.ref, dir, defaultTarget: remote.defaultTarget }],
     });
     const live = attached(ledger, task, repo, branch);
     if (

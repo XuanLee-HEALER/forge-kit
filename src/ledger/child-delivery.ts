@@ -1,14 +1,22 @@
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
-import { repositoryDefaultBranch } from "../git/default-branch";
+import { pushRemoteDefaultBranch, remoteDefaultBranch } from "../git/default-branch";
 import { locateRepo } from "../git/git";
+import { getCanonicalGitCommonDir } from "../shared/git-cmd";
 import { canonicalRepoPath, loadWorkbenchConfig } from "../workbench/config";
 import { resolveInstance } from "../workbench/instance";
+import { resolveTaskCheckout } from "./checkout";
 import { lifecycleSession } from "./session";
 import type { ExactPlan } from "./ship-actions";
 import type { LedgerReader } from "./types";
 
-type BranchTarget = { repo: string; branch: string | undefined };
+type BranchTarget = {
+  repo: string;
+  branch: string | undefined;
+  dir?: string;
+  pushRemote?: string;
+  defaultTarget?: boolean;
+};
 export type DeliveryCaller = { session?: string | null; workdirs?: string[] };
 
 /** Identify an active child through its latest ownership anchor, including tasks with no attachments. */
@@ -24,15 +32,29 @@ export function sessionChildTask(db: Database, session?: string | null): string 
     .get(session)?.task_id;
 }
 
-/** Recognize a checkout-bound child only when the repository and branch select one active task. */
-export function checkoutChildTask(db: Database, repo: string, branch: string): string | undefined {
-  const rows = db
-    .query<{ task_id: string; parent_task_id: string | null }, [string, string]>(
-      `SELECT DISTINCT t.task_id,t.parent_task_id FROM tasks t JOIN task_repos r USING(task_id)
-       WHERE t.status IN ('OPEN','HANDED_OFF') AND canonical_repo(r.repo)=? AND r.branch=? LIMIT 2`,
+/** Recognize one active checkout owner by branch and Git common directory, including worktree aliases. */
+export function checkoutChildTask(ledger: LedgerReader, dir: string, branch: string): string | undefined {
+  const rows = ledger.db
+    .query<{ task_id: string; parent_task_id: string | null; repo: string }, [string]>(
+      `SELECT DISTINCT t.task_id,t.parent_task_id,canonical_repo(r.repo) AS repo
+       FROM tasks t JOIN task_repos r USING(task_id)
+       WHERE t.status IN ('OPEN','HANDED_OFF') AND r.branch=?`,
     )
-    .all(repo, branch);
-  if (rows.length === 1 && rows[0].parent_task_id) return rows[0].task_id;
+    .all(branch);
+  if (!rows.some((row) => row.parent_task_id)) return;
+  const common = getCanonicalGitCommonDir(dir);
+  if (!common) return;
+  const repos = new Map<string, boolean>();
+  const tasks = new Map<string, string | null>();
+  for (const row of rows) {
+    if (!repos.has(row.repo)) {
+      const attached = getCanonicalGitCommonDir(resolve(ledger.workbenchRoot, row.repo));
+      repos.set(row.repo, attached === common);
+    }
+    if (repos.get(row.repo)) tasks.set(row.task_id, row.parent_task_id);
+    if (tasks.size > 1) return;
+  }
+  for (const [id, parent] of tasks) if (parent) return id;
 }
 
 /** Main branches include conventional names, the repository default, and instance protection. */
@@ -74,7 +96,8 @@ function childDeliveryScope(ledger: LedgerReader, tasks: readonly string[], call
   ) {
     for (const dir of caller.workdirs ?? [process.cwd()]) {
       const checkout = locateRepo(workbenchRoot, dir);
-      if (checkout && !checkout.isDetached) child = checkoutChildTask(db, checkout.repo, checkout.branch);
+      if (checkout && !checkout.isDetached)
+        child = checkoutChildTask(ledger, checkout.checkoutDir, checkout.branch);
       if (child) break;
     }
   }
@@ -103,9 +126,9 @@ export function requireChildDelivery(
   if (!scope) return;
   const { child, bound } = scope;
   const { workbenchRoot } = ledger;
-  const reject = (reason: string) => {
+  function reject(reason: string): never {
     throw new Error("Child task " + child + " cannot authorize delivery: " + reason);
-  };
+  }
   const { endpoint } = options;
   if (options.production || (endpoint && !["local", "push", "fat"].includes(endpoint)))
     reject("production or protected endpoint " + (endpoint ?? "action"));
@@ -133,9 +156,21 @@ export function requireChildDelivery(
     const defaults = new Map<string, string | null>();
     for (const target of options.branches ?? []) {
       const repo = canonicalRepoPath(workbenchRoot, target.repo);
-      if (!defaults.has(repo)) defaults.set(repo, repositoryDefaultBranch(resolve(workbenchRoot, repo)));
-      if (!target.branch || childProtectedBranch(target.branch, protected_branches, defaults.get(repo)))
-        reject("protected or unresolved target branch " + (target.branch ?? "for " + repo));
+      const branch = target.branch;
+      const denied = "protected or unresolved target branch " + (branch ?? "for " + repo);
+      if (!branch || target.defaultTarget || childProtectedBranch(branch, protected_branches)) reject(denied);
+      const dir = target.dir ?? resolve(workbenchRoot, repo);
+      const key = JSON.stringify([dir, target.pushRemote]);
+      if (!defaults.has(key)) {
+        defaults.set(
+          key,
+          target.pushRemote
+            ? pushRemoteDefaultBranch(dir, target.pushRemote)
+            : remoteDefaultBranch(dir, "origin"),
+        );
+      }
+      const primary = defaults.get(key);
+      if (!primary || childProtectedBranch(branch, [], primary)) reject(denied);
     }
   }
 }
@@ -147,13 +182,24 @@ export function requireChildShipPlan(
   plan: ExactPlan,
   caller: DeliveryCaller = {},
 ) {
+  if (!childDeliveryApplies(ledger, [task], caller)) return;
   const branches: BranchTarget[] = [];
   const stages: string[] = [];
   let production = false;
   for (const action of plan.actions) {
-    if (action.kind === "push" || action.kind === "pr")
-      branches.push({ repo: action.repo, branch: action.kind === "push" ? action.ref : action.base });
-    else if (action.kind === "stage") {
+    if (action.kind === "push" || action.kind === "pr") {
+      const pin = plan.pins.find((pin) => pin.repo === action.repo);
+      const row = ledger.getTaskRepos(task).find((r) => r.repo === action.repo && r.branch === pin?.branch);
+      if (!row) throw new Error("Cannot verify child plan checkout for " + action.repo);
+      const { dir, registered } = resolveTaskCheckout(ledger.workbenchRoot, row);
+      if (!registered) throw new Error("Cannot verify child plan checkout for " + action.repo);
+      branches.push({
+        repo: action.repo,
+        branch: action.kind === "push" ? action.ref : action.base,
+        dir,
+        pushRemote: action.kind === "push" ? action.remote : undefined,
+      });
+    } else if (action.kind === "stage") {
       production ||= action.target !== "fat";
       stages.push(action.stage);
     } else production = true;

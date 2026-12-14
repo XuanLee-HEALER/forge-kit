@@ -9,6 +9,8 @@ export interface SourceReference {
 }
 
 export interface ReviewReference extends SourceReference {
+  /** A blocked range counts only together with the later native pass that explicitly resolved it. */
+  resolved_by?: SourceReference;
   role: string;
   base: string;
   head: string;

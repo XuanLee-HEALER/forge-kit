@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { pushRemoteDefaultBranch } from "../git/default-branch";
 import { runGit } from "../git/git";
 import { childProtectedBranch } from "../ledger/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
@@ -224,29 +225,6 @@ function possibleTagDestinations(dir: string, source: string, ref: string, impli
   return [...names];
 }
 
-function childPushDefault(dir: string, remote: string): string | null {
-  const target = /^ref: refs\/heads\/(.+)\tHEAD$/m;
-  const urls = runGit(dir, ["remote", "get-url", "--push", "--all", remote], 1000);
-  const destinations = urls.stdout.trimEnd().split("\n");
-  if (!urls.code && destinations.length !== 1) throw new Error("子任务无法确定唯一推送目标。");
-  if (!urls.code) {
-    const read = runGit(dir, ["remote", "get-url", remote], 1000);
-    if (read.stdout === urls.stdout) {
-      const tracked = runGit(dir, ["symbolic-ref", "--quiet", "refs/remotes/" + remote + "/HEAD"], 1000);
-      const prefix = "refs/remotes/" + remote + "/";
-      if (!tracked.code && tracked.stdout.startsWith(prefix))
-        return tracked.stdout.trimEnd().slice(prefix.length);
-    }
-  }
-  const live = runGit(
-    dir,
-    ["ls-remote", "--symref", "--", urls.code ? remote : destinations[0], "HEAD"],
-    1000,
-  );
-  // A different push URL or remote may have its own default branch.
-  return live.code || live.termination ? null : (target.exec(live.stdout)?.[1] ?? null);
-}
-
 export function checkGitPushTargets(
   root: string,
   commands: ShellInvocation[],
@@ -292,7 +270,7 @@ export function checkGitPushTargets(
     if (child) {
       const mirror = runGit(dir, ["config", "--type=bool", "--get", "remote." + push.remote + ".mirror"]);
       if (mirror.stdout.trim() === "true" || mirror.code > 1) return unknownPush;
-      defaultBranch = childPushDefault(dir, push.remote);
+      defaultBranch = pushRemoteDefaultBranch(dir, push.remote, 1000);
       if (!defaultBranch) return unknownPush;
     }
     if (targets.followTags && tags.length) return productionTag;

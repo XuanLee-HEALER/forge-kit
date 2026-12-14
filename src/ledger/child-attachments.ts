@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { repositoryDefaultBranch } from "../git/default-branch";
+import { checkoutDefaultBranch } from "../git/default-branch";
 import { isOid, offlineGitInvocation, runProcess } from "../git/git";
 import { getCanonicalGitCommonDir } from "../shared/git-cmd";
 import { requireActiveParent } from "./children";
@@ -57,7 +57,7 @@ export function proveChildAttachment(
   }
   if (branch === "main" || branch === "master")
     throw new Error("Child task requires a short branch; protected branch " + label);
-  const defaultBranch = repositoryDefaultBranch(primary);
+  const defaultBranch = checkoutDefaultBranch(dir);
   if (defaultBranch === null) throw new Error("Cannot prove the default branch of " + repo);
   if (branch === defaultBranch)
     throw new Error("Child task requires a short branch; default branch " + label);

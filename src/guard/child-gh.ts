@@ -1,5 +1,4 @@
 import { checkoutEnvironment, runGit, runProcess } from "../git/git";
-import { repositoryDefaultBranch } from "../git/default-branch";
 import { childProtectedBranch } from "../ledger/child-delivery";
 import {
   extractGhPrSubcommand,
@@ -94,7 +93,7 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
   const readGh = (args: string[]) => {
     const result = runProcess(["gh", ...args], { cwd, env, timeoutMs: 1600 });
     try {
-      if (!result.code) return JSON.parse(result.stdout);
+      if (!result.code && !result.termination) return JSON.parse(result.stdout);
     } catch {
       // Malformed output does not establish the destination.
     }
@@ -125,7 +124,8 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
     base = fact?.baseRefName;
     if (typeof base !== "string" || !base) return unknownTarget;
     if (childProtectedBranch(base, protectedBranches)) return denied(base);
-    if (typeof fact.url === "string") prUrl = fact.url;
+    if (typeof fact.url !== "string" || !fact.url.startsWith("https://")) return unknownTarget;
+    prUrl = fact.url;
   } else if (!base && isOrigin) {
     const head =
       args?.head?.split(":").at(-1) ??
@@ -149,8 +149,8 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
     "--json",
     "defaultBranchRef",
   ])?.defaultBranchRef?.name;
-  if (!defaultBranch && isOrigin) defaultBranch = repositoryDefaultBranch(cwd) ?? undefined;
+  if (typeof defaultBranch !== "string" || !defaultBranch) return unknownTarget;
   base ??= defaultBranch;
-  if (!base || (!defaultBranch && !isOrigin)) return unknownTarget;
+  if (!base) return unknownTarget;
   return childProtectedBranch(base, protectedBranches, defaultBranch) ? denied(base) : null;
 }

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { repositoryDefaultBranch } from "../git/default-branch";
+import { checkoutDefaultBranch } from "../git/default-branch";
 import { locateRepo, runGit } from "../git/git";
 import {
   checkoutChildTask,
@@ -67,7 +67,7 @@ export function childTaskCalls(
           dir,
           !!location &&
             !location.isDetached &&
-            !!checkoutChildTask(ledger.db, location.repo, location.branch),
+            !!checkoutChildTask(ledger, location.checkoutDir, location.branch),
         );
       }
       return locations.get(dir);
@@ -245,8 +245,12 @@ export function childTaskDenial(
         const current = runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], 1000);
         if (current.code !== 1 && !current.stdout) return unknown;
         const branch = current.stdout.replace(/\n$/, "");
-        if (branch && childProtectedBranch(branch, protected_branches, repositoryDefaultBranch(cwd)))
-          return "子任务不能合并到主分支：" + branch;
+        if (branch) {
+          if (childProtectedBranch(branch, protected_branches)) return "子任务不能合并到主分支：" + branch;
+          const primary = checkoutDefaultBranch(cwd, 1000);
+          if (!primary) return unknown;
+          if (branch === primary) return "子任务不能合并到主分支：" + branch;
+        }
       }
       if (git?.subcmd === "push" && changedTarget) return "子任务须在独立命令中核对并推送安全的分支。";
       if (

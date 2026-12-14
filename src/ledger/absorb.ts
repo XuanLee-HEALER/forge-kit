@@ -263,7 +263,7 @@ function selection(ledger: Ledger, id: string, options: Options) {
         "Cannot absorb forced or blocked child " + child.task_id + "; discard or reopen and complete it",
       );
     if (!repos.length) {
-      if (!priorResults.length || (!explicit && discarded))
+      if (!priorResults.length)
         throw new Error("No repositories to absorb; discarded: " + (discarded?.repos.join(", ") ?? "none"));
       retry = { ...accepted.at(-1)!, repos: priorResults.map((r) => r.repo), results: priorResults };
     }

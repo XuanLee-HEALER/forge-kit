@@ -290,6 +290,9 @@ export function scanLockedTests(
         if (!rev.code) refs.add(rev.stdout.trim());
         else if (rev.code !== 1) throw new Error("Cannot resolve locked test revision: " + ref);
       }
+      // New mounts are accepted at the closed commit. Check that tree as well as the live
+      // checkout so later non-test changes cannot invalidate or replace the closure snapshot.
+      if (options.newMounts && attachment.head_sha) refs.add(attachment.head_sha);
       revisions[attachment.repo] = [...new Set([...(revisions[attachment.repo] ?? []), ...refs])];
       if (candidate && /^[a-f0-9]{7,64}$/i.test(candidate.head_sha)) refs.add(candidate.head_sha);
       const workingOids = new Map<string, string>();
@@ -345,6 +348,9 @@ export function scanLockedTests(
           tracked[key] = oid;
           const expectedOid = isDelivery ? frozenOids[key] : frozenBlobs[key];
           if ((expectedOid && expectedOid !== oid) || workingOids.get(path) !== oid) drift.add(key);
+        }
+        if (options.newMounts) {
+          for (const path of disk) if (!seen.has(prefix + path)) drift.add(prefix + path);
         }
         // A file may be untracked at freeze, then committed and deleted before the next status check.
         const anchors = freezeRefs[attachment.repo] ?? [];

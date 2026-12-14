@@ -5,7 +5,7 @@ import { absorbedReviewCoverage, absorbedReviewGaps } from "./absorb-review-grap
 import { closedReviewSources } from "./absorb-review-sources";
 import { planAbsorbedVerification } from "./absorb-verification";
 import { parentReviewFacts } from "./review-readiness";
-import { ReviewGitError, reviewBaseline } from "./review-range";
+import { ReviewGitError, reviewAncestry, reviewBaseline } from "./review-range";
 import { getSpecState } from "./spec-state";
 import type { Ledger } from "./store";
 import type { EventRecord, TaskRepoRecord } from "./types";
@@ -94,8 +94,13 @@ export function planEvidence(
     ...(composed?.reviews ?? []).flatMap(absorbedReviewGaps),
   ];
   const options = `${Bun.$.escape(parent.task_id)} --repo ${Bun.$.escape(parent.repo)} --branch ${Bun.$.escape(parent.branch)}`;
+  const ancestor = reviewAncestry(dir);
   const next_steps = review.flatMap(({ role, gaps }) => {
-    return [...new Set(gaps.map(({ base: start, head }) => (head === newHead ? start : base)))].map(
+    // A clean same-tree merge can be reviewed through the attached tip without replaying the prefix.
+    const starts = gaps.map(({ base: start, head }) =>
+      head === newHead || (sameTree && head === childHead && ancestor(base, start)) ? start : base,
+    );
+    return [...new Set(starts)].map(
       (start) =>
         "Run an independent review for the role and range below. Save the original report and record its actual status (pass, blocked or incomplete) and verifiable reviewer session ID. For blocked, set --risk to L1, L2 or L3. " +
         `forge ledger review-record ${options} --role ${role} --base ${start} --head ${newHead} --status '<actual status>' --session-id '<reviewer session ID>' --report '<report>' --summary '<review summary>'`,
