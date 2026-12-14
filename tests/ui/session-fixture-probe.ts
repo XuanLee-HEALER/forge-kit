@@ -5,6 +5,11 @@ export * from "node:fs";
 
 type Read = { path: string; position: number; requested: number; bytes: number };
 type Entry = { path: string; operation: string };
+export type ArtifactProbe = {
+  path: string;
+  swap?: { path: string; replacement: string };
+  directRead?: { root: string; taskId: string; scope: string; name: string };
+};
 export type FileProbe = {
   reads: Read[];
   entries: Entry[];
@@ -12,6 +17,7 @@ export type FileProbe = {
   watchPaths: string[];
   activeTimers: number;
   scheduledTimers: number;
+  directArtifactError?: { status: number; code: string };
 };
 
 const roots = [
@@ -20,9 +26,16 @@ const roots = [
   process.env.HOME && join(process.env.HOME, ".codex"),
 ].flatMap((path) => (path ? [path, join(path, "..", "archived_sessions")] : []));
 const overrideParent = process.env.FORGE_CODEX_SESSIONS_DIR && dirname(process.env.FORGE_CODEX_SESSIONS_DIR);
+let artifactProbe: ArtifactProbe | undefined;
+
+/** Track one fixture artifact, optionally replacing a file or ancestor after the first native read. */
+export function probeArtifact(probe: ArtifactProbe) {
+  artifactProbe = probe;
+}
 
 const monitored = (path: unknown): path is string =>
-  typeof path === "string" && roots.some((root) => path === root || path.startsWith(root + "/"));
+  typeof path === "string" &&
+  (path === artifactProbe?.path || roots.some((root) => path === root || path.startsWith(root + "/")));
 const opened = new Map<number, { path: string; offset: number }>();
 let reads: Read[] = [];
 let entries: Entry[] = [];
@@ -120,16 +133,28 @@ export const readSync = ((...args: [number, NodeJS.ArrayBufferView, number, numb
   if (file) {
     reads.push({ path: file.path, requested, position: position ?? file.offset, bytes });
     if (position === null) file.offset += bytes;
+    if (bytes > 0 && artifactProbe?.path === file.path && artifactProbe.swap) {
+      const { path, replacement } = artifactProbe.swap;
+      fs.renameSync(path, path + ".old");
+      fs.renameSync(replacement, path);
+      artifactProbe.swap = undefined;
+      entries.push({ path, operation: "swapAfterRead" });
+    }
   }
   return bytes;
 }) as typeof fs.readSync;
 
-/** Track contiguous scanner allocations in the isolated, instrumented UI source modules. */
+/** Track contiguous allocations in the isolated, instrumented UI source modules. */
 export const probeBuffer = new Proxy(Buffer, {
   get(target, key, receiver) {
     const member = Reflect.get(target, key, receiver);
     if (key !== "alloc" && key !== "allocUnsafe" && key !== "concat" && key !== "from") return member;
     return (...args: unknown[]) => {
+      const size = args[0];
+      if (artifactProbe && typeof size === "number" && size > 16 * 1024 * 1024) {
+        largestBuffer = Math.max(largestBuffer, size);
+        throw new RangeError("Fixture prevented an unbounded allocation");
+      }
       const result = Reflect.apply(member, target, args) as Buffer;
       largestBuffer = Math.max(largestBuffer, result.byteLength);
       return result;

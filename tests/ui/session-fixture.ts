@@ -4,7 +4,7 @@ import { appendEventInTx } from "../../src/ledger/transactions";
 import type { Ledger } from "../../src/ledger/store";
 import { message, row, timestamp } from "../helpers/audit-cli";
 import { httpFixture, taskPath, writeFixtureFile } from "./http-fixture";
-import type { FileProbe } from "./session-fixture-probe";
+import type { ArtifactProbe, FileProbe } from "./session-fixture-probe";
 
 export { message, row, timestamp };
 
@@ -82,7 +82,8 @@ export type SessionList = { task_id: string; source: string; sessions: SessionNo
 export type Entry = {
   line?: number;
   ordinal?: number;
-  turn_index?: number;
+  turn_index?: number | null;
+  reasoning_count?: number;
   ts: string | null;
   type?: string;
   kind?: string;
@@ -153,7 +154,10 @@ export function sessionFixture() {
   const sessions = join(f.root, "override", "sessions");
   const codexHome = join(f.root, "codex-home");
   const children: { stop(): Promise<string> }[] = [];
-  async function start(selection: "override" | "codexHome" | "default" = "override") {
+  async function start(
+    selection: "override" | "codexHome" | "default" = "override",
+    artifact?: ArtifactProbe,
+  ) {
     const env: Record<string, string> = { ...f.env, HOME: join(f.root, "home") };
     if (selection !== "default") env.CODEX_HOME = codexHome;
     if (selection === "override") env.FORGE_CODEX_SESSIONS_DIR = sessions;
@@ -166,6 +170,7 @@ export function sessionFixture() {
         f.root,
         f.registryPath,
         f.staticRoot,
+        ...(artifact ? [JSON.stringify(artifact)] : []),
       ],
       {
         cwd: f.root,
@@ -196,11 +201,11 @@ export function sessionFixture() {
     };
     children.push({ stop });
     const port = await promise.finally(() => clearTimeout(startup));
-    async function probe() {
+    async function probe(message: "probe" | "probeArtifactReader" = "probe") {
       const { promise, resolve, reject } = Promise.withResolvers<FileProbe>();
       resolveProbe = resolve;
       const expiry = setTimeout(() => reject(new Error("Timed out reading fixture I/O probe")), 3500);
-      child.send("probe");
+      child.send(message);
       return promise.finally(() => {
         clearTimeout(expiry);
         resolveProbe = undefined;

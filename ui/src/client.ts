@@ -20,36 +20,40 @@ const loading = { state: "loading" } as const;
 const snapshotLimit = 64;
 const taskPath = /^(\/api\/instances\/[^/]+\/tasks\/([^/]+))(?:\/(.*))?$/;
 
-async function fetchResource(path: string, signal: AbortSignal): Promise<Resource<unknown>> {
-  let status: number | undefined;
-  let scope: string | undefined;
+function requestFailure(response?: Response): Failure {
+  const status = response?.status;
+  return {
+    message: "无法读取观测服务，请检查连接后重试。",
+    retryable: status === undefined || status < 400 || status >= 500,
+    status,
+    scope: response?.headers.get("X-Forge-Error-Scope") ?? undefined,
+  };
+}
+
+async function responseFailure(response: Response): Promise<Failure> {
+  const status = response.status;
   try {
-    const response = await fetch(path, { signal, redirect: "error" });
-    status = response.status;
-    scope = response.headers.get("X-Forge-Error-Scope") ?? undefined;
     const body = await response.json();
-    if (response.ok) return { state: "ready", value: body, binding: response.headers.get("X-Forge-Binding") };
-    const message = typeof body?.error?.message === "string" ? body.error.message : "请求未完成";
     return {
-      state: "failed",
-      error: {
-        message,
-        retryable: typeof body?.error?.retryable === "boolean" ? body.error.retryable : status >= 500,
-        code: typeof body?.error?.code === "string" ? body.error.code : undefined,
-        status,
-        scope,
-      },
+      message: typeof body?.error?.message === "string" ? body.error.message : "请求未完成",
+      retryable: typeof body?.error?.retryable === "boolean" ? body.error.retryable : status >= 500,
+      code: typeof body?.error?.code === "string" ? body.error.code : undefined,
+      status,
+      scope: response.headers.get("X-Forge-Error-Scope") ?? undefined,
     };
   } catch {
-    return {
-      state: "failed",
-      error: {
-        message: "无法读取观测服务，请检查连接后重试。",
-        retryable: status === undefined || status < 400 || status >= 500,
-        status,
-        scope,
-      },
-    };
+    return requestFailure(response);
+  }
+}
+
+async function fetchResource(path: string, signal: AbortSignal): Promise<Resource<unknown>> {
+  let response: Response | undefined;
+  try {
+    response = await fetch(path, { signal, redirect: "error" });
+    if (!response.ok) return { state: "failed", error: await responseFailure(response) };
+    return { state: "ready", value: await response.json(), binding: response.headers.get("X-Forge-Binding") };
+  } catch {
+    return { state: "failed", error: requestFailure(response) };
   }
 }
 
@@ -142,6 +146,49 @@ export class SnapshotClient {
     void this.read(path, revision, true);
   }
 
+  /** Authorize a selected image's body against the current binding without retaining it in the cache. */
+  async readMedia(path: string, metadataPath: string, signal: AbortSignal): Promise<Resource<Response>> {
+    const metadata = this.get(metadataPath);
+    const version = this.bindingVersion;
+    const current = () =>
+      !signal.aborted &&
+      this.bindingState.valid &&
+      this.bindingVersion === version &&
+      this.get(metadataPath) === metadata;
+    if (!this.scope || metadata.state !== "ready" || !current()) return loading;
+    try {
+      const response = await fetch(path, {
+        signal,
+        mode: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (!current()) {
+        void response.body?.cancel().catch(() => undefined);
+        return loading;
+      }
+      if (!response.ok) {
+        const error = await responseFailure(response);
+        if (!current()) return loading;
+        this.invalidateFailure(metadataPath, error);
+        return { state: "failed", error };
+      }
+      const result = {
+        state: "ready",
+        value: response,
+        binding: response.headers.get("X-Forge-Binding"),
+      } as const;
+      if (this.mismatch(path, result) === "instance") {
+        void response.body?.cancel().catch(() => undefined);
+        this.invalidateInstance(bindingFailure);
+        return { state: "failed", error: bindingFailure };
+      }
+      return result;
+    } catch {
+      return { state: "failed", error: requestFailure() };
+    }
+  }
+
   /** Unobserved requests surrender publication rights, including responses that ignore abort. */
   subscribe(path: string, update: () => void): () => void {
     const observation = this.observations.get(path) ?? {
@@ -211,16 +258,17 @@ export class SnapshotClient {
     else this.invalidate((key) => key === path, error);
   }
 
-  private publishFailure(path: string, error: Failure): void {
+  /** Apply authority failures to the same scope for JSON snapshots and their dependent bodies. */
+  private invalidateFailure(path: string, error: Failure): boolean {
     const address = path.split("?")[0];
     const task = taskPath.exec(address);
     if (task && (error.scope === "task" || (error.status === 404 && !error.scope && !task[3]))) {
       this.invalidate((key) => this.inTask(key, task[1]), error);
-      return;
+      return true;
     }
     if (error.scope === "session") {
       this.invalidate((key) => key.split("?")[0] === address, error);
-      return;
+      return true;
     }
     if (
       error.scope === "instance" ||
@@ -230,12 +278,17 @@ export class SnapshotClient {
       error.code === "registry_unavailable"
     ) {
       this.invalidateInstance(error);
-      return;
+      return true;
     }
     if (error.status === 403 || error.status === 404 || (task && !task[3] && !error.retryable)) {
       this.invalidateResource(path, error);
-      return;
+      return true;
     }
+    return false;
+  }
+
+  private publishFailure(path: string, error: Failure): void {
+    if (this.invalidateFailure(path, error)) return;
     const current = this.get(path);
     if (current.state === "ready" && error.status !== 400) {
       this.publish(path, { ...current, updateError: error });

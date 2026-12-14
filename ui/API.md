@@ -44,7 +44,22 @@ curl -fsS "$task/verify-chain"
 | /events | 可选 q 为 SQLite FTS5 查询，type 精确匹配事件类型，条件取交集。limit 为 1 至 100，默认 50。首次省略 cursor，续页传上页 next_cursor（正整数 seq，不含该条），保持筛选条件不变。events 按任务内 seq 降序，含事件标识、时间、类型、来源、版本、链哈希及脱敏 payload。next_cursor 为 null 时结束。新事件从首页查询。 |
 | /verify-chain | 只检查当前任务。成功执行返回 ok、checked_tasks、checked_events、errors。HTTP 200 且 ok 为 false 表示链校验未通过。应保留现场检查错误。脱敏后的事件正文不能用于重算原始哈希。 |
 | /artifacts | 返回 spec、run 两组树节点，含相对 path、name、kind（file 或 directory）及目录 children。缺目录为空数组。 |
-| /artifact | 必填 scope 为 spec 或 run，path 为该组树中返回的相对文件路径。返回 scope、path、text、truncated。只预览安全文本，最多 256 KiB。截断时在本机查看原文件。 |
+| /artifact | 必填 scope 为 spec 或 run，path 为该组树内的相对文件路径。安全文本返回 scope、path、text、truncated，最多 256 KiB，UTF-8 解码后脱敏。截断时在本机查看原文件。图片返回 scope、path、kind（image）、mime_type 和整数 size_bytes。 |
+| /artifact-media | 使用同样的 scope 和 path。仅返回受支持图片的原始字节，带对应 Content-Type、X-Content-Type-Options: nosniff、Cache-Control: no-store 和当前 X-Forge-Binding。 |
+
+两个文件入口每次都独立验证实例登记、任务归属和文件物理路径。参数必须各出现一次。缺失文件返回 404，路径穿越、链接、特殊文件或读取中路径身份变化返回 403。输入错误返回 400，非 GET 返回 405。失败通过 `error.code`、`error.message` 和 `error.retryable` 返回，响应省略文件内容及本机路径。
+
+图片必须同时满足扩展名和对应文件头签名，最大 10 MiB（10,485,760 字节，含上限）。签名不匹配或媒体格式不支持返回 400 `unsupported_artifact`。图片超限返回 413 `artifact_too_large`。SVG 仅可按安全文本预览。媒体响应保留原文件字节，包含图中文字及嵌入元数据。服务端不做 OCR 或元数据清洗。
+
+| 扩展名（不区分大小写） | Content-Type |
+|---|---|
+| png | image/png |
+| jpg、jpeg | image/jpeg |
+| webp | image/webp |
+| gif | image/gif |
+| avif | image/avif |
+| bmp | image/bmp |
+| ico | image/x-icon |
 
 ## 从变更目录查看单文件差异
 
@@ -123,9 +138,11 @@ curl -fsSG "$transcript" --data-urlencode view=raw --data-urlencode q=build
 
 两种视图都按源顺序返回 `items`，`next_cursor` 为 null 表示结束。客户端保存各页起点用于回退。追加的内容从首页刷新获取。文件替换、授权变化或服务重启后如收到 400 `transcript_cursor_invalid`，清空游标并重取首页。已授权会话的文件暂不可用时返回 404 `transcript_unavailable`，可在文件恢复后重试。
 
-- structured 另有 `total_encrypted` 和 `warnings`。每项带 line、turn_index、ts、kind 和 truncated。kind 为 user_message、agent_message、tool_call、lifecycle 或 encrypted。消息见 text，工具详情见 tool_name、arguments、output 和 failed。
-- raw 每项带 line、ts、type、payload 和 truncated。payload 仍须作为不可信数据展示。
+- structured 另有 `total_encrypted` 和 `warnings`。每项带 line、turn_index、ts、kind 和 truncated。kind 为 user_message、agent_message、tool_call 或 lifecycle。消息见 text，工具详情见 tool_name、arguments、output 和 failed。工具调用或助手消息可带正整数 `reasoning_count`，表示同轮次、同一连续授权区间内归属到该项的加密源记录数。归属先于筛选和分页确定，`total_encrypted` 统计整个授权快照，包括未能归属的记录。加密记录不单独占用页限。
+- raw 每项带 line、ts、type、payload 和 truncated。加密记录的 payload 固定为 `[Encrypted content omitted]`。payload 仍须作为不可信数据展示。
 - 单字段最多 8 KiB，单项序列化最多 24 KiB，响应最多 1 MiB。超限内容标记 `truncated: true`。过长或过深的记录可能只保留安全提示。不可安全归属的记录不展示。
+
+结构化归属以源顺序和可显示项判断连续性。仅 Raw 可见的用量等辅助记录保持连续。用户消息、可见生命周期、轮次边界及授权区间切换截断连续计数。轮次或快照末尾没有归属的记录只计入 `total_encrypted`。后续追加可归属的结果时，刷新首页重新计算。
 
 ## 持续观察
 
@@ -157,10 +174,11 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 
 | 状态 | 处理 |
 |---|---|
-| 400 | 修正参数、全文语法或改选可预览的文本文件。 |
+| 400 | 修正参数或全文语法，处理失效的转录游标，或修复、改选格式受支持的文件。 |
 | 403 | 检查本机来源、端口与安全文件范围。 |
 | 404 | 重新读取登记、任务或文件树，确认目标仍存在。 |
 | 405 | 改用 GET，服务不接受写请求。 |
+| 413 | 图片超过预览上限，缩小原文件后重试或改选文件。 |
 | 503 | 根据错误检查登记、根、库版本及可读性。库忙可稍后重试，缺库或不兼容须由操作者在工作台处理。 |
 
 ## 页面与工作区
@@ -172,7 +190,7 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 | `overview` | 门禁与进展 | 使用已取得的任务详情。 |
 | `sessions` | 会话 | 会话树，选中后读取对应转录。 |
 | `changes` | 变更 | 变更目录，选中文件后读取对应补丁。 |
-| `artifacts` | 文件与事件 | 默认规格与运行文件。仅读取所选子面板。选中文件后读取正文，验链由按钮触发。 |
+| `artifacts` | 文件与事件 | 默认规格与运行文件。仅读取所选子面板。选中文件后按需读取文本或图片，验链由按钮触发。 |
 | `cost` | 成本 | 单任务成本。 |
 
 任务详情供任务头、门禁条和当前工作区共享。总览内容和顶栏 Doctor 共享实例 `/overview` 的一次观测。切换工作区沿用实例的快照客户端及当前任务订阅。实时通知可让变更目录和补丁显示待刷新提示。通过变更工作区手动刷新，或调整仓库、范围、提交和文件来读取对应 Git 结果。

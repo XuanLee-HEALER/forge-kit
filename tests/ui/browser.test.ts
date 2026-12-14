@@ -646,7 +646,7 @@ async function checkStructured(page: Page, dialog: Locator) {
   ]);
   await shown(structured.getByText("Second turn question", exact));
   await shown(structured.getByText("Second turn answer", exact));
-  await shown(structured.getByText("加密内容已隐藏。", exact));
+  expect(await structured.getByText("加密内容已隐藏。", exact).count()).toBe(0);
   await shown(dialog.getByText("当前会话有 1 条加密记录，已隐藏密文。", exact));
   const failedTool = structured.locator(".transcript-tool").filter({ hasText: "build-fixture" });
   const summary = failedTool.locator("summary");

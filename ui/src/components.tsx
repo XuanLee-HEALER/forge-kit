@@ -103,7 +103,8 @@ export function ResourceView<T>({
   );
 }
 
-function ResourceFailure({ message, retry }: { message: string; retry?: () => void }) {
+/** Announce a resource failure and expose its available retry action. */
+export function ResourceFailure({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <div class="failure" role="alert">
       <AlertCircle size={18} />

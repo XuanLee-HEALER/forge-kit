@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
-import { listArtifacts, readArtifact, validTaskId } from "./artifacts";
+import { listArtifacts, readArtifact, readArtifactMedia, validTaskId } from "./artifacts";
 import { gitChanges } from "./changes/index";
 import { instanceCost, taskCost } from "./cost-response";
 import { forbidden, invalidRequest, notFound, taskNotFound, UiError } from "./http-error";
@@ -197,19 +197,22 @@ function readStatic(root: string, parts: string[]) {
 function taskResponse(url: URL, root: string, rawId: string, resource: string): Response {
   const id = taskId(rawId);
   const changes = resource === "changes" || resource === "diff";
+  const file = resource === "artifact" || resource === "artifact-media";
   const eventOptions = resource === "events" ? eventQuery(url) : null;
   const params = eventOptions
     ? null
     : query(
         url,
-        resource === "artifact"
+        file
           ? ["scope", "path"]
           : changes
             ? ["repo", "mode", "commit", ...(resource === "diff" ? ["path"] : [])]
             : [],
       );
-  if (resource === "artifact" && (!params?.get("scope") || !params.get("path"))) throw invalidRequest();
-  if (!changes && !["events", "verify-chain", "artifacts", "artifact", "cost"].includes(resource))
+  const scope = params?.get("scope");
+  const path = params?.get("path");
+  if (file && (!scope || !path)) throw invalidRequest();
+  if (!changes && !file && !["events", "verify-chain", "artifacts", "cost"].includes(resource))
     throw notFound();
   const result = withReadLedger(root, (ledger) => {
     if (!ledger.getTask(id)) throw taskNotFound();
@@ -221,8 +224,13 @@ function taskResponse(url: URL, root: string, rawId: string, resource: string): 
   if (changes) return jsonResponse(result, 200);
   if (resource === "cost") return jsonResponse(taskCost(root, id), 200);
   if (resource === "artifacts") return json(listArtifacts(root, id));
-  if (resource === "artifact")
-    return json(readArtifact(root, id, params!.get("scope")!, params!.get("path")!));
+  if (resource === "artifact") return json(readArtifact(root, id, scope!, path!));
+  if (resource === "artifact-media") {
+    const { mime, bytes } = readArtifactMedia(root, id, scope!, path!);
+    return new Response(bytes, {
+      headers: { ...securityHeaders, "Cache-Control": "no-store", "Content-Type": mime },
+    });
+  }
   return json(result);
 }
 

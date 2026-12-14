@@ -11,20 +11,9 @@ const encryptedText = "[Encrypted content omitted]";
 const calls = new Set(["function_call", "custom_tool_call"]);
 const outputs = new Set(["function_call_output", "custom_tool_call_output"]);
 const starts = new Set(["task_started", "turn_started"]);
-const lifecycle = new Set([
-  ...starts,
-  "task_complete",
-  "task_completed",
-  "turn_completed",
-  "turn_aborted",
-  "task_aborted",
-  "task_failed",
-  "turn_failed",
-  "error",
-  "session_meta",
-  "warning",
-]);
 const failureKinds = new Set(["error", "task_failed", "turn_failed", "turn_aborted", "task_aborted"]);
+const finishes = new Set(["task_complete", "task_completed", "turn_completed", ...failureKinds]);
+const lifecycle = new Set([...starts, ...finishes, "session_meta", "warning"]);
 const metadataTypes = new Set([
   ...calls,
   ...outputs,
@@ -41,6 +30,7 @@ const metadataTypes = new Set([
 ]);
 
 export type RecordKind = "user_message" | "agent_message" | "tool_call" | "lifecycle" | "encrypted";
+type StructuredKind = Exclude<RecordKind, "encrypted">;
 export type TranscriptRecord = {
   line: number;
   ts: string | null;
@@ -67,8 +57,9 @@ export type StructuredItem = {
   ts: string | null;
   ordinal?: number;
   turn_index: number | null;
-  kind: RecordKind;
+  kind: StructuredKind;
   truncated: boolean;
+  reasoning_count?: number;
   text?: string;
   tool_name?: string;
   arguments?: unknown;
@@ -203,6 +194,11 @@ export function decodeTranscriptLine(row: SessionLine, oversized?: RolloutObject
 /** Test trusted turn openings in source order after the caller has verified task ownership. */
 export function opensTurn(record: TranscriptRecord): boolean {
   return starts.has(record.subtype);
+}
+
+/** Recognize turn endings even when their payload is omitted as encrypted. */
+export function closesTurn(record: TranscriptRecord): boolean {
+  return finishes.has(record.subtype);
 }
 
 /** Pair only explicit call identities, with distinct function and custom tool namespaces. */
@@ -356,8 +352,9 @@ export function structuredItem(
   record: TranscriptRecord,
   turn: number,
   response: TranscriptRecord | null,
+  reasoningCount: number,
 ): StructuredItem | null {
-  if (record.kind === null) return null;
+  if (record.kind === null || record.kind === "encrypted") return null;
   const item: StructuredItem = {
     line: record.line,
     ts: record.ts,
@@ -371,8 +368,9 @@ export function structuredItem(
   };
   const text = (value: string) => limitFields(redactTranscriptValue(value), truncate) as string;
   const payload = object(record.payload);
-  if (record.encrypted) item.text = encryptedText;
-  else if (record.truncated) item.text = truncatedText;
+  if (reasoningCount > 0 && (record.kind === "tool_call" || record.kind === "agent_message"))
+    item.reasoning_count = reasoningCount;
+  if (record.truncated) item.text = truncatedText;
   else if (record.kind === "tool_call") {
     const output = object(response?.payload);
     const rawOutput = outputValue(output) ?? outputValue(payload);

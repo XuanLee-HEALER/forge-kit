@@ -1068,3 +1068,342 @@ test("T06 multi-megabyte transcripts bound read blocks, allocations, individual 
     await f.close();
   }
 });
+
+const encrypted = (at: number, marker = "SYNTHETIC_REASONING_CIPHERTEXT") =>
+  row(at, "response_item", { type: "reasoning", encrypted_content: marker });
+
+const sessionItems = (result: Transcript) =>
+  result.items.map(({ line, kind, reasoning_count }) => [line, kind, reasoning_count]);
+
+test("S01 and S04 attach reasoning before structured pagination and filtering", async () => {
+  const f = sessionFixture();
+  try {
+    taskWithSession(f.workspace("alpha").ledger!, selectedTask, { session: "reasoning-paging", start: 1 });
+    const id = "reasoning-paging";
+    const cipher = "SYNTHETIC_REASONING_CIPHERTEXT";
+    const conversation = [
+      turn(1, "reasoning-turn", "task_started"),
+      message(2, "user", "Question"),
+      encrypted(3),
+      tokenCount(4, tokens(80, 20, 0, 20, 0)),
+      row(5, "response_item", {
+        type: "reasoning",
+        encrypted_content: cipher,
+        nested: { type: "encrypted", encrypted_content: cipher },
+      }),
+      toolCall(6, "tool", '{"mode":"TOOL_QUERY"}'),
+      toolOutput(7, "tool", "Paired failure output", true),
+      encrypted(8),
+      message(9, "assistant", "FIRST_ANSWER"),
+      encrypted(10),
+    ];
+    const file = f.rollout(id, conversation);
+    f.registry();
+    const server = await f.start();
+    const options = { limit: "1" };
+    const pages = await readPages(f, server, id, options, [cipher]);
+    expect(pages.map((result) => result.items.length)).toEqual([1, 1, 1, 1]);
+    expect(pages.every((result) => result.total_encrypted === 4)).toBe(true);
+    expect(pages.at(-1)?.next_cursor).toBeNull();
+    const all = { items: pages.flatMap((result) => result.items), next_cursor: null };
+    expect(sessionItems(all)).toEqual([
+      [2, "lifecycle", undefined],
+      [3, "user_message", undefined],
+      [7, "tool_call", 2],
+      [10, "agent_message", 1],
+    ]);
+    expect(all.items[0]).not.toHaveProperty("reasoning_count");
+    expect(all.items[1]).not.toHaveProperty("reasoning_count");
+    const paired = all.items[2];
+    expect(paired).toMatchObject({
+      arguments: '{"mode":"TOOL_QUERY"}',
+      output: "Paired failure output",
+      failed: true,
+    });
+    for (const index of [2, 1, 0]) {
+      const cursor = pages[index - 1]?.next_cursor;
+      const replay = await f.json<Transcript>(server, page(id, cursor ? { ...options, cursor } : options));
+      expect(replay.items).toEqual(pages[index].items);
+    }
+
+    writeFixtureFile(
+      file + ".next",
+      rolloutBody(id, [
+        ...conversation.slice(0, -1),
+        message(10, "assistant", "SECOND_ANSWER"),
+        row(11, "event_msg", { type: "task_failed", message: "Failed lifecycle" }),
+        encrypted(12),
+      ]),
+    );
+    renameSync(file + ".next", file);
+    const messages = await f.json<Transcript>(server, page(id, { kind: "messages" }));
+    expect(sessionItems(messages)).toEqual([
+      [3, "user_message", undefined],
+      [10, "agent_message", 1],
+      [11, "agent_message", undefined],
+    ]);
+    const second = await f.json<Transcript>(server, page(id, { q: "SECOND_ANSWER" }));
+    expect(second.items).toEqual(messages.items.slice(-1));
+    expect(second.items[0]).not.toHaveProperty("reasoning_count");
+    expect((await f.json<Transcript>(server, page(id, { kind: "tools", q: "TOOL_QUERY" }))).items).toEqual([
+      paired,
+    ]);
+    expect((await f.json<Transcript>(server, page(id, { kind: "errors" }))).items).toEqual([
+      paired,
+      expect.objectContaining({ line: 12, kind: "lifecycle", text: "Failed lifecycle" }),
+    ]);
+    expect(await f.json<Transcript>(server, page(id, { q: "NO_SUCH_RESULT" }))).toMatchObject({
+      items: [],
+      next_cursor: null,
+      total_encrypted: 4,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("S02 cuts reasoning at each visible boundary and recomputes an appended tail on refresh", async () => {
+  const f = sessionFixture();
+  try {
+    const ledger = f.workspace("alpha").ledger!;
+    const boundaries = [
+      message(3, "user", "question"),
+      ...["warning", "task_started", "turn_started", "task_complete", "turn_aborted", "task_failed"].map(
+        (type) => row(3, "event_msg", { type, turn_id: "boundary" }),
+      ),
+    ];
+    for (const [index, boundary] of boundaries.entries()) {
+      const id = `reasoning-boundary-${index}`;
+      taskWithSession(ledger, id, { session: id, start: 1 });
+      f.rollout(id, [
+        turn(1, "first", "task_started"),
+        encrypted(2),
+        boundary,
+        message(4, "assistant", "Result after boundary"),
+      ]);
+    }
+    const id = "reasoning-before-turn";
+    taskWithSession(ledger, selectedTask, { session: id, start: 1 });
+    const file = f.rollout(id, [
+      encrypted(1),
+      message(2, "assistant", "Result without a turn"),
+      encrypted(3),
+      turn(4, "first", "task_started"),
+      toolCall(5, "without-count"),
+      encrypted(6),
+    ]);
+    f.registry();
+    const server = await f.start();
+    for (const [index] of boundaries.entries()) {
+      const id = `reasoning-boundary-${index}`;
+      const result = await f.json<Transcript>(server, transcriptPath("alpha", id, id));
+      expect(result.total_encrypted).toBe(1);
+      expect(result.items.map(({ line }) => line)).toEqual([2, 4, 5]);
+      expect(result.items[2].kind).toBe("agent_message");
+      for (const item of result.items) expect(item).not.toHaveProperty("reasoning_count");
+    }
+    const initial = await f.json<Transcript>(server, page(id));
+    expect(initial.total_encrypted).toBe(3);
+    expect(initial.next_cursor).toBeNull();
+    expect(sessionItems(initial)).toEqual([
+      [3, "agent_message", 1],
+      [5, "lifecycle", undefined],
+      [6, "tool_call", undefined],
+    ]);
+    expect(initial.items[0].turn_index).toBeNull();
+    appendFileSync(file, encodeRecord(message(7, "assistant", "Appended result")));
+    const refreshed = await f.json<Transcript>(server, page(id));
+    expect(refreshed.total_encrypted).toBe(3);
+    expect(refreshed.items.slice(0, -1)).toEqual(initial.items);
+    expect(refreshed.items.at(-1)).toMatchObject({
+      line: 8,
+      kind: "agent_message",
+      text: "Appended result",
+      reasoning_count: 1,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("S03 preserves reasoning within task ownership and invalidates cursors on replacement", async () => {
+  const f = sessionFixture();
+  try {
+    const a = f.workspace("alpha");
+    const id = "reasoning-shared";
+    for (const [task, start, end] of [
+      ["reasoning-first", 2, 20],
+      ["reasoning-overlap", 5, 7],
+      ["reasoning-second", 14, 24],
+    ] as const) {
+      taskWithSession(a.ledger!, task, { session: id, start, end, status: "CLOSED" });
+      f.summary(a.path, task, {
+        task_id: task,
+        status: "CLOSED",
+        shared_session: true,
+        sessions: [{ session_id: id, role: "main", started_at: timestamp(0), ended_at: timestamp(25) }],
+      });
+    }
+    taskWithSession(a.ledger!, "reasoning-unrelated", { start: 26 });
+    const markers = ["FIRST_CIPHER", "EXCLUDED_CIPHER", "SECOND_CIPHER", "EXCLUDED_RESULT"];
+    const file = f.rollout(id, [
+      turn(2, "shared-turn", "task_started"),
+      encrypted(2.5, markers[0]),
+      message(3, "assistant", "FIRST_LOCAL_RESULT"),
+      encrypted(4, markers[0]),
+      encrypted(5, markers[1]),
+      message(6, "assistant", markers[3]),
+      message(8, "assistant", "FIRST_AFTER_GAP"),
+      encrypted(13, markers[0]),
+      toolCall(21, "first-after-switch"),
+      encrypted(22, markers[2]),
+      message(23, "assistant", "SECOND_LOCAL_RESULT"),
+    ]);
+    f.registry();
+    const server = await f.start();
+    const first = (params?: Record<string, string>) => transcriptPath("alpha", "reasoning-first", id, params);
+    const second = transcriptPath("alpha", "reasoning-second", id);
+    const firstBody = await f.json<Transcript>(server, first());
+    expect(sessionItems(firstBody)).toEqual([
+      [2, "lifecycle", undefined],
+      [4, "agent_message", 1],
+      [8, "agent_message", undefined],
+    ]);
+    expect(firstBody.total_encrypted).toBe(3);
+    noMarkers(JSON.stringify(firstBody), [...markers, "SECOND_LOCAL_RESULT", "first-after-switch"]);
+    const secondBody = await f.json<Transcript>(server, second);
+    expect(sessionItems(secondBody)).toEqual([
+      [10, "tool_call", undefined],
+      [12, "agent_message", 1],
+    ]);
+    expect(secondBody.total_encrypted).toBe(1);
+    noMarkers(JSON.stringify(secondBody), [...markers, "FIRST_LOCAL_RESULT", "FIRST_AFTER_GAP"]);
+    const denied = await f.exchange(server, transcriptPath("alpha", "reasoning-unrelated", id));
+    expect(denied.status).toBe(404);
+    noMarkers(denied.body, [f.root, ...markers]);
+
+    const head = await f.json<Transcript>(server, first({ limit: "1" }));
+    expect(head.next_cursor).toBeTruthy();
+    writeFixtureFile(
+      file + ".replacement",
+      rolloutBody(id, [encrypted(2), message(3, "assistant", "REPLACEMENT_RESULT")]),
+    );
+    renameSync(file + ".replacement", file);
+    const stale = await f.exchange(server, first({ limit: "1", cursor: head.next_cursor! }));
+    expect(stale.status).toBe(400);
+    expect(stale.headers["x-forge-error-scope"]).toBe("session");
+    expect(JSON.parse(stale.body)).toEqual({
+      error: { code: "transcript_cursor_invalid", message: expect.any(String), retryable: true },
+    });
+    noMarkers(stale.body, [f.root, head.next_cursor!, ...markers]);
+    const fresh = await f.json<Transcript>(server, first({ limit: "1" }));
+    expect(fresh).toMatchObject({
+      items: [{ line: 3, text: "REPLACEMENT_RESULT", reasoning_count: 1 }],
+      next_cursor: null,
+      total_encrypted: 1,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("S05 keeps reasoning and truncation stable across response byte boundaries", async () => {
+  const f = sessionFixture();
+  try {
+    const id = "reasoning-byte-budget";
+    taskWithSession(f.workspace("alpha").ledger!, selectedTask, { session: id, start: 1 });
+    const records: ReturnType<typeof row>[] = [];
+    const expected: ReturnType<typeof sessionItems> = [];
+    for (let index = 0; index < 96; index++) {
+      const marker = `RECORD_${index.toString().padStart(2, "0")}`;
+      const at = 1 + index * 4;
+      const wide = marker + "汉🦊".repeat(2000);
+      const line = records.length + 3;
+      records.push(encrypted(at));
+      if (index % 2 === 0) {
+        records.push(
+          toolCall(at + 1, marker, JSON.stringify({ text: wide })),
+          toolOutput(at + 2, marker, wide),
+        );
+        expected.push([line, "tool_call", 1]);
+      } else {
+        records.push(message(at + 1, "assistant", wide));
+        expected.push([line, "agent_message", 1]);
+      }
+    }
+    f.rollout(id, records);
+    f.registry();
+    const server = await f.start();
+    const small = (await readPages(f, server, id, { limit: "11" })).flatMap(({ items }) => items);
+    expect(sessionItems({ items: small, next_cursor: null })).toEqual(expected);
+
+    const large: Transcript[] = [];
+    let cursor: string | null = null;
+    do {
+      const response = await f.exchange(
+        server,
+        page(id, cursor ? { limit: "100", cursor } : { limit: "100" }),
+      );
+      expect(response.status).toBe(200);
+      expect(Buffer.byteLength(response.body)).toBeLessThanOrEqual(1024 * 1024);
+      const result: Transcript = JSON.parse(response.body);
+      expect(result.items.length).toBeGreaterThan(0);
+      expect(result.total_encrypted).toBe(96);
+      cursor = result.next_cursor;
+      large.push(result);
+      expect(large.length).toBeLessThanOrEqual(3);
+      for (const item of result.items) {
+        expect(item.truncated).toBe(true);
+        expect(Buffer.byteLength(JSON.stringify(item))).toBeLessThanOrEqual(24 * 1024);
+        for (const value of [item.text, item.arguments, item.output]) {
+          if (value === undefined) continue;
+          const field = typeof value === "string" ? value : JSON.stringify(value);
+          expect(Buffer.byteLength(field)).toBeLessThanOrEqual(8 * 1024);
+        }
+      }
+    } while (cursor !== null);
+    expect(large.length).toBeGreaterThan(1);
+    expect(large[0].items.length).toBeLessThan(100);
+    expect(large[0].items.at(-1)?.reasoning_count).toBe(1);
+    expect(large[1].items[0].reasoning_count).toBe(1);
+    expect(large.flatMap(({ items }) => items)).toEqual(small);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
+
+test("S06 displays no structured page for an all-encrypted snapshot and masks Raw lines", async () => {
+  const f = sessionFixture();
+  try {
+    const id = "reasoning-raw-only";
+    const ledger = f.workspace("alpha").ledger!;
+    taskWithSession(ledger, selectedTask, { session: id, start: 1 });
+    const markers = ["SYNTHETIC_FIRST_CIPHER", "SYNTHETIC_SECOND_CIPHER"];
+    f.rollout(id, [encrypted(1, markers[0]), row(2, "event_msg", { type: "encrypted", text: markers[1] })]);
+    f.registry();
+    const server = await f.start();
+    const structured = await f.json<Transcript>(server, page(id, { limit: "1" }));
+    expect(structured).toMatchObject({ items: [], next_cursor: null, total_encrypted: 2 });
+    noMarkers(JSON.stringify(structured), markers);
+    const raw = await readPages(f, server, id, { view: "raw", limit: "1" }, markers);
+    expect(raw.map(({ items }) => items.map(({ line, payload }) => [line, payload]))).toEqual([
+      [[2, "[Encrypted content omitted]"]],
+      [[3, "[Encrypted content omitted]"]],
+    ]);
+    expect(raw[1].next_cursor).toBeNull();
+    for (const view of ["raw", "structured"]) {
+      for (const q of markers) {
+        const search = await f.json<Transcript>(server, page(id, { q, view }));
+        expect(search).toMatchObject({ items: [], next_cursor: null });
+        const invalid = await f.exchange(server, page(id, { view, cursor: q }));
+        expect(invalid.status).toBe(400);
+        noMarkers(JSON.stringify(search) + invalid.body, markers);
+      }
+    }
+    const tree = await f.json<SessionList>(server, list);
+    expect(tree.sessions).toEqual([expect.objectContaining({ session_id: id, encrypted_count: 2 })]);
+    noMarkers(JSON.stringify(tree) + (await server.stop()), markers);
+  } finally {
+    await f.close();
+  }
+});

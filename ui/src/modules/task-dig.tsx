@@ -2,10 +2,11 @@ import { ChevronRight, Search, ShieldCheck } from "lucide-preact";
 import { useContext, useMemo, useState } from "preact/hooks";
 import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
 import { DataBlock, Empty, ResourceView, State, timestamp } from "../components";
-import type { ArtifactText, ArtifactTree, ChainVerification, EventPage } from "../contracts";
+import type { ArtifactPreview, ArtifactTree, ChainVerification, EventPage } from "../contracts";
 import type { DigTarget, ModuleProps } from "../registry/types";
 import { type FileFilter, type FileSelection, FileTree } from "../shared/file-tree";
 import { MarkdownView } from "../shared/markdown-view";
+import { ArtifactImagePreview } from "./artifact-image";
 
 type ArtifactTarget = Extract<DigTarget, { kind: "artifact" }>;
 
@@ -105,7 +106,7 @@ export function SpecRunViewer({ instanceId, taskId, open, revision, target }: Mo
   if (jump.target !== artifactTarget) setJump({ target: artifactTarget, version });
   return open && taskId ? (
     <ArtifactBrowser
-      key={version}
+      key={JSON.stringify([instanceId, taskId, version])}
       base={taskApi(instanceId, taskId)}
       revision={revision}
       target={artifactTarget}
@@ -120,13 +121,32 @@ const fileFilters: ReadonlyArray<{ value: FileFilter; label: string }> = [
 ];
 
 function FilePreview({ base, file, revision }: { base: string; file: FileSelection; revision: number }) {
-  const preview = useResource<ArtifactText>(`${base}/artifact?${new URLSearchParams(file)}`, revision);
+  const query = new URLSearchParams(file);
+  const metadataPath = `${base}/artifact?${query}`;
+  const preview = useResource<ArtifactPreview>(metadataPath, revision);
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
+  const image = /\.(?:avif|bmp|gif|ico|jpe?g|png|webp)$/i.test(file.path);
+  let resource = preview.resource;
+  if (image && resource.state === "failed") {
+    resource = { ...resource, error: { ...resource.error, retryable: true } };
+  } else if (image && resource.state === "ready" && resource.updateError) {
+    resource = { ...resource, updateError: { ...resource.updateError, retryable: true } };
+  }
   return (
-    <ResourceView {...preview}>
+    <ResourceView resource={resource} retry={preview.retry}>
       {(value) =>
-        value.scope === file.scope && value.path === file.path ? (
+        value.scope !== file.scope || value.path !== file.path ? (
+          <Empty>返回的文件与所选路径不一致。请选择文件重新读取。</Empty>
+        ) : "kind" in value ? (
+          <ArtifactImagePreview
+            mediaPath={`${base}/artifact-media?${query}`}
+            metadataPath={metadataPath}
+            metadata={value}
+            metadataFailed={resource.state === "ready" && resource.updateError !== undefined}
+            retry={preview.retry}
+          />
+        ) : (
           <>
             <div class="file-preview-header">
               <p class="file-path mono">{value.path}</p>
@@ -158,8 +178,6 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
             )}
             <MarkdownView text={value.text} mode={markdown ? mode : "source"} />
           </>
-        ) : (
-          <Empty>返回的文件与所选路径不一致。请选择文件重新读取。</Empty>
         )
       }
     </ResourceView>

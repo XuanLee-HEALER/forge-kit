@@ -1,4 +1,4 @@
-import { ChevronRight, LockKeyhole } from "lucide-preact";
+import { ChevronRight } from "lucide-preact";
 import { Fragment } from "preact";
 import { timestamp } from "../../components";
 import type { RawItem, StructuredItem } from "../../contracts";
@@ -17,12 +17,24 @@ function Truncated() {
   return <span class="transcript-flag warning-note">已截断</span>;
 }
 
+function ReasoningBadge({ count }: { count?: number }) {
+  if (!count) return null;
+  const description = `${count} 条加密记录`;
+  return (
+    <span class="transcript-flag reasoning-badge" title={description}>
+      <span aria-hidden="true">{count === 1 ? "推理" : `推理 ×${count}`}</span>
+      <span class="visually-hidden">推理，{description}</span>
+    </span>
+  );
+}
+
 function ToolCard({ item }: { item: StructuredItem }) {
   return (
     <details class="transcript-record transcript-tool">
       <summary>
         <ChevronRight size={15} aria-hidden="true" />
         <strong>{item.tool_name ?? "工具调用"}</strong>
+        <ReasoningBadge count={item.reasoning_count} />
         {item.failed && <span class="transcript-flag failure-flag">失败</span>}
         {item.truncated && <Truncated />}
         <code class="transcript-excerpt">{excerpt(display(item.arguments))}</code>
@@ -41,22 +53,12 @@ function ToolCard({ item }: { item: StructuredItem }) {
 function StructuredRecord({ item }: { item: StructuredItem }) {
   if (item.kind === "tool_call") return <ToolCard item={item} />;
 
-  if (item.kind === "encrypted") {
-    return (
-      <div class="transcript-record transcript-encrypted">
-        <LockKeyhole size={16} aria-hidden="true" />
-        <span>加密内容已隐藏。</span>
-        {item.truncated && <Truncated />}
-        {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
-      </div>
-    );
-  }
-
   const name = { user_message: "用户", agent_message: "助手", lifecycle: "会话事件" }[item.kind];
   return (
     <article class="transcript-record" data-record-kind={item.kind}>
       <header>
         <strong>{name}</strong>
+        {item.kind === "agent_message" && <ReasoningBadge count={item.reasoning_count} />}
         {item.failed && <span class="transcript-flag failure-flag">失败</span>}
         {item.truncated && <Truncated />}
         {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}

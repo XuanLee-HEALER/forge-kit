@@ -1,17 +1,23 @@
-import { type BigIntStats, lstatSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { type BigIntStats, fstatSync, lstatSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
+import { artifactImageFormat, matchesImage } from "./artifact-image";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
 import { missingPath } from "./ledger-reader";
 import { redactUiText } from "./response-redaction";
 
 const maxBytes = 256 * 1024;
+const maxImageBytes = 10 * 1024 * 1024;
 const scopeDirectory = { spec: "specs", run: "runs" } as const;
 export type ArtifactScope = keyof typeof scopeDirectory;
 type ArtifactNode = { path: string; name: string; kind: "file" | "directory"; children?: ArtifactNode[] };
 
 const unsupportedArtifact = () =>
   new UiError(400, "unsupported_artifact", "Only safe UTF-8 text can be previewed.");
+const unsupportedImage = () =>
+  new UiError(400, "unsupported_artifact", "The image format or file signature is not supported.");
+const artifactTooLarge = () =>
+  new UiError(413, "artifact_too_large", "The image exceeds the 10 MiB preview limit.");
 
 const controlCharacters = new RegExp("[\\x00-\\x1f\\x7f-\\x9f]", "u");
 const nonTextCharacters = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]", "u");
@@ -54,7 +60,7 @@ function checkPath(root: string, names: string[]) {
   return { path, stat: identity.at(-1)!, identity };
 }
 
-function checkUnchanged(root: string, names: string[], original: ReturnType<typeof checkPath>): void {
+function checkUnchanged(root: string, names: string[], original: ReturnType<typeof checkPath>): BigIntStats {
   const current = checkPath(root, names);
   if (
     current.identity.some(
@@ -62,6 +68,7 @@ function checkUnchanged(root: string, names: string[], original: ReturnType<type
     )
   )
     throw forbidden("resource");
+  return current.stat;
 }
 
 /** Build a tree of safe names. Each subtree is verified before its contents are included. */
@@ -116,42 +123,115 @@ function previewText(buffer: Uint8Array, truncated: boolean): string {
   return redactUiText(decoded.slice(0, decoded.lastIndexOf("\n") + 1));
 }
 
-/** Read a bound regular file and return only redacted text within the published byte limit. */
-export function readArtifact(root: string, taskId: string, scope: string, path: string) {
+function sameContents(before: BigIntStats, after: BigIntStats): boolean {
+  return before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+}
+
+/** A changed file takes precedence over the result of its unverified read. */
+function verifyRead(
+  root: string,
+  names: string[],
+  checked: ReturnType<typeof checkPath>,
+  image?: { fd: number; opened: BigIntStats },
+): void {
+  const current = checkUnchanged(root, names, checked);
+  if (
+    image &&
+    (!sameContents(image.opened, current) ||
+      !sameContents(image.opened, fstatSync(image.fd, { bigint: true })))
+  )
+    throw forbidden("resource");
+}
+
+/** Keep the descriptor bound to its checked physical path until the read has been verified. */
+function withArtifactFile<T>(
+  root: string,
+  taskId: string,
+  scope: string,
+  path: string,
+  stableContents: boolean,
+  read: (fd: number, opened: BigIntStats) => T,
+): T {
   if (!validTaskId(taskId)) throw invalidRequest("The task ID is invalid.");
   const components = path.split("/");
   if (components.some((name) => !safeSegment(name))) throw forbidden("resource");
   const names = [".workbench", scopePath(scope), taskId, ...components];
+  let bound = false;
   try {
     const checked = checkPath(root, names);
     if (!checked.stat.isFile()) throw unsupportedArtifact();
-    const result = withBoundRegularFile(checked.path, checked.stat, (fd, opened) => {
+    bound = true;
+    return withBoundRegularFile(checked.path, checked.stat, (fd, opened) => {
       checkUnchanged(root, names, checked);
-      const buffer = Buffer.alloc(maxBytes + 1);
-      let read = 0;
-      while (read < buffer.length) {
-        const count = readSync(fd, buffer, read, buffer.length - read, read);
-        if (count === 0) break;
-        read += count;
+      try {
+        return read(fd, opened);
+      } finally {
+        verifyRead(root, names, checked, stableContents ? { fd, opened } : undefined);
       }
-      checkUnchanged(root, names, checked);
-      const truncated = read > maxBytes || opened.size > BigInt(maxBytes);
-      const text = previewText(buffer.subarray(0, Math.min(read, maxBytes)), truncated);
-      const bytes = Buffer.from(text);
-      return {
-        scope,
-        path,
-        text:
-          bytes.length <= maxBytes
-            ? text
-            : new TextDecoder().decode(bytes.subarray(0, maxBytes), { stream: true }),
-        truncated: truncated || bytes.length > maxBytes,
-      };
     });
-    return result;
   } catch (error) {
     if (error instanceof UiError) throw error;
-    if (missingPath(error)) throw notFound("The artifact was not found.");
+    if (!bound && missingPath(error)) throw notFound("The artifact was not found.");
     throw forbidden("resource");
   }
+}
+
+function readBytes(fd: number, offset: number, length: number): Buffer<ArrayBuffer> {
+  const buffer = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const count = readSync(fd, buffer, read, length - read, offset + read);
+    if (count === 0) break;
+    read += count;
+  }
+  return buffer.subarray(0, read);
+}
+
+type ImageFormat = NonNullable<ReturnType<typeof artifactImageFormat>>;
+
+/** Check the bound size and signature before publishing metadata or reading the full image. */
+function readImage(fd: number, opened: BigIntStats, format: ImageFormat) {
+  if (opened.size > BigInt(maxImageBytes)) throw artifactTooLarge();
+  const size = Number(opened.size);
+  const read = (offset: number, length: number) => {
+    const bytes = readBytes(fd, offset, length);
+    if (bytes.length !== length) throw forbidden("resource");
+    return bytes;
+  };
+  if (!matchesImage(format, size, read)) throw unsupportedImage();
+  return { size, read };
+}
+
+/** Return checked image metadata or a redacted preview under the text byte limit. */
+export function readArtifact(root: string, taskId: string, scope: string, path: string) {
+  const format = artifactImageFormat(path);
+  return withArtifactFile(root, taskId, scope, path, !!format, (fd, opened) => {
+    if (format) {
+      const { size } = readImage(fd, opened, format);
+      return { scope, path, kind: "image", mime_type: format.mime, size_bytes: size } as const;
+    }
+    const buffer = readBytes(fd, 0, maxBytes + 1);
+    const truncated = buffer.length > maxBytes || opened.size > BigInt(maxBytes);
+    const text = previewText(buffer.subarray(0, maxBytes), truncated);
+    const bytes = Buffer.from(text);
+    return {
+      scope,
+      path,
+      text:
+        bytes.length <= maxBytes
+          ? text
+          : new TextDecoder().decode(bytes.subarray(0, maxBytes), { stream: true }),
+      truncated: truncated || bytes.length > maxBytes,
+    };
+  });
+}
+
+/** Independently verify the selected file and release only complete allowlisted image bytes. */
+export function readArtifactMedia(root: string, taskId: string, scope: string, path: string) {
+  const format = artifactImageFormat(path);
+  return withArtifactFile(root, taskId, scope, path, true, (fd, opened) => {
+    if (!format) throw unsupportedImage();
+    const { size, read } = readImage(fd, opened, format);
+    return { mime: format.mime, bytes: read(0, size) };
+  });
 }

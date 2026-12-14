@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
-import { takeProbe } from "./session-fixture-probe";
+import { type ArtifactProbe, probeArtifact, takeProbe } from "./session-fixture-probe";
 
-const [root, registryPath, staticRoot] = process.argv.slice(2);
+const [root, registryPath, staticRoot, artifactProbeOption] = process.argv.slice(2);
 const inFixture = (path: string) => {
   const child = relative(root, path);
   return child !== "" && child !== ".." && !child.startsWith("../") && !isAbsolute(child);
@@ -18,6 +18,18 @@ if (
 ) {
   throw new Error("Session HTTP worker requires isolated paths");
 }
+const artifact = artifactProbeOption ? (JSON.parse(artifactProbeOption) as ArtifactProbe) : undefined;
+if (artifact) {
+  if (
+    ![
+      artifact.path,
+      ...(artifact.swap ? Object.values(artifact.swap) : []),
+      ...(artifact.directRead ? [artifact.directRead.root] : []),
+    ].every(inFixture)
+  )
+    throw new Error("Artifact probe requires isolated paths");
+  probeArtifact(artifact);
+}
 // Bun's built-in ESM bindings are immutable. Route FS imports in the UI reader through
 // an equivalent test-only loader, with the native FS operations retained behind the probe.
 const probe = JSON.stringify(join(import.meta.dir, "session-fixture-probe.ts"));
@@ -28,7 +40,7 @@ Bun.plugin({
       loader: "ts",
       contents:
         readFileSync(path, "utf8").replaceAll('"node:fs"', probe) +
-        (path.includes("/src/ui/sessions/")
+        (path.includes("/src/ui/sessions/") || (artifact && /\/src\/ui\/artifact(?:s|-image)\.ts$/.test(path))
           ? `
 import { probeBuffer as Buffer } from ${probe};
 `
@@ -44,6 +56,20 @@ import { observerSetTimeout as setTimeout, observerClearTimeout as clearTimeout 
 const { startUiServer } = await import("../../src/ui/server");
 const server = startUiServer({ host: "127.0.0.1", port: 0, registryPath, staticRoot });
 process.on("message", async (message) => {
+  if (message === "probeArtifactReader" && artifact?.directRead) {
+    const { readArtifactMedia } = await import("../../src/ui/artifacts");
+    const { UiError } = await import("../../src/ui/http-error");
+    const { root, taskId, scope, name } = artifact.directRead;
+    let directArtifactError: { status: number; code: string } | undefined;
+    try {
+      readArtifactMedia(root, taskId, scope, name);
+    } catch (error) {
+      if (!(error instanceof UiError)) throw error;
+      directArtifactError = { status: error.status, code: error.code };
+    }
+    process.send?.({ ...takeProbe(), directArtifactError });
+    return;
+  }
   if (message === "probe") {
     process.send?.(takeProbe());
     return;

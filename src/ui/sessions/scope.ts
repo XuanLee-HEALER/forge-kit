@@ -140,14 +140,18 @@ export function makeScope(
   return { start, end, excluded, digest: sha256Hex(JSON.stringify([start, end, excluded, binding])) };
 }
 
+/** Return the containing authorization interval, excluding unknown or overlapping ownership. */
+export function scopeInterval(scope: SessionScope, timestamp: string | null): number | null {
+  const time = timestamp === null ? NaN : Date.parse(timestamp);
+  if (!(time >= scope.start && time <= scope.end)) return null;
+  const next = scope.excluded.findIndex(({ end }) => time <= end);
+  if (next === -1) return scope.excluded.length;
+  return time < scope.excluded[next].start ? next : null;
+}
+
 /** Unknown timestamps and overlapping ownership are ineligible for either transcript view. */
 export function scopeAllows(scope: SessionScope, timestamp: string | null): boolean {
-  const time = timestamp === null ? NaN : Date.parse(timestamp);
-  return (
-    time >= scope.start &&
-    time <= scope.end &&
-    !scope.excluded.some(({ start, end }) => time >= start && time <= end)
-  );
+  return scopeInterval(scope, timestamp) !== null;
 }
 
 /** An unattributed cumulative span can contribute only when the entire interval belongs to the task. */

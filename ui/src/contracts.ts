@@ -144,6 +144,16 @@ export interface ArtifactText {
   truncated: boolean;
 }
 
+export interface ArtifactImage {
+  scope: ArtifactScope;
+  path: string;
+  kind: "image";
+  mime_type: string;
+  size_bytes: number;
+}
+
+export type ArtifactPreview = ArtifactText | ArtifactImage;
+
 export interface LedgerEvent {
   seq: number;
   event_type: string;
@@ -201,7 +211,8 @@ export interface StructuredItem {
   line: number;
   turn_index: number | null;
   ts: string | null;
-  kind: "user_message" | "agent_message" | "tool_call" | "lifecycle" | "encrypted";
+  kind: "user_message" | "agent_message" | "tool_call" | "lifecycle";
+  reasoning_count?: number;
   text?: string;
   tool_name?: string;
   arguments?: unknown;

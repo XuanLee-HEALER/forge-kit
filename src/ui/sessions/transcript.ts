@@ -4,7 +4,7 @@ import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ErrorScope, invalidRequest, notFound, UiError } from "../http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
-import { publicSessionId, type SessionScope, scopeAllows } from "./scope";
+import { publicSessionId, type SessionScope, scopeInterval } from "./scope";
 import {
   type BoundSessionFile,
   readBlock,
@@ -15,6 +15,7 @@ import {
 import { openSession } from "./sessions";
 import { oversizedMetadata } from "./transcript-metadata";
 import {
+  closesTurn,
   decodeTranscriptLine,
   jsonBytes,
   matchesText,
@@ -169,9 +170,10 @@ function ownedLines(
   fd: number,
   end: number,
   scope: SessionScope,
-  visit: (record: TranscriptRecord, position: Position) => unknown,
+  visit: (record: TranscriptRecord, position: Position, interval: number) => unknown,
   warning?: (message: string) => void,
   from?: Pick<Snapshot, "offset" | "after">,
+  onDenied?: () => void,
 ) {
   return scanSessionLines(fd, from?.offset ?? 0, end, (from?.after ?? 0) + 1, (line) => {
     const record = decodeTranscriptLine(line, line.oversized ? oversizedMetadata(fd, line) : undefined);
@@ -180,7 +182,9 @@ function ownedLines(
         warning?.("A transcript record could not be read safely.");
       return;
     }
-    if (!scopeAllows(scope, record.ts)) {
+    const interval = scopeInterval(scope, record.ts);
+    if (interval === null) {
+      onDenied?.();
       if (
         record.ts === null ||
         scope.excluded.some(({ start, end: stop }) => {
@@ -191,7 +195,7 @@ function ownedLines(
         warning?.("Transcript records without clear task ownership were omitted.");
       return;
     }
-    return visit(record, line);
+    return visit(record, line, interval);
   });
 }
 
@@ -318,6 +322,8 @@ function readPage(
   let last = { after: snapshot.after, offset: snapshot.offset, turn: snapshot.turn };
   let next: string | null = null;
   let turn = snapshot.turn;
+  let reasoningCount = 0;
+  let previousInterval: number | null = null;
   let itemBytes = 0;
   const rawItems: RawItem[] = [];
   const structuredItems: StructuredItem[] = [];
@@ -325,19 +331,32 @@ function readPage(
     fd,
     snapshot.end,
     scope,
-    (record, position) => {
-      if (opensTurn(record)) turn++;
-      if (structured && !matchesKind(record, options.kind)) return;
+    (record, position, interval) => {
+      const openedTurn = opensTurn(record);
+      if (openedTurn) turn++;
+      const closedTurn = structured && closesTurn(record);
+      if (openedTurn || closedTurn || interval !== previousInterval) reasoningCount = 0;
+      previousInterval = interval;
+
+      // Attribute in source order, including the boundaries and results hidden by filters.
+      if (structured && record.encrypted) {
+        if (!closedTurn) reasoningCount++;
+        return;
+      }
+      const eligibleKind = !structured || matchesKind(record, options.kind);
       const item = structured
         ? structuredItem(
             record,
             turn,
-            record.kind === "tool_call"
+            eligibleKind && record.kind === "tool_call"
               ? toolOutput(fd, snapshot.end, scope, record, position, pairs, note)
               : null,
+            reasoningCount,
           )
         : rawItem(record);
-      if (!item || !matchesText(item, options.q)) return;
+      if (!item) return;
+      reasoningCount = 0;
+      if (!eligibleKind || !matchesText(item, options.q)) return;
       if (structured && options.kind === "errors" && !record.failed && !("failed" in item && item.failed))
         return;
 
@@ -357,6 +376,9 @@ function readPage(
     },
     undefined,
     snapshot,
+    () => {
+      reasoningCount = 0;
+    },
   );
   const page: TranscriptPage = structured
     ? { items: structuredItems, next_cursor: next, total_encrypted: encrypted, warnings: [...diagnostics] }

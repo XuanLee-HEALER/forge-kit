@@ -5,7 +5,7 @@ import { instanceSnapshot } from "./instances";
 import { missingPath } from "./ledger-reader";
 import type { Instance } from "./registry";
 
-/** Bind browser responses to the instance and the physical directory behind its canonical root. */
+/** Bind browser responses to the registration and the physical directory behind its canonical root. */
 function rootBinding(instance: Instance): string {
   let stat: BigIntStats | undefined;
   let root: string | undefined;
@@ -18,7 +18,15 @@ function rootBinding(instance: Instance): string {
     if (missingPath(error)) state = "missing";
   }
   return sha256Hex(
-    JSON.stringify([instance.id, instance.root, root, state, stat?.dev.toString(), stat?.ino.toString()]),
+    JSON.stringify([
+      instance.id,
+      instance.registered_at,
+      instance.root,
+      root,
+      state,
+      stat?.dev.toString(),
+      stat?.ino.toString(),
+    ]),
   );
 }
 

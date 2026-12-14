@@ -160,12 +160,9 @@ function FileTreeRoots<Scope extends string>({
   const nav = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!nav.current || !target || selected?.scope !== target.scope || selected.path !== target.path) return;
-    const button = nav.current.querySelector<HTMLButtonElement>('.file-node[aria-pressed="true"]');
-    if (!button) return;
-    const bounds = nav.current.getBoundingClientRect();
-    const file = button.getBoundingClientRect();
-    if (file.top < bounds.top) nav.current.scrollTop += file.top - bounds.top;
-    else if (file.bottom > bounds.bottom) nav.current.scrollTop += file.bottom - bounds.bottom;
+    nav.current
+      .querySelector<HTMLButtonElement>('.file-node[aria-pressed="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [target, selected]);
   const branch: BranchProps<Scope> = {
     expanded: state.expanded,

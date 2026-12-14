@@ -35,13 +35,6 @@
 }
 
 .session-sidebar,
-.file-columns nav,
-.change-sidebar nav {
-  max-height: 65dvh;
-  overflow: auto;
-}
-
-.session-sidebar,
 .session-detail {
   padding: clamp(.75rem, 1.5vw, 1.15rem);
 }
@@ -103,12 +96,6 @@
   .change-sidebar {
     border-inline-end: 0;
     border-bottom: 1px solid var(--line);
-  }
-
-  .session-sidebar,
-  .file-columns nav,
-  .change-sidebar nav {
-    max-height: 12rem;
   }
 
   .change-sidebar {
