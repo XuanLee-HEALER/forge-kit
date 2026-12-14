@@ -1,4 +1,4 @@
-import { Activity, Blocks, ChevronDown, Monitor, Search } from "lucide-preact";
+import { Activity, Blocks, ChevronDown, Monitor, RotateCw, Search } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 import { costHref, instanceHref, type useResource } from "./client";
 import { ResourceView, State, timestamp } from "./components";
@@ -112,11 +112,15 @@ export function TopBar({
     <header class="masthead">
       <div class="masthead-inner">
         <div class="header-navigation">
-          <a class="wordmark" href={instance ? instanceHref(instance.id) : "/"}>
+          <a
+            class="wordmark"
+            href={instance ? instanceHref(instance.id) : "/"}
+            aria-label="Forge Observatory"
+          >
             <span class="brand-icon">
               <Blocks size={19} aria-hidden="true" />
             </span>
-            <span>
+            <span class="wordmark-label">
               Forge <strong>Observatory</strong>
             </span>
           </a>
@@ -183,11 +187,12 @@ export function TopBar({
             <span class="visually-hidden">{connectionLabels[connection]}</span>
           </span>
           {connection === "closed" && (
-            <button class="reconnect" type="button" onClick={() => location.reload()}>
-              重新连接
+            <button class="reconnect" type="button" title="重新连接" onClick={() => location.reload()}>
+              <RotateCw size={13} aria-hidden="true" />
+              <span>重新连接</span>
             </button>
           )}
-          <label class="theme-control">
+          <label class="theme-control" title="显示主题">
             <Monitor size={16} aria-hidden="true" />
             <select
               aria-label="显示主题"
@@ -205,6 +210,7 @@ export function TopBar({
             type="button"
             aria-label="快速跳转"
             aria-haspopup="dialog"
+            title={`快速跳转 (${quickJumpShortcut})`}
             onClick={(event) => openQuickJump(event.currentTarget)}
           >
             <Search size={14} aria-hidden="true" />

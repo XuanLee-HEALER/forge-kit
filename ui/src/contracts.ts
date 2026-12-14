@@ -27,6 +27,51 @@ export interface Task {
   closed_at: string | null;
 }
 
+export type TaskIdentity = Pick<Task, "task_id" | "title" | "status">;
+
+export interface ChildTask extends TaskIdentity {
+  endpoint: string;
+  created_at: string;
+  closed_at: string | null;
+  absorbed: string[];
+  discarded: string[];
+  pending: string[];
+  pending_without_repos: boolean;
+}
+
+interface EvidenceReceipt {
+  repo: string;
+  branch: string;
+  sha: string;
+  ts: string;
+  freeze_seq: number | null;
+  role: string | null;
+}
+
+export type EvidenceKind = "review" | "verify" | "fat";
+export interface EvidenceHistory {
+  state: "fresh" | "stale" | "none";
+  pass_count: number;
+  latest_pass: EvidenceReceipt | null;
+  latest_failure: (EvidenceReceipt & { summary: string | null }) | null;
+  reason:
+    | "different_head"
+    | "different_freeze"
+    | "current_unverified"
+    | "partial"
+    | "failed"
+    | "no_evidence"
+    | null;
+}
+export type EvidenceSummary = Record<EvidenceKind | "overall", EvidenceHistory>;
+
+export interface OverviewTask extends Task {
+  child_count: number;
+  open_child_count: number;
+  pending_absorb_count: number;
+  evidence_summary: EvidenceSummary;
+}
+
 interface Binding {
   repo: string;
   branch: string;
@@ -80,8 +125,8 @@ export interface Overview {
     issues: Array<{ level: string; check: string; message: string }>;
   };
   attention: Attention[];
-  active_tasks: Array<Task & { stages: Stage[]; gap_count: number; readiness: Readiness }>;
-  archived_tasks: Task[];
+  active_tasks: Array<OverviewTask & { stages: Stage[]; gap_count: number; readiness: Readiness }>;
+  archived_tasks: OverviewTask[];
 }
 
 export interface Milestone {
@@ -99,6 +144,10 @@ export interface Milestone {
 
 export interface TaskDetail {
   task: Task;
+  parent: TaskIdentity | null;
+  children: ChildTask[];
+  evidence_summary: EvidenceSummary;
+  attachment_evidence: Array<Pick<Binding, "repo" | "branch"> & { evidence_summary: EvidenceSummary }>;
   task_repos: Array<Omit<Binding, "freeze_seq"> & { base_sha: string | null; worktree: string | null }>;
   readiness: Readiness;
   spec: {
@@ -351,7 +400,44 @@ export interface InstanceCost extends CostReport {
   rework_top: { task_id: string; score: number; rework: Rework }[];
 }
 
+interface RollupMetrics {
+  usage: CostUsage | null;
+  estimated_cost_usd: number | null;
+  billing_usage_incomplete: boolean;
+  rework: Rework | null;
+}
+
+interface RollupTask extends RollupMetrics {
+  task_id: string;
+  title: string;
+  status: TaskStatus;
+  audit_status: "complete" | "partial" | "no_rollout" | "live" | "missing" | "damaged";
+  warnings?: string[];
+}
+
+/** A parent's rows describe individual audits. Only total carries de-duplicated usage. */
+export interface CostRollup {
+  parent: RollupTask;
+  children: Array<
+    RollupTask & {
+      absorption_status: {
+        absorbed: string[];
+        discarded: string[];
+        pending: string[];
+        pending_close: boolean;
+      };
+    }
+  >;
+  total: RollupMetrics &
+    Pick<CostReport, "by_role" | "by_stage" | "by_model"> & {
+      child_count: number;
+      covered_child_count: number;
+    };
+  warnings: string[];
+}
+
 export interface TaskCost extends CostReport {
+  rollup?: CostRollup;
   task_id: string;
   rework?: Rework;
   shared_session?: boolean;

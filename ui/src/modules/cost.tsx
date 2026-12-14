@@ -1,8 +1,8 @@
 import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { instanceApi, instanceHref, taskApi, taskHref, useResource } from "../client";
-import { Empty, ResourceView, Section, timestamp } from "../components";
-import type { CostReport, CostUsage, InstanceCost, Rework, TaskCost } from "../contracts";
+import { Empty, ResourceView, Section, State, timestamp } from "../components";
+import type { CostReport, CostRollup, CostUsage, InstanceCost, Rework, TaskCost } from "../contracts";
 import type { ModuleProps } from "../registry/types";
 import { ObservationWarnings } from "./observation-warnings";
 
@@ -282,6 +282,97 @@ export function InstanceCostPage({ instanceId, revision }: { instanceId: string;
   );
 }
 
+/** Closed results need a disposition. Active scopes only describe work in progress. */
+function disposition(child: CostRollup["children"][number]) {
+  const { absorbed, discarded, pending, pending_close } = child.absorption_status;
+  return (
+    [
+      absorbed.length > 0 && "已吸收 " + absorbed.join("、"),
+      discarded.length > 0 && "已丢弃 " + discarded.join("、"),
+      pending.length > 0 && (child.status === "CLOSED" ? "待吸收 " : "进行中 ") + pending.join("、"),
+      pending_close && "无仓待处置",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "—"
+  );
+}
+
+/** Show partial measurements explicitly. Row totals may overlap and must never be summed here. */
+function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRollup }) {
+  const { total, parent, children, warnings } = rollup;
+  const rows = [parent, ...children];
+  const incomplete = total.billing_usage_incomplete || rows.some((row) => row.audit_status !== "complete");
+  const metrics = [
+    ["总 Token", total.usage?.total_tokens == null ? "未知" : formatCount(total.usage.total_tokens)],
+    ["缓存命中率", total.usage?.cache_hit_rate == null ? "未知" : formatPercent(total.usage.cache_hit_rate)],
+    ["估算费用 USD", total.estimated_cost_usd == null ? "未知" : formatCost(total.estimated_cost_usd)],
+    ["子任务审计覆盖", formatCount(total.covered_child_count) + " / " + formatCount(total.child_count)],
+  ];
+  return (
+    <Section title="总成本 Rollup（父 + 全部子任务）">
+      <div class="cost-sections">
+        <div class="cost-metrics">
+          {metrics.map(([label, value]) => (
+            <div class="cost-metric" key={label}>
+              <span>{label}</span>
+              <strong class="mono">{value}</strong>
+            </div>
+          ))}
+        </div>
+        {incomplete && <p class="warning-note">审计或计费用量不完整，合计仅反映可核对的数据。</p>}
+        <ObservationWarnings warnings={warnings} />
+        <div class="table-scroll" role="region" aria-label="父子任务成本明细" tabIndex={0}>
+          <table class="table data-table" aria-label="父子任务成本明细">
+            <caption>各行按任务自身列示，共享会话在合计时去重。</caption>
+            <thead>
+              <tr>
+                {["任务", "状态", "处置", "审计", "Token", "USD"].map((title) => (
+                  <th key={title} scope="col">
+                    {title}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={row.task_id}>
+                  <td>
+                    <a href={taskHref(instanceId, row.task_id)}>
+                      <span>{index === 0 ? "父任务自身" : "子任务"}</span>
+                      <code>{row.task_id}</code>
+                    </a>
+                  </td>
+                  <td>
+                    <State state={row.status} />
+                  </td>
+                  <td>{index === 0 ? "—" : disposition(children[index - 1])}</td>
+                  <td>
+                    {row.audit_status === "no_rollout" ? "partial · 无会话记录" : row.audit_status}
+                    {row.warnings && row.warnings.length > 0 && (
+                      <details>
+                        <summary>审计提示</summary>
+                        <ObservationWarnings warnings={row.warnings} />
+                      </details>
+                    )}
+                  </td>
+                  <td class="mono">
+                    {row.usage?.total_tokens == null ? "未知" : formatCount(row.usage.total_tokens)}
+                  </td>
+                  <td class="mono">
+                    {row.estimated_cost_usd == null ? "未知" : formatCost(row.estimated_cost_usd)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <h3>合计返工</h3>
+        {total.rework ? <ReworkDetails rework={total.rework} /> : <Empty>返工数据未知</Empty>}
+      </div>
+    </Section>
+  );
+}
+
 /** Load single-task cost only while its workspace is active. */
 export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) {
   const request = useResource<TaskCost>(
@@ -293,6 +384,12 @@ export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) 
     <ResourceView {...request}>
       {(report) => (
         <div class="cost-sections cost-drawer">
+          {report.rollup && report.rollup.children.length > 0 && (
+            <>
+              <FamilyCost instanceId={instanceId} rollup={report.rollup} />
+              <h2>父任务自身</h2>
+            </>
+          )}
           <CostMetrics report={report} />
           <CostCoverage report={report} />
           {report.shared_session && <p class="warning-note">此任务与其他任务共享会话。</p>}

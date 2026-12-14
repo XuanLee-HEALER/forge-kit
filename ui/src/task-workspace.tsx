@@ -1,10 +1,12 @@
 import { ArrowLeft } from "lucide-preact";
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
-import { instanceHref, taskApi, useResource } from "./client";
+import { instanceHref, taskApi, taskHref, useResource } from "./client";
 import { BindingLine, ResourceView, stageNames, State } from "./components";
-import type { StageId, TaskDetail, Topic } from "./contracts";
+import type { Overview, StageId, TaskDetail, TaskIdentity, Topic } from "./contracts";
+import { gateEvidence, HistoryHint } from "./modules/evidence-history";
 import { sessionListTopics } from "./modules/sessions/list";
+import { ChildrenOverview } from "./modules/task-summary";
 import type { useLive } from "./realtime";
 import { ModuleStack } from "./registry/stack";
 import { type DigTarget, type TaskTab, taskTabOrder, taskTabs } from "./registry/types";
@@ -20,25 +22,79 @@ const digTabs: Record<DigTarget["kind"], TaskTab> = {
 const tabs = taskTabOrder;
 const stages = Object.keys(stageNames) as StageId[];
 
+function snapshotTask(overview: Overview | undefined, id: string) {
+  return (
+    overview?.active_tasks.find((task) => task.task_id === id) ??
+    overview?.archived_tasks.find((task) => task.task_id === id)
+  );
+}
+
+function TaskBreadcrumb({
+  instanceId,
+  parentId,
+  parent,
+  current,
+}: {
+  instanceId: string;
+  parentId: string | null;
+  parent?: TaskIdentity | null;
+  current: string;
+}) {
+  const back = (
+    <a class="back-link" href={instanceHref(instanceId)}>
+      <ArrowLeft size={16} aria-hidden="true" />
+      工作台总览
+    </a>
+  );
+  if (!parentId) return back;
+  const parentLabel = parent?.title || parentId;
+  return (
+    <nav class="task-breadcrumb" aria-label="任务路径">
+      {back}
+      <span aria-hidden="true">/</span>
+      {parent ? (
+        <a
+          class="breadcrumb-parent"
+          href={taskHref(instanceId, parentId)}
+          title={`${parentLabel} · ${parentId}`}
+        >
+          {parentLabel}
+        </a>
+      ) : (
+        <span class="breadcrumb-parent" title={parentId}>
+          {parentId}
+        </span>
+      )}
+      <span aria-hidden="true">/</span>
+      <span class="breadcrumb-current" aria-current="page" title={current}>
+        {current}
+      </span>
+    </nav>
+  );
+}
+
 function TaskHeader({
   instanceId,
   taskId,
   detail,
+  parentId,
+  parent,
+  title,
   openGate,
 }: {
   instanceId: string;
   taskId: string;
   detail?: TaskDetail;
+  parentId: string | null;
+  parent?: TaskIdentity | null;
+  title: string;
   openGate: (stage: StageId) => void;
 }) {
   const attachments = detail?.readiness.attachments;
   const bindings = attachments?.length ? attachments : detail?.task_repos;
   return (
     <header class="task-heading">
-      <a class="back-link" href={instanceHref(instanceId)}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        工作台总览
-      </a>
+      <TaskBreadcrumb {...{ instanceId, parentId, parent, current: title }} />
       <div class="task-heading-title">
         <div>
           <code>{taskId}</code>
@@ -63,15 +119,24 @@ function TaskHeader({
       <nav class="task-stage-links" aria-label="四阶段门禁进度">
         {stages.map((id) => {
           const stage = detail?.stages.find((entry) => entry.id === id);
+          const kind = gateEvidence(id);
           return (
             <button class="control task-stage" key={id} type="button" onClick={() => openGate(id)}>
               <strong>{stageNames[id]}</strong>
               <State state={stage?.state ?? "unknown"} />
               {stage && <small class="muted">{stage.missing.length} 项缺口</small>}
+              {kind && detail?.evidence_summary && (
+                <HistoryHint kind={kind} history={detail.evidence_summary[kind]} />
+              )}
             </button>
           );
         })}
       </nav>
+      {detail?.evidence_summary && (
+        <div class="task-heading-evidence">
+          <HistoryHint kind="overall" history={detail.evidence_summary.overall} />
+        </div>
+      )}
     </header>
   );
 }
@@ -172,6 +237,7 @@ export function TaskPage({
   target,
   live,
   navigate,
+  overview,
 }: {
   instanceId: string;
   taskId: string;
@@ -179,10 +245,21 @@ export function TaskPage({
   target?: TaskTarget;
   live: ReturnType<typeof useLive>;
   navigate: (href: string, replace?: boolean, target?: TaskTarget) => void;
+  overview?: Overview;
 }) {
   const request = useResource<TaskDetail>(taskApi(instanceId, taskId), live.revision(detailTopics, taskId));
   const detail = request.resource.state === "ready" ? request.resource.value : undefined;
+  const snapshot = snapshotTask(overview, taskId);
+  const parentId = (detail ? detail.task.parent_task_id : snapshot?.parent_task_id) ?? null;
+  const parent = detail ? detail.parent : parentId ? snapshotTask(overview, parentId) : null;
+  const title = detail?.task.title || snapshot?.title || taskId;
   const [gateOpen, setGateOpen] = useState<Partial<Record<StageId, boolean>>>({});
+  useLayoutEffect(() => {
+    live.parentId.current = parentId;
+    return () => {
+      live.parentId.current = null;
+    };
+  }, [live.parentId, parentId]);
   useLayoutEffect(() => {
     if (!detail) return;
     setGateOpen((current) => {
@@ -225,6 +302,9 @@ export function TaskPage({
         instanceId={instanceId}
         taskId={taskId}
         detail={detail}
+        parentId={parentId}
+        parent={parent}
+        title={title}
         openGate={(stage) => {
           setGateOpen((current) => ({ ...current, [stage]: true }));
           activate("overview", { kind: "gate", stage });
@@ -251,6 +331,7 @@ export function TaskPage({
           )}
           {tab === id && id !== "changes" && !detailFailed && (
             <>
+              {id === "overview" && <ChildrenOverview instanceId={instanceId} task={detail} />}
               {id === "artifacts" && (
                 <ArtifactViews
                   showEvents={showEvents}

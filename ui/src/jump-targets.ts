@@ -6,7 +6,7 @@ type Destination =
   | { kind: "tab"; id: TaskTab }
   | { kind: "instance"; id: string; current: boolean; offline: boolean }
   | { kind: "page"; id: string; href: string }
-  | { kind: "task"; id: string; href: string; status: Task["status"] };
+  | { kind: "task"; id: string; href: string; status: Task["status"]; parentId?: string };
 
 export type JumpTarget = Destination & {
   key: string;
@@ -48,6 +48,7 @@ export function jumpTargets(
               id: task.task_id,
               label: task.title,
               status: task.status,
+              ...(task.parent_task_id && { parentId: task.parent_task_id }),
               href: taskHref(instanceId, task.task_id),
             }),
           );
@@ -80,13 +81,16 @@ export function jumpTargets(
   return groups;
 }
 
-/** Match names and IDs without changing the ordering of the remaining groups or entries. */
+/** Match names, IDs and parent IDs without changing group or entry order. */
 export function matchJumpTargets(groups: JumpGroup[], query: string): JumpGroup[] {
   const term = query.trim().toLowerCase();
   return groups.flatMap(({ label, entries }) => {
     const matching = term
       ? entries.filter(
-          ({ label, id }) => label.toLowerCase().includes(term) || id.toLowerCase().includes(term),
+          (entry) =>
+            entry.label.toLowerCase().includes(term) ||
+            entry.id.toLowerCase().includes(term) ||
+            (entry.kind === "task" && entry.parentId?.toLowerCase().includes(term)),
         )
       : entries;
     return matching.length ? [{ label, entries: matching }] : [];

@@ -1,8 +1,10 @@
 import { ChevronDown, FileText, ListTree } from "lucide-preact";
 import { useState } from "preact/hooks";
-import { BindingLine, DataBlock, Empty, Section, stageNames, State, timestamp } from "../components";
-import type { Evidence, TaskDetail } from "../contracts";
+import { taskHref } from "../client";
+import { BindingLine, DataBlock, Empty, GoIcon, Section, stageNames, State, timestamp } from "../components";
+import type { ChildTask, Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { gateEvidence, HistoryHint } from "./evidence-history";
 
 function Missing({ values }: { values: string[] }) {
   return (
@@ -16,54 +18,128 @@ function Missing({ values }: { values: string[] }) {
   );
 }
 
+function ChildDisposition({ child }: { child: ChildTask }) {
+  const groups = [
+    { label: "已吸收", repos: child.absorbed, state: "absorbed" },
+    { label: "已丢弃", repos: child.discarded, state: "discarded" },
+    {
+      label: child.status === "CLOSED" ? "待吸收" : "仓库范围",
+      repos: child.pending,
+      state: child.status === "CLOSED" ? "pending" : "scope",
+    },
+  ];
+  return (
+    <div class="child-dispositions">
+      {groups
+        .filter(({ repos }) => repos.length > 0)
+        .map(({ label, repos, state }) => (
+          <span class="child-disposition" data-disposition={state} key={state}>
+            {label} <code>{repos.join("、")}</code>
+          </span>
+        ))}
+      {child.pending_without_repos && (
+        <span class="child-disposition" data-disposition="pending">
+          无仓待处理
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Show every direct child and its ledger dispositions from the loaded task detail. */
+export function ChildrenOverview({ instanceId, task }: Pick<ModuleProps, "instanceId" | "task">) {
+  if (!task?.children?.length) return null;
+  return (
+    <Section title="子任务" label={<span class="count">{task.children.length}</span>}>
+      <ul class="child-task-list">
+        {task.children.map((child) => (
+          <li key={child.task_id}>
+            <a class="child-task-link" href={taskHref(instanceId, child.task_id)}>
+              <GoIcon />
+              <span>
+                <strong>{child.title}</strong>
+                <code>{child.task_id}</code>
+              </span>
+            </a>
+            <State state={child.status} />
+            <ChildDisposition child={child} />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+const bindingKey = (repo: string, branch: string) => JSON.stringify([repo, branch]);
+
 /** Render gate evidence from the task observation and preserve each stage's expansion in the shell. */
 export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
   if (!detail) return null;
+  const attachmentHistory = new Map(
+    detail.attachment_evidence?.map(({ repo, branch, evidence_summary }) => [
+      bindingKey(repo, branch),
+      evidence_summary,
+    ]),
+  );
   return (
     <Section title="门禁矩阵">
       <div class="gate-list">
-        {detail.stages.map((stage) => (
-          <details
-            id={`gate-${stage.id}`}
-            key={stage.id}
-            class="gate"
-            open={gateOpen?.[stage.id] ?? (stage.state === "fail" || stage.state === "insufficient")}
-          >
-            <summary
-              onClick={(event) => {
-                if (!toggleGate) return;
-                event.preventDefault();
-                toggleGate(stage.id);
-              }}
+        {detail.stages.map((stage) => {
+          const kind = gateEvidence(stage.id);
+          const taskHistory = kind && detail.evidence_summary?.[kind];
+          return (
+            <details
+              id={`gate-${stage.id}`}
+              key={stage.id}
+              class="gate"
+              open={gateOpen?.[stage.id] ?? (stage.state === "fail" || stage.state === "insufficient")}
             >
-              <strong>{stageNames[stage.id]}</strong>
-              <State state={stage.state} />
-              <span class="mono muted">{stage.missing.length} 项缺口</span>
-              <ChevronDown size={17} />
-            </summary>
-            <div class="gate-content">
-              <Missing values={stage.missing} />
-              {stage.attachments.map((binding, index) => (
-                <div class="gate-binding" key={index}>
-                  <div class="gate-binding-header">
-                    <BindingLine
-                      repo={binding.repo}
-                      branch={binding.branch}
-                      sha={binding.head_sha}
-                      freeze={binding.freeze_seq}
-                    />
-                    <State state={binding.state} />
+              <summary
+                onClick={(event) => {
+                  if (!toggleGate) return;
+                  event.preventDefault();
+                  toggleGate(stage.id);
+                }}
+              >
+                <strong>{stageNames[stage.id]}</strong>
+                <State state={stage.state} />
+                <span class="mono muted">{stage.missing.length} 项缺口</span>
+                <ChevronDown size={17} />
+              </summary>
+              <div class="gate-content">
+                <Missing values={stage.missing} />
+                {taskHistory && kind && (
+                  <div class="gate-task-history">
+                    <HistoryHint kind={kind} history={taskHistory} expanded />
                   </div>
-                  <Missing values={binding.missing} />
-                </div>
-              ))}
-              {stage.id === "spec" && <SpecGate detail={detail} openDig={openDig} />}
-              {stage.id === "review" && <ReviewGate detail={detail} />}
-              {stage.id === "verify" && <EvidenceTable evidence={detail.verification} />}
-              {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
-            </div>
-          </details>
-        ))}
+                )}
+                {stage.attachments.map((binding, index) => {
+                  const history =
+                    kind && attachmentHistory.get(bindingKey(binding.repo, binding.branch))?.[kind];
+                  return (
+                    <div class="gate-binding" key={index}>
+                      <div class="gate-binding-header">
+                        <BindingLine
+                          repo={binding.repo}
+                          branch={binding.branch}
+                          sha={binding.head_sha}
+                          freeze={binding.freeze_seq}
+                        />
+                        <State state={binding.state} />
+                      </div>
+                      <Missing values={binding.missing} />
+                      {history && kind && <HistoryHint kind={kind} history={history} expanded />}
+                    </div>
+                  );
+                })}
+                {stage.id === "spec" && <SpecGate detail={detail} openDig={openDig} />}
+                {stage.id === "review" && <ReviewGate detail={detail} />}
+                {stage.id === "verify" && <EvidenceTable evidence={detail.verification} />}
+                {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
+              </div>
+            </details>
+          );
+        })}
       </div>
       <div class="gate-extras">
         <details>

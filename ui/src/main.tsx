@@ -205,6 +205,7 @@ function InstanceWorkspace({
         ) : route.taskId ? (
           <TaskPage
             key={route.taskId}
+            overview={overview.resource.state === "ready" ? overview.resource.value : undefined}
             instanceId={id}
             taskId={route.taskId}
             tab={route.tab}

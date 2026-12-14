@@ -47,6 +47,11 @@ function JumpOption({
         {(entry.kind === "task" || (entry.kind === "instance" && entry.id !== entry.label)) && (
           <code>{entry.id}</code>
         )}
+        {entry.kind === "task" && entry.parentId && (
+          <code class="quick-jump-parent" title={entry.parentId}>
+            子任务 · 父 {entry.parentId}
+          </code>
+        )}
       </div>
       {entry.kind === "task" && <State state={entry.status} />}
       {entry.kind === "instance" && entry.current && <span class="state">当前</span>}

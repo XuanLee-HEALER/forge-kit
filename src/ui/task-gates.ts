@@ -36,6 +36,7 @@ type Attachment = {
   readiness: Readiness;
   spec?: TaskSpecState;
   stages: Record<StageId, StageOutcome>;
+  fat?: StageOutcome | null;
 };
 const stages: StageId[] = ["spec", "review", "verify", "ship"];
 const noAttachments = "Task has no attached repositories.";
@@ -179,8 +180,24 @@ function readAttachment(
           review.missing ? [review.missing] : [],
         ),
       );
+      const requiredFat = result.required_evidence.find(({ kind }) => kind === "fat");
+      const fatRequirement =
+        requiredFat &&
+        eligible(
+          disposition(
+            requiredFat.status === "pass" ? "pass" : requiredFat.status === "fail" ? "fail" : "insufficient",
+            verification.missing.filter((message) => message.includes('required evidence "fat"')),
+          ),
+        );
+      const fat =
+        context.task.endpoint === "fat" && !context.rolloutStages.length
+          ? fatRequirement?.state === "pass"
+            ? fatRequirement
+            : delivery
+          : fatRequirement;
       return {
         spec: specState,
+        fat,
         readiness: {
           ...binding,
           state: result.hasExplicitFailure
@@ -210,6 +227,7 @@ function readAttachment(
     const specStage = specOutcome(spec);
     return {
       readiness: { ...binding, state: "insufficient", result: null, reason },
+      fat: task.endpoint === "fat" ? unknown : null,
       stages: {
         spec: specStage.state === "unfrozen" ? specStage : unknown,
         review: unknown,
@@ -298,6 +316,16 @@ export function taskGates(ledger: Ledger, task: TaskRecord, repos: TaskRepoRecor
   if (!repos.length) missing.push(noAttachments);
   return {
     spec,
+    evidenceChecks: attachments.map(({ readiness, stages, fat }) => ({
+      repo: readiness.repo,
+      branch: readiness.branch,
+      head_sha: readiness.result ? readiness.head_sha : null,
+      freeze_seq: readiness.freeze_seq,
+      review: stages.review,
+      verify: stages.verify,
+      fat,
+      recordedRoles: readiness.result?.recordedReviewRoles ?? [],
+    })),
     readiness: {
       state: aggregate(readinessAttachments.map(({ state }) => state)),
       missing,

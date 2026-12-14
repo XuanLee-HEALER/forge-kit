@@ -1,0 +1,118 @@
+import { ChevronDown } from "lucide-preact";
+import { timestamp } from "../components";
+import type { EvidenceHistory, EvidenceKind, EvidenceSummary, StageId } from "../contracts";
+
+const names = { review: "评审", verify: "验证", fat: "FAT", overall: "取证进度" };
+const kinds: EvidenceKind[] = ["review", "verify", "fat"];
+const reasons = {
+  different_head: "最新提交待复核",
+  different_freeze: "本轮待复核",
+  current_unverified: "当前未核验",
+  partial: "部分仓库或评审角色待补",
+  failed: "最近未通过",
+  no_evidence: "从未取证",
+};
+
+/** Associate historical facts with gate groups while preserving the gate's own current result. */
+export function gateEvidence(stage: StageId): EvidenceKind | undefined {
+  if (stage === "review" || stage === "verify") return stage;
+  if (stage === "ship") return "fat";
+}
+
+function statusText(history: EvidenceHistory) {
+  if (history.state === "fresh") return "当前有效";
+  if (history.state === "none") return history.latest_failure ? "尚未通过" : "从未取证";
+  return (history.reason && reasons[history.reason]) || "当前未核验";
+}
+
+function Receipt({
+  label,
+  receipt,
+}: {
+  label: string;
+  receipt: NonNullable<EvidenceHistory["latest_pass"]> & { summary?: string | null };
+}) {
+  return (
+    <span class="history-receipt">
+      <span>{label}</span>
+      <time dateTime={receipt.ts} title={receipt.ts}>
+        {timestamp(receipt.ts)}
+      </time>
+      <code>
+        {receipt.repo} · {receipt.branch}
+      </code>
+      <code title={receipt.sha}>{receipt.sha.slice(0, 12)}</code>
+      {receipt.freeze_seq != null && <code>冻结 #{receipt.freeze_seq}</code>}
+      {receipt.role && <code>{receipt.role}</code>}
+      {receipt.summary && <span class="history-failure">{receipt.summary}</span>}
+    </span>
+  );
+}
+
+/** Show the server's historical classification without inferring current validity in the browser. */
+export function HistoryHint({
+  kind,
+  history,
+  expanded = false,
+}: {
+  kind: keyof EvidenceSummary;
+  history: EvidenceHistory;
+  expanded?: boolean;
+}) {
+  return (
+    <span class="evidence-history" data-evidence-state={history.state}>
+      <span class="history-line">
+        <span class="history-kind">{names[kind]}</span>
+        <span class="history-state">{statusText(history)}</span>
+        {history.pass_count > 0 && <span>{history.pass_count} 次通过</span>}
+        {!expanded && history.latest_pass && (
+          <time dateTime={history.latest_pass.ts} title={`最近通过 ${history.latest_pass.ts}`}>
+            {timestamp(history.latest_pass.ts)}
+          </time>
+        )}
+      </span>
+      {expanded && history.latest_pass && <Receipt label="最近通过" receipt={history.latest_pass} />}
+      {expanded && history.latest_failure && <Receipt label="最近未通过" receipt={history.latest_failure} />}
+    </span>
+  );
+}
+
+/** Keep counts and recency scannable and reveal full pass and failure bindings on demand. */
+export function TaskEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
+  const hasReceipts = kinds.some((kind) => summary[kind].latest_pass || summary[kind].latest_failure);
+  return (
+    <div class="task-evidence-history" aria-label="历史取证">
+      <div class="history-overview">
+        <HistoryHint kind="overall" history={summary.overall} />
+        {kinds.map((kind) => (
+          <HistoryHint key={kind} kind={kind} history={summary[kind]} />
+        ))}
+      </div>
+      {hasReceipts && (
+        <details class="history-records">
+          <summary>查看历史回执</summary>
+          {kinds
+            .filter((kind) => summary[kind].latest_pass || summary[kind].latest_failure)
+            .map((kind) => (
+              <HistoryHint key={kind} kind={kind} history={summary[kind]} expanded />
+            ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** Keep archived rows compact while exposing each historical binding in line when opened. */
+export function ArchiveEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
+  return (
+    <details class="archive-history">
+      <summary>
+        <HistoryHint kind="overall" history={summary.overall} />
+        <ChevronDown size={13} aria-hidden="true" />
+      </summary>
+      {kinds.map((kind) => (
+        <HistoryHint key={kind} kind={kind} history={summary[kind]} expanded />
+      ))}
+    </details>
+  );
+}

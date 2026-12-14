@@ -2,6 +2,7 @@ import { createSha256 } from "../shared/hash";
 import { withSpecReadScope } from "../ledger/spec-read-scope";
 import type { Ledger } from "../ledger/store";
 import { PatchCache } from "./changes/patch-cache";
+import { evidenceHistoryEventTypes } from "./evidence-history";
 import { ProjectionInputs, verifyWitness } from "./projection-witness";
 import { redactUiValue } from "./response-redaction";
 import { milestoneTypes } from "./task-projections";
@@ -15,15 +16,10 @@ const approvalTables = [
 ] as const;
 
 const gateEventTypes = [
-  "TASK_OPENED",
-  "SPEC_FROZEN",
-  "SPEC_AMENDED",
-  "REPO_ATTACHED",
-  "REPO_DETACHED",
-  "EVIDENCE_CAPTURED",
-  "BASELINE_WAIVER_CREATED",
-  "BASELINE_WAIVER_APPROVED",
-  "BASELINE_WAIVER_REVOKED",
+  ...evidenceHistoryEventTypes,
+  "TASK_CLOSED",
+  "CHILD_ABSORBED",
+  "CHILD_DISCARDED",
   "RISK_WAIVER_CREATED",
   "RISK_WAIVER_APPROVED",
   "RISK_WAIVER_REVOKED",
@@ -40,11 +36,6 @@ function ledgerRevision(ledger: Ledger, database: string, id: string | undefined
     add([sql, bindings]);
     for (const row of ledger.db.query<unknown, string[]>(sql).iterate(...bindings)) add(row);
   }
-  const tasks =
-    id === undefined
-      ? ledger.db.query<{ task_id: string; status: string }, []>("SELECT * FROM tasks ORDER BY task_id").all()
-      : [ledger.getTask(id)].filter((row) => row !== null && row !== undefined);
-  for (const row of tasks) add(row);
   table("SELECT COUNT(*) FROM events");
   table("SELECT MAX(id) FROM events");
   if (id !== undefined) table("SELECT COUNT(*) FROM tasks");
@@ -52,10 +43,26 @@ function ledgerRevision(ledger: Ledger, database: string, id: string | undefined
   const types = (id === undefined ? gateEventTypes : detailEventTypes)
     .map((type) => "'" + type + "'")
     .join(",");
-  for (const row of tasks) {
-    if (id === undefined && (row.status === "CLOSED" || row.status === "CANCELLED")) continue;
-    table("SELECT * FROM task_repos WHERE task_id=? ORDER BY repo, branch", row.task_id);
-    table("SELECT * FROM events WHERE task_id=? AND event_type IN (" + types + ") ORDER BY seq", row.task_id);
+  if (id === undefined) {
+    // Archived cards expose evidence too. Stream the relevant rows once, including close witnesses.
+    table("SELECT * FROM tasks ORDER BY task_id");
+    table("SELECT * FROM task_repos ORDER BY task_id, repo, branch");
+    table("SELECT * FROM events WHERE event_type IN (" + types + ") ORDER BY task_id, seq");
+  } else {
+    const task = ledger.getTask(id);
+    add(task);
+    table("SELECT * FROM task_repos WHERE task_id=? ORDER BY repo, branch", id);
+    table("SELECT * FROM events WHERE task_id=? AND event_type IN (" + types + ") ORDER BY seq", id);
+    if (task?.parent_task_id) add(ledger.getTask(task.parent_task_id));
+    else if (ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version === 7) {
+      const children = "SELECT task_id FROM tasks WHERE parent_task_id=?";
+      table("SELECT * FROM tasks WHERE parent_task_id=? ORDER BY task_id", id);
+      table(`SELECT * FROM task_repos WHERE task_id IN (${children}) ORDER BY task_id,repo,branch`, id);
+      table(
+        `SELECT * FROM events WHERE task_id IN (${children}) AND event_type='TASK_CLOSED' ORDER BY task_id,seq`,
+        id,
+      );
+    }
   }
   return hash.digest("hex");
 }

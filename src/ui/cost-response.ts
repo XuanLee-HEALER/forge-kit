@@ -51,9 +51,44 @@ function restoreBuckets(raw: unknown, safe: unknown) {
   }
 }
 
+const reworkFields = [
+  "review_records",
+  "review_rounds",
+  "review_blocked",
+  "review_incomplete",
+  "verify_failures",
+  "test_failures",
+  "lint_failures",
+  "build_failures",
+  "spec_amendments",
+] as const;
+
+/** Only restore fixed numeric slots, never identities, warnings or user-supplied bucket keys. */
+function restoreRollupRow(raw: unknown, safe: unknown) {
+  if (!record(raw) || !record(safe)) return;
+  restoreUsage(raw.usage, safe.usage);
+  restoreMetrics(raw, safe, ["estimated_cost_usd"], nonnegative);
+  restoreMetrics(raw.rework, safe.rework, reworkFields, counter);
+}
+
+function restoreRollup(raw: unknown, safe: unknown) {
+  if (!record(raw) || !record(safe)) return;
+  restoreRollupRow(raw.parent, safe.parent);
+  if (Array.isArray(raw.children) && Array.isArray(safe.children)) {
+    for (const [index, child] of raw.children.entries()) restoreRollupRow(child, safe.children[index]);
+  }
+  const total = raw.total;
+  const output = safe.total;
+  if (!record(total) || !record(output)) return;
+  restoreRollupRow(total, output);
+  restoreMetrics(total, output, ["child_count", "covered_child_count"], counter);
+  for (const name of ["by_role", "by_stage", "by_model"]) restoreBuckets(total[name], output[name]);
+}
+
 /** Redact all labels and text, then restore only verified metrics from fixed report positions. */
-function redactReport(raw: Record<string, unknown>): Record<string, unknown> {
+export function redactReport(raw: Record<string, unknown>): Record<string, unknown> {
   const safe = redactUiValue(raw) as Record<string, unknown>;
+  restoreRollup(raw.rollup, safe.rollup);
   restoreUsage(raw.usage, safe.usage);
   restoreMetrics(raw.average_usage, safe.average_usage, tokenFields, nonnegative);
   restoreMetrics(raw.average_usage_denominators, safe.average_usage_denominators, tokenFields, counter);
@@ -83,7 +118,7 @@ export function instanceCost(root: string, selected: string | null) {
 
 /** Project cost without raw usage entries for a task whose membership the route has checked. */
 export function taskCost(root: string, taskId: string) {
-  const full: Record<string, unknown> = costReport(root, taskId, undefined, { includeTaskRollup: false });
+  const full: Record<string, unknown> = costReport(root, taskId, undefined, { includeTaskRollup: true });
   const { usage_entries: _usageEntries, estimated_cost_usd: _usd, ...report } = full;
   return redactReport(report);
 }

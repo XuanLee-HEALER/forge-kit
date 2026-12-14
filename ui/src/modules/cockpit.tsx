@@ -2,8 +2,9 @@ import { ArrowUpRight, Bell, Search } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { taskHref } from "../client";
 import { Empty, GoIcon, Section, StageRail, State, taskStatus, timestamp } from "../components";
-import type { Attention, TaskStatus } from "../contracts";
+import type { Attention, Overview, OverviewTask, TaskStatus } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { ArchiveEvidenceHistory, TaskEvidenceHistory } from "./evidence-history";
 
 const attentionLabels: Record<Attention["kind"], string> = {
   runbook: "发版单",
@@ -12,6 +13,71 @@ const attentionLabels: Record<Attention["kind"], string> = {
   spec_drift: "规格漂移",
   release: "发布批次",
 };
+
+/** Group only the selected table's visible rows and keep siblings in snapshot order. */
+function orderedRows<T extends OverviewTask>(tasks: T[]) {
+  const visible = new Set(tasks.map(({ task_id }) => task_id));
+  const children = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const task of tasks) {
+    const parent = task.parent_task_id;
+    if (parent && visible.has(parent)) {
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(task);
+      else children.set(parent, [task]);
+    } else {
+      roots.push(task);
+    }
+  }
+  return roots.flatMap((task) => [
+    { task, nested: false },
+    ...(children.get(task.task_id) ?? []).map((child) => ({ task: child, nested: true })),
+  ]);
+}
+
+function knownTaskIds(overview: Overview) {
+  const ids = new Set<string>();
+  for (const task of overview.active_tasks) ids.add(task.task_id);
+  for (const task of overview.archived_tasks) ids.add(task.task_id);
+  return ids;
+}
+
+function TaskRelations({
+  task,
+  nested,
+  instanceId,
+  known,
+}: {
+  task: OverviewTask;
+  nested: boolean;
+  instanceId: string;
+  known: Set<string>;
+}) {
+  const parent = task.parent_task_id;
+  return (
+    <>
+      {parent && (
+        <span class={nested ? "visually-hidden" : "task-parent-reference"}>
+          子任务 · 父{" "}
+          {known.has(parent) && !nested ? (
+            <a href={taskHref(instanceId, parent)}>
+              <code>{parent}</code>
+            </a>
+          ) : (
+            <code>{parent}</code>
+          )}
+        </span>
+      )}
+      {task.child_count > 0 && (
+        <span class="task-child-counts">
+          <span>{task.child_count} 个子任务</span>
+          <span>{task.open_child_count} 活动</span>
+          <span data-pending={task.pending_absorb_count > 0}>{task.pending_absorb_count} 待吸收</span>
+        </span>
+      )}
+    </>
+  );
+}
 
 /** Render the current instance's queue from the snapshot shared by the cockpit. */
 export function AttentionQueue({ instanceId, overview }: ModuleProps) {
@@ -61,14 +127,15 @@ export function AttentionQueue({ instanceId, overview }: ModuleProps) {
 export function ActiveTasksGrid({ instanceId, overview }: ModuleProps) {
   if (!overview) return null;
   const { active_tasks } = overview;
+  const known = knownTaskIds(overview);
   return (
     <Section title="活动任务" label={<span class="count">{active_tasks.length}</span>}>
       {active_tasks.length === 0 ? (
         <Empty>当前没有活动任务。</Empty>
       ) : (
         <ul class="task-grid">
-          {active_tasks.map((task) => (
-            <li key={task.task_id}>
+          {orderedRows(active_tasks).map(({ task, nested }) => (
+            <li key={task.task_id} class={nested ? "nested-task" : undefined}>
               <article class="task-card">
                 <div class="task-card-heading">
                   <div>
@@ -76,6 +143,7 @@ export function ActiveTasksGrid({ instanceId, overview }: ModuleProps) {
                     <h3>
                       <a href={taskHref(instanceId, task.task_id)}>{task.title}</a>
                     </h3>
+                    <TaskRelations {...{ task, nested, instanceId, known }} />
                   </div>
                   <div class="task-card-actions">
                     <State state={task.status} />
@@ -105,6 +173,7 @@ export function ActiveTasksGrid({ instanceId, overview }: ModuleProps) {
                     </span>
                   </div>
                 </footer>
+                {task.evidence_summary && <TaskEvidenceHistory summary={task.evidence_summary} />}
               </article>
             </li>
           ))}
@@ -125,6 +194,7 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
     (task) =>
       (!status || task.status === status) && `${task.task_id} ${task.title}`.toLowerCase().includes(needle),
   );
+  const known = knownTaskIds(overview);
   return (
     <Section
       title="归档任务"
@@ -159,26 +229,31 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
         <Empty>{archived_tasks.length === 0 ? "当前没有保留的归档任务。" : "没有符合筛选条件的任务。"}</Empty>
       ) : (
         <div class="table-scroll" role="region" aria-label="归档任务表格" tabIndex={0}>
-          <table class="table data-table">
+          <table class="table data-table archive-task-table">
             <thead>
               <tr>
                 <th>任务</th>
                 <th>状态</th>
+                <th>历史取证</th>
                 <th>终点</th>
                 <th>结束时间</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((task) => (
-                <tr key={task.task_id}>
+              {orderedRows(rows).map(({ task, nested }) => (
+                <tr key={task.task_id} class={nested ? "nested-task" : undefined}>
                   <td>
-                    <a href={taskHref(instanceId, task.task_id)}>
+                    <a class="archive-task-link" href={taskHref(instanceId, task.task_id)}>
                       <strong>{task.title}</strong>
                       <span class="mono">{task.task_id}</span>
                     </a>
+                    <TaskRelations {...{ task, nested, instanceId, known }} />
                   </td>
                   <td>
                     <State state={task.status} />
+                  </td>
+                  <td>
+                    {task.evidence_summary && <ArchiveEvidenceHistory summary={task.evidence_summary} />}
                   </td>
                   <td>
                     <code>{task.endpoint}</code>

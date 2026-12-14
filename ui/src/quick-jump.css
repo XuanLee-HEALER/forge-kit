@@ -68,6 +68,7 @@
   text-overflow: ellipsis;
 }
 .quick-jump-label code { color: var(--muted); font-size: .75rem; }
+.quick-jump-label .quick-jump-parent { color: var(--accent); }
 .quick-jump-empty {
   padding: .75rem;
   color: var(--muted);

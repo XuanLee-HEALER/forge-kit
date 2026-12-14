@@ -35,6 +35,34 @@ curl -fsS "$task/verify-chain"
 
 实例列表的 `X-Forge-Binding` 响应头按 `instances` 的顺序提供逗号分隔的不透明绑定标识。实例资源的成功响应头提供该资源所属实例的单个标识。客户端应将标识与当前实例登记比对。登记失效或标识变化时丢弃旧快照并重查登记。HTTP 响应使用 `Cache-Control: no-store`。服务端仅在当前账本事务和相关外部输入可确认等价时，才从有界进程缓存复用总览或任务详情。
 
+### 任务关系和取证进度
+
+`GET /api/instances/{id}/overview` 的两组任务及详情的 `task` 含 `parent_task_id`，值为直接父任务 ID 字符串或 null。总览仍返回平铺数组，按更新时间降序、ID 升序排列。两组的每一行都有以下非负整数，计数范围跨两表，筛选不改变结果。
+
+| 字段 | 计数对象 |
+|---|---|
+| child_count | 所有直接子任务，含已取消任务。 |
+| open_child_count | OPEN 或 HANDED_OFF 的直接子任务。 |
+| pending_absorb_count | CLOSED 且有待处置仓或无仓待处置的直接子任务。每项最多计一次。 |
+
+`GET /api/instances/{id}/tasks/{taskId}` 的根字段 `parent` 为含 task_id、title、status 的对象。没有父项或父项已不可见时为 null，后者仍保留已知父 ID。根字段 `children` 为直接子项数组，按创建时间和 ID 升序，无子项返回空数组。每项含 task_id、title、status、endpoint 字符串，created_at 和可空 closed_at 为账本 ISO 8601 时间。status 取 OPEN、HANDED_OFF、CLOSED、CANCELLED。absorbed、discarded、pending 为已吸收、已丢弃、尚未处置的仓名字符串数组。处置匹配当前关闭序号和哈希，活动项的 pending 只表示在做范围。布尔 pending_without_repos 为 true 表示无仓关闭后仍待任务级处置。合法 v6 无父列，以上请求仍返回 200，父引用均为 null、子数组为空、计数为零，读取不升级账本。
+
+两组总览行及详情根的 `evidence_summary` 含 review、verify、fat、overall 四个对象。详情根的 `attachment_evidence` 数组按 task_repos 返回每个挂载的 repo、branch 和同形的 evidence_summary。以仓和完整分支联合匹配，未挂载时数组为空。
+
+| 字段 | 读取规则 |
+|---|---|
+| state | fresh 为当前绑定有效通过。stale 为曾通过但当前未确认通过。none 表示尚无通过，结合 latest_failure 区分未取证与仅失败。 |
+| pass_count | 本任务该类历史通过回执数，非负整数，含当前通过。一次多阶段验证只计一次，整体失败不计。逐仓只计匹配挂载，任务级跨仓、跨轮保留，不累加子任务历史。 |
+| latest_pass | 按任务事件 seq 最大值取最近通过，缺失为 null。包含 repo、branch、sha 字符串、事件时间 ts（ISO 8601）、可空冻结序号 freeze_seq 和可空评审角色 role。 |
+| latest_failure | 最近未通过的同形对象，另含可空的脱敏摘要 summary，合并当前失败原因与回执说明，最长 320 个 UTF-16 代码单元，截断时以省略号结尾。无记录为 null。 |
+| reason | 可空。different_head 表示提交变更，different_freeze 表示冻结轮变化，current_unverified 表示当前未核验，partial 表示部分仓或角色待补，failed 表示未通过，no_evidence 表示尚无证据。 |
+
+当前状态沿用已核对的 HEAD、冻结轮和门禁。单项须全部适用挂载通过才为 fresh。overall 对三类回执按事件去重，当前判定仅要求适用的评审、验证和 FAT，且至少有可核对的挂载。归档卡不逐任务检查 Git，已有通过时显示历史和当前未核验，详情按实际门禁判定。证据进度不能替代 readiness 或交付回执。例如换提交后 `GET /api/instances/demo/tasks/build` 的评审摘要可为以下片段。
+
+```json
+{"state":"stale","reason":"different_head","pass_count":1,"latest_pass":{"repo":".","branch":"feat/build","sha":"0123456789abcdef0123456789abcdef01234567","ts":"2026-01-09T08:00:00.000Z","freeze_seq":3,"role":"quality"},"latest_failure":null}
+```
+
 ## 任务子资源
 
 下表路径均接在上述任务 URL 后。空列表表示没有对应记录，错误另行返回。
@@ -97,8 +125,17 @@ curl -fsS "$task/cost"
 
 - `GET /api/instances/{id}/cost` 按任务创建时间筛选，days 默认 30，支持 CLI 日期范围内的正整数或 all。页面提供 7、30、90 天和全部。每一天按 24 小时计算，all 的 since_at 为 null。无效窗口返回 400。
 - 结果与同一截止时点的 `forge ledger cost --json` 共用汇总和估价。除 days 回显外，UI 从同一去重结果补充 by_model。usage、average_usage、average_usage_denominators、by_role、by_stage、role_shares、stage_shares、rework_top、estimated_cost、coverage、since_at 和 warnings 保留 CLI 口径。点击返工排行进入 `/w/:instanceId/tasks/:taskId`。
-- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一统计口径。该 HTTP 响应省略 `usage_entries`，保留会话摘要、用量、估价、角色、阶段、模型、覆盖、警告及 rework 分项。review_records 和 review_rounds 分别为评审记录数和轮数。review_rounds 为 null 时表示轮数未知。检查 shared_session 与 overlapping_tasks，跨任务汇总请使用实例报告。
+- `GET /api/instances/{id}/tasks/{taskId}/cost` 不接受窗口参数。与 `forge ledger cost <taskId> --json` 采用同一统计口径。该 HTTP 响应省略 `usage_entries`，保留会话摘要、用量、估价、角色、阶段、模型、覆盖、警告及 rework 分项。review_records 和 review_rounds 分别为评审记录数和轮数。review_rounds 为 null 时表示轮数未知。检查 shared_session 与 overlapping_tasks。顶层估价沿用 estimated_cost，省略顶层 estimated_cost_usd。原顶层字段仅描述自身。
 - 以 coverage.readable_summaries 和 matched_tasks 判断覆盖。未归档的已知任务计入 missing_summaries，损坏摘要计入 damaged_summaries。用量缺失、无法去重或缺价时查看 warnings，estimated_cost 为 null 时不能按零美元展示。比例缺少有效分母时不画占比条。
+
+### 父子成本
+
+v7 顶层任务的成本响应另含 `rollup`，即使没有直接子任务也返回 children 空数组。v6 和子任务省略该对象。无须额外请求或日期参数。
+
+- parent 为父自身，children 按关系顺序列出全部直接子任务，含已取消、丢弃和仍在进行的任务。每行含 task_id、title、status、audit_status、usage、estimated_cost_usd、billing_usage_incomplete 和 rework。父项提示并入 rollup.warnings，子行各有 warnings。audit_status 取 complete、partial、no_rollout（无会话记录）、live（活动且无摘要）、missing（非活动且缺摘要）或 damaged。子行另有 absorption_status，内含与详情相同的 absorbed、discarded、pending 和对应 pending_without_repos 的布尔 pending_close。
+- total.child_count 是直接子项总数，covered_child_count 是其中可读审计摘要数，均为非负整数。可读不保证计费完整。total 的 usage、estimated_cost_usd 和 by_role、by_stage、by_model 按 CLI 对共享会话可识别增量去重。禁止将父子行直接相加。分桶为标签到用量的映射，无法归属的分组或脱敏碰撞的桶可为 null。total.rework 逐任务合计可读摘要的返工分项。
+- usage 为 Token 计数及 cache_hit_rate（0 到 1 的比率），estimated_cost_usd 为非负美元数。布尔 billing_usage_incomplete 标明计费用量不完整。usage、估价、rework 或其分项缺失时保留 null，真实零值保留 0。查看 rollup.warnings 及逐行 warnings 脱敏字符串数组定位缺价、覆盖缺口、重叠或无法去重。所有文本和标签均沿用响应脱敏。
+- 例如 `GET /api/instances/demo/tasks/build/cost` 返回的 total 若含 `{"child_count":2,"covered_child_count":1,"billing_usage_incomplete":true,"estimated_cost_usd":null}`，应展示覆盖 1 / 2、估价未知，并保留可用明细。
 
 ## 会话与转录
 
@@ -156,7 +193,7 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 | 事件名 | 接收方操作 |
 |---|---|
 | registry.updated | 重读实例列表。注销或改绑时丢弃旧数据，关闭原订阅。 |
-| ledger.milestone | 依据 instance_id、task_id 刷新任务及总览。seq、event_type、status、ts 指示变更。 |
+| ledger.milestone | 依据 instance_id、task_id 刷新任务及总览。seq、event_type、status、ts 指示变更。v7 的 parent_task_id 为可空直接父 ID，v6 可省略。关联子项变化时刷新父详情与已打开的成本，父项变化时刷新子详情。 |
 | approval.changed | 按 instance_id、kind、id 及可空 task_id 刷新审批状态 status。 |
 | instance.health | 按 instance_id、available、reason 显示异常或重新取数。 |
 | session.activity | 仅带 instance 和 task 的订阅接收对应任务的会话里程碑。刷新会话树和当前已打开的转录。 |

@@ -3,9 +3,12 @@ import type { Ledger } from "../ledger/store";
 import { EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EventRecord, type TaskRecord } from "../ledger/types";
 import { loadWorkbenchConfig } from "../workbench/config";
 import { resolveInstanceSettings } from "../workbench/instance";
+import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
+import { evidenceSummary } from "./evidence-summary";
 import { notFound } from "./http-error";
 import type { InstanceSummary } from "./instances";
 import { type Attention, attentionRows } from "./task-attention";
+import { childCounts, taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
 
 export const milestoneTypes = [
@@ -107,17 +110,33 @@ function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boo
 export function overview(ledger: Ledger, instance: InstanceSummary) {
   const rows = ledger.db.query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC, task_id").all();
   const attention = attentionRows(ledger);
+  const counts = childCounts(ledger, rows);
+  const histories = readEvidenceHistory(ledger);
   const active_tasks = [];
   const archived_tasks = [];
   for (const row of rows) {
-    const fields = taskFields(row);
+    const fields = { ...taskFields(row), ...counts(row.task_id) };
+    const history = histories.get(row.task_id)?.overall;
     if (row.status === "CLOSED" || row.status === "CANCELLED") {
-      archived_tasks.push(fields);
+      archived_tasks.push({
+        ...fields,
+        evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
+      });
       continue;
     }
-    const { spec, stages, readiness } = taskGates(ledger, row, ledger.getTaskRepos(row.task_id));
+    const { spec, stages, readiness, evidenceChecks } = taskGates(
+      ledger,
+      row,
+      ledger.getTaskRepos(row.task_id),
+    );
     for (const item of driftAttention(row, spec.freeze_seq, spec.drift_detected)) attention.push(item);
-    active_tasks.push({ ...fields, stages, readiness, gap_count: readiness.missing.length });
+    active_tasks.push({
+      ...fields,
+      stages,
+      readiness,
+      gap_count: readiness.missing.length,
+      evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history),
+    });
   }
   attention.sort(
     (a, b) =>
@@ -215,7 +234,7 @@ export function task(ledger: Ledger, taskId: string) {
   const row = ledger.getTask(taskId);
   if (!row) throw notFound();
   const task_repos = ledger.getTaskRepos(row.task_id);
-  const { spec, readiness, stages } = taskGates(ledger, row, task_repos);
+  const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen =
     spec.freeze_seq === null
       ? null
@@ -226,6 +245,7 @@ export function task(ledger: Ledger, taskId: string) {
           .get(taskId, spec.freeze_seq);
   const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
   const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+  const history = readEvidenceHistory(ledger, taskId).get(taskId);
   const reviews = readiness.attachments.map(({ repo, branch, head_sha, freeze_seq, result }) => ({
     repo,
     branch,
@@ -243,7 +263,18 @@ export function task(ledger: Ledger, taskId: string) {
   }));
   return {
     task: taskFields(row),
+    ...taskFamily(ledger, row),
     task_repos,
+    evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history?.overall),
+    attachment_evidence: evidenceChecks.map((binding) => ({
+      repo: binding.repo,
+      branch: binding.branch,
+      evidence_summary: evidenceSummary(
+        ledger.workbenchRoot,
+        [binding],
+        history?.attachments.get(evidenceBinding(ledger.workbenchRoot, binding.repo, binding.branch)),
+      ),
+    })),
     readiness,
     spec,
     assumptions: witness?.assumptions ?? null,

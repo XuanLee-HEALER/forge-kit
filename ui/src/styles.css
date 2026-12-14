@@ -1,6 +1,7 @@
 @import "tailwindcss" source(none);
 @import "./panels.css";
 @import "./quick-jump.css";
+@import "./task-relations.css";
 @source "./";
 @plugin "daisyui" {
   themes: false;
@@ -90,6 +91,7 @@ strong { font-weight: 700; }
 .connection[data-connection="connected"] i { color: var(--green); }
 .connection:is([data-connection="reconnecting"], [data-connection="closed"]) i { color: var(--amber); }
 .reconnect { color: var(--amber); text-decoration: underline; font-size: .8125rem; white-space: nowrap; }
+.reconnect svg { display: none; }
 .theme-control { gap: .3rem; border: 1px solid var(--control-line); border-radius: 6px; padding: .23rem .4rem; color: var(--muted); }
 .theme-control select, .select-shell select { appearance: none; }
 .theme-control select { background: transparent; font-size: .8125rem; color: var(--text); }
@@ -357,27 +359,41 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
 .instance-links a:hover, .instance-links [aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
 
 @media (max-width: 1020px) {
-  .masthead-inner { flex-wrap: wrap; position: relative; gap: .4rem .7rem; }
-  .header-navigation, .header-controls { flex-wrap: wrap; max-width: 100%; }
+  .masthead-inner { position: relative; }
   .health { position: static; }
   .health-details { right: clamp(1rem, 4vw, 2.5rem); top: calc(100% + .25rem); }
 }
+@media (max-width: 860px) {
+  .masthead-inner { gap: .3rem; padding-inline: clamp(.5rem, 2.7vw, 1.25rem); }
+  .header-navigation, .header-controls { gap: .25rem; }
+  .wordmark-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .instance-meta { flex-direction: column; gap: 0; align-items: flex-start; line-height: 1.2; font-size: .6875rem; }
+  .instance-meta .mono { max-width: 6rem; }
+  .instance-meta > .state { padding-inline: .25rem; }
+  .instance-links { gap: 0; }
+  .instance-links a { padding-inline: .23rem; }
+}
 @media (max-width: 600px) {
-  .masthead-inner { padding-block: .45rem; }
-  .header-navigation, .header-controls { gap: .38rem; }
-  .header-navigation { width: 100%; }
-  .header-controls { flex: 1; gap: .25rem; }
-  .instance-meta { gap: .22rem; }
-  .instance-meta .mono { max-width: 5.5rem; }
-  .header-controls .state { padding-inline: .32rem; }
-  .theme-control > svg:first-child, .health summary > svg:first-child { display: none; }
-  .health summary { gap: .18rem; padding-inline: .28rem; font-size: .75rem; }
-  .health summary > svg:last-child, .theme-control > svg:last-child { width: 11px; height: 11px; }
-  .theme-control { gap: .2rem; padding-inline: .3rem; }
-  .theme-control select { font-size: .75rem; }
-  .select-shell select { max-width: min(13rem, 43vw, 100%); }
-  .instance-links { gap: .1rem; }
-  .instance-links a { min-height: 29px; }
+  .header-navigation, .header-controls { gap: .22rem; }
+  .brand-icon { width: 24px; height: 27px; }
+  .instance-meta { gap: .45rem; }
+  .instance-meta .mono { max-width: 4.4rem; }
+  .instance-meta > .state { font-size: .6875rem; gap: .22rem; }
+  .health summary { gap: .2rem; padding-inline: .23rem; font-size: .6875rem; min-height: 27px; }
+  .health summary > svg, .theme-control > svg:last-child { display: none; }
+  .health summary > .state { padding: 0; font-size: 0; gap: 0; background: transparent; }
+  .health summary > small { width: 0; height: 0; overflow: hidden; }
+  .theme-control { position: relative; min-height: 27px; padding-inline: .24rem; }
+  .theme-control select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  .connection { min-width: .55rem; }
+  .control.quick-jump-trigger { min-height: 27px; padding-inline: .27rem; }
+  .quick-jump-trigger > kbd { display: none; }
+  .reconnect { padding: .2rem .05rem; }
+  .reconnect svg { display: block; }
+  .reconnect span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .select-shell select { padding-inline: .3rem 1rem; max-width: min(43vw, 100%); font-size: .7rem; min-height: 27px; }
+  .select-shell svg { width: 10px; right: .22rem; }
+  .instance-links a { min-height: 27px; font-size: .7rem; }
   .task-stage-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-tab { padding-inline: .5rem; }
   .gate > summary strong { min-width: 0; }

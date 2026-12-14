@@ -7,7 +7,14 @@ import { ledgerError, withReadLedger } from "./ledger-reader";
 
 export type Notice = { event: string; data: object };
 type Approval = { kind: string; id: string; task_id: string | null; status: string; revision: string };
-type Milestone = { task_id: string; seq: number; event_type: string; status: string | null; ts: string };
+type Milestone = {
+  task_id: string;
+  parent_task_id?: string | null;
+  seq: number;
+  event_type: string;
+  status: string | null;
+  ts: string;
+};
 const batchLimit = 64;
 const debounceMs = 200;
 const approvalSources = [
@@ -133,6 +140,11 @@ function readChanges(ledger: Ledger, previous: Baseline | undefined): Baseline {
       : db
           .query<Milestone, [number, number]>(`
     SELECT task_id,seq,event_type,ts,
+           ${
+             db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version === 7
+               ? "(SELECT parent_task_id FROM tasks WHERE tasks.task_id=events.task_id) AS parent_task_id,"
+               : ""
+           }
            CASE WHEN json_valid(payload_json) THEN
              CASE WHEN json_type(payload_json,'$.status')='text' THEN json_extract(payload_json,'$.status') END
            END AS status
