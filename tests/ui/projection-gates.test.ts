@@ -93,12 +93,14 @@ test(
         "created_at",
         "endpoint",
         "open_blockers",
+        "parent_task_id",
         "status",
         "task_id",
         "title",
         "updated_at",
         "verification_depth",
       ]);
+      expect(archive.archived_tasks[0].parent_task_id).toBeNull();
 
       const legacy = "closed-without-receipt";
       fixture.open(legacy);

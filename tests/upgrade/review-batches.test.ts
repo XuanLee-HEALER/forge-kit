@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
+import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
 import { listWaivers } from "../helpers/v073-evidence";
+import { upgradedStatus } from "./parent-field-expectations";
 
 test("R3/R4 sync preserves a native unclassified block while excluding lookalike non-review history", () => {
   const releases = sandbox();
@@ -107,7 +109,7 @@ test("R3/R4 sync preserves a native unclassified block while excluding lookalike
           meta: { ...oldEvent.receipt.meta, risk: "L3" },
         },
       });
-      const before = t.status();
+      const before = upgradedStatus(t.status());
       f.s.ok([candidate, "sync", f.s.work]);
       const after = f.ledger("reviews", t.id);
       expect(after).toHaveLength(1);
@@ -122,7 +124,7 @@ test("R3/R4 sync preserves a native unclassified block while excluding lookalike
         consecutive_blocked: 2,
         latest_risk: "L3",
       });
-      const spoofedPass = lookalike("pass");
+      const spoofedPass = withLegacyLedger(f.s.work, () => lookalike("pass"));
       expect(spoofedPass).toBeGreaterThan(current.seq);
       expect(t.evidence().at(-1)).toMatchObject({
         seq: spoofedPass,

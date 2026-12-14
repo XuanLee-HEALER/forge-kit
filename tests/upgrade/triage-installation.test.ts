@@ -6,6 +6,7 @@ import { auditFixture } from "../helpers/audit-cli";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
+import { upgradedStatus } from "./parent-field-expectations";
 
 for (const version of ["0.5.7", "0.6.2"] as const)
   test(`S01/V01 v${version} sync discovers triage and retains old instances and history`, () => {
@@ -40,8 +41,17 @@ for (const version of ["0.5.7", "0.6.2"] as const)
       const f = auditFixture(s);
       f.open("existing", ["--repo", ".", "--branch", "main"]);
       const originalTip = f.call("tip", "existing");
-      const originalStatus = f.status("existing");
+      const originalStatus = upgradedStatus(f.status("existing"));
       const originalLedger = snapshot(s.work);
+      const taskTable = originalLedger.schema.findIndex(({ name }) => name === "tasks");
+      const upgradedLedger = {
+        schema: originalLedger.schema.map((table, index) =>
+          index === taskTable ? { ...table, columns: [...table.columns, "parent_task_id"] } : table,
+        ),
+        rows: originalLedger.rows.map((rows, index) =>
+          index === taskTable ? rows.map((row) => [...row, null]) : rows,
+        ),
+      };
       const installed = releaseCLI(s);
       const run = (...args: string[]) => s.ok([s.forge, ...args]);
       const sync = () => s.ok([installed, "sync", s.work]);
@@ -59,7 +69,7 @@ for (const version of ["0.5.7", "0.6.2"] as const)
         expect(f.status("existing")).toEqual(originalStatus);
         expect(f.call("tip", "existing")).toBe(originalTip);
         expect(f.json("verify", "--task", "existing", "--json").ok).toBe(true);
-        expect(snapshot(s.work)).toEqual(originalLedger);
+        expect(snapshot(s.work)).toEqual(upgradedLedger);
         expect(skill()).toMatchObject({ source: "core" });
         expect(skill().value.body.trim()).toBe(body);
         expect(s.read(triagePath)).toBe(core);

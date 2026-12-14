@@ -25,7 +25,8 @@ function contains(dir: string, from: string, to: string) {
   return !answer.code && !answer.termination;
 }
 
-function sameRepository(ledger: LedgerReader, repo: string, common: string | null, other: string) {
+/** Linked worktrees have distinct paths but share branch ownership and object history. */
+export function sameRepository(ledger: LedgerReader, repo: string, common: string | null, other: string) {
   return (
     repo === other ||
     (common !== null && common === getCanonicalGitCommonDir(join(ledger.workbenchRoot, other)))

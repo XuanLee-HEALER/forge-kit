@@ -6,6 +6,7 @@ import { kit, sandbox } from "../helpers/sandbox";
 
 import { releaseCLI, digest, historicalKit, type HistoricalVersion } from "../helpers/historical-kit";
 import { snapshot as ledgerSnapshot } from "../helpers/ledger-snapshot";
+import { upgradedQuery, upgradedStatus } from "./parent-field-expectations";
 
 for (const version of [
   "0.5.0",
@@ -197,6 +198,12 @@ for (const version of [
         tip: ledger("tip", "history"),
       });
       const initial = snapshot();
+      const upgraded = {
+        ...initial,
+        status: upgradedStatus(initial.status),
+        decision: upgradedQuery(initial.decision),
+        verify: upgradedQuery(initial.verify),
+      };
       const rows = ledgerSnapshot(s.work);
       expect(
         initial.decision.events.some(
@@ -267,7 +274,7 @@ for (const version of [
         expect(show("skill", "ready")).toEqual(privateReady);
         expect(show("action", "web")).toEqual(privateAction);
         expect(files.map(digest)).toEqual(before);
-        expect(snapshot()).toEqual(initial);
+        expect(snapshot()).toEqual(upgraded);
         expect(
           JSON.parse(s.ok([s.forge, "instance", "show", "action", "web", "--json"])).value,
         ).toMatchObject(webAction);

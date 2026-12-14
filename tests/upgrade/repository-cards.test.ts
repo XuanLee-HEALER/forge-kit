@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import { auditFixture, message, tokenCount, tokens } from "../helpers/audit-cli";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
+import { upgradedStatus } from "./parent-field-expectations";
 
 test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and ledger across two syncs", () => {
   const s = sandbox();
@@ -43,7 +44,7 @@ test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and
     f.json("close", "v061-history");
     const archive = f.path("v061-history", "summary.json");
     const oldSummary = readFileSync(archive);
-    const oldStatus = f.status("v061-history");
+    const oldStatus = upgradedStatus(f.status("v061-history"));
     const oldCost = f.json("cost", "v061-history", "--json");
     const oldTip = f.call("tip", "v061-history");
     expect(oldCost.usage.total_tokens).toBe(15);

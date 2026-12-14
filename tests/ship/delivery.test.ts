@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test as register } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { historicalV050Kit } from "../helpers/v050-kit";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 
@@ -1557,72 +1558,74 @@ for (const fault of ["head", "checks", "none"])
     // Switch the disposable runner, including its installed approval hook, across the authorization boundary.
     const runner = join(s.work, ".workbench/bin/cli.js");
     const current = readFileSync(runner);
-    let id: string;
-    try {
-      writeFileSync(runner, readFileSync(join(old, "dist/cli.js")));
-      s.ok([
-        s.forge,
-        "verify",
-        "--task",
-        "ship-task",
-        "--cwd",
-        f.repo,
-        "--kind",
-        "lint",
-        "--",
-        "bun",
-        "run",
-        "check",
-      ]);
-      s.ok([
-        s.forge,
-        "verify",
-        "--task",
-        "ship-task",
-        "--cwd",
-        f.repo,
-        "--kind",
-        "test",
-        "--",
-        "bun",
-        "test",
-      ]);
-      const book = JSON.parse(
-        f.ledger(
-          "runbook",
-          "create",
-          "--exact",
+    const id = withLegacyLedger(s.work, () => {
+      try {
+        writeFileSync(runner, readFileSync(join(old, "dist/cli.js")));
+        s.ok([
+          s.forge,
+          "verify",
           "--task",
           "ship-task",
-          "--title",
-          "deploy verified head",
-          "--stage",
-          "rollout",
-        ),
-      );
-      expect(book.actions.exact.actions.map((a: { kind: string }) => a.kind)).toEqual(["stage"]);
-      expect(book.actions.exact.ci).toMatchObject([
-        { url: JSON.parse(readFileSync(f.state, "utf8")).url, head: f.head },
-      ]);
-      const envelope = JSON.parse(
-        f.ledger(
-          "fast-track",
-          "prepare",
+          "--cwd",
+          f.repo,
+          "--kind",
+          "lint",
+          "--",
+          "bun",
+          "run",
+          "check",
+        ]);
+        s.ok([
+          s.forge,
+          "verify",
+          "--task",
           "ship-task",
-          "--to",
-          "prod",
-          "--paths",
-          "src/**",
-          "--runbook",
-          book.runbook_id,
-        ),
-      );
-      s.hook("UserPromptSubmit", { session_id: "operator", prompt: envelope.approval });
-      id = envelope.envelope_id;
-      expect(JSON.parse(f.ledger("fast-track", "status", id))[0].status).toBe("ACTIVE");
-    } finally {
-      writeFileSync(runner, current);
-    }
+          "--cwd",
+          f.repo,
+          "--kind",
+          "test",
+          "--",
+          "bun",
+          "test",
+        ]);
+        const book = JSON.parse(
+          f.ledger(
+            "runbook",
+            "create",
+            "--exact",
+            "--task",
+            "ship-task",
+            "--title",
+            "deploy verified head",
+            "--stage",
+            "rollout",
+          ),
+        );
+        expect(book.actions.exact.actions.map((a: { kind: string }) => a.kind)).toEqual(["stage"]);
+        expect(book.actions.exact.ci).toMatchObject([
+          { url: JSON.parse(readFileSync(f.state, "utf8")).url, head: f.head },
+        ]);
+        const envelope = JSON.parse(
+          f.ledger(
+            "fast-track",
+            "prepare",
+            "ship-task",
+            "--to",
+            "prod",
+            "--paths",
+            "src/**",
+            "--runbook",
+            book.runbook_id,
+          ),
+        );
+        s.hook("UserPromptSubmit", { session_id: "operator", prompt: envelope.approval });
+        const id: string = envelope.envelope_id;
+        expect(JSON.parse(f.ledger("fast-track", "status", id))[0].status).toBe("ACTIVE");
+        return id;
+      } finally {
+        writeFileSync(runner, current);
+      }
+    });
     const upgraded = parse(s.read(".workbench/workbench.yaml"));
     upgraded.extensions = {
       ...upgraded.extensions,

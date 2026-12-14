@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { auditFixture, message, tokenCount, tokens } from "../helpers/audit-cli";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
+import { upgradedStatus } from "./parent-field-expectations";
 
 const zeroUsage = {
   ...tokens(0, 0, 0, 0, 0),
@@ -29,7 +30,7 @@ test("T17 0.5.7 ledger, chain, Markdown and private model settings survive sync"
     const close = f.json("close", "history", "--summary", "legacy archive witness");
     const archive = close.archivePath as string;
     const legacy = readFileSync(archive);
-    const before = f.status("history");
+    const before = upgradedStatus(f.status("history"));
     expect(legacy.toString()).toContain("legacy archive witness");
     expect(f.json("verify", "--task", "history").ok).toBe(true);
     expect(existsSync(f.path("history"))).toBe(false);

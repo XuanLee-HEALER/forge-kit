@@ -6,6 +6,7 @@ import { planEvidence } from "./absorb-evidence";
 import { attachmentGeneration, type ClosedEvidence } from "./absorb-evidence-bindings";
 import { childClosure, parentSession } from "./children";
 import { resolveTaskCheckout } from "./checkout";
+import { sameRepository } from "./child-attachments";
 import { reviewAncestry } from "./review-range";
 import { lifecycleSession } from "./session";
 import { scanLockedTests } from "./locked-tests";
@@ -43,6 +44,44 @@ function commit(dir: string, ref: string) {
   return sha;
 }
 
+/**
+ * A post-commit hook can already have advanced the binding through a merge. Recover the
+ * last witnessed point before the child arrived, without crossing a detach or prior absorption.
+ * The live tip must still contain the latest recorded progress, checked separately by the caller.
+ */
+function priorProgress(
+  ledger: Ledger,
+  parent: TaskRepoRecord,
+  recorded: string,
+  child: string,
+  ancestor: ReturnType<typeof reviewAncestry>,
+): string {
+  if (!ancestor(child, recorded)) return recorded;
+  const generation = attachmentGeneration(ledger, parent);
+  if (generation === null) throw new Error("Missing attachment history for " + parent.repo);
+  const history = ledger.db
+    .query<Pick<EventRecord, "event_type" | "sha" | "payload_json">, [string, number, string, string]>(
+      `SELECT event_type,sha,payload_json FROM events WHERE task_id=? AND seq>=?
+      AND (event_type='CHILD_ABSORBED' OR (canonical_repo(repo)=? AND branch=?
+        AND event_type IN ('REPO_ATTACHED','COMMIT_RECORDED'))) ORDER BY seq DESC`,
+    )
+    .iterate(parent.task_id, generation, parent.repo, parent.branch);
+  for (const event of history) {
+    if (event.event_type === "CHILD_ABSORBED") {
+      const prior = (JSON.parse(event.payload_json) as Receipt).results.find(
+        (r) => r.repo === parent.repo && r.branch === parent.branch,
+      );
+      if (!prior) continue;
+      if (!ancestor(prior.new_head, recorded))
+        throw new Error("Parent history diverged from prior absorption in " + parent.repo);
+      return prior.new_head;
+    }
+    if (event.sha && isOid(event.sha) && ancestor(event.sha, recorded) && !ancestor(child, event.sha))
+      return event.sha;
+  }
+  return parent.base_sha!;
+}
+
 /** Prove the closed tip and previous parent progress independently before planning any writes. */
 function planRepo(
   ledger: Ledger,
@@ -76,15 +115,32 @@ function planRepo(
   const { dir } = resolveTaskCheckout(ledger.workbenchRoot, parent);
   const common = getCanonicalGitCommonDir(dir);
   if (!common || !parent.base_sha) throw new Error("Missing parent repository or baseline for " + repo);
+  // Policy and evidence keys use repository paths. Never promote an alias to a new binding.
+  const alias = [...parents, ...rows].find(
+    (row) => row.repo !== repo && sameRepository(ledger, repo, common, row.repo),
+  );
+  if (alias)
+    throw new Error(
+      "Ambiguous repository alias: " +
+        repo +
+        " shares Git history with " +
+        alias.repo +
+        ". Use one repository ID and --worktree for linked checkouts.",
+    );
   const head = () => commit(dir, "refs/heads/" + parent.branch);
   const live = head();
   const childHead = commit(dir, child.head_sha);
   const newHead = existing ? live : childHead;
-  const old = commit(dir, parent.head_sha ?? parent.base_sha);
+  const recorded = commit(dir, parent.head_sha ?? parent.base_sha);
   const childBase = commit(dir, child.base_sha);
   const ancestor = reviewAncestry(dir);
-  if (!ancestor(commit(dir, parent.base_sha), old) || !ancestor(old, newHead))
-    throw new Error("Parent history diverged in " + repo + " from " + old);
+  const old = existing ? priorProgress(ledger, parent, recorded, childHead, ancestor) : recorded;
+  if (
+    !ancestor(commit(dir, parent.base_sha), old) ||
+    !ancestor(old, recorded) ||
+    !ancestor(recorded, newHead)
+  )
+    throw new Error("Parent history diverged in " + repo + " from " + recorded);
   if (!ancestor(childBase, childHead) || !ancestor(childHead, newHead))
     throw new Error("Child head " + childHead + " is not merged into " + repo + ":" + parent.branch);
   const reviewPolicy = () => JSON.stringify(installedInstance(ledger.workbenchRoot)?.review?.value);

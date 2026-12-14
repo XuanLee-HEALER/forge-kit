@@ -34,6 +34,13 @@ export interface AbsorbedRoleReview {
 
 type RangesByRole = Map<string, ReviewRange[]>;
 
+interface ReviewSection {
+  paths: Set<string>;
+  child: Set<string>;
+  parentFallback: Interval[];
+  childFallback: Interval[];
+}
+
 /** Compute coverage from exact historical commit membership, with explicit edges for reviewed merge edits. */
 export function absorbedReviewCoverage(
   dir: string,
@@ -61,56 +68,92 @@ export function absorbedReviewCoverage(
         prefix === base
           ? new Map<ReviewRole, Set<string>>()
           : roles(policy, reader.changedPaths(base, prefix));
-      const triggeredPaths = rangeTriggers(graph, active, head);
-      const commits = graph.range(prefix, head).map((commit) => {
-        const edge = graph.edge(commit);
-        const net = triggeredPaths.get(commit.oid);
-        const paths = edge.parents || !net ? edge.paths : edge.paths.filter((path) => net.has(path));
-        return {
-          ...edge,
-          roles: edge.paths.length ? roles(policy, paths) : new Map<ReviewRole, Set<string>>(),
-        };
-      });
+      const { sections, byCommit } = reviewSections(graph, active, head);
+      const fallback: Interval[][] = [];
       const sources = collectSources(graph, active);
-      const configured = new Set([
-        ...prefixPolicy.keys(),
-        ...commits.flatMap((edge) => [...edge.roles.keys()]),
-      ]);
-      const candidates = configured.size
-        ? configured
-        : new Set<string>([...native.keys(), ...sources.keys()]);
-      if (!candidates.size) candidates.add("quality");
-      const reviews: AbsorbedRoleReview[] = [];
-      for (const role of candidates) {
+      const configured = new Set(prefixPolicy.keys());
+      const reviews = new Map<string, AbsorbedRoleReview>();
+      const coverages = new Map<string, Set<string>>();
+
+      function coverageFor(role: string) {
+        const cached = coverages.get(role);
+        if (cached) return cached;
         const coverage = new Set(sources.get(role) ?? []);
-        const ranges = native.get(role) ?? [];
-        for (const range of ranges) {
+        for (const range of native.get(role) ?? []) {
           for (const oid of graph.coverage(range)) coverage.add(oid);
         }
-        const review: AbsorbedRoleReview = { role, intervals: [], gaps: [], paths: new Set() };
-        if (prefix !== base && (!configured.size || prefixPolicy.has(role as ReviewRole))) {
-          const prefixRanges = ranges.flatMap((range) => {
-            if (graph.ancestor(range.head, prefix)) return [range];
-            if (
-              graph.ancestor(range.base, prefix) &&
-              graph.ancestor(prefix, range.head) &&
-              !graph.isMergeEdge(range)
-            )
-              return [{ base: range.base, head: prefix }];
-            return [];
-          });
-          review.prefix = reviewCoverageGap(prefixRanges, base, prefix, graph.ancestor);
-          for (const path of prefixPolicy.get(role as ReviewRole) ?? []) review.paths.add(path);
-        }
-        for (const edge of commits) {
-          if (!edge.paths.length || (configured.size && !edge.roles.has(role as ReviewRole))) continue;
-          for (const path of edge.roles.get(role as ReviewRole) ?? []) review.paths.add(path);
-          const covered = coverage.has(edge.head);
-          appendInterval(covered ? review.intervals : review.gaps, edge);
-        }
-        reviews.push(review);
+        coverages.set(role, coverage);
+        return coverage;
       }
-      return { reviews, requiredRoles: [...configured] };
+
+      function reviewFor(role: string) {
+        let review = reviews.get(role);
+        if (!review) {
+          review = { role, intervals: [], gaps: [], paths: new Set() };
+          reviews.set(role, review);
+        }
+        return review;
+      }
+
+      // A role earned on the child cannot stand in for the parent's pre-absorb review.
+      function prefixGap(role: string) {
+        const ranges = (native.get(role) ?? []).flatMap((range) => {
+          if (graph.ancestor(range.head, prefix)) return [range];
+          if (
+            graph.ancestor(range.base, prefix) &&
+            graph.ancestor(prefix, range.head) &&
+            !graph.isMergeEdge(range)
+          )
+            return [{ base: range.base, head: prefix }];
+          return [];
+        });
+        return reviewCoverageGap(ranges, base, prefix, graph.ancestor);
+      }
+
+      for (const [role, paths] of prefixPolicy) {
+        const review = reviewFor(role);
+        review.prefix = prefixGap(role);
+        for (const path of paths) review.paths.add(path);
+      }
+      for (const commit of graph.range(prefix, head)) {
+        const edge = graph.edge(commit);
+        if (!edge.paths.length) continue;
+        const section = byCommit.get(commit.oid);
+        const paths =
+          edge.parents || !section ? edge.paths : edge.paths.filter((path) => section.paths.has(path));
+        const required = roles(policy, paths);
+        if (!required.size) {
+          if (edge.parents || !section) fallback.push([edge]);
+          else if (section.child.has(commit.oid)) section.childFallback.push(edge);
+          else section.parentFallback.push(edge);
+        }
+        for (const [role, paths] of required) {
+          configured.add(role);
+          const review = reviewFor(role);
+          for (const path of paths) review.paths.add(path);
+          appendInterval(coverageFor(role).has(edge.head) ? review.intervals : review.gaps, edge);
+        }
+      }
+      for (const section of sections) fallback.push(section.parentFallback, section.childFallback);
+
+      // Each unconfigured section needs one role that covers it end to end.
+      const candidates = [...new Set<string>([...native.keys(), ...sources.keys(), ...configured])];
+      if (!candidates.length) candidates.push("quality");
+      if (prefix !== base && !prefixPolicy.size) {
+        const [first, ...others] = candidates;
+        const gap = prefixGap(first);
+        const coveringRole = gap ? others.find((role) => !prefixGap(role)) : first;
+        reviewFor(coveringRole ?? first).prefix = coveringRole ? undefined : gap;
+      }
+      for (const edges of fallback) {
+        if (!edges.length) continue;
+        const role = fallbackRole(candidates, edges, coverageFor);
+        const review = reviewFor(role);
+        const coverage = coverageFor(role);
+        for (const edge of edges)
+          appendInterval(coverage.has(edge.head) ? review.intervals : review.gaps, edge);
+      }
+      return { reviews: [...reviews.values()], requiredRoles: [...configured] };
     });
   } catch (error) {
     if (error instanceof GitRangeError) throw new ReviewGitError(error.message);
@@ -123,19 +166,47 @@ function roles({ settings, repo, depth }: RolePolicy, paths: string[]) {
   return reviewRolesForPaths(settings, depth, repo, paths);
 }
 
-/** Match path triggers against the net changes in each absorbed increment and the current tail. */
-function rangeTriggers(graph: ReviewGraph, absorbed: AbsorbedReviewRange[], head: string) {
-  const pathsByCommit = new Map<string, Set<string>>();
-  const ranges = absorbed.map(({ old_head, new_head }) => ({ base: old_head, head: new_head }));
-  ranges.push({ base: absorbed.at(-1)!.new_head, head });
-  for (const range of ranges) {
-    if (range.base === range.head) continue;
-    const changed = new Set(graph.changedPaths(range.base, range.head));
-    for (const { oid } of graph.range(range.base, range.head)) {
-      if (!pathsByCommit.has(oid)) pathsByCommit.set(oid, changed);
+/** Keep each increment's net paths and identify commits eligible for child coverage. */
+function reviewSections(graph: ReviewGraph, absorbed: AbsorbedReviewRange[], head: string) {
+  const byCommit = new Map<string, ReviewSection>();
+  const sections: ReviewSection[] = [];
+  function add(base: string, head: string, childCommits: Commit[]) {
+    if (base === head) return;
+    const section = {
+      paths: new Set(graph.changedPaths(base, head)),
+      child: new Set(childCommits.map(({ oid }) => oid)),
+      parentFallback: [],
+      childFallback: [],
+    };
+    sections.push(section);
+    for (const { oid } of graph.range(base, head)) {
+      if (!byCommit.has(oid)) byCommit.set(oid, section);
     }
   }
-  return pathsByCommit;
+  let previous = absorbed[0].old_head;
+  for (const proof of absorbed) {
+    if (graph.ancestor(previous, proof.old_head)) add(previous, proof.old_head, []);
+    add(proof.old_head, proof.new_head, graph.range(proof.child_base, proof.child_head));
+    previous = proof.new_head;
+  }
+  add(previous, head, []);
+  return { sections, byCommit };
+}
+
+/** Prefer a whole-section pass or suggest the role with the fewest uncovered commits. */
+function fallbackRole(candidates: string[], edges: Interval[], coverageFor: (role: string) => Set<string>) {
+  let best = candidates[0];
+  let smallestGap = Infinity;
+  for (const role of candidates) {
+    const coverage = coverageFor(role);
+    const gap = edges.reduce((count, edge) => count + Number(!coverage.has(edge.head)), 0);
+    if (!gap) return role;
+    if (gap < smallestGap) {
+      best = role;
+      smallestGap = gap;
+    }
+  }
+  return best;
 }
 
 /** Crop each source to its own child delta and the parent increment that absorbed it. */

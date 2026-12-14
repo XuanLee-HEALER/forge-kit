@@ -93,15 +93,12 @@ export function checkReviewReadiness(
         );
       if (composed) {
         requiredRoles = composed.requiredRoles;
-        const gaps = composed.reviews.map((review) => {
+        const gaps = composed.reviews.flatMap((review) => {
           const gaps = absorbedReviewGaps(review);
           if (!gaps.length) recordedRoles.add(review.role);
           return gaps;
         });
-        if (composed.requiredRoles.length || gaps.every((items) => items.length))
-          coverageMissing = gaps.some((items) => items.length)
-            ? [required, ...gaps.flat()].join(". ")
-            : undefined;
+        if (gaps.length) coverageMissing = [required, ...gaps].join(". ");
       } else if (trees === "equal") {
         coverageMissing = required + ". The task baseline and delivery HEAD trees are identical";
       } else if (policy.size) {

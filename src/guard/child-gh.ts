@@ -112,6 +112,7 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
       origin.repo === selectedIdentity.repo);
   let base = target.base;
   let defaultBranch: string | undefined;
+  let prUrl = edit ? target.selector : merge?.selector;
   if (merge) {
     const fact = readGh([
       "pr",
@@ -124,13 +125,7 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
     base = fact?.baseRefName;
     if (typeof base !== "string" || !base) return unknownTarget;
     if (childProtectedBranch(base, protectedBranches)) return denied(base);
-    // A URL selector may point at a different repository from the current checkout.
-    const urlRepo =
-      typeof fact.url === "string"
-        ? /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+$/.exec(fact.url)?.[1]
-        : undefined;
-    if (urlRepo)
-      defaultBranch = readGh(["repo", "view", urlRepo, "--json", "defaultBranchRef"])?.defaultBranchRef?.name;
+    if (typeof fact.url === "string") prUrl = fact.url;
   } else if (!base && isOrigin) {
     const head =
       args?.head?.split(":").at(-1) ??
@@ -139,6 +134,13 @@ export function childPrDenial(call: ShellInvocation, cwd: string | null, protect
       base =
         runGit(cwd, ["config", "--get", "branch." + head + ".gh-merge-base"], 1000).stdout.trimEnd() ||
         undefined;
+  }
+  // A PR URL selects its own repository. Never fall back to the checkout's default in that case.
+  if (prUrl?.includes("://")) {
+    const urlRepo = /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+\/?(?:[?#].*)?$/.exec(prUrl)?.[1];
+    if (!urlRepo) return unknownTarget;
+    defaultBranch = readGh(["repo", "view", urlRepo, "--json", "defaultBranchRef"])?.defaultBranchRef?.name;
+    if (typeof defaultBranch !== "string" || !defaultBranch) return unknownTarget;
   }
   defaultBranch ||= readGh([
     "repo",

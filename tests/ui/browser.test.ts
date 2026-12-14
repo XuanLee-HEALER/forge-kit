@@ -184,10 +184,11 @@ async function runBrowser(
     viewport: options?.viewport ?? { width: 1280, height: 720 },
     colorScheme: theme,
   });
+  let page: Page | undefined;
   try {
     options?.seed?.(fixture);
     await fixture.start();
-    const page = await context.newPage();
+    page = await context.newPage();
     page.setDefaultTimeout(5000);
     const traffic = observeBrowser(page);
     await options?.setup?.(page);
@@ -217,8 +218,16 @@ async function runBrowser(
         }),
     );
   } finally {
-    await context.close();
-    await fixture.close();
+    try {
+      // Route handlers can still be reading fetched responses after the last UI assertion.
+      await page?.unrouteAll({ behavior: "wait" });
+    } finally {
+      try {
+        await context.close();
+      } finally {
+        await fixture.close();
+      }
+    }
   }
 }
 

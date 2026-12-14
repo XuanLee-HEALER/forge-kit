@@ -1,7 +1,6 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { runGit } from "../git/git";
-import { repositoryDefaultBranch } from "../git/default-branch";
 import { childProtectedBranch } from "../ledger/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
@@ -244,7 +243,8 @@ function childPushDefault(dir: string, remote: string): string | null {
     ["ls-remote", "--symref", "--", urls.code ? remote : destinations[0], "HEAD"],
     1000,
   );
-  return target.exec(live.stdout)?.[1] ?? repositoryDefaultBranch(dir);
+  // A different push URL or remote may have its own default branch.
+  return live.code || live.termination ? null : (target.exec(live.stdout)?.[1] ?? null);
 }
 
 export function checkGitPushTargets(
@@ -293,6 +293,7 @@ export function checkGitPushTargets(
       const mirror = runGit(dir, ["config", "--type=bool", "--get", "remote." + push.remote + ".mirror"]);
       if (mirror.stdout.trim() === "true" || mirror.code > 1) return unknownPush;
       defaultBranch = childPushDefault(dir, push.remote);
+      if (!defaultBranch) return unknownPush;
     }
     if (targets.followTags && tags.length) return productionTag;
     function registrations() {

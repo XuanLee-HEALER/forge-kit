@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { kit, legacyRevision, sandbox, type Sandbox } from "../helpers/sandbox";
+import { upgradedQuery } from "./parent-field-expectations";
 
 let s: Sandbox;
 beforeEach(() => {
@@ -439,7 +440,7 @@ await Bun.write(args[args.indexOf("-o")+1], JSON.stringify(native ? {passed:true
   }
   for (const tip of tips) ledger("verify-tip", tip);
   expect(JSON.parse(ledger("verify", "--json")).ok).toBe(true);
-  expect(JSON.parse(ledger("query", "--q", "rehearsal", "--json"))).toEqual(search);
+  expect(JSON.parse(ledger("query", "--q", "rehearsal", "--json"))).toEqual(upgradedQuery(search));
   const historical = JSON.parse(ledger("query", "--q", "historical", "--json"));
   expect(
     historical.events.some((e: { payload_json: string }) => JSON.parse(e.payload_json).kind === "fat"),
