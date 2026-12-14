@@ -33,8 +33,11 @@ function publicFact({ repo, branch, sha, ts, freeze_seq, role }: Fact) {
 /** Keep a short receipt explanation alongside the live gate reason. Mask before clipping. */
 function failureSummary(gate: string | undefined, summary: string | null) {
   const parts = new Set([gate, summary].filter((text): text is string => !!text).map(redactUiText));
-  const text = [...parts].join(" · ");
-  return text.length > 320 ? text.slice(0, 319) + "…" : text || null;
+  const limit = parts.size === 2 ? 158 : 320;
+  return (
+    [...parts].map((text) => (text.length > limit ? text.slice(0, limit - 1) + "…" : text)).join(" · ") ||
+    null
+  );
 }
 
 /** Describe what changed only when a verified live binding makes the comparison possible. */
