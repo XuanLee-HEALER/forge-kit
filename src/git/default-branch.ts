@@ -47,12 +47,12 @@ export function pushRemoteDefaultBranch(dir: string, remote: string, timeoutMs =
   return remoteDefaultBranch(dir, remote, timeoutMs);
 }
 
-/** For local checkout policy, use origin's live default when configured and local proof otherwise. */
+/** Protect the live push destination even when origin fetches from a separate upstream. */
 export function checkoutDefaultBranch(dir: string, timeoutMs = 3000): string | null {
   const remotes = runGit(dir, ["remote"], timeoutMs);
   if (remotes.code || remotes.termination) return null;
   return remotes.stdout.split("\n").includes("origin")
-    ? remoteDefaultBranch(dir, "origin", timeoutMs)
+    ? pushRemoteDefaultBranch(dir, "origin", timeoutMs)
     : repositoryDefaultBranch(dir);
 }
 
