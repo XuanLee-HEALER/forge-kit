@@ -94,7 +94,17 @@ export async function checkBrowserDocs(origin: string, workspace: string) {
         book.locator("html").evaluate((node) => getComputedStyle(node).backgroundColor);
       const originalColor = await background();
       await book.getByRole("button", { name: "Change theme" }).click();
-      await book.getByRole("menuitem", { name: "Coal", exact: true }).click();
+      // Mermaid reloads the chapter at the same URL when its light/dark mode changes.
+      const chapterUrl = book.url();
+      await Promise.all([
+        book.waitForEvent(
+          "framenavigated",
+          (frame) => frame === book.mainFrame() && frame.url() === chapterUrl,
+        ),
+        book.getByRole("menuitem", { name: "Coal", exact: true }).click(),
+      ]);
+      await book.waitForLoadState("load");
+      await book.locator(".mermaid svg").first().waitFor({ state: "visible" });
       expect(await book.locator("html").getAttribute("class")).toMatch(/\bcoal\b/);
       expect(await background()).not.toBe(originalColor);
 
