@@ -89,7 +89,8 @@ export function extractShellCommand(input: CodexHookInput): string | null {
   return extractRawCommand(input);
 }
 
-export function extractToolWorkdir(input: CodexHookInput): string {
+/** Return the hook directory. Pass an empty fallback when writes require an explicit location. */
+export function extractToolWorkdir(input: CodexHookInput, fallback = process.cwd()): string {
   const ti = input.tool_input;
   if (ti && typeof ti === "object") {
     const obj = ti as Record<string, unknown>;
@@ -97,7 +98,7 @@ export function extractToolWorkdir(input: CodexHookInput): string {
       return obj.workdir.trim();
     }
   }
-  return input.cwd ?? process.cwd();
+  return input.cwd ?? fallback;
 }
 
 export function extractTouchedFilePaths(input: CodexHookInput): string[] {

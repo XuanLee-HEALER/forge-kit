@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 
-test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => {
+test("sync upgrades the six v0.7.7 guidance assets and installs long verification delegation", () => {
   const s = sandbox();
   const roles = ["implementer", "reviewer-business", "reviewer-quality"];
   const skills = ["bugfix", "pr-triage"];
@@ -13,6 +13,7 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
   const rolePath = (name: string) => `.codex/agents/${name}.toml`;
   const skillPath = (id: string) => `.agents/skills/${id}/SKILL.md`;
   const paths = [...roles.map(rolePath), ...skills.map(skillPath), rubricPath];
+  const delegationPaths = ["AGENTS.md", skillPath("verify")];
   const lockPath = ".workbench/kit-lock.json";
   const instructions = (body: string) =>
     (Bun.TOML.parse(body) as { developer_instructions: string }).developer_instructions;
@@ -22,13 +23,14 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
     s.ok([previous, "init", s.work]);
     expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.6");
     const before = paths.map(s.read);
+    const priorDelegation = delegationPaths.map(s.read);
 
     const candidate = releaseCLI(s);
     const release = dirname(dirname(candidate));
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
     const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
-    const expectedLock = { kit_version: "0.11.3", managed_files: hashes };
+    const expectedLock = { kit_version: "0.11.4", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(
@@ -56,6 +58,25 @@ test("sync upgrades the six v0.7.7 guidance assets in a v0.7.6 instance", () => 
     const review = showSkill("review").value;
     expect(review.body).toContain(`](${rubric})`);
     expect(digest(join(dirname(review.path), rubric))).toBe(hashes[rubricPath]!);
+
+    // D01: Sync overwrites the old managed guidance and doctor accepts the upgraded instance.
+    for (const [index, path] of delegationPaths.entries()) {
+      const installed = s.read(path);
+      const guidance = installed
+        .split("\n")
+        .find((line) => line.includes("executor") && line.includes("全套测试"));
+      expect(guidance, path).toBeDefined();
+      expect(priorDelegation[index], path).not.toContain(guidance!);
+      expect(readFileSync(join(release, "core", path), "utf8"), path).toContain(guidance!);
+      for (const text of ["构建", "隔离检出", 'fork_turns="none"', "一次", "正式回执", "关键结果", "轮询"]) {
+        expect(guidance, path).toContain(text);
+      }
+      expect(guidance, path).toMatch(/首次/);
+      expect(guidance, path).toMatch(/(?:验证|运行至)结束/);
+      expect(guidance, path).not.toMatch(/\bgpt-\S+|\bclaude-\S+|\bgemini-\S+/i);
+    }
+    const help = s.ok([s.forge, "verify", "--help"]);
+    expect(help).not.toMatch(/executor|fork_turns|轮询/);
 
     expect(JSON.parse(s.ok(sync)).lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.ok([s.forge, "doctor", s.work, "--json"]))).toMatchObject({ ok: true, issues: [] });

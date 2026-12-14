@@ -45,7 +45,7 @@ function commit(dir: string, ref: string) {
 }
 
 /**
- * A post-commit hook can already have advanced the binding through a merge. Recover the
+ * A receipt can already have advanced the binding through a merge. Recover the
  * last witnessed point before the child arrived, without crossing a detach or prior absorption.
  * The live tip must still contain the latest recorded progress, checked separately by the caller.
  */
@@ -60,10 +60,15 @@ function priorProgress(
   const generation = attachmentGeneration(ledger, parent);
   if (generation === null) throw new Error("Missing attachment history for " + parent.repo);
   const history = ledger.db
-    .query<Pick<EventRecord, "event_type" | "sha" | "payload_json">, [string, number, string, string]>(
-      `SELECT event_type,sha,payload_json FROM events WHERE task_id=? AND seq>=?
-      AND (event_type='CHILD_ABSORBED' OR (canonical_repo(repo)=? AND branch=?
-        AND event_type IN ('REPO_ATTACHED','COMMIT_RECORDED'))) ORDER BY seq DESC`,
+    .query<
+      Pick<EventRecord, "event_type" | "repo" | "branch" | "sha" | "payload_json">,
+      [string, number, string, string]
+    >(
+      `SELECT event_type,repo,branch,sha,payload_json FROM events WHERE task_id=? AND seq>=?
+      AND (event_type='CHILD_ABSORBED' OR (canonical_repo(repo)=? AND branch=? AND (
+        event_type IN ('REPO_ATTACHED','COMMIT_RECORDED') OR
+        (event_type='EVIDENCE_CAPTURED' AND json_type(payload_json, '$.head_advance')='object')
+      ))) ORDER BY seq DESC`,
     )
     .iterate(parent.task_id, generation, parent.repo, parent.branch);
   for (const event of history) {
@@ -75,6 +80,20 @@ function priorProgress(
       if (!ancestor(prior.new_head, recorded))
         throw new Error("Parent history diverged from prior absorption in " + parent.repo);
       return prior.new_head;
+    }
+    if (event.event_type !== "REPO_ATTACHED") {
+      const payload = JSON.parse(event.payload_json);
+      // Older commit events predate the writer marker and retain their original meaning.
+      if (event.event_type !== "COMMIT_RECORDED" || Object.hasOwn(payload, "head_advance")) {
+        const advance = payload.head_advance;
+        if (
+          !advance ||
+          advance.repo !== event.repo ||
+          advance.branch !== event.branch ||
+          advance.sha !== event.sha
+        )
+          continue;
+      }
     }
     if (event.sha && isOid(event.sha) && ancestor(event.sha, recorded) && !ancestor(child, event.sha))
       return event.sha;

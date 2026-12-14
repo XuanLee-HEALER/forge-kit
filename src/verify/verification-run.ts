@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../ledger/baseline-waivers";
+import { recordEvidence } from "../ledger/evidence";
 import { recheckExecution, type executionSnapshot } from "../ledger/execution";
 import type { Ledger } from "../ledger/store";
 import { withImmediateTx } from "../ledger/transactions";
@@ -106,30 +107,34 @@ export class VerificationRun {
   /** Record a configured verification receipt, including any stage results collected before abort. */
   private recordRun(passed: boolean, aborted = false) {
     const { ledger, snap, started, phase, reuseKey, environment, policyDigest, results } = this;
-    ledger.recordEvidence({
-      task_id: snap.task_id,
-      repo: snap.repo,
-      branch: snap.branch,
-      sha: snap.head,
-      kind: "verify",
-      source: "tool",
-      actor: "tool",
-      status: passed ? "pass" : "fail",
-      summary: aborted ? "Verification failed during " + phase : "Configured verification stages",
-      meta: {
-        mode: "all",
-        ...(reuseKey && { reuse_key: reuseKey }),
-        ...this.fixtureMetadata(),
-        ...(environment && { environment }),
-        ...(policyDigest && { policy_sha256: policyDigest }),
-        stages: results,
-        review_task_id: snap.task_id,
-        freeze_seq: snap.freeze_seq,
-        started_at: new Date(started).toISOString(),
-        duration_ms: Date.now() - started,
-        ...(aborted && { startup_failure: true, failed_phase: phase }),
+    recordEvidence(
+      ledger,
+      {
+        task_id: snap.task_id,
+        repo: snap.repo,
+        branch: snap.branch,
+        sha: snap.head,
+        kind: "verify",
+        source: "tool",
+        actor: "tool",
+        status: passed ? "pass" : "fail",
+        summary: aborted ? "Verification failed during " + phase : "Configured verification stages",
+        meta: {
+          mode: "all",
+          ...(reuseKey && { reuse_key: reuseKey }),
+          ...this.fixtureMetadata(),
+          ...(environment && { environment }),
+          ...(policyDigest && { policy_sha256: policyDigest }),
+          stages: results,
+          review_task_id: snap.task_id,
+          freeze_seq: snap.freeze_seq,
+          started_at: new Date(started).toISOString(),
+          duration_ms: Date.now() - started,
+          ...(aborted && { startup_failure: true, failed_phase: phase }),
+        },
       },
-    });
+      passed ? { kind: "verify", freezeSeq: snap.freeze_seq } : undefined,
+    );
   }
 
   /** Save evidence and complete an acquired lease in the same immediate transaction. */

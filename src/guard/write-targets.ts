@@ -1,5 +1,5 @@
-import { basename, isAbsolute, resolve } from "node:path";
-import { readlinkSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { readlinkSync, realpathSync, statSync } from "node:fs";
 import { RedirOperator as Redir } from "sh-syntax/sync";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import { copyDestination, tarCreateDestination } from "../shared/shell-command";
@@ -13,6 +13,20 @@ import {
 } from "../hooks/hook-io";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
 import { sqlClientInput } from "../shared/sql-client";
+
+/** Only fixed, non-input diagnostic text may cross the hook boundary. */
+export class TargetResolutionError extends Error {
+  constructor(
+    reason:
+      | "写入目标存在动态展开"
+      | "相对路径缺少确定的工作目录"
+      | "符号链接循环或层级过深"
+      | "无法确定 SQLite 数据库文件"
+      | "无法确定内联解释器代码",
+  ) {
+    super(reason);
+  }
+}
 
 /** Extract edited files and the backup suffix, if any, using the editor's option grammar. */
 function inPlaceEdit(bin: "sed" | "gsed" | "perl", args: string[]) {
@@ -99,18 +113,37 @@ function followEditSymlink(file: string, cwd: string | null): string {
       throw error;
     }
   }
-  throw new Error("无法确定原地编辑的符号链接目标");
+  throw new TargetResolutionError("符号链接循环或层级过深");
 }
 
 function absolute(cwd: string | null, path: string): string {
-  if (cwd === null && !isAbsolute(path)) throw new Error("无法确定文件写入目录");
+  if (!cwd && !isAbsolute(path)) throw new TargetResolutionError("相对路径缺少确定的工作目录");
   return canonicalizeOsPath(cwd ?? "/", path) ?? canonicalizeMaybePath(resolve(cwd ?? "/", path));
+}
+
+/** Resolve the existing prefix before appending missing components. Never fold .. through a link. */
+function removalPath(cwd: string | null, path: string): string {
+  if (!isAbsolute(path) && (!cwd || !isAbsolute(cwd)))
+    throw new TargetResolutionError("相对路径缺少确定的工作目录");
+  let current = isAbsolute(path) ? path : `${cwd}/${path}`;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return resolve(realpathSync.native(current), ...tail.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ELOOP") throw new TargetResolutionError("符号链接循环或层级过深");
+      if (code !== "ENOENT" || current === "/") throw error;
+      tail.push(basename(current));
+      current = dirname(current);
+    }
+  }
 }
 
 /** Paths written by editor tools, output redirects, and recognizable filesystem operations. */
 export function writeTargets(
   input: CodexHookInput,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, "")),
 ): string[] {
   if (input.tool_name === "Read") return [];
   const workdir = extractToolWorkdir(input);
@@ -126,7 +159,10 @@ export function writeTargets(
     const bin = git ? (["mv", "rm"].includes(git.subcmd) ? git.subcmd : "git") : prefix.bin;
     const flags = [...prefix.dirs, ...(git?.gitDirFlags ?? [])];
     const args = git?.subArgs ?? prefix.args;
-    const operands = args.filter((a) => a && !a.startsWith("-"));
+    const endOptions = bin === "rm" ? args.indexOf("--") : -1;
+    if (bin === "rm" && args.some((arg) => dynamic.has(arg)))
+      throw new TargetResolutionError("写入目标存在动态展开");
+    const operands = args.filter((a, i) => a && (!a.startsWith("-") || (endOptions >= 0 && i > endOptions)));
     const paths: string[] = [];
     const writesOperands = git
       ? ["mv", "rm"].includes(git.subcmd)
@@ -134,7 +170,8 @@ export function writeTargets(
         (bin === "find" && args.includes("-delete"));
     if (writesOperands) paths.push(...operands);
     const edit = bin === "sed" || bin === "gsed" || bin === "perl" ? inPlaceEdit(bin, args) : null;
-    if (edit?.files.length && dynamic.has(edit.parameter)) throw new Error("无法确定原地编辑的备份路径");
+    if (edit?.files.length && dynamic.has(edit.parameter))
+      throw new TargetResolutionError("写入目标存在动态展开");
     if (bin === "tar") {
       const dest = tarCreateDestination(args);
       if (dest) paths.push(dest);
@@ -152,7 +189,7 @@ export function writeTargets(
           (sql.sqliteTargets.length ||
             words.some((word) => word.hasExpansion && word.value.startsWith("file:"))))
       )
-        throw new Error("无法确定 SQLite 数据库文件");
+        throw new TargetResolutionError("无法确定 SQLite 数据库文件");
       if (!sql.classification.readOnly && sql.database) paths.push(sql.database);
       paths.push(...sql.sqliteTargets);
     }
@@ -160,7 +197,7 @@ export function writeTargets(
       const inline = args.findIndex((a) => a === "-c" || a === "-e" || a === "--eval");
       if (inline >= 0) {
         const program = args[inline + 1] ?? "";
-        if (dynamic.has(program)) throw new Error("无法确定内联解释器代码");
+        if (dynamic.has(program)) throw new TargetResolutionError("无法确定内联解释器代码");
         for (const match of program.matchAll(
           /(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|Bun\.write|Path)\(\s*(["'])([^"'\n]+)\1/g,
         )) {
@@ -180,7 +217,7 @@ export function writeTargets(
       ? copyDestination(args)
       : undefined;
     for (const cwd of call.cwds) {
-      const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
+      const start = cwd && isAbsolute(cwd) ? 0 : flags.findLastIndex(isAbsolute);
       const dirs =
         start >= 0 &&
         !flags.some(
@@ -193,15 +230,23 @@ export function writeTargets(
           target &&
           (isFileOutput(op) || (op === Redir.DplOut && !explicitFd && !/^(?:\d+-?|-)$/.test(target.value)))
         ) {
-          if (target.hasExpansion) throw new Error("无法确定重定向写入目标");
+          if (target.hasExpansion) throw new TargetResolutionError("写入目标存在动态展开");
           if (target.value) targets.add(absolute(cwd, target.value));
         }
       }
       const add = (path: string) => {
         if (!path) return;
         if (dynamic.has(path) || dynamic.has("of=" + path) || dynamic.has("--target-directory=" + path))
-          throw new Error("无法确定文件写入目标");
-        targets.add(absolute(dirs, path));
+          throw new TargetResolutionError("写入目标存在动态展开");
+        if (bin !== "rm") {
+          targets.add(absolute(dirs, path));
+          return;
+        }
+        const resolved = removalPath(dirs, path);
+        targets.add(resolved);
+        // rm unlinks the directory entry itself when the last component is a symlink.
+        if (resolved !== resolve(dirs ?? "/", path) && basename(path) !== "..")
+          targets.add(resolve(removalPath(dirs, dirname(path)), basename(path)));
       };
       paths.forEach(add);
       if (edit) {
@@ -216,7 +261,7 @@ export function writeTargets(
         add(dest);
         if (statSync(absolute(dirs, dest), { throwIfNoEntry: false })?.isDirectory()) {
           for (const operand of operands.filter((p) => p !== dest)) {
-            if (dynamic.has(operand)) throw new Error("无法确定复制目标文件名");
+            if (dynamic.has(operand)) throw new TargetResolutionError("写入目标存在动态展开");
             add(resolve(absolute(dirs, dest), basename(operand)));
           }
         }

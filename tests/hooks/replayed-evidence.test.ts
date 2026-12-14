@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { memoryFixture } from "../ledger/memory-fixture";
 import { candidateCli, childSession, parentSession, withParentFixture } from "../ledger/parent-fixture";
@@ -85,6 +87,48 @@ test(
       ]);
       expect(memory.currentCache(child).repos).toMatchObject([{ head_sha: second }]);
       memory.currentCache(parent);
+
+      // A new hook after a local branch rewrite still describes its actual commit.
+      app.git("switch", "--detach", second);
+      app.git("branch", "-f", branch, first);
+      app.git("switch", branch);
+      const newer = f.status(child);
+      post("delayed-first-commit", firstMessage);
+      const delayed = f.status(child);
+      expect(delayed.events.slice(newer.events.length)).toMatchObject([
+        { event_type: "COMMIT_RECORDED", sha: first, prev_hash: newer.task.tip_hash },
+      ]);
+      expect(delayed.repos).toMatchObject([{ head_sha: second }]);
+      expect(memory.currentCache(child).repos).toMatchObject([{ head_sha: second }]);
+
+      app.git("switch", "--detach", first);
+      app.git("branch", "-f", branch, second);
+      const thirdMessage = "commit-with-unavailable-ancestry";
+      const third = app.commit(branch, thirdMessage);
+      const marker = join(f.s.root, "failed-ancestry-check");
+      const realGit = Bun.which("git", { PATH: f.s.env.PATH });
+      expect(realGit).toBeTruthy();
+      f.s.env.FORGE_FIXTURE_REAL_GIT = realGit!;
+      f.s.env.FORGE_FIXTURE_ANCESTRY_MARKER = marker;
+      writeFileSync(
+        join(f.s.bin, "git"),
+        `#!/bin/sh
+for arg do
+  if [ "$arg" = "--is-ancestor" ]; then
+    : > "$FORGE_FIXTURE_ANCESTRY_MARKER"
+    exit 73
+  fi
+done
+exec "$FORGE_FIXTURE_REAL_GIT" "$@"
+`,
+        { mode: 0o755 },
+      );
+      post("unverifiable-commit", thirdMessage);
+      expect(existsSync(marker)).toBe(true);
+      expect(f.status(child).events.slice(delayed.events.length)).toMatchObject([
+        { event_type: "COMMIT_RECORDED", sha: third },
+      ]);
+      expect(memory.currentCache(child).repos).toMatchObject([{ head_sha: second }]);
     }),
   50_000,
 );

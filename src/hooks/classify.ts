@@ -1,4 +1,5 @@
 import { verifiedPr } from "../ledger/pr";
+import { recordEvidence } from "../ledger/evidence";
 import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot, loadWorkbenchConfig } from "../workbench/config";
 import { getHeadAndParents, locateRepo, runGit, withinProcessDeadline } from "../git/git";
@@ -354,20 +355,24 @@ function ledgerHook(
             continue;
           }
         }
-        ledger.recordEvidence({
-          source: "hook",
-          task_id: openTasks[0].task_id,
-          kind: item.kind,
-          status: item.status,
-          summary: item.summary,
-          repo: loc.repo,
-          branch: effectiveDetached ? null : effectiveBranch,
-          sha: effectiveSha,
-          meta: item.meta,
-          actor: "hook",
-          session_id: input.session_id ?? null,
-          tool_use_id: input.tool_use_id ? `${input.tool_use_id}:${idx}` : null,
-        });
+        recordEvidence(
+          ledger,
+          {
+            source: "hook",
+            task_id: openTasks[0].task_id,
+            kind: item.kind,
+            status: item.status,
+            summary: item.summary,
+            repo: loc.repo,
+            branch: effectiveDetached ? null : effectiveBranch,
+            sha: effectiveSha,
+            meta: item.meta,
+            actor: "hook",
+            session_id: input.session_id ?? null,
+            tool_use_id: input.tool_use_id ? `${input.tool_use_id}:${idx}` : null,
+          },
+          item.kind === "commit" && item.status === "pass" ? { kind: "commit" } : undefined,
+        );
         recorded++;
       }
       return { recorded };

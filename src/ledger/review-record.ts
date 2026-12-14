@@ -10,11 +10,12 @@ import {
 } from "../workbench/config";
 import { isOid, runGit } from "../git/git";
 import { resolveTaskCheckout } from "./checkout";
+import { recordEvidence } from "./evidence";
 import { compareReviewTrees } from "./review-range";
 import { readReviewReceipt } from "./review-receipt";
 import { getSpecState } from "./spec";
 import type { Ledger } from "./store";
-import { appendEventInTx, withImmediateTx } from "./transactions";
+import { withImmediateTx } from "./transactions";
 import type { EventRecord, TaskSpecState } from "./types";
 
 interface ReviewOptions {
@@ -104,6 +105,7 @@ function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpec
   return blocked;
 }
 
+/** Register an inspected native report against the current freeze and attached branch. */
 export function recordReview(
   ledger: Ledger,
   task: string,
@@ -167,15 +169,15 @@ export function recordReview(
     if (commit(dir, "refs/heads/" + attachment.branch) !== to)
       throw new Error("Review HEAD differs from attached branch HEAD");
     const session = options["session-id"] ?? null;
-    const event = appendEventInTx(ledger.db, {
-      task_id: task,
-      repo: attachment.repo,
-      branch: attachment.branch,
-      sha: to,
-      event_type: "EVIDENCE_CAPTURED",
-      actor: "subagent",
-      session_id: session,
-      payload: {
+    const event = recordEvidence(
+      ledger,
+      {
+        task_id: task,
+        repo: attachment.repo,
+        branch: attachment.branch,
+        sha: to,
+        actor: "subagent",
+        session_id: session,
         kind: "review",
         source: "subagent",
         status: status === "pass" ? "pass" : "fail",
@@ -196,7 +198,8 @@ export function recordReview(
           review_floor_seq: spec.evidence_floor_seq.review,
         },
       },
-    });
+      status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,
+    );
     if (risk !== "L3") return event;
     const blocked = consecutiveBlocked(ledger, event, spec);
     if (blocked < 2) return event;

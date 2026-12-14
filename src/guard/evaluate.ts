@@ -7,7 +7,7 @@ import { inspectShell, sqlClients, type ShellInvocation } from "../shared/shell-
 import { loadApprovedRunbooksForSession } from "./runbook-state";
 import { checkSpecAndTestLocks } from "./spec-lock";
 import { checkProdDb, isHttpWriteCommand } from "./sql-http";
-import { writeTargets } from "./write-targets";
+import { TargetResolutionError, writeTargets } from "./write-targets";
 import { checkLedgerTamper } from "./tamper";
 import { checkPrTemplate } from "./pr-template";
 import {
@@ -37,10 +37,16 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   const toolWorkdir = extractToolWorkdir(input);
   let commands: ShellInvocation[], targets: string[];
   try {
-    commands = cmd ? inspectShell(cmd, toolWorkdir) : [];
-    targets = writeTargets(input, commands);
+    commands = cmd ? inspectShell(cmd, extractToolWorkdir(input, "")) : [];
   } catch {
-    return "安全守卫无法确定 shell 命令或写入目标（fail-closed）。";
+    return "安全守卫（fail-closed）：shell 语法或命令解析失败，请检查引号并使用明确的静态命令和字面路径。";
+  }
+  try {
+    targets = writeTargets(input, commands);
+  } catch (error) {
+    // Only our closed set of diagnostics is safe to display. OS errors may include paths.
+    const reason = error instanceof TargetResolutionError ? error.message : "无法确定写入目标";
+    return `安全守卫（fail-closed）：${reason}，请使用明确的静态命令和绝对字面路径。`;
   }
 
   const tamper = checkLedgerTamper(workbenchRoot, input, cfg, commands, targets);

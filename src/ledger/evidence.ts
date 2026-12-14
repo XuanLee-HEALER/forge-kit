@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { canonicalRepoPath } from "../workbench/config";
+import { evidenceHeadAdvance, type EvidenceWriter } from "./head-progress";
 import {
   actionMatchesItem,
   currentHandoff,
@@ -140,8 +141,12 @@ export interface RecordEvidenceParams {
   tool_use_id?: string | null;
 }
 
-/** Record evidence and apply its version updates only for a newly inserted receipt. */
-export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidenceParams): EventRecord {
+/** Apply version updates only for new receipts. The writer binding is supplied by validated internal entry points. */
+export function recordEvidence(
+  ledger: ReleaseLedger,
+  params: RecordEvidenceParams,
+  writer?: EvidenceWriter,
+): EventRecord {
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
@@ -201,6 +206,7 @@ export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidencePara
     if (task.status !== "OPEN" && !prodReceipt) {
       throw new Error(`Cannot record evidence on ${task.status} task`);
     }
+    const advance = task.status === "OPEN" ? evidenceHeadAdvance(ledger, params, writer) : undefined;
     const event_type = params.kind === "commit" ? "COMMIT_RECORDED" : "EVIDENCE_CAPTURED";
     const normalizedMeta =
       (params.kind === "review" || params.kind === "review_selection") &&
@@ -224,17 +230,21 @@ export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidencePara
           status: params.status,
           source: params.source ?? "manual",
           summary: params.summary,
+          ...(advance
+            ? { head_advance: { repo: params.repo, branch: params.branch, sha: params.sha } }
+            : params.kind === "commit"
+              ? { head_advance: null }
+              : {}),
           ...(releaseId && { release_id: releaseId }),
           ...(normalizedMeta ? { meta: normalizedMeta } : {}),
         },
       },
       () => {
-        if (params.repo && params.branch && params.sha && params.kind === "commit") {
-          ledger.db
-            .query(
-              "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
-            )
-            .run(params.sha, params.task_id, params.repo, params.branch);
+        if (advance) {
+          const update = ledger.db
+            .query("UPDATE task_repos SET head_sha=? WHERE task_id=? AND repo=? AND branch=?")
+            .run(params.sha!, advance.task_id, advance.repo, advance.branch);
+          if (update.changes !== 1) throw new Error("Evidence attachment changed during version update");
         }
 
         if (

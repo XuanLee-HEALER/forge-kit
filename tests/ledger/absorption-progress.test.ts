@@ -127,3 +127,58 @@ test(
     }),
   timeout,
 );
+
+test(
+  "E08 formal evidence tracks each task and preserves the parent progress before absorption",
+  () =>
+    withAbsorbFixture((f) => {
+      const app = f.repo("app");
+      f.task(parentSession, parent);
+      const p0 = app.startParent();
+      f.attach("parent", app, app.base, p0);
+      f.freeze(parentSession, parent);
+      f.review("parent", app, app.base, p0);
+
+      f.task(childSession, child, "--parent", parent);
+      app.startChild(p0);
+      f.attach("child", app, p0, p0);
+      f.freeze(childSession, child);
+      const c1 = app.childCommit("api.ts", "export const childChange = true;");
+      f.review("child", app, p0, c1);
+      expect(f.attachment(app.name, child).head_sha).toBe(c1);
+      expect(f.attachment(app.name, parent).head_sha).toBe(p0);
+      f.verify("child", app);
+      f.closeChild();
+
+      const independent = app.parentCommit("local.ts", "export const parentChange = true;");
+      f.verify("parent", app);
+      expect(f.attachment(app.name, parent).head_sha).toBe(independent);
+      app.merge("--no-ff");
+      const merged = app.head();
+      f.verify("parent", app);
+      expect(f.attachment(app.name, parent).head_sha).toBe(merged);
+      expect(f.attachment(app.name, child).head_sha).toBe(c1);
+      const pending = f.ledger(parentSession, "memory", parent, "--json");
+      expect(pending.children).toContainEqual(
+        expect.objectContaining({ task_id: child, pending: [app.name] }),
+      );
+      expect(f.readiness(app.name).ready).toBe(false);
+
+      const [receipt] = f.absorb().results;
+      expect(receipt).toMatchObject({
+        old_head: independent,
+        new_head: merged,
+        child_head: c1,
+        review: [{ role: "quality", intervals: [{ base: p0, head: c1 }] }],
+      });
+      expect(f.ledger(parentSession, "memory", parent, "--json").children).toContainEqual(
+        expect.objectContaining({ task_id: child, pending: [] }),
+      );
+      const remaining = f.readiness(app.name);
+      expect(remaining.ready).toBe(false);
+      expect(remaining.missing.join("\n")).toContain(independent.slice(0, 8));
+      f.review("parent", app, p0, merged);
+      expect(f.readiness(app.name)).toMatchObject({ ready: true, missing: [] });
+    }),
+  timeout,
+);

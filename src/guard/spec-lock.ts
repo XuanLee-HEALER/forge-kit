@@ -41,7 +41,7 @@ export function checkSpecAndTestLocks(
       }
     }
 
-    type UnboundWorktreeMatcher = { worktreesDir: string; branch: string };
+    type UnboundWorktreeMatcher = { worktreesDir: string; branch: string; repo: string };
     type ResolvedLock = {
       task_id: string;
       lockedSpecFiles: Array<{
@@ -51,6 +51,8 @@ export function checkSpecAndTestLocks(
       }>;
       lockedTestGlobs: string[];
       explicitRoots: string[];
+      lockedFiles: string[];
+      lockedKeys: string[];
       unboundWorktrees: UnboundWorktreeMatcher[];
     };
 
@@ -72,15 +74,20 @@ export function checkSpecAndTestLocks(
       }
       const taskRepos = ledger!.getTaskRepos(st.task_id);
       const explicitRoots: string[] = [];
+      const lockedKeys = Object.keys(st.locked_test_files);
+      const lockedFiles: string[] = [];
       const unboundWorktrees: UnboundWorktreeMatcher[] = [];
       for (const r of taskRepos) {
-        if (r.worktree) {
-          explicitRoots.push(canonicalizeMaybePath(r.worktree));
-        } else {
-          explicitRoots.push(canonicalizeMaybePath(resolve(wbReal, r.repo)));
+        const root = canonicalizeMaybePath(r.worktree ?? resolve(wbReal, r.repo));
+        explicitRoots.push(root);
+        for (const key of lockedKeys) {
+          if (key.startsWith(r.repo + "/")) lockedFiles.push(join(root, key.slice(r.repo.length + 1)));
+        }
+        if (!r.worktree) {
           unboundWorktrees.push({
             worktreesDir: canonicalizeMaybePath(resolve(wbReal, `${r.repo}.worktrees`)),
             branch: r.branch,
+            repo: r.repo,
           });
         }
       }
@@ -91,6 +98,8 @@ export function checkSpecAndTestLocks(
         lockedSpecFiles,
         lockedTestGlobs: scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs,
         explicitRoots,
+        lockedFiles,
+        lockedKeys,
         unboundWorktrees,
       };
     });
@@ -105,18 +114,20 @@ export function checkSpecAndTestLocks(
     };
 
     /**
-     * Translate a canonical write target to a checkout-relative test path for this lock.
+     * Protect frozen files and their parent directories, including matching linked checkouts.
      * Use the workbench for unattached tasks and match unbound worktrees by branch.
-     * Return null when the target is outside the applicable checkout.
      */
-    const resolveRelWithinLock = (lock: ResolvedLock, absTarget: string): string | null => {
+    const matchesLockedTest = (lock: ResolvedLock, absTarget: string): boolean => {
+      const matches = (path: string) => lock.lockedTestGlobs.some((g) => matchesGlob(path, g));
+      if (lock.lockedFiles.some((file) => file === absTarget || file.startsWith(absTarget + "/")))
+        return true;
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
         const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
-        return relFromWb && !relFromWb.startsWith("..") ? relFromWb : null;
+        return !!relFromWb && !relFromWb.startsWith("..") && matches(relFromWb);
       }
       for (const rr of lock.explicitRoots) {
         if (absTarget === rr || absTarget.startsWith(rr + "/")) {
-          return relative(rr, absTarget).replace(/\\/g, "/");
+          if (matches(relative(rr, absTarget).replace(/\\/g, "/"))) return true;
         }
       }
       for (const uw of lock.unboundWorktrees) {
@@ -128,11 +139,13 @@ export function checkSpecAndTestLocks(
           if (allOpenBoundWorktrees.has(wtRoot)) continue;
           const b = getWorktreeBranch(wtRoot);
           if (b && b === uw.branch) {
-            return relative(wtRoot, absTarget).replace(/\\/g, "/");
+            const rel = relative(wtRoot, absTarget).replace(/\\/g, "/");
+            const prefix = uw.repo + "/" + (rel ? rel + "/" : "");
+            if (matches(rel) || lock.lockedKeys.some((key) => key.startsWith(prefix))) return true;
           }
         }
       }
-      return null;
+      return false;
     };
 
     const amendTasks = new Set(
@@ -156,11 +169,9 @@ export function checkSpecAndTestLocks(
           }
         }
         if (lock.lockedTestGlobs.length > 0) {
-          const relFromWb = relative(wbReal, absTarget).replace(/\\/g, "/");
-          const relWithinTask = resolveRelWithinLock(lock, absTarget);
-          if (relWithinTask && lock.lockedTestGlobs.some((g) => matchesGlob(relWithinTask, g))) {
+          if (matchesLockedTest(lock, absTarget)) {
             return (
-              `物理锁（冻结测试防篡改）：任务 ${lock.task_id} 已锁定测试文件 (${relFromWb})，实现/修 bug 阶段禁止私自修改测试断言迎合代码。\n` +
+              `物理锁（冻结测试防篡改）：任务 ${lock.task_id} 已锁定测试文件，实现/修 bug 阶段禁止私自修改测试断言迎合代码。\n` +
               `如确认是测试用例本身有误，请经用户确认后执行 forge ledger amend ${lock.task_id} --scope test_spec --reason "<原因>"` +
               amendHint(lock.task_id)
             );
