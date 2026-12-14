@@ -2,8 +2,10 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import * as audit from "../audit/cost-rollup-fixture";
 import type { Summary } from "../../src/audit/summary";
 import { roles, stages, sumUsage, usageBuckets } from "../../src/audit/usage";
+import { childClosure } from "../../src/ledger/children";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { sensitiveRuntimeKey } from "../../src/shared/redact";
 import * as redaction from "../../src/ui/response-redaction";
@@ -38,9 +40,28 @@ type Report = Partial<Summary> & {
   coverage: Record<string, number>;
   estimated_cost: number | null;
   estimated_cost_usd?: number | null;
-  rollup?: unknown;
+  rollup?: {
+    parent: RollupRow;
+    children: RollupRow[];
+    total: {
+      usage: Summary["usage"] | null;
+      estimated_cost_usd: number | null;
+      child_count: number;
+      covered_child_count: number;
+      by_model?: Summary["by_model"] | null;
+    };
+    warnings: string[];
+  };
   warnings: string[];
   rework_top?: { task_id: string; score: number }[];
+};
+
+type RollupRow = {
+  task_id: string;
+  audit_status: string;
+  usage: Summary["usage"] | null;
+  estimated_cost_usd: number | null;
+  warnings?: string[];
 };
 
 // Report counters are already public. Apply the UI text rules to the CLI's labels and strings.
@@ -62,7 +83,7 @@ function legacyTaskCost({ estimated_cost_usd: _usd, rollup: _rollup, ...legacy }
 }
 
 function expectPublicTaskCost(report: Report) {
-  for (const field of ["usage_entries", "rollup", "estimated_cost_usd"])
+  for (const field of ["usage_entries", "estimated_cost_usd"])
     expect(Object.hasOwn(report, field), field).toBe(false);
 }
 
@@ -339,7 +360,8 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
       const http = await f.json<Report>(server, taskCost(id));
       const { usage_entries: _entries, ...legacy } = legacyTaskCost(f.cli(id));
       expectPublicTaskCost(http);
-      expect<unknown>(http).toEqual(publicCost(legacy));
+      expect<unknown>(legacyTaskCost(http)).toEqual(publicCost(legacy));
+      expect(http.rollup).toMatchObject({ children: [], total: { child_count: 0, covered_child_count: 0 } });
       expect(http.since_at).toBeNull();
       expect(http.coverage.matched_tasks).toBe(1);
       return http;
@@ -531,10 +553,14 @@ test("H06 task cost omits accounting entries before redaction while preserving c
     const newBytes = Buffer.byteLength(exchange.body, "utf8");
     expect(newBytes).toBeLessThan(oldBytes);
     expectPublicTaskCost(taskHttp);
-    expect(taskHttp).toEqual(expectedTask);
+    expect(legacyTaskCost(taskHttp)).toEqual(expectedTask);
+    expect(taskHttp.rollup).toMatchObject({
+      children: [],
+      total: { child_count: 0, covered_child_count: 0 },
+    });
     // Captured from the real 0.10.4 HTTP and CLI entry points at the same fixture clock.
     expect({
-      taskHttpWithoutEntries: reportDigest(taskHttp),
+      taskHttpWithoutEntries: reportDigest(legacyTaskCost(taskHttp)),
       taskCli: reportDigest(baselineTask),
       instanceHttp: reportDigest(instanceHttp),
       instanceCli: reportDigest(instanceCli),
@@ -573,9 +599,13 @@ test("H06 task cost omits accounting entries before redaction while preserving c
 /** Observe the main file, sidecars and published audit files around a read-only request. */
 function costDiskState(dbPath: string, auditDir: string) {
   const db = new Database(dbPath, { readonly: true });
-  let version: unknown;
+  let database: unknown;
   try {
-    version = db.query("PRAGMA user_version").get();
+    const version = db.query("PRAGMA user_version").get();
+    const schema = db.query("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const tasks = db.query("SELECT * FROM tasks ORDER BY task_id").all();
+    const events = db.query("SELECT * FROM events ORDER BY id").all();
+    database = { version, schema, tasks, events };
   } finally {
     db.close();
   }
@@ -591,10 +621,10 @@ function costDiskState(dbPath: string, auditDir: string) {
           bytes: stat.isFile() ? readFileSync(path) : null,
         };
       });
-  return { version, ledger: disk(dirname(dbPath)), audit: disk(auditDir) };
+  return { database, ledger: disk(dirname(dbPath)), audit: disk(auditDir) };
 }
 
-test("C05 Observatory reads parent costs and historical ledgers with the existing public fields", async () => {
+test("H01 / C05 Observatory reads parent costs and historical ledgers with the existing public fields", async () => {
   const f = fixture();
   const now = spyOn(Date, "now").mockReturnValue(clock);
   try {
@@ -651,7 +681,10 @@ test("C05 Observatory reads parent costs and historical ledgers with the existin
       costDiskState(historical.dbPath, dirname(historicAudit)),
     ];
     const before = readOnlyState();
-    expect(before.map(({ version }) => version)).toEqual([{ user_version: 7 }, { user_version: 6 }]);
+    expect(before).toMatchObject([
+      { database: { version: { user_version: 7 } } },
+      { database: { version: { user_version: 6 } } },
+    ]);
 
     const server = f.start();
     const cli = f.cli("--task", id);
@@ -664,7 +697,8 @@ test("C05 Observatory reads parent costs and historical ledgers with the existin
     const parentHttp = await f.json<Report>(server, taskCost(id));
     expectPublicTaskCost(parentHttp);
     const { usage_entries: _entries, ...expected } = legacyTaskCost(cli);
-    expect<unknown>(parentHttp).toEqual(publicCost(expected));
+    expect<unknown>(legacyTaskCost(parentHttp)).toEqual(publicCost(expected));
+    expect<unknown>(parentHttp.rollup).toEqual(publicCost(cli.rollup));
     expect(parentHttp.usage?.total_tokens).toBe(130);
     expect(parentHttp.estimated_cost).toBeCloseTo(0.0003, 12);
 
@@ -673,7 +707,29 @@ test("C05 Observatory reads parent costs and historical ledgers with the existin
     noMarkers(JSON.stringify(detail), [marker]);
 
     const historicalTask = await f.json<Report>(server, taskPath("historical", id) + "/cost");
-    expect(historicalTask).toEqual(parentHttp);
+    expect(historicalTask).toEqual(legacyTaskCost(parentHttp));
+    expect(historicalTask).not.toHaveProperty("rollup");
+    for (const [instance, expectedChildren] of [
+      ["alpha", 1],
+      ["historical", 0],
+    ] as const) {
+      const overviewPath = instancePath(instance) + "/overview";
+      const detailPath = taskPath(instance, id);
+      const costPath = detailPath + "/cost";
+      for (let read = 0; read < 2; read++) {
+        const list = await f.json<{ active_tasks: { task_id: string }[] }>(server, overviewPath);
+        expect(list.active_tasks.find(({ task_id }) => task_id === id)).toMatchObject({
+          parent_task_id: null,
+          child_count: expectedChildren,
+          open_child_count: expectedChildren,
+          pending_absorb_count: 0,
+        });
+        const task = await f.json<{ children: unknown[] }>(server, detailPath);
+        expect(task).toMatchObject({ parent: null, task: { parent_task_id: null } });
+        expect(task.children).toHaveLength(expectedChildren);
+        expect(await f.json(server, costPath)).toEqual(instance === "alpha" ? parentHttp : historicalTask);
+      }
+    }
     const instances = await Promise.all(
       ["alpha", "historical"].map((workspace) =>
         f.json<Report>(server, instancePath(workspace) + "/cost?days=all"),
@@ -682,6 +738,7 @@ test("C05 Observatory reads parent costs and historical ledgers with the existin
     for (const [index, report] of instances.entries()) {
       const isParentInstance = index === 0;
       expectPublicTaskCost(report);
+      expect(report).not.toHaveProperty("rollup");
       expect(report.coverage).toMatchObject({
         matched_tasks: isParentInstance ? 2 : 1,
         readable_summaries: isParentInstance ? 2 : 1,
@@ -695,6 +752,241 @@ test("C05 Observatory reads parent costs and historical ledgers with the existin
     expect(existsSync(f.calls)).toBe(false);
   } finally {
     now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
+
+function seedFamily(f: ReturnType<typeof fixture>, id: string, children: string[]) {
+  f.open(id, id + "-lifecycle");
+  for (const task_id of children) {
+    f.alpha.ledger!.openTask({
+      task_id,
+      title: task_id,
+      parent_task_id: id,
+      endpoint: "local",
+      depth: "targeted",
+    });
+    f.created(task_id, timestamp(0));
+  }
+  f.created(id, timestamp(0));
+  writeFixtureFile(f.config, f.read(f.config) + audit.pricing);
+  return { path: (task: string) => f.archivePath(task) };
+}
+
+test("H05 task cost retains self accounting while the family prices disjoint measurements", async () => {
+  const f = fixture();
+  const now = spyOn(Date, "now").mockReturnValue(clock);
+  try {
+    const id = "family-cost";
+    const scope = seedFamily(f, id, ["closed-child", "cancelled-child", "open-child", "handed-child"]);
+    const ledger = f.alpha.ledger!;
+    ledger.closeTask({
+      task_id: "closed-child",
+      archive: false,
+      forceIncomplete: true,
+      forceReason: "Fixture close",
+    });
+    ledger.cancelTask({ task_id: "cancelled-child", reason: "Fixture cancel" });
+    ledger.db.query("UPDATE tasks SET status='HANDED_OFF' WHERE task_id='handed-child'").run();
+    const closure = childClosure(ledger, "closed-child")!;
+    appendEventInTx(ledger.db, {
+      task_id: id,
+      event_type: "CHILD_DISCARDED",
+      actor: "tool",
+      payload: {
+        child_id: "closed-child",
+        close_seq: closure.seq,
+        close_hash: closure.entry_hash,
+        repos: [],
+        reason: "Fixture disposition",
+      },
+    });
+    audit.costArchive(scope, id, [audit.exclusiveParent, audit.shared]);
+    audit.costArchive(scope, "closed-child", [audit.shared, audit.exclusiveChild], {
+      rework: audit.childRework,
+    });
+    const zero = {
+      ...audit.exclusiveChild,
+      key: "f".repeat(64),
+      session_id: "zero-session",
+      usage: audit.measured(0, 0, 0),
+    };
+    for (const task of ["cancelled-child", "open-child", "handed-child"]) {
+      audit.costArchive(scope, task, [
+        { ...zero, key: Bun.CryptoHasher.hash("sha256", task, "hex"), session_id: task },
+      ]);
+    }
+
+    const server = f.start();
+    const http = await f.json<Report>(server, taskCost(id));
+    const cli = f.cli("--task", id);
+    expectPublicTaskCost(http);
+    const { usage_entries: _entries, ...expectedSelf } = legacyTaskCost(cli);
+    expect<unknown>(legacyTaskCost(http)).toEqual(publicCost(expectedSelf));
+    expect<unknown>(http.rollup).toEqual(publicCost(cli.rollup));
+    const rollup = http.rollup!;
+    expect(http.usage?.total_tokens).toBe(100);
+    expect(rollup.parent.usage?.total_tokens).toBe(100);
+    expect(rollup.children.reduce((sum, child) => sum + (child.usage?.total_tokens ?? NaN), 100)).toBe(160);
+    expect(rollup.children).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          task_id: "closed-child",
+          status: "CLOSED",
+          audit_status: "complete",
+          absorption_status: { absorbed: [], discarded: [], pending: [], pending_close: false },
+        }),
+        expect.objectContaining({
+          task_id: "cancelled-child",
+          status: "CANCELLED",
+          audit_status: "complete",
+          estimated_cost_usd: 0,
+          usage: expect.objectContaining({ total_tokens: 0 }),
+        }),
+      ]),
+    );
+    expect(rollup.total).toMatchObject({
+      usage: { total_tokens: 140, cache_hit_rate: 35 / 115 },
+      child_count: 4,
+      covered_child_count: 4,
+      by_role: { main: { total_tokens: 100 }, executor: { total_tokens: 40 } },
+      by_stage: { impl: { total_tokens: 100 }, verify: { total_tokens: 40 } },
+      by_model: { "model-a": { total_tokens: 100 }, "model-b": { total_tokens: 40 } },
+      rework: { review_records: 13, verify_failures: 25 },
+    });
+    expect(rollup.total.estimated_cost_usd).toBeCloseTo(0.000295, 12);
+    expect(rollup.warnings.join(" ")).toMatch(/shared session/i);
+    expect(await f.json<Report>(server, instanceCost + "?days=all")).toMatchObject({
+      usage: rollup.total.usage,
+      estimated_cost: rollup.total.estimated_cost_usd,
+    });
+    expect(await f.json<Report>(server, taskCost("closed-child"))).not.toHaveProperty("rollup");
+  } finally {
+    now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
+
+test("H06 family cost distinguishes incomplete audit states, retained data and conflicting measurements", async () => {
+  const f = fixture();
+  try {
+    const id = "audit-family";
+    const scope = seedFamily(f, id, ["partial", "live", "missing", "damaged", "unpriced"]);
+    const ledger = f.alpha.ledger!;
+    ledger.closeTask({
+      task_id: "missing",
+      archive: false,
+      forceIncomplete: true,
+      forceReason: "Fixture close",
+    });
+    const server = f.start();
+    const read = async () => {
+      const http = await f.json<Report>(server, taskCost(id));
+      expect<unknown>(http.rollup).toEqual(publicCost(f.cli(id).rollup));
+      return http.rollup!;
+    };
+
+    audit.costArchive(scope, id, [audit.exclusiveParent, audit.shared]);
+    audit.costArchive(scope, "partial", [audit.exclusiveChild], {
+      archiveStatus: "partial",
+      billingIncomplete: true,
+      warnings: ["Incomplete rollout fixture."],
+    });
+    audit.costArchive(scope, "unpriced", [
+      {
+        ...audit.exclusiveChild,
+        key: "9".repeat(64),
+        session_id: "unpriced-session",
+        model: "unknown-model",
+      },
+    ]);
+    writeFixtureFile(f.archivePath("damaged"), "{ unreadable summary");
+    chmodSync(f.archivePath("damaged"), 0o600);
+    chmodSync(dirname(f.archivePath("damaged")), 0o700);
+    const initial = await read();
+    expect(initial.parent).toMatchObject({ audit_status: "complete", usage: { total_tokens: 100 } });
+    const rows = Object.fromEntries(initial.children.map((row) => [row.task_id, row]));
+    for (const state of ["live", "missing", "damaged"]) {
+      expect(rows[state]).toMatchObject({ audit_status: state, usage: null, estimated_cost_usd: null });
+      expect(rows[state].warnings?.join(" ")).toMatch(/summary/i);
+    }
+    expect(rows.partial).toMatchObject({
+      audit_status: "partial",
+      usage: { total_tokens: 40 },
+      estimated_cost_usd: null,
+    });
+    expect(rows.partial.warnings?.join(" ")).toMatch(/incomplete/i);
+    expect(rows.unpriced).toMatchObject({
+      audit_status: "complete",
+      usage: { total_tokens: 40 },
+      estimated_cost_usd: null,
+    });
+    expect(rows.unpriced.warnings?.join(" ")).toMatch(/pricing/i);
+    expect(initial.total).toMatchObject({
+      usage: { total_tokens: 180 },
+      covered_child_count: 2,
+      child_count: 5,
+      estimated_cost_usd: null,
+    });
+
+    audit.costArchive(scope, "damaged", [{ ...audit.shared, usage: audit.measured(18, 5, 5) }]);
+    const conflict = await read();
+    expect(conflict.total).toMatchObject({ usage: null, estimated_cost_usd: null, covered_child_count: 3 });
+    expect(conflict.warnings.join(" ")).toMatch(/conflicting measurements/i);
+    expect(conflict.children.find(({ task_id }) => task_id === "damaged")).toMatchObject({
+      audit_status: "complete",
+      usage: { total_tokens: 23 },
+      estimated_cost_usd: expect.any(Number),
+    });
+    audit.costArchive(scope, "damaged", [audit.shared]);
+    const recovered = await read();
+    expect(recovered.total).toMatchObject({ usage: { total_tokens: 180 }, covered_child_count: 3 });
+    expect(recovered.warnings.join(" ")).not.toMatch(/conflicting measurements/i);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("H07 stored model-label collisions and nested archive warnings cannot leak or borrow usage", async () => {
+  const f = fixture();
+  try {
+    const id = "redacted-family";
+    const scope = seedFamily(f, id, ["redacted-child"]);
+    const markers = ["MODEL_PRIVATE_FIRST", "MODEL_PRIVATE_SECOND", "NESTED_WARNING_PRIVATE"];
+    const label = (secret: string) => JSON.stringify({ contact_email: secret });
+    audit.costArchive(scope, id, [
+      { ...audit.exclusiveParent, model: label(markers[0]) },
+      { ...audit.shared, model: label(markers[1]) },
+      audit.exclusiveChild,
+    ]);
+    audit.costArchive(
+      scope,
+      "redacted-child",
+      [
+        {
+          ...audit.exclusiveChild,
+          key: "e".repeat(64),
+          session_id: "warning-session",
+          usage: audit.measured(0, 0, 0),
+        },
+      ],
+      { warnings: [`Review note ${label(markers[2])}`] },
+    );
+    const cli = f.cli(id);
+    expect(Object.keys(cli.rollup?.total.by_model ?? {})).toEqual(
+      expect.arrayContaining(markers.slice(0, 2).map(label)),
+    );
+    expect(cli.rollup?.children[0].warnings).toContain(`Review note ${label(markers[2])}`);
+    const server = f.start();
+    const response = await f.exchange(server, taskCost(id));
+    expect(response.status).toBe(200);
+    noMarkers(response.body, [...markers, "usage_entries"]);
+    const { rollup } = JSON.parse(response.body);
+    expect(rollup.total.by_model["model-b"]).toMatchObject({ total_tokens: 40, cache_hit_rate: 20 / 30 });
+    expect([undefined, null, "***"]).toContain(rollup.total.by_model[label("***")]);
+    expect(rollup.children[0].warnings).toContain(`Review note ${label("***")}`);
+    expect(rollup.total).toMatchObject({ child_count: 1, covered_child_count: 1 });
+  } finally {
     await f.close();
   }
 }, 30_000);

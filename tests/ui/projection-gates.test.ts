@@ -87,13 +87,25 @@ test(
       expectPassed(closed, binding);
       const archive = await http.overview();
       expect(archive.active_tasks).toEqual([]);
-      expect(archive.archived_tasks).toEqual([closed.task]);
+      expect(archive.archived_tasks).toEqual([
+        {
+          ...closed.task,
+          child_count: 0,
+          open_child_count: 0,
+          pending_absorb_count: 0,
+          evidence_summary: expect.any(Object),
+        },
+      ]);
       expect(Object.keys(archive.archived_tasks[0]).sort()).toEqual([
+        "child_count",
         "closed_at",
         "created_at",
         "endpoint",
+        "evidence_summary",
         "open_blockers",
+        "open_child_count",
         "parent_task_id",
+        "pending_absorb_count",
         "status",
         "task_id",
         "title",
@@ -320,7 +332,8 @@ test(
         ["insufficient", [noMounts], []],
       ]);
       expect(absent.readiness).toEqual({ state: "insufficient", missing: [noMounts], attachments: [] });
-      expect(await http.active(empty)).toMatchObject(absent);
+      const { evidenceChecks: _emptyEvidence, ...publicAbsent } = absent;
+      expect(await http.active(empty)).toMatchObject(publicAbsent);
 
       const baseline = await http.active(id);
       expectPassed(baseline, binding);
@@ -332,7 +345,8 @@ test(
         const unknown = project(id);
         expectStageContract(unknown.stages);
         expectUnknown(unknown, { ...binding, head_sha: null });
-        expect(await http.active(id)).toMatchObject(unknown);
+        const { evidenceChecks: _unknownEvidence, ...publicUnknown } = unknown;
+        expect(await http.active(id)).toMatchObject(publicUnknown);
       } finally {
         renameSync(hidden, dotGit);
       }

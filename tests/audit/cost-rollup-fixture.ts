@@ -71,7 +71,7 @@ export const shared = entry("common", 20, measured(15, 5, 5));
 
 /** Publish a private v1 archive with controlled increments and metadata for billing checks. */
 export function costArchive(
-  f: Fixture,
+  f: Pick<Fixture, "path">,
   task_id: string,
   entries: Entry[],
   options: {

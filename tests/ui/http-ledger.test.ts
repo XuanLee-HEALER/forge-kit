@@ -146,7 +146,11 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
       ["corrupt", "ledger_unavailable"],
       ["incompatible", "ledger_incompatible"],
     ]) {
-      for (const path of [`${instancePath(id)}/overview`, taskPath(id, task.task_id)]) {
+      for (const path of [
+        `${instancePath(id)}/overview`,
+        taskPath(id, task.task_id),
+        taskPath(id, task.task_id) + "/cost",
+      ]) {
         const bad = await f.json<Failure>(server, path, 503);
         expect(bad.error).toMatchObject({ code, retryable: true, message: expect.stringMatching(/retry/i) });
       }
