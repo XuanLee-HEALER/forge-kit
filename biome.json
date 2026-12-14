@@ -12,7 +12,8 @@
       "!!.agents",
       "!!**/.git",
       "!!**/local-docs",
-      "!!**/one-off-scripts"
+      "!!**/one-off-scripts",
+      "!!**/docs/book"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },
