@@ -374,7 +374,33 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
     });
     expect(forge("close", "single-layer", "--no-archive").task.status).toBe("CLOSED");
     expect(forge("verify", "--json").ok).toBe(true);
-    expect(readFileSync(join(kit, "README.md"), "utf8")).toBe(readFileSync(join(old, "README.md"), "utf8"));
+
+    // The README in the verified v6 fixture also matches the last revision before the docs rewrite.
+    expect(digest(join(old, "README.md"))).toBe(
+      "953aa248a9027475426031bc3efdb39a57ddf73d6c4a5ccdca652f55f4dbb5cb",
+    );
+
+    // Removing the approved additions must recover the README from 10921ac byte for byte.
+    let readme = readFileSync(join(kit, "README.md"), "utf8");
+    const approvedAdditions = [
+      [
+        "首次初始化会安装 Codex 配置和工作约定，建议先用独立的示例仓体验。\n",
+        "完整构建需要 `mdbook` 和 `mdbook-mermaid`。构建脚本从 PATH、`$CARGO_HOME/bin` 和 `~/.cargo/bin` 查找这两项工具。\n",
+      ],
+      [
+        "打开 [本机 Observatory](http://127.0.0.1:4318/)。新实例可以没有任务。\n",
+        "完整发行包将设计与架构档案放在 `dist/docs/`。启动 `forge ui serve` 后，点击顶栏「文档」或直接打开\n" +
+          "[本机文档](http://127.0.0.1:4318/docs/)，即可离线浏览。运行时只需发行包中的编译产物。\n",
+      ],
+    ] as const;
+    for (const [context, addition] of approvedAdditions) {
+      const inserted = context + addition;
+      expect(readme).toContain(inserted);
+      readme = readme.replace(inserted, context);
+    }
+    expect(new Bun.CryptoHasher("sha256").update(readme).digest("hex")).toBe(
+      "6f068bff3e00a08281c805226a49fda1eef4113880e5e4a6b86b7ac7085d74f8",
+    );
   } finally {
     f.cleanup();
   }

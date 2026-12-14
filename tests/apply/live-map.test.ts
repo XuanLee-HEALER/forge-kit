@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { digest } from "../helpers/historical-kit";
+import { digest, historicalKit } from "../helpers/historical-kit";
 import { bootstrap, kit, sandbox, type Sandbox } from "../helpers/sandbox";
 
 function withWorkspace(run: (s: Sandbox) => void) {
@@ -703,20 +703,29 @@ test("INV-06/09 effective Skill and README expose the live-map commands", () => 
   try {
     const root = repo(s, ".");
     commit(s, ".", "fixture for the README", { "src/audit/receipt.ts": "export const receipt = true;\n" });
+    const historicalReadme = readFileSync(join(historicalKit(s, "0.6.1"), "README.md"), "utf8");
     const readme = readFileSync(join(kit, "README.md"), "utf8");
-    expect(readme.trimEnd().split("\n").length).toBeGreaterThanOrEqual(130);
-    expect(readme.trimEnd().split("\n").length).toBeLessThanOrEqual(180);
-    expect(readme).toMatch(/```mermaid/);
-    for (const label of ["L0", "L1", "L2"]) expect(readme).toContain(label);
+    const historicalLines = historicalReadme.trimEnd().split("\n").length;
+    expect(historicalLines).toBeGreaterThanOrEqual(130);
+    expect(historicalLines).toBeLessThanOrEqual(180);
+    const mapPath = "docs/src/03-workbench/living-map.md";
+    expect(readme).toContain(`[活地图](${mapPath})`);
+    const map = readFileSync(join(kit, mapPath), "utf8");
+    for (const command of ["forge apply --json", "forge apply check", "forge apply status"])
+      expect(map).toContain(command);
 
     // Each public Forge example can run in this fixture without reaching an external endpoint.
-    const examples = readme
-      .split("\n")
-      .filter((line) => line.startsWith("forge "))
-      .map((line) => line.split(/\s+/).slice(1));
-    expect(examples.length).toBeGreaterThan(0);
-    for (const [command, ...args] of examples)
-      s.ok([command === "init" ? bootstrap : s.forge, command!, ...args]);
+    for (const guide of [historicalReadme, readme]) {
+      expect(guide).toMatch(/```mermaid/);
+      for (const label of ["L0", "L1", "L2"]) expect(guide).toContain(label);
+      const examples = guide
+        .split("\n")
+        .filter((line) => line.startsWith("forge "))
+        .map((line) => line.split(/\s+/).slice(1));
+      expect(examples.length).toBeGreaterThan(0);
+      for (const [command, ...args] of examples)
+        s.ok([command === "init" ? bootstrap : s.forge, command!, ...args]);
+    }
     expect(s.ok([s.forge, "--help"])).toContain("apply");
     s.ok([s.forge, "apply", "--focus", "src/audit", "--json"]);
     const effective = (name: string) =>
