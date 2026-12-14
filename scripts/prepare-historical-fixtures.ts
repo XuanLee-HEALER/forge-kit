@@ -166,6 +166,10 @@ export async function runHistoricalFixtureCli(argv: readonly string[], options: 
     .option("--out <dir>", "output directory", options.defaultOutDir)
     .addOption(new Option("--print-args", "print shell-quoted fixture arguments").conflicts("json"))
     .addOption(new Option("--json", "print the manifest, argument array and counts").conflicts("printArgs"))
+    .addHelpText(
+      "after",
+      "\nThe output directory reserves fixture-env-args.txt. Preparation removes any file or symlink with that name.",
+    )
     .action(async ({ out, printArgs, json }) => {
       const controller = new AbortController();
       const interrupt = (signal: NodeJS.Signals) => {

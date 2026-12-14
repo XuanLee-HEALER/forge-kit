@@ -38,6 +38,7 @@ const build: HistoricalFixtureBuilder = async (group, missing, stagingDir, signa
     if (file === "finish.js") {
       if (process.env.FIXTURE_FAULT === "history")
         throw new Error(`missing history object ${group.revision}`);
+      if (process.env.FIXTURE_FAULT === "install") throw new Error("fixture install failed");
       if (process.env.FIXTURE_FAULT === "build") throw new Error("fixture build failed");
     }
     const bytes =

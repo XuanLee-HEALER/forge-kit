@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { type Attempt, fixtureBytes, groups } from "./historical-fixtures-fixture";
 import { sandbox } from "../helpers/sandbox";
 
@@ -20,10 +20,11 @@ const launcher = join(import.meta.dir, "historical-fixtures-fixture.ts");
 const artifacts = groups.flatMap(({ artifacts }) => artifacts);
 const [retained, repair, finish] = artifacts;
 const argumentsFile = "fixture-env-args.txt";
+const fixtureFiles = artifacts.map(({ file }) => file).sort();
 
 function workspace() {
   const s = sandbox();
-  const out = join(s.work, "test output's cache");
+  const out = join(realpathSync(s.work), "test output's cache");
   const trace = join(s.root, "builder.jsonl");
   function launch(args: string[], fault?: string) {
     return Bun.spawn([process.execPath, launcher, ...args], {
@@ -70,7 +71,7 @@ function expectClean(s: ReturnType<typeof workspace>) {
   for (const { stagingDir } of s.attempts()) expect(existsSync(stagingDir), stagingDir).toBe(false);
 }
 
-test("F01 only missing, damaged or non-regular historical fixtures are rebuilt", async () => {
+test("T02/F01 only missing, damaged or non-regular historical fixtures are rebuilt", async () => {
   const s = workspace();
   const run = async (reused: number, built: number, rebuilt: string[]) => {
     const previousAttempts = s.attempts().length;
@@ -84,7 +85,7 @@ test("F01 only missing, damaged or non-regular historical fixtures are rebuilt",
         .slice(previousAttempts)
         .map(({ name }) => name),
     ).toEqual(rebuilt);
-    expect(readdirSync(s.out).sort()).toEqual([argumentsFile, ...artifacts.map(({ file }) => file)].sort());
+    expect(readdirSync(s.out).sort()).toEqual(fixtureFiles);
     expectClean(s);
   };
 
@@ -125,11 +126,12 @@ test("F01 only missing, damaged or non-regular historical fixtures are rebuilt",
 
 for (const [fault, reason] of [
   ["history", /missing history object/],
+  ["install", /fixture install failed/],
   ["build", /fixture build failed/],
   ["digest", /SHA-256/],
   ["publish", /EISDIR|ENOTDIR|rename|publish/i],
 ] as const) {
-  test(`F02 ${fault} failure preserves earlier verified files and permits incremental repair`, async () => {
+  test(`T03/F02 ${fault} failure preserves earlier verified files and permits incremental repair`, async () => {
     const s = workspace();
     try {
       mkdirSync(s.out);
@@ -144,7 +146,12 @@ for (const [fault, reason] of [
       } else if (fault !== "history") {
         writeFileSync(finishPath, "old corrupt fixture\n");
       }
-      const finishBefore = fault === "build" || fault === "digest" ? identity(finishPath) : undefined;
+      const finishBefore = fault === "history" || fault === "publish" ? undefined : identity(finishPath);
+      const occupiedFile = join(finishPath, "occupant");
+      const occupiedBefore =
+        fault === "publish"
+          ? { inode: lstatSync(finishPath, { bigint: true }).ino, occupant: identity(occupiedFile) }
+          : undefined;
 
       const args = ["--out", s.out, "--json"];
       const failed = await report(s.launch(args, fault));
@@ -159,9 +166,10 @@ for (const [fault, reason] of [
       const expectedFiles = [retained.file, repair.file, ...(fault === "history" ? [] : [finish.file])];
       expect(readdirSync(s.out).sort()).toEqual(expectedFiles.sort());
       expectClean(s);
-      if (fault === "publish") {
+      if (occupiedBefore) {
         expect(readdirSync(finishPath)).toEqual(["occupant"]);
-        expect(readFileSync(join(finishPath, "occupant"), "utf8")).toBe("keep");
+        expect(lstatSync(finishPath, { bigint: true }).ino).toBe(occupiedBefore.inode);
+        expect(identity(occupiedFile)).toEqual(occupiedBefore.occupant);
         rmSync(finishPath, { recursive: true });
       } else if (finishBefore) {
         expect(identity(finishPath)).toEqual(finishBefore);
@@ -182,6 +190,7 @@ for (const [fault, reason] of [
       for (const artifact of artifacts) expectVerified(s.out, artifact);
       expect(identity(retainedPath)).toEqual(retainedBefore);
       expect(identity(repairPath)).toEqual(repairBefore);
+      expect(readdirSync(s.out).sort()).toEqual(fixtureFiles);
       expectClean(s);
     } finally {
       s.cleanup();
@@ -189,7 +198,7 @@ for (const [fault, reason] of [
   });
 }
 
-test("F03 SIGTERM during a private build clears staging and leaves only verified fixture output", async () => {
+test("T03/F03 SIGTERM during a private build clears staging and leaves only verified fixture output", async () => {
   const s = workspace();
   const args = ["--out", s.out, "--json"];
   const child = s.launch(args, "pause");
@@ -210,6 +219,7 @@ test("F03 SIGTERM during a private build clears staging and leaves only verified
     expect(interrupted.code).not.toBe(0);
     expect(interrupted.stdout).toBe("");
     expect(interrupted.stderr).toContain(finish.name);
+    expect(interrupted.stderr).toContain("Interrupted by SIGTERM");
     expect(readdirSync(s.out).sort()).toEqual([retained.file, repair.file].sort());
     expectClean(s);
     expect([retained, repair].map(({ file }) => identity(join(s.out, file)))).toEqual(before);
@@ -218,6 +228,8 @@ test("F03 SIGTERM during a private build clears staging and leaves only verified
     expect(recovered.code, recovered.stderr).toBe(0);
     expect(JSON.parse(recovered.stdout)).toMatchObject({ reused: 2, built: 1 });
     expectVerified(s.out, finish);
+    expect([retained, repair].map(({ file }) => identity(join(s.out, file)))).toEqual(before);
+    expect(readdirSync(s.out).sort()).toEqual(fixtureFiles);
     expectClean(s);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -226,34 +238,62 @@ test("F03 SIGTERM during a private build clears staging and leaves only verified
   }
 });
 
-test("F04 the default and selected outputs emit stable shell and JSON fixture arguments", async () => {
+test("T04/F04 the default and selected outputs emit fixture arguments without persisting them", async () => {
   const s = workspace();
   try {
+    const work = realpathSync(s.work);
+    const defaultOut = join(work, ".workbench/fixtures/historical");
+    const help = await report(s.launch(["--help"]));
+    expect(help.code, help.stderr).toBe(0);
+    expect(help.stderr).toBe("");
+    const helpText = help.stdout.trim().replace(/\s+/g, " ");
+    expect(helpText).toContain("Usage: prepare-historical-fixtures [options]");
+    expect(helpText).toContain("Prepare SHA-256-pinned archives and bundles for historical upgrade tests");
+    expect(helpText).toContain(`--out <dir> output directory (default: ${JSON.stringify(defaultOut)})`);
+    expect(helpText).toContain("--print-args print shell-quoted fixture arguments");
+    expect(helpText).toContain("--json print the manifest, argument array and counts");
+    expect(helpText).toContain("-h, --help");
+    expect(helpText).toMatch(/reserves fixture-env-args\.txt.*removes any file or symlink/);
+    expect(readdirSync(work)).toEqual([]);
+
+    const conflict = await report(s.launch(["--out", s.out, "--print-args", "--json"]));
+    expect(conflict.code).not.toBe(0);
+    expect(conflict.stdout).toBe("");
+    expect(conflict.stderr).toMatch(/--print-args.*cannot be used with.*--json/);
+    expect(readdirSync(work)).toEqual([]);
+    expect(s.attempts()).toEqual([]);
+
     const initial = await report(s.launch(["--json"]));
     expect(initial.code, initial.stderr).toBe(0);
-    const defaultOut = join(realpathSync(s.work), ".workbench/fixtures/historical");
     expect(JSON.parse(initial.stdout)).toMatchObject({
       manifest: manifestFor(defaultOut),
       built: 3,
       reused: 0,
     });
-    expect(existsSync(join(defaultOut, argumentsFile))).toBe(true);
+    expect(readdirSync(defaultOut).sort()).toEqual(fixtureFiles);
+    writeFileSync(join(defaultOut, argumentsFile), "old stored arguments\n");
+    const warm = await report(s.launch([]));
+    expect(warm.code, warm.stderr).toBe(0);
+    expect(warm.stdout).toBe("Historical fixtures: 3 reused, 0 built\n");
+    expect(readdirSync(defaultOut).sort()).toEqual(fixtureFiles);
+    const next = await report(s.launch(["--print-args"]));
+    expect(next.code, next.stderr).toBe(0);
+    expect(next.stdout).toContain(defaultOut);
+    expect(readdirSync(defaultOut).sort()).toEqual(fixtureFiles);
 
-    const custom = ["--out", s.out];
-    const first = await report(s.launch([...custom, "--print-args"]));
+    const first = await report(s.launch(["--out", relative(work, s.out), "--print-args"]));
     expect(first.code, first.stderr).toBe(0);
-    const firstText = readFileSync(join(s.out, argumentsFile), "utf8");
-    expect(first.stdout).toBe(firstText);
-    const second = await report(s.launch([...custom, "--json"]));
+    expect(readdirSync(s.out).sort()).toEqual(fixtureFiles);
+    const second = await report(s.launch(["--out", s.out, "--json"]));
     expect(second.code, second.stderr).toBe(0);
-    expect(readFileSync(join(s.out, argumentsFile), "utf8")).toBe(firstText);
+    expect(readdirSync(s.out).sort()).toEqual(fixtureFiles);
     const manifest = manifestFor(s.out);
     const args = manifest.flatMap(({ name, path }) => ["--fixture-env", name + "=" + path]);
     expect(JSON.parse(second.stdout)).toEqual({ manifest, args, reused: 3, built: 0 });
 
     // Parse using the shell rather than duplicating the formatter's quoting logic.
     // Each generated line must be exactly one flag and one complete value.
-    const shellArgs = firstText
+    const shellArgs = first.stdout
       .trimEnd()
       .split("\n")
       .flatMap((line) => {

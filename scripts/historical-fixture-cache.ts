@@ -7,11 +7,10 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readFileSync,
   readSync,
   renameSync,
   rmSync,
-  writeFileSync,
+  unlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -87,17 +86,6 @@ export function fixtureMatches(path: string, sha256: string, buffer: Buffer): bo
   }
 }
 
-/** Reuse the argument file only when it is a regular file with identical text. */
-function argumentsMatch(path: string, text: string): boolean {
-  const fd = openRegularFile(path);
-  if (fd === undefined) return false;
-  try {
-    return readFileSync(fd, "utf8") === text;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /** Render ordered flag/value pairs as POSIX shell words, one pair per line. */
 export function fixtureArgumentText(args: readonly string[]): string {
   let text = "";
@@ -127,6 +115,12 @@ export async function prepareHistoricalFixtures({
   try {
     signal.throwIfAborted();
     mkdirSync(outDir, { recursive: true });
+    // Unlink just the legacy entry, preserving any symlink target or directory contents.
+    try {
+      unlinkSync(join(outDir, "fixture-env-args.txt"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     for (const group of groups) {
       const missing = group.artifacts.filter(
         ({ file, sha256 }) => !fixtureMatches(join(outDir, file), sha256, buffer),
@@ -151,14 +145,6 @@ export async function prepareHistoricalFixtures({
     }
 
     signal.throwIfAborted();
-    const argumentPath = join(outDir, "fixture-env-args.txt");
-    const text = fixtureArgumentText(args);
-    if (!argumentsMatch(argumentPath, text)) {
-      stagingDir ??= mkdtempSync(join(outDir, ".prepare-historical-fixtures-"));
-      const staged = join(stagingDir, "fixture-env-args.txt");
-      writeFileSync(staged, text);
-      renameSync(staged, argumentPath);
-    }
     return { manifest, args, reused, built };
   } finally {
     if (stagingDir) rmSync(stagingDir, { recursive: true, force: true });
