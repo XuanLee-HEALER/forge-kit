@@ -628,7 +628,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
 
   const file = source(text);
   const state: Scope = {
-    cwd: cwd && isAbsolute(cwd) ? cwd : null,
+    cwd,
     previous: null,
     funcs: new Map(),
     db: new Map(keys.map((key) => [key, [process.env[key] ?? ""]])),

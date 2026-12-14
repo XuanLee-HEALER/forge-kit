@@ -4,7 +4,7 @@ import { RedirOperator as Redir } from "sh-syntax/sync";
 import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
 import { copyDestination, tarCreateDestination } from "../shared/shell-command";
 import { isFileOutput } from "../shared/shell-segments";
-import { inspectShell } from "../shared/shell-ast";
+import { inspectShell, type ShellInvocation } from "../shared/shell-ast";
 import {
   extractShellCommand,
   extractToolWorkdir,
@@ -140,10 +140,17 @@ function removalPath(cwd: string | null, path: string): string {
   }
 }
 
+function isRemoval({ prefix }: ShellInvocation): boolean {
+  return (
+    prefix.bin === "rm" ||
+    (prefix.bin === "git" && extractGitSubcommand(["git", ...prefix.args])?.subcmd === "rm")
+  );
+}
+
 /** Extract write paths and optionally mark rm operands for directory coverage checks. */
 export function writeTargets(
   input: CodexHookInput,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, null)),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
   directoryRemovals?: Set<string>,
 ): string[] {
   if (input.tool_name === "Read") return [];
@@ -153,7 +160,16 @@ export function writeTargets(
       .filter(Boolean)
       .map((p) => absolute(workdir, p)),
   );
-  for (const call of commands) {
+  const shell = extractShellCommand(input);
+  const explicitWorkdir = extractToolWorkdir(input, null);
+  // Check rm operands without a guessed cwd before collecting the existing policy targets.
+  const strictRemovals =
+    shell && (!explicitWorkdir || !isAbsolute(explicitWorkdir)) && commands.some(isRemoval)
+      ? inspectShell(shell, null).filter(isRemoval)
+      : null;
+  const calls = strictRemovals ? [...strictRemovals, ...commands] : commands;
+  for (const [index, call] of calls.entries()) {
+    const removalOnly = index < (strictRemovals?.length ?? 0);
     const { prefix, words, redirs } = call;
     const dynamic = new Set(words.filter((word) => word.hasExpansion).map((word) => word.value));
     const git = prefix.bin === "git" ? extractGitSubcommand(["git", ...prefix.args]) : null;
@@ -218,7 +234,7 @@ export function writeTargets(
       ? copyDestination(args)
       : undefined;
     for (const cwd of call.cwds) {
-      const start = cwd && isAbsolute(cwd) ? 0 : flags.findLastIndex(isAbsolute);
+      const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
       const dirs =
         start >= 0 &&
         !flags.some(
@@ -226,7 +242,7 @@ export function writeTargets(
         )
           ? resolveGitDirFlags(cwd ?? "/", flags.slice(start))
           : null;
-      for (const { op, target, explicitFd } of redirs) {
+      for (const { op, target, explicitFd } of removalOnly ? [] : redirs) {
         if (
           target &&
           (isFileOutput(op) || (op === Redir.DplOut && !explicitFd && !/^(?:\d+-?|-)$/.test(target.value)))

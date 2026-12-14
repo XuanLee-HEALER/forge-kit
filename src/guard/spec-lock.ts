@@ -18,7 +18,7 @@ export function checkSpecAndTestLocks(
   workbenchRoot: string,
   input: CodexHookInput,
   cfg: WorkbenchConfig,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, null)),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
   touchedFilePaths?: string[],
   directoryRemovals = new Set<string>(),
 ): string | null {

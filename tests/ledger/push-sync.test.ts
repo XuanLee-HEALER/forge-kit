@@ -382,8 +382,9 @@ test(
       synced(f, old, ref(branch));
 
       const head = f.advance("Independently verified newer candidate");
-      f.gates(head);
       expect(f.status().repos[0].head_sha).toBe(old);
+      f.gates(head);
+      expect(f.status().repos[0].head_sha).toBe(head);
       f.git("push", "origin", branch);
       expectReady(f, head);
       f.rejectClose(new RegExp("push delivery evidence for " + repo + "@" + head.slice(0, 8), "i"));

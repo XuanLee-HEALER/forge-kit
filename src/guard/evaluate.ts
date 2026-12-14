@@ -38,7 +38,7 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   const directoryRemovals = new Set<string>();
   let commands: ShellInvocation[], targets: string[];
   try {
-    commands = cmd ? inspectShell(cmd, extractToolWorkdir(input, null)) : [];
+    commands = cmd ? inspectShell(cmd, toolWorkdir) : [];
   } catch {
     return "安全守卫（fail-closed）：shell 语法或命令解析失败，请检查引号并使用明确的静态命令和字面路径。";
   }
