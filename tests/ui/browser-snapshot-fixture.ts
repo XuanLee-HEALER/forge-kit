@@ -71,11 +71,16 @@ type Rule = {
   before: boolean;
   transform?: (reply: Reply) => void;
 };
+type ResponseHold = {
+  arrived: PromiseWithResolvers<void>;
+  release: PromiseWithResolvers<void>;
+};
 
 /** Proxy Chrome's ordinary HTTP and native EventSource to the built local service. */
 export function snapshotProxy(upstream: string) {
   const exchanges: Exchange[] = [];
   const rules: Rule[] = [];
+  const responseHolds = new Map<string, ResponseHold>();
   const transforms = new Map<string, NonNullable<Rule["transform"]>>();
   const pending = new Set<Rule>();
   const streams = new Set<AbortController>();
@@ -90,6 +95,7 @@ export function snapshotProxy(upstream: string) {
       const api = url.pathname.startsWith("/api/");
       const lastId = request.headers.get("Last-Event-ID");
       if (api) exchanges.push({ path, method: request.method, phase: "request", ...(sse ? { lastId } : {}) });
+      const responseHold = responseHolds.get(path);
       const rule = rules.find((entry) => entry.path === path);
       if (rule) rules.splice(rules.indexOf(rule), 1);
       if (rule?.before) {
@@ -104,6 +110,10 @@ export function snapshotProxy(upstream: string) {
           signal: controller.signal,
           headers: lastId ? { "Last-Event-ID": lastId } : undefined,
         });
+        if (responseHold) {
+          responseHold.arrived.resolve();
+          await responseHold.release.promise;
+        }
         if (sse && response.ok && response.body) {
           exchanges.push({ path, phase: "reply", status: response.status });
           const reader = response.body.getReader();
@@ -151,6 +161,10 @@ export function snapshotProxy(upstream: string) {
         return new Response(reply.body, reply);
       } catch (error) {
         if (rule && !rule.before) rule.arrived.reject(error);
+        if (responseHold) {
+          responseHold.arrived.reject(error);
+          await responseHold.release.promise;
+        }
         return new Response(null, { status: 502 });
       } finally {
         if (rule) {
@@ -186,12 +200,25 @@ export function snapshotProxy(upstream: string) {
         },
       };
     },
+    // Signal the first upstream response while holding every matching response until release.
+    holdResponses(path: string) {
+      const hold = { arrived: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      responseHolds.set(path, hold);
+      return {
+        arrived: hold.arrived.promise,
+        release() {
+          responseHolds.delete(path);
+          hold.release.resolve();
+        },
+      };
+    },
     disconnect() {
       for (const controller of streams) controller.abort();
       streams.clear();
     },
     async close() {
       for (const rule of pending) rule.release.resolve();
+      for (const hold of responseHolds.values()) hold.release.resolve();
       await server.stop(true);
     },
   };

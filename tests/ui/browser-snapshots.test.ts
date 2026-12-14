@@ -709,12 +709,13 @@ test("B03 native Chrome renders real milestone, failures, retry and reconnection
     await replyWithin(reconnectStream.arrived, streamA);
     // Directly change a projection field without adding an event to the replay buffer.
     ledger.db.query("UPDATE tasks SET title=? WHERE task_id=?").run(mark.reconnect, primaryTask);
-    const afterReconnect = proxy.hold(detailA);
+    // Reconnect and replay can both request the same detail before either response reaches Chrome.
+    const afterReconnect = proxy.holdResponses(detailA);
     await reconnectStream.release();
     await observedSource(page, "open", streamA, 2);
     await replyWithin(afterReconnect.arrived, detailA);
     await visible(page, mark.retry);
-    await afterReconnect.release();
+    afterReconnect.release();
     await visible(page, mark.reconnect);
     await checkFrames(
       page,
