@@ -347,7 +347,7 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
       process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
     f.ok(["bun", "install", "--offline", "--frozen-lockfile"], release);
     const { version } = JSON.parse(readFileSync(join(release, "package.json"), "utf8"));
-    expect(version).toBe("0.11.2");
+    expect(version).toBe("0.11.3");
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version },
       managed: { bin_bundles: ["cli.js"] },

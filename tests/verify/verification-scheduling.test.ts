@@ -16,6 +16,7 @@ import { parse, stringify } from "yaml";
 import { resolveInstance } from "../../src/workbench/instance";
 import { bootstrap, kit, sandbox } from "../helpers/sandbox";
 import { verificationEntry, verificationModes, type VerificationMode } from "../helpers/verification-cli";
+import { runnerScripts } from "./test-suite-fixture";
 
 const timeout = 15_000;
 const processTestTimeout = 45_000;
@@ -162,7 +163,9 @@ exec ${Bun.$.escape(git)} "$@"
   const repos = new Set<string>(["."]);
   function configure(max?: unknown, suite = false, stageTimeout = 30_000) {
     const argv = suite ? ["bun", "run", "test:all"] : ["bun", "-e", probeArg];
-    const inputs = suite ? ["package.json", "scripts/test-all.ts", "tests/probe.test.ts"] : [];
+    const inputs = suite
+      ? ["package.json", ...runnerScripts, "tests/helpers/git-tool.ts", "tests/probe.test.ts"]
+      : [];
     writeFileSync(
       configFile,
       stringify({
@@ -192,7 +195,7 @@ exec ${Bun.$.escape(git)} "$@"
     if (suite) {
       mkdirSync(join(dir, "scripts"));
       mkdirSync(join(dir, "tests/helpers"), { recursive: true });
-      copyFileSync(join(kit, "scripts/test-all.ts"), join(dir, "scripts/test-all.ts"));
+      for (const path of runnerScripts) copyFileSync(join(kit, path), join(dir, path));
       copyFileSync(join(kit, "tests/helpers/git-tool.ts"), join(dir, "tests/helpers/git-tool.ts"));
       writeFileSync(
         join(dir, "package.json"),
@@ -208,7 +211,15 @@ exec ${Bun.$.escape(git)} "$@"
            while (!existsSync(${JSON.stringify(s.root)} + "/" + sha + ".release")) await Bun.sleep(30);
          }, 30_000);`,
       );
-      git(dir, "add", "--", "package.json", "scripts/test-all.ts", "tests");
+      git(
+        dir,
+        "add",
+        "--",
+        "package.json",
+        ...runnerScripts,
+        "tests/helpers/git-tool.ts",
+        "tests/probe.test.ts",
+      );
     }
     git(dir, "commit", "-m", "base");
     return dir;

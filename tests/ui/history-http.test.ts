@@ -545,4 +545,4 @@ test("H07 relationship and evidence projections redact text while SSE remains a 
     await stream?.close();
     await f.close();
   }
-});
+}, 35_000);

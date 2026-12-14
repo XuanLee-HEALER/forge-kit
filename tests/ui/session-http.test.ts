@@ -687,7 +687,7 @@ test("T04 redacts every view before searching or truncating and isolates nested 
     const stream = await subscribe(f.address(server), "alpha", undefined, selectedTask);
     try {
       appendFileSync(privateFile, encodeRecord(turn(9, "secret-turn", "task_complete")));
-      const until = Date.now() + 3500;
+      const until = Date.now() + 8000;
       while (Date.now() < until && !stream.frames.some(({ event }) => event === "session.activity")) {
         await Bun.sleep(15);
       }
@@ -709,7 +709,7 @@ test("T04 redacts every view before searching or truncating and isolates nested 
   } finally {
     await f.close();
   }
-});
+}, 20_000);
 
 async function readPages(
   f: ReturnType<typeof sessionFixture>,

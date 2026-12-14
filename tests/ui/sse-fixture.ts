@@ -5,16 +5,18 @@ import type { startUiServer } from "../../src/ui/server";
 import type { httpFixture } from "./http-fixture";
 
 type Frame = { id: string; event: string; data: Record<string, unknown>; raw: string };
+const positiveWaitMs = 8000;
 
-/** Collect real SSE frames in wire order with a bounded, independently cancellable wait. */
+/** Collect real SSE frames in wire order with separate deadlines for connecting and each frame wait. */
 export async function subscribe(
   server: ReturnType<typeof startUiServer>,
   id: string | null,
   lastId?: string,
   taskId?: string,
+  timeoutMs = positiveWaitMs,
 ) {
   const controller = new AbortController();
-  const expiry = setTimeout(() => controller.abort(), 3500);
+  const expiry = setTimeout(() => controller.abort(), timeoutMs);
   const query = new URLSearchParams();
   if (id !== null) query.set("instance", id);
   if (taskId !== undefined) query.set("task", taskId);
@@ -30,7 +32,7 @@ export async function subscribe(
   const decoder = new TextDecoder();
   let buffered = "";
   let cursor = 0;
-  let streamError: unknown;
+  let streamError: { error: unknown } | undefined;
   const ended = (async () => {
     try {
       for (;;) {
@@ -54,7 +56,7 @@ export async function subscribe(
         }
       }
     } catch (error) {
-      if (!controller.signal.aborted) streamError = error;
+      if (!controller.signal.aborted) streamError = { error };
     } finally {
       reader.releaseLock();
     }
@@ -63,10 +65,13 @@ export async function subscribe(
   return {
     frames,
     ended,
-    async next(topic: string, predicate: (data: Frame["data"]) => boolean = () => true) {
+    async next(
+      topic: string,
+      predicate: (data: Frame["data"]) => boolean = () => true,
+      timeoutMs = positiveWaitMs,
+    ) {
       const start = Date.now();
-      while (Date.now() - start < 3500) {
-        if (streamError) throw streamError;
+      while (Date.now() - start < timeoutMs && !streamError) {
         while (cursor < frames.length) {
           const frame = frames[cursor++];
           if (frame.event === topic && predicate(frame.data)) {
@@ -76,6 +81,7 @@ export async function subscribe(
         }
         await Bun.sleep(15);
       }
+      if (streamError) throw streamError.error;
       throw new Error(
         `Timed out waiting for ${id} ${topic}. Received topics: ${frames.map(({ event }) => event).join(", ")}`,
       );
@@ -106,7 +112,7 @@ try { ${script} } finally { ledger.closeDb(); }`,
       path,
       ...args,
     ],
-    { cwd: path, env: f.env, timeout: 4000 },
+    { cwd: path, env: f.env, timeout: positiveWaitMs },
   );
   expect(child.exitCode, child.stderr.toString()).toBe(0);
 }

@@ -31,6 +31,7 @@ test("C01 independently built artifacts keep service, session indexing and brows
   expect(bundle.graphs.get("ui/src/main.tsx")).toContain("ui/src/main.tsx");
   const cli = bundle.graphs.get("src/bin/cli.ts");
   expect(cli).toContain("src/bin/cli.ts");
+  expect(cli?.filter((path) => /(?:^|\/)node_modules\/(?:react|react-dom|preact)\//.test(path))).toEqual([]);
   // The CLI may launch and register the independent service using these shared entry modules.
   expect(cli?.filter((path) => /^(?:src\/)?ui\//.test(path)).sort()).toEqual([
     "src/ui/auto-register.ts",
@@ -49,10 +50,14 @@ test("C01 independently built artifacts keep service, session indexing and brows
   }
   expect(applicationOutput).toContain("/api/instances");
   expect(cliOutput).not.toContain("/api/instances");
-  const manifest = Bun.TOML.parse(readFileSync(join(bundle.root, "kit.toml"), "utf8"));
+  const manifest = Bun.TOML.parse(readFileSync(join(bundle.root, "kit.toml"), "utf8")) as {
+    kit: { version: string };
+    managed: { bin_bundles: string[] };
+  };
   const packageJson = JSON.parse(readFileSync(join(bundle.root, "package.json"), "utf8"));
-  expect(manifest).toMatchObject({ kit: { version: "0.11.2" }, managed: { bin_bundles: ["cli.js"] } });
-  expect(packageJson.version).toBe("0.11.2");
+  expect(manifest.kit.version).toBe("0.11.3");
+  expect(manifest.managed.bin_bundles).toEqual(["cli.js"]);
+  expect(packageJson.version).toBe("0.11.3");
 });
 
 test("C01 packaged CLI cold start performs no UI reads, observations or service startup", () => {

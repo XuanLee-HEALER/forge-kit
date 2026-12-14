@@ -3,6 +3,8 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, sym
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
+import { planTestJobs, type TestJob } from "./test-suite-plan";
+import { runTestPhases } from "./test-suite-scheduling";
 
 const root = resolve(import.meta.dir, "..");
 const started = performance.now();
@@ -13,33 +15,16 @@ const workers =
     : Math.min(8, availableParallelism());
 const delivery = "tests/ship/delivery.test.ts";
 const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
-// Measured with test:all. Give each long file one launch before additional delivery shards.
-const longest = [
-  "tests/verify/failure-fingerprint-waiver.test.ts",
-  "tests/verify/configuration-and-evidence.test.ts",
-  "tests/ledger/review-coverage.test.ts",
-  "tests/verify/baseline-waiver.test.ts",
-  delivery,
-  "tests/ledger/handoff-release.test.ts",
-];
 const selected = process.argv.slice(2).map((path) => relative(root, resolve(path)));
-const jobs: { file: string; shard: number; shards: number }[] = [];
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(
   root,
 );
-for (const file of [...files].sort()) {
-  if (selected.length && !selected.includes(file)) continue;
-  const shards = file === delivery ? workers : 1;
-  for (let shard = 0; shard < shards; shard++) jobs.push({ file, shard, shards });
+const plan = planTestJobs(files, selected, workers);
+
+/** Check fixture requirements across both stages before launching any test. */
+function hasJob(file: string) {
+  return plan.parallel.some((job) => job.file === file) || plan.serial.some((job) => job.file === file);
 }
-if (!jobs.length || selected.some((path) => !jobs.some((job) => job.file === path)))
-  throw new Error("Unknown test file");
-function rank(job: (typeof jobs)[number]) {
-  const index = longest.indexOf(job.file);
-  if (index >= 0 && job.shard === 0) return index;
-  return longest.length + (job.file === delivery ? 0 : 1);
-}
-jobs.sort((a, b) => rank(a) - rank(b));
 
 type TestProcess = { pid: number; parent: number; group: number; started: string };
 const active = new Set<Bun.Subprocess>();
@@ -118,17 +103,21 @@ function interrupt(signal: "SIGTERM" | "SIGINT") {
   interruption = active.size ? stopTests([...active]) : Promise.resolve();
 }
 
+/** Keep a process registered until its exit and both output streams have settled. */
 async function run(argv: string[], env?: NodeJS.ProcessEnv) {
   const child = Bun.spawn(argv, { cwd: root, stdout: "pipe", stderr: "pipe", env, detached: true });
   active.add(child);
   try {
-    return await Promise.all([
+    const [exited, stdout, stderr] = await Promise.allSettled([
       child.exited,
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
+    if (exited.status === "rejected") throw exited.reason;
+    if (stdout.status === "rejected") throw stdout.reason;
+    if (stderr.status === "rejected") throw stderr.reason;
+    return [exited.value, stdout.value, stderr.value] as const;
   } finally {
-    await child.exited;
     active.delete(child);
   }
 }
@@ -171,54 +160,50 @@ try {
   }
   const v6Archive = process.env.FORGE_V6_TEST_ARCHIVE;
   let writableV6Archive: string | undefined;
-  if (!interruption && v6Archive !== undefined && jobs.some((job) => job.file === ledgerParent)) {
+  if (!interruption && v6Archive !== undefined && hasJob(ledgerParent)) {
     if (!lstatSync(v6Archive).isFile()) throw new Error("FORGE_V6_TEST_ARCHIVE must point to a regular file");
     // C06 modifies its own copy. copyFileSync preserves the source mode, so supply a writable fixture.
     writableV6Archive = join(temporary, "v6.tar");
     copyFileSync(v6Archive, writableV6Archive);
     chmodSync(writableV6Archive, 0o600);
   }
-  if (!interruption && jobs.some((job) => job.file === delivery)) {
+  if (!interruption && hasJob(delivery)) {
     const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist]);
     if (!interruption) {
       if (code !== 0) throw new Error(stderr);
       chmodSync(bundle, 0o444);
     }
   }
-  async function worker() {
-    for (let job: (typeof jobs)[number] | undefined; !interruption && (job = jobs.shift()); ) {
-      const { file, shard, shards } = job;
-      const start = performance.now();
-      if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
-      const [code, out, err] = await run([process.execPath, "test", "./" + file], {
-        ...process.env,
-        ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
-        ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
-        ...(writableV6Archive && file === ledgerParent ? { FORGE_V6_TEST_ARCHIVE: writableV6Archive } : {}),
-        PATH: path,
-        FORCE_COLOR: "0",
-        FORGE_DELIVERY_SHARD: String(shard),
-        FORGE_DELIVERY_SHARDS: String(shards),
-        FORGE_TEST_CLI_BUNDLE: bundle,
-      });
-      if (interruption) break;
-      const output = out + err;
-      fileTimes.get(file)!.end = performance.now();
-      process.stdout.write(output);
-      for (const key of ["pass", "fail", "skip"] as const) {
-        const count = new RegExp("^\\s*(\\d+) " + key + "$", "m").exec(output);
-        totals[key] += Number(count?.[1] ?? 0);
-      }
-      if (code !== 0) failed = true;
-      const group = shards > 1 ? " shard " + (shard + 1) + "/" + shards : "";
-      console.log(
-        "File " + file + group + " " + Math.round(performance.now() - start) + "ms (exit " + code + ")",
-      );
+  async function runJob({ file, shard, shards }: TestJob) {
+    const start = performance.now();
+    if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
+    const [code, out, err] = await run([process.execPath, "test", "./" + file], {
+      ...process.env,
+      ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
+      ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
+      ...(writableV6Archive && file === ledgerParent ? { FORGE_V6_TEST_ARCHIVE: writableV6Archive } : {}),
+      PATH: path,
+      FORCE_COLOR: "0",
+      FORGE_DELIVERY_SHARD: String(shard),
+      FORGE_DELIVERY_SHARDS: String(shards),
+      FORGE_TEST_CLI_BUNDLE: bundle,
+    });
+    if (interruption) return;
+    const output = out + err;
+    fileTimes.get(file)!.end = performance.now();
+    process.stdout.write(output);
+    for (const key of ["pass", "fail", "skip"] as const) {
+      const count = new RegExp("^\\s*(\\d+) " + key + "$", "m").exec(output);
+      totals[key] += Number(count?.[1] ?? 0);
     }
+    if (code !== 0) failed = true;
+    const group = shards > 1 ? " shard " + (shard + 1) + "/" + shards : "";
+    console.log(
+      "File " + file + group + " " + Math.round(performance.now() - start) + "ms (exit " + code + ")",
+    );
   }
-  const completed = await Promise.allSettled(Array.from({ length: workers }, worker));
+  await runTestPhases(plan, workers, runJob, () => interruption !== undefined);
   if (!interruption) {
-    for (const result of completed) if (result.status === "rejected") throw result.reason;
     if (fileTimes.has(delivery)) {
       const { start, end } = fileTimes.get(delivery)!;
       console.log("File " + delivery + " (all shards) " + Math.round(end - start) + "ms");
