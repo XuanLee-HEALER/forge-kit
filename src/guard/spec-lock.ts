@@ -10,6 +10,27 @@ import { join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
 import { relativePathWithin } from "../shared/fs-safe";
 
+/** Index actual checkout roots by branch, returning null if the Git registry cannot be read. */
+function registeredWorktreeRoots(repoRoot: string): Map<string, string[]> | null {
+  const roots = new Map<string, string[]>();
+  if (!existsSync(join(repoRoot, ".git"))) return roots;
+  const listing = runGit(repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+  if (listing.code !== 0) return null;
+  const branchPrefix = "branch refs/heads/";
+  for (const record of listing.stdout.split("\0\0")) {
+    const [worktree, ...fields] = record.split("\0");
+    const ref = fields.find((field) => field.startsWith(branchPrefix));
+    if (!worktree.startsWith("worktree ") || !ref) continue;
+    const path = worktree.slice("worktree ".length);
+    if (!existsSync(join(path, ".git"))) continue;
+    const branch = ref.slice(branchPrefix.length);
+    const branchRoots = roots.get(branch) ?? [];
+    branchRoots.push(canonicalizeMaybePath(path));
+    roots.set(branch, branchRoots);
+  }
+  return roots;
+}
+
 /**
  * Return the first frozen specification or test lock denial for the hook’s write targets.
  * Return null when no active lock applies. Ledger and path-check errors propagate.
@@ -53,12 +74,16 @@ export function checkSpecAndTestLocks(
       }>;
       lockedTestGlobs: string[];
       explicitRoots: string[];
+      removalRoots: Set<string>;
       lockedFiles: string[];
       lockedKeys: string[];
       unboundWorktrees: UnboundWorktreeMatcher[];
     };
 
-    const resolvedLocks: ResolvedLock[] = activeLocks.map((st) => {
+    const registeredRootsByRepo = new Map<string, ReturnType<typeof registeredWorktreeRoots>>();
+    const resolvedLocks: ResolvedLock[] = [];
+    let worktreeRegistryUnavailable = false;
+    for (const st of activeLocks) {
       const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
       const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
       const unlockedTech = unlockedSsot || scopes.has("tech_spec");
@@ -76,14 +101,33 @@ export function checkSpecAndTestLocks(
       }
       const taskRepos = ledger!.getTaskRepos(st.task_id);
       const explicitRoots: string[] = [];
+      const removalRoots = new Set<string>();
+      const lockedTestGlobs = scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs;
       const lockedKeys = Object.keys(st.locked_test_files);
       const lockedFiles: string[] = [];
       const unboundWorktrees: UnboundWorktreeMatcher[] = [];
       for (const r of taskRepos) {
-        const root = canonicalizeMaybePath(r.worktree ?? resolve(wbReal, r.repo));
+        const repoRoot = canonicalizeMaybePath(resolve(wbReal, r.repo));
+        const root = r.worktree ? canonicalizeMaybePath(r.worktree) : repoRoot;
         explicitRoots.push(root);
-        for (const key of lockedKeys) {
-          if (key.startsWith(r.repo + "/")) lockedFiles.push(join(root, key.slice(r.repo.length + 1)));
+        const roots = new Set([root]);
+        if (directoryRemovals.size && lockedTestGlobs.length) {
+          let registeredRoots = registeredRootsByRepo.get(repoRoot);
+          if (registeredRoots === undefined) {
+            registeredRoots = registeredWorktreeRoots(repoRoot);
+            if (!registeredRoots) worktreeRegistryUnavailable = true;
+            registeredRootsByRepo.set(repoRoot, registeredRoots);
+          }
+          for (const checkout of registeredRoots?.get(r.branch) ?? []) {
+            if (checkout === root) continue;
+            roots.add(checkout);
+            removalRoots.add(checkout);
+          }
+        }
+        for (const checkout of roots) {
+          for (const key of lockedKeys) {
+            if (key.startsWith(r.repo + "/")) lockedFiles.push(join(checkout, key.slice(r.repo.length + 1)));
+          }
         }
         if (!r.worktree) {
           unboundWorktrees.push({
@@ -95,16 +139,17 @@ export function checkSpecAndTestLocks(
       }
       explicitRoots.sort((a, b) => b.length - a.length);
 
-      return {
+      resolvedLocks.push({
         task_id: st.task_id,
         lockedSpecFiles,
-        lockedTestGlobs: scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs,
+        lockedTestGlobs,
         explicitRoots,
+        removalRoots,
         lockedFiles,
         lockedKeys,
         unboundWorktrees,
-      };
-    });
+      });
+    }
 
     const wtBranchCache = new Map<string, string | null>();
     const getWorktreeBranch = (wtRoot: string): string | null => {
@@ -117,12 +162,18 @@ export function checkSpecAndTestLocks(
 
     /**
      * Protect frozen files and check their parent directories when rm targets them.
-     * Use the workbench for unattached tasks and match unbound worktrees by branch.
+     * For removals, also follow a locked branch to its registered checkout.
      */
     const matchesLockedTest = (lock: ResolvedLock, absTarget: string): boolean => {
       const matches = (path: string) => lock.lockedTestGlobs.some((g) => matchesGlob(path, g));
       const removesDirectory = directoryRemovals.has(absTarget);
-      if (removesDirectory && lock.lockedFiles.some((file) => file.startsWith(absTarget + "/"))) return true;
+      if (removesDirectory) {
+        if (lock.lockedFiles.some((file) => relativePathWithin(absTarget, file))) return true;
+        for (const root of lock.removalRoots) {
+          const rel = relativePathWithin(root, absTarget);
+          if (rel && matches(rel)) return true;
+        }
+      }
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
         const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
         return !!relFromWb && !relFromWb.startsWith("..") && matches(relFromWb);
@@ -190,6 +241,7 @@ export function checkSpecAndTestLocks(
       const hit = matchLockedPath(abs);
       if (hit) return hit;
     }
+    if (worktreeRegistryUnavailable) return "安全守卫（fail-closed）：无法核对冻结测试所在的 Git 工作树。";
   } finally {
     ledger?.closeDb();
   }
