@@ -263,7 +263,8 @@ function applyEvidence(state: State, original: HistoricalEvent, data: Payload, r
     const status = fullVerification(state, event, data, verifyKey);
     if (status) add("verify", status);
   } else if (
-    !state.modern &&
+    // A targeted failure still blocks a modern checkout. Only full verification earns a pass.
+    (!state.modern || data.status === "fail") &&
     executionKinds.has(data.kind) &&
     source !== "manual" &&
     (data.status === "pass" || data.status === "fail") &&

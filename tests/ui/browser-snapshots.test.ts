@@ -802,3 +802,53 @@ test("T10 resource denial withdraws the selected workspace content and leaves ta
     await show(page, mark.session);
   });
 }, 30_000);
+
+test("B04 Doctor status and failure notices remain readable at 375 px", async () => {
+  await exercise("doctor-mobile", async (s) => {
+    const { fixture, page, proxy } = s;
+    await page.setViewportSize({ width: 375, height: 900 });
+    const assertReadable = async (selector: string, expected?: string) => {
+      const locator = page.locator(selector);
+      const text = expected ? locator.filter({ hasText: expected }) : locator;
+      await text.waitFor({ state: "visible" });
+      const measured = await text.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const glyphs = range.getBoundingClientRect();
+        return {
+          text: element.textContent?.trim(),
+          font: parseFloat(getComputedStyle(element).fontSize),
+          width: glyphs.width,
+          height: glyphs.height,
+          left: glyphs.left,
+          right: glyphs.right,
+        };
+      });
+      expect(measured.text).toBeTruthy();
+      expect(measured.font).toBeGreaterThan(0);
+      expect(measured.width).toBeGreaterThan(0);
+      expect(measured.height).toBeGreaterThan(0);
+      expect(measured.left).toBeGreaterThanOrEqual(0);
+      expect(measured.right).toBeLessThanOrEqual(375);
+    };
+    await enter(s, hrefA, mark.a);
+    await assertReadable(".health > summary > .state");
+    await observedSource(page, "open", streamA);
+    const body = JSON.stringify({
+      error: { code: "ledger_busy", message: "Fixture ledger busy", retryable: true },
+    });
+    const failed = proxy.hold(overview, false, (reply) => {
+      reply.status = 503;
+      reply.body = body;
+    });
+    advance(fixture, fixture.alpha.path, primaryTask, mark.retry);
+    await replyWithin(failed.arrived, overview);
+    await failed.release();
+    await assertReadable(".health-update-error", "更新失败");
+    await page.route("**/api/instances/alpha/overview", (route) =>
+      route.fulfill({ status: 503, contentType: "application/json", body }),
+    );
+    await page.goto(proxy.origin + hrefA);
+    await assertReadable(".health summary small", "读取失败");
+  });
+}, 30_000);
