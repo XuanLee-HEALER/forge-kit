@@ -171,14 +171,8 @@ export function TopBar({
                 {instance.online === true ? "在线" : instance.online === false ? "离线" : "状态未知"}
               </span>
               <span class="mono" title={instance.kit_version ? `Kit ${instance.kit_version}` : undefined}>
-                {instance.kit_version ? (
-                  <>
-                    <span class="instance-version-prefix">Kit </span>
-                    {instance.kit_version}
-                  </>
-                ) : (
-                  "Kit 版本未知"
-                )}
+                <span class="instance-version-prefix">Kit </span>
+                {instance.kit_version || "版本未知"}
               </span>
             </div>
           )}

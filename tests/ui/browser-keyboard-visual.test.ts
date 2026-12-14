@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { installM3Data, sameFile } from "./browser-changes-cost-fixture";
@@ -51,6 +52,14 @@ function assertNonOverlapping(area: Box, child: Box, siblings: Box[]) {
   }
 }
 
+async function assertUnclippedWidth(locator: Locator) {
+  const { contentWidth, availableWidth } = await locator.evaluate((node) => ({
+    contentWidth: node.scrollWidth,
+    availableWidth: node.clientWidth,
+  }));
+  expect(contentWidth).toBeLessThanOrEqual(availableWidth);
+}
+
 /** Measure containment and rows of the rendered controls in their normal browse state. */
 async function checkGeometry(page: Page, width: number, evidence: Evidence) {
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -85,11 +94,7 @@ async function checkGeometry(page: Page, width: number, evidence: Evidence) {
     const version = bar.locator(".instance-meta .mono");
     await shown(version);
     expect(await version.innerText()).toContain(kitVersion);
-    const { contentWidth, availableWidth } = await version.evaluate((node) => ({
-      contentWidth: node.scrollWidth,
-      availableWidth: node.clientWidth,
-    }));
-    expect(contentWidth).toBeLessThanOrEqual(availableWidth);
+    await assertUnclippedWidth(version);
   }
 
   const scope = page.locator(".change-scope");
@@ -298,6 +303,27 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
     }, 30_000);
   }
 }
+
+test("top bar shows the full unknown version and keeps docs clickable at 375px", async () => {
+  await withPage(
+    async (page, fixture, traffic) => {
+      unlinkSync(join(fixture.alpha.path, ".workbench/kit-lock.json"));
+      await page.goto(fixture.origin + taskPath);
+      await quiet(page, traffic);
+      const bar = page.getByRole("banner");
+      const version = bar.locator(".instance-meta .mono");
+      const docs = bar.getByRole("link", { name: "文档", ...exact });
+      await shown(version);
+      await settled(page);
+      expect(await version.textContent()).toBe("Kit 版本未知");
+      await assertUnclippedWidth(version);
+      await assertWidth(page, 375);
+      expect(await docs.getAttribute("href")).toBe("/docs/");
+      await docs.click({ trial: true });
+    },
+    { viewport: { width: 375, height: 850 } },
+  );
+}, 30_000);
 
 for (const width of [640, 930]) {
   test(`top bar keeps workbench navigation clickable at ${width}px`, async () => {
