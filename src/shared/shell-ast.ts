@@ -249,7 +249,8 @@ function indirect(node: BaseNode, file: ShellSource, state: Scope) {
 const originals = new WeakMap<ShellInvocation, { node: Stmt; source: ShellSource }>();
 export const originalShellCall = (call: ShellInvocation) => originals.get(call);
 
-export function inspectShell(text: string, cwd: string): ShellInvocation[] {
+/** Inspect shell calls without guessing a directory when the initial location is unknown. */
+export function inspectShell(text: string, cwd: string | null): ShellInvocation[] {
   const commands: ShellInvocation[] = [];
   const scripts = new Map<string, ShellSource>();
   const calls = new WeakMap<CallExpr, ReturnType<typeof projectCall>>();
@@ -627,7 +628,7 @@ export function inspectShell(text: string, cwd: string): ShellInvocation[] {
 
   const file = source(text);
   const state: Scope = {
-    cwd,
+    cwd: cwd && isAbsolute(cwd) ? cwd : null,
     previous: null,
     funcs: new Map(),
     db: new Map(keys.map((key) => [key, [process.env[key] ?? ""]])),

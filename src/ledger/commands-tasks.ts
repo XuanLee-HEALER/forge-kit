@@ -300,6 +300,9 @@ export function registerEvidenceCommands(ledger: Command) {
     .addHelpText(
       "after",
       "\n" +
+        "Only a new pass in the current freeze can initialize or advance the unique repository/branch head.\n" +
+        "If Git cannot prove forward progress from the baseline and recorded head on that branch, the report can remain recorded without changing the head. Check the attachment and local history.\n" +
+        "Use forge ledger memory <task-id> for freshness and forge ledger readiness <task-id> for delivery.\n" +
         "On a blocked L3, two or more blocked reviews since the last pass in this task, repo, branch and freeze return circuit_breaker.triggered, consecutive_blocked, latest_risk and guidance. Stop auto-patching and ask the operator to choose a fix or an rw- waiver.\n" +
         "To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.",
     )

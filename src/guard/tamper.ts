@@ -9,7 +9,7 @@ export function checkLedgerTamper(
   workbenchRoot: string,
   input: CodexHookInput,
   cfg: WorkbenchConfig,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, null)),
   targets = writeTargets(input, commands),
 ): string | null {
   const policy = canonicalizeMaybePath(resolve(workbenchRoot, ".workbench/ship-policy.yaml"));

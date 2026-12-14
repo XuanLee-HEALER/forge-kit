@@ -35,14 +35,15 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
 
   const cmd = extractShellCommand(input);
   const toolWorkdir = extractToolWorkdir(input);
+  const directoryRemovals = new Set<string>();
   let commands: ShellInvocation[], targets: string[];
   try {
-    commands = cmd ? inspectShell(cmd, extractToolWorkdir(input, "")) : [];
+    commands = cmd ? inspectShell(cmd, extractToolWorkdir(input, null)) : [];
   } catch {
     return "安全守卫（fail-closed）：shell 语法或命令解析失败，请检查引号并使用明确的静态命令和字面路径。";
   }
   try {
-    targets = writeTargets(input, commands);
+    targets = writeTargets(input, commands, directoryRemovals);
   } catch (error) {
     // Only our closed set of diagnostics is safe to display. OS errors may include paths.
     const reason = error instanceof TargetResolutionError ? error.message : "无法确定写入目标";
@@ -51,7 +52,7 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
 
   const tamper = checkLedgerTamper(workbenchRoot, input, cfg, commands, targets);
   if (tamper) return tamper;
-  const specLock = checkSpecAndTestLocks(workbenchRoot, input, cfg, commands, targets);
+  const specLock = checkSpecAndTestLocks(workbenchRoot, input, cfg, commands, targets, directoryRemovals);
   if (specLock || !cmd) return specLock;
 
   const prodHosts = collectProdDbHosts(workbenchRoot, cfg, { strict: true });

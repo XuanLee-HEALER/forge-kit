@@ -140,10 +140,11 @@ function removalPath(cwd: string | null, path: string): string {
   }
 }
 
-/** Paths written by editor tools, output redirects, and recognizable filesystem operations. */
+/** Extract write paths and optionally mark rm operands for directory coverage checks. */
 export function writeTargets(
   input: CodexHookInput,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, "")),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, null)),
+  directoryRemovals?: Set<string>,
 ): string[] {
   if (input.tool_name === "Read") return [];
   const workdir = extractToolWorkdir(input);
@@ -244,6 +245,7 @@ export function writeTargets(
         }
         const resolved = removalPath(dirs, path);
         targets.add(resolved);
+        directoryRemovals?.add(resolved);
         // rm unlinks the directory entry itself when the last component is a symlink.
         if (resolved !== resolve(dirs ?? "/", path) && basename(path) !== "..")
           targets.add(resolve(removalPath(dirs, dirname(path)), basename(path)));

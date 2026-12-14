@@ -18,15 +18,17 @@ export function checkSpecAndTestLocks(
   workbenchRoot: string,
   input: CodexHookInput,
   cfg: WorkbenchConfig,
-  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
-  touchedFilePaths = writeTargets(input, commands),
+  commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input, null)),
+  touchedFilePaths?: string[],
+  directoryRemovals = new Set<string>(),
 ): string | null {
   if (!cfg.ledger.enabled) return null;
   const dbPath = join(workbenchRoot, ".workbench", "ledger", "ledger.sqlite");
   if (!existsSync(dbPath)) return null;
 
   const wbReal = canonicalizeMaybePath(workbenchRoot);
-  if (!touchedFilePaths.length) return null;
+  const paths = touchedFilePaths ?? writeTargets(input, commands, directoryRemovals);
+  if (!paths.length) return null;
 
   let ledger: Ledger | null = null;
   try {
@@ -114,20 +116,21 @@ export function checkSpecAndTestLocks(
     };
 
     /**
-     * Protect frozen files and their parent directories, including matching linked checkouts.
+     * Protect frozen files and check their parent directories when rm targets them.
      * Use the workbench for unattached tasks and match unbound worktrees by branch.
      */
     const matchesLockedTest = (lock: ResolvedLock, absTarget: string): boolean => {
       const matches = (path: string) => lock.lockedTestGlobs.some((g) => matchesGlob(path, g));
-      if (lock.lockedFiles.some((file) => file === absTarget || file.startsWith(absTarget + "/")))
-        return true;
+      const removesDirectory = directoryRemovals.has(absTarget);
+      if (removesDirectory && lock.lockedFiles.some((file) => file.startsWith(absTarget + "/"))) return true;
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
         const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
         return !!relFromWb && !relFromWb.startsWith("..") && matches(relFromWb);
       }
       for (const rr of lock.explicitRoots) {
         if (absTarget === rr || absTarget.startsWith(rr + "/")) {
-          if (matches(relative(rr, absTarget).replace(/\\/g, "/"))) return true;
+          const rel = relative(rr, absTarget).replace(/\\/g, "/");
+          return !!rel && matches(rel);
         }
       }
       for (const uw of lock.unboundWorktrees) {
@@ -140,8 +143,10 @@ export function checkSpecAndTestLocks(
           const b = getWorktreeBranch(wtRoot);
           if (b && b === uw.branch) {
             const rel = relative(wtRoot, absTarget).replace(/\\/g, "/");
+            if (rel && matches(rel)) return true;
+            if (!removesDirectory) return false;
             const prefix = uw.repo + "/" + (rel ? rel + "/" : "");
-            if (matches(rel) || lock.lockedKeys.some((key) => key.startsWith(prefix))) return true;
+            return lock.lockedKeys.some((key) => key.startsWith(prefix));
           }
         }
       }
@@ -181,7 +186,7 @@ export function checkSpecAndTestLocks(
       return null;
     };
 
-    for (const abs of touchedFilePaths) {
+    for (const abs of paths) {
       const hit = matchLockedPath(abs);
       if (hit) return hit;
     }

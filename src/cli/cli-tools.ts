@@ -32,7 +32,12 @@ function registerVerifyCommand(program: Command) {
   forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
-    A run with zero tests can pass when the command exits 0 and verification checks succeed.`,
+    A run with zero tests can pass when the command exits 0 and verification checks succeed.
+    Only a new full pass in the current freeze can initialize or advance the unique repository/branch
+    head. Failed, targeted and reused results leave it unchanged. A receipt can remain recorded if Git
+    cannot prove forward progress from the baseline and recorded head on that branch. Check the
+    attachment and local history, then use forge ledger memory <task-id> for freshness and
+    forge ledger readiness <task-id> for delivery.`,
     );
 
   let forwarded: string[] | undefined;
