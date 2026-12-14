@@ -115,11 +115,9 @@ export function ArtifactImagePreview({
     const { version } = client.bindingState;
     const current = () => {
       const resource = client.get(metadataPath);
-      const binding = client.bindingState;
       return (
         !signal.aborted &&
-        binding.valid &&
-        binding.version === version &&
+        client.bindingState.version === version &&
         resource.state === "ready" &&
         !resource.updateError &&
         resource.value === metadata
@@ -135,11 +133,10 @@ export function ArtifactImagePreview({
         if (media.state === "ready") void media.value.body?.cancel().catch(() => undefined);
         return;
       }
-      if (media.state === "failed") {
-        report(media.error.message);
+      if (media.state !== "ready") {
+        report(media.state === "failed" ? media.error.message : imageRequestError);
         return;
       }
-      if (media.state !== "ready") return;
       try {
         const bytes = await readImageBytes(media.value, metadata);
         if (!current()) return;

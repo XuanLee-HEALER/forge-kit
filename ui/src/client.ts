@@ -146,16 +146,19 @@ export class SnapshotClient {
     void this.read(path, revision, true);
   }
 
-  /** Authorize a selected image's body against the current binding without retaining it in the cache. */
+  /** Authorize uncached image bytes with metadata accepted since the last binding invalidation. */
   async readMedia(path: string, metadataPath: string, signal: AbortSignal): Promise<Resource<Response>> {
     const metadata = this.get(metadataPath);
     const version = this.bindingVersion;
     const current = () =>
       !signal.aborted &&
-      this.bindingState.valid &&
+      !this.disposed &&
       this.bindingVersion === version &&
       this.get(metadataPath) === metadata;
-    if (!this.scope || metadata.state !== "ready" || !current()) return loading;
+    if (!current() || metadata.state !== "ready" || metadata.updateError) return loading;
+    // Invalidation clears the metadata. A fresh scoped read can authorize media during task recovery.
+    if (!this.scope || this.mismatch(metadataPath, metadata))
+      return { state: "failed", error: bindingFailure };
     try {
       const response = await fetch(path, {
         signal,

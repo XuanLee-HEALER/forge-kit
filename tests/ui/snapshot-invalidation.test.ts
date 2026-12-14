@@ -7,7 +7,7 @@ const responses = new Map<string, () => Response | Promise<Response>>();
 let client: SnapshotClient;
 let restoreFetch: () => void;
 
-function startClient() {
+function startClient(scope?: ConstructorParameters<typeof SnapshotClient>[0]) {
   const fetch = spyOn(globalThis, "fetch");
   fetch.mockImplementation(
     Object.assign(
@@ -20,7 +20,7 @@ function startClient() {
     ),
   );
   restoreFetch = () => fetch.mockRestore();
-  client = new SnapshotClient();
+  client = new SnapshotClient(scope);
   return fetch;
 }
 
@@ -30,20 +30,22 @@ afterEach(() => {
   responses.clear();
 });
 
-async function prime(path: string, value: unknown) {
-  responses.set(path, () => Response.json(value));
+async function prime(path: string, value: unknown, binding?: string) {
+  responses.set(path, () =>
+    Response.json(value, { headers: binding ? { "X-Forge-Binding": binding } : undefined }),
+  );
   await client.read(path, 0);
   expect(client.get(path)).toMatchObject({ state: "ready", value });
 }
 
 function deny(
   path: string,
-  scope: string,
+  scope: string | undefined,
   error: { status: number; code: string; message: string; retryable: boolean },
 ) {
   const { status, ...body } = error;
   responses.set(path, () =>
-    Response.json({ error: body }, { status, headers: { "X-Forge-Error-Scope": scope } }),
+    Response.json({ error: body }, { status, headers: scope ? { "X-Forge-Error-Scope": scope } : undefined }),
   );
 }
 
@@ -134,4 +136,69 @@ test("B03 a forbidden file withdraws its preview while the task and other file r
   expect(client.get(otherFile)).toMatchObject({ state: "ready", value: "independent file preview" });
   unsubscribe();
   expect(client.get(file).state).toBe("loading");
+});
+
+test("B04 task retry restores media after a transient instance failure with the same binding", async () => {
+  const binding = "fixture-binding";
+  const root = "/fixture";
+  const fetch = startClient({ instanceId: "fixture", root, binding, refreshRegistry() {} });
+  const overview = `${instance}/overview`;
+  const query = "?scope=spec&path=picture.png";
+  const metadata = `${task}/artifact${query}`;
+  const media = `${task}/artifact-media${query}`;
+  const signal = new AbortController().signal;
+  const image = {
+    scope: "spec",
+    path: "picture.png",
+    kind: "image",
+    mime_type: "image/png",
+    size_bytes: 8,
+  };
+  await prime(overview, { instance: { id: "fixture", root } }, binding);
+  await prime(task, { task: { task_id: "alpha" } }, binding);
+  await prime(metadata, image, binding);
+  client.subscribe(task, () => {});
+  const unmountMetadata = client.subscribe(metadata, () => {});
+  const stale = Promise.withResolvers<Response>();
+  responses.set(media, () => stale.promise);
+  const pending = client.readMedia(media, metadata, signal);
+  const failure = {
+    status: 503,
+    code: "instance_offline",
+    message: "The instance root cannot be verified. Check it locally and retry.",
+    retryable: true,
+  };
+  deny(media, undefined, failure);
+  expect(await client.readMedia(media, metadata, signal)).toMatchObject({ state: "failed", error: failure });
+  expect(client.get(task)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.get(metadata)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.bindingState.valid).toBe(false);
+  unmountMetadata();
+
+  client.retry(task, 1);
+  await client.read(task, 1);
+  expect(client.get(task)).toMatchObject({ state: "ready", binding });
+  client.subscribe(metadata, () => {});
+  await client.read(metadata, 1);
+  expect(client.get(metadata)).toMatchObject({ state: "ready", binding, value: image });
+  const pngHeader = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  const mediaResponse = (responseBinding: string) =>
+    new Response(pngHeader, {
+      headers: { "Content-Type": image.mime_type, "X-Forge-Binding": responseBinding },
+    });
+  responses.set(media, () => mediaResponse(binding));
+  const recovered = await client.readMedia(media, metadata, signal);
+  expect(recovered.state).toBe("ready");
+  if (recovered.state === "ready")
+    expect(new Uint8Array(await recovered.value.arrayBuffer())).toEqual(pngHeader);
+  expect(fetch.mock.calls.filter(([path]) => path === media)).toHaveLength(3);
+
+  stale.resolve(mediaResponse(binding));
+  expect(await pending).toEqual({ state: "loading" });
+
+  const recoveredVersion = client.bindingState.version;
+  responses.set(media, () => mediaResponse("obsolete-fixture-binding"));
+  expect(await client.readMedia(media, metadata, signal)).toMatchObject({ state: "failed" });
+  expect(client.bindingState).toEqual({ version: recoveredVersion + 1, valid: false });
+  expect(client.get(metadata)).toMatchObject({ state: "failed", invalidated: true });
 });
