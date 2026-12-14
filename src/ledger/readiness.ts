@@ -2,6 +2,7 @@ import { existsSync } from "../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../workbench/config";
 import type { WaiverReceipt } from "./baseline-waivers";
+import { childReadinessGaps } from "./children";
 import type { TaskReader } from "./queries";
 import { readinessContext, type ReadinessParams } from "./readiness-context";
 import { collectEvidence, summarizeBranches } from "./readiness-evidence";
@@ -53,6 +54,7 @@ export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, cl
 
   const blockers: Gaps = { missing: [], hasExplicitFailure: false };
   checkBlockers(ledger, params, blockers);
+  blockers.missing.push(...childReadinessGaps(ledger, params.task_id));
   params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   const ctx = readinessContext(ledger, params, task, closing);
   const { attachments, specState, instance, policyCheckout, waiverBinding } = ctx;

@@ -48,15 +48,31 @@ export function requiredReviewRoles(
   head: string,
   treesChanged: boolean,
 ) {
+  return reviewRolesForPaths(
+    settings,
+    depth,
+    repo,
+    treesChanged && settings?.role_triggers?.some((rule) => !rule.repos?.length || rule.repos.includes(repo))
+      ? changedPaths(dir, base, head)
+      : [],
+  );
+}
+
+/** Apply configured depth and role triggers to paths already proved from fixed Git objects. */
+export function reviewRolesForPaths(
+  settings: ReviewSettings | undefined,
+  depth: VerificationDepth,
+  repo: string,
+  paths: string[],
+) {
   const rolesByDepth = settings?.required_roles;
   const depthRoles = depth === "full" ? rolesByDepth?.full : (rolesByDepth?.targeted ?? rolesByDepth?.light);
   const roles = new Map<ReviewRole, Set<string>>();
   for (const role of depthRoles ?? []) roles.set(role, new Set());
-  if (!treesChanged) return roles;
+  if (!paths.length) return roles;
 
   const rules = settings?.role_triggers?.filter((rule) => !rule.repos?.length || rule.repos.includes(repo));
   if (!rules?.length) return roles;
-  const paths = changedPaths(dir, base, head);
   // Git paths can contain newlines, including inside directory names.
   const matches = (path: string, glob: string) => matchesGlob(path, glob, false, { matchNewlines: true });
   for (const { role, globs } of rules) {

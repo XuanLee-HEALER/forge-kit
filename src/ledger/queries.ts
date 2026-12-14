@@ -50,7 +50,10 @@ export function findOpenTasksByRepoCommits(db: Database, repo: string, shas: str
 }
 
 export function getTask(db: Database, task_id: string): TaskRecord | null {
-  return (db.query("SELECT * FROM tasks WHERE task_id = ?").get(task_id) as TaskRecord | null) ?? null;
+  const row = db.query<TaskRecord, [string]>("SELECT * FROM tasks WHERE task_id = ?").get(task_id);
+  // Read-only v6 snapshots predate parent links.
+  if (row) row.parent_task_id ??= null;
+  return row;
 }
 
 export function getTaskRepos(ledger: LedgerReader, task_id: string): TaskRepoRecord[] {

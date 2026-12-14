@@ -6,6 +6,8 @@ import { auditPruneWarning, reconcileStagedAudits, retryPruneItems } from "../au
 import { isOid, runGit } from "../git/git";
 import { installedInstance } from "../workbench/workflow-config";
 import type { WaiverReceipt } from "./baseline-waivers";
+import { childCloseSnapshot } from "./child-closure";
+import { requireResolvedChildren } from "./children";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import { hasLocalPushCommit, hasPushReceipt, pushBranchHead } from "./push-receipt";
 import type { TaskReader } from "./queries";
@@ -13,7 +15,14 @@ import { checkReadiness, type RequiredEvidenceResult } from "./readiness";
 import { deploymentStages } from "./release-inspection";
 import { removeTaskRunDirectory } from "./task-runs";
 import { appendEventInTx, withImmediateTx } from "./transactions";
-import { isRolloutEndpoint, nowIso, usesV05, type LedgerReader, type TaskRecord } from "./types";
+import {
+  isRolloutEndpoint,
+  nowIso,
+  usesV05,
+  type LedgerReader,
+  type TaskRecord,
+  type TaskRepoRecord,
+} from "./types";
 
 export { exportArchive } from "../audit/files-legacy";
 
@@ -37,9 +46,11 @@ export function closeTask(
     if (task.status !== "OPEN") {
       throw new Error(`Task ${params.task_id} is already ${task.status}`);
     }
+    requireResolvedChildren(ledger, params.task_id);
 
     const baselineWaivers: WaiverReceipt[] = [];
     const evidenceWaivers: RequiredEvidenceResult[] = [];
+    const verified: TaskRepoRecord[] = [];
     // Enforce readiness across all attached repos unless endpoint is investigation or explicit force-incomplete
     if (task.endpoint !== "investigation" && !params.forceIncomplete) {
       const repos = ledger.getTaskRepos(params.task_id);
@@ -99,6 +110,7 @@ export function closeTask(
                 true,
               );
               if (deliveredCheck.ready) {
+                if (task.parent_task_id) verified.push({ ...r });
                 baselineWaivers.push(...deliveredCheck.baseline_waivers);
                 evidenceWaivers.push(
                   ...deliveredCheck.required_evidence.filter((item) => item.status === "waived"),
@@ -136,6 +148,7 @@ export function closeTask(
           true,
         );
         if (check.ready) {
+          if (task.parent_task_id) verified.push({ ...r, head_sha: effectiveSha });
           baselineWaivers.push(...check.baseline_waivers);
           evidenceWaivers.push(...check.required_evidence.filter((item) => item.status === "waived"));
         } else allMissing.push(...check.missing);
@@ -163,6 +176,7 @@ export function closeTask(
         ...(baselineWaivers.length && { baseline_waivers: baselineWaivers }),
         ...(evidenceWaivers.length && { evidence_waivers: evidenceWaivers }),
         ...(params.forceIncomplete ? { force_incomplete: true, force_reason: params.forceReason } : {}),
+        ...(task.parent_task_id && !params.forceIncomplete && childCloseSnapshot(ledger, task, verified)),
       },
     });
     ledger.db
@@ -189,6 +203,7 @@ export function cancelTask(ledger: LedgerReader, params: CancelTaskParams): Task
     if (task.status !== "OPEN") {
       throw new Error(`Task ${params.task_id} is already ${task.status}`);
     }
+    requireResolvedChildren(ledger, params.task_id);
     const ts = nowIso();
     appendEventInTx(ledger.db, {
       task_id: params.task_id,
@@ -220,8 +235,10 @@ export function prune(
   warnings?: string[];
 } {
   const cutoff = new Date(Date.now() - params.beforeDays * 86400_000).toISOString();
-  const eligible =
-    "status IN ('CLOSED', 'CANCELLED') AND COALESCE(closed_at, updated_at) < ? AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id) AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)";
+  const eligible = `status IN ('CLOSED', 'CANCELLED') AND COALESCE(closed_at, updated_at) < ? AND parent_task_id IS NULL
+     AND NOT EXISTS (SELECT 1 FROM tasks child WHERE child.parent_task_id=tasks.task_id)
+     AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id)
+     AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)`;
   const selectCandidates = () => {
     const rows = ledger.db
       .query(`SELECT task_id FROM tasks WHERE ${eligible} ORDER BY created_at ASC`)

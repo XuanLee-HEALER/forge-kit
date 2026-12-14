@@ -1,0 +1,330 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { snapshot } from "../helpers/ledger-snapshot";
+import { kit, sandbox } from "../helpers/sandbox";
+import { refusal, success } from "../helpers/v070-lifecycle";
+import { candidateCli, childSession, parentFixture, parentSession } from "../ledger/parent-fixture";
+import { httpFixture, instancePath, taskPath, writeFixtureFile } from "../ui/http-fixture";
+import type { Overview, TaskDetail } from "../../ui/src/contracts";
+
+const baseline = "ec4daceac5c4783587566cbb4afe58f34d7dfe09";
+const ledgerFile = ".workbench/ledger/ledger.sqlite";
+const source = sandbox();
+let oldCli: string;
+beforeAll(() => {
+  const old = join(source.root, "v6-source");
+  const archive = old + ".tar";
+  mkdirSync(old);
+  source.ok(["git", "-C", kit, "--no-replace-objects", "archive", "--output", archive, baseline]);
+  source.ok(["tar", "-xf", archive, "-C", old]);
+  // This baseline and the candidate have the same dependency lock.
+  expect(readFileSync(join(old, "bun.lock"))).toEqual(readFileSync(join(kit, "bun.lock")));
+  symlinkSync(join(kit, "node_modules"), join(old, "node_modules"));
+  source.ok(["bun", "scripts/build.ts", "dist", "--cli-only"], old);
+  oldCli = join(old, "dist/cli.js");
+}, 60_000);
+afterAll(() => source.cleanup());
+
+function sql(path: string, statement: string, readonly = true) {
+  const db = new Database(path, { readonly });
+  try {
+    return readonly ? db.query(statement).all() : db.exec(statement);
+  } finally {
+    db.close();
+  }
+}
+
+function version(path: string) {
+  return sql(path, "PRAGMA user_version");
+}
+
+function oldLedger() {
+  const f = parentFixture();
+  try {
+    const a = f.repo("app");
+    const parentBranch = "feature/parent";
+    a.git("branch", parentBranch, a.base);
+    const head = a.commit(parentBranch, "parent-progress");
+    const old = (...args: string[]) => success(f.invoke(oldCli, parentSession, ["ledger", ...args], a.dir));
+    old(
+      "open",
+      "--id",
+      "parent",
+      "--title",
+      "Historic parent",
+      "--endpoint",
+      "local",
+      "--depth",
+      "targeted",
+      "--repo",
+      "app",
+      "--branch",
+      parentBranch,
+      "--base",
+      a.base,
+      "--head",
+      head,
+    );
+    old("open", "--id", "other-root", "--title", "Second historic root", "--endpoint", "local");
+    f.s.privateFile(
+      ".workbench/specs/parent/scope.md",
+      "Migration keeps this frozen contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
+    old("freeze", "parent", "--lock-tests", "contract.ts");
+    const report = f.s.privateFile(".workbench/runs/parent/quality.md", "Reviewed the old ledger fixture.\n");
+    old(
+      "review-record",
+      "parent",
+      "--repo",
+      "app",
+      "--branch",
+      parentBranch,
+      "--base",
+      a.base,
+      "--head",
+      head,
+      "--role",
+      "quality",
+      "--status",
+      "pass",
+      "--summary",
+      "Reviewed fixture",
+      "--report",
+      report,
+      "--session-id",
+      "fixture-v6-reviewer",
+    );
+    expect(
+      success(
+        f.invoke(
+          oldCli,
+          parentSession,
+          ["verify", "--task", "parent", "--repo", "app", "--mode", "all"],
+          a.dir,
+        ),
+      ),
+    ).toMatchObject({ ok: true, head, results: [{ exit_code: 0 }] });
+    const verified = old("verify", "--json");
+    expect(verified).toMatchObject({ ok: true, checked_tasks: 2, errors: [] });
+    const path = join(f.s.work, ledgerFile);
+    expect(version(path)).toEqual([{ user_version: 6 }]);
+    return { ...f, old, path, verified, before: snapshot(f.s.work) };
+  } catch (error) {
+    f.s.cleanup();
+    throw error;
+  }
+}
+
+function checkMigration(f: ReturnType<typeof oldLedger>) {
+  expect(f.ledger(parentSession, "verify", "--json")).toEqual(f.verified);
+  expect(version(f.path)).toEqual([{ user_version: 7 }]);
+  expect(
+    sql(f.path, "SELECT name,type,\"notnull\" FROM pragma_table_info('tasks') WHERE name='parent_task_id'"),
+  ).toEqual([{ name: "parent_task_id", type: "TEXT", notnull: 0 }]);
+  expect(sql(f.path, 'SELECT "from","table","to" FROM pragma_foreign_key_list(\'tasks\')')).toContainEqual({
+    from: "parent_task_id",
+    table: "tasks",
+    to: "task_id",
+  });
+  expect(sql(f.path, "SELECT name FROM pragma_index_info('idx_tasks_parent') ORDER BY seqno")).toEqual([
+    { name: "parent_task_id" },
+  ]);
+  expect(sql(f.path, "SELECT task_id,parent_task_id FROM tasks ORDER BY task_id")).toEqual([
+    { task_id: "other-root", parent_task_id: null },
+    { task_id: "parent", parent_task_id: null },
+  ]);
+  expect(snapshot(f.s.work, f.before.schema)).toEqual(f.before);
+  const upgraded = snapshot(f.s.work);
+  expect(f.ledger(parentSession, "verify", "--json")).toEqual(f.verified);
+  expect(snapshot(f.s.work)).toEqual(upgraded);
+}
+
+test("T01 v6 ledger migration preserves historical rows and hashes and binds new parent IDs into the chain", () => {
+  const f = oldLedger();
+  try {
+    checkMigration(f);
+    f.open(childSession, "child", "local", "--parent", "parent");
+    const child = f.status("child");
+    expect(child.task.parent_task_id).toBe("parent");
+    expect(JSON.parse(child.events[0].payload_json).parent_task_id).toBe("parent");
+    expect(sql(f.path, "SELECT parent_task_id FROM tasks WHERE task_id='child'")).toEqual([
+      { parent_task_id: "parent" },
+    ]);
+    expect(f.ledger(parentSession, "verify", "--task", "child", "--json")).toMatchObject({ ok: true });
+    const stored = sql(
+      f.path,
+      "SELECT entry_hash FROM events WHERE task_id='child' AND event_type='TASK_OPENED'",
+    );
+    sql(
+      f.path,
+      `DROP TRIGGER trg_events_no_update;
+      UPDATE events SET payload_json=json_set(payload_json,'$.parent_task_id','other-root')
+      WHERE task_id='child' AND event_type='TASK_OPENED'`,
+      false,
+    );
+    expect(
+      sql(f.path, "SELECT entry_hash FROM events WHERE task_id='child' AND event_type='TASK_OPENED'"),
+    ).toEqual(stored);
+    refusal(f.call(parentSession, "verify", "--task", "child", "--json"), /child.*entry_hash.*tampered/i);
+  } finally {
+    f.s.cleanup();
+  }
+}, 60_000);
+
+test("T02 foreign key failure rolls back the v6 migration and permits retry", () => {
+  const f = oldLedger();
+  try {
+    sql(
+      f.path,
+      `INSERT INTO task_blockers(task_id,blocker_id,status,summary,opened_at)
+      VALUES ('absent-root','orphan','OPEN','fault fixture','2026-01-01')`,
+      false,
+    );
+    const before = sql(f.path, "SELECT * FROM sqlite_schema ORDER BY type,name");
+    const orphan = sql(f.path, "SELECT * FROM task_blockers ORDER BY task_id,blocker_id");
+    const foreignKeys = sql(f.path, "PRAGMA foreign_key_check");
+    expect(foreignKeys).toHaveLength(1);
+    refusal(f.call(parentSession, "verify", "--json"), /foreign_key_check|foreign key/i);
+    expect(version(f.path)).toEqual([{ user_version: 6 }]);
+    expect(sql(f.path, "SELECT * FROM sqlite_schema ORDER BY type,name")).toEqual(before);
+    expect(sql(f.path, "SELECT * FROM task_blockers ORDER BY task_id,blocker_id")).toEqual(orphan);
+    expect(sql(f.path, "PRAGMA foreign_key_check")).toEqual(foreignKeys);
+    expect(sql(f.path, "SELECT name FROM pragma_table_info('tasks') WHERE name='parent_task_id'")).toEqual(
+      [],
+    );
+    expect(sql(f.path, "SELECT name FROM pragma_index_list('tasks') WHERE name='idx_tasks_parent'")).toEqual(
+      [],
+    );
+    expect(f.old("verify", "--json")).toEqual(f.verified);
+    sql(f.path, "DELETE FROM task_blockers WHERE task_id='absent-root'", false);
+    expect(snapshot(f.s.work)).toEqual(f.before);
+    checkMigration(f);
+  } finally {
+    f.s.cleanup();
+  }
+}, 60_000);
+
+function disk(path: string) {
+  return {
+    bytes: readFileSync(path),
+    mtime: statSync(path, { bigint: true }).mtimeNs,
+    directory: readdirSync(dirname(path)).sort(),
+    version: version(path),
+  };
+}
+
+test("T15 Observatory reads real v6 and v7 files without changing bytes, mtime or ledger directory", async () => {
+  const f = oldLedger();
+  const http = httpFixture();
+  try {
+    const v6 = http.workspace("v6", { missing: true });
+    const v7 = http.workspace("v7", { missing: true });
+    // A standalone copy uses a checkpointed rollback journal mode and no external sidecars.
+    expect(sql(f.path, "SELECT count(*) AS total FROM tasks")).toEqual([{ total: 2 }]);
+    sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
+    writeFixtureFile(v6.dbPath, readFileSync(f.path));
+    success(f.invoke(candidateCli, parentSession, ["ledger", "verify", "--json"]));
+    f.open(childSession, "child", "local", "--parent", "parent");
+    expect(sql(f.path, "SELECT count(*) AS total FROM tasks")).toEqual([{ total: 3 }]);
+    sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
+    writeFixtureFile(v7.dbPath, readFileSync(f.path));
+    const corrupt = http.workspace("corrupt", { missing: true });
+    const unknown = http.workspace("unknown", { missing: true });
+    const protectedDb = http.workspace("protected", { missing: true });
+    writeFixtureFile(corrupt.dbPath, "corrupt database");
+    writeFixtureFile(unknown.dbPath, readFileSync(v6.dbPath));
+    sql(unknown.dbPath, "PRAGMA user_version=100", false);
+    mkdirSync(dirname(protectedDb.dbPath), { recursive: true });
+    symlinkSync(v6.dbPath, protectedDb.dbPath);
+    http.registry();
+    const server = http.start();
+    const before = [disk(v6.dbPath), disk(v7.dbPath)];
+    for (const id of ["v6", "v7"]) {
+      const taskId = id === "v6" ? "parent" : "child";
+      const parentId = id === "v6" ? null : "parent";
+      const detail = await http.json<TaskDetail>(server, taskPath(id, taskId));
+      const overview = await http.json<Overview>(server, instancePath(id) + "/overview");
+      expect(detail.task).toMatchObject({ task_id: taskId, parent_task_id: parentId });
+      expect(overview.active_tasks).toContainEqual(
+        expect.objectContaining({ task_id: taskId, parent_task_id: parentId }),
+      );
+    }
+    for (const [id, code] of [
+      ["corrupt", "ledger_unavailable"],
+      ["unknown", "ledger_incompatible"],
+      ["protected", "ledger_unavailable"],
+    ]) {
+      for (const route of [instancePath(id) + "/overview", taskPath(id, "parent")]) {
+        expect(await http.json<{ error: unknown }>(server, route, 503)).toMatchObject({
+          error: { code, retryable: true },
+        });
+      }
+    }
+    expect([disk(v6.dbPath), disk(v7.dbPath)]).toEqual(before);
+  } finally {
+    await http.close();
+    f.s.cleanup();
+  }
+}, 60_000);
+
+test("T16 an isolated lockfile install builds only the managed CLI and stamps the installation version", () => {
+  const f = sandbox();
+  try {
+    const release = join(f.root, "candidate");
+    mkdirSync(release);
+    for (const part of [
+      "bin",
+      "bun.lock",
+      "core",
+      "kit.toml",
+      "package.json",
+      "scripts",
+      "src",
+      "templates",
+      "ui",
+    ]) {
+      cpSync(join(kit, part), join(release, part), {
+        recursive: true,
+        filter: (path) => !/(?:^|\/)(?:node_modules|dist)(?:\/|$)/.test(path),
+      });
+    }
+    f.env.BUN_INSTALL_CACHE_DIR =
+      process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
+    f.ok(["bun", "install", "--offline", "--frozen-lockfile"], release);
+    const { version } = JSON.parse(readFileSync(join(release, "package.json"), "utf8"));
+    expect(version).toBe("0.11.0");
+    expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
+      kit: { version },
+      managed: { bin_bundles: ["cli.js"] },
+    });
+    f.ok(["bun", "scripts/build.ts", "dist", "--cli-only"], release);
+    expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
+    const cli = join(release, "dist/cli.js");
+    const built = readFileSync(cli, "utf8");
+    expect(built).not.toContain("Forge UI listening on");
+    expect(built).not.toContain("text/event-stream");
+    expect(built).not.toContain("ledger_incompatible");
+    expect(f.ok(["bun", cli, "--help"], f.work)).toContain("forge ledger");
+    for (const entry of ["open", "absorb", "list", "show"]) {
+      expect(f.ok(["bun", cli, "ledger", entry, "--help"], f.work)).toContain("Usage:");
+    }
+    expect(readdirSync(f.work)).toEqual([]);
+    f.ok(["bun", cli, "init", f.work, "--no-ui-register"], release);
+    expect(JSON.parse(f.read(".workbench/kit-lock.json"))).toMatchObject({ kit_version: version });
+    const forge = (...args: string[]) => success(f.run([f.forge, "ledger", ...args]));
+    forge("open", "--id", "single-layer", "--title", "Single-layer workflow", "--endpoint", "investigation");
+    expect(forge("status", "--task", "single-layer", "--json").task).toMatchObject({
+      parent_task_id: null,
+      children: [],
+    });
+    expect(forge("close", "single-layer", "--no-archive").task.status).toBe("CLOSED");
+    expect(forge("verify", "--json").ok).toBe(true);
+    expect(readFileSync(join(kit, "README.md"), "utf8")).toBe(
+      f.ok(["git", "-C", kit, "show", baseline + ":README.md"]),
+    );
+  } finally {
+    f.cleanup();
+  }
+}, 60_000);

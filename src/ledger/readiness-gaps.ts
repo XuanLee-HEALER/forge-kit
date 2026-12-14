@@ -79,6 +79,10 @@ export function checkVerification(
         `Missing completed verification for the configured environment and stages; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)}`,
       );
       const evidence = waiverBinding && byBranch.get(waiverBinding.branch);
+      if (evidence && evidence.absorptionVerificationGap)
+        result.missing.push(
+          `Verification for ${params.repo}@${params.head_sha}: ${evidence.absorptionVerificationGap}`,
+        );
       if (evidence && evidence.unexecutedStages?.length)
         result.missing.push(
           "Required verification stages not executed: " + evidence.unexecutedStages.join(", "),

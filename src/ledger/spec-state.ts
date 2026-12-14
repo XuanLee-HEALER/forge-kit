@@ -71,7 +71,7 @@ function replaySpecEvents(ledger: LedgerReader, task_id: string) {
   const rows = ledger.db
     .query(
       `SELECT seq, event_type, payload_json FROM events
-         WHERE task_id = ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED')
+         WHERE task_id = ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
     .all(task_id) as Array<{ seq: number; event_type: string; payload_json: string }>;
@@ -128,6 +128,19 @@ function replaySpecEvents(ledger: LedgerReader, task_id: string) {
         }
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
+      } else if (row.event_type === "CHILD_ABSORBED") {
+        // Add only newly mounted repositories without changing freeze identity or evidence floors.
+        const { freeze_seq, new_mount_locks: locks } = JSON.parse(row.payload_json) as {
+          freeze_seq: number | null;
+          new_mount_locks?: ReturnType<typeof scanLockedTests>;
+        };
+        if (!locks || !freezeSeq || freeze_seq !== freezeSeq) continue;
+        lockedFiles = { ...locks.files, ...lockedFiles };
+        frozenModes = { ...locks.modes, ...frozenModes };
+        frozenOids = { ...locks.blobs, ...frozenOids };
+        trackedFiles = { ...locks.tracked, ...trackedFiles };
+        freezeRefs = { ...locks.revisions, ...freezeRefs };
+        gitlinks = { ...locks.gitlinks, ...gitlinks };
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;

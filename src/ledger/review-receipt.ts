@@ -34,7 +34,10 @@ export interface ReviewReceipt {
   native: boolean;
 }
 
-export function readReviewReceipt(event: ReviewEvent, spec: TaskSpecState): ReviewReceipt | undefined {
+export function readReviewReceipt(
+  event: ReviewEvent,
+  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq">,
+): ReviewReceipt | undefined {
   const freeze = spec.freeze_seq;
   const floor = spec.evidence_floor_seq.review;
   if (

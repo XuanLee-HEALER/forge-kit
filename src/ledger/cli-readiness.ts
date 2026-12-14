@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { canonicalRepoPath, type ReviewRole } from "../workbench/config";
 import type { WaiverReceipt } from "./baseline-waivers";
+import { childReadinessGaps } from "./children";
 import { currentTaskCheckout, resolveTaskCheckout } from "./checkout";
 import { hasLocalPushCommit, hasPushReceipt, pushBranchHead } from "./push-receipt";
 import type { TaskReader } from "./queries";
@@ -43,7 +44,8 @@ export function readinessCli(
       const task = ledger.getTask(task_id);
       const endpoint = task?.endpoint ?? null;
       const freeze_seq = task ? getSpecState(ledger, task_id, { metadataOnly: true }).freeze_seq : null;
-      const missing: string[] = [];
+      const childGaps = new Set(task ? childReadinessGaps(ledger, task_id) : []);
+      const missing = [...childGaps];
       const bindings: { repo: string; branch: string; head: string; required_review_roles?: ReviewRole[] }[] =
         [];
       const baseline_waivers: WaiverReceipt[] = [];
@@ -86,7 +88,11 @@ export function readinessCli(
             )
               throw new Error("Attached checkout changed during readiness check");
             bindings.push({ repo, branch, head, required_review_roles: check.required_review_roles });
-            missing.push(...check.missing.map((message) => label + " · " + message));
+            missing.push(
+              ...check.missing
+                .filter((message) => !childGaps.has(message))
+                .map((message) => label + " · " + message),
+            );
             baseline_waivers.push(...check.baseline_waivers);
             required_evidence.push(...check.required_evidence);
           } catch (error) {

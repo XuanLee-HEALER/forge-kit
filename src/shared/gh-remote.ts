@@ -184,6 +184,7 @@ export function parseGhPrArgs(
   edit: boolean,
   positions?: Partial<Record<TrackedPrFlag, number>>,
   issues?: GhPrParseIssue[],
+  target?: { base?: string; selector?: string },
 ): ParsedGhPrCreateArgs {
   const valueFlags = edit ? editValues : createValues;
   const boolFlags = edit ? editBooleans : createBooleans;
@@ -226,6 +227,7 @@ export function parseGhPrArgs(
         report({ kind: "invalid-list", flag: name });
       else if (name === "head") out.head = value;
       else if (name === "attach") out.hasAttach = true;
+      else if (name === "base" && target) target.base = value;
       return;
     }
     if (!boolFlags.has(name)) {
@@ -252,6 +254,7 @@ export function parseGhPrArgs(
     const arg = args[i];
     if (arg === "--") {
       if (operands + args.length - i - 1 > Number(edit)) report({ kind: "extra-operand" });
+      if (edit && target && !operands && args[i + 1]) target.selector = args[i + 1];
       break;
     }
     if (arg.startsWith("--")) {
@@ -289,6 +292,7 @@ export function parseGhPrArgs(
         assign(name, i);
       }
     } else if (++operands > Number(edit)) report({ kind: "extra-operand" });
+    else if (edit && target) target.selector = arg;
   }
   return out;
 }

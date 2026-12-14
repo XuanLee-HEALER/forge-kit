@@ -1,3 +1,4 @@
+import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { pushFastForward } from "../../src/ship/conditional-merge";
 import { canonicalJson, sha256String } from "../../src/ledger/types";
 import { diffScope } from "../../src/ship/ship-diff";
@@ -59,8 +60,11 @@ test("v4 migrates additively with release history, FTS and valid FK/hash chains"
   db.close();
   const migrated = new Ledger(root, { dbPath: path });
   try {
-    expect(dump(migrated.db)).toEqual(before);
-    expect(migrated.db.query("pragma user_version").get()).toEqual({ user_version: 6 });
+    expect(dump(migrated.db)).toEqual([
+      before[0].map((row) => ({ ...(row as object), parent_task_id: null })),
+      ...before.slice(1),
+    ]);
+    expect(migrated.db.query("pragma user_version").get()).toEqual({ user_version: 7 });
     expect(migrated.db.query("pragma foreign_key_check").all()).toEqual([]);
     expect(migrated.verify().ok).toBe(true);
     expect(
@@ -419,7 +423,7 @@ for (const outcome of [
     verifyFeature(f, { review: outcome === "legacy-tool-review" ? "historical" : !missingReview });
     const title = "Update the exact test branch";
     const rb = missingReview
-      ? previouslyRegisteredPush(f.task, title)
+      ? withLegacyLedger(root, () => previouslyRegisteredPush(f.task, title))
       : ledger.createRunbook({
           task_id: f.task,
           title,

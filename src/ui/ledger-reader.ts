@@ -5,7 +5,6 @@ import { ledgerDbPath } from "../ledger/types";
 import { realpathWithin } from "../shared/fs-safe";
 import { UiError } from "./http-error";
 
-const schemaVersion = 6; // The current src/ledger/schema.ts read contract.
 const schemaObjects = [
   "tasks",
   "task_repos",
@@ -126,7 +125,11 @@ function checkLedger(root: string) {
 /** Probe the schema without migrating it, touching event contents, or running a chain check. */
 function checkSchema(ledger: Ledger): void {
   const version = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
-  if (version?.user_version !== schemaVersion) throw ledgerIncompatible();
+  if (version?.user_version !== 6 && version?.user_version !== 7) throw ledgerIncompatible();
+  const hasParent = ledger.db
+    .query("SELECT 1 FROM pragma_table_info('tasks') WHERE name='parent_task_id'")
+    .get();
+  if (Boolean(hasParent) !== (version.user_version === 7)) throw ledgerIncompatible();
   const placeholders = schemaObjects.map(() => "?").join(",");
   const row = ledger.db
     .query<{ count: number }, string[]>(

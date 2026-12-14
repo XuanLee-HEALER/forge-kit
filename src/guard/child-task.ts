@@ -1,0 +1,283 @@
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
+import { repositoryDefaultBranch } from "../git/default-branch";
+import { locateRepo, runGit } from "../git/git";
+import {
+  checkoutChildTask,
+  childProtectedBranch,
+  requireChildDelivery,
+  sessionChildTask,
+} from "../ledger/child-delivery";
+import { envelope, requireChildEnvelope } from "../ledger/fast-track";
+import { Ledger } from "../ledger/store";
+import { ledgerDbPath } from "../ledger/types";
+import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+import type { ShellInvocation } from "../shared/shell-ast";
+import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
+import { readInstanceConfig } from "../workbench/instance-config";
+import { deliveryPurposes } from "../workbench/instance-actions";
+import { childPrDenial } from "./child-gh";
+
+function gitCall(call: ShellInvocation) {
+  return call.prefix.bin === "git" ? extractGitSubcommand(["git", ...call.prefix.args]) : null;
+}
+
+function childCwd(call: ShellInvocation, git = gitCall(call)) {
+  return resolveGitDirFlags(
+    call.cwds.length === 1 ? call.cwds[0] : null,
+    [...call.prefix.dirs, ...(git?.gitDirFlags ?? [])],
+    true,
+  );
+}
+
+/** Read the identity from ledger and checkout facts; explicit session ownership follows every invocation. */
+export function childTaskCalls(
+  root: string,
+  cfg: WorkbenchConfig,
+  commands: ShellInvocation[],
+  cwd: string,
+  session: string | undefined,
+  deadline: number,
+) {
+  const calls = new Set<ShellInvocation>();
+  if (!commands.length || !existsSync(ledgerDbPath(root))) return calls;
+  const ledger = new Ledger(root, {
+    readonly: true,
+    busyTimeoutMs: Math.max(1, Math.min(500, deadline - Date.now())),
+  });
+  try {
+    const version = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+    if (version === undefined || version < 7) return calls;
+    if (sessionChildTask(ledger.db, session)) return new Set(commands);
+    if (
+      !ledger.db
+        .query(
+          "SELECT 1 FROM tasks WHERE parent_task_id IS NOT NULL AND status IN ('OPEN','HANDED_OFF') LIMIT 1",
+        )
+        .get()
+    )
+      return calls;
+    const registered = new Set(cfg.repos.map((repo) => canonicalRepoPath(root, repo)));
+    const locations = new Map<string, boolean>();
+    const isChild = (dir: string | null) => {
+      if (!dir) return false;
+      if (!locations.has(dir)) {
+        const location = locateRepo(root, dir, registered);
+        locations.set(
+          dir,
+          !!location &&
+            !location.isDetached &&
+            !!checkoutChildTask(ledger.db, location.repo, location.branch),
+        );
+      }
+      return locations.get(dir);
+    };
+    if (isChild(cwd)) return new Set(commands);
+    for (const call of commands) if (isChild(childCwd(call))) calls.add(call);
+    return calls;
+  } finally {
+    ledger.closeDb();
+  }
+}
+
+function configuredDeliveryCommands(root: string) {
+  const { ext } = readInstanceConfig(root);
+  if (!ext.actions || typeof ext.actions !== "object") return [];
+  const actions = Object.values(ext.actions) as { argv?: unknown; purpose?: string }[];
+  const delivery = ext.delivery as { endpoint?: string } | undefined;
+  return actions.flatMap((action) => {
+    const { argv, purpose } = action ?? {};
+    if (
+      !purpose ||
+      !deliveryPurposes.has(purpose) ||
+      !Array.isArray(argv) ||
+      !argv.length ||
+      !argv.every((arg) => typeof arg === "string")
+    )
+      return [];
+    return [
+      {
+        argv: [basename(argv[0]), ...argv.slice(1)],
+        fat: purpose !== "prod-write" && delivery?.endpoint === "fat",
+      },
+    ];
+  });
+}
+
+const readKube = new Set([
+  "get",
+  "describe",
+  "logs",
+  "top",
+  "diff",
+  "explain",
+  "version",
+  "api-resources",
+  "api-versions",
+]);
+
+function kubeOperation(args: string[]) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith("-")) return arg;
+    if (
+      /^(?:-n|--(?:as|as-group|as-uid|cache-dir|certificate-authority|client-certificate|client-key|cluster|context|kubeconfig|namespace|password|profile|profile-output|request-timeout|server|tls-server-name|token|user|username))$/.test(
+        arg,
+      )
+    )
+      i++;
+  }
+  return "";
+}
+
+function childForgeDenial(
+  root: string,
+  call: ShellInvocation,
+  workdirs: string[],
+  session: string | undefined,
+  deadline: number,
+) {
+  const [area, operation, ...args] = call.prefix.args;
+  const ship = area === "ship" && operation === "run";
+  const handoff = area === "ledger" && operation === "handoff";
+  if (!ship && !handoff) return null;
+  if (args.some((arg) => arg === "--help" || arg === "-h") || (ship && args.includes("--dry-run")))
+    return null;
+  const unknown = "子任务无法确定 Forge 交付目标。";
+  if (call.words.some((word) => word.hasExpansion && !word.staticHomePath)) return unknown;
+  const ledger = new Ledger(root, {
+    readonly: true,
+    busyTimeoutMs: Math.max(1, Math.min(500, deadline - Date.now())),
+  });
+  try {
+    if (ship) {
+      const option = args.findLastIndex((arg) => arg === "--envelope" || arg.startsWith("--envelope="));
+      const id = args[option]?.split("=")[1] ?? args[option + 1];
+      if (option < 0 || !id) return unknown;
+      requireChildEnvelope(ledger, envelope(ledger, id), { session, workdirs });
+    } else {
+      // Handoff's first operand is the source task. Options may follow it.
+      const task = args[0] && !args[0].startsWith("-") ? ledger.getTask(args[0]) : null;
+      if (!task) return unknown;
+      requireChildDelivery(ledger, [task.task_id], {
+        endpoint: task.endpoint,
+        production: args.some((arg) => /^(?:--sql)(?:=|$)/.test(arg)),
+        session,
+        workdirs,
+      });
+    }
+  } catch (error) {
+    return error instanceof Error ? error.message : unknown;
+  } finally {
+    ledger.closeDb();
+  }
+  return null;
+}
+
+/** Deny protected local merges, PR writes and identifiable production actions before baseline authorization. */
+export function childTaskDenial(
+  root: string,
+  cfg: WorkbenchConfig,
+  commands: ShellInvocation[],
+  children: ReadonlySet<ShellInvocation>,
+  toolWorkdir: string,
+  session: string | undefined,
+  deadline: number,
+) {
+  if (!children.size) return null;
+  const { protected_branches, prod_tag_patterns } = cfg.guard;
+  const productionTag = (tag: string) =>
+    prod_tag_patterns.some((pattern) => new RegExp(pattern).test(tag.replace(/^refs\/tags\//, "")));
+  const production = "子任务不能执行生产发布动作。";
+  const configured = configuredDeliveryCommands(root);
+  let changedTarget = false;
+  for (const call of commands) {
+    const { prefix, words } = call;
+    const git = gitCall(call);
+    if (children.has(call)) {
+      const cwd = childCwd(call, git);
+      if (prefix.bin === "forge") {
+        const denied = childForgeDenial(
+          root,
+          call,
+          cwd ? [toolWorkdir, cwd] : [toolWorkdir],
+          session,
+          deadline,
+        );
+        if (denied) return denied;
+      }
+      if (prefix.bin === "gh") {
+        const denied = childPrDenial(call, changedTarget ? null : cwd, protected_branches);
+        if (denied) return denied;
+        const [domain, action, ...args] = prefix.args;
+        if (
+          domain === "release" &&
+          ["create", "edit", "upload", "delete", "delete-asset"].includes(action) &&
+          (args.some(productionTag) || words.some((word) => word.hasExpansion))
+        )
+          return production;
+        if (
+          domain === "api" &&
+          prefix.args.some((arg) =>
+            /(?:^|\/)(?:deployments|pulls|git\/refs)(?:\/|$)|(?:mergePullRequest|createPullRequest|updatePullRequest|createDeployment)/.test(
+              arg,
+            ),
+          ) &&
+          prefix.args.some((arg) =>
+            /^(?:-X|--method(?:=|$)|-f|-F|--(?:raw-)?field(?:=|$)|--input(?:=|$))/.test(arg),
+          ) &&
+          !prefix.args.some((arg) => /^(?:GET|--method=GET|-XGET)$/.test(arg))
+        )
+          return "子任务无法证明 GH API 写入的交付目标安全。";
+      }
+      if (git && ["merge", "pull"].includes(git.subcmd) && !git.subArgs.includes("-h")) {
+        const unknown = "子任务无法确定 Git 合并的目标分支。";
+        if (
+          changedTarget ||
+          !cwd ||
+          git.hasUnsafeGlobalOverride ||
+          git.configs.length ||
+          words.some(
+            (word) => word.hasExpansion || /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value),
+          )
+        )
+          return unknown;
+        const current = runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], 1000);
+        if (current.code !== 1 && !current.stdout) return unknown;
+        const branch = current.stdout.replace(/\n$/, "");
+        if (branch && childProtectedBranch(branch, protected_branches, repositoryDefaultBranch(cwd)))
+          return "子任务不能合并到主分支：" + branch;
+      }
+      if (git?.subcmd === "push" && changedTarget) return "子任务须在独立命令中核对并推送安全的分支。";
+      if (
+        git?.subcmd === "tag" &&
+        !git.subArgs.some((arg) =>
+          /^(?:-[lnv]|--(?:list|verify|contains|points-at|merged|no-merged)(?:=|$))/.test(arg),
+        ) &&
+        git.subArgs.some(productionTag)
+      )
+        return production;
+      if (
+        prefix.bin === "kubectl" &&
+        !readKube.has(kubeOperation(prefix.args)) &&
+        prefix.args.some((arg) => /(?:^|[-=/])prod(?:uction)?(?:$|[-/])/.test(arg))
+      )
+        return production;
+      const argv = [prefix.bin, ...prefix.args];
+      const delivery = configured.find((command) => command.argv.every((arg, i) => arg === argv[i]));
+      if (delivery) return delivery.fat ? "子任务必须通过获批交付路径运行 FAT 动作。" : production;
+    }
+    if (
+      git &&
+      ["checkout", "switch", "symbolic-ref", "config", "remote", "branch", "update-ref"].includes(git.subcmd)
+    )
+      changedTarget = true;
+    if (
+      prefix.bin &&
+      ["export", "unset", "readonly", "set"].includes(prefix.bin) &&
+      prefix.args.some((arg) => /^(?:GIT_|GH_|HOME(?:=|$)|XDG_CONFIG_HOME(?:=|$))/.test(arg))
+    )
+      changedTarget = true;
+  }
+  return null;
+}

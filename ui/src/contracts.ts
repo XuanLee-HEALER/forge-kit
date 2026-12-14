@@ -15,6 +15,8 @@ export interface Instance {
 
 export interface Task {
   task_id: string;
+  /** Direct parent, or null for top-level tasks and read-only v6 ledgers. */
+  parent_task_id: string | null;
   title: string;
   status: TaskStatus;
   endpoint: string;

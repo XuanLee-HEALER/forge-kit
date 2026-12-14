@@ -139,6 +139,7 @@ export function gitPushTargets(args: string[]) {
     dryRun = false;
   let followTags: boolean | undefined;
   let recurse: string | undefined;
+  let repositoryOption: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (afterOptions || !arg.startsWith("-")) {
@@ -157,7 +158,7 @@ export function gitPushTargets(args: string[]) {
       else if (option === "--repo") {
         // A positional repository overrides this setting. Without it there
         // is no positional refspec, even when --repo picks the remote.
-        if (!arg.includes("=")) i++;
+        repositoryOption = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
       } else if (["--all", "--branches", "--mirror", "--tags", "--prune"].includes(option)) {
         wide = true;
       } else if (
@@ -197,7 +198,7 @@ export function gitPushTargets(args: string[]) {
       });
     }
   }
-  return { remote, refs, wide, dryRun, followTags, recurse };
+  return { remote, refs, wide, dryRun, followTags, recurse, repositoryOption };
 }
 
 function localGit(dir: string, args: string[]) {
@@ -260,4 +261,52 @@ export function resolveGitPushTargets(dir: string, push: NonNullable<ReturnType<
     } else refs.push(ref);
   }
   return { refs, followTags: push.followTags ?? gitBoolEnabled(config.get("push.followtags")) };
+}
+
+/** Materialize a no-refspec push only when Git configuration selects one ordinary branch. */
+export function resolveImplicitBranchPush(dir: string, push: NonNullable<ReturnType<typeof gitPushTargets>>) {
+  const result = localGit(dir, ["symbolic-ref", "--quiet", "HEAD"]);
+  const head = result.stdout.trimEnd();
+  if (result.code || !head.startsWith("refs/heads/")) return null;
+  const branch = head.slice(11);
+  const config = (key: string) => {
+    const value = localGit(dir, ["config", "--get", key]);
+    return value.code === 0 ? value.stdout.replace(/\n$/, "") : undefined;
+  };
+  const upstream = config("branch." + branch + ".remote");
+  const remote =
+    push.remote ??
+    push.repositoryOption ??
+    config("branch." + branch + ".pushRemote") ??
+    config("remote.pushDefault") ??
+    upstream ??
+    "origin";
+  if (
+    !remote ||
+    remote === "." ||
+    remote.startsWith("-") ||
+    localGit(dir, ["remote", "get-url", remote]).code
+  )
+    return null;
+  if (gitBoolEnabled(config("remote." + remote + ".mirror"))) return null;
+  const configured = localGit(dir, ["config", "--get-all", "remote." + remote + ".push"]);
+  if (configured.code !== 1) {
+    if (configured.code !== 0) return null;
+    const specs = configured.stdout.trimEnd().split("\n");
+    if (specs.length !== 1 || !/^refs\/heads\/[^:]+:refs\/heads\/[^:]+$/.test(specs[0])) return null;
+    const explicit = gitPushTargets([remote, specs[0]]);
+    return explicit ? { ...push, remote, refs: explicit.refs } : null;
+  }
+  const destination = config("branch." + branch + ".merge");
+  const mode = config("push.default") ?? "simple";
+  if (mode === "current" || (mode === "simple" && upstream && remote !== upstream))
+    return { ...push, remote, refs: [{ source: head, destination: head, implicit: false }] };
+  if (
+    remote === upstream &&
+    destination?.startsWith("refs/heads/") &&
+    !destination.includes("\n") &&
+    (mode === "upstream" || mode === "tracking" || (mode === "simple" && destination === head))
+  )
+    return { ...push, remote, refs: [{ source: head, destination, implicit: false }] };
+  return null;
 }

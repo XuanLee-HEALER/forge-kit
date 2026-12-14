@@ -1,3 +1,4 @@
+import { withLegacyLedger } from "./legacy-ledger";
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -155,7 +156,8 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
   let historicalBundle: string | undefined;
   function previouslyRegisteredRunbook(title = "Fixture push") {
     historicalBundle ??= join(historicalKit(s, "0.6.4"), "dist/cli.js");
-    return JSON.parse(s.ok(["bun", historicalBundle, "ledger", ...runbookArgs(title)]));
+    const cli = historicalBundle;
+    return withLegacyLedger(s.work, () => JSON.parse(s.ok(["bun", cli, "ledger", ...runbookArgs(title)])));
   }
   function authorize(book = ledger(...runbookArgs("Fixture push"))) {
     const envelope = ledger(

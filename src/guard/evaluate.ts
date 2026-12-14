@@ -20,6 +20,7 @@ import {
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withinProcessDeadline } from "../git/git";
+import { childTaskCalls, childTaskDenial } from "./child-task";
 
 export function evaluatePreToolUse(workbenchRoot: string, input: CodexHookInput): string | null {
   const start = performance.now();
@@ -76,13 +77,24 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   for (const pattern of cfg.guard.custom_block_patterns ?? []) {
     if (new RegExp(pattern, "i").test(cmd)) return "安全护栏：命令命中 guard.custom_block_patterns。";
   }
-  const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id, deadline);
+  const childCalls = childTaskCalls(workbenchRoot, cfg, commands, toolWorkdir, input.session_id, deadline);
+  const childDenial = childTaskDenial(
+    workbenchRoot,
+    cfg,
+    commands,
+    childCalls,
+    toolWorkdir,
+    input.session_id,
+    deadline,
+  );
+  if (childDenial) return childDenial;
+  const push = checkGitPushTargets(workbenchRoot, commands, cfg, input.session_id, deadline, childCalls);
   if (push) return push;
   const db = checkProdDb(
     commands,
     prodHosts,
     toolWorkdir,
-    () => loadApprovedRunbooksForSession(workbenchRoot, input.session_id),
+    () => (childCalls.size ? [] : loadApprovedRunbooksForSession(workbenchRoot, input.session_id)),
     workbenchRoot,
   );
   const existing =

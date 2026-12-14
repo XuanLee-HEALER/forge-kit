@@ -6,7 +6,32 @@ import { loadWorkbenchConfig } from "../workbench/config";
 import { handedOffOwner } from "./queries";
 import type { Ledger } from "./store";
 import { pruneTaskRuns } from "./task-runs";
-import { evidenceSource } from "./types";
+import { childSummaries } from "./children";
+import { evidenceSource, type TaskRecord } from "./types";
+import type { absorb } from "./absorb";
+
+/** Report exactly the accepted scope. The parent can still have unrelated readiness gaps. */
+export function printAbsorption(receipt: ReturnType<typeof absorb>) {
+  const action = receipt.reason ? "Discarded" : "Absorbed";
+  console.log(
+    `${action} ${receipt.child_id} (close #${receipt.close_seq}) · parent ${receipt.parent_id}${receipt.reused ? " · reused" : ""}`,
+  );
+  if (receipt.reason) console.log((receipt.repos.join(", ") || "Entire child") + " · " + receipt.reason);
+  for (const row of receipt.results) {
+    console.log(
+      `${row.repo}:${row.branch} ${row.is_new ? "new from " + row.base_sha : row.old_head} → ${row.new_head}`,
+    );
+    console.log(`  Child ${row.child_branch} ${row.child_base}..${row.child_head}`);
+    for (const role of row.review) {
+      const ranges = role.intervals.map(({ base, head }) => base + ".." + head);
+      console.log("  Review " + role.role + " · " + (ranges.join(", ") || "no covered intervals"));
+    }
+    console.log("  Verification · " + (row.verification.inherited ? "inherited" : "required"));
+    for (const gap of row.gaps) console.log("  Gap · " + gap);
+    for (const step of row.next_steps) console.log("  " + step);
+  }
+  console.log("Check remaining gaps with forge ledger readiness " + Bun.$.escape(receipt.parent_id));
+}
 
 function printArchiveResult(result: unknown) {
   console.log(
@@ -14,8 +39,44 @@ function printArchiveResult(result: unknown) {
   );
 }
 
+/** Include only direct children, including closed children awaiting a decision. */
+function related(ledger: Ledger, task: TaskRecord) {
+  return { ...task, children: childSummaries(ledger, task.task_id) };
+}
+
+/** Keep closed but unresolved children visible alongside active work. */
+function printRelations(task: ReturnType<typeof related>) {
+  console.log(
+    `${task.task_id} · ${task.status} · ${task.title} · parent_task_id=${task.parent_task_id ?? "null"} · children=${task.children.length}`,
+  );
+  for (const row of task.children) {
+    console.log(
+      `  ${row.task_id} · ${row.status} · absorbed=[${row.absorbed.join(", ")}] discarded=[${row.discarded.join(", ")}] pending=[${row.pending.join(", ")}]`,
+    );
+  }
+}
+
 export const queryCommands = {
-  status(ledger: Ledger, values: { task?: string; repo?: string; branch?: string; json: boolean }) {
+  list(ledger: Ledger, json: boolean) {
+    const tasks = ledger.db
+      .query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC,task_id")
+      .all();
+    if (json)
+      console.log(
+        JSON.stringify(
+          tasks.map((t) => related(ledger, t)),
+          null,
+          2,
+        ),
+      );
+    else if (!tasks.length) console.log("No task ledgers.");
+    else for (const task of tasks) printRelations(related(ledger, task));
+  },
+  status(
+    ledger: Ledger,
+    values: { task?: string; repo?: string; branch?: string; json: boolean },
+    summary = false,
+  ) {
     if (values.task) {
       const task = ledger.getTask(values.task);
       if (!task) throw new Error(`Task not found: ${values.task}`);
@@ -24,7 +85,7 @@ export const queryCommands = {
         task.status === "CLOSED" && events.findLast((event) => event.event_type === "TASK_CLOSED");
       const baselineWaivers = closed && JSON.parse(closed.payload_json).baseline_waivers;
       const data = {
-        task,
+        task: related(ledger, task),
         spec: ledger.getSpecState(values.task),
         repos: ledger.getTaskRepos(values.task),
         blockers: ledger.getTaskBlockers(values.task),
@@ -37,20 +98,25 @@ export const queryCommands = {
             return `[${evidenceSource(payload, event.actor)}] ${payload.kind}/${payload.status}`;
           }),
       };
-      console.log(JSON.stringify(data, null, 2));
+      if (summary) {
+        printRelations(data.task);
+        for (const row of data.repos)
+          console.log(`  ${row.repo}:${row.branch} @ ${row.head_sha ?? "unknown"}`);
+        for (const item of data.evidence) console.log("  " + item);
+      } else console.log(JSON.stringify(data, null, 2));
     } else if (values.repo && values.branch) {
       const tasks = ledger.findOpenTasksByRepoBranch(values.repo, values.branch);
       const owner = handedOffOwner(ledger, values.repo, values.branch);
       if (owner) tasks.push(owner);
       const exemption = ledger.findActiveExemption(values.repo, values.branch);
-      console.log(JSON.stringify({ tasks, exemption }, null, 2));
+      console.log(JSON.stringify({ tasks: tasks.map((t) => related(ledger, t)), exemption }, null, 2));
     } else {
       const open = ledger.listOpenTasks();
       if (values.json) {
         console.log(
           JSON.stringify(
             open.map((t) => ({
-              ...t,
+              ...related(ledger, t),
               repos: ledger.getTaskRepos(t.task_id),
               blockers: ledger.getTaskBlockers(t.task_id),
             })),
@@ -62,6 +128,10 @@ export const queryCommands = {
         console.log("No OPEN task ledgers.");
       } else {
         console.log(ledger.formatCompactContext(50));
+        for (const t of open) {
+          const task = related(ledger, t);
+          if (task.parent_task_id || task.children.length) printRelations(task);
+        }
       }
     }
   },

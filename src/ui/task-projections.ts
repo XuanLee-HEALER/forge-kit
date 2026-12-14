@@ -36,6 +36,7 @@ export const milestoneTypes = [
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
+  parent_task_id = null,
   task_id,
   title,
   status,
@@ -47,6 +48,7 @@ function taskFields({
   closed_at,
 }: TaskRecord) {
   return {
+    parent_task_id,
     task_id,
     title,
     status,

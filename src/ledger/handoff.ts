@@ -12,6 +12,7 @@ import { requireReleaseBase, type HandoffItem, type Snapshot } from "./release-i
 import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import { evidenceSource, isRolloutEndpoint, nowIso } from "./types";
+import { requireChildDelivery } from "./child-delivery";
 
 /**
  * Record verified PR and optional SQL bindings for an open PR or rollout task in one ledger transaction.
@@ -34,6 +35,11 @@ export function handoff(
     const task = ledger.getTask(task_id);
     if (task?.status !== "OPEN" || (task.endpoint !== "pr" && !isRolloutEndpoint(task.endpoint)))
       throw new Error("Expected an OPEN PR or rollout task");
+    requireChildDelivery(ledger, [task_id], {
+      endpoint: task.endpoint,
+      production: !!sql.length,
+      session: session_id,
+    });
     const repos = ledger.getTaskRepos(task_id);
     if (!repos.length || task.open_blockers || !ledger.verify(task_id).ok)
       throw new Error("Check task attachments, blockers and ledger integrity");
@@ -91,7 +97,7 @@ export function handoff(
       const pr = verifiedPr(dir, branch, verified_head, url, process.env, Boolean(callbacks));
       callbacks?.verifyTarget(repo, branch, pr.baseRefOid, pr.state);
       if (typeof pr.baseRefName !== "string" || !pr.baseRefName) throw new Error("PR has no base branch");
-      requireReleaseBase(ledger, task_id, pr.baseRefName);
+      requireReleaseBase(ledger, task_id, repo, pr.baseRefName, session_id);
       return {
         repo,
         branch,

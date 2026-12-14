@@ -5,6 +5,8 @@ import {
   fullVerificationStatus,
   type FullVerificationMeta,
 } from "../verify/verification-receipt";
+import { boundAbsorptions } from "./absorb-evidence-bindings";
+import { absorbedVerificationAt } from "./absorb-verification";
 import { waivedStageTargetedReceipt, waiverReferenceValid, type WaiverReceipt } from "./baseline-waivers";
 import { hasLocalPushCommit, isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
@@ -41,6 +43,7 @@ export type BranchEvidence = {
   needsTargetedTest?: boolean;
   unexecutedStages?: string[];
   endpoint?: string;
+  absorptionVerificationGap?: string;
 };
 
 /** Read attachment history and evidence for the candidate SHA in event order. */
@@ -282,7 +285,38 @@ export function collectEvidence(ctx: Context) {
     }
   }
 
+  recordAbsorbedVerification(ctx, byBranch);
   return { byBranch, latestRequired };
+}
+
+/** Apply a bound child pass only where no actual parent verify result already decides the gate. */
+function recordAbsorbedVerification(ctx: Context, byBranch: Map<string | null, BranchEvidence>) {
+  if (!ctx.requireFullVerification || ctx.attachments.length !== 1) return;
+  const [attachment] = ctx.attachments;
+  const absorptions = boundAbsorptions(ctx.ledger, attachment, ctx.specState, "verify");
+  if (!absorptions.length) return;
+  const branch = byBranch.get(attachment.branch) ?? { checks: new Map<string, string>() };
+  if (branch.checks.has("verify")) return;
+  byBranch.set(attachment.branch, branch);
+  const head = ctx.params.head_sha;
+  const exact = absorptions.filter((entry) => entry.proof.new_head === head);
+  for (const binding of exact.length ? exact.reverse() : absorptions.slice(-1)) {
+    const result = absorbedVerificationAt(
+      ctx.ledger,
+      binding,
+      ctx.specState,
+      head,
+      ctx.task.verification_depth,
+      ctx.verification?.stages ?? [],
+      ctx.expectedPolicy("isolated"),
+    );
+    if (result.inherited) {
+      branch.checks.set("verify", "pass");
+      branch.absorptionVerificationGap = undefined;
+      return;
+    }
+    branch.absorptionVerificationGap ??= result.reason;
+  }
 }
 
 /** Retain failures across branches while crediting passing evidence only to the selected attachment. */

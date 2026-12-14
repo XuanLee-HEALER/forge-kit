@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { runGit } from "../git/git";
+import { repositoryDefaultBranch } from "../git/default-branch";
+import { childProtectedBranch } from "../ledger/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
 import { checkoutOriginHash } from "../ledger/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
@@ -12,6 +14,7 @@ import {
   requestsForcedPush,
   resolveGitDirFlags,
   resolveGitPushTargets,
+  resolveImplicitBranchPush,
   resolveLocalCommit,
   unambiguousLocalTag,
 } from "../shared/git-cmd";
@@ -222,24 +225,48 @@ function possibleTagDestinations(dir: string, source: string, ref: string, impli
   return [...names];
 }
 
+function childPushDefault(dir: string, remote: string): string | null {
+  const target = /^ref: refs\/heads\/(.+)\tHEAD$/m;
+  const urls = runGit(dir, ["remote", "get-url", "--push", "--all", remote], 1000);
+  const destinations = urls.stdout.trimEnd().split("\n");
+  if (!urls.code && destinations.length !== 1) throw new Error("子任务无法确定唯一推送目标。");
+  if (!urls.code) {
+    const read = runGit(dir, ["remote", "get-url", remote], 1000);
+    if (read.stdout === urls.stdout) {
+      const tracked = runGit(dir, ["symbolic-ref", "--quiet", "refs/remotes/" + remote + "/HEAD"], 1000);
+      const prefix = "refs/remotes/" + remote + "/";
+      if (!tracked.code && tracked.stdout.startsWith(prefix))
+        return tracked.stdout.trimEnd().slice(prefix.length);
+    }
+  }
+  const live = runGit(
+    dir,
+    ["ls-remote", "--symref", "--", urls.code ? remote : destinations[0], "HEAD"],
+    1000,
+  );
+  return target.exec(live.stdout)?.[1] ?? repositoryDefaultBranch(dir);
+}
+
 export function checkGitPushTargets(
   root: string,
   commands: ShellInvocation[],
   cfg: WorkbenchConfig,
   session?: string | null,
   deadline = Date.now() + 6800,
+  childPushes: ReadonlySet<ShellInvocation> = new Set(),
 ): string | null {
   const branches = new Set(cfg.guard.protected_branches.map((ref) => ref.replace(/^refs\/heads\//, "")));
   const tags = cfg.guard.prod_tag_patterns.map((pattern) => new RegExp(pattern));
   const repos = new Set(cfg.repos.map((repo) => canonicalRepoPath(root, repo)));
-  if (!branches.size && !tags.length && !repos.size) return null;
+  if (!branches.size && !tags.length && !repos.size && !childPushes.size) return null;
   const cache = new Map<string, ReturnType<typeof readTagRegistrations>>();
   for (const invocation of commands) {
     const { prefix, words, cwds } = invocation;
     if (prefix.bin !== "git") continue;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git || git.subcmd !== "push") continue;
-    const push = gitPushTargets(git.subArgs);
+    const child = childPushes.has(invocation);
+    let push = gitPushTargets(git.subArgs);
     if (push?.dryRun) continue;
     const dir = resolveGitDirFlags(
       cwds.length === 1 ? cwds[0] : null,
@@ -247,8 +274,8 @@ export function checkGitPushTargets(
       true,
     );
     const repo = dir && repos.size ? repoForPush(root, dir, repos) : null;
-    if (!branches.size && !tags.length && !repo && dir && !git.hasUnsafeGlobalOverride) continue;
-    if (!push || push.wide || !push.remote || !push.refs.length) return unknownPush;
+    if (!child && !branches.size && !tags.length && !repo && dir && !git.hasUnsafeGlobalOverride) continue;
+    if (!push || push.wide) return unknownPush;
     const shellPrefix = words.slice(0, words.length - prefix.args.length - 1);
     if (
       git.hasUnsafeGlobalOverride ||
@@ -257,8 +284,16 @@ export function checkGitPushTargets(
       shellPrefix.some((word) => /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value))
     )
       return unknownPush;
+    if (child && dir && !push.refs.length) push = resolveImplicitBranchPush(dir, push);
+    if (!push?.remote || !push.refs.length) return unknownPush;
     const targets = dir && resolveGitPushTargets(dir, push);
     if (!targets) return unknownPush;
+    let defaultBranch: string | null = null;
+    if (child) {
+      const mirror = runGit(dir, ["config", "--type=bool", "--get", "remote." + push.remote + ".mirror"]);
+      if (mirror.stdout.trim() === "true" || mirror.code > 1) return unknownPush;
+      defaultBranch = childPushDefault(dir, push.remote);
+    }
     if (targets.followTags && tags.length) return productionTag;
     function registrations() {
       if (!repo) return undefined;
@@ -277,6 +312,8 @@ export function checkGitPushTargets(
         : ref.startsWith("refs/")
           ? ""
           : ref.replace(/^heads\//, "");
+      if (child && branch && childProtectedBranch(branch, cfg.guard.protected_branches, defaultBranch))
+        return "子任务不能推送到主分支：" + branch;
       if (branches.has(branch)) return protectedBranch;
       const names = possibleTagDestinations(dir, source, ref, implicit);
       if (!names.length) continue;
@@ -284,6 +321,7 @@ export function checkGitPushTargets(
       if (state?.kind === "error") return Date.now() >= deadline ? tagProofTimeout : tagLedgerUnavailable;
       for (const tag of names) {
         const production = tags.some((pattern) => pattern.test(tag));
+        if (child && production) return "子任务不能推送生产标签：" + tag;
         const registration = state?.tags.get(tag);
         if (!production && !registration) continue;
         const denial = production ? productionTag : registeredTag;

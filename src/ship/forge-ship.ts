@@ -6,6 +6,7 @@ import {
   findExactBinding,
   exactRunbook,
   envelope,
+  requireChildEnvelope,
   trackEvent,
 } from "../ledger/fast-track";
 import { sha256String, canonicalJson, nowIso } from "../ledger/types";
@@ -97,6 +98,11 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
       live(initial);
     } catch (err) {
       if (Date.parse(initial.expires_at!) > Date.now()) return state(ledger, id, String(err));
+    }
+    try {
+      requireChildEnvelope(ledger, initial);
+    } catch (err) {
+      return state(ledger, id, err instanceof Error ? err.message : String(err));
     }
     const execute = cmd === "run" && !values.dryRun;
     let expectedToken: string | null = null;

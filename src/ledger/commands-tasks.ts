@@ -12,12 +12,25 @@ import { withLedger, ledgerExists, parserErrors, leaf, taskLeaf } from "./comman
 
 /** Register task lifecycle operations without opening a ledger during help generation. */
 export function registerTaskCommands(ledger: Command) {
-  leaf(ledger, "open", "Open a task ledger")
+  leaf(ledger, "open [task_id]", "Open a task ledger or a direct child on a separate branch")
     .usage(
-      "--id <id> --title <text> [--session-id <id>] [--endpoint <endpoint>] [--depth <targeted|full>] [--repo <repo> --branch <branch> [--worktree <path>] [--base <sha>] [--head <sha>]] [--actor <name>]",
+      "(<task_id> | --id <id>) [--parent <id>] --title <text> [--session-id <id>] [--endpoint <endpoint>] [--depth <targeted|full>] [--repo <repo> --branch <branch> [--worktree <path>] [--base <sha>] [--head <sha>]] [--actor <name>]",
     )
     .option("--session-id <id>")
-    .option("--id <id>")
+    .option("--id <id>", "Task identifier, alternative to the positional ID")
+    .option("--parent <id>", "OPEN or HANDED_OFF top-level task with an owner session")
+    .addHelpText(
+      "after",
+      `
+Example: forge ledger open fix --parent feature --title Fix --endpoint local --repo . --branch fix
+Set the parent's session when opening it (--session-id, CODEX_THREAD_ID or
+FORGE_SESSION_ID). A child cannot have its own children. Child sessions cannot
+merge, push or open PRs to main/default branches or release to production.
+A child uses local, push or fat only (default: instance endpoint). Delivery still
+requires instance support and authorization. Use a distinct non-default branch.
+On a shared repo --base defaults to the parent tip and must be reachable from
+both branches. Returns the task as JSON. Invalid relationships exit 1 without creating a task.`,
+    )
     .option("--title <text>")
     .option("--endpoint <ep>")
     .option("--depth <depth>", undefined, "full")
@@ -27,14 +40,60 @@ export function registerTaskCommands(ledger: Command) {
     .option("--base <sha>")
     .option("--head <sha>")
     .option("--actor <name>", undefined, "agent")
-    .action((options) =>
+    .action((taskId, options) =>
       withLedger(async (db) => {
+        if (taskId !== undefined && options.id !== undefined && taskId !== options.id)
+          throw new Error("Conflicting task IDs");
         const { taskCommands } = await import("./cli-tasks");
-        taskCommands.open(db, options);
+        taskCommands.open(db, { ...options, id: taskId ?? options.id });
+      }),
+    );
+
+  taskLeaf(ledger, "absorb", "Accept a closed child's already merged work or discard pending repos")
+    .usage("<parent_id> --child <child_id> [--repo <r> ... | --discard --reason <text>] [--json]")
+    .requiredOption("--child <id>", "Direct CLOSED child")
+    .option("--repo <r>", "Repeat to select repositories atomically (default: all pending)", collectOption)
+    .option("--discard", "Discard all pending repos without changing Git or inherited evidence")
+    .option("--reason <text>", "Required nonblank reason for discard only")
+    .option("--json", "Print the full receipt as JSON instead of a summary")
+    .addHelpText(
+      "after",
+      `
+Run in the OPEN parent's original or reopened session (CODEX_THREAD_ID or
+FORGE_SESSION_ID). Resume a handed-off parent first. Merge existing branches
+yourself. New repos retain the child's branch. Forced closures can only be
+discarded or reopened and completed before acceptance. Any disposition, even
+partial, prevents reopening. Unselected repositories keep blocking the parent.
+Use --discard --reason "superseded" to abandon only the unresolved part.
+For a new repo, keep tests matching parent locks clean at the closed revision.
+Example: forge ledger absorb feature --child fix --repo . --json
+Returns parent_id, child_id, repos, close_seq, close_hash and results by repo. Inspect
+old_head/new_head, child_head, review, verification.inherited, gaps and next_steps.
+Review covers proven intervals only. Review any merge edits at the listed commit.
+Verify can carry over only with the same tree, sufficient depth and a matching
+isolated policy. Parent delivery evidence is separate.
+Exit 0 records the disposition even with evidence gaps. Run readiness after
+supplementing evidence. Identical retries reuse receipts (reused=true).
+Wrong owner, conflicts or unprovable versions exit 1 without partial updates.
+Correct the selection or Git history before retrying. Discard never undoes a merge.`,
+    )
+    .action((id, options) =>
+      withLedger(async (db) => {
+        const { absorb } = await import("./absorb");
+        const receipt = absorb(db, id, options);
+        if (options.json) console.log(JSON.stringify(receipt, null, 2));
+        else {
+          const { printAbsorption } = await import("./cli-queries");
+          printAbsorption(receipt);
+        }
       }),
     );
 
   taskLeaf(ledger, "attach", "Attach a repository and branch")
+    .addHelpText(
+      "after",
+      "Children require a separate non-default branch. A shared repo defaults to the parent tip. The --base commit must be an ancestor of both tips. Invalid bindings exit 1 without changes.",
+    )
     .usage(
       "<task_id> --repo <repo> --branch <branch> [--base <sha>] [--head <sha>] [--worktree <path>] [--actor <name>]",
     )
@@ -65,6 +124,10 @@ export function registerTaskCommands(ledger: Command) {
     );
 
   taskLeaf(ledger, "reopen", "Reopen a task ledger")
+    .addHelpText(
+      "after",
+      "A child requires an active parent, valid short branches and no prior acceptance or discard. Child endpoints: local, push, fat. Start a new child after any disposition.",
+    )
     .usage(
       "<task_id> [--session-id <id>] [--endpoint <endpoint>] [--depth <targeted|full>] [--reason <text>] [--actor <name>]",
     )
@@ -81,6 +144,10 @@ export function registerTaskCommands(ledger: Command) {
     );
 
   taskLeaf(ledger, "set-endpoint", "Update the delivery endpoint")
+    .addHelpText(
+      "after",
+      "Children accept only local, push or fat. Actual delivery requires separate instance support and authorization.",
+    )
     .usage("<task_id> --endpoint <endpoint> [--reason <text>] [--actor <name>]")
     .option("--endpoint <ep>")
     .option("--reason <text>")
@@ -93,8 +160,12 @@ export function registerTaskCommands(ledger: Command) {
     );
 
   taskLeaf(ledger, "retarget", "Retarget task delivery")
+    .addHelpText(
+      "after",
+      "Top-level: local, pr, fat, prod. Child: local, push, fat only. Registration does not authorize delivery.",
+    )
     .usage(
-      "<task_id> --endpoint <local|pr|fat|prod> --reason <text> [--depth <targeted|full>] [--session-id <id>] [--actor <name>]",
+      "<task_id> --endpoint <local|push|pr|fat|prod> --reason <text> [--depth <targeted|full>] [--session-id <id>] [--actor <name>]",
     )
     .option("--endpoint <ep>")
     .option("--depth <depth>")
@@ -275,7 +346,36 @@ export function registerEvidenceCommands(ledger: Command) {
 
 /** Install task queries and their existing output modes in help order. */
 export function registerQueryCommands(ledger: Command) {
+  leaf(ledger, "list", "List all tasks, most recently updated first")
+    .option("--json", "Output a JSON array instead of task summaries")
+    .addHelpText(
+      "after",
+      "forge ledger list --json returns [] when empty. parent_task_id is null for roots. children lists direct task_id, status and absorbed/discarded/pending repo names.",
+    )
+    .action((options) =>
+      withLedger(async (db) => {
+        const { queryCommands } = await import("./cli-queries");
+        queryCommands.list(db, Boolean(options.json));
+      }),
+    );
+  taskLeaf(ledger, "show", "Show one task including its direct children and evidence")
+    .option("--json", "Output the status JSON object")
+    .addHelpText(
+      "after",
+      "forge ledger show feature --json returns the same fields as status --task feature. Unknown ID exits 1.",
+    )
+    .action((task, options) =>
+      withLedger(async (db) => {
+        if (!task) throw new Error("Expected task ID");
+        const { queryCommands } = await import("./cli-queries");
+        queryCommands.status(db, { ...options, task }, !options.json);
+      }),
+    );
   leaf(ledger, "status", "Show task status")
+    .addHelpText(
+      "after",
+      "With --task, returns {task, spec, repos, blockers, events, evidence}. task.parent_task_id is null for roots. task.children lists direct IDs, status and absorbed/discarded/pending repo names. Without filters, shows OPEN tasks. Unknown ID exits 1.",
+    )
     .usage("[--task <id> | --repo <repo> --branch <branch>] [--json]")
     .option("--task <id>")
     .option("--repo <repo>")
@@ -317,6 +417,10 @@ export function registerQueryCommands(ledger: Command) {
     );
 
   taskLeaf(ledger, "close", "Close and archive a task")
+    .addHelpText(
+      "after",
+      "Unresolved children block even forced closure. Close and absorb or discard their pending repositories, or cancel active children. Forced child closures cannot be absorbed.",
+    )
     .usage(
       "<task_id> [--summary <text>] [--session-id <id>] [--no-archive] [--force-incomplete --reason <text>] [--actor <name>]",
     )
@@ -349,6 +453,10 @@ export function registerQueryCommands(ledger: Command) {
     );
 
   taskLeaf(ledger, "cancel", "Cancel a task")
+    .addHelpText(
+      "after",
+      "Resolve all child tasks before cancelling a parent. A cancelled child no longer blocks the parent.",
+    )
     .usage("<task_id> --reason <text> [--actor <name>]")
     .option("--reason <text>")
     .option("--actor <name>", undefined, "agent")
@@ -386,7 +494,12 @@ export function registerInspectionCommands(ledger: Command) {
   })
     .option("--repo <repo>")
     .option("--json")
-    .addHelpText("after", "\n" + commandHelp.readiness)
+    .addHelpText(
+      "after",
+      "\n" +
+        commandHelp.readiness +
+        "\nUnresolved children block readiness across all repositories, including with --repo. Close or cancel active children, then absorb or discard remaining closed scopes.",
+    )
     .action(async (taskId, options) => {
       if (!(await ledgerExists())) throw new Error("No task ledger in this workbench");
       await withLedger(async (db) => {

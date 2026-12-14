@@ -123,6 +123,7 @@ export const ENDPOINT_RANK: Record<DeliveryEndpoint, number> = {
 
 export interface TaskRecord {
   task_id: string;
+  parent_task_id: string | null;
   title: string;
   status: TaskStatus;
   endpoint: DeliveryEndpoint;

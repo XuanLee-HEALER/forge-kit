@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
 import { runGit } from "../git/git";
 import { installedInstance } from "../workbench/workflow-config";
+import { proveChildAttachment, requireFreeParentAttachment } from "./child-attachments";
+import { hasChildDisposition, parentSession, requireActiveParent } from "./children";
 import { resolveTaskCheckout } from "./checkout";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import {
@@ -75,9 +77,25 @@ function validEndpoint(root: string, endpoint: string) {
   return instance ? instance.delivery.value.endpoint === endpoint : endpoint === "fat";
 }
 
+const childEndpointRank = { local: 0, push: 1, fat: 2 };
+
+function requireChildEndpoint(taskId: string, endpoint: string) {
+  if (!Object.hasOwn(childEndpointRank, endpoint))
+    throw new Error(
+      "Invalid endpoint for child task " + taskId + ": " + endpoint + " (expected local, push, or fat)",
+    );
+}
+
+function endpointRank(task: TaskRecord, endpoint: string) {
+  return task.parent_task_id
+    ? (childEndpointRank[endpoint as keyof typeof childEndpointRank] ?? ENDPOINT_RANK.prod)
+    : (ENDPOINT_RANK[endpoint] ?? ENDPOINT_RANK.prod);
+}
+
 export interface OpenTaskParams {
   workflow_version?: "0.4" | "0.5";
   task_id: string;
+  parent_task_id?: string | null;
   title: string;
   endpoint: DeliveryEndpoint;
   depth: VerificationDepth;
@@ -94,7 +112,9 @@ export function openTask(
   ledger: LedgerReader,
   params: OpenTaskParams,
 ): { task: TaskRecord; event: EventRecord } {
-  if (
+  const parentId = params.parent_task_id ?? null;
+  if (parentId !== null) requireChildEndpoint(params.task_id, params.endpoint);
+  else if (
     !(params.workflow_version === "0.4" && params.endpoint === "fat") &&
     !validEndpoint(ledger.workbenchRoot, params.endpoint)
   ) {
@@ -109,6 +129,13 @@ export function openTask(
   }
 
   return withImmediateTx(ledger.db, () => {
+    if (parentId !== null) {
+      requireActiveParent(ledger, params.task_id, parentId);
+      if (!parentSession(ledger, parentId))
+        throw new Error("Parent task " + parentId + " needs a lifecycle session before opening children");
+      if (Boolean(params.repo) !== Boolean(params.branch))
+        throw new Error("Child task attachment requires both repository and branch");
+    }
     const existing = ledger.db.query("SELECT task_id FROM tasks WHERE task_id = ?").get(params.task_id);
     if (existing) {
       throw new Error(`Task already exists: ${params.task_id}`);
@@ -117,22 +144,44 @@ export function openTask(
       assertRepoBranchFreeForOpenTask(ledger.db, params.repo, params.branch, params.task_id);
     }
 
-    const base = resolveBase(
+    const explicitBase = resolveBase(
       ledger.workbenchRoot,
       params.repo,
       params.branch,
       params.worktree,
       params.base_sha,
     );
+    const childProof =
+      parentId !== null && params.repo && params.branch
+        ? proveChildAttachment(
+            ledger,
+            { task_id: params.task_id, parent_task_id: parentId },
+            { repo: params.repo, branch: params.branch },
+            resolveTaskCheckout(
+              ledger.workbenchRoot,
+              {
+                repo: params.repo,
+                branch: params.branch,
+                worktree: params.worktree ?? null,
+              },
+              true,
+            ).dir,
+            explicitBase,
+          )
+        : undefined;
+    if (childProof && params.head_sha != null && params.head_sha !== childProof.head)
+      throw new Error("--head does not match the child branch head " + childProof.head);
+    const base = childProof?.base ?? explicitBase;
+    const head = childProof?.head ?? params.head_sha ?? base;
     const ts = nowIso();
     ledger.db
       .query(
         `INSERT INTO tasks (
           task_id, title, status, endpoint, verification_depth,
-          open_blockers, last_verified_sha, tip_hash, created_at, updated_at, closed_at
-        ) VALUES (?, ?, 'OPEN', ?, ?, 0, '{}', 'PENDING', ?, ?, NULL)`,
+          open_blockers, last_verified_sha, tip_hash, created_at, updated_at, closed_at, parent_task_id
+        ) VALUES (?, ?, 'OPEN', ?, ?, 0, '{}', 'PENDING', ?, ?, NULL, ?)`,
       )
-      .run(params.task_id, params.title, params.endpoint, params.depth, ts, ts);
+      .run(params.task_id, params.title, params.endpoint, params.depth, ts, ts, parentId);
 
     const event = appendEventInTx(ledger.db, {
       task_id: params.task_id,
@@ -141,7 +190,7 @@ export function openTask(
       session_id: params.session_id,
       repo: params.repo,
       branch: params.branch,
-      sha: params.head_sha ?? base,
+      sha: head,
       ts,
       payload: {
         title: params.title,
@@ -150,20 +199,25 @@ export function openTask(
         ...(params.workflow_version !== "0.4" && { workflow_version: "0.5", specs_only: true }),
         verification_depth: params.depth,
         base_sha: base,
+        ...(parentId !== null && { parent_task_id: parentId }),
       },
     });
 
     if (params.repo && params.branch) {
-      attachRepoInTx(ledger, {
-        task_id: params.task_id,
-        repo: params.repo,
-        branch: params.branch,
-        worktree: params.worktree ?? null,
-        base_sha: base,
-        head_sha: params.head_sha ?? base,
-        actor: params.actor ?? "agent",
-        session_id: params.session_id,
-      });
+      attachRepoInTx(
+        ledger,
+        {
+          task_id: params.task_id,
+          repo: params.repo,
+          branch: params.branch,
+          worktree: params.worktree ?? null,
+          base_sha: base,
+          head_sha: head,
+          actor: params.actor ?? "agent",
+          session_id: params.session_id,
+        },
+        childProof,
+      );
     }
 
     const task = ledger.getTask(params.task_id)!;
@@ -171,7 +225,11 @@ export function openTask(
   });
 }
 
-function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRecord {
+function attachRepoInTx(
+  ledger: LedgerReader,
+  params: AttachRepoParams,
+  initialChildProof?: ReturnType<typeof proveChildAttachment>,
+): EventRecord {
   params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   const task = ledger.getTask(params.task_id);
   if (!task) throw new Error(`Task not found: ${params.task_id}`);
@@ -179,6 +237,7 @@ function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRe
     throw new Error(`Cannot attach repo to ${task.status} task: ${params.task_id}`);
   }
   assertRepoBranchFreeForOpenTask(ledger.db, params.repo, params.branch, params.task_id);
+  if (!task.parent_task_id) requireFreeParentAttachment(ledger, task.task_id, params);
 
   const previous = ledger
     .getTaskRepos(params.task_id)
@@ -225,6 +284,16 @@ function attachRepoInTx(ledger: LedgerReader, params: AttachRepoParams): EventRe
   }
   if (!base && (history.length || previous))
     throw new Error("Recover the original attachment start with --base <commit-sha>");
+  if (task.parent_task_id) {
+    // Recovery preserves the original baseline, but must not hide an invalid explicit request.
+    if (recovered && params.base_sha != null && params.base_sha !== base)
+      proveChildAttachment(ledger, task, params, checkout.dir, params.base_sha);
+    const proof = initialChildProof ?? proveChildAttachment(ledger, task, params, checkout.dir, base);
+    if (params.head_sha != null && params.head_sha !== proof.head)
+      throw new Error("--head does not match the child branch head " + proof.head);
+    base = proof.base;
+    params = { ...params, head_sha: proof.head };
+  }
   const worktree = checkout.registered
     ? realpathSync(checkout.dir)
     : params.worktree
@@ -366,23 +435,20 @@ export function reopenTask(
   ledger: LedgerReader,
   params: ReopenTaskParams,
 ): { task: TaskRecord; event: EventRecord } {
-  if (params.endpoint !== undefined && !validEndpoint(ledger.workbenchRoot, params.endpoint)) {
-    throw new Error(`Invalid endpoint: ${params.endpoint}`);
-  }
-  if (params.depth !== undefined && !VALID_DEPTHS.has(params.depth)) {
-    throw new Error(`Invalid verification depth: ${params.depth}`);
-  }
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
+    if (task?.parent_task_id) requireChildEndpoint(task.task_id, params.endpoint ?? task.endpoint);
+    else if (params.endpoint !== undefined && !validEndpoint(ledger.workbenchRoot, params.endpoint))
+      throw new Error(`Invalid endpoint: ${params.endpoint}`);
+    if (params.depth !== undefined && !VALID_DEPTHS.has(params.depth))
+      throw new Error(`Invalid verification depth: ${params.depth}`);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "CLOSED") {
       throw new Error(`Only CLOSED tasks can be reopened (task ${params.task_id} is ${task.status})`);
     }
     const nextEndpoint = params.endpoint !== undefined ? params.endpoint : task.endpoint;
     const nextDepth = params.depth !== undefined ? params.depth : task.verification_depth;
-    const isDowngrade =
-      (ENDPOINT_RANK[nextEndpoint] ?? ENDPOINT_RANK.prod) <
-      (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
+    const isDowngrade = endpointRank(task, nextEndpoint) < endpointRank(task, task.endpoint);
     if (isDowngrade) {
       if (nextEndpoint === "investigation") {
         throw new Error(
@@ -396,8 +462,18 @@ export function reopenTask(
       }
     }
     const repos = ledger.getTaskRepos(params.task_id);
+    if (task.parent_task_id) {
+      requireActiveParent(ledger, task.task_id, task.parent_task_id);
+      if (hasChildDisposition(ledger, task.parent_task_id, task.task_id))
+        throw new Error("Cannot reopen child task " + task.task_id + " after a parent disposition");
+    }
     for (const r of repos) {
       assertRepoBranchFreeForOpenTask(ledger.db, r.repo, r.branch, params.task_id);
+      if (task.parent_task_id) {
+        if (!r.base_sha)
+          throw new Error("Cannot reopen child task without original attachment base: " + r.repo);
+        proveChildAttachment(ledger, task, r, resolveTaskCheckout(ledger.workbenchRoot, r).dir, r.base_sha);
+      } else requireFreeParentAttachment(ledger, task.task_id, r);
     }
     const ts = nowIso();
     ledger.db
@@ -438,18 +514,16 @@ export function updateEndpoint(
   ledger: LedgerReader,
   params: UpdateEndpointParams,
 ): { task: TaskRecord; event: EventRecord } {
-  if (!validEndpoint(ledger.workbenchRoot, params.endpoint)) {
-    throw new Error(`Invalid endpoint: ${params.endpoint}`);
-  }
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
+    if (task?.parent_task_id) requireChildEndpoint(task.task_id, params.endpoint);
+    else if (!validEndpoint(ledger.workbenchRoot, params.endpoint))
+      throw new Error(`Invalid endpoint: ${params.endpoint}`);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "OPEN") {
       throw new Error(`Cannot update endpoint on ${task.status} task: ${params.task_id}`);
     }
-    const isDowngrade =
-      (ENDPOINT_RANK[params.endpoint] ?? ENDPOINT_RANK.prod) <
-      (ENDPOINT_RANK[task.endpoint] ?? ENDPOINT_RANK.prod);
+    const isDowngrade = endpointRank(task, params.endpoint) < endpointRank(task, task.endpoint);
     if (isDowngrade) {
       if (params.endpoint === "investigation") {
         throw new Error(
@@ -484,14 +558,15 @@ export function updateEndpoint(
 }
 
 export function retargetTask(ledger: LedgerReader, params: UpdateEndpointParams & { depth?: string }) {
-  if (!["local", "pr", "fat", "prod"].includes(params.endpoint))
-    throw new Error("Invalid retarget endpoint: " + params.endpoint);
-  if (params.depth !== undefined && params.depth !== "targeted" && params.depth !== "full")
-    throw new Error("Invalid verification depth: " + params.depth);
-  const reason = params.reason?.trim();
-  if (!reason) throw new Error("Retarget requires a non-empty --reason");
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
+    if (task?.parent_task_id) requireChildEndpoint(task.task_id, params.endpoint);
+    else if (!["local", "pr", "fat", "prod"].includes(params.endpoint))
+      throw new Error("Invalid retarget endpoint: " + params.endpoint);
+    if (params.depth !== undefined && params.depth !== "targeted" && params.depth !== "full")
+      throw new Error("Invalid verification depth: " + params.depth);
+    const reason = params.reason?.trim();
+    if (!reason) throw new Error("Retarget requires a non-empty --reason");
     if (!task) throw new Error("Task not found: " + params.task_id);
     if (task.status !== "OPEN")
       throw new Error("Cannot retarget a " + task.status + " task: " + params.task_id);

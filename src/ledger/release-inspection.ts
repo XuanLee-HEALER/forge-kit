@@ -6,6 +6,7 @@ import { reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import { deliveryStages } from "./ship-actions";
 import { inspectPr, PrUnavailable } from "./pr";
 import { checkReviewReadiness } from "./review-readiness";
+import { requireChildDelivery } from "./child-delivery";
 import { getSpecState } from "./spec";
 import {
   nowIso,
@@ -53,7 +54,18 @@ export function availableHandoffs(ledger: LedgerReader) {
     .map((row) => row.task_id);
 }
 
-export function requireReleaseBase(ledger: LedgerReader, taskId: string, branch: string) {
+export function requireReleaseBase(
+  ledger: LedgerReader,
+  taskId: string,
+  repo: string,
+  branch: string,
+  session?: string,
+) {
+  requireChildDelivery(ledger, [taskId], {
+    endpoint: ledger.getTask(taskId)?.endpoint,
+    branches: [{ repo, branch }],
+    session,
+  });
   if (branch !== "main" && ledger.getTask(taskId)?.endpoint === "pr" && usesV05(ledger, taskId))
     throw new Error("PR delivery requires a pull request targeting main; found " + branch);
 }
@@ -75,6 +87,11 @@ export function currentHandoff(ledger: ReleaseLedger, task: string) {
   if (!event || row.ledger_tip !== task + "@" + event.entry_hash || !ledger.verify(task).ok)
     throw new Error("Invalid handoff tip for " + task);
   const snapshot: Snapshot = JSON.parse(event.payload_json);
+  requireChildDelivery(ledger, [task], {
+    endpoint: ledger.getTask(task)?.endpoint,
+    branches: snapshot.items.map((item) => ({ repo: item.repo, branch: item.base_branch })),
+    production: !!snapshot.sql_files.length,
+  });
   return { ...snapshot, task_id: task, ledger_tip: row.ledger_tip };
 }
 
@@ -99,7 +116,7 @@ interface Item {
   status: string;
   verified_head_sha: string | null;
 }
-export function detail(ledger: ReleaseLedger, id: string) {
+export function detail(ledger: LedgerReader, id: string) {
   const release = ledger.db.query<Release, [string]>("SELECT * FROM releases WHERE release_id=?").get(id);
   if (!release) throw new Error("Unknown release: " + id);
   const items = ledger.db
@@ -252,7 +269,7 @@ export function inspect(
         }
       } else if (exists.code !== 1 || pr.state !== "MERGED")
         throw new Error("Cannot verify local branch " + branch);
-      requireReleaseBase(ledger, task_id, item.base_branch);
+      requireReleaseBase(ledger, task_id, repo, item.base_branch);
       if (pr.base !== item.base_branch)
         throw new Error("PR base branch changed: expected " + item.base_branch + ", live " + pr.base);
       if (pr.state === "MERGED") {

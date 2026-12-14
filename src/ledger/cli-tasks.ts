@@ -10,6 +10,7 @@ export const taskCommands = {
     values: {
       sessionId?: string;
       id?: string;
+      parent?: string;
       title?: string;
       endpoint?: string;
       depth: string;
@@ -26,6 +27,7 @@ export const taskCommands = {
     }
     const res = ledger.openTask({
       task_id: values.id,
+      parent_task_id: values.parent,
       title: values.title,
       endpoint: values.endpoint ?? installedInstance(ledger.workbenchRoot)?.delivery.value.endpoint ?? "pr",
       depth: values.depth as VerificationDepth,

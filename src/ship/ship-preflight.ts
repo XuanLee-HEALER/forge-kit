@@ -25,6 +25,7 @@ import {
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { inspectPr, requiredChecksPending } from "../ledger/pr";
 import { canonicalJson, type RunbookRecord } from "../ledger/types";
+import { requireChildShipPlan } from "../ledger/child-delivery";
 
 export function live(e: Envelope) {
   const forge = process.env.FORGE_SESSION_ID,
@@ -178,6 +179,7 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
   const exact = candidate ? undefined : exactRunbook(ledger, e);
   const plan = candidate ?? exact!.plan;
   const rb = exact?.rb;
+  if (candidate) requireChildShipPlan(ledger, e.task_id, candidate);
   const { checkouts, pins } = approvedCheckouts(ledger, e, plan);
   if (rb) checkRunbookApproval(rb, e);
   if (canonicalJson(pins) !== canonicalJson(plan.pins)) throw new Error("Approved commit or remote changed");

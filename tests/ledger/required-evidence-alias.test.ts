@@ -1,3 +1,4 @@
+import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { expect, test } from "bun:test";
 import { realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -35,21 +36,23 @@ test(
 
         const legacy = join(historicalKit(f.s, "0.7.2"), "dist", "cli.js");
         const legacySmoke = (repo: typeof a) =>
-          success(
-            f.s.run([
-              "bun",
-              legacy,
-              "ledger",
-              "record",
-              t.id,
-              ...binds(repo),
-              "--kind",
-              "smoke",
-              "--status",
-              "pass",
-              "--summary",
-              "Legacy fixture acceptance",
-            ]),
+          withLegacyLedger(f.s.work, () =>
+            success(
+              f.s.run([
+                "bun",
+                legacy,
+                "ledger",
+                "record",
+                t.id,
+                ...binds(repo),
+                "--kind",
+                "smoke",
+                "--status",
+                "pass",
+                "--summary",
+                "Legacy fixture acceptance",
+              ]),
+            ),
           );
         const oldPath = legacySmoke(a);
         expect(t.evidence().find((row) => row.seq === oldPath.seq)).toMatchObject({

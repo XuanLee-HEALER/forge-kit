@@ -154,6 +154,7 @@ export class ObjectReader {
   private trees = new Map<string, string>();
   private checkedTrees = new Set<string>();
   private paths = new Map<string, string[]>();
+  private mergeDifferences = new Map<string, string[]>();
   private replays = new Map<string, string | null>();
   private temporaryCommits = new Map<string, string>();
   private explicitMergeBase = true;
@@ -401,6 +402,35 @@ export class ObjectReader {
         commit.tree
     )
       drift("Merge commit contains changes beyond a clean two-parent merge");
+  }
+
+  /** Identify paths edited beyond an automatic merge, including paths reported as conflicted. */
+  mergeDifference(commit: Commit): string[] {
+    const cached = this.mergeDifferences.get(commit.oid);
+    if (cached) return cached;
+    if (commit.parents.length !== 2) unavailable("expected a two-parent merge");
+    const result = this.invoke([
+      "merge-tree",
+      "--write-tree",
+      "--no-messages",
+      "--name-only",
+      "-z",
+      ...commit.parents,
+    ]);
+    if (result.code !== 0 && result.code !== 1) unavailable("three-way merge result");
+    let fields: string[];
+    try {
+      fields = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes).split("\0");
+    } catch {
+      return unavailable("undecodable merge paths");
+    }
+    const [tree, ...conflicts] = fields;
+    if (!isOid(tree) || fields.at(-1) !== "" || (result.code === 0 && conflicts.some(Boolean)))
+      unavailable("malformed merge result");
+    this.requireTrees([tree]);
+    const paths = [...new Set([...conflicts.filter(Boolean), ...this.changedPaths(tree, commit.tree)])];
+    this.mergeDifferences.set(commit.oid, paths);
+    return paths;
   }
 
   /** Cache synthetic history for merge-tree on Git versions without explicit merge-base support. */

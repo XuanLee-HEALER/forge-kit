@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { withImmediateTx } from "./transactions";
 import { computeEntryHash, type LedgerReader, type TaskRecord } from "./types";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 export function ensureInitialized(db: Database): void {
   const versionRow = db.query("PRAGMA user_version;").get() as {
@@ -30,6 +30,8 @@ export function ensureInitialized(db: Database): void {
                  DROP TABLE tasks; ALTER TABLE tasks_v4 RENAME TO tasks`);
       } else if (user_version < 4) createTasks(db, "tasks");
       initSchema(db);
+      db.exec("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
+      db.exec("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
       if (db.query("PRAGMA foreign_key_check").get())
         throw new Error("Ledger migration failed foreign_key_check");
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

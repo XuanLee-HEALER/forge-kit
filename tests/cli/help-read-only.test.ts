@@ -25,6 +25,9 @@ const topLevel = [
 ];
 const ledger = [
   "open",
+  "list",
+  "show",
+  "absorb",
   "attach",
   "detach",
   "reopen",

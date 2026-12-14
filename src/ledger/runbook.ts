@@ -1,4 +1,5 @@
 import { buildPlan, type ExactPlan } from "./ship-actions";
+import { requireChildDelivery, requireChildShipPlan } from "./child-delivery";
 import {
   checkedActions,
   requireActionReceipts,
@@ -64,6 +65,23 @@ export interface RunbookCreateParams {
   after_merge_tags?: AfterMergeTagInput[];
   exact_stages?: string[];
   exact_push?: string[];
+}
+
+function requireRunbookDelivery(
+  ledger: LedgerReader,
+  ids: string[],
+  actions: RunbookActions & { exact?: ExactPlan },
+  session?: string,
+) {
+  if (actions.exact && ids.length === 1) requireChildShipPlan(ledger, ids[0], actions.exact, { session });
+  const branches = actions.prs.map(({ repo, pin }) => ({ repo, branch: pin?.base }));
+  const production = !!(
+    actions.sql_files.length ||
+    actions.kubectl_commands.length ||
+    actions.after_merge_tags?.length ||
+    actions.release_observers?.some((observer) => observer.endpoint !== "fat")
+  );
+  requireChildDelivery(ledger, ids, { branches, production, session, tags: actions.tags });
 }
 
 export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): RunbookRecord {
@@ -229,6 +247,7 @@ export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): 
   const ts = nowIso();
 
   return withImmediateTx(ledger.db, () => {
+    requireRunbookDelivery(ledger, ids, exact ? { ...normalized, exact } : normalized);
     if (
       snapshot &&
       exact &&
@@ -334,6 +353,8 @@ export function approveRunbookFromUserPrompt(
         checkedActions(checked, rb);
       }
       const actions = JSON.parse(rb.actions_json) as RunbookActions;
+      const taskIds = releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : rb.task_ids;
+      requireRunbookDelivery(ledger, taskIds, actions, sessionId);
       for (const sf of actions.sql_files ?? []) {
         const diskHash = sha256File(sf.path);
         if (!diskHash || diskHash !== sf.sha256) {
@@ -432,7 +453,17 @@ export function listActiveApprovedRunbooks(
           : Object.hasOwn(actions, "exact")
       )
         continue;
-      out.push({ record: readRunbook(r), actions });
+      const record = readRunbook(r);
+      const releaseId = ledger.db
+        .query<{ release_id: string }, [string]>("SELECT release_id FROM releases WHERE runbook_id=?")
+        .get(r.runbook_id)?.release_id;
+      requireRunbookDelivery(
+        ledger,
+        releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : record.task_ids,
+        actions,
+        sid,
+      );
+      out.push({ record, actions });
     } catch {
       // Ignore malformed
     }
@@ -477,6 +508,11 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
     const linked = ledger.db
       .query<{ release_id: string }, [string]>("SELECT release_id FROM releases WHERE runbook_id=?")
       .get(id);
+    requireRunbookDelivery(
+      ledger,
+      linked ? detail(ledger, linked.release_id).items.map((item) => item.task_id) : rb.task_ids,
+      actions,
+    );
     if (linked) {
       if (!rb.approved_at) throw new Error("Release runbook requires human approval");
       requireActionReceipts(ledger, linked.release_id, rb);

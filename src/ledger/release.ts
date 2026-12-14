@@ -1,10 +1,13 @@
 import { autoAudit } from "../audit/files";
+import { requireChildDelivery } from "./child-delivery";
 import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "./types";
 import { stagePin } from "./ship-actions";
 import { observeStage } from "../verify/stage-observation";
 import { installedInstance } from "../workbench/workflow-config";
 import { canonicalRepoPath } from "../workbench/config";
 import { randomBytes } from "node:crypto";
+import { childCloseSnapshot } from "./child-closure";
+import { requireResolvedChildren } from "./children";
 import {
   currentHandoff,
   deploymentStages,
@@ -21,7 +24,7 @@ import {
 } from "./release-inspection";
 import type { Ledger } from "./store";
 import { appendEventInTx, withImmediateTx } from "./transactions";
-import { nowIso, type RunbookTagAction } from "./types";
+import { nowIso, type RunbookTagAction, type TaskRecord } from "./types";
 
 export function createRelease(
   ledger: Ledger,
@@ -347,6 +350,13 @@ export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: strin
       if (!sha || extra.length) throw new Error("Expected repo:tag:sha");
       return { repo: canonicalRepoPath(ledger.workbenchRoot, repo), tag, sha };
     });
+    requireChildDelivery(
+      ledger,
+      checked.items.map((item) => item.task_id),
+      {
+        production: !!(tags.length || values.kubectl?.length || checked.sql_files.length),
+      },
+    );
     const rb = ledger.createRunbook({
       title: release.title,
       actions: {
@@ -384,8 +394,38 @@ export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: strin
   });
 }
 
+function releasedChildSnapshot(ledger: Ledger, task: TaskRecord, items: ReturnType<typeof detail>["items"]) {
+  const handoff = currentHandoff(ledger, task.task_id);
+  const releaseItems = items.filter((item) => item.task_id === task.task_id);
+  const rows = ledger.getTaskRepos(task.task_id);
+  if (task.endpoint !== "fat" || rows.length !== handoff.items.length || rows.length !== releaseItems.length)
+    throw new Error("Cannot bind release closure to all child attachments for " + task.task_id);
+  const verified = rows.map((row) => {
+    const sameAttachment = (item: { repo: string; branch: string }) =>
+      canonicalRepoPath(ledger.workbenchRoot, item.repo) === row.repo && item.branch === row.branch;
+    const matches = handoff.items.filter(sameAttachment);
+    const releaseMatches = releaseItems.filter(sameAttachment);
+    const pin = matches[0];
+    const item = releaseMatches[0];
+    if (
+      matches.length !== 1 ||
+      releaseMatches.length !== 1 ||
+      pin.base_sha !== row.base_sha ||
+      item.ledger_tip !== handoff.ledger_tip ||
+      pin.verified_head !== item.expected_head_sha ||
+      item.verified_head_sha !== pin.verified_head ||
+      item.status !== "MERGED"
+    )
+      throw new Error("Cannot bind release closure to child attachment " + row.repo + ":" + row.branch);
+    return { ...row, head_sha: pin.verified_head };
+  });
+  return childCloseSnapshot(ledger, task, verified);
+}
+
 export function completeRelease(ledger: Ledger, id: string, summary?: string) {
   const result = withVerifiedRelease(ledger, id, (release, checked) => {
+    const task_ids = [...new Set(checked.items.map((i) => i.task_id))];
+    for (const task_id of task_ids) requireResolvedChildren(ledger, task_id);
     const prodItems = checked.items.filter((i) => isRolloutEndpoint(ledger.getTask(i.task_id)!.endpoint));
     if ((prodItems.length || checked.sql_files.length) && !release.runbook_id)
       throw new Error("Production release requires an approved and COMPLETED runbook");
@@ -412,7 +452,14 @@ export function completeRelease(ledger: Ledger, id: string, summary?: string) {
       }
     }
     if (checked.items.some((i) => i.status !== "MERGED")) throw new Error("All release PRs must be merged");
-    const task_ids = [...new Set(checked.items.map((i) => i.task_id))];
+    const childSnapshots = new Map(
+      task_ids.flatMap((task_id) => {
+        const task = ledger.getTask(task_id)!;
+        return task.parent_task_id
+          ? [[task_id, releasedChildSnapshot(ledger, task, checked.items)] as const]
+          : [];
+      }),
+    );
     const ts = nowIso();
     for (const task_id of task_ids) {
       appendEventInTx(ledger.db, {
@@ -420,7 +467,12 @@ export function completeRelease(ledger: Ledger, id: string, summary?: string) {
         ts,
         event_type: "TASK_CLOSED",
         actor: "agent",
-        payload: { release_id: id, runbook_id: release.runbook_id, summary: summary ?? null },
+        payload: {
+          release_id: id,
+          runbook_id: release.runbook_id,
+          summary: summary ?? null,
+          ...childSnapshots.get(task_id),
+        },
       });
       ledger.db.query("UPDATE tasks SET status='CLOSED',closed_at=? WHERE task_id=?").run(ts, task_id);
     }

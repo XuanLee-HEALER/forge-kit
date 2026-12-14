@@ -32,7 +32,8 @@ satisfy the other applicable checks before running ledger close.
   git push origin topic
   forge ledger push-sync task-example --repo . --branch topic
 
-After fast-forwarding main to include the attached commit, push main and check it explicitly.
+For child tasks, use a short branch. A protected target (even via fallback) is rejected.
+Only top-level tasks may use the following main-branch example, with authorization.
   git push origin main
   forge ledger push-sync task-example --repo . --branch topic --ref main
   forge ledger readiness task-example --repo .
@@ -41,7 +42,8 @@ After fast-forwarding main to include the attached commit, push main and check i
 Hand off an OPEN PR or rollout task. Each attachment needs a verified HEAD, an independent
 review and a matching PR receipt from forge ledger pr-sync. Run forge ledger readiness
 to check required_evidence on each attached HEAD and resolve blockers before handoff.
-Use --sql once per file. SQL in an attached checkout must match its verified commit.
+A child may hand off only for an authorized FAT target on an unprotected branch.
+Resolve all children before completing a parent release. Use --sql once per file. SQL in an attached checkout must match its verified commit.
 Read back the HANDED_OFF task and publish its Forge-Task, Verified-Head and Ledger-Tip witnesses.
 To make changes after handoff: forge ledger resume <task-id> [--reason <note>].`,
   release: `Usage: forge ledger release <operation>
@@ -59,7 +61,9 @@ To make changes after handoff: forge ledger resume <task-id> [--reason <note>].`
     For a successful action, run forge ledger record <task> --kind prod --repo <repo>
     --branch <branch> --sha <handoff-sha> --status pass --summary <result> --meta '{"runbook_id":"<rb-id>","action_id":"<execution_actions ID>"}'.
     Record a failed action with --status fail and its actual result.
-  cancel <release-id>         Cancel a DRAFT or VERIFIED release.`,
+  cancel <release-id>         Cancel a DRAFT or VERIFIED release.
+  Child tasks cannot ship to main or production. A parent with unresolved children
+  cannot complete a release. Resume it before absorbing closed children, then hand off again.`,
   record: `Usage: forge ledger record <task-id> --kind <kind> --summary <text> [--status <status>]
     [--repo <repo>] [--branch <branch>] [--sha <commit>] [--meta '<JSON object>']
 Manual attestations: prod, verify, deploy, smoke, manual, note. Status: pass, fail, fallback,
@@ -79,12 +83,16 @@ required CI for its proposed actions. Run verification and collect missing evide
 
 export const ledgerUsage = `Usage: forge ledger <command> [options]
 Commands:
-  open         [--session-id <id>] --id <id> --title <title> [--endpoint <investigation|local|pr|prod|instance-endpoint>] [--depth <targeted|full>] [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
+  list         [--json]
+  show         <task_id> [--json]
+  absorb       <parent_id> --child <child_id> [--repo <r> ... | --discard --reason <text>] [--json]
+  open         [--session-id <id>] (<task_id> | --id <id>) [--parent <id>] --title <title> [--endpoint <endpoint>] [--depth <targeted|full>] [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
   attach       <task_id> --repo <r> --branch <b> [--base <sha> --head <sha> --worktree <p>]
   detach       <task_id> --repo <r> --branch <b> [--reason <text>]
   reopen       <task_id> [--session-id <id>] [--endpoint <ep>] [--depth <d>] [--reason <text>]
   set-endpoint <task_id> --endpoint <ep> [--reason <text>]
-  retarget     <task_id> --endpoint <local|pr|fat|prod> [--depth <targeted|full>] --reason <text>
+  retarget     <task_id> --endpoint <local|push|pr|fat|prod> [--depth <targeted|full>] --reason <text>
+              Child endpoints: local, push, fat only. Top-level retarget excludes push.
   freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...
   amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text>
   spec-status <task_id>
@@ -133,6 +141,8 @@ Commands:
 
 export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>
   create --title <text> [--id rb-xxxx] [--task <id> ...] <actions>
+    Child tasks cannot authorize main-branch or production changes. Check the actual
+    target branch and configured endpoint before registering a plan.
     Ordinary runbook actions may repeat. Register at least one of:
       --pr <repo>:<number>  --tag <repo>:<tag>:<40-character SHA>
       --tag <repo>:<tag>:after-merge  --sql <host>:<path>  --kubectl "<command>"

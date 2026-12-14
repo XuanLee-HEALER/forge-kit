@@ -1,5 +1,6 @@
 import { isOid, runGit } from "../git/git";
 import { attached } from "./delivery-tools";
+import { requireChildDelivery } from "./child-delivery";
 import { hasLocalPushCommit, inspectPushGit, isFullPushRef, pushCandidate } from "./push-receipt";
 import type { Ledger } from "./store";
 import { withImmediateTx } from "./transactions";
@@ -85,6 +86,10 @@ export function syncPush(ledger: Ledger, task: string, repo: string, ref?: strin
   const origin = originReadUrl(dir);
   const remote = verifyRemoteHead(dir, attachment.branch, head, ref);
   return withImmediateTx(ledger.db, () => {
+    requireChildDelivery(ledger, [task], {
+      endpoint: ledger.getTask(task)?.endpoint === "push" ? "push" : undefined,
+      branches: [{ repo: attachment.repo, branch: remote.ref }],
+    });
     const live = attached(ledger, task, repo, branch);
     if (
       live.repo !== attachment.repo ||

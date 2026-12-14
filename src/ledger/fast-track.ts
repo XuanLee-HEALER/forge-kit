@@ -1,5 +1,11 @@
 import { deliveryStages, stagePin, type ExactPlan } from "./ship-actions";
 import { resolveInstance } from "../workbench/instance";
+import {
+  childDeliveryApplies,
+  requireChildDelivery,
+  requireChildShipPlan,
+  type DeliveryCaller,
+} from "./child-delivery";
 import { randomBytes } from "node:crypto";
 import { Command } from "commander";
 import { fastTrackCommands } from "./commands-fast-track";
@@ -180,7 +186,7 @@ function validateActionCeiling(policy: ShipPolicy, endpoint: Endpoint, plan: Exa
   if (policy.forbid_db_rw && plan.actions.some((a) => a.kind === "sql"))
     throw new Error("Policy forbids database writes");
 }
-function frontDefinition(ledger: Ledger, task: string, endpoint: string, legacy = false) {
+function frontDefinition(ledger: Ledger, task: string, endpoint: string, legacy = false, session?: string) {
   const cfg = resolveInstance(ledger.workbenchRoot);
   if (
     ledger.getTask(task)?.endpoint !== endpoint ||
@@ -190,6 +196,12 @@ function frontDefinition(ledger: Ledger, task: string, endpoint: string, legacy 
     throw new Error("Scope approval requires the registered task endpoint; use an exact runbook for push");
   const stages = deliveryStages(cfg);
   const commands = stages.filter((s) => !s.core).map((s) => stagePin(ledger.workbenchRoot, s.id, legacy));
+  requireChildDelivery(ledger, [task], {
+    endpoint,
+    session,
+    production: stages.some((stage) => stage.core),
+    stages: commands.map((action) => action.stage),
+  });
   if (endpoint !== "pr" && !commands.length) throw new Error("Named endpoint requires a target observer");
   if (!legacy) return { endpoint, stages, commands };
   const { protected_branches, allow_protected_ff } = loadWorkbenchConfig(ledger.workbenchRoot).guard;
@@ -223,7 +235,21 @@ export function preparedScope(ledger: Ledger, e: Envelope) {
   if (!prepared) throw new Error("Missing original envelope preparation");
   return prepared;
 }
-export function validateScope(ledger: Ledger, e: Envelope) {
+
+/** Reject out-of-scope child delivery before reserving a runner or resolving a pending plan. */
+export function requireChildEnvelope(ledger: Ledger, e: Envelope, caller: DeliveryCaller = {}) {
+  const tasks = [e.task_id];
+  if (!childDeliveryApplies(ledger, tasks, caller)) return;
+  if (findExactBinding(ledger, e.envelope_id))
+    requireChildShipPlan(ledger, e.task_id, exactRunbook(ledger, e).plan, caller);
+  else
+    requireChildDelivery(ledger, tasks, {
+      ...caller,
+      endpoint: preparedScope(ledger, e).anchor.endpoint,
+      pendingStages: true,
+    });
+}
+export function validateScope(ledger: Ledger, e: Envelope, session?: string) {
   const { policy, hash } = loadShipPolicy(ledger.workbenchRoot);
   const { record, anchor } = preparedScope(ledger, e);
   const front = anchor.mode === "frozen-scope-v1";
@@ -234,7 +260,9 @@ export function validateScope(ledger: Ledger, e: Envelope) {
       endpoint: anchor.endpoint,
       runbook_id: "",
       actions_hash: sha256String(
-        canonicalJson(frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization)),
+        canonicalJson(
+          frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization, session),
+        ),
       ),
     };
     const bound = ledger.db
@@ -259,10 +287,12 @@ export function validateScope(ledger: Ledger, e: Envelope) {
       )
         throw new Error("Resolved plan differs from its scope receipt");
       validateActionCeiling(policy, e.target_endpoint, realized.plan);
+      requireChildShipPlan(ledger, e.task_id, realized.plan, { session });
     }
   } else {
     const exact = exactRunbook(ledger, e);
     validateActionCeiling(policy, e.target_endpoint, exact.plan);
+    requireChildShipPlan(ledger, e.task_id, exact.plan, { session });
     binding = exact.binding;
   }
   const snap = taskSnapshot(ledger, e.task_id);
@@ -371,7 +401,7 @@ export function humanFastTrack(ledger: Ledger, id: string, session: string, appr
     if (!session.trim()) throw new Error("Missing root session");
     if (!approve) return revoke(ledger, e, "Human revocation", session);
     if (e.status !== "PENDING") throw new Error("Envelope is " + e.status);
-    validateScope(ledger, e);
+    validateScope(ledger, e, session);
     const rb =
       preparedScope(ledger, e).anchor.mode === "frozen-scope-v1" ? undefined : exactRunbook(ledger, e).rb;
     if (
@@ -479,6 +509,7 @@ export function prepareFastTrack(
       if (!plan?.actions.length || plan.endpoint !== endpoint)
         throw new Error("Runbook must bind the requested endpoint");
       validateActionCeiling(policy, target_endpoint, plan);
+      requireChildShipPlan(ledger, id, plan);
       binding = { runbook_id: rb.runbook_id, actions_hash: rb.actions_hash, endpoint };
     } else {
       ceiling(policy, target_endpoint);

@@ -121,6 +121,8 @@ export function pinnedTreeFiles(dir: string, revision: string, paths: string[]) 
 
 type Hashes = Record<string, string>;
 type ScanOptions = {
+  /** Restrict capture to new mounts when extending an existing parent's locked globs. */
+  newMounts?: ReadonlySet<string>;
   frozen?: Hashes;
   frozenModes?: Hashes;
   frozenBlobs?: Hashes;
@@ -162,6 +164,7 @@ export function scanLockedTests(
   const drift = new Set<string>();
   if (globs.length)
     for (const attachment of ledger.getTaskRepos(task)) {
+      if (options.newMounts && !options.newMounts.has(attachment.repo)) continue;
       const prefix = attachment.repo + "/";
       const { dir, missingWorktree } = resolveTaskCheckout(ledger.workbenchRoot, attachment, true);
       const disk = new Set<string>();
