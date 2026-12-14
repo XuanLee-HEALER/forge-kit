@@ -12,6 +12,7 @@ import {
   openPalette,
   palette,
   paletteInput,
+  quiet,
   shown,
   shownText,
   taskApi,
@@ -277,4 +278,31 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
       );
     }, 30_000);
   }
+}
+
+for (const width of [640, 930]) {
+  test(`top bar keeps workbench navigation clickable at ${width}px`, async () => {
+    await withPage(
+      async (page, fixture, traffic) => {
+        await page.goto(fixture.origin + taskPath);
+        await quiet(page, traffic);
+        const bar = page.getByRole("banner");
+        const picker = bar.getByRole("combobox", { name: "工作台", ...exact });
+        const overview = bar.getByRole("link", { name: "总览", ...exact });
+        const cost = bar.getByRole("link", { name: "成本与返工", ...exact });
+        const docs = bar.getByRole("link", { name: "文档", ...exact });
+        const [[banner], [select], links] = await Promise.all([
+          boxes(bar),
+          boxes(picker),
+          boxes(overview.or(cost).or(docs)),
+        ]);
+        expect(links).toHaveLength(3);
+        assertNonOverlapping(banner, select, links);
+        await docs.click({ trial: true });
+        await overview.click();
+        await page.waitForURL(fixture.origin + "/w/alpha");
+      },
+      { viewport: { width, height: 850 } },
+    );
+  }, 30_000);
 }
