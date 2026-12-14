@@ -140,6 +140,7 @@ export interface RecordEvidenceParams {
   tool_use_id?: string | null;
 }
 
+/** Record evidence and apply its version updates only for a newly inserted receipt. */
 export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidenceParams): EventRecord {
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
@@ -207,53 +208,55 @@ export function recordEvidence(ledger: ReleaseLedger, params: RecordEvidencePara
       typeof params.meta.role === "string"
         ? { ...params.meta, role: normalizeReviewRole(params.meta.role) }
         : params.meta;
-    const ev = appendEventInTx(ledger.db, {
-      task_id: params.task_id,
-      event_type,
-      actor: params.actor ?? "agent",
-      session_id: params.session_id,
-      tool_use_id: params.tool_use_id,
-      repo: params.repo ?? null,
-      branch: params.branch ?? null,
-      sha: params.sha ?? null,
-      payload: {
-        kind: params.kind,
-        status: params.status,
-        source: params.source ?? "manual",
-        summary: params.summary,
-        ...(releaseId && { release_id: releaseId }),
-        ...(normalizedMeta ? { meta: normalizedMeta } : {}),
+    return appendEventInTx(
+      ledger.db,
+      {
+        task_id: params.task_id,
+        event_type,
+        actor: params.actor ?? "agent",
+        session_id: params.session_id,
+        tool_use_id: params.tool_use_id,
+        repo: params.repo ?? null,
+        branch: params.branch ?? null,
+        sha: params.sha ?? null,
+        payload: {
+          kind: params.kind,
+          status: params.status,
+          source: params.source ?? "manual",
+          summary: params.summary,
+          ...(releaseId && { release_id: releaseId }),
+          ...(normalizedMeta ? { meta: normalizedMeta } : {}),
+        },
       },
-    });
+      () => {
+        if (params.repo && params.branch && params.sha && params.kind === "commit") {
+          ledger.db
+            .query(
+              "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
+            )
+            .run(params.sha, params.task_id, params.repo, params.branch);
+        }
 
-    if (params.repo && params.branch && params.sha && params.kind === "commit") {
-      ledger.db
-        .query(
-          "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
-        )
-        .run(params.sha, params.task_id, params.repo, params.branch);
-    }
-
-    if (
-      (params.source === "tool" || params.source === "hook") &&
-      params.repo &&
-      params.sha &&
-      (params.kind === "test" || params.kind === "build" || params.kind === "lint") &&
-      params.status === "pass"
-    ) {
-      let verifiedMap: Record<string, string> = {};
-      try {
-        verifiedMap = JSON.parse(task.last_verified_sha || "{}");
-      } catch {
-        verifiedMap = {};
-      }
-      verifiedMap[params.repo] = params.sha;
-      ledger.db
-        .query("UPDATE tasks SET last_verified_sha = ? WHERE task_id = ?")
-        .run(JSON.stringify(verifiedMap), params.task_id);
-    }
-
-    return ev;
+        if (
+          (params.source === "tool" || params.source === "hook") &&
+          params.repo &&
+          params.sha &&
+          (params.kind === "test" || params.kind === "build" || params.kind === "lint") &&
+          params.status === "pass"
+        ) {
+          let verifiedMap: Record<string, string> = {};
+          try {
+            verifiedMap = JSON.parse(task.last_verified_sha || "{}");
+          } catch {
+            verifiedMap = {};
+          }
+          verifiedMap[params.repo] = params.sha;
+          ledger.db
+            .query("UPDATE tasks SET last_verified_sha = ? WHERE task_id = ?")
+            .run(JSON.stringify(verifiedMap), params.task_id);
+        }
+      },
+    );
   });
 }
 

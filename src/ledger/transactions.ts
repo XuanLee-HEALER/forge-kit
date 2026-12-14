@@ -10,6 +10,7 @@ export function bindMemoryPublisher(db: Database, publish: (changes: MemoryChang
   memoryPublishers.set(db, publish);
 }
 
+/** Append an event and apply its dependent writes only when the receipt is new. */
 export function appendEventInTx(
   db: Database,
   params: {
@@ -24,6 +25,7 @@ export function appendEventInTx(
     payload: Record<string, unknown>;
     ts?: string;
   },
+  onInsert?: () => void,
 ): EventRecord {
   // Idempotency by (task_id, tool_use_id) so retried PostToolUse deliveries never double-write.
   if (params.tool_use_id) {
@@ -90,6 +92,7 @@ export function appendEventInTx(
     ts,
     params.task_id,
   );
+  onInsert?.();
   const pending = pendingMemory.get(db);
   if (pending) {
     const change = memoryChange(params);

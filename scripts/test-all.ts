@@ -147,11 +147,11 @@ try {
     path = temporary + ":" + path;
   }
   const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
-  let upgradeCache: string | undefined;
+  let testCache: string | undefined;
   // The optional fixture supplies offline dependencies for installs under an isolated HOME.
   // Its PAX tar contains the sorted union of Bun cache packages installed from current and
   // historical locks, with sorted entries, zero timestamps and owners, and normalized modes.
-  if (fixtureCache !== undefined && jobs.some(({ file }) => file.startsWith("tests/upgrade/"))) {
+  if (fixtureCache !== undefined) {
     if (!lstatSync(fixtureCache).isFile())
       throw new Error("FORGE_FIXTURE_BUN_CACHE must point to a regular file");
     const archive = join(temporary, "deps.tar");
@@ -162,9 +162,9 @@ try {
     if (hash.digest("hex") !== "7dd084fd7f4130c7c69bf37a9eed31ee90c927d4a4b2a3e3f237e14fe4fe155d")
       throw new Error("FORGE_FIXTURE_BUN_CACHE SHA-256 mismatch");
     if (!interruption) {
-      upgradeCache = join(temporary, "bun-cache");
-      mkdirSync(upgradeCache);
-      const [code, , stderr] = await run(["tar", "-xf", archive, "-C", upgradeCache]);
+      testCache = join(temporary, "bun-cache");
+      mkdirSync(testCache);
+      const [code, , stderr] = await run(["tar", "-xf", archive, "-C", testCache]);
       if (!interruption && code !== 0) throw new Error("Cannot extract FORGE_FIXTURE_BUN_CACHE: " + stderr);
     }
   }
@@ -182,7 +182,8 @@ try {
       if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
       const [code, out, err] = await run([process.execPath, "test", "./" + file], {
         ...process.env,
-        ...(upgradeCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: upgradeCache } : {}),
+        ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
+        ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
         PATH: path,
         FORCE_COLOR: "0",
         FORGE_DELIVERY_SHARD: String(shard),

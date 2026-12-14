@@ -18,17 +18,39 @@ Example  forge ledger cost --task feature --days 30 --json
 The task's own estimated_cost and estimated_cost_usd are equal USD estimates.
 A top-level ledger task or a task with children also has rollup.parent,
 rollup.children and rollup.total. Children are ordered by creation time and ID.
-Their absorbed, discarded and pending repo lists and pending_close flag explain
-disposition. All in-window children count toward cost regardless of disposition.
+Each child's absorption_status contains the absorbed, discarded and pending repo
+lists and pending_close, which means a child with no repos needs disposition.
+All in-window children count toward cost regardless of disposition.
 The total counts shared identifiable usage once. covered_child_count counts
 validated in-window archives, while child_count counts all direct children.
 Amounts are USD numbers. Usage is measured in tokens and cache_hit_rate is a
 fraction. Unknown values are null in JSON and shown as a dash in text.
 
-Archive status is complete, partial, no_rollout, live (active without archive),
-missing, damaged, or excluded by the date window. Partial data can contribute
-usage and rework counts. billing_usage_incomplete means a complete amount is
-unavailable. Unavailable prices can also leave an amount null with known usage.
+Archive status is complete, partial, no_rollout (no rollout found), live (OPEN
+or HANDED_OFF without an archive), missing, damaged (invalid or unreadable),
+or excluded by the date window. Partial data can contribute usage and rework
+counts. With incomplete billing usage, the full estimate is null.
+Unavailable prices can also leave an amount null with known usage.
+
+If overlapping usage has ambiguous identities or conflicting measurements,
+rollup.total returns null for usage, estimated_cost_usd and by_role, by_stage
+and by_model. billing_usage_incomplete is true. If only attribution conflicts,
+the affected by_role or by_stage is null and measured usage remains available.
+Workspace totals apply the same rules to usage, estimated_cost and the role and
+stage buckets and shares. Self rows use each task's archive. Check rollup.warnings
+for affected task IDs, rollup.children[].warnings for individual archives, and
+top-level warnings for the workspace or self report.
+Recover missing or disputed data by validating the original rollout and
+rebuilding the affected archives with forge ledger archive <task_id> when
+trusted source data is available. For missing prices, update local model pricing.
+Rerun the report and check the affected values and their warnings.
+
+Example  forge ledger cost --task feature --json
+JSON excerpt for conflicting measurements
+  {"rollup":{"total":{"usage":null,"estimated_cost_usd":null,
+    "by_role":null,"by_stage":null,"by_model":null,"billing_usage_incomplete":true},
+    "warnings":["Overlapping usage has conflicting measurements. Exact aggregate usage is unavailable. Affected tasks: child, feature."]}}
+
 An archive-only task or a leaf child has a self report. A top-level task without
 children has an empty children array. The command exits 0 with coverage and
 warnings even when archives are missing. Exit 1 means invalid options or failure
@@ -41,21 +63,42 @@ The default output is Markdown rebuilt from the committed ledger and readable,
 digest-matched frozen SSOT. A missing or changed SSOT is reported in spec.
 By default this command leaves the memory file untouched.
 
-With --json, stdout contains one object with task identity and status, parent_task_id,
-parent_title, children, pending_absorb, spec, decisions, blockers, repos, markdown
-and memory_path. Children are ordered by creation time and ID. Only CLOSED
-children with unresolved scope appear in pending_absorb. A true
-pending_without_repos means a task-level disposition is still required.
-Arrays are empty when there are no entries. Absent values are null.
+With --json, stdout contains one object. Arrays are empty when there are no
+entries. Absent values are null.
 
-Repos are ordered by name and branch. Evidence is fresh when its binding can be
-confirmed, stale when the binding or evidence is insufficient, and missing when
-no receipt was found. Status reports the recorded result, including failures.
-Each receipt identifies its ledger event seq and registered SHA when available.
-Verification includes the recorded depth (targeted or full) and stage results.
-Decisions and blockers identify their events and include a key or ID and summary.
-Use forge ledger readiness for the delivery decision. The Markdown view can
-omit details and is capped at 4096 UTF-8 bytes. JSON retains all repos and children.
+  task has task_id, title, status, endpoint and verification_depth (targeted or full).
+  Task and child status is OPEN, HANDED_OFF, CLOSED or CANCELLED.
+  parent_task_id and parent_title are null for a top-level task.
+  children[] and pending_absorb[] each use task_id, title, status and the repo
+  lists absorbed (accepted), discarded (declined) and pending (unresolved).
+  Only CLOSED children with unresolved scope appear in pending_absorb.
+  pending_without_repos is true when a child without repositories still needs
+  task-level disposition. Children are ordered by creation time and ID.
+  spec has state (NONE, FROZEN or AMENDED), freeze_seq, amend_seq, spec_dir,
+  reason, title and invariants. The seq fields identify ledger events. Title
+  and invariants come from the matched SSOT. reason explains unavailable text,
+  for example not_frozen, no_ssot or drift.
+  decisions[] lists active locked decisions with seq, key and summary.
+  blockers[] lists OPEN blockers with seq, blocker_id and summary.
+  repos[] is ordered by name and branch. Each row has repo, branch, base_sha,
+  head_sha, reviews[], verification, fat, deployment and inherited.
+
+Each repos[] receipt has kind, seq (ledger event), sha (recorded commit),
+status, source, freshness, summary and reason. reviews[] adds role and base_sha
+and carries the latest receipt for each recorded role. verification adds depth
+(targeted, full or null) and stages[] with stage, exit_code and status
+(pass, fail or unknown). fat and deployment hold the latest receipts in their
+respective categories. inherited.review and inherited.verification are null
+or contain seq, sha and reason for inherited evidence.
+
+Freshness is fresh for a confirmed binding, stale when the binding or evidence
+is insufficient, and missing when there is no receipt. Status is the recorded
+result (pass, fail, fallback, info, blocked or incomplete), or null when missing.
+Source is tool, hook, manual or subagent when available. Read status together
+with freshness and reason. A fresh receipt can record a failure.
+Use forge ledger readiness <task_id> for the delivery decision. The Markdown view can
+omit details and is capped at 4096 UTF-8 bytes, including the JSON markdown field.
+JSON retains all repos and children.
 
 With --refresh, also atomically replace the workbench-relative memory_path,
 .workbench/runs/<task_id>/memory.md, with exactly the rendered Markdown.
@@ -65,7 +108,15 @@ writes a diagnostic to stderr and exits 1. For a failed refresh, check the runs
 path and retry. The previously published file is preserved.
 
   forge ledger memory task-example
-  forge ledger memory task-example --json --refresh`,
+  forge ledger memory task-example --json --refresh
+
+JSON excerpt for a closed child awaiting absorption and a repo with no FAT receipt
+  {"pending_absorb":[{"task_id":"child","title":"Follow-up","status":"CLOSED",
+    "absorbed":[],"discarded":[],"pending":["app"],"pending_without_repos":false}],
+    "repos":[{"repo":"app","branch":"topic","reviews":[],"fat":{"kind":"fat",
+      "seq":null,"sha":null,"status":null,"source":null,"freshness":"missing",
+      "summary":null,"reason":null}}],
+    "memory_path":".workbench/runs/task-example/memory.md"}`,
   pushSync: `Push with Git first. This command reads origin and records evidence in the local ledger.
 Select one attached repository and branch on an OPEN task. Use --branch when the
 repository has multiple attached branches on that task.

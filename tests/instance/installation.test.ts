@@ -45,6 +45,7 @@ test("T04/T05/T12 clean installation discovers exactly the core catalog under Bu
     "ready",
     "review",
     "ship",
+    "subtask",
     "triage",
     "verify",
   ];

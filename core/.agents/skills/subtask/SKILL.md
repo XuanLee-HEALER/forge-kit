@@ -7,7 +7,7 @@ description: 为活跃顶层任务追加工作时，按编号选父任务，在�
 
 1. 先用 `$ready` 核对工作台，再运行 `forge ledger list --json`，保留 `parent_task_id` 为 `null` 且状态为 `OPEN` 或 `HANDED_OFF` 的全部任务。逐项用 `forge ledger memory <parent-id> --json` 补查，连续编号展示任务 ID、标题、挂载仓、逐仓最新 FAT 和评审状态、子任务总数与 `pending_absorb` 待处置数。保留本轮编号和 ID 的对应关系。无候选时提示使用 `$feature` 或 `$bugfix`，结束本次流程。
 2. 等操作者选择编号，再按原编号对应的 ID 重查任务状态及父子关系。编号无效或父任务已失去资格时重新列出候选。执行 `forge ledger memory <parent-id>`，展示父任务简报，再等待操作者提供增量要求与范围。收到这两次输入后才建分支并开子账。
-3. 用 `$grill` 对齐范围，按 `$feature` 的准入条件选择规格深度。只为受影响仓从获准的父任务分支当前提交或新仓合法基线建立独立短分支。已有仓的基线遵循父任务基线校验。子任务分支须有别于父分支、main 和默认分支。用 `forge ledger open <child-id> --parent <parent-id> --title "<title>" --endpoint <local|push|fat>` 开独立子账，逐仓用 `forge ledger attach <child-id> --repo <repo> --branch <branch>` 挂载，包括范围内父任务未挂载的新仓。遵守实例支持、会话归属和动作授权。禁止再嵌套、合入主干或生产发布。
+3. 用 `$grill` 对齐范围，按 `$feature` 的准入条件选择规格深度。轻量模式用 `--depth targeted` 和 `scope.md`。完整模式用 `--depth full` 和 `ssot.md`、`tech-spec.md`、`test-spec.md`。只为受影响仓从获准的父任务分支当前提交或新仓合法基线建立独立短分支。已有仓的基线遵循父任务基线校验。子任务分支须有别于父分支、main 和默认分支。用 `forge ledger open <child-id> --parent <parent-id> --title "<title>" --endpoint <local|push|fat> --depth <targeted|full>` 开独立子账，逐仓用 `forge ledger attach <child-id> --repo <repo> --branch <branch>` 挂载，包括范围内父任务未挂载的新仓。遵守实例支持、会话归属和动作授权。禁止再嵌套、合入主干或生产发布。
 4. 按冻结规格独立实施和测试，执行独立 `$review` 与 `forge verify --task <child-id> --repo <repo> --isolated`。可在获准的 FAT 环境做人验。满足子账终点与关账条件后独立执行 `forge ledger close <child-id>`。
 
 关账后输出实际父子 ID 和逐仓接入说明。已有仓先合入父分支，冲突解决提交单独增量评审。新仓由父会话直接接收子分支。给出替换为实际 ID 的 `forge ledger absorb <parent-id> --child <child-id>` 及 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，由父会话按 `$ship` 指引处置。

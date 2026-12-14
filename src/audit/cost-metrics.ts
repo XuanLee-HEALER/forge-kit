@@ -1,6 +1,6 @@
 import type { ModelsConfig } from "../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
-import { readAuditSummary } from "./files";
+import { readAuditSummaryValue } from "./files";
 import { roles, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
@@ -8,9 +8,9 @@ export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
 /** Preserve the distinction between an absent archive and a rejected or unreadable archive. */
 export function readCostSummary(root: string, taskId: string): ArchiveRead {
   try {
-    const value = readAuditSummary(root, taskId);
+    const value = readAuditSummaryValue(root, taskId);
     return {
-      summary: value === null || value === undefined ? undefined : validateSummary(value, taskId),
+      summary: value === undefined ? undefined : validateSummary(value, taskId),
       damaged: false,
     };
   } catch {

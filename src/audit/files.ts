@@ -196,11 +196,12 @@ export function readAuditDatabase(root: string): Database | null {
   return new Database(path, { readonly: true });
 }
 
-export function readAuditSummary(root: string, task: string): unknown {
+/** Read a summary, returning undefined for an absent archive and throwing on read failure. */
+export function readAuditSummaryValue(root: string, task: string): unknown {
   requireAuditTask(task);
   try {
     const dir = auditRoot(root, false, true);
-    if (!dir) return null;
+    if (!dir) return undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const visible = readBatchSummary(dir, task);
@@ -223,15 +224,20 @@ export function readAuditSummary(root: string, task: string): unknown {
         }
         const retried = readBatchSummary(dir, task);
         if (retried !== null) return JSON.parse(retried);
-        if (attempt === 2) return null;
+        if (attempt === 2) return undefined;
       } catch (error) {
         if (attempt === 2) throw error;
       }
     }
-    return null;
+    return undefined;
   } catch {
     throw new Error("Audit summary is unsafe, unreadable, or corrupt");
   }
+}
+
+/** Read a summary with the historical null return for absent archives. */
+export function readAuditSummary(root: string, task: string): unknown {
+  return readAuditSummaryValue(root, task) ?? null;
 }
 
 export function listAuditTasks(root: string): string[] {

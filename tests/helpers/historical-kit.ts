@@ -158,8 +158,11 @@ export function historicalKit(s: Sandbox, version: HistoricalVersion) {
       expect(digest(path)).toBe(sha);
     }
   } else {
-    s.env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR || defaultInstallCache;
-    s.ok(["bun", "install", "--offline", "--frozen-lockfile"], old);
+    const fixtureCache = process.env.FORGE_TEST_HISTORICAL_BUN_CACHE;
+    const install = ["bun", "install", "--offline", "--frozen-lockfile"];
+    if (fixtureCache) install.push("--cache-dir", fixtureCache);
+    else s.env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR || defaultInstallCache;
+    s.ok(install, old);
     s.ok(["bun", "run", "build"], old);
   }
   // Keep the matching historical ledger writer for fixture data. bin/forge runs the bundle.
