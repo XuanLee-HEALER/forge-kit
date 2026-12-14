@@ -94,7 +94,7 @@ UI 到账本是只读查询，验证到账本既读取执行快照，也会提�
 图将账本的交付归档入口与账本证据分成两个节点，便于定位审计协作的两端。
 
 ```mermaid
-flowchart LR
+flowchart TD
     Entry["Bun CLI 入口"] --> Commands["Commander 命令注册"]
     Commands --> LedgerCli["账本 CLI"]
     Commands --> Verify["验证执行"]
@@ -130,7 +130,7 @@ flowchart LR
 | 5 | `ui/` | `ship/`、`guard/`、`apply/`、`ledger/cli/`、`ledger/delivery/` | 观测服务直接调用交付、守卫、扫描或账本命令实现 |
 
 第 3 条的来源范围允许 `cli/` 接入 UI 管理动作，允许 `workbench/` 安装流程调用自动注册。
-第 5 条允许 `ui/projections/` 使用账本门面和只读查询。
+第 5 条允许 `src/ui/projections/` 使用账本门面和只读查询。
 这些调用点仍会经过文件级环检查。
 
 ### 检查器的实际覆盖
@@ -171,6 +171,6 @@ HTTP 服务以 Bun 为目标，页面以浏览器为目标，并使用独立的 
 
 浏览器端位于仓库根的 `ui/`。界面用 TypeScript、Preact 10 和 `preact/hooks`，
 通过浏览器端客户端消费 JSON 快照和 SSE 通知。
-样式由 Tailwind CSS 4 的 CLI 编译，daisyUI 5 提供选用的组件样式，
+样式由 Tailwind CSS 4 的 CLI 编译，DaisyUI 5 提供选用的组件样式，
 图标使用 `lucide-preact`，Markdown 和 GFM 由 `mdast` 与 `micromark` 相关库解析。
 维护页面时从 `ui/src/main.tsx` 和 `ui/API.md` 跟踪入口与契约，服务侧从 `src/ui/http/` 查起。

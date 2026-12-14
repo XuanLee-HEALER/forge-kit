@@ -16,7 +16,7 @@ HTTP 端只接受 GET，页面没有写账、批准、重跑、修改文件或�
 Git 变更页走本地只读命令，按任务挂载定位仓和检出，浏览时不会更新分支或联络远端。
 
 ```mermaid
-flowchart LR
+flowchart TD
     CLI["CLI 工作台命令"] -->|登记| Registry["本机实例注册表"]
     CLI -->|按任务流程写入| Ledger["实例账本"]
     Registry -->|解析实例| HTTP["回环 HTTP 服务"]
@@ -62,7 +62,7 @@ LaunchAgent 用固定作业管理本机后台进程，浏览器通常访问 `htt
 `forge ui status` 检查 LaunchAgent 与运行进程，成功探测时还会报告实例数、连接数和内存用量。
 卸载 LaunchAgent 会保留登记。
 
-默认端口被占用时，前台服务直接报告错误。
+默认端口 `4318` 被占用时，前台服务直接报告错误。
 本机可用新端口运行指定实例的预览。
 
 ```sh

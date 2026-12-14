@@ -46,7 +46,7 @@ flowchart TD
 工作目录候选、读写重定向和可辨认的标准输入来源。
 
 ```mermaid
-flowchart LR
+flowchart TD
     Shell["Shell 文本"] --> AST["Bash AST"]
     AST --> Shape["命令与重定向结构"]
     Shape --> Calls["Guard 的调用视图"]

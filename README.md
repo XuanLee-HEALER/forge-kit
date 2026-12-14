@@ -63,14 +63,19 @@ forge instance list --json
 
 ## 设计与架构档案
 
-从[导读](docs/src/README.md)进入，或按问题选择章节。当前已完成第一篇。
+初次接手可从[导读](docs/src/README.md)了解术语和阅读路线，也可在[全书目录](docs/src/SUMMARY.md)查找具体章节。
 
-| 想了解什么 | 阅读入口 |
-| --- | --- |
-| 规则、配置和证据由谁维护 | [三层架构](docs/src/01-architecture/three-layers.md) |
-| 新模块可以依赖谁 | [四域拓扑与依赖红线](docs/src/01-architecture/module-boundaries.md) |
-| 哪些取舍影响今天的实现 | [九项设计决策](docs/src/01-architecture/design-decisions.md) |
-| 核心引擎、观测与运维章节规划 | [全书目录](docs/src/SUMMARY.md) |
+| 篇章 | 想了解什么 | 阅读入口 |
+| --- | --- | --- |
+| 一、全局架构与 ADR | 规则、配置与证据由谁维护？模块之间能怎样依赖？ | [三层架构](docs/src/01-architecture/three-layers.md) · [四域与依赖红线](docs/src/01-architecture/module-boundaries.md) · [设计决策](docs/src/01-architecture/design-decisions.md) |
+| 二、核心引擎（L2） | 如何判断当前提交的证据是否足以交付？ | [任务账本](docs/src/02-engine/ledger-and-evidence.md) · [评审覆盖](docs/src/02-engine/review-model.md) · [隔离验证](docs/src/02-engine/verify-and-fixtures.md) · [交付审批](docs/src/02-engine/delivery-and-ship.md) |
+| 三、工作台与 Observatory | 实例如何同步配置、测绘仓库并刷新只读视图？ | [实例与同步](docs/src/03-workbench/instance-and-sync.md) · [活地图](docs/src/03-workbench/living-map.md) · [Observatory](docs/src/03-workbench/observatory.md) |
+| 四、自举运维与 CLI 排障 | 如何构建和测试套件，定位命令失败的原因？ | [开发与测试](docs/src/04-operations/development-and-testing.md) · [CLI 排障](docs/src/04-operations/cli-and-troubleshooting.md) |
+
+若需追查一次操作的来龙去脉，可从[Guard 与 Hook](docs/src/02-engine/guard-and-hooks.md)了解拦截和采集边界，
+再到[审计归档与成本归因](docs/src/02-engine/audit-and-cost.md)核对记录。
+
+### 本地预览
 
 将 `mdbook` 和 `mdbook-mermaid` 加入 PATH，在 forge-kit 根目录运行以下命令预览。
 Mermaid 脚本随书提供，浏览器可离线绘图。

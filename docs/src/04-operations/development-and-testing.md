@@ -32,7 +32,7 @@ bun run build
 | `.workbench/bin/forge` | 工作台包装器，执行同目录下安装的 `cli.js` |
 
 ```mermaid
-flowchart LR
+flowchart TD
     Shell["套件 bin/forge"] -->|源码检出| Source["CLI 源码入口"]
     Shell -->|已打包发行| Cli["dist/cli.js"]
     Source -->|完整构建| Cli

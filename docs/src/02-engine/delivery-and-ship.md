@@ -156,7 +156,7 @@ Guard 对这类标签检查 runbook 的摘要、会话、时效和目标。读�
 ## 快轨保留逐步执行的现场
 
 ```mermaid
-flowchart LR
+flowchart TD
     Pending["登记快轨 PENDING"] --> Active["主会话整句批准 ACTIVE"]
     Active --> Check["复查范围、版本、时效和 CI"]
     Check --> Claim["记录当前动作已认领"]

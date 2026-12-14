@@ -91,7 +91,7 @@ Git 侧则选定本地 HEAD，读取本地可见历史。两者在输出里各�
 
 领域卡写在 `.workbench/domains/<repo-slug>/<domain>.md`，每张也控制在 120 行内。
 正文写核心实体与状态机、外部入口、持久化及下游、历史债务或补丁区。
-以并列服务仓的订单域为例，frontmatter 的形状如下。保存时把占位符替换为已核实的完整 Git OID。
+以并列服务仓的订单域为例，frontmatter 的形状如下。保存时在 `last_verified_sha` 中填写已核实的完整 Git OID。
 
 ```yaml
 ---

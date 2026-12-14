@@ -45,7 +45,7 @@ flowchart TD
 以 `session_meta` 的会话标识分组，兼容早期标识、别名和派发元数据字段。
 
 ```mermaid
-flowchart LR
+flowchart TD
     Evidence["账本事件和回执"] --> Anchors["任务会话锚点"]
     JSONL["当前与历史 rollout 文件"] --> Index["按会话标识归组"]
     Index --> Graph["解析父线程与唯一别名"]
