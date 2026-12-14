@@ -16,8 +16,8 @@ import { stringify } from "yaml";
 import { executorFixture } from "../helpers/executor";
 import { verificationEntry, verificationModes } from "../helpers/verification-cli";
 import { redactArguments, redactSecrets } from "../../src/shared/redact";
-import { verificationSupervisorSource } from "../../src/verify/embedded-scripts";
-import { VerificationLog, verificationLogDirectory } from "../../src/verify/verification-log";
+import { verificationSupervisorSource } from "../../src/verify/execution/embedded-scripts";
+import { VerificationLog, verificationLogDirectory } from "../../src/verify/execution/verification-log";
 
 const f = executorFixture("0.5");
 const entry = verificationEntry();
@@ -211,7 +211,7 @@ for (const mode of verificationModes) {
 
 test("rotation preserves a live writer and expires its abandoned log after a crash", async () => {
   const dir = verificationLogDirectory(f.root, 1);
-  const module = join(import.meta.dir, "../../src/verify/verification-log.ts");
+  const module = join(import.meta.dir, "../../src/verify/execution/verification-log.ts");
   const child = Bun.spawn(
     [
       process.execPath,

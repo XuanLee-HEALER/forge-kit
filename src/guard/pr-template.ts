@@ -1,16 +1,16 @@
 import { lstatSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { locateRepo } from "../git/git";
+import { locateRepo } from "../workbench/locate-repo";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import {
   extractGhPrSubcommand,
   type GhPrParseIssue,
   parseGhPrArgs,
   parseGhRepoSpec,
-  qualifyGhRepoSpec,
-  repoOrigin,
 } from "../shared/gh-remote";
-import { resolveGitDirFlags } from "../shared/git-cmd";
+import { qualifyGhRepoSpec } from "../workbench/gh-host";
+import { repoOrigin } from "../git/remote";
+import { resolveGitDirFlags } from "../git/git-cmd";
 import type { ShellInvocation } from "../shared/shell-ast";
 import { readInstanceConfig } from "../workbench/instance-config";
 import { resolvePrTemplate } from "../workbench/instance-pr-template";

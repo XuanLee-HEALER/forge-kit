@@ -9,11 +9,11 @@ import {
   verificationDirectory,
   type VerificationEnvironment,
 } from "./instance";
-import { pinnedTreeFiles } from "../ledger/locked-tests";
+import { pinnedTreeFiles } from "../ledger/spec/locked-tests";
 import { parseYamlFile } from "./config";
 import { interpreterScript } from "../shared/action-program";
 import { isPathWithin } from "../shared/fs-safe";
-import { failureParserPolicy } from "../verify/failure-parser-policy";
+import { failureParserPolicy } from "../verify/failure-parser/failure-parser-policy";
 
 export function installedInstance(root: string) {
   if (!existsSync(join(root, ".workbench/kit-lock.json"))) {

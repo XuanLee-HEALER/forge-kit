@@ -1,14 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { canonicalRepoPath } from "../workbench/config";
-import { evidenceHeadAdvance, type EvidenceWriter } from "./head-progress";
+import { evidenceHeadAdvance, type EvidenceWriter } from "./readiness/head-progress";
 import {
   actionMatchesItem,
   currentHandoff,
   productionActions,
   type ReleaseLedger,
-} from "./release-inspection";
+} from "./delivery/release-inspection";
 import { appendEventInTx, withImmediateTx } from "./transactions";
-import { isTechStackDecisionKey } from "./tech-stack";
+import { isTechStackDecisionKey } from "./spec/tech-stack";
 import {
   isRolloutEndpoint,
   normalizeReviewRole,

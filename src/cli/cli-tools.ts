@@ -126,7 +126,7 @@ function registerGitCommands(program: Command) {
     .option("--all-discovered", "Include unregistered repositories")
     .action(async (options: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean }) => {
       const root = await currentWorkbench();
-      const { showGitStatus } = await import("../git/wb-git");
+      const { showGitStatus } = await import("../workbench/wb-git");
       showGitStatus(root, options);
     });
   const sweep = git
@@ -146,7 +146,7 @@ function registerGitCommands(program: Command) {
         allDiscovered?: boolean;
       }) => {
         const root = await currentWorkbench();
-        const { sweepMergedBranches } = await import("../git/wb-git");
+        const { sweepMergedBranches } = await import("../workbench/wb-git");
         sweepMergedBranches(root, {
           apply: Boolean(options.apply),
           repo: options.repo,

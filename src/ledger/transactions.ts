@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { memoryChange, type MemoryChange } from "./memory-events";
+import { memoryChange, type MemoryChange } from "./memory/memory-events";
 import { canonicalJson, computeEntryHash, nowIso, type EventRecord } from "./types";
 
 const memoryPublishers = new WeakMap<Database, (changes: MemoryChange[]) => void>();

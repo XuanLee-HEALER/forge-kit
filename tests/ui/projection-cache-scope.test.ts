@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { dirname } from "node:path";
 import { renameSync, rmSync } from "node:fs";
-import { ProjectionCache } from "../../src/ui/projection-cache";
+import { ProjectionCache } from "../../src/ui/projections/projection-cache";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, openTask, writeFixtureFile } from "./http-fixture";

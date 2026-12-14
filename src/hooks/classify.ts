@@ -1,8 +1,9 @@
-import { verifiedPr } from "../ledger/pr";
+import { verifiedPr } from "../ledger/delivery/pr";
 import { recordEvidence } from "../ledger/evidence";
 import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot, loadWorkbenchConfig } from "../workbench/config";
-import { getHeadAndParents, locateRepo, runGit, withinProcessDeadline } from "../git/git";
+import { getHeadAndParents, runGit, withinProcessDeadline } from "../git/git";
+import { locateRepo } from "../workbench/locate-repo";
 import {
   emitPostCompactMessage,
   emitSessionStartContext,
@@ -25,9 +26,9 @@ import {
   parseGhPrCreateArgs,
   parseGhRepoSpec,
   parseGitRemoteRepo,
-  qualifyGhRepoSpec,
 } from "../shared/gh-remote";
-import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+import { qualifyGhRepoSpec } from "../workbench/gh-host";
+import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import type { ShellWord } from "../shared/shell-words";
 import { evidenceShellCalls, resolveCdTarget, splitLeadingEnv, unwrapShellPrefix } from "../shared/shell";
 

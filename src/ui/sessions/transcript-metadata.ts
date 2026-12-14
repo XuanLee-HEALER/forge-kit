@@ -1,5 +1,5 @@
 import { readSync } from "node:fs";
-import type { RolloutObject } from "../../audit/rollout-record";
+import type { RolloutObject } from "../../audit/rollout/rollout-record";
 import { readBlock, SessionFileChanged, type SessionLine } from "./session-file";
 
 type Frame = {

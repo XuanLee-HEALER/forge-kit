@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { canonicalRepoPath } from "../workbench/config";
-import { getActiveDecisions } from "./decision-queries";
-import { availableHandoffs } from "./release-inspection";
+import { getActiveDecisions } from "./spec/decision-queries";
+import { availableHandoffs } from "./delivery/release-inspection";
 import {
   evidenceSource,
   type EventRecord,
@@ -10,8 +10,6 @@ import {
   type TaskRecord,
   type TaskRepoRecord,
 } from "./types";
-
-export { getActiveDecisions } from "./decision-queries";
 
 export interface TaskReader extends LedgerReader {
   getTaskBlockers(task_id: string): TaskBlockerRecord[];

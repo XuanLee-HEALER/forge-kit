@@ -1,5 +1,5 @@
-import { timestamp } from "../../audit/rollout-record";
-import { notFound, UiError } from "../http-error";
+import { timestamp } from "../../audit/rollout/rollout-record";
+import { notFound, UiError } from "../http/http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
 import {

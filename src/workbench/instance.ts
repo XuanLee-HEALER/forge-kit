@@ -1,10 +1,10 @@
 import { writeSync } from "node:fs";
 import { existsSync } from "../shared/read-observer";
-import { locateRepo } from "../git/git";
+import { locateRepo } from "./locate-repo";
 import { RuntimeConfigError } from "../rt/config";
 import { localPath } from "../shared/local-files";
-import { VerificationLog, verificationLogDirectory } from "../verify/verification-log";
-import { enterVerificationScope } from "../verify/verification-scope";
+import { VerificationLog, verificationLogDirectory } from "../verify/execution/verification-log";
+import { enterVerificationScope } from "../verify/isolation/verification-scope";
 import { deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
 import {
   decodeAction,

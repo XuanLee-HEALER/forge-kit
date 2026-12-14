@@ -1,4 +1,4 @@
-import { executionSnapshot, recheckExecution } from "../ledger/execution";
+import { executionSnapshot, recheckExecution } from "../ledger/delivery/execution";
 import { Ledger } from "../ledger/store";
 import { usesV05 } from "../ledger/types";
 import { findWorkbenchRoot } from "../workbench/config";
@@ -9,14 +9,14 @@ import {
 } from "../workbench/instance";
 import { checkMigration } from "../workbench/managed-assets";
 import { installedInstance, verificationPolicy } from "../workbench/workflow-config";
-import { checkVerificationCheckout, prepareVerificationCheckout } from "./verification-checkout";
-import { snapshotCheckoutGitlinks } from "./verification-gitlinks";
-import { defaultVerificationTimeout, verificationLogDirectory } from "./verification-log";
-import { reuseVerification } from "./verification-receipt-reuse";
-import { VerificationRun, type VerificationKind } from "./verification-run";
-import { VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
-import { enterVerificationScope } from "./verification-scope";
-import { executeVerificationStages } from "./verification-stages";
+import { checkVerificationCheckout, prepareVerificationCheckout } from "./isolation/verification-checkout";
+import { snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
+import { defaultVerificationTimeout, verificationLogDirectory } from "./execution/verification-log";
+import { reuseVerification } from "./receipts/verification-receipt-reuse";
+import { VerificationRun, type VerificationKind } from "./execution/verification-run";
+import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
+import { enterVerificationScope } from "./isolation/verification-scope";
+import { executeVerificationStages } from "./execution/verification-stages";
 
 export interface VerifyOptions {
   task?: string;

@@ -1,0 +1,297 @@
+import { readFrozenPayload } from "../../ledger/spec/spec-state";
+import type { Ledger } from "../../ledger/store";
+import {
+  EXECUTABLE_EVIDENCE,
+  isRolloutEndpoint,
+  type EventRecord,
+  type TaskRecord,
+} from "../../ledger/types";
+import { loadWorkbenchConfig } from "../../workbench/config";
+import { resolveInstanceSettings } from "../../workbench/instance";
+import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
+import { evidenceSummary } from "./evidence-summary";
+import { notFound } from "../http/http-error";
+import type { InstanceSummary } from "../instances";
+import { type Attention, attentionRows } from "./task-attention";
+import { childCounts, taskFamily } from "./task-family";
+import { taskGates } from "./task-gates";
+
+export const milestoneTypes = [
+  "TASK_OPENED",
+  "TASK_REOPENED",
+  "TASK_CLOSED",
+  "TASK_CANCELLED",
+  "TASK_RESUMED",
+  "TASK_RETARGETED",
+  "SPEC_FROZEN",
+  "SPEC_AMENDED",
+  "BLOCKER_OPENED",
+  "BLOCKER_CLOSED",
+  "HANDOFF_RECORDED",
+  "EVIDENCE_CAPTURED",
+  "SHIP_PLAN_BOUND",
+  "FAST_TRACK_PREPARED",
+  "FAST_TRACK_APPROVED",
+  "FAST_TRACK_REVOKED",
+  "BASELINE_WAIVER_APPROVED",
+  "BASELINE_WAIVER_REVOKED",
+  "RISK_WAIVER_APPROVED",
+  "RISK_WAIVER_REVOKED",
+  "REPO_ATTACHED",
+  "REPO_DETACHED",
+  "ENDPOINT_UPDATED",
+] as const;
+
+/** Limit task metadata to fields used in the cockpit and task summary. */
+function taskFields({
+  parent_task_id = null,
+  task_id,
+  title,
+  status,
+  endpoint,
+  verification_depth,
+  open_blockers,
+  created_at,
+  updated_at,
+  closed_at,
+}: TaskRecord) {
+  return {
+    parent_task_id,
+    task_id,
+    title,
+    status,
+    endpoint,
+    verification_depth,
+    open_blockers,
+    created_at,
+    updated_at,
+    closed_at,
+  };
+}
+
+/** Diagnose only the installed configuration and the ledger's current read snapshot. */
+function doctor(ledger: Ledger, instance: InstanceSummary) {
+  const issues: { level: string; check: string; message: string }[] = [];
+  if (!instance.kit_version)
+    issues.push({ level: "warn", check: "kit_lock", message: "Kit version could not be verified." });
+  try {
+    loadWorkbenchConfig(ledger.workbenchRoot);
+    resolveInstanceSettings(ledger.workbenchRoot);
+  } catch {
+    issues.push({
+      level: "error",
+      check: "configuration",
+      message: "Workbench configuration could not be verified. Check it locally and retry.",
+    });
+  }
+  return {
+    status: issues.some((issue) => issue.level === "error")
+      ? "unavailable"
+      : issues.length
+        ? "warning"
+        : "healthy",
+    scope: "Workbench configuration and ledger readability",
+    checked_at: new Date().toISOString(),
+    issues,
+  };
+}
+
+function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boolean): Attention[] {
+  return drifted
+    ? [
+        {
+          kind: "spec_drift",
+          id: `${task.task_id}:${freezeSeq}`,
+          task_id: task.task_id,
+          status: "DRIFTED",
+          title: "Frozen specification or locked tests drifted",
+          ts: task.updated_at,
+        },
+      ]
+    : [];
+}
+
+/** Read the instance cockpit in the enclosing ledger snapshot. */
+export function overview(ledger: Ledger, instance: InstanceSummary) {
+  const rows = ledger.db.query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC, task_id").all();
+  const attention = attentionRows(ledger);
+  const counts = childCounts(ledger, rows);
+  const histories = readEvidenceHistory(ledger);
+  const active_tasks = [];
+  const archived_tasks = [];
+  for (const row of rows) {
+    const fields = { ...taskFields(row), ...counts(row.task_id) };
+    const history = histories.get(row.task_id)?.overall;
+    if (row.status === "CLOSED" || row.status === "CANCELLED") {
+      archived_tasks.push({
+        ...fields,
+        evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
+      });
+      continue;
+    }
+    const { spec, stages, readiness, evidenceChecks } = taskGates(
+      ledger,
+      row,
+      ledger.getTaskRepos(row.task_id),
+    );
+    for (const item of driftAttention(row, spec.freeze_seq, spec.drift_detected)) attention.push(item);
+    active_tasks.push({
+      ...fields,
+      stages,
+      readiness,
+      gap_count: readiness.missing.length,
+      evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history),
+    });
+  }
+  attention.sort(
+    (a, b) =>
+      (b.ts ?? "").localeCompare(a.ts ?? "") || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),
+  );
+  return { instance, doctor: doctor(ledger, instance), attention, active_tasks, archived_tasks };
+}
+
+function payload(raw: string): Record<string, unknown> {
+  try {
+    const data = JSON.parse(raw);
+    return data && typeof data === "object" ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+const string = (value: unknown) => (typeof value === "string" ? value : null);
+const number = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
+
+function evidenceHistory(ledger: Ledger, task: TaskRecord) {
+  const rows = ledger.db
+    .query<EventRecord, [string]>(
+      `SELECT * FROM events WHERE task_id=? AND event_type IN (
+      ${milestoneTypes.map((type) => "'" + type + "'").join(",")}
+    ) ORDER BY seq ASC`,
+    )
+    .all(task.task_id);
+  const verification = [];
+  const delivery = [];
+  const reviewEvents = [];
+  const milestones = [];
+  let freeze: number | null = null;
+  for (const { seq, task_id, ts, event_type, repo, branch, sha, payload_json } of rows) {
+    const data = payload(payload_json);
+    const status = string(data.status);
+    const kind = string(data.kind);
+    const summary = string(data.summary) ?? string(data.reason) ?? string(data.title);
+    if (event_type === "SPEC_FROZEN") freeze = seq;
+    milestones.push({
+      task_id,
+      seq,
+      event_type,
+      kind: event_type === "EVIDENCE_CAPTURED" ? kind : null,
+      status,
+      ts,
+      repo,
+      branch,
+      sha,
+      summary,
+    });
+    if (event_type !== "EVIDENCE_CAPTURED" || !repo || !branch || !sha || !kind || !status) continue;
+    const meta = data.meta && typeof data.meta === "object" ? (data.meta as Record<string, unknown>) : {};
+    const entry = {
+      repo,
+      branch,
+      head_sha: sha,
+      freeze_seq: number(meta.freeze_seq) ?? freeze,
+      stage: kind,
+      status,
+      seq,
+      ts,
+      summary,
+    };
+    if (kind === "review") reviewEvents.push({ ...entry, role: string(meta.role) });
+    if (kind === "verify" || (kind !== "review" && kind !== "pr" && EXECUTABLE_EVIDENCE.has(kind))) {
+      if (kind === "verify" && Array.isArray(meta.stages) && meta.stages.length) {
+        for (const result of meta.stages) {
+          if (typeof result?.stage !== "string") continue;
+          const stageStatus = result.termination || result.exit_code !== 0 ? "fail" : "pass";
+          verification.push({ ...entry, stage: result.stage, status: stageStatus });
+        }
+      } else verification.push(entry);
+    }
+    if (["pr", "fat", "prod", "push"].includes(kind) || kind === task.endpoint) {
+      delivery.push({
+        ...entry,
+        stage:
+          kind === "prod" && isRolloutEndpoint(task.endpoint)
+            ? (string(meta.delivery_endpoint) ?? kind)
+            : kind,
+      });
+    }
+  }
+  return {
+    verification: verification.reverse(),
+    delivery: delivery.reverse(),
+    reviewEvents,
+    milestones: milestones.reverse(),
+  };
+}
+
+/** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */
+export function task(ledger: Ledger, taskId: string) {
+  const row = ledger.getTask(taskId);
+  if (!row) throw notFound();
+  const task_repos = ledger.getTaskRepos(row.task_id);
+  const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
+  const frozen =
+    spec.freeze_seq === null
+      ? null
+      : ledger.db
+          .query<{ payload_json: string }, [string, number]>(
+            "SELECT payload_json FROM events WHERE task_id=? AND seq=?",
+          )
+          .get(taskId, spec.freeze_seq);
+  const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+  const history = readEvidenceHistory(ledger, taskId).get(taskId);
+  const reviews = readiness.attachments.map(({ repo, branch, head_sha, freeze_seq, result }) => ({
+    repo,
+    branch,
+    head_sha,
+    freeze_seq,
+    required: result?.required_review_roles ?? null,
+    recorded: result?.recordedReviewRoles ?? [],
+    result: reviewEvents.filter(
+      (event) =>
+        event.repo === repo &&
+        event.branch === branch &&
+        event.head_sha === head_sha &&
+        event.freeze_seq === freeze_seq,
+    ),
+  }));
+  return {
+    task: taskFields(row),
+    ...taskFamily(ledger, row),
+    task_repos,
+    evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history?.overall),
+    attachment_evidence: evidenceChecks.map((binding) => ({
+      repo: binding.repo,
+      branch: binding.branch,
+      evidence_summary: evidenceSummary(
+        ledger.workbenchRoot,
+        [binding],
+        history?.attachments.get(evidenceBinding(ledger.workbenchRoot, binding.repo, binding.branch)),
+      ),
+    })),
+    readiness,
+    spec,
+    assumptions: witness?.assumptions ?? null,
+    tech_stack: witness?.tech_stack_checks ?? null,
+    reviews,
+    verification,
+    approvals: [
+      ...attentionRows(ledger, taskId),
+      ...driftAttention(row, spec.freeze_seq, spec.drift_detected),
+    ],
+    delivery,
+    milestones,
+    stages,
+  };
+}

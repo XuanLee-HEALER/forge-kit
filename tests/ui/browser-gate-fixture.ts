@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { recordReview } from "../../src/ledger/review-record";
+import { recordReview } from "../../src/ledger/review/review-record";
 import { sandbox } from "../helpers/sandbox";
 import type { browserFixture } from "./browser-fixture";
 import { writeFixtureFile } from "./http-fixture";

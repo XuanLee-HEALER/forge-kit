@@ -2,9 +2,9 @@ import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { pushRemoteDefaultBranch } from "../git/default-branch";
 import { runGit } from "../git/git";
-import { childProtectedBranch } from "../ledger/child-delivery";
+import { childProtectedBranch } from "../ledger/absorb/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
-import { checkoutOriginHash } from "../ledger/git-pin";
+import { checkoutOriginHash } from "../git/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
 import { relativePathWithin } from "../shared/fs-safe";
 import {
@@ -17,7 +17,7 @@ import {
   resolveImplicitBranchPush,
   resolveLocalCommit,
   unambiguousLocalTag,
-} from "../shared/git-cmd";
+} from "../git/git-cmd";
 import { inspectShell, originalShellCall, type ShellInvocation } from "../shared/shell-ast";
 import { shellWord } from "../shared/shell-words";
 import {

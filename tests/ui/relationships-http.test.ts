@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { childClosure } from "../../src/ledger/children";
+import { childClosure } from "../../src/ledger/absorb/children";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import type { Ledger } from "../../src/ledger/store";
 import type { EventRecord, TaskStatus } from "../../src/ledger/types";

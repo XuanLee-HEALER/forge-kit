@@ -1,4 +1,4 @@
-import { object, string, timestamp, type RolloutObject } from "../../audit/rollout-record";
+import { object, string, timestamp, type RolloutObject } from "../../audit/rollout/rollout-record";
 import { redactArguments } from "../../shared/redact";
 import { redactUiText, redactUiValue } from "../response-redaction";
 import type { SessionLine } from "./session-file";

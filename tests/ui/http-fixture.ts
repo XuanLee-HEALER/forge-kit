@@ -6,7 +6,7 @@ import { stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
 import { ledgerDbPath } from "../../src/ledger/types";
 import type { Registry } from "../../src/ui/registry";
-import { startUiServer } from "../../src/ui/server";
+import { startUiServer } from "../../src/ui/http/server";
 import { sandbox } from "../helpers/sandbox";
 
 export const fixtureTime = "2026-01-01T00:00:00.000Z";

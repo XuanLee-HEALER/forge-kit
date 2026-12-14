@@ -25,8 +25,8 @@ afterAll(() => buildSandbox?.cleanup());
 test("C01 independently built artifacts keep service, session indexing and browser code outside the managed CLI", () => {
   expect(readdirSync(bundle.dist).sort()).toEqual(["cli.js", "ui", "ui-server.js"]);
   expect(readdirSync(join(bundle.dist, "ui")).sort()).toEqual(["app.css", "app.js", "index.html"]);
-  const server = bundle.graphs.get("src/ui/server.ts");
-  expect(server).toContain("src/ui/server.ts");
+  const server = bundle.graphs.get("src/ui/http/server.ts");
+  expect(server).toContain("src/ui/http/server.ts");
   expect(server?.some((path) => path.startsWith("src/ui/sessions/"))).toBe(true);
   expect(bundle.graphs.get("ui/src/main.tsx")).toContain("ui/src/main.tsx");
   const cli = bundle.graphs.get("src/bin/cli.ts");
@@ -55,9 +55,9 @@ test("C01 independently built artifacts keep service, session indexing and brows
     managed: { bin_bundles: string[] };
   };
   const packageJson = JSON.parse(readFileSync(join(bundle.root, "package.json"), "utf8"));
-  expect(manifest.kit.version).toBe("0.11.5");
+  expect(manifest.kit.version).toBe("0.11.6");
   expect(manifest.managed.bin_bundles).toEqual(["cli.js"]);
-  expect(packageJson.version).toBe("0.11.5");
+  expect(packageJson.version).toBe("0.11.6");
 });
 
 test("C01 packaged CLI cold start performs no UI reads, observations or service startup", () => {

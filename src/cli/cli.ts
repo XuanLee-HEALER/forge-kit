@@ -9,7 +9,7 @@ import {
 import { registerToolCommands } from "./cli-tools";
 import { registerUiCommands } from "./cli-ui";
 import { registerWorkbenchCommands } from "./cli-workbench";
-import { registerLedgerCommands } from "../ledger/commands";
+import { registerLedgerCommands } from "../ledger/cli/commands";
 import { registerRuntimeCommands } from "../rt/commands";
 
 export { findKitRoot } from "../workbench/kit-root";

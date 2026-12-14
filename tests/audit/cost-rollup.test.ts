@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { tokenFields } from "../../src/audit/usage";
+import { tokenFields } from "../../src/audit/cost/usage";
 import { auditFixture, timestamp } from "../helpers/audit-cli";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { snapshot } from "../helpers/ledger-snapshot";

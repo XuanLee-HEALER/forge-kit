@@ -1,17 +1,18 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { checkoutDefaultBranch } from "../git/default-branch";
-import { locateRepo, runGit } from "../git/git";
+import { locateRepo } from "../workbench/locate-repo";
+import { runGit } from "../git/git";
 import {
   checkoutChildTask,
   childProtectedBranch,
   requireChildDelivery,
   sessionChildTask,
-} from "../ledger/child-delivery";
-import { envelope, requireChildEnvelope } from "../ledger/fast-track";
+} from "../ledger/absorb/child-delivery";
+import { envelope, requireChildEnvelope } from "../ledger/delivery/fast-track";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath } from "../ledger/types";
-import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import type { ShellInvocation } from "../shared/shell-ast";
 import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
 import { readInstanceConfig } from "../workbench/instance-config";

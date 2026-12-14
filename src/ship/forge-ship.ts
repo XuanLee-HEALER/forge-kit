@@ -8,7 +8,7 @@ import {
   envelope,
   requireChildEnvelope,
   trackEvent,
-} from "../ledger/fast-track";
+} from "../ledger/delivery/fast-track";
 import { sha256String, canonicalJson, nowIso } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
 import {

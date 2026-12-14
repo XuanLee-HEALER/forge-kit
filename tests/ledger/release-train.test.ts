@@ -6,7 +6,7 @@ import { evaluatePreToolUse } from "../../src/guard/guard";
 import { Ledger } from "../../src/ledger/ledger";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { appendEventInTx } from "../../src/ledger/transactions";
-import { sweepMergedBranches } from "../../src/git/wb-git";
+import { sweepMergedBranches } from "../../src/workbench/wb-git";
 
 import {
   root,

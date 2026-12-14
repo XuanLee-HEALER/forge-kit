@@ -1,11 +1,12 @@
 import { git } from "./ship-diff";
-import { repoOrigin } from "../shared/gh-remote";
+import { repoOrigin } from "../git/remote";
 import { resolveInstance } from "../workbench/instance";
-import { remoteBranch, deliveryStages, buildPlan, isOid, type ExactPlan } from "../ledger/ship-actions";
+import { remoteBranch, deliveryStages, buildPlan, type ExactPlan } from "../ledger/delivery/ship-actions";
+import { isOid } from "../git/git";
 import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
-import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/fast-track";
-import { inspectPr } from "../ledger/pr";
+import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/delivery/fast-track";
+import { inspectPr } from "../ledger/delivery/pr";
 import { canonicalJson } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
 import { checkEnvelopeApproval, approvedCheckouts, AwaitingOperator } from "./ship-preflight";

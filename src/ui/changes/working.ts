@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { relativePathWithin, withBoundRegularFile } from "../../shared/fs-safe";
-import { changePath, type ChangeGit, GitReadUnavailable } from "../readonly-git";
+import { changePath, type ChangeGit, GitReadUnavailable } from "../http/readonly-git";
 
 const snapshotLimit = 128 * 1024 * 1024;
 

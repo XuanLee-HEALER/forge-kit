@@ -1,5 +1,5 @@
 import { sha256Hex } from "../shared/hash";
-import { checkStagePin } from "../verify/stage-observation";
+import { checkStagePin } from "../verify/execution/stage-observation";
 import { diffScope, prospectiveMergeTree, git } from "./ship-diff";
 import { readFileSync } from "node:fs";
 import {
@@ -8,10 +8,10 @@ import {
   checkDeliveryDefinition,
   pinCheckouts,
   databaseTarget,
-  isOid,
   type ShipAction,
   type ExactPlan,
-} from "../ledger/ship-actions";
+} from "../ledger/delivery/ship-actions";
+import { isOid } from "../git/git";
 import { runGit, runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
 import {
@@ -21,11 +21,11 @@ import {
   envelope,
   validateScope,
   type Envelope,
-} from "../ledger/fast-track";
+} from "../ledger/delivery/fast-track";
 import { resolveTaskCheckout } from "../ledger/checkout";
-import { inspectPr, requiredChecksPending } from "../ledger/pr";
+import { inspectPr, requiredChecksPending } from "../ledger/delivery/pr";
 import { canonicalJson, type RunbookRecord } from "../ledger/types";
-import { requireChildShipPlan } from "../ledger/child-delivery";
+import { requireChildShipPlan } from "../ledger/absorb/child-delivery";
 
 export function live(e: Envelope) {
   const forge = process.env.FORGE_SESSION_ID,

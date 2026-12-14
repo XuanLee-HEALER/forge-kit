@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Rework, Summary } from "../../src/audit/summary";
-import { roles, stages, sumUsage, tokenFields, usageBuckets } from "../../src/audit/usage";
+import type { Rework, Summary } from "../../src/audit/archive/summary";
+import { roles, stages, sumUsage, tokenFields, usageBuckets } from "../../src/audit/cost/usage";
 import { type auditFixture, timestamp, tokens } from "../helpers/audit-cli";
 
 type Fixture = ReturnType<typeof auditFixture>;

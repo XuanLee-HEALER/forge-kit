@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readSync } from "node:fs";
 import { createSha256, sha256Hex } from "../../shared/hash";
-import { type ErrorScope, invalidRequest, notFound, UiError } from "../http-error";
+import { type ErrorScope, invalidRequest, notFound, UiError } from "../http/http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
 import { publicSessionId, type SessionScope, scopeInterval } from "./scope";

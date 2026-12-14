@@ -24,8 +24,8 @@ export {
   type TaskStatus,
   type VerificationDepth,
 } from "./types";
-export { SPEC_AMEND_STALE_MAP } from "./spec";
+export { SPEC_AMEND_STALE_MAP } from "./spec/spec-amendment";
 export { tokenizeSimpleShellCommand } from "../shared/shell";
-export { normalizeKubectlTokens } from "./runbook";
+export { normalizeKubectlTokens } from "./delivery/runbook";
 export { canonicalizeOsPath } from "../shared/path";
 export { Ledger } from "./store";

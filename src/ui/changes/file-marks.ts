@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { getSpecState } from "../../ledger/spec-state";
+import { getSpecState } from "../../ledger/spec/spec-state";
 import type { LedgerReader } from "../../ledger/types";
 import { matchesGlob } from "../../shared/path";
 import { loadShipPolicy } from "../../workbench/config";

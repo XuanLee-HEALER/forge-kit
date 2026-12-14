@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
 import { runGit } from "../git/git";
 import { installedInstance } from "../workbench/workflow-config";
-import { proveChildAttachment, requireFreeParentAttachment } from "./child-attachments";
-import { hasChildDisposition, parentSession, requireActiveParent } from "./children";
+import { proveChildAttachment, requireFreeParentAttachment } from "./absorb/child-attachments";
+import { hasChildDisposition, parentSession, requireActiveParent } from "./absorb/children";
 import { resolveTaskCheckout } from "./checkout";
 import { appendEventInTx, withImmediateTx } from "./transactions";
 import {

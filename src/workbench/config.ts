@@ -1,3 +1,4 @@
+import { normalizeDbHosts } from "../shared/db-host";
 import { sha256Hex } from "../shared/hash";
 import { parseDocument } from "yaml";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "../shared/read-observer";
@@ -59,16 +60,6 @@ export interface ModelsConfig {
 export interface DbCredentialPair {
   user: string;
   password?: string;
-}
-
-export function normalizeDbHost(value: string): string {
-  const host = value.trim().toLowerCase();
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
-  return (bracketed ? bracketed[1] : host.replace(/^([^:]+):\d+$/, "$1")).replace(/\.+$/, "");
-}
-
-export function normalizeDbHosts(value: string): string[] {
-  return value.split(",").map(normalizeDbHost);
 }
 
 export function isProductionDb(name: string, entry: DbEnvEntry, hosts: string[]) {

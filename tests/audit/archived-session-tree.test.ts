@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { auditTask } from "../../src/audit/files";
-import { buildAudit } from "../../src/audit/summary";
-import { captureEvidence } from "../../src/audit/summary-evidence";
+import { auditTask } from "../../src/audit/archive/files";
+import { buildAudit } from "../../src/audit/archive/summary";
+import { captureEvidence } from "../../src/audit/archive/summary-evidence";
 import { Ledger } from "../../src/ledger/store";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { auditFixture, row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";

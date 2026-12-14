@@ -65,7 +65,7 @@ export function resolveUiResources({
         entry = kitFile(root, "dist/ui-server.js");
       } catch (error) {
         if (install) throw error;
-        entry = kitFile(root, "src/ui/server.ts");
+        entry = kitFile(root, "src/ui/http/server.ts");
       }
       if (install) {
         for (const file of ["index.html", "app.js", "app.css"]) kitFile(root, "dist/ui/" + file);

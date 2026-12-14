@@ -163,14 +163,14 @@ test("C04 managed sync copies only the CLI and resolves the service in the packa
     expect(readFileSync(join(dir, "cli.js"))).toEqual(readFileSync(entry));
     expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
       kit_root: packageRoot,
-      kit_version: "0.11.5",
+      kit_version: "0.11.6",
     });
     const service = await serve(f, join(dir, "cli.js"), loopbackPort());
     try {
       const response = await fetch(service.url + "/api/instances");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.11.5" })],
+        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.11.6" })],
       });
     } finally {
       service.child.kill();
@@ -195,12 +195,12 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     const kitAlias = join(f.root, "kit-alias");
     symlinkSync(alternative, kitAlias);
     const dev = join(f.root, "dev");
-    mkdirSync(join(dev, "src/ui"), { recursive: true });
+    mkdirSync(join(dev, "src/ui/http"), { recursive: true });
     cpSync(join(alternative, "kit.toml"), join(dev, "kit.toml"));
-    writeFileSync(join(dev, "src/ui/server.ts"), "");
+    writeFileSync(join(dev, "src/ui/http/server.ts"), "");
     expect(resolveUiResources({ env: { FORGE_KIT_ROOT: dev }, cwd: f.work })).toMatchObject({
       root: dev,
-      entry: join(dev, "src/ui/server.ts"),
+      entry: join(dev, "src/ui/http/server.ts"),
     });
     const domain = "gui/" + process.getuid?.();
     const label = "dev.forge-kit.ui";
@@ -216,7 +216,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     f.ok(install, { ...options, env: { ...f.env, FORGE_KIT_ROOT: kitAlias } });
     expect(f.read().service).toMatchObject({
       kit_root: alternative,
-      kit_version: "0.11.5",
+      kit_version: "0.11.6",
       port,
     });
     const first = readFileSync(plist, "utf8");

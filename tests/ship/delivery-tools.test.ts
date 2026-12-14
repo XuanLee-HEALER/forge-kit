@@ -6,7 +6,7 @@ import { appendEventInTx } from "../../src/ledger/transactions";
 import { Ledger } from "../../src/ledger/ledger";
 import { resolveTaskCheckout } from "../../src/ledger/checkout";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
-import { inspectPr } from "../../src/ledger/pr";
+import { inspectPr } from "../../src/ledger/delivery/pr";
 import { isolateHome } from "../helpers/hermetic";
 import { nativeReview } from "../helpers/native-review";
 

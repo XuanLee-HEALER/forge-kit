@@ -28,8 +28,8 @@ import {
 import { recoverInstall } from "../../src/workbench/managed-assets";
 import { loadModelsConfig, loadWorkbenchConfig } from "../../src/workbench/config";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
-import { stagePin } from "../../src/ledger/ship-actions";
-import { observeStage } from "../../src/verify/stage-observation";
+import { stagePin } from "../../src/ledger/delivery/ship-actions";
+import { observeStage } from "../../src/verify/execution/stage-observation";
 import { Ledger } from "../../src/ledger/ledger";
 
 isolateHome();

@@ -4,6 +4,7 @@ import { findWorkbenchRoot, loadDbEnvironments } from "./config";
 import { localPath, readRequired } from "./instance";
 import { findKitRoot } from "./kit-root";
 import { Ledger } from "../ledger/store";
+// Installation registers the workbench with UI discovery. The HTTP service has a separate entry.
 import { autoRegisterWorkbench } from "../ui/auto-register";
 import { recoverInstall, checkInstallSource, type InstallLock } from "./managed-assets";
 import { withConfigWriteLock } from "./config-lock";

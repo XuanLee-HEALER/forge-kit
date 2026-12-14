@@ -30,7 +30,7 @@ export async function buildUi(root: string, dist: string): Promise<void> {
   const parser = embeddedShellParser();
   const [service, application, styles, index] = await Promise.all([
     Bun.build({
-      entrypoints: [join(root, "src/ui/server.ts")],
+      entrypoints: [join(root, "src/ui/http/server.ts")],
       target: "bun",
       minify: true,
       plugins: [parser.plugin],

@@ -1,4 +1,4 @@
-import { getCanonicalGitCommonDir, getGitTopLevel } from "../shared/git-cmd";
+import { getCanonicalGitCommonDir, getGitTopLevel } from "../git/git-cmd";
 import { existsSync, realpathSync } from "../shared/read-observer";
 import { join } from "node:path";
 import { isOid, runGit } from "../git/git";

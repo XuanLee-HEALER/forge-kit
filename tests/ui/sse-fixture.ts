@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
 import type { Ledger } from "../../src/ledger/store";
-import type { startUiServer } from "../../src/ui/server";
+import type { startUiServer } from "../../src/ui/http/server";
 import type { httpFixture } from "./http-fixture";
 
 type Frame = { id: string; event: string; data: Record<string, unknown>; raw: string };

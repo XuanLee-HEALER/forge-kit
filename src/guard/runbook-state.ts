@@ -1,6 +1,6 @@
 import { canonicalRepoPath } from "../workbench/config";
 import { isOid } from "../git/git";
-import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/runbook";
+import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/delivery/runbook";
 import { Ledger } from "../ledger/store";
 import {
   sha256String,

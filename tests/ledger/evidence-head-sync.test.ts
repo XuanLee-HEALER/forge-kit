@@ -5,7 +5,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { recordEvidence, type RecordEvidenceParams } from "../../src/ledger/evidence";
-import { recordReview } from "../../src/ledger/review-record";
+import { recordReview } from "../../src/ledger/review/review-record";
 import { Ledger } from "../../src/ledger/store";
 import type { EventRecord } from "../../src/ledger/types";
 import { snapshot } from "../helpers/ledger-snapshot";

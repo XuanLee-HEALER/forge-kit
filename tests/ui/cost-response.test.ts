@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { redactReport } from "../../src/ui/cost-response";
+import { redactReport } from "../../src/ui/http/cost-response";
 
 test("H07 metric restoration rejects collisions and invalid values at nested report positions", () => {
   const first = "COST_BUCKET_FIRST_SECRET";

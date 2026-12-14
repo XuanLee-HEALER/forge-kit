@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { recordReview } from "../../src/ledger/review-record";
+import { recordReview } from "../../src/ledger/review/review-record";
 import { resolveInstance } from "../../src/workbench/instance";
 import { verificationPolicy } from "../../src/workbench/workflow-config";
 import type { Overview, Stage, TaskDetail } from "../../ui/src/contracts";

@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, constants, fstatSync } from "node:fs";
-import { trimUtf8 } from "../ledger/memory-text";
+import { trimUtf8 } from "../ledger/memory/memory-text";
 import { withBoundDirectory } from "../shared/fs-safe-directory";
 import { redactSecrets } from "../shared/redact";
 

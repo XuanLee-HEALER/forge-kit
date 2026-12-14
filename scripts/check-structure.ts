@@ -4,6 +4,69 @@ import ts from "typescript";
 
 const sourceExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
+interface BoundaryRule {
+  id: number;
+  sources: readonly string[];
+  targets: readonly string[];
+  excludeSource?: string;
+}
+
+const boundaryRules: readonly BoundaryRule[] = [
+  {
+    id: 1,
+    sources: ["shared/"],
+    targets: [
+      "ledger/",
+      "ui/",
+      "audit/",
+      "verify/",
+      "guard/",
+      "hooks/",
+      "ship/",
+      "apply/",
+      "rt/",
+      "cli/",
+      "workbench/",
+      "git/",
+    ],
+  },
+  {
+    id: 2,
+    sources: ["git/"],
+    targets: [
+      "ledger/",
+      "ui/",
+      "audit/",
+      "verify/",
+      "guard/",
+      "hooks/",
+      "ship/",
+      "apply/",
+      "rt/",
+      "cli/",
+      "workbench/",
+    ],
+  },
+  {
+    id: 3,
+    sources: [
+      "ledger/",
+      "audit/",
+      "verify/",
+      "guard/",
+      "hooks/",
+      "ship/",
+      "apply/",
+      "rt/",
+      "git/",
+      "shared/",
+    ],
+    targets: ["ui/"],
+  },
+  { id: 4, sources: ["ledger/"], targets: ["ledger/cli/"], excludeSource: "ledger/cli/" },
+  { id: 5, sources: ["ui/"], targets: ["ship/", "guard/", "apply/", "ledger/cli/", "ledger/delivery/"] },
+];
+
 /** Use the project's module resolution settings, including inherited options and aliases. */
 function compilerOptions(root: string): ts.CompilerOptions {
   const configPath = join(root, "tsconfig.json");
@@ -51,7 +114,7 @@ function moduleSpecifiers(sourceFile: ts.SourceFile): ts.StringLiteralLike[] {
   return specifiers;
 }
 
-/** Index source files by canonical path so extension and index imports reach the same graph node. */
+/** Resolve canonical files to graph nodes named by slash-separated paths relative to src. */
 function sourceGraph(root: string): Map<string, Set<string>> {
   const options = compilerOptions(root);
   const canonicalName = (path: string) => (ts.sys.useCaseSensitiveFileNames ? path : path.toLowerCase());
@@ -66,11 +129,12 @@ function sourceGraph(root: string): Map<string, Set<string>> {
     const path = realPath(sourcePath);
     const identity = canonicalName(path);
     if (identity.startsWith(sourcePrefix))
-      pathsByIdentity.set(identity, join(sourceRoot, relative(realSourceRoot, path)));
+      pathsByIdentity.set(identity, relative(realSourceRoot, path).replaceAll(sep, "/"));
   }
   const graph = new Map<string, Set<string>>();
 
-  for (const path of pathsByIdentity.values()) {
+  for (const source of pathsByIdentity.values()) {
+    const path = join(sourceRoot, source);
     const sourceFile = ts.createSourceFile(
       path,
       readFileSync(path, "utf8"),
@@ -102,10 +166,30 @@ function sourceGraph(root: string): Map<string, Set<string>> {
         if (target) dependencies.add(target);
       }
     }
-    graph.set(path, dependencies);
+    graph.set(source, dependencies);
   }
 
   return graph;
+}
+
+/** Report every matching rule for direct edges. A trailing slash limits prefixes to whole directories. */
+function findBoundaryViolations(graph: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+  const violations: string[] = [];
+  for (const [source, targets] of graph) {
+    for (const rule of boundaryRules) {
+      if (!rule.sources.some((prefix) => source.startsWith(prefix))) continue;
+      if (rule.excludeSource && source.startsWith(rule.excludeSource)) continue;
+
+      for (const target of targets) {
+        for (const prefix of rule.targets) {
+          if (!target.startsWith(prefix)) continue;
+          violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
+          break;
+        }
+      }
+    }
+  }
+  return violations.sort();
 }
 
 /** An edge to the current DFS path closes a cycle. Completed branches may share dependencies. */
@@ -154,13 +238,15 @@ for (const file of directFiles(join(root, "src"))) {
   // The project source root has no entry files. Ignore the same Finder metadata as Git.
   if (file !== ".DS_Store") violations.push(`Unexpected root source file: src/${file}`);
 }
-const cycle = findCycle(sourceGraph(root));
+const graph = sourceGraph(root);
+const cycle = findCycle(graph);
 if (cycle) {
-  const chain = cycle.map((path) => relative(root, path)).join(" -> ");
+  const chain = cycle.map((path) => join("src", path)).join(" -> ");
   violations.push(`Circular source dependency: ${chain}`);
 }
+const boundaryViolations = findBoundaryViolations(graph);
 
-if (violations.length > 0) {
-  console.error(violations.join("\n"));
+if (violations.length > 0 || boundaryViolations.length > 0) {
+  console.error([...violations, ...boundaryViolations].join("\n"));
   process.exitCode = 1;
 }

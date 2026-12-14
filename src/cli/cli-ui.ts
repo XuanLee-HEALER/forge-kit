@@ -12,6 +12,7 @@ export function registerUiCommands(program: Command): void {
     )
     .action((_options, command: Command) => command.outputHelp());
 
+  // Actions load UI management on demand. The management module starts the separately built HTTP entry.
   ui.command("serve")
     .description("Run the loopback UI in the foreground")
     .option("--port <port>", "Listen on a decimal port from 1 to 65535", "4318")

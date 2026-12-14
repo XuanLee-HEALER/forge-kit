@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { renameSync } from "node:fs";
 import { join } from "node:path";
-import { taskGates } from "../../src/ui/task-gates";
+import { taskGates } from "../../src/ui/projections/task-gates";
 import type { StageAttachment, StageState, TaskDetail } from "../../ui/src/contracts";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, openTask, writeFixtureFile } from "./http-fixture";

@@ -1,6 +1,6 @@
-import { object, string, timestamp, turnId, type RolloutRecord } from "../../audit/rollout-record";
-import { rolloutUsage } from "../../audit/rollout-usage";
-import { sumUsage, tokenFields } from "../../audit/usage";
+import { object, string, timestamp, turnId, type RolloutRecord } from "../../audit/rollout/rollout-record";
+import { rolloutUsage } from "../../audit/rollout/rollout-usage";
+import { sumUsage, tokenFields } from "../../audit/cost/usage";
 import { sha256Hex } from "../../shared/hash";
 import { redactUiText } from "../response-redaction";
 import { scopeAllows, scopeIncludesSpan, type SessionScope } from "./scope";

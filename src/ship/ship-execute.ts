@@ -1,13 +1,18 @@
 import { sha256Hex } from "../shared/hash";
-import { checkStagePin, observeStage, stageEnvironment } from "../verify/stage-observation";
+import { checkStagePin, observeStage, stageEnvironment } from "../verify/execution/stage-observation";
 import { pushFastForward } from "./conditional-merge";
 import { git } from "./ship-diff";
 import { readFileSync } from "node:fs";
-import { checkPushPermission, databaseTarget, type ShipAction, type ExactPlan } from "../ledger/ship-actions";
+import {
+  checkPushPermission,
+  databaseTarget,
+  type ShipAction,
+  type ExactPlan,
+} from "../ledger/delivery/ship-actions";
 import { loadDbEnvironments } from "../workbench/config";
 import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
-import { preparedScope, trackEvent, type Envelope } from "../ledger/fast-track";
+import { preparedScope, trackEvent, type Envelope } from "../ledger/delivery/fast-track";
 import { canonicalJson } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
 import { checkedPr, AwaitingOperator, checkAuthorization } from "./ship-preflight";

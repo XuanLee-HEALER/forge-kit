@@ -1,5 +1,5 @@
 import { sha256Hex } from "../../shared/hash";
-import { roles } from "../../audit/usage";
+import { roles } from "../../audit/cost/usage";
 import type { Capture } from "./discovery";
 import { makeScope, type SessionEvidence, type SessionScope, taskWindow } from "./scope";
 

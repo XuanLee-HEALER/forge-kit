@@ -1,7 +1,7 @@
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readlinkSync, realpathSync, statSync } from "node:fs";
 import { RedirOperator as Redir } from "sh-syntax/sync";
-import { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import { copyDestination, tarCreateDestination } from "../shared/shell-command";
 import { isFileOutput } from "../shared/shell-segments";
 import { inspectShell, type ShellInvocation } from "../shared/shell-ast";

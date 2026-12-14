@@ -1,6 +1,9 @@
 import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { buildVerificationScripts, embeddedVerificationPlugin } from "../src/verify/embedded-script-build";
+import {
+  buildVerificationScripts,
+  embeddedVerificationPlugin,
+} from "../src/verify/execution/embedded-script-build";
 
 import { embeddedShellParser } from "./build-shell-parser";
 import { buildUi, inspectBuildOutput } from "./build-ui";

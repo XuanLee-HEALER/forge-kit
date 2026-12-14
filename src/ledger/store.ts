@@ -2,11 +2,13 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
-import * as archive from "./archive";
+import { exportArchive } from "../audit/archive/files-legacy";
+import * as archive from "./delivery/archive";
 import * as evidence from "./evidence";
-import { bindMemoryRefresh } from "./memory-refresh";
+import { bindMemoryRefresh } from "./memory/memory-refresh";
 import * as queries from "./queries";
-import * as readiness from "./readiness";
+import * as readiness from "./readiness/readiness";
+import type { ReadinessParams } from "./readiness/readiness-context";
 import {
   approveRunbookFromUserPrompt,
   completeRunbook,
@@ -16,9 +18,11 @@ import {
   listActiveApprovedRunbooks,
   listRunbooks,
   revokeRunbook,
-} from "./runbook";
+} from "./delivery/runbook";
 import { ensureInitialized, verify } from "./schema";
-import { amendSpec, freezeSpec, getSpecState, listActiveSpecLocks } from "./spec";
+import { amendSpec } from "./spec/spec-amendment";
+import { freezeSpec } from "./spec/spec";
+import { getSpecState, listActiveSpecLocks } from "./spec/spec-state";
 import * as tasks from "./tasks";
 import {
   ledgerDbPath,
@@ -33,7 +37,6 @@ import {
   type TaskRepoRecord,
   type TaskSpecState,
 } from "./types";
-export { handedOffOwner } from "./queries";
 
 export class Ledger {
   readonly db: Database;
@@ -193,7 +196,7 @@ export class Ledger {
    * Each required role must cover the baseline through HEAD. With no configured requirements,
    * one role must cover the range. Reassessments must cite each failure they resolve.
    */
-  checkPushReadiness(params: readiness.ReadinessParams): {
+  checkPushReadiness(params: ReadinessParams): {
     ready: boolean;
     missing: string[];
     hasExplicitFailure: boolean;
@@ -207,7 +210,7 @@ export class Ledger {
   }
 
   exportArchive(task_id: string, closedTs?: string): string {
-    return archive.exportArchive(this, task_id, closedTs);
+    return exportArchive(this, task_id, closedTs);
   }
 
   cancelTask(params: archive.CancelTaskParams): TaskRecord {

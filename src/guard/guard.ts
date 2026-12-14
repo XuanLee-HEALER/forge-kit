@@ -13,13 +13,12 @@ export {
   parseGhPrCreateArgs,
   parseGhRepoSpec,
   parseGitRemoteRepo,
-  qualifyGhRepoSpec,
-  resolveGhDefaultHost,
   type ParsedGhPrCreateArgs,
 } from "../shared/gh-remote";
+export { qualifyGhRepoSpec, resolveGhDefaultHost } from "../workbench/gh-host";
 export { checkProdDb, isHttpWriteCommand } from "./sql-http";
 export type { ApprovedRunbookEntry } from "./runbook-state";
-export { extractGitSubcommand, resolveGitDirFlags } from "../shared/git-cmd";
+export { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 export { checkGitPhysicalFuse } from "./git-gh";
 export { checkSpecAndTestLocks } from "./spec-lock";
 export { evaluatePreToolUse, runGuardCli } from "./evaluate";

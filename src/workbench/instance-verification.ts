@@ -1,7 +1,7 @@
 import { statSync } from "../shared/read-observer";
 import { normalize, relative } from "node:path";
 import { localPath, relativePath } from "../shared/local-files";
-import { defaultVerificationTimeout } from "../verify/verification-log";
+import { defaultVerificationTimeout } from "../verify/execution/verification-log";
 import { canonicalRepoPath } from "./config";
 import { instanceId, known, record, str, strings, type Effective } from "./instance-config";
 

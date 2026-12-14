@@ -2,8 +2,8 @@ import { opendirSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { isPathWithin } from "../../shared/fs-safe";
 import { sha256Hex } from "../../shared/hash";
-import { sessionMeta, type SessionFile } from "../../audit/rollout-files";
-import { object, timestamp } from "../../audit/rollout-record";
+import { sessionMeta, type SessionFile } from "../../audit/rollout/rollout-files";
+import { object, timestamp } from "../../audit/rollout/rollout-record";
 import { publicSessionId, type SessionEvidence, taskWindow } from "./scope";
 import {
   bindSessionFile,

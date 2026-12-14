@@ -1,7 +1,7 @@
 import { type FSWatcher, lstatSync, watch } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { isPathWithin } from "../../shared/fs-safe";
-import type { Notice } from "../ledger-watcher";
+import type { Notice } from "../realtime/ledger-watcher";
 import type { Instance } from "../registry";
 import { onCaptureInvalidated } from "./discovery";
 import { physicalDirectories, sessionDirectories } from "./session-file";

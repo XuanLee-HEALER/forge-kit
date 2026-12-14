@@ -40,7 +40,8 @@ Bun.plugin({
       loader: "ts",
       contents:
         readFileSync(path, "utf8").replaceAll('"node:fs"', probe) +
-        (path.includes("/src/ui/sessions/") || (artifact && /\/src\/ui\/artifact(?:s|-image)\.ts$/.test(path))
+        (path.includes("/src/ui/sessions/") ||
+        (artifact && /\/src\/ui\/http\/artifact(?:s|-image)\.ts$/.test(path))
           ? `
 import { probeBuffer as Buffer } from ${probe};
 `
@@ -53,12 +54,12 @@ import { observerSetTimeout as setTimeout, observerClearTimeout as clearTimeout 
     }));
   },
 });
-const { startUiServer } = await import("../../src/ui/server");
+const { startUiServer } = await import("../../src/ui/http/server");
 const server = startUiServer({ host: "127.0.0.1", port: 0, registryPath, staticRoot });
 process.on("message", async (message) => {
   if (message === "probeArtifactReader" && artifact?.directRead) {
-    const { readArtifactMedia } = await import("../../src/ui/artifacts");
-    const { UiError } = await import("../../src/ui/http-error");
+    const { readArtifactMedia } = await import("../../src/ui/http/artifacts");
+    const { UiError } = await import("../../src/ui/http/http-error");
     const { root, taskId, scope, name } = artifact.directRead;
     let directArtifactError: { status: number; code: string } | undefined;
     try {

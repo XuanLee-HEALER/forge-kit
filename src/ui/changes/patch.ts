@@ -1,4 +1,4 @@
-import { GitReadUnavailable, patchLimit } from "../readonly-git";
+import { GitReadUnavailable, patchLimit } from "../http/readonly-git";
 import { redactUiText } from "../response-redaction";
 import type { ChangedFile } from "./catalog";
 

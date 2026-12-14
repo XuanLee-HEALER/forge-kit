@@ -1,12 +1,8 @@
 import { checkoutEnvironment, runGit, runProcess } from "../git/git";
-import { childProtectedBranch } from "../ledger/child-delivery";
-import {
-  extractGhPrSubcommand,
-  parseGhPrArgs,
-  parseGhRepoSpec,
-  qualifyGhRepoSpec,
-  repoOrigin,
-} from "../shared/gh-remote";
+import { childProtectedBranch } from "../ledger/absorb/child-delivery";
+import { extractGhPrSubcommand, parseGhPrArgs, parseGhRepoSpec } from "../shared/gh-remote";
+import { qualifyGhRepoSpec } from "../workbench/gh-host";
+import { repoOrigin } from "../git/remote";
 import type { ShellInvocation } from "../shared/shell-ast";
 
 const unknownTarget = "子任务无法确定 PR 目标，请明确指定安全的仓库与分支。";

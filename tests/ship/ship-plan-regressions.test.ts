@@ -7,7 +7,7 @@ import { pushFastForward } from "../../src/ship/conditional-merge";
 import { resolveInstance } from "../../src/workbench/instance";
 import { initWorkbench } from "../../src/cli/cli";
 import { Ledger } from "../../src/ledger/store";
-import { humanFastTrack } from "../../src/ledger/fast-track";
+import { humanFastTrack } from "../../src/ledger/delivery/fast-track";
 import {
   cmd,
   feature,

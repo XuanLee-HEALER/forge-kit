@@ -3,8 +3,8 @@ import { join } from "node:path";
 import type { Ledger } from "../ledger/store";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { observePath } from "../shared/read-observer";
-import { UiError } from "./http-error";
-import { ledgerError, rootOnline, withReadLedger } from "./ledger-reader";
+import { UiError } from "./http/http-error";
+import { ledgerError, rootOnline, withReadLedger } from "./projections/ledger-reader";
 import { type Instance, readRegistrySnapshot } from "./registry";
 
 export type InstanceSummary = Pick<Instance, "id" | "name" | "root"> & {

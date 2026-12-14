@@ -1,7 +1,7 @@
 import { RedirOperator as Redir, type CmdSubst, type Stmt, type Word } from "sh-syntax/sync";
 import { originalShellCall, type ShellInvocation } from "../shared/shell-ast";
 import { shellWord, type ShellSource, type ShellWord } from "../shared/shell-words";
-import { normalizeDbHosts } from "../workbench/config";
+import { normalizeDbHosts } from "../shared/db-host";
 import { canonicalizeOsPath, sha256File } from "../shared/path";
 
 export const psqlOption = (arg: string) => arg.replace(/^-(?!-)[01aAbeEHnqstwWxXz]+/, "-");
