@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
+  readlinkSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -13,9 +14,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { parse, stringify } from "yaml";
-import { historicalKit } from "../helpers/historical-kit";
+import { runDocsBuild } from "../helpers/docs-build";
+import { digest, historicalKit } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
 test("README preserves content outside the approved review and installation changes", () => {
@@ -53,47 +54,193 @@ function historicalReadme() {
   }
 }
 
-test("current distribution removes stale JS bundles and retired protocol configuration", () => {
-  const temp = mkdtempSync(join(tmpdir(), "forge-dist-contract-"));
+const observatory = "03-workbench/observatory.html";
+const currentDistribution = [".docs-output.json", "cli.js", "docs", "ui", "ui-server.js"];
+const uiOutput = ["cli.js", "ui-server.js", "ui/index.html", "ui/app.js", "ui/app.css"];
+
+function bookDigests(root: string) {
+  return Array.from(new Bun.Glob("**/*").scanSync({ cwd: root, dot: true, onlyFiles: true }))
+    .sort()
+    .map((path) => [path, digest(join(root, path))]);
+}
+
+/** Check the complete output at the command entry point, including real chapters and hashed assets. */
+function checkBook(dist: string) {
+  expect(readdirSync(dist).sort()).toEqual(currentDistribution);
+  expect(readdirSync(join(dist, "ui")).sort()).toEqual(["app.css", "app.js", "index.html"]);
+  const root = join(dist, "docs");
+  const index = readFileSync(join(root, "index.html"), "utf8");
+  expect(index).toContain("forge-kit 设计与架构档案");
+  expect(readFileSync(join(root, observatory), "utf8")).toContain("Observatory 只读架构与实时推送");
+  const summary = readFileSync(join(kit, "docs/src/SUMMARY.md"), "utf8");
+  for (const [, chapter] of summary.matchAll(/\]\(([^()]+)\.md\)/g)) {
+    const rendered = readFileSync(
+      join(root, chapter === "README" ? "index.html" : chapter + ".html"),
+      "utf8",
+    );
+    expect(rendered, chapter).toContain("</h1>");
+  }
+  const files = bookDigests(root);
+  for (const pattern of [
+    /^searchindex-.*\.js$/,
+    /^css\/.*\.css$/,
+    /^fonts\/.*\.woff2$/,
+    /^mermaid-.*\.min\.js$/,
+  ]) {
+    const asset = files.find(([path]) => pattern.test(path))?.[0];
+    expect(asset, pattern.source).toBeDefined();
+    expect(lstatSync(join(root, asset!)).size).toBeGreaterThan(0);
+  }
+  expect(readFileSync(join(root, observatory), "utf8")).toMatch(/src="[^"\n]*mermaid-[^"\n]+\.min\.js"/);
+  return files;
+}
+
+/** Compare each packed document with the corresponding output from the default build. */
+function checkPackedBook(
+  s: ReturnType<typeof sandbox>,
+  source: string,
+  book: ReturnType<typeof bookDigests>,
+) {
+  const packageDir = join(s.root, "package-dir");
+  mkdirSync(packageDir);
+  s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
+  const archives = readdirSync(packageDir);
+  expect(archives).toEqual(["forge-kit-0.11.7.tgz"]);
+  const archive = join(packageDir, archives[0]);
+  const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
+  for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
+  expect(listed).not.toContain("package/dist/.docs-output.json");
+  expect(listed).not.toContain("package/docs/src/SUMMARY.md");
+  s.ok(["tar", "-xzf", archive, "-C", packageDir]);
+  expect(bookDigests(join(packageDir, "package/dist/docs"))).toEqual(book);
+}
+
+/** Build old outputs from book sources, then restore the current input and rebuild in place. */
+function rebuildBook(s: ReturnType<typeof sandbox>, source: string, book: ReturnType<typeof bookDigests>) {
+  const custom = join(s.root, "custom-dist");
+  const summaryPath = join(source, "docs/src/SUMMARY.md");
+  const configPath = join(source, "docs/book.toml");
+  const oldChapter = join(source, "docs/src/01-architecture/obsolete.md");
+  const oldScript = join(source, "docs/obsolete-resource.js");
+  const summary = readFileSync(summaryPath, "utf8");
+  const config = readFileSync(configPath, "utf8");
+  writeFileSync(oldChapter, "# Obsolete chapter\n");
+  writeFileSync(oldScript, "console.log('obsolete fixture');\n");
+  writeFileSync(summaryPath, summary + "\n- [Obsolete chapter](01-architecture/obsolete.md)\n");
+  writeFileSync(configPath, config.replace("additional-js = [", 'additional-js = ["obsolete-resource.js", '));
+  runDocsBuild(s, ["scripts/build.ts", custom], source);
+  const previous = checkBook(custom).map(([path]) => path);
+  const obsoleteChapter = "01-architecture/obsolete.html";
+  const obsoleteScript = previous.find((path) => /^obsolete-resource-[a-f\d]+\.js$/.test(path));
+  expect(previous).toContain(obsoleteChapter);
+  expect(obsoleteScript).toBeDefined();
+
+  writeFileSync(summaryPath, summary);
+  writeFileSync(configPath, config);
+  rmSync(oldChapter);
+  rmSync(oldScript);
+  writeFileSync(join(custom, "stale.js"), "stale");
+  runDocsBuild(s, ["scripts/build.ts", custom], source);
+  expect(checkBook(custom)).toEqual(book);
+  expect(existsSync(join(custom, "docs", obsoleteChapter))).toBe(false);
+  expect(existsSync(join(custom, "docs", obsoleteScript!))).toBe(false);
+  return custom;
+}
+
+/** Record relative paths, file digests, symlink targets and special-file types without following links. */
+function outputSnapshot(root: string, parent = ""): string[][] {
+  return readdirSync(join(root, parent))
+    .sort()
+    .flatMap((name) => {
+      const relative = join(parent, name);
+      const path = join(root, relative);
+      const entry = lstatSync(path);
+      if (entry.isDirectory()) return [[relative, "directory"], ...outputSnapshot(root, relative)];
+      if (entry.isSymbolicLink()) return [[relative, "link", readlinkSync(path)]];
+      if (entry.isFile()) return [[relative, "file", digest(path)]];
+      return [[relative, "special", String(entry.mode)]];
+    });
+}
+
+/** Exercise refusals through the complete build and compare both the distribution and external sentinels. */
+function checkRefusals(s: ReturnType<typeof sandbox>, source: string, goodDist: string) {
+  const outside = join(s.root, "outside");
+  mkdirSync(outside);
+  const sentinel = join(outside, "index.html");
+  writeFileSync(sentinel, "operator data outside the distribution");
+  const outsideBefore = outputSnapshot(outside);
+  const cases: [string, (entry: string) => void][] = [
+    ["docs", (entry) => symlinkSync(outside, entry)],
+    ["docs/03-workbench", (entry) => symlinkSync(outside, entry)],
+    ["docs/index.html", (entry) => symlinkSync(sentinel, entry)],
+    [
+      "docs/fonts/special.woff2",
+      (entry) => {
+        s.ok(["mkfifo", entry]);
+      },
+    ],
+    ["docs/unmanaged.html", (entry) => writeFileSync(entry, "operator data")],
+    ["ui/operator.txt", (entry) => writeFileSync(entry, "operator data")],
+    ["operator.txt", (entry) => writeFileSync(entry, "operator data")],
+  ];
+  const badDist = join(s.root, "bad-dist");
+  for (const [path, setup] of cases) {
+    cpSync(goodDist, badDist, { recursive: true });
+    const entry = join(badDist, path);
+    if (existsSync(entry)) rmSync(entry, { recursive: true });
+    setup(entry);
+    writeFileSync(join(badDist, "stale.js"), "stale");
+    const before = outputSnapshot(badDist);
+    const refused = s.run([process.execPath, "scripts/build.ts", badDist], source);
+    expect(refused.code, path).not.toBe(0);
+    expect(refused.err, path).toContain(path);
+    expect(outputSnapshot(badDist), path).toEqual(before);
+    expect(outputSnapshot(outside), path).toEqual(outsideBefore);
+    rmSync(badDist, { recursive: true });
+  }
+}
+
+test("B02/B04/B05 complete distribution packs the current book and rebuilds only known outputs", () => {
+  const s = sandbox();
   try {
     // Build a private copy so a failed or interrupted check cannot alter a developer's dist.
-    for (const part of ["package.json", "kit.toml", "src", "scripts", "ui"]) {
+    const temp = join(s.root, "source");
+    mkdirSync(temp);
+    for (const part of [
+      "package.json",
+      "kit.toml",
+      "bin",
+      "core",
+      "docs",
+      "src",
+      "scripts",
+      "templates",
+      "ui",
+    ]) {
       cpSync(join(kit, part), join(temp, part), {
         recursive: true,
-        filter: (path) => !/(?:^|\/)(node_modules|dist)(?:\/|$)/.test(path),
+        filter: (path) => !/(?:^|\/)(node_modules|dist|docs\/book)(?:\/|$)/.test(path),
       });
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.11.6");
+    expect(manifest.version).toBe("0.11.7");
+    expect(manifest.files).toContain("dist/docs");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version: manifest.version },
       managed: { bin_bundles: ["cli.js"] },
     });
-    mkdirSync(join(temp, "dist"));
-    writeFileSync(join(temp, "dist/stale.js"), "stale");
-    const build = () => Bun.spawnSync([process.execPath, "run", "build"], { cwd: temp });
-    const readOutput = () =>
-      ["cli.js", "ui-server.js", "ui/index.html", "ui/app.js", "ui/app.css"].map((path) =>
-        readFileSync(join(temp, "dist", path), "utf8"),
-      );
-    const unknown = join(temp, "dist/operator.txt");
-    writeFileSync(unknown, "operator data");
-    const refused = build();
-    expect(refused.exitCode).not.toBe(0);
-    expect(refused.stderr.toString()).toContain("operator.txt");
-    expect(readFileSync(unknown, "utf8")).toBe("operator data");
-    expect(readFileSync(join(temp, "dist/stale.js"), "utf8")).toBe("stale");
-    rmSync(unknown);
-    const result = build();
-    expect(result.exitCode, result.stderr.toString()).toBe(0);
-    expect(readdirSync(join(temp, "dist")).sort()).toEqual(["cli.js", "ui", "ui-server.js"]);
-    expect(readdirSync(join(temp, "dist", "ui")).sort()).toEqual(["app.css", "app.js", "index.html"]);
-    const first = readOutput();
-    const repeated = build();
-    expect(repeated.exitCode, repeated.stderr.toString()).toBe(0);
-    expect(readOutput()).toEqual(first);
+    runDocsBuild(s, ["run", "build"], temp);
+    const dist = join(temp, "dist");
+    const book = checkBook(dist);
+    checkPackedBook(s, temp, book);
+    const custom = rebuildBook(s, temp, book);
+    checkRefusals(s, temp, dist);
+
+    const readOutput = (root: string) => uiOutput.map((path) => readFileSync(join(root, path), "utf8"));
+    const first = readOutput(dist);
+    expect(readOutput(custom)).toEqual(first);
     const [, service, index, application, css] = first;
     expect(service).toContain("Forge UI listening on");
     expect(service).toContain("text/event-stream");
@@ -138,10 +285,9 @@ test("current distribution removes stale JS bundles and retired protocol configu
       expect(existsSync(join(kit, path)), path).toBe(false);
     }
     expect(readFileSync(join(kit, "core/AGENTS.md")).length).toBeLessThan(8000);
-    for (const obsolete of ["docs/designs", "docs", "packs"])
-      expect(existsSync(join(kit, obsolete))).toBe(false);
+    for (const obsolete of ["docs/designs", "packs"]) expect(existsSync(join(kit, obsolete))).toBe(false);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    s.cleanup();
   }
 }, 45_000);
 

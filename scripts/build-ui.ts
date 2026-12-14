@@ -1,15 +1,21 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { docsManifestName, inspectDocsOutput } from "./build-docs";
 import { embeddedShellParser } from "./build-shell-parser";
 
 const uiFiles = ["index.html", "app.js", "app.css"];
 
 /** Refuse unknown files and symlinks before a rebuild can overwrite any of them. */
 export function inspectBuildOutput(dist: string, cliOnly: boolean): string[] {
+  const status = lstatSync(dist, { throwIfNoEntry: false });
+  if (!status) return [];
+  if (!status.isDirectory()) throw new Error("Unexpected build output. Inspect before rebuilding: " + dist);
+  if (!cliOnly) inspectDocsOutput(dist);
   const oldJavaScript: string[] = [];
   for (const entry of readdirSync(dist, { withFileTypes: true })) {
     const path = join(dist, entry.name);
+    if (!cliOnly && (entry.name === "docs" || entry.name === docsManifestName)) continue;
     if (!cliOnly && entry.name === "ui" && entry.isDirectory()) {
       for (const asset of readdirSync(path, { withFileTypes: true })) {
         if (!asset.isFile() || !uiFiles.includes(asset.name))

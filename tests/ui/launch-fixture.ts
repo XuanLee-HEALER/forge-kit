@@ -6,8 +6,10 @@ import { sha256Hex } from "../../src/shared/hash";
 import { CORE_SKILLS } from "../../src/workbench/instance";
 import { skillDocument } from "../../src/workbench/skills";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
+import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";
 import { adminFixture } from "./admin-fixture";
+import { expectBookChapter } from "./docs-fixture";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 
 /** Run the production build with a passive source-loading probe for each entry point. */
@@ -44,7 +46,7 @@ Bun.build = async (options) => {
   return result;
 };`,
   );
-  s.ok([process.execPath, "--preload", preload, join(kit, "scripts/build.ts"), dist], kit);
+  runDocsBuild(s, ["--preload", preload, join(kit, "scripts/build.ts"), dist], kit);
   const graphs = new Map<string, string[]>();
   for (const line of readFileSync(graphPath, "utf8").trim().split("\n")) {
     const { entry, sources } = JSON.parse(line) as { entry: string; sources: string[] };
@@ -176,7 +178,7 @@ async function response<T>(url: string): Promise<T> {
   return result.json() as Promise<T>;
 }
 
-/** Read both published gate projections from the independently built foreground server. */
+/** Check the distributed chapter and read both gate projections from the installed service entry. */
 export async function launchReceipts(
   fixture: Awaited<ReturnType<typeof launchFixture>>,
   argv: string[],
@@ -201,6 +203,7 @@ export async function launchReceipts(
         const [overview, detail] = await Promise.all([
           response<Overview>(base + instancePath(instance) + "/overview"),
           response<TaskDetail>(base + taskPath(instance, taskId)),
+          expectBookChapter(base, dirname(argv[1])),
         ]);
         expect(detail.task.task_id).toBe(taskId);
         expect(overview.active_tasks).toHaveLength(1);

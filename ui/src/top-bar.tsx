@@ -192,6 +192,9 @@ export function TopBar({
               <span>重新连接</span>
             </button>
           )}
+          <a class="control docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">
+            文档
+          </a>
           <label class="theme-control" title="显示主题">
             <Monitor size={16} aria-hidden="true" />
             <select

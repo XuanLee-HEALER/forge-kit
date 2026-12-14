@@ -5,6 +5,7 @@ import {
   embeddedVerificationPlugin,
 } from "../src/verify/execution/embedded-script-build";
 
+import { buildDocs } from "./build-docs";
 import { embeddedShellParser } from "./build-shell-parser";
 import { buildUi, inspectBuildOutput } from "./build-ui";
 
@@ -16,8 +17,8 @@ const manifest = Bun.TOML.parse(readFileSync(join(root, "kit.toml"), "utf8")) as
 };
 if (manifest.managed.bin_bundles.join(",") !== "cli.js")
   throw new Error("Expected a single managed CLI bundle");
-mkdirSync(dist, { recursive: true });
 const oldJavaScript = inspectBuildOutput(dist, cliOnly);
+mkdirSync(dist, { recursive: true });
 
 const { verificationSupervisorSource, failureParserSource } = await buildVerificationScripts();
 const verificationScripts = embeddedVerificationPlugin({ verificationSupervisorSource, failureParserSource });
@@ -33,5 +34,8 @@ const result = await Bun.build({
 if (!result.success) throw new Error("Expected a CLI with one embedded shell parser");
 parser.checkLoaded("a CLI");
 verificationScripts.checkLoaded();
-if (!cliOnly) await buildUi(root, dist);
+if (!cliOnly) {
+  await buildUi(root, dist);
+  await buildDocs(root, dist);
+}
 for (const path of oldJavaScript) unlinkSync(path);

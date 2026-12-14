@@ -4,6 +4,7 @@ import { realpathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { listArtifacts, readArtifact, readArtifactMedia, validTaskId } from "./artifacts";
 import { gitChanges } from "../changes/index";
 import { instanceCost, taskCost } from "./cost-response";
+import { documentationHttp } from "./docs";
 import { forbidden, invalidRequest, notFound, taskNotFound, UiError } from "./http-error";
 import { InstanceBindings } from "./instance-binding";
 import { instancesAt, summarizeInstance } from "../instances";
@@ -36,6 +37,7 @@ type ServerOptions = {
   host: string;
   port: number;
   staticRoot: string;
+  docsRoot?: string;
   registryPath: string;
   previewRoot?: string;
 };
@@ -256,6 +258,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
   // A programmatic caller can let Bun select a free port for an isolated server.
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid Forge UI port.");
   const staticRoot = resolve(options.staticRoot);
+  const docsRoot = resolve(options.docsRoot ?? join(dirname(staticRoot), "docs"));
   const registryFile = resolve(options.registryPath);
   const preview = options.previewRoot === undefined ? undefined : previewInstance(options.previewRoot);
   const hub = createSseHub(registryFile, preview);
@@ -301,9 +304,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
     return response;
   }
 
-  function handle(request: Request, server: Bun.Server<undefined>) {
-    verifyRequest(request, server.port!);
-    const url = new URL(request.url);
+  function handle(request: Request, server: Bun.Server<undefined>, url: URL) {
     const [area, group, id, resource, taskKey, taskResource, ...rest] = url.pathname.slice(1).split("/");
     if (area !== "api") return readStatic(staticRoot, url.pathname.slice(1).split("/"));
     if (group === "health" && id === undefined) {
@@ -384,13 +385,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
     port,
     reusePort: false,
     development: false,
-    fetch(request, server) {
-      try {
-        return handle(request, server);
-      } catch (error) {
-        return errorResponse(error);
-      }
-    },
+    ...documentationHttp(docsRoot, verifyRequest, handle, errorResponse),
     error: errorResponse,
   });
   const stop = server.stop.bind(server);

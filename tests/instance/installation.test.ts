@@ -21,6 +21,7 @@ import { runInstanceStage } from "../../src/workbench/instance";
 import { locateRepo } from "../../src/workbench/locate-repo";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 import { message, rollout } from "../helpers/audit-cli";
+import { runDocsBuild } from "../helpers/docs-build";
 
 let s: Sandbox;
 beforeEach(() => {
@@ -392,7 +393,7 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   for (const artifact of ["summary.json", "summary.md", "trace.jsonl"]) {
     expect(existsSync(join(privateAudit, artifact))).toBe(true);
   }
-  s.ok(["bun", "run", "build"], source);
+  runDocsBuild(s, ["run", "build"], source);
   s.ok(["bun", "pm", "pack", "--quiet", "--ignore-scripts", "--filename", archive], source);
   const files = s.ok(["tar", "-tzf", archive], s.root).trim().split("\n");
   expect(files).toContain("package/dist/cli.js");
@@ -599,7 +600,7 @@ test("installed skills use the delivered release across source changes, removal 
   mkdirSync(source);
   for (const path of ["core", "templates", "kit.toml"])
     cpSync(join(kit, path), join(source, path), { recursive: true });
-  s.ok(["bun", "scripts/build.ts", join(source, "dist")], kit);
+  s.ok(["bun", "scripts/build.ts", join(source, "dist"), "--cli-only"], kit);
   const release = ["bun", join(source, "dist/cli.js")];
   s.ok([...release, "init", s.work]);
   const show = [s.forge, "instance", "show", "skill", "ready", "--json"];

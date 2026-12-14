@@ -11,6 +11,7 @@ v0.11.6 将源码执行、构建产物、实例安装和候选验证分开。
 ## 源码入口、构建产物与安装副本
 
 准备 Git 和 Bun，在 forge-kit 源码检出的根目录安装锁定依赖并查看公开入口。
+完整构建需要 `mdbook` 和 `mdbook-mermaid`，按 PATH、`$CARGO_HOME/bin`、`~/.cargo/bin` 的顺序查找。
 
 ```sh
 bun install --frozen-lockfile
@@ -21,7 +22,7 @@ bun run build
 
 根包采用严格模式 TypeScript 和 ES modules，`bun.lock` 固定依赖解析。
 `bun run forge` 通过 Bun 运行 `src/bin/cli.ts`，适合修改后快速核对帮助、参数与退出状态。
-完整构建将 CLI 和 Observatory 服务分别打包，浏览器资产另存一组文件。
+完整构建将 CLI 和 Observatory 服务分别打包，并生成浏览器资产与书的静态文件。
 
 | 入口或产物 | 运行方式与职责 |
 | --- | --- |
@@ -29,6 +30,7 @@ bun run build
 | `dist/cli.js` | Bun 目标的命令入口，内嵌 shell 解析器、验证监督脚本与失败解析脚本 |
 | `dist/ui-server.js` | 从 `src/ui/http/server.ts` 构建的 Observatory HTTP 服务 |
 | `dist/ui/` | 从 `ui/src/main.tsx` 和样式源构建的 `app.js`、`app.css`，以及 `index.html` |
+| `dist/docs/` | 从 `docs/` 编译并随完整套件分发的离线书，包括章节、搜索索引和本地资源 |
 | `.workbench/bin/forge` | 工作台包装器，执行同目录下安装的 `cli.js` |
 
 ```mermaid
@@ -45,15 +47,18 @@ flowchart TD
 ```
 
 `kit.toml` 的受管包清单只列 `cli.js`。从源码执行同步时，安装计划在临时目录以
-`--cli-only` 重新打包 CLI，跳过 UI 构建并清理临时目录。
+`--cli-only` 重新打包 CLI，跳过 UI 和文档构建并清理临时目录。
 此时源码检出的 `dist/` 保持原样。从已打包的发行目录同步时，安装计划读取发行目录内的 CLI 包。
 
 升级后先在新版本源码中安装依赖并完整重建，以刷新发行目录的 `dist/`，再用该版本的
 `./bin/forge sync` 同步指定工作台。单独重建只能刷新构建产物，工作台的 CLI 副本由同步更新。
-Observatory 服务和网页资产留在套件发行目录，工作台通过安装来源定位它们。
+Observatory 服务、网页资产和书留在套件发行目录，工作台通过安装来源定位它们。
 因此 UI 开发要安排完整构建，确认启动时解析到的就是本次构建所在的发行目录。
 
-**代码路标**见 `scripts/build.ts`、`scripts/build-ui.ts`、`bin/forge`、`kit.toml`、
+运行 `forge ui serve` 后，从顶栏「文档」或 `/docs/` 离线浏览，运行端无需安装构建工具。
+编辑书稿时将两项工具加入 PATH，可用 `bun run docs:serve` 单独预览，或用 `bun run docs:build` 输出到 `docs/book/`。
+
+**代码路标**见 `scripts/build.ts`、`scripts/build-ui.ts`、`scripts/build-docs.ts`、`bin/forge`、`kit.toml`、
 `src/workbench/install-plan.ts` 和 `src/ui/resources.ts`。
 
 ## 自举时划清源文件和实例的归属

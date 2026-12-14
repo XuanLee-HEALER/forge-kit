@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { bundles, type HistoricalVersion, releases } from "../../scripts/historical-fixture-releases";
+import { runDocsBuild } from "./docs-build";
 import { kit, type Sandbox } from "./sandbox";
 
 // Capture the dependency cache before individual fixtures switch HOME.
@@ -71,6 +72,6 @@ export function releaseCLI(s: Sandbox) {
   for (const path of ["kit.toml", "package.json", "bin", "core", "templates"]) {
     cpSync(join(kit, path), join(release, path), { recursive: true });
   }
-  s.ok(["bun", "scripts/build.ts", join(release, "dist")], kit);
+  runDocsBuild(s, ["scripts/build.ts", join(release, "dist")], kit);
   return join(release, "bin/forge");
 }

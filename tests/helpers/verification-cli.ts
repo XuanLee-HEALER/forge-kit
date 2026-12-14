@@ -25,7 +25,9 @@ export function verificationEntry(existing?: () => string) {
     ]);
     const files = readdirSync(join(candidate, "dist"), { withFileTypes: true });
     expect(files.map((entry) => [entry.name, entry.isFile()]).sort()).toEqual([
+      [".docs-output.json", true],
       ["cli.js", true],
+      ["docs", false],
       ["ui", false],
       ["ui-server.js", true],
     ]);

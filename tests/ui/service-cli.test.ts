@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +15,9 @@ import { resolveUiResources } from "../../src/ui/resources";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 import { adminFixture } from "./admin-fixture";
+import { checkBrowserDocs } from "./browser-docs-fixture";
+import { bookChapter, expectBookChapter } from "./docs-fixture";
+import { httpFixture, openTask } from "./http-fixture";
 
 let release: ReturnType<typeof sandbox>;
 let packagedEntry: string;
@@ -61,27 +65,125 @@ async function serve(
   args: string[] = [],
   cwd = f.work,
 ) {
-  const process = cliChild(f, entry, ["ui", "serve", "--port", String(port), ...args], cwd);
+  return waitForHealth(cliChild(f, entry, ["ui", "serve", "--port", String(port), ...args], cwd), port);
+}
+
+async function waitForHealth(subprocess: ReturnType<typeof cliChild>, port: number) {
   const url = `http://127.0.0.1:${port}`;
   try {
     const end = performance.now() + 6000;
-    while (performance.now() < end && process.child.exitCode === null) {
+    while (performance.now() < end && subprocess.child.exitCode === null) {
       const response = await fetch(url + "/api/health", { signal: AbortSignal.timeout(500) }).catch(
         () => null,
       );
       if (response?.ok) {
-        await response.json();
-        return { ...process, url };
+        return { ...subprocess, url, health: await response.json() };
       }
       await Bun.sleep(30);
     }
     throw new Error("No health response from fixture service");
   } catch (error) {
-    process.child.kill();
-    const [code, stdout, stderr] = await process.outcome;
+    subprocess.child.kill();
+    const [code, stdout, stderr] = await subprocess.outcome;
     throw new Error(`${String(error)}: ${code} ${stdout} ${stderr}`);
   }
 }
+
+test("docs B06 and A01 run the actual package without build tools and recover a missing book", async () => {
+  const f = adminFixture();
+  const workbench = httpFixture();
+  const runtimeEnv: NodeJS.ProcessEnv = f.env;
+  try {
+    function command(argv: string[], cwd = f.work) {
+      const result = Bun.spawnSync(argv, { cwd, env: runtimeEnv, timeout: 5_000 });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(result.stderr.toString()).toBe("");
+      return result.stdout.toString();
+    }
+
+    const archives = join(f.root, "archives");
+    mkdirSync(archives);
+    command(["bun", "pm", "pack", "--ignore-scripts", "--destination", archives], packageRoot);
+    const [name, ...others] = readdirSync(archives);
+    expect(name).toEndWith(".tgz");
+    expect(others).toEqual([]);
+
+    function unpack(folder: string) {
+      const target = join(f.root, folder);
+      mkdirSync(target);
+      command(["tar", "-xf", join(archives, name), "-C", target]);
+      return join(target, "package");
+    }
+    const complete = unpack("full-package");
+    const old = unpack("old-package");
+    const oldDist = join(old, "dist");
+    rmSync(join(oldDist, "docs"), { recursive: true });
+    for (const tool of ["mdbook", "mdbook-mermaid"])
+      expect(Bun.which(tool, { PATH: runtimeEnv.PATH })).toBeNull();
+
+    const launcher = join(complete, "bin/forge");
+    const bare = command([launcher, "ui"]);
+    expect(bare).toBe(command([launcher, "ui", "--help"]));
+    expect(bare).toMatch(/Usage:.*ui/);
+
+    async function checkPackage(root: string, hasBook: boolean, workspace?: string) {
+      const dist = join(root, "dist");
+      const port = loopbackPort();
+      const child = Bun.spawn([join(root, "bin/forge"), "ui", "serve", "--port", String(port)], {
+        cwd: f.work,
+        env: f.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const outcome = Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      const running = await waitForHealth({ child, outcome }, port);
+      try {
+        expect(running.health).toMatchObject({
+          host: "127.0.0.1",
+          port,
+          status: "running",
+          instance_count: workspace ? 1 : 0,
+        });
+        expect(running.health.pid).not.toBe(child.pid);
+        expect(command(["/bin/ps", "-p", String(running.health.pid), "-o", "command="])).toContain(
+          join(dist, "ui-server.js"),
+        );
+        const home = await fetch(running.url);
+        expect(home.status).toBe(200);
+        expect(Buffer.from(await home.arrayBuffer())).toEqual(readFileSync(join(dist, "ui/index.html")));
+        if (hasBook) {
+          await expectBookChapter(running.url, dist);
+          if (workspace) await checkBrowserDocs(running.url, workspace);
+        } else {
+          for (const path of ["/docs/", bookChapter]) {
+            const response = await fetch(running.url + path);
+            expect(response.status, path).toBe(503);
+            expect(await response.text()).toMatch(/bun run build|install.*(complete|full).*package/i);
+          }
+        }
+      } finally {
+        child.kill();
+        await running.outcome;
+      }
+    }
+
+    expect(existsSync(f.registry)).toBe(false);
+    await checkPackage(complete, true);
+    await checkPackage(old, false);
+    expect(existsSync(f.registry)).toBe(false);
+    const workspace = workbench.workspace("docs-workspace");
+    openTask(workspace.ledger!, "docs-task");
+    command([launcher, "ui", "register", workspace.path]);
+    await checkPackage(complete, true, "docs-workspace");
+  } finally {
+    await workbench.close();
+    f.cleanup();
+  }
+}, 30_000);
 
 test("C04 ordinary packaged commands and all help work without UI assets or runtime activity", () => {
   const f = adminFixture();
@@ -163,14 +265,14 @@ test("C04 managed sync copies only the CLI and resolves the service in the packa
     expect(readFileSync(join(dir, "cli.js"))).toEqual(readFileSync(entry));
     expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
       kit_root: packageRoot,
-      kit_version: "0.11.6",
+      kit_version: "0.11.7",
     });
     const service = await serve(f, join(dir, "cli.js"), loopbackPort());
     try {
       const response = await fetch(service.url + "/api/instances");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.11.6" })],
+        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.11.7" })],
       });
     } finally {
       service.child.kill();
@@ -216,7 +318,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     f.ok(install, { ...options, env: { ...f.env, FORGE_KIT_ROOT: kitAlias } });
     expect(f.read().service).toMatchObject({
       kit_root: alternative,
-      kit_version: "0.11.6",
+      kit_version: "0.11.7",
       port,
     });
     const first = readFileSync(plist, "utf8");
@@ -239,6 +341,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     );
     expect(readdirSync(agents)).toEqual([label + ".plist"]);
     observed = await serve(f, packagedEntry, port);
+    await expectBookChapter(observed.url, join(packageRoot, "dist"));
     const health = await (await fetch(observed.url + "/api/health")).json();
     expect(health).toMatchObject({ instance_count: 1, active_sse_clients: 0, rss_bytes: expect.any(Number) });
     const statusEnv = { ...f.env, FAKE_LAUNCHCTL_PID: String(health.pid) };
@@ -348,6 +451,7 @@ test("C05 frontend service startup is scoped, single-process and reports port co
       const response = await fetch(preview.url + "/api/instances");
       expect(await response.json()).toMatchObject({ instances: [{ id: "first", root: first }] });
       expect((await fetch(preview.url + "/api/instances/second/overview")).status).toBe(404);
+      await expectBookChapter(preview.url, join(packageRoot, "dist"));
     } finally {
       preview.child.kill();
       await preview.outcome;

@@ -34,6 +34,7 @@ flowchart TD
 
 准备 Git 和 Bun，在 forge-kit 源码根目录执行。将示例路径换成一个已有 Git 主检出的根目录。
 首次初始化会安装 Codex 配置和工作约定，建议先用独立的示例仓体验。
+完整构建需要 `mdbook` 和 `mdbook-mermaid`。构建脚本从 PATH、`$CARGO_HOME/bin` 和 `~/.cargo/bin` 查找这两项工具。
 
 ```sh
 bun install --frozen-lockfile
@@ -46,6 +47,8 @@ bun run forge ui serve --cwd "$workspace"
 ```
 
 打开 [本机 Observatory](http://127.0.0.1:4318/)。新实例可以没有任务。
+完整发行包将设计与架构档案放在 `dist/docs/`。启动 `forge ui serve` 后，点击顶栏「文档」或直接打开
+[本机文档](http://127.0.0.1:4318/docs/)，即可离线浏览。运行时只需发行包中的编译产物。
 服务在前台运行，按 Ctrl+C 停止。接口没有逐用户鉴权，请勿转发端口。
 
 在另一个终端进入工作台，查看已安装的命令与实例配置。

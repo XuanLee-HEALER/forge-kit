@@ -39,7 +39,7 @@ function cliFor(s: Sandbox, packaged: boolean) {
   }
   const release = dirname(dirname(releaseCLI(s)));
   const dist = join(release, "dist");
-  expect(readdirSync(dist).sort()).toEqual(["cli.js", "ui", "ui-server.js"]);
+  expect(readdirSync(dist).sort()).toEqual([".docs-output.json", "cli.js", "docs", "ui", "ui-server.js"]);
   expect(lstatSync(join(dist, "cli.js")).isFile()).toBe(true);
   expect(readdirSync(release).sort()).toEqual([
     "bin",
