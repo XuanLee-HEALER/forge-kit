@@ -1,3 +1,200 @@
 # 交付终点、Runbook 与快轨审批
 
-<!-- TODO: 待后续批次编写 -->
+一个通过验证的提交可能仍在本地，也可能已经进入远端主干，等待部署系统处理。
+如果用一个「已完成」标志表达这三种情况，接手者无法判断该继续合并、查询发布结果，还是直接关账。
+
+v0.11.6 分别记录候选证据、动作授权和目标侧回执。
+候选证据回答哪个版本通过了哪些检查，授权限定谁能在什么范围内执行动作，回执保存实际观察到的结果。
+任务关账按配置检查对应终点。批准以后外部动作仍可能失败或只完成一部分。
+
+## 终点决定需要什么回执
+
+```mermaid
+flowchart TD
+    Candidate["固定候选和仓库挂载"] --> Ready["评审、验证及所需验收项"]
+    Ready --> Target["按配置确定交付终点"]
+    Target --> PR["托管平台确认合并及目标版本"]
+    Target --> Push["读取远端引用并核对候选"]
+    Target --> Batch["用移交见证固定批次成员"]
+    Target --> Deploy["部署目标报告动作与版本"]
+    Batch --> Receipts["汇总实际交付回执"]
+    PR --> Receipts
+    Push --> Receipts
+    Deploy --> Receipts
+    Receipts --> Close["核对终点并关账"]
+```
+
+实例决定终点和阶段，常规交付指引以 PR 合入 `main` 为缺省流程。
+确认交付前，逐仓核对挂载分支、候选 SHA、冻结摘要、锁定测试、评审、验证和未关闭的 blocker。
+按实例声明收集 `required_evidence`。如果验收本身依赖中间环境，可以在获准部署到中间环境后登记实际结果。
+验收项的人工豁免只满足对应项，终点仍需适用的回执。
+
+### PR 合入主干
+
+创建或更新 PR 后，`forge ledger pr-sync <task-id> --repo <repo> --branch <branch>`
+查询托管平台，核对 PR 所属的远端仓、源分支和候选 SHA。
+打开的 PR 可以留下匹配候选的回执，供后续移交使用。
+当前工作流的 `pr` 终点进一步要求工具回执注明 `MERGED`、目标分支 `main` 和核验过的目标 OID。
+
+合并后再次同步。常规 `pr-sync` 读取远端 `main`，用本地图或托管平台比较接口证明
+获验候选在该主干上可达。固定候选的自动合并路径另查平台合并提交和目标引用。
+合并方式可能改变提交身份，执行前要核对所走路径能取得哪种证明。
+例如普通路径要求候选提交可达时，直接选用 squash 会使该证明无法成立。
+
+分支清理后仍可尝试同步。此时须显式提供 `--pr`，并且账本记录的 HEAD 要能从本地保存的
+origin 源分支或默认分支跟踪引用追溯。找不到可信提交时，先补齐 Git 对象和适用引用。
+写入回执前，引擎还会复查挂载检出和候选是否在查询期间发生变化。
+
+**代码路标。** `src/ledger/delivery/pr.ts` 检查平台的 PR 和必需检查，
+`src/ledger/delivery/delivery-tools.ts` 核对候选与远端主干，
+`src/ledger/readiness/readiness-evidence.ts` 消费终点回执。
+
+### 主干直推
+
+实例授权直推时，`push-sync` 提供给已经执行的推送补记证据的入口。
+例如候选已推到远端 `main`，用下列形式指明应查询的目标。
+
+```sh
+forge ledger push-sync <task-id> --repo <repo> --branch <branch> --ref main
+```
+
+短 ref 名按 `refs/heads/` 解释。省略 `--ref` 时，先查 origin 上的挂载分支。
+该分支不存在时，才尝试 origin 公布的默认分支，没有可用默认分支则用 `main`。
+指定 ref 查不到时会报错。需要明确证明已到主干时，应传入主干 ref。
+
+同步查询 origin 实际公布的 OID。若目标比候选更新，用本地提交图证明候选是目标的祖先。
+目标对象缺失、远端无法读取、候选不可达，或挂载、候选和 origin 读取地址在记录前发生变化，都会使本次同步失败。
+通过时保存 `remote_ref`、`remote_oid`、`pushed_head`，连同仓、分支、提交和工具来源共同使用。
+实例和任务都选择无额外交付阶段的 `push` 时，readiness 可以识别这类终点证据。
+工具生成的推送回执也有独立来源分类，配置的同名验收项仍按自身规则取证。
+
+精确快轨的直推路径会执行获批更新。它固定 origin 读写目标、目标分支、远端起点和候选，
+先证明严格快进，再做普通 Git 推送并独立读取远端。只有 Git 确认实际执行了该次快进、
+且观察到的远端 OID 等于候选，动作才确认。远端抢先前进或 Git 拒绝时，保留原回执并核对现场。
+快轨的动作回执保存旧、新 SHA，和 `push-sync` 的包含性证明各自对应上述入口。
+
+**代码路标。** `src/ledger/delivery/push-sync.ts` 核对远端并登记工具回执，
+`src/ledger/readiness/push-receipt.ts` 核对回执字段，
+`src/ship/conditional-merge.ts` 执行并确认严格快进。
+
+### 多任务移交与发布批次
+
+功能线程逐仓同步 PR，完成候选的评审、验证及分诊后执行 `forge ledger handoff <task-id>`。
+移交把任务置为 `HANDED_OFF`，固定每仓 PR、分支、目标分支和已验 HEAD，
+并生成要附入 PR 的 `Forge-Task`、`Verified-Head` 和 `Ledger-Tip` 三行见证。
+如需继续改实现，先 `resume`，重新复验和移交。旧移交关联的活跃批次会失效。
+
+发布线程可用 `forge ledger release create --from-handoffs --title <title>` 建批，也可显式指定任务。
+批次从 `DRAFT` 开始，`release verify` 读取实时 PR，核对成员仍是同一份移交、见证与 HEAD 仍一致。
+检查通过后为 `VERIFIED`，再用 `release runbook` 登记确定动作。人工批准后进入 `APPROVED`。
+同一份移交见证只能进入一个活跃批次。
+
+批次按返回的 `human_merges` 清单核对合并目标、候选和必需 CI，并由操作者在平台执行合并。
+合并后刷新适用的 origin 跟踪引用，再运行 `release verify` 核验。
+候选或见证漂移时，应按批次报告处理，需改候选则退回功能线程。
+批次声明的生产执行动作还须按登记内容取得回执。
+确认所需回执、各 PR 合并结果以及适用的目标侧观察后，`release complete` 完成批次并关成员任务。
+外部更新逐项发生，期间任何一项受阻都可能留下部分合并结果。
+
+**代码路标。** `src/ledger/delivery/handoff.ts` 固定移交快照，
+`src/ledger/delivery/release-inspection.ts` 检查见证、漂移与执行回执，
+`src/ledger/delivery/release.ts` 管理发布批次和关账。
+
+### 实例声明的 CI/CD 阶段
+
+要证明部署完成，实例可以给交付阶段登记写入动作和独立的只读观察动作。
+项目也可以由合并事件触发部署，此时先核实合并，再到部署目标查询相应版本。
+PR 的必需 CI 属于合并条件，部署观察属于目标结果，两处都要使用固定候选。
+
+实例声明动作的工作目录、参数和影响部署的固定输入。运行前检查动作和输入摘要。
+执行与观察程序得到同一个 `FORGE_ACTION_ID`、`FORGE_ENDPOINT`、
+`FORGE_ACTIVE_STAGE` 和 `FORGE_APPROVED_HEADS`。
+观察器从目标查询实际作业，返回状态、动作 ID、终点和按仓排列的版本。
+只有 `completed` 且标识、终点和全部版本吻合，才确认该阶段。
+
+快轨先观察。若为 `absent`，写入提交意图后执行一次提交。
+若为 `pending`，可在原会话用同一授权再次查询。
+提交后仍为 `absent`，或观察失败、超时、返回版本不同，保留提交意图并交给人工核实。
+单看部署命令的退出码无法确定目标是否已经接受或完成作业。
+
+批次的 `release observe` 读取 runbook 所列的观察动作。
+观察器失败、状态未知或返回的动作和版本不符，可能使先前的通过回执失效。
+批次要等同一动作和版本再次确认完成，才能继续关账。
+普通 `prod` 任务也可按实例规则，在查到实际上线结果后登记 `prod/pass`。
+命名终点的阶段回执则由工具根据实际观察生成。
+
+**代码路标。** `src/verify/execution/stage-observation.ts` 校验阶段输入和观察输出，
+`src/ship/ship-execute.ts` 协调执行与查询，`src/ledger/delivery/release.ts` 写入批次观察回执。
+
+## Runbook 把人工同意绑定到动作清单
+
+`forge ledger runbook create` 先登记动作并计算摘要，生成 `PENDING` 发版单。
+普通发版单可以关联多项任务。展示给操作者的范围应包含仓、远端、资源、候选、
+内容摘要和时效。已有任务关联的适用动作会经过 readiness 与必需 CI 检查。
+
+操作者在主会话单独发一行 `批准 <rb-id>` 或 `approve <rb-id>`。
+同类单号可在一行用空格、英文逗号或中文逗号分隔，逐单处理并返回结果。
+`UserPromptSubmit` Hook 忽略子代理输入，按整句解析，并复核动作摘要和适用绑定。
+附加说明、在消息里引用批准短语、认错单号，都可能使批准无效。
+
+批准后状态为 `APPROVED`，记录批准会话和到期时间。普通提示批准的有效期为 30 分钟，
+批准函数将指定时长限制在 5 至 120 分钟。
+Guard 对受控动作读取当前会话的未过期授权，并核对命中的资源和内容。
+过期会使授权失效，普通 runbook 的状态枚举仍是 `PENDING`、`APPROVED`、`COMPLETED` 和 `REVOKED`。
+绑定精确快轨的 runbook 必须由快轨兑现。普通发版单完成适用动作并取得结果后执行
+`forge ledger runbook complete <rb-id>`。该状态本身无法替代任务终点证据。
+
+例如后置标签以登记 PR、远端 `main` 和合并后的核验结果约束实际标签提交。
+登记形式为 `--tag <repo>:<tag>:after-merge`。创建本地标签前先核对合并结果与远端主干，
+在获批会话独立推送该标签，再检查远端标签实际指向。
+Guard 对这类标签检查 runbook 的摘要、会话、时效和目标。读账失败不能据此放行。
+
+**代码路标。** `src/ledger/delivery/runbook.ts` 管理发版单，
+`src/ledger/delivery/runbook-ordinary.ts` 钉住普通发版动作，
+`src/hooks/runbook-prompt.ts` 识别批准，`src/guard/runbook-state.ts` 读取适用授权。
+
+## 快轨保留逐步执行的现场
+
+```mermaid
+flowchart LR
+    Pending["登记快轨 PENDING"] --> Active["主会话整句批准 ACTIVE"]
+    Active --> Check["复查范围、版本、时效和 CI"]
+    Check --> Claim["记录当前动作已认领"]
+    Claim --> Observe["读取目标或执行获批动作"]
+    Observe --> Confirmed["写入目标侧确认"]
+    Confirmed --> Check
+    Confirmed --> Done["全部确认后 REDEEMED"]
+    Observe --> Wait["目标待完成则继续观察"]
+    Wait --> Check
+    Check --> Stop["漂移或过期后保留回执"]
+    Observe --> Stop
+    Active --> Revoked["原会话可撤销 REVOKED"]
+```
+
+实例启用快轨后，可以在规格冻结时用
+`forge ledger fast-track prepare <task-id> --to <endpoint> --paths <globs>`
+登记范围。授权绑定冻结轮、规格摘要、仓和基线、允许路径、策略上限、时效以及交付阶段。
+到执行时才在批准边界内解析候选和具体资源。直推须使用精确 runbook，后期有精确动作时可传 `--runbook <rb-id>` 绑定。
+
+操作者在主会话单独发 `快轨批准 <ft-id>`，授权由 `PENDING` 进入 `ACTIVE`。
+绑定的精确 runbook 若还在待批准状态，可以随快轨一起批准。已经批准的则须来自同一会话且尚未过期。
+快轨时长不能超过策略的 `default_ttl_minutes`。已绑定 runbook 若更早到期，沿用更早的时间。
+在获批会话用 `forge ship evaluate --envelope <ft-id>` 检查计划，
+再用 `forge ship run --envelope <ft-id>` 执行。
+前置范围授权覆盖的工作分支推送、PR 创建及平台合并也各有写前检查。
+绑定精确 PR 的执行路径可能要求在平台人工合并。
+
+执行器按动作序号和摘要记录 `claimed` 与 `confirmed`。
+每步复核策略、候选、评审、验证、必需 CI 及外部状态。
+重试时已确认的同一动作可以复用。未确认的动作要查询具体目标。
+例如 PR 仍打开时可能需要人工合并，认领后的直推若结果不明则需人工核对远端。
+全部回执齐备并复查计划后，快轨进入 `REDEEMED`，对应 runbook 进入 `COMPLETED`。
+
+越界或漂移可使授权转入 `DEGRADED`，过期转入 `EXPIRED`。
+获批会话可单独发 `快轨撤销 <ft-id>`，将授权置为 `REVOKED`。
+撤销也可能碰上已经提交的动作。中断后以逐项回执定位需要查询的目标，
+读取远端结果，再按实际范围重新登记和批准。已入账的结果仍可追溯。
+
+**代码路标。** `src/ledger/delivery/fast-track.ts` 固定授权范围和状态，
+`src/ship/ship-preflight.ts`、`src/ship/ship-plan.ts` 和 `src/ship/forge-ship.ts` 核对并兑现，
+`core/.agents/skills/ship/SKILL.md` 描述工作线程和操作者的交接。
