@@ -1,3 +1,179 @@
 # 本地构建、自举开发与测试编排
 
-<!-- TODO: 待后续批次编写 -->
+修改命令实现后，源码入口已经返回新结果，工作台里输入的 `forge` 却可能仍在运行上次安装的包。
+同一次开发中，单个实时推送用例也可能稳定通过，放进整套测试就偶尔收不到帧。
+前一个问题要核对产物与安装来源，后一个要核对调度边界和等待条件。
+
+v0.11.6 将源码执行、构建产物、实例安装和候选验证分开。
+本地快检确认当前工作树的变化，隔离检出确认固定提交可以按声明的条件重建并通过验证。
+测试套件在这两种环境中使用同一套两阶段调度，以减少重型任务与实时用例之间的资源竞争。
+
+## 源码入口、构建产物与安装副本
+
+准备 Git 和 Bun，在 forge-kit 源码检出的根目录安装锁定依赖并查看公开入口。
+
+```sh
+bun install --frozen-lockfile
+bun run forge --help
+bun run check
+bun run build
+```
+
+根包采用严格模式 TypeScript 和 ES modules，`bun.lock` 固定依赖解析。
+`bun run forge` 通过 Bun 运行 `src/bin/cli.ts`，适合修改后快速核对帮助、参数与退出状态。
+完整构建将 CLI 和 Observatory 服务分别打包，浏览器资产另存一组文件。
+
+| 入口或产物 | 运行方式与职责 |
+| --- | --- |
+| `bin/forge` | 在源码检出优先运行 `src/bin/cli.ts`。安装包没有该源码时运行 `dist/cli.js` |
+| `dist/cli.js` | Bun 目标的命令入口，内嵌 shell 解析器、验证监督脚本与失败解析脚本 |
+| `dist/ui-server.js` | 从 `src/ui/http/server.ts` 构建的 Observatory HTTP 服务 |
+| `dist/ui/` | 从 `ui/src/main.tsx` 和样式源构建的 `app.js`、`app.css`，以及 `index.html` |
+| `.workbench/bin/forge` | 工作台包装器，执行同目录下安装的 `cli.js` |
+
+```mermaid
+flowchart LR
+    Shell["套件 bin/forge"] -->|源码检出| Source["CLI 源码入口"]
+    Shell -->|已打包发行| Cli["dist/cli.js"]
+    Source -->|完整构建| Cli
+    ServiceSource["HTTP 服务与浏览器源码"] -->|完整构建| Service["dist/ui-server.js"]
+    ServiceSource -->|完整构建| Web["dist/ui 浏览器资产"]
+    Service -->|提供静态文件| Web
+    Source -->|同步时临时构建| Managed["工作台内的 cli.js"]
+    Cli -->|从发行包同步| Managed
+    Instance["工作台 bin 包装器"] --> Managed
+```
+
+`kit.toml` 的受管包清单只列 `cli.js`。从源码执行同步时，安装计划在临时目录以
+`--cli-only` 重新打包 CLI，跳过 UI 构建并清理临时目录。
+此时源码检出的 `dist/` 保持原样。从已打包的发行目录同步时，安装计划读取发行目录内的 CLI 包。
+
+升级后先在新版本源码中安装依赖并完整重建，以刷新发行目录的 `dist/`，再用该版本的
+`./bin/forge sync` 同步指定工作台。单独重建只能刷新构建产物，工作台的 CLI 副本由同步更新。
+Observatory 服务和网页资产留在套件发行目录，工作台通过安装来源定位它们。
+因此 UI 开发要安排完整构建，确认启动时解析到的就是本次构建所在的发行目录。
+
+**代码路标**见 `scripts/build.ts`、`scripts/build-ui.ts`、`bin/forge`、`kit.toml`、
+`src/workbench/install-plan.ts` 和 `src/ui/resources.ts`。
+
+## 自举时划清源文件和实例的归属
+
+forge-kit 可以用自身的工作台流程维护源码。此时，同一检出里可同时看到 `core/AGENTS.md`
+和根目录的 `AGENTS.md`，也可能看到两份技能文件。先按改动意图区分归属。
+
+- 跨实例通用的约定、技能和角色改在 `core/`。同步按安装计划生成实例根下的受管副本。
+- `templates/` 提供新实例的起始文件。已有实例的 `AGENTS.local.md` 记录本地工作约定，
+  `.workbench/workbench.yaml` 声明仓和验证阶段，模型档位和交付策略由各自的私有配置维护。
+- 测试安装、同步和 UI 时使用隔离的工作台。私有配置、正在运行的工作线程以及注册表
+  都可能改变观察结果，测试应从显式输入创建这些条件。
+
+例如，要检查某项核心约定改动如何渲染，可在套件源码根执行以下命令。
+示例目标指向专用的空目录，后续同步沿用同一个实例。
+
+```sh
+workspace=/path/to/workspace
+./bin/forge init "$workspace" --no-ui-register
+./bin/forge sync "$workspace" --no-ui-register
+"$workspace/.workbench/bin/forge" --help
+```
+
+同步后核对受管文件和安装锁，再从实例入口核对生效配置。
+`AGENTS.local.md` 与相应私有配置在初始化时缺失才创建，常规同步保留现有内容。
+更多来源选择、同步冲突与技能定制见[实例配置、Sync 同步与技能定制](../03-workbench/instance-and-sync.md)。
+
+测试尚未提交的改动时，源码入口和本地构建可以直接使用当前文件。
+需要确认自举候选时，则由实例选择已声明的阶段，在固定提交的干净检出中运行检查、测试和构建。
+适用的离线依赖与历史夹具要通过显式入口提供。这样可以分辨实际运行的版本，以及是否依赖了
+开发检出里的旧产物、个人配置或未提交文件。验证回执如何绑定候选见
+[隔离验证、失败解析与历史夹具](../02-engine/verify-and-fixtures.md)。
+
+## 静态检查与提交边界
+
+`bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查和源码结构检查。
+`biome.json` 约束纳入范围的 TypeScript、TSX 与 JSON，排除了生成物、依赖和实例目录。
+结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。
+规则和覆盖范围见[源码四域拓扑与分层依赖红线](../01-architecture/module-boundaries.md)。
+
+依赖安装的 `prepare` 脚本尝试把仓库的 Hook 路径设为 `.githooks`。
+启用后，`pre-commit` 将暂存的 `.ts`、`.json` 和索引中的 `biome.json`
+读入临时目录运行 Biome。只暂存文件的一部分时，Hook 看到的是本次提交包含的字节。
+失败时按提示修正工作文件，复核后暂存预期改动。整仓类型检查、依赖图与测试仍有各自的运行入口。
+
+## 整套测试的两阶段调度
+
+开发时可按文件缩小范围。需要保持整套调度语义时，使用以下入口。
+
+```sh
+bun run test:all tests/verify/test-suite-phases.test.ts tests/ui/sse-updates.test.ts
+bun run test:all
+```
+
+`test:unit` 转发到 `test:all`，同样接受文件路径。`bun run test` 则直接调用
+`bun test ./tests`。后者没有编排器的阶段屏障、分片和预处理。
+两阶段运行的顺序如下。
+
+```mermaid
+flowchart TD
+    Find["发现测试文件并校验选集"] --> Plan["规划并行作业和串行作业"]
+    Plan --> Prep["按选集准备构建包与夹具"]
+    Prep --> Pool["并行池，每个作业启独立 Bun 进程"]
+    Pool --> Barrier["等待所有 worker 与子进程输出结束"]
+    Barrier --> Serial["串行运行实时与浏览器用例"]
+    Serial --> Report["汇总文件耗时、测试数与退出状态"]
+```
+
+1. **并行阶段**。空出的 worker 即刻领取队列中的下一项。默认大小取可用并行度与 8 中的较小值，
+   可用正整数 `FORGE_TEST_WORKERS` 覆盖，上限为 32。若选中交付测试，编排器先构建一份临时 CLI，
+   以只读方式供各分片复用。长文件的首个作业优先领取，以缩短尾部等待。
+2. **阶段屏障**。等待每个 worker 结算，单个作业也要等子进程退出、stdout 和 stderr 都读完。
+   仅看到最后一个子进程退出码时，输出处理可能还未完成。一般测试断言失败会计入汇总，
+   其余文件继续运行。若 worker 本身抛出错误，调度器等其他 worker 结算后再上报，串行阶段随之跳过。
+3. **串行阶段**。选中的时序敏感文件逐个启动，任意两个文件之间没有重叠。
+   集合在 `scripts/test-suite-plan.ts` 中显式维护，覆盖依赖真实 `fs.watch`、SSE 和浏览器时序的指定文件。
+   仅选串行文件可以直接进入该阶段，混合选集仍遵循同一屏障。
+
+浏览器、文件监听和流式响应会与并发构建、Git 操作及夹具写入争用 CPU 和磁盘。
+真实监听从接收变更、读取数据到产生 SSE 帧还要经过事件循环。重型任务的尾部负载
+可能占掉等待预算，使正确的代码在测试中超时。阶段屏障先移除套件内部的这类叠加负载，
+串行执行再避免多个实时用例相互干扰。测试仍需等待实际观测条件，并给短时抖动留出裕量。
+
+`tests/ui/sse-fixture.ts` 的连接和每次等待指定帧采用独立的截止时间，默认各为 8 秒。
+辅助函数按接收顺序消费真实 SSE 帧，超时时输出已收到的事件主题，流自身的错误直接上报。
+跨进程写入也有独立的 8 秒超时，失败时将子进程的 stderr 带入诊断。用例外层时间预算
+还需覆盖多个等待、启动和清理。浏览器相关用例通过 `FORGE_BROWSER_EXECUTABLE` 指定可执行文件，
+应先确保文件可执行并检查服务是否启动，再沿连接、写入和帧的顺序定位卡点。
+
+**代码路标**见 `scripts/test-all.ts`、`scripts/test-suite-plan.ts`、`scripts/test-suite-scheduling.ts`、
+`tests/verify/test-suite-phases.test.ts`、`tests/ui/sse-fixture.ts` 和 `tests/ui/browser-fixture.ts`。
+阶段测试覆盖了并行作业尚未结束、worker 抛错以及子进程已退出但输出仍未读完的情形。
+
+## 增量准备固定的历史夹具
+
+历史升级测试需要真实的旧版源码归档和构建包。每次在隔离检出重建全部历史版本，
+会重复提取 Git 对象、安装旧依赖和编译。准备器把这些输入保存在可重复使用的实例缓存，
+按每件文件的固定 SHA-256 决定复用或补齐。v0.11.6 的脚本准备 41 件文件，
+包括历史 Git 归档、CLI 包与部分版本的评审包。
+
+```sh
+bun scripts/prepare-historical-fixtures.ts
+bun scripts/prepare-historical-fixtures.ts --json
+```
+
+默认目录为 `.workbench/fixtures/historical/`，可用 `--out <dir>` 指定其他缓存目录。
+自动化可以从 `--json` 的结果读取 `manifest`、`args`、`reused` 和 `built`，
+将 `args` 原样传给隔离验证子进程。人工阅读可用 `--print-args` 查看带 shell 引号的
+`--fixture-env` 参数。使用参数数组可以保留路径中的空格和特殊字符。
+
+准备器复核每个普通文件的完整字节。缓存未命中时，先把显式提供的文件复制到私有暂存区；
+未提供的文件从固定 Git 提交归档或构建。旧版构建依赖本地离线缓存、历史锁文件和
+Bun 的隔离链接布局。归档在解包之前先核对摘要，新产物也必须匹配清单后才逐件移入缓存。
+历史对象缺失、离线安装失败或摘要不一致会报告受影响的夹具。修复输入后重跑可以复用
+已经发布并通过复核的文件。固定对象与固定摘要一起决定测试消费的版本和字节。
+
+`FORGE_FIXTURE_BUN_CACHE` 是可单独传入的离线依赖归档。测试编排器自行复制、验摘要和解包，
+历史夹具准备器的输出参数无需包含这项输入。冷缓存重建遇到摘要错误时，依次核对历史 Git
+对象、锁文件对应的依赖缓存、构建器版本和使用的离线链接布局。可复现性检查使用 Bun 1.4.4。
+夹具留在本地缓存中，提交保留固定摘要与构建规则。
+
+**代码路标**见 `scripts/prepare-historical-fixtures.ts`、`scripts/historical-fixture-releases.ts`、
+`scripts/historical-fixture-cache.ts`、`scripts/README.md` 和 `tests/verify/historical-fixtures.test.ts`。

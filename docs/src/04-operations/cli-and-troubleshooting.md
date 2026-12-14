@@ -1,3 +1,211 @@
 # CLI 命令树与常见排障
 
-<!-- TODO: 待后续批次编写 -->
+新检出还没有工作台，维护者已经需要查初始化选项。旧实例卡在迁移中，
+维护者也要能读到修复命令的用法。这两个场景对入口提出同一条约束：
+**解释命令行不应依赖目标实例处于健康状态。**
+
+另一个约束来自自动化。Hook 从标准输入读载荷，验证器要转交一段完整命令，
+账本查询可能在报告缺口后以非零状态结束。把这些入口都当作「执行一段脚本并看退出码」，
+会丢掉排障时最有价值的信息。
+
+## 注册一棵树，按动作加载实现
+
+在源码根运行以下命令可以沿同一棵 Commander 命令树逐级查看帮助。
+下文用 `forge` 表示已选定的入口。怀疑版本不一致时，先确认当前用的是哪个入口。
+
+```sh
+bun run forge --help
+bun run forge ledger --help
+bun run forge ledger readiness --help
+command -v forge
+```
+
+`src/bin/cli.ts` 把控制权交给 `runForgeCli`。
+根程序注册工作台、测绘、运行时、工具、账本和 UI 六组命令，再统一安装参数错误处理。
+注册模块提供参数、说明和处理函数。实际工作尽量留到匹配的 action 里动态导入，
+这样查安装帮助时无需打开 SQLite，也无需启动 UI 或等待验证器初始化。
+
+```mermaid
+flowchart TD
+    Args["进程参数"] --> Tree["注册 Commander 命令树"]
+    Tree --> Parse["parseAsync 解析参数"]
+    Parse --> Help["输出帮助并正常结束"]
+    Parse --> Error["按命令约定报告解析错误"]
+    Parse --> Match["选中具体动作"]
+    Match --> Check["按需定位工作台并检查迁移"]
+    Match --> Direct["直接处理指定目标"]
+    Check --> Action["加载对应实现并执行"]
+    Direct --> Action
+    Action --> Result["返回输出和退出状态"]
+```
+
+有三处容易在扩展 CLI 时破坏这个约定。
+
+- **帮助路径**。正常显示帮助产生的 Commander 零退出码由入口识别。
+  把配置读取、打开数据库或注册服务移到模块顶层，会让无关命令也承担这些副作用。
+- **执行前检查**。`ledger` 和顶层 `waiver` 在叶子动作前通过 `preAction` 定位工作台、检查迁移。
+  `withLedger` 在动作需要连接时才加载存储实现，并在 `finally` 关闭连接。
+  遇到迁移提示，先核对实例与套件来源，不要通过另一个别名尝试跳过检查。
+- **参数归属**。定向验证将第一个 `--` 右侧原样交给待执行程序。
+  `forge verify --help` 查验证器用法，放在分隔符右侧的 `--help` 则可能真正启动子程序。
+  即使子程序返回 0，也要从输出确认选中了预期用例。
+
+解析错误可以通过 `CliParseFailure` 延迟到根入口按命令自己的协议报告。
+未在内部处理的异常由进程入口写到 stderr，退出码置为 1。
+自动化应分别保存退出状态、stdout 和已脱敏的 stderr，按各命令支持的格式读取结果。
+
+## v0.11.6 的顶层命令地图
+
+根帮助末尾只列部分用法。表中每行对应一个顶层名字，具体参数以相应层级的 `--help` 为准。
+
+| 职责 | 顶层命令 | 典型用途与边界 | 设计章节 |
+| --- | --- | --- | --- |
+| 安装 | `init` | 为指定目录安装工作台，先检查已有文件冲突 | [安装计划](../03-workbench/instance-and-sync.md) |
+| 安装 | `add-repo` | 登记已有仓库，`--workbench` 指定所属工作台 | [仓卡](../03-workbench/living-map.md) |
+| 安装 | `sync` | 更新受管资产，可用 `--no-ui-register` 跳过自动注册 | [同步边界](../03-workbench/instance-and-sync.md) |
+| 诊断 | `doctor` | 检查安装、配置及账本，`--json` 保留结构化问题 | [健康检查](../03-workbench/instance-and-sync.md) |
+| 配置 | `instance` | `contract` 查契约，`list` 和 `show` 查有效值，`run` 实际执行阶段 | [实例策略](../03-workbench/instance-and-sync.md) |
+| 测绘 | `apply` | 离线扫描，`check` 复核锚点，`status` 查看地图 | [活地图](../03-workbench/living-map.md) |
+| 观察 | `rt` | `list` 查绑定，按需看 `status`、`changes`、`logs`、`query`、`metrics` | [扩展边界](../01-architecture/three-layers.md) |
+| 观察 | `ui` | 查看注册表、前台预览、管理本机服务 | [Observatory](../03-workbench/observatory.md) |
+| 工程 | `git` | `status` 看工作树，`sweep` 检查清理候选，`--apply` 会执行清理 | [自举开发](development-and-testing.md) |
+| 工程 | `verify` | 执行配置阶段或定向检查，核对候选版本与实际结果 | [隔离验证](../02-engine/verify-and-fixtures.md) |
+| 交付 | `ledger` | 管理任务、规格、证据、批准与归档 | [账本](../02-engine/ledger-and-evidence.md) |
+| 交付 | `waiver` | 与 `ledger waiver` 共用注册逻辑，支持 `create`、`list`、`revoke` | [评审覆盖](../02-engine/review-model.md) |
+| 交付 | `ship` | 对批准信封用 `evaluate` 评估资格，`run` 执行交付 | [快轨](../02-engine/delivery-and-ship.md) |
+| 凭据 | `dbcred` | 按环境输出数据库凭据，默认只读，输出不得进入工单或日志 | [数据库保护](../02-engine/guard-and-hooks.md) |
+| Hook | `cmdfmt` | 从 stdin 摘要命令，`--oneline` 输出单行 | [命令解析](../02-engine/guard-and-hooks.md) |
+| Hook | `guard` | 从 stdin 接收工具调用前的检查请求 | [事前拒绝](../02-engine/guard-and-hooks.md) |
+| Hook | `ledger-hook` | 处理 Codex 送来的账本事件，手工排障避免重放 | [被动采集](../02-engine/guard-and-hooks.md) |
+
+`rt` 的只读保证取决于适配器、目标和实际凭据。先读 `forge rt list --json`，
+再决定是否请求外部数据。查看凭据内容无法证明某个目标对该身份授予了哪些权限。
+
+## 七个排障剧本
+
+以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记仓名。
+根仓已登记时仓名是 `.`。跨仓任务先看全局结果，再逐仓缩小范围。
+
+### 1. 明明有通过记录，交付仍报缺项
+
+```sh
+forge ledger readiness "$TASK" --json
+forge ledger readiness "$TASK" --repo "$REPO" --json
+forge ledger memory "$TASK" --json
+```
+
+先读 `ready` 和 `missing`。存在缺口时 readiness 退出 1，stdout 仍可能有完整报告。
+核对 `bindings` 中的分支、HEAD 和所需评审角色，再看 `freeze_seq`、`required_evidence`
+和 `baseline_waivers`。子任务待处置也会阻断父任务，缩到单仓仍要处理这类缺口。
+
+逐条回执的 `freshness` 在 memory 中。它用账本记录的 `head_sha` 判断版本绑定，
+而 readiness 会重新定位候选。分支刚前进时，两处的版本可能不同。
+缺少回执是 `missing`，存在记录但绑定不足是 `stale`，
+沿 `reason` 追查版本和范围。`fresh` 仍可能对应失败，必须同时看 `status`。
+若检查期间检出发生变化，等候选稳定后重查。只补当前候选缺失的证据，
+最后重新检查整项任务。预交付就绪本身不能证明远端已经接收。
+
+### 2. Guard 拒绝看似安全的命令，或报告 fail-closed
+
+```sh
+forge doctor . --json
+forge git status --json
+```
+
+先保留拒绝理由、工具类型和工作目录，核对仓、分支与策略。
+明确命中保护规则时，检查动作、目标和授权是否一致。
+遇到参数或目标不确定，逐步核对包装命令中的目录切换和变量来源，先用只读查询确认实际目标。
+
+输入解析失败时检查 Hook 传来的载荷格式。执行异常可在本机按时间查看
+`.workbench/ledger/hook-errors.log` 的 `[guard]` 记录。普通策略拒绝可能没有异常日志。
+不要把进程成功返回当作允许执行，工具宿主读取的是判定内容。保留保护规则，
+在独立夹具中用脱敏输入复现误判，避免在真实工作台重放写操作。
+
+### 3. close 后出现 partial 归档警告
+
+```sh
+forge ledger show "$TASK" --json
+forge ledger cost --task "$TASK" --json
+```
+
+先确认任务状态。关账事务提交后才尝试自动归档，警告出现时任务可能已经是 `CLOSED`。
+自动归档最多在 stderr 展示前三条警告，到归档 `summary.json` 核对其余缺口。
+`partial` 表示有部分可用数据，`no_rollout` 表示找不到会话记录。
+用量不完整或定价不可用时，金额可能为 `null`，不能按零计费。
+
+会话来源或目录权限修复后，如已获准替换归档，可用 `forge ledger archive "$TASK"` 重建，
+再核对覆盖范围。不要重复关账。`--no-trace` 会移除已有追踪，只适用于明确要求仅保留摘要的情形。
+
+### 4. Observatory 无法连接
+
+```sh
+forge ui list --json
+forge ui status --json
+```
+
+第一条检查当前注册表，第二条仅适用于 macOS 的 LaunchAgent。
+探测失败时运行指标可能是 `null`。先核对进程、端口和 URL，再看实例是否在线。
+`forge ui open` 默认还会更新注册，且不会代为启动服务。
+
+需要隔离注册表问题时，可在空闲端口运行 `forge ui serve --cwd . --port 4319`，
+访问 `http://127.0.0.1:4319/`，检查后停止前台进程。
+若单工作台预览正常，核对服务和终端使用的注册表路径，确认后再补登记。
+若报告套件资源缺失，检查服务包和静态目录。保持回环监听，禁止向公网转发。
+
+### 5. 页面能打开，任务却停在旧版本或 doctor 告警
+
+```sh
+forge ledger show "$TASK" --json
+forge doctor . --json
+```
+
+先核对浏览器选择的实例和任务，再比较本地状态。
+在浏览器网络面板检查 `/api/health`、`/api/events` 和通知后的快照请求。
+健康响应只证明服务可答复，事件连接正常也不能证明最近一次快照读取成功。
+重新加载后若仍有差异，保留请求状态、时间与实例标识，检查账本可读性。
+
+总览的 doctor 只覆盖配置和账本读取。无法确认套件版本会产生 `kit_lock` 警告，
+解析配置失败会产生 `configuration` 错误。用工作台级 doctor 继续定位具体文件；
+UI 显示 `healthy` 时，受管文件仍可能漂移。不要从浏览器直接改库修正显示。
+
+### 6. core 已修改，工作线程仍使用旧规则
+
+```sh
+git status --short --branch
+git diff -- core/
+forge instance show skill apply --json
+forge doctor . --json
+```
+
+这里以测绘技能为例。先比较源码、有效技能来源和安装副本，再核对
+`.workbench/kit-lock.json` 中的套件来源与受管摘要。源码已更新而副本仍符合旧锁，
+与副本被直接修改是两种情况。私有覆写也可能有意保留旧行为。
+
+保留本地差异并确认定制归属。需要更新打包入口时先按[自举流程](development-and-testing.md)构建，
+再从确认过的套件来源同步，复查有效正文及相对资源。不要手改锁中的摘要来消除告警。
+
+### 7. 历史夹具缺失，或准备时 SHA-256 不匹配
+
+```sh
+git cat-file -e "$REVISION^{commit}"
+shasum -a 256 "$FIXTURE"
+```
+
+从失败的环境变量名反查固定版本，将 `REVISION` 设为清单中的提交，
+`FIXTURE` 指向待核验的现有文件。分别对照归档、CLI 和评审包的摘要。
+缺 Git 对象时先补齐对应历史。若显式提供了同名环境变量，检查它是否指向了另一个版本。
+
+在套件源码根执行 `bun scripts/prepare-historical-fixtures.ts --print-args` 会写入缓存，
+复用校验通过的文件并补齐失效项。核对输出参数有没有传给隔离验证。
+若重建仍不匹配，保留失败版本和工具链信息，检查固定输入与构建环境。
+不要把本次生成值直接写回历史清单。
+
+## 代码路标
+
+| 维护问题 | 入口 |
+| --- | --- |
+| 帮助为何触发了实例读取 | `src/cli/cli.ts`、`src/cli/cli-options.ts` 的注册与执行前检查 |
+| 参数在哪一侧被消费 | `src/cli/cli-tools.ts` 的验证参数转交、`src/cli/cli-ui.ts` 的服务参数 |
+| 连接何时释放，缺口怎样汇总 | `src/ledger/cli/command-context.ts`、`src/ledger/cli/cli-readiness.ts` |
+| 关账后警告从哪里来 | `src/ledger/delivery/archive.ts`、`src/audit/archive/files.ts` |
+| 健康探测为何与总览不同 | `src/ui/service.ts`、`src/ui/projections/task-projections.ts` |
