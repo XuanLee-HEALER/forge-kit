@@ -56,7 +56,10 @@ export function getTask(db: Database, task_id: string): TaskRecord | null {
   return row;
 }
 
-export function getTaskRepos(ledger: LedgerReader, task_id: string): TaskRepoRecord[] {
+export function getTaskRepos(
+  ledger: Pick<LedgerReader, "db" | "workbenchRoot">,
+  task_id: string,
+): TaskRepoRecord[] {
   const rows = ledger.db
     .query<TaskRepoRecord, [string]>("SELECT * FROM task_repos WHERE task_id=? ORDER BY attached_at,rowid")
     .all(task_id);

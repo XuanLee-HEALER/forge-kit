@@ -1,5 +1,5 @@
 import { canonicalRepoPath } from "../workbench/config";
-import type { EventRecord, LedgerReader, TaskRepoRecord, TaskStatus } from "./types";
+import type { EventRecord, LedgerReader, TaskRecord, TaskRepoRecord, TaskStatus } from "./types";
 
 type Disposition = { child_id: string; close_seq: number; close_hash: string; repos: string[] };
 
@@ -10,6 +10,9 @@ export interface ChildSummary {
   discarded: string[];
   pending: string[];
 }
+
+type ChildTask = Pick<TaskRecord, "task_id" | "title" | "status" | "created_at">;
+type ChildReader = Pick<LedgerReader, "db" | "workbenchRoot" | "getTaskRepos">;
 
 /** Return the latest opening or reopening session. Resuming a handoff preserves this anchor. */
 export function parentSession(ledger: LedgerReader, taskId: string): string | null {
@@ -23,7 +26,7 @@ export function parentSession(ledger: LedgerReader, taskId: string): string | nu
 }
 
 /** Return the closure witness used for dispositions and their retries. */
-export function childClosure(ledger: LedgerReader, taskId: string): EventRecord | null {
+export function childClosure(ledger: Pick<LedgerReader, "db">, taskId: string): EventRecord | null {
   return ledger.db
     .query<EventRecord, [string]>(
       "SELECT * FROM events WHERE task_id=? AND event_type='TASK_CLOSED' ORDER BY seq DESC LIMIT 1",
@@ -54,12 +57,13 @@ export function hasChildDisposition(ledger: LedgerReader, parentId: string, chil
   );
 }
 
-function summarizeChildren(ledger: LedgerReader, parent: string) {
+/** Read direct child metadata and dispositions in creation order using the caller's ledger snapshot. */
+export function summarizeChildren(ledger: ChildReader, parent: string) {
   const schema = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
   if (!schema || schema.user_version < 7) return [];
   const tasks = ledger.db
-    .query<{ task_id: string; status: TaskStatus }, [string]>(
-      "SELECT task_id, status FROM tasks WHERE parent_task_id=? ORDER BY task_id",
+    .query<ChildTask, [string]>(
+      "SELECT task_id, title, status, created_at FROM tasks WHERE parent_task_id=? ORDER BY created_at, task_id",
     )
     .all(parent);
   if (!tasks.length) return [];
@@ -78,8 +82,14 @@ function summarizeChildren(ledger: LedgerReader, parent: string) {
     dispositions.set(payload.child_id, rows);
   }
   return tasks.map((task) => {
-    const summary: ChildSummary = { ...task, absorbed: [], discarded: [], pending: [] };
-    if (task.status === "CANCELLED") return { summary, pendingClose: false };
+    const summary: ChildSummary = {
+      task_id: task.task_id,
+      status: task.status,
+      absorbed: [],
+      discarded: [],
+      pending: [],
+    };
+    if (task.status === "CANCELLED") return { task, summary, pendingClose: false };
     const close = task.status === "CLOSED" ? childClosure(ledger, task.task_id) : null;
     const payload: { closed_repos?: TaskRepoRecord[] } = close ? JSON.parse(close.payload_json) : {};
     const repos = canonicalRepos(
@@ -94,19 +104,27 @@ function summarizeChildren(ledger: LedgerReader, parent: string) {
     const disposed = new Set([...summary.absorbed, ...summary.discarded]);
     summary.pending = repos.filter((repo) => !disposed.has(repo));
     const pendingClose = task.status === "CLOSED" && !repos.length && !current.some((d) => d.discarded);
-    return { summary, pendingClose };
+    return { task, summary, pendingClose };
   });
 }
 
 /** Summarize the direct children and canonical repository scopes of their recorded dispositions. */
 export function childSummaries(ledger: LedgerReader, parent: string): ChildSummary[] {
-  return summarizeChildren(ledger, parent).map(({ summary }) => summary);
+  return summarizeChildren(ledger, parent)
+    .map(({ summary }) => summary)
+    .sort(byTaskId);
+}
+
+function byTaskId(a: ChildSummary, b: ChildSummary) {
+  return a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0;
 }
 
 /** Return all unresolved child blockers, including task-level blockers for children without repositories. */
 export function childReadinessGaps(ledger: LedgerReader, parent: string): string[] {
   const gaps: string[] = [];
-  for (const { summary, pendingClose } of summarizeChildren(ledger, parent)) {
+  for (const { summary, pendingClose } of summarizeChildren(ledger, parent).sort((a, b) =>
+    byTaskId(a.summary, b.summary),
+  )) {
     const { task_id, status, pending } = summary;
     const scope = pending.length ? pending.join(", ") : "task-level (no repositories)";
     if (status === "OPEN" || status === "HANDED_OFF")

@@ -6,7 +6,66 @@ Resolve every OPEN with the operator before freezing. See the grill skill for ta
 export const reviewRecordUsage =
   "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
 
+export const costHelp = `
+Run inside a workbench with local read access. No task session or network
+credentials are required. The command reads existing audit archives and pricing.
+Omit the task ID for workspace totals, or supply it with --task or as an argument.
+If you use both forms they must match. By default all creation dates are included.
+--days takes a positive integer in the supported date range and counts back in
+24-hour periods from the current time. The JSON cutoff since_at is UTC.
+
+Example  forge ledger cost --task feature --days 30 --json
+The task's own estimated_cost and estimated_cost_usd are equal USD estimates.
+A top-level ledger task or a task with children also has rollup.parent,
+rollup.children and rollup.total. Children are ordered by creation time and ID.
+Their absorbed, discarded and pending repo lists and pending_close flag explain
+disposition. All in-window children count toward cost regardless of disposition.
+The total counts shared identifiable usage once. covered_child_count counts
+validated in-window archives, while child_count counts all direct children.
+Amounts are USD numbers. Usage is measured in tokens and cache_hit_rate is a
+fraction. Unknown values are null in JSON and shown as a dash in text.
+
+Archive status is complete, partial, no_rollout, live (active without archive),
+missing, damaged, or excluded by the date window. Partial data can contribute
+usage and rework counts. billing_usage_incomplete means a complete amount is
+unavailable. Unavailable prices can also leave an amount null with known usage.
+An archive-only task or a leaf child has a self report. A top-level task without
+children has an empty children array. The command exits 0 with coverage and
+warnings even when archives are missing. Exit 1 means invalid options or failure
+to find the workbench. Correct the invocation before retrying.`;
+
 export const commandHelp = {
+  memory: `Read an existing task in the local workbench ledger, regardless of its status.
+This requires local read access. No task session or remote credentials are needed.
+The default output is Markdown rebuilt from the committed ledger and readable,
+digest-matched frozen SSOT. A missing or changed SSOT is reported in spec.
+By default this command leaves the memory file untouched.
+
+With --json, stdout contains one object with task identity and status, parent_task_id,
+parent_title, children, pending_absorb, spec, decisions, blockers, repos, markdown
+and memory_path. Children are ordered by creation time and ID. Only CLOSED
+children with unresolved scope appear in pending_absorb. A true
+pending_without_repos means a task-level disposition is still required.
+Arrays are empty when there are no entries. Absent values are null.
+
+Repos are ordered by name and branch. Evidence is fresh when its binding can be
+confirmed, stale when the binding or evidence is insufficient, and missing when
+no receipt was found. Status reports the recorded result, including failures.
+Each receipt identifies its ledger event seq and registered SHA when available.
+Verification includes the recorded depth (targeted or full) and stage results.
+Decisions and blockers identify their events and include a key or ID and summary.
+Use forge ledger readiness for the delivery decision. The Markdown view can
+omit details and is capped at 4096 UTF-8 bytes. JSON retains all repos and children.
+
+With --refresh, also atomically replace the workbench-relative memory_path,
+.workbench/runs/<task_id>/memory.md, with exactly the rendered Markdown.
+This requires local write access to the task's runs directory. You can combine
+--refresh with --json. A missing ledger, unknown task ID, or failed refresh
+writes a diagnostic to stderr and exits 1. For a failed refresh, check the runs
+path and retry. The previously published file is preserved.
+
+  forge ledger memory task-example
+  forge ledger memory task-example --json --refresh`,
   pushSync: `Push with Git first. This command reads origin and records evidence in the local ledger.
 Select one attached repository and branch on an OPEN task. Use --branch when the
 repository has multiple attached branches on that task.
@@ -85,6 +144,7 @@ export const ledgerUsage = `Usage: forge ledger <command> [options]
 Commands:
   list         [--json]
   show         <task_id> [--json]
+  memory       <task_id> [--json] [--refresh]
   absorb       <parent_id> --child <child_id> [--repo <r> ... | --discard --reason <text>] [--json]
   open         [--session-id <id>] (<task_id> | --id <id>) [--parent <id>] --title <title> [--endpoint <endpoint>] [--depth <targeted|full>] [--repo <r> --branch <b> --base <sha> --head <sha> --worktree <p>]
   attach       <task_id> --repo <r> --branch <b> [--base <sha> --head <sha> --worktree <p>]
@@ -134,7 +194,7 @@ Commands:
   close     <task_id> [--session-id <id>] [--summary <text>] [--no-archive] [--force-incomplete --reason <text>]
   archive   <task_id> [--session <id>] [--no-trace]
               --no-trace replaces the archive with summaries only and removes its existing trace.
-  cost      [<task_id>] [--days N] [--json]
+  cost      [<task_id> | --task <id>] [--days N] [--json]
   cancel    <task_id> --reason <text>
   prune     --before <days> [--apply] | --runs-only [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;

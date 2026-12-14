@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
 import * as archive from "./archive";
 import * as evidence from "./evidence";
+import { bindMemoryRefresh } from "./memory-refresh";
 import * as queries from "./queries";
 import * as readiness from "./readiness";
 import {
@@ -39,7 +40,15 @@ export class Ledger {
   readonly dbPath: string;
   readonly workbenchRoot: string;
 
-  constructor(workbenchRoot: string, opts?: { dbPath?: string; busyTimeoutMs?: number; readonly?: boolean }) {
+  constructor(
+    workbenchRoot: string,
+    opts?: {
+      dbPath?: string;
+      busyTimeoutMs?: number;
+      readonly?: boolean;
+      onMemoryRefreshError?: (stage: "projection" | "write") => void;
+    },
+  ) {
     this.workbenchRoot = workbenchRoot;
     this.dbPath = opts?.dbPath ?? ledgerDbPath(workbenchRoot);
     if (!opts?.readonly) mkdirSync(dirname(this.dbPath), { recursive: true });
@@ -52,7 +61,10 @@ export class Ledger {
     const busyMs = opts?.busyTimeoutMs ?? 2500;
     this.db.exec(`PRAGMA busy_timeout = ${busyMs};`);
     this.db.exec("PRAGMA foreign_keys = ON;");
-    if (!opts?.readonly) ensureInitialized(this.db);
+    if (!opts?.readonly) {
+      ensureInitialized(this.db);
+      bindMemoryRefresh(this, opts?.onMemoryRefreshError ?? (() => {}));
+    }
   }
 
   closeDb(): void {

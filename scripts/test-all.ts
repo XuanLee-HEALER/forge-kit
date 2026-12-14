@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
@@ -146,7 +146,29 @@ try {
     symlinkSync(developerGit, join(temporary, "git"));
     path = temporary + ":" + path;
   }
-  if (jobs.some((job) => job.file === delivery)) {
+  const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
+  let upgradeCache: string | undefined;
+  // The optional fixture supplies offline dependencies for installs under an isolated HOME.
+  // Its PAX tar contains the sorted union of Bun cache packages installed from current and
+  // historical locks, with sorted entries, zero timestamps and owners, and normalized modes.
+  if (fixtureCache !== undefined && jobs.some(({ file }) => file.startsWith("tests/upgrade/"))) {
+    if (!lstatSync(fixtureCache).isFile())
+      throw new Error("FORGE_FIXTURE_BUN_CACHE must point to a regular file");
+    const archive = join(temporary, "deps.tar");
+    copyFileSync(fixtureCache, archive);
+    // Check the private copy before extracting the pinned archive of current and historical dependencies.
+    const hash = new Bun.CryptoHasher("sha256");
+    for await (const chunk of Bun.file(archive).stream()) hash.update(chunk);
+    if (hash.digest("hex") !== "7dd084fd7f4130c7c69bf37a9eed31ee90c927d4a4b2a3e3f237e14fe4fe155d")
+      throw new Error("FORGE_FIXTURE_BUN_CACHE SHA-256 mismatch");
+    if (!interruption) {
+      upgradeCache = join(temporary, "bun-cache");
+      mkdirSync(upgradeCache);
+      const [code, , stderr] = await run(["tar", "-xf", archive, "-C", upgradeCache]);
+      if (!interruption && code !== 0) throw new Error("Cannot extract FORGE_FIXTURE_BUN_CACHE: " + stderr);
+    }
+  }
+  if (!interruption && jobs.some((job) => job.file === delivery)) {
     const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist]);
     if (!interruption) {
       if (code !== 0) throw new Error(stderr);
@@ -160,6 +182,7 @@ try {
       if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
       const [code, out, err] = await run([process.execPath, "test", "./" + file], {
         ...process.env,
+        ...(upgradeCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: upgradeCache } : {}),
         PATH: path,
         FORCE_COLOR: "0",
         FORGE_DELIVERY_SHARD: String(shard),

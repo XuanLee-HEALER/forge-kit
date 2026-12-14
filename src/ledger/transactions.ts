@@ -1,5 +1,14 @@
 import type { Database } from "bun:sqlite";
+import { memoryChange, type MemoryChange } from "./memory-events";
 import { canonicalJson, computeEntryHash, nowIso, type EventRecord } from "./types";
+
+const memoryPublishers = new WeakMap<Database, (changes: MemoryChange[]) => void>();
+const pendingMemory = new WeakMap<Database, MemoryChange[]>();
+
+/** Associate a write connection with the memory publisher that runs after successful commit. */
+export function bindMemoryPublisher(db: Database, publish: (changes: MemoryChange[]) => void): void {
+  memoryPublishers.set(db, publish);
+}
 
 export function appendEventInTx(
   db: Database,
@@ -81,6 +90,11 @@ export function appendEventInTx(
     ts,
     params.task_id,
   );
+  const pending = pendingMemory.get(db);
+  if (pending) {
+    const change = memoryChange(params);
+    if (change) pending.push(change);
+  }
 
   return {
     id: Number(info.lastInsertRowid),
@@ -100,13 +114,26 @@ export function appendEventInTx(
   };
 }
 
+/** Roll back nested changes at their savepoint and publish only after the outer commit. */
 export function withImmediateTx<T>(db: Database, fn: () => T): T {
-  if (db.inTransaction) return db.transaction(fn)();
+  if (db.inTransaction) {
+    const pending = pendingMemory.get(db);
+    const start = pending?.length ?? 0;
+    try {
+      return db.transaction(fn)();
+    } catch (error) {
+      if (pending) pending.length = start;
+      throw error;
+    }
+  }
   db.exec("BEGIN IMMEDIATE;");
+  const publish = memoryPublishers.get(db);
+  const pending: MemoryChange[] = [];
+  if (publish) pendingMemory.set(db, pending);
+  let result: T;
   try {
-    const result = fn();
+    result = fn();
     db.exec("COMMIT;");
-    return result;
   } catch (err) {
     try {
       db.exec("ROLLBACK;");
@@ -114,5 +141,13 @@ export function withImmediateTx<T>(db: Database, fn: () => T): T {
       // Ignore rollback error
     }
     throw err;
+  } finally {
+    pendingMemory.delete(db);
   }
+  try {
+    if (pending.length) publish?.(pending);
+  } catch {
+    // A successfully committed operation must preserve its result.
+  }
+  return result;
 }

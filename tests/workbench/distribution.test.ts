@@ -65,7 +65,7 @@ test("current distribution removes stale JS bundles and retired protocol configu
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.11.0");
+    expect(manifest.version).toBe("0.11.1");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version: manifest.version },
@@ -119,7 +119,14 @@ test("current distribution removes stale JS bundles and retired protocol configu
       dot: true,
       onlyFiles: true,
     })) {
-      expect(readFileSync(join(kit, "core", path), "utf8"), path).not.toMatch(/\bFAT\b|\bHurl\b/i);
+      let source = readFileSync(join(kit, "core", path), "utf8");
+      // The child workflow may name the FAT evidence, approval and delivery endpoint.
+      if (path === ".agents/skills/subtask/SKILL.md")
+        source = source
+          .replace("逐仓最新 FAT 和评审状态", "")
+          .replace("<local|push|fat>", "")
+          .replace("获准的 FAT 环境", "");
+      expect(source, path).not.toMatch(/\bFAT\b|\bHurl\b/i);
     }
     expect(bundle).not.toMatch(/forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/);
     for (const path of [

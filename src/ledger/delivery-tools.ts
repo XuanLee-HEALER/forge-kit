@@ -4,6 +4,7 @@ import { usesV05 } from "./types";
 import { verifiedPr } from "./pr";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "./checkout";
 import type { Ledger } from "./store";
+import { withImmediateTx } from "./transactions";
 
 /** Select a unique attachment on an open task, with optional branch disambiguation. */
 export function attached(ledger: Ledger, task: string, repo: string, branch?: string) {
@@ -80,34 +81,32 @@ export function syncPr(
     usesV05(ledger, task) && data.state === "MERGED" && data.baseRefName === "main"
       ? mainContainsHead(dir, data.url, head)
       : null;
-  return ledger.db
-    .transaction(() => {
-      beforeRecord?.();
-      const live = attached(ledger, task, repo, attachment.branch);
-      if (resolveTaskCheckout(ledger.workbenchRoot, live).dir !== dir || currentHead(live) !== head)
-        throw new Error("Branch advanced while verifying PR");
-      ledger.db
-        .query(
-          "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
-        )
-        .run(head, task, repo, attachment.branch);
-      return ledger.recordEvidence({
-        task_id: task,
-        repo,
-        branch: attachment.branch,
-        sha: head,
-        kind: "pr",
-        source: "tool",
-        actor: "tool",
-        status: "pass",
-        summary: data.url,
-        meta: {
-          state: data.state,
-          pr_url: data.url,
-          pr_head_oid: data.headRefOid,
-          ...(mergedMain && { base_branch: "main", target_oid: mergedMain }),
-        },
-      });
-    })
-    .immediate();
+  return withImmediateTx(ledger.db, () => {
+    beforeRecord?.();
+    const live = attached(ledger, task, repo, attachment.branch);
+    if (resolveTaskCheckout(ledger.workbenchRoot, live).dir !== dir || currentHead(live) !== head)
+      throw new Error("Branch advanced while verifying PR");
+    ledger.db
+      .query(
+        "UPDATE task_repos SET head_sha = ? WHERE task_id = ? AND canonical_repo(repo) = canonical_repo(?) AND branch = ?",
+      )
+      .run(head, task, repo, attachment.branch);
+    return ledger.recordEvidence({
+      task_id: task,
+      repo,
+      branch: attachment.branch,
+      sha: head,
+      kind: "pr",
+      source: "tool",
+      actor: "tool",
+      status: "pass",
+      summary: data.url,
+      meta: {
+        state: data.state,
+        pr_url: data.url,
+        pr_head_oid: data.headRefOid,
+        ...(mergedMain && { base_branch: "main", target_oid: mergedMain }),
+      },
+    });
+  });
 }

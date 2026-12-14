@@ -2,58 +2,51 @@ import type { Database } from "bun:sqlite";
 import { loadModelsConfig, type ModelsConfig } from "../workbench/config";
 import { redactAuditText } from "../shared/redact";
 import { disjointMeasurements } from "./cost-overlap";
-import { validateSummary } from "./cost-summary";
-import { listAuditTasks, readAuditDatabase, readAuditSummary } from "./files";
+import {
+  attributedBuckets,
+  combinedEstimate,
+  legacyExecutorUsage,
+  modelBuckets,
+  readCostSummary,
+  type ArchiveRead,
+} from "./cost-metrics";
+import { taskRollup, readCostScope } from "./cost-rollup";
+import type { ReadSummary as Summary } from "./cost-summary";
+import { listAuditTasks, readAuditDatabase } from "./files";
 import type { Rework } from "./summary";
-import { roles, stages, sumUsage, tokenFields, type Usage } from "./usage";
+import { sumUsage, tokenFields, type Usage } from "./usage";
 
-type Summary = ReturnType<typeof validateSummary>;
-
-const legacyExecutorUsage: Usage = {
-  input_tokens: 0,
-  cached_input_tokens: 0,
-  uncached_input_tokens: 0,
-  cache_write_input_tokens: 0,
-  output_tokens: 0,
-  reasoning_output_tokens: 0,
-  total_tokens: 0,
-  cache_hit_rate: null,
-};
-
-function taskDates(root: string, warnings: string[]) {
+/** Capture dates and any selected relationship rows from one read-only ledger snapshot. */
+function taskSelection(root: string, task: string | undefined, withRollup: boolean, warnings: string[]) {
   const dates = new Map<string, number>();
+  let scope: ReturnType<typeof readCostScope>;
   let db: Database | null = null;
   try {
     db = readAuditDatabase(root);
-    const tasks =
-      db?.query<{ task_id: string; created_at: string }, []>("SELECT task_id, created_at FROM tasks").all() ??
-      [];
-    for (const task of tasks) dates.set(task.task_id, Date.parse(task.created_at));
+    const connection = db;
+    connection?.transaction(() => {
+      type TaskDate = { task_id: string; created_at: string };
+      const tasks =
+        task === undefined
+          ? connection.query<TaskDate, []>("SELECT task_id, created_at FROM tasks").all()
+          : connection
+              .query<TaskDate, [string]>("SELECT task_id, created_at FROM tasks WHERE task_id=?")
+              .all(task);
+      for (const row of tasks) dates.set(row.task_id, Date.parse(row.created_at));
+      if (withRollup && task !== undefined) {
+        try {
+          scope = readCostScope(connection, root, task);
+        } catch {
+          warnings.push("Ledger child cost coverage is unavailable.");
+        }
+      }
+    })();
   } catch {
     warnings.push("Ledger task coverage is unavailable.");
   } finally {
     db?.close();
   }
-  return dates;
-}
-
-function estimatedCost(summary: Summary, pricing: ModelsConfig["pricing"]) {
-  if (summary.billing_usage_incomplete || !Object.keys(summary.by_model).length) return null;
-  let amount = 0;
-  for (const [model, usage] of Object.entries(summary.by_model)) {
-    const input = usage.uncached_input_tokens;
-    const cached = usage.cached_input_tokens;
-    const output = usage.output_tokens;
-    if (input === null || cached === null || output === null) return null;
-    if (input === 0 && cached === 0 && output === 0) continue;
-    const price = model && pricing && Object.hasOwn(pricing, model) ? pricing[model] : null;
-    if (!price) return null;
-    amount +=
-      (input / 1e6) * price.input_per_1m +
-      (cached / 1e6) * price.cached_input_per_1m +
-      (output / 1e6) * price.output_per_1m;
-  }
-  return Number.isFinite(amount) ? amount : null;
+  return { dates, scope };
 }
 
 function reworkScore(rework: Rework) {
@@ -83,22 +76,7 @@ function aggregate(summaries: Summary[], observations = summaries) {
       usage[field] === null ? null : usage[field] / average_usage_denominators[field],
     ]),
   );
-  const groups = (key: "by_role" | "by_stage", names: readonly string[]) =>
-    Object.fromEntries(
-      names.map((name) => [
-        name,
-        sumUsage(
-          summaries.flatMap((summary) => {
-            const bucket = (summary[key] as Record<string, Usage | undefined>)[name];
-            const usage = bucket ?? (key === "by_role" && name === "executor" ? legacyExecutorUsage : null);
-            return usage ? [usage] : [];
-          }),
-          true,
-        ),
-      ]),
-    );
-  const by_role = groups("by_role", roles);
-  const by_stage = groups("by_stage", stages);
+  const { by_role, by_stage } = attributedBuckets(summaries);
   const shares = (buckets: Record<string, Usage>) =>
     Object.fromEntries(
       Object.entries(buckets).map(([key, value]) => [
@@ -123,15 +101,15 @@ function aggregate(summaries: Summary[], observations = summaries) {
   };
 }
 
-/** Run the existing audit cost calculation. The optional UI projection includes model totals. */
+/** Report archived cost. A single parent also shows direct-child totals unless the caller requests self only. */
 export function costReport(
   root: string,
   task: string | undefined,
   since: number | undefined,
-  options?: { includeModelBuckets: boolean },
+  options?: { includeModelBuckets?: boolean; includeTaskRollup?: boolean },
 ) {
   const warnings: string[] = [];
-  const dates = taskDates(root, warnings);
+  const { dates, scope } = taskSelection(root, task, options?.includeTaskRollup !== false, warnings);
   let listed: string[] = [];
   try {
     if (task === undefined) listed = listAuditTasks(root);
@@ -140,6 +118,7 @@ export function costReport(
   }
   const ids = task === undefined ? [...new Set([...dates.keys(), ...listed])].sort() : [task];
   const summaries: Summary[] = [];
+  let ownArchive: ArchiveRead | undefined;
   const coverage = {
     matched_tasks: 0,
     readable_summaries: 0,
@@ -152,14 +131,9 @@ export function costReport(
   for (const id of ids) {
     const date = dates.get(id);
     if (since !== undefined && date !== undefined && date < since) continue;
-    let summary: Summary | undefined;
-    let damaged = false;
-    try {
-      const value = readAuditSummary(root, id);
-      if (value !== null && value !== undefined) summary = validateSummary(value, id);
-    } catch {
-      damaged = true;
-    }
+    const archive = readCostSummary(root, id);
+    if (scope) ownArchive = archive;
+    const { summary, damaged } = archive;
     if (since !== undefined) {
       const created =
         date !== undefined && Number.isFinite(date) ? date : Date.parse(summary?.created_at ?? "");
@@ -195,22 +169,14 @@ export function costReport(
   }
   const overlap = task === undefined ? disjointMeasurements(summaries, warnings) : undefined;
   const disjoint = overlap ? overlap.summaries : summaries;
-  const prices = (disjoint ?? []).map((summary, i) =>
-    summary !== summaries[i] &&
-    !Object.keys(summary.by_model).length &&
-    !summaries[i].billing_usage_incomplete
-      ? 0
-      : estimatedCost(summary, pricing),
-  );
-  const sum = prices.reduce<number>((total, value) => total + (value ?? 0), 0);
-  const estimated_cost =
-    prices.length &&
-    prices.length === coverage.matched_tasks &&
-    !coverage.unknown_creation_time &&
-    prices.every((price) => price !== null) &&
-    Number.isFinite(sum)
-      ? sum
-      : null;
+  const estimated_cost = disjoint
+    ? combinedEstimate(
+        summaries,
+        disjoint,
+        pricing,
+        disjoint.length === coverage.matched_tasks && !coverage.unknown_creation_time,
+      )
+    : null;
   if (estimated_cost === null && summaries.length)
     warnings.push("A complete estimate is unavailable because pricing or usage coverage is incomplete.");
   const since_at = since === undefined ? null : new Date(since).toISOString();
@@ -237,7 +203,9 @@ export function costReport(
       since_at,
       coverage,
       estimated_cost,
+      estimated_cost_usd: estimated_cost,
       warnings: [...new Set([...(summary?.warnings ?? []), ...warnings])],
+      ...(scope && { rollup: taskRollup(root, scope, since, pricing, ownArchive) }),
     };
   }
   const totals = aggregate(disjoint ?? [], summaries);
@@ -254,19 +222,6 @@ export function costReport(
     estimated_cost,
     warnings,
   };
-}
-
-/** Aggregate only the model measurements retained by the same deduplication pass as pricing. */
-function modelBuckets(summaries: Summary[]): Record<string, Usage> {
-  const groups = new Map<string, Usage[]>();
-  for (const summary of summaries) {
-    for (const [model, usage] of Object.entries(summary.by_model)) {
-      const values = groups.get(model) ?? [];
-      values.push(usage);
-      groups.set(model, values);
-    }
-  }
-  return Object.fromEntries([...groups].map(([model, values]) => [model, sumUsage(values, true)]));
 }
 
 function printCost(report: ReturnType<typeof costReport>) {
@@ -326,6 +281,28 @@ function printCost(report: ReturnType<typeof costReport>) {
     row("");
     for (const warning of report.warnings) row("Warning", warning);
   }
+  if ("rollup" in report && report.rollup) {
+    const { parent, children, total, warnings } = report.rollup;
+    row("");
+    row("Cost breakdown", "Task", "Title", "Status", "Audit", "Tokens", "USD");
+    for (const [index, task] of [parent, ...children].entries())
+      row(
+        index === 0 ? "Self" : "Child",
+        task.task_id,
+        task.title,
+        task.status,
+        task.audit_status,
+        task.usage?.total_tokens,
+        task.estimated_cost_usd,
+      );
+    row("Rollup Total Cost", total.estimated_cost_usd, "USD");
+    row("Rollup token usage", total.usage?.total_tokens);
+    row("Child audit coverage", total.covered_child_count, "of", total.child_count);
+    row("Billing usage", total.billing_usage_incomplete ? "incomplete" : "complete for selected tasks");
+    for (const warning of warnings) row("Warning", warning);
+    for (const child of children)
+      for (const warning of child.warnings) row("Warning", child.task_id, warning);
+  }
 }
 
 /** Validate CLI day syntax and compute its cutoff from one captured clock reading. */
@@ -337,6 +314,7 @@ export function costWindow(rawDays: string, now = Date.now()) {
   return { days, since };
 }
 
+/** Print the selected archive report. Invalid window syntax propagates as a CLI usage error. */
 export function costCli(root: string, task: string | undefined, values: { days?: string; json?: boolean }) {
   const since = values.days === undefined ? undefined : costWindow(values.days).since;
   const report = costReport(root, task, since);

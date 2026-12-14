@@ -13,12 +13,12 @@ import {
   readHookStdinStrict,
   type CodexHookInput,
 } from "./hook-io";
+import { logHookError } from "./diagnostics";
+import { readHookMemory } from "./memory-context";
 import { formatPostCompactMessage } from "./post-compact";
 import { handleUserPromptRunbookDirectives } from "./runbook-prompt";
 import type { CapturedEvidence } from "./types";
 import { Ledger } from "../ledger/store";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
 import {
   extractGhPrSubcommand,
   parseGhPrCreateArgs,
@@ -214,7 +214,7 @@ export function classifyPostToolEvidence(
   return results;
 }
 
-export function handleLedgerHook(
+function ledgerHook(
   workbenchRoot: string,
   input: CodexHookInput,
 ): {
@@ -229,10 +229,16 @@ export function handleLedgerHook(
     return { userPromptContext, recorded: 0 };
   }
 
-  const cfg = loadWorkbenchConfig(workbenchRoot);
   if (evName === "PostCompact") {
-    return { compactMessage: formatPostCompactMessage(workbenchRoot, cfg.ledger.enabled), recorded: 0 };
+    let ledgerEnabled = false;
+    try {
+      ledgerEnabled = loadWorkbenchConfig(workbenchRoot).ledger.enabled;
+    } catch {
+      logHookError(workbenchRoot, "PostCompact configuration read failed");
+    }
+    return { compactMessage: formatPostCompactMessage(workbenchRoot, ledgerEnabled), recorded: 0 };
   }
+  const cfg = loadWorkbenchConfig(workbenchRoot);
   if (!cfg.ledger.enabled) return { recorded: 0 };
 
   // FAST PATH for PostToolUse: do NOT open SQLite for non-shell or non-dev commands!
@@ -249,7 +255,9 @@ export function handleLedgerHook(
     const items = classifyPostToolEvidence(cmd, workdir, exitCode, outputText);
     if (items.length === 0) return { recorded: 0 };
 
-    const ledger = new Ledger(workbenchRoot);
+    const ledger = new Ledger(workbenchRoot, {
+      onMemoryRefreshError: (stage) => logHookError(workbenchRoot, `PostToolUse memory ${stage} failed`),
+    });
     try {
       let recorded = 0;
       for (const [idx, item] of items.entries()) {
@@ -369,41 +377,54 @@ export function handleLedgerHook(
   }
 
   if (evName === "SessionStart") {
-    const ledger = new Ledger(workbenchRoot);
-    try {
-      const summary = ledger.formatCompactContext(8);
-      return { sessionContext: summary || undefined, recorded: 0 };
-    } finally {
-      ledger.closeDb();
-    }
+    const summary = readHookMemory(workbenchRoot);
+    return { sessionContext: summary || undefined, recorded: 0 };
   }
 
   return { recorded: 0 };
 }
 
-function logHookError(root: string, err: unknown): void {
+/** Dispatch the passive hook without preventing the underlying tool or session from proceeding. */
+export function handleLedgerHook(
+  workbenchRoot: string,
+  input: CodexHookInput,
+): ReturnType<typeof ledgerHook> {
   try {
-    const logPath = join(root, ".workbench", "ledger", "hook-errors.log");
-    mkdirSync(dirname(logPath), { recursive: true });
-    const msg = redactSecrets(err instanceof Error ? err.message : String(err));
-    appendFileSync(logPath, `${new Date().toISOString()} [ledger-hook] ${msg}\n`);
+    return ledgerHook(workbenchRoot, input);
   } catch {
-    // Ignore log failure
+    const event = input.hook_event_name;
+    const label =
+      event === "SessionStart" ||
+      event === "PostCompact" ||
+      event === "PostToolUse" ||
+      event === "UserPromptSubmit"
+        ? event
+        : "Ledger";
+    logHookError(workbenchRoot, `${label} hook failed`);
+    return { recorded: 0 };
   }
 }
 
 export async function runLedgerHookCli(): Promise<void> {
-  const parsed = await readHookStdinStrict();
-  if (!parsed.ok || !parsed.input) return;
-
-  const root = findWorkbenchRoot(parsed.input.cwd);
+  let root = process.cwd();
+  let stage = "working directory";
   try {
+    root = findWorkbenchRoot();
+    stage = "stdin read";
+    const parsed = await readHookStdinStrict();
+    if (!parsed.ok) {
+      logHookError(root, "Invalid hook stdin JSON");
+      return;
+    }
+    if (!parsed.input) return;
+    stage = "working directory";
+    root = findWorkbenchRoot(parsed.input.cwd);
+    stage = "output";
     const res = handleLedgerHook(root, parsed.input);
     if (res.sessionContext) emitSessionStartContext(res.sessionContext);
     if (res.compactMessage) emitPostCompactMessage(res.compactMessage);
     if (res.userPromptContext) emitUserPromptSubmitContext(res.userPromptContext);
-  } catch (err) {
-    // Telemetry hook never blocks user session, but records sanitized diagnostics!
-    logHookError(root, err);
+  } catch {
+    logHookError(root, `Ledger hook ${stage} failed`);
   }
 }

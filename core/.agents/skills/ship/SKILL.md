@@ -11,6 +11,15 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 主干合并与最终交付前核验 readiness 和适用的 baseline waiver。收集 required_evidence 时，可按实例授权先部署到中间环境并执行集成验收，记录实际结果，再核对最终交付条件。
 
+## 子任务与父会话接收
+
+子任务按 `$subtask` 在独立短分支交付到获准的子任务终点，独立关账后移交父会话。
+
+1. 父会话用 `forge ledger memory <parent-id>`、`forge ledger readiness <parent-id>` 或 `forge ledger list --json` 确认待处置的已关闭子任务及剩余范围。父任务为 HANDED_OFF 时先执行 `forge ledger resume <parent-id>`，由有权的 OPEN 父会话处置。
+2. 父任务已挂载的仓先把子任务提交合入对应父分支。冲突解决提交单独做增量评审。父任务尚未挂载的仓由吸收操作直接接收已关闭的子分支，沿用该分支。
+3. 执行 `forge ledger absorb <parent-id> --child <child-id>`，可重复传 `--repo <repo>` 分批接收。放弃剩余范围时执行 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，保留 Git 历史。强制关闭的子任务沿用现有处置限制。
+4. 检查吸收回执的证据缺口，补齐评审或验证，再核对父任务 readiness。父任务按自己的终点取得交付回执。
+
 ## 单任务
 
 1. 确认冻结摘要、锁定测试和干净工作树；核对静态、执行、集成验证及独立审查均属于当前冻结周期和目标 SHA。用 `forge ledger readiness <task-id> --json` 核对各仓 `required_evidence` 配置要求的验收结果及有效人工豁免。缺项按提示登记实际结果，或创建证据豁免并由操作者在主会话单独发送 `批准 <bw-id>`。当前范围仍有 blocked、error、incomplete 的已执行角色或未关闭 blocker 时暂停。历史结果保持原始归属。

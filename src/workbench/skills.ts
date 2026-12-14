@@ -10,6 +10,7 @@ export const CORE_SKILLS = [
   "grill",
   "feature",
   "bugfix",
+  "subtask",
   "triage",
   "review",
   "verify",

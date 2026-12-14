@@ -89,10 +89,12 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   const handoffHint =
     'Handoffs awaiting release: 1 (run forge ledger release create --from-handoffs --title "<title>")';
   const start = handleLedgerHook(root, { hook_event_name: "SessionStart", cwd: root });
-  expect(start.sessionContext).toBe(handoffHint);
+  expect(start.sessionContext?.split("\n")).toContain(handoffHint);
+  expect(start.sessionContext).toContain(first.task);
+  expect(start.sessionContext).toContain("HANDED_OFF");
   const compact = handleLedgerHook(root, { hook_event_name: "PostCompact", cwd: root });
   expect(compact.compactMessage).toStartWith("[Workbench Post-Compact Rules]\n");
-  expect(compact.compactMessage).toEndWith("\n\n" + handoffHint);
+  expect(compact.compactMessage).toEndWith("\n\n" + start.sessionContext);
   expect(() =>
     ledger.openTask({
       task_id: "hijack",

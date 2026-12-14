@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Summary } from "../../src/audit/summary";
 import { roles, stages, sumUsage, usageBuckets } from "../../src/audit/usage";
@@ -7,6 +8,7 @@ import { appendEventInTx } from "../../src/ledger/transactions";
 import { sensitiveRuntimeKey } from "../../src/shared/redact";
 import * as redaction from "../../src/ui/response-redaction";
 import { row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
+import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { auditCommand } from "./audit-http-fixture";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 import { noMarkers, rolloutBody, taskWithSession, turn } from "./session-fixture";
@@ -35,6 +37,8 @@ type Report = Partial<Summary> & {
   since_at: string | null;
   coverage: Record<string, number>;
   estimated_cost: number | null;
+  estimated_cost_usd?: number | null;
+  rollup?: unknown;
   warnings: string[];
   rework_top?: { task_id: string; score: number }[];
 };
@@ -50,6 +54,16 @@ function publicCost(value: unknown): unknown {
       child !== null && typeof child !== "number" && sensitiveRuntimeKey(key) ? "***" : publicCost(child),
     ]),
   );
+}
+
+/** Keep the baseline CLI shape for the HTTP comparison and fixed regression digest. */
+function legacyTaskCost({ estimated_cost_usd: _usd, rollup: _rollup, ...legacy }: Report) {
+  return legacy;
+}
+
+function expectPublicTaskCost(report: Report) {
+  for (const field of ["usage_entries", "rollup", "estimated_cost_usd"])
+    expect(Object.hasOwn(report, field), field).toBe(false);
 }
 
 function fixture(nowAt = clock) {
@@ -323,8 +337,8 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
     const server = f.start();
     const read = async (id: string) => {
       const http = await f.json<Report>(server, taskCost(id));
-      const { usage_entries: _entries, ...legacy } = f.cli(id);
-      expect(Object.hasOwn(http, "usage_entries")).toBe(false);
+      const { usage_entries: _entries, ...legacy } = legacyTaskCost(f.cli(id));
+      expectPublicTaskCost(http);
       expect<unknown>(http).toEqual(publicCost(legacy));
       expect(http.since_at).toBeNull();
       expect(http.coverage.matched_tasks).toBe(1);
@@ -509,18 +523,19 @@ test("H06 task cost omits accounting entries before redaction while preserving c
     const instanceHttp = await f.json<Report>(server, instanceCost + "?days=7");
     const taskCli = f.cli("large-report");
     const instanceCli = f.cli();
-    const legacyTask = publicCost(taskCli) as Report;
+    const baselineTask = legacyTaskCost(taskCli);
+    const legacyTask = publicCost(baselineTask) as Report;
     expect(legacyTask.usage_entries).toHaveLength(count);
     const { usage_entries: _entries, ...expectedTask } = legacyTask;
     const oldBytes = Buffer.byteLength(JSON.stringify(legacyTask), "utf8");
     const newBytes = Buffer.byteLength(exchange.body, "utf8");
     expect(newBytes).toBeLessThan(oldBytes);
-    expect(Object.hasOwn(taskHttp, "usage_entries")).toBe(false);
+    expectPublicTaskCost(taskHttp);
     expect(taskHttp).toEqual(expectedTask);
     // Captured from the real 0.10.4 HTTP and CLI entry points at the same fixture clock.
     expect({
       taskHttpWithoutEntries: reportDigest(taskHttp),
-      taskCli: reportDigest(taskCli),
+      taskCli: reportDigest(baselineTask),
       instanceHttp: reportDigest(instanceHttp),
       instanceCli: reportDigest(instanceCli),
     }).toEqual({
@@ -544,12 +559,141 @@ test("H06 task cost omits accounting entries before redaction while preserving c
           "coverage" in value,
       );
     expect(taskRedactionInputs).toHaveLength(1);
-    expect(Object.hasOwn(taskRedactionInputs[0]!, "usage_entries")).toBe(false);
+    expectPublicTaskCost(taskRedactionInputs[0]!);
     expect(taskRedactionInputs[0]?.sessions?.[0]?.effort).toContain(marker);
     expect(taskHttp.sessions?.[0]?.effort).toBe('{"contact_email":"***"}');
     noMarkers(exchange.body, [marker]);
   } finally {
     redact.mockRestore();
+    now.mockRestore();
+    await f.close();
+  }
+}, 30_000);
+
+/** Observe the main file, sidecars and published audit files around a read-only request. */
+function costDiskState(dbPath: string, auditDir: string) {
+  const db = new Database(dbPath, { readonly: true });
+  let version: unknown;
+  try {
+    version = db.query("PRAGMA user_version").get();
+  } finally {
+    db.close();
+  }
+  const disk = (directory: string) =>
+    readdirSync(directory, { encoding: "utf8", recursive: true })
+      .sort()
+      .map((relativePath) => {
+        const path = join(directory, relativePath);
+        const stat = statSync(path, { bigint: true });
+        return {
+          path,
+          mtime: stat.mtimeNs,
+          bytes: stat.isFile() ? readFileSync(path) : null,
+        };
+      });
+  return { version, ledger: disk(dirname(dbPath)), audit: disk(auditDir) };
+}
+
+test("C05 Observatory reads parent costs and historical ledgers with the existing public fields", async () => {
+  const f = fixture();
+  const now = spyOn(Date, "now").mockReturnValue(clock);
+  try {
+    const marker = "fixture-parent-cost-token";
+    const id = "priced-parent";
+    const title = "Parent work --api-key " + marker;
+    const open = (task: string, text: string, parent?: string) =>
+      auditCommand(f.alpha.path, f.env, [
+        "ledger",
+        "open",
+        task,
+        "--title",
+        text,
+        "--endpoint",
+        "local",
+        "--session-id",
+        task + "-session",
+        ...(parent ? ["--parent", parent] : []),
+      ]);
+    open(id, title);
+    open("priced-child", "Child work", id);
+    for (const task of [id, "priced-child"]) f.created(task, timestamp(0));
+    f.put(id + "-session", "model-fixture-a", rootTokens);
+    f.put("priced-child-session", "model-fixture-b", childTokens);
+    f.archive(id);
+    f.archive("priced-child");
+
+    const historical = f.workspace("historical", { missing: true });
+    taskWithSession(f.bravo.ledger!, id);
+    withLegacyLedger(f.bravo.path, () => {
+      const db = new Database(f.bravo.dbPath, { readonly: true });
+      try {
+        writeFixtureFile(historical.dbPath, db.serialize());
+      } finally {
+        db.close();
+      }
+    });
+    const historyDb = new Database(historical.dbPath, { create: false });
+    try {
+      historyDb.exec("PRAGMA journal_mode=DELETE");
+    } finally {
+      historyDb.close();
+    }
+    const historicAudit = join(historical.path, ".workbench/audit", id);
+    writeFixtureFile(join(historical.path, ".workbench/models.toml"), f.read(f.config));
+    writeFixtureFile(join(historicAudit, "summary.json"), f.read(f.archivePath(id)));
+    chmodSync(historicAudit, 0o700);
+    chmodSync(dirname(historicAudit), 0o700);
+    chmodSync(join(historicAudit, "summary.json"), 0o600);
+    f.registry();
+
+    const readOnlyState = () => [
+      costDiskState(f.alpha.dbPath, dirname(dirname(f.archivePath(id)))),
+      costDiskState(historical.dbPath, dirname(historicAudit)),
+    ];
+    const before = readOnlyState();
+    expect(before.map(({ version }) => version)).toEqual([{ user_version: 7 }, { user_version: 6 }]);
+
+    const server = f.start();
+    const cli = f.cli("--task", id);
+    expect(cli.rollup).toMatchObject({
+      parent: { task_id: id, usage: { total_tokens: 130 } },
+      children: [{ task_id: "priced-child", usage: { total_tokens: 50 } }],
+      total: { usage: { total_tokens: 180 } },
+    });
+    noMarkers(JSON.stringify(cli), [marker]);
+    const parentHttp = await f.json<Report>(server, taskCost(id));
+    expectPublicTaskCost(parentHttp);
+    const { usage_entries: _entries, ...expected } = legacyTaskCost(cli);
+    expect<unknown>(parentHttp).toEqual(publicCost(expected));
+    expect(parentHttp.usage?.total_tokens).toBe(130);
+    expect(parentHttp.estimated_cost).toBeCloseTo(0.0003, 12);
+
+    const detail = await f.json<{ task: { title: string } }>(server, taskPath("alpha", id));
+    expect(detail.task.title).toContain("Parent work");
+    noMarkers(JSON.stringify(detail), [marker]);
+
+    const historicalTask = await f.json<Report>(server, taskPath("historical", id) + "/cost");
+    expect(historicalTask).toEqual(parentHttp);
+    const instances = await Promise.all(
+      ["alpha", "historical"].map((workspace) =>
+        f.json<Report>(server, instancePath(workspace) + "/cost?days=all"),
+      ),
+    );
+    for (const [index, report] of instances.entries()) {
+      const isParentInstance = index === 0;
+      expectPublicTaskCost(report);
+      expect(report.coverage).toMatchObject({
+        matched_tasks: isParentInstance ? 2 : 1,
+        readable_summaries: isParentInstance ? 2 : 1,
+      });
+      expect(report.usage?.total_tokens).toBe(isParentInstance ? 180 : 130);
+      expect(report.estimated_cost).toBeCloseTo(isParentInstance ? 0.00046 : 0.0003, 12);
+      noMarkers(JSON.stringify(report), [marker]);
+    }
+    noMarkers(JSON.stringify([parentHttp, historicalTask]), [marker]);
+    expect(readOnlyState()).toEqual(before);
+    expect(existsSync(f.calls)).toBe(false);
+  } finally {
     now.mockRestore();
     await f.close();
   }

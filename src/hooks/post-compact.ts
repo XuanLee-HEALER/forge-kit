@@ -1,7 +1,9 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Ledger } from "../ledger/store";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
+import { redactSecrets } from "../shared/redact";
+import { logHookError } from "./diagnostics";
+import { readHookMemory } from "./memory-context";
 
 const CORE_RULES = `[Workbench Post-Compact Rules]
 - 继续执行前，核对当前任务的冻结规格（.workbench/specs/<task-id>/）和 AGENTS.local.md。不得凭压缩摘要猜测需求或私改范围。
@@ -50,9 +52,13 @@ function readLocalRules(workbenchRoot: string): string {
     return withBoundRegularFile<string, number | bigint>(path, before, (fd) => {
       if (realpathSync(path) !== path) return "";
       const body = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd)).trim();
-      return body ? `[Workbench Local Rules (AGENTS.local.md)]\n${truncateLocalRules(body)}` : "";
+      return body
+        ? `[Workbench Local Rules (AGENTS.local.md)]\n${truncateLocalRules(redactSecrets(body))}`
+        : "";
     });
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      logHookError(workbenchRoot, "PostCompact local rules read failed");
     return "";
   }
 }
@@ -63,12 +69,11 @@ export function formatPostCompactMessage(workbenchRoot: string, ledgerEnabled: b
   if (localRules) sections.push(localRules);
 
   if (ledgerEnabled) {
-    const ledger = new Ledger(workbenchRoot);
     try {
-      const summary = ledger.formatCompactContext(8);
+      const summary = readHookMemory(workbenchRoot);
       if (summary) sections.push(summary);
-    } finally {
-      ledger.closeDb();
+    } catch {
+      logHookError(workbenchRoot, "PostCompact memory projection failed");
     }
   }
 

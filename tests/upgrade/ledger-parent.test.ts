@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { digest } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
@@ -10,15 +20,48 @@ import { httpFixture, instancePath, taskPath, writeFixtureFile } from "../ui/htt
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 
 const baseline = "ec4daceac5c4783587566cbb4afe58f34d7dfe09";
+const baselineDigest = "2bc3b8e7307758f2c0ecd37c359e83fda1aa8f4c27eeffad91df059b29d3a48e";
 const ledgerFile = ".workbench/ledger/ledger.sqlite";
 const source = sandbox();
+const old = join(source.root, "v6-source");
+const archive = old + ".tar";
 let oldCli: string;
+
+function extractV6(target: string, tar: string) {
+  if (digest(tar) !== baselineDigest)
+    throw new Error("C06 v6 archive SHA-256 mismatch; expected " + baselineDigest);
+  source.ok(["tar", "-xf", tar, "-C", target]);
+}
+
 beforeAll(() => {
-  const old = join(source.root, "v6-source");
-  const archive = old + ".tar";
   mkdirSync(old);
-  source.ok(["git", "-C", kit, "--no-replace-objects", "archive", "--output", archive, baseline]);
-  source.ok(["tar", "-xf", archive, "-C", old]);
+  const supplied = process.env.FORGE_V6_TEST_ARCHIVE;
+  if (supplied !== undefined) copyFileSync(supplied, archive);
+  else {
+    const result = source.run([
+      "git",
+      "-C",
+      kit,
+      "--no-replace-objects",
+      "-c",
+      "core.attributesFile=/dev/null",
+      "-c",
+      "tar.umask=0002",
+      "archive",
+      "--format=tar",
+      "--output",
+      archive,
+      baseline,
+    ]);
+    if (result.code !== 0)
+      throw new Error(
+        "C06 requires Git commit " +
+          baseline +
+          " or its verified tar via FORGE_V6_TEST_ARCHIVE. " +
+          result.err,
+      );
+  }
+  extractV6(old, archive);
   // This baseline and the candidate have the same dependency lock.
   expect(readFileSync(join(old, "bun.lock"))).toEqual(readFileSync(join(kit, "bun.lock")));
   symlinkSync(join(kit, "node_modules"), join(old, "node_modules"));
@@ -26,6 +69,16 @@ beforeAll(() => {
   oldCli = join(old, "dist/cli.js");
 }, 60_000);
 afterAll(() => source.cleanup());
+
+test("C06 rejects a changed historical archive before extraction", () => {
+  const changed = join(source.root, "changed.tar");
+  const target = join(source.root, "changed-source");
+  copyFileSync(archive, changed);
+  appendFileSync(changed, "Changed fixture");
+  mkdirSync(target);
+  expect(() => extractV6(target, changed)).toThrow("C06 v6 archive SHA-256 mismatch");
+  expect(readdirSync(target)).toEqual([]);
+});
 
 function sql(path: string, statement: string, readonly = true) {
   const db = new Database(path, { readonly });
@@ -294,7 +347,7 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
       process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
     f.ok(["bun", "install", "--offline", "--frozen-lockfile"], release);
     const { version } = JSON.parse(readFileSync(join(release, "package.json"), "utf8"));
-    expect(version).toBe("0.11.0");
+    expect(version).toBe("0.11.1");
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version },
       managed: { bin_bundles: ["cli.js"] },
@@ -321,9 +374,7 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
     });
     expect(forge("close", "single-layer", "--no-archive").task.status).toBe("CLOSED");
     expect(forge("verify", "--json").ok).toBe(true);
-    expect(readFileSync(join(kit, "README.md"), "utf8")).toBe(
-      f.ok(["git", "-C", kit, "show", baseline + ":README.md"]),
-    );
+    expect(readFileSync(join(kit, "README.md"), "utf8")).toBe(readFileSync(join(old, "README.md"), "utf8"));
   } finally {
     f.cleanup();
   }

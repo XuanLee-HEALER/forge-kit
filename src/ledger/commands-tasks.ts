@@ -6,7 +6,7 @@ import {
   preserveOptionValueSyntax,
   reportParseErrors,
 } from "../cli/cli-options";
-import { assumptionsHelp, commandHelp, reviewRecordUsage } from "./command-help";
+import { assumptionsHelp, commandHelp, costHelp, reviewRecordUsage } from "./command-help";
 
 import { withLedger, ledgerExists, parserErrors, leaf, taskLeaf } from "./command-context";
 
@@ -346,6 +346,39 @@ export function registerEvidenceCommands(ledger: Command) {
 
 /** Install task queries and their existing output modes in help order. */
 export function registerQueryCommands(ledger: Command) {
+  const memory = ledger
+    .command("memory <task_id>")
+    .description("Rebuild one task's memory from the ledger")
+    .allowExcessArguments(false)
+    .option("--json", "Print structured data with the rendered Markdown")
+    .option("--refresh", "Atomically replace this task's memory.md")
+    .addHelpText("after", "\n" + commandHelp.memory)
+    .action(async (taskId, options) => {
+      const { memoryText } = await import("./memory-text");
+      let phase = "Read task memory";
+      try {
+        if (!(await ledgerExists())) throw new Error("No task ledger in this workbench");
+        await withLedger(async (db) => {
+          const { taskMemory } = await import("./memory");
+          const result = taskMemory(db, taskId);
+          if (options.refresh) {
+            phase = "Refresh task memory";
+            const { writeMemory } = await import("./memory-file");
+            writeMemory(db.workbenchRoot, taskId, result.markdown);
+          }
+          process.stdout.write(options.json ? JSON.stringify(result, null, 2) + "\n" : result.markdown);
+        }, true);
+      } catch (error) {
+        const message = memoryText(error instanceof Error ? error.message : null);
+        if (message?.startsWith("Task not found: ") || message === "No task ledger in this workbench")
+          throw new Error(message);
+        throw new Error(phase + " failed" + (message ? ": " + message : ""));
+      }
+    });
+  reportParseErrors(memory, () => {
+    throw new Error("Usage: forge ledger memory <task_id> [--json] [--refresh]");
+  });
+
   leaf(ledger, "list", "List all tasks, most recently updated first")
     .option("--json", "Output a JSON array instead of task summaries")
     .addHelpText(
@@ -543,13 +576,17 @@ export function registerInspectionCommands(ledger: Command) {
   const cost = preserveOptionValueSyntax(ledger.command("cost [task_id]"), true)
     .allowExcessArguments(false)
     .description("Summarize recorded task costs")
-    .usage("[<task_id>] [--days <n>] [--json]")
-    .option("--days <n>")
-    .option("--json")
+    .usage("[<task_id> | --task <id>] [--days <n>] [--json]")
+    .option("--task <id>", "Select one task by ID")
+    .option("--days <n>", "Include tasks created in the last n days")
+    .option("--json", "Print one JSON report")
+    .addHelpText("after", costHelp)
     .action(async (taskId, options) => {
+      if (taskId !== undefined && options.task !== undefined && taskId !== options.task)
+        throw new Error("Conflicting task IDs. Use the same ID with --task and the positional argument.");
       const { findWorkbenchRoot } = await import("../workbench/config");
       const { costCli } = await import("../audit/cost");
-      costCli(findWorkbenchRoot(), taskId, options);
+      costCli(findWorkbenchRoot(), taskId ?? options.task, options);
     });
   reportParseErrors(cost, async (error) => {
     await currentWorkbench();

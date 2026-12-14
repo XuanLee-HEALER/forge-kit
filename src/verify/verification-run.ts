@@ -136,7 +136,7 @@ export class VerificationRun {
   private saveReceipt(write: () => void) {
     const { schedule: current, ledger, results } = this;
     try {
-      if (!current) ledger.db.transaction(write).immediate();
+      if (!current) withImmediateTx(ledger.db, write);
       else
         withImmediateTx(ledger.db, () => {
           current.checkpoint();

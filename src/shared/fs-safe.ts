@@ -69,18 +69,34 @@ export function atomicWriteFile(
   if (dirname(path) !== dirname(temporaryPath) || basename(path) === basename(temporaryPath))
     throw new Error("Expected a distinct temporary file in the destination directory");
   const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = safeFs.constants;
-  const fd = safeFs.openSync(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+  replaceWithTemporaryFile(bytes, {
+    create: () => safeFs.openSync(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode),
+    publish: () => safeFs.renameSync(temporaryPath, path),
+    remove: () => safeFs.rmSync(temporaryPath, { force: true }),
+    fsync,
+  });
+}
+
+/**
+ * Write a newly created temporary file, then publish it. Callers bind the file operations
+ * to a trusted parent and own destination validation. Only failed publications are removed.
+ */
+export function replaceWithTemporaryFile(
+  bytes: string | Uint8Array,
+  operations: { create: () => number; publish: () => void; remove: () => void; fsync?: boolean },
+): void {
+  const fd = operations.create();
   try {
     try {
       safeFs.writeFileSync(fd, bytes);
-      if (fsync) safeFs.fsyncSync(fd);
+      if (operations.fsync) safeFs.fsyncSync(fd);
     } finally {
       safeFs.closeSync(fd);
     }
-    safeFs.renameSync(temporaryPath, path);
+    operations.publish();
   } catch (error) {
     try {
-      safeFs.rmSync(temporaryPath, { force: true });
+      operations.remove();
     } catch {
       // Preserve the failure that prevented publication.
     }
