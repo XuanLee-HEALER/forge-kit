@@ -12,6 +12,7 @@ const workers =
     ? Math.min(32, Number(workerOverride))
     : Math.min(8, availableParallelism());
 const delivery = "tests/ship/delivery.test.ts";
+const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
 // Measured with test:all. Give each long file one launch before additional delivery shards.
 const longest = [
   "tests/verify/failure-fingerprint-waiver.test.ts",
@@ -168,6 +169,15 @@ try {
       if (!interruption && code !== 0) throw new Error("Cannot extract FORGE_FIXTURE_BUN_CACHE: " + stderr);
     }
   }
+  const v6Archive = process.env.FORGE_V6_TEST_ARCHIVE;
+  let writableV6Archive: string | undefined;
+  if (!interruption && v6Archive !== undefined && jobs.some((job) => job.file === ledgerParent)) {
+    if (!lstatSync(v6Archive).isFile()) throw new Error("FORGE_V6_TEST_ARCHIVE must point to a regular file");
+    // C06 modifies its own copy. copyFileSync preserves the source mode, so supply a writable fixture.
+    writableV6Archive = join(temporary, "v6.tar");
+    copyFileSync(v6Archive, writableV6Archive);
+    chmodSync(writableV6Archive, 0o600);
+  }
   if (!interruption && jobs.some((job) => job.file === delivery)) {
     const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist]);
     if (!interruption) {
@@ -184,6 +194,7 @@ try {
         ...process.env,
         ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
         ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
+        ...(writableV6Archive && file === ledgerParent ? { FORGE_V6_TEST_ARCHIVE: writableV6Archive } : {}),
         PATH: path,
         FORCE_COLOR: "0",
         FORGE_DELIVERY_SHARD: String(shard),

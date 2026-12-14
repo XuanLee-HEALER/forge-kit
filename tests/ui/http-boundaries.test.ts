@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, symlinkSync } from "node:fs";
+import { readFileSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { fixturePage, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
@@ -116,6 +116,10 @@ test("H03 confines every artifact lookup to the selected instance, task and scop
     openTask(a.ledger!, "alpha-task");
     openTask(a.ledger!, "alpha-empty");
     openTask(b.ledger!, "bravo-task");
+    // Keep the empty task fixture's artifact directories absent after open generates its cache.
+    const emptyRun = join(a.path, ".workbench/runs/alpha-empty");
+    unlinkSync(join(emptyRun, "memory.md"));
+    rmdirSync(emptyRun);
     const spec = join(a.path, ".workbench/specs/alpha-task");
     const run = join(a.path, ".workbench/runs/alpha-task");
     const other = join(b.path, ".workbench/specs/bravo-task");
@@ -142,7 +146,7 @@ test("H03 confines every artifact lookup to the selected instance, task and scop
           children: [{ path: "deep/safe.md", name: "safe.md", kind: "file" }],
         },
       ],
-      run: ["binary.dat", "session.log"].map((path) => ({ path, name: path, kind: "file" })),
+      run: ["binary.dat", "memory.md", "session.log"].map((path) => ({ path, name: path, kind: "file" })),
     });
     expect(await f.json(server, `${taskPath("alpha", "alpha-empty")}/artifacts`)).toEqual({
       spec: [],
@@ -155,6 +159,12 @@ test("H03 confines every artifact lookup to the selected instance, task and scop
       truncated: false,
     });
     expect(await f.json(server, artifact("run", "session.log"))).toMatchObject({ text: "Selected run log" });
+    expect(await f.json(server, artifact("run", "memory.md"))).toMatchObject({
+      scope: "run",
+      path: "memory.md",
+      text: expect.stringContaining("# Task alpha-task · OPEN\n"),
+      truncated: false,
+    });
     for (const [path, expected] of [
       [`${taskPath("alpha", "bravo-task")}/artifacts`, 404],
       [`${taskPath("unknown", "bravo-task")}/artifacts`, 404],

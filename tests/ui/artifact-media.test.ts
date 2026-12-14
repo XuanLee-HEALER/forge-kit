@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, renameSync, symlinkSync, truncateSync, unlinkSync } from "node:fs";
+import { readFileSync, renameSync, rmdirSync, symlinkSync, truncateSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 import { noMarkers, sessionFixture } from "./session-fixture";
@@ -108,8 +108,12 @@ test("A01 independently binds both artifact reads to the declared instance, task
     const alpha = imageWorkspace(f);
     const bravo = f.workspace("bravo");
     openTask(bravo.ledger!, "foreign-task");
-    openTask(bravo.ledger!, taskId);
+    openTask(bravo.ledger!, taskId, "Bravo artifact task");
     openTask(alpha.ledger!, "empty-task");
+    // Keep the empty task fixture's artifact directories absent after open generates its cache.
+    const emptyRun = join(alpha.path, ".workbench/runs/empty-task");
+    unlinkSync(join(emptyRun, "memory.md"));
+    rmdirSync(emptyRun);
     const foreignDir = join(bravo.path, ".workbench/specs/foreign-task");
     const foreign = join(foreignDir, pngName);
     const run = join(alpha.path, ".workbench/runs", taskId);
@@ -151,7 +155,7 @@ test("A01 independently binds both artifact reads to the declared instance, task
           children: [{ path: allowed, name: pngName, kind: "file" }],
         },
       ],
-      run: [{ path: pngName, name: pngName, kind: "file" }],
+      run: ["memory.md", pngName].map((path) => ({ path, name: path, kind: "file" })),
     });
     expect(await f.json(server, `${taskPath("alpha", "empty-task")}/artifacts`)).toEqual({
       spec: [],
@@ -160,6 +164,12 @@ test("A01 independently binds both artifact reads to the declared instance, task
     expect(await f.json(server, artifactRoute("artifact", "run", pngName))).toEqual(
       metadata("run", pngName, pngType, png.length),
     );
+    expect(await f.json(server, artifactRoute("artifact", "run", "memory.md"))).toMatchObject({
+      scope: "run",
+      path: "memory.md",
+      text: expect.stringContaining(`# Task ${taskId} · OPEN\n\n${taskId} ·`),
+      truncated: false,
+    });
     await media(server.port!, artifactRoute("artifact-media", "run", pngName), png, pngType, String(binding));
     for (const endpoint of endpoints) {
       for (const parameters of [

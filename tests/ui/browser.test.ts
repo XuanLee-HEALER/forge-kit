@@ -346,6 +346,7 @@ async function checkFileTree(dialog: Locator) {
     "alpha",
     "zeta",
     "a.txt",
+    "memory.md",
   ]);
   const alpha = button(spec, "alpha");
   const closedIcons = await alpha
@@ -392,6 +393,15 @@ async function checkFileTree(dialog: Locator) {
   const filters = dialog.getByRole("group", { name: "文件来源" });
   await button(filters, "运行记录").click();
   expect(await spec.count()).toBe(0);
+  const memory = button(run, "memory.md");
+  const memoryRequest = await requestAfter(
+    memory.page(),
+    taskApi + "/artifact",
+    () => memory.click(),
+    (q) => q.get("scope") === "run" && q.get("path") === "memory.md",
+  );
+  await expectStatus(memoryRequest.response(), 200);
+  await shown(title(dialog, `Task ${primaryTask} · OPEN`));
   await button(run, "alpha").click();
   await button(run, "middle").click();
   const sameRun = run.locator('[title="alpha/middle/shared.txt"]');
