@@ -49,6 +49,42 @@ test("the actual phase scheduler fills freed worker slots and waits for the last
   }
 });
 
+test("the scheduler waits for remaining workers before propagating a rejection without starting serial jobs", async () => {
+  const failure = Promise.withResolvers<void>();
+  const blocked = Promise.withResolvers<void>();
+  const error = new Error("ordinary job rejected");
+  const starts: string[] = [];
+  let settled = false;
+  const result = runTestPhases(
+    { parallel: [job("rejecting"), job("blocked")], serial: [job(serial)] },
+    2,
+    async ({ file }) => {
+      starts.push(file);
+      if (file === "rejecting") await failure.promise;
+      if (file === "blocked") await blocked.promise;
+    },
+    () => false,
+  )
+    .finally(() => {
+      settled = true;
+    })
+    .catch((reason: unknown) => reason);
+
+  try {
+    expect(starts).toEqual(["rejecting", "blocked"]);
+    failure.reject(error);
+    await turn();
+    expect(settled).toBe(false);
+    expect(starts).toEqual(["rejecting", "blocked"]);
+  } finally {
+    failure.resolve();
+    blocked.resolve();
+    await result;
+  }
+  expect(await result).toBe(error);
+  expect(starts).toEqual(["rejecting", "blocked"]);
+});
+
 test("the scheduler stops at the transition when interruption follows the last job completion", async () => {
   const completion = Promise.withResolvers<void>();
   const dispatched: string[] = [];

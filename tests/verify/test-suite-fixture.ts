@@ -27,6 +27,7 @@ type Start = {
   installCache: string | null;
 };
 
+/** Poll a synchronous predicate until it succeeds, propagating errors or reporting the description on timeout. */
 export async function waitFor(predicate: () => boolean, description: string) {
   const deadline = performance.now() + waitMs;
   while (!predicate()) {
@@ -35,6 +36,7 @@ export async function waitFor(predicate: () => boolean, description: string) {
   }
 }
 
+/** Read the parent PID and command from ps, mark zombies as stopped, and return null if no row can be parsed. */
 export function processInfo(pid: number) {
   const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "ppid=", "-o", "stat=", "-o", "command="]);
   const line = result.stdout.toString().trim();
@@ -42,6 +44,7 @@ export function processInfo(pid: number) {
   return match ? { parent: Number(match[1]), running: !match[2].startsWith("Z"), command: match[3] } : null;
 }
 
+/** Return the highest runner match on the child's ancestry up to parent, or undefined if the chain or match is missing. */
 export function runnerPid(parent: number, child: number) {
   let runner: number | undefined;
   for (let pid = child; pid > 1; ) {
@@ -53,6 +56,7 @@ export function runnerPid(parent: number, child: number) {
   }
 }
 
+/** Kill a PID that ps reports as running, tolerating its exit before the signal is sent. */
 function killIfRunning(pid: number) {
   if (!processInfo(pid)?.running) return;
   try {
@@ -62,6 +66,7 @@ function killIfRunning(pid: number) {
   }
 }
 
+/** Build an isolated copy of the real runner and replace the build with a probe for bundle preparation. */
 function suiteFixture() {
   const s = sandbox();
   const temporary = join(s.root, "tmp");
@@ -106,6 +111,7 @@ await Bun.write(process.argv[2] + "/cli.js", "export {};");
 
   const runs: Bun.Subprocess<"ignore", "pipe", "pipe">[] = [];
   return {
+    /** Write a synthetic job that records its start before waiting or failing as requested. */
     add(file: string, options: TestOptions = {}) {
       const source = join(s.work, file);
       mkdirSync(dirname(source), { recursive: true });
@@ -147,6 +153,7 @@ ${options.extra ?? ""}
     temporary,
     privateFile: s.privateFile,
     buildCount: () => readFileSync(buildLog, "utf8").split("\n").filter(Boolean).length,
+    /** Launch the copied runner and track the child for cleanup while collecting both output streams. */
     run(
       files: string[],
       workers?: string,
@@ -184,6 +191,7 @@ ${options.extra ?? ""}
       void result.then(finish, finish);
       return {
         child,
+        /** Wait within the fixture deadline for exit and both streams, then return the code and combined output. */
         async result() {
           await waitFor(() => finished, "suite exit and output");
           const [code, stdout, stderr] = await result;
@@ -195,6 +203,7 @@ ${options.extra ?? ""}
     release: () => writeFileSync(release, ""),
     temporaryEntries: () => readdirSync(temporary).sort(),
     unrelated,
+    /** Stop tracked runs and recorded jobs, then remove the sandbox even if process cleanup fails. */
     async cleanup() {
       try {
         const active = starts().filter(({ pid, descendant }) => processInfo(pid)?.running || descendant);
@@ -221,6 +230,7 @@ ${options.extra ?? ""}
   };
 }
 
+/** Run the callback in a fresh suite and await cleanup even if the callback fails. Cleanup errors take precedence. */
 export async function withSuite(run: (suite: ReturnType<typeof suiteFixture>) => Promise<void>) {
   const suite = suiteFixture();
   try {
@@ -230,6 +240,7 @@ export async function withSuite(run: (suite: ReturnType<typeof suiteFixture>) =>
   }
 }
 
+/** Require a single test:all JSON summary line and parse it, failing on a missing, duplicate, or malformed report. */
 export function summary(output: string) {
   const reports = [...output.matchAll(/^test:all (\{.*\})$/gm)];
   expect(reports, output).toHaveLength(1);
