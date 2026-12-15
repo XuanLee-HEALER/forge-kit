@@ -4,9 +4,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
+import { task } from "../../src/ui/projections/task-projections";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
 import {
   configure,
   createWaiver,
@@ -705,3 +706,83 @@ for (const invalidation of ["revoke", "head", "freeze"] as const) {
     timeout,
   );
 }
+
+test(
+  "a normal push close records the exact risk approval and keeps it after later revocation",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ passes: true, endpoint: "push" });
+      setRoles(f, ["quality"]);
+      const repo = f.initRepo("service");
+      const branch = f.checkout(repo, "feat/waived-review", repo.head());
+      const t = f.open(branch, "closed-review-waiver", "push");
+      const blocked = review(f, t, "blocked", { risk: "L3" });
+      const id = waive(f, t, blocked.seq);
+      f.approve(id);
+      verify(f, t);
+      branch.git("push", "origin", branch.branch);
+      f.ledger("push-sync", t.id, "--repo", branch.name);
+      const binding = {
+        repo: branch.name,
+        branch: branch.branch,
+        head_sha: branch.head(),
+        freeze_seq: t.status().spec.freeze_seq,
+      };
+      const accepted = [{ waiver_id: id, review_seq: blocked.seq, role: "quality", status: "APPROVED" }];
+
+      expect(success(t.close()).task.status).toBe("CLOSED");
+      const closed = waiverEvents(t, "TASK_CLOSED");
+      expect(closed).toHaveLength(1);
+      expect(closed[0].payload.gate_snapshot).toMatchObject({
+        endpoint: "push",
+        force_incomplete: false,
+        readiness: { state: "pass", missing: [] },
+        attachments: [{ ...binding, stages: { review: { state: "pass" } }, review_waivers: accepted }],
+      });
+
+      f.ledger("waiver", "revoke", id);
+      expect(listWaivers(f, t)).toMatchObject([{ waiver_id: id, status: "REVOKED" }]);
+      expect(waiverEvents(t, "TASK_CLOSED")).toEqual(closed);
+      const ledger = new Ledger(f.s.work, { readonly: true });
+      try {
+        expect(task(ledger, t.id)).toMatchObject({
+          closure: { status: "available" },
+          reviews: [{ ...binding, review_waivers: accepted, result: [{ role: "quality", status: "fail" }] }],
+        });
+      } finally {
+        ledger.closeDb();
+      }
+    });
+  },
+  timeout,
+);
+
+test(
+  "revoking a risk approval before close prevents its use and capture",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ passes: true });
+      setRoles(f, ["quality"]);
+      const t = f.open(f.initRepo("service"), "revoked-review-close");
+      const blocked = review(f, t, "blocked", { risk: "L3" });
+      const id = waive(f, t, blocked.seq);
+      f.approve(id);
+      verify(f, t);
+      ready(f, t);
+
+      f.ledger("waiver", "revoke", id);
+      t.unready(finding(blocked.seq));
+      expect(waiverEvents(t, "TASK_CLOSED")).toEqual([]);
+
+      review(f, t, "pass", { note: `Independently checked finding #${blocked.seq}` });
+      expect(success(t.close()).task.status).toBe("CLOSED");
+      const closed = waiverEvents(t, "TASK_CLOSED");
+      expect(closed).toHaveLength(1);
+      expect(closed[0].payload.gate_snapshot).toMatchObject({
+        readiness: { state: "pass", missing: [] },
+        attachments: [{ repo: t.repo.name, stages: { review: { state: "pass" } }, review_waivers: [] }],
+      });
+    });
+  },
+  timeout,
+);

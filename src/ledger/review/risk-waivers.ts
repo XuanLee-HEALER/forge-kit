@@ -32,6 +32,10 @@ type RiskWaiver = RiskBinding & {
   status: "PENDING" | "APPROVED" | "REVOKED";
 };
 
+export type AppliedReviewWaiver = Pick<RiskWaiver, "waiver_id" | "review_seq" | "role"> & {
+  status: "APPROVED";
+};
+
 export function listRiskWaivers(ledger: LedgerReader, filter: { task?: string; id?: string } = {}) {
   const rows = ledger.db
     .query<EventRecord, string[]>(
@@ -210,15 +214,16 @@ export function revokeRiskWaiver(ledger: LedgerReader, id: string, session?: str
   });
 }
 
-export function waivedReviewSequences(
+/** Resolve one approved waiver per unresolved review, subject to the original exact-branch binding. */
+export function applicableReviewWaivers(
   ledger: LedgerReader,
   attachment: TaskRepoRecord,
   spec: TaskSpecState,
   head: string,
   issues: ReadonlyMap<number, ReviewReceipt>,
 ) {
-  const sequences = new Set<number>();
-  if (!issues.size) return sequences;
+  const waivers = new Map<number, AppliedReviewWaiver>();
+  if (!issues.size) return waivers;
   for (const waiver of listRiskWaivers(ledger, { task: attachment.task_id })) {
     const review = issues.get(waiver.review_seq);
     if (
@@ -230,17 +235,23 @@ export function waivedReviewSequences(
       isBlockedL3Review(review) &&
       review.head === head &&
       waiver.role === review.role &&
-      waiver.report_sha256 === review.report_sha256
+      waiver.report_sha256 === review.report_sha256 &&
+      !waivers.has(waiver.review_seq)
     )
-      sequences.add(waiver.review_seq);
+      waivers.set(waiver.review_seq, {
+        waiver_id: waiver.waiver_id,
+        review_seq: waiver.review_seq,
+        role: waiver.role,
+        status: waiver.status,
+      });
   }
-  if (sequences.size) {
+  if (waivers.size) {
     try {
-      if (branchHead(ledger, attachment) === head) return sequences;
+      if (branchHead(ledger, attachment) === head) return waivers;
     } catch {
       // A risk waiver cannot apply when the live branch reference is unavailable.
     }
-    sequences.clear();
+    waivers.clear();
   }
-  return sequences;
+  return waivers;
 }

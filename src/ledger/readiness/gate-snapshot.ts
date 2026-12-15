@@ -1,3 +1,6 @@
+import { isOid } from "../../git/git";
+import type { AppliedReviewWaiver } from "../review/risk-waivers";
+
 export type GateState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";
 export type GateStage = "spec" | "review" | "verify" | "ship";
 export interface GateOutcome {
@@ -24,6 +27,7 @@ export interface GateSnapshotAttachment {
   fat?: GateOutcome;
   recorded_review_roles: string[];
   required_review_roles: string[] | null;
+  review_waivers: AppliedReviewWaiver[];
   baseline_waivers: { stage_id: string; waiver_id: string; status: "waived" }[];
   evidence_waivers: { kind: string; waiver_id: string; status: "waived" }[];
 }
@@ -55,8 +59,18 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(nonempty);
-const freeze = (value: unknown) =>
-  value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0);
+const sequence = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/** Combine outcomes in gate order while retaining every distinct gap. */
+export function aggregateGateOutcomes(outcomes: GateOutcome[], taskGaps: string[] = []): GateOutcome {
+  const missing = new Set(taskGaps);
+  for (const outcome of outcomes) for (const gap of outcome.missing) missing.add(gap);
+  const precedence: GateState[] = ["fail", "insufficient", "unfrozen", "in_progress"];
+  const state =
+    precedence.find((state) => outcomes.some((outcome) => outcome.state === state)) ??
+    (missing.size || !outcomes.length ? "insufficient" : "pass");
+  return { state, missing: [...missing] };
+}
 
 function outcome(value: unknown): value is GateOutcome {
   return (
@@ -70,7 +84,7 @@ function outcome(value: unknown): value is GateOutcome {
 function spec(value: unknown): value is GateSnapshotSpec {
   return (
     object(value) &&
-    freeze(value.freeze_seq) &&
+    (value.freeze_seq === null || sequence(value.freeze_seq)) &&
     (value.state === "FROZEN" || value.state === "AMENDED"
       ? value.freeze_seq !== null
       : (value.state === null || value.state === "NONE") && value.freeze_seq === null) &&
@@ -89,19 +103,34 @@ function waivers(value: unknown, name: "kind" | "stage_id") {
   );
 }
 
+function reviewWaivers(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        object(item) &&
+        nonempty(item.waiver_id) &&
+        sequence(item.review_seq) &&
+        nonempty(item.role) &&
+        item.status === "APPROVED",
+    )
+  );
+}
+
 /** Require a complete binding and forbid pass outcomes when no revision was attested. */
 function attachment(value: unknown, endpoint: string): value is GateSnapshotAttachment {
   if (
     !object(value) ||
     !nonempty(value.repo) ||
     !nonempty(value.branch) ||
-    !(value.head_sha === null || nonempty(value.head_sha)) ||
+    !(value.head_sha === null || (typeof value.head_sha === "string" && isOid(value.head_sha))) ||
     !spec(value.spec) ||
     value.freeze_seq !== value.spec.freeze_seq ||
     !outcome(value.readiness) ||
     !object(value.stages) ||
     !strings(value.recorded_review_roles) ||
     !(value.required_review_roles === null || strings(value.required_review_roles)) ||
+    !reviewWaivers(value.review_waivers) ||
     !waivers(value.baseline_waivers, "stage_id") ||
     !waivers(value.evidence_waivers, "kind")
   )
@@ -155,12 +184,23 @@ function snapshot(value: unknown, eventTs: string): value is GateSnapshot {
   )
     return false;
   const seen = new Set<string>();
+  const specStages: GateOutcome[] = [];
   for (const row of value.attachments) {
     if (!attachment(row, value.endpoint)) return false;
     const key = JSON.stringify([row.repo, row.branch]);
     if (seen.has(key)) return false;
     seen.add(key);
     if (value.readiness.state === "pass" && row.readiness.state !== "pass") return false;
+    specStages.push(row.stages.spec);
+  }
+  if (specStages.length && !exempt) {
+    const expected = aggregateGateOutcomes(specStages);
+    if (
+      value.spec_stage.state !== expected.state ||
+      value.spec_stage.missing.length !== expected.missing.length ||
+      !value.spec_stage.missing.every((gap, index) => gap === expected.missing[index])
+    )
+      return false;
   }
   return true;
 }

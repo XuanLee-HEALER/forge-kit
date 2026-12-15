@@ -1,10 +1,11 @@
 import type { TaskRepoRecord, TaskSpecState } from "../types";
-import type {
-  GateOutcome,
-  GateSnapshot,
-  GateSnapshotAttachment,
-  GateSnapshotSpec,
-  GateState,
+import {
+  aggregateGateOutcomes,
+  type GateOutcome,
+  type GateSnapshot,
+  type GateSnapshotAttachment,
+  type GateSnapshotSpec,
+  type GateState,
 } from "./gate-snapshot";
 import type { inspectReadiness } from "./readiness";
 import type { Gaps } from "./readiness-gaps";
@@ -88,6 +89,7 @@ export function inspectedSnapshotAttachment(
     ...(fat && { fat }),
     recorded_review_roles: result.recordedReviewRoles,
     required_review_roles: result.required_review_roles ?? null,
+    review_waivers: review.waivers,
     baseline_waivers: baselineWaivers.map(({ stage_id, waiver_id }) => ({
       stage_id,
       waiver_id,
@@ -123,20 +125,10 @@ export function uncheckedSnapshotAttachment(
     ...(endpoint === "fat" && { fat: unverified }),
     recorded_review_roles: [],
     required_review_roles: null,
+    review_waivers: [],
     baseline_waivers: [],
     evidence_waivers: [],
   };
-}
-
-/** Summarize saved outcomes while retaining the highest-priority unresolved state and all distinct gaps. */
-function aggregate(outcomes: GateOutcome[], taskGaps: string[] = []): GateOutcome {
-  const missing = new Set(taskGaps);
-  for (const outcome of outcomes) for (const gap of outcome.missing) missing.add(gap);
-  const precedence: GateState[] = ["fail", "insufficient", "unfrozen", "in_progress"];
-  const state =
-    precedence.find((state) => outcomes.some((outcome) => outcome.state === state)) ??
-    (missing.size || !outcomes.length ? "insufficient" : "pass");
-  return gate(state, [...missing]);
 }
 
 /** Build one historical snapshot, retaining task-level facts when no attachment was checked. */
@@ -150,7 +142,7 @@ export function captureGateSnapshot(
   const specStage = exempt
     ? gate("not_applicable")
     : attachments.length
-      ? aggregate(attachments.map(({ stages }) => stages.spec))
+      ? aggregateGateOutcomes(attachments.map(({ stages }) => stages.spec))
       : specification(metadata);
   const driftedFiles = new Set<string>();
   const driftedTests = new Set<string>();
@@ -164,7 +156,7 @@ export function captureGateSnapshot(
     ...identity,
     readiness: exempt
       ? gate("not_applicable")
-      : aggregate(
+      : aggregateGateOutcomes(
           readiness,
           !attachments.length && specStage.state === "unfrozen"
             ? [...taskGaps, ...specStage.missing]

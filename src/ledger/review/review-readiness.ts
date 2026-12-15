@@ -15,7 +15,7 @@ import {
   type ReviewRange,
 } from "./review-range";
 import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";
-import { waivedReviewSequences } from "./risk-waivers";
+import { applicableReviewWaivers, type AppliedReviewWaiver } from "./risk-waivers";
 import type { LedgerReader, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
 interface AttachedReview extends ReviewRange {
@@ -26,10 +26,12 @@ interface AttachedReview extends ReviewRange {
 interface ReviewReadiness {
   roles: string[];
   requiredRoles?: ReviewRole[];
+  waivers: AppliedReviewWaiver[];
   failed: boolean;
   missing?: string;
 }
 
+/** Evaluate the required review coverage and retain the waivers applied by this check. */
 export function checkReviewReadiness(
   ledger: LedgerReader,
   attachment: TaskRepoRecord,
@@ -42,13 +44,15 @@ export function checkReviewReadiness(
   const { task_id, repo, branch, base_sha } = attachment;
   const recordedRoles = new Set<string>();
   const unresolvedIssues = new Map<number, ReviewReceipt & { attachedBase: string | null }>();
+  const waivers: AppliedReviewWaiver[] = [];
   const target = `${repo}:${branch}@${head.slice(0, 8)}`;
   const required = `Independent review evidence required for the nonempty task baseline-to-HEAD diff at the current freeze for ${target}`;
   if (spec.state !== "FROZEN" || spec.freeze_seq === null || !isOid(head))
-    return { roles: [], failed: false, missing: required };
+    return { roles: [], waivers, failed: false, missing: required };
   if (!base_sha)
     return {
       roles: [],
+      waivers,
       failed: false,
       missing: `review baseline missing: forge ledger attach ${task_id} --repo ${repo} --branch ${branch} --base <original-start-sha>`,
     };
@@ -66,6 +70,7 @@ export function checkReviewReadiness(
       ancestor,
       unresolvedIssues,
       recordedRoles,
+      waivers,
     );
 
     if (!ancestor(base, head)) {
@@ -142,11 +147,12 @@ export function checkReviewReadiness(
     return {
       roles: [...recordedRoles],
       requiredRoles,
+      waivers,
       failed: true,
       missing: coverageMissing ? failure + "\n" + coverageMissing : failure,
     };
   }
-  return { roles: [...recordedRoles], requiredRoles, failed: false, missing: coverageMissing };
+  return { roles: [...recordedRoles], requiredRoles, waivers, failed: false, missing: coverageMissing };
 }
 
 /** Resolve native parent passes and issue dispositions using the original readiness rules. */
@@ -159,6 +165,7 @@ export function parentReviewFacts(
   ancestor = reviewAncestry(dir),
   unresolvedIssues = new Map<number, ReviewReceipt & { attachedBase: string | null }>(),
   roles = new Set<string>(),
+  waivers?: AppliedReviewWaiver[],
 ) {
   const { task_id, repo, branch, base_sha } = attachment;
   const floor = spec.evidence_floor_seq.review;
@@ -240,13 +247,14 @@ export function parentReviewFacts(
     }
   }
 
-  for (const seq of waivedReviewSequences(ledger, attachment, spec, head, issues)) {
+  for (const [seq, waiver] of applicableReviewWaivers(ledger, attachment, spec, head, issues)) {
     const issue = issues.get(seq)!;
     if (applies(issue)) {
       byRole.get(issue.role)!.push(issue);
       if (issue.head === head) roles.add(issue.role);
     }
     issues.delete(seq);
+    waivers?.push(waiver);
   }
 
   return { base, issues, byRole };

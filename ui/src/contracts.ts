@@ -109,6 +109,14 @@ interface ReadinessResult {
   baseline_waivers: unknown[];
   required_evidence?: unknown[];
   evidence_waivers?: unknown[];
+  review_waivers?: AppliedReviewWaiver[];
+}
+
+interface AppliedReviewWaiver {
+  waiver_id: string;
+  review_seq: number;
+  role: string;
+  status: "APPROVED";
 }
 
 interface Readiness {
@@ -177,7 +185,14 @@ export interface TaskDetail {
   } | null;
   assumptions: unknown;
   tech_stack: unknown;
-  reviews: Array<Binding & { required: string[] | null; recorded: string[]; result?: unknown }>;
+  reviews: Array<
+    Binding & {
+      required: string[] | null;
+      recorded: string[] | null;
+      review_waivers?: AppliedReviewWaiver[];
+      result?: Array<Evidence & { role: string | null }>;
+    }
+  >;
   verification: Evidence[];
   delivery: Evidence[];
   approvals: Attention[];

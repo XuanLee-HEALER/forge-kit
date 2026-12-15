@@ -108,6 +108,7 @@ export function closedGates(close: CloseEvent | undefined, history?: EvidenceHis
             recordedReviewRoles: entry.recorded_review_roles,
             baseline_waivers: entry.baseline_waivers,
             evidence_waivers: entry.evidence_waivers,
+            review_waivers: entry.review_waivers,
           },
           reason: null,
         })),
@@ -168,6 +169,46 @@ function attachmentEvidence(root: string, repos: Repo[], snapshot: GateSnapshot 
   });
 }
 
+/** Read display metadata for the captured freeze through the close event, without resolving lock paths. */
+function closedSpecMetadata(ledger: Ledger, close: CloseEvent | undefined, freeze: number | null) {
+  let payload: Record<string, unknown> | null = null;
+  let locked_test_files: Record<string, unknown> = {};
+  let amend_reason: string | null = null;
+  const staleStages = new Set<string>();
+  if (close && freeze !== null) {
+    const rows = ledger.db
+      .query<Pick<EventRecord, "event_type" | "payload_json">, [string, number, number, number]>(
+        `SELECT event_type, payload_json FROM events
+         WHERE task_id=? AND seq<? AND (
+           (seq=? AND event_type='SPEC_FROZEN') OR
+           (seq>? AND event_type IN ('CHILD_ABSORBED','SPEC_AMENDED'))
+         ) ORDER BY seq`,
+      )
+      .all(close.task_id, close.seq, freeze, freeze);
+    for (const row of rows) {
+      const data = storedPayload(row.payload_json);
+      if (!data) continue;
+      if (row.event_type === "SPEC_FROZEN") {
+        payload = data;
+        locked_test_files = object(data.locked_test_files) ?? {};
+      } else if (row.event_type === "CHILD_ABSORBED" && data.freeze_seq === freeze) {
+        const locks = object(object(data.new_mount_locks)?.files);
+        if (locks) locked_test_files = { ...locks, ...locked_test_files };
+      } else if (row.event_type === "SPEC_AMENDED") {
+        amend_reason = typeof data.reason === "string" ? data.reason : null;
+        if (Array.isArray(data.stale_stages)) {
+          for (const stage of data.stale_stages) if (typeof stage === "string") staleStages.add(stage);
+        }
+      }
+    }
+  }
+  return {
+    spec: { locked_test_files, amend_reason, stale_stages: [...staleStages] },
+    assumptions: payload?.assumptions ?? null,
+    tech_stack: payload?.tech_stack_checks ?? null,
+  };
+}
+
 /** Expose captured versions and archived receipt summaries, including detached historical mounts. */
 export function closedTaskDetail(
   ledger: Ledger,
@@ -186,31 +227,18 @@ export function closedTaskDetail(
         worktree: null,
       }))
     : repos.map(({ repo, branch }) => ({ repo, branch, head_sha: null, base_sha: null, worktree: null }));
-  const freeze = snapshot?.spec.freeze_seq ?? null;
-  const frozen =
-    freeze === null
-      ? null
-      : ledger.db
-          .query<{ payload_json: string }, [string, number]>(
-            "SELECT payload_json FROM events WHERE task_id=? AND seq=? AND event_type='SPEC_FROZEN'",
-          )
-          .get(row.task_id, freeze);
-  const specPayload = storedPayload(frozen?.payload_json);
-  const spec = snapshot
-    ? {
-        ...snapshot.spec,
-        locked_test_files: object(specPayload?.locked_test_files) ?? {},
-        amend_reason: null,
-        stale_stages: [],
-      }
-    : null;
+  const { spec, assumptions, tech_stack } = closedSpecMetadata(
+    ledger,
+    close,
+    snapshot?.spec.freeze_seq ?? null,
+  );
   return {
     ...gates,
     task_repos,
     attachment_evidence: attachmentEvidence(ledger.workbenchRoot, repos, snapshot, history),
-    spec,
-    assumptions: specPayload?.assumptions ?? null,
-    tech_stack: specPayload?.tech_stack_checks ?? null,
+    spec: snapshot ? { ...snapshot.spec, ...spec } : null,
+    assumptions,
+    tech_stack,
     reviewBindings: snapshot?.attachments ?? [],
   };
 }

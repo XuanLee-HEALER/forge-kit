@@ -61,11 +61,22 @@ function compoundEnd(text: string, start: number): number {
   return text.length;
 }
 
+type TextMask = (redacted: string) => string;
+
 /** Redact quoted fields in JSON, JSONL and embedded records without reformatting other values. */
-function redactRecord(text: string, start: number, standalone: boolean): { end: number; text: string } {
+function redactRecord(
+  text: string,
+  start: number,
+  standalone: boolean,
+  maskText?: TextMask,
+): { end: number; text: string } {
   const limit = standalone ? text.length : compoundEnd(text, start);
   const record = text.slice(start, limit);
   const tokens = new RegExp(quoted, "g");
+  const redactSpan = (span: string) => {
+    const redacted = plainText(span);
+    return maskText ? maskText(redacted) : redacted;
+  };
   let cursor = 0;
   let result = "";
   for (let match = tokens.exec(record); match; match = tokens.exec(record)) {
@@ -83,19 +94,23 @@ function redactRecord(text: string, start: number, standalone: boolean): { end: 
         tokens.lastIndex = token ? value + token.length : value;
       }
       const secret = record.slice(value, tokens.lastIndex);
-      result += plainText(record.slice(cursor, match.index)) + original + label[0];
+      const maskedLabel = maskText ? maskText(content) : content;
+      result +=
+        redactSpan(record.slice(cursor, match.index)) +
+        (maskedLabel === content ? original : JSON.stringify(maskedLabel)) +
+        label[0];
       result += secret && secret !== "null" ? '"***"' : secret;
       cursor = tokens.lastIndex;
     } else {
-      const replacement = redactUiText(content);
-      result += plainText(record.slice(cursor, match.index));
+      const replacement = redactText(content, maskText);
+      result += redactSpan(record.slice(cursor, match.index));
       result += replacement === content ? original : JSON.stringify(replacement);
       cursor = tokens.lastIndex;
     }
     if (standalone)
       return { end: start + tokens.lastIndex, text: result + record.slice(cursor, tokens.lastIndex) };
   }
-  return { end: limit, text: result + plainText(record.slice(cursor)) };
+  return { end: limit, text: result + redactSpan(record.slice(cursor)) };
 }
 
 type PlainField = { start: number; end: number; scheme?: string; protectBoundary?: boolean };
@@ -164,11 +179,20 @@ function redactPlainText(source: string, hasPlainFields: boolean): string {
 
 /** Keep JSON structure intact and redact each complete plaintext span or decoded string. */
 export function redactUiText(text: string): string {
+  return redactText(text);
+}
+
+/** Apply optional path masking after credential redaction and before re-encoding JSON strings. */
+function redactText(text: string, maskText?: TextMask): string {
   const markers = new RegExp(boundaries, "gm");
   let cursor = 0;
   let plain = "";
   let hasPlainFields = false;
   let result = "";
+  const redactSpan = () => {
+    const redacted = redactPlainText(plain, hasPlainFields);
+    return maskText ? maskText(redacted) : redacted;
+  };
   for (let match = markers.exec(text); match; match = markers.exec(text)) {
     const field = plainField(text, match, markers.lastIndex);
     if (field) {
@@ -181,18 +205,20 @@ export function redactUiText(text: string): string {
     }
     if (match[1]) continue;
     const marker = match[0];
-    const record = redactRecord(text, match.index, marker !== "{" && marker !== "[");
-    result += redactPlainText(plain + text.slice(cursor, match.index), hasPlainFields) + record.text;
+    const record = redactRecord(text, match.index, marker !== "{" && marker !== "[", maskText);
+    plain += text.slice(cursor, match.index);
+    result += redactSpan() + record.text;
     plain = "";
     hasPlainFields = false;
     cursor = markers.lastIndex = record.end;
   }
-  return result + redactPlainText(plain + text.slice(cursor), hasPlainFields);
+  plain += text.slice(cursor);
+  return result + redactSpan();
 }
 
 /** Redact strings, sensitive object members, and field names before JSON encoding. */
-export function redactUiValue(value: unknown, maskText?: (value: string) => string): unknown {
-  const text = (value: string) => redactUiText(maskText ? maskText(value) : value);
+export function redactUiValue(value: unknown, maskText?: TextMask): unknown {
+  const text = (value: string) => redactText(value, maskText);
   if (typeof value === "string") return text(value);
   if (Array.isArray(value)) return value.map((item) => redactUiValue(item, maskText));
   if (value === null || typeof value !== "object") return value;
@@ -204,12 +230,26 @@ export function redactUiValue(value: unknown, maskText?: (value: string) => stri
   );
 }
 
-/** Remove absolute local paths from archived task text while keeping relative ledger bindings readable. */
+const absolutePathStart = String.raw`(?:file:\/\/\/|\/(?![\/<>\s])|[A-Za-z]:[\\/])`;
+const unquotedPathPart = String.raw`[^\r\n"'\x60<>()[\]{},;!?，。；！？：、（）【】“”‘’「」『』]|\([^\r\n()]*\)`;
+// Quoted paths can include punctuation. In unquoted prose, include spaces up
+// to the next delimiter to keep a private path tail inside the mask.
+const archivedAbsolutePath = new RegExp(
+  String.raw`(["'\x60])(${absolutePathStart}[^\r\n]*?)\1|([“‘「『])(${absolutePathStart}[^\r\n”’」』]*)[”’」』]|(?<![\w.\/\\%~+<-])${absolutePathStart}(?:${unquotedPathPart})+`,
+  "gu",
+);
+
+/** Mask archived paths after credential redaction has consumed complete values. */
 export function redactArchivedUiValue<T>(root: string, value: T): T {
-  return redactUiValue(value, (text) =>
-    (root.length > 1 ? text.replaceAll(root, "[workbench]") : text).replace(
-      /(^|[\s("'\x60=:,\[])(?:file:\/\/\/|\/(?![\/<>])|[A-Za-z]:[\\/])[^\s"'\x60<>),\]]+/g,
-      "$1[redacted path]",
-    ),
-  ) as T;
+  return redactUiValue(value, (text) => {
+    const masked = text.replace(archivedAbsolutePath, (match, quote, quotedPath, cjkQuote, cjkPath) => {
+      const path = quotedPath ?? cjkPath ?? match;
+      const localPath = path.replace(/^file:\/\//, "").trimEnd();
+      const workbench = root.length > 1 && (localPath === root || localPath.startsWith(root + "/"));
+      const replacement = workbench ? "[workbench]" : "[redacted path]";
+      const opening = quote ?? cjkQuote;
+      return opening ? opening + replacement + match.at(-1) : replacement + (path.match(/\s+$/u)?.[0] ?? "");
+    });
+    return root.length > 1 ? masked.replaceAll(root, "[workbench]") : masked;
+  }) as T;
 }

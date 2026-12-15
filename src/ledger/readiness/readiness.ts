@@ -71,6 +71,7 @@ export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, cl
       : {
           roles: [],
           requiredRoles: undefined,
+          waivers: [],
           failed: false,
           missing: "Specify one attached branch to verify delivery evidence",
         };

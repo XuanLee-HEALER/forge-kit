@@ -290,28 +290,58 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
   if (detail.reviews.length === 0) return <p class="muted">没有评审记录。</p>;
   return (
     <div class="plain-list">
-      {detail.reviews.map((review, index) => (
-        <div class="gate-binding" key={index}>
-          <BindingLine
-            repo={review.repo}
-            branch={review.branch}
-            sha={review.head_sha}
-            freeze={review.freeze_seq}
-          />
-          <p>
-            所需角色 <code>{review.required == null ? "未知" : review.required.join(", ") || "无"}</code>
-          </p>
-          <p>
-            已记录角色 <code>{review.recorded?.join(", ") || "无"}</code>
-          </p>
-          {review.result != null && (
-            <details>
-              <summary>评审结果</summary>
-              <DataBlock value={review.result} />
-            </details>
-          )}
-        </div>
-      ))}
+      {detail.reviews.map((review, index) => {
+        const reportRoles =
+          review.recorded === null
+            ? [...new Set(review.result?.flatMap(({ role }) => (role ? [role] : [])))]
+            : [];
+        return (
+          <div class="gate-binding" key={index}>
+            <BindingLine
+              repo={review.repo}
+              branch={review.branch}
+              sha={review.head_sha}
+              freeze={review.freeze_seq}
+            />
+            {review.recorded !== null ? (
+              <>
+                <p>
+                  所需角色{" "}
+                  <code>{review.required == null ? "未知" : review.required.join(", ") || "无"}</code>
+                </p>
+                <p>
+                  已记录角色 <code>{review.recorded?.join(", ") || "无"}</code>
+                </p>
+              </>
+            ) : (
+              reportRoles.length > 0 && (
+                <p>
+                  报告角色 <code>{reportRoles.join(", ")}</code>
+                </p>
+              )
+            )}
+            {review.review_waivers && review.review_waivers.length > 0 && (
+              <>
+                <p>关账采纳的评审风险豁免</p>
+                <ul class="plain-list">
+                  {review.review_waivers.map(({ waiver_id, review_seq, role, status }) => (
+                    <li key={waiver_id}>
+                      <code>{waiver_id}</code> · <code>{role}</code> · 评审 <code>#{review_seq}</code> ·{" "}
+                      <code>{status}</code>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {review.result != null && (
+              <details>
+                <summary>评审结果</summary>
+                <DataBlock value={review.result} />
+              </details>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

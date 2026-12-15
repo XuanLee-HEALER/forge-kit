@@ -272,7 +272,8 @@ function archivedReviews(
     string,
     ReviewBinding & {
       required: string[] | null;
-      recorded: string[];
+      recorded: string[] | null;
+      review_waivers?: (typeof captured)[number]["review_waivers"];
       result: ReviewEvent[];
     }
   >();
@@ -283,12 +284,14 @@ function archivedReviews(
     freeze_seq,
     required_review_roles,
     recorded_review_roles,
+    review_waivers,
   } of captured) {
     const binding = { repo, branch, head_sha, freeze_seq };
     groups.set(key(binding), {
       ...binding,
       required: required_review_roles,
       recorded: recorded_review_roles,
+      review_waivers,
       result: [],
     });
   }
@@ -298,7 +301,7 @@ function archivedReviews(
     if (group) group.result.push(event);
     else {
       const { repo, branch, head_sha, freeze_seq } = event;
-      groups.set(id, { repo, branch, head_sha, freeze_seq, required: null, recorded: [], result: [event] });
+      groups.set(id, { repo, branch, head_sha, freeze_seq, required: null, recorded: null, result: [event] });
     }
   }
   return [...groups.values()];
