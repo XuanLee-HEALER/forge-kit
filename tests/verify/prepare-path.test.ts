@@ -78,31 +78,38 @@ test("isolated preparation binds the PATH fallback executable used by the clean 
   }
 }, 20_000);
 
-test("isolated preparation prefers a tracked executable from a relative PATH entry", () => {
-  const f = prepareFixture();
-  try {
-    launcher(join(f.dir, "tools/bin"), "tracked-tool");
-    launcher(f.s.bin, "fallback-tool");
-    const candidate = f.commit(f.dir, "track executable", "tools/bin/prepare-path-tool");
-    f.s.env.PATH = ["tools/bin", f.s.env.PATH].join(delimiter);
-    const prepare = f.probe("prepare", "", "env.PREPARE_TOOL");
-    prepare.argv.unshift("prepare-path-tool");
-    const check = f.probe("check", "", "null", "verify");
-    f.configure({ prepare, check }, { environment: "isolated", prepare: ["prepare"] });
-    f.open();
+test.each([
+  ["with an external fallback", true],
+  ["without an external fallback", false],
+] as const)(
+  "isolated preparation uses a tracked executable from a relative PATH entry %s",
+  (_, hasFallback) => {
+    const f = prepareFixture();
+    try {
+      launcher(join(f.dir, "tools/bin"), "tracked-tool");
+      if (hasFallback) launcher(f.s.bin, "fallback-tool");
+      const candidate = f.commit(f.dir, "track executable", "tools/bin/prepare-path-tool");
+      f.s.env.PATH = ["tools/bin", f.s.env.PATH].join(delimiter);
+      const prepare = f.probe("prepare", "", "env.PREPARE_TOOL");
+      prepare.argv.unshift("prepare-path-tool");
+      const check = f.probe("check", "", "null", "verify");
+      f.configure({ prepare, check }, { environment: "isolated", prepare: ["prepare"] });
+      f.open();
 
-    verifyPass(f.verify());
-    const steps = f.steps();
-    expect(steps.map(({ id, value, head }) => [id, value, head])).toEqual([
-      ["prepare", "tracked-tool", candidate],
-      ["check", null, candidate],
-    ]);
-    expect(steps[0].checkout).not.toBe(f.dir);
-    expect(hints(f)).toEqual([]);
-    expect(verifyPass(f.verify())).toMatchObject({ reused: true, head: candidate });
-    expect(f.steps()).toEqual(steps);
-    f.expectCleaned();
-  } finally {
-    f.s.cleanup();
-  }
-}, 20_000);
+      verifyPass(f.verify());
+      const steps = f.steps();
+      expect(steps.map(({ id, value, head }) => [id, value, head])).toEqual([
+        ["prepare", "tracked-tool", candidate],
+        ["check", null, candidate],
+      ]);
+      expect(steps[0].checkout).not.toBe(f.dir);
+      expect(hints(f)).toEqual([]);
+      expect(verifyPass(f.verify())).toMatchObject({ reused: true, head: candidate });
+      expect(f.steps()).toEqual(steps);
+      f.expectCleaned();
+    } finally {
+      f.s.cleanup();
+    }
+  },
+  20_000,
+);

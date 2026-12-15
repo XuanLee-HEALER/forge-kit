@@ -3,7 +3,6 @@ import { normalize, relative } from "node:path";
 import { localPath, relativePath } from "../shared/local-files";
 import { defaultVerificationTimeout } from "../verify/execution/verification-log";
 import { canonicalRepoPath } from "./config";
-import type { Action } from "./instance-actions";
 import { instanceId, known, record, str, strings, type Effective } from "./instance-config";
 
 const reservedEvidence = new Set([
@@ -142,7 +141,7 @@ export function decodeVerificationSettings(
   v: Record<string, unknown>,
   verificationPath: string,
   source: string,
-  actions: ReadonlyMap<string, Effective<Action>>,
+  actions: ReadonlyMap<string, Effective<{ purpose: string }>>,
   stageRefs: (refs: string[], path: string) => string[],
 ): Effective<VerificationSettings> {
   /** Apply the configured bound while preserving the field-specific diagnostic. */

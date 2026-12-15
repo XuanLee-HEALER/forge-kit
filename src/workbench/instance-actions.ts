@@ -10,6 +10,7 @@ import {
 import { localPath, relativePath } from "../shared/local-files";
 import { known, readInstanceConfig, record, str, strings, type Effective } from "./instance-config";
 import { isProjectVerification, projectDirectory } from "./instance-verification";
+import { preparePathWithRelativeEntries } from "./isolated-prepare-program";
 
 export interface Action {
   argv: string[];
@@ -47,7 +48,11 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
   if (!project && !statSync(dir, { throwIfNoEntry: false })?.isDirectory())
     throw new Error(`${path}.cwd directory missing: ${cwd}`);
   let executable: string | null = null;
-  if (project && argv[0].includes("/") && !isAbsolute(argv[0])) {
+  const candidateProgram =
+    project &&
+    !isAbsolute(argv[0]) &&
+    (argv[0].includes("/") || (purpose === "prepare" && preparePathWithRelativeEntries()));
+  if (candidateProgram) {
     relativePath(argv[0]);
   } else {
     executable = parser

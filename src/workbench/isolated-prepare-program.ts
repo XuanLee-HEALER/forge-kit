@@ -2,13 +2,19 @@ import { delimiter, isAbsolute, sep } from "node:path";
 import { pinnedTreeFiles } from "../ledger/spec/locked-tests";
 import { realpathSync, resolveProgram } from "../shared/read-observer";
 
+/** Return the ordered search entries when command resolution may depend on the action cwd. */
+export function preparePathWithRelativeEntries() {
+  const search = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  return search.every(isAbsolute) ? undefined : search;
+}
+
 /**
  * Resolve a bare program for a projected action without consulting the original
  * worktree's relative PATH entries. Absolute entries still use the host lookup.
  */
 export function isolatedPrepareProgram(program: string, cwd: string, checkout: string, head: string) {
-  const search = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  if (search.every(isAbsolute)) return undefined;
+  const search = preparePathWithRelativeEntries();
+  if (!search) return undefined;
 
   for (const entry of search) {
     if (isAbsolute(entry)) {
