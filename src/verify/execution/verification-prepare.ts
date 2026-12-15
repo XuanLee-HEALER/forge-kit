@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { localPath } from "../../shared/local-files";
 import { verificationStageCwd, type resolveInstance } from "../../workbench/instance";
 import { verificationPreparationWitness } from "../../workbench/workflow-config";
 import { checkVerificationCheckout, type VerificationCheckout } from "../isolation/verification-checkout";
@@ -16,7 +18,7 @@ export function executeVerificationPreparation(
 ) {
   const { root, snap, schedule } = run;
   const { dir, baseEnv } = checkout;
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...baseEnv,
     FORGE_VERIFY_CHECKOUT: dir,
     FORGE_VERIFY_SHA: snap.head,
@@ -37,16 +39,34 @@ export function executeVerificationPreparation(
 
   run.phase = "prepare preflight";
   schedule?.checkpoint();
-  for (const id of prepare) directory(id);
-  verificationPreparationWitness(root, snap.repo, snap.head, config, dir, prepare);
+  const directories = prepare.map(directory);
+  const inputs = verificationPreparationWitness(root, snap.repo, snap.head, config, dir, prepare, "isolated");
+  for (const [index, id] of prepare.entries()) {
+    const { program } = inputs[index];
+    if (!program) continue;
+    const argv = config.actions.get(id)!.value.argv;
+    const selected = Bun.which(argv[0], { cwd: directories[index], PATH: env.PATH });
+    const expected = program.target === "checkout" ? localPath(dir, program.path) : program.resolved;
+    if (!selected || realpathSync(selected) !== realpathSync(expected))
+      throw new Error(
+        `Verification prepare action "${id}": program differs from the locked PATH: ${argv[0]}`,
+      );
+  }
 
-  for (const id of prepare) {
+  for (const [index, id] of prepare.entries()) {
     schedule?.checkpoint();
     const phase = "prepare " + id;
     run.phase = phase;
     const cwd = directory(id);
     const { argv } = config.actions.get(id)!.value;
-    const { code, termination } = run.log(phase).run(argv, cwd, env, timeoutMs);
+    const { program } = inputs[index];
+    const executable = program?.target === "checkout" ? localPath(dir, program.path) : program?.path;
+    if (program?.target === "host" && realpathSync(program.path) !== program.resolved)
+      throw new Error(
+        `Verification prepare action "${id}": program differs from the locked PATH: ${argv[0]}`,
+      );
+    const command = executable ? [executable, ...argv.slice(1)] : argv;
+    const { code, termination } = run.log(phase).run(command, cwd, env, timeoutMs);
     schedule?.checkpoint();
     if (code || termination)
       throw new Error(`Prepare action "${id}" failed (exit ${code})${termination ? ": " + termination : ""}`);

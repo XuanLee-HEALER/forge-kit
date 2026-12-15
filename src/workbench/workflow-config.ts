@@ -16,6 +16,7 @@ import { isPathWithin } from "../shared/fs-safe";
 import { relativePath } from "../shared/local-files";
 import type { Action } from "./instance-actions";
 import { failureParserPolicy } from "../verify/failure-parser/failure-parser-policy";
+import { isolatedPrepareProgram } from "./isolated-prepare-program";
 
 export function installedInstance(root: string) {
   if (!existsSync(join(root, ".workbench/kit-lock.json"))) {
@@ -75,13 +76,22 @@ function calculateVerificationPolicy(
     config.verification.value.timeout_ms,
   ];
   if (environment === "isolated" || prepare.length) {
-    const preparation = verificationPreparationWitness(root, repo, head, config, checkout, prepare, digests);
+    const preparation = verificationPreparationWitness(
+      root,
+      repo,
+      head,
+      config,
+      checkout,
+      prepare,
+      environment,
+      digests,
+    ).map(({ witness }) => witness);
     fields.push(["declared-preparation-v1", preparation]);
   }
   return sha256Hex(JSON.stringify(fields));
 }
 
-/** Read the ordered prepare witnesses from the selected commit and the admitted instance paths. */
+/** Bind the ordered prepare witnesses and any projected PATH programs used by execution. */
 export function verificationPreparationWitness(
   root: string,
   repo: string,
@@ -89,6 +99,7 @@ export function verificationPreparationWitness(
   config: ReturnType<typeof resolveInstance>,
   checkout: string,
   prepare: string[],
+  environment: VerificationEnvironment,
   digests = new Map<string, string>(),
 ) {
   root = realpathSync(root);
@@ -96,8 +107,21 @@ export function verificationPreparationWitness(
     try {
       const action = config.actions.get(id)!.value;
       const directory = verificationDirectory(root, repo, action.cwd, config.repos);
-      const { files, pinned } = actionWitness(root, head, action, action.argv, directory, checkout, digests);
-      return [id, action, directory, files, pinned];
+      const program =
+        environment === "isolated" && directory.target === "checkout" && !action.argv[0].includes("/")
+          ? isolatedPrepareProgram(action.argv[0], directory.path, checkout, head)
+          : undefined;
+      const { files, pinned } = actionWitness(
+        root,
+        head,
+        action,
+        action.argv,
+        directory,
+        checkout,
+        digests,
+        program,
+      );
+      return { witness: [id, action, directory, files, pinned, ...(program ? [program.path] : [])], program };
     } catch (error) {
       throw new Error(`Verification prepare action "${id}": ${(error as Error).message}`);
     }
@@ -113,6 +137,7 @@ function actionWitness(
   directory: ReturnType<typeof verificationDirectory>,
   checkout: string,
   digests: Map<string, string>,
+  projectedProgram?: ReturnType<typeof isolatedPrepareProgram>,
 ) {
   const script = interpreterScript(argv);
   const prepare = action.purpose === "prepare";
@@ -147,6 +172,8 @@ function actionWitness(
       pinned.push(prepare ? [path, entry.oid, entry.mode] : [path, entry.oid]);
     }
   }
+  if (projectedProgram?.target === "checkout")
+    pinned.push([projectedProgram.path, projectedProgram.oid, projectedProgram.mode]);
   // Keep mutable arguments (including output paths) bound as argv values only.
   let executablePath: string | undefined;
   for (const [i, arg] of [argv[0], script].entries()) {
@@ -155,9 +182,13 @@ function actionWitness(
     if (isAbsolute(arg)) path = arg;
     else if (directory.target === "instance") path = resolve(directory.path, arg);
     if (i === 0 && !arg.includes("/")) {
+      if (projectedProgram?.target === "checkout") continue;
       const cwd = directory.target === "instance" ? directory.path : join(checkout, directory.path);
-      const executable = resolveProgram(arg, { cwd, PATH: process.env.PATH });
-      path = executable && realpathSync(executable);
+      if (projectedProgram) path = projectedProgram.resolved;
+      else {
+        const executable = resolveProgram(arg, { cwd, PATH: process.env.PATH });
+        path = executable && realpathSync(executable);
+      }
     }
     if (prepare && i === 0 && (path || !arg.includes("/"))) {
       const mode = path && statSync(path, { throwIfNoEntry: false });
