@@ -5,12 +5,12 @@
 前一个问题要核对产物与安装来源，后一个要核对调度边界和等待条件。
 
 v0.11.6 将源码执行、构建产物、实例安装和候选验证分开。
-本地快检确认当前工作树的变化，隔离检出确认固定提交可以按声明的条件重建并通过验证。
+本地快检确认当前工作树的变化，隔离 checkout 确认固定提交可以按声明的条件重建并通过验证。
 测试套件在这两种环境中使用同一套两阶段调度，以减少重型任务与实时用例之间的资源竞争。
 
 ## 源码入口、构建产物与安装副本
 
-准备 Git 和 Bun，在 forge-kit 源码检出的根目录安装锁定依赖并查看公开入口。
+准备 Git 和 Bun，在 forge-kit 源码 checkout 的根目录安装锁定依赖并查看公开入口。
 完整构建需要 `mdbook` 和 `mdbook-mermaid`，按 PATH、`$CARGO_HOME/bin`、`~/.cargo/bin` 的顺序查找。
 
 ```sh
@@ -26,7 +26,7 @@ bun run build
 
 | 入口或产物 | 运行方式与职责 |
 | --- | --- |
-| `bin/forge` | 在源码检出优先运行 `src/bin/cli.ts`。安装包没有该源码时运行 `dist/cli.js` |
+| `bin/forge` | 在源码 checkout 优先运行 `src/bin/cli.ts`。安装包没有该源码时运行 `dist/cli.js` |
 | `dist/cli.js` | Bun 目标的命令入口，内嵌 shell 解析器、验证监督脚本与失败解析脚本 |
 | `dist/ui-server.js` | 从 `src/ui/http/server.ts` 构建的 Observatory HTTP 服务 |
 | `dist/ui/` | 从 `ui/src/main.tsx` 和样式源构建的 `app.js`、`app.css`，以及 `index.html` |
@@ -35,7 +35,7 @@ bun run build
 
 ```mermaid
 flowchart TD
-    Shell["套件 bin/forge"] -->|源码检出| Source["CLI 源码入口"]
+    Shell["套件 bin/forge"] -->|源码 checkout| Source["CLI 源码入口"]
     Shell -->|已打包发行| Cli["dist/cli.js"]
     Source -->|完整构建| Cli
     ServiceSource["HTTP 服务与浏览器源码"] -->|完整构建| Service["dist/ui-server.js"]
@@ -48,7 +48,7 @@ flowchart TD
 
 `kit.toml` 的受管包清单只列 `cli.js`。从源码执行同步时，安装计划在临时目录以
 `--cli-only` 重新打包 CLI，跳过 UI 和文档构建并清理临时目录。
-此时源码检出的 `dist/` 保持原样。从已打包的发行目录同步时，安装计划读取发行目录内的 CLI 包。
+此时源码 checkout 的 `dist/` 保持原样。从已打包的发行目录同步时，安装计划读取发行目录内的 CLI 包。
 
 升级后先在新版本源码中安装依赖并完整重建，以刷新发行目录的 `dist/`，再用该版本的
 `./bin/forge sync` 同步指定工作台。单独重建只能刷新构建产物，工作台的 CLI 副本由同步更新。
@@ -63,13 +63,13 @@ Observatory 服务、网页资产和书留在套件发行目录，工作台通�
 
 ## 自举时划清源文件和实例的归属
 
-forge-kit 可以用自身的工作台流程维护源码。此时，同一检出里可同时看到 `core/AGENTS.md`
-和根目录的 `AGENTS.md`，也可能看到两份技能文件。先按改动意图区分归属。
+forge-kit 可以用自身的工作台流程维护源码。此时，同一 checkout 里可同时看到 `core/AGENTS.md`
+和根目录的 `AGENTS.md`，也可能看到两份 Skill 文件。先按改动意图区分归属。
 
-- 跨实例通用的约定、技能和角色改在 `core/`。同步按安装计划生成实例根下的受管副本。
+- 跨实例通用的约定、Skill 和角色改在 `core/`。同步按安装计划生成实例根下的受管副本。
 - `templates/` 提供新实例的起始文件。已有实例的 `AGENTS.local.md` 记录本地工作约定，
-  `.workbench/workbench.yaml` 声明仓和验证阶段，模型档位和交付策略由各自的私有配置维护。
-- 测试安装、同步和 UI 时使用隔离的工作台。私有配置、正在运行的工作线程以及注册表
+  `.workbench/workbench.yaml` 声明 repo 和验证阶段，模型档位和交付策略由各自的私有配置维护。
+- 测试安装、同步和 UI 时使用隔离的工作台。私有配置、正在运行的工作 thread 以及注册表
   都可能改变观察结果，测试应从显式输入创建这些条件。
 
 例如，要检查某项核心约定改动如何渲染，可在套件源码根执行以下命令。
@@ -84,12 +84,12 @@ workspace=/path/to/workspace
 
 同步后核对受管文件和安装锁，再从实例入口核对生效配置。
 `AGENTS.local.md` 与相应私有配置在初始化时缺失才创建，常规同步保留现有内容。
-更多来源选择、同步冲突与技能定制见[实例配置、Sync 同步与技能定制](../03-workbench/instance-and-sync.md)。
+更多来源选择、同步冲突与 Skill 定制见[实例配置、Sync 同步与 Skill 定制](../03-workbench/instance-and-sync.md)。
 
 测试尚未提交的改动时，源码入口和本地构建可以直接使用当前文件。
-需要确认自举候选时，则由实例选择已声明的阶段，在固定提交的干净检出中运行检查、测试和构建。
+需要确认自举候选时，则由实例选择已声明的阶段，在固定提交的干净 checkout 中运行检查、测试和构建。
 适用的离线依赖与历史夹具要通过显式入口提供。这样可以分辨实际运行的版本，以及是否依赖了
-开发检出里的旧产物、个人配置或未提交文件。验证回执如何绑定候选见
+开发 checkout 里的旧产物、个人配置或未提交文件。验证回执如何绑定候选见
 [隔离验证、失败解析与历史夹具](../02-engine/verify-and-fixtures.md)。
 
 ## 静态检查与提交边界
@@ -99,10 +99,10 @@ workspace=/path/to/workspace
 结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。
 规则和覆盖范围见[源码四域拓扑与分层依赖红线](../01-architecture/module-boundaries.md)。
 
-依赖安装的 `prepare` 脚本尝试把仓库的 Hook 路径设为 `.githooks`。
+依赖安装的 `prepare` 脚本尝试把 repo 的 Hook 路径设为 `.githooks`。
 启用后，`pre-commit` 将暂存的 `.ts`、`.json` 和索引中的 `biome.json`
 读入临时目录运行 Biome。只暂存文件的一部分时，Hook 看到的是本次提交包含的字节。
-失败时按提示修正工作文件，复核后暂存预期改动。整仓类型检查、依赖图与测试仍有各自的运行入口。
+失败时按提示修正工作文件，复核后暂存预期改动。整 repo 类型检查、依赖图与测试仍有各自的运行入口。
 
 ## 整套测试的两阶段调度
 
@@ -154,7 +154,7 @@ flowchart TD
 
 ## 增量准备固定的历史夹具
 
-历史升级测试需要真实的旧版源码归档和构建包。每次在隔离检出重建全部历史版本，
+历史升级测试需要真实的旧版源码归档和构建包。每次在隔离 checkout 重建全部历史版本，
 会重复提取 Git 对象、安装旧依赖和编译。准备器把这些输入保存在可重复使用的实例缓存，
 按每件文件的固定 SHA-256 决定复用或补齐。v0.11.6 的脚本准备 41 件文件，
 包括历史 Git 归档、CLI 包与部分版本的评审包。

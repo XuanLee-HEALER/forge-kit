@@ -21,7 +21,7 @@
 
 # 三、工作台与可观测性（L1 & UI）
 
-- [实例配置、Sync 同步与技能定制](03-workbench/instance-and-sync.md)
+- [实例配置、Sync 同步与 Skill 定制](03-workbench/instance-and-sync.md)
 - [按需活地图（Scanner 与卡片探针）](03-workbench/living-map.md)
 - [Observatory 只读架构与实时推送](03-workbench/observatory.md)
 

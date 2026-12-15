@@ -1,6 +1,6 @@
 # CLI 命令树与常见排障
 
-新检出还没有工作台，维护者已经需要查初始化选项。旧实例卡在迁移中，
+新 checkout 还没有工作台，维护者已经需要查初始化选项。旧实例卡在迁移中，
 维护者也要能读到修复命令的用法。这两个场景对入口提出同一条约束：
 **解释命令行不应依赖目标实例处于健康状态。**
 
@@ -61,7 +61,7 @@ flowchart TD
 | 职责 | 顶层命令 | 典型用途与边界 | 设计章节 |
 | --- | --- | --- | --- |
 | 安装 | `init` | 为指定目录安装工作台，先检查已有文件冲突 | [安装计划](../03-workbench/instance-and-sync.md) |
-| 安装 | `add-repo` | 登记已有仓库，`--workbench` 指定所属工作台 | [仓卡](../03-workbench/living-map.md) |
+| 安装 | `add-repo` | 登记已有 repo，`--workbench` 指定所属工作台 | [repo card](../03-workbench/living-map.md) |
 | 安装 | `sync` | 更新受管资产，可用 `--no-ui-register` 跳过自动注册 | [同步边界](../03-workbench/instance-and-sync.md) |
 | 诊断 | `doctor` | 检查安装、配置及账本，`--json` 保留结构化问题 | [健康检查](../03-workbench/instance-and-sync.md) |
 | 配置 | `instance` | `contract` 查契约，`list` 和 `show` 查有效值，`run` 实际执行阶段 | [实例策略](../03-workbench/instance-and-sync.md) |
@@ -79,12 +79,12 @@ flowchart TD
 | Hook | `ledger-hook` | 处理 Codex 送来的账本事件，手工排障避免重放 | [被动采集](../02-engine/guard-and-hooks.md) |
 
 `rt` 的只读保证取决于适配器、目标和实际凭据。先读 `forge rt list --json`，
-再决定是否请求外部数据。查看凭据内容无法证明某个目标对该身份授予了哪些权限。
+再结合目标端实际授予该账号的权限决定是否请求外部数据。
 
 ## 七个排障剧本
 
-以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记仓名。
-根仓已登记时仓名是 `.`。跨仓任务先看全局结果，再逐仓缩小范围。
+以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记 repo 名。
+根 repo 已登记时 repo 名是 `.`。跨 repo 任务先看全局结果，再逐 repo 缩小范围。
 
 ### 1. 明明有通过记录，交付仍报缺项
 
@@ -96,14 +96,14 @@ forge ledger memory "$TASK" --json
 
 先读 `ready` 和 `missing`。存在缺口时 readiness 退出 1，stdout 仍可能有完整报告。
 核对 `bindings` 中的分支、HEAD 和所需评审角色，再看 `freeze_seq`、`required_evidence`
-和 `baseline_waivers`。子任务待处置也会阻断父任务，缩到单仓仍要处理这类缺口。
+和 `baseline_waivers`。子任务待处置也会阻断父任务，缩到单 repo 仍要处理这类缺口。
 
 逐条回执的 `freshness` 在 memory 中。它用账本记录的 `head_sha` 判断版本绑定，
 而 readiness 会重新定位候选。分支刚前进时，两处的版本可能不同。
 缺少回执是 `missing`，存在记录但绑定不足是 `stale`，
 沿 `reason` 追查版本和范围。`fresh` 仍可能对应失败，必须同时看 `status`。
-若检查期间检出发生变化，等候选稳定后重查。只补当前候选缺失的证据，
-最后重新检查整项任务。预交付就绪本身不能证明远端已经接收。
+若检查期间 checkout 发生变化，等候选稳定后重查。只补当前候选缺失的证据，
+最后重新检查整项任务；预交付就绪后，还需以远端回执（如 `push-sync` 或 PR 合并结果）确认目标端已接收。
 
 ### 2. Guard 拒绝看似安全的命令，或报告 fail-closed
 
@@ -112,7 +112,7 @@ forge doctor . --json
 forge git status --json
 ```
 
-先保留拒绝理由、工具类型和工作目录，核对仓、分支与策略。
+先保留拒绝理由、工具类型和工作目录，核对 repo、分支与策略。
 明确命中保护规则时，检查动作、目标和授权是否一致。
 遇到参数或目标不确定，逐步核对包装命令中的目录切换和变量来源，先用只读查询确认实际目标。
 
@@ -160,15 +160,14 @@ forge doctor . --json
 ```
 
 先核对浏览器选择的实例和任务，再比较本地状态。
-在浏览器网络面板检查 `/api/health`、`/api/events` 和通知后的快照请求。
-健康响应只证明服务可答复，事件连接正常也不能证明最近一次快照读取成功。
+在浏览器网络面板依次检查 `/api/health`（服务存活）、`/api/events`（SSE 通道）和触发后的快照请求（实际数据是否拉取成功），三者需分开定位。
 重新加载后若仍有差异，保留请求状态、时间与实例标识，检查账本可读性。
 
 总览的 doctor 只覆盖配置和账本读取。无法确认套件版本会产生 `kit_lock` 警告，
 解析配置失败会产生 `configuration` 错误。用工作台级 doctor 继续定位具体文件；
 UI 显示 `healthy` 时，受管文件仍可能漂移。不要从浏览器直接改库修正显示。
 
-### 6. core 已修改，工作线程仍使用旧规则
+### 6. core 已修改，工作 thread 仍使用旧规则
 
 ```sh
 git status --short --branch
@@ -177,12 +176,12 @@ forge instance show skill apply --json
 forge doctor . --json
 ```
 
-这里以测绘技能为例。先比较源码、有效技能来源和安装副本，再核对
+这里以测绘 Skill 为例。先比较源码、有效 Skill 来源和安装副本，再核对
 `.workbench/kit-lock.json` 中的套件来源与受管摘要。源码已更新而副本仍符合旧锁，
 与副本被直接修改是两种情况。私有覆写也可能有意保留旧行为。
 
 保留本地差异并确认定制归属。需要更新打包入口时先按[自举流程](development-and-testing.md)构建，
-再从确认过的套件来源同步，复查有效正文及相对资源。不要手改锁中的摘要来消除告警。
+再从确认过的套件来源同步，复查有效正文及 reference。不要手改锁中的摘要来消除告警。
 
 ### 7. 历史夹具缺失，或准备时 SHA-256 不匹配
 
