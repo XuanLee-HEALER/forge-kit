@@ -183,6 +183,7 @@ Use forge verify for executable evidence and forge ledger review-record for inde
   readiness: `Usage: forge ledger readiness <task-id> [--repo <repo>] [--json]
 Check all attached HEADs of an OPEN task, or limit the check to one attached repository.
 The JSON report includes bindings, required_evidence, applicable baseline waivers and missing items.
+Read-only verification_hints suggest an environment for unverified HEADs without changing readiness.
 An approved rw- accepts one blocked L3 review at the exact HEAD and freeze. Its role gains the reviewed range.
 When the review policy can be evaluated, each binding includes required_review_roles for its HEAD.
 Each listed role must cover the task baseline through that HEAD. An empty list uses the default

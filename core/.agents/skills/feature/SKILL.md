@@ -20,7 +20,7 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 3. **双轨实施。** 规格冻结后用命名角色 `implementer` 同时派发两个独立上下文，分别负责实现和用例，并约定文件归属。首次派发每位 `implementer` 时均显式使用 `fork_turns="none"`。完整模式给实现作者 SSOT 与技术规格，给测试作者同一 SSOT 与测试规格。轻量模式给两位作者同一份 scope。两位作者各自依据冻结输入开工，均可在另一方尚未产出文件时推进。选 B 隔离特例时，核对规格和 `forge ledger decide` 均已记录适用范围、下线条件与重议触发。实现限定于外围模块及单一接线，核心实体、表、签名零侵入，避免特殊开关和单例抽象，允许少量边缘重复。确认移除模块与接线后核心测试可原样通过。再次叠加同类特例或达到下线条件时请操作者重议。夹具需能清理，契约用例落盘后用 freeze 的 `--lock-tests` 绑定路径。改动冻结承诺须经操作者裁决后 amend 并重验受影响下游。
    每个 `implementer` 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话，禁止用 `followup_task` 长期续用同一会话。
-4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看 `forge ledger reviews <task-id>`，由工作 agent 选择本轮角色。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发中由各作者仅运行受影响用例。最终候选由主线程统一通过 forge verify 执行目标仓的完整验证，其他线程复用同版本同条件的成功回执。
+4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看 `forge ledger reviews <task-id>`，由工作 agent 选择本轮角色。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发中由各作者仅运行受影响用例。最终候选按 verify 指引验证，同版本同条件的成功回执可供其他线程复用。主会话（Root）用 `forge ledger readiness <task-id> --json` 查询 `verification_hints`，结合项目实际情况决定验证档位、具体命令、环境和夹具。默认 `worktree` 复用本地依赖，`isolated` 先运行项目声明的准备动作，`--offline` 给这些动作传递离线意图。耗时完整验证由 executor 按已指定步骤运行，首次派发显式使用 `fork_turns="none"`，执行结束后一次返回正式回执和关键结果。失败按实际阶段、退出状态和脱敏日志交给主会话。安装依赖、切换环境、变更档位、改配置或放宽检查由主会话裁决。
 5. **交付。** 使用 ship 到达实例及用户指定的终点。默认取得 PR 合入 main 的远端回执。外部 PR 意见按 pr-triage 裁决并验证新版本。
 
 ## 测试规格的双向核对

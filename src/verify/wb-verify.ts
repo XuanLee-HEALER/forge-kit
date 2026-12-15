@@ -16,6 +16,7 @@ import { reuseVerification } from "./receipts/verification-receipt-reuse";
 import { VerificationRun, type VerificationKind } from "./execution/verification-run";
 import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
 import { enterVerificationScope } from "./isolation/verification-scope";
+import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { executeVerificationStages } from "./execution/verification-stages";
 
 export interface VerifyOptions {
@@ -96,7 +97,6 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       commonEnv,
       actualEnvironment,
       timeoutMs,
-      offline,
       kind ? undefined : config,
       stages,
     );
@@ -119,6 +119,9 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     run.phase = "checkout preflight";
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
+    const prepare = selection?.prepare ?? [];
+    if (actualEnvironment === "isolated" && config && prepare.length)
+      executeVerificationPreparation(run, config, prepare, checkout, checkoutGitlinks, timeoutMs, offline);
     executeVerificationStages(run, config, stages, checkout, actualEnvironment, timeoutMs);
     checkVerificationCheckout(run, checkout, checkoutGitlinks, actualEnvironment);
     const ok = run.publish(stages);

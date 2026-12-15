@@ -122,6 +122,7 @@ export function resolveInstanceSettings(root: string) {
     v,
     loc + ".verification",
     ext.verification === undefined ? "core" : file,
+    actions,
     (refs, path) => validateStageRefs(stages, actions, refs, path, "verification"),
   );
   const delivery = {
@@ -140,7 +141,8 @@ export function resolveInstanceSettings(root: string) {
     },
   };
   for (const repo of repos) {
-    for (const id of resolveVerificationForRepo({ verification }, repo).stages) {
+    const { stages: verificationStages, prepare } = resolveVerificationForRepo({ verification }, repo);
+    for (const id of verificationStages) {
       const { action, failure_parser } = stages.get(id)!.value;
       for (const actionId of failure_parser ? [action, failure_parser] : [action]) {
         const action = actions.get(actionId)!;
@@ -151,6 +153,15 @@ export function resolveInstanceSettings(root: string) {
             `Repository "${repo}", verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`,
           );
         }
+      }
+    }
+    for (const id of prepare) {
+      try {
+        verificationDirectory(root, repo, actions.get(id)!.value.cwd, repos);
+      } catch (error) {
+        throw new Error(
+          `Repository "${repo}", verification prepare action "${id}", ${loc}.actions.${id}.cwd: ${(error as Error).message}`,
+        );
       }
     }
   }

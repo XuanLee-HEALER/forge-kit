@@ -112,6 +112,7 @@ export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, cl
       required_evidence,
     },
     context: ctx,
+    hasFullReceipt: summary.hasFullReceipt,
     specification,
     review,
     verification: {

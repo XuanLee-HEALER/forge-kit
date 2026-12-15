@@ -154,6 +154,8 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
   if (!write) throw new Error(`${path}.action references unknown action ${action}; define it under actions`);
   const { purpose } = write;
   if (purpose === "parse") throw new Error(path + ".action must not run a parse action directly");
+  if (purpose === "prepare")
+    throw new Error(`${path}.action cannot bind action ${action} with purpose prepare`);
   const stage: Stage = {
     action,
     options:

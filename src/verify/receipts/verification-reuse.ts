@@ -2,7 +2,7 @@ import { sha256Hex } from "../../shared/hash";
 import { statSync } from "node:fs";
 import type { CheckoutGitlink } from "../isolation/verification-gitlinks";
 
-// Stage executables are bound by the policy. Git and Bun also prepare the checkout.
+/** Bind a receipt to execution tools, offline mode, fixtures and the original worktree when used. */
 export function verificationReuseKey(
   policy: string,
   offline: boolean,
@@ -26,7 +26,8 @@ export function verificationReuseKey(
       tools,
       process.env.PATH,
       process.env.LANG,
-      process.env.BUN_INSTALL_CACHE_DIR,
+      // Worktree stages inherit this setting. Isolated commands do not.
+      worktree ? process.env.BUN_INSTALL_CACHE_DIR : undefined,
       Object.entries(fixtures).sort(),
       ...(worktree ? [worktree] : []),
     ]),

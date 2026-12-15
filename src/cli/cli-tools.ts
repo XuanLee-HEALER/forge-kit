@@ -21,15 +21,18 @@ function registerVerifyCommand(program: Command) {
     .option("--cwd <checkout>", "Select a checkout")
     .option("--mode <mode>", "Run configured stages with all")
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
-    .option("--isolated", "Run in an isolated checkout")
-    .option("--offline", "Install dependencies offline")
+    .option("--isolated", "Run in a temporary checkout, with declared prepare actions before verification")
+    .option("--offline", "Set FORGE_VERIFY_OFFLINE=1 for prepare actions")
     .option("--fixture-env <name>", "Allow an environment fixture", collectOption)
     .option("--kind <kind>", "Record targeted lint, test, build, or hurl evidence")
     .addHelpText(
       "after",
       `
-  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--replace]
-  forge verify [--task <task-id>] [--repo <repo>] --kind lint|test|build|hurl -- <command> [args...]
+  forge verify [--task <task-id>] [--repo <repo>] [--cwd <checkout>] [--mode all] [--isolated] [--offline] [--replace]
+  forge verify [--task <task-id>] [--repo <repo>] [--isolated] [--offline] --kind lint|test|build|hurl -- <command> [args...]
+    The default worktree environment uses the clean task checkout and its existing dependencies.
+    An isolated run executes the configured prepare list in order. An empty list starts verification
+    directly, regardless of lockfiles. Each prepare action implements its tool's offline behavior.
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.

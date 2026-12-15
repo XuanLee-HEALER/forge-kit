@@ -3,6 +3,7 @@ import { normalize, relative } from "node:path";
 import { localPath, relativePath } from "../shared/local-files";
 import { defaultVerificationTimeout } from "../verify/execution/verification-log";
 import { canonicalRepoPath } from "./config";
+import type { Action } from "./instance-actions";
 import { instanceId, known, record, str, strings, type Effective } from "./instance-config";
 
 const reservedEvidence = new Set([
@@ -36,6 +37,7 @@ function requiredEvidence(value: unknown, path: string): string[] {
 export type VerificationEnvironment = "worktree" | "isolated";
 interface VerificationSelection {
   environment: VerificationEnvironment;
+  prepare: string[];
   stages: string[];
   required_evidence: string[];
 }
@@ -55,6 +57,7 @@ export function resolveVerificationForRepo(
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
   return {
     environment: override?.environment ?? global.environment ?? "worktree",
+    prepare: override?.prepare ?? global.prepare ?? [],
     stages: override?.stages ?? global.stages ?? [],
     required_evidence: override?.required_evidence ?? global.required_evidence ?? [],
   };
@@ -90,9 +93,12 @@ export function projectDirectory(cwd: string, repos: string[]): string | undefin
   return undefined;
 }
 
-/** Identify verify actions whose directory is bound to a repository revision. */
+/** Identify verification and preparation actions whose directory is bound to a repository revision. */
 export function isProjectVerification(action: { purpose: string; cwd: string }, repos: string[]) {
-  return action.purpose === "verify" && projectDirectory(action.cwd, repos) !== undefined;
+  return (
+    (action.purpose === "verify" || action.purpose === "prepare") &&
+    projectDirectory(action.cwd, repos) !== undefined
+  );
 }
 
 /** Resolve a stage directory against its own checkout or the instance, and require projected directories to exist. */
@@ -117,6 +123,7 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
     v,
     [
       "environment",
+      "prepare",
       "stages",
       "required_evidence",
       "timeout_ms",
@@ -128,13 +135,14 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
   );
 }
 
-/** Decode repository overrides before defaults, retaining the configured stage and evidence order. */
+/** Decode repository overrides before defaults, preserving each configured sequence in order. */
 export function decodeVerificationSettings(
   root: string,
   repos: string[],
   v: Record<string, unknown>,
   verificationPath: string,
   source: string,
+  actions: ReadonlyMap<string, Effective<Action>>,
   stageRefs: (refs: string[], path: string) => string[],
 ): Effective<VerificationSettings> {
   /** Apply the configured bound while preserving the field-specific diagnostic. */
@@ -148,6 +156,21 @@ export function decodeVerificationSettings(
   function verificationEnvironment(value: unknown, path: string): VerificationEnvironment {
     if (value !== "worktree" && value !== "isolated") throw new Error(path + " must be worktree or isolated");
     return value;
+  }
+  /** Resolve preparation IDs in input order, with an empty array as an explicit override. */
+  function prepareRefs(value: unknown, path: string): string[] {
+    if (!Array.isArray(value)) throw new Error(path + " must be an array of prepare action IDs");
+    return value.map((ref: unknown, index) => {
+      const field = `${path}[${index}]`;
+      const id = str(ref, field);
+      const action = actions.get(id);
+      if (!action) throw new Error(`${field} references unknown action ${id}; define it under actions`);
+      if (action.value.purpose !== "prepare")
+        throw new Error(
+          `${field}: action ${id} has purpose ${action.value.purpose}; expected purpose prepare`,
+        );
+      return id;
+    });
   }
   const overridesByRepo: VerificationSettings["repos"] = Object.create(null);
   const originalKeys = new Map<string, string>();
@@ -169,12 +192,15 @@ export function decodeVerificationSettings(
       );
     originalKeys.set(repo, key);
     const settings = record(value, path);
-    known(settings, ["environment", "stages", "required_evidence"], path);
+    known(settings, ["environment", "prepare", "stages", "required_evidence"], path);
     if (!Object.keys(settings).length)
-      throw new Error(path + " must configure environment or stages, or set required_evidence");
+      throw new Error(path + " must configure environment, prepare, stages or required_evidence");
     overridesByRepo[repo] = {
       ...(Object.hasOwn(settings, "environment") && {
         environment: verificationEnvironment(settings.environment, path + ".environment"),
+      }),
+      ...(Object.hasOwn(settings, "prepare") && {
+        prepare: prepareRefs(settings.prepare, path + ".prepare"),
       }),
       ...(Object.hasOwn(settings, "stages") && {
         stages: stageRefs(strings(settings.stages, path + ".stages"), path + ".stages"),
@@ -198,6 +224,7 @@ export function decodeVerificationSettings(
         v.environment === undefined ? "worktree" : v.environment,
         verificationPath + ".environment",
       ),
+      prepare: Object.hasOwn(v, "prepare") ? prepareRefs(v.prepare, verificationPath + ".prepare") : [],
       stages:
         v.stages === undefined || (Array.isArray(v.stages) && !v.stages.length)
           ? []

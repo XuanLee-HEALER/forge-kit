@@ -2,7 +2,8 @@ import { canonicalRepoPath, type ReviewRole } from "../../workbench/config";
 import type { WaiverReceipt } from "../review/baseline-waivers";
 import { childReadinessGaps } from "../absorb/children";
 import type { TaskReader } from "../queries";
-import { checkReadiness, requiresProductionCi } from "../readiness/readiness";
+import { inspectReadiness, requiresProductionCi } from "../readiness/readiness";
+import { verificationHint } from "../readiness/verification-hint";
 import type { RequiredEvidenceResult } from "../readiness/readiness-gaps";
 import { getSpecState } from "../spec/spec-state";
 
@@ -29,6 +30,7 @@ export function readinessCli(
         [];
       const baseline_waivers: WaiverReceipt[] = [];
       const required_evidence: RequiredEvidenceResult[] = [];
+      const verification_hints: ReturnType<typeof verificationHint>[] = [];
       if (!task) missing.push("Task not found: " + task_id);
       else if (task.status !== "OPEN")
         missing.push("Delivery readiness requires an OPEN task. Current status is " + task.status);
@@ -44,7 +46,11 @@ export function readinessCli(
           try {
             const candidate = readinessCheckout(ledger, row, task.endpoint);
             const { dir, head, repo, branch, branchExists } = candidate;
-            const check = checkReadiness(
+            const {
+              result: check,
+              context,
+              hasFullReceipt,
+            } = inspectReadiness(
               ledger,
               {
                 task_id,
@@ -74,6 +80,8 @@ export function readinessCli(
             );
             baseline_waivers.push(...check.baseline_waivers);
             required_evidence.push(...check.required_evidence);
+            if (values.json && context?.verification && !hasFullReceipt)
+              verification_hints.push(verificationHint(repo, context.verification, dir, row.base_sha, head));
           } catch (error) {
             missing.push(label + " · " + (error instanceof Error ? error.message : String(error)));
           }
@@ -88,6 +96,7 @@ export function readinessCli(
         bindings,
         baseline_waivers,
         required_evidence,
+        verification_hints,
       };
     })
     .deferred();

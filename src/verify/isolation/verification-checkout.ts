@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { checkoutEnvironment, runGit, runProcess, type GitRunResult } from "../../git/git";
 import {
   verificationStageCwd,
@@ -26,13 +26,12 @@ export interface VerificationCheckout {
   worktreeGitlinks?: CheckoutGitlink[];
 }
 
-/** Prepare fixtures, then checkout and dependencies, leaving final execution preflight to the caller. */
+/** Prepare fixtures and the selected checkout, leaving project preparation to the caller. */
 export function prepareVerificationCheckout(
   run: VerificationRun,
   commonEnv: NodeJS.ProcessEnv,
   environment: VerificationEnvironment,
   timeoutMs: number,
-  offline: boolean,
   config: ReturnType<typeof resolveInstance> | undefined,
   stages: string[],
 ): VerificationCheckout {
@@ -46,7 +45,7 @@ export function prepareVerificationCheckout(
   }
   schedule?.checkpoint();
 
-  /** Check each stage’s directory projection before any dependency installation. */
+  /** Check each configured stage's directory projection before executing project commands. */
   function checkStageDirectories() {
     if (config)
       for (const id of stages) {
@@ -125,27 +124,6 @@ export function prepareVerificationCheckout(
   }
   run.phase = "stage directory preflight";
   checkStageDirectories();
-  if (environment === "isolated") {
-    run.phase = "dependency installation";
-    if (["bun.lock", "bun.lockb"].some((lock) => existsSync(join(dir, lock)))) {
-      const cache = process.env.BUN_INSTALL_CACHE_DIR;
-      const installArgs = [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts"];
-      if (cache) installArgs.push("--cache-dir", resolve(cache), "--backend=copyfile");
-      if (offline) installArgs.push("--offline");
-      const install = run.log(run.phase).run(installArgs, dir, baseEnv, timeoutMs);
-      schedule?.checkpoint();
-      if (install.code)
-        throw new Error("Cannot install locked verification dependencies (exit " + install.code + ")");
-      run.finishLog(run.phase, false);
-    } else if (
-      !existsSync(join(dir, "node_modules")) &&
-      ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"].some((lock) => existsSync(join(dir, lock)))
-    ) {
-      throw new Error(
-        "Isolated verification cannot install dependencies without a Bun lockfile; use environment: worktree with existing project dependencies and rerun without --isolated",
-      );
-    }
-  }
   const checkGit = environment === "isolated" ? isolatedGit : worktreeGit;
   run.phase = "checkout preflight";
   const worktreeGitlinks =
@@ -159,9 +137,10 @@ export function checkVerificationCheckout(
   { dir, checkGit }: VerificationCheckout,
   checkoutGitlinks: CheckoutGitlink[],
   environment: VerificationEnvironment,
+  phase = "post-execution checks",
 ) {
   const { schedule, fixtures, snap } = run;
-  run.phase = "post-execution checks";
+  run.phase = phase;
   schedule?.checkpoint();
   fixtures?.verify();
   const current = checkGit(dir, ["rev-parse", "HEAD"]);

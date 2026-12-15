@@ -190,18 +190,19 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
     hints = extensionHints(effective);
-    const isolatedActions = new Set<string>();
+    const candidateActions = new Set<string>();
     for (const repo of effective.repos) {
-      const { environment, stages } = resolveVerificationForRepo(effective, repo);
+      const { environment, prepare, stages } = resolveVerificationForRepo(effective, repo);
       if (!stages.length)
         issues.push({ level: "warn", check: "verification", message: missingVerificationStages(repo) });
       if (environment === "isolated") {
-        for (const id of stages) isolatedActions.add(effective.stages.get(id)!.value.action);
+        for (const id of stages) candidateActions.add(effective.stages.get(id)!.value.action);
       }
+      for (const id of prepare) candidateActions.add(id);
     }
     for (const message of runtimeWarnings(effective.runtime))
       issues.push({ level: "warn", check: "runtime", message });
-    const projectChecks = [...isolatedActions]
+    const projectChecks = [...candidateActions]
       .map((id) => effective.actions.get(id)!)
       .filter(
         ({ value }) =>

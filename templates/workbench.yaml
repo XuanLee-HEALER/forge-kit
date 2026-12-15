@@ -51,6 +51,9 @@ guard:
 # Action cwd and skill override directories are relative to this workbench.
 # Each action input is relative to that action's cwd.
 # Declare verification stages for each repository or use a shared stages list.
+# Worktree uses existing dependencies. Isolated verification runs the declared
+# prepare actions in order. An empty list starts verification directly.
+# --offline sets FORGE_VERIFY_OFFLINE=1 for prepare actions to handle.
 # Delivery defaults to PR merge to main.
 # extensions:
 #   # Optional doctor hints: runtime, review, skill_addenda, failure_parser, tech_stack.
@@ -58,6 +61,17 @@ guard:
 #   # Configured extensions are still validated when their hints are skipped.
 #   optional_skips: [runtime, skill_addenda, failure_parser]
 #   actions:
+#     install-dependencies:  # Use the project's own package manager and inputs.
+#       argv: ["bun", "install", "--frozen-lockfile"]
+#       inputs: ["package.json", "bun.lock"]
+#       cwd: "."
+#       purpose: prepare
+#     # For a registered npm service, declare its own prepare action.
+#     # prepare-service:
+#     #   argv: ["npm", "ci"]
+#     #   inputs: ["package.json", "package-lock.json"]
+#     #   cwd: "service"
+#     #   purpose: prepare
 #     smoke-check:
 #       argv: ["bun", "test", "./tests/smoke.test.ts"]
 #       inputs: ["tests/smoke.test.ts"]
@@ -70,10 +84,12 @@ guard:
 #     timeout_ms: 120000
 #     failure_log_retention_days: 7
 #     environment: worktree
+#     prepare: [install-dependencies]  # Shared fallback for isolated runs
 #     # stages: [smoke]  # Shared fallback for repositories without an override
 #     repos:
-#       ".": { stages: [smoke] }  # For a registered root repository
-#       # service: { environment: isolated, stages: [smoke] }
+#       ".": { stages: [smoke] }  # Registered root repository inherits prepare
+#       # service: { environment: isolated, prepare: [prepare-service], stages: [smoke] }
+#       # scripts: { environment: isolated, prepare: [], stages: [smoke] }  # Clear inherited prepare
 #   tech_stack:
 #     repos:
 #       ".": [{ id: dates, when: "Select a date", prefer: "Shared date picker" }]
