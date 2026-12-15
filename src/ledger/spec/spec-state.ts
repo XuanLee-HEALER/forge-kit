@@ -9,6 +9,7 @@ import type {
   SpecAmendedPayload,
   SpecAmendScope,
   SpecFrozenPayload,
+  TaskRepoRecord,
   TaskSpecState,
 } from "../types";
 
@@ -188,6 +189,7 @@ export function getSpecState(
     metadataOnly?: boolean;
     closing?: boolean;
     delivery?: { repo: string; head_sha: string; checkoutDir?: string };
+    lockAttachment?: Pick<TaskRepoRecord, "repo" | "branch">;
   } = {},
 ): TaskSpecState {
   const {
@@ -255,6 +257,7 @@ export function getSpecState(
             frozenOids,
             freezeRefs,
             gitlinks,
+            lockAttachment: options.lockAttachment,
           }).drift
         : ["legacy snapshot missing"];
   return {

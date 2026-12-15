@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-preact";
 import { timestamp } from "../components";
-import type { EvidenceHistory, EvidenceKind, EvidenceSummary, StageId } from "../contracts";
+import type { Closure, EvidenceHistory, EvidenceKind, EvidenceSummary, StageId } from "../contracts";
 
 const names = { review: "评审", verify: "验证", fat: "FAT", overall: "取证进度" };
 const kinds: EvidenceKind[] = ["review", "verify", "fat"];
@@ -12,6 +12,40 @@ const reasons = {
   failed: "最近未通过",
   no_evidence: "从未取证",
 };
+const archivedStates = {
+  archived: "历史已归档",
+  passed: "关账时通过",
+  failed: "关账时失败",
+  incomplete: "关账时未满足",
+  not_applicable: "关账时不适用",
+} as const;
+
+/** Show the same close provenance in the workspace and the archive list. */
+export function ClosureNote({ closure }: { closure: Closure }) {
+  return (
+    <span class="evidence-history" data-closure-status={closure.status}>
+      {closure.status === "available" ? (
+        <span class="history-line">
+          关账时点{" "}
+          <time dateTime={closure.captured_at ?? undefined} title={closure.captured_at ?? undefined}>
+            {timestamp(closure.captured_at)}
+          </time>
+        </span>
+      ) : (
+        <span class="history-line">
+          {closure.status === "missing"
+            ? "历史已归档（关账时尚未固化门禁快照）"
+            : "历史已归档（关账门禁快照不可用）"}
+        </span>
+      )}
+      {closure.force_reason ? (
+        <span class="history-line">强关原因 {closure.force_reason}</span>
+      ) : closure.force_incomplete ? (
+        <span class="history-line">强制关账</span>
+      ) : null}
+    </span>
+  );
+}
 
 /** Associate historical facts with gate groups while preserving the gate's own current result. */
 export function gateEvidence(stage: StageId): EvidenceKind | undefined {
@@ -22,6 +56,7 @@ export function gateEvidence(stage: StageId): EvidenceKind | undefined {
 function statusText(history: EvidenceHistory) {
   if (history.state === "fresh") return "当前有效";
   if (history.state === "none") return history.latest_failure ? "尚未通过" : "从未取证";
+  if (history.state !== "stale") return archivedStates[history.state];
   return (history.reason && reasons[history.reason]) || "当前未核验";
 }
 

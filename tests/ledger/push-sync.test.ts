@@ -474,3 +474,43 @@ test(
   },
   timeout,
 );
+
+test(
+  "T01 close after deleting the branch binds the snapshot to the earlier push witness",
+  () => {
+    withPushFixture((f) => {
+      const head = f.advance();
+      f.open(head);
+      f.frozen();
+      f.gates(head);
+      const freeze = f.status().events.findLast((event) => event.event_type === "SPEC_FROZEN");
+      expect(freeze).toBeDefined();
+      f.git("push", "origin", branch);
+      const witness = synced(f, head, ref(branch));
+      f.git("switch", "main");
+      f.git("branch", "-D", branch);
+      expect(f.refs().local).not.toContain(ref(branch) + " ");
+      f.closeAndVerify();
+      const events = f.status().events;
+      const event = events.at(-1)!;
+      expect(events.find((row) => row.seq === witness)?.sha).toBe(head);
+      const pass = { state: "pass", missing: [] };
+      expect(JSON.parse(event.payload_json).gate_snapshot).toMatchObject({
+        captured_at: event.ts,
+        endpoint: "push",
+        readiness: pass,
+        attachments: [
+          {
+            repo,
+            branch,
+            head_sha: head,
+            freeze_seq: freeze!.seq,
+            readiness: pass,
+            stages: { spec: pass, review: pass, verify: pass, ship: pass },
+          },
+        ],
+      });
+    });
+  },
+  timeout,
+);

@@ -8,10 +8,12 @@ import {
 } from "../../ledger/types";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { resolveInstanceSettings } from "../../workbench/instance";
+import { closedGates, closedTaskDetail, latestCloseEvents } from "./closed-task";
 import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
 import { evidenceSummary } from "./evidence-summary";
 import { notFound } from "../http/http-error";
 import type { InstanceSummary } from "../instances";
+import { redactArchivedUiValue } from "../response-redaction";
 import { type Attention, attentionRows } from "./task-attention";
 import { childCounts, taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
@@ -117,12 +119,30 @@ export function overview(ledger: Ledger, instance: InstanceSummary) {
   const attention = attentionRows(ledger);
   const counts = childCounts(ledger, rows);
   const histories = readEvidenceHistory(ledger);
+  const closures = latestCloseEvents(ledger);
   const active_tasks = [];
   const archived_tasks = [];
   for (const row of rows) {
-    const fields = { ...taskFields(row), ...counts(row.task_id) };
+    const fields = { ...taskFields(row), ...counts(row) };
     const history = histories.get(row.task_id)?.overall;
-    if (row.status === "CLOSED" || row.status === "CANCELLED") {
+    if (row.status === "CLOSED") {
+      const { closure, readiness, stages, evidence_summary } = closedGates(
+        closures.get(row.task_id),
+        history,
+      );
+      archived_tasks.push(
+        redactArchivedUiValue(ledger.workbenchRoot, {
+          ...fields,
+          closure,
+          readiness,
+          stages,
+          evidence_summary,
+          ...(readiness && { gap_count: readiness.missing.length }),
+        }),
+      );
+      continue;
+    }
+    if (row.status === "CANCELLED") {
       archived_tasks.push({
         ...fields,
         evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
@@ -234,10 +254,83 @@ function evidenceHistory(ledger: Ledger, task: TaskRecord) {
   };
 }
 
+type ReviewEvent = ReturnType<typeof evidenceHistory>["reviewEvents"][number];
+type ReviewBinding = Pick<ReviewEvent, "repo" | "branch" | "freeze_seq"> & {
+  head_sha: string | null;
+};
+
+/** Keep every historical review and attach captured role requirements to the exact close binding. */
+function archivedReviews(
+  root: string,
+  captured: ReturnType<typeof closedTaskDetail>["reviewBindings"],
+  events: ReviewEvent[],
+) {
+  function key({ repo, branch, head_sha, freeze_seq }: ReviewBinding) {
+    return JSON.stringify([evidenceBinding(root, repo, branch), head_sha, freeze_seq]);
+  }
+  const groups = new Map<
+    string,
+    ReviewBinding & {
+      required: string[] | null;
+      recorded: string[];
+      result: ReviewEvent[];
+    }
+  >();
+  for (const {
+    repo,
+    branch,
+    head_sha,
+    freeze_seq,
+    required_review_roles,
+    recorded_review_roles,
+  } of captured) {
+    const binding = { repo, branch, head_sha, freeze_seq };
+    groups.set(key(binding), {
+      ...binding,
+      required: required_review_roles,
+      recorded: recorded_review_roles,
+      result: [],
+    });
+  }
+  for (const event of events) {
+    const id = key(event);
+    const group = groups.get(id);
+    if (group) group.result.push(event);
+    else {
+      const { repo, branch, head_sha, freeze_seq } = event;
+      groups.set(id, { repo, branch, head_sha, freeze_seq, required: null, recorded: [], result: [event] });
+    }
+  }
+  return [...groups.values()];
+}
+
+/** Preserve raw history independently of snapshot availability or the close binding. */
+function archivedTask(ledger: Ledger, row: TaskRecord) {
+  const taskId = row.task_id;
+  const close = latestCloseEvents(ledger, taskId).get(taskId);
+  const history = readEvidenceHistory(ledger, taskId).get(taskId);
+  const { reviewBindings, ...gates } = closedTaskDetail(ledger, row, close, history);
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+  return redactArchivedUiValue(ledger.workbenchRoot, {
+    task: taskFields(row),
+    ...taskFamily(ledger, row),
+    ...gates,
+    reviews: archivedReviews(ledger.workbenchRoot, reviewBindings, reviewEvents),
+    verification,
+    approvals: [
+      ...attentionRows(ledger, taskId),
+      ...driftAttention(row, gates.spec?.freeze_seq ?? null, gates.spec?.drift_detected ?? false),
+    ],
+    delivery,
+    milestones,
+  });
+}
+
 /** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */
 export function task(ledger: Ledger, taskId: string) {
   const row = ledger.getTask(taskId);
   if (!row) throw notFound();
+  if (row.status === "CLOSED") return archivedTask(ledger, row);
   const task_repos = ledger.getTaskRepos(row.task_id);
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen =

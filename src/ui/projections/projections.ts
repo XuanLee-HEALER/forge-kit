@@ -1,6 +1,7 @@
 import type { Ledger } from "../../ledger/store";
 import type { EventRecord } from "../../ledger/types";
 import { invalidRequest } from "../http/http-error";
+import { redactArchivedUiValue } from "../response-redaction";
 
 /** Read one task's latest event page with an exclusive sequence cursor. */
 export function events(
@@ -40,12 +41,15 @@ export function events(
     throw error;
   }
   const next_cursor = rows.length > limit ? rows[limit - 1].seq : null;
-  return {
+  const page = {
     events: rows
       .slice(0, limit)
       .map(({ payload_json, ...row }) => ({ ...row, payload: decode(payload_json) })),
     next_cursor,
   };
+  return ledger.getTask(taskId)?.status === "CLOSED"
+    ? redactArchivedUiValue(ledger.workbenchRoot, page)
+    : page;
 }
 
 /** Verify only the explicitly requested task chain, without repairing ledger records. */

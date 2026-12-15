@@ -93,19 +93,27 @@ test(
           child_count: 0,
           open_child_count: 0,
           pending_absorb_count: 0,
-          evidence_summary: expect.any(Object),
+          evidence_summary: closed.evidence_summary,
+          closure: closed.closure,
+          gap_count: 0,
+          readiness: closed.readiness,
+          stages: closed.stages,
         },
       ]);
       expect(Object.keys(archive.archived_tasks[0]).sort()).toEqual([
         "child_count",
         "closed_at",
+        "closure",
         "created_at",
         "endpoint",
         "evidence_summary",
+        "gap_count",
         "open_blockers",
         "open_child_count",
         "parent_task_id",
         "pending_absorb_count",
+        "readiness",
+        "stages",
         "status",
         "task_id",
         "title",
@@ -169,7 +177,7 @@ test(
       expect(detail.stages[1].missing).toEqual([expect.stringMatching(/review/i)]);
       expect(detail.stages[2].missing).toEqual([expect.stringMatching(/verif/i)]);
       expect(detail.stages[3].missing).toEqual([expect.stringMatching(missingPush)]);
-      expect(detail.readiness.attachments).toEqual(
+      expect(detail.readiness!.attachments).toEqual(
         expect.arrayContaining([
           {
             ...app,
@@ -191,7 +199,7 @@ test(
       const expectedGaps = detail.stages
         .slice(1)
         .flatMap(({ missing }) => missing.map((gap) => `api:${api.branch} · ${gap}`));
-      expect(detail.readiness.missing.toSorted()).toEqual([...new Set(expectedGaps)].sort());
+      expect(detail.readiness!.missing.toSorted()).toEqual([...new Set(expectedGaps)].sort());
     } finally {
       await f.close();
     }

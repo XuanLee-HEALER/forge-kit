@@ -146,8 +146,8 @@ test("H04 checkout changing between paired reads loses passing evidence and safe
     const raced = await race(server);
     if (raced.status === 200) {
       const body = raced.body as TaskDetail;
-      expect(body.readiness.state).toBe("insufficient");
-      expect(body.readiness.attachments).toEqual([
+      expect(body.readiness!.state).toBe("insufficient");
+      expect(body.readiness!.attachments).toEqual([
         expect.objectContaining({ repo: "app", reason: unsafeCheckout, result: null }),
       ]);
       expect(body.stages.every((s) => s.state === "insufficient")).toBe(true);
@@ -161,7 +161,7 @@ test("H04 checkout changing between paired reads loses passing evidence and safe
     const drifted = await sample<TaskDetail>(f, server, path, probe);
     const independent = await sample<TaskDetail>(f, f.start(), path, probe);
     expect(drifted.body).toEqual(independent.body);
-    expect(drifted.body.spec.drift_detected).toBe(true);
+    expect(drifted.body.spec!.drift_detected).toBe(true);
     expect(drifted.body.stages[0].state).toBe("fail");
     w.git(dir, "update-ref", ref, head, base);
     writeFixtureFile(doc, initial);

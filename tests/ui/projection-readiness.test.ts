@@ -110,8 +110,10 @@ test("H05 projects the true attention queue, instance health, activity, retained
     for (const row of cockpit.active_tasks) expectStageContract(row.stages);
     expect(cockpit.active_tasks.find(({ task_id }) => task_id === taskId)?.stages).toEqual(detail.stages);
     expect(detail.spec).toMatchObject(ledger.getSpecState(taskId));
-    expect(detail.readiness.attachments).toEqual([]);
-    expect(detail.readiness.missing).toEqual(expect.arrayContaining([expect.stringMatching(/no attached/i)]));
+    expect(detail.readiness!.attachments).toEqual([]);
+    expect(detail.readiness!.missing).toEqual(
+      expect.arrayContaining([expect.stringMatching(/no attached/i)]),
+    );
     expect(detail.stages.find(({ id }) => id === "spec")).toMatchObject({
       state: "fail",
       missing: [expect.stringMatching(/drift/i)],
@@ -283,7 +285,7 @@ test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze an
       ["verify", "fail"],
       ["ship", "insufficient"],
     ]);
-    expect(Object.keys(detail.spec.locked_test_files).sort()).toEqual([
+    expect(Object.keys(detail.spec!.locked_test_files).sort()).toEqual([
       "api/contract.test",
       "app/contract.test",
     ]);
@@ -302,7 +304,7 @@ test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze an
       }
     }
     for (const mount of mounts) {
-      const actual = detail.readiness.attachments.find(
+      const actual = detail.readiness!.attachments.find(
         ({ repo, branch }) => repo === mount.repo && branch === mount.branch,
       );
       const expected = checkReadiness(
@@ -370,10 +372,10 @@ test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze an
     expect(stage(detail, "verify").attachments.find(({ repo }) => repo === "api")).toMatchObject({
       state: "fail",
     });
-    expect(detail.readiness.state).toBe("fail");
-    for (const { repo, branch, result } of detail.readiness.attachments) {
+    expect(detail.readiness!.state).toBe("fail");
+    for (const { repo, branch, result } of detail.readiness!.attachments) {
       for (const gap of result!.missing) {
-        expect(detail.readiness.missing).toContain(`${repo}:${branch} · ${gap}`);
+        expect(detail.readiness!.missing).toContain(`${repo}:${branch} · ${gap}`);
       }
     }
     expect(ledger.verify(taskId).ok).toBe(true);
@@ -387,7 +389,7 @@ test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze an
     const index = readFileSync(join(app.dir, ".git/index"));
     const denied = await f.json<TaskDetail>(server, url);
     expectStageContract(denied.stages);
-    expect(denied.readiness.attachments.find(({ repo }) => repo === "app")).toMatchObject({
+    expect(denied.readiness!.attachments.find(({ repo }) => repo === "app")).toMatchObject({
       state: "insufficient",
       result: null,
       reason: expect.stringMatching(/external|safely/i),

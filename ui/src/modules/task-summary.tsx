@@ -1,10 +1,20 @@
 import { ChevronDown, FileText, ListTree } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { taskHref } from "../client";
-import { BindingLine, DataBlock, Empty, GoIcon, Section, stageNames, State, timestamp } from "../components";
+import {
+  BindingLine,
+  DataBlock,
+  Empty,
+  GateStatus,
+  GoIcon,
+  Section,
+  stageNames,
+  State,
+  timestamp,
+} from "../components";
 import type { ChildTask, Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
-import { gateEvidence, HistoryHint } from "./evidence-history";
+import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
 
 function Missing({ values }: { values: string[] }) {
   return (
@@ -75,6 +85,28 @@ const bindingKey = (repo: string, branch: string) => JSON.stringify([repo, branc
 /** Render gate evidence from the task observation and preserve each stage's expansion in the shell. */
 export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
   if (!detail) return null;
+  const { closure, readiness } = detail;
+  if (closure && closure.status !== "available")
+    return (
+      <Section title="历史记录">
+        <ClosureNote closure={closure} />
+        <div class="gate-extras">
+          <details>
+            <summary>评审记录</summary>
+            <ReviewGate detail={detail} />
+          </details>
+          <details>
+            <summary>验证记录</summary>
+            <EvidenceTable evidence={detail.verification} />
+          </details>
+          <details>
+            <summary>交付记录</summary>
+            <EvidenceTable evidence={detail.delivery} />
+          </details>
+          <ApprovalHistory approvals={detail.approvals} />
+        </div>
+      </Section>
+    );
   const attachmentHistory = new Map(
     detail.attachment_evidence?.map(({ repo, branch, evidence_summary }) => [
       bindingKey(repo, branch),
@@ -83,6 +115,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
   );
   return (
     <Section title="门禁矩阵">
+      {closure && <ClosureNote closure={closure} />}
       <div class="gate-list">
         {detail.stages.map((stage) => {
           const kind = gateEvidence(stage.id);
@@ -102,7 +135,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 }}
               >
                 <strong>{stageNames[stage.id]}</strong>
-                <State state={stage.state} />
+                <GateStatus id={stage.id} state={stage.state} endpoint={closure?.endpoint} />
                 <span class="mono muted">{stage.missing.length} 项缺口</span>
                 <ChevronDown size={17} />
               </summary>
@@ -125,7 +158,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                           sha={binding.head_sha}
                           freeze={binding.freeze_seq}
                         />
-                        <State state={binding.state} />
+                        <GateStatus id={stage.id} state={binding.state} endpoint={closure?.endpoint} />
                       </div>
                       <Missing values={binding.missing} />
                       {history && kind && <HistoryHint kind={kind} history={history} expanded />}
@@ -142,69 +175,86 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
         })}
       </div>
       <div class="gate-extras">
-        <details>
-          <summary>就绪详情</summary>
-          <Missing values={detail.readiness.missing} />
-          {detail.readiness.attachments.length === 0 && <p class="muted">没有可核对的仓库挂载。</p>}
-          {detail.readiness.attachments.map((binding, index) => (
-            <div class="gate-binding" key={index}>
-              <div class="gate-binding-header">
-                <BindingLine
-                  repo={binding.repo}
-                  branch={binding.branch}
-                  sha={binding.head_sha}
-                  freeze={binding.freeze_seq}
-                />
-                <State state={binding.state} />
+        {readiness && (
+          <details>
+            <summary>就绪详情</summary>
+            <Missing values={readiness.missing} />
+            {readiness.attachments.length === 0 && (
+              <p class="muted">{closure ? "没有仓库挂载。" : "没有可核对的仓库挂载。"}</p>
+            )}
+            {readiness.attachments.map((binding, index) => (
+              <div class="gate-binding" key={index}>
+                <div class="gate-binding-header">
+                  <BindingLine
+                    repo={binding.repo}
+                    branch={binding.branch}
+                    sha={binding.head_sha}
+                    freeze={binding.freeze_seq}
+                  />
+                  <State state={binding.state} />
+                </div>
+                {binding.reason && <p>{binding.reason}</p>}
+                {binding.result && <Missing values={binding.result.missing} />}
+                {binding.result && (
+                  <details>
+                    <summary>{closure ? "关账就绪记录" : "完整就绪记录"}</summary>
+                    <DataBlock value={binding.result} />
+                  </details>
+                )}
               </div>
-              {binding.reason && <p>{binding.reason}</p>}
-              {binding.result && <Missing values={binding.result.missing} />}
-              {binding.result && (
-                <details>
-                  <summary>完整就绪记录</summary>
-                  <DataBlock value={binding.result} />
-                </details>
-              )}
-            </div>
-          ))}
-        </details>
-        <details>
-          <summary>审批</summary>
-          {detail.approvals.length === 0 ? (
-            <p class="muted">没有待处理的审批。</p>
-          ) : (
-            <ul class="plain-list">
-              {detail.approvals.map((item, index) => (
-                <li key={index}>
-                  <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />
-                  <time>{timestamp(item.ts)}</time>
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
+            ))}
+          </details>
+        )}
+        <ApprovalHistory approvals={detail.approvals} />
       </div>
     </Section>
   );
 }
 
+function ApprovalHistory({ approvals }: { approvals: TaskDetail["approvals"] }) {
+  return (
+    <details>
+      <summary>审批</summary>
+      {approvals.length === 0 ? (
+        <p class="muted">没有待处理的审批。</p>
+      ) : (
+        <ul class="plain-list">
+          {approvals.map((item, index) => (
+            <li key={index}>
+              <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />
+              <time>{timestamp(item.ts)}</time>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProps["openDig"] }) {
-  const { spec, assumptions, tech_stack: techStack } = detail;
+  const { closure, spec, assumptions, tech_stack: techStack } = detail;
+  if (!spec) return null;
   const lockedTests = Object.keys(spec.locked_test_files ?? {});
+  const specState = detail.stages.find(({ id }) => id === "spec")?.state;
+  let drift = spec.drift_detected ? "已发现" : "未发现";
+  if (closure && !spec.drift_detected && specState !== "pass")
+    drift = specState === "not_applicable" ? "不适用" : "未核验";
   return (
     <div class="spec-gate">
       <div class="spec-meta">
         <span>
-          规格状态 <code>{spec.state}</code>
+          规格状态 <code>{spec.state ?? "未知"}</code>
         </span>
         <span>
           冻结轮次 <code>{spec.freeze_seq ?? "—"}</code>
         </span>
+        {(!closure || spec.freeze_seq !== null) && (
+          <span>
+            锁定测试 <code>{lockedTests.length}</code>
+          </span>
+        )}
         <span>
-          锁定测试 <code>{lockedTests.length}</code>
-        </span>
-        <span>
-          漂移 <code>{spec.drift_detected ? "已发现" : "未发现"}</code>
+          漂移 <code>{drift}</code>
         </span>
         <button class="control" type="button" onClick={() => openDig({ kind: "artifact", scope: "spec" })}>
           <FileText size={15} />

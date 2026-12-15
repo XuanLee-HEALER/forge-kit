@@ -302,3 +302,53 @@ test(
     }),
   timeout,
 );
+
+test(
+  "T01 close with an approved required-evidence waiver preserves its receipt and passes",
+  () =>
+    withEvidence(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const t = f.open(repo, "waived-close", "push");
+      readyCandidate(f, t);
+      const original = record(f, t, "staging", "fail");
+      const waiver = approveWaiver(f, t, "staging");
+      const head = repo.head();
+      const freeze = t.status().spec.freeze_seq;
+      repo.git("push", "origin", repo.branch);
+      f.ledger("push-sync", t.id, "--repo", repo.name, "--branch", repo.branch);
+      const result = t.close();
+      expect(result.code, result.out + result.err).toBe(0);
+      const [event] = t.events().filter((event) => event.event_type === "TASK_CLOSED");
+      const pass = { state: "pass", missing: [] };
+      expect(JSON.parse(event.payload_json)).toMatchObject({
+        evidence_waivers: [
+          {
+            repo: repo.name,
+            branch: repo.branch,
+            head,
+            kind: "staging",
+            status: "waived",
+            waiver_id: waiver,
+            receipt_status: "fail",
+            receipt_seq: original.seq,
+          },
+        ],
+        gate_snapshot: {
+          readiness: pass,
+          attachments: [
+            {
+              repo: repo.name,
+              branch: repo.branch,
+              head_sha: head,
+              freeze_seq: freeze,
+              readiness: pass,
+              stages: { spec: pass, review: pass, verify: pass, ship: pass },
+            },
+          ],
+        },
+      });
+      expect(t.evidence()).toContainEqual(original);
+      expect(f.ledger("verify", "--task", t.id, "--json")).toMatchObject({ ok: true });
+    }),
+  timeout,
+);

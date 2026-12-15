@@ -207,7 +207,7 @@ export async function launchReceipts(
         ]);
         expect(detail.task.task_id).toBe(taskId);
         expect(overview.active_tasks).toHaveLength(1);
-        expect(overview.active_tasks[0].readiness).toEqual(detail.readiness);
+        expect(overview.active_tasks[0].readiness).toEqual(detail.readiness!);
         const { status, issues } = overview.doctor;
         return {
           doctor: { status, issues },

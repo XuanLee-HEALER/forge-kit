@@ -116,7 +116,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
       expect(overview.archived_tasks).toEqual([
         expect.objectContaining({ task_id: archived.task_id, status: "CLOSED" }),
       ]);
-      expect(overview.archived_tasks[0]).not.toHaveProperty("stages");
+      expect(overview.archived_tasks[0].stages?.map(({ id }) => id)).toEqual(ids);
       for (const row of overview.active_tasks) expect(row.stages.map(({ id }) => id)).toEqual(ids);
       for (const row of [current, archived]) {
         const detail = await f.json<TaskDetail>(server, taskPath("alpha", row.task_id));

@@ -467,12 +467,12 @@ test("H10 historical facts stay distinct from mixed, unavailable, archive and FA
     probe.reset();
     const archive = (await overview()).archived_tasks.find(({ task_id }) => task_id === id);
     expect(archive?.evidence_summary.verify).toMatchObject({
-      state: "stale",
+      state: "passed",
       pass_count: 2,
-      reason: "current_unverified",
+      reason: null,
     });
     expect(probe.commands.some((argv) => argv.includes(api.dir))).toBe(false);
-    expect((await detail(id)).evidence_summary).toEqual(passing.evidence_summary);
+    expect((await detail(id)).evidence_summary).toEqual(archive!.evidence_summary);
   } finally {
     probe.restore();
     await f.close();

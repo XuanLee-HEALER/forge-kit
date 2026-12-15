@@ -4,7 +4,7 @@ import { taskHref } from "../client";
 import { Empty, GoIcon, Section, StageRail, State, taskStatus, timestamp } from "../components";
 import type { Attention, Overview, OverviewTask, TaskStatus } from "../contracts";
 import type { ModuleProps } from "../registry/types";
-import { ArchiveEvidenceHistory, TaskEvidenceHistory } from "./evidence-history";
+import { ArchiveEvidenceHistory, ClosureNote, TaskEvidenceHistory } from "./evidence-history";
 
 const attentionLabels: Record<Attention["kind"], string> = {
   runbook: "发版单",
@@ -251,6 +251,8 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
                   </td>
                   <td>
                     <State state={task.status} />
+                    {task.readiness && <State state={task.readiness.state} />}
+                    {task.closure && <ClosureNote closure={task.closure} />}
                   </td>
                   <td>
                     {task.evidence_summary && <ArchiveEvidenceHistory summary={task.evidence_summary} />}

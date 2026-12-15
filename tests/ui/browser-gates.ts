@@ -129,7 +129,7 @@ async function checkMatrix(matrix: Locator, detail: TaskDetail) {
     if (stage.id === "spec") {
       await visible(panel.getByRole("button", { name: "查看规格文件", ...named }));
       await visible(panel.getByText("FROZEN", named));
-      await visible(panel.getByText(detail.spec.drift_detected ? "已发现" : "未发现", named));
+      await visible(panel.getByText(detail.spec!.drift_detected ? "已发现" : "未发现", named));
     }
     if (stage.id === "review") await checkReviewRecord(panel, detail);
     if (stage.id === "verify" || stage.id === "ship") {
@@ -144,9 +144,9 @@ async function checkReadiness(matrix: Locator, detail: TaskDetail) {
   const summary = matrix.getByText("就绪详情", named);
   await summary.click();
   const panel = summary.locator("..");
-  await checkGaps(panel, detail.readiness.missing);
+  await checkGaps(panel, detail.readiness!.missing);
   expect(await panel.locator(":scope > .gate-binding").count()).toBe(3);
-  for (const attachment of detail.readiness.attachments) {
+  for (const attachment of detail.readiness!.attachments) {
     const row = findRow(panel, ":scope > .gate-binding", attachment);
     await checkBinding(row, attachment);
     await checkBadge(row, attachment.state);
@@ -173,8 +173,8 @@ async function checkReadiness(matrix: Locator, detail: TaskDetail) {
 }
 
 function checkFixture(detail: TaskDetail) {
-  expect(detail.spec.freeze_seq).toBeGreaterThan(0);
-  const rows = detail.readiness.attachments;
+  expect(detail.spec!.freeze_seq).toBeGreaterThan(0);
+  const rows = detail.readiness!.attachments;
   expect(rows).toHaveLength(3);
   for (const [wanted, state] of [
     [shortGate, "insufficient"],
@@ -182,7 +182,7 @@ function checkFixture(detail: TaskDetail) {
   ] as const) {
     const binding = rows.find(({ repo, branch }) => repo === wanted.repo && branch === wanted.branch)!;
     expect(binding.head_sha).toMatch(/^[a-f0-9]{40}$/);
-    expect(binding.freeze_seq).toBe(detail.spec.freeze_seq);
+    expect(binding.freeze_seq).toBe(detail.spec!.freeze_seq);
     expect(binding.state).toBe(state);
     expect(binding.result?.missing.length).toBeGreaterThan(0);
   }
@@ -190,7 +190,7 @@ function checkFixture(detail: TaskDetail) {
     ({ repo, branch }) => repo === unknownGate.repo && branch === unknownGate.branch,
   )!;
   expect(unavailable.head_sha).toBeNull();
-  expect(unavailable.freeze_seq).toBe(detail.spec.freeze_seq);
+  expect(unavailable.freeze_seq).toBe(detail.spec!.freeze_seq);
   expect(unavailable.reason).toMatch(/\S/);
   const reviewed = detail.stages[1].attachments;
   expect(reviewed.find(({ repo }) => repo === shortGate.repo)?.state).toBe("pass");
@@ -429,8 +429,8 @@ async function checkTaskRail(page: Page, detail: TaskDetail) {
     await visible(header.getByRole("link", { name: "工作台总览", ...named }));
     await visible(header.getByText(gatesTask, named));
     await visible(header.getByRole("heading", { name: gatesTitle, ...named }));
-    await checkBadge(header.locator(".task-heading-title"), detail.readiness.state);
-    for (const attachment of detail.readiness.attachments) {
+    await checkBadge(header.locator(".task-heading-title"), detail.readiness!.state);
+    for (const attachment of detail.readiness!.attachments) {
       const row = header.locator(".binding").filter({ has: page.getByText(attachment.repo, named) });
       await checkBindingIdentity(row, attachment);
     }

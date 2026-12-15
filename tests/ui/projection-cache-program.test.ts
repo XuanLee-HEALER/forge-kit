@@ -48,7 +48,7 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
         const cold = await sample(f, server, path, probe);
         const detail = "task" in cold.body ? cold.body : cold.body.active_tasks[0];
         expect("task" in cold.body ? cold.body.task.status : null).toBe(status);
-        expect(detail.readiness.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
+        expect(detail.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
         expect(detail.stages.map(({ state }) => state)).toEqual(["pass", "pass", "pass", "insufficient"]);
         const checkedAt = "doctor" in cold.body ? cold.body.doctor.checked_at : undefined;
         if (checkedAt) {
@@ -56,7 +56,8 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
         }
         const hot = await sample(f, server, path, probe, checkedAt);
         expect(comparable(hot.body)).toEqual(comparable(cold.body));
-        expect(cold.git.length).toBeGreaterThan(0);
+        if (status === "CLOSED") expect(cold.git).toHaveLength(0);
+        else expect(cold.git.length).toBeGreaterThan(0);
         expect(hot.git).toHaveLength(0);
         console.log(
           JSON.stringify({
@@ -94,7 +95,7 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
   }
 }, 45_000);
 
-test("H03 caches a cleaned-up pushed branch and rechecks its reappearance", async () => {
+test("H03 preserves a closed push snapshot even when the branch disappears or changes", async () => {
   const f = httpFixture();
   try {
     const w = projectionFixture(f);
@@ -123,29 +124,30 @@ test("H03 caches a cleaned-up pushed branch and rechecks its reappearance", asyn
           status: "pass",
         }),
       ]);
-      expect(cold.git.length).toBeGreaterThan(0);
+      expect(cold.git).toHaveLength(0);
       expect(hot.body).toEqual(cold.body);
       expect(hot.git).toHaveLength(0);
 
       w.git(dir, "branch", branch, base);
       const reappeared = await sample<TaskDetail>(f, server, path, probe);
       const control = await sample<TaskDetail>(f, f.start(), path, probe);
-      expect(reappeared.git.length).toBeGreaterThan(0);
+      expect(reappeared.git).toHaveLength(0);
+      expect(control.git).toHaveLength(0);
       expect(reappeared.body).toEqual(control.body);
-      expect(reappeared.body.stages.find(({ id }) => id === "ship")?.state).not.toBe("pass");
+      expect(reappeared.body).toEqual(cold.body);
 
       const looseRef = join(dir, ".git", "refs", "heads", branch);
       writeFixtureFile(looseRef, "invalid fixture ref\n");
       const broken = await sample<TaskDetail>(f, server, path, probe);
       const repeatedBroken = await sample<TaskDetail>(f, server, path, probe);
-      expect(broken.git.length).toBeGreaterThan(0);
-      expect(repeatedBroken.git.length).toBeGreaterThan(0);
-      expect(broken.body.stages.find(({ id }) => id === "ship")?.state).not.toBe("pass");
+      expect(broken.git).toHaveLength(0);
+      expect(repeatedBroken.git).toHaveLength(0);
+      expect(broken.body).toEqual(cold.body);
       expect(repeatedBroken.body).toEqual(broken.body);
 
       rmSync(looseRef);
       const restored = await sample<TaskDetail>(f, server, path, probe);
-      expect(restored.git.length).toBeGreaterThan(0);
+      expect(restored.git).toHaveLength(0);
       expect(restored.body).toEqual(cold.body);
       const restoredHot = await sample<TaskDetail>(f, server, path, probe);
       expect(restoredHot.body).toEqual(restored.body);

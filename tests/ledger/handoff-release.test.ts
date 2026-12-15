@@ -110,7 +110,18 @@ for (const version of ["0.4", "0.5"] as const)
       "--sha",
       f.head,
     );
+    const prior = ledger.getTaskEvents(f.task);
     expect(cmd("release", "complete", id).status).toBe("COMPLETED");
+    const closed = ledger.getTaskEvents(f.task);
+    expect(closed.slice(0, -1)).toEqual(prior);
+    expect(closed).toHaveLength(prior.length + 1);
+    expect(closed.at(-1)).toMatchObject({ event_type: "TASK_CLOSED" });
+    expect(JSON.parse(closed.at(-1)!.payload_json)).toEqual({
+      release_id: id,
+      runbook_id: book,
+      summary: null,
+    });
+    expect(ledger.verify(f.task).ok).toBe(true);
   }, 30000);
 
 test("SQL release requires a runbook even for a PR child; stale approval cannot grant dbcred", () => {

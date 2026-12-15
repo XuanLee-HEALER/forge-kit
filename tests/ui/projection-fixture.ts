@@ -38,7 +38,7 @@ export async function activeDetail(
   expectStageContract(detail.stages);
   const active = overview.active_tasks.find(({ task_id }) => task_id === id);
   expect(active?.stages).toEqual(detail.stages);
-  expect(active?.readiness).toEqual(detail.readiness);
+  expect(active?.readiness).toEqual(detail.readiness!);
   return detail;
 }
 
@@ -174,14 +174,13 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>, id = instan
       },
     });
   };
+  const call = (...args: string[]) =>
+    Bun.spawnSync([process.execPath, join(import.meta.dir, "../../src/bin/cli.ts"), ...args], {
+      cwd: workspace.path,
+      env: gitEnv,
+    });
   const cli = (...args: string[]) => {
-    const result = Bun.spawnSync(
-      [process.execPath, join(import.meta.dir, "../../src/bin/cli.ts"), "ledger", ...args],
-      {
-        cwd: workspace.path,
-        env: gitEnv,
-      },
-    );
+    const result = call("ledger", ...args);
     expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
     return result.stdout.toString();
   };
@@ -205,6 +204,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>, id = instan
     bind,
     clone,
     cli,
+    call,
     evidence,
     freeze,
     git,

@@ -225,7 +225,7 @@ test.skipIf(process.platform !== "darwin")(
       expect(direct).toEqual(control);
       expect(fromPlist).toEqual(direct);
       expect(control.doctor).toEqual({ status: "healthy", issues: [] });
-      expect(control.readiness.attachments).toMatchObject([
+      expect(control.readiness!.attachments).toMatchObject([
         { head_sha: f.head, reason: null, result: expect.any(Object) },
       ]);
       expect(control.verify?.missing).toEqual([
@@ -245,7 +245,7 @@ test.skipIf(process.platform !== "darwin")(
         ],
       });
       const missingReason = "The attached checkout or its locked inputs could not be verified safely.";
-      expect(missing.readiness.attachments).toMatchObject([
+      expect(missing.readiness!.attachments).toMatchObject([
         { head_sha: f.head, reason: missingReason, result: null, state: "insufficient" },
       ]);
       expect(missing.verify).toMatchObject({ state: "insufficient", missing: [missingReason] });

@@ -1,30 +1,15 @@
-import { existsSync } from "node:fs";
 import { autoAudit } from "../../audit/archive/files";
 import { auditRoot, validAuditTask } from "../../audit/archive/files-path";
 import { restoreStagedAudit, stageTaskAudit, type StagedAudit } from "../../audit/archive/files-staging";
 import { auditPruneWarning, reconcileStagedAudits, retryPruneItems } from "../../audit/archive/prune";
-import { isOid, runGit } from "../../git/git";
-import { installedInstance } from "../../workbench/workflow-config";
-import type { WaiverReceipt } from "../review/baseline-waivers";
 import { childCloseSnapshot } from "../absorb/child-closure";
 import { requireResolvedChildren } from "../absorb/children";
-import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../checkout";
-import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
-import { hasPushReceipt } from "../readiness/push-receipt";
 import type { TaskReader } from "../queries";
-import { checkReadiness } from "../readiness/readiness";
-import type { RequiredEvidenceResult } from "../readiness/readiness-gaps";
-import { deploymentStages } from "./release-inspection";
 import { removeTaskRunDirectory } from "../task-runs";
 import { appendEventInTx, withImmediateTx } from "../transactions";
-import {
-  isRolloutEndpoint,
-  nowIso,
-  usesV05,
-  type LedgerReader,
-  type TaskRecord,
-  type TaskRepoRecord,
-} from "../types";
+import { nowIso, type LedgerReader, type TaskRecord } from "../types";
+import { captureGateSnapshot } from "../readiness/gate-snapshot-capture";
+import { checkCloseReadiness } from "./close-readiness";
 
 export interface CloseTaskParams {
   task_id: string;
@@ -36,6 +21,7 @@ export interface CloseTaskParams {
   session_id?: string | null;
 }
 
+/** Close atomically with the accepted or forced gate snapshot, then optionally publish the audit archive. */
 export function closeTask(
   ledger: TaskReader,
   params: CloseTaskParams,
@@ -48,123 +34,24 @@ export function closeTask(
     }
     requireResolvedChildren(ledger, params.task_id);
 
-    const baselineWaivers: WaiverReceipt[] = [];
-    const evidenceWaivers: RequiredEvidenceResult[] = [];
-    const verified: TaskRepoRecord[] = [];
-    // Enforce readiness across all attached repos unless endpoint is investigation or explicit force-incomplete
-    if (task.endpoint !== "investigation" && !params.forceIncomplete) {
-      const repos = ledger.getTaskRepos(params.task_id);
-      const allMissing: string[] = [];
-      if (repos.length === 0) {
-        allMissing.push(
-          `development task (${task.endpoint}) has no attached repository; attach a repo or use --force-incomplete --reason "..."`,
-        );
-      }
-      for (const r of repos) {
-        // Verify against LIVE git branch HEAD when the repo exists on disk so unrecorded commits
-        // cannot let closeTask succeed using stale earlier evidence!
-        let effectiveSha = r.head_sha;
-        const { dir: candidateDir, registered } = resolveTaskCheckout(ledger.workbenchRoot, r, true);
-        if (existsSync(candidateDir)) {
-          const liveRes = runGit(candidateDir, ["rev-parse", "--verify", `refs/heads/${r.branch}`], 3000);
-          if (liveRes.code === 0 && liveRes.stdout.trim()) {
-            effectiveSha = liveRes.stdout.trim();
-          } else {
-            // A deployment observer witnesses an exact artifact version independently of any Git ref.
-            // Other endpoint types still require reachability from their delivery destination.
-            const remoteRefs =
-              task.endpoint === "fat"
-                ? ["refs/remotes/origin/fat"]
-                : task.endpoint === "pr"
-                  ? prRemoteRefs(candidateDir, r.branch)
-                  : isRolloutEndpoint(task.endpoint)
-                    ? ["refs/remotes/origin/main", "refs/remotes/origin/master"]
-                    : [];
-            const observedDeployment =
-              isRolloutEndpoint(task.endpoint) &&
-              usesV05(ledger, params.task_id) &&
-              deploymentStages(installedInstance(ledger.workbenchRoot), task.endpoint).length > 0 &&
-              r.head_sha &&
-              isOid(r.head_sha) &&
-              runGit(candidateDir, ["--no-replace-objects", "cat-file", "-e", r.head_sha + "^{commit}"])
-                .code === 0;
-            const observedPush =
-              task.endpoint === "push" &&
-              r.head_sha &&
-              hasPushReceipt(ledger, r, r.head_sha, candidateDir) &&
-              pushBranchHead(candidateDir, r.branch) === null &&
-              hasLocalPushCommit(candidateDir, r.head_sha);
-            if (
-              r.head_sha &&
-              (observedPush || observedDeployment || reachableFromRefs(candidateDir, r.head_sha, remoteRefs))
-            ) {
-              const deliveredCheck = checkReadiness(
-                ledger,
-                {
-                  task_id: params.task_id,
-                  repo: r.repo,
-                  branch: r.branch,
-                  head_sha: r.head_sha,
-                  checkEndpoint: true,
-                },
-                true,
-              );
-              if (deliveredCheck.ready) {
-                if (task.parent_task_id) verified.push({ ...r });
-                baselineWaivers.push(...deliveredCheck.baseline_waivers);
-                evidenceWaivers.push(
-                  ...deliveredCheck.required_evidence.filter((item) => item.status === "waived"),
-                );
-                continue;
-              }
-              allMissing.push(
-                `${r.repo}:${r.branch} live branch refs/heads/${r.branch} could not be resolved on disk (and recorded ${r.head_sha.slice(0, 8)} lacks full evidence; detach obsolete branch with 'forge ledger detach' if abandoned)`,
-                ...deliveredCheck.missing,
-              );
-              continue;
-            }
-            // Fail closed: repo exists on disk, so an unresolvable/missing branch MUST NOT
-            // silently close using unverified/stale stored head_sha!
-            allMissing.push(
-              `${r.repo}:${r.branch} live branch refs/heads/${r.branch} could not be resolved on disk (if renamed/abandoned, run 'forge ledger detach ${params.task_id} --repo ${r.repo} --branch ${r.branch}')`,
-            );
-            continue;
-          }
-        }
-        if (!effectiveSha) {
-          allMissing.push(`${r.repo}:${r.branch} has no recorded head_sha`);
-          continue;
-        }
-        const check = checkReadiness(
-          ledger,
-          {
-            task_id: params.task_id,
-            repo: r.repo,
-            branch: r.branch,
-            head_sha: effectiveSha,
-            checkoutDir: registered ? candidateDir : undefined,
-            checkEndpoint: true,
-          },
-          true,
-        );
-        if (check.ready) {
-          if (task.parent_task_id) verified.push({ ...r, head_sha: effectiveSha });
-          baselineWaivers.push(...check.baseline_waivers);
-          evidenceWaivers.push(...check.required_evidence.filter((item) => item.status === "waived"));
-        } else allMissing.push(...check.missing);
-      }
-      if (allMissing.length > 0) {
-        throw new Error(
-          `Cannot close task ${params.task_id}; missing completion evidence:\n- ${allMissing.join("\n- ")}\n(Pass --force-incomplete --reason "..." only if intentionally closing with documented gaps.)`,
-        );
-      }
-    }
-
-    if (params.forceIncomplete && !params.forceReason?.trim()) {
+    const force = !!params.forceIncomplete;
+    if (force && !params.forceReason?.trim()) {
       throw new Error("--force-incomplete requires --reason <text>");
     }
-
+    const checked = checkCloseReadiness(ledger, task, force);
+    const { baselineWaivers, evidenceWaivers, verified } = checked;
     const ts = nowIso();
+    const gate_snapshot = captureGateSnapshot(
+      {
+        captured_at: ts,
+        endpoint: task.endpoint,
+        force_incomplete: force,
+        force_reason: force ? params.forceReason! : null,
+      },
+      checked.attachments,
+      checked.metadata,
+      checked.missing,
+    );
     appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "TASK_CLOSED",
@@ -173,6 +60,7 @@ export function closeTask(
       ts,
       payload: {
         summary: params.summary ?? "",
+        gate_snapshot,
         ...(baselineWaivers.length && { baseline_waivers: baselineWaivers }),
         ...(evidenceWaivers.length && { evidence_waivers: evidenceWaivers }),
         ...(params.forceIncomplete ? { force_incomplete: true, force_reason: params.forceReason } : {}),

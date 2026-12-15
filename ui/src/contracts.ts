@@ -1,5 +1,5 @@
 export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";
-export type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient";
+export type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";
 export type StageId = "spec" | "review" | "verify" | "ship";
 export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED";
 
@@ -50,7 +50,7 @@ interface EvidenceReceipt {
 
 export type EvidenceKind = "review" | "verify" | "fat";
 export interface EvidenceHistory {
-  state: "fresh" | "stale" | "none";
+  state: "fresh" | "stale" | "none" | "archived" | "passed" | "failed" | "incomplete" | "not_applicable";
   pass_count: number;
   latest_pass: EvidenceReceipt | null;
   latest_failure: (EvidenceReceipt & { summary: string | null }) | null;
@@ -65,11 +65,20 @@ export interface EvidenceHistory {
 }
 export type EvidenceSummary = Record<EvidenceKind | "overall", EvidenceHistory>;
 
+export interface Closure {
+  status: "available" | "missing" | "unavailable";
+  captured_at: string | null;
+  endpoint: string | null;
+  force_incomplete: boolean;
+  force_reason: string | null;
+}
+
 export interface OverviewTask extends Task {
   child_count: number;
   open_child_count: number;
   pending_absorb_count: number;
   evidence_summary: EvidenceSummary;
+  closure?: Closure;
 }
 
 interface Binding {
@@ -98,7 +107,8 @@ interface ReadinessResult {
   recordedReviewRoles: unknown[];
   required_review_roles: string[] | null;
   baseline_waivers: unknown[];
-  required_evidence: unknown[];
+  required_evidence?: unknown[];
+  evidence_waivers?: unknown[];
 }
 
 interface Readiness {
@@ -126,7 +136,9 @@ export interface Overview {
   };
   attention: Attention[];
   active_tasks: Array<OverviewTask & { stages: Stage[]; gap_count: number; readiness: Readiness }>;
-  archived_tasks: OverviewTask[];
+  archived_tasks: Array<
+    OverviewTask & { stages?: Stage[]; gap_count?: number; readiness?: Readiness | null }
+  >;
 }
 
 export interface Milestone {
@@ -147,21 +159,22 @@ export interface TaskDetail {
   parent: TaskIdentity | null;
   children: ChildTask[];
   evidence_summary: EvidenceSummary;
+  closure?: Closure;
   attachment_evidence: Array<Pick<Binding, "repo" | "branch"> & { evidence_summary: EvidenceSummary }>;
   task_repos: Array<Omit<Binding, "freeze_seq"> & { base_sha: string | null; worktree: string | null }>;
-  readiness: Readiness;
+  readiness: Readiness | null;
   spec: {
-    state: string;
+    state: string | null;
     freeze_seq: number | null;
     drift_detected: boolean;
-    spec_dir: string | null;
-    locked_test_globs: string[];
-    locked_test_files: Record<string, string>;
+    spec_dir?: string | null;
+    locked_test_globs?: string[];
+    locked_test_files: Record<string, unknown>;
     drifted_locked_tests: string[];
     drifted_files: string[];
     amend_reason: string | null;
     stale_stages: string[];
-  };
+  } | null;
   assumptions: unknown;
   tech_stack: unknown;
   reviews: Array<Binding & { required: string[] | null; recorded: string[]; result?: unknown }>;

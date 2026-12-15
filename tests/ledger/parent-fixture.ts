@@ -77,12 +77,11 @@ export function parentFixture() {
     return { name, dir, bare, base, git, commit, branchHead };
   }
   type Repo = ReturnType<typeof repo>;
-  function completeEvidence(session: string, id: string, r: Repo, branch: string) {
-    s.privateFile(
-      `.workbench/specs/${id}/scope.md`,
-      "Exercise the parent readiness contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
-    );
-    ledger(session, "freeze", id, "--lock-tests", "contract.ts");
+  function freeze(session: string, id: string, scope = "Exercise the parent readiness contract.") {
+    s.privateFile(`.workbench/specs/${id}/scope.md`, scope + "\n\n## Assumptions & Missing Inputs\n- NONE\n");
+    return ledger(session, "freeze", id, "--lock-tests", "contract.ts").spec.freeze_seq as number;
+  }
+  function recordReviewAndVerify(session: string, id: string, r: Repo, branch: string) {
     const head = r.branchHead(branch);
     const report = s.privateFile(`.workbench/runs/${id}/quality.md`, "Reviewed the contract range.\n");
     ledger(
@@ -114,8 +113,26 @@ export function parentFixture() {
       ),
     ).toMatchObject({ ok: true, head, results: [{ exit_code: 0 }] });
   }
+  function completeEvidence(session: string, id: string, r: Repo, branch: string) {
+    freeze(session, id);
+    recordReviewAndVerify(session, id, r, branch);
+  }
   const status = (id: string) => ledger(parentSession, "status", "--task", id, "--json");
-  return { s, config, configure, invoke, call, ledger, open, reject, repo, completeEvidence, status };
+  return {
+    s,
+    config,
+    configure,
+    invoke,
+    call,
+    ledger,
+    open,
+    reject,
+    repo,
+    freeze,
+    recordReviewAndVerify,
+    completeEvidence,
+    status,
+  };
 }
 
 /** Each parent contract uses independent Git refs, session ownership and a SQLite ledger. */

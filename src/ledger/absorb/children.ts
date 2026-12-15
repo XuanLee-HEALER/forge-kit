@@ -13,6 +13,10 @@ export interface ChildSummary {
 
 type ChildTask = Pick<TaskRecord, "task_id" | "title" | "status" | "created_at">;
 type ChildReader = Pick<LedgerReader, "db" | "workbenchRoot" | "getTaskRepos">;
+type ChildScope = {
+  repos: string[];
+  normalizeRepo: (repo: string) => string;
+};
 
 /** Return the latest opening or reopening session. Resuming a handoff preserves this anchor. */
 export function parentSession(ledger: LedgerReader, taskId: string): string | null {
@@ -57,8 +61,12 @@ export function hasChildDisposition(ledger: LedgerReader, parentId: string, chil
   );
 }
 
-/** Read direct child metadata and dispositions in creation order using the caller's ledger snapshot. */
-export function summarizeChildren(ledger: ChildReader, parent: string) {
+/** Read direct child dispositions in creation order, with an optional caller-provided repository scope. */
+export function summarizeChildren(
+  ledger: ChildReader,
+  parent: string,
+  readScope?: (task: ChildTask, close: EventRecord | null) => ChildScope | undefined,
+) {
   const schema = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
   if (!schema || schema.user_version < 7) return [];
   const tasks = ledger.db
@@ -73,8 +81,6 @@ export function summarizeChildren(ledger: ChildReader, parent: string) {
       "SELECT event_type,payload_json FROM events WHERE task_id=? AND event_type IN ('CHILD_ABSORBED','CHILD_DISCARDED') ORDER BY seq",
     )
     .all(parent);
-  const canonicalRepos = (repos: string[]) =>
-    [...new Set(repos.map((repo) => canonicalRepoPath(ledger.workbenchRoot, repo)))].sort();
   for (const event of events) {
     const payload: Disposition = JSON.parse(event.payload_json);
     const rows = dispositions.get(payload.child_id) ?? [];
@@ -91,10 +97,9 @@ export function summarizeChildren(ledger: ChildReader, parent: string) {
     };
     if (task.status === "CANCELLED") return { task, summary, pendingClose: false };
     const close = task.status === "CLOSED" ? childClosure(ledger, task.task_id) : null;
-    const payload: { closed_repos?: TaskRepoRecord[] } = close ? JSON.parse(close.payload_json) : {};
-    const repos = canonicalRepos(
-      (payload.closed_repos ?? ledger.getTaskRepos(task.task_id)).map((r) => r.repo),
-    );
+    const scope = readScope?.(task, close) ?? canonicalChildScope(ledger, task, close);
+    const canonicalRepos = (repos: string[]) => [...new Set(repos.map(scope.normalizeRepo))].sort();
+    const repos = canonicalRepos(scope.repos);
     const current =
       dispositions
         .get(task.task_id)
@@ -106,6 +111,15 @@ export function summarizeChildren(ledger: ChildReader, parent: string) {
     const pendingClose = task.status === "CLOSED" && !repos.length && !current.some((d) => d.discarded);
     return { task, summary, pendingClose };
   });
+}
+
+/** Preserve the canonical scope used by ledger lifecycle and delivery rules. */
+function canonicalChildScope(ledger: ChildReader, task: ChildTask, close: EventRecord | null): ChildScope {
+  const payload: { closed_repos?: TaskRepoRecord[] } = close ? JSON.parse(close.payload_json) : {};
+  return {
+    repos: (payload.closed_repos ?? ledger.getTaskRepos(task.task_id)).map((r) => r.repo),
+    normalizeRepo: (repo) => canonicalRepoPath(ledger.workbenchRoot, repo),
+  };
 }
 
 /** Summarize the direct children and canonical repository scopes of their recorded dispositions. */

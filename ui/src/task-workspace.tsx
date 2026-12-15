@@ -2,9 +2,9 @@ import { ArrowLeft } from "lucide-preact";
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { instanceHref, taskApi, taskHref, useResource } from "./client";
-import { BindingLine, ResourceView, stageNames, State } from "./components";
-import type { Overview, StageId, TaskDetail, TaskIdentity, Topic } from "./contracts";
-import { gateEvidence, HistoryHint } from "./modules/evidence-history";
+import { BindingLine, GateStatus, ResourceView, stageNames, State } from "./components";
+import type { Closure, Overview, StageId, TaskDetail, TaskIdentity, Topic } from "./contracts";
+import { ClosureNote, gateEvidence, HistoryHint } from "./modules/evidence-history";
 import { sessionListTopics } from "./modules/sessions/list";
 import { ChildrenOverview } from "./modules/task-summary";
 import type { useLive } from "./realtime";
@@ -77,6 +77,7 @@ function TaskHeader({
   instanceId,
   taskId,
   detail,
+  closure,
   parentId,
   parent,
   title,
@@ -85,13 +86,19 @@ function TaskHeader({
   instanceId: string;
   taskId: string;
   detail?: TaskDetail;
+  closure?: Closure;
   parentId: string | null;
   parent?: TaskIdentity | null;
   title: string;
   openGate: (stage: StageId) => void;
 }) {
-  const attachments = detail?.readiness.attachments;
+  const attachments = detail?.readiness?.attachments;
   const bindings = attachments?.length ? attachments : detail?.task_repos;
+  const bindingLabel = closure
+    ? closure.status === "available"
+      ? "关账仓库版本"
+      : "历史仓库挂载"
+    : "当前仓库版本";
   return (
     <header class="task-heading">
       <TaskBreadcrumb {...{ instanceId, parentId, parent, current: title }} />
@@ -100,38 +107,43 @@ function TaskHeader({
           <code>{taskId}</code>
           {detail && <h1>{detail.task.title}</h1>}
         </div>
-        {detail && <State state={detail.readiness.state} />}
+        {detail?.readiness ? <State state={detail.readiness.state} /> : closure && <State state="CLOSED" />}
       </div>
+      {closure && <ClosureNote closure={closure} />}
       {bindings && (
-        <div class="task-attachments" role="region" aria-label="当前仓库版本" tabIndex={0}>
-          {bindings.length === 0 && <span class="muted">没有可核对的仓库挂载。</span>}
+        <div class="task-attachments" role="region" aria-label={bindingLabel} tabIndex={0}>
+          {bindings.length === 0 && (
+            <span class="muted">{closure ? "没有仓库挂载。" : "没有可核对的仓库挂载。"}</span>
+          )}
           {bindings.map((entry, index) => (
             <BindingLine
               key={index}
               repo={entry.repo}
               branch={entry.branch}
               sha={entry.head_sha}
-              freeze={"freeze_seq" in entry ? entry.freeze_seq : detail?.spec.freeze_seq}
+              freeze={"freeze_seq" in entry ? entry.freeze_seq : detail?.spec?.freeze_seq}
             />
           ))}
         </div>
       )}
-      <nav class="task-stage-links" aria-label="四阶段门禁进度">
-        {stages.map((id) => {
-          const stage = detail?.stages.find((entry) => entry.id === id);
-          const kind = gateEvidence(id);
-          return (
-            <button class="control task-stage" key={id} type="button" onClick={() => openGate(id)}>
-              <strong>{stageNames[id]}</strong>
-              <State state={stage?.state ?? "unknown"} />
-              {stage && <small class="muted">{stage.missing.length} 项缺口</small>}
-              {kind && detail?.evidence_summary && (
-                <HistoryHint kind={kind} history={detail.evidence_summary[kind]} />
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      {(!closure || closure.status === "available") && (
+        <nav class="task-stage-links" aria-label="四阶段门禁进度">
+          {stages.map((id) => {
+            const stage = detail?.stages.find((entry) => entry.id === id);
+            const kind = gateEvidence(id);
+            return (
+              <button class="control task-stage" key={id} type="button" onClick={() => openGate(id)}>
+                <strong>{stageNames[id]}</strong>
+                <GateStatus id={id} state={stage?.state ?? "unknown"} endpoint={closure?.endpoint} />
+                {stage && <small class="muted">{stage.missing.length} 项缺口</small>}
+                {kind && detail?.evidence_summary && (
+                  <HistoryHint kind={kind} history={detail.evidence_summary[kind]} />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
       {detail?.evidence_summary && (
         <div class="task-heading-evidence">
           <HistoryHint kind="overall" history={detail.evidence_summary.overall} />
@@ -302,6 +314,7 @@ export function TaskPage({
         instanceId={instanceId}
         taskId={taskId}
         detail={detail}
+        closure={detail ? detail.closure : snapshot?.closure}
         parentId={parentId}
         parent={parent}
         title={title}

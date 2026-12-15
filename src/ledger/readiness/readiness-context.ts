@@ -17,6 +17,8 @@ export interface ReadinessParams {
   postPush?: boolean;
   checkEndpoint?: boolean;
   requireDeploymentCi?: boolean;
+  /** Limit lock checks to the chosen attachment when capturing independent gate observations. */
+  specLockScope?: "attachment";
 }
 
 type Task = NonNullable<ReturnType<TaskReader["getTask"]>>;
@@ -74,7 +76,12 @@ export function readinessContext(ledger: TaskReader, params: ReadinessParams, ta
     }
     return policies.get(environment);
   }
-  const specState = getSpecState(ledger, params.task_id, { delivery: params, closing });
+  const specState = getSpecState(ledger, params.task_id, {
+    delivery: params,
+    closing,
+    lockAttachment:
+      params.specLockScope === "attachment" && attachments.length === 1 ? attachments[0] : undefined,
+  });
   const waiverBinding = attachments.length === 1 && {
     task_id: params.task_id,
     repo: params.repo,

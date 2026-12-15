@@ -83,6 +83,7 @@ export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, cl
   const required_evidence = checkRequiredEvidence(ctx, latestRequired, requirements);
   const endpoint: Gaps = { missing: [], hasExplicitFailure: false };
   checkEndpoint(ctx, summary.latestEndpointStatus, endpoint);
+  const baselineWaivers = waiverBinding ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? []) : [];
 
   const missing = [
     ...blockers.missing,
@@ -105,13 +106,12 @@ export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, cl
       hasExplicitFailure,
       recordedReviewRoles: review.roles,
       required_review_roles: review.requiredRoles,
-      baseline_waivers:
-        missing.length === 0 && waiverBinding
-          ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? [])
-          : [],
+      baseline_waivers: missing.length === 0 ? baselineWaivers : [],
       required_evidence,
     },
     context: ctx,
+    endpoint,
+    baselineWaivers,
     hasFullReceipt: summary.hasFullReceipt,
     specification,
     review,

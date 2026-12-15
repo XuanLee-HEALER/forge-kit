@@ -27,10 +27,11 @@ export const stateNames: Record<StageState, string> = {
   pass: "通过",
   fail: "失败",
   insufficient: "证据不足",
+  not_applicable: "不适用",
 };
 export const taskStatus = { OPEN: "进行中", HANDED_OFF: "已移交", CLOSED: "已关闭", CANCELLED: "已取消" };
 
-export function State({ state }: { state: string }) {
+export function State({ state, label }: { state: string; label?: string }) {
   const labels: Record<string, string> = {
     ...stateNames,
     ready: "就绪",
@@ -45,9 +46,24 @@ export function State({ state }: { state: string }) {
   return (
     <span class="state" data-state={state}>
       <i />
-      {labels[state] ?? state}
+      {label ?? labels[state] ?? state}
     </span>
   );
+}
+
+/** Label an exempt local delivery separately from other exemptions. */
+export function GateStatus({
+  id,
+  state,
+  endpoint,
+}: {
+  id: StageId;
+  state: string;
+  endpoint?: string | null;
+}) {
+  const label =
+    id === "ship" && state === "not_applicable" && endpoint === "local" ? "不适用（本地交付）" : undefined;
+  return <State state={state} label={label} />;
 }
 
 /** Format timestamps without replacing unknown values with the current time. */
@@ -150,6 +166,7 @@ export function StageRail({ stages }: { stages: Stage[] }) {
     pass: Check,
     fail: AlertCircle,
     insufficient: CircleHelp,
+    not_applicable: CircleHelp,
   };
   return (
     <ol class="steps stage-rail" aria-label="四阶段门禁进度">

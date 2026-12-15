@@ -52,7 +52,7 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
         ["verify", "pass"],
         ["ship", "insufficient"],
       ]);
-      expect(projection.readiness.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
+      expect(projection.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
       for (const mount of [fixture.app, fixture.api]) {
         const checkouts = cold.git.filter(
           (argv) =>
@@ -394,7 +394,7 @@ invalidation<Overview>(
 );
 
 const drift = (path: string) => (after: TaskDetail) => {
-  expect(after.spec.drifted_locked_tests).toContain(path);
+  expect(after.spec!.drifted_locked_tests).toContain(path);
   expect(after.stages[0].state).toBe("fail");
 };
 

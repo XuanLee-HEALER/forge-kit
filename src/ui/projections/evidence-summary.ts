@@ -6,6 +6,7 @@ import {
 } from "./evidence-history";
 import { redactUiText } from "../response-redaction";
 import type { taskGates } from "./task-gates";
+import type { GateOutcome } from "../../ledger/readiness/gate-snapshot";
 
 type Current = ReturnType<typeof taskGates>["evidenceChecks"][number];
 type GroupHistory = EvidenceHistories[EvidenceGroup];
@@ -104,4 +105,34 @@ export function evidenceSummary(root: string, current: Current[], history?: Evid
     fat: group("fat"),
     overall: summarize(root, current, history?.overall, "overall"),
   };
+}
+
+const archivedStates = {
+  pass: "passed",
+  fail: "failed",
+  unfrozen: "incomplete",
+  in_progress: "incomplete",
+  insufficient: "incomplete",
+  not_applicable: "not_applicable",
+} as const;
+
+/** Combine recorded receipt history with the gate result captured at closure, when available. */
+export function archivedEvidenceSummary(
+  outcomes: Partial<Record<EvidenceGroup, GateOutcome>> | null,
+  history?: EvidenceHistories,
+) {
+  function group(kind: EvidenceGroup) {
+    const fact = history?.[kind];
+    const outcome = outcomes?.[kind];
+    return {
+      state: outcome ? archivedStates[outcome.state] : ("archived" as const),
+      pass_count: fact?.count ?? 0,
+      latest_pass: fact?.pass ? publicFact(fact.pass) : null,
+      latest_failure: fact?.failure
+        ? { ...publicFact(fact.failure), summary: failureSummary(undefined, fact.failure.summary) }
+        : null,
+      reason: null,
+    };
+  }
+  return { review: group("review"), verify: group("verify"), fat: group("fat"), overall: group("overall") };
 }

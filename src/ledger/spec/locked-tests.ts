@@ -123,6 +123,8 @@ type Hashes = Record<string, string>;
 type ScanOptions = {
   /** Restrict capture to new mounts when extending an existing parent's locked globs. */
   newMounts?: ReadonlySet<string>;
+  /** Compare locks for one attached repository and branch while retaining the same lock rules. */
+  lockAttachment?: { repo: string; branch: string };
   frozen?: Hashes;
   frozenModes?: Hashes;
   frozenBlobs?: Hashes;
@@ -165,6 +167,12 @@ export function scanLockedTests(
   if (globs.length)
     for (const attachment of ledger.getTaskRepos(task)) {
       if (options.newMounts && !options.newMounts.has(attachment.repo)) continue;
+      if (
+        options.lockAttachment &&
+        (attachment.repo !== options.lockAttachment.repo ||
+          attachment.branch !== options.lockAttachment.branch)
+      )
+        continue;
       const prefix = attachment.repo + "/";
       const { dir, missingWorktree } = resolveTaskCheckout(ledger.workbenchRoot, attachment, true);
       const disk = new Set<string>();

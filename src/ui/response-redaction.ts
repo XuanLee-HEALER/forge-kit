@@ -191,14 +191,25 @@ export function redactUiText(text: string): string {
 }
 
 /** Redact strings, sensitive object members, and field names before JSON encoding. */
-export function redactUiValue(value: unknown): unknown {
-  if (typeof value === "string") return redactUiText(value);
-  if (Array.isArray(value)) return value.map(redactUiValue);
+export function redactUiValue(value: unknown, maskText?: (value: string) => string): unknown {
+  const text = (value: string) => redactUiText(maskText ? maskText(value) : value);
+  if (typeof value === "string") return text(value);
+  if (Array.isArray(value)) return value.map((item) => redactUiValue(item, maskText));
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, content]) => [
-      redactUiText(key),
-      sensitiveRuntimeKey(key) && content != null ? "***" : redactUiValue(content),
+      text(key),
+      sensitiveRuntimeKey(key) && content != null ? "***" : redactUiValue(content, maskText),
     ]),
   );
+}
+
+/** Remove absolute local paths from archived task text while keeping relative ledger bindings readable. */
+export function redactArchivedUiValue<T>(root: string, value: T): T {
+  return redactUiValue(value, (text) =>
+    (root.length > 1 ? text.replaceAll(root, "[workbench]") : text).replace(
+      /(^|[\s("'\x60=:,\[])(?:file:\/\/\/|\/(?![\/<>])|[A-Za-z]:[\\/])[^\s"'\x60<>),\]]+/g,
+      "$1[redacted path]",
+    ),
+  ) as T;
 }
