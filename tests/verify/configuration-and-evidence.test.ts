@@ -255,6 +255,7 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
       expect(resolveVerificationForRepo(defaults, repo)).toEqual({
         environment: "worktree",
         stages: [],
+        prepare: [],
         required_evidence: [],
       });
     const root = f.open(".", "root");
@@ -325,7 +326,7 @@ test("T01 rejects invalid repository overrides and retired implicit stages befor
     const cases = [
       { repos: { absent: { environment: "worktree" } }, diagnostic: /repos\.absent/ },
       { repos: { service: { unexpected: true } }, diagnostic: /repos\.service.*unexpected/ },
-      { repos: { service: {} }, diagnostic: /repos\.service.*environment or stages/ },
+      { repos: { service: {} }, diagnostic: /repos\.service(?=.*environment)(?=.*stages)(?=.*prepare)/ },
       { repos: { service: { stages: [] } }, diagnostic: /repos\.service\.stages/ },
       { repos: { service: { stages: "first" } }, diagnostic: /repos\.service\.stages/ },
       { repos: { service: { environment: "host" } }, diagnostic: /repos\.service\.environment/ },
@@ -544,7 +545,8 @@ test("T03/T05 observes real worktree dependencies and removes only verifier-owne
 }, 20_000);
 
 for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
-  test("T05 isolated verification rejects unsupported installation from " + lock, () => {
+  test("T05 isolated verification runs configured stages without choosing a package manager from " +
+    lock, () => {
     const f = verificationFixture();
     try {
       const repo = f.repo("service");
@@ -555,14 +557,22 @@ for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
       for (const bin of ["npm", "pnpm", "yarn"]) {
         writeFileSync(join(f.s.bin, bin), '#!/bin/sh\n: > "$PROBE_LOG"\nexit 97\n', { mode: 0o755 });
       }
-      failed(f.verify(task, "--isolated"), /dependency installation[\s\S]*worktree/i);
-      expect(f.events()).toEqual([]);
+      passed(f.verify(task, "--isolated"));
+      expect(f.events().map((row) => [row.environment, row.stage, row.dependency])).toEqual([
+        ["isolated", "first", null],
+        ["isolated", "second", null],
+      ]);
       expect(existsSync(f.s.probeLog)).toBe(false);
-      expect(f.evidence(task.id).filter((e: { status: string }) => e.status === "pass")).toEqual([]);
+      expect(f.evidence(task.id).at(-1)).toMatchObject({
+        kind: "verify",
+        status: "pass",
+        sha: task.head,
+        meta: { environment: "isolated" },
+      });
       mkdirSync(join(task.dir, "node_modules"));
       writeFileSync(join(task.dir, "node_modules/local.txt"), "prepared by operator");
       passed(f.verify(task));
-      expect(f.events()[0]).toMatchObject({
+      expect(f.events()[2]).toMatchObject({
         environment: "worktree",
         cwd: task.dir,
         dependency: "prepared by operator",
@@ -669,6 +679,21 @@ test("T07 worktree verification reruns after forced isolation fails and restores
     f.git(repo, "add", "--", "package-lock.json");
     f.git(repo, "commit", "-m", "pin non-Bun dependencies");
     const task = f.open("service", "recover-worktree", { review: true });
+    f.configure({
+      actions: {
+        ...f.actions,
+        inspectLocalDependency: {
+          purpose: "prepare",
+          argv: [
+            "bun",
+            "-e",
+            'if (!(await Bun.file("node_modules/local.txt").exists())) { console.error("local dependency is missing"); process.exit(19); }',
+          ],
+        },
+      },
+      stages: f.stages,
+      verification: { stages: ["first", "second"], prepare: ["inspectLocalDependency"] },
+    });
     mkdirSync(join(task.dir, "node_modules"));
     writeFileSync(join(task.dir, "node_modules/local.txt"), "prepared by operator");
     passed(f.verify(task));
@@ -681,7 +706,7 @@ test("T07 worktree verification reruns after forced isolation fails and restores
       meta: { environment: "worktree", freeze_seq: task.freeze },
     });
 
-    failed(f.verify(task, "--isolated"), /dependency installation[\s\S]*worktree/i);
+    failed(f.verify(task, "--isolated"), /local dependency is missing/i);
     const failure = f.evidence(task.id).at(-1);
     expect(failure).toMatchObject({
       kind: "verify",
@@ -692,7 +717,7 @@ test("T07 worktree verification reruns after forced isolation fails and restores
         environment: "isolated",
         freeze_seq: task.freeze,
         startup_failure: true,
-        failed_phase: "dependency installation",
+        failed_phase: "prepare inspectLocalDependency",
       },
     });
     expect(f.events().map((row) => [row.environment, row.stage])).toEqual([

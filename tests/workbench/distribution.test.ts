@@ -105,7 +105,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.11.7.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.12.0.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -224,7 +224,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.11.7");
+    expect(manifest.version).toBe("0.12.0");
     expect(manifest.files).toContain("dist/docs");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
@@ -257,6 +257,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     expect(bundle.match(/\/\*! sh-syntax license\n([\s\S]*?)\n\*\//)?.[1]).toBe(`${license}\n${notices}`);
     const out = Bun.spawnSync([process.execPath, bundlePath, "--help"], { cwd: temp });
     expect(out.exitCode, out.stderr.toString()).toBe(0);
+    checkStandaloneVerification(bundlePath, bundle);
     for (const path of ["core/AGENTS.md", "core/.agents/skills/ship/SKILL.md", "templates/workbench.yaml"]) {
       const source = readFileSync(join(kit, path), "utf8");
       expect(source).not.toMatch(/atomic_pr_hosts|forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/);
@@ -290,6 +291,27 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     s.cleanup();
   }
 }, 45_000);
+
+/** P01 exercises the installed wrapper with only the managed CLI bundle available. */
+function checkStandaloneVerification(bundlePath: string, bundle: string) {
+  const imports = new Bun.Transpiler({ loader: "js" }).scanImports(bundle).map(({ path }) => path);
+  expect(imports.filter((path) => /preact|mdast|micromark|tailwind|daisyui/.test(path))).toEqual([]);
+  expect(bundle).not.toContain("Forge UI listening on");
+  expect(bundle).not.toContain("forge-kit 设计与架构档案");
+  const s = sandbox(bundlePath);
+  try {
+    s.fresh();
+    const release = join(s.root, "release");
+    expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.0");
+    expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
+    rmSync(release, { recursive: true });
+    expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");
+    expect(s.ok([s.forge, "instance", "contract", "verification"])).toContain("prepare");
+  } finally {
+    s.cleanup();
+  }
+}
 
 test("D1 effective review skill and read-only roles can load the installed rubrics", () => {
   const s = sandbox();

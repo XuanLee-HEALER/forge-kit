@@ -103,7 +103,9 @@ test(
         const result = f.call("ledger", "readiness", id, "--repo", repo.name, "--json");
         expect(result.code, result.out + result.err).toBe(1);
         expect(result.err).toBe("");
-        return JSON.parse(result.out);
+        const { verification_hints, ...gate } = JSON.parse(result.out);
+        expect(verification_hints).toEqual([expect.objectContaining({ repo: repo.name })]);
+        return gate;
       }
       expect(readiness()).toEqual({
         ...envelope,

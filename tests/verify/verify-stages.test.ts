@@ -199,7 +199,7 @@ test("configured stages execute in declaration order against one isolated revisi
   });
 }, 30_000);
 
-test("the isolated Bun installer fills a cold cache online and reuses it on explicit offline runs", async () => {
+test("a declared Bun prepare action fills a cold cache online and supports targeted and full offline runs", async () => {
   const pkg = join(f.root, "fixture-package");
   const cache = join(f.root, "dependency-cache");
   mkdirSync(pkg);
@@ -251,6 +251,16 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
         `test("isolated dependency", () => { appendFileSync(${JSON.stringify(trace)}, "run\\n"); expect(value).toBe(17); expect(process.env.SYNTHETIC_OPERATOR_TOKEN).toBeUndefined(); expect(process.env.BUN_INSTALL_CACHE_DIR).toBeUndefined(); });`,
       ].join("\n"),
     );
+    writeFileSync(
+      join(f.repo, "cache-install.ts"),
+      `const args = [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--backend=copyfile", "--cache-dir", process.argv[2]];
+       if (process.env.FORGE_VERIFY_OFFLINE === "1") args.push("--offline");
+       const child = Bun.spawnSync(args, {stdout: "inherit", stderr: "inherit"});
+       if (child.exitCode !== 0) {
+         console.error("Cannot install fixture dependencies");
+         process.exit(child.exitCode);
+       }`,
+    );
     const install = Bun.spawn([process.execPath, "install", "--cache-dir", cache, "--ignore-scripts"], {
       cwd: f.repo,
       stdout: "ignore",
@@ -258,7 +268,16 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
     });
     const [code, text] = await Promise.all([install.exited, new Response(install.stderr).text()]);
     expect(code, text).toBe(0);
-    f.git("add", "--", ".gitignore", "package.json", "bunfig.toml", "cached.test.ts", "bun.lock");
+    f.git(
+      "add",
+      "--",
+      ".gitignore",
+      "package.json",
+      "bunfig.toml",
+      "cached.test.ts",
+      "bun.lock",
+      "cache-install.ts",
+    );
     f.git("commit", "-m", "offline fixture");
     const docs = join(f.root, ".workbench/specs/task");
     mkdirSync(docs, { recursive: true });
@@ -267,44 +286,61 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
       "Exercise preloaded packages.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
     f.ledger.freezeSpec({ task_id: "task" });
+    const configFile = join(configureInstance(), "workbench.yaml");
+    const config = parse(readFileSync(configFile, "utf8"));
+    const selectCache = (installedCache: string) => {
+      config.extensions = {
+        actions: {
+          install: {
+            purpose: "prepare",
+            argv: [process.execPath, "./cache-install.ts", installedCache],
+            inputs: ["package.json", "bun.lock", "bunfig.toml"],
+          },
+          suite: { purpose: "verify", argv: ["bun", "test", "./cached.test.ts"] },
+        },
+        stages: { suite: { action: "suite" } },
+        verification: { prepare: ["install"], stages: ["suite"] },
+      };
+      writeFileSync(configFile, stringify(config));
+    };
     const args = ["--isolated", "--kind", "test", "--", "bun", "test"];
     const freshCache = join(f.root, "cold-cache");
+    selectCache(freshCache);
     const before = fetches;
-    const online = await f.cliAsync("verify", args, {
-      BUN_INSTALL_CACHE_DIR: freshCache,
-      SYNTHETIC_OPERATOR_TOKEN: "fixture",
-    });
+    const operator = { BUN_INSTALL_CACHE_DIR: cache, SYNTHETIC_OPERATOR_TOKEN: "fixture" };
+    const online = await f.cliAsync("verify", args, operator);
     expect(online.exitCode, online.stderr + online.stdout).toBe(0);
     expect(readFileSync(trace, "utf8")).toBe("run\n");
     expect(fetches).toBeGreaterThan(before);
     const after = fetches;
-    const empty = await f.cliAsync("verify", ["--offline", ...args], {
-      BUN_INSTALL_CACHE_DIR: join(f.root, "empty-cache"),
-    });
+    selectCache(join(f.root, "empty-cache"));
+    const empty = await f.cliAsync("verify", ["--offline", ...args], operator);
     expect(empty.exitCode).not.toBe(0);
-    expect(empty.stderr).toContain("Cannot install locked verification dependencies");
+    expect(empty.stderr).toContain("Cannot install fixture dependencies");
     expect(readFileSync(trace, "utf8")).toBe("run\n");
     expect(f.evidence().at(-1)).toMatchObject({
       kind: "test",
       status: "fail",
-      meta: { stage: "dependency installation" },
+      meta: { stage: "prepare install" },
     });
     expect(fetches).toBe(after);
     server.stop(true);
-    const offline = f.cli("verify", ["--offline", ...args], { BUN_INSTALL_CACHE_DIR: freshCache });
+
+    selectCache(freshCache);
+    const offline = f.cli("verify", ["--offline", ...args], operator);
     expect(offline.exitCode, offline.stderr.toString() + offline.stdout.toString()).toBe(0);
     expect(readFileSync(trace, "utf8")).toBe("run\nrun\n");
 
-    const configFile = join(configureInstance(), "workbench.yaml");
-    const config = parse(readFileSync(configFile, "utf8"));
-    config.extensions = {
-      actions: { suite: { purpose: "verify", argv: ["bun", "test", "./cached.test.ts"] } },
-      stages: { suite: { action: "suite" } },
-      verification: { stages: ["suite"] },
-    };
-    writeFileSync(configFile, stringify(config));
+    // The cache is outside the checkout. The caller supplies its generation as a fixture
+    // whenever it changes so the complete verification must recheck the declared recipe.
+    const generation = join(f.root, "cache-generation");
+    writeFileSync(generation, "warm");
     const verifyOffline = () =>
-      f.cli("verify", ["--isolated", "--offline"], { BUN_INSTALL_CACHE_DIR: freshCache });
+      f.cli(
+        "verify",
+        ["--isolated", "--offline", "--fixture-env", "FORGE_FIXTURE_CACHE_GENERATION=" + generation],
+        operator,
+      );
     const complete = verifyOffline();
     expect(complete.exitCode, complete.stderr.toString() + complete.stdout.toString()).toBe(0);
     expect(readFileSync(trace, "utf8")).toBe("run\nrun\nrun\n");
@@ -317,9 +353,10 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
 
     renameSync(freshCache, freshCache + ".saved");
     mkdirSync(freshCache);
+    writeFileSync(generation, "cleared");
     const cleared = verifyOffline();
     expect(cleared.exitCode).not.toBe(0);
-    expect(cleared.stderr.toString()).toContain("Cannot install locked verification dependencies");
+    expect(cleared.stderr.toString()).toContain("Cannot install fixture dependencies");
     expect(readFileSync(trace, "utf8")).toBe("run\nrun\nrun\n");
     expect(f.evidence().slice(-2)).toEqual([
       receipt,
@@ -327,7 +364,7 @@ test("the isolated Bun installer fills a cold cache online and reuses it on expl
         kind: "verify",
         status: "fail",
         meta: expect.objectContaining({
-          failed_phase: "dependency installation",
+          failed_phase: "prepare install",
           policy_sha256: receipt.meta.policy_sha256,
         }),
       }),

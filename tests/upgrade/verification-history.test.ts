@@ -6,7 +6,7 @@ import { historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 
 for (const explicit of [true, false]) {
-  test("T08 upgrade preserves v0.6.3 verification history and recovers " +
+  test("T08/E03 upgrade preserves v0.6.3 verification history and recovers " +
     (explicit ? "explicit" : "implicit") +
     " verification", () => {
     const s = sandbox();
@@ -131,12 +131,23 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.11.7");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.0");
       expect(readFileSync(configPath)).toEqual(configured);
       expect(readFileSync(scopePath)).toEqual(scope);
       expect(status()).toMatchObject({ repos: bindings, spec: frozenSpec });
-      expect(receipts()).toContainEqual(old);
+      expect(receipts()).toEqual([old]);
       verifyChain();
+      const readiness = tool("ledger", "readiness", "upgrade", "--repo", "service", "--json");
+      expect(readiness.code).toBe(1);
+      expect(JSON.parse(readiness.out)).toMatchObject({
+        ready: false,
+        missing: expect.arrayContaining([
+          expect.stringContaining("forge verify --task upgrade --repo service"),
+        ]),
+        verification_hints: [
+          expect.objectContaining({ repo: "service", prepare_configured: false, prepare_actions: [] }),
+        ],
+      });
       const rejected = close();
       expect(rejected.code).not.toBe(0);
       expect(rejected.err + rejected.out).toContain("forge verify --task upgrade --repo service");
