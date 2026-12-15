@@ -13,7 +13,7 @@ import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evide
 import { evidenceSummary } from "./evidence-summary";
 import { notFound } from "../http/http-error";
 import type { InstanceSummary } from "../instances";
-import { redactArchivedUiValue } from "../response-redaction";
+import { redactClosedTask } from "./archive-redaction";
 import { type Attention, attentionRows } from "./task-attention";
 import { childCounts, taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
@@ -131,14 +131,18 @@ export function overview(ledger: Ledger, instance: InstanceSummary) {
         history,
       );
       archived_tasks.push(
-        redactArchivedUiValue(ledger.workbenchRoot, {
-          ...fields,
-          closure,
-          readiness,
-          stages,
-          evidence_summary,
-          ...(readiness && { gap_count: readiness.missing.length }),
-        }),
+        redactClosedTask(
+          ledger.workbenchRoot,
+          {
+            ...fields,
+            closure,
+            readiness,
+            stages,
+            evidence_summary,
+            ...(readiness && { gap_count: readiness.missing.length }),
+          },
+          "overview",
+        ),
       );
       continue;
     }
@@ -314,19 +318,23 @@ function archivedTask(ledger: Ledger, row: TaskRecord) {
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
   const { reviewBindings, ...gates } = closedTaskDetail(ledger, row, close, history);
   const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
-  return redactArchivedUiValue(ledger.workbenchRoot, {
-    task: taskFields(row),
-    ...taskFamily(ledger, row),
-    ...gates,
-    reviews: archivedReviews(ledger.workbenchRoot, reviewBindings, reviewEvents),
-    verification,
-    approvals: [
-      ...attentionRows(ledger, taskId),
-      ...driftAttention(row, gates.spec?.freeze_seq ?? null, gates.spec?.drift_detected ?? false),
-    ],
-    delivery,
-    milestones,
-  });
+  return redactClosedTask(
+    ledger.workbenchRoot,
+    {
+      task: taskFields(row),
+      ...taskFamily(ledger, row),
+      ...gates,
+      reviews: archivedReviews(ledger.workbenchRoot, reviewBindings, reviewEvents),
+      verification,
+      approvals: [
+        ...attentionRows(ledger, taskId),
+        ...driftAttention(row, gates.spec?.freeze_seq ?? null, gates.spec?.drift_detected ?? false),
+      ],
+      delivery,
+      milestones,
+    },
+    "detail",
+  );
 }
 
 /** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */

@@ -218,54 +218,95 @@ function redactText(text: string, maskText?: TextMask): string {
 
 /** Redact strings, sensitive object members, and field names before JSON encoding. */
 export function redactUiValue(value: unknown, maskText?: TextMask): unknown {
-  const text = (value: string) => redactText(value, maskText);
-  if (typeof value === "string") return text(value);
-  if (Array.isArray(value)) return value.map((item) => redactUiValue(item, maskText));
+  return redactValue(value, maskText);
+}
+
+export type ArchiveIdentifiers =
+  | "identifier"
+  | "identifier_keys"
+  | [ArchiveIdentifiers]
+  | { readonly [key: string]: ArchiveIdentifiers };
+
+/** Reserve identifier masking for declared strings or map keys at their projected locations. */
+function redactValue(
+  value: unknown,
+  maskText?: TextMask,
+  maskIdentifier?: TextMask,
+  identifiers?: ArchiveIdentifiers,
+): unknown {
+  if (typeof value === "string")
+    return identifiers === "identifier" && maskIdentifier
+      ? maskIdentifier(redactUiText(value))
+      : redactText(value, maskText);
+  if (Array.isArray(value))
+    return value.map((item) =>
+      redactValue(item, maskText, maskIdentifier, Array.isArray(identifiers) ? identifiers[0] : undefined),
+    );
   if (value === null || typeof value !== "object") return value;
+  const fields = typeof identifiers === "object" && !Array.isArray(identifiers) ? identifiers : undefined;
   return Object.fromEntries(
     Object.entries(value).map(([key, content]) => [
-      text(key),
-      sensitiveRuntimeKey(key) && content != null ? "***" : redactUiValue(content, maskText),
+      identifiers === "identifier_keys" && maskIdentifier
+        ? maskIdentifier(redactUiText(key))
+        : redactText(key, maskText),
+      sensitiveRuntimeKey(key) && content != null
+        ? "***"
+        : redactValue(
+            content,
+            maskText,
+            maskIdentifier,
+            fields && Object.hasOwn(fields, key) ? fields[key] : undefined,
+          ),
     ]),
   );
 }
 
-const explicitPathStart = String.raw`file:\/\/\/|[A-Za-z]:[\\/]`;
+const explicitPathStart = String.raw`file:\/\/\/|[A-Za-z]:[\\/]|\\\\`;
+const doubleSlashStart = String.raw`\/\/(?![\/\s])`;
 const posixPathStart = String.raw`\/(?![\/<>\s])`;
-const absolutePathStart = String.raw`(?:${explicitPathStart}|${posixPathStart})`;
-const localRoot = String.raw`(?:Users|home|root|tmp|private|var|opt|Volumes|mnt|srv|etc|usr|Applications|System|Library|run|proc|sys|dev|media|nix)(?=\/|\s|$)`;
-const knownLocalPath = new RegExp(String.raw`^\/${localRoot}`);
-// Explicit filesystem prefixes can touch Chinese prose. Other POSIX paths
-// require a word boundary so slashes within Unicode labels remain readable.
-const barePathStart = String.raw`(?<![\w.\/\\%~+<-])(?:${explicitPathStart}|\/(?=${localRoot}))|(?<![\p{L}\p{M}\p{N}\p{Pc}.\/\\%~+<-])${posixPathStart}`;
+const absolutePathStart = String.raw`(?:${explicitPathStart}|${doubleSlashStart}|${posixPathStart})`;
+const barePathStart = String.raw`(?<![\w.\/\\%~+<-])(?:${explicitPathStart})|(?<![\w.\/\\%~+<:-])${doubleSlashStart}|(?<![\p{L}\p{M}\p{N}\p{Pc}.\/\\%~+<-])${posixPathStart}`;
+// A slash next to prose needs a second component before it can be distinguished
+// from a slash used to join words.
+const adjacentPathStart = String.raw`(?<=[\p{Script=Han}\p{M}])\/(?=[^\/\r\n"'\x60<>()[\]{},;!?，。；！？：、（）【】“”‘’「」『』]+(?<![ \t])${posixPathStart})`;
 const unquotedPathPart = String.raw`[^\r\n"'\x60<>()[\]{},;!?，。；！？：、（）【】“”‘’「」『』]|\([^\r\n()]*\)`;
 const httpMethod = String.raw`\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)[ \t]+`;
 const httpRoute = String.raw`\/(?:[A-Za-z0-9][\w.~\-]*(?:\/[A-Za-z0-9][\w.~\-]*)*\/?)?`;
 const httpStatus = String.raw`[ \t]+(?:(?:返回(?:状态码)?|returned|status(?:[ \t]+code)?|HTTP(?:\/\d(?:\.\d)?)?)[：:]?[ \t]*)?[1-5]\d{2}\b`;
 // Quoted paths can include punctuation. In unquoted prose, include spaces up
 // to the next delimiter. A request method and status delimit an HTTP route.
-const archivedAbsolutePath = new RegExp(
-  String.raw`(["'\x60])(${absolutePathStart}[^\r\n]*?)\1|([“‘「『])(${absolutePathStart}[^\r\n”’」』]*)[”’」』]|(${httpMethod})(${httpRoute})(?=${httpStatus})|(?:${barePathStart})(?:${unquotedPathPart})+`,
+const archivedPath = new RegExp(
+  String.raw`(["'\x60])(${absolutePathStart}[^\r\n]*?)\1|([“‘「『])(${absolutePathStart}[^\r\n”’」』]*)[”’」』]|(${httpMethod})(${httpRoute})(?=${httpStatus})|(?:${barePathStart}|${adjacentPathStart})(?:${unquotedPathPart})+`,
   "gu",
 );
+const absoluteIdentifier = new RegExp(String.raw`^(?:${absolutePathStart})`, "u");
 
 /** Mask archived paths after credential redaction has consumed complete values. */
-export function redactArchivedUiValue<T>(root: string, value: T): T {
-  return redactUiValue(value, (text) => {
-    const masked = text.replace(
-      archivedAbsolutePath,
-      (match, quote, quotedPath, cjkQuote, cjkPath, method, route) => {
+export function redactArchivedUiValue<T>(root: string, value: T, identifiers?: ArchiveIdentifiers): T {
+  const maskRoot = (text: string) => (root.length > 1 ? text.replaceAll(root, "[workbench]") : text);
+  const workbenchPath = (path: string) => {
+    const local = path.replace(/^file:\/\//, "").trimEnd();
+    return root.length > 1 && (local === root || local.startsWith(root + "/"));
+  };
+  const maskText: TextMask = (text) =>
+    maskRoot(
+      text.replace(archivedPath, (match, quote, quotedPath, cjkQuote, cjkPath, method, route) => {
         const path = quotedPath ?? cjkPath ?? route ?? match;
-        const localPath = path.replace(/^file:\/\//, "").trimEnd();
-        const workbench = root.length > 1 && (localPath === root || localPath.startsWith(root + "/"));
+        const workbench = workbenchPath(path);
         const replacement = workbench ? "[workbench]" : "[redacted path]";
-        if (method) return workbench || knownLocalPath.test(route) ? method + replacement : match;
+        // A multi-segment route can also be a private path. Keep the method and status.
+        if (method)
+          return workbench || route.replace(/\/$/, "").includes("/", 1) ? method + replacement : match;
         const opening = quote ?? cjkQuote;
         return opening
           ? opening + replacement + match.at(-1)
           : replacement + (path.match(/\s+$/u)?.[0] ?? "");
-      },
+      }),
     );
-    return root.length > 1 ? masked.replaceAll(root, "[workbench]") : masked;
-  }) as T;
+  const maskIdentifier: TextMask = (text) => {
+    const path = text.trim();
+    if (!absoluteIdentifier.test(path)) return maskRoot(text);
+    return workbenchPath(path) ? "[workbench]" : "[redacted path]";
+  };
+  return redactValue(value, maskText, maskIdentifier, identifiers) as T;
 }

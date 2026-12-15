@@ -18,6 +18,8 @@ const reason = [
   ...diagnostics,
   "诊断文件：/Users/FixtureOperator/ExternalPrivate/run.log，继续说明",
   "记录在/Users/FixtureOperator/AdjacentPrivate/detail.log；另行跟进",
+  "日志位于/data/FixtureMount/ArchiveProbe/adjacent-report.trace；交给值班同事",
+  "报告位于/diagnostic-store/MountPrivate/ArchivePrivate/custom-report.trace，稍后复核",
   "检出位置：/Users/FixtureOperator/Private Folder/Current App，等待交接",
   "原始文件：“/Users/FixtureOperator/Quoted Folder/Report Draft.log”，查阅完成",
   "cmd --password /one,synthetic-credential",
@@ -28,6 +30,12 @@ const privateParts = [
   "run.log",
   "AdjacentPrivate",
   "detail.log",
+  "/data/FixtureMount",
+  "ArchiveProbe",
+  "adjacent-report.trace",
+  "/diagnostic-store/MountPrivate",
+  "ArchivePrivate",
+  "custom-report.trace",
   "Private Folder",
   "Current App",
   "Quoted Folder",
@@ -47,6 +55,10 @@ function expectReadableReason(text: string) {
     ...diagnostics,
     "继续说明",
     "另行跟进",
+    "日志位于",
+    "交给值班同事",
+    "报告位于",
+    "稍后复核",
     "等待交接",
     "查阅完成",
     "cmd --password",
@@ -203,23 +215,28 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
   }
 }, 45_000);
 
-test("archived HTTP views retain distinct Unicode branch histories and locked files", async () => {
+test.each(["", "dev/", "home/"])("archived Unicode branches and locks (%s)", async (prefix) => {
   const f = httpFixture();
   try {
     const w = projectionFixture(f, instance);
     const id = "localized-bindings";
-    const paths = ["业务/登录.test.ts", "业务/结算.test.ts"];
+    const originalPaths = ["业务/登录.test.ts", "业务/结算.test.ts"];
+    const paths = prefix
+      ? [...originalPaths, `业务/${prefix}登录.test.ts`, `业务/${prefix}结算.test.ts`]
+      : originalPaths;
     for (const path of paths) writeFixtureFile(join(w.app.dir, path), `Fixture lock ${path}\n`);
     w.git(w.app.dir, "add", "--", ...paths);
     w.git(w.app.dir, "commit", "-m", "Localized locked tests");
-    w.git(w.app.dir, "switch", "-c", "功能/登录");
-    const login = { ...w.app, branch: "功能/登录", head: w.git(w.app.dir, "rev-parse", "HEAD") };
+    const loginBranch = prefix ? `功能/${prefix}login` : "功能/登录";
+    const settlementBranch = prefix ? `功能/${prefix}settlement` : "功能/结算";
+    w.git(w.app.dir, "switch", "-c", loginBranch);
+    const login = { ...w.app, branch: loginBranch, head: w.git(w.app.dir, "rev-parse", "HEAD") };
     const checkout = join(w.workspace.path, "checkout-settlement");
-    w.git(login.dir, "worktree", "add", "-b", "功能/结算", checkout);
+    w.git(login.dir, "worktree", "add", "-b", settlementBranch, checkout);
     w.git(checkout, "commit", "--allow-empty", "-m", "Separate settlement head");
     const settlement = {
       ...login,
-      branch: "功能/结算",
+      branch: settlementBranch,
       dir: checkout,
       head: w.git(checkout, "rev-parse", "HEAD"),
     };
@@ -233,11 +250,15 @@ test("archived HTTP views retain distinct Unicode branch histories and locked fi
     f.registry();
 
     const server = f.start();
-    const detail = await f.json<ClosedDetail>(server, taskPath(instance, id));
+    const path = taskPath(instance, id);
+    const detail = await f.json<ClosedDetail>(server, path);
     expect(detail.closure.status).toBe("available");
     const locks = detail.spec!.locked_test_files;
     expect(Object.keys(locks).sort()).toEqual(paths.map((path) => `app/${path}`).sort());
     expect(locks["app/业务/登录.test.ts"]).not.toEqual(locks["app/业务/结算.test.ts"]);
+    if (prefix) {
+      expect(locks[`app/业务/${prefix}登录.test.ts`]).not.toEqual(locks[`app/业务/${prefix}结算.test.ts`]);
+    }
     const expectedBindings = [login, settlement].map(({ repo, branch, head }) => ({
       repo,
       branch,
@@ -246,6 +267,23 @@ test("archived HTTP views retain distinct Unicode branch histories and locked fi
     expect(detail.task_repos.map(({ repo, branch, head_sha }) => ({ repo, branch, head_sha }))).toEqual(
       expectedBindings,
     );
+    const { events: closed } = await f.json<{ events: { payload: { gate_snapshot: GateSnapshot } }[] }>(
+      server,
+      path + "/events?type=TASK_CLOSED",
+    );
+    expect(closed).toHaveLength(1);
+    expect(
+      closed[0].payload.gate_snapshot.attachments.map(({ repo, branch, head_sha }) => ({
+        repo,
+        branch,
+        head_sha,
+      })),
+    ).toEqual(expectedBindings);
+    const { events: frozen } = await f.json<{
+      events: { payload: { locked_test_files: Record<string, unknown> } }[];
+    }>(server, path + "/events?type=SPEC_FROZEN");
+    expect(frozen).toHaveLength(1);
+    expect(frozen[0].payload.locked_test_files).toEqual(locks);
     expect(detail.attachment_evidence).toEqual([
       expect.objectContaining({
         repo: login.repo,
