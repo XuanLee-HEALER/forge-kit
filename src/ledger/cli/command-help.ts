@@ -184,6 +184,13 @@ Use forge verify for executable evidence and forge ledger review-record for inde
 Check all attached HEADs of an OPEN task, or limit the check to one attached repository.
 The JSON report includes bindings, required_evidence, applicable baseline waivers and missing items.
 Read-only verification_hints suggest an environment for unverified HEADs without changing readiness.
+Each hint lists repo, configured_environment, prepare_configured, ordered prepare_actions,
+touched_dependency_or_build_files (repository paths from baseline to HEAD), recommendation and reason.
+Use use_configured to keep the current environment. prefer_isolated suggests --isolated when build
+inputs changed and preparation is available. configure_prepare_or_confirm_worktree asks you to check
+missing preparation after such changes or on any isolated run with an empty list. Dependency-free
+projects may proceed. Check reason if the diff is unavailable. Matching full passes are omitted.
+An empty array means no suggestions, even if other gates are still open.
 An approved rw- accepts one blocked L3 review at the exact HEAD and freeze. Its role gains the reviewed range.
 When the review policy can be evaluated, each binding includes required_review_roles for its HEAD.
 Each listed role must cover the task baseline through that HEAD. An empty list uses the default

@@ -33,6 +33,8 @@ function registerVerifyCommand(program: Command) {
     The default worktree environment uses the clean task checkout and its existing dependencies.
     An isolated run executes the configured prepare list in order. An empty list starts verification
     directly, regardless of lockfiles. Each prepare action implements its tool's offline behavior.
+    A preparation failure, timeout, changed HEAD or tracked edit stops the run before stages.
+    Fix the action or its inputs and retry. A matching full receipt skips preparation and stages.
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
