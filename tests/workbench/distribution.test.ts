@@ -105,7 +105,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.12.0.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.12.1.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -224,7 +224,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.12.0");
+    expect(manifest.version).toBe("0.12.1");
     expect(manifest.files).toContain("dist/docs");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
@@ -303,7 +303,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.0");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.1");
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");

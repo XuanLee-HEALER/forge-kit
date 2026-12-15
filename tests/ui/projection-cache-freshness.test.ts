@@ -53,17 +53,22 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
         ["ship", "insufficient"],
       ]);
       expect(projection.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
-      for (const mount of [fixture.app, fixture.api]) {
-        const checkouts = cold.git.filter(
-          (argv) =>
-            argv[2] === mount.dir && argv.slice(-3).join(" ") === "rev-parse HEAD refs/heads/" + mount.branch,
-        );
-        expect(checkouts.length, mount.repo).toBeGreaterThanOrEqual(2);
+      if (status === "CLOSED") {
+        expect(cold.git).toHaveLength(0);
+      } else {
+        for (const mount of [fixture.app, fixture.api]) {
+          const checkouts = cold.git.filter(
+            (argv) =>
+              argv[2] === mount.dir &&
+              argv.slice(-3).join(" ") === "rev-parse HEAD refs/heads/" + mount.branch,
+          );
+          expect(checkouts.length, mount.repo).toBeGreaterThanOrEqual(2);
+        }
       }
       const replayCount = reads.sql.filter((sql) => sql.includes("'SPEC_FROZEN', 'SPEC_AMENDED'")).length;
       const docCount = reads.documentChecks.mock.calls.filter(([path]) => path.endsWith("/scope.md")).length;
-      expect(replayCount).toBe(1);
-      expect(docCount).toBe(1);
+      expect(replayCount).toBe(status === "CLOSED" ? 0 : 1);
+      expect(docCount).toBe(status === "CLOSED" ? 0 : 1);
 
       // The ISO timestamp has millisecond precision, so take observations in distinct clock ticks.
       if ("doctor" in cold.body) {

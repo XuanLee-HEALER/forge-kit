@@ -96,6 +96,8 @@
 .archive-history > summary { display: flex; align-items: center; gap: .28rem; color: var(--accent); }
 .archive-history[open] > summary > svg { rotate: 180deg; }
 .archive-history > .evidence-history { border-left: 1px solid var(--line-strong); padding: .28rem .35rem; }
+.archive-task-table [data-closure-status] { margin-top: .15rem; }
+.archive-task-table [data-closure-status] > .history-line:first-child { white-space: nowrap; }
 .task-stage > .evidence-history { flex: 1 0 100%; align-self: start; min-width: 0; }
 .task-heading-evidence { margin-top: .3rem; }
 .gate-task-history { background: var(--muted-paper); border-radius: 6px; padding: .42rem .65rem; }

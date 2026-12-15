@@ -252,10 +252,10 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
                   <td>
                     <State state={task.status} />
                     {task.readiness && <State state={task.readiness.state} />}
-                    {task.closure && <ClosureNote closure={task.closure} />}
                   </td>
                   <td>
                     {task.evidence_summary && <ArchiveEvidenceHistory summary={task.evidence_summary} />}
+                    {task.closure && <ClosureNote closure={task.closure} />}
                   </td>
                   <td>
                     <code>{task.endpoint}</code>

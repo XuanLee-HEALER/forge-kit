@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { renameSync, rmSync } from "node:fs";
 import { ProjectionCache } from "../../src/ui/projections/projection-cache";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
@@ -371,22 +371,36 @@ test("H05 public GET keeps the touched task warm and recomputes the least-recent
   const w = cacheFixture(f);
   const survivor = "lru-survivor";
   const evicted = "lru-evicted";
-  w.seed(survivor, "CLOSED");
-  w.seed(evicted);
+  w.seed(survivor);
+  w.ledger.openTask({ task_id: evicted, title: evicted, endpoint: "push", depth: "targeted" });
+  const mounts = [w.app, w.api].map((source) => {
+    const mount = { ...source, branch: evicted, dir: join(w.root, source.repo + "-" + evicted) };
+    w.git(source.dir, "worktree", "add", "-b", mount.branch, mount.dir, mount.head);
+    w.attach(evicted, mount);
+    return mount;
+  });
+  const freeze = w.freeze(evicted, ["*.test"]);
+  for (const mount of mounts) w.evidence(evicted, freeze, mount);
   for (let index = 2; index <= capacity; index++) openTask(w.ledger, "lru-filler-" + index);
   f.registry();
   const server = f.start();
   const probe = gitProbe();
   const read = (task: string) => sample<TaskDetail>(f, server, cacheDetail(task), probe);
   try {
-    expect((await read(survivor)).git.length).toBeGreaterThan(0);
+    const originalSurvivor = await read(survivor);
+    expect(originalSurvivor.git.length).toBeGreaterThan(0);
     const original = await read(evicted);
     expect(original.git.length).toBeGreaterThan(0);
+    for (const { body } of [originalSurvivor, original]) {
+      expect(body.task.status).toBe("OPEN");
+      expect(body.stages.map(({ state }) => state)).toEqual(["pass", "pass", "pass", "insufficient"]);
+    }
     for (let index = 2; index < capacity; index++) await read("lru-filler-" + index);
     expect((await read(survivor)).git).toHaveLength(0);
     await read("lru-filler-" + capacity);
     const kept = await read(survivor);
     expect(kept.git).toHaveLength(0);
+    expect(kept.body).toEqual(originalSurvivor.body);
     const next = await read(evicted);
     expect(next.git.length).toBeGreaterThan(0);
     expect(next.body).toEqual(original.body);
