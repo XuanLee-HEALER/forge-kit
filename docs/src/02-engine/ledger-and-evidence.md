@@ -194,6 +194,26 @@ flowchart TD
 若仅缺远端回执，重复执行本地测试不会补齐它。
 若只是运行目录已清理，先查正式事件。`prune --runs-only` 按保留期选择已关闭或取消的任务目录，独立于账本记录。
 
+### readiness 怎样建议验证环境
+
+`forge ledger readiness <task-id> --json` 在顶层返回只读数组 `verification_hints`。
+当前 HEAD 已有匹配的完整验证通过回执时，该 repo 静默，即使仍缺评审或交付证据。
+每项用 `repo` 标识目标，`configured_environment` 给出配置环境，`prepare_configured` 表示准备列表是否非空，
+`prepare_actions` 按执行顺序列出动作 ID。`touched_dependency_or_build_files` 列出
+`base_sha..HEAD` 中命中的路径，包括嵌套包的清单、锁文件、`Dockerfile*` 和 `scripts/build*` 等。
+
+| 规则 | 触发条件 | `recommendation` |
+| --- | --- | --- |
+| 1 | 其余情况，沿用配置 | `use_configured` |
+| 2 | `worktree` 命中依赖或构建文件，且已有准备动作 | `prefer_isolated` |
+| 3 | 准备列表为空，且环境为 `isolated` 或命中了上述文件 | `configure_prepare_or_confirm_worktree` |
+
+**规则 3 优先。** 例如隔离环境即使只改了文档，准备列表为空也会提示核对项目是否需要准备。
+diff 不可读时路径列表同样为空，`reason` 会提示人工检查。建议不改变 `ready` 或 `missing`。
+Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时验证由 `executor` 按指定步骤执行。
+
+`src/ledger/cli/cli-readiness.ts` 按回执筛选候选，`src/ledger/readiness/verification-hint.ts` 读取 diff 并生成建议。
+
 ## 代码路标
 
 - **表与连接。** `src/ledger/store.ts` 配置连接，`schema.ts` 管迁移和链校验，`types.ts` 定义摘要输入。

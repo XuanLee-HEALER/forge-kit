@@ -1,6 +1,6 @@
 # 关键设计取舍（ADR 汇总）
 
-本文以 v0.11.6 为基线，记录九项设计取舍。每节的图描绘机制，代码路标指向负责执行机制的源码或定义工作方式的指引。
+本文以 v0.12.0 为基线，记录九项设计取舍。每节的图描绘机制，代码路标指向负责执行机制的源码或定义工作方式的指引。
 
 ## ADR-01　以 SQLite 事务维护事件账本
 
@@ -135,7 +135,13 @@ flowchart TD
 
 **冲突背景。** 在日常开发目录运行容易复用依赖，也容易把本地残留当作候选版本的一部分。另一方面，全量串行执行耗时，全部并行又会让依赖真实文件事件或浏览器连接时序的用例争抢资源。
 
-**最终决策。** 常规 `worktree` 验证使用干净的任务 checkout。选用 `--isolated` 时，在临时目录按候选 SHA 重建 checkout 并使用独立 HOME，准备声明的输入后运行阶段。记录结果前再次核对 checkout 和受控输入。
+**最终决策。** v0.12.0 从 L2 移除硬编码的 `bun install`。同一工作台可能同时验证前端和 Go 服务，
+各项目由 L1 按 CI 和锁文件声明有序的 `prepare`。L2 在 `isolated` 中重建固定 SHA 的 checkout，
+隔离 `HOME` 并逐步执行这些动作。默认 `worktree` 在干净工作树中复用依赖，跳过准备。
+
+本地依赖可能掩盖锁文件变化。Root 读取 `readiness --json` 的 `verification_hints`，
+结合基线到 HEAD 的依赖与构建文件变更、项目缓存和夹具决定验证档位。
+`executor` 按指定命令完成耗时验证并返回回执。提示不改变交付门禁。
 
 目标 repo 验证的执行租约与根 repo 测试运行器分工不同。前者协调完整验证进程，后者把常规测试作业放入有界并行池，等池内作业全部结束，再逐个运行指定的时序敏感用例。
 
@@ -155,7 +161,9 @@ flowchart TD
 并行池等待所有作业结束，串行阶段的开始条件与任务完成顺序无关。
 调度器内部异常在池收尾后传播。普通用例失败由运行器累计报告。
 
-**代码路标。** `src/verify/isolation/verification-checkout.ts` 准备和复核 checkout，`src/verify/execution/verification-scheduling.ts` 管理验证租约，`scripts/test-suite-plan.ts` 分配测试作业，`scripts/test-suite-scheduling.ts` 实现两阶段屏障。
+**代码路标。** `src/ledger/readiness/verification-hint.ts` 从 diff 生成建议，
+`src/verify/execution/verification-prepare.ts` 预检并执行准备动作，
+`src/verify/isolation/verification-checkout.ts` 准备和复核 checkout，`src/verify/execution/verification-scheduling.ts` 管理验证租约，`scripts/test-suite-plan.ts` 分配测试作业，`scripts/test-suite-scheduling.ts` 实现两阶段屏障。
 
 ## ADR-07　两层父子任务与短分支，由父会话接收
 

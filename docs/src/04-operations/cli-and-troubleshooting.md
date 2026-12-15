@@ -54,7 +54,7 @@ flowchart TD
 未在内部处理的异常由进程入口写到 stderr，退出码置为 1。
 自动化应分别保存退出状态、stdout 和已脱敏的 stderr，按各命令支持的格式读取结果。
 
-## v0.11.6 的顶层命令地图
+## v0.12.0 的顶层命令地图
 
 根帮助末尾只列部分用法。下表列出全部 17 个顶层命令，具体参数以相应层级的 `--help` 为准。
 
@@ -81,7 +81,7 @@ flowchart TD
 `rt` 的只读保证取决于适配器、目标和实际凭据。先读 `forge rt list --json`，
 再结合目标端实际授予该账号的权限决定是否请求外部数据。
 
-## 七个排障剧本
+## 八个排障剧本
 
 以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记 repo 名。
 根 repo 已登记时 repo 名是 `.`。跨 repo 任务先看全局结果，再逐 repo 缩小范围。
@@ -97,6 +97,12 @@ forge ledger memory "$TASK" --json
 先读 `ready` 和 `missing`。存在缺口时 readiness 退出 1，stdout 仍可能有完整报告。
 核对 `bindings` 中的分支、HEAD 和所需评审角色，再看 `freeze_seq`、`required_evidence`
 和 `baseline_waivers`。子任务待处置也会阻断父任务，缩到单 repo 仍要处理这类缺口。
+
+`forge ledger readiness --help` 说明了 JSON 中的只读建议。按 `repo` 查 `verification_hints`，
+对照 `configured_environment`、`prepare_actions` 和 `touched_dependency_or_build_files`。
+`prefer_isolated` 提醒 Root 考虑本次加 `--isolated`，`use_configured` 建议沿用配置，
+`configure_prepare_or_confirm_worktree` 则先检查准备需求。已有匹配完整通过回执时该 repo 不再提示。
+[建议规则](../02-engine/ledger-and-evidence.md)与交付缺口分别计算。
 
 逐条回执的 `freshness` 在 memory 中。它用账本记录的 `head_sha` 判断版本绑定，
 而 readiness 会重新定位候选。分支刚前进时，两处的版本可能不同。
@@ -198,6 +204,23 @@ shasum -a 256 "$FIXTURE"
 复用校验通过的文件并补齐失效项。核对输出参数有没有传给隔离验证。
 若重建仍不匹配，保留失败版本和工具链信息，检查固定输入与构建环境。
 不要把本次生成值直接写回历史清单。
+
+### 8. 升级 v0.12.0 后 isolated 找不到依赖
+
+```sh
+forge verify --help
+forge instance show verification default --json
+forge instance contract verification --json
+forge doctor . --json
+```
+
+1. 从失败日志定位首个报错步骤。若验证阶段直接报模块缺失，检查全局 `prepare` 与 `repos.<repo>.prepare`。
+   v0.12.0 移除了隐式安装，空列表会直接运行阶段。同步保留私有配置，旧实例需核对原先依赖的安装步骤。
+2. 用 `$apply` 对照项目 CI 拟定准备命令。确认后在 `.workbench/workbench.yaml` 声明
+   [准备动作](../03-workbench/instance-and-sync.md)，列出锁文件等固定输入，把动作 ID 按顺序放入有效的 `prepare`。
+3. 若失败出现在 `prepare preflight` 或 `prepare <id>`，按动作 ID 核对候选 SHA 的文件、可执行位和工作目录。
+   `--offline` 传递 `FORGE_VERIFY_OFFLINE=1`，还要检查动作使用的离线选项和隔离环境可访问的缓存。
+4. Root 确认命令和夹具后，由 `executor` 重跑完整隔离验证，核对阶段顺序、退出状态与回执，再查 readiness。
 
 ## 代码路标
 

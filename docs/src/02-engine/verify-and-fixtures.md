@@ -1,11 +1,10 @@
 # 隔离验证、失败解析与历史夹具
 
 一次升级测试可能用到当前提交、旧版本归档、旧版 CLI 和本地的验证脚本。
-开发目录里恰好有这些文件时，命令返回 0 只说明本次调用成功。
-交付还需要回答运行的是哪个提交、读取了哪些固定输入、是否跑齐了声明的阶段。
-同一提交上的脚本变化、夹具替换和上一次验证中途退出，都会影响这个判断。
+交付时要把实际执行的提交、固定输入和阶段顺序对应起来。例如开发目录已有依赖，
+同一套测试在新建的 checkout 中却可能连入口都无法加载。
 
-本章以 v0.11.6 为基线。验证器把候选提交、执行条件、阶段结果和回执分别记录，
+本章以 v0.12.0 为基线。验证器把候选提交、执行条件、阶段结果和回执分别记录，
 历史夹具准备器则把旧版本的来源提交与产物字节固定下来。
 
 ## 先选定候选，再准备 checkout
@@ -18,7 +17,7 @@
 
 | 环境 | 从何执行 | 适用条件 |
 | --- | --- | --- |
-| `worktree` | 直接在选中的干净任务 checkout 运行 | 项目依赖已准备好。允许复用该 checkout 中 Git 忽略的依赖目录 |
+| `worktree` | 在干净任务 checkout 原地运行，跳过 `prepare` | 项目依赖已准备好。允许复用该 checkout 中 Git 忽略的依赖目录 |
 | `isolated` | 在 checkout 之外新建临时 Git repo，从本地对象库浅取候选 SHA，再分离 checkout | 需要从提交重建文件树并使用新的 HOME。可用 `--isolated` 选择 |
 
 隔离 checkout 按提交树中的 gitlink 路径和对象 ID 递归准备子模块。
@@ -26,26 +25,42 @@
 准备 Git checkout 时只允许 `file` 协议，关闭 Git 钩子、全局与系统配置及替换对象。
 checkout 文件来自指定 SHA 的树，子模块对象来自本地子模块 repo。
 
-隔离运行使用临时 HOME 和 TMPDIR，并沿用调用方的 PATH 与 LANG。
-候选根存在 `bun.lock` 或 `bun.lockb` 时，验证器用 Bun 冻结锁文件安装，跳过安装脚本。
-`--offline` 为这一步追加离线参数。使用其他包管理器的锁文件需要自行准备依赖，
-可使用 `worktree` 执行。阶段动作仍在调用进程的用户权限下运行，依其命令访问网络和宿主文件。
+隔离运行设置临时 `HOME`、`TMPDIR` 和 `GIT_CONFIG_NOSYSTEM=1`，沿用调用方的 `PATH` 与 `LANG`。
+动作仍以调用者权限访问宿主文件和网络。Git 重建完成后，完整验证先查找可复用回执。
 
 ```mermaid
 flowchart TD
-    Start["定位任务挂载与冻结轮"] --> Head["核对干净 checkout 并固定 SHA"]
-    Head --> Policy["计算验证策略摘要"]
-    Policy --> Prep["按环境准备 checkout 和夹具"]
-    Prep --> Reuse{"存在可复用的通过回执"}
-    Reuse -->|"条件一致"| Prior["复核输入并返回原回执"]
-    Reuse -->|"需要执行"| Stages["按配置顺序执行阶段"]
-    Stages --> Check["复核候选和受控输入"]
-    Check --> Receipt["发布阶段结果与回执"]
+    Head["固定 SHA 与策略摘要"] --> Env{"选择执行环境"}
+    Env -->|worktree| Local["复用干净工作树"]
+    Env -->|isolated| Temp["重建 checkout 和子模块，隔离 HOME"]
+    Local --> Reuse{"可复用完整回执？"}
+    Temp --> Reuse
+    Reuse -->|是| Prior["复核并返回原回执"]
+    Reuse -->|否| Prep{"隔离且有准备动作？"}
+    Prep -->|是| Run["预检全部动作，按序执行并逐步复核"]
+    Run -->|全部成功| Stages["执行 stages"]
+    Prep -->|否| Stages
+    Stages --> Receipt["复核候选与输入，发布回执"]
 ```
+
+### 隔离环境怎样准备依赖
+
+L1 的 `prepare` 按顺序引用 `purpose: prepare` 动作。空列表直接进入 `stages`，锁文件类型不参与分支判断。
+例如依赖安装和代码生成分别是两个动作，验证器先统一核对两者的工作目录、程序和固定输入，
+再按各自的 `cwd` 和 `argv` 运行。生成物应作为输出参数传入，固定的清单、锁文件与配置列入 `inputs`。
+
+动作从 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 和 `FORGE_VERIFY_ENVIRONMENT` 读取目标。
+`--offline` 向准备动作传递 `FORGE_VERIFY_OFFLINE=1`。动作负责选择工具的离线参数或预热缓存，
+网络访问仍由运行环境控制。
+
+任一步非零退出、超时或被信号终止，立即停止后续动作和验证阶段。
+每步成功后复查夹具、HEAD、已跟踪文件和 gitlinks。安装过程若改写已跟踪的锁文件，
+会在该步完整性检查时报错，后续代码生成不会启动。新建的未跟踪依赖目录不计入这项检查。
 
 **代码路标。** `src/ledger/delivery/execution.ts` 读取和重核候选快照，
 `src/verify/wb-verify.ts` 串接验证流程，`src/verify/isolation/verification-checkout.ts` 准备环境并复查，
 `src/verify/isolation/verification-gitlinks.ts` 管理子模块对象与 checkout 身份。
+`src/verify/execution/verification-prepare.ts` 负责准备预检、执行和逐步复核。
 
 ## 阶段执行、回执与失效
 
@@ -67,11 +82,18 @@ flowchart TD
 动作配置和参数、超时、解析器策略、程序和声明的 `inputs`。项目动作声明的输入及识别出的相对脚本、
 可执行文件从候选提交的树读取 blob 对象 ID。项目侧解析器文件绑定 blob 的 SHA-256 和模式。
 工作台侧脚本和声明输入，以及解析到本机的可执行文件，都从磁盘读取字节并取摘要。
-动作间接读取的其他脚本、配置和锁文件，通过 `inputs` 明确纳入策略。
+准备动作按声明顺序纳入摘要，包含 ID、动作定义、目录、程序、可识别的解释器入口脚本和固定输入。
+项目侧准备文件同时绑定 Git 对象 ID 和文件模式。`worktree` 跳过执行，已声明的准备动作仍参与策略计算。
+
+当隔离准备动作在项目内用裸命令名启动且 `PATH` 含相对项时，
+`src/workbench/isolated-prepare-program.ts` 按搜索顺序定位程序。
+绝对项查宿主机，相对项从动作 `cwd` 映射到候选提交树，拒绝越出 checkout 或穿过符号链接。
+命中的项目程序须为 `100755`，其路径、对象 ID 和模式进入策略摘要。
+预检再比对实际解析路径，发现同名程序遮蔽已绑定的程序就停止。
 
 **复用键（`reuse_key`）**回答本次调用能否沿用既有完整回执。它在策略摘要之外，
-还绑定 `--offline`、Bun 版本、平台、架构、Git 和 Bun 程序见证、PATH、LANG、
-Bun 缓存目录设置以及按名称排序的夹具内容摘要。`worktree` 还纳入 checkout 路径和子模块身份。
+还绑定 `--offline`、Bun 版本、平台、架构、Git 和 Bun 程序见证、PATH、LANG
+以及按名称排序的夹具内容摘要。`worktree` 还纳入 Bun 缓存目录设置、checkout 路径和子模块身份。
 夹具的原始路径可以更换，名称和文件字节决定这部分键值。
 
 复用从同一任务、repo、分支、SHA 和有效冻结轮内的最新回执往前查。
@@ -165,7 +187,7 @@ flowchart TD
 ## 历史夹具从哪里来
 
 历史升级测试需要精确的旧版本产物。历史分支会移动，宿主机缓存也可能含有同名但内容不同的文件。
-v0.11.6 的准备器共管理 41 件归档和构建产物。
+v0.12.0 的准备器共管理 41 件归档和构建产物。
 `scripts/historical-fixture-releases.ts` 为收录版本固定来源提交及 tar、CLI 包和适用的评审包 SHA-256，
 准备脚本另行声明两组仅需归档的输入。Git 提交标识决定取哪棵源树，SHA-256 决定可使用哪些产物字节。
 

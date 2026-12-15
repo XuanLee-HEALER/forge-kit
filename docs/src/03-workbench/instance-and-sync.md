@@ -46,9 +46,34 @@ flowchart TD
 repo 存在于磁盘上和 repo 已登记是两个事实。登记影响本地 Hook 和任务归属，
 [地图扫描](living-map.md)还可以从文件系统发现候选 repo。实例配置的 `repos` 回答登记问题。
 
-验证中的动作声明 `argv`、`cwd`、用途和适用输入。动作工作目录相对于工作台，输入路径相对于动作工作目录。
-阶段再引用动作。共享验证设置可以提供环境、阶段顺序和额外验收项，repo 级配置按字段覆盖。
-给一个 repo 单独指定环境时，其余字段仍可沿用共享值。repo 级阶段列表整体生效，顺序由配置决定。
+`extensions.actions.<id>.purpose` 区分动作用途。准备动作使用 `prepare`，直接由
+`extensions.verification.prepare` 按 ID 引用，不能绑定为阶段。验证动作使用 `verify`，
+先由 `extensions.stages` 绑定，再把阶段 ID 写入 `stages`。下例给已登记的根 repo 单独启用隔离验证。
+
+```yaml
+extensions:
+  actions:
+    deps:
+      purpose: prepare
+      cwd: "."
+      argv: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"]
+      inputs: ["package.json", "bun.lock"]
+    check: {purpose: verify, cwd: ".", argv: ["bun", "run", "check"], inputs: ["package.json"]}
+  stages:
+    staticCheck: {action: check}
+  verification:
+    stages: [staticCheck]
+    repos:
+      ".":
+        environment: isolated
+        prepare: [deps]
+```
+
+`cwd: "."` 映射到目标 checkout 根，`inputs` 相对于动作目录。
+`extensions.verification.repos.<repo>.prepare` 省略时继承全局准备列表，显式列表整组替换，`[]` 清空。
+`environment`、`stages`、`required_evidence` 独立继承。默认 `worktree` 跳过准备，
+`isolated` 顺序运行准备动作后再执行阶段。多语言项目可按[地图草案](living-map.md)分别配置。
+
 未声明交付设置时使用内置 `ship` 阶段与 `pr` 终点。运行阶段以前要核对其用途与执行授权。
 
 用工作台自己的入口读取生效值。
@@ -162,11 +187,14 @@ extensions:
   来源目录不可用时报告警告，仍可核对安装锁及可验证的本地定制。
 - **工作材料**检查登记 repo 的卡片、地图结构与索引，并通过只读账本连接校验事件链。
 
+`doctor` 检查项目动作的路径格式。生效的 `prepare` 或验证动作若声明了 `inputs` 或带目录的相对程序路径，
+会在 `verification` 警告中列出动作 ID，提示文件检查延迟到 `forge verify` 选定 SHA 后执行。
+届时按提交树核对文件和程序可执行位。私有适配器的文件则在实例目录检查。
+
 `extension_hints` 带扩展名、适用范围、原因与契约命令。例如缺验证阶段会按 repo 提示，
 缺失败解析器会按 repo 和阶段提示。运行时、评审、Skill 补充、技术选型等扩展亦有按需提示。
 `extensions.optional_skips` 只隐藏允许跳过的提示，已配置扩展仍要通过验证，
-缺少验证阶段也仍会在问题列表中出现。诊断通过只表明检查过的安装、配置和本地证据状态，
-验证阶段的执行与受保护交付仍各自走正式入口。
+缺少验证阶段也仍会在问题列表中出现。验证阶段的执行与受保护交付仍各自走正式入口。
 
 Doctor 的文本输出在相应条件下还会提示 Codex 的 Hook 信任状态。已安装的 Hook 配置、
 本机 Codex 信任和某次工具调用实际触发 Hook，各有各的检查入口。

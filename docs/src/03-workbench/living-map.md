@@ -176,14 +176,21 @@ Git 读取错误时卡片可能显示不可用，JSON 的状态和计数可以�
 
 保存后用 `forge doctor` 校验卡片 frontmatter、路径和索引。Skill 建议每张控制在 120 行内，Doctor 对超过 150 行的卡片给出警告，
 并检查 repo card `Domain Index` 中指向领域卡的链接。再用 `forge apply status --json` 查看活动卡，
-必要时让 `check` 沿任务涉及的路径复核。结构无误只能证明地图可读取，卡片正文的准确性来自人工查证。
+必要时让 `check` 沿任务涉及的路径复核。卡片正文由维护者对照项目入口和近期样本复核。
 
 ## 从扫描建议到验证和敏感路径策略
 
-扫描建议的验证动作要核对实际 `argv`、`cwd`、输入和依赖来源。配置草案在
-`extensions.actions` 定义动作，用 `extensions.stages` 绑定阶段，再为每个登记 repo 填写
-`extensions.verification.repos.<repo>.stages`。同址登记 repo 使用 `"."`，多个 repo 确实有相同顺序时
-可以提取共享的 `extensions.verification.stages`。用实例契约检查字段和验收方式。
+`$apply` Skill 将扫描得到的入口与各 repo 的清单、锁文件、CI、构建脚本和 repo card 对照，
+找出新 checkout 运行第一项检查前需要的命令。Bun、pnpm、npm、Yarn 项目核对锁定安装方式，
+Go、Python 和 Rust 项目核对模块下载、环境同步或依赖获取步骤。纯脚本项目可以留空。
+
+草案为每条准备命令设置 `extensions.actions.<id>.purpose: prepare`，写明实际 `argv`、`cwd`，
+把锁文件等固定输入列入 `inputs`。准备列表直接写动作 ID，验证列表写 `extensions.stages` 绑定的阶段 ID。
+向操作者并排列出各 repo 最终的 `prepare` 与 `stages` 顺序，确认后再应用。
+
+共享顺序写入 `extensions.verification.prepare` 和 `extensions.verification.stages`。
+`repos.<repo>.prepare` 可整组替换或用 `[]` 清空，已登记的根 repo 用 `"."`。
+`doctor` 提示延迟检查的项目文件，按[实例配置](instance-and-sync.md)在候选 SHA 上核对。
 
 扫描也会从迁移、部署和安全配置等线索提出 `forbidden_paths` 建议。
 操作者核对候选路径及影响后，获准项才写回 `.workbench/ship-policy.yaml`。

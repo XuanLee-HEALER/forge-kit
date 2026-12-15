@@ -118,11 +118,17 @@ forge add-repo ./service
 
 ### 选择验证条件
 
-实例在 `.workbench/workbench.yaml` 中按 repo 解析三项验证配置：`environment`（`worktree` 或 `isolated`）、`stages`（阶段列表）和 `required_evidence`（额外必选证据）：
+L1 在 `.workbench/workbench.yaml` 的 `extensions.verification` 下给出默认值。
+L2 按 repo 从 `repos.<repo>` 逐字段解析 `environment`（环境）、`prepare`（准备动作）、
+`stages`（验证阶段）和 `required_evidence`（额外验收项）。省略的字段继承全局值，显式列表整组替换。
+例如 `prepare: []` 清空共享准备步骤，保留共享阶段。`required_evidence` 也可清空，repo 级 `stages` 一旦指定就须非空。
 
-- **字段级覆盖，列表整组替换**：某字段未配置 repo 级覆盖时，自动沿用全局默认值（例如只为单个 repo 切换 `environment`，不必复制共享的 `stages`）；一旦配置了 repo 级列表，则整组覆盖而不做隐式拼接，避免执行顺序漂移。
-- **项目内执行 vs 工作台内执行**：验证动作的 `cwd` 若落在目标 repo 内，会在该候选 SHA 的干净/隔离 checkout 中运行，声明的 `inputs`（如 `package.json`、`biome.json`）也按候选提交内容计算摘要；若落在工作台私有目录（如 `.workbench/` 下的适配脚本），则直接从本地工作台读取执行。
-- **回执复用不止看代码 SHA**：引擎会把动作命令、声明的 `inputs` 和失败解析策略一并算进策略摘要。因此**即使候选 SHA 没变，只要本地验证脚本、关键配置文件或解析规则发生变化，旧验证回执也会失效并要求重跑**（维护者应把会影响验证结果的关键文件列入 `inputs`）。
+- 默认 `worktree` 在干净的任务工作树原地执行，复用本地依赖并跳过 `prepare`。
+- `isolated` 用固定 SHA 重建临时干净 checkout，隔离 `HOME`，依次执行 L1 声明的 `prepare`，再运行 `stages`。
+
+项目动作的 `cwd` 映射到候选 checkout，私有适配器在工作台目录执行。
+动作、固定 `inputs` 和失败解析规则参与[验证策略摘要](../02-engine/verify-and-fixtures.md)。
+即使 SHA 相同，修改私有适配脚本或调整准备顺序也会使原策略失配。
 
 **代码路标**：`src/workbench/instance-verification.ts` 和 `src/workbench/workflow-config.ts`。
 
