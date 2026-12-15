@@ -5,15 +5,17 @@ import type { GateSnapshot } from "../../src/ledger/readiness/gate-snapshot";
 import type { Overview } from "../../ui/src/contracts";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { type ClosedDetail, historicClose } from "./closed-gate-fixture";
-import { httpFixture, instancePath, openTask, taskPath } from "./http-fixture";
+import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 import { projectionFixture } from "./projection-fixture";
 
 const instance = "archives";
 const historic = "historic-force";
 const captured = "captured-force";
 const readable = '可读说明 <span id="archive-force-markup">原始文本</span>';
+const diagnostics = ["评审/验证未完成", "GET /health 返回 503"];
 const reason = [
   readable,
+  ...diagnostics,
   "诊断文件：/Users/FixtureOperator/ExternalPrivate/run.log，继续说明",
   "记录在/Users/FixtureOperator/AdjacentPrivate/detail.log；另行跟进",
   "检出位置：/Users/FixtureOperator/Private Folder/Current App，等待交接",
@@ -40,7 +42,15 @@ function expectPrivate(text: string) {
 }
 
 function expectReadableReason(text: string) {
-  for (const marker of [readable, "继续说明", "另行跟进", "等待交接", "查阅完成", "cmd --password"])
+  for (const marker of [
+    readable,
+    ...diagnostics,
+    "继续说明",
+    "另行跟进",
+    "等待交接",
+    "查阅完成",
+    "cmd --password",
+  ])
     expect(text).toContain(marker);
   expectPrivate(text);
 }
@@ -165,7 +175,9 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       const event = page.locator(".event-browser li").filter({ has: page.getByText("TASK_CLOSED", exact) });
       const data = event.getByText(/继续说明/);
       await data.waitFor();
-      expectPrivate(await data.innerText());
+      const rawEvent = await data.innerText();
+      expectPrivate(rawEvent);
+      for (const diagnostic of diagnostics) expect(rawEvent).toContain(diagnostic);
       expect(await page.locator("#archive-force-markup").count()).toBe(0);
 
       await page.goto(origin + taskHref(instance, captured));
@@ -190,6 +202,77 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
     build.cleanup();
   }
 }, 45_000);
+
+test("archived HTTP views retain distinct Unicode branch histories and locked files", async () => {
+  const f = httpFixture();
+  try {
+    const w = projectionFixture(f, instance);
+    const id = "localized-bindings";
+    const paths = ["业务/登录.test.ts", "业务/结算.test.ts"];
+    for (const path of paths) writeFixtureFile(join(w.app.dir, path), `Fixture lock ${path}\n`);
+    w.git(w.app.dir, "add", "--", ...paths);
+    w.git(w.app.dir, "commit", "-m", "Localized locked tests");
+    w.git(w.app.dir, "switch", "-c", "功能/登录");
+    const login = { ...w.app, branch: "功能/登录", head: w.git(w.app.dir, "rev-parse", "HEAD") };
+    const checkout = join(w.workspace.path, "checkout-settlement");
+    w.git(login.dir, "worktree", "add", "-b", "功能/结算", checkout);
+    w.git(checkout, "commit", "--allow-empty", "-m", "Separate settlement head");
+    const settlement = {
+      ...login,
+      branch: "功能/结算",
+      dir: checkout,
+      head: w.git(checkout, "rev-parse", "HEAD"),
+    };
+
+    openTask(w.ledger, id);
+    w.attach(id, login);
+    w.attach(id, settlement);
+    const round = w.freeze(id, paths);
+    w.evidence(id, round, login);
+    w.cli("close", id, "--force-incomplete", "--reason", reason, "--no-archive");
+    f.registry();
+
+    const server = f.start();
+    const detail = await f.json<ClosedDetail>(server, taskPath(instance, id));
+    expect(detail.closure.status).toBe("available");
+    const locks = detail.spec!.locked_test_files;
+    expect(Object.keys(locks).sort()).toEqual(paths.map((path) => `app/${path}`).sort());
+    expect(locks["app/业务/登录.test.ts"]).not.toEqual(locks["app/业务/结算.test.ts"]);
+    const expectedBindings = [login, settlement].map(({ repo, branch, head }) => ({
+      repo,
+      branch,
+      head_sha: head,
+    }));
+    expect(detail.task_repos.map(({ repo, branch, head_sha }) => ({ repo, branch, head_sha }))).toEqual(
+      expectedBindings,
+    );
+    expect(detail.attachment_evidence).toEqual([
+      expect.objectContaining({
+        repo: login.repo,
+        branch: login.branch,
+        evidence_summary: expect.objectContaining({
+          verify: expect.objectContaining({
+            pass_count: 1,
+            latest_pass: expect.objectContaining({ branch: login.branch, sha: login.head }),
+          }),
+        }),
+      }),
+      expect.objectContaining({
+        repo: settlement.repo,
+        branch: settlement.branch,
+        evidence_summary: expect.objectContaining({
+          verify: expect.objectContaining({ pass_count: 0, latest_pass: null }),
+        }),
+      }),
+    ]);
+    const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
+    const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
+    expect(card?.stages).toEqual(detail.stages);
+    expect(card?.readiness).toEqual(detail.readiness);
+  } finally {
+    await f.close();
+  }
+});
 
 test("damaged snapshot revisions and contradictory stages stay neutral in archived HTTP views", async () => {
   const f = httpFixture();

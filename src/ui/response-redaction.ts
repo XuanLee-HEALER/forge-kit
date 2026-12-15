@@ -230,26 +230,42 @@ export function redactUiValue(value: unknown, maskText?: TextMask): unknown {
   );
 }
 
-const absolutePathStart = String.raw`(?:file:\/\/\/|\/(?![\/<>\s])|[A-Za-z]:[\\/])`;
+const explicitPathStart = String.raw`file:\/\/\/|[A-Za-z]:[\\/]`;
+const posixPathStart = String.raw`\/(?![\/<>\s])`;
+const absolutePathStart = String.raw`(?:${explicitPathStart}|${posixPathStart})`;
+const localRoot = String.raw`(?:Users|home|root|tmp|private|var|opt|Volumes|mnt|srv|etc|usr|Applications|System|Library|run|proc|sys|dev|media|nix)(?=\/|\s|$)`;
+const knownLocalPath = new RegExp(String.raw`^\/${localRoot}`);
+// Explicit filesystem prefixes can touch Chinese prose. Other POSIX paths
+// require a word boundary so slashes within Unicode labels remain readable.
+const barePathStart = String.raw`(?<![\w.\/\\%~+<-])(?:${explicitPathStart}|\/(?=${localRoot}))|(?<![\p{L}\p{M}\p{N}\p{Pc}.\/\\%~+<-])${posixPathStart}`;
 const unquotedPathPart = String.raw`[^\r\n"'\x60<>()[\]{},;!?，。；！？：、（）【】“”‘’「」『』]|\([^\r\n()]*\)`;
+const httpMethod = String.raw`\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)[ \t]+`;
+const httpRoute = String.raw`\/(?:[A-Za-z0-9][\w.~\-]*(?:\/[A-Za-z0-9][\w.~\-]*)*\/?)?`;
+const httpStatus = String.raw`[ \t]+(?:(?:返回(?:状态码)?|returned|status(?:[ \t]+code)?|HTTP(?:\/\d(?:\.\d)?)?)[：:]?[ \t]*)?[1-5]\d{2}\b`;
 // Quoted paths can include punctuation. In unquoted prose, include spaces up
-// to the next delimiter to keep a private path tail inside the mask.
+// to the next delimiter. A request method and status delimit an HTTP route.
 const archivedAbsolutePath = new RegExp(
-  String.raw`(["'\x60])(${absolutePathStart}[^\r\n]*?)\1|([“‘「『])(${absolutePathStart}[^\r\n”’」』]*)[”’」』]|(?<![\w.\/\\%~+<-])${absolutePathStart}(?:${unquotedPathPart})+`,
+  String.raw`(["'\x60])(${absolutePathStart}[^\r\n]*?)\1|([“‘「『])(${absolutePathStart}[^\r\n”’」』]*)[”’」』]|(${httpMethod})(${httpRoute})(?=${httpStatus})|(?:${barePathStart})(?:${unquotedPathPart})+`,
   "gu",
 );
 
 /** Mask archived paths after credential redaction has consumed complete values. */
 export function redactArchivedUiValue<T>(root: string, value: T): T {
   return redactUiValue(value, (text) => {
-    const masked = text.replace(archivedAbsolutePath, (match, quote, quotedPath, cjkQuote, cjkPath) => {
-      const path = quotedPath ?? cjkPath ?? match;
-      const localPath = path.replace(/^file:\/\//, "").trimEnd();
-      const workbench = root.length > 1 && (localPath === root || localPath.startsWith(root + "/"));
-      const replacement = workbench ? "[workbench]" : "[redacted path]";
-      const opening = quote ?? cjkQuote;
-      return opening ? opening + replacement + match.at(-1) : replacement + (path.match(/\s+$/u)?.[0] ?? "");
-    });
+    const masked = text.replace(
+      archivedAbsolutePath,
+      (match, quote, quotedPath, cjkQuote, cjkPath, method, route) => {
+        const path = quotedPath ?? cjkPath ?? route ?? match;
+        const localPath = path.replace(/^file:\/\//, "").trimEnd();
+        const workbench = root.length > 1 && (localPath === root || localPath.startsWith(root + "/"));
+        const replacement = workbench ? "[workbench]" : "[redacted path]";
+        if (method) return workbench || knownLocalPath.test(route) ? method + replacement : match;
+        const opening = quote ?? cjkQuote;
+        return opening
+          ? opening + replacement + match.at(-1)
+          : replacement + (path.match(/\s+$/u)?.[0] ?? "");
+      },
+    );
     return root.length > 1 ? masked.replaceAll(root, "[workbench]") : masked;
   }) as T;
 }
