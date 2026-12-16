@@ -4,7 +4,8 @@ import { type MarkdownNode, safeHref } from "./nodes";
 const entityOrEscape = /\\([!-\/:-@\[-`{-~])|&(?:#[xX][\da-fA-F]{1,6}|#\d{1,7}|[A-Za-z][\dA-Za-z]{1,31});/g;
 const angleEmail =
   /<([a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)*)>/gi;
-export const emailMarker = "forgemarkdownautolink-";
+const angleUrlWithEntity = /<((?:https?:\/\/|mailto:)[^<>&\s]*&[^<>\s]*)>/gi;
+export const angleMarker = "forgemarkdownautolink-";
 const webPrefix = /(?<web>(?<![a-z])https?:\/\/|(?<![^\p{P}\p{S}\s])www(?=\.))/iu;
 const webHost = /(?<domain>[\p{L}\p{M}\p{N}_.-]+)/u;
 // Leave a closing bracket to Markdown when it can introduce a link destination or reference.
@@ -21,9 +22,10 @@ const inlineLiterals = new RegExp(
 );
 const interpretedUrlText = /[_*~]|&[\w#]+;/;
 
-/** Mark possible angle emails for a second native parse. Only links whose href AND label change were angle autolinks. */
-export function markAngleEmails(text: string): string {
-  return text.replace(angleEmail, "<" + emailMarker + "$1>");
+/** Mark angle candidates for a native parse that can distinguish autolinks from authored destinations. */
+export function markAngleLinks(text: string): string {
+  const marked = "<" + angleMarker + "$1>";
+  return text.replace(angleEmail, marked).replace(angleUrlWithEntity, marked);
 }
 
 /** Decode each destination token once. Bun receives only individual entities, never a URL as Markdown. */

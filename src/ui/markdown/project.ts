@@ -1,8 +1,8 @@
 import {
+  angleMarker,
   appendInlineLinks,
   decodeDestination,
-  emailMarker,
-  markAngleEmails,
+  markAngleLinks,
   markWebLinks,
   publicHref,
 } from "./links";
@@ -18,6 +18,7 @@ import { markTableRows } from "./table-rows";
 type NativeNode = string | { type: string | symbol; props: Record<string, unknown> };
 type NativeElement = Exclude<NativeNode, string>;
 const fragment = Symbol.for("react.fragment");
+const nativeTableCellLimit = 4 * markdownNodeLimit;
 const blockTags = new Set([
   "p",
   "blockquote",
@@ -335,20 +336,22 @@ function projectElement(
     case "a": {
       const label = children("link");
       const raw = node.props.href;
-      const marker = typeof raw === "string" ? emailMarker + raw : undefined;
-      const markedLabel = marked && nativeChildren(marked);
-      const angleEmail =
-        marker !== undefined &&
-        marked?.props.href === marker &&
-        label.length === 1 &&
-        label[0] === raw &&
-        markedLabel?.length === 1 &&
-        markedLabel[0] === marker;
-      const href =
-        context !== "link" && typeof raw === "string"
-          ? publicHref(angleEmail ? "mailto:" + raw : decodeDestination(raw))
-          : undefined;
-      if (href) return append([tag, href, label]);
+      if (context !== "link" && typeof raw === "string") {
+        const marker = angleMarker + raw;
+        const rawLabel = nativeChildren(node);
+        const markedLabel = marked && nativeChildren(marked);
+        const angleLink =
+          marked?.props.href === marker &&
+          rawLabel.length === 1 &&
+          rawLabel[0] === raw &&
+          markedLabel?.length === 1 &&
+          markedLabel[0] === marker;
+        const angleEmail = angleLink && !raw.includes(":");
+        const decodedHref = publicHref(angleEmail ? "mailto:" + raw : decodeDestination(raw));
+        // Angle URLs keep literal entities after both address forms pass the safety and redaction checks.
+        const href = decodedHref && angleLink && !angleEmail ? publicHref(raw) : decodedHref;
+        if (href) return append([tag, href, label]);
+      }
       for (const child of label) append(child);
       return;
     }
@@ -374,35 +377,56 @@ function projectElement(
   }
 }
 
+/** Bound native padded table cells before building primary or supplemental React trees. */
+function parseMarkdown(source: string, options?: Bun.markdown.ReactOptions): NativeElement {
+  // A table needs source for both its columns and its rows. Small inputs cannot expand past the limit.
+  if (source.length ** 2 > 4 * nativeTableCellLimit && /-:?[\t ]*\||\|[\t ]*:?-/u.test(source)) {
+    let cells = 0;
+    const countCell = () => {
+      if (++cells > nativeTableCellLimit) throw new Error("Markdown table cell limit");
+      return "";
+    };
+    Bun.markdown.render(
+      source,
+      {
+        th: countCell,
+        td: countCell,
+        text: () => "",
+      },
+      options,
+    );
+  }
+  return Bun.markdown.react(source, {}, options) as NativeElement;
+}
+
 /** Project final, response-redacted source into a bounded JSON tree, or omit the tree on failure. */
 export function projectMarkdown(text: string, maxBytes = 256 * 1024): MarkdownNode[] | undefined {
   if (maxBytes < 2 || Buffer.byteLength(text) > 256 * 1024) return;
   try {
-    const root = Bun.markdown.react(text) as NativeElement;
+    const root = parseMarkdown(text);
     if (root.type !== fragment) return undefined;
     const wide = markTableRows(text);
-    if (wide) restoreTables(root, Bun.markdown.react(wide.source) as NativeElement, wide.end);
-    const markedText = markAngleEmails(text);
-    const marked = markedText === text ? undefined : (Bun.markdown.react(markedText) as NativeElement);
+    if (wide) restoreTables(root, parseMarkdown(wide.source), wide.end);
+    const markedText = markAngleLinks(text);
+    const marked = markedText === text ? undefined : parseMarkdown(markedText);
     if (wide && marked) {
-      restoreTables(marked, Bun.markdown.react(markAngleEmails(wide.source)) as NativeElement, wide.end);
+      restoreTables(marked, parseMarkdown(markAngleLinks(wide.source)), wide.end);
     }
     if (/\[[ xX]\][\t ]*(?:\r?\n|$)/.test(text)) {
-      const plain = Bun.markdown.react(text, {}, { tasklists: false }) as NativeElement;
+      const plain = parseMarkdown(text, { tasklists: false });
       restoreEmptyTasks(root, plain);
       if (marked) restoreEmptyTasks(marked, plain);
     }
     const web = markWebLinks(text);
     if (web) {
       const restore = (original: NativeElement, source: string) => {
-        const shadow = Bun.markdown.react(source) as NativeElement;
+        const shadow = parseMarkdown(source);
         const wideShadow = markTableRows(source);
-        if (wideShadow)
-          restoreTables(shadow, Bun.markdown.react(wideShadow.source) as NativeElement, wideShadow.end);
+        if (wideShadow) restoreTables(shadow, parseMarkdown(wideShadow.source), wideShadow.end);
         restoreWebLinks(original, shadow, web);
       };
       restore(root, web.source);
-      if (marked) restore(marked, markAngleEmails(web.source));
+      if (marked) restore(marked, markAngleLinks(web.source));
     }
     let count = 0;
     const nodes = projectChildren(root, marked, 1, "block", () => {
