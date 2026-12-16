@@ -300,7 +300,13 @@ export function checkGitPushTargets(
     }
     for (const { source, destination: ref, implicit } of targets.refs) {
       const branch = destinationBranch(ref);
-      if (child && branch && childProtectedBranch(branch, cfg.guard.protected_branches, defaultBranch))
+      // Both names are already short. A prefix such as heads/ can be part of the branch name.
+      if (
+        child &&
+        branch &&
+        (branch === defaultBranch ||
+          childProtectedBranch(branch, cfg.guard.protected_branches, defaultBranch))
+      )
         return "子任务不能推送到主分支：" + displayBranch(branch);
       if (branches.has(branch)) return protectedBranch;
       const names = possibleTagDestinations(dir, source, ref, implicit);

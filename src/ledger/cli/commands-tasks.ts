@@ -10,6 +10,22 @@ import { assumptionsHelp, commandHelp, costHelp, reviewRecordUsage } from "./com
 
 import { withLedger, ledgerExists, parserErrors, leaf, taskLeaf } from "./command-context";
 
+const childDefaultBranchHelp = `
+Default branch checks can use a valid local remote HEAD when fetch and push
+share a destination. Forge does not refresh it automatically. After the remote
+default branch is renamed, the new default may pass and the old one may still
+be blocked until you update the tracking refs with git fetch <remote> and then
+run git remote set-head <remote> -a. With a separate push destination, Forge
+queries the actual push endpoint. Check that endpoint and its connectivity
+if the lookup fails.`;
+
+const childSessionHelp = `
+The first valid session ID wins: --session-id, CODEX_THREAD_ID, then
+FORGE_SESSION_ID. If it matches the parent's latest open or reopen session,
+the command exits 1 without changes. Keep QA and iteration for the same work
+in the original task. For separate work, open an independent session and run
+$subtask. Reopen an existing child from a session separate from the parent.`;
+
 /** Register task lifecycle operations without opening a ledger during help generation. */
 export function registerTaskCommands(ledger: Command) {
   leaf(ledger, "open [task_id]", "Open a task ledger or a direct child on a separate branch")
@@ -29,7 +45,9 @@ merge, push or open PRs to main/default branches or release to production.
 A child uses local, push or fat only (default: instance endpoint). Delivery still
 requires instance support and authorization. Use a distinct non-default branch.
 On a shared repo --base defaults to the parent tip and must be reachable from
-both branches. Returns the task as JSON. Invalid relationships exit 1 without creating a task.`,
+both branches. Returns the task as JSON. Invalid relationships exit 1 without creating a task.
+${childSessionHelp}
+${childDefaultBranchHelp}`,
     )
     .option("--title <text>")
     .option("--endpoint <ep>")
@@ -92,7 +110,9 @@ Correct the selection or Git history before retrying. Discard never undoes a mer
   taskLeaf(ledger, "attach", "Attach a repository and branch")
     .addHelpText(
       "after",
-      "Children require a separate non-default branch. A shared repo defaults to the parent tip. The --base commit must be an ancestor of both tips. Invalid bindings exit 1 without changes.",
+      `Children require a separate non-default branch. A shared repo defaults to the parent tip.
+The --base commit must be an ancestor of both tips. Invalid bindings exit 1 without changes.
+${childDefaultBranchHelp}`,
     )
     .usage(
       "<task_id> --repo <repo> --branch <branch> [--base <sha>] [--head <sha>] [--worktree <path>] [--actor <name>]",
@@ -126,7 +146,10 @@ Correct the selection or Git history before retrying. Discard never undoes a mer
   taskLeaf(ledger, "reopen", "Reopen a task ledger")
     .addHelpText(
       "after",
-      "A child requires an active parent, valid short branches and no prior acceptance or discard. Child endpoints: local, push, fat. Start a new child after any disposition.",
+      `A child requires an active parent, valid short branches and no prior acceptance or discard.
+Child endpoints: local, push, fat. Start a new child after any disposition.
+${childSessionHelp}
+${childDefaultBranchHelp}`,
     )
     .usage(
       "<task_id> [--session-id <id>] [--endpoint <endpoint>] [--depth <targeted|full>] [--reason <text>] [--actor <name>]",
