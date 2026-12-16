@@ -1,4 +1,4 @@
-import { ChevronRight, Search, ShieldCheck } from "lucide-preact";
+import { ChevronRight, Search, ShieldCheck } from "../icons";
 import { useContext, useMemo, useState } from "preact/hooks";
 import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
 import { DataBlock, Empty, ResourceView, State, timestamp } from "../components";
@@ -176,7 +176,7 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
                 预览已截断，完整内容请查看本地源文件。
               </p>
             )}
-            <MarkdownView text={value.text} mode={markdown ? mode : "source"} />
+            <MarkdownView text={value.text} markdown={value.markdown} mode={markdown ? mode : "source"} />
           </>
         )
       }

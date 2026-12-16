@@ -1,9 +1,9 @@
 import { existsSync } from "../../shared/read-observer";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../../workbench/instance";
 import { installedInstance, verificationPolicy } from "../../workbench/workflow-config";
-import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers";
-import type { TaskReader } from "../queries";
-import { deploymentStages } from "../delivery/release-inspection";
+import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers-read";
+import type { TaskQueryReader } from "../read-queries";
+import { deploymentStages } from "../delivery/delivery-stages";
 import { getSpecState } from "../spec/spec-state";
 import { isRolloutEndpoint, usesV05 } from "../types";
 
@@ -21,11 +21,16 @@ export interface ReadinessParams {
   specLockScope?: "attachment";
 }
 
-type Task = NonNullable<ReturnType<TaskReader["getTask"]>>;
+type Task = NonNullable<ReturnType<TaskQueryReader["getTask"]>>;
 export type Context = ReturnType<typeof readinessContext>;
 
 /** Select the attached branch and policy context for this revision, retaining historical ledger behavior. */
-export function readinessContext(ledger: TaskReader, params: ReadinessParams, task: Task, closing: boolean) {
+export function readinessContext(
+  ledger: TaskQueryReader,
+  params: ReadinessParams,
+  task: Task,
+  closing: boolean,
+) {
   const currentWorkflow = usesV05(ledger, params.task_id);
   const instance = installedInstance(ledger.workbenchRoot);
   const config = currentWorkflow ? instance : undefined;

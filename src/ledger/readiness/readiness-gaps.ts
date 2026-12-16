@@ -1,5 +1,5 @@
-import { waiverForEvidence } from "../review/baseline-waivers";
-import type { TaskReader } from "../queries";
+import { waiverForEvidence } from "../review/baseline-waivers-read";
+import type { TaskQueryReader } from "../read-queries";
 import type { Context, ReadinessParams } from "./readiness-context";
 import type { BranchEvidence, EvidenceResult, Summary } from "./readiness-evidence";
 import { isRolloutEndpoint } from "../types";
@@ -25,7 +25,11 @@ export interface RequiredEvidenceResult {
 }
 
 /** Append one ordered diagnostic for the open blockers on the task. */
-export function checkBlockers(ledger: TaskReader, params: Pick<ReadinessParams, "task_id">, result: Gaps) {
+export function checkBlockers(
+  ledger: TaskQueryReader,
+  params: Pick<ReadinessParams, "task_id">,
+  result: Gaps,
+) {
   const openIds: string[] = [];
   for (const blocker of ledger.getTaskBlockers(params.task_id))
     if (blocker.status === "OPEN") openIds.push(blocker.blocker_id);

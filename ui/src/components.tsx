@@ -8,7 +8,7 @@ import {
   Layers3,
   LockKeyhole,
   RotateCw,
-} from "lucide-preact";
+} from "./icons";
 import type { ComponentChildren } from "preact";
 import type { Resource } from "./client";
 import type { Stage, StageId, StageState } from "./contracts";
@@ -158,7 +158,7 @@ export function Section({
   );
 }
 
-/** Show the actual stage order and state on an accessible DaisyUI steps rail. */
+/** Show the actual stage order and state on an accessible progress rail. */
 export function StageRail({ stages }: { stages: Stage[] }) {
   const icons = {
     unfrozen: LockKeyhole,

@@ -7,7 +7,7 @@ import { checkEndpoint } from "../../ledger/readiness/readiness-gaps";
 import { findSpecDocumentDrift } from "../../ledger/spec/spec-documents";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import { getSpecState } from "../../ledger/spec/spec-state";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import {
   evidenceSource,
   EXECUTABLE_EVIDENCE,
@@ -117,7 +117,7 @@ function endpointStatus(context: Context) {
 
 /** Use core gate checkers for the exact live attachment, keeping ship separate from general readiness. */
 function readAttachment(
-  ledger: Ledger,
+  ledger: ReadLedger,
   task: TaskRecord,
   row: TaskRepoRecord,
   repos: TaskRepoRecord[],
@@ -239,7 +239,7 @@ function readAttachment(
 }
 
 /** Read a specification without crediting locks whose Git binding cannot be established. */
-export function taskGates(ledger: Ledger, task: TaskRecord, repos: TaskRepoRecord[]) {
+export function taskGates(ledger: ReadLedger, task: TaskRecord, repos: TaskRepoRecord[]) {
   const id = task.task_id;
   const metadata = getSpecState(ledger, id, { metadataOnly: true });
   const attachments = repos.map((row) => readAttachment(ledger, task, row, repos, metadata));

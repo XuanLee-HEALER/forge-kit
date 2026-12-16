@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-preact";
+import { ChevronRight } from "../../icons";
 import { Fragment } from "preact";
 import { timestamp } from "../../components";
 import type { RawItem, StructuredItem } from "../../contracts";
@@ -65,7 +65,7 @@ function StructuredRecord({ item }: { item: StructuredItem }) {
       </header>
       {item.text &&
         (item.kind === "agent_message" ? (
-          <MarkdownView text={item.text} />
+          <MarkdownView text={item.text} markdown={item.markdown} />
         ) : (
           <p class="transcript-text">{item.text}</p>
         ))}

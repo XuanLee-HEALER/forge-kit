@@ -1,3 +1,5 @@
+import type { MarkdownNode } from "../../src/ui/markdown/nodes";
+
 export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";
 export type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";
 export type StageId = "spec" | "review" | "verify" | "ship";
@@ -217,6 +219,7 @@ export interface ArtifactNode {
 }
 export type ArtifactTree = Record<ArtifactScope, ArtifactNode[]>;
 export interface ArtifactText {
+  markdown?: MarkdownNode[];
   scope: ArtifactScope;
   path: string;
   text: string;
@@ -293,6 +296,7 @@ export interface StructuredItem {
   kind: "user_message" | "agent_message" | "tool_call" | "lifecycle";
   reasoning_count?: number;
   text?: string;
+  markdown?: MarkdownNode[];
   tool_name?: string;
   arguments?: unknown;
   output?: unknown;

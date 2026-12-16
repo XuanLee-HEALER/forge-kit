@@ -13,7 +13,7 @@ import {
   type ClosedEvidence,
   type VerificationProof,
 } from "./absorb-evidence-bindings";
-import type { EventRecord, LedgerReader, TaskSpecState, VerificationDepth } from "../types";
+import type { EventRecord, TaskReadAccess, TaskSpecState, VerificationDepth } from "../types";
 
 type Child = ClosedEvidence["closed_repos"][number];
 type Instance = ReturnType<typeof resolveInstance>;
@@ -41,7 +41,7 @@ function verificationMeta(ev: EventRecord, child: Child, close: ClosedEvidence, 
 }
 
 /** Restore the depth in effect when the tool recorded the evidence. */
-function verificationDepthAt(ledger: LedgerReader, child: Child, seq: number) {
+function verificationDepthAt(ledger: TaskReadAccess, child: Child, seq: number) {
   const rows = ledger.db
     .query<{ event_type: string; payload_json: string }, [string, number]>(
       `SELECT event_type,payload_json FROM events WHERE task_id=? AND seq<?
@@ -57,7 +57,7 @@ function verificationDepthAt(ledger: LedgerReader, child: Child, seq: number) {
 
 /** A full parent requires full depth both at execution and at the child's close. */
 function depthMatches(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   child: Child,
   close: ClosedEvidence,
   seq: number,
@@ -80,7 +80,7 @@ function isIsolatedPass(meta: FullVerificationMeta, status: string, stages: stri
 
 /** Prove one candidate's verification independently of review coverage. */
 export function planAbsorbedVerification(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   child: Child,
   close: ClosedEvidence,
   closeSeq: number,
@@ -169,7 +169,7 @@ export function planAbsorbedVerification(
 
 /** Recheck the original source at the selected parent SHA against the current policy and depth. */
 export function absorbedVerificationAt(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   binding: BoundAbsorption,
   spec: TaskSpecState,
   head: string,

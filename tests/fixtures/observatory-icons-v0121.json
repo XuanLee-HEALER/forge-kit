@@ -1,0 +1,203 @@
+{
+  "references": {
+    "ui/src/components.tsx": [
+      "AlertCircle",
+      "ArrowRight",
+      "Check",
+      "CircleHelp",
+      "Clock3",
+      "GitBranch",
+      "Layers3",
+      "LockKeyhole",
+      "RotateCw"
+    ],
+    "ui/src/modules/changes/index.tsx": ["GitBranch", "RotateCw", "Search"],
+    "ui/src/modules/cockpit.tsx": ["ArrowUpRight", "Bell", "Search"],
+    "ui/src/modules/cost.tsx": ["ArrowLeft", "ArrowRight", "Database", "Gauge", "ReceiptText", "ScanLine"],
+    "ui/src/modules/evidence-history.tsx": ["ChevronDown"],
+    "ui/src/modules/sessions/inspector.tsx": ["RotateCw", "Search"],
+    "ui/src/modules/sessions/list.tsx": ["CircleAlert", "GitFork"],
+    "ui/src/modules/sessions/records.tsx": ["ChevronRight"],
+    "ui/src/modules/task-dig.tsx": ["ChevronRight", "Search", "ShieldCheck"],
+    "ui/src/modules/task-summary.tsx": ["ChevronDown", "FileText", "ListTree"],
+    "ui/src/quick-jump.tsx": ["Search"],
+    "ui/src/registry/mount.tsx": ["AlertCircle", "RotateCw"],
+    "ui/src/registry/stack.tsx": ["ChevronDown"],
+    "ui/src/shared/file-tree.tsx": ["ChevronDown", "ChevronRight", "File", "Folder", "FolderOpen"],
+    "ui/src/task-workspace.tsx": ["ArrowLeft"],
+    "ui/src/top-bar.tsx": ["Activity", "Blocks", "ChevronDown", "Monitor", "RotateCw", "Search"]
+  },
+  "props": [
+    {},
+    {
+      "size": 19,
+      "strokeWidth": 1.25,
+      "class": "fixture-icon",
+      "aria-hidden": "true",
+      "data-state": "fixture"
+    },
+    {
+      "width": 37,
+      "height": 17,
+      "color": "red",
+      "className": "override-class",
+      "aria-label": "Fixture label",
+      "role": "img",
+      "style": {
+        "opacity": 0.5
+      }
+    }
+  ],
+  "svgHashes": {
+    "Activity": [
+      "dd38ce662345d7ed3c388185ac3ef4b376d7d7c1364d40ca2c5bf473bfe1143b",
+      "3da86b154a62784078a686b7e99759a3afee8446e18982c36bd29ab17076880d",
+      "958a179c590415426d94b5215a52c8ece5655285c754b3171bacc9a168fa0858"
+    ],
+    "AlertCircle": [
+      "09c1d21e2c02eac3b86b8443ecb07ee7e7f64910378b0637d7377ce9ef661d94",
+      "1cfa2be9c61c191c226c1709f4b309fa996538673b952fde374ed81e7eb7f59f",
+      "12a75c82b18b5f2d700624df16befba4c22374d11332859bb93d211315db79c4"
+    ],
+    "ArrowLeft": [
+      "a5dd34486c70b9f264e9cd4c44f3d5e1b39424f5daebf5bfcf0d71901fc6a2ee",
+      "974d1cd12b94b0f0f4d1030128563361aa954d12bbc394527aa193d27109f851",
+      "904a3a519fcfd5278559e5ac1e3a99e8d696fedc340f8a61d278ce3600b2d7c5"
+    ],
+    "ArrowRight": [
+      "1c0077412564c8ee8b85bd2116f26efc05d425c8d6adf4556cc8308967c81594",
+      "2b3b6cde9be9dfe0b1050088af125f0db85c12c4ee9890f65281eca0fcbdc011",
+      "ce3d2291884d736411b3237fc178764c8d40822ebccafff32764fab6b1e4ea51"
+    ],
+    "ArrowUpRight": [
+      "82cf81ff60f0e7f24a1e0b254a693c3f9a328f2c67fdd6255a6761fb940ad1bd",
+      "cf2fce46018cc5d8f663fa33670309c6ae5aab86d3df5eacd8981fee56c922f6",
+      "c9e3c9c2b833f17927fa5b6ef4bece41087f95cc49f4cd4232e6a0b9c2865652"
+    ],
+    "Bell": [
+      "3eb9ae35571e614a9e905cb10a37eeab71a5201e3aa670b17013e03dd11881c1",
+      "c3709ceab962ba6e30922e85cb189f4bab5183948f4aef286f6eea7b638b226b",
+      "da994c31fdc831e0446a9fef98454d610f3182b39d9d652db300a5515e76c753"
+    ],
+    "Blocks": [
+      "8b1ea29bead8a10d3aec5832eafa20310dcea9a4dc40e75a2dd4fd591ea9606d",
+      "ee298c91e925316d3be91ec61f30c67cc6d50a405901f7a7dff91e9f0bf7da94",
+      "8c4170c7cba894bc48cb78836a99d50e5c57ca25a7be4ce688e24d9f1e1e1f96"
+    ],
+    "Check": [
+      "cf3b3ec1e2e4e3eace5e5272cf61ce99b0cfd6bc77c571f8e2146af72195c483",
+      "5f39ea3631c9a37b1375a6e6d184595bb2c09dd891ee65a2e7fd07f3ed5aaee0",
+      "ee38cc629c9316e0f3146fe97d0d780c182c762f404abf5603bd109a65cc2474"
+    ],
+    "ChevronDown": [
+      "077ff14f8ed7c1201e010051c40de968ffb6d5194f70ff4c06ad814a8984bb1a",
+      "00f3bf0169fb115798eb70cd658720aef75bb330d9577d2b5b6d0625a9513d83",
+      "94ccdf0d3db889c0433181197baa0fa822a032431cafe4fb53ae59dab7aff88d"
+    ],
+    "ChevronRight": [
+      "9a172e59e510eb8042e4261c8d33e076a5f7c8ca2f42233c43764f71b09e5200",
+      "48987396cbc3a15c0e474ff7630c3ba262036b08ee53ac076ddffa484e841737",
+      "c84bc1483055f7c4f710b355fbd79c2f0b3431ca8b3500199f2aabbf6b40b5f2"
+    ],
+    "CircleAlert": [
+      "09c1d21e2c02eac3b86b8443ecb07ee7e7f64910378b0637d7377ce9ef661d94",
+      "1cfa2be9c61c191c226c1709f4b309fa996538673b952fde374ed81e7eb7f59f",
+      "12a75c82b18b5f2d700624df16befba4c22374d11332859bb93d211315db79c4"
+    ],
+    "CircleHelp": [
+      "a7cdb36b4c26310a2aeeffef0cd3e73f58a5fab2d131dce7e8c184b3f977268f",
+      "6397a273850888bb109b827deed3c1d75c8187fcc4208ab0e1ba57e016599dbd",
+      "87cfbc79c95dbc0065a1ff351c0c444a15c5330bd5cb9f95f703235a1c9cf9d5"
+    ],
+    "Clock3": [
+      "dad6f1a3ff763d8742a89a30ebc5fc2d173d7b2538ddffb30cabf9cf266e55bc",
+      "8b0a21caa306cf919de64e9ba8bc46ecc98da111920842b04643fdd8dab8d6c0",
+      "21a6b4c1bde339a74cec80a930559a9df949964378f81da6e271d6e9d419b588"
+    ],
+    "Database": [
+      "74ac111fec28160f824c575a985095dac711b22bf6d4a434058c2ecf2c9a6164",
+      "c002c477f986a01a6854d530c67f99a6be4f58521f04a65199618c625d19938f",
+      "0db4e1b979eec4e584ac73e4b3738c32abf676aaecf1306fe3713ad3fdd7ee68"
+    ],
+    "File": [
+      "555cf96561a087bdcc5e4121dbe95a14193059a427492485b80f35c595a2426c",
+      "809fc06dfbdfa7c38fad010d0fd25df8b2708b5c47d4eee67e08ea9b971afacf",
+      "767da29aaad8ef8bc3f6d5171cf2e878ecb3d7f6376b4afc90285a05d4322bbd"
+    ],
+    "FileText": [
+      "f121f33ed820a3dedd8b45d51d126d82834a7987381dab38f5553e0695eec7a5",
+      "4d129d413961a318dbee2160d8081e4ac2ad759289453000aba1f83f3c641bcd",
+      "c2555cb02174c222d91f28032fc1353c1bc3e06b64e377e9d3d9b0e1f5900d57"
+    ],
+    "Folder": [
+      "59e1e87ec720008e71982cbe36df9af9aff498a55a5af92917c946c0b311d517",
+      "13ce0bf34e5cad4d2d01c112ec01781aa98a2f51efc2feba1a01061311709e90",
+      "4d8b4f881f1ca8a4ede74393ddcbd2eb12ba283d61e21f2e8924a482ef66864c"
+    ],
+    "FolderOpen": [
+      "afb562fee7b7ac87325878a0c7642d7790fcbd5458fd171bea5052975136c583",
+      "8d28b7956c8aafd50c262c3057d08eaff756c2c3cec800714449ffca7bc0b981",
+      "6562c2dee4053c89f5c5e2b76a58844e79ce4abf7defcfcf630b7bcbfdfc86fc"
+    ],
+    "Gauge": [
+      "924549d9272569ecad856d27ae1ab0c7a806f68bd97c315ccb8eee011d22fb9c",
+      "5eb36c8c32e5f357de0483c83fc9e60c254606748a94f321681a91d747dfa065",
+      "77cef1d4d241488ff383922245e4f50baf6d0fce62010bd108258c3475dc9ec8"
+    ],
+    "GitBranch": [
+      "c50bf8a2678d1c5c8ef7725647b29228d6ca06c7c72d771cec077d7d93fcc908",
+      "47fb841baa0f748032725e7180d1cc6e9078f17a78c10ecf6ac349d74636182b",
+      "beacaf82b0c8afa448ba0d39a3228d76da02151e73b906a9858659d4d6d979a6"
+    ],
+    "GitFork": [
+      "faa7267f62cb7ef3efc0cdc308e2e6fa2e1d08e0b7fa09e13f56a481b9d8c5f0",
+      "ab6f67fe19d9720f5ab3fcd4dd186c4198d9e7e70894dd42c5cf184ded20518d",
+      "17f22831f1b610d13a830b7d164b65a78082b8ba709ffbeade3957bd391565b6"
+    ],
+    "Layers3": [
+      "65157aeb21f3924fae25290f9c422ae04ee1d28cfb1c150197f28cc1d3227545",
+      "b053aca307aa6ef0bb4f4a79fdfd17bc66babc0c6103807b46bc3e1b953bac35",
+      "af3d2c5a8550629d5851a31a18f82e18cb48bea5dc48ae99a4cace06121e817a"
+    ],
+    "ListTree": [
+      "484511f67494d9d607fd310f567ce5f3659629e4da8ac2b064a714b9bac87682",
+      "bd93f945d256f6d2ca8e51db59bdc48224e10a7368e7f00c2ba8f39f68594a3a",
+      "c643ef3be808c5ee020605a8e14347671367c1b2796db479abd51ffae67f1ce3"
+    ],
+    "LockKeyhole": [
+      "2944c5e2f5dfeae6f053251492e366618ae65acd086a7ae3009d3b58b05e83a1",
+      "c96fd3e6028eea29ea27a87f4a86959de0b02c16678207ba5a0c1e41d9ca4d0e",
+      "8676e7e76d14d53c36248fe049355a4bf0ee6bb3b1a07b15de306c29fea44906"
+    ],
+    "Monitor": [
+      "09a4e21c9bef75a41dc0f0b863b07be0f7fd06c8857845b9a7601a8ad0fee365",
+      "4bf1f25a5fc04f4c0ec0207261ede22c5276f16f3ff8348810b12d506e931071",
+      "26bb56082352993f5b14b537878aeb331f3ec3feef9f87480f975f7454730f72"
+    ],
+    "ReceiptText": [
+      "2439641f095490a0a46b7bf8d8d2d5e0808b75961fcb2ab99dd2e31a0ab63abe",
+      "62ba88e7253491c134395036b3757f2be6fc942b6b325e97a6d3be8aabedc8f9",
+      "02d5f6eec054cca18aa5619a0eb79a93fdf397d8878797d105041dc492dc930b"
+    ],
+    "RotateCw": [
+      "6038e512d3bec4dead2b37457ecc8afd9e8d5e7e32063befff79c5db244d0fcc",
+      "daeb17b1ec2b81fb0584aa863296aed373e2b3909d4e52ac4ded5139f67c48ea",
+      "17ff11c6c2fa437b620251feae866216e9d41db3d7fbacb5d6a06744aff29df1"
+    ],
+    "ScanLine": [
+      "cfc9ac61ad1cb56640c42343afaa8b16b800058a32ca780872f28b4ef8e0bb66",
+      "aba6f8660149864ae12d0ec9d864979e496f9a6c8506452c0719472b88dd1ea5",
+      "406e48314ece36fc6c25aa092dd25c57495488908a522f03d8e196faaddc8688"
+    ],
+    "Search": [
+      "a13492af608ab43ee161289536121717ad98f64a0395f5b61e6f824afdb18c61",
+      "60b773020048724602d84a5c45eb74e39d392c9a4104ae60741055254827c60a",
+      "846be4deea14ade01775d1cba737c2864eddd47d139fae76125459ea073cc116"
+    ],
+    "ShieldCheck": [
+      "0364e3527e2d5deff656a32d75d4faabde074e3089caa4dc18dc2d33e65b6813",
+      "eea5e97afdd1d2cff360b3583411e9b83a939683802a10cc9aca00690589ee95",
+      "e2c44eec9f63b7a71bb445f17d87a017e95001a6de6b965160b660f0f57011b2"
+    ]
+  }
+}

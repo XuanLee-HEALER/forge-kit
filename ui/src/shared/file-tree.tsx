@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-preact";
+import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "../icons";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Empty } from "../components";

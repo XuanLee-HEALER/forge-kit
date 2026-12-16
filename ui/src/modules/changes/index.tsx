@@ -1,4 +1,4 @@
-import { GitBranch, RotateCw, Search } from "lucide-preact";
+import { GitBranch, RotateCw, Search } from "../../icons";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { taskApi } from "../../client";
 import { Empty, ResourceView } from "../../components";

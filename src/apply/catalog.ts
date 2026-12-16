@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type 
 import { dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { isOid, offlineGitInvocation, runProcess } from "../git/git";
 import { isPathWithin } from "../shared/fs-safe";
+import { parseYamlText } from "../shared/yaml";
 
 export type ApplyRepo = { repo: string; dir: string; slug: string; boundaries: string[] };
 export type ApplyCatalog = { repos: ApplyRepo[]; registered: string[]; warnings: string[] };
@@ -263,7 +264,7 @@ function registeredRepos(root: string, repos: ApplyRepo[], warnings: string[]): 
     throw new Error("Cannot safely read .workbench/workbench.yaml");
   let parsed: unknown;
   try {
-    parsed = Bun.YAML.parse(readFileSync(config.path, "utf8"));
+    parsed = parseYamlText(readFileSync(config.path, "utf8"));
   } catch {
     throw new Error("Invalid .workbench/workbench.yaml");
   }

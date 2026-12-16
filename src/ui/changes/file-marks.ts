@@ -1,12 +1,12 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getSpecState } from "../../ledger/spec/spec-state";
-import type { LedgerReader } from "../../ledger/types";
+import type { TaskReadAccess } from "../../ledger/types";
 import { matchesGlob } from "../../shared/path";
 import { loadShipPolicy } from "../../workbench/config";
 
 /** Explain lock and policy matches without treating either advisory mark as an access decision. */
-export function buildTaskFileMarks(ledger: LedgerReader, task: string, repo: string, warnings: string[]) {
+export function buildTaskFileMarks(ledger: TaskReadAccess, task: string, repo: string, warnings: string[]) {
   const frozen = getSpecState(ledger, task, { metadataOnly: true });
   let restricted: string[] = [];
   let forbidDbWrites = false;

@@ -11,7 +11,7 @@ import {
   waivedStageTargetedReceipt,
   waiverReferenceValid,
   type WaiverReceipt,
-} from "../review/baseline-waivers";
+} from "../review/baseline-waivers-read";
 import { hasLocalPushCommit } from "../../git/push-refs";
 import { isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";

@@ -431,6 +431,7 @@ test("A04 applies inclusive image limits, bounds oversized I/O and preserves saf
       scope: "run",
       path: "utf8.md",
       text: "样本 français 🦊\nAPI_TOKEN=***\n",
+      markdown: [["p", ["样本 français 🦊\nAPI_TOKEN=***"]]],
       truncated: false,
     });
     const large = await f.json<{ scope: string; path: string; text: string; truncated: boolean }>(

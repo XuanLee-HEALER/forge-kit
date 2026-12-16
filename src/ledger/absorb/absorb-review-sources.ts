@@ -6,7 +6,7 @@ import {
   type ClosedEvidence,
   type ReviewReference,
 } from "./absorb-evidence-bindings";
-import type { EventRecord, LedgerReader, TaskRepoRecord } from "../types";
+import type { EventRecord, TaskReadAccess, TaskRepoRecord } from "../types";
 
 type ClosedAttachment = ClosedEvidence["closed_repos"][number];
 
@@ -36,7 +36,7 @@ function sourceReceipt(ev: EventRecord, child: ClosedAttachment, close: ClosedEv
 
 /** Collect original passing independent reviews, honoring the child's issue-resolution references. */
 export function closedReviewSources(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   child: ClosedAttachment,
   close: ClosedEvidence,
   closeSeq: number,
@@ -119,7 +119,7 @@ export function closedReviewSources(
 }
 
 /** Recheck the source event's immutable role, interval, and report digest when applying its reference. */
-export function readAbsorbedReviewSources(ledger: LedgerReader, binding: BoundAbsorption) {
+export function readAbsorbedReviewSources(ledger: TaskReadAccess, binding: BoundAbsorption) {
   const { child, close, close_seq, proof } = binding;
   return proof.review_sources.filter((ref) => {
     const ev = referencedEvent(ledger, child.task_id, ref);

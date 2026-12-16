@@ -3,6 +3,7 @@ import { sha256Hex } from "../shared/hash";
 import { parseDocument } from "yaml";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "../shared/read-observer";
 import { dirname, join, relative, resolve } from "node:path";
+import { parseYamlText } from "../shared/yaml";
 
 export interface ProdDbTarget {
   name: string;
@@ -156,7 +157,7 @@ export function parseYamlFile<T>(filePath: string): T | null {
   if (!existsSync(filePath)) return null;
   const raw = readFileSync(filePath, "utf8");
   if (!raw.trim()) return null;
-  return Bun.YAML.parse(raw) as T;
+  return parseYamlText(raw) as T;
 }
 
 export function parseTomlFile<T>(filePath: string): T | null {

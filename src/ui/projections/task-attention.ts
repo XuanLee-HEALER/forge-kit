@@ -1,5 +1,5 @@
 import type { SQLQueryBindings } from "bun:sqlite";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 
 export type Attention = {
   kind: "runbook" | "fast_track" | "blocker" | "spec_drift" | "release";
@@ -50,7 +50,7 @@ const approvals = [
 ];
 
 /** Read pending items for the overview or full approval and blocker history for a task. */
-export function attentionRows(ledger: Ledger, taskId?: string) {
+export function attentionRows(ledger: ReadLedger, taskId?: string) {
   const values: SQLQueryBindings[] = [];
   const selects = approvals.map((row, index) => {
     if (taskId === undefined) return row.select + " WHERE " + row.pending;

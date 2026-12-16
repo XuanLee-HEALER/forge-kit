@@ -3,7 +3,7 @@ import { canonicalRepoPath } from "../../workbench/config";
 import { runGit } from "../../git/git";
 import { sha256File } from "../../shared/path";
 import { reachableFromRefs, resolveTaskCheckout } from "../checkout";
-import { deliveryStages } from "./ship-actions";
+export { deploymentStages } from "./delivery-stages";
 import { inspectPr, PrUnavailable } from "./pr";
 import { checkReviewReadiness } from "../review/review-readiness";
 import { requireChildDelivery } from "../absorb/child-delivery";
@@ -68,13 +68,6 @@ export function requireReleaseBase(
   });
   if (branch !== "main" && ledger.getTask(taskId)?.endpoint === "pr" && usesV05(ledger, taskId))
     throw new Error("PR delivery requires a pull request targeting main; found " + branch);
-}
-
-export function deploymentStages(config: ReturnType<typeof installedInstance>, endpoint: string) {
-  if (config?.delivery.value.endpoint !== endpoint) return [];
-  return deliveryStages(config)
-    .filter((stage) => !stage.core)
-    .map((stage) => stage.id);
 }
 
 export function currentHandoff(ledger: ReleaseLedger, task: string) {

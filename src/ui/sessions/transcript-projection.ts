@@ -1,11 +1,12 @@
 import { object, string, timestamp, type RolloutObject } from "../../audit/rollout/rollout-record";
 import { redactArguments } from "../../shared/redact";
+import type { MarkdownNode } from "../markdown/nodes";
 import { redactUiText, redactUiValue } from "../response-redaction";
 import type { SessionLine } from "./session-file";
 import { encryptedTranscriptType } from "./transcript-metadata";
 
 const fieldLimit = 8 * 1024;
-const itemLimit = 24 * 1024;
+export const itemLimit = 24 * 1024;
 const truncatedText = "[Record truncated]";
 const encryptedText = "[Encrypted content omitted]";
 const calls = new Set(["function_call", "custom_tool_call"]);
@@ -61,6 +62,7 @@ export type StructuredItem = {
   truncated: boolean;
   reasoning_count?: number;
   text?: string;
+  markdown?: MarkdownNode[];
   tool_name?: string;
   arguments?: unknown;
   output?: unknown;

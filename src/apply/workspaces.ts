@@ -1,6 +1,7 @@
 import { dirname, posix, win32 } from "node:path";
 import { byPath, inspectScanPath, scanExcluded, type ApplyRepo } from "./catalog";
 import { childPath } from "./inventory";
+import { parseYamlText } from "../shared/yaml";
 
 type Member = { path: string; role: "include" | "exclude"; directory_present: boolean | null };
 type Kind = "package-json" | "pnpm-workspace" | "go-work" | "cargo-workspace";
@@ -185,7 +186,7 @@ export function collectWorkspaces(repo: ApplyRepo, dirs: ReadonlySet<string>, wa
       add(source, "package-json", packages, undefined, true);
     },
     pnpm(source: string, text: string) {
-      const config = Bun.YAML.parse(text) as { packages?: unknown } | null;
+      const config = parseYamlText(text) as { packages?: unknown } | null;
       add(source, "pnpm-workspace", config?.packages, undefined, true);
     },
     go(source: string, text: string) {

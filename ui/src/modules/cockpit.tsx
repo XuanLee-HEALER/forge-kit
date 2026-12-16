@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, Search } from "lucide-preact";
+import { ArrowUpRight, Bell, Search } from "../icons";
 import { useState } from "preact/hooks";
 import { taskHref } from "../client";
 import { Empty, GoIcon, Section, StageRail, State, taskStatus, timestamp } from "../components";

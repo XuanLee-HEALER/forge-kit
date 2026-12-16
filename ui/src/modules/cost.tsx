@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "lucide-preact";
+import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "../icons";
 import { useState } from "preact/hooks";
 import { instanceApi, instanceHref, taskApi, taskHref, useResource } from "../client";
 import { Empty, ResourceView, Section, State, timestamp } from "../components";

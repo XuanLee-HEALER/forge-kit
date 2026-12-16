@@ -1,141 +1,215 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
 import type { ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
+import {
+  markdownDepthLimit,
+  type MarkdownNode,
+  markdownNodeLimit,
+  safeHref,
+} from "../../../src/ui/markdown/nodes";
 
-type RootContent = ReturnType<typeof fromMarkdown>["children"][number];
-
-const extensions = [gfm()];
-const mdastExtensions = [gfmFromMarkdown()];
 const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
-const invisibleOrWhitespace = /[\p{Cc}\p{Cf}\s]/u;
+const blocks = new Set(["p", "h", "blockquote", "ul", "ol", "hr", "pre", "table"]);
+const inline = new Set(["em", "strong", "del", "br", "code", "a"]);
+type Scope = "block" | "inline" | "link" | "li" | "tr" | "th" | "td";
 
-/** Allow only explicit web, mail and fragment links from the decoded Markdown AST. */
-function safeHref(url: string): string | undefined {
-  if (invisibleOrWhitespace.test(url) || url.includes("\\")) return undefined;
-  if (url.startsWith("#")) return url;
-  if (!/^(https?:\/\/|mailto:)/i.test(url)) return undefined;
-  try {
-    return new URL(url).href;
-  } catch {
-    return undefined;
+/** Validate the whole response tree before creating any VNodes. */
+function validMarkdown(value: unknown): value is MarkdownNode[] {
+  let count = 0;
+  function children(nodes: unknown, scope: Scope, depth: number, cells?: "th" | "td"): boolean {
+    return (
+      Array.isArray(nodes) &&
+      depth <= markdownDepthLimit &&
+      nodes.every((node) => ++count <= markdownNodeLimit && validNode(node, scope, depth, cells))
+    );
   }
-}
+  function validNode(node: unknown, scope: Scope, depth: number, cells?: "th" | "td"): boolean {
+    if (typeof node === "string") return scope === "block" || scope === "inline" || scope === "link";
+    if (!Array.isArray(node) || typeof node[0] !== "string") return false;
+    const [tag, value, content] = node;
+    const next = depth + 1;
+    if (
+      (scope === "block" && !blocks.has(tag)) ||
+      ((scope === "inline" || scope === "link") && (!inline.has(tag) || (scope === "link" && tag === "a"))) ||
+      (scope !== "block" && scope !== "inline" && scope !== "link" && tag !== scope)
+    )
+      return false;
 
-function renderChildren(nodes: RootContent[], links: ReadonlyMap<string, string>): ComponentChildren {
-  return nodes.map((node, index) => renderNode(node, index, links));
-}
-
-function renderNode(node: RootContent, key: number, links: ReadonlyMap<string, string>): ComponentChildren {
-  switch (node.type) {
-    case "text":
-    case "html":
-      return node.value;
-    case "heading": {
-      const Heading = headings[node.depth - 1];
-      return <Heading key={key}>{renderChildren(node.children, links)}</Heading>;
+    switch (tag) {
+      case "p":
+        return node.length === 2 && children(value, "inline", next);
+      case "em":
+      case "strong":
+      case "del":
+        return node.length === 2 && children(value, scope === "link" ? "link" : "inline", next);
+      case "blockquote":
+        return node.length === 2 && children(value, "block", next);
+      case "ul":
+        return node.length === 2 && children(value, "li", next) && value.length > 0;
+      case "table": {
+        if (node.length !== 2 || !Array.isArray(value) || value.length !== 2 || next > markdownDepthLimit)
+          return false;
+        const [head, body] = value;
+        return (
+          Array.isArray(head) &&
+          head.length === 2 &&
+          head[0] === "thead" &&
+          Array.isArray(head[1]) &&
+          head[1].length === 1 &&
+          Array.isArray(body) &&
+          body.length === 2 &&
+          body[0] === "tbody" &&
+          (count += 2) <= markdownNodeLimit &&
+          children(head[1], "tr", next + 1, "th") &&
+          children(body[1], "tr", next + 1, "td")
+        );
+      }
+      case "tr":
+        return node.length === 2 && cells !== undefined && children(value, cells, next);
+      case "h":
+        return (
+          node.length === 3 &&
+          Number.isInteger(value) &&
+          value >= 1 &&
+          value <= 6 &&
+          children(content, "inline", next)
+        );
+      case "ol":
+        return (
+          node.length === 3 &&
+          Number.isSafeInteger(value) &&
+          value >= 0 &&
+          children(content, "li", next) &&
+          content.length > 0
+        );
+      case "li":
+        return (
+          node.length === 3 &&
+          (value === null || typeof value === "boolean") &&
+          children(content, "block", next)
+        );
+      case "th":
+      case "td":
+        return (
+          node.length === 3 &&
+          (value === null || value === "left" || value === "center" || value === "right") &&
+          children(content, "inline", next)
+        );
+      case "a":
+        return (
+          node.length === 3 &&
+          typeof value === "string" &&
+          safeHref(value) !== undefined &&
+          children(content, "link", next)
+        );
+      case "pre":
+      case "code":
+        return node.length === 2 && typeof value === "string";
+      case "hr":
+      case "br":
+        return node.length === 1;
+      default:
+        return false;
     }
-    case "paragraph":
-      return <p key={key}>{renderChildren(node.children, links)}</p>;
-    case "emphasis":
-      return <em key={key}>{renderChildren(node.children, links)}</em>;
+  }
+  return children(value, "block", 1);
+}
+
+function renderChildren(nodes: MarkdownNode[]): ComponentChildren {
+  return nodes.map(renderNode);
+}
+
+/** Render validated nodes with fixed elements, interaction attributes and scroll regions. */
+function renderNode(node: MarkdownNode, key: number): ComponentChildren {
+  if (typeof node === "string") return node;
+  switch (node[0]) {
+    case "p":
+      return <p key={key}>{renderChildren(node[1])}</p>;
+    case "em":
+      return <em key={key}>{renderChildren(node[1])}</em>;
     case "strong":
-      return <strong key={key}>{renderChildren(node.children, links)}</strong>;
-    case "delete":
-      return <del key={key}>{renderChildren(node.children, links)}</del>;
+      return <strong key={key}>{renderChildren(node[1])}</strong>;
+    case "del":
+      return <del key={key}>{renderChildren(node[1])}</del>;
     case "blockquote":
-      return <blockquote key={key}>{renderChildren(node.children, links)}</blockquote>;
-    case "thematicBreak":
-      return <hr key={key} />;
-    case "break":
-      return <br key={key} />;
-    case "inlineCode":
-      return <code key={key}>{node.value}</code>;
-    case "code":
-      return (
-        <pre key={key} tabIndex={0} role="region" aria-label="代码块">
-          <code>{node.value}</code>
-        </pre>
-      );
-    case "list": {
-      const List = node.ordered ? "ol" : "ul";
-      return (
-        <List key={key} start={node.ordered ? (node.start ?? undefined) : undefined}>
-          {renderChildren(node.children, links)}
-        </List>
-      );
-    }
-    case "listItem":
-      return (
-        <li key={key} class={node.checked != null ? "markdown-task" : undefined}>
-          {node.checked != null && <input type="checkbox" checked={node.checked} disabled />}
-          {renderChildren(node.children, links)}
-        </li>
-      );
-    case "table": {
-      const [header, ...rows] = node.children;
-      if (!header) return null;
+      return <blockquote key={key}>{renderChildren(node[1])}</blockquote>;
+    case "ul":
+      return <ul key={key}>{renderChildren(node[1])}</ul>;
+    case "thead":
+      return <thead key={key}>{renderChildren(node[1])}</thead>;
+    case "tbody":
+      return <tbody key={key}>{renderChildren(node[1])}</tbody>;
+    case "tr":
+      return <tr key={key}>{renderChildren(node[1])}</tr>;
+    case "table":
       return (
         <div key={key} class="markdown-table-scroll" tabIndex={0} role="region" aria-label="Markdown 表格">
-          <table>
-            <thead>
-              <tr>
-                {header.children.map((cell, i) => (
-                  <th key={i} scope="col" style={{ textAlign: node.align?.[i] ?? undefined }}>
-                    {renderChildren(cell.children, links)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, i) => (
-                <tr key={i}>
-                  {row.children.map((cell, j) => (
-                    <td key={j} style={{ textAlign: node.align?.[j] ?? undefined }}>
-                      {renderChildren(cell.children, links)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <table>{renderChildren(node[1])}</table>
         </div>
       );
+    case "h": {
+      const Heading = headings[node[1] - 1];
+      return <Heading key={key}>{renderChildren(node[2])}</Heading>;
     }
-    case "link":
-    case "linkReference": {
-      const url = node.type === "link" ? node.url : links.get(node.identifier);
-      const href = url === undefined ? undefined : safeHref(url);
-      const label = renderChildren(node.children, links);
-      return href ? (
-        <a key={key} href={href} target="_blank" rel="noopener noreferrer">
-          {label}
-        </a>
-      ) : (
-        label
+    case "ol":
+      return (
+        <ol key={key} start={node[1]}>
+          {renderChildren(node[2])}
+        </ol>
       );
-    }
-    case "image":
-    case "imageReference":
-      return node.alt;
-    default:
-      return null;
+    case "li":
+      return (
+        <li key={key} class={node[1] !== null ? "markdown-task" : undefined}>
+          {node[1] !== null && <input type="checkbox" checked={node[1]} disabled />}
+          {renderChildren(node[2])}
+        </li>
+      );
+    case "th":
+      return (
+        <th key={key} scope="col" style={{ textAlign: node[1] ?? undefined }}>
+          {renderChildren(node[2])}
+        </th>
+      );
+    case "td":
+      return (
+        <td key={key} style={{ textAlign: node[1] ?? undefined }}>
+          {renderChildren(node[2])}
+        </td>
+      );
+    case "a":
+      return (
+        <a key={key} href={safeHref(node[1])} target="_blank" rel="noopener noreferrer">
+          {renderChildren(node[2])}
+        </a>
+      );
+    case "code":
+      return <code key={key}>{node[1]}</code>;
+    case "pre":
+      return (
+        <pre key={key} tabIndex={0} role="region" aria-label="代码块">
+          <code>{node[1]}</code>
+        </pre>
+      );
+    case "hr":
+      return <hr key={key} />;
+    case "br":
+      return <br key={key} />;
   }
 }
 
-/** Render redacted Markdown with text nodes and an explicit element allowlist, or show the same source. */
-export function MarkdownView({ text, mode = "rendered" }: { text: string; mode?: "rendered" | "source" }) {
-  const content = useMemo(() => {
-    if (mode === "source") return null;
-    const tree = fromMarkdown(text, { extensions, mdastExtensions });
-    const links = new Map<string, string>();
-    for (const node of tree.children) {
-      if (node.type === "definition" && !links.has(node.identifier)) links.set(node.identifier, node.url);
-    }
-    return renderChildren(tree.children, links);
-  }, [text, mode]);
-
+/** Display trusted projections as VNodes, with the same source as the fallback for missing or invalid data. */
+export function MarkdownView({
+  text,
+  markdown,
+  mode = "rendered",
+}: {
+  text: string;
+  markdown?: unknown;
+  mode?: "rendered" | "source";
+}) {
+  const content = useMemo(
+    () => (mode === "rendered" && validMarkdown(markdown) ? renderChildren(markdown) : text),
+    [markdown, mode, text],
+  );
   return mode === "source" ? (
     <pre class="data-block">{text}</pre>
   ) : (

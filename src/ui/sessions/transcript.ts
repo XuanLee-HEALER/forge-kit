@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readSync } from "node:fs";
 import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ErrorScope, invalidRequest, notFound, UiError } from "../http/http-error";
+import { projectMarkdown } from "../markdown/project";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
 import { publicSessionId, type SessionScope, scopeInterval } from "./scope";
@@ -17,6 +18,7 @@ import { oversizedMetadata } from "./transcript-metadata";
 import {
   closesTurn,
   decodeTranscriptLine,
+  itemLimit,
   jsonBytes,
   matchesText,
   opensTurn,
@@ -272,12 +274,13 @@ function readPage(
   options: Options,
   warnings: readonly string[],
 ) {
-  const diagnostics = new Set<string>();
+  const diagnostics = new Map<string, string>();
   let warningBytes = 0;
   const note = (message: string) => {
     if (diagnostics.size < warningLimit && !diagnostics.has(message)) {
-      diagnostics.add(message);
-      warningBytes += jsonBytes(redactUiValue(message)) + 1;
+      const safe = redactUiValue(message) as string;
+      diagnostics.set(message, safe);
+      warningBytes += jsonBytes(safe) + 1;
     }
   };
   for (const warning of warnings) note(warning);
@@ -360,7 +363,17 @@ function readPage(
       if (structured && options.kind === "errors" && !record.failed && !("failed" in item && item.failed))
         return;
 
-      const bytes = jsonBytes(redactUiValue(item)) + 1;
+      const safe = redactUiValue(item) as typeof item;
+      let bytes = jsonBytes(safe);
+      if ("kind" in safe && safe.kind === "agent_message" && typeof safe.text === "string") {
+        const fieldBytes = ',"markdown":'.length;
+        const markdown = projectMarkdown(safe.text, itemLimit - bytes - fieldBytes);
+        if (markdown !== undefined) {
+          safe.markdown = markdown;
+          bytes = jsonBytes(safe);
+        }
+      }
+      bytes++;
       // Reserve the cursor and fixed envelope before adding the next visible item.
       if (
         rawItems.length + structuredItems.length >= options.limit ||
@@ -369,8 +382,8 @@ function readPage(
         next = encodeCursor({ ...snapshot, ...last });
         return false;
       }
-      if ("kind" in item) structuredItems.push(item);
-      else rawItems.push(item);
+      if ("kind" in safe) structuredItems.push(safe);
+      else rawItems.push(safe);
       itemBytes += bytes;
       last = { after: position.line, offset: position.end, turn };
     },
@@ -381,7 +394,12 @@ function readPage(
     },
   );
   const page: TranscriptPage = structured
-    ? { items: structuredItems, next_cursor: next, total_encrypted: encrypted, warnings: [...diagnostics] }
+    ? {
+        items: structuredItems,
+        next_cursor: next,
+        total_encrypted: encrypted,
+        warnings: [...diagnostics.values()],
+      }
     : { items: rawItems, next_cursor: next };
   return { page, snapshot };
 }

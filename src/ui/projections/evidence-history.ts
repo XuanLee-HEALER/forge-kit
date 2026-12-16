@@ -1,8 +1,8 @@
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
-import { waiverReferenceValid } from "../../ledger/review/baseline-waivers";
+import { waiverReferenceValid } from "../../ledger/review/baseline-waivers-read";
 import { readReviewReceipt } from "../../ledger/review/review-receipt";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import { evidenceSource, reviewFactKind, type EventRecord } from "../../ledger/types";
 import {
   completedVerificationStages,
@@ -334,7 +334,7 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
 }
 
 /** Fold ordered ledger history once for an overview or one detail, without looking up Git state. */
-export function evidenceHistory(ledger: Ledger, taskId?: string) {
+export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = ledger.db
     .query<HistoricalEvent, string[]>(
       `SELECT task_id, seq, actor, ts, repo, branch, sha, event_type, payload_json FROM events

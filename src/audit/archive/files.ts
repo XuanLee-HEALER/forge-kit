@@ -1,27 +1,22 @@
-import type { Database } from "bun:sqlite";
-import { mkdtempSync, readdirSync, renameSync } from "node:fs";
+import { mkdtempSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withImmediateTx } from "../../ledger/transactions";
-import { ledgerDbPath, type LedgerReader } from "../../ledger/types";
+import type { LedgerReader } from "../../ledger/types";
 import { ensurePrivateIgnored } from "../../shared/audit-ignore";
 import { redactAuditText } from "../../shared/redact";
 import { legacyArchiveText, prepareLegacyArchive, type ArchiveLedger } from "./files-legacy";
 import {
   auditChild,
   auditDirectory,
-  auditFile,
   auditRoot,
   backupName,
   inspectBatch,
-  pruneDirectoryName,
-  readPrivateFile,
   removeBatch,
   requireAuditTask,
   tempPrefix,
-  validAuditTask,
   writePrivateFile,
 } from "./files-path";
-import { auditOwner, findStagedAudit, listStagedAudits, restoreOwnedAudit } from "./files-staging";
+import { restoreOwnedAudit } from "./files-staging";
 import { captureEvidence } from "./summary-evidence";
 import { buildAudit, summaryMarkdown } from "./summary";
 
@@ -180,90 +175,4 @@ export function autoAudit(
   }
 }
 
-function readBatchSummary(root: string, name: string): string | null {
-  const batch = auditDirectory(auditChild(root, name), "read");
-  return batch && readPrivateFile(auditChild(batch, "summary.json"));
-}
-
-export function readAuditDatabase(root: string): Database | null {
-  if (!auditDirectory(root, false)) return null;
-  const path = ledgerDbPath(root);
-  const workbench = auditDirectory(auditChild(root, ".workbench"), false);
-  const dir = workbench && auditDirectory(auditChild(workbench, "ledger"), false);
-  if (!dir || !auditFile(auditChild(dir, "ledger.sqlite"), false)) return null;
-  for (const name of ["ledger.sqlite-wal", "ledger.sqlite-shm"]) auditFile(auditChild(dir, name), false);
-  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
-  return new Database(path, { readonly: true });
-}
-
-/** Read a summary, returning undefined for an absent archive and throwing on read failure. */
-export function readAuditSummaryValue(root: string, task: string): unknown {
-  requireAuditTask(task);
-  try {
-    const dir = auditRoot(root, false, true);
-    if (!dir) return undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const visible = readBatchSummary(dir, task);
-        if (visible !== null) return JSON.parse(visible);
-        const backup = readBatchSummary(dir, backupName(task));
-        if (backup !== null) return JSON.parse(backup);
-        const staging = auditDirectory(auditChild(dir, pruneDirectoryName), "read");
-        const db = staging && readAuditDatabase(root);
-        if (db) {
-          try {
-            const owner = auditOwner(db, task);
-            const staged = owner && findStagedAudit(dir, task, owner, true);
-            if (staged) {
-              const content = readPrivateFile(auditChild(staged.path, "summary.json"));
-              if (content !== null && auditOwner(db, task) === owner) return JSON.parse(content);
-            }
-          } finally {
-            db.close();
-          }
-        }
-        const retried = readBatchSummary(dir, task);
-        if (retried !== null) return JSON.parse(retried);
-        if (attempt === 2) return undefined;
-      } catch (error) {
-        if (attempt === 2) throw error;
-      }
-    }
-    return undefined;
-  } catch {
-    throw new Error("Audit summary is unsafe, unreadable, or corrupt");
-  }
-}
-
-/** Read a summary with the historical null return for absent archives. */
-export function readAuditSummary(root: string, task: string): unknown {
-  return readAuditSummaryValue(root, task) ?? null;
-}
-
-export function listAuditTasks(root: string): string[] {
-  try {
-    const dir = auditRoot(root, false, true);
-    if (!dir) return [];
-    const tasks = new Set<string>();
-    const prefix = backupName("");
-    for (const entry of readdirSync(dir)) {
-      if (validAuditTask(entry)) tasks.add(entry);
-      else if (entry.startsWith(prefix) && validAuditTask(entry.slice(prefix.length)))
-        tasks.add(entry.slice(prefix.length));
-    }
-    const staging = auditDirectory(auditChild(dir, pruneDirectoryName), "read");
-    const db = staging && readAuditDatabase(root);
-    if (db) {
-      try {
-        for (const entry of listStagedAudits(dir, true).entries) {
-          if (auditOwner(db, entry.task) === entry.hash) tasks.add(entry.task);
-        }
-      } finally {
-        db.close();
-      }
-    }
-    return [...tasks].sort();
-  } catch {
-    throw new Error("Audit inventory is unsafe or unreadable");
-  }
-}
+export { listAuditTasks, readAuditDatabase, readAuditSummary, readAuditSummaryValue } from "./files-reader";

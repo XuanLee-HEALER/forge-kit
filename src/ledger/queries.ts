@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import { canonicalRepoPath } from "../workbench/config";
 import { getActiveDecisions } from "./spec/decision-queries";
 import { availableHandoffs } from "./delivery/release-inspection";
 import {
@@ -8,7 +7,6 @@ import {
   type LedgerReader,
   type TaskBlockerRecord,
   type TaskRecord,
-  type TaskRepoRecord,
 } from "./types";
 
 export interface TaskReader extends LedgerReader {
@@ -23,74 +21,15 @@ export function handedOffOwner(ledger: Pick<LedgerReader, "db">, repo: string, b
     .get(repo, branch);
 }
 
-export function findOpenTasksByRepoBranch(db: Database, repo: string, branch: string): TaskRecord[] {
-  return db
-    .query(
-      `SELECT DISTINCT t.* FROM tasks t
-       INNER JOIN task_repos tr ON t.task_id = tr.task_id
-       WHERE canonical_repo(tr.repo) = canonical_repo(?) AND tr.branch = ? AND t.status = 'OPEN'
-       ORDER BY t.updated_at DESC`,
-    )
-    .all(repo, branch) as TaskRecord[];
-}
-
-export function findOpenTasksByRepoCommits(db: Database, repo: string, shas: string[]): TaskRecord[] {
-  if (shas.length === 0) return [];
-  const placeholders = shas.map(() => "?").join(",");
-  return db
-    .query(
-      `SELECT DISTINCT t.* FROM tasks t
-       INNER JOIN task_repos tr ON t.task_id = tr.task_id
-       WHERE canonical_repo(tr.repo) = canonical_repo(?) AND tr.head_sha IN (${placeholders}) AND t.status = 'OPEN'
-       ORDER BY t.updated_at DESC`,
-    )
-    .all(repo, ...shas) as TaskRecord[];
-}
-
-export function getTask(db: Database, task_id: string): TaskRecord | null {
-  const row = db.query<TaskRecord, [string]>("SELECT * FROM tasks WHERE task_id = ?").get(task_id);
-  // Read-only v6 snapshots predate parent links.
-  if (row) row.parent_task_id ??= null;
-  return row;
-}
-
-export function getTaskRepos(
-  ledger: Pick<LedgerReader, "db" | "workbenchRoot">,
-  task_id: string,
-): TaskRepoRecord[] {
-  const rows = ledger.db
-    .query<TaskRepoRecord, [string]>("SELECT * FROM task_repos WHERE task_id=? ORDER BY attached_at,rowid")
-    .all(task_id);
-  const unique = new Map<string, TaskRepoRecord>();
-  for (const row of rows) {
-    row.repo = canonicalRepoPath(ledger.workbenchRoot, row.repo);
-    const key = JSON.stringify([row.repo, row.branch]),
-      prior = unique.get(key);
-    if (!prior) unique.set(key, row);
-    else {
-      if (prior.base_sha && row.base_sha && prior.base_sha !== row.base_sha)
-        throw new Error("Conflicting legacy attachment baselines for " + row.repo + ":" + row.branch);
-      prior.base_sha ??= row.base_sha;
-      prior.head_sha = row.head_sha ?? prior.head_sha;
-      prior.worktree = row.worktree ?? prior.worktree;
-    }
-  }
-  return [...unique.values()];
-}
-
-export function getTaskBlockers(db: Database, task_id: string): TaskBlockerRecord[] {
-  return db
-    .query("SELECT * FROM task_blockers WHERE task_id = ? ORDER BY opened_at ASC")
-    .all(task_id) as TaskBlockerRecord[];
-}
-
-export function getTaskEvents(db: Database, task_id: string): EventRecord[] {
-  return db.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq ASC").all(task_id) as EventRecord[];
-}
-
-export function listOpenTasks(db: Database): TaskRecord[] {
-  return db.query("SELECT * FROM tasks WHERE status = 'OPEN' ORDER BY updated_at DESC").all() as TaskRecord[];
-}
+export {
+  findOpenTasksByRepoBranch,
+  findOpenTasksByRepoCommits,
+  getTask,
+  getTaskBlockers,
+  getTaskEvents,
+  getTaskRepos,
+  listOpenTasks,
+} from "./read-queries";
 
 export interface QueryParams {
   q?: string;

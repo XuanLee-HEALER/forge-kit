@@ -6,7 +6,7 @@ import {
   type GateState,
   decodeGateSnapshot,
 } from "../../ledger/readiness/gate-snapshot";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import type { EventRecord, TaskRecord } from "../../ledger/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
 import { archivedEvidenceSummary } from "./evidence-summary";
@@ -40,7 +40,7 @@ function isRepo(value: unknown): value is Repo {
 }
 
 /** Select only the latest close event per closed task from the enclosing SQLite snapshot. */
-export function latestCloseEvents(ledger: Ledger, taskId?: string) {
+export function latestCloseEvents(ledger: ReadLedger, taskId?: string) {
   const rows = ledger.db
     .query<CloseEvent, string[]>(
       `SELECT task_id, seq, ts, payload_json FROM events WHERE (task_id, seq) IN (
@@ -54,7 +54,7 @@ export function latestCloseEvents(ledger: Ledger, taskId?: string) {
 
 /** Read the stored close attachment scope, falling back to raw ledger rows for older events. */
 export function storedTaskRepos(
-  ledger: Ledger,
+  ledger: ReadLedger,
   taskId: string,
   close?: Pick<CloseEvent, "payload_json"> | null,
 ) {
@@ -170,7 +170,7 @@ function attachmentEvidence(root: string, repos: Repo[], snapshot: GateSnapshot 
 }
 
 /** Read display metadata for the captured freeze through the close event, without resolving lock paths. */
-function closedSpecMetadata(ledger: Ledger, close: CloseEvent | undefined, freeze: number | null) {
+function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, freeze: number | null) {
   let payload: Record<string, unknown> | null = null;
   let locked_test_files: Record<string, unknown> = {};
   let amend_reason: string | null = null;
@@ -211,7 +211,7 @@ function closedSpecMetadata(ledger: Ledger, close: CloseEvent | undefined, freez
 
 /** Expose captured versions and archived receipt summaries, including detached historical mounts. */
 export function closedTaskDetail(
-  ledger: Ledger,
+  ledger: ReadLedger,
   row: TaskRecord,
   close: CloseEvent | undefined,
   history?: History,

@@ -1,5 +1,5 @@
 import { canonicalRepoPath } from "../../workbench/config";
-import type { EventRecord, LedgerReader, TaskRecord, TaskRepoRecord, TaskStatus } from "../types";
+import type { EventRecord, TaskReadAccess, TaskRecord, TaskRepoRecord, TaskStatus } from "../types";
 
 type Disposition = { child_id: string; close_seq: number; close_hash: string; repos: string[] };
 
@@ -12,14 +12,14 @@ export interface ChildSummary {
 }
 
 type ChildTask = Pick<TaskRecord, "task_id" | "title" | "status" | "created_at">;
-type ChildReader = Pick<LedgerReader, "db" | "workbenchRoot" | "getTaskRepos">;
+type ChildReader = Pick<TaskReadAccess, "db" | "workbenchRoot" | "getTaskRepos">;
 type ChildScope = {
   repos: string[];
   normalizeRepo: (repo: string) => string;
 };
 
 /** Return the latest opening or reopening session. Resuming a handoff preserves this anchor. */
-export function parentSession(ledger: LedgerReader, taskId: string): string | null {
+export function parentSession(ledger: TaskReadAccess, taskId: string): string | null {
   const row = ledger.db
     .query<{ session_id: string | null }, [string]>(
       `SELECT session_id FROM events WHERE task_id=? AND event_type IN ('TASK_OPENED', 'TASK_REOPENED')
@@ -30,7 +30,7 @@ export function parentSession(ledger: LedgerReader, taskId: string): string | nu
 }
 
 /** Return the closure witness used for dispositions and their retries. */
-export function childClosure(ledger: Pick<LedgerReader, "db">, taskId: string): EventRecord | null {
+export function childClosure(ledger: Pick<TaskReadAccess, "db">, taskId: string): EventRecord | null {
   return ledger.db
     .query<EventRecord, [string]>(
       "SELECT * FROM events WHERE task_id=? AND event_type='TASK_CLOSED' ORDER BY seq DESC LIMIT 1",
@@ -39,7 +39,7 @@ export function childClosure(ledger: Pick<LedgerReader, "db">, taskId: string): 
 }
 
 /** Return the active top-level parent required for a new or reopened child. */
-export function requireActiveParent(ledger: LedgerReader, childId: string, parentId: string) {
+export function requireActiveParent(ledger: TaskReadAccess, childId: string, parentId: string) {
   if (parentId === childId) throw new Error("A task cannot be its own parent: " + childId);
   const parent = ledger.getTask(parentId);
   if (!parent) throw new Error("Parent task not found: " + parentId);
@@ -50,7 +50,7 @@ export function requireActiveParent(ledger: LedgerReader, childId: string, paren
 }
 
 /** A child with any recorded disposition cannot reopen, even if other repositories remain pending. */
-export function hasChildDisposition(ledger: LedgerReader, parentId: string, childId: string): boolean {
+export function hasChildDisposition(ledger: TaskReadAccess, parentId: string, childId: string): boolean {
   return Boolean(
     ledger.db
       .query(
@@ -123,7 +123,7 @@ function canonicalChildScope(ledger: ChildReader, task: ChildTask, close: EventR
 }
 
 /** Summarize the direct children and canonical repository scopes of their recorded dispositions. */
-export function childSummaries(ledger: LedgerReader, parent: string): ChildSummary[] {
+export function childSummaries(ledger: TaskReadAccess, parent: string): ChildSummary[] {
   return summarizeChildren(ledger, parent)
     .map(({ summary }) => summary)
     .sort(byTaskId);
@@ -134,7 +134,7 @@ function byTaskId(a: ChildSummary, b: ChildSummary) {
 }
 
 /** Return all unresolved child blockers, including task-level blockers for children without repositories. */
-export function childReadinessGaps(ledger: LedgerReader, parent: string): string[] {
+export function childReadinessGaps(ledger: TaskReadAccess, parent: string): string[] {
   const gaps: string[] = [];
   for (const { summary, pendingClose } of summarizeChildren(ledger, parent).sort((a, b) =>
     byTaskId(a.summary, b.summary),
@@ -152,7 +152,7 @@ export function childReadinessGaps(ledger: LedgerReader, parent: string): string
 }
 
 /** Reject terminal parent transitions before any state or evidence is written. */
-export function requireResolvedChildren(ledger: LedgerReader, parent: string) {
+export function requireResolvedChildren(ledger: TaskReadAccess, parent: string) {
   const gaps = childReadinessGaps(ledger, parent);
   if (gaps.length) throw new Error("Task " + parent + " has unresolved child tasks:\n- " + gaps.join("\n- "));
 }

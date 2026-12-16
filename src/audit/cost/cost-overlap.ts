@@ -1,5 +1,5 @@
 import type { ReadSummary } from "./cost-summary";
-import { readMirrorIdentities } from "../rollout/rollout";
+import { readMirrorIdentities } from "../rollout/rollout-mirrors";
 import { roles, rolesBeforeExecutor, stages, sumUsage, usageBuckets } from "./usage";
 
 type Entry = NonNullable<ReadSummary["usage_entries"]>[number];

@@ -1,6 +1,6 @@
 import { createSha256 } from "../../shared/hash";
 import { withSpecReadScope } from "../../ledger/spec/spec-read-scope";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import { PatchCache } from "../changes/patch-cache";
 import { evidenceHistoryEventTypes } from "./evidence-history";
 import { ProjectionInputs, verifyWitness } from "./projection-witness";
@@ -27,7 +27,7 @@ const gateEventTypes = [
 const detailEventTypes = [...new Set([...gateEventTypes, ...milestoneTypes])];
 
 /** Digest the current snapshot's applicable rows without decoding ledger payloads. */
-function ledgerRevision(ledger: Ledger, database: string, id: string | undefined): string {
+function ledgerRevision(ledger: ReadLedger, database: string, id: string | undefined): string {
   const hash = createSha256().update(JSON.stringify(database));
   function add(row: unknown) {
     hash.update(JSON.stringify(row)).update("\n");
@@ -92,7 +92,7 @@ export class ProjectionCache {
 
   /** Look up or compute inside SQLite. Commit to the cache only when the caller finishes its checks. */
   read(
-    ledger: Ledger,
+    ledger: ReadLedger,
     database: string,
     key: string,
     id: string | undefined,

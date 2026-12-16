@@ -1,8 +1,7 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { docsManifestName, inspectDocsOutput } from "./build-docs";
-import { embeddedShellParser } from "./build-shell-parser";
 
 const uiFiles = ["index.html", "app.js", "app.css"];
 
@@ -33,19 +32,19 @@ export function inspectBuildOutput(dist: string, cliOnly: boolean): string[] {
 /** Build service and browser separately so neither becomes a CLI runtime dependency. */
 export async function buildUi(root: string, dist: string): Promise<void> {
   const ui = join(root, "ui");
-  const parser = embeddedShellParser();
+  const iconLicense = await Bun.file(join(ui, "src/icons-license.txt")).text();
   const [service, application, styles, index] = await Promise.all([
     Bun.build({
       entrypoints: [join(root, "src/ui/http/server.ts")],
       target: "bun",
       minify: true,
-      plugins: [parser.plugin],
     }),
     Bun.build({
       entrypoints: [join(ui, "src/main.tsx")],
       tsconfig: join(ui, "tsconfig.json"),
       target: "browser",
       minify: true,
+      banner: `/*! Lucide 1.91.0 icon licenses\n${iconLicense.trimEnd()}\n*/`,
     }),
     compileStyles(ui),
     Bun.file(join(ui, "index.html")).text(),
@@ -58,7 +57,6 @@ export async function buildUi(root: string, dist: string): Promise<void> {
   )
     throw new Error("Expected separate JavaScript bundles for the UI service and application");
 
-  parser.checkLoaded("a UI service");
   const assets = join(dist, "ui");
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, "index.html"), index);
@@ -69,21 +67,18 @@ export async function buildUi(root: string, dist: string): Promise<void> {
   ]);
 }
 
-/** Invoke the locked Tailwind CLI with Bun even in environments without Node. */
+/** Bundle local stylesheet imports into a single nonempty browser stylesheet. */
 async function compileStyles(ui: string): Promise<string> {
-  const manifestPath = Bun.fileURLToPath(import.meta.resolve("@tailwindcss/cli/package.json"));
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin: { tailwindcss: string } };
-  const program = join(dirname(manifestPath), manifest.bin.tailwindcss);
-  const child = Bun.spawn([process.execPath, program, "--input", "src/styles.css", "--minify"], {
-    cwd: ui,
-    stdout: "pipe",
-    stderr: "pipe",
+  const build = await Bun.build({
+    entrypoints: [join(ui, "src/styles.css")],
+    target: "browser",
+    minify: true,
+    throw: false,
   });
-  const [output, error, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0 || !output.trim()) throw new Error("UI CSS build failed: " + error.trim());
+  const [asset] = build.outputs;
+  if (!build.success || build.outputs.length !== 1 || !asset.path.endsWith(".css"))
+    throw new Error("UI CSS build failed: " + (build.logs.join("\n") || "Expected one CSS asset"));
+  const output = await asset.text();
+  if (!output.trim()) throw new Error("UI CSS build failed: Empty CSS asset");
   return output;
 }

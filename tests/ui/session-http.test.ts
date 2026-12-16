@@ -1407,3 +1407,62 @@ test("S06 displays no structured page for an all-encrypted snapshot and masks Ra
     await f.close();
   }
 });
+
+test("M6 every structured byte-bounded page advances and preserves the complete filtered sequence", async () => {
+  const f = sessionFixture();
+  try {
+    const workspace = f.workspace("alpha");
+    const session = "markdown-paging";
+    taskWithSession(workspace.ledger!, selectedTask, { session });
+    const body = "字".repeat(1900) + "\n\n| Head | Value |\n| :-- | --: |\n| Cell | **Value** |";
+    const texts = [
+      "# PROJECTION_PAGE start",
+      ...Array.from({ length: 115 }, (_, i) => `# PROJECTION_PAGE ${i}\n\n${body}`),
+      "# PROJECTION_PAGE end",
+    ];
+    const file = f.rollout(session, [
+      turn(1, "markdown-turn", "task_started"),
+      message(2, "user", "unmatched record"),
+      ...texts.map((text, index) => message(index + 3, "assistant", text)),
+    ]);
+    const before = readFileSync(file);
+    f.registry();
+    const server = await f.start();
+    const sightings: Transcript["items"] = [];
+    const cursors = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const result = await f.exchange(
+        server,
+        page(session, { q: "PROJECTION_PAGE", limit: "100", ...(cursor && { cursor }) }),
+      );
+      expect(result.status).toBe(200);
+      expect(Buffer.byteLength(result.body)).toBeLessThanOrEqual(1024 * 1024);
+      const projection: Transcript = JSON.parse(result.body);
+      expect(projection.items.length).toBeGreaterThan(0);
+      if (!cursor) {
+        expect(projection.items.length).toBeLessThan(100);
+        expect(Buffer.byteLength(JSON.stringify(texts.slice(0, 100)))).toBeLessThan(1024 * 1024);
+      }
+      for (const item of projection.items) {
+        expect(item.kind).toBe("agent_message");
+        expect(item.truncated).toBeFalsy();
+        expect(item.markdown).toBeInstanceOf(Array);
+        expect(JSON.stringify(item.markdown)).toContain('["h",1,');
+      }
+      sightings.push(...projection.items);
+      cursor = projection.next_cursor;
+      if (cursor) {
+        expect(cursors.has(cursor)).toBe(false);
+        cursors.add(cursor);
+      }
+    } while (cursor);
+    expect(cursors.size).toBeGreaterThan(0);
+    expect(sightings.map(({ line, kind, text }) => [line, kind, text])).toEqual(
+      texts.map((text, index) => [index + 4, "agent_message", text]),
+    );
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});

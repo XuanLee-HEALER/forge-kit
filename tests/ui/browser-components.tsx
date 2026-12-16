@@ -1,14 +1,16 @@
-import { render } from "preact";
+import { h, render } from "preact";
 import { useState } from "preact/hooks";
+import * as icons from "../../ui/src/icons";
+import baseline from "../fixtures/observatory-icons-v0121.json";
 import { SpecRunViewer } from "../../ui/src/modules/task-dig";
 import { modulesFor } from "../../ui/src/registry";
 import type { DigTarget } from "../../ui/src/registry/types";
 import { fileAncestors, sortFileNodes } from "../../ui/src/shared/file-tree";
 import { MarkdownView } from "../../ui/src/shared/markdown-view";
-import { markdown, primaryTask } from "./browser-content";
+import { primaryTask } from "./browser-content";
 
 /** Exercise the registry's module target contract against the same HTTP fixture as the whole page. */
-function ComponentFixture() {
+function ComponentFixture({ preview }: { preview: { text: string; markdown?: unknown } }) {
   const [target, openDig] = useState<DigTarget>();
   return (
     <>
@@ -33,7 +35,7 @@ function ComponentFixture() {
         target={target}
       />
       <section aria-label="Fixture markdown">
-        <MarkdownView text={markdown} />
+        <MarkdownView text={preview.text} markdown={preview.markdown} />
       </section>
     </>
   );
@@ -63,4 +65,19 @@ const contracts = {
   }),
 };
 Object.assign(globalThis, { browserComponentContracts: contracts });
-render(<ComponentFixture />, document.querySelector("#components")!);
+const preview = Reflect.get(globalThis, "markdownComponentFixture") as { text: string; markdown?: unknown };
+render(<ComponentFixture preview={preview} />, document.querySelector("#components")!);
+Object.assign(globalThis, {
+  renderIconFixture() {
+    // Render only when the icon contract test asks for it, outside the visual fixtures.
+    const host = document.body.appendChild(document.createElement("div"));
+    render(
+      Object.keys(baseline.svgHashes).map((name) => (
+        <section data-fixture-icon={name}>
+          {baseline.props.map((props) => h(icons[name as keyof typeof icons], props))}
+        </section>
+      )),
+      host,
+    );
+  },
+});

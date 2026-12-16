@@ -1,11 +1,11 @@
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import type { EventRecord } from "../../ledger/types";
 import { invalidRequest } from "../http/http-error";
 import { redactClosedEvent } from "./archive-redaction";
 
 /** Read one task's latest event page with an exclusive sequence cursor. */
 export function events(
-  ledger: Ledger,
+  ledger: ReadLedger,
   taskId: string,
   { cursor, limit, q, type }: { cursor: number | null; limit: number; q: string | null; type: string | null },
 ) {
@@ -50,7 +50,7 @@ export function events(
 }
 
 /** Verify only the explicitly requested task chain, without repairing ledger records. */
-export function verifyChain(ledger: Ledger, taskId: string) {
+export function verifyChain(ledger: ReadLedger, taskId: string) {
   return ledger.verify(taskId);
 }
 

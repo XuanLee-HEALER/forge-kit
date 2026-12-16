@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Ledger } from "../../src/ledger/store";
+import * as chain from "../../src/ledger/chain-check";
+import type { Ledger } from "../../src/ledger/store";
 import type { Overview, StageId, TaskDetail } from "../../ui/src/contracts";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 
@@ -37,22 +38,22 @@ function ledgerSnapshot(ledger: Ledger) {
 
 test("H02 / T09 reads current and historical snapshots without writes, migrations or workbench actions", async () => {
   const f = httpFixture();
-  const verify = spyOn(Ledger.prototype, "verify");
-  const close = Ledger.prototype.closeDb;
-  let probeRoot = "";
+  const verify = spyOn(chain, "verify");
+  const close = Database.prototype.close;
+  let probePath = "";
   const readConnections: { inTransaction: boolean; timeout: number; readonly: boolean }[] = [];
-  const closeProbe = spyOn(Ledger.prototype, "closeDb").mockImplementation(function (this: Ledger) {
+  const closeProbe = spyOn(Database.prototype, "close").mockImplementation(function (this: Database) {
     try {
-      if (this.workbenchRoot !== probeRoot) return;
+      if (this.filename !== probePath) return;
       let readonly = false;
       try {
         // A write with no changed rows still needs a write-capable SQLite connection.
-        this.db.query("UPDATE tasks SET title=title WHERE 0").run();
+        this.query("UPDATE tasks SET title=title WHERE 0").run();
       } catch (error) {
         readonly = expectSQLiteReadonly(error);
       }
-      const timeout = this.db.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()!.timeout;
-      readConnections.push({ inTransaction: this.db.inTransaction, timeout, readonly });
+      const timeout = this.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()!.timeout;
+      readConnections.push({ inTransaction: this.inTransaction, timeout, readonly });
     } finally {
       close.call(this);
     }
@@ -60,7 +61,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
   let blocker: Database | undefined;
   try {
     const a = f.workspace("alpha");
-    probeRoot = a.path;
+    probePath = a.dbPath;
     const missing = f.workspace("missing", { missing: true });
     const corrupt = f.workspace("corrupt", { missing: true });
     const incompat = f.workspace("incompatible", { missing: true });
@@ -135,7 +136,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
       checked_events: 1,
       errors: [],
     });
-    expect(verify.mock.calls).toEqual([[task.task_id]]);
+    expect(verify.mock.calls.map(([, id]) => id)).toEqual([task.task_id]);
     expect(readConnections.length).toBeGreaterThanOrEqual(4);
     for (const read of readConnections)
       expect(read).toEqual({ inTransaction: false, timeout: 2000, readonly: true });
@@ -171,7 +172,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
     blocker.exec("ROLLBACK");
     expect((await f.exchange(server, `${instancePath("busy")}/overview`)).status).toBe(200);
     expect((await f.exchange(server, overviewRoute)).status).toBe(200);
-    expect(verify.mock.calls).toEqual([[task.task_id]]);
+    expect(verify.mock.calls.map(([, id]) => id)).toEqual([task.task_id]);
     expect(existsSync(f.calls)).toBe(false);
     expect(ledgerSnapshot(a.ledger!)).toEqual(before);
     expect(readFileSync(f.registryPath)).toEqual(registryBytes);

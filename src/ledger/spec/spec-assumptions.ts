@@ -1,4 +1,4 @@
-import type { LedgerReader, SpecFrozenPayload } from "../types";
+import type { TaskReadAccess, SpecFrozenPayload } from "../types";
 
 type Line = { number: number; text: string };
 type Entry = {
@@ -11,7 +11,7 @@ const example =
   "Add ## Assumptions & Missing Inputs (or ## 假设与缺失输入) with - NONE, " +
   "- CONFIRMED: <description>, - OPEN: <description>, or a Markdown table headed | Status | Description |.";
 
-export function assumptionsGateEnabled(ledger: LedgerReader, taskId: string): boolean {
+export function assumptionsGateEnabled(ledger: TaskReadAccess, taskId: string): boolean {
   const opened = ledger.db
     .query<{ payload_json: string }, [string]>(
       "SELECT payload_json FROM events WHERE task_id=? AND event_type='TASK_OPENED' ORDER BY seq LIMIT 1",

@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { summarizeChildren } from "../../ledger/absorb/children";
-import { getTaskRepos } from "../../ledger/queries";
+import { getTaskRepos } from "../../ledger/read-queries";
 import type { TaskRecord } from "../../ledger/types";
 import { redactAuditText } from "../../shared/redact";
 import type { ModelsConfig } from "../../workbench/config";

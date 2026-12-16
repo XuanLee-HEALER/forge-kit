@@ -2,11 +2,11 @@ import { realpathSync } from "node:fs";
 import { currentTaskCheckout, resolveTaskCheckout } from "../checkout";
 import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
 import { hasPushReceipt } from "./push-receipt";
-import type { TaskReader } from "../queries";
+import type { TaskQueryReader } from "../read-queries";
 import type { TaskRepoRecord } from "../types";
 
 /** Read the attached checkout. For push, allow an unregistered checkout with a matching receipt and a locally available commit. */
-export function readinessCheckout(ledger: TaskReader, row: TaskRepoRecord, endpoint: string) {
+export function readinessCheckout(ledger: TaskQueryReader, row: TaskRepoRecord, endpoint: string) {
   const root = ledger.workbenchRoot;
   if (endpoint !== "push") return { ...currentTaskCheckout(root, row), registered: true, branchExists: true };
   const { dir: resolvedDir, registered } = resolveTaskCheckout(root, row);

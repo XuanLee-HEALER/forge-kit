@@ -12,7 +12,7 @@ import { relativePathWithin } from "../../shared/fs-safe";
 import { sha256Hex, sha256File } from "../../shared/hash";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { readSpecOnce } from "./spec-read-scope";
-import { usesV05, type LedgerReader, type TaskSpecState } from "../types";
+import { usesV05, type TaskReadAccess, type TaskSpecState } from "../types";
 
 /** Return the recorded relative spelling allowed by the spec directory policy. */
 function relativeSpecPath(root: string, path: string): string | null {
@@ -22,9 +22,9 @@ function relativeSpecPath(root: string, path: string): string | null {
 
 /** Read and hash the required documents using the task's previous layout and recorded directory policy. */
 export function readFreezeDocuments(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   params: { task_id: string; spec_dir?: string },
-  task: NonNullable<ReturnType<LedgerReader["getTask"]>>,
+  task: NonNullable<ReturnType<TaskReadAccess["getTask"]>>,
   wbReal: string,
   previous: TaskSpecState,
 ) {

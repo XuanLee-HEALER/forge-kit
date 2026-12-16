@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { runGit } from "../../git/git";
 import { matchesGlob } from "../../shared/path";
-import type { LedgerReader, LockedGitlinks, LockedTreeEntry } from "../types";
+import type { TaskReadAccess, LockedGitlinks, LockedTreeEntry } from "../types";
 
 const excluded = new Set([".git", "node_modules", ".venv"]);
 
@@ -141,7 +141,7 @@ type ScanOptions = {
  * Return sorted drift paths alongside the snapshot. Enumeration and Git inspection failures throw.
  */
 export function scanLockedTests(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   task: string,
   globs: string[],
   options: ScanOptions = {},

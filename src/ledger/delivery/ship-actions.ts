@@ -19,6 +19,9 @@ import {
   type RunbookActions,
 } from "../types";
 
+import { deliveryStages } from "./delivery-stages";
+export { deliveryStages } from "./delivery-stages";
+
 export interface CheckoutPin {
   repo: string;
   branch: string;
@@ -100,14 +103,6 @@ export function pinCheckouts(ledger: LedgerReader, task: string) {
       };
     })
     .sort((a, b) => a.repo.localeCompare(b.repo) || a.branch.localeCompare(b.branch));
-}
-export function deliveryStages(cfg: ReturnType<typeof resolveInstance>) {
-  return cfg.delivery.value.stages.map((id) => ({
-    id,
-    // At the PR endpoint, the ship slot records the hosted merge observation.
-    // An instance program cannot replace that operation or gain a PR-grade write grant.
-    core: id === "ship" && (cfg.delivery.value.endpoint === "pr" || cfg.stages.get(id)?.source === "core"),
-  }));
 }
 function requireTargetObservation(endpoint: string, actions: ShipAction[]) {
   if (endpoint !== "push" && endpoint !== "pr" && !actions.some((action) => action.kind === "stage"))

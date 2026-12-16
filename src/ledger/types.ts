@@ -329,19 +329,23 @@ export function ledgerDbPath(workbenchRoot: string): string {
   return join(workbenchRoot, ".workbench", "ledger", "ledger.sqlite");
 }
 
-export interface LedgerReader {
+/** Task query methods shared by the CLI ledger and read-only consumers. */
+export interface TaskReadAccess {
   readonly db: Database;
   readonly workbenchRoot: string;
   getTaskRepos(task_id: string): TaskRepoRecord[];
   getTask(task_id: string): TaskRecord | null;
   getTaskEvents(task_id: string): EventRecord[];
-  getRunbook(runbook_id: string): RunbookRecord | null;
   getSpecState(task_id: string): TaskSpecState;
   listOpenTasks(): TaskRecord[];
 }
 
+export interface LedgerReader extends TaskReadAccess {
+  getRunbook(runbook_id: string): RunbookRecord | null;
+}
+
 /** Existing ledgers keep the rules under which their opening event was recorded. */
-export function usesV05(ledger: LedgerReader, taskId: string): boolean {
+export function usesV05(ledger: Pick<LedgerReader, "db">, taskId: string): boolean {
   const row = ledger.db
     .query<{ version: string | null }, [string]>(
       "SELECT json_extract(payload_json, '$.workflow_version') AS version FROM events WHERE task_id=? AND event_type='TASK_OPENED' ORDER BY seq LIMIT 1",

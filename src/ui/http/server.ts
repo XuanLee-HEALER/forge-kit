@@ -8,6 +8,7 @@ import { documentationHttp } from "./docs";
 import { forbidden, invalidRequest, notFound, taskNotFound, UiError } from "./http-error";
 import { InstanceBindings } from "./instance-binding";
 import { instancesAt, summarizeInstance } from "../instances";
+import { projectMarkdown } from "../markdown/project";
 import { ledgerError, withReadLedger } from "../projections/ledger-reader";
 import { ProjectionCache } from "../projections/projection-cache";
 import { events, verifyChain } from "../projections/projections";
@@ -227,7 +228,15 @@ function taskResponse(url: URL, root: string, rawId: string, resource: string): 
   if (changes) return jsonResponse(result, 200);
   if (resource === "cost") return jsonResponse(taskCost(root, id), 200);
   if (resource === "artifacts") return json(listArtifacts(root, id));
-  if (resource === "artifact") return json(readArtifact(root, id, scope!, path!));
+  if (resource === "artifact") {
+    const artifact = readArtifact(root, id, scope!, path!);
+    const safe = redactUiValue(artifact) as typeof artifact;
+    if ("text" in safe && typeof safe.text === "string" && /\.m(?:d|arkdown)$/i.test(path!)) {
+      const markdown = projectMarkdown(safe.text);
+      if (markdown !== undefined) return jsonResponse({ ...safe, markdown }, 200);
+    }
+    return jsonResponse(safe, 200);
+  }
   if (resource === "artifact-media") {
     const { mime, bytes } = readArtifactMedia(root, id, scope!, path!);
     return new Response(bytes, {
@@ -248,7 +257,7 @@ function taskSessionsResponse(url: URL, instance: Instance, rawTask: string, res
   const session = decodePart(rest[0]);
   if (/[\/\\\0]/.test(session) || session === "." || session === "..") throw invalidRequest();
   const options = transcriptOptions(query(url, ["view", "cursor", "limit", "q", "kind"]));
-  return json(sessionTranscript(instance, id, session, options));
+  return jsonResponse(sessionTranscript(instance, id, session, options), 200);
 }
 
 /** Start the local UI with a stop method that also disposes event streams and watchers. */

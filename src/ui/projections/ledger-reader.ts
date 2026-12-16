@@ -1,9 +1,34 @@
 import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { Ledger } from "../../ledger/store";
+import { Database } from "bun:sqlite";
+import { verify } from "../../ledger/chain-check";
+import * as queries from "../../ledger/read-queries";
+import type { TaskQueryReader } from "../../ledger/read-queries";
+import { getSpecState } from "../../ledger/spec/spec-state";
+import { canonicalRepoPath } from "../../workbench/config";
 import { ledgerDbPath } from "../../ledger/types";
 import { realpathWithin } from "../../shared/fs-safe";
 import { UiError } from "../http/http-error";
+
+export interface ReadLedger extends TaskQueryReader {
+  verify(taskId?: string): ReturnType<typeof verify>;
+}
+
+/** Bind task queries to the existing readonly connection; the snapshot owner closes it. */
+function readLedger(db: Database, workbenchRoot: string): ReadLedger {
+  const ledger: ReadLedger = {
+    db,
+    workbenchRoot,
+    getTask: (taskId) => queries.getTask(db, taskId),
+    getTaskRepos: (taskId) => queries.getTaskRepos(ledger, taskId),
+    getTaskBlockers: (taskId) => queries.getTaskBlockers(db, taskId),
+    getTaskEvents: (taskId) => queries.getTaskEvents(db, taskId),
+    listOpenTasks: () => queries.listOpenTasks(db),
+    getSpecState: (taskId) => getSpecState(ledger, taskId),
+    verify: (taskId) => verify(ledger, taskId),
+  };
+  return ledger;
+}
 
 const schemaObjects = [
   "tasks",
@@ -123,7 +148,7 @@ function checkLedger(root: string) {
 }
 
 /** Probe the schema without migrating it, touching event contents, or running a chain check. */
-function checkSchema(ledger: Ledger): void {
+function checkSchema(ledger: ReadLedger): void {
   const version = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
   if (version?.user_version !== 6 && version?.user_version !== 7) throw ledgerIncompatible();
   const hasParent = ledger.db
@@ -140,12 +165,18 @@ function checkSchema(ledger: Ledger): void {
 }
 
 /** Open an existing compatible ledger for one synchronous snapshot and always close it. */
-export function withReadLedger<T>(root: string, read: (ledger: Ledger, database: string) => T): T {
+export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, database: string) => T): T {
   try {
     const checked = checkLedger(root);
-    const ledger = new Ledger(root, { dbPath: checked.path, readonly: true, busyTimeoutMs: 2000 });
+    const db = new Database(checked.path, { readonly: true });
     try {
-      const result = ledger.db.transaction(() => {
+      db.function("canonical_repo", (repo) =>
+        typeof repo === "string" ? canonicalRepoPath(root, repo) : null,
+      );
+      db.exec("PRAGMA busy_timeout = 2000;");
+      db.exec("PRAGMA foreign_keys = ON;");
+      const ledger = readLedger(db, root);
+      const result = db.transaction(() => {
         checkSchema(ledger);
         return read(ledger, checked.identities.map(({ dev, ino }) => dev + ":" + ino).join("/"));
       })();
@@ -159,7 +190,7 @@ export function withReadLedger<T>(root: string, read: (ledger: Ledger, database:
         throw ledgerError(new Error());
       return result;
     } finally {
-      ledger.closeDb();
+      db.close();
     }
   } catch (error) {
     throw ledgerError(error);

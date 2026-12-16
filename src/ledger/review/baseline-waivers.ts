@@ -4,16 +4,11 @@ import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import { sha256File } from "../../shared/path";
 import { redactSecrets } from "../../shared/redact";
-import {
-  failureSubset,
-  validFailureFingerprint,
-  type FailureFingerprint,
-} from "../../verify/failure-parser/verification-fingerprint";
+import { validFailureFingerprint } from "../../verify/failure-parser/verification-fingerprint";
 import { recordedFailureFingerprint } from "../../verify/receipts/verification-log-evidence";
 import {
   currentVerificationMeta,
   type FullVerificationMeta,
-  type VerificationStageResult,
 } from "../../verify/receipts/verification-receipt";
 import { lockedFailureParser, verificationPolicy } from "../../workbench/workflow-config";
 import { cleanCheckout, executionSnapshot } from "../delivery/execution";
@@ -21,238 +16,24 @@ import { resolveTaskCheckout } from "../checkout";
 import { appendEventInTx, withImmediateTx } from "../transactions";
 import type { LedgerReader } from "../types";
 
-export const waiverIdPattern = /^bw-\d{4}-[a-f0-9]{4}$/;
-const eventTypes = "'BASELINE_WAIVER_CREATED','BASELINE_WAIVER_APPROVED','BASELINE_WAIVER_REVOKED'";
+import {
+  listWaivers,
+  matchesWaiverBinding,
+  waiverEvidence,
+  type Binding,
+  type WaiverTarget,
+} from "./baseline-waivers-read";
 
-type Binding = {
-  task_id: string;
-  repo: string;
-  branch: string;
-  head: string;
-  freeze_seq: number | null;
-};
-
-type StageWaiverTarget = {
-  stage_id: string;
-  evidence_kind?: never;
-  policy_sha256: string;
-  environment: string;
-  failure_seq: number;
-  baseline_log_sha256?: string;
-  failure_fingerprint?: FailureFingerprint;
-};
-type EvidenceWaiverTarget = { evidence_kind: string; stage_id?: never };
-type WaiverTarget = StageWaiverTarget | EvidenceWaiverTarget;
-
-type WaiverRecord = Binding & {
-  waiver_id: string;
-  reason: string;
-  created_seq: number;
-  approval_seq?: number;
-  revoked_seq?: number;
-  status: "PENDING" | "APPROVED" | "REVOKED";
-};
-type Waiver = WaiverRecord & WaiverTarget;
-
-export type WaiverReceipt = {
-  repo: string;
-  head: string;
-  stage_id: string;
-  waiver_id: string;
-  verification_seq: number;
-  targeted_seq: number;
-};
-
-export function listWaivers(ledger: LedgerReader, filter: { task?: string; id?: string } = {}) {
-  const rows = ledger.db
-    .query<
-      {
-        seq: number;
-        task_id: string;
-        event_type: string;
-        payload_json: string;
-      },
-      string[]
-    >(
-      `SELECT seq, task_id, event_type, payload_json FROM events WHERE event_type IN (${eventTypes})
-     ${filter.task !== undefined ? "AND task_id=?" : ""} ${filter.id !== undefined ? "AND json_extract(payload_json,'$.waiver_id')=?" : ""}
-     ORDER BY id ASC`,
-    )
-    .iterate(...[filter.task, filter.id].filter((value): value is string => value !== undefined));
-  const waivers = new Map<string, Waiver>();
-  for (const row of rows) {
-    const payload = JSON.parse(row.payload_json) as Waiver;
-    const existing = waivers.get(payload.waiver_id);
-    if (row.event_type === "BASELINE_WAIVER_CREATED") {
-      waivers.set(payload.waiver_id, {
-        ...payload,
-        task_id: row.task_id,
-        status: "PENDING",
-        created_seq: row.seq,
-      });
-    } else if (existing && existing.task_id === row.task_id && existing.created_seq === payload.created_seq) {
-      if (row.event_type === "BASELINE_WAIVER_APPROVED" && existing.status === "PENDING") {
-        existing.status = "APPROVED";
-        existing.approval_seq = row.seq;
-      } else if (row.event_type === "BASELINE_WAIVER_REVOKED" && existing.status !== "REVOKED") {
-        existing.status = "REVOKED";
-        existing.revoked_seq = row.seq;
-      }
-    }
-  }
-  return [...waivers.values()];
-}
-
-function matches(waiver: Waiver, binding: Binding) {
-  return (
-    waiver.task_id === binding.task_id &&
-    waiver.repo === binding.repo &&
-    waiver.branch === binding.branch &&
-    waiver.head === binding.head &&
-    waiver.freeze_seq === binding.freeze_seq
-  );
-}
-
-function evidence(ledger: LedgerReader, binding: Binding, kind: "verify" | "test", floor: number) {
-  return ledger.db
-    .query<{ seq: number; payload_json: string }, [string, string, string, string, number, string]>(
-      `SELECT seq, payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND sha=?
-     AND seq>=? AND event_type='EVIDENCE_CAPTURED' AND actor='tool' AND json_extract(payload_json,'$.source')='tool'
-     AND json_extract(payload_json,'$.kind')=? ORDER BY seq DESC`,
-    )
-    .iterate(
-      binding.task_id,
-      binding.repo,
-      binding.branch,
-      binding.head,
-      Math.max((binding.freeze_seq ?? 0) + 1, floor),
-      kind,
-    );
-}
-
-function* targetedResults(ledger: LedgerReader, binding: Binding, floor: number) {
-  if (binding.freeze_seq === null) return;
-  for (const row of evidence(ledger, binding, "test", floor)) {
-    const { status, meta } = JSON.parse(row.payload_json);
-    if (
-      meta?.mode === "targeted" &&
-      meta.review_task_id === binding.task_id &&
-      meta.freeze_seq === binding.freeze_seq
-    )
-      yield {
-        seq: row.seq,
-        passed:
-          status === "pass" &&
-          meta.exit_code === 0 &&
-          meta.termination === "" &&
-          !meta.startup_failure &&
-          !meta.failed_phase,
-      };
-  }
-}
-
-export function targetedTestReceipt(
-  ledger: LedgerReader,
-  binding: Binding,
-  floor: number,
-): number | undefined {
-  for (const result of targetedResults(ledger, binding, floor)) {
-    return result.passed ? result.seq : undefined;
-  }
-}
-
-function stageMatches(
-  waiver: Waiver,
-  binding: Binding,
-  result: VerificationStageResult,
-  meta: FullVerificationMeta,
-) {
-  if (
-    waiver.status !== "APPROVED" ||
-    waiver.task_id !== binding.task_id ||
-    waiver.repo !== binding.repo ||
-    waiver.branch !== binding.branch ||
-    waiver.stage_id !== result.stage ||
-    waiver.policy_sha256 !== meta.policy_sha256 ||
-    waiver.environment !== meta.environment ||
-    result.termination !== "" ||
-    !Number.isInteger(result.exit_code) ||
-    result.exit_code === 0
-  )
-    return false;
-  if (!("failure_fingerprint" in waiver)) return matches(waiver, binding);
-  const boundary = result.output_boundary;
-  return (
-    boundary?.version === 1 &&
-    boundary.sha256 === result.output_sha256 &&
-    /^[0-9a-f]{64}$/.test(boundary.sha256) &&
-    failureSubset(result.failure_fingerprint, waiver.failure_fingerprint)
-  );
-}
-
-export function waiverForStage(
-  waivers: Waiver[],
-  binding: Binding,
-  result: VerificationStageResult,
-  meta: FullVerificationMeta,
-  targeted?: number,
-) {
-  return waivers.findLast(
-    (waiver) =>
-      stageMatches(waiver, binding, result, meta) &&
-      (!("failure_fingerprint" in waiver) || targeted !== undefined),
-  );
-}
-
-export function waiverReferenceValid(
-  waivers: Waiver[],
-  binding: Binding,
-  result: VerificationStageResult,
-  receiptSeq: number,
-  meta: FullVerificationMeta,
-) {
-  return waivers.find(
-    (waiver) =>
-      stageMatches(waiver, binding, result, meta) &&
-      waiver.waiver_id === result.waiver_id &&
-      waiver.approval_seq === result.waiver_approval_seq &&
-      waiver.approval_seq !== undefined &&
-      waiver.approval_seq < receiptSeq,
-  );
-}
-
-export function waivedStageTargetedReceipt(
-  ledger: LedgerReader,
-  waiver: Waiver,
-  binding: Binding,
-  result: VerificationStageResult,
-  receiptSeq: number,
-  floor: number,
-  currentTargeted: number | undefined,
-) {
-  if (currentTargeted === undefined || !("failure_fingerprint" in waiver)) return currentTargeted;
-  if (result.targeted_seq === undefined) return;
-  for (const targeted of targetedResults(ledger, binding, floor)) {
-    // A later failed test invalidates this full receipt even after another
-    // targeted pass. The selected stage needs a new full execution.
-    if (!targeted.passed) return;
-    if (targeted.seq < receiptSeq) return targeted.seq === result.targeted_seq ? targeted.seq : undefined;
-  }
-}
-
-export function waiverForEvidence(waivers: Waiver[], binding: Binding, kind: string) {
-  let latest: Waiver | undefined;
-  for (const waiver of waivers) {
-    if (
-      waiver.evidence_kind === kind &&
-      waiver.status === "APPROVED" &&
-      matches(waiver, binding) &&
-      (waiver.approval_seq ?? 0) > (latest?.approval_seq ?? 0)
-    )
-      latest = waiver;
-  }
-  return latest;
-}
+export {
+  listWaivers,
+  targetedTestReceipt,
+  waiverForEvidence,
+  waiverForStage,
+  waiverIdPattern,
+  waiverReferenceValid,
+  waivedStageTargetedReceipt,
+  type WaiverReceipt,
+} from "./baseline-waivers-read";
 
 function appendWaiver(
   ledger: LedgerReader,
@@ -309,7 +90,7 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       throw new Error("Stage is not configured for " + snap.repo + ": " + stageId);
     const parser = config.stages.get(stageId)!.value.failure_parser;
     const policies = new Map<string, string>();
-    for (const row of evidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
+    for (const row of waiverEvidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
       const payload = JSON.parse(row.payload_json) as { status: string; meta?: FullVerificationMeta };
       const meta = currentVerificationMeta(payload.meta, snap.task_id, snap.freeze_seq);
       const environment = meta?.environment;
@@ -400,7 +181,8 @@ export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, sessio
     if (!attachment) throw new Error("Baseline waiver attachment changed");
     const checkout = resolveTaskCheckout(ledger.workbenchRoot, attachment);
     const snap = executionSnapshot(ledger, { task: waiver.task_id, repo: waiver.repo, cwd: checkout.dir });
-    if (!matches(waiver, snap)) throw new Error("Baseline waiver HEAD or frozen specification changed");
+    if (!matchesWaiverBinding(waiver, snap))
+      throw new Error("Baseline waiver HEAD or frozen specification changed");
     const config = resolveInstance(ledger.workbenchRoot);
     const selection = resolveVerificationForRepo(config, snap.repo);
     if (waiver.evidence_kind !== undefined) {

@@ -1,6 +1,6 @@
 import { isOid } from "../../git/git";
 import { isFullPushRef } from "../../git/push-refs";
-import type { TaskReader } from "../queries";
+import type { TaskQueryReader } from "../read-queries";
 import type { TaskRepoRecord } from "../types";
 
 type PushEvent = { actor: string; repo: string | null; branch: string | null; sha: string | null };
@@ -42,7 +42,12 @@ export function matchesPushReceipt(
 }
 
 /** Read only tool receipts bound to the candidate attachment and commit. */
-export function hasPushReceipt(ledger: TaskReader, row: TaskRepoRecord, head: string, dir: string): boolean {
+export function hasPushReceipt(
+  ledger: TaskQueryReader,
+  row: TaskRepoRecord,
+  head: string,
+  dir: string,
+): boolean {
   const events = ledger.db
     .query<PushEvent & { payload_json: string }, [string, string, string, string]>(
       `SELECT actor, repo, branch, sha, payload_json FROM events

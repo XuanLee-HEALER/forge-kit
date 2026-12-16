@@ -1,5 +1,5 @@
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "./ledger-reader";
 import {
   EXECUTABLE_EVIDENCE,
   isRolloutEndpoint,
@@ -72,7 +72,7 @@ function taskFields({
 }
 
 /** Diagnose only the installed configuration and the ledger's current read snapshot. */
-function doctor(ledger: Ledger, instance: InstanceSummary) {
+function doctor(ledger: ReadLedger, instance: InstanceSummary) {
   const issues: { level: string; check: string; message: string }[] = [];
   if (!instance.kit_version)
     issues.push({ level: "warn", check: "kit_lock", message: "Kit version could not be verified." });
@@ -114,7 +114,7 @@ function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boo
 }
 
 /** Read the instance cockpit in the enclosing ledger snapshot. */
-export function overview(ledger: Ledger, instance: InstanceSummary) {
+export function overview(ledger: ReadLedger, instance: InstanceSummary) {
   const rows = ledger.db.query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC, task_id").all();
   const attention = attentionRows(ledger);
   const counts = childCounts(ledger, rows);
@@ -186,7 +186,7 @@ function payload(raw: string): Record<string, unknown> {
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
-function evidenceHistory(ledger: Ledger, task: TaskRecord) {
+function evidenceHistory(ledger: ReadLedger, task: TaskRecord) {
   const rows = ledger.db
     .query<EventRecord, [string]>(
       `SELECT * FROM events WHERE task_id=? AND event_type IN (
@@ -312,7 +312,7 @@ function archivedReviews(
 }
 
 /** Preserve raw history independently of snapshot availability or the close binding. */
-function archivedTask(ledger: Ledger, row: TaskRecord) {
+function archivedTask(ledger: ReadLedger, row: TaskRecord) {
   const taskId = row.task_id;
   const close = latestCloseEvents(ledger, taskId).get(taskId);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
@@ -338,7 +338,7 @@ function archivedTask(ledger: Ledger, row: TaskRecord) {
 }
 
 /** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */
-export function task(ledger: Ledger, taskId: string) {
+export function task(ledger: ReadLedger, taskId: string) {
   const row = ledger.getTask(taskId);
   if (!row) throw notFound();
   if (row.status === "CLOSED") return archivedTask(ledger, row);

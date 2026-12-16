@@ -15,8 +15,8 @@ import {
   type ReviewRange,
 } from "./review-range";
 import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";
-import { applicableReviewWaivers, type AppliedReviewWaiver } from "./risk-waivers";
-import type { LedgerReader, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
+import { applicableReviewWaivers, type AppliedReviewWaiver } from "./risk-waivers-read";
+import type { TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
 interface AttachedReview extends ReviewRange {
   role: string;
@@ -33,7 +33,7 @@ interface ReviewReadiness {
 
 /** Evaluate the required review coverage and retain the waivers applied by this check. */
 export function checkReviewReadiness(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   attachment: TaskRepoRecord,
   head: string,
   spec: TaskSpecState,
@@ -157,7 +157,7 @@ export function checkReviewReadiness(
 
 /** Resolve native parent passes and issue dispositions using the original readiness rules. */
 export function parentReviewFacts(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   attachment: TaskRepoRecord,
   head: string,
   spec: TaskSpecState,

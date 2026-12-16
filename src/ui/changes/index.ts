@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { isOid } from "../../git/git";
 import { currentTaskCheckout } from "../../ledger/checkout";
 import { pushBranchHead } from "../../git/push-refs";
-import type { LedgerReader, TaskRepoRecord } from "../../ledger/types";
+import type { TaskReadAccess, TaskRepoRecord } from "../../ledger/types";
 import { sha256Hex } from "../../shared/hash";
 import { invalidRequest, notFound, UiError } from "../http/http-error";
 import { changePath, type ChangeGit, GitReadUnavailable, withChangeGit } from "../http/readonly-git";
@@ -125,7 +125,7 @@ function selectedFile(selection: Selection, file: ChangedFile | null) {
 }
 
 /** Provide the fixed, read-only Git catalog or one authorized patch for the current ledger task. */
-export function gitChanges(ledger: LedgerReader, taskId: string, params: URLSearchParams, diff: boolean) {
+export function gitChanges(ledger: TaskReadAccess, taskId: string, params: URLSearchParams, diff: boolean) {
   const task = ledger.getTask(taskId);
   if (!task) throw notFound();
   const mode = params.get("mode") ?? "range";

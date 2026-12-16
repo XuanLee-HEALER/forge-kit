@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Locator, Page, Response } from "playwright-core";
+import { projectMarkdown } from "../../src/ui/markdown/project";
+import iconBaseline from "../fixtures/observatory-icons-v0121.json";
 import { checkEventTargets, checkSpecTargets, seedArtifactTargets } from "./browser-artifact-targets";
 import {
   allowedLinks,
@@ -12,6 +15,7 @@ import {
   embeddingMarker,
   fileSecret,
   mainSession,
+  markdown,
   missingSession,
   outputSecret,
   primaryTask,
@@ -31,6 +35,7 @@ import { checkTabHistory, checkTabRequestBoundaries, holdTabStream } from "./bro
 import { seedBrowserGates } from "./browser-gate-fixture";
 import { checkBrowserGates, checkDoctorUnavailableStates, checkGateInitialStates } from "./browser-gates";
 import { writeFixtureFile } from "./http-fixture";
+import { fullMarkdown, markdownSecret, oversizedProjection, parserFailureText } from "./markdown-fixture";
 import { encodeRecord, message, noMarkers, rolloutBody, toolCall, toolOutput, turn } from "./session-fixture";
 
 const build = browserBuild();
@@ -240,6 +245,25 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
       }),
     );
     await page.goto(fixture.origin + "/browser-components");
+    const mailHref = "mailto:example@example.test";
+    const placeholderHref = "mailto:example@localhost";
+    const projected = projectMarkdown(markdown.replace(mailHref, placeholderHref));
+    // Exercise the renderer with a dotted mail domain that server projection would redact.
+    for (const paragraph of projected ?? []) {
+      if (typeof paragraph !== "string" && paragraph[0] === "p") {
+        for (const link of paragraph[1]) {
+          if (typeof link !== "string" && link[0] === "a" && link[1] === placeholderHref) {
+            link[1] = mailHref;
+          }
+        }
+      }
+    }
+    await page.evaluate(
+      (preview) => {
+        Object.assign(globalThis, { markdownComponentFixture: preview });
+      },
+      { text: markdown, markdown: projected },
+    );
     await page.addScriptTag({ path: components });
     const values = await page.evaluate(() => Reflect.get(globalThis, "browserComponentContracts"));
     expect(values).toEqual({
@@ -322,8 +346,59 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
     const rendered = page.getByRole("region", { name: "Fixture markdown" }).locator(".markdown-view");
     await checkMarkdown(rendered);
     await checkLinks(rendered);
+    await checkIconBaseline(page);
   });
 }, 30_000);
+
+/** Compare SVG attributes and ordered shapes captured from Lucide 1.91 at the 0.12.1 baseline. */
+async function checkIconBaseline(page: Page) {
+  expect(Object.keys(iconBaseline.references)).toHaveLength(16);
+  expect(Object.keys(iconBaseline.svgHashes)).toHaveLength(30);
+  const uiRoot = join(import.meta.dir, "../../ui/src");
+  const sources = new Bun.Glob("**/*.{ts,tsx}").scanSync(uiRoot);
+  for (const path of sources) {
+    const source = readFileSync(join(uiRoot, path), "utf8");
+    expect(source, path).not.toContain('from "lucide-preact"');
+    expect(source, path).not.toContain("from 'lucide-preact'");
+  }
+  for (const [path, names] of Object.entries(iconBaseline.references)) {
+    const source = readFileSync(join(import.meta.dir, "../..", path), "utf8");
+    const imported = source.match(/import\s*\{([^}]+)\}\s*from ["'][^"']*icons["']/)?.[1];
+    expect(
+      imported
+        ?.split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+        .sort(),
+      path,
+    ).toEqual(names);
+  }
+  const entries = await page.evaluate(() => {
+    Reflect.get(globalThis, "renderIconFixture")();
+    function normalize(element: Element): unknown {
+      return [
+        element.tagName,
+        Array.from(element.attributes, ({ name, value }) => [name, value]).sort(),
+        Array.from(element.children, normalize),
+      ];
+    }
+    return Array.from(
+      document.querySelectorAll("[data-fixture-icon]"),
+      (host) =>
+        [
+          host.getAttribute("data-fixture-icon")!,
+          Array.from(host.querySelectorAll("svg"), (svg) => JSON.stringify(normalize(svg))),
+        ] as const,
+    );
+  });
+  for (const [name, svg] of entries) {
+    expect(
+      svg.map((value) => createHash("sha256").update(value).digest("hex")),
+      name,
+    ).toEqual(iconBaseline.svgHashes[name as keyof typeof iconBaseline.svgHashes]);
+  }
+  expect(entries).toHaveLength(30);
+}
 
 async function checkFileTree(dialog: Locator) {
   const tree = dialog.getByRole("navigation", { name: "任务文件" });
@@ -501,6 +576,8 @@ async function checkFileReads(page: Page, dialog: Locator, spec: Locator, remove
     await shown(source);
     expect((await source.textContent()) === artifact.text).toBe(true);
     await readable(source);
+    await button(dialog, "渲染视图").click();
+    await checkMarkdown(rendered);
   }
 }
 
@@ -1113,5 +1190,191 @@ test("T01/T10 built Doctor healthy, unknown and offline states with a usable ins
 test("T02 built gate collapse policy and passed-stage jump", async () => {
   await runBrowser("light", "T02 states", ({ page, fixture }) =>
     checkGateInitialStates(page, fixture.origin, primaryTask),
+  );
+}, 30_000);
+
+test("M3–M5 task previews keep accessible GFM and fall back safely when fields are unusable", async () => {
+  const fallbackFiles = ["old.md", "malformed.md", "failed.md", "budget.md"];
+  await runBrowser(
+    "light",
+    "M3–M5 preview",
+    async ({ page }) => {
+      const viewer = await openFiles(page);
+      const tree = viewer.getByRole("navigation", { name: "任务文件" });
+      const spec = button(tree, "specs/").locator("..");
+      const preview = viewer.locator(".file-preview");
+      const select = async (name: string) => {
+        const request = await requestAfter(
+          page,
+          taskApi + "/artifact",
+          () => button(spec, name).click(),
+          (q) => q.get("path") === name,
+        );
+        return (await (await request.response())!.json()) as { text: string; markdown?: unknown };
+      };
+      const all = await select("gfm.md");
+      const rendered = preview.locator(".markdown-view");
+      await shown(rendered.getByRole("heading", { name: "Fixture heading 6", level: 6 }));
+      expect(await rendered.locator("ol").getAttribute("start")).toBe("7");
+      await shown(rendered.locator("ol li ul li").getByText("Nested fixture", exact));
+      expect(await rendered.locator("p br").count()).toBe(1);
+      const checkboxes = rendered.getByRole("checkbox");
+      expect(await checkboxes.count()).toBe(2);
+      expect(await checkboxes.nth(0).isChecked()).toBe(true);
+      expect(await checkboxes.nth(1).isChecked()).toBe(false);
+      expect(await checkboxes.nth(0).isDisabled()).toBe(true);
+      expect(await checkboxes.nth(1).isDisabled()).toBe(true);
+      expect(
+        await rendered
+          .locator("thead th")
+          .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).textAlign)),
+      ).toEqual(["left", "center", "right"]);
+      expect(await rendered.locator("tbody td").count()).toBe(3);
+      const renderButton = button(viewer, "渲染视图");
+      const sourceButton = button(viewer, "原文");
+      await sourceButton.focus();
+      for (const name of ["代码块", "Markdown 表格"]) {
+        await page.keyboard.press("Tab");
+        const region = rendered.getByRole("region", { name, ...exact });
+        expect(
+          await region.evaluate((el) => document.activeElement === el && el.scrollWidth > el.clientWidth),
+        ).toBe(true);
+      }
+      for (const [label, href] of [
+        ["fragment", "#fixture"],
+        ["HTTP", "http://example.test/"],
+        ["Space", "https://example.test/a%20b"],
+        ["Mail", "mailto:fixture@localhost"],
+        ["decoded word", "https://example.test/reference"],
+      ]) {
+        const link = rendered.getByRole("link", { name: label, ...exact });
+        expect(await link.getAttribute("href")).toBe(href);
+        expect(await link.getAttribute("target")).toBe("_blank");
+        expect(await link.getAttribute("rel")).toBe("noopener noreferrer");
+      }
+      expect(await rendered.locator("img, script, iframe, [onerror]").count()).toBe(0);
+      expect(await rendered.textContent()).toContain('<script data-fixture="literal">');
+      expect(await rendered.textContent()).toContain("Direct alt");
+      expect(await rendered.textContent()).toContain("Reference alt");
+      expect(await rendered.textContent()).not.toContain(markdownSecret);
+      expect(await rendered.getByRole("link", { name: /rejected/ }).count()).toBe(0);
+      await sourceButton.click();
+      expect(await preview.locator("pre").textContent()).toBe(all.text);
+      await renderButton.click();
+      await shown(rendered.getByRole("heading", { name: "Fixture heading 6", level: 6 }));
+
+      for (const name of fallbackFiles) {
+        const result = await select(name);
+        const fallback = preview.locator(".markdown-view");
+        await shown(fallback);
+        expect((await fallback.textContent()) === result.text).toBe(true);
+        expect(await preview.locator("img, script, iframe, [onerror], [href]").count()).toBe(0);
+        await sourceButton.click();
+        expect((await preview.locator("pre").textContent()) === result.text).toBe(true);
+        await renderButton.click();
+        expect((await fallback.textContent()) === result.text).toBe(true);
+      }
+      await select("gfm.md");
+      await shown(rendered.getByRole("heading", { name: "Fixture heading 6", level: 6 }));
+    },
+    {
+      viewport: { width: 790, height: 720 },
+      seed(fixture) {
+        const path = join(fixture.alpha.path, ".workbench/specs", primaryTask);
+        writeFixtureFile(join(path, "gfm.md"), fullMarkdown);
+        for (const name of fallbackFiles)
+          writeFixtureFile(join(path, name), name === "budget.md" ? "*x* ".repeat(9000) : parserFailureText);
+      },
+      async setup(page) {
+        await page.route("**/artifact?**", async (route) => {
+          const file = new URL(route.request().url()).searchParams.get("path");
+          if (file !== "old.md" && file !== "malformed.md" && file !== "failed.md") return route.continue();
+          const response = await route.fetch();
+          const body = await response.json();
+          delete body.markdown;
+          if (file === "malformed.md")
+            body.markdown = [
+              [
+                "p",
+                ["Unsafe fallback"],
+                { tagName: "iframe", onerror: "window.__browserMarkdownRan = true" },
+              ],
+              ["a", "javascript:fixture", ["label"]],
+              ["iframe", [], { src: embeddingMarker + "/renderer" }],
+            ];
+          await route.fulfill({ response, json: body });
+        });
+      },
+    },
+  );
+}, 30_000);
+
+test("M2/M4/M5 records preserve raw text and render unaffected messages alongside fallbacks", async () => {
+  const old = "# FIXTURE_OLD_RECORD";
+  const malformed = "# FIXTURE_MALFORMED_RECORD";
+  const tail = "**Structured recovery sentinel**";
+  await runBrowser(
+    "dark",
+    "M2/M4/M5 records",
+    async ({ page }) => {
+      await openPanel(page, "会话");
+      const inspector = await openSession(page, childSession);
+      const structured = inspector.getByLabel("结构化转录", exact);
+      await shown(structured.getByRole("heading", { name: "Fixture heading 6", level: 6 }));
+      await shown(structured.locator("strong").getByText("Structured recovery sentinel", exact));
+      for (const text of [old, malformed, parserFailureText, oversizedProjection]) {
+        const record = structured.locator(".markdown-view").filter({ hasText: text.slice(0, 24).trim() });
+        await shown(record);
+        expect((await record.textContent()) === text).toBe(true);
+        expect(await record.locator("h1, strong, em, a, script, img, iframe, [onerror]").count()).toBe(0);
+      }
+      expect(await structured.locator("script, img, iframe, [onerror]").count()).toBe(0);
+      expect(await structured.textContent()).not.toContain(markdownSecret);
+      await requestAfter(
+        page,
+        sessionUrl(childSession),
+        () => button(inspector, "Raw JSONL").click(),
+        (query) => query.get("view") === "raw",
+      );
+      const raw = inspector.getByLabel("Raw JSONL 转录");
+      await shown(raw.locator("summary").first());
+      const oldRecord = raw.locator("details").filter({ hasText: "FIXTURE_OLD_RECORD" });
+      await oldRecord.locator("summary").click();
+      expect(await oldRecord.locator("pre").textContent()).toContain(old);
+    },
+    {
+      seed(fixture) {
+        writeFixtureFile(
+          fixture.child,
+          rolloutBody(
+            childSession,
+            [
+              turn(1, "markdown-fixture", "task_started"),
+              message(2, "assistant", fullMarkdown),
+              message(3, "assistant", old),
+              message(4, "assistant", malformed),
+              message(5, "assistant", parserFailureText),
+              message(6, "assistant", oversizedProjection),
+              message(7, "assistant", tail),
+            ],
+            { parent: mainSession },
+          ),
+        );
+      },
+      async setup(page) {
+        await page.route("**/transcript?**", async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname !== sessionUrl(childSession) || url.searchParams.get("view") === "raw")
+            return route.continue();
+          const response = await route.fetch();
+          const body = await response.json();
+          for (const item of body.items) {
+            if (item.text === old || item.text === parserFailureText) delete item.markdown;
+            if (item.text === malformed) item.markdown = [["a", "javascript:fixture", ["hostile fixture"]]];
+          }
+          await route.fulfill({ response, json: body });
+        });
+      },
+    },
   );
 }, 30_000);

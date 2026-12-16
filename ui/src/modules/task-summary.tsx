@@ -1,4 +1,4 @@
-import { ChevronDown, FileText, ListTree } from "lucide-preact";
+import { ChevronDown, FileText, ListTree } from "../icons";
 import { useState } from "preact/hooks";
 import { taskHref } from "../client";
 import {

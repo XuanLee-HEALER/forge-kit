@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { type ArtifactProbe, probeArtifact, takeProbe } from "./session-fixture-probe";
@@ -54,6 +54,20 @@ import { observerSetTimeout as setTimeout, observerClearTimeout as clearTimeout 
     }));
   },
 });
+if (process.env.FORGE_FIXTURE_MARKDOWN_PROBE === "1") {
+  const react = Bun.markdown.react;
+  Bun.markdown.react = (text, ...args) => {
+    appendFileSync(join(root, "markdown-parser-inputs.jsonl"), JSON.stringify(text) + "\n");
+    if (
+      typeof text === "string" &&
+      text.includes("FIXTURE_PARSER_FAILURE") &&
+      existsSync(join(root, "fail-markdown-parser"))
+    ) {
+      throw new Error("Synthetic Markdown parser failure");
+    }
+    return react(text, ...args);
+  };
+}
 const { startUiServer } = await import("../../src/ui/http/server");
 const server = startUiServer({ host: "127.0.0.1", port: 0, registryPath, staticRoot });
 process.on("message", async (message) => {

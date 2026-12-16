@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-preact";
+import { ChevronDown } from "../icons";
 import { timestamp } from "../components";
 import type { Closure, EvidenceHistory, EvidenceKind, EvidenceSummary, StageId } from "../contracts";
 

@@ -4,7 +4,7 @@ import { scanLockedTests } from "./locked-tests";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
 import type {
-  LedgerReader,
+  TaskReadAccess,
   LockedGitlinks,
   SpecAmendedPayload,
   SpecAmendScope,
@@ -68,7 +68,7 @@ function decodeFrozenPayload(root: string, json: string) {
 }
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
-function replaySpecEvents(ledger: LedgerReader, task_id: string) {
+function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
   const rows = ledger.db
     .query(
       `SELECT seq, event_type, payload_json FROM events
@@ -183,7 +183,7 @@ function replaySpecEvents(ledger: LedgerReader, task_id: string) {
 
 /** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */
 export function getSpecState(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   task_id: string,
   options: {
     metadataOnly?: boolean;
@@ -282,14 +282,14 @@ export function getSpecState(
 }
 
 /** List task IDs whose specification locks are still active under task lifecycle rules. */
-export function activeSpecTaskIds(ledger: LedgerReader) {
+export function activeSpecTaskIds(ledger: TaskReadAccess) {
   return ledger.db
     .query<{ task_id: string }, []>("SELECT task_id FROM tasks WHERE status IN ('OPEN','HANDED_OFF')")
     .all();
 }
 
 /** Return frozen or amended specifications for active tasks, optionally skipping drift reads. */
-export function listActiveSpecLocks(ledger: LedgerReader, metadataOnly = false): TaskSpecState[] {
+export function listActiveSpecLocks(ledger: TaskReadAccess, metadataOnly = false): TaskSpecState[] {
   const open = activeSpecTaskIds(ledger);
   const out: TaskSpecState[] = [];
   for (const t of open) {

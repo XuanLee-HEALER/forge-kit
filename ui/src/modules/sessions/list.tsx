@@ -1,4 +1,4 @@
-import { CircleAlert, GitFork } from "lucide-preact";
+import { CircleAlert, GitFork } from "../../icons";
 import { Empty, Section } from "../../components";
 import type { SessionList, SessionNode } from "../../contracts";
 

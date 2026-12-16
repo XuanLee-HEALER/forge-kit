@@ -1,4 +1,4 @@
-import type { EventRecord, LedgerReader, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
+import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
 type Attachment = Pick<TaskRepoRecord, "task_id" | "repo" | "branch" | "base_sha">;
 type Floor = TaskSpecState["evidence_floor_seq"];
@@ -64,7 +64,7 @@ export interface BoundAbsorption {
 }
 
 /** Identify the current mount lifetime. Reattaching an active branch can update its recorded head. */
-export function attachmentGeneration(ledger: LedgerReader, attachment: Attachment, before = Infinity) {
+export function attachmentGeneration(ledger: TaskReadAccess, attachment: Attachment, before = Infinity) {
   const rows = ledger.db
     .query<{ seq: number; event_type: string }, [string, string, string, number]>(
       `SELECT seq, event_type FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?)
@@ -80,7 +80,7 @@ export function attachmentGeneration(ledger: LedgerReader, attachment: Attachmen
 }
 
 /** Resolve a hash-bound event from its originating task without replaying unrelated task streams. */
-export function referencedEvent(ledger: LedgerReader, task: string, ref: SourceReference) {
+export function referencedEvent(ledger: TaskReadAccess, task: string, ref: SourceReference) {
   return ledger.db
     .query<EventRecord, [string, number, string]>(
       "SELECT * FROM events WHERE task_id=? AND seq=? AND entry_hash=?",
@@ -90,7 +90,7 @@ export function referencedEvent(ledger: LedgerReader, task: string, ref: SourceR
 
 /** Read only proofs for the current parent freeze, floor, and attachment lifetime. */
 export function boundAbsorptions(
-  ledger: LedgerReader,
+  ledger: TaskReadAccess,
   attachment: Attachment,
   spec: TaskSpecState,
   kind: "review" | "verify",

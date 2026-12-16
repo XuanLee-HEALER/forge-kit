@@ -12,7 +12,7 @@ import {
 } from "./cost-metrics";
 import { taskRollup, readCostScope } from "./cost-rollup";
 import type { ReadSummary as Summary } from "./cost-summary";
-import { listAuditTasks, readAuditDatabase } from "../archive/files";
+import { listAuditTasks, readAuditDatabase } from "../archive/files-reader";
 import type { Rework } from "../archive/summary";
 import { sumUsage, tokenFields, type Usage } from "./usage";
 

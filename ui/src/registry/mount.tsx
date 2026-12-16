@@ -1,4 +1,4 @@
-import { AlertCircle, RotateCw } from "lucide-preact";
+import { AlertCircle, RotateCw } from "../icons";
 import { Component, type ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { ModuleProps, UiModule } from "./types";

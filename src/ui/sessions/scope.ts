@@ -1,4 +1,4 @@
-import { normalizeReviewRole, type LedgerReader, type TaskRecord } from "../../ledger/types";
+import { normalizeReviewRole, type TaskReadAccess, type TaskRecord } from "../../ledger/types";
 import { sha256Hex } from "../../shared/hash";
 import { roles } from "../../audit/cost/usage";
 import { taskNotFound } from "../http/http-error";
@@ -29,7 +29,7 @@ export function publicSessionId(value: unknown): value is string {
 }
 
 /** Collect the task, lifecycle and review anchors and competing task windows from one M1 snapshot. */
-function readEvidence(ledger: LedgerReader, taskId: string) {
+function readEvidence(ledger: TaskReadAccess, taskId: string) {
   const task = ledger.getTask(taskId);
   if (!task) throw taskNotFound();
   const rows = ledger.db

@@ -1,6 +1,6 @@
 import type { ModelsConfig } from "../../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
-import { readAuditSummaryValue } from "../archive/files";
+import { readAuditSummaryValue } from "../archive/files-reader";
 import { roles, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };

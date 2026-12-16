@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Ledger } from "../../ledger/store";
+import type { ReadLedger } from "../projections/ledger-reader";
 import { ledgerDbPath } from "../../ledger/types";
 import { directoryObserver } from "./directory-observer";
 import { ledgerError, withReadLedger } from "../projections/ledger-reader";
@@ -60,7 +60,7 @@ type Baseline = {
 const approvalKey = ({ id, task_id }: Approval) => JSON.stringify([id, task_id]);
 
 /** Fetch details only for a category whose row count, status, identity bounds, or time watermarks moved. */
-function readApprovals(ledger: Ledger, previous: Baseline | undefined) {
+function readApprovals(ledger: ReadLedger, previous: Baseline | undefined) {
   const approvals = new Map<string, ApprovalBaseline>();
   for (const { kind, table, id, task, timestamps } of approvalSources) {
     const fields = [id, ...(kind === "release" ? [] : [task]), ...timestamps];
@@ -131,7 +131,7 @@ function sourceStamp(root: string) {
 }
 
 /** Read bounded event increments and lightweight state summaries from the same snapshot. */
-function readChanges(ledger: Ledger, previous: Baseline | undefined): Baseline {
+function readChanges(ledger: ReadLedger, previous: Baseline | undefined): Baseline {
   const db = ledger.db;
   const max = db.query<{ id: number }, []>("SELECT COALESCE(MAX(id),0) AS id FROM events").get()!.id;
   const milestones =

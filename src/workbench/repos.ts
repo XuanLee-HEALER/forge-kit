@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { type Document, isMap, isNode, isSeq } from "yaml";
 import { githubWorkflows } from "../apply/signals";
 import { inspectApplyPath } from "../apply/catalog";
 import { readApplyManifest } from "../apply/facts";
@@ -7,6 +9,7 @@ import { findWorkbenchRoot, repoCardPath } from "./config";
 import { localPath } from "./instance";
 import { checkMigration } from "./managed-assets";
 import { atomicWriteFile, relativePathWithin } from "../shared/fs-safe";
+import { decodeYamlDocument, parseYamlDocument, parseYamlText } from "../shared/yaml";
 import { withConfigWriteLock } from "./config-lock";
 
 function detectRepoCommands(repoDir: string): {
@@ -68,38 +71,81 @@ function detectRepoCommands(repoDir: string): {
   return { stack, commands: [...new Set(commands)], workflowCount };
 }
 
+/** Read the configured list with the registration command's existing string normalization. */
+function configuredRepos(value: unknown): string[] {
+  const repos = (value as { repos?: unknown } | null)?.repos;
+  return Array.isArray(repos) ? repos.map(String) : [];
+}
+
+/** Check the full repository list before accepting a registration. */
+function verifyRepoList(value: unknown, expected: string[], repoName: string, yamlPath: string): void {
+  const actual = configuredRepos(value);
+  if (actual.length !== expected.length || actual.some((repo, i) => repo !== expected[i])) {
+    throw new Error(`Failed to persist repo "${repoName}" into ${yamlPath}`);
+  }
+}
+
+/** Append a line at a block boundary using the source's indentation and line endings. */
+function appendYamlBlockLine(raw: string, start: number, end: number, line: string): string {
+  const indent = start - (raw.lastIndexOf("\n", start - 1) + 1);
+  const newline = raw.includes("\r\n") ? "\r\n" : "\n";
+  const before = raw.slice(0, end);
+  const separator = before.endsWith("\n") ? "" : newline;
+  return before + separator + " ".repeat(indent) + line + newline + raw.slice(end);
+}
+
+/** Edit the existing repos node in place so unrelated settings keep their original bytes. */
+function appendRepoYaml(raw: string, document: Document.Parsed, updated: string[], repoName: string): string {
+  const repos = document.get("repos", true);
+  if (!isNode(repos) || !repos.range) {
+    const root = document.contents;
+    if (isMap(root) && !root.flow && root.range) {
+      return appendYamlBlockLine(raw, root.range[0], root.range[1], "repos: " + JSON.stringify(updated));
+    }
+    document.set("repos", updated);
+    return document.toString();
+  }
+
+  const [start, end] = repos.range;
+  const name = JSON.stringify(repoName);
+  if (!isSeq(repos)) {
+    const leading = /\s/.test(raw[start - 1] ?? "") ? "" : " ";
+    const trailing = raw[end] === "#" ? " " : "";
+    return raw.slice(0, start) + leading + JSON.stringify(updated) + trailing + raw.slice(end);
+  }
+  if (repos.flow) {
+    const last = repos.items.at(-1);
+    const offset = end - 1;
+    const comma =
+      isNode(last) && last.range && !raw.slice(last.range[2], offset).trimStart().startsWith(",") ? ", " : "";
+    return raw.slice(0, offset) + comma + name + raw.slice(offset);
+  }
+
+  return appendYamlBlockLine(raw, start, end, "- " + name);
+}
+
 /**
- * Append a repository under the config write lock and verify it by rereading the replaced YAML.
+ * Append a repository under the config write lock, validating the candidate before publishing.
  * Return false if already listed, and propagate parse, publish or readback errors.
  */
 function updateReposInWorkbenchYaml(yamlPath: string, repoName: string): boolean {
   return withConfigWriteLock(yamlPath, () => {
     const raw = readFileSync(yamlPath, "utf8");
-    const parsed = (Bun.YAML.parse(raw) ?? {}) as Record<string, unknown>;
-    const existing = Array.isArray(parsed.repos) ? parsed.repos.map(String) : [];
+    const document = parseYamlDocument(raw);
+    const original = decodeYamlDocument(document) as Record<string, unknown> | null;
+    const existing = configuredRepos(original);
     if (existing.includes(repoName)) return false;
 
     const updatedRepos = [...existing, repoName];
-    const block = `repos:\n${updatedRepos.map((r) => `  - ${JSON.stringify(r)}`).join("\n")}\n`;
-
-    let next: string;
-    if (/^repos:\s*\[[^\]]*\]\s*$/m.test(raw)) {
-      next = raw.replace(/^repos:\s*\[[^\]]*\]\s*$/m, block.trimEnd());
-    } else if (/^repos:\s*\n(?:[ \t]*-\s+.*\n)*/m.test(raw)) {
-      next = raw.replace(/^repos:\s*\n(?:[ \t]*-\s+.*\n)*/m, block);
-    } else if (/^repos:\s*$/m.test(raw)) {
-      next = raw.replace(/^repos:\s*$/m, block.trimEnd());
-    } else {
-      next = `${raw.trimEnd()}\n\n${block}`;
-    }
-
-    atomicWriteFile(yamlPath, next, { mode: 0o666, temporaryPath: `${yamlPath}.${process.pid}.tmp` });
-
-    const verify = (Bun.YAML.parse(readFileSync(yamlPath, "utf8")) ?? {}) as Record<string, unknown>;
-    const verifiedList = Array.isArray(verify.repos) ? verify.repos.map(String) : [];
-    if (!verifiedList.includes(repoName)) {
+    const next = appendRepoYaml(raw, document, updatedRepos, repoName);
+    const candidate = parseYamlText(next) as Record<string, unknown>;
+    verifyRepoList(candidate, updatedRepos, repoName, yamlPath);
+    // A repos sequence anchor can also feed settings elsewhere in the document.
+    if (!isDeepStrictEqual({ ...original, repos: undefined }, { ...candidate, repos: undefined })) {
       throw new Error(`Failed to persist repo "${repoName}" into ${yamlPath}`);
     }
+    atomicWriteFile(yamlPath, next, { mode: 0o666, temporaryPath: `${yamlPath}.${process.pid}.tmp` });
+    verifyRepoList(parseYamlText(readFileSync(yamlPath, "utf8")), updatedRepos, repoName, yamlPath);
     return true;
   });
 }

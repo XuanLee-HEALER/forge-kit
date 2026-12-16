@@ -1,4 +1,4 @@
-import { RotateCw, Search } from "lucide-preact";
+import { RotateCw, Search } from "../../icons";
 import { useState } from "preact/hooks";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";

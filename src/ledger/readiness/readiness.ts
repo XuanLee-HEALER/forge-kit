@@ -1,9 +1,9 @@
 import { existsSync } from "../../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../../workbench/config";
-import type { WaiverReceipt } from "../review/baseline-waivers";
+import type { WaiverReceipt } from "../review/baseline-waivers-read";
 import { childReadinessGaps } from "../absorb/children";
-import type { TaskReader } from "../queries";
+import type { TaskQueryReader } from "../read-queries";
 import { readinessContext, type ReadinessParams } from "./readiness-context";
 import { collectEvidence, summarizeBranches } from "./readiness-evidence";
 import {
@@ -28,12 +28,12 @@ export function requiresProductionCi(root: string, endpoint: string) {
 }
 
 /** Evaluate the requested task revision and return its gaps, review status, and admissible waivers in gate order. */
-export function checkReadiness(ledger: TaskReader, params: ReadinessParams, closing: boolean) {
+export function checkReadiness(ledger: TaskQueryReader, params: ReadinessParams, closing: boolean) {
   return inspectReadiness(ledger, params, closing).result;
 }
 
 /** Inspect the same readiness evaluation with its individual gate results and binding context. */
-export function inspectReadiness(ledger: TaskReader, params: ReadinessParams, closing: boolean) {
+export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParams, closing: boolean) {
   const task = ledger.getTask(params.task_id);
   if (!task) {
     return {

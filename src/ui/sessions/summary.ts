@@ -2,7 +2,7 @@ import { readSync } from "node:fs";
 import { join } from "node:path";
 import { validArchiveSessionFields } from "../../audit/cost/cost-summary";
 import { object } from "../../audit/rollout/rollout-record";
-import { validAuditTask } from "../../audit/archive/files-path";
+import { validAuditTask } from "../../audit/archive/files-path-read";
 import { publicSessionId } from "./scope";
 import { bindSessionFile, readBlock, SessionFileChanged, withSessionFile } from "./session-file";
 

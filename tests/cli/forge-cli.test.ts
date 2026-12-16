@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import {
   addRepo,
   checkCodexHooksTrust,
@@ -31,6 +32,7 @@ import { runGit, withinProcessDeadline } from "../../src/git/git";
 import { stagePin } from "../../src/ledger/delivery/ship-actions";
 import { observeStage } from "../../src/verify/execution/stage-observation";
 import { Ledger } from "../../src/ledger/ledger";
+import { parseYamlText } from "../../src/shared/yaml";
 
 isolateHome();
 
@@ -836,7 +838,7 @@ test("guard and ledger fields keep their v0.4 sections in sync, doctor and polic
   const { root } = initWorkbench({ targetDir: target });
   const path = join(root, ".workbench/workbench.yaml");
   const lock = join(root, ".workbench/kit-lock.json");
-  const config = Bun.YAML.parse(readFileSync(path, "utf8")) as {
+  const config = parseYaml(readFileSync(path, "utf8")) as {
     guard: Record<string, unknown>;
     ledger: Record<string, unknown>;
   };
@@ -878,5 +880,198 @@ test("guard and ledger fields keep their v0.4 sections in sync, doctor and polic
     expect(diagnosis).toContain(section + "." + key);
     expect(diagnosis).toContain(expected);
     expect(readFileSync(lock)).toEqual(before);
+  }
+});
+
+test("Y1–Y3 use strict YAML through apply, doctor and concurrent repository registration", async () => {
+  const s = sandbox();
+  try {
+    s.fresh();
+    const config = join(s.work, ".workbench/workbench.yaml");
+    for (const name of ["alpha", "bravo", "charlie"]) {
+      const repo = join(s.work, name);
+      mkdirSync(repo);
+      s.ok(["git", "init", "-b", "main"], repo);
+    }
+    const scan = () => s.run([s.forge, "apply", s.work, "--json"]);
+    const doctor = () => s.run([s.forge, "doctor", s.work, "--json"]);
+    const registered = () =>
+      JSON.parse(s.ok([s.forge, "apply", s.work, "--json"])).repos.map(({ repo }: { repo: string }) => repo);
+    writeFileSync(config, "");
+    const defaults = loadWorkbenchConfig(s.work);
+    const valid = [
+      "name: yaml-fixture",
+      "repos: [alpha] # original repository",
+      "defaults: &guard",
+      "  prod_db_hosts: [fixture-prod.example.test]",
+      "guard:",
+      "  <<: *guard",
+      "# preserve operator comment",
+      "",
+    ].join("\n");
+    writeFileSync(config, valid);
+    expect(registered()).toEqual(["alpha"]);
+    expect(loadWorkbenchConfig(s.work).guard.prod_db_hosts).toEqual(["fixture-prod.example.test"]);
+    expect(doctor().out).toContain('"issues"');
+    for (const empty of ["", " \t\n", "# comment only\n"]) {
+      writeFileSync(config, empty);
+      expect(parseYamlText(empty)).toBeNull();
+      expect(loadWorkbenchConfig(s.work)).toEqual({ ...defaults, repos: [] });
+      expect(registered()).toEqual(["alpha", "bravo", "charlie"]);
+      expect(doctor().out).toContain('"issues"');
+    }
+    const secret = "YAML_SYNTHETIC_CREDENTIAL";
+    for (const invalid of [
+      `repos: [alpha\ngit_org: ${secret}\n`,
+      `repos: [alpha]\nrepos: [bravo]\ngit_org: ${secret}\n`,
+    ]) {
+      writeFileSync(config, invalid);
+      const apply = scan();
+      expect(apply.code).toBe(1);
+      expect(apply.err).toContain("Invalid .workbench/workbench.yaml");
+      expect(apply.out).toBe("");
+      const reported = doctor();
+      expect(reported.code).toBe(1);
+      expect(JSON.parse(reported.out).issues).toContainEqual(
+        expect.objectContaining({
+          level: "error",
+          check: "configuration",
+          message: expect.stringContaining("YAML"),
+        }),
+      );
+      const add = s.run([s.forge, "add-repo", join(s.work, "charlie")]);
+      expect(add.code).toBe(1);
+      expect(apply.out + reported.out + reported.err + add.out + add.err).not.toContain(secret);
+      expect(readFileSync(config, "utf8")).toBe(invalid);
+    }
+
+    writeFileSync(config, valid);
+    expect(registered()).toEqual(["alpha"]);
+    expect(doctor().out).toContain('"issues"');
+    const children = ["bravo", "charlie"].map((name) =>
+      Bun.spawn([s.forge, "add-repo", join(s.work, name)], {
+        cwd: s.work,
+        env: s.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const results = await Promise.all(
+      children.map(async (child) =>
+        Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]),
+      ),
+    );
+    for (const [code, stdout, stderr] of results) {
+      expect(code, stderr).toBe(0);
+      expect(JSON.parse(stdout).registered).toBe(true);
+    }
+    expect(registered()).toEqual(["alpha", "bravo", "charlie"]);
+    const updated = readFileSync(config, "utf8");
+    expect(updated).toContain("# original repository");
+    expect(updated).toContain("# preserve operator comment");
+    expect(updated).toContain("<<: *guard");
+    const { repos: _oldRepos, ...beforeSettings } = parseYaml(valid);
+    const { repos: _newRepos, ...afterSettings } = parseYaml(updated);
+    expect(afterSettings).toEqual(beforeSettings);
+    expect(loadWorkbenchConfig(s.work).guard.prod_db_hosts).toEqual(["fixture-prod.example.test"]);
+    expect(parseYaml(updated).repos.toSorted()).toEqual(["alpha", "bravo", "charlie"]);
+    expect(JSON.parse(s.ok([s.forge, "add-repo", join(s.work, "bravo")])).registered).toBe(false);
+    expect(readFileSync(config, "utf8")).toBe(updated);
+
+    const repo = join(s.work, "alpha");
+    for (const member of ["packages/first", "packages/second"]) {
+      mkdirSync(join(repo, member), { recursive: true });
+      writeFileSync(join(repo, member, "package.json"), JSON.stringify({ name: member.split("/").at(-1) }));
+    }
+    writeFileSync(join(repo, "go.mod"), "module example.test/yaml\n");
+    const workspacePath = join(repo, "pnpm-workspace.yaml");
+    const manifest = "packages:\n  - packages/second\n  - packages/first\n";
+    const readWorkspace = (contents: string) => {
+      writeFileSync(workspacePath, contents);
+      return JSON.parse(s.ok([s.forge, "apply", s.work, "--repo", "alpha", "--json"])).repos[0];
+    };
+    const pnpm = (result: {
+      workspaces: {
+        source: string;
+        kind: string;
+        members: { path: string; role: string; directory_present: boolean | null }[];
+      }[];
+    }) => result.workspaces.filter(({ source }) => source === "pnpm-workspace.yaml");
+    const declared = pnpm(readWorkspace(manifest));
+    expect(declared).toHaveLength(1);
+    expect(declared).toEqual([
+      {
+        source: "pnpm-workspace.yaml",
+        kind: "pnpm-workspace",
+        members: [
+          { path: "packages/first", role: "include", directory_present: true },
+          { path: "packages/second", role: "include", directory_present: true },
+        ],
+      },
+    ]);
+    for (const empty of ["", " \t\n", "# comment only\n"]) {
+      expect(JSON.stringify(pnpm(readWorkspace(empty)))).not.toContain("packages/");
+    }
+    for (const invalid of ["packages: [\n", "packages: [packages/first]\npackages: [packages/second]\n"]) {
+      const result = readWorkspace(invalid);
+      expect(result.warnings).toContain('Invalid manifest: "pnpm-workspace.yaml"');
+      expect(pnpm(result)).toEqual([]);
+      expect((result.stack as { name: string }[]).some(({ name }) => name === "Go")).toBe(true);
+      expect(readFileSync(workspacePath, "utf8")).toBe(invalid);
+    }
+    expect(pnpm(readWorkspace(manifest))).toEqual(declared);
+  } finally {
+    s.cleanup();
+  }
+}, 30_000);
+
+test("Y3 register reports the existing persistence error when its YAML readback loses the candidate", () => {
+  const s = sandbox();
+  try {
+    s.fresh();
+    const repo = join(s.work, "candidate");
+    mkdirSync(repo);
+    s.ok(["git", "init", "-b", "main"], repo);
+    const module = join(import.meta.dir, "../../src/workbench/repos.ts");
+    // Replace only the second config read in this child. The filesystem write is still real.
+    const result = s.run([
+      process.execPath,
+      "-e",
+      `
+      import { readFileSync } from "node:fs";
+      Bun.plugin({
+        name: "fixture-config-readback",
+        setup(build) {
+          build.onLoad({ filter: /repos[.]ts$/ }, ({ path }) => ({
+            loader: "ts",
+            contents: readFileSync(path, "utf8").replace(
+              "mkdirSync, readFileSync,",
+              "mkdirSync, readFileSync as actualRead,",
+            ) + \`
+              let reads = 0;
+              function readFileSync(path, encoding) {
+                if (path.endsWith("workbench.yaml") && ++reads === 2) return "repos: []";
+                return actualRead(path, encoding);
+              }
+            \`,
+          }));
+        },
+      });
+      const { addRepo } = await import(${JSON.stringify(module)});
+      try {
+        addRepo({ repoPath: ${JSON.stringify(repo)} });
+        console.log("registered");
+      } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+      }
+    `,
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('Failed to persist repo "candidate" into');
+    expect(result.out).toBe("");
+    expect(loadWorkbenchConfig(s.work).repos).toEqual(["candidate"]);
+  } finally {
+    s.cleanup();
   }
 });

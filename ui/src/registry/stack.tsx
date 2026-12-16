@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-preact";
+import { ChevronDown } from "../icons";
 import { useState } from "preact/hooks";
 import type { useLive } from "../realtime";
 import { modulesFor } from "./index";

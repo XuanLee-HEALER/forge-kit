@@ -105,7 +105,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.12.1.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.12.2.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -200,7 +200,7 @@ function checkRefusals(s: ReturnType<typeof sandbox>, source: string, goodDist: 
   }
 }
 
-test("B02/B04/B05 complete distribution packs the current book and rebuilds only known outputs", () => {
+test("B02/B04/B05 complete distribution packs the current book and rebuilds only known outputs", async () => {
   const s = sandbox();
   try {
     // Build a private copy so a failed or interrupted check cannot alter a developer's dist.
@@ -209,6 +209,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     for (const part of [
       "package.json",
       "kit.toml",
+      "bun.lock",
       "bin",
       "core",
       "docs",
@@ -224,7 +225,17 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.12.1");
+    expect(manifest.version).toBe("0.12.2");
+    expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
+    expect(Object.keys(manifest.devDependencies).sort()).toEqual([
+      "@biomejs/biome",
+      "@types/bun",
+      "playwright-core",
+      "preact",
+      "typescript",
+    ]);
+    const lock = readFileSync(join(temp, "bun.lock"), "utf8");
+    expect(lock).not.toMatch(/(?:tailwindcss|daisyui|lucide-preact|mdast-util-|micromark)/);
     expect(manifest.files).toContain("dist/docs");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
@@ -247,7 +258,25 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     expect(index).toContain("app.js");
     expect(index).toContain("app.css");
     expect(application).toContain("/api/instances");
+    expect(application).not.toMatch(/mdast|micromark|lucide-preact/);
+    expect(service).not.toMatch(/sh-syntax|main\.wasm|embedded-shell-parser|runbook-create|record-decision/);
+    const serviceImports = new Bun.Transpiler({ loader: "js" }).scanImports(service);
+    expect(serviceImports.some(({ path }) => /sh-syntax|runbook/.test(path))).toBe(false);
+    expect(css).not.toMatch(/@(?:import|tailwind|plugin|source|apply)\b/);
+    for (const rule of [
+      ".step-icon",
+      ".loading-spinner",
+      ".loading-xs",
+      "box-sizing:border-box",
+      ".file-columns",
+    ]) {
+      expect(css).toContain(rule);
+    }
     expect(css).toMatch(/(?:^|[{},])\.steps\s*\{/);
+    expect(/@keyframes|animateTransform/.test(css)).toBe(true);
+    expect(application).toContain("Lucide 1.91.0 icon licenses");
+    expect(application).toContain("ISC License");
+    await checkBundleInputs(temp);
     expect(css).not.toContain(".skew-y-12");
     expect(css).not.toMatch(/(?:^|[{},])\.carousel\s*\{/);
     const bundlePath = join(temp, "dist/cli.js");
@@ -255,6 +284,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     const license = readFileSync(join(temp, "node_modules/sh-syntax/LICENSE"), "utf8");
     const notices = readFileSync(join(temp, "scripts/wasm-licenses.txt"), "utf8");
     expect(bundle.match(/\/\*! sh-syntax license\n([\s\S]*?)\n\*\//)?.[1]).toBe(`${license}\n${notices}`);
+    expect(bundle).toContain("gunzipSync");
     const out = Bun.spawnSync([process.execPath, bundlePath, "--help"], { cwd: temp });
     expect(out.exitCode, out.stderr.toString()).toBe(0);
     checkStandaloneVerification(bundlePath, bundle);
@@ -292,6 +322,42 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
   }
 }, 45_000);
 
+/** Inspect resolved inputs so tree-shaken or minified package names cannot mask an unwanted graph edge. */
+async function checkBundleInputs(root: string) {
+  const [service, application, cli] = await Promise.all(
+    ["src/ui/http/server.ts", "ui/src/main.tsx", "src/bin/cli.ts"].map(async (entrypoint) => {
+      const browser = entrypoint.startsWith("ui/");
+      const result = await Bun.build({
+        entrypoints: [join(root, entrypoint)],
+        target: browser ? "browser" : "bun",
+        ...(browser ? { tsconfig: join(root, "ui/tsconfig.json") } : {}),
+        minify: true,
+        metafile: true,
+      });
+      expect(result.success).toBe(true);
+      const meta = typeof result.metafile === "string" ? JSON.parse(result.metafile) : result.metafile;
+      expect(meta).toBeDefined();
+      return Object.keys(meta.inputs);
+    }),
+  );
+  expect(
+    service.filter((path) =>
+      /sh-syntax|src\/ledger\/(?:store|schema|tasks|transactions)\.ts$|src\/ledger\/delivery\/.*runbook|src\/audit\/archive\/files(?:-staging)?\.ts$/.test(
+        path,
+      ),
+    ),
+  ).toEqual([]);
+  expect(service.some((path) => path.endsWith("src/ledger/read-queries.ts"))).toBe(true);
+  expect(application.filter((path) => /mdast|micromark|lucide-preact/.test(path))).toEqual([]);
+  expect(application.some((path) => path.endsWith("ui/src/icons.tsx"))).toBe(true);
+  expect(
+    cli.filter((path) => /src\/ui\/http\/server\.ts$|ui\/src\/|mdast|micromark|preact/.test(path)),
+  ).toEqual([]);
+  expect(cli.some((path) => path.includes("sh-syntax"))).toBe(true);
+  const buildUi = readFileSync(join(root, "scripts/build-ui.ts"), "utf8");
+  expect(buildUi).not.toMatch(/embeddedShellParser|sh-syntax|tailwindcss|Bun\.spawn/);
+}
+
 /** P01 exercises the installed wrapper with only the managed CLI bundle available. */
 function checkStandaloneVerification(bundlePath: string, bundle: string) {
   const imports = new Bun.Transpiler({ loader: "js" }).scanImports(bundle).map(({ path }) => path);
@@ -303,7 +369,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.1");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.2");
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");

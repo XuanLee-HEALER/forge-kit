@@ -1,4 +1,4 @@
-import { Search } from "lucide-preact";
+import { Search } from "./icons";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SnapshotClient } from "./client";
 import { State } from "./components";

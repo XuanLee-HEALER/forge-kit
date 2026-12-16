@@ -1,4 +1,4 @@
-import { Activity, Blocks, ChevronDown, Monitor, RotateCw, Search } from "lucide-preact";
+import { Activity, Blocks, ChevronDown, Monitor, RotateCw, Search } from "./icons";
 import { useEffect, useState } from "preact/hooks";
 import { costHref, instanceHref, type useResource } from "./client";
 import { ResourceView, State, timestamp } from "./components";

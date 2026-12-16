@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Ledger } from "../ledger/store";
+import type { ReadLedger } from "./projections/ledger-reader";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { observePath } from "../shared/read-observer";
 import { UiError } from "./http/http-error";
@@ -54,13 +54,13 @@ function kitVersion(root: string): string | null {
 }
 
 /** List instance metadata, isolating offline roots and unreadable ledgers from healthy entries. */
-export function summarizeInstance(instance: Instance, ledger?: Ledger): InstanceSummary {
+export function summarizeInstance(instance: Instance, ledger?: ReadLedger): InstanceSummary {
   const { id, name, root } = instance;
   const online = rootOnline(root);
   let active_task_count: number | null = null;
   let unavailable_reason: string | null = null;
   if (online) {
-    const count = (opened: Ledger) =>
+    const count = (opened: ReadLedger) =>
       opened.db
         .query<{ total: number }, []>(
           "SELECT COUNT(*) AS total FROM tasks WHERE status IN ('OPEN','HANDED_OFF')",

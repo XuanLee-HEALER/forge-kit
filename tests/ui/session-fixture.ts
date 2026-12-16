@@ -88,6 +88,7 @@ export type Entry = {
   type?: string;
   kind?: string;
   text?: string;
+  markdown?: unknown;
   tool_name?: string;
   arguments?: unknown;
   output?: unknown;
@@ -157,8 +158,10 @@ export function sessionFixture() {
   async function start(
     selection: "override" | "codexHome" | "default" = "override",
     artifact?: ArtifactProbe,
+    markdownProbe = false,
   ) {
     const env: Record<string, string> = { ...f.env, HOME: join(f.root, "home") };
+    if (markdownProbe) env.FORGE_FIXTURE_MARKDOWN_PROBE = "1";
     if (selection !== "default") env.CODEX_HOME = codexHome;
     if (selection === "override") env.FORGE_CODEX_SESSIONS_DIR = sessions;
     const { promise, resolve, reject } = Promise.withResolvers<number>();
