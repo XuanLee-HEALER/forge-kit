@@ -4,6 +4,7 @@ import { instanceApi, instanceHref, SnapshotClient, SnapshotContext, useResource
 import { Empty, ResourceView } from "./components";
 import type { Instance, Overview } from "./contracts";
 import { InstanceCostPage } from "./modules/cost";
+import { TaskTreeExpansionProvider } from "./modules/task-tree";
 import { QuickJump } from "./quick-jump";
 import { useLive } from "./realtime";
 import { ModuleStack } from "./registry/stack";
@@ -159,7 +160,9 @@ function InstancePage({
   useLayoutEffect(() => () => client.dispose(), [client]);
   return (
     <SnapshotContext.Provider key={binding} value={client}>
-      <InstanceWorkspace {...{ instance, client, route, navigate, live, navbar, registryNotice }} />
+      <TaskTreeExpansionProvider>
+        <InstanceWorkspace {...{ instance, client, route, navigate, live, navbar, registryNotice }} />
+      </TaskTreeExpansionProvider>
     </SnapshotContext.Provider>
   );
 }

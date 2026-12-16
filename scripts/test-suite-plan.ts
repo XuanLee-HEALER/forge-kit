@@ -24,6 +24,7 @@ const serialFiles = new Set([
   "tests/ui/browser-keyboard.test.ts",
   "tests/ui/browser-polish.test.ts",
   "tests/ui/browser-snapshots.test.ts",
+  "tests/ui/browser-task-tree.test.ts",
   "tests/ui/browser-visual.test.ts",
   "tests/ui/browser-workflows.test.ts",
   "tests/ui/browser.test.ts",

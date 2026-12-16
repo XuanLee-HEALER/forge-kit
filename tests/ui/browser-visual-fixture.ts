@@ -14,6 +14,7 @@ import type {
 } from "../../ui/src/contracts";
 import { archiveTask, primaryTask } from "./browser-content";
 import { gatesTask, gatesTitle } from "./browser-gate-fixture";
+import { terminalFields, treeEvidence } from "./browser-tree-fixture";
 
 export const visualApi = "/api/instances";
 export const overviewApi = visualApi + "/alpha/overview";
@@ -24,6 +25,12 @@ export const patchFiles = [
 ];
 export const visualTitle = "校准观测台门禁与成本视图";
 export const endMarker = "PATCH_END_FIXTURE";
+export const visualArchiveTitle = "归档家族布局";
+export const visualTreeChildren = {
+  active: "visual-tree-working-child",
+  ended: "visual-tree-closed-child",
+  archived: "visual-tree-archived-child",
+};
 export const stageTitles = ["Grill / Spec", "Review", "Verify", "Ship"];
 export const stageLabels = ["通过", "失败", "进行中", "证据不足"];
 
@@ -123,7 +130,12 @@ function costReport(task: boolean, days: number): InstanceCost | TaskCost {
 
 /** Supply repeatable edge values while retaining the isolation service, task ledger, and real transcripts. */
 export async function visualData(page: Page, origin: string) {
-  const state = { doctor: "unknown" as Overview["doctor"]["status"], attention: true, longTitle: false };
+  const state = {
+    doctor: "unknown" as Overview["doctor"]["status"],
+    attention: true,
+    longTitle: false,
+    trees: false,
+  };
   await page.route(origin + visualApi, async (route) => {
     const response = await route.fetch();
     const { instances }: { instances: Instance[] } = await response.json();
@@ -157,6 +169,35 @@ export async function visualData(page: Page, origin: string) {
         ? { ...task, title: state.longTitle ? gatesTitle : visualTitle, stages }
         : task,
     );
+    if (state.trees) {
+      const parent = overview.active_tasks.find((task) => task.task_id === gatesTask)!;
+      const archived = overview.archived_tasks.find((task) => task.task_id === archiveTask)!;
+      Object.assign(parent, { child_count: 2, open_child_count: 1, pending_absorb_count: 2 });
+      Object.assign(archived, { child_count: 1, title: visualArchiveTitle });
+      overview.active_tasks.push({
+        ...parent,
+        task_id: visualTreeChildren.active,
+        parent_task_id: gatesTask,
+        title: "活动任务缩进卡片 " + gatesTitle,
+        evidence_summary: treeEvidence,
+      });
+      overview.archived_tasks.push(
+        {
+          ...archived,
+          ...terminalFields,
+          task_id: visualTreeChildren.ended,
+          parent_task_id: gatesTask,
+          title: "已结束活动家族子任务 " + gatesTitle,
+        },
+        {
+          ...archived,
+          ...terminalFields,
+          task_id: visualTreeChildren.archived,
+          parent_task_id: archiveTask,
+          title: "归档树子任务 " + gatesTitle,
+        },
+      );
+    }
     await route.fulfill({ response, json: overview });
   });
   await page.route(origin + visualApi + "/alpha/tasks/" + gatesTask, async (route) => {

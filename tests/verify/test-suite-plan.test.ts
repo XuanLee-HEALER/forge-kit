@@ -26,6 +26,7 @@ const serialUi = [
   "browser-keyboard",
   "browser-polish",
   "browser-snapshots",
+  "browser-task-tree",
   "browser-visual",
   "browser-workflows",
   "browser",

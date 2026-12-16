@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Locator, Page, Request } from "playwright-core";
+import type { Overview } from "../../ui/src/contracts";
 import { archiveTask, childSession, cipherSecret, primaryTask } from "./browser-content";
 import {
   archiveChild,
@@ -30,7 +31,25 @@ import {
   settleFrames,
   snapshotProxy,
 } from "./browser-snapshot-fixture";
-import { appearances, boxes, type Evidence, pageWidth, ratio, scrollToEnd } from "./browser-visual-measure";
+import {
+  forceReason,
+  receiptAt,
+  terminalFields,
+  treeButton,
+  treeEvidence,
+  treeRotation,
+  treeSpacing,
+  treeTarget,
+} from "./browser-tree-fixture";
+import {
+  appearances,
+  boxes,
+  type Evidence,
+  keyboardOutline,
+  pageWidth,
+  ratio,
+  scrollToEnd,
+} from "./browser-visual-measure";
 import { instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 
 const build = browserBuild();
@@ -71,6 +90,13 @@ beforeAll(async () => {
   seedBrowserFamily(fixture);
   cli = seedFamilyCosts(fixture);
   seedFamilyEvidence(fixture);
+  fixture.alpha.ledger!.openTask({
+    task_id: archiveOrphan,
+    title: "Archived orphan",
+    endpoint: "local",
+    depth: "targeted",
+  });
+  fixture.alpha.ledger!.db.query("UPDATE tasks SET status='CANCELLED' WHERE task_id=?").run(archiveOrphan);
   layoutFixture = browserFixture(build.dist, { localGit: true });
   layoutFixture.alpha
     .ledger!.db.query("UPDATE tasks SET title=? WHERE task_id=?")
@@ -111,12 +137,14 @@ async function nested(parent: Locator, child: Locator) {
   expect(b.x).toBeGreaterThan(a.x);
 }
 
-/** Visit both relation directions and exercise the unchanged archive filters. */
+/** Visit both relation directions and exercise the archive filters. */
 async function relations(page: Page, evidence: Evidence) {
   const active = page.locator("section").filter({ has: heading(page, "活动任务") });
   const archive = page.locator("section").filter({ has: heading(page, "归档任务") });
   const [working, handed, disposed, unmounted, cancelled] = familyChildren;
   const parent = active.locator(".task-card").filter({ has: heading(page, familyTitle) });
+  await treeButton(active, familyTitle).click();
+  await treeButton(archive, archiveTitle).click();
   await nested(link(active, parentHref).first(), link(active, href(working.id)).first());
   await nested(link(active, parentHref).first(), link(active, href(handed.id)).first());
   await nested(link(archive, href(archiveTask)).first(), link(archive, href(archiveChild)).first());
@@ -127,9 +155,9 @@ async function relations(page: Page, evidence: Evidence) {
   for (const [scope, id, selector] of [
     [active, working.id, ".task-card"],
     [active, handed.id, ".task-card"],
-    [archive, disposed.id, "tr"],
-    [archive, unmounted.id, "tr"],
-    [archive, cancelled.id, "tr"],
+    [active, disposed.id, ".ended-child-task"],
+    [active, unmounted.id, ".ended-child-task"],
+    [active, cancelled.id, ".ended-child-task"],
     [archive, archiveChild, "tr"],
     [active, orphan, ".task-card"],
   ] as const) {
@@ -137,7 +165,7 @@ async function relations(page: Page, evidence: Evidence) {
     await row.waitFor();
     expect(await row.count(), id).toBe(1);
   }
-  const closedChild = archive.getByRole("row").filter({ has: link(page, href(disposed.id)) });
+  const closedChild = active.locator(".ended-child-task").filter({ has: link(page, href(disposed.id)) });
   await link(closedChild, parentHref).waitFor();
   const orphanCard = active.locator(".task-card").filter({ has: link(page, href(orphan)) });
   await text(orphanCard, new RegExp(missingParent)).waitFor();
@@ -147,14 +175,11 @@ async function relations(page: Page, evidence: Evidence) {
   const states = archive.getByRole("combobox", { name: "归档状态", ...exact });
   await states.selectOption("CLOSED");
   expect(await archive.getByText(archiveTitle, exact).count()).toBe(0);
-  expect(await link(archive, href(archiveChild)).count()).toBe(1);
+  expect(await link(archive, href(archiveChild)).filter({ visible: true }).count()).toBe(0);
   await search.fill("Archive filter needle");
-  expect(await archive.locator("tbody tr").count()).toBe(1);
-  expect(await link(archive, href(archiveChild)).count()).toBe(1);
-  await link(
-    archive.getByRole("row").filter({ has: link(page, href(archiveChild)) }),
-    href(archiveTask),
-  ).waitFor();
+  expect(await link(archive, href(archiveChild)).filter({ visible: true }).count()).toBe(0);
+  await states.selectOption("CANCELLED");
+  expect(await link(archive, href(archiveChild)).filter({ visible: true }).count()).toBe(1);
   for (const metric of parentMetrics) await text(parent, metric).waitFor();
   await states.selectOption("");
   await search.clear();
@@ -224,7 +249,7 @@ async function shortcuts(page: Page, traffic: ReturnType<typeof observeBrowser>,
         .click();
       await page.waitForURL("**" + cockpit);
     }
-    await heading(page, familyChildren[0].title).waitFor();
+    await heading(page, familyTitle).waitFor();
     await settledTraffic(page, pending);
     const start = traffic.paths.length;
     await openPalette(page, key);
@@ -580,6 +605,7 @@ test("B05 native Chrome keeps the relationship snapshot through a delayed SSE re
     await observedSource(page, "open", "/api/events?instance=alpha");
     const original = page.locator(".task-card").filter({ has: heading(page, familyTitle) });
     await text(original, /5\s*个子任务/).waitFor();
+    await treeButton(original, familyTitle).click();
 
     const refresh = proxy.hold(overviewApi, false, (reply) => {
       reply.status = 503;
@@ -644,3 +670,361 @@ test("B05 native Chrome keeps the relationship snapshot through a delayed SSE re
     await local.close();
   }
 }, 30_000);
+
+const archiveSibling = "historical-sibling";
+const archiveLeaf = "standalone-closed";
+const archiveOrphan = "orphan-archived";
+const activeRoots = [orphan, primaryTask, "other-task"];
+const archiveRoots = [archiveOrphan, archiveTask, archiveLeaf];
+const archiveKids = [archiveSibling, archiveChild];
+const activeKids = [familyChildren[1].id, familyChildren[0].id];
+const endedKids = [familyChildren[3].id, familyChildren[2].id, familyChildren[4].id];
+
+function treeSections(page: Page) {
+  return {
+    active: page.locator("section").filter({ has: heading(page, "活动任务") }),
+    archive: page.locator("section").filter({ has: heading(page, "归档任务") }),
+  };
+}
+
+async function treeCounts(page: Page, count = "3") {
+  const { active, archive } = treeSections(page);
+  expect(await active.locator("span.count").innerText()).toBe(count);
+  expect(await archive.locator("span.count").innerText()).toBe(count);
+}
+
+/** Exercise precise snapshot orders and optional fields while retaining the real task details. */
+async function openTreeFixture(page: Page) {
+  const view = { empty: false };
+  await page.route(fixture.origin + overviewApi, async (route) => {
+    const response = await route.fetch();
+    const data: Overview = await response.json();
+    const active = new Map(data.active_tasks.map((task) => [task.task_id, task]));
+    const archived = new Map(data.archived_tasks.map((task) => [task.task_id, task]));
+    const archivedRoot = archived.get(archiveTask)!;
+    data.active_tasks = view.empty
+      ? []
+      : [activeRoots[0], activeKids[0], activeRoots[1], activeKids[1], activeRoots[2]].map((id) => {
+          const task = active.get(id)!;
+          return activeKids.some((child) => child === id)
+            ? { ...task, evidence_summary: treeEvidence }
+            : task;
+        });
+    data.archived_tasks = view.empty
+      ? []
+      : [
+          { ...archived.get(archiveOrphan)!, parent_task_id: missingParent },
+          ...endedKids.map((id) => {
+            const task = archived.get(id)!;
+            if (id === familyChildren[2].id) return { ...task, ...terminalFields };
+            if (id !== familyChildren[4].id) return task;
+            const { closure: _closure, evidence_summary: _history, ...rest } = task;
+            return { ...rest, closed_at: null } as typeof task;
+          }),
+          { ...archivedRoot, child_count: 2 },
+          {
+            ...archived.get(archiveChild)!,
+            task_id: archiveSibling,
+            title: "Historical sibling",
+            status: "CANCELLED",
+          },
+          { ...archived.get(archiveChild)! },
+          {
+            ...archivedRoot,
+            task_id: archiveLeaf,
+            title: "Single closed task",
+            status: "CLOSED",
+            child_count: 0,
+          },
+        ];
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto(fixture.origin + cockpit);
+  await treeButton(page, familyTitle).waitFor();
+  return view;
+}
+
+async function visibleDestinations(scope: Locator, selector: string, ids: readonly string[]) {
+  expect(
+    await scope
+      .locator(selector)
+      .filter({ visible: true })
+      .evaluateAll((links) => links.map((element) => element.getAttribute("href"))),
+  ).toEqual(ids.map(href));
+}
+
+test("T01 overview keeps mixed families together, counts roots and preserves child details", async () => {
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    timezoneId: "UTC",
+    viewport: { width: 1440, height: 900 },
+  });
+  page.setDefaultTimeout(4500);
+  try {
+    const view = await openTreeFixture(page);
+    const { active, archive } = treeSections(page);
+    const a = treeButton(active, familyTitle);
+    const b = treeButton(archive, archiveTitle);
+    await treeCounts(page);
+    await visibleDestinations(active, ".task-card h3 a", activeRoots);
+    await visibleDestinations(archive, ".archive-task-link", archiveRoots);
+    expect(
+      await page
+        .locator("button[aria-expanded][aria-controls]")
+        .filter({ hasText: /个子任务/ })
+        .count(),
+    ).toBe(2);
+    expect(await a.innerText()).toMatch(/5 个子任务.*2 活动.*2 待吸收/s);
+    expect(await b.innerText()).toBe("2 个子任务");
+    const [pending] = await appearances(a.getByText("2 待吸收", exact));
+    const [r, g, blue] = pending.foreground;
+    expect(r).toBeGreaterThan(g);
+    expect(g).toBeGreaterThan(blue);
+    expect(ratio(pending.foreground, pending.background)).toBeGreaterThanOrEqual(4.5);
+
+    for (const [scope, id, selector] of [
+      [active, orphan, ".task-card"],
+      [archive, archiveOrphan, "tr"],
+    ] as const) {
+      const item = scope.locator(selector).filter({ has: link(page, href(id)) });
+      await item.getByText(missingParent, exact).waitFor();
+      expect(await link(item, href(missingParent)).count()).toBe(0);
+      await link(item, href(id)).first().click({ trial: true });
+    }
+
+    const aTarget = await treeTarget(a);
+    await a.click();
+    expect(await b.getAttribute("aria-expanded")).toBe("false");
+    await treeCounts(page);
+    await visibleDestinations(aTarget, ".nested-task .task-card:not(.ended-child-task) h3 a", activeKids);
+    await visibleDestinations(aTarget, ".nested-task .ended-child-task h3 a", endedKids);
+    for (const [id, selector] of [
+      ...activeKids.map((id) => [id, ".nested-task .task-card:not(.ended-child-task)"] as const),
+      ...endedKids.map((id) => [id, ".nested-task .ended-child-task"] as const),
+    ]) {
+      const child = familyChildren.find((candidate) => candidate.id === id)!;
+      const card = aTarget.locator(selector).filter({ has: link(page, href(id)) });
+      expect(await card.count()).toBe(1);
+      await card.getByText(child.label, exact).waitFor();
+      if (child.status === "OPEN" || child.status === "HANDED_OFF") {
+        expect(await card.locator(".stage-rail .step").count()).toBe(4);
+        const summary = await card.getByRole("region", { name: "任务摘要" }).textContent();
+        expect(summary).toMatch(/\d+ 项缺口.*终点\s*local.*验证深度\s*targeted.*最后活动/s);
+        expect(await card.locator("time[title]").first().getAttribute("title")).toMatch(/^\d{4}-/);
+        await card.getByText("查看历史回执", exact).click();
+        expect(await card.getByText(". · accepted-fixture", exact).filter({ visible: true }).count()).toBe(3);
+      } else {
+        expect(await card.locator(".stage-rail").count()).toBe(0);
+        expect(await card.getByRole("link", { name: id, exact: true }).getAttribute("href")).toBe(href(id));
+        expect(await card.getByRole("link", { name: child.title, exact: true }).getAttribute("href")).toBe(
+          href(id),
+        );
+        await link(card, parentHref).waitFor();
+        await card.getByText("local", exact).waitFor();
+        if (id === familyChildren[2].id) {
+          await card.locator(".state[data-state=pass]").waitFor();
+          await card.getByText("强关原因 " + forceReason, exact).waitFor();
+          await card.locator(".archive-history summary").click();
+          expect(await card.locator(`time[datetime="${receiptAt}"]`).count()).toBeGreaterThan(1);
+          const ended = await page.evaluate(
+            (at) =>
+              new Intl.DateTimeFormat("zh-CN", {
+                dateStyle: "short",
+                timeStyle: "short",
+              }).format(new Date(at)),
+            receiptAt,
+          );
+          expect(await card.locator("footer time").innerText()).toBe(ended);
+        }
+        if (id === familyChildren[4].id) {
+          expect(await card.locator(".archive-history, [data-closure-status]").count()).toBe(0);
+          expect(await card.locator("time").innerText()).toBe("—");
+        }
+      }
+    }
+
+    const bTarget = await treeTarget(b);
+    await b.click();
+    await treeCounts(page);
+    expect(await aTarget.isVisible()).toBe(true);
+    await visibleDestinations(bTarget, "tr.nested-task .archive-task-link", archiveKids);
+    await treeSpacing(link(archive, href(archiveTask)), link(bTarget, href(archiveChild)));
+    const [edge] = await appearances(bTarget.locator("tr.nested-task > td:first-child").first());
+    expect(edge.shadow).toMatch(/2px 0px 0px 0px inset/);
+    expect(await archive.getByRole("columnheader").allTextContents()).toEqual([
+      "任务",
+      "状态",
+      "历史取证",
+      "终点",
+      "结束时间",
+    ]);
+    for (const id of endedKids) {
+      expect(await link(archive, href(id)).count()).toBe(0);
+      await archive.getByRole("searchbox").fill(id);
+      await archive.getByText("没有符合筛选条件的任务。", exact).waitFor();
+    }
+    await archive.getByRole("searchbox").clear();
+
+    const disposed = familyChildren[2];
+    await link(aTarget, href(disposed.id)).filter({ hasText: disposed.title }).click();
+    await page.waitForURL("**" + href(disposed.id));
+    await heading(page, disposed.title).waitFor();
+    await link(page.locator(".task-heading"), parentHref).click();
+    await page.waitForURL("**" + parentHref);
+    await heading(page, familyTitle).waitFor();
+
+    for (const [region, id, title] of [
+      ["活动任务", orphan, "Orphan family task"],
+      ["归档任务", archiveOrphan, "Archived orphan"],
+    ] as const) {
+      await page.goto(fixture.origin + cockpit);
+      const scope = page.locator("section").filter({ has: heading(page, region) });
+      await link(scope, href(id)).first().click();
+      await page.waitForURL("**" + href(id));
+      await heading(page, title).waitFor();
+    }
+
+    view.empty = true;
+    await page.goto(fixture.origin + cockpit);
+    await page.getByText("当前没有活动任务。", exact).waitFor();
+    await page.getByText("当前没有保留的归档任务。", exact).waitFor();
+    await treeCounts(page, "0");
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  }
+});
+
+test("T02 archive filters keep top-level status and restore manual choices after search", async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4500);
+  try {
+    await openTreeFixture(page);
+    const { active, archive } = treeSections(page);
+    const search = archive.getByRole("searchbox", { name: "搜索归档任务" });
+    const status = archive.getByRole("combobox", { name: "归档状态" });
+    const closed = treeButton(archive, archiveTitle);
+    const open = treeButton(archive, archiveTitle, true);
+    const visible = async (ids: readonly string[]) => {
+      await visibleDestinations(archive, ".archive-task-link", ids);
+      await treeCounts(page);
+      await visibleDestinations(active, ".task-card h3 a", activeRoots);
+      expect(await treeButton(active, familyTitle).getAttribute("aria-expanded")).toBe("false");
+    };
+    const cancelledRoots = [archiveOrphan, archiveTask];
+    const all = [...cancelledRoots, ...archiveKids];
+
+    await status.selectOption("CLOSED");
+    await visible([archiveLeaf]);
+    await search.fill(archiveChild);
+    await visible([]);
+    await search.clear();
+    await status.selectOption("CANCELLED");
+    await visible(cancelledRoots);
+    await closed.click();
+    await visible(all);
+    await open.click();
+    await visible(cancelledRoots);
+
+    await search.fill("  FaMiLy PaReNt ");
+    await visible([archiveTask]);
+    await closed.click();
+    await visible([archiveTask, ...archiveKids]);
+    await open.click();
+    await visible([archiveTask]);
+
+    await search.fill("ARchived-CHILD");
+    await visible([archiveTask, archiveChild]);
+    expect(await open.innerText()).toBe("2 个子任务");
+    await open.click();
+    await visible([archiveTask]);
+    await closed.click();
+    await visible([archiveTask, archiveChild]);
+    await open.click();
+    await search.fill("Historical");
+    await visible([archiveTask, archiveSibling]);
+    await search.clear();
+    await visible(cancelledRoots);
+
+    await closed.click();
+    await visible(all);
+    await search.fill("Archive filter needle");
+    await visible([archiveTask, archiveChild]);
+    await open.click();
+    await visible([archiveTask]);
+    await search.fill("absent fixture term");
+    await archive.getByText("没有符合筛选条件的任务。", exact).waitFor();
+    await visible([]);
+    await search.clear();
+    await visible(all);
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  }
+});
+
+test("T03 both disclosures are native and synchronize keyboard focus, icon and controlled contents", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(4500);
+  const evidence: Evidence = {};
+  try {
+    await openTreeFixture(page);
+    const { active, archive } = treeSections(page);
+    const targets = await Promise.all([
+      treeTarget(treeButton(active, familyTitle)),
+      treeTarget(treeButton(archive, archiveTitle)),
+    ]);
+    expect(await targets[0].getAttribute("id")).not.toBe(await targets[1].getAttribute("id"));
+    for (const [area, title, target, other, child] of [
+      [active, familyTitle, targets[0], targets[1], activeKids[0]],
+      [archive, archiveTitle, targets[1], targets[0], archiveKids[0]],
+    ] as const) {
+      const closed = treeButton(area, title);
+      const open = treeButton(area, title, true);
+      const check = async (button: Locator, expanded: boolean) => {
+        expect(await button.evaluate((node) => node.matches('button[type="button"]'))).toBe(true);
+        expect(await button.getAttribute("aria-expanded")).toBe(String(expanded));
+        expect(await target.isVisible()).toBe(expanded);
+        expect(await other.isVisible()).toBe(false);
+        await treeRotation(button, expanded);
+      };
+      await check(closed, false);
+      await closed.focus();
+      await page.keyboard.press("Shift+Tab");
+      expect(await closed.evaluate((node) => node === document.activeElement)).toBe(false);
+      await page.keyboard.press("Tab");
+      await keyboardOutline(closed, evidence, title);
+      const tabPath = async (from: Locator) => {
+        await from.focus();
+        const visited: Array<{ inTarget: boolean; path: string | null }> = [];
+        for (let i = 0; i < 8; i++) {
+          await page.keyboard.press("Tab");
+          visited.push(
+            await target.evaluate((node) => ({
+              inTarget: node.contains(document.activeElement),
+              path: document.activeElement?.getAttribute("href") ?? null,
+            })),
+          );
+          if (visited.at(-1)?.inTarget) break;
+        }
+        return visited;
+      };
+      expect((await tabPath(closed)).every(({ inTarget }) => !inTarget)).toBe(true);
+      await closed.focus();
+      await page.keyboard.press("Enter");
+      await check(open, true);
+      await page.keyboard.press("Space");
+      await check(closed, false);
+      await closed.click();
+      await check(open, true);
+      expect((await tabPath(open)).at(-1)).toEqual({ inTarget: true, path: href(child) });
+      await open.click();
+      await check(closed, false);
+    }
+    if (output)
+      await Bun.write(join(output, "family-tree-focus.json"), JSON.stringify(evidence, null, 2) + "\n");
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  }
+});

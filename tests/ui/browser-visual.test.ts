@@ -5,14 +5,17 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { archiveTask, childSession, mainSession, primaryTask } from "./browser-content";
 import { browserBuild, browserFixture, taskHref } from "./browser-fixture";
 import { gatesTask, gatesTitle, longGate, seedBrowserGates } from "./browser-gate-fixture";
+import { treeButton, treeSpacing, treeTarget } from "./browser-tree-fixture";
 import { writeFixtureFile } from "./http-fixture";
 import {
   endMarker,
   patchFiles,
   stageLabels,
   stageTitles,
+  visualArchiveTitle,
   visualData,
   visualTitle,
+  visualTreeChildren,
 } from "./browser-visual-fixture";
 import {
   appearances,
@@ -220,7 +223,13 @@ async function checkStages(stages: Locator, evidence: Evidence, key: string) {
   await textContrast(labels, evidence, key + "States");
 }
 
-async function overview(page: Page, theme: Theme, width: number, evidence: Evidence) {
+async function overview(
+  page: Page,
+  theme: Theme,
+  width: number,
+  evidence: Evidence,
+  data: Awaited<ReturnType<typeof visualData>>,
+) {
   const origin = fixture.origin;
   await page.goto(origin + "/w/alpha");
   const activeTask = page.getByRole("link", { name: visualTitle, ...exact });
@@ -305,9 +314,69 @@ async function overview(page: Page, theme: Theme, width: number, evidence: Evide
   await textContrast(attention.locator(".attention-kind, .attention-id"), evidence, "attention");
   expect((await boxes(attention))[0].height).toBeLessThanOrEqual(60);
   await screenshot(page, theme, width, "overview", evidence);
+  data.trees = true;
+  await page.reload();
+  await taskTreeLayout(page, theme, width, evidence);
+  data.trees = false;
   await attention.click();
   await page.waitForURL(origin + taskHref("alpha", gatesTask));
   return accent;
+}
+
+/** Inspect both disclosures at the acceptance viewport and record laid-out geometry. */
+async function taskTreeLayout(page: Page, theme: Theme, width: number, evidence: Evidence) {
+  const active = treeButton(page, visualTitle);
+  const archive = treeButton(page, visualArchiveTitle);
+  await active.waitFor();
+  await archive.waitFor();
+  const targets = await Promise.all([treeTarget(active), treeTarget(archive)]);
+  for (const [button, target, label] of [
+    [active, targets[0], "Active"],
+    [archive, targets[1], "Archive"],
+  ] as const) {
+    expect(await target.isVisible()).toBe(false);
+    await textContrast(button.locator(".task-child-counts"), evidence, "treeText" + label);
+    await button.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await keyboardOutline(button, evidence, "treeFocus" + label);
+    await button.click({ trial: true });
+  }
+  const [pending] = await textContrast(active.getByText("2 待吸收", exact), evidence, "treePending");
+  const [r, g, b] = pending.foreground;
+  expect(r).toBeGreaterThan(g);
+  expect(g).toBeGreaterThan(b);
+  await pageWidth(page, evidence, "treeCollapsedWidth");
+  await screenshot(page, theme, width, "task-trees-collapsed", evidence);
+  await active.click();
+  await archive.click();
+  await settled(page);
+  const taskLink = (id: string) => page.locator(`a[href="${taskHref("alpha", id)}"]`).first();
+  const parent = page
+    .locator(".task-card")
+    .filter({ has: page.getByRole("link", { name: visualTitle, ...exact }) });
+  const activeChild = targets[0].locator(".task-card:not(.ended-child-task)");
+  const endedChild = targets[0].locator(".ended-child-task");
+  const archiveChild = targets[1].locator("tr.nested-task");
+  evidence.treeActiveSpacing = await treeSpacing(parent, activeChild);
+  evidence.treeEndedSpacing = await treeSpacing(parent, endedChild);
+  await activeChild.getByText("查看历史回执", exact).click();
+  await endedChild.locator(".archive-history summary").click();
+  await archiveChild.locator(".archive-history summary").click();
+  evidence.treeArchiveSpacing = await treeSpacing(
+    taskLink(archiveTask),
+    archiveChild.locator(".archive-task-link"),
+  );
+  await textContrast(activeChild.locator("h3 a, .task-card-meta span"), evidence, "treeActiveChild");
+  await textContrast(endedChild.locator("h3 a, .task-id, .history-line, footer"), evidence, "treeEndedChild");
+  await textContrast(archiveChild.locator(".archive-task-link, .history-line"), evidence, "treeArchiveChild");
+  for (const id of Object.values(visualTreeChildren)) await taskLink(id).click({ trial: true });
+  for (const title of [visualTitle, visualArchiveTitle])
+    await treeButton(page, title, true).click({ trial: true });
+  if (width === 375)
+    await scrollToEnd(page.getByRole("region", { name: "归档任务表格" }), evidence, "treeArchiveScroll");
+  await pageWidth(page, evidence, "treeExpandedWidth");
+  await screenshot(page, theme, width, "task-trees-expanded", evidence);
 }
 
 async function checkTab(page: Page, label: string, accent: RGB, evidence: Evidence, activate = true) {
@@ -604,7 +673,7 @@ for (const theme of ["light", "dark"] as const) {
       };
       try {
         const data = await visualData(page, fixture.origin);
-        const accent = await overview(page, theme, width, evidence);
+        const accent = await overview(page, theme, width, evidence, data);
         await task(page, theme, width, accent, evidence);
         await page.goto(fixture.origin + taskHref("alpha"));
         await changes(page, theme, width, accent, evidence);

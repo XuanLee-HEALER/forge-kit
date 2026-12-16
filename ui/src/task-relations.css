@@ -1,10 +1,11 @@
-.task-grid > .nested-task {
+.task-grid .task-tree-children > .nested-task {
   position: relative;
   margin-inline-start: clamp(.55rem, 2vw, 1.65rem);
   padding-inline-start: .85rem;
   border-inline-start: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line);
 }
-.task-grid > .nested-task::before {
+.task-grid .task-tree-children > .nested-task::before {
   content: "";
   position: absolute;
   inset-inline-start: 0;
@@ -20,7 +21,7 @@
 .archive-task-table td:nth-child(3) { width: 26%; min-width: 10.5rem; }
 .archive-task-table .archive-task-link { min-width: 9rem; }
 .archive-task-table td:nth-last-child(2) code, .archive-task-table td:last-child time { white-space: nowrap; }
-.task-parent-reference, .task-child-counts {
+.task-parent-reference {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -32,8 +33,36 @@
 }
 .task-parent-reference > a { color: var(--accent); text-decoration: underline; text-underline-offset: .15em; }
 .archive-task-table .task-parent-reference > a { display: inline; min-width: 0; }
-.task-child-counts > span + span { border-inline-start: 1px solid var(--line); padding-inline-start: .45rem; }
+.task-tree-toggle {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 24px;
+  max-width: 100%;
+  margin-top: .15rem;
+  padding: .1rem .3rem;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: .75rem;
+  text-align: start;
+  cursor: pointer;
+}
+.task-tree-toggle:hover { background: var(--accent-soft); color: var(--accent); }
+.task-tree-toggle > svg { flex: none; color: var(--accent); }
+.task-tree-toggle[aria-expanded="true"] > svg { rotate: 90deg; }
 .task-child-counts > [data-pending="true"] { color: var(--amber); font-weight: 650; }
+
+.task-card.ended-child-task {
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  gap: .2rem .6rem;
+  align-items: start;
+  padding-block: .45rem;
+  overflow-wrap: anywhere;
+}
+.ended-child-status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .2rem; }
+.ended-child-history { grid-column: 1 / -1; min-width: 0; }
+.task-card.ended-child-task footer { flex-wrap: wrap; }
 
 .task-breadcrumb {
   display: flex;
