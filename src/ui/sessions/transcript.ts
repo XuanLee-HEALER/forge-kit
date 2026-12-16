@@ -362,6 +362,10 @@ function readPage(
       if (!eligibleKind || !matchesText(item, options.q)) return;
       if (structured && options.kind === "errors" && !record.failed && !("failed" in item && item.failed))
         return;
+      if (rawItems.length + structuredItems.length >= options.limit) {
+        next = encodeCursor({ ...snapshot, ...last });
+        return false;
+      }
 
       const safe = redactUiValue(item) as typeof item;
       let bytes = jsonBytes(safe);
@@ -375,10 +379,7 @@ function readPage(
       }
       bytes++;
       // Reserve the cursor and fixed envelope before adding the next visible item.
-      if (
-        rawItems.length + structuredItems.length >= options.limit ||
-        itemBytes + bytes + warningBytes + cursorLimit + 512 > responseLimit
-      ) {
+      if (itemBytes + bytes + warningBytes + cursorLimit + 512 > responseLimit) {
         next = encodeCursor({ ...snapshot, ...last });
         return false;
       }

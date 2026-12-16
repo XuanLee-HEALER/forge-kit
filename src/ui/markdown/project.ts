@@ -1,4 +1,11 @@
-import { appendInlineLinks, decodeDestination, emailMarker, markAngleEmails, publicHref } from "./links";
+import {
+  appendInlineLinks,
+  decodeDestination,
+  emailMarker,
+  markAngleEmails,
+  markWebLinks,
+  publicHref,
+} from "./links";
 import {
   type MarkdownAlign,
   markdownDepthLimit,
@@ -145,6 +152,77 @@ function restoreEmptyTasks(root: NativeElement, plain: NativeElement, depth = 1)
 
 type Context = "block" | "list-item" | "inline" | "link";
 
+const formattingTags = new Set(["em", "strong", "del"]);
+const rawTag = /^<[\s\S]*>$/;
+
+/** Use the protected parse for inline text, reusing the original code, HTML, images and authored links. */
+function restoreWebLinks(
+  root: NativeElement,
+  shadow: NativeElement,
+  web: NonNullable<ReturnType<typeof markWebLinks>>,
+  depth = 1,
+) {
+  if (depth > markdownDepthLimit || root.type !== shadow.type) return;
+  const actual = nativeChildren(root);
+  const candidates = nativeChildren(shadow);
+  const anchors: NativeNode[] = [];
+  const collect = (nodes: NativeNode[], level: number) => {
+    if (level > markdownDepthLimit) throw new Error("Markdown depth limit");
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        if (rawTag.test(node)) anchors.push(node);
+      } else if (formattingTags.has(String(node.type))) collect(nativeChildren(node), level + 1);
+      else anchors.push(node);
+    }
+  };
+  collect(actual, depth);
+
+  let index = 0;
+  let changed = false;
+  let valid = true;
+  const nested: [NativeElement, NativeElement][] = [];
+  const unmark = (text: string) => text.replace(web.tokens, (token) => web.links.get(token)?.label ?? token);
+  const copy = (nodes: NativeNode[], level: number): NativeNode[] => {
+    if (level > markdownDepthLimit) throw new Error("Markdown depth limit");
+    return nodes.flatMap((node): NativeNode[] => {
+      if (typeof node === "string" && !rawTag.test(node)) {
+        const replaced: NativeNode[] = [];
+        let cursor = 0;
+        for (const match of node.matchAll(web.tokens)) {
+          const link = web.links.get(match[0]);
+          if (!link) continue;
+          changed = true;
+          replaced.push(node.slice(cursor, match.index), { type: "bare-a", props: link });
+          cursor = match.index + match[0].length;
+        }
+        return cursor ? [...replaced, node.slice(cursor)] : [node];
+      }
+      if (typeof node === "object" && formattingTags.has(String(node.type))) {
+        return [{ ...node, props: { ...node.props, children: copy(nativeChildren(node), level + 1) } }];
+      }
+      const anchor = anchors[index++];
+      if (typeof anchor === "string" && typeof node === "string" && anchor === unmark(node)) return [anchor];
+      if (typeof anchor === "object" && typeof node === "object" && anchor.type === node.type) {
+        if (typeof node.props.href === "string" && anchor.props.href !== unmark(node.props.href))
+          valid = false;
+        if (
+          blockTags.has(String(node.type)) ||
+          ["li", "thead", "tbody", "tr", "th", "td"].includes(String(node.type))
+        ) {
+          nested.push([anchor, node]);
+        }
+        return [anchor];
+      }
+      valid = false;
+      return [node];
+    });
+  };
+  const adjusted = copy(candidates, depth);
+  if (!valid || index !== anchors.length) return;
+  if (changed) root.props.children = adjusted;
+  for (const [original, candidate] of nested) restoreWebLinks(original, candidate, web, depth + 1);
+}
+
 /** Convert native children without letting raw HTML, code, image alt or link labels become autolinks. */
 function projectChildren(
   parent: NativeElement,
@@ -175,7 +253,7 @@ function projectChildren(
   for (const [index, child] of native.entries()) {
     if (typeof child === "string") {
       paragraph();
-      if (/^<[\s\S]*>$/.test(child)) {
+      if (rawTag.test(child)) {
         flush();
         append(child);
       } else pending += child;
@@ -274,6 +352,11 @@ function projectElement(
       for (const child of label) append(child);
       return;
     }
+    case "bare-a": {
+      const { href, label } = node.props;
+      if (typeof label !== "string") throw new Error("Invalid Markdown link label");
+      return append(typeof href === "string" ? ["a", href, [label]] : label);
+    }
     case "img":
       if (typeof node.props.alt === "string") append(node.props.alt);
       return;
@@ -308,6 +391,18 @@ export function projectMarkdown(text: string, maxBytes = 256 * 1024): MarkdownNo
       const plain = Bun.markdown.react(text, {}, { tasklists: false }) as NativeElement;
       restoreEmptyTasks(root, plain);
       if (marked) restoreEmptyTasks(marked, plain);
+    }
+    const web = markWebLinks(text);
+    if (web) {
+      const restore = (original: NativeElement, source: string) => {
+        const shadow = Bun.markdown.react(source) as NativeElement;
+        const wideShadow = markTableRows(source);
+        if (wideShadow)
+          restoreTables(shadow, Bun.markdown.react(wideShadow.source) as NativeElement, wideShadow.end);
+        restoreWebLinks(original, shadow, web);
+      };
+      restore(root, web.source);
+      if (marked) restore(marked, markAngleEmails(web.source));
     }
     let count = 0;
     const nodes = projectChildren(root, marked, 1, "block", () => {

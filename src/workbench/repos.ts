@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type Document, isMap, isNode, isSeq } from "yaml";
+import { type Document, isMap, isNode, isScalar, isSeq } from "yaml";
 import { githubWorkflows } from "../apply/signals";
 import { inspectApplyPath } from "../apply/catalog";
 import { readApplyManifest } from "../apply/facts";
@@ -101,6 +101,19 @@ function appendRepoYaml(raw: string, document: Document.Parsed, updated: string[
     const root = document.contents;
     if (isMap(root) && !root.flow && root.range) {
       return appendYamlBlockLine(raw, root.range[0], root.range[1], "repos: " + JSON.stringify(updated));
+    }
+    // An explicit empty document has a synthetic null scalar and may carry comments.
+    if (
+      document.directives?.docStart &&
+      document.range &&
+      isScalar(root) &&
+      root.value === null &&
+      root.source === "" &&
+      !root.anchor &&
+      !root.tag
+    ) {
+      const [start, end] = document.range;
+      return appendYamlBlockLine(raw, start, end, "repos: " + JSON.stringify(updated));
     }
     document.set("repos", updated);
     return document.toString();

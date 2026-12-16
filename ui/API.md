@@ -89,6 +89,39 @@ curl -fsS "$task/verify-chain"
 | bmp | image/bmp |
 | ico | image/x-icon |
 
+### Markdown 文本预览
+
+`/artifact` 仅在成功预览 `.md` 或 `.markdown` 文本（扩展名不区分大小写）时可附带 `markdown` 节点数组。投影使用脱敏及截断后的 `text`，该字段仍提供同一份原文，可用于原文视图。解析失败或结构超过预算时省略 `markdown`。字段缺失或结构无效时按纯文本展示 `text`。空数组是有效的空投影。
+
+`markdown` 与各层 `children` 都是按显示顺序排列的节点数组。节点为纯文本字符串或以下元组，类型定义见 [nodes.ts](../src/ui/markdown/nodes.ts)。
+
+| 元组 | 允许值 |
+|---|---|
+| `[tag, children]` | `tag` 为 `p`、`em`、`strong`、`del`、`blockquote`、`ul`、`table`、`thead`、`tbody` 或 `tr`。 |
+| `["h", level, children]` | `level` 为 1 至 6 的整数。 |
+| `["ol", start, children]` | `start` 为非负安全整数。 |
+| `["li", checked, children]` | `checked` 为布尔值时显示禁用的任务复选框，为 `null` 时显示普通列表项。 |
+| `[tag, align, children]` | `tag` 为 `th` 或 `td`，`align` 为 `left`、`center`、`right` 或 `null`。 |
+| `["a", href, children]` | `href` 为经校验的 `#` 片段或规范化的 `http://`、`https://`、`mailto:` 地址。 |
+| `[tag, text]` | `tag` 为 `code` 或 `pre`，`text` 为字符串。 |
+| `[tag]` | `tag` 为 `hr` 或 `br`。 |
+
+按白名单渲染结构，将字符串作为文本展示。HTML 保留为文本，图片仅保留替代文本，不安全链接仅保留标签内容。
+
+```sh
+curl -fsSG "$task/artifact" --data-urlencode scope=spec --data-urlencode path=ssot.md
+```
+
+```json
+{
+  "scope": "spec",
+  "path": "ssot.md",
+  "text": "# Build\n",
+  "truncated": false,
+  "markdown": [["h", 1, ["Build"]]]
+}
+```
+
 ## 从变更目录查看单文件差异
 
 先请求 `GET /api/instances/{id}/tasks/{taskId}/changes`。用户选中文件后，向同任务的 `GET /api/instances/{id}/tasks/{taskId}/diff` 传入相同的仓和范围，另带目录返回的 `path`。以下示例假设任务挂载根仓且变更包含 src/index.ts。
@@ -178,6 +211,29 @@ curl -fsSG "$transcript" --data-urlencode view=raw --data-urlencode q=build
 - structured 另有 `total_encrypted` 和 `warnings`。每项带 line、turn_index、ts、kind 和 truncated。kind 为 user_message、agent_message、tool_call 或 lifecycle。消息见 text，工具详情见 tool_name、arguments、output 和 failed。工具调用或助手消息可带正整数 `reasoning_count`，表示同轮次、同一连续授权区间内归属到该项的加密源记录数。归属先于筛选和分页确定，`total_encrypted` 统计整个授权快照，包括未能归属的记录。加密记录不单独占用页限。
 - raw 每项带 line、ts、type、payload 和 truncated。加密记录的 payload 固定为 `[Encrypted content omitted]`。payload 仍须作为不可信数据展示。
 - 单字段最多 8 KiB，单项序列化最多 24 KiB，响应最多 1 MiB。超限内容标记 `truncated: true`。过长或过深的记录可能只保留安全提示。不可安全归属的记录不展示。
+
+仅 structured 中含 `text` 的 `agent_message` 可附带 `markdown`，编码和空数组语义同 [Markdown 文本预览](#markdown-文本预览)。节点从同一份脱敏及截断后的 `text` 派生，搜索仍匹配既有字段。解析失败或节点超出单项预算时省略 `markdown`，原 `text` 照常返回。字段缺失或结构无效时按纯文本展示 `text`。结构计入单项和整页的字节预算，页面条数可能少于 `limit`，仍按 `next_cursor` 续页。
+
+```sh
+curl -fsSG "$transcript" --data-urlencode kind=messages
+```
+
+```json
+{
+  "items": [{
+    "line": 8,
+    "turn_index": 1,
+    "ts": "2026-01-09T08:00:00.000Z",
+    "kind": "agent_message",
+    "text": "**Build passed**",
+    "truncated": false,
+    "markdown": [["p", [["strong", ["Build passed"]]]]]
+  }],
+  "next_cursor": null,
+  "total_encrypted": 0,
+  "warnings": []
+}
+```
 
 结构化归属以源顺序和可显示项判断连续性。仅 Raw 可见的用量等辅助记录保持连续。用户消息、可见生命周期、轮次边界及授权区间切换截断连续计数。轮次或快照末尾没有归属的记录只计入 `total_encrypted`。后续追加可归属的结果时，刷新首页重新计算。
 

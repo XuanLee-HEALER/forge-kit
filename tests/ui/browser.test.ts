@@ -258,7 +258,7 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
         }
       }
     }
-    await page.evaluate(
+    await page.evaluate<void, { text: string; markdown: unknown }>(
       (preview) => {
         Object.assign(globalThis, { markdownComponentFixture: preview });
       },
