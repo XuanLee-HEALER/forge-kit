@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { pushRemoteDefaultBranch } from "../git/default-branch";
+import { provePushRemoteDefaultBranch } from "../git/default-branch";
 import { runGit } from "../git/git";
 import { childProtectedBranch } from "../ledger/absorb/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
@@ -20,6 +20,8 @@ import {
 } from "../git/git-cmd";
 import { inspectShell, originalShellCall, type ShellInvocation } from "../shared/shell-ast";
 import { shellWord } from "../shared/shell-words";
+import { GUARD_REPLY_MARGIN_MS, guardDeadline } from "./budget";
+import { defaultBranchDenial, displayBranch } from "./default-branch";
 import {
   loadApprovedRunbooksForSession,
   readTagRegistrations,
@@ -225,12 +227,18 @@ function possibleTagDestinations(dir: string, source: string, ref: string, impli
   return [...names];
 }
 
+/** Return the branch operand for an explicit branch or an unqualified push destination. */
+function destinationBranch(ref: string) {
+  if (ref.startsWith("refs/heads/")) return ref.slice(11);
+  return ref.startsWith("refs/") ? "" : ref.replace(/^heads\//, "");
+}
+
 export function checkGitPushTargets(
   root: string,
   commands: ShellInvocation[],
   cfg: WorkbenchConfig,
   session?: string | null,
-  deadline = Date.now() + 6800,
+  deadline = guardDeadline() - GUARD_REPLY_MARGIN_MS,
   childPushes: ReadonlySet<ShellInvocation> = new Set(),
 ): string | null {
   const branches = new Set(cfg.guard.protected_branches.map((ref) => ref.replace(/^refs\/heads\//, "")));
@@ -268,10 +276,15 @@ export function checkGitPushTargets(
     if (!targets) return unknownPush;
     let defaultBranch: string | null = null;
     if (child) {
-      const mirror = runGit(dir, ["config", "--type=bool", "--get", "remote." + push.remote + ".mirror"]);
-      if (mirror.stdout.trim() === "true" || mirror.code > 1) return unknownPush;
-      defaultBranch = pushRemoteDefaultBranch(dir, push.remote, 1000);
-      if (!defaultBranch) return unknownPush;
+      const proof = provePushRemoteDefaultBranch(dir, push.remote, deadline - Date.now());
+      if (proof.mirror) return unknownPush;
+      if (proof.status !== "ok")
+        return defaultBranchDenial(
+          proof,
+          "推送",
+          targets.refs.map(({ destination }) => destinationBranch(destination)),
+        );
+      defaultBranch = proof.branch;
     }
     if (targets.followTags && tags.length) return productionTag;
     function registrations() {
@@ -286,13 +299,9 @@ export function checkGitPushTargets(
       if (state?.tags.size) return registeredTag;
     }
     for (const { source, destination: ref, implicit } of targets.refs) {
-      const branch = ref.startsWith("refs/heads/")
-        ? ref.slice(11)
-        : ref.startsWith("refs/")
-          ? ""
-          : ref.replace(/^heads\//, "");
+      const branch = destinationBranch(ref);
       if (child && branch && childProtectedBranch(branch, cfg.guard.protected_branches, defaultBranch))
-        return "子任务不能推送到主分支：" + branch;
+        return "子任务不能推送到主分支：" + displayBranch(branch);
       if (branches.has(branch)) return protectedBranch;
       const names = possibleTagDestinations(dir, source, ref, implicit);
       if (!names.length) continue;

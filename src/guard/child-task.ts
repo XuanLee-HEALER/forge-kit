@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { checkoutDefaultBranch } from "../git/default-branch";
+import { proveCheckoutDefaultBranch } from "../git/default-branch";
 import { locateRepo } from "../workbench/locate-repo";
 import { runGit } from "../git/git";
 import {
@@ -18,6 +18,7 @@ import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";
 import { readInstanceConfig } from "../workbench/instance-config";
 import { deliveryPurposes } from "../workbench/instance-actions";
 import { childPrDenial } from "./child-gh";
+import { defaultBranchDenial, displayBranch } from "./default-branch";
 
 function gitCall(call: ShellInvocation) {
   return call.prefix.bin === "git" ? extractGitSubcommand(["git", ...call.prefix.args]) : null;
@@ -247,10 +248,11 @@ export function childTaskDenial(
         if (current.code !== 1 && !current.stdout) return unknown;
         const branch = current.stdout.replace(/\n$/, "");
         if (branch) {
-          if (childProtectedBranch(branch, protected_branches)) return "子任务不能合并到主分支：" + branch;
-          const primary = checkoutDefaultBranch(cwd, 1000);
-          if (!primary) return unknown;
-          if (branch === primary) return "子任务不能合并到主分支：" + branch;
+          const protectedTarget = "子任务不能合并到主分支：" + displayBranch(branch);
+          if (childProtectedBranch(branch, protected_branches)) return protectedTarget;
+          const proof = proveCheckoutDefaultBranch(cwd, deadline - Date.now());
+          if (proof.status !== "ok") return defaultBranchDenial(proof, "合并", [branch]);
+          if (branch === proof.branch) return protectedTarget;
         }
       }
       if (git?.subcmd === "push" && changedTarget) return "子任务须在独立命令中核对并推送安全的分支。";

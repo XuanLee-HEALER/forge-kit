@@ -24,7 +24,7 @@ beforeAll(() => {
 }, 30_000);
 afterAll(() => assets.cleanup());
 
-test("S01 sync installs and discovers the child workflow twice with stable managed content", () => {
+test("T09 S01 sync installs and discovers the child workflow twice with stable managed content", () => {
   const s = sandbox();
   try {
     s.ok([candidate, "init", s.work, "--no-ui-register"]);
@@ -44,12 +44,24 @@ test("S01 sync installs and discovers the child workflow twice with stable manag
     expect(shown).toMatchObject({ id: "subtask", source: "core" });
     expect(s.read(skillPath)).toBe(readFileSync(join(release, "core", skillPath), "utf8"));
     expect(s.read(skillPath)).toContain(shown.value.body.trim());
+    expect(shown.value.description).toMatch(/显式.*(?:要求|请求)|明确.*(?:要求|请求)/);
+    expect(shown.value.description).toContain("$subtask");
+    expect(readFileSync(join(release, "core", "AGENTS.md")).byteLength).toBeLessThan(8000);
     expect(JSON.parse(s.ok([s.forge, "doctor", ".", "--json"]))).toMatchObject({ ok: true, issues: [] });
 
     const guidance = s.read("AGENTS.md");
     const ready = s.read(skill("ready"));
     const ship = s.read(skill("ship"));
-    const childBody = s.read(skillPath);
+    const childBody: string = shown.value.body;
+    for (const [label, text] of [
+      ["AGENTS.md", guidance],
+      ["subtask body", childBody],
+    ] as const) {
+      expect(text, label).toMatch(/(?:显式|明确).*(?:要求|请求).*\$subtask/);
+      for (const term of ["QA", "缺陷修复", "继续迭代", "原任务", "原分支"])
+        expect(text, label).toContain(term);
+      expect(text, label).toContain("独立会话");
+    }
     for (const text of [guidance, ready, ship]) expect(text).toContain("$subtask");
     expect(guidance).toContain("models.toml");
     expect(ready).toContain("forge ledger memory");
@@ -58,7 +70,7 @@ test("S01 sync installs and discovers the child workflow twice with stable manag
     expect(ship).toMatch(/合入.*父分支.*冲突解决.*增量评审.*沿用该分支/);
     expect(ship).toMatch(/--repo.*--discard.*--reason/);
     expect(ship).toMatch(/证据缺口.*评审或验证.*readiness.*父任务.*自己的终点/);
-    for (const text of [guidance, ready, ship, childBody])
+    for (const text of [guidance, ready, ship, s.read(skillPath)])
       expect(text).not.toMatch(
         /\b(?:gpt-\d|o[134](?:-mini|-preview)|claude-(?:opus|sonnet|haiku|\d)|gemini-\d)/i,
       );
@@ -72,7 +84,7 @@ const eligible = ({ status, parent_task_id }: Choice) =>
   parent_task_id === null && (status === "OPEN" || status === "HANDED_OFF");
 
 test(
-  "S02 rehearse the installed selection guide against the actual ledger, including stale numbering",
+  "T09 S02 rehearse the installed selection guide against the actual ledger, including stale numbering",
   () =>
     withParentFixture((f) => {
       const { s } = f;
@@ -87,12 +99,12 @@ test(
       expect(body).toMatch(/parent_task_id.*null.*OPEN.*HANDED_OFF.*全部任务/);
       expect(body).toMatch(/连续编号.*任务 ID.*标题.*挂载仓.*FAT.*评审.*子任务总数.*pending_absorb/);
       expect(body).toMatch(/无候选.*\$feature.*\$bugfix.*结束/);
-      expect(body).toMatch(/原编号对应的 ID.*重查.*无效.*失去资格.*重新列出/);
+      expect(body).toMatch(/等操作者选择编号.*原编号对应的 ID.*重查.*无效.*失去资格.*重新列出/);
       expect(body).toMatch(
-        /forge ledger memory <parent-id>.*展示.*再等待.*增量要求与范围.*两次输入后才建分支并开子账/,
+        /forge ledger memory <parent-id>.*展示.*再等待.*确认增量要求与范围.*两次输入后才建独立短分支并开子账/,
       );
 
-      s.env.FORGE_SESSION_ID = owner;
+      s.env.FORGE_SESSION_ID = selectionSession;
       const commands: string[][] = [];
       const read = (...args: string[]) => {
         commands.push(args);
@@ -168,6 +180,12 @@ test(
       );
 
       const beforeChoice = { ledger: snapshot(s.work), refs: refs() };
+      // An ordinary QA or follow-up resumes the existing task and branch. Selection begins after an explicit split.
+      s.env.FORGE_SESSION_ID = owner;
+      expect(read("ledger", "memory", selected)).toContain(`Work item ${selected}`);
+      expect(app.git("branch", "--show-current")).toBe("feature/parent");
+      expect({ ledger: snapshot(s.work), refs: refs() }).toEqual(beforeChoice);
+      s.env.FORGE_SESSION_ID = selectionSession;
       const present = () =>
         list().map((choice, i) => {
           const memory = JSON.parse(read("ledger", "memory", choice.task_id, "--json"));
@@ -225,7 +243,7 @@ test(
 );
 
 test(
-  "S03 rehearse the handoff for an existing repo and a newly attached repo",
+  "T09 S03 rehearse the handoff for an existing repo and a newly attached repo",
   () =>
     withAbsorbFixture((f) => {
       f.s.ok([candidate, "init", f.s.work, "--no-ui-register"]);

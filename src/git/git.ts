@@ -18,6 +18,11 @@ export function withinProcessDeadline<T>(deadline: number, operation: () => T): 
   return verificationDeadline.run(deadline, operation);
 }
 
+/** Time still available to subprocesses in the current supervised operation. */
+export function processTimeRemaining(): number {
+  return (verificationDeadline.getStore() ?? Infinity) - Date.now();
+}
+
 export function runProcess(
   argv: string[],
   opts?: {
@@ -32,7 +37,7 @@ export function runProcess(
   },
 ): GitRunResult {
   try {
-    const remaining = (verificationDeadline.getStore() ?? Infinity) - Date.now();
+    const remaining = processTimeRemaining();
     if (remaining <= 0) throw new Error("Verification timed out");
     const requested = opts?.timeoutMs ?? 10000;
     const timeout = Number.isFinite(remaining) ? Math.min(requested || remaining, remaining) : requested;
@@ -153,10 +158,17 @@ export function offlineGitInvocation(dir: string, args: string[]): OfflineInvoca
   return gitReadScope.getStore()?.prepare(dir, args, invocation) ?? invocation;
 }
 
-export function runGit(dir: string, args: string[], timeoutMs = 10_000): GitRunResult {
+/** Run Git in an explicit checkout, optionally prohibiting all transport during local proof. */
+export function runGit(dir: string, args: string[], timeoutMs = 10_000, localOnly = false): GitRunResult {
   const scope = gitReadScope.getStore();
   if (scope) return scope.run(dir, args, offlineGitInvocation(dir, args), timeoutMs);
-  return runProcess(["git", "-C", dir, ...args], { timeoutMs, env: checkoutEnvironment() });
+  const env = checkoutEnvironment();
+  if (localOnly) {
+    // GIT_CONFIG applies only to the config command, not to Git transport.
+    delete env.GIT_CONFIG;
+    Object.assign(env, { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" });
+  }
+  return runProcess(["git", "-C", dir, ...args], { timeoutMs, env });
 }
 
 /**

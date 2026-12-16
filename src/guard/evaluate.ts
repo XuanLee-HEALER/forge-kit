@@ -1,4 +1,4 @@
-import { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
+import { GUARD_REPLY_MARGIN_MS, GUARD_TIMEOUT_MESSAGE, guardDeadline } from "./budget";
 export { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } from "./budget";
 import { redactSecrets } from "../shared/redact";
 import { collectProdDbHosts, findWorkbenchRoot, loadWorkbenchConfig } from "../workbench/config";
@@ -22,11 +22,16 @@ import { dirname, join } from "node:path";
 import { withinProcessDeadline } from "../git/git";
 import { childTaskCalls, childTaskDenial } from "./child-task";
 
-export function evaluatePreToolUse(workbenchRoot: string, input: CodexHookInput): string | null {
-  const start = performance.now();
-  const deadline = Date.now() + GUARD_BUDGET_MS - 200;
+/** Evaluate the hook within the public deadline, reserving time to return a denial. */
+export function evaluatePreToolUse(
+  workbenchRoot: string,
+  input: CodexHookInput,
+  hardDeadline = guardDeadline(),
+): string | null {
+  const deadline = hardDeadline - GUARD_REPLY_MARGIN_MS;
+  if (Date.now() >= deadline) return GUARD_TIMEOUT_MESSAGE;
   const reason = withinProcessDeadline(deadline, () => evaluatePolicies(workbenchRoot, input, deadline));
-  if (performance.now() - start >= GUARD_BUDGET_MS) return GUARD_TIMEOUT_MESSAGE;
+  if (Date.now() >= hardDeadline) return GUARD_TIMEOUT_MESSAGE;
   return reason ?? (Date.now() >= deadline ? GUARD_TIMEOUT_MESSAGE : null);
 }
 
@@ -123,7 +128,7 @@ function logGuardError(root: string, err: unknown): void {
   }
 }
 
-export async function runGuardCli(): Promise<void> {
+export async function runGuardCli(deadline = guardDeadline(true)): Promise<void> {
   const parsed = await readHookStdinStrict();
   if (!parsed.ok) {
     // Fail-closed on malformed hook input so high-risk tools never bypass silently.
@@ -134,7 +139,7 @@ export async function runGuardCli(): Promise<void> {
 
   const root = findWorkbenchRoot(parsed.input.cwd);
   try {
-    const denyReason = evaluatePreToolUse(root, parsed.input);
+    const denyReason = evaluatePreToolUse(root, parsed.input, deadline);
     if (denyReason) {
       emitPreToolUseDeny(denyReason);
     }

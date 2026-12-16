@@ -105,7 +105,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.12.2.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.12.3.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -200,7 +200,7 @@ function checkRefusals(s: ReturnType<typeof sandbox>, source: string, goodDist: 
   }
 }
 
-test("B02/B04/B05 complete distribution packs the current book and rebuilds only known outputs", async () => {
+test("T12 v0.12.3 B02/B04/B05 complete distribution packs the current book and rebuilds only known outputs", async () => {
   const s = sandbox();
   try {
     // Build a private copy so a failed or interrupted check cannot alter a developer's dist.
@@ -225,7 +225,7 @@ test("B02/B04/B05 complete distribution packs the current book and rebuilds only
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.12.2");
+    expect(manifest.version).toBe("0.12.3");
     expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
     expect(Object.keys(manifest.devDependencies).sort()).toEqual([
       "@biomejs/biome",
@@ -351,7 +351,7 @@ async function checkBundleInputs(root: string) {
   expect(application.filter((path) => /mdast|micromark|lucide-preact/.test(path))).toEqual([]);
   expect(application.some((path) => path.endsWith("ui/src/icons.tsx"))).toBe(true);
   expect(
-    cli.filter((path) => /src\/ui\/http\/server\.ts$|ui\/src\/|mdast|micromark|preact/.test(path)),
+    cli.filter((path) => /(?:^|\/)(?:src\/ui\/http|ui\/src|docs)\/|mdast|micromark|preact/.test(path)),
   ).toEqual([]);
   expect(cli.some((path) => path.includes("sh-syntax"))).toBe(true);
   const buildUi = readFileSync(join(root, "scripts/build-ui.ts"), "utf8");
@@ -369,7 +369,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.2");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.3");
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");

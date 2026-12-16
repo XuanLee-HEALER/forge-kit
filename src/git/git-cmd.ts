@@ -288,7 +288,6 @@ export function resolveImplicitBranchPush(dir: string, push: NonNullable<ReturnT
     localGit(dir, ["remote", "get-url", remote]).code
   )
     return null;
-  if (gitBoolEnabled(config("remote." + remote + ".mirror"))) return null;
   const configured = localGit(dir, ["config", "--get-all", "remote." + remote + ".push"]);
   if (configured.code !== 1) {
     if (configured.code !== 0) return null;

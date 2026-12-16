@@ -86,6 +86,23 @@ function requireChildEndpoint(taskId: string, endpoint: string) {
     );
 }
 
+/** Read the parent's lifecycle anchor in the write transaction and reject a shared session. */
+function requireIndependentChildSession(
+  ledger: LedgerReader,
+  childId: string,
+  parentId: string,
+  sessionId?: string | null,
+) {
+  requireActiveParent(ledger, childId, parentId);
+  const parent = parentSession(ledger, parentId);
+  if (!parent)
+    throw new Error("Parent task " + parentId + " needs a lifecycle session before opening children");
+  if (sessionId && sessionId === parent)
+    throw new Error(
+      `当前会话已绑定父任务 ${parentId}。同需求迭代或 QA 请留在原任务，确需拆分请另开独立会话执行 $subtask。`,
+    );
+}
+
 function endpointRank(task: TaskRecord, endpoint: string) {
   return task.parent_task_id
     ? (childEndpointRank[endpoint as keyof typeof childEndpointRank] ?? ENDPOINT_RANK.prod)
@@ -130,9 +147,7 @@ export function openTask(
 
   return withImmediateTx(ledger.db, () => {
     if (parentId !== null) {
-      requireActiveParent(ledger, params.task_id, parentId);
-      if (!parentSession(ledger, parentId))
-        throw new Error("Parent task " + parentId + " needs a lifecycle session before opening children");
+      requireIndependentChildSession(ledger, params.task_id, parentId, params.session_id);
       if (Boolean(params.repo) !== Boolean(params.branch))
         throw new Error("Child task attachment requires both repository and branch");
     }
@@ -461,13 +476,12 @@ export function reopenTask(
         );
       }
     }
-    const repos = ledger.getTaskRepos(params.task_id);
     if (task.parent_task_id) {
-      requireActiveParent(ledger, task.task_id, task.parent_task_id);
+      requireIndependentChildSession(ledger, task.task_id, task.parent_task_id, params.session_id);
       if (hasChildDisposition(ledger, task.parent_task_id, task.task_id))
         throw new Error("Cannot reopen child task " + task.task_id + " after a parent disposition");
     }
-    for (const r of repos) {
+    for (const r of ledger.getTaskRepos(params.task_id)) {
       assertRepoBranchFreeForOpenTask(ledger.db, r.repo, r.branch, params.task_id);
       if (task.parent_task_id) {
         if (!r.base_sha)

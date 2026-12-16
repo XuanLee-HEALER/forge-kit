@@ -179,6 +179,9 @@ function registerGitCommands(program: Command) {
  * Emit a PreToolUse denial on migration, evaluation or child failure.
  */
 async function runGuard(evaluate: boolean) {
+  const startedAt = Date.now();
+  const { GUARD_DEADLINE_ENV, GUARD_TIMEOUT_MESSAGE, guardDeadline } = await import("../guard/budget");
+  const deadline = guardDeadline(evaluate, startedAt);
   const { emitPreToolUseDeny } = await import("../hooks/hook-io");
   try {
     await currentWorkbench();
@@ -189,17 +192,22 @@ async function runGuard(evaluate: boolean) {
   if (evaluate) {
     try {
       const { runGuardCli } = await import("../guard/evaluate");
-      await runGuardCli();
+      await runGuardCli(deadline);
     } catch {
       emitPreToolUseDeny("安全守卫异常，已阻止执行。");
     }
     return;
   }
   const { spawnSync } = await import("node:child_process");
-  const { GUARD_BUDGET_MS, GUARD_TIMEOUT_MESSAGE } = await import("../guard/budget");
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);
+    return;
+  }
   const child = spawnSync(process.execPath, [process.argv[1], "guard", "--evaluate"], {
     stdio: ["inherit", "pipe", "pipe"],
-    timeout: GUARD_BUDGET_MS,
+    env: { ...process.env, [GUARD_DEADLINE_ENV]: String(deadline) },
+    timeout: remaining,
     killSignal: "SIGKILL",
   });
   if (child.error || child.status !== 0) emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);

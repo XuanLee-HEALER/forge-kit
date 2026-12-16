@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
-import { pushRemoteDefaultBranch, remoteDefaultBranch } from "../../git/default-branch";
+import { originFetchDefaultBranch, pushRemoteDefaultBranch } from "../../git/default-branch";
 import { locateRepo } from "../../workbench/locate-repo";
 import { getCanonicalGitCommonDir } from "../../git/git-cmd";
 import { canonicalRepoPath, loadWorkbenchConfig } from "../../workbench/config";
@@ -164,9 +164,7 @@ export function requireChildDelivery(
       if (!defaults.has(key)) {
         defaults.set(
           key,
-          target.pushRemote
-            ? pushRemoteDefaultBranch(dir, target.pushRemote)
-            : remoteDefaultBranch(dir, "origin"),
+          target.pushRemote ? pushRemoteDefaultBranch(dir, target.pushRemote) : originFetchDefaultBranch(dir),
         );
       }
       const primary = defaults.get(key);
