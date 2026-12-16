@@ -104,3 +104,109 @@ test("Markdown previews and agent records preserve complete URL and email autoli
     }
   }
 }, 30_000);
+
+test("Markdown previews stay available during long indentation and preserve inline autolinks", async () => {
+  const intranet = "https://intranet/guide";
+  const local = "http://localhost:4444/foo";
+  const address = "foo@a.b";
+  const mailto = "mailto:" + address;
+  const arrayQuery = "https://example.org/a_b?x[]=1";
+  const inlineSource = [
+    "详见" + intranet,
+    "BASE_URL=" + local,
+    address,
+    mailto,
+    arrayQuery,
+    relativeLabel,
+  ].join("\n\n");
+  // A pipe anywhere in the document activates the table scan over the long whitespace line.
+  const pipeParagraph = "left | right";
+  const artifactSource = [inlineSource, " ".repeat(114729), pipeParagraph].join("\n\n");
+  const inlineLinks = [
+    ["详见", intranet, intranet],
+    ["BASE_URL=", local, local],
+    ["", address, mailto],
+    ["mailto:", address, mailto],
+    ["", arrayQuery, arrayQuery],
+  ];
+  const inlineMarkdown = [
+    ...inlineLinks.map(([prefix, label, href]) => ["p", [...(prefix ? [prefix] : []), ["a", href, [label]]]]),
+    ["p", [relativeLabel]],
+  ];
+  const anchors = inlineLinks.map(([, label, href]) => [label, href, "_blank", "noopener noreferrer"]);
+
+  const build = browserBuild();
+  const fixture = browserFixture(build.dist);
+  let browser: Browser | undefined;
+  try {
+    writeFixtureFile(
+      join(fixture.alpha.path, ".workbench/specs", primaryTask, "inline-links.md"),
+      artifactSource,
+    );
+    writeFixtureFile(
+      fixture.child,
+      rolloutBody(
+        childSession,
+        [turn(1, "inline-links", "task_started"), message(2, "assistant", inlineSource)],
+        {
+          parent: mainSession,
+        },
+      ),
+    );
+    await build.prepare();
+    await fixture.start();
+
+    const artifactUrl =
+      fixture.origin + taskPath("alpha", primaryTask) + "/artifact?scope=spec&path=inline-links.md";
+    const signal = AbortSignal.timeout(5000);
+    const [preview, health] = await Promise.all([
+      fetch(artifactUrl, { signal, proxy: "" }).then(async (response) => {
+        expect(response.status).toBe(200);
+        return response.json();
+      }),
+      fetch(fixture.origin + "/api/health", { signal, proxy: "" }).then(async (response) => {
+        expect(response.status).toBe(200);
+        return response.json();
+      }),
+    ]);
+    expect(health.status).toBe("running");
+    expect(preview.text).toBe(artifactSource);
+    expect(preview.markdown).toEqual([...inlineMarkdown, ["p", [pipeParagraph]]]);
+
+    browser = await build.launch();
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(fixture.origin + taskHref("alpha"));
+    await page.getByRole("tab", { name: "文件与事件", exact: true }).click();
+    const files = page.getByRole("tabpanel", { name: "文件与事件", exact: true });
+    await files.getByRole("button", { name: "规格与运行文件", exact: true }).click();
+    await files.getByRole("button", { name: "inline-links.md", exact: true }).click();
+    expect(await renderedLinks(files.locator(".file-preview .markdown-view"))).toEqual(anchors);
+
+    await page.getByRole("tab", { name: "会话", exact: true }).click();
+    const transcriptRequest = await requestAfter(page, sessionUrl(childSession), () =>
+      page
+        .locator(".session-card")
+        .filter({ has: page.getByText(childSession, { exact: true }) })
+        .click(),
+    );
+    const transcript = (await transcriptRequest.response())!;
+    expect(transcript.status()).toBe(200);
+    const { items } = (await transcript.json()) as Transcript;
+    const agent = items.find(({ kind }) => kind === "agent_message");
+    expect(agent?.text).toBe(inlineSource);
+    expect(agent?.markdown).toEqual(inlineMarkdown);
+    const rendered = page.getByLabel("结构化转录", { exact: true }).locator(".markdown-view");
+    expect(await renderedLinks(rendered)).toEqual(anchors);
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        await fixture.close();
+      } finally {
+        build.cleanup();
+      }
+    }
+  }
+}, 30_000);

@@ -1,4 +1,5 @@
-const delimiter = /^([\t >]*)(\|?[\t ]*:?-+:?[\t ]*(?:\|[\t ]*:?-+:?[\t ]*)*\|?)[\t ]*$/;
+const delimiter = /^\|?[\t ]*:?-+:?[\t ]*(?:\|[\t ]*:?-+:?[\t ]*)*(?:\|[\t ]*)?$/;
+const containerPrefix = /^[\t ]*(?:>[\t ]*)*/;
 
 /** Identify an outer pipe without treating an escaped pipe as a column separator. */
 function hasTrailingPipe(line: string): boolean {
@@ -25,21 +26,25 @@ export function markTableRows(text: string): { source: string; end: string } | u
   const lines = text.split(/\r\n?|\n/);
   let changed = false;
   for (let i = 1; i + 1 < lines.length; i++) {
-    const separator = delimiter.exec(lines[i]);
-    if (!separator || !separator[2].includes("|") || !lines[i - 1].trim()) continue;
-    const originalWidth = separator[2].split("|").filter((cell) => cell.trim()).length;
-    const quoteDepth = separator[1].split(">").length - 1;
-    const indentation = /^[ \t]*/.exec(separator[1].split(">").at(-1)!)![0].length;
+    const prefix = containerPrefix.exec(lines[i])![0];
+    const separator = lines[i].slice(prefix.length);
+    if (!separator.includes("|") || !delimiter.test(separator) || !lines[i - 1].trim()) continue;
+    const quoteDepth = prefix.split(">").length - 1;
+    const indentation = prefix.length - prefix.lastIndexOf(">") - 1;
+    const originalWidth = separator.split("|").filter((cell) => cell.trim()).length;
     let width = originalWidth;
     let last = i;
     let ragged = false;
     for (let j = i + 1; j < lines.length; j++) {
       const line = lines[j];
-      const prefix = /^[\t ]*(?:>[\t ]*)*/.exec(line)![0];
-      if (prefix.split(">").length - 1 !== quoteDepth || prefix.split(">").at(-1)!.length < indentation)
+      const prefix = containerPrefix.exec(line)![0];
+      if (
+        prefix.split(">").length - 1 !== quoteDepth ||
+        prefix.length - prefix.lastIndexOf(">") - 1 < indentation
+      )
         break;
       const body = line.slice(prefix.length);
-      if (!body || /^(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|[\x60~]{3}|<|\[.*\]:)/.test(body) || delimiter.test(line))
+      if (!body || /^(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|[\x60~]{3}|<|\[.*\]:)/.test(body) || delimiter.test(body))
         break;
       const columns = body.split("|").length - Number(body.startsWith("|")) - Number(hasTrailingPipe(body));
       width = Math.max(width, columns);

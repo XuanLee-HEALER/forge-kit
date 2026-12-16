@@ -21,6 +21,7 @@ import type { Overview, TaskDetail } from "../../ui/src/contracts";
 
 const baseline = "ec4daceac5c4783587566cbb4afe58f34d7dfe09";
 const baselineDigest = "2bc3b8e7307758f2c0ecd37c359e83fda1aa8f4c27eeffad91df059b29d3a48e";
+const baselineLockDigest = "315d0a413f9c468300daef2d66d3a9aea247bce5526fd2ffbce226f2747a1f4c";
 const ledgerFile = ".workbench/ledger/ledger.sqlite";
 const source = sandbox();
 const old = join(source.root, "v6-source");
@@ -31,6 +32,47 @@ function extractV6(target: string, tar: string) {
   if (digest(tar) !== baselineDigest)
     throw new Error("C06 v6 archive SHA-256 mismatch; expected " + baselineDigest);
   source.ok(["tar", "-xf", tar, "-C", target]);
+}
+
+/** The production CLI has only leaf packages. Verify its full locked closure before sharing the install. */
+function cliLock(root: string) {
+  type DependencyRoots = {
+    dependencies: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+  };
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as DependencyRoots;
+  const lock = Bun.JSONC.parse(readFileSync(join(root, "bun.lock"), "utf8")) as {
+    lockfileVersion: number;
+    workspaces: Record<string, DependencyRoots>;
+    packages: Record<string, [string, string, Record<string, unknown>, string]>;
+  };
+  expect(lock.lockfileVersion).toBe(2);
+  expect(Object.keys(lock.workspaces)).toEqual([""]);
+  const workspace = lock.workspaces[""];
+  expect(workspace.dependencies).toEqual(manifest.dependencies);
+  for (const roots of [manifest, workspace]) {
+    expect(roots.optionalDependencies ?? {}).toEqual({});
+    expect(roots.peerDependencies ?? {}).toEqual({});
+  }
+  const records = Object.keys(manifest.dependencies)
+    .sort()
+    .map((name) => {
+      const record = lock.packages[name];
+      expect(record, `C06 locked package ${name}`).toHaveLength(4);
+      const [, , metadata, integrity] = record;
+      expect(integrity).toMatch(/^sha512-/);
+      for (const field of [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "bundleDependencies",
+        "bundledDependencies",
+      ])
+        expect(metadata[field] ?? {}, `C06 locked package ${name}: ${field}`).toEqual({});
+      return [name, record];
+    });
+  return { dependencies: manifest.dependencies, records };
 }
 
 beforeAll(() => {
@@ -62,8 +104,8 @@ beforeAll(() => {
       );
   }
   extractV6(old, archive);
-  // This baseline and the candidate have the same dependency lock.
-  expect(readFileSync(join(old, "bun.lock"))).toEqual(readFileSync(join(kit, "bun.lock")));
+  expect(digest(join(old, "bun.lock"))).toBe(baselineLockDigest);
+  expect(cliLock(old)).toEqual(cliLock(kit));
   symlinkSync(join(kit, "node_modules"), join(old, "node_modules"));
   source.ok(["bun", "scripts/build.ts", "dist", "--cli-only"], old);
   oldCli = join(old, "dist/cli.js");

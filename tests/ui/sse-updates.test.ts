@@ -43,16 +43,22 @@ test("H07 shares instance updates, observes independently changed watermarks and
     return handle;
   }) as typeof filesystem.watch);
   const ledgerDirs = () => [...handles.values()];
-  const nativeClose = Ledger.prototype.closeDb;
+  const nativeClose = Database.prototype.close;
+  const readerPaths = new Set<string>();
   const connectionStates: boolean[] = [];
-  const close = spyOn(Ledger.prototype, "closeDb").mockImplementation(function (this: Ledger) {
-    connectionStates.push(this.db.inTransaction);
-    nativeClose.call(this);
+  const close = spyOn(Database.prototype, "close").mockImplementation(function (
+    this: Database,
+    ...args: Parameters<Database["close"]>
+  ) {
+    // The fixture writers stay open until cleanup, after this probe is restored.
+    if (readerPaths.has(this.filename)) connectionStates.push(this.inTransaction);
+    nativeClose.call(this, ...args);
   });
   try {
     const a = f.workspace("alpha");
     const b = f.workspace("bravo");
     const c = f.workspace("charlie");
+    for (const { dbPath } of [a, b, c]) readerPaths.add(dbPath);
     const ledger = a.ledger!;
     ledger.db.exec("PRAGMA journal_mode=WAL");
     openTask(ledger, "alpha-task");
@@ -195,6 +201,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
 
     // Preserve a clean replacement created by SQLite, then replace the registered main file atomically.
     const replacementRoot = f.workspace("replacement");
+    readerPaths.add(replacementRoot.dbPath);
     openTask(replacementRoot.ledger!, "recovered-task");
     replacementRoot.ledger!.db.exec("PRAGMA journal_mode=DELETE");
     a.ledger!.db.exec("PRAGMA journal_mode=DELETE");
