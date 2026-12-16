@@ -16,7 +16,7 @@ const measuredLongest = [
   delivery,
   "tests/ledger/handoff-release.test.ts",
 ];
-const serial = [
+const serialUi = [
   "browser-changes-cost",
   "browser-family",
   "browser-jump-changes",
@@ -38,6 +38,7 @@ const serial = [
   "session-sse",
   "sse-updates",
 ].map((name) => `tests/ui/${name}.test.ts`);
+const serial = ["tests/guard/default-branch.test.ts", ...serialUi];
 
 function discover() {
   return [
@@ -138,7 +139,7 @@ test("the planner preserves longest priorities ahead of extra delivery shards an
 
 test("planner selects ordinary, serial and mixed subsets with set semantics", () => {
   const [a, b] = ordinary;
-  const [c, d] = serial;
+  const [c, d] = serialUi;
   const files = [d, b, c, a];
   const inspect = (selected: string[]) => {
     const plan = planTestJobs(files, selected, 1);

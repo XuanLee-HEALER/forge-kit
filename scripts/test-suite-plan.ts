@@ -12,8 +12,9 @@ const longest = [
   "tests/ledger/handoff-release.test.ts",
 ];
 
-// These files depend on real filesystem events, SSE, or browser connection timing.
+// These files depend on real timer deadlines, filesystem events, SSE, or browser connection timing.
 const serialFiles = new Set([
+  "tests/guard/default-branch.test.ts",
   "tests/ui/browser-changes-cost.test.ts",
   "tests/ui/browser-family.test.ts",
   "tests/ui/browser-jump-changes.test.ts",

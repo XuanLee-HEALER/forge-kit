@@ -299,8 +299,9 @@ export function checkGitPushTargets(
       if (state?.tags.size) return registeredTag;
     }
     for (const { source, destination: ref, implicit } of targets.refs) {
+      // A prefix such as heads/ can be part of the short branch name.
+      if (child && ref === defaultBranch) return "子任务不能推送到主分支：" + displayBranch(ref);
       const branch = destinationBranch(ref);
-      // Both names are already short. A prefix such as heads/ can be part of the branch name.
       if (
         child &&
         branch &&

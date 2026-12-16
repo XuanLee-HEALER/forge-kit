@@ -68,14 +68,14 @@ export type FamilyCost = {
 export function seedBrowserFamily(fixture: Fixture) {
   const ledger = fixture.alpha.ledger!;
   const update = ledger.db.query("UPDATE tasks SET status=?, closed_at=? WHERE task_id=?");
-  const open = (id: string, title: string, parent?: string, session?: string) =>
+  const open = (id: string, title: string, parent?: string) =>
     ledger.openTask({
       task_id: id,
       title,
       endpoint: "local",
       depth: "targeted",
       parent_task_id: parent,
-      session_id: session ?? id + "-session",
+      session_id: id + "-session",
     });
   ledger.db.query("UPDATE tasks SET title=? WHERE task_id=?").run(familyTitle, primaryTask);
   ledger.db.query("UPDATE tasks SET status='OPEN', title=? WHERE task_id=?").run(archiveTitle, archiveTask);
@@ -97,7 +97,7 @@ export function seedBrowserFamily(fixture: Fixture) {
   open(failed, "Failure-only evidence task");
 
   for (const child of familyChildren) {
-    open(child.id, child.title, primaryTask, child.id === "family-partial" ? mainSession : undefined);
+    open(child.id, child.title, primaryTask);
     ledger.db.query("UPDATE tasks SET created_at=? WHERE task_id=?").run(timestamp(-10), child.id);
     const terminal = child.status === "CLOSED" || child.status === "CANCELLED";
     update.run(child.status, terminal ? timestamp(90) : null, child.id);
@@ -108,6 +108,8 @@ export function seedBrowserFamily(fixture: Fixture) {
     task_id: disposed,
     event_type: "TASK_CLOSED",
     actor: "user",
+    // Preserve the historical shared-session cost anchor on the close event.
+    session_id: mainSession,
     payload: { closed_repos: repoNames.map((repo) => ({ repo, branch: "work" })) },
   });
   for (const [index, event] of (["CHILD_ABSORBED", "CHILD_DISCARDED"] as const).entries())

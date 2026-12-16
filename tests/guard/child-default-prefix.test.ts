@@ -23,6 +23,7 @@ test.each(["heads/trunk", "refs/heads/trunk"])(
       const defaultRef = branchRef(branch);
       app.git("config", "branch.fat.merge", defaultRef);
       deny(guard(f, app, `git push origin HEAD:${defaultRef}`), protectedTarget(branch));
+      deny(guard(f, app, `git push origin HEAD:${branch}`), protectedTarget(branch));
       deny(guard(f, app, "git push"), protectedTarget(branch));
 
       const shortRef = branchRef("fat");
