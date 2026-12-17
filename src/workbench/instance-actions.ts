@@ -188,6 +188,30 @@ export function diagnoseRuntimeAction(
   checkRuntimeRecursion(binding, field, true);
 }
 
+/** Inspect configured tools without launching them. Throw the first diagnostic, with runtime bindings first. */
+export function diagnoseInstanceActionPrograms(
+  root: string,
+  {
+    repos,
+    runtime,
+    actions,
+  }: {
+    repos: string[];
+    runtime: ReadonlyMap<string, RuntimeBinding>;
+    actions: ReadonlyMap<string, Effective<Action>>;
+  },
+) {
+  const runtimeActions = new Set<string>();
+  for (const [primitive, binding] of runtime) {
+    diagnoseRuntimeAction(root, repos, primitive, binding, actions.get(binding.action)!.value);
+    runtimeActions.add(binding.action);
+  }
+  for (const { id, value, source } of actions.values()) {
+    if (!runtimeActions.has(id))
+      diagnoseActionProgram(root, repos, value, `${source} extensions.actions.${id}`);
+  }
+}
+
 /** Resolve runtime settings without requiring unrelated extension settings or kit assets. */
 export function resolveRuntimeInstance(root: string, diagnose = false) {
   try {

@@ -35,7 +35,7 @@ import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "./managed-assets";
 import type { ExtensionKind } from "./instance-contracts";
 import { runtimeWarnings } from "../rt/config";
-import { diagnoseActionProgram, diagnoseRuntimeAction } from "./instance-actions";
+import { diagnoseInstanceActionPrograms } from "./instance-actions";
 import {
   CORE_SKILLS,
   checkLocalSkillSource,
@@ -190,21 +190,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   try {
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
-    const runtimeActions = new Set<string>();
-    for (const [primitive, binding] of effective.runtime) {
-      diagnoseRuntimeAction(
-        root,
-        effective.repos,
-        primitive,
-        binding,
-        effective.actions.get(binding.action)!.value,
-      );
-      runtimeActions.add(binding.action);
-    }
-    for (const { id, value, source } of effective.actions.values()) {
-      if (!runtimeActions.has(id))
-        diagnoseActionProgram(root, effective.repos, value, `${source} extensions.actions.${id}`);
-    }
+    diagnoseInstanceActionPrograms(root, effective);
     hints = extensionHints(effective);
     const candidateActions = new Set<string>();
     for (const repo of effective.repos) {

@@ -129,21 +129,19 @@ for (const source of ["v0.7.3", "current"] as const) {
           full(task, { waiver: valid });
           showsWaiver(ready(f, task), valid, "baseline");
 
+          let currentWaiver = valid;
           if (source === "v0.7.3") {
-            f.s.ok([candidate, "sync", f.s.work]);
-            expect(listed(f, task)).toEqual(
-              expect.arrayContaining(rows.map((row) => expect.objectContaining(row))),
-            );
-            expect(f.ledger("verify", "--task", task.id, "--json").ok).toBe(true);
-            showsWaiver(ready(f, task), valid, "baseline");
             const compatible = success(task.verify());
             expect(compatible).toMatchObject({ ok: true, head: task.repo.head() });
-            expect(
+            const latestVerification = () =>
               task
                 .evidence()
                 .filter((event) => event.receipt.kind === "verify")
-                .at(-1)?.receipt,
-            ).toMatchObject({
+                .at(-1)!;
+            const historical = latestVerification().receipt;
+            const historicalPolicy = historical.meta.policy_sha256;
+            expect(historicalPolicy).toMatch(/^[a-f0-9]{64}$/);
+            expect(historical).toMatchObject({
               status: "pass",
               meta: {
                 stages: expect.arrayContaining([
@@ -151,8 +149,50 @@ for (const source of ["v0.7.3", "current"] as const) {
                 ]),
               },
             });
+            showsWaiver(ready(f, task), valid, "baseline");
+            const pending = success(create(f, task));
+            expect(pending).toMatchObject({ status: "PENDING", policy_sha256: historicalPolicy });
+            const historicalRows = listed(f, task);
+            const historicalEvents = task.events();
+
+            f.s.ok([candidate, "sync", f.s.work]);
+            expect(listed(f, task)).toEqual(historicalRows);
+            expect(task.events()).toEqual(historicalEvents);
+            expect(f.ledger("verify", "--task", task.id, "--json").ok).toBe(true);
+            blocked(f, task, task.repo, valid);
+            refusal(create(f, task), /No executed failed full verification stage matches/);
+            expect(task.events()).toEqual(historicalEvents);
+
+            expect(full(task).failure_fingerprint).toBeUndefined();
+            const failure = latestVerification();
+            const currentPolicy = failure.receipt.meta.policy_sha256;
+            expect(currentPolicy).toMatch(/^[a-f0-9]{64}$/);
+            expect(currentPolicy).not.toBe(historicalPolicy);
+            const beforeApproval = task.events();
+            const rejected = f.approve(pending.waiver_id);
+            expect(rejected.map((hook) => hook.text).join("\n")).toContain(
+              `Baseline waiver verification policy changed: recorded=${historicalPolicy} current=${currentPolicy}`,
+            );
+            expect(listed(f, task)).toEqual(historicalRows);
+            expect(task.events()).toEqual(beforeApproval);
+
+            currentWaiver = approve(f, task);
+            expect(historicalRows.map((row) => row.waiver_id)).not.toContain(currentWaiver);
+            expect(listed(f, task)).toContainEqual(
+              expect.objectContaining({
+                waiver_id: currentWaiver,
+                policy_sha256: currentPolicy,
+                failure_seq: failure.seq,
+              }),
+            );
+            full(task, { waiver: currentWaiver });
+            showsWaiver(ready(f, task), currentWaiver, "baseline");
+            expect(listed(f, task)).toEqual(expect.arrayContaining(historicalRows));
+            expect(task.events().slice(0, historicalEvents.length)).toEqual(historicalEvents);
+            expect(f.ledger("verify", "--task", task.id, "--json").ok).toBe(true);
           }
 
+          const rowsBeforeShift = listed(f, task);
           const head = task.repo.head();
           const freeze = task.status().spec.freeze_seq;
           if (shift === "head") f.bump(task.repo);
@@ -162,10 +202,9 @@ for (const source of ["v0.7.3", "current"] as const) {
           task.review();
           targeted(task);
           full(task);
-          blocked(f, task, task.repo, valid);
-          expect(listed(f, task)).toEqual(
-            expect.arrayContaining(rows.map((row) => expect.objectContaining(row))),
-          );
+          const result = blocked(f, task, task.repo, currentWaiver);
+          expect(JSON.stringify(result)).not.toContain(valid);
+          expect(listed(f, task)).toEqual(rowsBeforeShift);
         }),
       timeout,
     );

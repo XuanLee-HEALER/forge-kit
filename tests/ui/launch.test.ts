@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
+import { parse, stringify } from "yaml";
 import { sandbox } from "../helpers/sandbox";
 import { launchBuild, launchdPath, launchFixture, launchReceipts } from "./launch-fixture";
 
@@ -244,11 +245,20 @@ test.skipIf(process.platform !== "darwin")(
           },
         ],
       });
-      const missingReason = "The attached checkout or its locked inputs could not be verified safely.";
-      expect(missing.readiness!.attachments).toMatchObject([
-        { head_sha: f.head, reason: missingReason, result: null, state: "insufficient" },
+      expect(missing.readiness).toEqual(direct.readiness);
+      expect(missing.verify).toEqual(direct.verify);
+
+      f.action(dirname(f.bun));
+      const configPath = join(f.path, ".workbench/workbench.yaml");
+      const config = parse(readFileSync(configPath, "utf8"));
+      config.extensions.verification.stages = ["unknown-stage"];
+      writeFileSync(configPath, stringify(config));
+      const invalid = await launchReceipts(f, argv, minimal);
+      const invalidReason = "The attached checkout or its locked inputs could not be verified safely.";
+      expect(invalid.readiness!.attachments).toMatchObject([
+        { head_sha: f.head, reason: invalidReason, result: null, state: "insufficient" },
       ]);
-      expect(missing.verify).toMatchObject({ state: "insufficient", missing: [missingReason] });
+      expect(invalid.verify).toMatchObject({ state: "insufficient", missing: [invalidReason] });
       expect(existsSync(f.calls)).toBe(false);
       console.log(
         "C02 " +
@@ -261,6 +271,7 @@ test.skipIf(process.platform !== "darwin")(
             verify: direct.verify?.missing,
             missingDoctor: missing.doctor.issues,
             missingVerify: missing.verify?.missing,
+            invalidVerify: invalid.verify?.missing,
           }),
       );
     } finally {

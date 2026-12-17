@@ -8,6 +8,7 @@ import {
 } from "../../ledger/types";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { resolveInstanceSettings } from "../../workbench/instance";
+import { diagnoseInstanceActionPrograms } from "../../workbench/instance-actions";
 import { closedGates, closedTaskDetail, latestCloseEvents } from "./closed-task";
 import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
 import { evidenceSummary } from "./evidence-summary";
@@ -78,7 +79,8 @@ function doctor(ledger: ReadLedger, instance: InstanceSummary) {
     issues.push({ level: "warn", check: "kit_lock", message: "Kit version could not be verified." });
   try {
     loadWorkbenchConfig(ledger.workbenchRoot);
-    resolveInstanceSettings(ledger.workbenchRoot);
+    const settings = resolveInstanceSettings(ledger.workbenchRoot);
+    diagnoseInstanceActionPrograms(ledger.workbenchRoot, settings);
   } catch {
     issues.push({
       level: "error",
