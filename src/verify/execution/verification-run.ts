@@ -250,6 +250,7 @@ export class VerificationRun {
         this.canRecordAborted = false;
         this.recordRun(ok);
       } else {
+        if (ok) this.execution?.recheck();
         this.canRecordAborted = false;
         const [{ kind: _kind, ...meta }] = results;
         ledger.recordEvidence({

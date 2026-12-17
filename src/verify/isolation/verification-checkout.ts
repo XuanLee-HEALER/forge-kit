@@ -96,10 +96,10 @@ export function prepareVerificationCheckout(
     if (result.code) run.log(run.phase).note(result.stdout + "\n" + result.stderr);
     return result;
   }
-  /** Use the existing worktree Git path while checking lease ownership before and after the call. */
+  /** Check the original worktree revision and keep the lease current around Git calls. */
   function worktreeGit(cwd: string, args: string[]) {
     schedule?.checkpoint();
-    const result = runGit(cwd, args);
+    const result = runGit(cwd, ["--no-replace-objects", ...args]);
     schedule?.checkpoint();
     return result;
   }

@@ -35,6 +35,7 @@ function* treeEntries(
     ),
   ];
   const tree = runGit(dir, [
+    "--no-replace-objects",
     "--literal-pathspecs",
     "ls-tree",
     "-rz",

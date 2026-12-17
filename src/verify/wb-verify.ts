@@ -103,14 +103,14 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     );
     Object.assign(checkout.baseEnv, run.fixtures?.env);
     const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
-    if (!kind && config)
+    if (config && (!kind || prepare.length))
       run.execution = verificationCommandPlan(
         run,
         config,
         checkout,
         actualEnvironment,
         prepare,
-        stages,
+        kind ? [] : stages,
         offline,
       );
     if (run.policyDigest && config && selection && run.execution?.keys) {

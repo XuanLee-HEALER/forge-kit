@@ -55,14 +55,20 @@ export function handleUserPromptRunbookDirectives(
 ): string | undefined {
   // Only root-session human prompts may approve/revoke runbooks; ignore subagents.
   if (input.agent_id || input.agent_type) return undefined;
-  const prompt = (input.prompt ?? "").trim();
+  const rawPrompt = input.prompt ?? "";
+  const prompt = rawPrompt.trim();
   const sessionId = (input.session_id ?? "").trim();
   if (!prompt || !sessionId) return undefined;
 
-  const singleLine = !/[\r\n\u2028\u2029]/.test(input.prompt ?? "");
+  const singleLine = !/[\r\n\u2028\u2029]/.test(rawPrompt);
+  const approvalSingleLine = singleLine && !/[\v\f\u0085]/.test(rawPrompt);
   const approval = singleLine && /^(?:批准|approve)[ \t]+(.+)$/i.exec(prompt);
   const requested = approval ? approval[1].split(/[ \t]*[,，][ \t]*|[ \t]+/) : [];
-  if (requested.length && requested.every((id) => waiverIdPattern.test(id) || riskWaiverIdPattern.test(id))) {
+  if (
+    approvalSingleLine &&
+    requested.length &&
+    requested.every((id) => waiverIdPattern.test(id) || riskWaiverIdPattern.test(id))
+  ) {
     const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     try {
       const notes: string[] = [];
@@ -83,7 +89,7 @@ export function handleUserPromptRunbookDirectives(
   }
 
   const fast =
-    singleLine &&
+    approvalSingleLine &&
     /^(快轨批准|快轨撤销|fast-track approve|fast-track revoke)[ \t]+(ft-\d+-[a-f0-9]+)$/.exec(prompt);
   if (fast) {
     const ledger = new Ledger(workbenchRoot);
