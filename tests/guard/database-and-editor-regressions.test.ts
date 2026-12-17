@@ -235,3 +235,23 @@ test(
     }),
   30_000,
 );
+
+test(
+  "SQL fast-track policy does not change the installed production database fuse",
+  () =>
+    withLifecycle(candidate, ({ s }) => {
+      configureDatabase(s);
+      const path = ".workbench/ship-policy.yaml";
+      const policy = parse(s.read(path));
+      const baseline = inspect(s, s.work, `psql -h ${protectedHost} -c 'ROLLBACK;'`);
+      expect(baseline).toMatchObject({
+        permissionDecision: "deny",
+        permissionDecisionReason: expect.stringMatching(/prod.*数据库|production.*database/i),
+      });
+      for (const forbid_db_rw of [true, false]) {
+        s.privateFile(path, stringify({ fast_track: { ...policy.fast_track, forbid_db_rw } }));
+        expect(inspect(s, s.work, `psql -h ${protectedHost} -c 'ROLLBACK;'`)).toEqual(baseline);
+      }
+    }),
+  30_000,
+);

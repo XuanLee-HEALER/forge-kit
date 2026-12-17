@@ -386,9 +386,13 @@ export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: strin
       human_merges,
       ...(human_merges.length && {
         merge_instructions:
-          "审批后按所列 PR 核对目标分支、HEAD 及必需检查，通过托管平台合并，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify " +
+          "获批主会话核对发版单批准状态、会话、有效期和动作范围，按批次顺序逐项核对规范 PR URL、源分支、目标分支、固定 HEAD、必需检查及可用的 base 证据。" +
+          "遇授权失效、漂移、检查未通过或证据不足时暂停相关项。已合并的项直接核验远端结果。" +
+          "核对通过后可执行 gh pr merge <pr> --merge --match-head-commit <head>，使用该项绑定的 PR URL 和完整 HEAD。" +
+          "提交后核验远端结果。托管平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。" +
+          "发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify " +
           id +
-          " 核验远端结果。",
+          " 核验远端结果及固定 HEAD 可达性。核验通过后再执行依赖动作。",
       }),
     };
   });

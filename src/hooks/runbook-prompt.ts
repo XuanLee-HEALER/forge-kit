@@ -34,6 +34,25 @@ function formatRunbookScopeSummary(actions: RunbookActions): string {
   return parts.join(", ");
 }
 
+/** Hand off only the version-bound actions and the target evidence present in this approval. */
+function pinnedPrHandoff(id: string, actions: RunbookActions, releaseId?: string) {
+  const pinned = actions.prs?.filter((pr) => pr.pin);
+  if (!pinned?.length) return "";
+  const base = pinned.some((pr) => pr.pin?.base_oid)
+    ? "对登记了 base_oid 的项，比较实时 base OID 和登记值。"
+    : "逐项核对可用的 base 证据。";
+  return (
+    `获批主会话先用 forge ledger runbook show ${id} 核对批准状态、会话、有效期和登记动作范围。` +
+    (releaseId ? "按批次顺序逐项" : "逐项") +
+    "核对规范 PR URL、源分支、目标分支、固定 HEAD 和必需检查。" +
+    base +
+    "如发现授权失效、漂移、检查未通过或证据不足，暂停相关项。已合并的项直接核验远端结果。" +
+    "核对通过后可执行 gh pr merge <pr> --merge --match-head-commit <head>，使用绑定的 PR URL 和完整 HEAD。" +
+    "提交后读取远端 PR 与目标引用，确认合并结果及获批 HEAD 在目标分支可达。" +
+    "平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。"
+  );
+}
+
 /** A mention may explain how to approve a pending request, but never authorizes it. */
 function pendingApprovalHint(ledger: Ledger, id: string) {
   if (id.startsWith("ft-")) {
@@ -187,14 +206,12 @@ export function handleUserPromptRunbookDirectives(
         notes.push(
           `[Forge Runbook] 用户已在主会话批准发版单 ${record.runbook_id}（APPROVED，有效至 ${record.expires_at}，绑定当前 session）。` +
             `登记范围：${formatRunbookScopeSummary(actions)}。` +
-            (actions.prs?.some((pr) => pr.pin)
-              ? "请操作者在托管平台核对目标分支、固定 HEAD 和必需检查，手动合并带有版本绑定的 PR，使获批 HEAD 在目标分支上保持可达（例如创建合并提交）。"
-              : "") +
+            pinnedPrHandoff(record.runbook_id, actions, releaseId) +
             (actions.prs?.some((pr) => !pr.pin)
               ? "仅登记仓库和编号的 PR 由操作者在托管平台核对当前 HEAD、目标分支和必需检查。该登记项没有绑定提交 SHA。"
               : "") +
             (actions.after_merge_tags?.length
-              ? "核对登记 PR 的实际合并结果和远端 main 后，单独执行 git push origin refs/tags/<tag>。Guard 将校验本地标签目标。"
+              ? "核对登记 PR 的实际合并结果和远端 main 后，在已核验的提交创建本地标签，再单独执行 git push origin refs/tags/<tag>。Guard 通过 proveTagRange 校验本地标签目标，证明不足时暂停。"
               : "") +
             (releaseId
               ? `发布线程随后刷新各仓固定目标分支的 origin 跟踪引用，再运行 forge ledger release verify ${releaseId} 核验远端结果。`

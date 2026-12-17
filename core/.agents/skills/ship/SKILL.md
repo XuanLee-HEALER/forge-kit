@@ -26,7 +26,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 1. 确认冻结摘要、锁定测试和干净工作树；核对静态、执行、集成验证及独立审查均属于当前冻结周期和目标 SHA。用 `forge ledger readiness <task-id> --json` 核对各仓 `required_evidence` 配置要求的验收结果及有效人工豁免。缺项按提示登记实际结果，或创建证据豁免并由操作者在主会话单独发送 `批准 <bw-id>`。当前范围仍有 blocked、error、incomplete 的已执行角色或未关闭 blocker 时暂停。历史结果保持原始归属。
 2. 按实例阶段创建或更新 PR：默认创建正式 PR（Ready for review），除非操作者明确要求，不得擅自使用 `--draft` 降级（存在改动前已复现的基线失败时应按基线豁免流程处理并在 PR 中说明，而非改为草稿）。通过 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>` 核对远端 HEAD，将 `forge ledger tip <task-id>` 的见证附入 PR。外部意见用 pr-triage。检查目标分支、固定 HEAD 及必需 CI。
-3. 采用精确动作批准时，先用 `forge ledger runbook create` 登记动作。普通发版单可重复传 `--task <id>` 关联多个任务。需在合并后确定标签目标时，登记同仓目标为 main 的 PR 和 `--tag <repo>:<tag>:after-merge`。即使实例未启用快轨，也可按普通批准与回执流程完成。向用户展示仓、远端、资源、版本、内容摘要和适用时效。主会话单独发送 `批准 <rb-id>` 或 `approve <rb-id>` 后方可兑现。若由人工合并，等待远端结果并核对。使用后置标签时，核对合并后的远端 main，用 `git tag <tag> <verified-commit>` 在该提交创建本地标签；若标签已存在，先核实其实际目标。缺少 Git 对象时补齐后重试，范围漂移时按实际范围重新建单并批准。在获批会话独立执行 `git push origin refs/tags/<tag>` 并核对远端标签。
+3. 采用精确动作批准时，先用 `forge ledger runbook create` 登记动作。普通发版单可重复传 `--task <id>` 关联多个任务。需在合并后确定标签目标时，登记同仓目标为 main 的 PR 和 `--tag <repo>:<tag>:after-merge`。即使实例未启用快轨，也可按普通批准与回执流程完成。向用户展示仓、远端、资源、版本、内容摘要和适用时效。主会话单独发送 `批准 <rb-id>` 或 `approve <rb-id>` 后方可兑现。获批主会话用 `forge ledger runbook show <rb-id>` 核对批准状态、会话、期限和登记动作。按绑定核对规范 PR URL、源分支、目标分支、固定 HEAD、实时 base OID 和必需检查。核对通过后用 `gh pr merge <pr> --merge --match-head-commit <head>` 合并。已合并的项直接核验远端结果。仅登记仓库和编号的历史项由操作者核对当前 HEAD、目标分支及必需检查，该登记项没有绑定提交 SHA。授权失效、漂移、检查未通过或证据不足时暂停相关项。平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。刷新目标引用，核验登记 PR 的合并结果及获批 HEAD 可达性。使用后置标签时，核对合并后的远端 main，用 `git tag <tag> <verified-commit>` 在该提交创建本地标签；若标签已存在，先核实其实际目标。缺少 Git 对象时补齐后重试，范围漂移时按实际范围重新建单并批准。在获批会话独立执行 `git push origin refs/tags/<tag>` 并核对远端标签。Guard 通过 `proveTagRange` 核验标签范围，证明不足时暂停。
 4. 核验远端 main 包含待交付提交或相应受核验的合并结果，再登记回执。实例另有终点时按已授权的阶段、顺序和版本继续，记录实际外部状态。到达本次终点后执行 `forge ledger close <task-id>`。
 
 常规账本操作可按授权委派。`status`、`readiness`、`tip` 用于读取状态和见证，`pr-sync`、`push-sync` 核对远端，`record` 仅登记允许的手工证据，`review-record` 如实登记实际评审会话和版本，`close` 核对就绪条件及阻断项。强制关账须另获操作者授权并填写原因。
@@ -50,7 +50,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 功能线程完成验证及 PR 分诊，逐仓同步 HEAD 后执行 `forge ledger handoff <task-id>`，把 Forge-Task、Verified-Head、Ledger-Tip 见证附入 PR，止于 HANDED_OFF。需改实现时先 `forge ledger resume <task-id>`，复验后重新移交。
 
-发布线程用 `forge ledger release create --title "<title>" --from-handoffs` 或显式任务列表建批，`forge ledger release verify <rel-id>` 核验实时 PR。出现版本漂移时暂停相应批次并退回功能线程。使用 `forge ledger release runbook <rel-id>` 汇集确定的动作，在主会话取得精确批准。按返回的 human_merges 清单核对目标分支、HEAD 和必需检查，在获批节点内通过托管平台合并。发布线程运行 `forge ledger release verify <rel-id>` 核验远端结果，记录其余已批准动作的回执，再完成 runbook 及 release。
+发布线程用 `forge ledger release create --title "<title>" --from-handoffs` 或显式任务列表建批，`forge ledger release verify <rel-id>` 核验实时 PR。出现版本漂移时暂停相应批次并退回功能线程。使用 `forge ledger release runbook <rel-id>` 汇集确定的动作，在主会话取得精确批准。获批主会话按返回的 `human_merges` 顺序和发版单动作逐项核对规范 PR URL、源分支、目标分支、固定 HEAD、必需检查及可用的 base 证据。核对通过后用 `gh pr merge <pr> --merge --match-head-commit <head>` 提交，随后核验远端结果。平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。授权失效、证据不足或漂移时暂停相关项，保留已确认结果。发布线程刷新各仓固定目标分支的 origin 跟踪引用，运行 `forge ledger release verify <rel-id>` 核验远端结果及固定 HEAD 可达性。核验通过后记录其余已批准动作的回执，再完成 runbook 及 release。
 
 命名交付终点会在批次 runbook 的 `actions.release_observers` 中列出各阶段的动作 ID、目标和版本。发布后执行 `forge ledger release observe <rel-id>` 读取目标侧状态。所有观察器确认对应版本已完成后，账本记录工具回执，再执行 `forge ledger release complete <rel-id>`。重复观察会记录目标状态的变化；若观察器执行失败、返回未知状态或目标回报的动作及版本不符，本次观察会使先前的通过回执失效。须等同一批次、动作和版本重新确认完成后方可关账。
 
@@ -60,7 +60,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 按任务 base_sha..HEAD 校验范围，核对冻结测试锁、候选版本、评审、验证与必需 CI。已批准的交付节点覆盖发布对应工作分支、创建 PR 和通过平台合并该候选版本所需的动作。按绑定的目标与 HEAD 调用合并，随后读取平台合并提交与目标引用。独立部署按实际声明的阶段直接查询部署端。直推使用普通 Git 快进推送并独立读取远端 SHA。遇非快进拒绝时记录分叉及当前版本，保留现场。仅登记了标签动作时才核对标签目标。
 
-在同一获批会话运行 `forge ship evaluate --envelope <ft-id>` 后用 `forge ship run --envelope <ft-id>` 兑现。每一步核对策略、时效、冻结范围、版本、CI、评审与外部状态。前置授权在已批准边界内解析最终版本和资源。每次写入前重新核验，遇越界、漂移或无法核验的目标即停止。重试前读取逐项回执，外部结果不确定时交还人工核实。存量授权缺精确绑定时重新登记并批准。
+在同一获批会话运行 `forge ship evaluate --envelope <ft-id>` 后用 `forge ship run --envelope <ft-id>` 兑现。每一步核对策略、时效、冻结范围、版本、CI、评审与外部状态。前置授权在已批准边界内解析最终版本和资源。每次写入前重新核验，遇越界、漂移或无法核验的目标即停止。预览只核对。精确计划和准备锚点都具有有效节点授权时，执行器用 `gh pr merge <pr> --merge --match-head-commit <head>` 提交合并，并读取远端目标、tree、父提交和最终必需检查。重试时读取逐项回执，已合并的 PR 直接核验结果。平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。存量授权缺少精确绑定或自动合并节点授权时，重新登记并批准，或按既有授权人工处理并核验真实回执。文件禁区由 `forbidden_paths` 判断，SQL 执行动作受 `forbid_db_rw` 约束。生产迁移另行显式审批的实例可调整 `**/migrations/**`。
 
 **输出与完成条件**为每仓版本、终点、远端观测结果、回执和账本状态。移交要有可核验的见证；中断保留已完成项与待人工处理的具体条件。
 

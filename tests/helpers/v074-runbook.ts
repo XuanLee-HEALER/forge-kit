@@ -241,8 +241,9 @@ appendFileSync(${JSON.stringify(dbCalls)}, readFileSync(input, "utf8"));
   const show = (id: string) => f.ledger("runbook", "show", id);
   const list = () => f.ledger("runbook", "list");
   const approve = (id: string) => {
-    f.approve(id);
+    const response = f.approve(id);
     expect(show(id).status).toBe("APPROVED");
+    return response.map(({ text }) => text).join("\n");
   };
 
   function offlinePlatform(run: () => void) {

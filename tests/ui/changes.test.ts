@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, renameSync, symlinkSync, watch } from "node:fs";
+import { existsSync, readFileSync, renameSync, symlinkSync, watch } from "node:fs";
 import { join } from "node:path";
 import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
 import {
@@ -400,3 +400,45 @@ test("G03 refreshes the working tree from HEAD and recovers after branch, checko
     await f.close();
   }
 }, 25_000);
+
+test("SQL file marks follow instance paths, independent of suffix case and SQL action policy", async () => {
+  const f = changesFixture();
+  try {
+    const g = gitGraph(f);
+    const paths = [
+      "sample.fixture.sql",
+      "uppercase.fixture.SQL",
+      "mixed.fixture.sQl",
+      "migrations/lower.fixture.sql",
+      "migrations/mixed.fixture.sQl",
+      "migrations/control.txt",
+      "custom/custom.fixture.SQL",
+    ];
+    for (const [i, path] of paths.entries()) {
+      writeFixtureFile(join(g.dir, path), `-- Fixture ${i}\n`);
+    }
+    const head = f.commit(g.dir, "SQL classification fixtures", paths);
+    f.mount("sql-marks", [{ ...g.main, base_sha: g.head, head_sha: head }]);
+    const policyPath = join(g.dir, ".workbench/ship-policy.yaml");
+    const template = readFileSync(join(import.meta.dir, "../../templates/ship-policy.yaml"), "utf8");
+    writeFixtureFile(policyPath, template);
+    const server = f.start();
+    const restricted = async () => {
+      const result = await f.http.json<Changes>(server, f.request("sql-marks", "changes"));
+      expect(result.available).toBe(true);
+      expect(result.files.map(({ path }) => path).sort()).toEqual([...paths].sort());
+      return result.files
+        .filter((file) => file.restricted_path)
+        .map(({ path }) => path)
+        .sort();
+    };
+    expect(await restricted()).toEqual(paths.slice(3, 6).sort());
+    const custom = template + '    - "custom/**"\n';
+    writeFixtureFile(policyPath, custom);
+    expect(await restricted()).toEqual(paths.slice(3).sort());
+    writeFixtureFile(policyPath, custom.replace(/^.*"\*\*\/migrations\/\*\*"\n/m, ""));
+    expect(await restricted()).toEqual([paths[6]!]);
+  } finally {
+    await f.close();
+  }
+}, 20_000);

@@ -80,7 +80,19 @@ test("init installs the policy and runner, sync preserves edits, doctor and tamp
   initWorkbench({ targetDir: dir, kitRoot: join(import.meta.dir, "../..") });
   const p = join(dir, ".workbench/ship-policy.yaml");
   expect(readFileSync(p, "utf8")).toBe(template);
-  expect(loadShipPolicy(dir).policy.forbid_db_rw).toBe(true);
+  const defaultPolicy = loadShipPolicy(dir).policy;
+  expect(defaultPolicy.forbid_db_rw).toBe(true);
+  expect(defaultPolicy.forbidden_paths).toEqual([
+    "**/migrations/**",
+    "**/migration/**",
+    "**/auth/**",
+    "**/billing/**",
+    "**/payment/**",
+    "infra/**",
+    ".workbench/**",
+    ".codex/**",
+  ]);
+  expect(template).toMatch(/separate explicit approval for production migrations.*adjust this glob/);
   for (const command of [
     "mkdir -p .workbench/specs/archive",
     "echo archive > .workbench/specs/archive.md",
@@ -270,7 +282,13 @@ test("T09 installed prompt hook leaves Unicode-wrapped fast-track directives ine
 for (const [path, content, why] of [
   ["other/file", "doc", "scope"],
   ["src/auth/session", "code", "Forbidden"],
-  ["src/a.sql", "SELECT 1", "SQL"],
+  ["src/sample.fixture.sql", "SELECT 1", "allowed"],
+  ["src/sample.fixture.SQL", "SELECT 1", "allowed"],
+  ["src/sample.fixture.sQl", "SELECT 1", "allowed"],
+  ["src/migrations/sample.fixture.sql", "SELECT 1", "migration"],
+  ["src/migrations/sample.fixture.sQl", "SELECT 1", "migration"],
+  ["src/migrations/example.txt", "code", "migration"],
+  ["src/custom/sample.fixture.SQL", "SELECT 1", "custom"],
   ["src/b", "a\nb\nc", "cap"],
   ["src/c", "\0binary", "Binary"],
   ["src/package.json", "{}", "scope"],
@@ -287,7 +305,16 @@ for (const [path, content, why] of [
     const check = () =>
       diffScope(f.wt, { repo: f.repo, base_sha: f.base }, head, true, paths, policy, new Set());
     if (why === "cap") expect(check()).toBeGreaterThan(policy.max_lines_changed);
-    else expect(check).toThrow(why);
+    else if (why === "allowed") expect(check()).toBe(2);
+    else if (why === "migration") {
+      expect(check).toThrow("Forbidden");
+      policy.forbidden_paths = policy.forbidden_paths.filter((glob) => glob !== "**/migrations/**");
+      expect(check()).toBe(2);
+    } else if (why === "custom") {
+      expect(check()).toBe(2);
+      policy.forbidden_paths = [...policy.forbidden_paths, "src/custom/**"];
+      expect(check).toThrow("Forbidden");
+    } else expect(check).toThrow(why);
   });
 }
 test("rename checks source and destination; gitlinks are outside file budget", () => {

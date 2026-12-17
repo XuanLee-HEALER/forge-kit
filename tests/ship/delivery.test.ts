@@ -1,7 +1,9 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test as register } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { canonicalJson, computeEntryHash, type EventRecord, ledgerDbPath } from "../../src/ledger/types";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { historicalV050Kit } from "../helpers/v050-kit";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
@@ -248,13 +250,30 @@ else if (published && args[0] === "pr" && args[1] === "merge") {
   // This host accepts only a head precondition. It reads the live base itself under its branch rules.
   const liveBase = ref("main");
   if (Bun.spawnSync([...gitArgs,"merge-base","--is-ancestor",liveBase,pr.headRefOid]).exitCode !== 0) process.exit(3);
+  const mode = process.env.FIXTURE_MERGE_OUTCOME;
+  const git = (...args) => {
+    const result = Bun.spawnSync([...gitArgs, ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  };
+  let merged = pr.headRefOid;
+  if (mode === "tree" || mode === "parents") {
+    // The platform can report success while accepting different content or a newer base.
+    const base = mode === "parents"
+      ? git("commit-tree", liveBase + "^{tree}", "-p", liveBase, "-m", "Concurrent base change")
+      : liveBase;
+    const tree = git("rev-parse", (mode === "tree" ? liveBase : pr.headRefOid) + "^{tree}");
+    merged = git("commit-tree", tree, "-p", base, "-p", pr.headRefOid, "-m", "Fixture merge");
+  }
   const updates = ["start","verify refs/heads/"+pr.headRefName+" "+pr.headRefOid,
     "verify refs/fixture/protection "+digest("protected"),"verify refs/fixture/checks/"+pr.headRefOid+" "+digest("pass"),
-    "update refs/heads/main "+pr.headRefOid+" "+liveBase,"prepare","commit",""].join("\\n");
+    "update refs/heads/main "+merged+" "+liveBase,"prepare","commit",""].join("\\n");
   const result=Bun.spawnSync([...gitArgs,"update-ref","--stdin"],{stdin:Buffer.from(updates)});
   if(result.exitCode!==0) process.exit(3);
   appendFileSync(process.env.TARGET_LOG, "merge "+pr.headRefOid+"\\n");
-  await Bun.write(file, JSON.stringify({...pr,state:"MERGED",mergedAt:new Date().toISOString(),mergeCommit:{oid:pr.headRefOid}}));
+  await Bun.write(file, JSON.stringify({...pr,state:"MERGED",mergedAt:new Date().toISOString(),mergeCommit:{oid:merged}}));
+  if (mode === "ci") await Bun.write(process.env.CI_STATE,"fail");
+  if (mode === "exit-after-merge") process.exit(17);
 } else { console.error("unexpected host operation "+JSON.stringify(args)); process.exit(2); }
 `,
     { mode: 0o755 },
@@ -447,6 +466,7 @@ function delivery(
     ...transport,
     approve,
     envelope,
+    runbook: book.runbook_id as string,
     receipt,
     stageFile,
     manifest,
@@ -523,12 +543,284 @@ for (const fault of ["unapproved", "session", "ci", "remote-head", "conflict", "
     if (fault === "success") {
       expect(r.code, r.err + r.out).toBe(0);
       expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.head);
-      expect(s.run(f.shipArgs).code).toBe(0);
+      const first = JSON.parse(r.out);
+      expect(first.status).toBe("REDEEMED");
+      expect(first.receipts).toMatchObject([{ status: "confirmed" }]);
+      expect(JSON.parse(s.ok(f.shipArgs))).toEqual(first);
+      expect(mergeRequests(f.calls)).toHaveLength(1);
       expect(readFileSync(f.calls, "utf8")).toBe(`merge ${f.head}\n`);
     } else {
       expect(r.code).not.toBe(0);
+      expect(JSON.parse(r.out).receipts).toEqual([]);
+      expect(mergeRequests(f.calls)).toEqual([]);
       expect(readFileSync(f.calls, "utf8")).toBe("");
       expect(s.git(f.bare, "rev-parse", "refs/heads/main").trim()).toBe(f.base);
+    }
+  }, 90_000);
+}
+
+function mergeRequests(calls: string): string[][] {
+  return readFileSync(calls + ".requests", "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as string[])
+    .filter((args) => args[1] === "merge");
+}
+
+for (const fault of ["revoked-plan", "expired", "legacy-binding"] as const) {
+  test("T05 exact fast-track refuses a stale or missing authorization: " + fault, () => {
+    const f = delivery();
+    f.approve();
+    if (fault === "revoked-plan") {
+      const revoked = s.hook("UserPromptSubmit", { session_id: "operator", prompt: "撤销 " + f.runbook });
+      expect(revoked.map(({ text }) => text).join("\n")).toContain("已撤销发版单");
+    } else if (fault === "expired") {
+      const future = Date.now() + 7 * 24 * 60 * 60 * 1000;
+      const clock = s.privateFile("future-clock.ts", `Date.now = () => ${future};\n`);
+      s.env.BUN_OPTIONS = "--preload " + clock;
+    } else {
+      // Project an older envelope lacking the exact binding, without touching its approval history.
+      const db = new Database(ledgerDbPath(s.work), { create: false });
+      try {
+        expect(
+          db.query("DELETE FROM exact_ship_envelopes WHERE envelope_id = ?").run(f.envelope).changes,
+        ).toBe(1);
+      } finally {
+        db.close();
+      }
+    }
+    const before = JSON.parse(f.ledger("status", "--task", "ship-task", "--json")).events;
+    const result = s.run(f.shipArgs);
+    const report = JSON.parse(result.out);
+    expect(result.code).not.toBe(0);
+    expect(report.reason.message).toMatch(
+      {
+        "revoked-plan": /revoked|approval/i,
+        expired: /expir/i,
+        "legacy-binding": /no exact binding.*new plan.*approval/i,
+      }[fault],
+    );
+    expect(report.receipts).toEqual([]);
+    expect(mergeRequests(f.calls)).toEqual([]);
+    expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+    if (fault === "legacy-binding")
+      expect(JSON.parse(f.ledger("status", "--task", "ship-task", "--json")).events).toEqual(before);
+  }, 90_000);
+}
+
+test("T05 a historical preparation without node authorization can only verify the existing merge", () => {
+  const f = delivery();
+  f.approve();
+  const db = new Database(ledgerDbPath(s.work), { create: false });
+  try {
+    // Recreate a valid historical chain whose preparation predates the node authorization field.
+    db.transaction(() => {
+      const trigger = db
+        .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'trg_events_no_update'")
+        .get()!.sql;
+      const events = db
+        .query<EventRecord, []>("SELECT * FROM events WHERE task_id = 'ship-task' ORDER BY seq")
+        .all();
+      const start = events.findIndex(({ event_type }) => event_type === "FAST_TRACK_PREPARED");
+      expect(start).toBeGreaterThan(0);
+      db.exec("DROP TRIGGER trg_events_no_update");
+      const update = db.query(
+        "UPDATE events SET payload_json = ?, prev_hash = ?, entry_hash = ? WHERE task_id = ? AND seq = ?",
+      );
+      let prev_hash = events[start - 1]!.entry_hash;
+      for (const event of events.slice(start)) {
+        const payload = JSON.parse(event.payload_json);
+        if (event.event_type === "FAST_TRACK_PREPARED") delete payload.node_authorization;
+        const payload_json = canonicalJson(payload);
+        const entry_hash = computeEntryHash({ ...event, payload_json, prev_hash });
+        update.run(payload_json, prev_hash, entry_hash, event.task_id, event.seq);
+        prev_hash = entry_hash;
+      }
+      db.query("UPDATE tasks SET tip_hash = ? WHERE task_id = 'ship-task'").run(prev_hash);
+      db.exec(trigger);
+    })();
+  } finally {
+    db.close();
+  }
+
+  const events = () => JSON.parse(f.ledger("status", "--task", "ship-task", "--json")).events;
+  const before = events();
+  const result = s.run(f.shipArgs);
+  expect(result.code).not.toBe(0);
+  const report = JSON.parse(result.out);
+  expect(report.reason.message).toMatch(
+    /automatic merge not authorized.*request approval.*verify the remote receipts/i,
+  );
+  expect(report.receipts).toEqual([]);
+  expect(events()).toEqual(before);
+  expect(mergeRequests(f.calls)).toEqual([]);
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+
+  operatorMerge(f);
+  const requests = mergeRequests(f.calls);
+  expect(requests).toHaveLength(1);
+  const reconciled = JSON.parse(s.ok(f.shipArgs));
+  expect(reconciled.status).toBe("REDEEMED");
+  expect(reconciled.receipts).toMatchObject([{ status: "confirmed" }]);
+  expect(mergeRequests(f.calls)).toEqual(requests);
+}, 90_000);
+
+test("T04 dry-run has no receipt and an already merged PR needs no additional submission", () => {
+  const f = delivery();
+  f.approve();
+  const events = () => JSON.parse(f.ledger("status", "--task", "ship-task", "--json")).events;
+  const before = events();
+  const preview = JSON.parse(s.ok([...f.shipArgs, "--dry-run"]));
+  expect(preview.status).toBe("ELIGIBLE");
+  expect(preview.receipts).toBeUndefined();
+  expect(events()).toEqual(before);
+  expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+  expect(mergeRequests(f.calls)).toEqual([]);
+
+  operatorMerge(f);
+  const requests = mergeRequests(f.calls);
+  expect(requests).toHaveLength(1);
+  const report = JSON.parse(s.ok(f.shipArgs));
+  expect(report.status).toBe("REDEEMED");
+  expect(report.receipts).toMatchObject([{ status: "confirmed" }]);
+  expect(mergeRequests(f.calls)).toEqual(requests);
+}, 90_000);
+
+for (const outcome of ["exit-after-merge", "tree", "parents", "ci"] as const) {
+  test("T06/T07 ship reconciles the platform response against actual merge evidence: " + outcome, () => {
+    const f = delivery("success", "prod");
+    f.approve();
+    s.env.FIXTURE_MERGE_OUTCOME = outcome;
+    const result = s.run(f.shipArgs);
+    const remote = s.git(f.bare, "rev-parse", "main").trim();
+    const pr = JSON.parse(readFileSync(f.state, "utf8"));
+    expect(pr.mergeCommit.oid).toBe(remote);
+    expect(remote).not.toBe(f.base);
+    expect(mergeRequests(f.calls)).toEqual([
+      ["pr", "merge", pr.url, "--merge", "--match-head-commit", f.head],
+    ]);
+    const report = JSON.parse(result.out);
+    if (outcome === "exit-after-merge") {
+      expect(result.code, result.out + result.err).toBe(0);
+      expect(report.status).toBe("REDEEMED");
+      expect(report.receipts).toMatchObject([{ status: "confirmed" }, { status: "confirmed" }]);
+      expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
+      expect(result.out).not.toMatch(/manual merge/i);
+      return;
+    }
+    expect(result.code).not.toBe(0);
+    expect(report.reason.message).toMatch(outcome === "ci" ? /CI|checks/i : /tree or parents/i);
+    expect(report.receipts).toMatchObject([{ status: "claimed" }]);
+    expect(report.receipts).toHaveLength(1);
+    expect(existsSync(f.receipt)).toBe(false);
+    if (outcome === "tree")
+      expect(s.git(f.bare, "rev-parse", remote + "^{tree}")).toBe(
+        s.git(f.bare, "rev-parse", f.base + "^{tree}"),
+      );
+    if (outcome === "parents") {
+      const [actualBase, mergedHead] = s.git(f.bare, "show", "-s", "--format=%P", remote).trim().split(" ");
+      expect(actualBase).not.toBe(f.base);
+      expect(mergedHead).toBe(f.head);
+      expect(s.git(f.bare, "rev-parse", actualBase + "^").trim()).toBe(f.base);
+    }
+    expect(s.run(f.shipArgs).code).not.toBe(0);
+    expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(remote);
+    expect(mergeRequests(f.calls)).toHaveLength(1);
+  }, 90_000);
+}
+
+for (const scenario of ["policy-reenabled", "outside-scope", "allowed"] as const) {
+  test("T08 SQL action stays subject to policy at registration and execution: " + scenario, () => {
+    const f = preparePullRequest("full", false, "prod");
+    configureStage("success", f.head, f.base, "prod", "rollout");
+    includeHostedPr();
+    const host = "database.fixture.invalid";
+    s.privateFile(
+      ".workbench/env/environments.json",
+      JSON.stringify({
+        fixture: { engine: "postgres", host, database: "fixture", rw: { user: "fixture" } },
+      }),
+    );
+    const sql = "SELECT 1;\n";
+    const migration = s.privateFile(".workbench/runs/database/change.sql", sql);
+    const databaseLog = join(s.root, "database-fixture-effects");
+    writeFileSync(
+      join(s.bin, "psql"),
+      `#!/usr/bin/env bun
+await Bun.write(${JSON.stringify(databaseLog)}, await Bun.stdin.text());
+`,
+      { mode: 0o755 },
+    );
+    const runbook = JSON.parse(
+      f.ledger(
+        "runbook",
+        "create",
+        "--exact",
+        "--task",
+        "ship-task",
+        "--title",
+        "Fixture SQL action",
+        "--pr",
+        "app:1",
+        "--stage",
+        "rollout",
+        "--sql",
+        host + ":" + migration,
+      ),
+    );
+    const prepare = [
+      s.forge,
+      "ledger",
+      "fast-track",
+      "prepare",
+      "ship-task",
+      "--to",
+      "prod",
+      "--paths",
+      scenario === "outside-scope" ? "docs/**" : "src/**",
+      "--runbook",
+      runbook.runbook_id,
+    ];
+    const policyPath = ".workbench/ship-policy.yaml";
+    const policy = parse(s.read(policyPath));
+    expect(policy.fast_track.forbid_db_rw).toBe(true);
+    const rejected = s.run(prepare);
+    expect(rejected.code).not.toBe(0);
+    expect(rejected.out + rejected.err).toMatch(/policy forbids database writes/i);
+    expect(JSON.parse(f.ledger("fast-track", "status", "--task", "ship-task"))).toEqual([]);
+
+    policy.fast_track.forbid_db_rw = false;
+    s.privateFile(policyPath, stringify(policy));
+    const { envelope_id, approval } = JSON.parse(s.ok(prepare));
+    s.hook("UserPromptSubmit", { session_id: "operator", prompt: approval });
+    expect(JSON.parse(f.ledger("fast-track", "status", envelope_id))[0].status).toBe("ACTIVE");
+    if (scenario === "policy-reenabled") {
+      policy.fast_track.forbid_db_rw = true;
+      s.privateFile(policyPath, stringify(policy));
+    }
+    const result = s.run([s.forge, "ship", "run", "--envelope", envelope_id]);
+    const report = JSON.parse(result.out);
+    if (scenario === "allowed") {
+      expect(result.code, result.out + result.err).toBe(0);
+      expect(report.status).toBe("REDEEMED");
+      expect(report.receipts).toMatchObject([
+        { status: "confirmed" },
+        { status: "confirmed" },
+        { status: "confirmed" },
+      ]);
+      expect(readFileSync(databaseLog, "utf8")).toBe(sql);
+      expect(mergeRequests(f.calls)).toHaveLength(1);
+    } else {
+      expect(result.code).not.toBe(0);
+      expect(report.reason.message).toMatch(
+        scenario === "outside-scope" ? /outside allowed scope/i : /policy forbids database writes/i,
+      );
+      expect(report.receipts).toEqual([]);
+      expect(mergeRequests(f.calls)).toEqual([]);
+      expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+      expect(existsSync(databaseLog)).toBe(false);
+      expect(existsSync(join(s.work, "stage-effects"))).toBe(false);
     }
   }, 90_000);
 }
@@ -786,16 +1078,42 @@ test("T13 release keeps both handoff identities across stale-head rejection and 
   expect(drift.out + drift.err).toMatch(/STALE_PR|drift|changed/i);
   writeFileSync(secondState, JSON.stringify(record));
   ledger("release", "verify", batch.release_id);
-  const book = JSON.parse(ledger("release", "runbook", batch.release_id)).runbook_id;
-  s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + book });
-  for (const [num, head] of [
-    ["1", first.head],
-    ["2", sha],
-  ]) {
-    s.ok(["gh", "pr", "merge", num!, "--merge", "--match-head-commit", head!]);
-    s.git(first.repo, "fetch", first.bare, "+refs/heads/main:refs/remotes/origin/main");
+  const book = JSON.parse(ledger("release", "runbook", batch.release_id));
+  const approval = s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + book.runbook_id });
+  expect(approval.map(({ text }) => text).join("\n")).toContain("--merge --match-head-commit");
+  expect(mergeRequests(first.calls)).toEqual([]);
+  const firstPr = JSON.parse(readFileSync(first.state, "utf8"));
+  expect(book.human_merges).toEqual([
+    { pr_url: firstPr.url, base_branch: "main", expected_head_sha: first.head },
+    { pr_url: record.url, base_branch: "main", expected_head_sha: sha },
+  ]);
+  for (const [pr, branch, head] of [
+    [firstPr, "feature-fixture", first.head],
+    [record, "followup", sha],
+  ] as const) {
+    expect(JSON.parse(s.ok(["gh", "pr", "view", pr.url]))).toMatchObject({
+      url: pr.url,
+      headRefName: branch,
+      baseRefName: "main",
+      headRefOid: head,
+    });
+    expect(JSON.parse(s.ok(["gh", "pr", "checks", pr.url]))).toEqual([
+      { name: "fixture-ci", bucket: "pass" },
+    ]);
+    expect(s.git(first.bare, "rev-parse", "main").trim()).toBe(pr.baseRefOid);
+    s.ok(["gh", "pr", "merge", pr.url, "--merge", "--match-head-commit", head]);
   }
-  ledger("runbook", "complete", book);
+  expect(mergeRequests(first.calls)).toEqual([
+    ["pr", "merge", firstPr.url, "--merge", "--match-head-commit", first.head],
+    ["pr", "merge", record.url, "--merge", "--match-head-commit", sha],
+  ]);
+  const staleTarget = s.run([s.forge, "ledger", "release", "verify", batch.release_id]);
+  expect(staleTarget.code).not.toBe(0);
+  expect(staleTarget.out + staleTarget.err).toMatch(/reachability|refresh origin refs/i);
+  expect(JSON.parse(ledger("release", "status", batch.release_id)).status).toBe("APPROVED");
+  s.git(first.repo, "fetch", first.bare, "+refs/heads/main:refs/remotes/origin/main");
+  expect(JSON.parse(ledger("release", "verify", batch.release_id)).ok).toBe(true);
+  ledger("runbook", "complete", book.runbook_id);
   const result = JSON.parse(ledger("release", "complete", batch.release_id, "--summary", "accepted"));
   expect(result.task_ids.sort()).toEqual(["second", "ship-task"]);
   for (const name of result.task_ids)
@@ -911,6 +1229,7 @@ for (const invalidated of ["protection", "required-check"])
     s.git(f.bare, "update-ref", "-d", ref);
     const rejected = s.run(f.shipArgs);
     expect(rejected.code).not.toBe(0);
+    expect(JSON.parse(rejected.out).reason.message).toMatch(/manual merge or target confirmation/i);
     const resumed = s.run(f.shipArgs);
     expect(resumed.code).not.toBe(0);
     const report = JSON.parse(resumed.out);
@@ -933,6 +1252,19 @@ for (const invalidated of ["protection", "required-check"])
     expect(existsSync(f.receipt)).toBe(false);
     expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
     expect(readFileSync(f.calls, "utf8")).toBe("");
+    const lastMerge = requests.findLastIndex((args) => args[1] === "merge");
+    expect(requests.slice(lastMerge + 1).some((args) => args[1] === "view")).toBe(true);
+
+    const pass = s.privateFile("restored-host-rule", invalidated === "protection" ? "protected" : "pass");
+    s.git(f.bare, "update-ref", ref, s.git(f.bare, "hash-object", "-w", pass).trim());
+    operatorMerge(f);
+    const afterOperator = mergeRequests(f.calls);
+    expect(afterOperator).toHaveLength(2);
+    const recovered = JSON.parse(s.ok(f.shipArgs));
+    expect(recovered.status).toBe("REDEEMED");
+    expect(recovered.receipts).toMatchObject([{ status: "confirmed" }, { status: "confirmed" }]);
+    expect(mergeRequests(f.calls)).toEqual(afterOperator);
+    expect(readFileSync(f.receipt, "utf8")).toBe(f.head + "\n");
   }, 90_000);
 
 test("A head-matched platform merge records the observed PR and allows the following rollout", () => {

@@ -258,7 +258,7 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
     try {
       const observation = checkedPr(dir, row.branch, pr);
       if (observation.merged) verifiedMerges.set(row.repo, observation);
-      else if (!plan.nodeAuthorization || !preparedScope(ledger, e).anchor.node_authorization)
+      else if (plan.nodeAuthorization !== true || preparedScope(ledger, e).anchor.node_authorization !== true)
         manual.push(pr.url + " (base " + pr.baseOid + ", head " + pr.head + ")");
     } catch (err) {
       if (!(err instanceof AwaitingOperator)) throw err;
@@ -270,17 +270,16 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
     const run = "forge ship run --envelope " + e.envelope_id;
     if (candidate)
       throw new AwaitingOperator(
-        "Preview only. First run " +
-          run +
-          " to pin the open PRs. " +
-          "Wait for that run's 'Manual merge required' handoff before merging " +
+        "Preview only. Automatic merge not authorized for " +
           manual.join(", ") +
-          ".",
+          ". To use the existing manual path, first run " +
+          run +
+          " to pin the open PRs and review the handoff. For automatic merge, register a new plan and request approval.",
       );
     throw new AwaitingOperator(
-      "Manual merge required for " +
+      "Automatic merge not authorized for " +
         manual.join(", ") +
-        ": the host cannot bind the base on merge. After the operator merges, rerun " +
+        ": this plan or its preparation lacks authorization for automatic merge. Register a new plan and request approval, or have the operator handle the merge under the existing approval and rerun " +
         run +
         " to verify the remote receipts.",
     );

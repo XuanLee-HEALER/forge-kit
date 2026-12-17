@@ -119,13 +119,18 @@ export function perform(
   const state = observed(ledger, e, a, dirs);
   if (state) return state;
   if (a.kind === "pr") {
-    if (!plan.nodeAuthorization || !preparedScope(ledger, e).anchor.node_authorization)
-      throw new AwaitingOperator("Manual merge required for the pinned PR " + a.url);
+    if (plan.nodeAuthorization !== true || preparedScope(ledger, e).anchor.node_authorization !== true)
+      throw new AwaitingOperator(
+        "Automatic merge not authorized for " +
+          a.url +
+          ". Register a new plan and request approval, or use the existing manual merge and receipt verification path.",
+      );
     checkAuthorization(ledger, e.envelope_id);
     const result = runProcess(
       [process.env.FORGE_GH_BIN || "gh", "pr", "merge", a.url, "--merge", "--match-head-commit", a.head],
       { cwd: dirs.get(a.repo)!, env: checkoutEnvironment() },
     );
+    // The host may have merged even when the command fails. Only the independent readback proves it.
     const confirmed = observed(ledger, e, a, dirs);
     if (!confirmed)
       throw new AwaitingOperator(

@@ -3,6 +3,8 @@ fast_track:
   # The approved task scope and instance delivery path select the endpoint.
   max_endpoint: prod
   allow_prod: true
+  # Block production database writes (kind: sql) on the fast track.
+  # Only forbidden_paths defines restricted file paths, regardless of file extension.
   forbid_db_rw: true
   max_files_changed: 25
   max_lines_changed: 800
@@ -10,6 +12,7 @@ fast_track:
   require_independent_review: true
   require_ci_green_for_prod: true
   forbidden_paths:
+    # Instances with separate explicit approval for production migrations may adjust this glob.
     - "**/migrations/**"
     - "**/migration/**"
     - "**/auth/**"

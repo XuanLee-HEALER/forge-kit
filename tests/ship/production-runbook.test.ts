@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { releaseCLI } from "../helpers/historical-kit";
 import { record } from "../helpers/v073-evidence";
@@ -153,6 +153,56 @@ test(
         ["service", 22],
         ["sibling", 23],
       ]);
+    }),
+  timeout,
+);
+
+test(
+  "T01/T02 ordinary approval delegates the pinned merge and distinguishes a number-only PR",
+  () =>
+    withRunbook(candidate, (r) => {
+      const pr = r.makePull(31);
+      const book = r.book([pr], ...r.afterTag);
+      const platformLog = join(r.s.root, "platform-calls");
+      const mergeRequests = () =>
+        readFileSync(platformLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as string[])
+          .filter((args) => args[1] === "merge");
+      const targetBefore = r.currentMain();
+      const approval = r.approve(book.runbook_id);
+      expect(approval).toMatch(/批准状态、会话、有效期和登记动作范围/);
+      expect(approval).toMatch(/规范 PR URL、源分支、目标分支、固定 HEAD 和必需检查/);
+      expect(approval).toContain("base_oid");
+      expect(approval).toContain("gh pr merge <pr> --merge --match-head-commit <head>");
+      expect(approval).toMatch(/先核实远端.*无法确认成功再请操作者处理/);
+      expect(approval).toMatch(/实际合并结果和远端 main.*proveTagRange/);
+      expect(approval).not.toContain("手动合并");
+      expect(mergeRequests()).toEqual([]);
+      expect(r.currentMain()).toBe(targetBefore);
+      expect(r.beforeRemote()).toBe("");
+
+      const view = r.pull(pr.number);
+      const args = ["gh", "pr", "merge", view.url, "--merge", "--match-head-commit", pr.head];
+      r.execute(args.join(" "));
+      expect(mergeRequests()).toEqual([args.slice(1)]);
+      const merged = r.currentMain();
+      expect(r.pull(pr.number).mergeCommit?.oid).toBe(merged);
+      const repo = r.service.repo;
+      repo.git("fetch", "origin", "main");
+      expect(repo.git("merge-base", pr.head, "origin/main")).toBe(pr.head);
+      r.tag(merged);
+      r.execute(r.tagCommand());
+      expect(r.beforeRemote()).toBe(merged);
+
+      const numberOnly = success(r.create("--pr", `service:${pr.number}`));
+      const numberOnlyApproval = r.approve(numberOnly.runbook_id);
+      expect(numberOnlyApproval).toContain("没有绑定提交 SHA");
+      expect(numberOnlyApproval).not.toContain("--match-head-commit");
+      expect(mergeRequests()).toEqual([args.slice(1)]);
+      expect(r.currentMain()).toBe(merged);
+      expect(r.beforeRemote()).toBe(merged);
     }),
   timeout,
 );

@@ -523,7 +523,7 @@ test("automatic batches and session hints select only unreserved handoffs", () =
   expect(cmd("release", "create", "--from-handoffs", "--title", "requeued").items[0].task_id).toBe(a.task);
 }, 30000);
 
-test("release provides a human merge handoff for the pinned feature worktree origin", () => {
+test("release authorizes the main session to merge through the pinned feature worktree origin", () => {
   const f = feature("api", 1);
   git(f.dir, "config", "extensions.worktreeConfig", "true");
   git(f.dir, "config", "--unset-all", "remote.origin.url");
@@ -539,14 +539,17 @@ test("release provides a human merge handoff for the pinned feature worktree ori
   const book = cmd("release", "runbook", id);
   const approval = approve(book.runbook_id);
   expect(approval).toContain(book.runbook_id);
-  expect(approval).toContain("手动合并");
   expect(approval).toContain("forge ledger release verify " + id);
   expect(approval).not.toContain("自动推进执行");
   expect(book.merge_commands).toBeUndefined();
   expect(book.human_merges).toEqual([{ pr_url: f.url, base_branch: "main", expected_head_sha: f.head }]);
   expect(book.merge_instructions).toContain("托管平台");
   for (const message of [approval, book.merge_instructions]) {
-    expect(message).toContain("HEAD 在目标分支上保持可达");
+    expect(message).toContain("gh pr merge <pr> --merge --match-head-commit <head>");
+    expect(message).toMatch(/固定 HEAD.*必需检查.*base/);
+    expect(message).toMatch(/先核实远端.*无法确认成功再请操作者处理/);
+    expect(message).not.toContain("手动合并");
+    expect(message).toMatch(/HEAD.*可达/);
     expect(message).toContain("刷新各仓固定目标分支的 origin 跟踪引用");
   }
   remote(f.n, { headRefOid: "a".repeat(40) });

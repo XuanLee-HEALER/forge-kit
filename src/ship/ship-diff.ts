@@ -37,8 +37,6 @@ export function diffScope(
         throw new Error("Forbidden path: " + path);
       if (!allowed || !paths.some((g) => matchesGlob(path, g, true)))
         throw new Error("Change outside allowed scope: " + row.repo + "/" + path);
-      if (policy.forbid_db_rw && /\.sql$/i.test(path))
-        throw new Error("Fast-track cannot authorize SQL migrations: " + path);
       files.add(JSON.stringify([row.repo, path]));
     }
   }
