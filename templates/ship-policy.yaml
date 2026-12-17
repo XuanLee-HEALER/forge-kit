@@ -3,7 +3,8 @@ fast_track:
   # The approved task scope and instance delivery path select the endpoint.
   max_endpoint: prod
   allow_prod: true
-  # Block production database writes (kind: sql) on the fast track.
+  # Treat every kind: sql action as a production database write and block it
+  # when enabled, even if the script contains only SELECT statements.
   # Only forbidden_paths defines restricted file paths, regardless of file extension.
   forbid_db_rw: true
   max_files_changed: 25
