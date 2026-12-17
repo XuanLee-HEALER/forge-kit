@@ -41,6 +41,20 @@ export function withLifecycle(
   }
 }
 
+/** Keep the disposable installation alive through asynchronous public reads. */
+export async function withAsyncLifecycle(
+  candidate: string,
+  run: (f: ReturnType<typeof lifecycle>) => Promise<void>,
+) {
+  const s = sandbox();
+  try {
+    await run(lifecycle(s, candidate));
+  } finally {
+    s.cleanup();
+    expect(existsSync(s.root)).toBe(false);
+  }
+}
+
 function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyCommand?: string[]) {
   s.ok([candidate, "init", s.work]);
   s.ok([candidate, "sync", s.work]);

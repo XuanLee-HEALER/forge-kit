@@ -5,6 +5,8 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 # 交付与归档
 
+请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。发起基线豁免审批前，确认所有改动已提交，工作树干净。
+
 **输入**为任务、冻结规格、各挂载仓与分支、待交付 SHA、实际验证和审查证据、实例终点及授权。用 `forge instance list --json` 确定阶段，用 `forge ledger status` 核对任务；缺省交付终点为 PR 合入 main。
 
 多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令、主会话审批和绑定执行由主控负责。

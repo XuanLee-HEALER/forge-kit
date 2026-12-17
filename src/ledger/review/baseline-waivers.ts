@@ -192,13 +192,26 @@ export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, sessio
         );
     } else {
       const environment = waiver.environment;
-      if (
-        (environment !== "isolated" && environment !== selection.environment) ||
-        !selection.stages.includes(waiver.stage_id) ||
-        verificationPolicy(ledger.workbenchRoot, snap.repo, snap.head, config, environment, snap.dir) !==
-          waiver.policy_sha256
-      )
-        throw new Error("Baseline waiver verification policy changed");
+      if (environment !== "isolated" && environment !== selection.environment)
+        throw new Error(
+          `Baseline waiver environment mismatch: recorded=${environment} current=${selection.environment}`,
+        );
+      if (!selection.stages.includes(waiver.stage_id))
+        throw new Error(
+          `Baseline waiver stage no longer configured: stage_id=${waiver.stage_id} repo=${snap.repo}`,
+        );
+      const current = verificationPolicy(
+        ledger.workbenchRoot,
+        snap.repo,
+        snap.head,
+        config,
+        environment,
+        snap.dir,
+      );
+      if (current !== waiver.policy_sha256)
+        throw new Error(
+          `Baseline waiver verification policy changed: recorded=${waiver.policy_sha256} current=${current}`,
+        );
     }
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id,

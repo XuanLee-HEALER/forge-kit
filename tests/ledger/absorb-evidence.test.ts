@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AbsorbFixture,
@@ -80,6 +80,8 @@ for (const mode of ["--ff-only", "--no-ff"])
         f.verify("child", a);
         const source = verifyEvent(f, child, a);
         expect(source.sha).toBe(c1);
+        const sourcePolicy = JSON.parse(source.payload_json).meta.policy_sha256;
+        expect(sourcePolicy).toMatch(/^[a-f0-9]{64}$/);
         expect(JSON.parse(source.payload_json)).toMatchObject({
           kind: "verify",
           status: "pass",
@@ -108,6 +110,11 @@ for (const mode of ["--ff-only", "--no-ff"])
           expect(a.git("show", "-s", "--format=%P", p1)).toBe(`${firstParent} ${c1}`);
         }
         expect(a.git("diff", "--name-only", p0, p1)).toBe("child.txt");
+        // The parent-side policy reader runs in a new process with a different bun candidate.
+        const daemonTools = join(f.s.root, "daemon-tools");
+        mkdirSync(daemonTools);
+        symlinkSync(process.execPath, join(daemonTools, "bun"));
+        f.s.env.PATH = [daemonTools, f.s.env.PATH].join(":");
         const receipt = f.absorb();
         expect(receipt).toMatchObject({
           child_id: child,
@@ -153,6 +160,10 @@ for (const mode of ["--ff-only", "--no-ff"])
         const after = f.status();
         expect(after.spec.freeze_seq).toBe(before.spec.freeze_seq);
         expect(after.spec.evidence_floor_seq).toEqual(before.spec.evidence_floor_seq);
+        const absorbed = after.events.at(-1)!;
+        expect(JSON.parse(absorbed.payload_json).results).toMatchObject([
+          { repo: a.name, verification: { inherited: true, policy_sha256: sourcePolicy } },
+        ]);
         expect(after.events.slice(before.events.length).map((event) => event.event_type)).toEqual([
           "CHILD_ABSORBED",
         ]);

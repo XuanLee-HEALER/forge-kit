@@ -48,7 +48,7 @@ test("isolated preparation binds the PATH fallback executable used by the clean 
     expect(f.receipts()).toEqual(first);
 
     launcher(f.s.bin, "fallback-v2");
-    expect(hints(f)).toEqual([expect.objectContaining({ repo: "service", prepare_actions: ["prepare"] })]);
+    expect(hints(f)).toEqual([]);
     expect(f.steps()).toEqual(firstSteps);
     expect(f.receipts()).toEqual(first);
     expect(verifyPass(f.verify()).reused).not.toBe(true);
@@ -66,7 +66,7 @@ test("isolated preparation binds the PATH fallback executable used by the clean 
       sha: head,
       meta: { environment: "isolated", freeze_seq: freeze },
     });
-    expect(updated[1].meta.policy_sha256).not.toBe(first[0].meta.policy_sha256);
+    expect(updated[1].meta.policy_sha256).toBe(first[0].meta.policy_sha256);
     expect(updated[1].meta.reuse_key).not.toBe(first[0].meta.reuse_key);
     expect(hints(f)).toEqual([]);
     expect(verifyPass(f.verify())).toMatchObject({ reused: true, head });
@@ -113,3 +113,42 @@ test.each([
   },
   20_000,
 );
+
+test("T06 relative PATH order selects distinct pinned tools at the action cwd on one SHA", () => {
+  const f = prepareFixture({ "app/marker": "action cwd" });
+  try {
+    launcher(join(f.dir, "app/first"), "first");
+    launcher(join(f.dir, "app/second"), "second");
+    const paths = ["app/first/prepare-path-tool", "app/second/prepare-path-tool"];
+    const head = f.commit(f.dir, "track both selectable tools", ...paths);
+    const prepare = f.probe("prepare", "", "env.PREPARE_TOOL");
+    prepare.cwd = "service/app";
+    prepare.argv.unshift("prepare-path-tool");
+    f.configure(
+      { prepare, check: f.probe("check", "", "null", "verify") },
+      {
+        environment: "isolated",
+        prepare: ["prepare"],
+      },
+    );
+    f.open();
+    const operatorPath = f.s.env.PATH;
+    f.s.env.PATH = ["first", "second", operatorPath].join(delimiter);
+    verifyPass(f.verify());
+    f.s.env.PATH = ["second", "first", operatorPath].join(delimiter);
+    expect(verifyPass(f.verify()).reused).not.toBe(true);
+    const [original, changed] = f.receipts();
+    expect(changed.meta.policy_sha256).toBe(original.meta.policy_sha256);
+    expect(changed.meta.reuse_key).not.toBe(original.meta.reuse_key);
+    const steps = f.steps().filter(({ id }) => id === "prepare");
+    expect(steps.map(({ value }) => value)).toEqual(["first", "second"]);
+    for (const step of steps) {
+      expect(step).toMatchObject({ head, cwd: join(step.checkout, "app") });
+      expect(step.checkout).not.toBe(f.dir);
+    }
+    expect(hints(f)).toEqual([]);
+    f.expectCleaned();
+  } finally {
+    f.s.cleanup();
+  }
+}, 20_000);

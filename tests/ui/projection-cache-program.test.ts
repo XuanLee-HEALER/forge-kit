@@ -72,20 +72,30 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
         );
       }
 
+      const initial = await sample<TaskDetail>(f, server, cacheDetail(), probe);
+      expect(initial.body.stages.find(({ id }) => id === "verify")?.state).toBe("pass");
+
       truncateSync(program, bytes - 1);
       const changed = await sample<TaskDetail>(f, server, cacheDetail(), probe);
       const control = await sample<TaskDetail>(f, f.start(), cacheDetail(), probe);
-      expect(changed.git.length).toBeGreaterThan(0);
+      expect(changed.git).toHaveLength(0);
       expect(changed.body).toEqual(control.body);
-      expect(changed.body.stages.find(({ id }) => id === "verify")?.state).toBe("insufficient");
-      expect((await sample(f, server, cacheDetail(), probe)).git).toHaveLength(0);
+      expect(changed.body).toEqual(initial.body);
 
       copyFileSync(process.execPath, program);
       const restored = await sample<TaskDetail>(f, server, cacheDetail(), probe);
-      expect(restored.git.length).toBeGreaterThan(0);
-      expect(restored.body.stages.find(({ id }) => id === "verify")?.state).toBe("pass");
+      expect(restored.git).toHaveLength(0);
+      expect(restored.body).toEqual(initial.body);
+
+      config.setIn(["extensions", "stages", "check", "options"], ["changed-stage-option"]);
+      writeFixtureFile(configPath, config.toString());
+      const revised = await sample<TaskDetail>(f, server, cacheDetail(), probe);
+      const revisedControl = await sample<TaskDetail>(f, f.start(), cacheDetail(), probe);
+      expect(revised.git.length).toBeGreaterThan(0);
+      expect(revised.body).toEqual(revisedControl.body);
+      expect(revised.body.stages.find(({ id }) => id === "verify")?.state).toBe("insufficient");
       const hot = await sample(f, server, cacheDetail(), probe);
-      expect(hot.body).toEqual(restored.body);
+      expect(hot.body).toEqual(revised.body);
       expect(hot.git).toHaveLength(0);
     } finally {
       probe.restore();

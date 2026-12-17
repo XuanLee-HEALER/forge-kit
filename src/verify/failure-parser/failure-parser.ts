@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
+import type { VerificationLaunch } from "../execution/verification-launch";
 import { failureParserSource } from "../execution/embedded-scripts";
 import { extractFailureFingerprint, maxFingerprintBytes } from "./verification-fingerprint";
 
@@ -8,6 +9,8 @@ export const failureParserTimeoutMs = 5_000;
 export interface FailureParser {
   argv: string[];
   cwd: string;
+  launch?: VerificationLaunch;
+  resolverPath?: string;
 }
 
 export function fingerprintVerificationFailure(

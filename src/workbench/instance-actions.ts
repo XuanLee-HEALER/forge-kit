@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { accessSync, realpathSync, statSync, resolveProgram } from "../shared/read-observer";
-import { basename, isAbsolute, normalize } from "node:path";
-import { decodeRuntime, RuntimeConfigError } from "../rt/config";
+import { basename, delimiter, isAbsolute, join, normalize, relative } from "node:path";
+import { checkRuntimeRecursion, decodeRuntime, RuntimeConfigError, type RuntimeBinding } from "../rt/config";
 import {
   failureParserCommandIssue,
   failureParserProgram,
@@ -10,7 +10,7 @@ import {
 import { localPath, relativePath } from "../shared/local-files";
 import { known, readInstanceConfig, record, str, strings, type Effective } from "./instance-config";
 import { isProjectVerification, projectDirectory } from "./instance-verification";
-import { preparePathWithRelativeEntries } from "./isolated-prepare-program";
+import { isPathWithin } from "../shared/fs-safe";
 
 export interface Action {
   argv: string[];
@@ -34,7 +34,62 @@ export const deliveryPurposes = new Set([
   "prod-write",
 ]);
 
-/** Validate declared inputs and executable paths. Project-relative paths may exist only in the selected revision. */
+/** A projected action's declared relative paths may exist only at the selected commit. */
+function projectAction(action: Pick<Action, "cwd" | "purpose">, repos: string[]) {
+  return (
+    isProjectVerification(action, repos) ||
+    (action.purpose === "parse" && projectDirectory(action.cwd, repos) !== undefined)
+  );
+}
+
+/** Preserve the existing executable diagnostic for a missing or non-executable file. */
+function requireProgram(program: string, executable: string | null, path: string) {
+  const mode = executable && statSync(executable, { throwIfNoEntry: false });
+  if (!mode || !mode.isFile() || !(mode.mode & 0o111))
+    throw new Error(`${path}.argv[0] is not executable: ${program}; install the program or correct its path`);
+}
+
+/** Check installed tools separately from declaration decoding and defer projected files to verify. */
+export function diagnoseActionProgram(root: string, repos: string[], action: Action, path: string) {
+  const { purpose, argv, cwd } = action;
+  const parser = purpose === "parse";
+  const project = projectAction(action, repos);
+  if (project && !isAbsolute(argv[0]) && argv[0].includes("/")) return;
+  // A prepare command may be found only in the candidate checkout through a relative PATH entry.
+  if (
+    project &&
+    purpose === "prepare" &&
+    !argv[0].includes("/") &&
+    (process.env.PATH ?? "").split(delimiter).some((entry) => entry && !isAbsolute(entry))
+  )
+    return;
+  const dir = project ? root : localPath(root, cwd);
+  const executable = parser
+    ? failureParserProgram(argv[0], dir)
+    : resolveProgram(argv[0], { cwd: dir, PATH: process.env.PATH });
+  requireProgram(argv[0], executable, path);
+  if (parser && executable) {
+    const target = realpathSync(executable);
+    checkParserScript(dir, project, failureParserScript(argv, target), path);
+    const issue = failureParserCommandIssue(argv, action.inputs, project ? undefined : dir, target);
+    if (issue) throw new Error(path + ".argv " + issue + "; see forge instance contract failure_parser");
+  }
+}
+
+/** Check a parser's statically identified relative script where it belongs. */
+function checkParserScript(dir: string, project: boolean, script: string | undefined, path: string) {
+  if (!script || isAbsolute(script)) return;
+  if (project) {
+    relativePath(script);
+    return;
+  }
+  const file = localPath(dir, script);
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile())
+    throw new Error(`${path}.argv interpreter script is missing: ${script}`);
+  accessSync(file, constants.R_OK);
+}
+
+/** Decode action declarations without probing external tools or consulting caller PATH. */
 export function decodeAction(root: string, repos: string[], value: unknown, path: string): Action {
   const a = record(value, path);
   known(a, ["argv", "cwd", "purpose", "inputs"], path);
@@ -42,44 +97,21 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
   const cwd = str(a.cwd === undefined ? "." : a.cwd, path + ".cwd");
   const purpose = str(a.purpose, path + ".purpose");
   const parser = purpose === "parse";
-  const project =
-    isProjectVerification({ purpose, cwd }, repos) || (parser && projectDirectory(cwd, repos) !== undefined);
+  const action: Action = { argv, cwd, purpose };
+  const project = projectAction(action, repos);
   const dir = project ? root : localPath(root, cwd);
   if (!project && !statSync(dir, { throwIfNoEntry: false })?.isDirectory())
     throw new Error(`${path}.cwd directory missing: ${cwd}`);
-  let executable: string | null = null;
-  const candidateProgram =
-    project &&
-    !isAbsolute(argv[0]) &&
-    (argv[0].includes("/") || (purpose === "prepare" && preparePathWithRelativeEntries()));
-  if (candidateProgram) {
-    relativePath(argv[0]);
-  } else {
-    executable = parser
-      ? failureParserProgram(argv[0], dir)
-      : resolveProgram(argv[0], { cwd: dir, PATH: process.env.PATH });
-    const mode = executable && statSync(executable, { throwIfNoEntry: false });
-    if (!mode || !mode.isFile() || !(mode.mode & 0o111))
-      throw new Error(
-        `${path}.argv[0] is not executable: ${argv[0]}; install the program or correct its path`,
-      );
+  const program = argv[0];
+  if (!isAbsolute(program) && program.includes("/")) {
+    if (project) relativePath(program);
+    else requireProgram(program, localPath(dir, program), path);
+  } else if (isAbsolute(program) && isPathWithin(join(root, ".workbench"), program)) {
+    requireProgram(program, localPath(root, relative(root, program)), path);
   }
   if (basename(argv[0]) === "forge" && ["instance", "verify", "ship"].includes(argv[1]))
     throw new Error(`${path}.argv recursively invokes a workflow; configure the underlying program`);
-  const parserProgram = parser && executable ? realpathSync(executable) : undefined;
-  if (parser) {
-    const script = failureParserScript(argv, parserProgram);
-    if (script && !isAbsolute(script)) {
-      if (project) relativePath(script);
-      else {
-        const file = localPath(dir, script);
-        if (!statSync(file, { throwIfNoEntry: false })?.isFile())
-          throw new Error(`${path}.argv interpreter script is missing: ${script}`);
-        accessSync(file, constants.R_OK);
-      }
-    }
-  }
-  const action: Action = { argv, cwd, purpose };
+  if (parser) checkParserScript(dir, project, failureParserScript(argv), path);
   if (a.inputs !== undefined) {
     if (!Array.isArray(a.inputs)) throw new Error(path + ".inputs must be a list of relative files");
     action.inputs = a.inputs.map((value, index) => {
@@ -100,7 +132,7 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
       throw new Error(path + ".inputs repeats a file");
   }
   if (parser) {
-    const issue = failureParserCommandIssue(argv, action.inputs, project ? undefined : dir, parserProgram);
+    const issue = failureParserCommandIssue(argv, action.inputs);
     if (issue) throw new Error(path + ".argv " + issue + "; see forge instance contract failure_parser");
   }
   return action;
@@ -137,11 +169,36 @@ export function resolveRuntimeBindings(
   });
 }
 
+/** Retain the runtime binding's configuration diagnostic while probing the installed command. */
+export function diagnoseRuntimeAction(
+  root: string,
+  repos: string[],
+  primitive: string,
+  binding: RuntimeBinding,
+  action: Action,
+) {
+  const field = `extensions.runtime.${primitive}.action`;
+  try {
+    diagnoseActionProgram(root, repos, action, field);
+  } catch {
+    throw new RuntimeConfigError(
+      `${field} references an invalid extensions.actions entry. Check argv, cwd, purpose, and inputs`,
+    );
+  }
+  checkRuntimeRecursion(binding, field, true);
+}
+
 /** Resolve runtime settings without requiring unrelated extension settings or kit assets. */
-export function resolveRuntimeInstance(root: string) {
+export function resolveRuntimeInstance(root: string, diagnose = false) {
   try {
     const { repos, ext } = readInstanceConfig(root);
-    return { repos, runtime: resolveRuntimeBindings(root, repos, ext) };
+    const actions = new Map<string, Action>();
+    const runtime = resolveRuntimeBindings(root, repos, ext, actions);
+    if (diagnose) {
+      for (const [primitive, binding] of runtime)
+        diagnoseRuntimeAction(root, repos, primitive, binding, actions.get(binding.action)!);
+    }
+    return { repos, runtime };
   } catch (error) {
     if (error instanceof RuntimeConfigError) throw error;
     throw new RuntimeConfigError(

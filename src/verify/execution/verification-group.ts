@@ -3,8 +3,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, lstatSync, openSync, statSync } from "node:fs";
 
+import { verificationExecutable, type VerificationLaunch } from "./verification-launch";
+
 type Member = { pid: number; parent: number; group: number; uid: number; identity: string };
-type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv; inputPath?: string };
+type Job = {
+  argv: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  inputPath?: string;
+  launch?: VerificationLaunch;
+};
 type Input = { path: string; dev: number; ino: number };
 let drained = false;
 let cancelling = false;
@@ -154,11 +162,21 @@ process.on("message", (message: Job | { cancel: true }) => {
       const { dev, ino } = fstatSync(stdin);
       input = { path: message.inputPath, dev, ino };
     }
-    command = spawn(message.argv[0], message.argv.slice(1), {
-      cwd: message.cwd,
+    const { launch, argv, cwd, env } = message;
+    const executable = launch ? verificationExecutable(launch, cwd, env) : argv[0];
+    command = spawn(executable, argv.slice(1), {
+      ...(launch && { argv0: argv[0] }),
+      cwd: launch?.cwd ?? cwd,
       env: message.env,
       stdio: [stdin, "pipe", "pipe"],
     });
+  } catch (error) {
+    if (!message.launch) throw error;
+    if (process.connected) process.send?.({ reason: (error as Error).message });
+    drained = true;
+    process.exitCode = 1;
+    if (process.connected) process.disconnect?.();
+    return;
   } finally {
     if (typeof stdin === "number") closeSync(stdin);
   }

@@ -44,10 +44,6 @@ else if(group==="pr" && cmd==="view"){
 } else process.exit(1);`,
       { mode: 0o755 },
     );
-    const tsc = require.resolve("typescript/bin/tsc");
-    writeFileSync(join(bin, "tsc"), "#!/usr/bin/env bun\nimport " + JSON.stringify(tsc) + ";\n", {
-      mode: 0o755,
-    });
     ledger = new Ledger(root);
   });
   afterEach(() => {
@@ -160,7 +156,15 @@ export function verifyFeature(f: Feature, { review = true }: { review?: boolean 
     ...extensions.actions,
     fixtureTypes: {
       purpose: "verify",
-      argv: ["tsc", "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "value.js"],
+      argv: [
+        process.execPath,
+        require.resolve("typescript/bin/tsc"),
+        "--noEmit",
+        "--allowJs",
+        "--checkJs",
+        "--skipLibCheck",
+        "value.js",
+      ],
     },
     fixtureSuite: { purpose: "verify", argv: [process.execPath, "test", "./example.test.ts"] },
   };

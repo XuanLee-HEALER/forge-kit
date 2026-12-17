@@ -136,6 +136,7 @@ flowchart TD
 
 豁免在账本中经历 `PENDING`、`APPROVED` 或 `REVOKED`，审批会重新核对申请绑定的条件。
 主会话里由操作者单行发送 `批准 <id>` 或 `approve <id>`。申请和批准均保留事件，撤销使用 `forge ledger waiver revoke <id>`。
+禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。待审单号出现在多行消息或问答包装中时，Hook 会提示正确格式，单据保持待审。
 可以用 `forge ledger waiver list --task "$TASK"` 查状态，再用 readiness 确认当前候选是否实际使用了豁免。
 
 ### `rw-` 接受当前评审风险
@@ -150,6 +151,11 @@ flowchart TD
 若决定改变冻结承诺，走正式 amend 流程。
 
 ### `bw-` 处置验证阶段或配置要求的证据
+
+发起基线豁免审批前，确认所有改动已提交，工作树干净。
+审批拒绝时，先比较单据环境与当前配置。显式 isolated 验证仍可覆盖 worktree 配置。
+阶段已移除时，诊断指出 repo 和 stage_id。策略变化时，对照完整的 `recorded` 与 `current` 摘要。
+仅宿主机 PATH 或外部工具变化不影响策略。旧版摘要失配时，重新验证并按需申请新单，保留历史记录。
 
 阶段豁免使用 `--stage <stage>` 与 `--sha <head>` 申请。创建需要当前冻结 HEAD 的完整验证确实执行了该配置阶段并失败，
 且验证策略与环境可核对。可以附 `--baseline-log <path>` 留存日志摘要。配置了 `failure_parser` 时，

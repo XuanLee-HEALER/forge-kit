@@ -17,6 +17,7 @@ import { VerificationRun, type VerificationKind } from "./execution/verification
 import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
 import { enterVerificationScope } from "./isolation/verification-scope";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
+import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { executeVerificationStages } from "./execution/verification-stages";
 
 export interface VerifyOptions {
@@ -100,7 +101,19 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       kind ? undefined : config,
       stages,
     );
-    if (run.policyDigest && config && selection) {
+    Object.assign(checkout.baseEnv, run.fixtures?.env);
+    const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
+    if (!kind && config)
+      run.execution = verificationCommandPlan(
+        run,
+        config,
+        checkout,
+        actualEnvironment,
+        prepare,
+        stages,
+        offline,
+      );
+    if (run.policyDigest && config && selection && run.execution?.keys) {
       const reused = reuseVerification(
         run,
         config,
@@ -114,12 +127,10 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       if (reused) return reused;
     }
 
-    const { dir, baseEnv, checkGit, worktreeGitlinks } = checkout;
-    Object.assign(baseEnv, run.fixtures?.env);
+    const { dir, checkGit, worktreeGitlinks } = checkout;
     run.phase = "checkout preflight";
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
-    const prepare = selection?.prepare ?? [];
     if (actualEnvironment === "isolated" && config && prepare.length)
       executeVerificationPreparation(run, config, prepare, checkout, checkoutGitlinks, timeoutMs, offline);
     executeVerificationStages(run, config, stages, checkout, actualEnvironment, timeoutMs);

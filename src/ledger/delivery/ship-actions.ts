@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { prospectiveMergeTree } from "../../ship/ship-diff";
 import { loadDbEnvironments, loadWorkbenchConfig } from "../../workbench/config";
 import { localPath, resolveInstance } from "../../workbench/instance";
+import { diagnoseActionProgram } from "../../workbench/instance-actions";
 import { isOid, runGit } from "../../git/git";
 import { interpreterScript } from "../../shared/action-program";
 import { sha256File } from "../../shared/path";
@@ -134,6 +135,9 @@ export function stagePin(root: string, id: string, legacy = false): Extract<Ship
         id +
         ".observe",
     );
+  for (const { value, source, id } of [action, observer]) {
+    diagnoseActionProgram(root, cfg.repos, value, `${source} extensions.actions.${id}`);
+  }
   function command(cwdName: string, args: string[], inputs: string[] = []): PinnedCommand {
     const cwd = localPath(root, cwdName);
     const executable = args[0].includes("/") ? resolve(cwd, args[0]) : Bun.which(args[0]);

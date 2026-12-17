@@ -8,6 +8,7 @@ export function verificationReuseKey(
   offline: boolean,
   fixtures: Record<string, string>,
   worktree?: { checkout: string; gitlinks: CheckoutGitlink[] },
+  witnesses?: unknown[],
 ) {
   const commands = [process.execPath, "git"];
   const tools = commands.map((command) => {
@@ -17,7 +18,8 @@ export function verificationReuseKey(
   });
   return sha256Hex(
     JSON.stringify([
-      1,
+      2,
+      witnesses,
       Bun.version,
       process.platform,
       process.arch,

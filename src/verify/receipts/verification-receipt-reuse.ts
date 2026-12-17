@@ -116,7 +116,13 @@ export function reuseVerification(
     return policies.get(candidate);
   };
   const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
-  const candidateKey = verificationReuseKey(policyDigest, offline, fixtures?.digests ?? {}, worktree);
+  const candidateKey = verificationReuseKey(
+    policyDigest,
+    offline,
+    fixtures?.digests ?? {},
+    worktree,
+    run.execution!.keys,
+  );
   run.reuseKey = candidateKey;
   const receipt = ledger.db
     .transaction(() => {
@@ -134,6 +140,7 @@ export function reuseVerification(
       recheckExecution(ledger, snap);
       run.recheckPolicy();
       if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
+      run.execution?.recheck();
       return candidate;
     })
     .deferred();

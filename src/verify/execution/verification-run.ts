@@ -12,6 +12,8 @@ import { VerificationLog, verificationLogDirectory } from "./verification-log";
 import { fullVerificationStatus, type VerificationStageResult } from "../receipts/verification-receipt";
 import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
 
+import type { verificationCommandPlan } from "./verification-command-plan";
+
 export type VerificationKind = "lint" | "test" | "build" | "hurl";
 
 export type StageResult = ReturnType<VerificationLog["finish"]> &
@@ -32,6 +34,7 @@ export class VerificationRun {
   fixtures?: ReturnType<typeof copyVerificationFixtures>;
   policyDigest?: string;
   reuseKey?: string;
+  execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
   temporary?: string;
   schedule?: VerificationSchedule;
@@ -219,7 +222,6 @@ export class VerificationRun {
     this.saveReceipt(() => {
       recheckExecution(ledger, snap);
       this.recheckPolicy();
-      this.canRecordAborted = false;
       if (!kind) {
         const waivers = results.some((result) => result.waiver_id)
           ? listWaivers(ledger, { task: snap.task_id })
@@ -244,8 +246,11 @@ export class VerificationRun {
               return true;
             },
           ) === "pass";
+        if (ok) this.execution?.recheck();
+        this.canRecordAborted = false;
         this.recordRun(ok);
       } else {
+        this.canRecordAborted = false;
         const [{ kind: _kind, ...meta }] = results;
         ledger.recordEvidence({
           task_id: snap.task_id,

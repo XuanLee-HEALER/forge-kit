@@ -227,6 +227,46 @@ test("scope-bound runbook activation requires the exact root prompt", () => {
   expect(human("快轨撤销 " + id)).toContain("REVOKED");
 }, 30_000);
 
+test("T09 installed prompt hook leaves Unicode-wrapped fast-track directives inert", () => {
+  const { f, prep } = exactFixture();
+  const { envelope_id: id } = prep();
+  function submit(prompt: string) {
+    const result = Bun.spawnSync([join(root, ".workbench/bin/forge"), "ledger-hook"], {
+      cwd: root,
+      env: { ...process.env, FORGE_WORKBENCH_ROOT: root },
+      stdin: Buffer.from(
+        JSON.stringify({
+          hook_event_name: "UserPromptSubmit",
+          cwd: root,
+          session_id: "test-session",
+          prompt,
+        }),
+      ),
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString();
+  }
+  const events = () => ledger.db.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq").all(f.task);
+  const pending = events();
+  const malformed = submit("快轨批准 " + id + "\u2028");
+  expect(malformed).toMatch(/聊天框.*单独发送.*一行/);
+  expect(malformed).toContain("快轨批准 " + id);
+  expect(envelope(ledger, id)?.status).toBe("PENDING");
+  expect(events()).toEqual(pending);
+
+  expect(submit("fast-track approve " + id)).toContain(id + " ACTIVE");
+  expect(envelope(ledger, id)?.status).toBe("ACTIVE");
+  const active = events();
+  expect(active.slice(pending.length)).toMatchObject([{ event_type: "FAST_TRACK_APPROVED" }]);
+  const revoked = submit("\u2029快轨撤销 " + id);
+  expect(revoked).not.toContain("聊天框");
+  expect(envelope(ledger, id)?.status).toBe("ACTIVE");
+  expect(events()).toEqual(active);
+  expect(submit("快轨撤销 " + id)).toContain(id + " REVOKED");
+  expect(envelope(ledger, id)?.status).toBe("REVOKED");
+  expect(events().slice(active.length)).toMatchObject([{ event_type: "FAST_TRACK_REVOKED" }]);
+}, 30_000);
+
 for (const [path, content, why] of [
   ["other/file", "doc", "scope"],
   ["src/auth/session", "code", "Forbidden"],

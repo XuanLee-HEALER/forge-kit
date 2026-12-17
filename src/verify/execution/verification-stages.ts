@@ -6,7 +6,6 @@ import {
   type VerificationEnvironment,
   type resolveInstance,
 } from "../../workbench/instance";
-import { lockedFailureParser } from "../../workbench/workflow-config";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { StageResult, VerificationRun } from "./verification-run";
 import { executableFor } from "./verification-runner";
@@ -20,7 +19,7 @@ export function executeVerificationStages(
   environment: VerificationEnvironment,
   timeoutMs: number,
 ) {
-  const { kind, argv, root, results, ledger, snap, schedule, policyDigest } = run;
+  const { kind, argv, root, results, ledger, snap, schedule, policyDigest, execution } = run;
   if (kind) {
     run.phase = kind;
     const executable = executableFor(argv, dir, root, baseEnv);
@@ -52,6 +51,7 @@ export function executeVerificationStages(
         environment,
         env: baseEnv,
         log: run.log(run.phase),
+        launch: execution!.stages.get(id)!.launch,
         onResult: (result) => {
           termination = result.termination;
         },
@@ -67,20 +67,7 @@ export function executeVerificationStages(
         termination,
         ...run.finishLog(run.phase, code !== 0, false, {
           checkout: dir,
-          bindParser: () =>
-            stage.value.failure_parser
-              ? lockedFailureParser(
-                  root,
-                  snap.repo,
-                  snap.head,
-                  config,
-                  environment,
-                  id,
-                  snap.dir,
-                  dir,
-                  policyDigest!,
-                )
-              : undefined,
+          bindParser: () => execution!.parser(id),
         }),
       };
       const waiver =

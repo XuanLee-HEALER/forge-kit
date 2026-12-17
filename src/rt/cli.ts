@@ -233,7 +233,7 @@ export async function runRuntimeCli(primitive: RuntimeCommand, values: RuntimeCl
     } catch {
       throw new RuntimeConfigError("An interrupted workbench migration requires forge sync.");
     }
-    const instance = resolveRuntimeInstance(root);
+    const instance = resolveRuntimeInstance(root, primitive !== "list");
     if (primitive === "list") {
       result.data = safeRuntimeValue(runtimeList(instance.runtime));
       result.warnings = runtimeWarnings(instance.runtime);

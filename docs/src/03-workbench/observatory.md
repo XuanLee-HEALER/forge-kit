@@ -117,6 +117,9 @@ Observatory 严格区分「活跃任务的实时资格」和「已关闭任务�
 | `none` | 当前资格未全部满足，且缺少可展示的历史通过（仍可能有失败记录） |
 | `passed` / `archived` | 已关闭任务的终态：分别对应关账快照已通过，以及无快照的历史归档中性态 |
 
+投影以验证声明、提交树和实例输入核对策略。LaunchAgent 的 PATH 排序和宿主机外部程序更新不改变验证资格。
+只有执行 `forge verify` 时，才按本次工具见证判断能否复用完整回执。
+
 例如活跃任务在 H1 验证通过后本地分支前进到 H2，H1 仍保留在历史通过记录中，而当前资格标记为 `stale` 并显示 H2 的缺口。涉及实际交付，仍以目标候选和正式判定为准。参见[证据模型](../02-engine/ledger-and-evidence.md)。
 
 **代码路标**：`src/ledger/readiness/gate-snapshot.ts`、`src/ledger/readiness/gate-snapshot-capture.ts`、`src/ui/projections/closed-task.ts`、`src/ui/projections/archive-redaction.ts`。

@@ -5,6 +5,8 @@ description: 开始工作或恢复会话时，核对检出、实例配置及活�
 
 # 工作台就绪核查
 
+请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。发起基线豁免审批前，确认所有改动已提交，工作树干净。
+
 **输入**为工作台目录、当前会话及可选的仓库或任务标识。
 
 1. 定位包含 `.workbench/workbench.yaml` 的工作台根，读根约定、实例补充、kit-lock 和相关仓库卡。对目标仓运行 `git -C <仓> status --short --branch`，保留未提交改动。

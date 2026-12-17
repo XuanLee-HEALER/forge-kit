@@ -5,15 +5,17 @@ import { linkSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:
 import { atomicWriteFile } from "../../shared/fs-safe";
 import { redactSecrets, secretRedactor } from "../../shared/redact";
 import { verificationGroupSource } from "./embedded-scripts";
+import type { VerificationLaunch } from "./verification-launch";
 import type { VerificationSupervisorLease } from "./verification-lease";
 
-const { argv, cwd, env, timeout, active, scheduled } = JSON.parse(readFileSync(0, "utf8")) as {
+const { argv, cwd, env, timeout, active, scheduled, launch } = JSON.parse(readFileSync(0, "utf8")) as {
   argv: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeout: number;
   active: string;
   scheduled?: VerificationSupervisorLease;
+  launch?: VerificationLaunch;
 };
 // Each writer owns a link. Expiring a dead CLI's link leaves the open
 // supervisor's link in place, including while it is draining child output.
@@ -67,7 +69,7 @@ let reason = "";
 owner.on("message", (message) => {
   outcome = message as { reason: string };
 });
-owner.send({ argv, cwd, env, inputPath }, (error) => {
+owner.send({ argv, cwd, env, inputPath, launch }, (error) => {
   if (error) stop(error.message);
 });
 

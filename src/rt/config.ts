@@ -31,7 +31,7 @@ function mapping(value: unknown, field: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function runtimeEntrypoint(entry: string, cwd: string) {
+function runtimeEntrypoint(entry: string, cwd: string, inspect: boolean) {
   const path = resolve(cwd, entry);
   const isForge = (name: string) => {
     if (basename(name) === "forge") return true;
@@ -44,6 +44,7 @@ function runtimeEntrypoint(entry: string, cwd: string) {
       : existsSync(join(root, "kit.toml")) && existsSync(join(root, "bin/forge"));
   };
   if (isForge(path)) return true;
+  if (!inspect) return false;
   try {
     const executable = entry.includes("/") ? path : (resolveProgram(entry, { cwd }) ?? path);
     return isForge(realpathSync(executable));
@@ -52,10 +53,10 @@ function runtimeEntrypoint(entry: string, cwd: string) {
   }
 }
 
-function recursivelyInvokesRuntime({ argv, cwd }: Pick<RuntimeBinding, "argv" | "cwd">) {
+function recursivelyInvokesRuntime({ argv, cwd }: Pick<RuntimeBinding, "argv" | "cwd">, inspect: boolean) {
   let command = basename(argv[0]) === "env" ? argv.slice(1) : argv;
   if (command.length < 2) return false;
-  if (command[1] === "rt" && runtimeEntrypoint(command[0], cwd)) return true;
+  if (command[1] === "rt" && runtimeEntrypoint(command[0], cwd, inspect)) return true;
   if (basename(command[0]) === "bun") {
     let entry = command[1] === "--bun" ? 2 : 1;
     if (command[entry] === "run") entry++;
@@ -63,8 +64,22 @@ function recursivelyInvokesRuntime({ argv, cwd }: Pick<RuntimeBinding, "argv" | 
   }
   const script = interpreterScript(command);
   return (
-    script !== undefined && command[command.indexOf(script, 1) + 1] === "rt" && runtimeEntrypoint(script, cwd)
+    script !== undefined &&
+    command[command.indexOf(script, 1) + 1] === "rt" &&
+    runtimeEntrypoint(script, cwd, inspect)
   );
+}
+
+/** Reject obvious recursion at decode time and resolved aliases at the diagnostic or execution boundary. */
+export function checkRuntimeRecursion(
+  binding: Pick<RuntimeBinding, "argv" | "cwd">,
+  field: string,
+  inspect = false,
+) {
+  if (recursivelyInvokesRuntime(binding, inspect))
+    throw new RuntimeConfigError(
+      `${field} recursively invokes forge rt. Configure the underlying read-only program`,
+    );
 }
 
 export function decodeRuntime(
@@ -99,10 +114,7 @@ export function decodeRuntime(
       budget[key] = limit;
     }
     const adapter = resolveAction(binding.action, `${path}.action`);
-    if (recursivelyInvokesRuntime(adapter))
-      throw new RuntimeConfigError(
-        `${path}.action recursively invokes forge rt. Configure the underlying read-only program`,
-      );
+    checkRuntimeRecursion(adapter, `${path}.action`);
     runtime.set(primitive, {
       action: binding.action,
       ...adapter,

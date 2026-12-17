@@ -539,10 +539,29 @@ for (const [verb, separator] of [
             ...(agent_id ? { agent_id } : {}),
           });
         const before = { events: t.events(), waivers: listWaivers(f, t) };
-        submit(prompt, "fixture-child-agent");
-        submit(verb + " " + first + "\n" + verb + " " + [baseline, second].join(separator));
-        submit(prompt + "\n");
-        submit(prompt + " please");
+        const hintText = (result: ReturnType<typeof submit>) => {
+          expect(
+            result.every((hook) => hook.code === 0),
+            JSON.stringify(result),
+          ).toBe(true);
+          return result.map((hook) => hook.text).join("\n");
+        };
+        const malformed = [
+          [`<request_user_input><answer>批准 ${baseline}</answer></request_user_input>`, baseline],
+          [JSON.stringify({ answers: { approval: { answers: ["批准 " + first] } } }), first],
+          ["Please approve " + first, first],
+          [verb + " " + first + "\n" + verb + " " + baseline, first],
+          [prompt + "\n", second],
+        ];
+        for (const [message, id] of malformed) {
+          const text = hintText(submit(message));
+          expect(text).toMatch(/聊天框.*单独发送.*一行/);
+          expect(text).toContain("批准 " + id);
+        }
+        expect(hintText(submit(malformed[0][0], "fixture-child-agent"))).not.toContain("聊天框");
+        const absent = f.s.hook("UserPromptSubmit", { prompt: malformed[0][0] });
+        expect(hintText(absent)).not.toContain("聊天框");
+        expect(hintText(submit("Check bw-0101-0000 and rw-0101-0000"))).not.toContain("聊天框");
         expect({ events: t.events(), waivers: listWaivers(f, t) }).toEqual(before);
 
         const output = submit(prompt);
@@ -569,6 +588,9 @@ for (const [verb, separator] of [
           );
         }
         expect(rows).toContainEqual(expect.objectContaining({ waiver_id: excluded, status: "PENDING" }));
+        expect(hintText(submit(malformed[0][0]))).not.toContain("聊天框");
+        expect(hintText(submit(malformed[1][0]))).not.toContain("聊天框");
+        expect(listWaivers(f, t)).toEqual(rows);
       });
     },
     timeout,

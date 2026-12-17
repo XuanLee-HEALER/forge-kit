@@ -2,10 +2,11 @@
 // stdout buffer and passes the official log to the sandbox on its stdin.
 import { spawn } from "node:child_process";
 import type { Writable } from "node:stream";
+import { verificationExecutable, type VerificationLaunch } from "../execution/verification-launch";
 
 const path = "/usr/bin:/bin:/usr/sbin:/sbin";
 const { parser, checkout, maxBytes, timeoutMs } = JSON.parse(process.env.FORGE_PARSER_JOB!) as {
-  parser: { argv: string[]; cwd: string };
+  parser: { argv: string[]; cwd: string; launch?: VerificationLaunch; resolverPath?: string };
   checkout: string;
   maxBytes: number;
   timeoutMs: number;
@@ -96,6 +97,14 @@ function sandbox() {
   }
 }
 
+if (parser.launch) {
+  try {
+    parser.argv[0] = verificationExecutable(parser.launch, parser.cwd, { PATH: parser.resolverPath });
+    parser.cwd = parser.launch.cwd;
+  } catch {
+    process.exit(1);
+  }
+}
 const command = sandbox();
 if (!command) process.exit(1);
 const started = performance.now();

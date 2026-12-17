@@ -1,10 +1,15 @@
 import type { CodexHookInput } from "./hook-io";
-import { approveWaiverFromPrompt, waiverIdPattern } from "../ledger/review/baseline-waivers";
-import { approveRiskWaiverFromPrompt, riskWaiverIdPattern } from "../ledger/review/risk-waivers";
+import { approveWaiverFromPrompt, listWaivers, waiverIdPattern } from "../ledger/review/baseline-waivers";
+import {
+  approveRiskWaiverFromPrompt,
+  listRiskWaivers,
+  riskWaiverIdPattern,
+} from "../ledger/review/risk-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/delivery/runbook";
 import { humanFastTrack } from "../ledger/delivery/fast-track";
 import { Ledger } from "../ledger/store";
-import type { RunbookActions } from "../ledger/types";
+import { existsSync } from "node:fs";
+import { ledgerDbPath, type RunbookActions } from "../ledger/types";
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];
@@ -29,6 +34,21 @@ function formatRunbookScopeSummary(actions: RunbookActions): string {
   return parts.join(", ");
 }
 
+/** A mention may explain how to approve a pending request, but never authorizes it. */
+function pendingApprovalHint(ledger: Ledger, id: string) {
+  if (id.startsWith("ft-")) {
+    const pending = ledger.db
+      .query("SELECT 1 FROM fast_track_envelopes WHERE envelope_id=? AND status='PENDING'")
+      .get(id);
+    if (pending) return `未识别为快轨批准。请在主会话聊天框单独发送一行纯文本「快轨批准 ${id}」。`;
+  } else {
+    const list = riskWaiverIdPattern.test(id) ? listRiskWaivers : listWaivers;
+    if (list(ledger, { id })[0]?.status === "PENDING")
+      return `未识别为豁免批准。请在主会话聊天框单独发送一行纯文本「批准 ${id}」。`;
+  }
+}
+
+/** Only whole, single-line human directives in a root session can change approval state. */
 export function handleUserPromptRunbookDirectives(
   workbenchRoot: string,
   input: CodexHookInput,
@@ -63,7 +83,7 @@ export function handleUserPromptRunbookDirectives(
   }
 
   const fast =
-    !/[\r\n]/.test(input.prompt ?? "") &&
+    singleLine &&
     /^(快轨批准|快轨撤销|fast-track approve|fast-track revoke)[ \t]+(ft-\d+-[a-f0-9]+)$/.exec(prompt);
   if (fast) {
     const ledger = new Ledger(workbenchRoot);
@@ -90,21 +110,31 @@ export function handleUserPromptRunbookDirectives(
     }
   }
   const ids = prompt.match(/rb-[a-z0-9-]+/gi);
-  if (!ids) return undefined;
+  const candidates = new Set(
+    prompt.match(/(?<![\w-])(?:[br]w-\d{4}-[a-f0-9]{4}|ft-\d+-[a-f0-9]+)(?![\w-])/g),
+  );
+  if (!ids && !candidates.size) return undefined;
   const approve = requested.length > 0 && requested.every((id) => /^rb-[a-z0-9-]{1,32}$/i.test(id));
   const revoke =
-    !/[\r\n]/.test(input.prompt ?? "") &&
+    singleLine &&
     prompt.match(
       /^(?:(?:请[ \t]*)?(?:撤销|取消|作废|撤回)[ \t]*|(?:please[ \t]+)?(?:revoke|cancel)(?=[ \t:：])[ \t]*)(?:(?:发版|执行|runbook|release)[ \t]*)?[:：]?[ \t]*(rb-[a-z0-9-]+(?:[ \t]+rb-[a-z0-9-]+)*)(?:，同时批准[ \t]+rb-[a-z0-9-]+)?[。.!！]?$/i,
     );
-  const mentioned = [...new Set(ids.map((id) => id.toLowerCase()))];
+  const mentioned = [...new Set((ids ?? []).map((id) => id.toLowerCase()))];
   const revokeIds = revoke ? [...new Set(revoke[1].toLowerCase().split(/[ \t]+/))] : [];
   const approveIds = approve ? [...new Set(requested.map((id) => id.toLowerCase()))] : [];
   const deadline = Date.now() + 4500;
-  const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
+  const readonly = !approve && !revoke;
+  if (readonly && !existsSync(ledgerDbPath(workbenchRoot))) return undefined;
+  const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500, readonly });
   const notes: string[] = [];
   try {
+    for (const id of candidates) {
+      const hint = pendingApprovalHint(ledger, id);
+      if (hint) notes.push(hint);
+    }
     if (
+      ids &&
       !approve &&
       (/批准|approve/i.test(prompt) ||
         (!revoke && mentioned.some((id) => ledger.getRunbook(id)?.status === "PENDING")))

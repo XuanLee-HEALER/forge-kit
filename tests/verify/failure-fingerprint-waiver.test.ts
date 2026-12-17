@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { bindFailureParser } from "../../src/verify/failure-parser/failure-parser-execution";
+import { fingerprintVerificationFailure } from "../../src/verify/failure-parser/failure-parser";
 import { releaseCLI } from "../helpers/historical-kit";
 import {
   approveWaiver,
@@ -56,7 +66,7 @@ function withParserCli(mode: VerificationMode, run: (f: Fixture) => void) {
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const expectedFingerprint = (...identifiers: string[]) => ({
-  version: 1,
+  version: 1 as const,
   features: [...new Set(identifiers)].map(hash).sort(),
 });
 const parserProgram = `
@@ -778,6 +788,175 @@ test(
       const restored = approveWaiver(f, task, "acceptance-fixture");
       showsWaiver(ready(f, task), restored, "acceptance-fixture");
       showsWaiver(ready(f, task), stage, "baseline");
+    }),
+  timeout,
+);
+
+test(
+  "T07 rejects an implicit parser from the workbench in verification and official-log replay",
+  () =>
+    withLifecycle(candidate, (f) => {
+      const control = fixture(f);
+      const repo = f.initRepo("service");
+      const task = f.open(repo, "untrusted-failure-parser", "push");
+      const program = "fixture-failure-parser";
+      const marker = join(f.s.root, "unexpected-parser-start");
+      const expected = protocol(["external parser", "service cwd"]);
+      const parser =
+        '#!/bin/sh\nIFS= read -r line || exit 2\n[ "$line" = diagnostic ] || exit 3\n' +
+        '[ "$PWD" = "' +
+        realpathSync(repo.dir) +
+        '" ] || exit 4\n' +
+        "printf '%s' '" +
+        expected +
+        "'\n";
+      const trusted = f.s.privateFile("../host-parser/" + program, parser);
+      const untrusted = f.s.privateFile(
+        ".workbench/runs/" + program,
+        '#!/bin/sh\nprintf started > "' + marker + '"\n' + "printf '%s' '" + expected + "'\n",
+      );
+      for (const path of [trusted, untrusted]) chmodSync(path, 0o755);
+      expect(f.s.run([untrusted], repo.dir)).toMatchObject({ code: 0, out: expected });
+      expect(readFileSync(marker, "utf8")).toBe("started");
+      rmSync(marker);
+      const fallback = f.s.env.PATH;
+      const pathFor = (file: string) => [join(file, ".."), fallback].join(":");
+      control.configure({ serviceOnly: true, parser: { argv: [program], cwd: repo.name } });
+      control.output("diagnostic\n");
+
+      f.s.env.PATH = pathFor(trusted);
+      const legal = full(task);
+      expect(legal.failure_fingerprint).toEqual(expectedFingerprint("external parser", "service cwd"));
+      expect(readFileSync(legal.log_path, "utf8")).toBe("diagnostic\n");
+      const legalVerify = task.evidence().at(-1)!;
+      const beforeReplay = task.events();
+      f.s.env.PATH = pathFor(untrusted);
+      const check = f.s.run(["/bin/sh", "-c", "command -v fixture-failure-parser"], repo.dir);
+      expect(realpathSync(check.out.trim())).toBe(realpathSync(untrusted));
+      refusal(create(f, task), parserError);
+      expect(task.events()).toEqual(beforeReplay);
+      expect(listed(f, task)).toEqual([]);
+      expect(existsSync(marker)).toBe(false);
+
+      const denied = task.verify();
+      expect(denied.code, denied.out + denied.err).toBe(1);
+      expect(denied.out + denied.err).toMatch(/parser|checkout|workbench|verification program/i);
+      const verification = task
+        .evidence()
+        .filter((row) => row.receipt.kind === "verify")
+        .at(-1)!;
+      expect(verification.receipt.status).toBe("fail");
+      expect(verification.receipt.meta.stages.at(-1)?.stage).not.toBe("integration");
+      if (verification.seq !== legalVerify.seq) {
+        expect(
+          verification.receipt.meta.stages.find((stage: { stage: string }) => stage.stage === "baseline")
+            ?.failure_fingerprint,
+        ).toBeUndefined();
+      }
+      expect(existsSync(marker)).toBe(false);
+      expect(listed(f, task)).toEqual([]);
+      blocked(f, task);
+
+      f.s.env.PATH = pathFor(trusted);
+      expect(full(task).failure_fingerprint).toEqual(legal.failure_fingerprint);
+      expect(success(create(f, task))).toMatchObject({
+        status: "PENDING",
+        failure_fingerprint: legal.failure_fingerprint,
+      });
+      expect(existsSync(marker)).toBe(false);
+    }),
+  timeout,
+);
+
+test(
+  "T07 parser execution rejects a replacement after binding and admits a fresh legal binding",
+  () =>
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const parser = f.s.privateFile(
+        "../external-parser",
+        "#!/bin/sh\nprintf '%s' '" + protocol(["original"]) + "'\n",
+      );
+      const replacement = f.s.privateFile(
+        "../replacement-parser",
+        "#!/bin/sh\nprintf '%s' '" + protocol(["replacement"]) + "'\n",
+      );
+      for (const path of [parser, replacement]) chmodSync(path, 0o755);
+      const bind = () =>
+        bindFailureParser(
+          {
+            root: f.s.work,
+            repo: repo.name,
+            head: repo.head(),
+            selectedDir: repo.dir,
+            checkout: repo.dir,
+            environment: "worktree",
+            repos: [repo.name],
+          },
+          () => ({ argv: [parser], cwd: repo.dir, target: "checkout" }),
+          () => {},
+        );
+      const bytes = Buffer.from("diagnostic\n");
+      const original = bind();
+      expect(fingerprintVerificationFailure(bytes, repo.dir, () => original.recheck())).toEqual(
+        expectedFingerprint("original"),
+      );
+
+      // Replace between binding and the last launch check without relying on scheduling.
+      renameSync(replacement, parser);
+      expect(() => original.recheck()).toThrow(/changed/i);
+      expect(fingerprintVerificationFailure(bytes, repo.dir, () => original)).toBeUndefined();
+      expect(fingerprintVerificationFailure(bytes, repo.dir, () => bind().recheck())).toEqual(
+        expectedFingerprint("replacement"),
+      );
+    }),
+  timeout,
+);
+
+test(
+  "T07 a failing stage cannot swap the parser bound for its official log",
+  () =>
+    withLifecycle(candidate, (f) => {
+      const control = fixture(f);
+      const original = "#!/bin/sh\nprintf '%s' '" + protocol(["bound parser"]) + "'\n";
+      const replacement = "#!/bin/sh\nprintf '%s' '" + protocol(["unbound parser"]) + "'\n";
+      const parser = f.s.privateFile("../bound-parser", original);
+      const trigger = join(f.s.root, "replace-bound-parser");
+      chmodSync(parser, 0o755);
+      control.configure({
+        command: [
+          "bun",
+          "-e",
+          `import { existsSync, writeFileSync } from "node:fs";
+           if (existsSync(${JSON.stringify(trigger)}))
+             writeFileSync(${JSON.stringify(parser)}, ${JSON.stringify(replacement)});
+           process.stdout.write("official diagnostic\\n");
+           process.exit(19);`,
+        ],
+        parser: { argv: [parser] },
+      });
+      const task = f.open(f.initRepo("service"), "stage-parser-drift", "push");
+      const valid = full(task);
+      expect(valid.failure_fingerprint).toEqual(expectedFingerprint("bound parser"));
+      task.amend();
+      writeFileSync(trigger, "swap");
+      const rejected = full(task);
+      expect(readFileSync(parser, "utf8")).toBe(replacement);
+      expect(rejected.failure_fingerprint).toBeUndefined();
+      expect(readFileSync(rejected.log_path, "utf8")).toBe("official diagnostic\n");
+      expect(f.trace()).toEqual(["compile:0", "compile:0"]);
+      const events = task.events();
+      refusal(create(f, task), parserError);
+      expect(task.events()).toEqual(events);
+      expect(listed(f, task)).toEqual([]);
+
+      rmSync(trigger);
+      writeFileSync(parser, original);
+      expect(full(task).failure_fingerprint).toEqual(valid.failure_fingerprint);
+      expect(success(create(f, task))).toMatchObject({
+        status: "PENDING",
+        failure_fingerprint: valid.failure_fingerprint,
+      });
     }),
   timeout,
 );

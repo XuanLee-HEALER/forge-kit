@@ -1,14 +1,17 @@
-import { writeSync } from "node:fs";
+import { realpathSync, writeSync } from "node:fs";
 import { existsSync } from "../shared/read-observer";
 import { locateRepo } from "./locate-repo";
 import { RuntimeConfigError } from "../rt/config";
 import { localPath } from "../shared/local-files";
 import { VerificationLog, verificationLogDirectory } from "../verify/execution/verification-log";
-import { enterVerificationScope } from "../verify/isolation/verification-scope";
+import { bindVerificationAction } from "../verify/execution/verification-action-execution";
+import type { VerificationLaunch } from "../verify/execution/verification-launch";
+import { instanceStageCommand } from "./instance-stage-command";
 import { deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
 import {
   decodeAction,
   decodeStage,
+  diagnoseActionProgram,
   deliveryPurposes,
   resolveRuntimeBindings,
   validateStageRefs,
@@ -234,6 +237,7 @@ export function runInstanceStage(
     env: NodeJS.ProcessEnv;
     environment: VerificationEnvironment;
     config: ReturnType<typeof resolveInstance>;
+    launch: (command: ReturnType<typeof instanceStageCommand>) => VerificationLaunch;
     onResult?: (result: ReturnType<VerificationLog["run"]>) => void;
   },
   onOutput?: (stdout: Uint8Array, stderr: Uint8Array) => void,
@@ -250,60 +254,62 @@ export function runInstanceStage(
     /ship|deploy|deliver|release|prod.write/i.test(action.value.purpose)
   )
     throw new Error(`Stage ${id} requires the authorized forge ship executor`);
-  const scopes = enterVerificationScope(
-    root,
-    { stage: id, task: verification?.task, head: verification?.head },
-    verification?.env,
-  );
-  const { argv, cwd } = action.value;
-  let directory: string;
-  let environment = verification?.environment;
-  if (verification) {
-    directory = verificationStageCwd(root, verification.repo, verification.checkout, cwd, cfg.repos);
-  } else {
-    const owner = action.value.purpose === "verify" ? projectDirectory(cwd, cfg.repos) : undefined;
-    const current = action.value.purpose === "verify" ? locateRepo(root, process.cwd()) : null;
-    const repo = owner || current?.repo;
-    if (action.value.purpose === "verify")
-      environment = repo
+  let standalone: { directory: string; environment?: VerificationEnvironment } | undefined;
+  let selected: ReturnType<typeof locateRepo> = null;
+  if (!verification) {
+    const { cwd, purpose } = action.value;
+    if (purpose === "verify") {
+      const owner = projectDirectory(cwd, cfg.repos);
+      const current = locateRepo(root, process.cwd());
+      const repo = owner || current?.repo;
+      selected = repo && current?.repo !== repo ? locateRepo(root, localPath(root, repo)) : current;
+      if (repo && !selected?.headSha) throw new Error("Cannot resolve verification checkout HEAD: " + repo);
+      const environment = repo
         ? resolveVerificationForRepo(cfg, repo).environment
         : cfg.verification.value.environment;
-    directory =
-      owner !== undefined && repo
-        ? verificationStageCwd(
-            root,
-            repo,
-            current?.repo === repo ? current.checkoutDir : localPath(root, repo),
-            cwd,
-            cfg.repos,
-          )
-        : localPath(root, cwd);
+      const directory =
+        owner !== undefined && repo
+          ? verificationStageCwd(root, repo, selected?.checkoutDir ?? localPath(root, repo), cwd, cfg.repos)
+          : localPath(root, cwd);
+      standalone = { directory, environment };
+    } else
+      diagnoseActionProgram(
+        root,
+        cfg.repos,
+        action.value,
+        `${action.source} extensions.actions.${action.id}`,
+      );
   }
-  const env = {
-    PATH: process.env.PATH,
-    LANG: process.env.LANG,
-    ...verification?.env,
-    FORGE_VERIFICATION_SCOPES: scopes,
-    FORGE_ACTIVE_STAGE: id,
-    ...(environment && { FORGE_VERIFY_ENVIRONMENT: environment }),
-    ...(verification ? { FORGE_VERIFY_HEAD: verification.head } : {}),
-    ...(verification && {
-      FORGE_VERIFY_CHECKOUT: verification.checkout,
-      FORGE_VERIFY_SHA: verification.head,
-    }),
-  };
-  const command = [...argv, ...stage.value.options];
+  const command = instanceStageCommand(root, id, cfg, verification, standalone);
+  const { argv, cwd, env } = command;
   if (action.value.purpose !== "verify" && !verification)
     return (
-      Bun.spawnSync(command, { cwd: directory, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" })
-        .exitCode ?? 1
+      Bun.spawnSync(argv, { cwd, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" }).exitCode ?? 1
     );
   const settings = cfg.verification.value;
   const log =
     verification?.log ??
     new VerificationLog(verificationLogDirectory(root, settings.failure_log_retention_days));
   try {
-    const result = log.run(command, directory, env, settings.timeout_ms);
+    const checkout = selected?.checkoutDir ?? root;
+    const launch = verification
+      ? verification.launch(command)
+      : bindVerificationAction(
+          {
+            root: realpathSync.native(root),
+            repo: selected?.repo ?? ".",
+            head: selected?.headSha ?? "",
+            selectedDir: checkout,
+            checkout,
+            repos: cfg.repos,
+            environment: standalone!.environment!,
+          },
+          action.value,
+          command,
+          undefined,
+          selected ? undefined : { target: "instance", path: realpathSync.native(cwd) },
+        ).launch();
+    const result = log.run(argv, cwd, env, settings.timeout_ms, launch);
     verification?.onResult?.(result);
     if (onOutput) log.read(0, (chunk) => onOutput(chunk, Buffer.alloc(0)));
     if (!verification) {

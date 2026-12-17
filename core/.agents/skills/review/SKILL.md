@@ -5,6 +5,8 @@ description: 需要独立审查固定版本的变更或复核修复时，查看�
 
 # 独立评审
 
+请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。
+
 1. 运行 `forge ledger reviews <task-id>`。核对当前冻结规格、挂载仓与分支、任务基线、待交付 HEAD、已有报告的原始范围和未决项。查看固定 base..head 的实际差异。
 2. 默认仅派发 `forge ledger readiness` 计算出的必需角色，即 `required_roles` 和命中的 `role_triggers`，无必需角色时按下文选择一个适用角色。不默认附带 `reviewer-simplify`，仅在大型重构、性能专项或操作者要求时额外追加该角色。`reviewer-business` 审查业务承诺，`reviewer-quality` 审查实现缺陷，`reviewer-simplify` 审查简单性与性能，`reviewer-comments` 按[接口文档标尺](references/api-doc-rubric.md)审查注释、对外接口契约与文档的消费方完备性及与实现的一致性。首轮用 Codex 原生 `spawn_agent` 按角色名派发，每位使用 `fork_turns="none"` 的独立上下文。收稿后保留会话以便复核。默认并行，有依赖时可串行或按指定顺序执行。规格与用例使用命名角色 `reviewer`。
 3. 任务书提供工作台根、仓路径与分支、固定 base/head、冻结规格、历史摘要及报告路径。自举评审另给候选检出的标尺路径。复核列出上轮已审 SHA、未决项和修复范围。子代理只读核对代码、调用方和测试，返回完整 Markdown 报告。

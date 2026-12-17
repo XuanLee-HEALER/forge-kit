@@ -12,8 +12,14 @@ import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import { kit, sandbox } from "../helpers/sandbox";
 
-type Action = { purpose: "prepare" | "verify"; argv: string[]; cwd: string; inputs?: string[] };
-type Settings = { environment?: "worktree" | "isolated"; prepare?: string[]; timeout_ms?: number };
+type Action = { purpose: "prepare" | "verify" | "parse"; argv: string[]; cwd: string; inputs?: string[] };
+type Settings = {
+  stages?: string[];
+  environment?: "worktree" | "isolated";
+  prepare?: string[];
+  timeout_ms?: number;
+};
+type Stage = { action: string; options?: string[]; failure_parser?: string };
 type Result = ReturnType<ReturnType<typeof sandbox>["run"]>;
 type Receipt = {
   seq: number;
@@ -22,6 +28,7 @@ type Receipt = {
   meta: {
     environment: string;
     freeze_seq: number;
+    failed_phase?: string;
     reuse_key: string;
     policy_sha256: string;
     stages: { stage: string; exit_code: number }[];
@@ -125,12 +132,15 @@ export function prepareFixture(baselineFiles: Record<string, string> = {}) {
       );
       return { head, freeze: ledger("freeze", id).spec.freeze_seq as number };
     };
-    const configure = (actions: Record<string, Action>, settings: Settings) => {
-      const stages = Object.fromEntries(
+    const configure = (
+      actions: Record<string, Action>,
+      settings: Settings,
+      stages: Record<string, Stage> = Object.fromEntries(
         Object.entries(actions)
           .filter(([, a]) => a.purpose === "verify")
           .map(([name]) => [name, { action: name }]),
-      );
+      ),
+    ) => {
       s.privateFile(
         ".workbench/workbench.yaml",
         stringify({

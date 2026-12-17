@@ -357,3 +357,41 @@ for (const mutation of ["HEAD", "tracked file", "gitlink", "ignored artifact"] a
     }
   }, 20_000);
 }
+
+test("T04 retries the second prepare failure in order and reuses the completed recipe", () => {
+  const f = prepareFixture();
+  try {
+    const repair = join(f.s.root, "ready");
+    const { head, freeze } = f.open();
+    const actions = {
+      first: f.probe("first"),
+      second: f.probe("second", `if (!existsSync(${JSON.stringify(repair)})) process.exit(23);`),
+      check: f.probe("check", "", "null", "verify"),
+    };
+    f.configure(actions, { environment: "isolated", prepare: ["first", "first", "second"] });
+
+    const output = verifyFail(f.verify(), /second/);
+    expect(output).toContain("23");
+    expect(f.steps().map(({ id }) => id)).toEqual(["first", "first", "second"]);
+    const failed = f.receipts();
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({ sha: head, status: "fail", meta: { freeze_seq: freeze } });
+    expect(failed[0].meta.failed_phase).toBe("prepare second");
+    f.expectCleaned();
+
+    writeFileSync(repair, "ready");
+    expect(verifyPass(f.verify()).reused).not.toBe(true);
+    const steps = f.steps();
+    expect(steps.slice(3).map(({ id }) => id)).toEqual(["first", "first", "second", "check"]);
+    const receipts = f.receipts();
+    expect(receipts).toHaveLength(2);
+    expect(receipts[0]).toEqual(failed[0]);
+    expect(receipts[1]).toMatchObject({ sha: head, status: "pass", meta: { freeze_seq: freeze } });
+    expect(verifyPass(f.verify())).toMatchObject({ reused: true, head });
+    expect(f.steps()).toEqual(steps);
+    expect(f.receipts()).toEqual(receipts);
+    f.expectCleaned();
+  } finally {
+    f.s.cleanup();
+  }
+}, 20_000);

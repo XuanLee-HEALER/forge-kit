@@ -20,6 +20,7 @@ import { redactSecrets } from "../../shared/redact";
 import { verificationSupervisorSource } from "./embedded-scripts";
 import { fingerprintVerificationFailure, type FailureParser } from "../failure-parser/failure-parser";
 import { maxFingerprintBytes } from "../failure-parser/verification-fingerprint";
+import type { VerificationLaunch } from "./verification-launch";
 import type { VerificationSupervisorLease } from "./verification-lease";
 
 export const defaultVerificationTimeout = 120_000;
@@ -96,7 +97,13 @@ export class VerificationLog {
     this.fd = openSync(this.active, "wx+", 0o600);
   }
 
-  run(argv: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = defaultVerificationTimeout) {
+  run(
+    argv: string[],
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    timeout = defaultVerificationTimeout,
+    launch?: VerificationLaunch,
+  ) {
     const ownerFd = this.scheduled?.ownerFd;
     // The supervisor still enforces the configured command timeout. A scheduled
     // cancellation can also need two bounded ownership checks around SIGTERM.
@@ -107,7 +114,15 @@ export class VerificationLog {
       cwd: dirname(process.execPath),
       env: { PATH: process.env.PATH },
       stdio: ["pipe", "pipe", "pipe", this.fd, ...(ownerFd === undefined ? [] : [ownerFd])],
-      input: JSON.stringify({ argv, cwd, env, timeout, active: this.active, scheduled: this.scheduled }),
+      input: JSON.stringify({
+        argv,
+        cwd,
+        env,
+        timeout,
+        active: this.active,
+        scheduled: this.scheduled,
+        launch,
+      }),
       encoding: "utf8",
     });
     const termination =
