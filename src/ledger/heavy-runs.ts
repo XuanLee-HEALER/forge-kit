@@ -1,6 +1,7 @@
-import { accessSync, constants, lstatSync, readdirSync, type Stats } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, readSync, type Stats } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { withBoundDirectory } from "../shared/fs-safe-directory";
+import { withBoundRegularFile } from "../shared/fs-safe";
+import { withBoundDirectory, type RemovalPlan } from "../shared/fs-safe-directory";
 import { canonicalizeMaybePath } from "../shared/path";
 import { runGit } from "../git/git";
 import type { LedgerReader } from "./types";
@@ -22,7 +23,7 @@ function runsDirectory(root: string) {
   return stat ? dir : undefined;
 }
 
-/** A local repository by itself does not prove a clone. Read only its own remote configuration. */
+/** Require Git’s initial clone reflog entry. An initialized repository can also have remotes. */
 function independentClone(path: string) {
   const git = join(path, ".git");
   const config = join(git, "config");
@@ -31,10 +32,20 @@ function independentClone(path: string) {
     lstatSync(join(git, "worktrees"), { throwIfNoEntry: false }) ||
     !lstatSync(join(git, "HEAD"), { throwIfNoEntry: false })?.isFile() ||
     !lstatSync(join(git, "objects"), { throwIfNoEntry: false })?.isDirectory() ||
+    !lstatSync(join(git, "logs"), { throwIfNoEntry: false })?.isDirectory() ||
     !lstatSync(config, { throwIfNoEntry: false })?.isFile()
   )
     return false;
+  const log = join(git, "logs", "HEAD");
+  const stat = lstatSync(log, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return false;
+  const cloned = withBoundRegularFile(log, stat, (fd) => {
+    const prefix = Buffer.alloc(4096);
+    const size = readSync(fd, prefix, 0, prefix.length, 0);
+    return /^0{40}(?:0{24})? [^\n\t]+\tclone: from ./.test(prefix.toString("utf8", 0, size));
+  });
   return (
+    cloned &&
     runGit(
       path,
       ["config", "--file", config, "--no-includes", "--name-only", "--get-regexp", "^remote[.].+[.]url$"],
@@ -71,6 +82,7 @@ function scan(
   mode: "task" | "child" | "size",
   failed: string[],
   keep?: ReadonlySet<string>,
+  plan?: RemovalPlan,
 ): Scan {
   const result: Scan = { bytes: 0, protected: false, candidates: [], retained: [] };
   const identity = lstatSync(path);
@@ -84,6 +96,10 @@ function scan(
     const file = join(path, name);
     try {
       const stat = lstatSync(file);
+      if (plan) {
+        const { dev, ino, size, mtimeMs } = stat;
+        plan.set(file, { dev, ino, size, mtimeMs });
+      }
       if (stat.dev !== device) throw new Error("Cross-device entry");
       if (stat.isDirectory()) {
         const child = scan(
@@ -92,6 +108,7 @@ function scan(
           mode === "size" || temporary || name === ".git" ? "size" : "child",
           failed,
           keep,
+          plan,
         );
         result.bytes += child.bytes;
         if (mode === "size" || temporary) continue;
@@ -140,14 +157,17 @@ function recheck(root: string, candidate: Candidate) {
       throw new Error("Run changed");
   }
   const errors: string[] = [];
-  const fresh = scan(current, candidate.identity.dev, "child", errors);
+  const plan: RemovalPlan = new Map();
+  plan.set(current, candidate.identity);
+  const fresh = scan(current, candidate.identity.dev, "child", errors, undefined, plan);
   if (errors.length || fresh.bytes !== candidate.bytes || fresh.candidates[0]?.path !== current)
     throw new Error("Candidate changed");
+  return plan;
 }
 
 /** Preview or delete disposable CLOSED-task subtrees, leaving ledger rows and retention policy intact. */
 export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
-  const root = ledger.workbenchRoot;
+  const root = canonicalizeMaybePath(ledger.workbenchRoot);
   const dir = runsDirectory(root);
   const candidates: string[] = [],
     deleted: string[] = [],
@@ -172,14 +192,14 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
           estimated_bytes += item.bytes;
           if (!apply) continue;
           try {
-            recheck(root, item);
+            const entries = recheck(root, item);
             accessSync(dirname(item.path), constants.W_OK | constants.X_OK);
             if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
             withBoundDirectory(
               root,
               relative(root, dirname(item.path)).split("/"),
               (parent) => {
-                parent.removeTree(basename(item.path), item.identity, (bytes) => {
+                parent.removeTree(basename(item.path), entries, (bytes) => {
                   deleted_bytes += bytes;
                 });
               },

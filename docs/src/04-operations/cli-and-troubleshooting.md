@@ -245,7 +245,7 @@ forge doctor . --json
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
 关账不会自动执行清理。`forge doctor` 在 runs 总量超过 1 GiB 时发出非阻断警告，列出最大的五个已关闭任务。
 
-先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据与本地远端配置的克隆和 `node_modules` 整体删除，
+先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据、远端配置和初始克隆 reflog 记录的克隆和 `node_modules` 整体删除，
 内部链接只移除链接本身。包含账本已登记评审报告的候选会被保留。普通目录只将 `.bin`、`.raw`、`.dat`、`.tmp`、`.ndarray`、`.npy`、`.parquet` 和 `.arrow` 视为临时数据，未知格式保留。普通临时数据目录至少 256 MiB 且不含报告或回执才会被选中。
 含报告的容器会保留，仍会查找深处的克隆和依赖目录。顶层文件（含 `memory.md`）保留。
 

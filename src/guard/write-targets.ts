@@ -305,13 +305,16 @@ export function writeTargets(
         }
         for (const operand of operands) {
           if (operand === dest) continue;
-          if (intoExistingDirectory && dynamic.has(operand))
-            throw new TargetResolutionError("写入目标存在动态展开");
-          const writesSubtree =
-            bin === "mv" || statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory();
-          // rsync and BSD cp treat a trailing slash as a request to copy the directory contents.
+          if (dynamic.has(operand)) throw new TargetResolutionError("写入目标存在动态展开");
+          // ditto merges directories. rsync and BSD cp copy contents for a trailing slash.
           const copiesContents =
-            (bin === "rsync" || (bin === "cp" && process.platform === "darwin")) && operand.endsWith("/");
+            bin === "ditto" ||
+            ((bin === "rsync" || (bin === "cp" && process.platform === "darwin")) && operand.endsWith("/"));
+          const writesSubtree =
+            bin === "mv" ||
+            copiesContents ||
+            noTargetDirectory ||
+            statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory();
           if (intoExistingDirectory && !(writesSubtree && copiesContents)) {
             add(resolve(destination, basename(operand)), writesSubtree);
           } else if (writesSubtree) {

@@ -12,6 +12,9 @@ import {
 import { constants as osConstants } from "node:os";
 import { join, resolve } from "node:path";
 
+/** Entries approved in one physical tree, keyed by absolute path. */
+export type RemovalPlan = Map<string, Pick<Stats, "dev" | "ino" | "size" | "mtimeMs">>;
+
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
 function loadDirectoryOperations() {
@@ -60,7 +63,7 @@ function sameDirectory(path: string, fd: number): boolean {
  * Open each component relative to a held parent descriptor. Operations always address the
  * original directory, even if a pathname is replaced. Recheck the visible ancestry before
  * mutations so a directory known to have moved is rejected. Cleanup callers must pass
- * createMissing=false and supply the directory identity they inspected. removeTree
+ * createMissing=false and supply the physical paths and identities they inspected. removeTree
  * unlinks files relative to pinned parents and reports bytes even before a later error.
  */
 export function withBoundDirectory<T>(
@@ -70,7 +73,7 @@ export function withBoundDirectory<T>(
     open: (name: string, flags: number, mode?: number) => number | undefined;
     rename: (source: string, target: string) => void;
     remove: (name: string) => void;
-    removeTree: (name: string, identity: Stats, onDeleted: (bytes: number) => void) => void;
+    removeTree: (name: string, plan: RemovalPlan, onDeleted: (bytes: number) => void) => void;
   }) => T,
   createMissing = true,
 ): T {
@@ -118,9 +121,9 @@ export function withBoundDirectory<T>(
         if (operations.renameat(fd, ptr(from), fd, ptr(to)) !== 0)
           throw new Error("Cannot replace file atomically");
       },
-      removeTree(name, identity, onDeleted) {
+      removeTree(name, plan, onDeleted) {
         checkAncestry();
-        removeTreeAt(fd, opened[opened.length - 1].path, name, identity, onDeleted);
+        removeTreeAt(fd, opened[opened.length - 1].path, name, plan, onDeleted);
       },
       remove(name) {
         const file = component(name);
@@ -138,25 +141,42 @@ function removeTreeAt(
   parent: number,
   path: string,
   name: string,
-  expected: Stats,
+  plan: RemovalPlan,
   onDeleted: (bytes: number) => void,
 ) {
   const entry = component(name);
   const dir = join(path, name);
+  const expected = plan.get(dir);
+  if (!expected) throw new Error("Unplanned directory");
   const fd = openEntry(parent, entry, directoryFlags, 0);
   if (fd === undefined) throw new Error("Missing cleanup directory");
   const ops = loaded!;
   try {
     const actual = fstatSync(fd);
-    if (actual.dev !== expected.dev || actual.ino !== expected.ino || !sameDirectory(dir, fd))
+    if (
+      actual.dev !== expected.dev ||
+      actual.ino !== expected.ino ||
+      actual.mtimeMs !== expected.mtimeMs ||
+      !sameDirectory(dir, fd)
+    )
       throw new Error("Cleanup directory changed");
     const children = readdirSync(dir);
     if (!sameDirectory(dir, fd)) throw new Error("Cleanup directory moved");
     for (const child of children) {
-      const stat = lstatSync(join(dir, child));
-      if (stat.dev !== actual.dev) throw new Error("Cross-device cleanup");
+      const path = join(dir, child);
+      const known = plan.get(path);
+      const stat = lstatSync(path);
+      if (
+        !known ||
+        stat.dev !== actual.dev ||
+        stat.dev !== known.dev ||
+        stat.ino !== known.ino ||
+        stat.size !== known.size ||
+        stat.mtimeMs !== known.mtimeMs
+      )
+        throw new Error("Cleanup entry changed");
       if (stat.isDirectory()) {
-        removeTreeAt(fd, dir, child, stat, onDeleted);
+        removeTreeAt(fd, dir, child, plan, onDeleted);
         continue;
       }
       if ((!stat.isFile() && !stat.isSymbolicLink()) || ops.unlinkat(fd, ptr(component(child)), 0) !== 0)
