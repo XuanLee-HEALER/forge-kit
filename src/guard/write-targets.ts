@@ -297,15 +297,21 @@ export function writeTargets(
       if (dest) {
         add(dest);
         const destination = absolute(dirs, dest);
-        const intoExistingDirectory =
-          !noTargetDirectory && statSync(destination, { throwIfNoEntry: false })?.isDirectory();
+        const directory = statSync(destination, { throwIfNoEntry: false })?.isDirectory();
+        const intoExistingDirectory = !noTargetDirectory && directory;
         if (bin === "mv" && !intoExistingDirectory) {
           add(dest, true);
           continue;
         }
         for (const operand of operands) {
           if (operand === dest) continue;
-          if (dynamic.has(operand)) throw new TargetResolutionError("写入目标存在动态展开");
+          if (dynamic.has(operand)) {
+            // A fixed file target does not depend on the source basename. A missing target
+            // could also restore a deleted directory, so check its frozen descendants.
+            if (directory) throw new TargetResolutionError("写入目标存在动态展开");
+            if (directory === undefined) add(dest, true);
+            continue;
+          }
           // ditto merges directories. rsync and BSD cp copy contents for a trailing slash.
           const copiesContents =
             bin === "ditto" ||
