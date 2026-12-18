@@ -425,7 +425,10 @@ invalidation<TaskDetail>(
 
 invalidation<TaskDetail>("a new file matches the locked glob", (w) => {
   writeFixtureFile(join(w.api.dir, "additional.test"), "New locked match\n");
-  return drift("api/additional.test");
+  return (after) => {
+    expect(after.spec!.drifted_locked_tests).toEqual([]);
+    expect(after.stages[0].state).toBe("pass");
+  };
 });
 
 invalidation<TaskDetail>("a matching locked file is deleted", (w) => {

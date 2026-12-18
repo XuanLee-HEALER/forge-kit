@@ -1,10 +1,14 @@
-import { accessSync, constants, lstatSync, readdirSync, rmSync, type Stats } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, type Stats } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { withBoundDirectory } from "../shared/fs-safe-directory";
+import { canonicalizeMaybePath } from "../shared/path";
+import { runGit } from "../git/git";
 import type { LedgerReader } from "./types";
 
 const MiB = 1024 ** 2;
+const temporaryData = /\.(bin|raw|dat|tmp|ndarray|npy|parquet|arrow)$/i;
 const receipt =
-  /(?:^|[-_.])(?:receipts?|reports?|reviews?|evidence)(?:[-_.]|$)|\.(?:md|log|jsonl?|txt|ya?ml|csv|xml|html|sha256|pdf|patch|diff)$/i;
+  /(?:^|[-_.])(?:receipts?|reports?|reviews?|evidence)(?:[-_.]|$)|\.(?:md|rst|log|jsonl?|txt|ya?ml|csv|xml|html|sha256|pdf|patch|diff)$/i;
 type Candidate = { path: string; bytes: number; identity: Stats };
 type Scan = { bytes: number; protected: boolean; candidates: Candidate[]; retained: string[] };
 
@@ -18,22 +22,63 @@ function runsDirectory(root: string) {
   return stat ? dir : undefined;
 }
 
+/** A local repository by itself does not prove a clone. Read only its own remote configuration. */
+function independentClone(path: string) {
+  const git = join(path, ".git");
+  const config = join(git, "config");
+  if (
+    !lstatSync(git).isDirectory() ||
+    lstatSync(join(git, "worktrees"), { throwIfNoEntry: false }) ||
+    !lstatSync(join(git, "HEAD"), { throwIfNoEntry: false })?.isFile() ||
+    !lstatSync(join(git, "objects"), { throwIfNoEntry: false })?.isDirectory() ||
+    !lstatSync(config, { throwIfNoEntry: false })?.isFile()
+  )
+    return false;
+  return (
+    runGit(
+      path,
+      ["config", "--file", config, "--no-includes", "--name-only", "--get-regexp", "^remote[.].+[.]url$"],
+      3000,
+      true,
+    ).code === 0
+  );
+}
+
+/** Exclude recorded reports regardless of file extension, even inside disposable directories. */
+function reportContainers(ledger: LedgerReader, dir: string) {
+  const keep = new Set<string>();
+  const rows = ledger.db
+    .query<{ path: string }, []>(
+      "SELECT DISTINCT json_extract(payload_json,'$.meta.report_path') AS path FROM events WHERE event_type='EVIDENCE_CAPTURED' AND json_valid(payload_json) AND json_type(payload_json,'$.meta.report_path')='text'",
+    )
+    .all();
+  const base = canonicalizeMaybePath(dir);
+  for (const { path } of rows) {
+    for (
+      let parent = dirname(canonicalizeMaybePath(path));
+      parent.startsWith(base + "/");
+      parent = dirname(parent)
+    )
+      keep.add(join(dir, relative(base, parent)));
+  }
+  return keep;
+}
+
 /** Walk each subtree once. A retained container still hands up its independent temporary children. */
-function scan(path: string, device: number, mode: "task" | "child" | "size", failed: string[]): Scan {
+function scan(
+  path: string,
+  device: number,
+  mode: "task" | "child" | "size",
+  failed: string[],
+  keep?: ReadonlySet<string>,
+): Scan {
   const result: Scan = { bytes: 0, protected: false, candidates: [], retained: [] };
   const identity = lstatSync(path);
   if (!identity.isDirectory() || identity.dev !== device) throw new Error("Unsafe directory");
   const entries = readdirSync(path);
-  const git = join(path, ".git");
   const hasGit = entries.includes(".git");
   const temporary =
-    mode === "child" &&
-    (basename(path) === "node_modules" ||
-      (hasGit &&
-        lstatSync(git).isDirectory() &&
-        !lstatSync(join(git, "worktrees"), { throwIfNoEntry: false }) &&
-        lstatSync(join(git, "HEAD"), { throwIfNoEntry: false })?.isFile() &&
-        lstatSync(join(git, "objects"), { throwIfNoEntry: false })?.isDirectory()));
+    mode === "child" && (basename(path) === "node_modules" || (hasGit && independentClone(path)));
   const failures = failed.length;
   for (const name of entries) {
     const file = join(path, name);
@@ -46,6 +91,7 @@ function scan(path: string, device: number, mode: "task" | "child" | "size", fai
           device,
           mode === "size" || temporary || name === ".git" ? "size" : "child",
           failed,
+          keep,
         );
         result.bytes += child.bytes;
         if (mode === "size" || temporary) continue;
@@ -57,7 +103,7 @@ function scan(path: string, device: number, mode: "task" | "child" | "size", fai
         if (stat.isFile()) result.bytes += stat.size;
         else if (!stat.isSymbolicLink()) throw new Error("Special file");
         if (mode === "size" || temporary) continue;
-        if (mode === "task" || !stat.isFile() || receipt.test(name)) {
+        if (mode === "task" || !stat.isFile() || receipt.test(name) || !temporaryData.test(name)) {
           result.retained.push(file);
           result.protected = true;
         }
@@ -70,9 +116,11 @@ function scan(path: string, device: number, mode: "task" | "child" | "size", fai
   result.protected ||= hasGit || receipt.test(basename(path)) || failed.length !== failures;
   if (
     mode === "child" &&
+    !keep?.has(path) &&
     failed.length === failures &&
     (temporary || (!result.protected && !result.candidates.length && result.bytes >= 256 * MiB))
   ) {
+    result.retained = [];
     result.candidates.push({ path, identity, bytes: result.bytes });
   }
   return result;
@@ -109,6 +157,7 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
     deleted_bytes = 0;
   if (dir) {
     const device = lstatSync(dir).dev;
+    const keep = reportContainers(ledger, dir);
     for (const task of readdirSync(dir)) {
       const path = join(dir, task);
       try {
@@ -116,7 +165,7 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
           retained.push(path);
           continue;
         }
-        const plan = scan(path, device, "task", failed);
+        const plan = scan(path, device, "task", failed, keep);
         for (const entry of plan.retained) retained.push(entry);
         for (const item of plan.candidates) {
           candidates.push(item.path);
@@ -126,16 +175,17 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
             recheck(root, item);
             accessSync(dirname(item.path), constants.W_OK | constants.X_OK);
             if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
-            try {
-              rmSync(item.path, { recursive: true });
-            } catch (error) {
-              const unreadable: string[] = [];
-              const remaining = scan(item.path, device, "size", unreadable);
-              if (!unreadable.length) deleted_bytes += Math.max(0, item.bytes - remaining.bytes);
-              throw error;
-            }
+            withBoundDirectory(
+              root,
+              relative(root, dirname(item.path)).split("/"),
+              (parent) => {
+                parent.removeTree(basename(item.path), item.identity, (bytes) => {
+                  deleted_bytes += bytes;
+                });
+              },
+              false,
+            );
             deleted.push(item.path);
-            deleted_bytes += item.bytes;
           } catch {
             failed.push(item.path);
           }

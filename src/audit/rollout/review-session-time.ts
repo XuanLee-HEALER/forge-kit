@@ -4,7 +4,7 @@ import { timestamp, turnId } from "./rollout-record";
 const starts = new Set(["task_started", "turn_started"]);
 const completions = new Set(["task_complete", "task_completed", "turn_completed"]);
 
-/** Measure a captured review only when all observed turn boundaries pair in order for one session. */
+/** Bind the latest completed dispatch only. Earlier turns may precede a long implementation gap. */
 export function reviewSessionTime(sessionId: string) {
   const files = findSessionFiles(sessionId);
   const identity = files[0]?.id?.toLowerCase();
@@ -42,7 +42,7 @@ export function reviewSessionTime(sessionId: string) {
       const at = timestamp(payload.started_at) ?? ts;
       if (active || !at || (completed_at && at < completed_at) || (id && completedTurns.has(id))) return;
       active = { id, at };
-      started_at ??= at;
+      started_at = at;
     } else if (completions.has(kind)) {
       const at = timestamp(payload.completed_at) ?? ts;
       const reportedStart = timestamp(payload.started_at);

@@ -262,9 +262,12 @@ export function collectEvidence(ctx: Context) {
       const p = JSON.parse(ev.payload_json) as Payload;
       if (!p.kind || !p.status) continue;
       const source = evidenceSource(p, ev.actor);
+      // A legacy repo alias can point to a different checkout by the time readiness reads it.
+      const matchesRecordedRepo = ev.repo && resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath;
       if (
         p.kind === "manual" &&
         source === "manual" &&
+        matchesRecordedRepo &&
         waiverBinding &&
         ev.branch === waiverBinding.branch &&
         specState.freeze_seq !== null &&
@@ -277,11 +280,9 @@ export function collectEvidence(ctx: Context) {
         }
       }
       if (EXECUTABLE_EVIDENCE.has(p.kind) && source === "manual") continue;
-      // Legacy evidence may store a repo alias. Its current symlink target cannot attest the candidate.
       if (
         requiredKinds.has(p.kind) &&
-        ev.repo &&
-        resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath &&
+        matchesRecordedRepo &&
         waiverBinding &&
         ev.branch === waiverBinding.branch &&
         (p.kind === "fat"

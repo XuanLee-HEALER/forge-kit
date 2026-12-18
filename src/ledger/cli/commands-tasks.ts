@@ -534,7 +534,7 @@ export function registerQueryCommands(ledger: Command) {
     .option("--runs-only")
     .option(
       "--heavy-runs",
-      "Preview CLOSED task clones, node_modules and temporary data directories >=256 MiB. Save reports outside clones and dependencies first. Add --apply to delete.",
+      "Preview CLOSED task clones, node_modules and recognized temporary data directories >=256 MiB. Save reports outside clones and dependencies first. Unknown formats and registered reports are retained in ordinary directories. Add --apply to delete.",
     )
     .option("--apply")
     .action(async (options) => {

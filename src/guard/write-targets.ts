@@ -176,7 +176,7 @@ export function writeTargets(
     const bin = git ? (["mv", "rm"].includes(git.subcmd) ? git.subcmd : "git") : prefix.bin;
     const flags = [...prefix.dirs, ...(git?.gitDirFlags ?? [])];
     const args = git?.subArgs ?? prefix.args;
-    const endOptions = bin === "rm" || bin === "mv" ? args.indexOf("--") : -1;
+    const endOptions = ["rm", "mv", "cp", "rsync"].includes(bin ?? "") ? args.indexOf("--") : -1;
     if (bin === "rm" && args.some((arg) => dynamic.has(arg)))
       throw new TargetResolutionError("写入目标存在动态展开");
     const operands = args.filter((a, i) => a && (!a.startsWith("-") || (endOptions >= 0 && i > endOptions)));
@@ -235,14 +235,17 @@ export function writeTargets(
           paths.push(match[2]);
       }
     }
-    const dest = ["cp", "mv", "rsync", "ditto", "install"].includes(bin ?? "")
-      ? copyDestination(args)
-      : undefined;
-    const moveIntoDirectory =
-      bin === "mv" &&
-      !args
+    const dest =
+      bin === "rsync"
+        ? args.at(-1)
+        : ["cp", "mv", "ditto", "install"].includes(bin ?? "")
+          ? copyDestination(args)
+          : undefined;
+    const noTargetDirectory =
+      (bin === "mv" || bin === "cp") &&
+      args
         .slice(0, endOptions === -1 ? args.length : endOptions)
-        .some((arg) => arg === "--no-target-directory" || /^-[^-]*T/.test(arg));
+        .some((arg) => arg === "--no-target-directory" || /^-[^-t]*T/.test(arg));
     for (const cwd of call.cwds) {
       const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
       const dirs =
@@ -280,7 +283,7 @@ export function writeTargets(
       };
       for (const path of paths) {
         const movesSource = bin === "mv" && path !== dest;
-        const movesDestination = bin === "mv" && !moveIntoDirectory;
+        const movesDestination = bin === "mv" && noTargetDirectory;
         add(path, bin === "rm" || bin === "rmdir" || movesSource || movesDestination || editsSubtree);
       }
       if (edit) {
@@ -294,26 +297,26 @@ export function writeTargets(
       if (dest) {
         add(dest);
         const destination = absolute(dirs, dest);
-        if (
-          (bin !== "mv" || moveIntoDirectory) &&
-          statSync(destination, { throwIfNoEntry: false })?.isDirectory()
-        ) {
-          for (const operand of operands.filter((p) => p !== dest)) {
-            if (dynamic.has(operand)) throw new TargetResolutionError("写入目标存在动态展开");
-            const nested = resolve(destination, basename(operand));
-            add(
-              nested,
-              bin === "mv" || !!statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory(),
-            );
-          }
-        } else if (
-          bin === "mv" ||
-          operands.some(
-            (operand) =>
-              operand !== dest && statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory(),
-          )
-        ) {
+        const intoExistingDirectory =
+          !noTargetDirectory && statSync(destination, { throwIfNoEntry: false })?.isDirectory();
+        if (bin === "mv" && !intoExistingDirectory) {
           add(dest, true);
+          continue;
+        }
+        for (const operand of operands) {
+          if (operand === dest) continue;
+          if (intoExistingDirectory && dynamic.has(operand))
+            throw new TargetResolutionError("写入目标存在动态展开");
+          const writesSubtree =
+            bin === "mv" || statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory();
+          // rsync and BSD cp treat a trailing slash as a request to copy the directory contents.
+          const copiesContents =
+            (bin === "rsync" || (bin === "cp" && process.platform === "darwin")) && operand.endsWith("/");
+          if (intoExistingDirectory && !(writesSubtree && copiesContents)) {
+            add(resolve(destination, basename(operand)), writesSubtree);
+          } else if (writesSubtree) {
+            add(dest, true);
+          }
         }
       }
     }

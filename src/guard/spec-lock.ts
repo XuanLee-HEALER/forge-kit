@@ -183,13 +183,15 @@ export function checkSpecAndTestLocks(
         }
       }
       if (lock.explicitRoots.length === 0 && lock.unboundWorktrees.length === 0) {
-        const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
+        const relFromWb = relativePathWithin(wbReal, absTarget);
         return !!relFromWb && !relFromWb.startsWith("..") && matches(relFromWb);
       }
+      // Member keys and skipped-path hashes use native directory entry names.
+      // Only matchesGlob applies the existing separator normalization.
       let matchedRoot = false;
       for (const { root, repo, branch, coverage } of lock.explicitRoots) {
-        const rel = relativePathWithin(root, absTarget)?.replace(/\\/g, "/");
-        if (rel === undefined) continue;
+        const rel = relativePathWithin(root, absTarget);
+        if (rel === null) continue;
         matchedRoot = true;
         if (Object.hasOwn(lock.frozenTests, repo + "/" + rel)) return true;
         if (
@@ -203,14 +205,14 @@ export function checkSpecAndTestLocks(
       if (matchedRoot) return false;
       for (const uw of lock.unboundWorktrees) {
         if (absTarget.startsWith(uw.worktreesDir + "/")) {
-          const sub = relative(uw.worktreesDir, absTarget).replace(/\\/g, "/");
+          const sub = relative(uw.worktreesDir, absTarget);
           const wtName = sub.split("/")[0];
           if (!wtName) continue;
           const wtRoot = canonicalizeMaybePath(join(uw.worktreesDir, wtName));
           if (allOpenBoundWorktrees.has(wtRoot)) continue;
           const b = getWorktreeBranch(wtRoot);
           if (b && b === uw.branch) {
-            const rel = relative(wtRoot, absTarget).replace(/\\/g, "/");
+            const rel = relative(wtRoot, absTarget);
             if (rel && (Object.hasOwn(lock.frozenTests, uw.repo + "/" + rel) || matches(rel))) return true;
             if (!removesDirectory) return false;
             const prefix = uw.repo + "/" + (rel ? rel + "/" : "");

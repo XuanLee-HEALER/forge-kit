@@ -3,6 +3,7 @@ import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
+import { reviewSession } from "../helpers/review-session";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
 import { listWaivers } from "../helpers/v073-evidence";
@@ -36,7 +37,7 @@ test("R3/R4 sync preserves a native unclassified block while excluding lookalike
         "--report",
         f.s.privateFile(".workbench/runs/old-review/blocked.md", "Historical findings\r\n"),
         "--session-id",
-        "historical-reviewer",
+        risk ? reviewSession("current-reviewer") : "historical-reviewer",
         ...(risk ? ["--risk", risk] : []),
       ];
       const old = f.ledger(...format());

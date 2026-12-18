@@ -1,5 +1,14 @@
 import { dlopen, ptr, read } from "bun:ffi";
-import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  type Stats,
+} from "node:fs";
 import { constants as osConstants } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -50,7 +59,9 @@ function sameDirectory(path: string, fd: number): boolean {
 /**
  * Open each component relative to a held parent descriptor. Operations always address the
  * original directory, even if a pathname is replaced. Recheck the visible ancestry before
- * mutations so a directory known to have moved is rejected.
+ * mutations so a directory known to have moved is rejected. Cleanup callers must pass
+ * createMissing=false and supply the directory identity they inspected. removeTree
+ * unlinks files relative to pinned parents and reports bytes even before a later error.
  */
 export function withBoundDirectory<T>(
   root: string,
@@ -59,7 +70,9 @@ export function withBoundDirectory<T>(
     open: (name: string, flags: number, mode?: number) => number | undefined;
     rename: (source: string, target: string) => void;
     remove: (name: string) => void;
+    removeTree: (name: string, identity: Stats, onDeleted: (bytes: number) => void) => void;
   }) => T,
+  createMissing = true,
 ): T {
   const names = directories.map(component);
   const operations = (loaded ??= loadDirectoryOperations());
@@ -80,6 +93,7 @@ export function withBoundDirectory<T>(
       const parent = opened[opened.length - 1];
       let fd = openEntry(parent.fd, name, directoryFlags, 0);
       if (fd === undefined) {
+        if (!createMissing) throw new Error("Missing directory");
         if (
           operations.mkdirat(parent.fd, ptr(name), 0o700) !== 0 &&
           operations.errno() !== osConstants.errno.EEXIST
@@ -104,6 +118,10 @@ export function withBoundDirectory<T>(
         if (operations.renameat(fd, ptr(from), fd, ptr(to)) !== 0)
           throw new Error("Cannot replace file atomically");
       },
+      removeTree(name, identity, onDeleted) {
+        checkAncestry();
+        removeTreeAt(fd, opened[opened.length - 1].path, name, identity, onDeleted);
+      },
       remove(name) {
         const file = component(name);
         operations.unlinkat(fd, ptr(file), 0);
@@ -111,5 +129,44 @@ export function withBoundDirectory<T>(
     });
   } finally {
     for (const { fd } of opened.reverse()) closeSync(fd);
+  }
+}
+
+/** Unlink only through pinned parent descriptors. Never descend into links or other devices.
+ * Report regular-file bytes as each unlink succeeds, including partial failures. */
+function removeTreeAt(
+  parent: number,
+  path: string,
+  name: string,
+  expected: Stats,
+  onDeleted: (bytes: number) => void,
+) {
+  const entry = component(name);
+  const dir = join(path, name);
+  const fd = openEntry(parent, entry, directoryFlags, 0);
+  if (fd === undefined) throw new Error("Missing cleanup directory");
+  const ops = loaded!;
+  try {
+    const actual = fstatSync(fd);
+    if (actual.dev !== expected.dev || actual.ino !== expected.ino || !sameDirectory(dir, fd))
+      throw new Error("Cleanup directory changed");
+    const children = readdirSync(dir);
+    if (!sameDirectory(dir, fd)) throw new Error("Cleanup directory moved");
+    for (const child of children) {
+      const stat = lstatSync(join(dir, child));
+      if (stat.dev !== actual.dev) throw new Error("Cross-device cleanup");
+      if (stat.isDirectory()) {
+        removeTreeAt(fd, dir, child, stat, onDeleted);
+        continue;
+      }
+      if ((!stat.isFile() && !stat.isSymbolicLink()) || ops.unlinkat(fd, ptr(component(child)), 0) !== 0)
+        throw new Error("Cannot remove cleanup entry");
+      if (stat.isFile()) onDeleted(stat.size);
+    }
+    const atRemoveDir = process.platform === "darwin" ? 0x80 : 0x200;
+    if (!sameDirectory(dir, fd) || ops.unlinkat(parent, ptr(entry), atRemoveDir) !== 0)
+      throw new Error("Cannot remove cleanup directory");
+  } finally {
+    closeSync(fd);
   }
 }
