@@ -1,3 +1,5 @@
+import { isSessionUuid } from "../../audit/rollout/rollout-files";
+import { reviewSessionTime } from "../../audit/rollout/review-session-time";
 import { sha256Hex } from "../../shared/hash";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -130,6 +132,9 @@ export function recordReview(
   } else if (risk !== undefined) {
     throw new Error("--risk is only allowed for a blocked review");
   }
+  const session = options["session-id"] ?? null;
+  if (session !== null && !isSessionUuid(session))
+    throw new Error("--session-id must be a UUID in 8-4-4-4-12 hexadecimal format");
   for (const [name, value] of Object.entries(options)) {
     if (!value.trim()) throw new Error("Empty --" + name);
   }
@@ -141,6 +146,7 @@ export function recordReview(
     throw new Error("Unknown --effort");
   const config = loadModelsConfig(root);
   const tier = reviewRoleModel(config, role);
+  const sessionTime = session ? reviewSessionTime(session) : undefined;
   return withImmediateTx(ledger.db, () => {
     if (ledger.getTask(task)?.status !== "OPEN") throw new Error("Review registration requires an OPEN task");
     const spec = getSpecState(ledger, task, { metadataOnly: true });
@@ -168,7 +174,6 @@ export function recordReview(
       throw new Error(trees === "equal" ? "Review diff is empty" : "Cannot inspect review trees");
     if (commit(dir, "refs/heads/" + attachment.branch) !== to)
       throw new Error("Review HEAD differs from attached branch HEAD");
-    const session = options["session-id"] ?? null;
     const event = recordEvidence(
       ledger,
       {
@@ -191,6 +196,7 @@ export function recordReview(
           report_path: reportPath,
           report_sha256: digest,
           session_id: session,
+          ...sessionTime,
           model: options.model ?? tier.model,
           effort: options.effort ?? tier.effort,
           freeze_seq: spec.freeze_seq,

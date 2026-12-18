@@ -1,9 +1,18 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { executorFixture } from "../helpers/executor";
+import { reviewSession } from "../helpers/review-session";
 
 const f = executorFixture("0.5");
 const task = "native";
@@ -157,7 +166,7 @@ test("review-record persists the actual report bytes, role defaults and explicit
   for (const [role, status, model, effort, session] of [
     ["business", "pass", "fixture-standard", "low"],
     ["quality", "blocked", "fixture-deep", "high"],
-    ["simplify", "incomplete", "override", "medium", "session-42"],
+    ["simplify", "incomplete", "override", "medium", reviewSession("session-42")],
     ["comments", "pass", "fixture-mechanical", "medium"],
   ]) {
     const count = events().length;
@@ -212,6 +221,114 @@ test("review-record persists the actual report bytes, role defaults and explicit
       effort,
     });
     expect(row.session_id ?? null).toBe(session ?? null);
+  }
+});
+
+function fixtureSession(dir: string, id: string, start: number, end?: number, parent?: string) {
+  const iso = (seconds: number) => new Date(Date.UTC(2024, 0, 1) + seconds * 1_000).toISOString();
+  const records = [
+    {
+      timestamp: iso(start - 1),
+      type: "session_meta",
+      payload: {
+        id,
+        timestamp: iso(start - 1),
+        ...(parent && {
+          session_id: parent,
+          source: {
+            subagent: { thread_spawn: { parent_thread_id: parent, agent_role: "reviewer-quality" } },
+          },
+        }),
+      },
+    },
+    { timestamp: iso(start), type: "event_msg", payload: { type: "task_started", turn_id: id } },
+    ...(end === undefined
+      ? []
+      : [{ timestamp: iso(end), type: "event_msg", payload: { type: "task_complete", turn_id: id } }]),
+  ];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, `rollout-${id}.jsonl`),
+    records.map((record) => JSON.stringify(record)).join("\n") + "\n",
+  );
+  return end === undefined
+    ? undefined
+    : { started_at: iso(start), completed_at: iso(end), duration_ms: (end - start) * 1_000 };
+}
+
+test("A1 resolves the review session roots in priority order and persists reliable event times", () => {
+  const id = reviewSession("known-review");
+  const home = join(f.root, "home");
+  const forgeHome = join(f.root, "forge-codex");
+  const codexHome = join(f.root, "codex");
+  const explicit = join(f.root, "explicit-sessions");
+  const sources = [
+    [explicit, 10, 11],
+    [join(forgeHome, "archived_sessions"), 20, 22, reviewSession("parent-review")],
+    [join(codexHome, "sessions"), 30, 33],
+    [join(home, ".codex", "archived_sessions"), 40, 44],
+  ] as const;
+  const timings = sources.map(([dir, start, end, parent]) => fixtureSession(dir, id, start, end, parent));
+  const env: NodeJS.ProcessEnv = {
+    HOME: home,
+    FORGE_CODEX_SESSIONS_DIR: explicit,
+    FORGE_CODEX_HOME: forgeHome,
+    CODEX_HOME: codexHome,
+  };
+  const precedence = ["FORGE_CODEX_SESSIONS_DIR", "FORGE_CODEX_HOME", "CODEX_HOME"] as const;
+  for (const [index, timing] of timings.entries()) {
+    const result = f.cli("ledger", [...args(), "--session-id", id], env);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const receipt = JSON.parse(result.stdout.toString());
+    const stored = events().at(-1);
+    expect(receipt).toMatchObject({ seq: stored?.seq, session_id: id });
+    expect(JSON.parse(receipt.payload_json).meta).toMatchObject(timing!);
+    expect(JSON.parse(stored!.payload_json).meta).toMatchObject(timing!);
+    const row = ok("reviews", task).at(-1);
+    expect(row).toMatchObject({ seq: receipt.seq, session_id: id });
+    expect(readFileSync(resolve(f.root, row.report_path))).toEqual(readFileSync(report));
+    const variable = precedence[index];
+    if (variable) env[variable] = undefined;
+  }
+});
+
+test("A2 rejects non-UUID reviews before writing and supports offline or incomplete sessions", () => {
+  const runs = join(f.root, ".workbench", "runs", task);
+  const files = () => {
+    try {
+      return readdirSync(runs, { recursive: true }).sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  };
+  const history = events();
+  const archived = files();
+  const original = readFileSync(report);
+  const invalid = command(...args(), "--session-id", "not-a-uuid");
+  expect(invalid.exitCode).not.toBe(0);
+  expect(invalid.stderr.toString()).toMatch(/UUID.*8-4-4-4-12/i);
+  expect(events()).toEqual(history);
+  expect(ok("reviews", task)).toEqual([]);
+  expect(files()).toEqual(archived);
+  expect(readFileSync(report)).toEqual(original);
+
+  const missing = reviewSession("offline-review");
+  const incomplete = reviewSession("incomplete-review");
+  const noSessionDir = join(f.root, "empty-codex", "sessions");
+  const env = { FORGE_CODEX_SESSIONS_DIR: noSessionDir };
+  for (const id of [missing, incomplete]) {
+    if (id === incomplete) fixtureSession(noSessionDir, id, 5);
+    const result = f.cli("ledger", [...args(), "--session-id", id], env);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const { meta } = JSON.parse(events().at(-1)!.payload_json);
+    expect(meta.session_id).toBe(id);
+    expect(meta.started_at ?? null).toBeNull();
+    expect(meta.completed_at ?? null).toBeNull();
+    expect(meta.duration_ms ?? null).toBeNull();
+    const row = ok("reviews", task).at(-1);
+    expect(row.session_id).toBe(id);
+    expect(readFileSync(resolve(f.root, row.report_path))).toEqual(original);
   }
 });
 

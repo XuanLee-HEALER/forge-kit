@@ -11,6 +11,7 @@ import {
   withAbsorbFixture,
 } from "./absorb-fixture";
 import { refusal } from "../helpers/v070-lifecycle";
+import { reviewSession } from "../helpers/review-session";
 
 const timeout = 45_000;
 const reviewGap = (gap: string) => /review|评审/i.test(gap);
@@ -441,7 +442,7 @@ for (const missing of [null, "review", "verify"])
             "--report",
             report,
             "--session-id",
-            "parent-new-repo-comments",
+            reviewSession("parent-new-repo-comments"),
           );
         }
         if (missing === "verify") {

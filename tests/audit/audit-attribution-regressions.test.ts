@@ -329,19 +329,16 @@ for (const dimension of ["role", "stage"] as const)
         window(f, unrelated, root, 5, 12);
         f.put(root, [request(9, root, "unrelated-request", 3)], { startedAt: timestamp(0) });
         const sharedRequest = request(18, child, "shared-priced-request", 20);
-        f.put(child, [sharedRequest], { parent: root, role: "implementer", startedAt: timestamp(15) });
+        // Keep stage fallback the same across both observations so only the intended dimension conflicts.
+        const firstRole = "executor";
+        const secondRole = dimension === "role" ? "scanner" : firstRole;
+        f.put(child, [sharedRequest], { parent: root, role: firstRole, startedAt: timestamp(15) });
         const first = archive(f, implementation);
-        f.put(child, [sharedRequest], {
-          parent: root,
-          role: dimension === "role" ? "reviewer-quality" : "implementer",
-          startedAt: timestamp(15),
-        });
+        f.put(child, [sharedRequest], { parent: root, role: secondRole, startedAt: timestamp(15) });
         const second = archive(f, review);
         const third = archive(f, unrelated);
-        expect(first.by_role.implementer.total_tokens).toBe(20);
-        expect(second.by_role[dimension === "role" ? "reviewer-quality" : "implementer"].total_tokens).toBe(
-          20,
-        );
+        expect(first.by_role[firstRole].total_tokens).toBe(20);
+        expect(second.by_role[secondRole].total_tokens).toBe(20);
         expect(third.usage.total_tokens).toBe(3);
         expect(first.usage_entries[0].key).toBe(second.usage_entries[0].key);
         expect(third.usage_entries[0].key).not.toBe(first.usage_entries[0].key);
@@ -354,7 +351,7 @@ for (const dimension of ["role", "stage"] as const)
         const aggregate = f.json("cost", "--days", "1", "--json");
         expect(aggregate).toMatchObject({ usage: { total_tokens: 23 }, estimated_cost: 23 });
         expect(aggregate[dimension + "_shares"]).toBeNull();
-        if (dimension === "stage") expect(aggregate.role_shares.implementer).toBeCloseTo(20 / 23);
+        if (dimension === "stage") expect(aggregate.role_shares.executor).toBeCloseTo(20 / 23);
         else expect(aggregate.stage_shares.unclassified).toBe(1);
         const attributionWarning = new RegExp("conflicting " + dimension + " attribution", "i");
         const warnings = (aggregate.warnings as string[])

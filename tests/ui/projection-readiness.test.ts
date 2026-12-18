@@ -13,6 +13,7 @@ import { isolateHome } from "../helpers/hermetic";
 import { fixtureTime, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 import { activeDetail, expectStageContract, installProjectionSkills } from "./projection-fixture";
 import { seedApproval } from "./sse-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 isolateHome();
 
@@ -272,7 +273,7 @@ test("H05 / T02 binds live gates to every repository, branch, SHA, and freeze an
       status: "pass",
       summary: "Fixture native review",
       report,
-      "session-id": "fixture-review",
+      "session-id": reviewSession("fixture-review"),
     });
     verify(app, current, "pass");
     ship(app);

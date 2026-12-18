@@ -77,6 +77,26 @@ function sessionTime(records: RolloutRecord[], note: Note) {
   return { started_at, ended_at, intervals, complete: complete && !starts.size && intervals.length > 0 };
 }
 
+/** Infer a stage from one kind of workflow call wholly within a measured request's paired turn. */
+function workflowStage(
+  increment: RolloutIncrement,
+  turns: [number, number][],
+  commands: ReturnType<typeof createTrace>["workflow_commands"],
+) {
+  const { ts, from_ts, cumulative } = increment;
+  if (!commands.length || cumulative || !ts || !from_ts) return;
+  const start = Date.parse(from_ts);
+  const end = Date.parse(ts);
+  if (start > end || !turns.some(([first, last]) => first <= start && last >= end)) return;
+  let stage: RolloutIncrement["workflow_stage"];
+  for (const command of commands) {
+    if (command.ts < from_ts || command.ts > ts) continue;
+    if (stage && command.stage !== stage) return;
+    stage = command.stage;
+  }
+  return stage;
+}
+
 /** Attribute captured records and usage to task anchors within their time window. Trace inclusion is optional. */
 export function readRollouts(evidence: Evidence, captured: number, includeTrace: boolean) {
   const { anchors, lifecycleSessions, roles, task } = evidence;
@@ -93,7 +113,6 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
   const session_intervals: Record<string, [number, number][]> = Object.create(null);
   const trace: TraceEntry[] = [];
   let usage_incomplete = false;
-  let encrypted = 0;
   const note = (message: string) => {
     warnings.add(message);
   };
@@ -111,7 +130,9 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       usage_incomplete: true,
     };
   }
-  const { sessions: selected, canonical, roots, parents } = sessionTree(indexRollouts(note), anchors, note);
+  const { groups, activeMissing } = indexRollouts(note);
+  const { sessions: selected, canonical, roots, parents } = sessionTree(groups, anchors, note);
+  if (activeMissing && !selected.length) note("Session directory missing");
   const currentAnchors = new Set(anchors.map(canonical));
   const lifecycleAnchors = new Set(Array.from(lifecycleSessions, canonical));
   const foreign = new Set<string>();
@@ -197,7 +218,6 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
         encrypted_count += count;
       },
     );
-    encrypted += encrypted_count;
     if (!records.length) continue;
     const time = sessionTime(records, note);
     const startedAt = started ?? time.started_at;
@@ -266,6 +286,10 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       increments.push({
         ...increment,
         session_id,
+        workflow_stage:
+          time.complete && !incompleteRecords
+            ? workflowStage(increment, time.intervals, projected.workflow_commands)
+            : undefined,
         model: model && redactAuditText(model) === model ? model : null,
       });
     }
@@ -280,7 +304,6 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       (a, b) =>
         (a.ts ?? "\uffff").localeCompare(b.ts ?? "\uffff") || a.session_id.localeCompare(b.session_id),
     );
-  if (encrypted) note(`Rollout skipped ${encrypted} encrypted record(s)`);
   usage_incomplete ||=
     !sessions.length ||
     [...warnings].some((message) =>

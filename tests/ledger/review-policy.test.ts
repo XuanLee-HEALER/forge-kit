@@ -7,6 +7,7 @@ import { withReviewDelivery } from "../helpers/review-delivery";
 import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
 import { verify, type Fixture, type Repo } from "../helpers/v073-evidence";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
+import { reviewSession } from "../helpers/review-session";
 
 const release = sandbox();
 const timeout = 60_000;
@@ -223,7 +224,7 @@ function review(
     "--report",
     report,
     "--session-id",
-    `fixture-${role}`,
+    reviewSession(`fixture-${role}`),
   );
 }
 

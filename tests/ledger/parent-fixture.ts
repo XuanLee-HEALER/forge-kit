@@ -5,6 +5,7 @@ import { stringify } from "yaml";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
+import { reviewSession } from "../helpers/review-session";
 
 export const parentSession = "fixture-parent-session";
 export const childSession = "fixture-child-session";
@@ -105,7 +106,7 @@ export function parentFixture() {
       "--report",
       report,
       "--session-id",
-      id + "-independent-reviewer",
+      reviewSession(id + "-independent-reviewer"),
     );
     expect(
       success(

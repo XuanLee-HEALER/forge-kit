@@ -19,6 +19,7 @@ import {
   verifyFeature,
   type Feature,
 } from "../helpers/release";
+import { reviewSession } from "../helpers/review-session";
 useReleaseFixture();
 
 function sync(f: Feature) {
@@ -272,7 +273,7 @@ test("E4 release verification rechecks required roles against the pinned handoff
     "--report",
     report,
     "--session-id",
-    "release-comments-fixture",
+    reviewSession("release-comments-fixture"),
   );
   cmd("handoff", f.task);
   const recovered = cmd("release", "create", "--tasks", f.task, "--title", "Updated review evidence");

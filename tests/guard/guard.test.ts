@@ -564,6 +564,8 @@ describe("frozen evidence and delivery readiness", () => {
     mkdirSync(join(repoDir, "tests", "sub"), { recursive: true });
     writeFileSync(join(repoDir, "tests", "smoke.hurl"), "GET http://localhost/health\nHTTP 200\n");
     writeFileSync(join(repoDir, "tests", "sub", "a.hurl"), "GET http://localhost/a\nHTTP 200\n");
+    mkdirSync(join(repoDir, "tests", "a", "b"), { recursive: true });
+    writeFileSync(join(repoDir, "tests", "a", "b", "a.hurl"), "GET http://localhost/deep\nHTTP 200\n");
     runGit(repoDir, ["add", "tests"]);
     runGit(repoDir, ["commit", "-m", "chore: add hurl tests"]);
     runGit(repoDir, ["worktree", "add", "-b", "feat/wt", wtFeat, "HEAD"]);
@@ -647,6 +649,17 @@ describe("frozen evidence and delivery readiness", () => {
         }),
       ).toContain("冻结测试防篡改");
     }
+    expect(
+      evaluatePreToolUse(wb, {
+        hook_event_name: "PreToolUse",
+        cwd: wtFeat,
+        tool_name: "apply_patch",
+        tool_input: {
+          patch:
+            "*** Begin Patch\n*** Add File: tests/a/b/added.hurl\n+GET http://localhost/new\n+HTTP 200\n*** End Patch",
+        },
+      }),
+    ).toBeNull();
     // 3. Sibling worktree (belonging to another branch/task) MUST NOT be blocked by wtFeat's lock!
     expect(
       evaluatePreToolUse(wb, {

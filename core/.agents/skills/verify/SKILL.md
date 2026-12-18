@@ -36,3 +36,9 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 两种环境均可用 `--fixture-env NAME=/absolute/file` 提供普通文件，可以重复指定不同名称。名称以 `FORGE_FIXTURE_` 开头，或带有 `_TEST_FILE`、`_TEST_ARCHIVE`、`_FIXTURE_FILE`、`_FIXTURE_ARCHIVE` 后缀。验证程序从环境变量读取仓外私有临时目录中的只读副本。账本记录名称与 SHA-256；涉及版本的夹具由测试核对预期摘要。
 
 任务校验脚本、归档夹具、日志和报告副本统一放在 `.workbench/runs/<task-id>/`。运行 `forge ledger prune --runs-only` 预览超过实例保留期的终态任务目录，携带 `--apply` 清除这些运行产物。规格和正式回执保留。
+
+## 运行产物与收尾
+
+每个 prepare 单独使用仓级或全局 `prepare_timeout_ms`，缺省取 `max(300000, timeout_ms)`。离线准备失败时核查日志，缺缓存则预热或去掉 `--offline` 重试。
+
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后可用 `forge ledger prune --heavy-runs` 预览所有 CLOSED 任务的候选。核对保留项和删除范围后加 `--apply` 执行。

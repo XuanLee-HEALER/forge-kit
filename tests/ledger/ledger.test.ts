@@ -303,7 +303,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         writeFileSync(file, "original\r\n");
       }
       writeFileSync(join(repo, "added.hurl"), "added");
-      expect(drift()).toEqual(["svc/added.hurl"]);
+      expect(drift()).toEqual([]);
+      expect(
+        ledger.checkPushReadiness({ task_id, repo: "svc", head_sha: head }).missing.join(" "),
+      ).not.toContain("added.hurl");
       rmSync(join(repo, "added.hurl"));
       writeFileSync(file, "committed change");
       let next = commit("revise contract");

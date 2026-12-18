@@ -382,7 +382,10 @@ test(
         expect(Buffer.byteLength(long, "utf8")).toBeGreaterThan(2000);
         expect(md.includes(notice)).toBe(false);
         expect(f.summary(id).archive_status).toBe("partial");
-        expect(JSON.stringify(f.summary(id).warnings)).toMatch(/encrypt/i);
+        expect(f.summary(id).sessions).toContainEqual(
+          expect.objectContaining({ session_id: id, encrypted_count: 1 }),
+        );
+        expect(JSON.stringify(f.summary(id).warnings)).not.toMatch(/encrypt/i);
         expect(JSON.stringify(f.summary(id).warnings)).toMatch(/read|permission/i);
         const allOutput = [
           readFileSync(legacy, "utf8"),

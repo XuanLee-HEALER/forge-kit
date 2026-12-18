@@ -73,6 +73,7 @@ export interface SpecFrozenPayload {
   spec_dir: string;
   files: Record<string, string>;
   hashes: Record<string, string>;
+  locked_test_coverage?: import("./spec/locked-test-membership").LockedTestCoverage[];
   locked_test_globs: string[];
   locked_test_modes: Record<string, string>;
   locked_test_blobs: Record<string, string>;

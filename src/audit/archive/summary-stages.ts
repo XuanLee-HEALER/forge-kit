@@ -1,11 +1,14 @@
 import { redactAuditText } from "../../shared/redact";
 import { time, type Evidence } from "./summary-evidence";
-import { stages, type Stage } from "../cost/usage";
+import { roles, stages, type Role, type Stage } from "../cost/usage";
 
 type Window = { stage: Stage; start: number; end: number };
 type Session = { session_id: string; role: string | null };
 const resets = new Set(["TASK_OPENED", "TASK_REOPENED", "TASK_RESUMED", "SPEC_AMENDED"]);
 const endings = new Set(["TASK_CLOSED", "TASK_CANCELLED"]);
+const reviewerRoles = new Set<string>(
+  roles.filter((role) => role === "reviewer" || role.startsWith("reviewer-")),
+);
 
 export function stageClassifier(
   evidence: Evidence,
@@ -53,9 +56,11 @@ export function stageClassifier(
       const id = session && redactAuditText(session);
       const observed = id ? sessionsById.get(id) : undefined;
       const from = time(meta.started_at);
-      const to = time(meta.ended_at ?? meta.finished_at ?? (meta.execution_id ? event.ts : undefined));
+      const to = time(
+        meta.completed_at ?? meta.ended_at ?? meta.finished_at ?? (meta.execution_id ? event.ts : undefined),
+      );
       const turns =
-        id && observed?.role?.startsWith("reviewer-")
+        id && observed?.role && reviewerRoles.has(observed.role)
           ? (sessionIntervals[id] ?? []).filter(
               ([begin, finish]) =>
                 begin >= Math.max(start, lastReview.get(id) ?? start) && finish <= recorded,
@@ -99,13 +104,19 @@ export function stageClassifier(
       else merged.push(window);
     }
   }
-  return (ts: unknown, fromTs: unknown): Stage => {
+  // Explicit workflow windows outrank role and command inference. The default implementation window does not.
+  return (ts: unknown, fromTs: unknown, role: Role, workflow?: Stage): Stage => {
     const end = time(ts);
     const start = time(fromTs);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return "unclassified";
+    const byRole = reviewerRoles.has(role) ? "review" : role === "implementer" ? "impl" : undefined;
+    if (!Number.isFinite(end) || start > end) return "unclassified";
+    if (!Number.isFinite(start)) return byRole ?? "unclassified";
     const overlapping = merged.filter((window) =>
       start === end ? window.start <= start && window.end >= end : window.start < end && window.end > start,
     );
+    const inferred = byRole ?? workflow;
+    if (inferred && overlapping.every((window) => window.stage === "impl" || window.stage === "unclassified"))
+      return inferred;
     const stage = overlapping[0]?.stage;
     return stage &&
       overlapping.every((window) => window.stage === stage) &&

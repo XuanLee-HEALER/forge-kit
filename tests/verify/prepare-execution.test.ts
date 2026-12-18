@@ -270,7 +270,7 @@ for (const fault of ["missing input", "missing program", "nonzero exit", "timeou
           break;
       }
       const executes = fault === "nonzero exit" || fault === "timeout";
-      f.configure(actions, { ...settings, timeout_ms: fault === "timeout" ? 400 : 4000 });
+      f.configure(actions, { ...settings, prepare_timeout_ms: fault === "timeout" ? 400 : 4000 });
       const human = verifyFail(f.verify(), diagnostic);
       expect(human).not.toContain(secret);
       const failedRun = f.receipts();

@@ -14,6 +14,7 @@ import { Ledger } from "../../src/ledger/ledger";
 import { runGit } from "../../src/git/git";
 import { parse, stringify } from "yaml";
 import { isolateHome } from "./hermetic";
+import { reviewSession } from "./review-session";
 export let root: string, ledger: Ledger;
 let bin: string, savedPath: string;
 export function useReleaseFixture() {
@@ -221,7 +222,7 @@ export function verifyFeature(f: Feature, { review = true }: { review?: boolean 
     "--report",
     report,
     "--session-id",
-    "release-review-fixture",
+    reviewSession("release-review-fixture"),
     "--model",
     "fixture-model",
     "--effort",

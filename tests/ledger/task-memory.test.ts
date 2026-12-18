@@ -22,6 +22,7 @@ import {
   syncFixturePr,
 } from "./memory-fixture";
 import { candidateCli, childSession, parentSession, withParentFixture } from "./parent-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 const timeout = 50_000;
 const assumptions = "\n\n## Assumptions & Missing Inputs\n- NONE\n";
@@ -514,7 +515,7 @@ test(
           "--report",
           report,
           "--session-id",
-          `independent-${binding.repo}-${role}`,
+          reviewSession(`independent-${binding.repo}-${role}`),
         );
       }
       function verify(binding: typeof a, ...extra: string[]) {
@@ -772,7 +773,7 @@ test(
         "--report",
         report,
         "--session-id",
-        "fixture-reviewer",
+        reviewSession("fixture-reviewer"),
       );
       const beforeVerify = f.status(id).events.length;
       const result = f.invoke(

@@ -7,6 +7,7 @@ import type { EventRecord, TaskRepoRecord, TaskSpecState } from "../../src/ledge
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
+import { reviewSession } from "../helpers/review-session";
 
 export const parent = "parent-release";
 export const child = "child-adjustment";
@@ -274,7 +275,7 @@ function absorbFixture(s: Sandbox) {
       "--report",
       report,
       "--session-id",
-      `${id}-${r.name}-${role}-reviewer`,
+      reviewSession(`${id}-${r.name}-${role}-reviewer`),
     );
   }
   function verify(side: "parent" | "child", r: ReturnType<typeof repo>, ...options: string[]) {

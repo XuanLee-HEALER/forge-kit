@@ -147,7 +147,7 @@ function isRemoval({ prefix }: ShellInvocation): boolean {
   );
 }
 
-/** Extract write paths and optionally mark rm operands for directory coverage checks. */
+/** Extract write paths and optionally identify operands whose descendants can be affected. */
 export function writeTargets(
   input: CodexHookInput,
   commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
@@ -176,15 +176,20 @@ export function writeTargets(
     const bin = git ? (["mv", "rm"].includes(git.subcmd) ? git.subcmd : "git") : prefix.bin;
     const flags = [...prefix.dirs, ...(git?.gitDirFlags ?? [])];
     const args = git?.subArgs ?? prefix.args;
-    const endOptions = bin === "rm" ? args.indexOf("--") : -1;
+    const endOptions = bin === "rm" || bin === "mv" ? args.indexOf("--") : -1;
     if (bin === "rm" && args.some((arg) => dynamic.has(arg)))
       throw new TargetResolutionError("写入目标存在动态展开");
     const operands = args.filter((a, i) => a && (!a.startsWith("-") || (endOptions >= 0 && i > endOptions)));
     const paths: string[] = [];
+    const deletesFoundPaths = bin === "find" && args.includes("-delete");
+    const editsSubtree =
+      deletesFoundPaths ||
+      ((bin === "chmod" || bin === "chown") &&
+        args.some((arg) => arg === "--recursive" || /^-[^-]*R/.test(arg)));
     const writesOperands = git
       ? ["mv", "rm"].includes(git.subcmd)
       : ["chmod", "chown", "tee", "rm", "rmdir", "mv", "touch", "truncate"].includes(bin ?? "") ||
-        (bin === "find" && args.includes("-delete"));
+        deletesFoundPaths;
     if (writesOperands) paths.push(...operands);
     const edit = bin === "sed" || bin === "gsed" || bin === "perl" ? inPlaceEdit(bin, args) : null;
     if (edit?.files.length && dynamic.has(edit.parameter))
@@ -233,6 +238,11 @@ export function writeTargets(
     const dest = ["cp", "mv", "rsync", "ditto", "install"].includes(bin ?? "")
       ? copyDestination(args)
       : undefined;
+    const moveIntoDirectory =
+      bin === "mv" &&
+      !args
+        .slice(0, endOptions === -1 ? args.length : endOptions)
+        .some((arg) => arg === "--no-target-directory" || /^-[^-]*T/.test(arg));
     for (const cwd of call.cwds) {
       const start = cwd === null ? flags.findLastIndex(isAbsolute) : 0;
       const dirs =
@@ -251,22 +261,28 @@ export function writeTargets(
           if (target.value) targets.add(absolute(cwd, target.value));
         }
       }
-      const add = (path: string) => {
+      const add = (path: string, subtree = false) => {
         if (!path) return;
         if (dynamic.has(path) || dynamic.has("of=" + path) || dynamic.has("--target-directory=" + path))
           throw new TargetResolutionError("写入目标存在动态展开");
-        if (bin !== "rm") {
-          targets.add(absolute(dirs, path));
-          return;
-        }
-        const resolved = removalPath(dirs, path);
+        const resolved = bin === "rm" ? removalPath(dirs, path) : absolute(dirs, path);
         targets.add(resolved);
-        directoryRemovals?.add(resolved);
-        // rm unlinks the directory entry itself when the last component is a symlink.
-        if (resolved !== resolve(dirs ?? "/", path) && basename(path) !== "..")
-          targets.add(resolve(removalPath(dirs, dirname(path)), basename(path)));
+        if (subtree) directoryRemovals?.add(resolved);
+        // Rename and unlink also affect the named entry when it is a symbolic link.
+        if (subtree && resolved !== resolve(dirs ?? "/", path) && basename(path) !== "..") {
+          const entry = resolve(
+            bin === "rm" ? removalPath(dirs, dirname(path)) : absolute(dirs, dirname(path)),
+            basename(path),
+          );
+          targets.add(entry);
+          directoryRemovals?.add(entry);
+        }
       };
-      paths.forEach(add);
+      for (const path of paths) {
+        const movesSource = bin === "mv" && path !== dest;
+        const movesDestination = bin === "mv" && !moveIntoDirectory;
+        add(path, bin === "rm" || bin === "rmdir" || movesSource || movesDestination || editsSubtree);
+      }
       if (edit) {
         for (const file of edit.files) {
           add(file);
@@ -277,11 +293,27 @@ export function writeTargets(
       }
       if (dest) {
         add(dest);
-        if (statSync(absolute(dirs, dest), { throwIfNoEntry: false })?.isDirectory()) {
+        const destination = absolute(dirs, dest);
+        if (
+          (bin !== "mv" || moveIntoDirectory) &&
+          statSync(destination, { throwIfNoEntry: false })?.isDirectory()
+        ) {
           for (const operand of operands.filter((p) => p !== dest)) {
             if (dynamic.has(operand)) throw new TargetResolutionError("写入目标存在动态展开");
-            add(resolve(absolute(dirs, dest), basename(operand)));
+            const nested = resolve(destination, basename(operand));
+            add(
+              nested,
+              bin === "mv" || !!statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory(),
+            );
           }
+        } else if (
+          bin === "mv" ||
+          operands.some(
+            (operand) =>
+              operand !== dest && statSync(absolute(dirs, operand), { throwIfNoEntry: false })?.isDirectory(),
+          )
+        ) {
+          add(dest, true);
         }
       }
     }

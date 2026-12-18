@@ -48,7 +48,12 @@ function calculateVerificationPolicy(
   bindings?: Map<string, ReturnType<typeof failureParserPolicy>>,
 ) {
   root = realpathSync(root);
-  const { environment: configuredEnvironment, prepare, stages } = resolveVerificationForRepo(config, repo);
+  const {
+    environment: configuredEnvironment,
+    prepare,
+    prepare_timeout_ms,
+    stages,
+  } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
   const sequence = stages.map((id) => {
     const stage = config.stages.get(id)!;
@@ -95,6 +100,7 @@ function calculateVerificationPolicy(
       environment,
       configuredEnvironment,
       config.verification.value.timeout_ms,
+      prepare_timeout_ms,
       preparation,
       sequence,
     ]),

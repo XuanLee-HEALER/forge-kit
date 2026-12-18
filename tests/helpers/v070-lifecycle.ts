@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { sandbox } from "./sandbox";
+import { reviewSession } from "./review-session";
 
 export type CommandResult = ReturnType<ReturnType<typeof sandbox>["run"]>;
 
@@ -272,7 +273,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
         "--report",
         report,
         "--session-id",
-        "fixture-reviewer",
+        reviewSession("fixture-reviewer"),
       );
     }
     const verify = (target = repo) => call("verify", "--task", id, "--repo", target.name);

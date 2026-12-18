@@ -1,5 +1,6 @@
 import { relative, resolve } from "node:path";
 import { canonicalRepoPath } from "../../workbench/config";
+import type { LockedTestCoverage } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
@@ -30,6 +31,18 @@ export function readFrozenPayload(root: string, json: string) {
 
 function decodeFrozenPayload(root: string, json: string) {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
+  if (Array.isArray(payload.locked_test_coverage)) {
+    payload.locked_test_coverage = payload.locked_test_coverage
+      .filter(
+        (scope) =>
+          typeof scope?.repo === "string" &&
+          typeof scope.branch === "string" &&
+          typeof scope.checkout_sha256 === "string" &&
+          Array.isArray(scope.skipped_paths_sha256) &&
+          scope.skipped_paths_sha256.every((digest) => typeof digest === "string"),
+      )
+      .map((scope) => ({ ...scope, repo: canonicalRepoPath(root, scope.repo) }));
+  } else delete payload.locked_test_coverage;
   const relativeKey = (path: string) => relative(resolve(root), resolve(root, path));
   const recordedRepos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
   const repos = recordedRepos.map(relativeKey).sort((a, b) => b.length - a.length);
@@ -55,7 +68,8 @@ function decodeFrozenPayload(root: string, json: string) {
         normalized = relativeKey(key);
         const owner = recordedRepos.find((repo) => key.startsWith(repo + "/"));
         const repo = repos.find((r) => normalized.startsWith(r + "/"));
-        if (owner !== undefined && relativeKey(owner) === "") normalized = "./" + normalized;
+        if (owner === undefined ? key.startsWith("./") : relativeKey(owner) === "")
+          normalized = "./" + normalized;
         else if (repo) normalized = canonicalRepoPath(root, repo) + normalized.slice(repo.length);
       }
       if (normalized !== key) {
@@ -65,6 +79,18 @@ function decodeFrozenPayload(root: string, json: string) {
     }
   }
   return payload;
+}
+
+/** Read the frozen coverage of this task, including its subsequently absorbed mounts. */
+export function lockedTestCoverage(ledger: TaskReadAccess, task_id: string) {
+  return readSpecEvents(ledger, task_id).coverage;
+}
+
+function readSpecEvents(ledger: TaskReadAccess, task_id: string) {
+  return readSpecOnce(
+    () => JSON.stringify(["events", ledger.workbenchRoot, task_id]),
+    () => replaySpecEvents(ledger, task_id),
+  );
 }
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
@@ -84,6 +110,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
   let files: Record<string, string> | null = null;
   let hashes: Record<string, string> | null = null;
   let lockedFiles: Record<string, string> | undefined;
+  let coverage: LockedTestCoverage[] = [];
   let gitlinks: LockedGitlinks = {};
   let freezeRefs: Record<string, string[]> = {};
   let frozenModes: Record<string, string> | undefined;
@@ -106,6 +133,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
         specsOnly = p.specs_only === true;
         if (p.files) files = p.files;
         lockedFiles = p.locked_test_files;
+        coverage = lockedFiles ? (p.locked_test_coverage ?? []) : [];
         gitlinks = p.locked_gitlinks ?? {};
         freezeRefs = p.locked_test_revisions ?? {};
         frozenModes = p.locked_test_modes;
@@ -137,6 +165,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
         };
         if (!locks || !freezeSeq || freeze_seq !== freezeSeq) continue;
         lockedFiles = { ...locks.files, ...lockedFiles };
+        coverage = [...coverage, ...(locks.coverage ?? [])];
         frozenModes = { ...locks.modes, ...frozenModes };
         frozenOids = { ...locks.blobs, ...frozenOids };
         trackedFiles = { ...locks.tracked, ...trackedFiles };
@@ -167,6 +196,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
     files,
     hashes,
     lockedFiles,
+    coverage,
     gitlinks,
     freezeRefs,
     frozenModes,
@@ -200,6 +230,7 @@ export function getSpecState(
     files,
     hashes,
     lockedFiles,
+    coverage,
     gitlinks,
     freezeRefs,
     frozenModes,
@@ -211,10 +242,7 @@ export function getSpecState(
     pendingAmendScopes,
     pendingStaleStages,
     floors,
-  } = readSpecOnce(
-    () => JSON.stringify(["events", ledger.workbenchRoot, task_id]),
-    () => replaySpecEvents(ledger, task_id),
-  );
+  } = readSpecEvents(ledger, task_id);
   if (freezeSeq === null) {
     return {
       task_id,
@@ -250,6 +278,7 @@ export function getSpecState(
       : lockedFiles
         ? scanLockedTests(ledger, task_id, lockedTestGlobs, {
             frozen: lockedFiles,
+            frozenCoverage: coverage,
             frozenBlobs: trackedFiles,
             delivery: options.delivery,
             closing: options.closing,

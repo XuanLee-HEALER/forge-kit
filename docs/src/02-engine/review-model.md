@@ -30,6 +30,10 @@ readiness 在消费证据时按角色拼接区间，并单独核对尚未处置�
 
 首次派发用原生角色，指定 `fork_turns="none"`，以任务书提供的固定输入在独立上下文只读审查。
 多个角色通常并行，存在材料依赖时可串行。主会话保留实际可核验的原生会话 ID、派发和收稿时间及耗时，原样保存报告。
+`review-record --session-id` 接受会话 UUID，拒绝角色路径。
+显式 `FORGE_CODEX_SESSIONS_DIR` 优先，否则依次使用 `FORGE_CODEX_HOME`、`CODEX_HOME` 或 `~/.codex`。
+从 `sessions` 及同级 `archived_sessions` 查找对应 rollout。可靠的起止事件可写入评审
+`meta.started_at`、`meta.completed_at` 和 `meta.duration_ms`。离线缺少记录仍可登记，缺失时间不推算。
 每轮修复前查历史，在同一冻结轮优先唤回必需角色以及受影响角色的原会话，交付上次实际审到的 SHA、问题序号和修复差异。
 原会话不可接续或规格已经 amend 时，新开隔离会话全审任务基线至候选。
 已审历史经操作者改写后，按修订和重冻流程从基线重新评审。

@@ -12,8 +12,7 @@ import { join } from "node:path";
 import { runGit } from "../../git/git";
 import { matchesGlob } from "../../shared/path";
 import type { TaskReadAccess, LockedGitlinks, LockedTreeEntry } from "../types";
-
-const excluded = new Set([".git", "node_modules", ".venv"]);
+import { excludedTestDirectories, isPostFreezeTest, type LockedTestCoverage } from "./locked-test-membership";
 
 // Expand gitlinks at the exact revision pinned by the parent. All reads stay local.
 function* treeEntries(
@@ -127,6 +126,9 @@ type ScanOptions = {
   /** Compare locks for one attached repository and branch while retaining the same lock rules. */
   lockAttachment?: { repo: string; branch: string };
   frozen?: Hashes;
+  frozenCoverage?: LockedTestCoverage[];
+  /** When replacing a lock, new members of its globs must exist at every captured Git revision. */
+  priorLock?: { globs: string[]; files: Hashes };
   frozenModes?: Hashes;
   frozenBlobs?: Hashes;
   delivery?: { repo: string; branch?: string; head_sha: string; checkoutDir?: string; postPush?: boolean };
@@ -155,6 +157,7 @@ export function scanLockedTests(
     frozenOids = {},
     freezeRefs = {},
     amendedSnapshot,
+    priorLock,
   } = options;
   const attachmentPaths = new Map<string, Set<string>>();
   const files: Record<string, string> = Object.create(null);
@@ -165,6 +168,7 @@ export function scanLockedTests(
   const gitlinks: LockedGitlinks = Object.create(null);
   const formerlyTracked = Object.keys(frozenBlobs);
   const drift = new Set<string>();
+  const coverage: LockedTestCoverage[] = [];
   if (globs.length)
     for (const attachment of ledger.getTaskRepos(task)) {
       if (options.newMounts && !options.newMounts.has(attachment.repo)) continue;
@@ -175,11 +179,20 @@ export function scanLockedTests(
       )
         continue;
       const prefix = attachment.repo + "/";
-      const { dir, missingWorktree } = resolveTaskCheckout(ledger.workbenchRoot, attachment, true);
+      const { dir, missingWorktree, registered } = resolveTaskCheckout(
+        ledger.workbenchRoot,
+        attachment,
+        true,
+      );
       const disk = new Set<string>();
       const byRepository = new Map<string, string[]>();
       const matches = (path: string) => globs.some((glob) => matchesGlob(path, glob));
       const missingOnDisk = new Set<string>();
+      const skipped: string[] = [];
+      const priorCoverage = options.frozenCoverage?.find(
+        ({ repo, branch }) => repo === attachment.repo && branch === attachment.branch,
+      );
+      const isNew = (path: string) => frozen && isPostFreezeTest(priorCoverage, frozen, globs, path);
       /**
        * Compare matching on-disk tests with the lock, collecting hashes and Git roots only for the
        * primary capture. A delivery checkout can expose drift without replacing captured values.
@@ -207,13 +220,14 @@ export function scanLockedTests(
         function visit(parent: string, gitRoot: string, pruned = false) {
           for (const entry of readdirSync(join(root, parent), { withFileTypes: true })) {
             const path = parent ? parent + "/" + entry.name : entry.name;
-            const insideDependency = pruned || excluded.has(entry.name);
+            const insideDependency = pruned || excludedTestDirectories.has(entry.name);
             if (entry.name === ".git" || (insideDependency && !inspect.has(path))) continue;
             if (entry.isDirectory()) {
               visit(path, existsSync(join(root, path, ".git")) ? path : gitRoot, insideDependency);
               continue;
             }
-            if (!matches(path)) continue;
+            if (!frozen && entry.isSymbolicLink()) skipped.push(sha256Hex(path));
+            if (!matches(path) || isNew(path)) continue;
             const key = prefix + path;
             seen.add(key);
             if (!entry.isFile()) {
@@ -289,7 +303,15 @@ export function scanLockedTests(
       ) {
         scanCheckout(candidate.checkoutDir, false);
       }
+      const committedAdditions = priorLock
+        ? [...disk].filter(
+            (path) =>
+              !Object.hasOwn(priorLock.files, prefix + path) &&
+              priorLock.globs.some((glob) => matchesGlob(path, glob)),
+          )
+        : [];
       if (!existsSync(join(dir, ".git"))) {
+        for (const path of committedAdditions) drift.add(prefix + path);
         for (const key of formerlyTracked) if (key.startsWith(prefix)) drift.add(key);
         continue;
       }
@@ -302,6 +324,23 @@ export function scanLockedTests(
       // New mounts are accepted at the closed commit. Check that tree as well as the live
       // checkout so later non-test changes cannot invalidate or replace the closure snapshot.
       if (options.newMounts && attachment.head_sha) refs.add(attachment.head_sha);
+      if (!refs.size) for (const path of committedAdditions) drift.add(prefix + path);
+      const boundCheckout = attachment.worktree ?? join(ledger.workbenchRoot, attachment.repo);
+      if (
+        !frozen &&
+        scannedDiskPath &&
+        registered &&
+        refs.size &&
+        existsSync(boundCheckout) &&
+        realpathSync(boundCheckout) === scannedDiskPath
+      ) {
+        coverage.push({
+          repo: attachment.repo,
+          branch: attachment.branch,
+          checkout_sha256: sha256Hex(scannedDiskPath),
+          skipped_paths_sha256: skipped,
+        });
+      }
       revisions[attachment.repo] = [...new Set([...(revisions[attachment.repo] ?? []), ...refs])];
       if (candidate && /^[a-f0-9]{7,64}$/i.test(candidate.head_sha)) refs.add(candidate.head_sha);
       const workingOids = new Map<string, string>();
@@ -332,7 +371,7 @@ export function scanLockedTests(
           archived ? options.gitlinks : undefined,
           uninitialized,
         )) {
-          if (!matches(path)) continue;
+          if (!matches(path) || isNew(path)) continue;
           const key = prefix + path;
           seen.add(key);
           const expectedMode = options.frozenModes?.[key] ?? modes[key];
@@ -358,8 +397,8 @@ export function scanLockedTests(
           const expectedOid = isDelivery ? frozenOids[key] : frozenBlobs[key];
           if ((expectedOid && expectedOid !== oid) || workingOids.get(path) !== oid) drift.add(key);
         }
-        if (options.newMounts) {
-          for (const path of disk) if (!seen.has(prefix + path)) drift.add(prefix + path);
+        for (const path of options.newMounts ? disk : committedAdditions) {
+          if (!seen.has(prefix + path)) drift.add(prefix + path);
         }
         // A file may be untracked at freeze, then committed and deleted before the next status check.
         const anchors = freezeRefs[attachment.repo] ?? [];
@@ -394,5 +433,5 @@ export function scanLockedTests(
       for (const key of missingOnDisk) drift.add(key);
       if (!refs.size) for (const key of formerlyTracked) if (key.startsWith(prefix)) drift.add(key);
     }
-  return { files, modes, blobs, tracked, revisions, gitlinks, drift: [...drift].sort() };
+  return { files, modes, blobs, tracked, revisions, gitlinks, coverage, drift: [...drift].sort() };
 }

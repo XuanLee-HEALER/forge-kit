@@ -20,6 +20,7 @@ import {
   type Task,
   verify,
 } from "../helpers/v073-evidence";
+import { reviewSession } from "../helpers/review-session";
 
 const timeout = 60_000;
 const release = sandbox();
@@ -88,7 +89,7 @@ function reviewArgs(
     "--summary",
     note,
     "--session-id",
-    "fixture-reviewer",
+    reviewSession("fixture-reviewer"),
     "--model",
     "fixture-model",
     "--effort",
@@ -190,7 +191,7 @@ test(
           risk: risk.toUpperCase(),
           model: "fixture-model",
           effort: "medium",
-          session_id: "fixture-reviewer",
+          session_id: reviewSession("fixture-reviewer"),
         };
         expect(event.seq).toBe(stored.seq);
         expect(stored).toMatchObject({

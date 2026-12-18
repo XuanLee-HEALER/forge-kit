@@ -6,6 +6,7 @@ import { sandbox } from "../helpers/sandbox";
 import type { browserFixture } from "./browser-fixture";
 import { writeFixtureFile } from "./http-fixture";
 import { installProjectionSkills } from "./projection-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 export const gatesTask = "browser-gates";
 export const gatesTitle = "Browser gates " + "LongUnbrokenTaskTitleForResponsiveWrap".repeat(3);
@@ -72,7 +73,7 @@ export function seedBrowserGates({ path, ledger }: Workbench) {
         head,
         role: "quality",
         report,
-        "session-id": "browser-gates-review",
+        "session-id": reviewSession("browser-gates-review"),
       };
       if (repo === longGate.repo)
         recordReview(task, gatesTask, {

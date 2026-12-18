@@ -256,6 +256,7 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
         environment: "worktree",
         stages: [],
         prepare: [],
+        prepare_timeout_ms: 300_000,
         required_evidence: [],
       });
     const root = f.open(".", "root");

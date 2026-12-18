@@ -21,6 +21,7 @@ import { archiveTask, mainSession, primaryTask } from "./browser-content";
 import type { browserFixture } from "./browser-fixture";
 import { gatesTask, longGate, seedBrowserGates, shortGate } from "./browser-gate-fixture";
 import { writeFixtureFile } from "./http-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 export const familyTitle = "Family parent " + "LongParentTitleForNarrowBreadcrumb".repeat(3);
 export const familyChildren = [
@@ -273,6 +274,6 @@ export function seedFamilyEvidence(fixture: Fixture) {
     risk: "L1",
     summary: failureReason,
     report: failureReport,
-    "session-id": "family-failure-review",
+    "session-id": reviewSession("family-failure-review"),
   });
 }

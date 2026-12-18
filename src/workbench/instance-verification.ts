@@ -35,6 +35,7 @@ function requiredEvidence(value: unknown, path: string): string[] {
 
 export type VerificationEnvironment = "worktree" | "isolated";
 interface VerificationSelection {
+  prepare_timeout_ms: number;
   environment: VerificationEnvironment;
   prepare: string[];
   stages: string[];
@@ -55,6 +56,7 @@ export function resolveVerificationForRepo(
   const global = config.verification.value;
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
   return {
+    prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
     environment: override?.environment ?? global.environment ?? "worktree",
     prepare: override?.prepare ?? global.prepare ?? [],
     stages: override?.stages ?? global.stages ?? [],
@@ -126,6 +128,7 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
       "stages",
       "required_evidence",
       "timeout_ms",
+      "prepare_timeout_ms",
       "failure_log_retention_days",
       "max_concurrent",
       "repos",
@@ -145,10 +148,16 @@ export function decodeVerificationSettings(
   stageRefs: (refs: string[], path: string) => string[],
 ): Effective<VerificationSettings> {
   /** Apply the configured bound while preserving the field-specific diagnostic. */
-  function positiveInteger(field: string, fallback: number, max: number) {
-    const value = v[field] === undefined ? fallback : v[field];
+  function positiveInteger(
+    field: string,
+    fallback: number,
+    max: number,
+    source = v,
+    path = verificationPath,
+  ) {
+    const value = source[field] === undefined ? fallback : source[field];
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max)
-      throw new Error(verificationPath + "." + field + " must be a positive integer up to " + max);
+      throw new Error(path + "." + field + " must be a positive integer up to " + max);
     return value;
   }
   /** Validate the environment at the scope where it was declared. */
@@ -191,10 +200,15 @@ export function decodeVerificationSettings(
       );
     originalKeys.set(repo, key);
     const settings = record(value, path);
-    known(settings, ["environment", "prepare", "stages", "required_evidence"], path);
+    known(settings, ["prepare_timeout_ms", "environment", "prepare", "stages", "required_evidence"], path);
     if (!Object.keys(settings).length)
-      throw new Error(path + " must configure environment, prepare, stages or required_evidence");
+      throw new Error(
+        path + " must configure environment, prepare, stages, required_evidence or prepare_timeout_ms",
+      );
     overridesByRepo[repo] = {
+      ...(Object.hasOwn(settings, "prepare_timeout_ms") && {
+        prepare_timeout_ms: positiveInteger("prepare_timeout_ms", 0, 2_147_483_647, settings, path),
+      }),
       ...(Object.hasOwn(settings, "environment") && {
         environment: verificationEnvironment(settings.environment, path + ".environment"),
       }),
@@ -209,6 +223,7 @@ export function decodeVerificationSettings(
       }),
     };
   }
+  const timeout_ms = positiveInteger("timeout_ms", defaultVerificationTimeout, 2_147_483_647);
   return {
     kind: "verification",
     id: "default",
@@ -217,7 +232,8 @@ export function decodeVerificationSettings(
       ...(v.max_concurrent !== undefined && {
         max_concurrent: positiveInteger("max_concurrent", 1, Number.MAX_SAFE_INTEGER),
       }),
-      timeout_ms: positiveInteger("timeout_ms", defaultVerificationTimeout, 2_147_483_647),
+      timeout_ms,
+      prepare_timeout_ms: positiveInteger("prepare_timeout_ms", Math.max(300_000, timeout_ms), 2_147_483_647),
       failure_log_retention_days: positiveInteger("failure_log_retention_days", 7, Number.MAX_SAFE_INTEGER),
       environment: verificationEnvironment(
         v.environment === undefined ? "worktree" : v.environment,

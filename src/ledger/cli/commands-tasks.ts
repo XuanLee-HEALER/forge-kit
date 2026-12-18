@@ -317,7 +317,7 @@ export function registerEvidenceCommands(ledger: Command) {
     .option("--risk <L1|L2|L3>", "Required for blocked; omit for pass or incomplete. Case-insensitive.")
     .option("--report <file>")
     .option("--summary <text>", "Required. Must not be empty.")
-    .option("--session-id <id>")
+    .option("--session-id <uuid>", "Codex session UUID in 8-4-4-4-12 hexadecimal format.")
     .option("--model <name>")
     .option("--effort <level>")
     .addHelpText(
@@ -481,12 +481,13 @@ export function registerQueryCommands(ledger: Command) {
       "Unresolved children block even forced closure. Close and absorb or discard their pending repositories, or cancel active children. Forced child closures cannot be absorbed.",
     )
     .usage(
-      "<task_id> [--summary <text>] [--session-id <id>] [--no-archive] [--force-incomplete --reason <text>] [--actor <name>]",
+      "<task_id> [--summary <text>] [--session-id <id>] [--no-archive] [--force|--force-incomplete --reason <text>] [--actor <name>]",
     )
     .option("--summary <text>")
     .option("--session-id <id>")
     .option("--no-archive", "Skip archiving")
     .option("--force-incomplete")
+    .option("--force", "Alias for --force-incomplete")
     .option("--reason <text>")
     .option("--actor <name>", undefined, "agent")
     .action((taskId, options) =>
@@ -527,17 +528,22 @@ export function registerQueryCommands(ledger: Command) {
     );
 
   leaf(ledger, "prune", "Prune expired ledger, run or audit data")
-    .usage("(--before <days> | --runs-only | --audit-traces-only) [--apply]")
+    .usage("(--before <days> | --runs-only | --heavy-runs | --audit-traces-only) [--apply]")
     .option("--before <days>")
     .option("--audit-traces-only")
     .option("--runs-only")
+    .option(
+      "--heavy-runs",
+      "Preview CLOSED task clones, node_modules and temporary data directories >=256 MiB. Save reports outside clones and dependencies first. Add --apply to delete.",
+    )
     .option("--apply")
-    .action((options) =>
-      withLedger(async (db) => {
+    .action(async (options) => {
+      if (options.heavyRuns && !(await ledgerExists())) throw new Error("No task ledger in this workbench");
+      return withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.prune(db, options);
-      }),
-    );
+      }, Boolean(options.heavyRuns));
+    });
 }
 
 /** Bind readiness, cost and chain inspection commands without loading the audit engine. */

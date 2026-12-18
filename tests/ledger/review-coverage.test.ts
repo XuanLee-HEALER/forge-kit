@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { withReviewDelivery } from "../helpers/review-delivery";
+import { reviewSession } from "../helpers/review-session";
 
 const ref = (sha: string) => sha.slice(0, 7);
 const issue = (role: string, seq: number) => new RegExp(`\\b${role}\\b[^\\n]*#${seq}\\b`);
@@ -33,7 +34,7 @@ test(
           base: f.base,
           head: h1,
           summary: first.summary,
-          session_id: "fixture-quality",
+          session_id: reviewSession("fixture-quality"),
         },
         {
           seq: resolution,
@@ -41,7 +42,7 @@ test(
           base: h1,
           head: d,
           summary: second.summary,
-          session_id: "fixture-quality",
+          session_id: reviewSession("fixture-quality"),
         },
       ]);
       expect(resolution).toBeGreaterThan(seq);
@@ -320,7 +321,7 @@ for (const scope of ["requirement", "test_spec"])
         f.native(h1, d);
         f.verify();
         expect(f.blocked(f.authorizePreviouslyRegistered())).not.toMatch(new RegExp(`#${oldFailure}\\b`));
-        f.native(f.base, d, { session: "fixture-new-cycle" });
+        f.native(f.base, d, { session: reviewSession("fixture-new-cycle") });
         f.eligible(f.authorize());
         expect(f.reviews().slice(0, history.length)).toEqual(history);
       });
@@ -339,7 +340,7 @@ test(
       const d = f.change("rewritten revision");
       f.ledger("amend", f.task, "--scope", "requirement", "--reason", "Replace rewritten review history");
       f.freeze();
-      f.native(f.base, d, { session: "fixture-rewritten" });
+      f.native(f.base, d, { session: reviewSession("fixture-rewritten") });
       f.verify();
       f.eligible(f.authorize());
       expect(f.reviews().slice(0, history.length)).toEqual(history);

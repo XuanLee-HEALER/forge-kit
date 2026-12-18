@@ -2,13 +2,15 @@ import type { WorkbenchConfig } from "../workbench/config";
 import { writeTargets } from "./write-targets";
 import { runGit } from "../git/git";
 import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hooks/hook-io";
-import { activeSpecTaskIds, listActiveSpecLocks } from "../ledger/spec/spec-state";
+import { activeSpecTaskIds, listActiveSpecLocks, lockedTestCoverage } from "../ledger/spec/spec-state";
+import { isPostFreezeTest, type LockedTestCoverage } from "../ledger/spec/locked-test-membership";
 import { Ledger } from "../ledger/store";
 import { inspectShell } from "../shared/shell-ast";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
 import { relativePathWithin } from "../shared/fs-safe";
+import { sha256Hex } from "../shared/hash";
 
 /** Index actual checkout roots by branch, returning null if the Git registry cannot be read. */
 function registeredWorktreeRoots(repoRoot: string): Map<string, string[]> | null {
@@ -64,6 +66,7 @@ export function checkSpecAndTestLocks(
       }
     }
 
+    type LockRoot = { root: string; repo: string; branch: string; coverage?: LockedTestCoverage };
     type UnboundWorktreeMatcher = { worktreesDir: string; branch: string; repo: string };
     type ResolvedLock = {
       task_id: string;
@@ -73,8 +76,9 @@ export function checkSpecAndTestLocks(
         rel: string;
       }>;
       lockedTestGlobs: string[];
-      explicitRoots: string[];
+      explicitRoots: LockRoot[];
       removalRoots: Set<string>;
+      frozenTests: Record<string, string>;
       lockedFiles: string[];
       lockedKeys: string[];
       unboundWorktrees: UnboundWorktreeMatcher[];
@@ -100,8 +104,9 @@ export function checkSpecAndTestLocks(
         lockedSpecFiles.push({ kind, rel, abs: canonicalizeMaybePath(resolve(wbReal, rel)) });
       }
       const taskRepos = ledger!.getTaskRepos(st.task_id);
-      const explicitRoots: string[] = [];
+      const explicitRoots: LockRoot[] = [];
       const removalRoots = new Set<string>();
+      const coverage = lockedTestCoverage(ledger, st.task_id);
       const lockedTestGlobs = scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs;
       const lockedKeys = Object.keys(st.locked_test_files);
       const lockedFiles: string[] = [];
@@ -109,7 +114,9 @@ export function checkSpecAndTestLocks(
       for (const r of taskRepos) {
         const repoRoot = canonicalizeMaybePath(resolve(wbReal, r.repo));
         const root = r.worktree ? canonicalizeMaybePath(r.worktree) : repoRoot;
-        explicitRoots.push(root);
+        const scope = coverage.find((scope) => scope.repo === r.repo && scope.branch === r.branch);
+        const checkoutCoverage = scope?.checkout_sha256 === sha256Hex(root) ? scope : undefined;
+        explicitRoots.push({ root, repo: r.repo, branch: r.branch, coverage: checkoutCoverage });
         const roots = new Set([root]);
         if (directoryRemovals.size && lockedTestGlobs.length) {
           let registeredRoots = registeredRootsByRepo.get(repoRoot);
@@ -137,7 +144,7 @@ export function checkSpecAndTestLocks(
           });
         }
       }
-      explicitRoots.sort((a, b) => b.length - a.length);
+      explicitRoots.sort((a, b) => b.root.length - a.root.length);
 
       resolvedLocks.push({
         task_id: st.task_id,
@@ -145,6 +152,7 @@ export function checkSpecAndTestLocks(
         lockedTestGlobs,
         explicitRoots,
         removalRoots,
+        frozenTests: st.locked_test_files,
         lockedFiles,
         lockedKeys,
         unboundWorktrees,
@@ -161,14 +169,14 @@ export function checkSpecAndTestLocks(
     };
 
     /**
-     * Protect frozen files and check their parent directories when rm targets them.
+     * Protect frozen files and check their parent directories for subtree operations.
      * For removals, also follow a locked branch to its registered checkout.
      */
     const matchesLockedTest = (lock: ResolvedLock, absTarget: string): boolean => {
       const matches = (path: string) => lock.lockedTestGlobs.some((g) => matchesGlob(path, g));
       const removesDirectory = directoryRemovals.has(absTarget);
       if (removesDirectory) {
-        if (lock.lockedFiles.some((file) => relativePathWithin(absTarget, file))) return true;
+        if (lock.lockedFiles.some((file) => relativePathWithin(absTarget, file) !== null)) return true;
         for (const root of lock.removalRoots) {
           const rel = relativePathWithin(root, absTarget);
           if (rel && matches(rel)) return true;
@@ -178,12 +186,21 @@ export function checkSpecAndTestLocks(
         const relFromWb = relativePathWithin(wbReal, absTarget)?.replace(/\\/g, "/");
         return !!relFromWb && !relFromWb.startsWith("..") && matches(relFromWb);
       }
-      for (const rr of lock.explicitRoots) {
-        if (absTarget === rr || absTarget.startsWith(rr + "/")) {
-          const rel = relative(rr, absTarget).replace(/\\/g, "/");
-          return !!rel && matches(rel);
-        }
+      let matchedRoot = false;
+      for (const { root, repo, branch, coverage } of lock.explicitRoots) {
+        const rel = relativePathWithin(root, absTarget)?.replace(/\\/g, "/");
+        if (rel === undefined) continue;
+        matchedRoot = true;
+        if (Object.hasOwn(lock.frozenTests, repo + "/" + rel)) return true;
+        if (
+          rel &&
+          matches(rel) &&
+          (!isPostFreezeTest(coverage, lock.frozenTests, lock.lockedTestGlobs, rel) ||
+            getWorktreeBranch(root) !== branch)
+        )
+          return true;
       }
+      if (matchedRoot) return false;
       for (const uw of lock.unboundWorktrees) {
         if (absTarget.startsWith(uw.worktreesDir + "/")) {
           const sub = relative(uw.worktreesDir, absTarget).replace(/\\/g, "/");
@@ -194,7 +211,7 @@ export function checkSpecAndTestLocks(
           const b = getWorktreeBranch(wtRoot);
           if (b && b === uw.branch) {
             const rel = relative(wtRoot, absTarget).replace(/\\/g, "/");
-            if (rel && matches(rel)) return true;
+            if (rel && (Object.hasOwn(lock.frozenTests, uw.repo + "/" + rel) || matches(rel))) return true;
             if (!removesDirectory) return false;
             const prefix = uw.repo + "/" + (rel ? rel + "/" : "");
             return lock.lockedKeys.some((key) => key.startsWith(prefix));

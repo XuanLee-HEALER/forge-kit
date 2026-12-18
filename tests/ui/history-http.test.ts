@@ -15,6 +15,7 @@ import { gitProbe } from "./projection-cache-fixture";
 import { projectionFixture } from "./projection-fixture";
 import { noMarkers } from "./session-fixture";
 import { externalWriter, subscribe } from "./sse-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 isolateHome();
 
@@ -95,7 +96,7 @@ function review(
     ...(status === "blocked" && { risk: "L2" }),
     summary: `Fixture review ${status}`,
     report,
-    "session-id": `review-${role}`,
+    "session-id": reviewSession(`review-${role}`),
   });
 }
 

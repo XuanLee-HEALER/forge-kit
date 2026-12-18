@@ -198,21 +198,79 @@ const gitBranchStatus =
 const markdownHeading = /^#{1,6}\s+\S/;
 const documentEnd = /^[-=_]{3,} END (?:FILE|SOURCE|DOCUMENT) [-=_]{3,}$/i;
 
+const wrappers = new Set(["functions.exec", "functions__exec"]);
+const jsLiteral = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/;
+const jsToken = new RegExp(
+  jsLiteral.source + String.raw`|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|\btools\s*\.\s*[a-z_]+\b`,
+  "g",
+);
+const literalField = new RegExp(
+  String.raw`\s*([a-z_]\w*|"[a-z_]\w*"|'[a-z_]\w*')\s*:\s*(` +
+    jsLiteral.source +
+    String.raw`|true|false|null|-?\d+(?:\.\d+)?)\s*([,}])`,
+  "iy",
+);
+
+/** Decode only literal strings from a single supported exec wrapper. Never evaluate the script. */
 function wrappedCommand(input: string) {
-  // A single literal exec call can identify a body-producing subprocess. Opaque
-  // or mixed invocations still undergo the same content-based filtering.
-  if ((input.match(/\btools\.[a-z_]+\b/g) ?? []).length !== 1) return "";
-  const literal =
-    /\btools\.exec_command\(\s*\{\s*(?:"cmd"|'cmd'|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?=[,}])/.exec(
-      input,
-    )?.[1];
-  if (!literal) return "";
-  if (literal.startsWith("'")) return literal.includes("\\") ? "" : literal.slice(1, -1);
-  try {
-    return JSON.parse(literal) as string;
-  } catch {
-    return "";
+  let call: RegExpMatchArray | undefined;
+  for (const token of input.matchAll(jsToken)) {
+    if (!/^tools\b/.test(token[0])) continue;
+    if (call || !/^tools\s*\.\s*exec_command$/.test(token[0])) return "";
+    call = token;
   }
+  if (!call) return "";
+  const args = input.slice(call.index! + call[0].length);
+  const opening = /^\s*\(\s*\{/.exec(args);
+  if (!opening) return "";
+  literalField.lastIndex = opening[0].length;
+  let command = "";
+  let matched: RegExpExecArray | null;
+  while ((matched = literalField.exec(args))) {
+    const [, key, value, end] = matched;
+    if (/^['"]?cmd['"]?$/.test(key)) {
+      if (command || !/^["'`]/.test(value)) return "";
+      if (value.startsWith('"')) {
+        try {
+          command = JSON.parse(value);
+        } catch {
+          return "";
+        }
+      } else {
+        if (value.includes("\\") || (value.startsWith("`") && value.includes("${"))) return "";
+        command = value.slice(1, -1);
+      }
+      if (!command.trim()) return "";
+    }
+    if (end === "}" || /^\s*}/.test(args.slice(literalField.lastIndex))) {
+      const closing = end === "}" ? /^\s*\)/ : /^\s*}\s*\)/;
+      return closing.test(args.slice(literalField.lastIndex)) ? command : "";
+    }
+  }
+  return "";
+}
+
+function isExecWrapper(call: OutputCall) {
+  return (
+    wrappers.has(call.name) ||
+    (call.name === "exec" && (call.namespace === null || call.namespace === "functions"))
+  );
+}
+
+/** Return the single proven shell command for trace projection and output filtering. */
+export function execWrapperCommand(call: OutputCall): string | undefined {
+  if (!isExecWrapper(call)) return;
+  let raw = call.parameters;
+  if (typeof raw === "string" && /^\s*\{/.test(raw)) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return;
+    }
+  }
+  const args = object(raw);
+  const script = string(args.code ?? args.input ?? raw);
+  return (script && wrappedCommand(script)) || undefined;
 }
 
 const checkScript = /^(?:build|check|compile|lint|test|tsc|type-?check|verify)(?::[\w:-]+)?$/;
@@ -253,7 +311,9 @@ function diagnosticChain(command: string): boolean {
 }
 
 function context(call: OutputCall) {
-  const execution = shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");
+  const wrapper = isExecWrapper(call);
+  const execution =
+    wrapper || shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");
   let parameters = call.parameters;
   if (typeof parameters === "string" && /^\s*[\[{]/.test(parameters)) {
     try {
@@ -270,7 +330,7 @@ function context(call: OutputCall) {
       : typeof command === "string"
         ? command
         : "";
-  const commandText = /\btools\./.test(input) ? wrappedCommand(input) : input;
+  const commandText = execWrapperCommand(call) ?? (/\btools\./.test(input) ? wrappedCommand(input) : input);
   const argv =
     Array.isArray(command) && command.every((arg) => typeof arg === "string")
       ? command

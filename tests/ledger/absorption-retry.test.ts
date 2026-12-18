@@ -11,6 +11,7 @@ import {
   withAbsorbFixture,
 } from "./absorb-fixture";
 import { candidateCli } from "./parent-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 const timeout = 50_000;
 
@@ -89,7 +90,7 @@ test(
           "--report",
           report,
           "--session-id",
-          "fixture-quality",
+          reviewSession("fixture-quality"),
         );
       };
       const blocked = recordReview(base, blockedHead, "FAT adjustment is incomplete", "blocked");

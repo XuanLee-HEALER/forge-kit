@@ -24,8 +24,15 @@ export function executeVerificationPreparation(
     const { argv, cwd, env } = command;
     const { code, termination } = run.log(phase).run(argv, cwd, env, timeoutMs, launch);
     schedule?.checkpoint();
-    if (code || termination)
-      throw new Error(`Prepare action "${id}" failed (exit ${code})${termination ? ": " + termination : ""}`);
+    if (code || termination) {
+      const hint =
+        offline && code
+          ? " Offline cache may be missing dependencies. Warm the cache or retry without --offline."
+          : "";
+      throw new Error(
+        `Prepare action "${id}" failed (exit ${code})${termination ? ": " + termination : ""}` + hint,
+      );
+    }
     checkVerificationCheckout(run, checkout, checkoutGitlinks, "isolated", phase + " integrity checks");
     run.finishLog(phase, false);
   }

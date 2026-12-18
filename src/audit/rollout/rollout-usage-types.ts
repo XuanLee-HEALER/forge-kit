@@ -1,4 +1,4 @@
-import type { Usage } from "../cost/usage";
+import type { Stage, Usage } from "../cost/usage";
 
 export type RolloutUsage = Usage;
 export type RolloutIncrement = {
@@ -9,6 +9,7 @@ export type RolloutIncrement = {
   from_ts?: string;
   identity?: string;
   cumulative?: boolean;
+  workflow_stage?: Stage;
   usage: RolloutUsage;
 };
 

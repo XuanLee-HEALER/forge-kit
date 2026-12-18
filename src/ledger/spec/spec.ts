@@ -1,11 +1,12 @@
 import { realpathSync } from "node:fs";
 import { matchesGlob } from "../../shared/path";
 import { loadTaskTechStack } from "../../workbench/instance";
+import { isPostFreezeTest } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
 import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
 import { readFreezeDocuments } from "./spec-documents";
-import { readFrozenPayload } from "./spec-state";
+import { lockedTestCoverage, readFrozenPayload } from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../transactions";
 import type { EventRecord, LedgerReader, SpecFrozenPayload, TaskSpecState } from "../types";
@@ -43,7 +44,8 @@ export function freezeSpec(
       stackBytes,
     } = documents;
 
-    const activeRepos = new Set(ledger.getTaskRepos(params.task_id).map((r) => r.repo));
+    const taskRepos = ledger.getTaskRepos(params.task_id);
+    const activeRepos = new Set(taskRepos.map((r) => r.repo));
     const ruleSets = loadTaskTechStack(ledger.workbenchRoot, [...activeRepos]);
     const rules = [...ruleSets.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -83,10 +85,19 @@ export function freezeSpec(
     const techStackChecks = stackSection
       ? resolveTechStackChecks(ledger, params.task_id, stackSection.declarations)
       : null;
-    const snapshot = scanLockedTests(ledger, params.task_id, lockedGlobs, { amendedSnapshot: testsUnlocked });
+    const snapshot = scanLockedTests(ledger, params.task_id, lockedGlobs, {
+      amendedSnapshot: testsUnlocked,
+      priorLock: testsUnlocked
+        ? undefined
+        : { globs: prevSpec.locked_test_globs, files: prevSpec.locked_test_files },
+    });
     if (priorFrozen) {
+      const priorRepos = Object.keys(priorFrozen.locked_test_revisions ?? {}).sort(
+        (a, b) => b.length - a.length,
+      );
       for (const [key, hash] of Object.entries(priorFrozen.locked_test_files ?? {})) {
-        const slash = key.indexOf("/");
+        const owner = priorRepos.find((repo) => key.startsWith(repo + "/"));
+        const slash = owner?.length ?? key.indexOf("/");
         if (
           activeRepos.has(key.slice(0, slash)) ||
           !lockedGlobs.some((g) => matchesGlob(key.slice(slash + 1), g))
@@ -101,16 +112,23 @@ export function freezeSpec(
           if (source?.[key] !== undefined) target[key] = source[key];
         }
       }
+      for (const scope of lockedTestCoverage(ledger, params.task_id)) {
+        if (!activeRepos.has(scope.repo) && !testsUnlocked) snapshot.coverage.push(scope);
+      }
       for (const [repo, refs] of Object.entries(priorFrozen.locked_test_revisions ?? {}))
         if (!activeRepos.has(repo)) snapshot.revisions[repo] = refs;
       for (const [key, entries] of Object.entries(priorFrozen.locked_gitlinks ?? {})) {
         if (!activeRepos.has(JSON.parse(key)[0])) snapshot.gitlinks[key] = entries;
       }
     }
+    const reposByPrefix = [...activeRepos].sort((a, b) => b.length - a.length);
+    const ownerOf = (key: string) => reposByPrefix.find((repo) => key.startsWith(repo + "/"));
     for (const glob of lockedGlobs) {
       if (
         !/[*?]/.test(glob) &&
-        !Object.keys(snapshot.files).some((key) => matchesGlob(key.slice(key.indexOf("/") + 1), glob))
+        !Object.keys(snapshot.files).some((key) =>
+          matchesGlob(key.slice((ownerOf(key)?.length ?? key.indexOf("/")) + 1), glob),
+        )
       ) {
         throw new Error("Cannot freeze requested test path: " + glob);
       }
@@ -118,17 +136,38 @@ export function freezeSpec(
     if (snapshot.drift.length)
       throw new Error("冻结测试文件与 Git HEAD 不一致或不是普通文件: " + snapshot.drift.join(", "));
     if (prevSpec.locked_test_globs.length && !testsUnlocked) {
-      // Validate the actual snapshot we are about to persist, including additions under an already frozen glob.
-      const activeRepos = ledger.getTaskRepos(params.task_id).map((r) => r.repo + "/");
+      // Compare the captured values again before replacing the old lock, then require a
+      // committed object for every newly captured member of an already locked glob.
+      const coverage = lockedTestCoverage(ledger, params.task_id);
       for (const key of new Set([
         ...Object.keys(prevSpec.locked_test_files),
         ...Object.keys(snapshot.files),
       ])) {
-        if (!activeRepos.some((prefix) => key.startsWith(prefix))) continue;
-        const rel = key.slice(key.indexOf("/") + 1);
+        const repo = ownerOf(key);
+        if (!repo) continue;
+        const rel = key.slice(repo.length + 1);
+        if (!prevSpec.locked_test_globs.some((glob) => matchesGlob(rel, glob))) continue;
+        const oldHash = prevSpec.locked_test_files[key];
+        if (oldHash === undefined) {
+          const provenNew = taskRepos
+            .filter((r) => r.repo === repo)
+            .every((r) =>
+              isPostFreezeTest(
+                coverage.find((scope) => scope.repo === repo && scope.branch === r.branch),
+                prevSpec.locked_test_files,
+                prevSpec.locked_test_globs,
+                rel,
+              ),
+            );
+          if (!provenNew) throw new Error("冻结测试文件发生漂移: " + key);
+          continue;
+        }
+        const oldMode = priorFrozen?.locked_test_modes?.[key];
+        const oldOid = priorFrozen?.tracked_locked_tests?.[key];
         if (
-          prevSpec.locked_test_globs.some((glob) => matchesGlob(rel, glob)) &&
-          prevSpec.locked_test_files[key] !== snapshot.files[key]
+          oldHash !== snapshot.files[key] ||
+          (oldMode && oldMode !== snapshot.modes[key]) ||
+          (oldOid && oldOid !== snapshot.tracked[key])
         ) {
           throw new Error("冻结测试文件发生漂移: " + key);
         }
@@ -147,6 +186,7 @@ export function freezeSpec(
       files,
       hashes,
       locked_test_globs: lockedGlobs,
+      locked_test_coverage: snapshot.coverage,
       locked_test_files: snapshot.files,
       locked_test_modes: snapshot.modes,
       locked_test_blobs: snapshot.blobs,

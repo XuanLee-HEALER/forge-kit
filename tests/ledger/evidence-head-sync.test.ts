@@ -11,6 +11,7 @@ import type { EventRecord } from "../../src/ledger/types";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { memoryFixture } from "./memory-fixture";
 import { candidateCli, type parentFixture, parentSession, withParentFixture } from "./parent-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 const id = "evidence-head-sync";
 const branch = "feature/evidence-sync";
@@ -97,7 +98,7 @@ function setup(f: Fixture, head: "old" | "missing" = "old") {
       "--summary",
       "Review candidate",
       "--session-id",
-      `fixture-${role}`,
+      reviewSession(`fixture-${role}`),
       "--report",
       report,
       ...args,
@@ -149,12 +150,12 @@ for (const source of ["review", "verify"] as const) {
             meta: { freeze_seq: x.freeze },
           });
           if (source === "review") {
-            expect(after.events.at(-1).session_id).toBe("fixture-quality");
+            expect(after.events.at(-1).session_id).toBe(reviewSession("fixture-quality"));
             expect(evidence(f).meta).toMatchObject({
               role: "quality",
               base: x.app.base,
               head: x.b,
-              session_id: "fixture-quality",
+              session_id: reviewSession("fixture-quality"),
               report_sha256: createHash("sha256").update(reportBody).digest("hex"),
             });
           } else {
@@ -551,7 +552,7 @@ test(
             status: "pass",
             summary: "Independent review",
             report,
-            "session-id": "fixture-cache-reviewer",
+            "session-id": reviewSession("fixture-cache-reviewer"),
           });
         } finally {
           ledger.closeDb();

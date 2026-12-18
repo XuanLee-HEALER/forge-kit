@@ -23,6 +23,7 @@ type Payload = {
   source?: EvidenceSource;
   kind?: string;
   status?: string;
+  summary?: string;
   meta?: FullVerificationMeta & {
     stage_receipts?: {
       stage: string;
@@ -238,6 +239,7 @@ export function collectEvidence(ctx: Context) {
   const { params, ledger, requiredKinds, waiverBinding, floors, specState } = ctx;
   const requiredRepoPath = resolve(ledger.workbenchRoot, params.repo);
   const latestRequired = new Map<string, EvidenceResult>();
+  let manualFailure: string | undefined;
   const byBranch = new Map<string | null, BranchEvidence>();
   const attachedAtEvent = new Set<string>();
   for (const ev of readEvents(ctx)) {
@@ -259,7 +261,22 @@ export function collectEvidence(ctx: Context) {
     try {
       const p = JSON.parse(ev.payload_json) as Payload;
       if (!p.kind || !p.status) continue;
-      if (EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") continue;
+      const source = evidenceSource(p, ev.actor);
+      if (
+        p.kind === "manual" &&
+        source === "manual" &&
+        waiverBinding &&
+        ev.branch === waiverBinding.branch &&
+        specState.freeze_seq !== null &&
+        ev.seq > specState.freeze_seq
+      ) {
+        if (p.status === "pass") manualFailure = undefined;
+        if (p.status === "fail") {
+          const summary = typeof p.summary === "string" && p.summary.trim();
+          manualFailure = `${params.repo}:${ev.branch} has unresolved manual/fail evidence (event #${ev.seq})${summary ? " — " + summary : ""}`;
+        }
+      }
+      if (EXECUTABLE_EVIDENCE.has(p.kind) && source === "manual") continue;
       // Legacy evidence may store a repo alias. Its current symlink target cannot attest the candidate.
       if (
         requiredKinds.has(p.kind) &&
@@ -291,7 +308,7 @@ export function collectEvidence(ctx: Context) {
   }
 
   recordAbsorbedVerification(ctx, byBranch);
-  return { byBranch, latestRequired };
+  return { byBranch, latestRequired, manualFailure };
 }
 
 /** Apply a bound child pass only where no actual parent verify result already decides the gate. */

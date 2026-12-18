@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { sandbox } from "./sandbox";
 import { historicalKit } from "./historical-kit";
+import { reviewSession } from "./review-session";
 
 interface ReviewOptions {
   role?: string;
@@ -114,7 +115,7 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
       status = "pass",
       summary = "Reviewed the pinned revision",
       body = summary + "\n",
-      session = `fixture-${role}`,
+      session = reviewSession(`fixture-${role}`),
     }: ReviewOptions = {},
   ) {
     const report = s.privateFile(`.workbench/runs/${task}/fixture-report-${++reports}.md`, body);

@@ -1,7 +1,10 @@
+import { basename } from "node:path";
+import { tokenizeSimpleShellCommand } from "../../shared/shell-words";
+import type { Stage } from "../cost/usage";
 import { redactAuditText, sensitiveKey } from "../../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string, turnId, type RolloutRecord } from "../rollout/rollout-record";
-import { summarizeOutput, type OutputCall } from "./trace-output";
+import { execWrapperCommand, summarizeOutput, type OutputCall } from "./trace-output";
 
 export type TraceEntry = {
   ts: string | null;
@@ -90,14 +93,39 @@ function toolCallId({ payload }: RolloutRecord, index: number) {
   return string(payload.call_id) ?? string(payload.id) ?? String(index);
 }
 
+type WorkflowCommand = { ts: string; stage: Stage };
+
+/** Recognize workflow commands only when the wrapper names one literal, simple shell invocation. */
+function workflowCommand(ts: string | null, command: string | undefined): WorkflowCommand | undefined {
+  if (!ts || command === undefined) return;
+  const [executable, action, target] = tokenizeSimpleShellCommand(command) ?? [];
+  if (!executable || basename(executable) !== "forge") return;
+  if (action === "verify" || action === "ship") return { ts, stage: action };
+  if (action === "ledger" && target === "review-record") return { ts, stage: "review" };
+}
+
+function traceCall(payload: RolloutRecord["payload"]): OutputCall {
+  return {
+    name: string(payload.name) ?? "unknown",
+    namespace: string(payload.namespace),
+    parameters: payload.arguments ?? payload.input,
+  };
+}
+
 export function createTrace(records: RolloutRecord[], session: string, role: string, includeTrace = true) {
+  const workflow_commands: WorkflowCommand[] = [];
   if (!includeTrace) {
     const ids = new Set<string>();
     for (const [index, record] of records.entries()) {
       const type = toolKind(record);
-      if (type === "function_call" || type === "custom_tool_call") ids.add(toolCallId(record, index));
+      if (type !== "function_call" && type !== "custom_tool_call") continue;
+      const id = toolCallId(record, index);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      const command = workflowCommand(record.ts, execWrapperCommand(traceCall(record.payload)));
+      if (command) workflow_commands.push(command);
     }
-    return { tool_calls: ids.size, trace: [] };
+    return { tool_calls: ids.size, trace: [], workflow_commands };
   }
   const session_id = redactAuditText(session);
   const entries = new Map<number, TraceEntry>();
@@ -168,16 +196,18 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
     if (toolType === "function_call" || toolType === "custom_tool_call") {
       const callId = toolCallId(record, index);
       if (calls.has(callId)) continue;
-      const name = string(payload.name) ?? "unknown";
-      const raw = payload.arguments ?? payload.input;
-      const parameters = toolParameters(raw);
-      calls.set(callId, { name, namespace: string(payload.namespace), parameters: raw });
+      const call = traceCall(payload);
+      const command = execWrapperCommand(call);
+      const workflow = workflowCommand(ts, command);
+      if (workflow) workflow_commands.push(workflow);
+      const parameters = toolParameters(command === undefined ? call.parameters : { cmd: command });
+      calls.set(callId, call);
       entries.set(index, {
         ts,
         session_id,
         role,
         kind: "tool_call",
-        tool: redactAuditText(name),
+        tool: redactAuditText(call.name),
         call_id: redactAuditText(callId),
         parameters,
       });
@@ -227,6 +257,7 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
   }
   return {
     tool_calls: calls.size,
+    workflow_commands,
     trace: [...entries.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry),
   };
 }

@@ -8,22 +8,16 @@ import type { MirrorIdentity } from "./rollout-usage-types";
 export function readMirrorIdentities(sessions: Set<string>) {
   const result = new Map<string, { mirrors: MirrorIdentity[]; observed: Map<string, string | null> }>();
   const selected = new Map<string, SessionFile[] | null>();
-  for (const [id, files] of indexRollouts(() => {})) {
+  for (const [id, files] of indexRollouts(() => {}).groups) {
     const session = redactAuditText(id);
     if (sessions.has(session)) selected.set(session, selected.has(session) ? null : files);
   }
   for (const [session, files] of selected) {
     if (!files) continue;
     let incomplete = false;
-    const records = mergedRecords(
-      files,
-      (message) => {
-        if (message !== "Duplicate rollout files") incomplete = true;
-      },
-      () => {
-        incomplete = true;
-      },
-    );
+    const records = mergedRecords(files, (message) => {
+      if (message !== "Duplicate rollout files") incomplete = true;
+    });
     if (incomplete || !records.length) continue;
     const mirrors: MirrorIdentity[] = [];
     const id = files[0].id!;

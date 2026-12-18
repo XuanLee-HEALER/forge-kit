@@ -1,4 +1,4 @@
-import type { Note, SessionFile } from "./rollout-files";
+import { isSessionUuid, type Note, type SessionFile } from "./rollout-files";
 
 /** Resolve aliases and select anchor ancestors and descendants, reporting inconsistent parent graphs. */
 export function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[], note: Note) {
@@ -11,11 +11,15 @@ export function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[
     values.add(value);
     map.set(key, values);
   }
-  for (const [id, files] of groups) for (const file of files) if (file.alias) add(aliases, file.alias, id);
+  const aliasKey = (ref: string) => (isSessionUuid(ref) ? ref.toLowerCase() : ref);
+  for (const [id, files] of groups) {
+    if (isSessionUuid(id)) add(aliases, aliasKey(id), id);
+    for (const file of files) if (file.alias) add(aliases, aliasKey(file.alias), id);
+  }
   /** Resolve an alias only when it identifies one captured session. */
   function canonical(ref: string) {
     if (groups.has(ref)) return ref;
-    const matches = aliases.get(ref);
+    const matches = aliases.get(aliasKey(ref));
     return matches?.size === 1 ? matches.values().next().value! : ref;
   }
   for (const [id, files] of groups) {
@@ -35,7 +39,9 @@ export function sessionTree(groups: Map<string, SessionFile[]>, anchors: string[
     const id = canonical(ref);
     if (selected.has(id)) continue;
     if (!groups.has(id)) {
-      note(aliases.has(ref) ? "Session anchor is ambiguous" : "Session anchor has no matching rollout");
+      note(
+        aliases.has(aliasKey(ref)) ? "Session anchor is ambiguous" : "Session anchor has no matching rollout",
+      );
       continue;
     }
     selected.add(id);

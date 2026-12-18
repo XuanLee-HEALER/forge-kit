@@ -6,6 +6,7 @@ import type { EventRecord, TaskRepoRecord } from "../../src/ledger/types";
 import { releaseCLI } from "../helpers/historical-kit";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
+import { reviewSession } from "../helpers/review-session";
 
 export const repo = "app";
 export const branch = "feature/candidate";
@@ -195,7 +196,7 @@ function pushFixture(s: Sandbox, { main = "main", rollout = false, packaged = fa
       "--report",
       report,
       "--session-id",
-      "fixture-reviewer",
+      reviewSession("fixture-reviewer"),
     );
     expect(success(s.run([...cli, "verify", "--task", task, "--repo", repo, "--mode", "all"]))).toMatchObject(
       {

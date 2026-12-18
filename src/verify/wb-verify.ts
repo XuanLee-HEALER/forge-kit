@@ -131,8 +131,16 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     run.phase = "checkout preflight";
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
-    if (actualEnvironment === "isolated" && config && prepare.length)
-      executeVerificationPreparation(run, config, prepare, checkout, checkoutGitlinks, timeoutMs, offline);
+    if (actualEnvironment === "isolated" && config && selection && prepare.length)
+      executeVerificationPreparation(
+        run,
+        config,
+        prepare,
+        checkout,
+        checkoutGitlinks,
+        selection.prepare_timeout_ms,
+        offline,
+      );
     executeVerificationStages(run, config, stages, checkout, actualEnvironment, timeoutMs);
     checkVerificationCheckout(run, checkout, checkoutGitlinks, actualEnvironment);
     const ok = run.publish(stages);

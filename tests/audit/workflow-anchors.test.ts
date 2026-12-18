@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { auditFixture, message, row, tokenCount, tokens } from "../helpers/audit-cli";
 import { withReviewDelivery } from "../helpers/review-delivery";
 import { cmd, feature, ledger, root, useReleaseFixture, verifyFeature } from "../helpers/release";
+import { reviewSession } from "../helpers/review-session";
+
+const reviewOnly = reviewSession("review-only");
+const firstReviewer = reviewSession("reviewer-one");
 
 test(
   "T02 actual Hook, review, runbook and fast-track approvals provide independent archive anchors",
@@ -11,7 +15,7 @@ test(
     withReviewDelivery((w) => {
       const f = auditFixture(w.s);
       const opened = w.status().task.created_at;
-      for (const id of ["hook-only", "review-only", "book-only", "track-only"]) {
+      for (const id of ["hook-only", reviewOnly, "book-only", "track-only"]) {
         f.put(
           id,
           [message(2, "user", id), tokenCount(3, tokens(10, 0, 0, 0, 0))].map((record) => ({
@@ -46,8 +50,8 @@ test(
       expect(refresh()).toEqual(["hook-only"]);
 
       w.verify();
-      w.native(w.base, head, { session: "review-only" });
-      expect(refresh()).toEqual(["hook-only", "review-only"]);
+      w.native(w.base, head, { session: reviewOnly });
+      expect(refresh()).toEqual(["hook-only", reviewOnly].sort());
 
       const book = () =>
         w.ledger(
@@ -62,10 +66,10 @@ test(
           "Isolated archive",
         );
       const standalone = book();
-      expect(refresh()).toEqual(["hook-only", "review-only"]);
+      expect(refresh()).toEqual(["hook-only", reviewOnly].sort());
       w.s.hook("UserPromptSubmit", { session_id: "book-only", prompt: "批准 " + standalone.runbook_id });
       expect(w.ledger("runbook", "show", standalone.runbook_id).status).toBe("APPROVED");
-      expect(refresh()).toEqual(["book-only", "hook-only", "review-only"]);
+      expect(refresh()).toEqual(["book-only", "hook-only", reviewOnly].sort());
 
       const bound = book();
       const envelope = w.ledger(
@@ -77,10 +81,10 @@ test(
         "--paths",
         "revision.txt",
       );
-      expect(refresh()).toEqual(["book-only", "hook-only", "review-only"]);
+      expect(refresh()).toEqual(["book-only", "hook-only", reviewOnly].sort());
       w.s.hook("UserPromptSubmit", { session_id: "track-only", prompt: envelope.approval });
       expect(w.ledger("fast-track", "status", envelope.envelope_id)[0].status).toBe("ACTIVE");
-      expect(refresh()).toEqual(["book-only", "hook-only", "review-only", "track-only"]);
+      expect(refresh()).toEqual(["book-only", "hook-only", reviewOnly, "track-only"].sort());
       expect(f.summary(w.task).usage.total_tokens).toBe(40);
     }),
   30_000,
@@ -99,12 +103,16 @@ test(
       );
       const headA = w.change("first candidate");
       const reviewStart = Date.now();
-      w.native(w.base, headA, { session: "reviewer-one", role: "business" });
-      w.native(w.base, headA, { session: "reviewer-two", role: "quality", status: "blocked" });
+      w.native(w.base, headA, { session: firstReviewer, role: "business" });
+      w.native(w.base, headA, { session: reviewSession("reviewer-two"), role: "quality", status: "blocked" });
       const headB = w.change("second candidate");
-      w.native(headA, headB, { session: "reviewer-three", role: "simplify", status: "incomplete" });
+      w.native(headA, headB, {
+        session: reviewSession("reviewer-three"),
+        role: "simplify",
+        status: "incomplete",
+      });
       const headC = w.change("third candidate");
-      w.native(headB, headC, { session: "reviewer-four", role: "comments" });
+      w.native(headB, headC, { session: reviewSession("reviewer-four"), role: "comments" });
 
       const app = join(w.s.work, "app");
       const verify = (args: string[]) => w.s.run([w.s.forge, "verify", "--task", id, "--cwd", app, ...args]);
@@ -180,17 +188,32 @@ test(
           }),
         ),
       ];
+      const verifyTurn = completeTurn("verify", verifyStart, 17);
+      // A wrapped review command inside an established verify window must leave its attribution intact.
+      verifyTurn.splice(
+        2,
+        0,
+        record(
+          verifyStart + 2,
+          row(0, "response_item", {
+            type: "custom_tool_call",
+            name: "exec",
+            call_id: "review-during-verify",
+            input: 'await tools.exec_command({cmd: "forge ledger review-record fixture --role quality"});',
+          }),
+        ),
+      );
       f.put(
         "fixture-operator",
         [
           ...completeTurn("grill", startedAt, 11),
           ...completeTurn("impl", freezeAt, 13),
-          ...completeTurn("verify", verifyStart, 17),
+          ...verifyTurn,
           ...completeTurn("ship", shipAt, 29),
         ],
         { startedAt: iso(startedAt) },
       );
-      f.put("reviewer-one", completeTurn("review", reviewStart, 19), {
+      f.put(firstReviewer, completeTurn("review", reviewStart, 19), {
         parent: "fixture-operator",
         role: "reviewer-business",
         startedAt: iso(reviewStart),

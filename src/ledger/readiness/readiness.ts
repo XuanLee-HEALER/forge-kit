@@ -75,11 +75,15 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
           failed: false,
           missing: "Specify one attached branch to verify delivery evidence",
         };
-  const { byBranch, latestRequired } = collectEvidence(ctx);
+  const { byBranch, latestRequired, manualFailure } = collectEvidence(ctx);
   const summary = summarizeBranches(byBranch, attachments);
   const verification: Gaps = { missing: [], hasExplicitFailure: false };
   checkVerification(ctx, byBranch, summary, verification);
   checkDeploymentCi(ctx, summary, verification);
+  if (manualFailure) {
+    verification.missing.push(manualFailure);
+    verification.hasExplicitFailure = true;
+  }
   const requirements: Gaps = { missing: [], hasExplicitFailure: false };
   const required_evidence = checkRequiredEvidence(ctx, latestRequired, requirements);
   const endpoint: Gaps = { missing: [], hasExplicitFailure: false };

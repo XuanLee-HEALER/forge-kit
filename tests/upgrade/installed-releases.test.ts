@@ -7,6 +7,7 @@ import { kit, sandbox } from "../helpers/sandbox";
 import { releaseCLI, digest, historicalKit, type HistoricalVersion } from "../helpers/historical-kit";
 import { snapshot as ledgerSnapshot } from "../helpers/ledger-snapshot";
 import { upgradedQuery, upgradedStatus } from "./parent-field-expectations";
+import { reviewSession } from "../helpers/review-session";
 
 for (const version of [
   "0.5.0",
@@ -255,7 +256,7 @@ for (const version of [
       for (let i = 0; i < 3; i++) {
         if (i === 1) writeFileSync(models, renderModels(true));
         s.ok([bootstrap, "sync", s.work]);
-        expect(lockVersion()).toBe("0.12.6");
+        expect(lockVersion()).toBe("0.12.7");
         expect(readFileSync(models, "utf8")).toBe(renderModels(i > 0));
         const roles = Object.entries(roleTiers).map(([role, tier]) => {
           const path = join(s.work, ".codex/agents/reviewer-" + role + ".toml");
@@ -300,6 +301,7 @@ for (const version of [
         expect(JSON.parse(ledger("reviews", "history"))).toEqual(historicalReview);
       }
       if (version === "0.5.6") {
+        const followupSession = reviewSession("installed-release-follow-up");
         const report = s.privateFile(
           ".workbench/runs/history/follow-up.md",
           "Checked the follow-up change against the earlier review.\n",
@@ -338,13 +340,13 @@ for (const version of [
           "--report",
           report,
           "--session-id",
-          session,
+          followupSession,
         );
         expect(JSON.parse(s.ok(verify))).toMatchObject({ ok: true, head: followup });
         expect(JSON.parse(ledger("close", "history", "--no-archive")).task.status).toBe("CLOSED");
         expect(JSON.parse(ledger("reviews", "history"))).toMatchObject([
           historicalReview[0],
-          { base: head, head: followup, session_id: session, status: "pass" },
+          { base: head, head: followup, session_id: followupSession, status: "pass" },
         ]);
       }
       if (version === "0.5.3") {

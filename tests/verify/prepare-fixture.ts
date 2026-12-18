@@ -18,6 +18,8 @@ type Settings = {
   environment?: "worktree" | "isolated";
   prepare?: string[];
   timeout_ms?: number;
+  prepare_timeout_ms?: number;
+  repos?: Record<string, { prepare_timeout_ms: number }>;
 };
 type Stage = { action: string; options?: string[]; failure_parser?: string };
 type Result = ReturnType<ReturnType<typeof sandbox>["run"]>;

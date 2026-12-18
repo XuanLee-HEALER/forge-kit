@@ -88,6 +88,13 @@ export const evidenceCommands = {
           report_path: meta.report_path,
           report_sha256: meta.report_sha256,
           session_id: meta.session_id,
+          ...(typeof meta.started_at === "string" &&
+            typeof meta.completed_at === "string" &&
+            typeof meta.duration_ms === "number" && {
+              started_at: meta.started_at,
+              completed_at: meta.completed_at,
+              duration_ms: meta.duration_ms,
+            }),
           model,
           effort,
         },

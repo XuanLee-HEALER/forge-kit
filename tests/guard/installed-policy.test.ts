@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
+import { Ledger } from "../../src/ledger/ledger";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
 import { digest, releaseCLI } from "../helpers/historical-kit";
 import { commandSummary } from "../helpers/v071-redaction";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
@@ -13,16 +15,16 @@ const policy = ".workbench/ship-policy.yaml";
 const database = ".workbench/ledger/ledger.sqlite";
 const fixtureTimeout = 30_000;
 
-function setup(s: Sandbox) {
+function setup(s: Sandbox, testGlob = lockTest, baselineTest = lockTest) {
   const release = releaseCLI(s);
   s.ok([release, "init", s.work]);
   s.ok([release, "sync", s.work]);
   s.git(s.work, "init", "-b", "main");
   s.git(s.work, "config", "user.name", "Guard Fixture");
   s.git(s.work, "config", "user.email", "fixture@example.invalid");
-  s.privateFile(lockTest, "before\n");
-  s.git(s.work, "add", "--", lockTest);
-  s.git(s.work, "commit", "-m", "Guard fixture baseline", "--", lockTest);
+  s.privateFile(baselineTest, "before\n");
+  s.git(s.work, "add", "--", baselineTest);
+  s.git(s.work, "commit", "-m", "Guard fixture baseline", "--", baselineTest);
   const config = ".workbench/workbench.yaml";
   const current = parse(s.read(config));
   s.privateFile(
@@ -58,7 +60,7 @@ function setup(s: Sandbox) {
       file === "ssot.md" ? "before\n" + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : "before\n",
     );
   }
-  ledger("freeze", task, "--lock-tests", lockTest);
+  ledger("freeze", task, "--lock-tests", testGlob);
   return { release, ledger };
 }
 
@@ -416,6 +418,168 @@ test(
           expect(summary.action, command).toMatch(readable ? /\bread\b|只读/i : /\bwrite\b|approv|写|批准/i);
         }
       }
+    } finally {
+      s.cleanup();
+    }
+  },
+  fixtureTimeout,
+);
+
+test(
+  "G1–G3 installed Guard distinguishes test syntax from dynamic commands and filenames",
+  () => {
+    const s = sandbox();
+    try {
+      setup(s);
+      s.privateFile("foo", "present");
+      s.privateFile("ordinary/file[12].ts", "literal");
+      s.privateFile("ordinary/file1.ts", "matching");
+      expect(allow(s, "if [ -f foo ]; then echo ok; fi")).toBe("ok\n");
+      expect(allow(s, "[ -f foo ]")).toBe("");
+      for (const command of [
+        "$cmd",
+        "a*",
+        "echo[1]",
+        "file[12].ts",
+        "[!0-9]",
+        "x[[:digit:]",
+        "[[:digit:]]",
+      ]) {
+        expect(guard(s, command), command).toMatchObject({ permissionDecision: "deny" });
+      }
+      expect(guard(s, "rm ordinary/file[12].ts")).toMatchObject({ permissionDecision: "deny" });
+      allow(s, "rm 'ordinary/file[12].ts'");
+      expect(existsSync(join(s.work, "ordinary/file[12].ts"))).toBe(false);
+      expect(s.read("ordinary/file1.ts")).toBe("matching");
+      const write = (path: string) => `printf sample > ${path}`;
+      for (const command of [
+        (path: string) => `if ${write(path)}; then echo ok; fi`,
+        (path: string) => `if [ -f foo ]; then ${write(path)}; fi`,
+        (path: string) => `if [ -f absent ]; then echo ok; else ${write(path)}; fi`,
+        (path: string) => `if [ -f foo ]; then ( ${write(path)} ); fi`,
+        (path: string) => `if [ -f foo ]; then echo ok; fi > ${path}`,
+      ]) {
+        deny(s, command(lockTest), /冻结.*测试/);
+        allow(s, command("ordinary/writable.txt"));
+      }
+      expect(allow(s, `if [ -f foo ]; then cat ${lockTest}; fi`)).toBe("before\n");
+      expect(s.read(lockTest)).toBe("before\n");
+    } finally {
+      s.cleanup();
+    }
+  },
+  fixtureTimeout,
+);
+
+const frozenGlob = "tests/*.test.ts";
+const previousTest = "tests/previous.test.ts";
+const addedTest = "tests/added.test.ts";
+
+test(
+  "S1–S2 installed Guard and readiness protect the frozen baseline while allowing additions",
+  () => {
+    const s = sandbox();
+    try {
+      const { ledger } = setup(s, frozenGlob, previousTest);
+      const status = () => JSON.parse(ledger("spec-status", task));
+      const readiness = () => {
+        const result = s.run([s.forge, "ledger", "readiness", task, "--json"]);
+        expect([0, 1], result.err).toContain(result.code);
+        return JSON.parse(result.out);
+      };
+      const freeze = () => s.run([s.forge, "ledger", "freeze", task, "--lock-tests", frozenGlob]);
+      const frozen = /冻结.*测试/;
+      expect(status().locked_test_files[`./${previousTest}`]).toBeDefined();
+      s.privateFile("replacement.txt", "replacement");
+      for (const command of [
+        `printf altered > ${previousTest}`,
+        `cp replacement.txt ${previousTest}`,
+        `rm ${previousTest}`,
+        `mv ${previousTest} replacement.txt`,
+        `mv replacement.txt ${previousTest}`,
+        "rm -r tests",
+        "mv tests other-tests",
+      ])
+        deny(s, command, frozen);
+      expect(s.read(previousTest)).toBe("before\n");
+      for (const value of ["first", "second", "third"]) {
+        allow(s, `printf ${value} > ${addedTest}`);
+        expect(s.read(addedTest)).toBe(value);
+        expect(status().drifted_locked_tests).toEqual([]);
+        expect(readiness().missing.join("\n")).not.toMatch(
+          /(?:locked test|冻结测试).*drift|drift.*(?:locked test|冻结测试)|冻结.*测试.*漂移/i,
+        );
+      }
+      s.git(s.work, "add", "--", addedTest);
+      s.git(s.work, "commit", "-m", "Add coverage", "--", addedTest);
+      expect(status().drifted_locked_tests).toEqual([]);
+      expect(readiness().missing.join("\n")).not.toContain(addedTest);
+      const refreeze = freeze();
+      expect(refreeze.code, refreeze.out + refreeze.err).toBe(0);
+      deny(s, `printf refused > ${addedTest}`, frozen);
+
+      for (const tamper of [
+        () => s.privateFile(previousTest, "externally altered"),
+        () => unlinkSync(join(s.work, previousTest)),
+      ]) {
+        tamper();
+        expect(readiness()).toMatchObject({
+          ready: false,
+          missing: expect.arrayContaining([expect.stringContaining(previousTest)]),
+        });
+        expect(status().drifted_locked_tests).toContain(`./${previousTest}`);
+        deny(s, `printf recreated > ${previousTest}`, frozen);
+        deny(s, `mv replacement.txt ${previousTest}`, frozen);
+        const rejected = freeze();
+        expect(rejected.code).not.toBe(0);
+        expect(rejected.err).toContain(previousTest);
+        s.privateFile(previousTest, "before\n");
+        expect(status().drifted_locked_tests).toEqual([]);
+        expect(readiness().missing.join("\n")).not.toContain(previousTest);
+      }
+    } finally {
+      s.cleanup();
+    }
+  },
+  fixtureTimeout,
+);
+
+test(
+  "S3 installed Guard keeps historical glob locks conservative until a separate amend",
+  () => {
+    const s = sandbox();
+    try {
+      setup(s, frozenGlob, previousTest);
+      const db = new Ledger(s.work);
+      try {
+        const freeze = db.getTaskEvents(task).find((event) => event.event_type === "SPEC_FROZEN")!;
+        const { spec_dir, files, hashes, locked_test_globs, locked_test_files } = JSON.parse(
+          freeze.payload_json,
+        );
+        // Model an older valid event with recorded paths and hashes, before complete snapshot metadata.
+        withImmediateTx(db.db, () =>
+          appendEventInTx(db.db, {
+            task_id: task,
+            event_type: "SPEC_FROZEN",
+            actor: "fixture",
+            payload: { spec_dir, files, hashes, locked_test_globs, locked_test_files },
+          }),
+        );
+      } finally {
+        db.closeDb();
+      }
+      deny(s, `printf changed > ${previousTest}`, /冻结.*测试/);
+      const write = `printf changed > ${addedTest}`;
+      deny(s, write, /冻结.*测试/);
+      const amend = `"${s.forge}" ledger amend ${task} --scope test_spec --reason 'fixture correction'`;
+      deny(s, `${amend} && ${write}`, /单独|separate/i);
+      expect(existsSync(join(s.work, addedTest))).toBe(false);
+      allow(s, amend);
+      allow(s, write);
+      s.git(s.work, "add", "--", addedTest);
+      s.git(s.work, "commit", "-m", "Add amended coverage", "--", addedTest);
+      s.ok([s.forge, "ledger", "freeze", task, "--lock-tests", frozenGlob]);
+      deny(s, write, /冻结.*测试/);
     } finally {
       s.cleanup();
     }

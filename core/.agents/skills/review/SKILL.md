@@ -22,6 +22,8 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
   --report "$REPORT" --summary "$SUMMARY" --session-id "$SESSION_ID"
 ```
 
+`--session-id` 填原生会话 UUID，禁止填写角色路径。可读 rollout 提供的可靠起止时间和耗时会进入 meta，离线缺失时仍可登记。
+
 登记角色为 business、quality、simplify 或 comments。`review-record --status blocked --risk L1|L2|L3` 必须选择一个等级；pass 和 incomplete 须省略 `--risk`。用 `ledger reviews` 查看序号和风险等级。
 
 修复后先查历史。同一冻结轮内且原会话可续聊时，必须优先续聊所有必需角色及受修复影响的其他角色，唤回首轮审稿人复核 H1..H2。以 `followup_task` 唤回已完成的审稿人，或以 `send_message` 联系仍在审查的审稿人，禁止逐轮重新 `spawn_agent` 做全量评审。给出该角色上次实际审到的 H1、新提交 H2 和对应问题序号，可附简短变更说明或短 diff。按实际审查的 H1..H2 和原会话 ID 登记本轮报告。原会话不可续聊或规格 amend 后，以 `fork_turns="none"` 新开会话全审任务基线至 HEAD。操作者改写已审历史时，走 amend 和重冻流程，从基线重新评审。

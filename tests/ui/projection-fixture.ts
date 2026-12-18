@@ -10,6 +10,7 @@ import type { Overview, Stage, TaskDetail } from "../../ui/src/contracts";
 import type { Sandbox } from "../helpers/sandbox";
 import { developerGit } from "../helpers/git-tool";
 import { type httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
+import { reviewSession } from "../helpers/review-session";
 
 const stageIds = ["spec", "review", "verify", "ship"] as const;
 const instanceId = "gates";
@@ -145,7 +146,7 @@ export function projectionFixture(f: ReturnType<typeof httpFixture>, id = instan
       status: "pass",
       summary: "Fixture review",
       report,
-      "session-id": "fixture-review",
+      "session-id": reviewSession("fixture-review"),
     });
     ledger.recordEvidence({
       task_id,

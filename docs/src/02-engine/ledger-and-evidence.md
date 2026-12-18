@@ -192,6 +192,10 @@ flowchart TD
 
 因此，遇到“刚刚通过却无法关账”，先核对 checkout 的分支和 SHA，再查冻结序号、阶段和评审范围。
 若仅缺远端回执，重复执行本地测试不会补齐它。
+当前冻结周期内，同仓、同分支、同 HEAD 的 `manual/fail` 会阻断 readiness 和普通关账。
+补验后登记同键 `manual/pass` 才能消除该阻断。经操作者明确同意带缺口归档时，使用
+`forge ledger close <task-id> --force --reason "<原因>"`。原有 `--force-incomplete` 仍有效，未处置的子任务仍阻断。
+
 若只是运行目录已清理，先查正式事件。`prune --runs-only` 按保留期选择已关闭或取消的任务目录，独立于账本记录。
 
 ### readiness 怎样建议验证环境

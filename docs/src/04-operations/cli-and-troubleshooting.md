@@ -238,3 +238,17 @@ forge doctor . --json
 | 连接何时释放，缺口怎样汇总 | `src/ledger/cli/command-context.ts`、`src/ledger/cli/cli-readiness.ts` |
 | 关账后警告从哪里来 | `src/ledger/delivery/archive.ts`、`src/audit/archive/files.ts` |
 | 健康探测为何与总览不同 | `src/ui/service.ts`、`src/ui/projections/task-projections.ts` |
+
+## 清理已关闭任务的临时目录
+
+`forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用
+`forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
+关账不会自动执行清理。`forge doctor` 在 runs 总量超过 1 GiB 时发出非阻断警告，列出最大的五个已关闭任务。
+
+先把验收报告、日志和轻量回执移到任务运行目录顶层。独立 Git 克隆和 `node_modules` 整体删除，
+内部链接只移除链接本身。普通临时数据目录至少 256 MiB 且不含报告或回执才会被选中。
+含报告的容器会保留，仍会查找深处的克隆和依赖目录。顶层文件（含 `memory.md`）保留。
+
+结果中的 `candidates`、`retained`、`deleted`、`failed` 是相对工作台的路径清单。
+`estimated_bytes` 和 `deleted_bytes` 分别按逻辑文件长度统计预计及已删除字节，
+稀疏文件、共享数据块等会使可用空间变化与该值不同。若退出非零，核查失败路径的权限和目录变化后重新预览。

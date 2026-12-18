@@ -84,3 +84,9 @@ delivery: {endpoint: rollout, stages: [ship, rollout]}
 ```
 
 观察程序使用 `absent` 表示目标不存在，`pending` 表示执行中，`failed` 表示失败。初次观察为 absent 时可以提交一次。提交后目标返回 absent 时，保留提交意图并转人工核对。目标返回 pending 时，在原批准会话使用本次授权编号重跑 `forge ship run --envelope <ft-id>` 查询进度。只有目标返回 `completed` 且动作、终点及全部版本匹配时才记录成功。观察程序非零退出、被终止或超时时，快轨转人工并保留提交意图。检查具体动作在目标端的状态并修复观察程序后再人工恢复。目标返回失败或版本不符时也暂停核验。
+
+## 运行产物与收尾
+
+当前冻结周期内同仓、分支、HEAD 的 manual/fail 须经后续同键 manual/pass 覆盖。带缺口关账须由操作者明确同意，`--force` 与 `--force-incomplete` 均须附非空原因。
+
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后可用 `forge ledger prune --heavy-runs` 预览所有 CLOSED 任务的候选。核对保留项和删除范围后加 `--apply` 执行。

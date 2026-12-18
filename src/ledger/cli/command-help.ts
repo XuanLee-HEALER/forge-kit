@@ -4,7 +4,7 @@ Use - NONE, or list - CONFIRMED: <boundary> and - OPEN: <missing input>.
 Resolve every OPEN with the operator before freezing. See the grill skill for table examples.`;
 
 export const reviewRecordUsage =
-  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <id>] [--model <name>] [--effort <level>]";
+  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
 
 export const costHelp = `
 Run inside a workbench with local read access. No task session or network
@@ -250,12 +250,12 @@ Commands:
   tip       <task_id>
   verify-tip <task_id>@<hash> | --task <id> --tip <hash>
   verify    [--task <id>] [--json]
-  close     <task_id> [--session-id <id>] [--summary <text>] [--no-archive] [--force-incomplete --reason <text>]
+  close     <task_id> [--session-id <id>] [--summary <text>] [--no-archive] [--force|--force-incomplete --reason <text>]
   archive   <task_id> [--session <id>] [--no-trace]
               --no-trace replaces the archive with summaries only and removes its existing trace.
   cost      [<task_id> | --task <id>] [--days N] [--json]
   cancel    <task_id> --reason <text>
-  prune     --before <days> [--apply] | --runs-only [--apply] | --audit-traces-only [--apply]
+  prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 
 export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>

@@ -44,6 +44,24 @@ export interface ShellWord extends ShellToken {
   staticHomePath?: true;
 }
 
+/** Locate a legal bracket expression in a pattern whose quoted metacharacters are masked. */
+function hasPathnameExpansion(pattern: string): boolean {
+  if (/[*?]/.test(pattern)) return true;
+  let firstMember = -1;
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === "/") {
+      firstMember = -1;
+    } else if (char === "]" && firstMember !== -1 && i > firstMember) {
+      return true;
+    } else if (char === "[" && firstMember === -1) {
+      firstMember = i + 1;
+      if (pattern[firstMember] === "!" || pattern[firstMember] === "^") firstMember++;
+    }
+  }
+  return false;
+}
+
 export function shellWord(
   node: Word,
   source: ShellSource,
@@ -64,7 +82,11 @@ export function shellWord(
     first?.type === "Lit" &&
     (first.value.startsWith("~/") || (first.value === "~" && node.parts.length === 1));
   let home = false;
-  let glob = false;
+  const couldGlob =
+    context === "word" && node.parts.some((part) => part.type === "Lit" && /[*?\[]/.test(part.value));
+  let pattern = "";
+  // Keep path separators and one ordinary member per quoted non-separator segment.
+  const mask = (value: string) => value.replace(/[^/]+/g, "x");
   function partValue(part: WordPart, quote: "unquoted" | "double" | "heredoc"): string {
     if (part.type === "Lit") {
       if (quote === "unquoted") {
@@ -73,7 +95,8 @@ export function shellWord(
           if (part === first && homePrefix) home = true;
           else dynamic = true;
         }
-        glob ||= /[*?\[]/.test(unescaped);
+        if (couldGlob)
+          pattern += part.value.replace(/\\(.)/gs, (_, char: string) => (char === "\n" ? "" : mask(char)));
       }
       return part.value.replace(
         quote === "unquoted" ? /\\(.)/gs : quote === "double" ? /\\([$"\x60\\\n])/g : /\\([$\x60\\\n])/g,
@@ -89,8 +112,13 @@ export function shellWord(
     return source.source(part);
   }
   const value = node.parts
-    .map((part) => partValue(part, context === "heredoc" ? "heredoc" : "unquoted"))
+    .map((part) => {
+      const value = partValue(part, context === "heredoc" ? "heredoc" : "unquoted");
+      if (couldGlob && part.type !== "Lit") pattern += mask(value);
+      return value;
+    })
     .join("");
+  const glob = couldGlob && hasPathnameExpansion(pattern);
   // The home directory still needs shell expansion for path-sensitive callers.
   return {
     ...span,

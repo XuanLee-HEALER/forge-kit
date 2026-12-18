@@ -5,6 +5,7 @@ import { redactAuditText } from "../../shared/redact";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { handedOffOwner } from "../queries";
 import type { Ledger } from "../store";
+import { pruneHeavyRuns } from "../heavy-runs";
 import { pruneTaskRuns } from "../task-runs";
 import { childSummaries } from "../absorb/children";
 import { evidenceSource, type TaskRecord } from "../types";
@@ -171,6 +172,7 @@ export const queryCommands = {
       sessionId?: string;
       archive: boolean;
       forceIncomplete: boolean;
+      force?: boolean;
       reason?: string;
       actor: string;
     },
@@ -181,7 +183,7 @@ export const queryCommands = {
       summary: values.summary,
       session_id: lifecycleSession(values.sessionId),
       archive: values.archive !== false,
-      forceIncomplete: Boolean(values.forceIncomplete),
+      forceIncomplete: Boolean(values.forceIncomplete || values.force),
       forceReason: values.reason,
       actor: values.actor,
     });
@@ -211,8 +213,22 @@ export const queryCommands = {
 
   prune(
     ledger: Ledger,
-    values: { before?: string; auditTracesOnly?: boolean; runsOnly?: boolean; apply: boolean },
+    values: {
+      before?: string;
+      auditTracesOnly?: boolean;
+      runsOnly?: boolean;
+      heavyRuns?: boolean;
+      apply: boolean;
+    },
   ) {
+    if (values.heavyRuns) {
+      if (values.before !== undefined || values.runsOnly || values.auditTracesOnly)
+        throw new Error("--heavy-runs cannot be combined with another prune mode");
+      const result = pruneHeavyRuns(ledger, Boolean(values.apply));
+      console.log(JSON.stringify(result, null, 2));
+      if (result.failed.length) process.exitCode = 1;
+      return;
+    }
     if (values.auditTracesOnly) {
       if (values.before !== undefined || values.runsOnly) throw new Error("Choose one prune mode");
       const days = loadWorkbenchConfig(ledger.workbenchRoot).ledger.retention_days;

@@ -26,7 +26,9 @@ export function buildAudit(evidence: Evidence, includeTrace: boolean) {
   const increments = rollout.increments;
   const values = increments.map((increment) => increment.usage);
   const roleKeys = increments.map((increment) => roles.find((role) => role === increment.role) ?? "other");
-  const stageKeys = increments.map(({ ts, from_ts }) => classify(ts, from_ts));
+  const stageKeys = increments.map(({ ts, from_ts, workflow_stage }, index) =>
+    classify(ts, from_ts, roleKeys[index], workflow_stage),
+  );
   const modelKeys = increments.map(({ model }) => (model && model === redactAuditText(model) ? model : ""));
   const modelNames = [...new Set(modelKeys)].sort();
   const usageMissing = tokenFields.filter(

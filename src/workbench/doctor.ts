@@ -31,6 +31,7 @@ import {
   missingVerificationStages,
   resolveVerificationForRepo,
 } from "./instance";
+import { runsWarning } from "../ledger/heavy-runs";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "./managed-assets";
 import type { ExtensionKind } from "./instance-contracts";
@@ -427,6 +428,8 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   try {
     const ledger = new Ledger(root, { readonly: true });
     try {
+      const warning = runsWarning(ledger);
+      if (warning) issues.push({ level: "warn", check: "runs", message: warning });
       const v = ledger.verify();
       for (const message of v.errors) issues.push({ level: "error", check: "ledger", message });
     } finally {
