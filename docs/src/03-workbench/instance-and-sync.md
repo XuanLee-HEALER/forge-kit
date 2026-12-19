@@ -92,6 +92,38 @@ forge instance contract verification --json
 `contract` 给出可配置字段与验收方式，也能在工作台之外查询。
 `instance run <stage-id>` 会实际运行阶段，排查配置和来源时先用查询入口。
 
+## 配置任务运行目录清理
+
+在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `runs_cleanup`。以下示例适用于已登记根仓 `.` 的工作台。
+
+```yaml
+extensions:
+  runs_cleanup:
+    warn_total_mb: 1024
+    min_dir_mb: 256
+    extra_globs: ["**/*.ndjson", "**/heap*.json"]
+    protect_globs: ["**/keep.json"]
+    repos:
+      ".":
+        min_dir_mb: 512
+        extra_globs: ["**/.next", "**/dist"]
+        protect_globs: ["**/dist/reports"]
+```
+
+两个阈值均为正整数，单位为 MiB，默认值分别为 1024 和 256。两组模式默认为空数组，仓级配置默认为空映射。
+模式用 `Bun.Glob.match` 匹配相对于 `.workbench/runs/<task_id>/` 的 POSIX 路径。
+例如 `**/heap*.json` 同时匹配顶层和深层的堆快照。请给以星号开头的 YAML 字符串加引号。
+空白模式、绝对路径、含 `..` 路径段或反斜杠的模式均无效。这里只接受声明式数据，不能配置清理脚本。
+
+每个任务单独计算规则。选择模式和保护模式各自合并全局与所有挂载仓的值并去重。
+挂载仓中只要有仓显式设置 `min_dir_mb`，就取这些显式值的最大值。例如全局为 256、两仓分别为 64 和 128 时，有效阈值为 128。
+没有仓显式设置时才用全局值。`warn_total_mb` 只允许在全局设置。
+
+用 `forge instance contract runs_cleanup` 查看协议，使用 `forge instance list` 或
+`forge instance show runs_cleanup default --json` 核对配置。未知字段、未登记仓或非法值会使 `forge doctor` 报错，并阻止清理预览与执行。
+`extensions.optional_skips` 可包含 `runs_cleanup`，不会跳过配置校验。
+执行前请核对[预览与保护范围](../04-operations/cli-and-troubleshooting.md#清理已关闭任务的临时目录)。
+
 ## 初始化与同步的发布边界
 
 `kit.toml` 声明渲染、复制、角色和 CLI 资产，并列出只在初始化时补齐的模板目标。

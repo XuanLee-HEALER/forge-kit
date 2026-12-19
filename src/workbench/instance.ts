@@ -30,6 +30,7 @@ import {
 } from "./instance-config";
 import { decodeReviewSettings, decodeTechStack, type ReviewSettings } from "./instance-policy";
 import { resolvePrTemplate } from "./instance-pr-template";
+import { resolveRunsCleanup } from "./instance-runs-cleanup";
 import {
   decodeVerificationSettings,
   projectDirectory,
@@ -61,7 +62,15 @@ export function resolveInstanceSettings(root: string) {
   const { file, ext, loc, section } = snapshot;
   const optionalSkips = new Set<string>();
   if (ext.optional_skips !== undefined) {
-    const allowed = ["runtime", "review", "skill_addenda", "failure_parser", "tech_stack", "pr_template"];
+    const allowed = [
+      "runtime",
+      "review",
+      "skill_addenda",
+      "failure_parser",
+      "tech_stack",
+      "pr_template",
+      "runs_cleanup",
+    ];
     if (!Array.isArray(ext.optional_skips)) throw new Error(loc + ".optional_skips must be an array");
     for (const [index, name] of ext.optional_skips.entries()) {
       const field = loc + ".optional_skips[" + index + "]";
@@ -93,6 +102,7 @@ export function resolveInstanceSettings(root: string) {
   });
   const techStack = decodeTechStack(root, file, ext.tech_stack, repos);
   const prTemplate = resolvePrTemplate(root, snapshot)?.item;
+  const runsCleanup = resolveRunsCleanup(root, snapshot);
   /** Decode named entries in input order and keep their source for diagnostics and inspection. */
   function values<T>(name: string, decode: (v: unknown, id: string) => T) {
     const map = new Map<string, Effective<T>>();
@@ -179,6 +189,7 @@ export function resolveInstanceSettings(root: string) {
     repos,
     runtime,
     techStack,
+    runsCleanup,
     ...(review && { review }),
     ...(prTemplate && { prTemplate }),
   };

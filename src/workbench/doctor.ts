@@ -85,6 +85,8 @@ function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): Ext
       missing("skill_addenda", repo, "交付、评审与排障技能均未配置项目补充说明。");
     if (!config.techStack.has(repo)) missing("tech_stack", repo, "可为该仓配置技术栈选型规则。");
   }
+  if (config.runsCleanup.source === "core")
+    missing("runs_cleanup", "workbench", "可配置 runs 清理与体积告警规则。");
   return hints;
 }
 
@@ -188,9 +190,11 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     }
   }
 
+  let warnTotalMb: number;
   try {
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
+    warnTotalMb = effective.runsCleanup.value.warn_total_mb;
     diagnoseInstanceActionPrograms(root, effective);
     hints = extensionHints(effective);
     const candidateActions = new Set<string>();
@@ -428,7 +432,7 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   try {
     const ledger = new Ledger(root, { readonly: true });
     try {
-      const warning = runsWarning(ledger);
+      const warning = runsWarning(ledger, warnTotalMb);
       if (warning) issues.push({ level: "warn", check: "runs", message: warning });
       const v = ledger.verify();
       for (const message of v.errors) issues.push({ level: "error", check: "ledger", message });

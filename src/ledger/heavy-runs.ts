@@ -1,43 +1,51 @@
 import { accessSync, constants, lstatSync, readdirSync, readSync, type Stats } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import { withBoundRegularFile } from "../shared/fs-safe";
-import { withBoundDirectory, type RemovalPlan } from "../shared/fs-safe-directory";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isPathWithin, withBoundRegularFile } from "../shared/fs-safe";
+import { matchesEntrySnapshot, withBoundDirectory } from "../shared/fs-safe-directory";
 import { canonicalizeMaybePath } from "../shared/path";
 import { runGit } from "../git/git";
+import { loadRunsCleanup, type RunsCleanup } from "../workbench/instance-runs-cleanup";
 import type { LedgerReader } from "./types";
 
 const MiB = 1024 ** 2;
 const temporaryData = /\.(bin|raw|dat|tmp|ndarray|npy|parquet|arrow)$/i;
 const receipt =
   /(?:^|[-_.])(?:receipts?|reports?|reviews?|evidence)(?:[-_.]|$)|\.(?:md|rst|log|jsonl?|txt|ya?ml|csv|xml|html|sha256|pdf|patch|diff)$/i;
-type Candidate = { path: string; bytes: number; identity: Stats };
-type Scan = { bytes: number; protected: boolean; candidates: Candidate[]; retained: string[] };
 
 /** Refuse linked roots, including a redirected workbench. Missing runs need no initialization. */
 function runsDirectory(root: string) {
   const workbench = join(root, ".workbench");
   const dir = join(workbench, "runs");
-  if (!lstatSync(workbench).isDirectory()) throw new Error("Unsafe workbench directory");
+  const rootStat = lstatSync(root);
+  if (!rootStat.isDirectory()) throw new Error("Unsafe workbench directory");
+  const workbenchStat = lstatSync(workbench);
+  if (!workbenchStat.isDirectory() || workbenchStat.dev !== rootStat.dev)
+    throw new Error("Unsafe workbench directory");
   const stat = lstatSync(dir, { throwIfNoEntry: false });
-  if (stat && !stat.isDirectory()) throw new Error("Unsafe runs directory");
+  if (stat && (!stat.isDirectory() || stat.dev !== workbenchStat.dev))
+    throw new Error("Unsafe runs directory");
   return stat ? dir : undefined;
 }
 
 /** Require Git’s initial clone reflog entry. An initialized repository can also have remotes. */
-function independentClone(path: string) {
+function independentClone(path: string, device: number) {
   const git = join(path, ".git");
   const config = join(git, "config");
+  const sameDevice = (entry: string) => {
+    const stat = lstatSync(entry, { throwIfNoEntry: false });
+    return stat?.dev === device ? stat : undefined;
+  };
   if (
-    !lstatSync(git).isDirectory() ||
+    !sameDevice(git)?.isDirectory() ||
     lstatSync(join(git, "worktrees"), { throwIfNoEntry: false }) ||
-    !lstatSync(join(git, "HEAD"), { throwIfNoEntry: false })?.isFile() ||
-    !lstatSync(join(git, "objects"), { throwIfNoEntry: false })?.isDirectory() ||
-    !lstatSync(join(git, "logs"), { throwIfNoEntry: false })?.isDirectory() ||
-    !lstatSync(config, { throwIfNoEntry: false })?.isFile()
+    !sameDevice(join(git, "HEAD"))?.isFile() ||
+    !sameDevice(join(git, "objects"))?.isDirectory() ||
+    !sameDevice(join(git, "logs"))?.isDirectory() ||
+    !sameDevice(config)?.isFile()
   )
     return false;
   const log = join(git, "logs", "HEAD");
-  const stat = lstatSync(log, { throwIfNoEntry: false });
+  const stat = sameDevice(log);
   if (!stat?.isFile()) return false;
   const cloned = withBoundRegularFile(log, stat, (fd) => {
     const prefix = Buffer.alloc(4096);
@@ -55,120 +63,222 @@ function independentClone(path: string) {
   );
 }
 
-/** Exclude recorded reports regardless of file extension, even inside disposable directories. */
-function reportContainers(ledger: LedgerReader, dir: string) {
-  const keep = new Set<string>();
-  const rows = ledger.db
-    .query<{ path: string }, []>(
-      "SELECT DISTINCT json_extract(payload_json,'$.meta.report_path') AS path FROM events WHERE event_type='EVIDENCE_CAPTURED' AND json_valid(payload_json) AND json_type(payload_json,'$.meta.report_path')='text'",
-    )
-    .all();
-  const base = canonicalizeMaybePath(dir);
-  for (const { path } of rows) {
-    for (
-      let parent = dirname(canonicalizeMaybePath(path));
-      parent.startsWith(base + "/");
-      parent = dirname(parent)
-    )
-      keep.add(join(dir, relative(base, parent)));
-  }
-  return keep;
-}
-
-/** Walk each subtree once. A retained container still hands up its independent temporary children. */
-function scan(
-  path: string,
-  device: number,
-  mode: "task" | "child" | "size",
-  failed: string[],
-  keep?: ReadonlySet<string>,
-  plan?: RemovalPlan,
-): Scan {
-  const result: Scan = { bytes: 0, protected: false, candidates: [], retained: [] };
-  const identity = lstatSync(path);
-  if (!identity.isDirectory() || identity.dev !== device) throw new Error("Unsafe directory");
-  const entries = readdirSync(path);
-  const hasGit = entries.includes(".git");
-  const temporary =
-    mode === "child" && (basename(path) === "node_modules" || (hasGit && independentClone(path)));
-  const failures = failed.length;
-  for (const name of entries) {
-    const file = join(path, name);
-    try {
-      const stat = lstatSync(file);
-      if (plan) {
-        const { dev, ino, size, mtimeMs } = stat;
-        plan.set(file, { dev, ino, size, mtimeMs });
-      }
-      if (stat.dev !== device) throw new Error("Cross-device entry");
-      if (stat.isDirectory()) {
-        const child = scan(
-          file,
-          device,
-          mode === "size" || temporary || name === ".git" ? "size" : "child",
-          failed,
-          keep,
-          plan,
-        );
-        result.bytes += child.bytes;
-        if (mode === "size" || temporary) continue;
-        result.protected ||= child.protected;
-        for (const entry of child.candidates) result.candidates.push(entry);
-        if (!child.candidates.some((c) => c.path === file)) result.retained.push(file);
-        for (const retained of child.retained) result.retained.push(retained);
-      } else {
-        if (stat.isFile()) result.bytes += stat.size;
-        else if (!stat.isSymbolicLink()) throw new Error("Special file");
-        if (mode === "size" || temporary) continue;
-        if (mode === "task" || !stat.isFile() || receipt.test(name) || !temporaryData.test(name)) {
-          result.retained.push(file);
-          result.protected = true;
+/**
+ * Read newly appended evidence by indexed event id. Resolve both the registered name and its
+ * physical name so a reference cannot lose protection because it uses a path alias.
+ */
+function trackReports(ledger: LedgerReader, dir: string) {
+  const entries = new Set<string>();
+  const containers = new Set<string>();
+  let checkedThrough = 0;
+  const highWater = ledger.db.query<{ id: number | null }, []>("SELECT MAX(id) AS id FROM events");
+  const reports = ledger.db.query<{ path: string }, [number, number]>(
+    `SELECT DISTINCT json_extract(payload_json,'$.meta.report_path') AS path
+     FROM events WHERE id > ? AND id <= ? AND json_valid(payload_json)
+     AND json_type(payload_json,'$.meta.report_path') = 'text'`,
+  );
+  return {
+    entries,
+    containers,
+    refresh() {
+      const end = highWater.get()?.id ?? 0;
+      if (end <= checkedThrough) return;
+      for (const { path } of reports.all(checkedThrough, end)) {
+        const names = isAbsolute(path) ? [path] : [path, resolve(ledger.workbenchRoot, path)];
+        for (const name of names) {
+          for (const entry of [resolve(name), canonicalizeMaybePath(name)]) {
+            if (!isPathWithin(dir, entry)) continue;
+            entries.add(entry);
+            for (let parent = dirname(entry); isPathWithin(dir, parent); parent = dirname(parent))
+              containers.add(parent);
+          }
         }
       }
+      checkedThrough = end;
+    },
+    protects(path: string) {
+      if (containers.has(path)) return true;
+      for (let entry = path; isPathWithin(dir, entry); entry = dirname(entry)) {
+        if (entries.has(entry)) return true;
+      }
+      return false;
+    },
+  };
+}
+
+/** Global patterns apply to all tasks. Only explicitly configured attached repositories override the threshold. */
+function taskRules(ledger: LedgerReader, task: string, config: RunsCleanup) {
+  const select = new Set(config.extra_globs);
+  const protect = new Set(config.protect_globs);
+  let override: number | undefined;
+  for (const { repo } of ledger.getTaskRepos(task)) {
+    if (!Object.hasOwn(config.repos, repo)) continue;
+    const rules = config.repos[repo];
+    if (rules.min_dir_mb !== undefined) override = Math.max(override ?? 0, rules.min_dir_mb);
+    for (const glob of rules.extra_globs) select.add(glob);
+    for (const glob of rules.protect_globs) protect.add(glob);
+  }
+  return {
+    minimumBytes: (override ?? config.min_dir_mb) * MiB,
+    select: Array.from(select, (glob) => new Bun.Glob(glob)),
+    protect: Array.from(protect, (glob) => new Bun.Glob(glob)),
+  };
+}
+
+type Candidate = { path: string; bytes: number; identity: Stats };
+type Tree = { bytes: number; pureTemporary: boolean; hasHardProtection: boolean; hasLink: boolean };
+type Scan = {
+  taskRoot: string;
+  device: number;
+  rules: ReturnType<typeof taskRules>;
+  reports: ReturnType<typeof trackReports>;
+  snapshots: Map<string, Stats>;
+  directorySizes: Map<string, number>;
+  candidates: Candidate[];
+  retained: string[];
+  failed: string[];
+};
+
+/**
+ * Scan one directory and collect candidates bottom-up. Built-in clone and dependency trees
+ * suppress independent built-in selection below them. Explicit selection can still descend
+ * into their safe children when the container itself must be retained.
+ */
+function scanDirectory(
+  path: string,
+  identity: Stats,
+  scan: Scan,
+  inherited: boolean,
+  allowBuiltins: boolean,
+): Tree {
+  const { taskRoot, device, rules, reports, snapshots, directorySizes, candidates, retained, failed } = scan;
+  const isTaskRoot = path === taskRoot;
+  const local = relative(taskRoot, path);
+  if (reports.entries.has(path)) {
+    retained.push(path);
+    return { bytes: 0, pureTemporary: false, hasHardProtection: true, hasLink: false };
+  }
+
+  const names = readdirSync(path);
+  directorySizes.set(path, names.length);
+  const name = basename(path);
+  const hasGit = names.includes(".git");
+  const builtin =
+    !isTaskRoot && allowBuiltins && (name === "node_modules" || (hasGit && independentClone(path, device)));
+  const selected = !isTaskRoot && (inherited || rules.select.some((glob) => glob.match(local)));
+  const tree = {
+    bytes: 0,
+    pureTemporary: !hasGit && !receipt.test(name),
+    hasHardProtection: reports.containers.has(path),
+    hasLink: false,
+  };
+  const candidateStart = candidates.length;
+  const retainedStart = retained.length;
+  const failureStart = failed.length;
+
+  for (const child of names) {
+    const entry = join(path, child);
+    const childLocal = relative(taskRoot, entry);
+    try {
+      const stat = lstatSync(entry);
+      if (stat.dev !== device) throw new Error("Cross-device entry");
+      snapshots.set(entry, stat);
+      const protectedEntry =
+        (isTaskRoot && child === "memory.md") ||
+        reports.entries.has(entry) ||
+        rules.protect.some((glob) => glob.match(childLocal));
+      if (protectedEntry) {
+        if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink()) throw new Error("Special file");
+        tree.hasHardProtection = true;
+        retained.push(entry);
+      } else if (stat.isDirectory()) {
+        const subtree = scanDirectory(
+          entry,
+          stat,
+          scan,
+          selected,
+          allowBuiltins && !builtin && child !== ".git",
+        );
+        tree.bytes += subtree.bytes;
+        tree.pureTemporary &&= subtree.pureTemporary;
+        tree.hasHardProtection ||= subtree.hasHardProtection;
+        tree.hasLink ||= subtree.hasLink;
+      } else if (stat.isFile()) {
+        accessSync(entry, constants.R_OK);
+        tree.bytes += stat.size;
+        const temporary = !receipt.test(child) && temporaryData.test(child);
+        if (selected || rules.select.some((glob) => glob.match(childLocal)))
+          candidates.push({ path: entry, identity: stat, bytes: stat.size });
+        else if ((isTaskRoot || (allowBuiltins && !builtin)) && (isTaskRoot || !temporary))
+          retained.push(entry);
+        tree.pureTemporary &&= temporary;
+      } else if (stat.isSymbolicLink()) {
+        tree.hasLink = true;
+        tree.pureTemporary = false;
+        if (selected || (allowBuiltins && !builtin) || rules.select.some((glob) => glob.match(childLocal)))
+          retained.push(entry);
+      } else {
+        throw new Error("Special file");
+      }
     } catch {
-      failed.push(file);
-      result.protected = true;
+      failed.push(entry);
     }
   }
-  result.protected ||= hasGit || receipt.test(basename(path)) || failed.length !== failures;
+
+  const pureCandidate =
+    allowBuiltins &&
+    tree.pureTemporary &&
+    candidates.length === candidateStart &&
+    tree.bytes >= rules.minimumBytes;
   if (
-    mode === "child" &&
-    !keep?.has(path) &&
-    failed.length === failures &&
-    (temporary || (!result.protected && !result.candidates.length && result.bytes >= 256 * MiB))
+    !isTaskRoot &&
+    !tree.hasHardProtection &&
+    failed.length === failureStart &&
+    (builtin || (selected && !tree.hasLink) || pureCandidate)
   ) {
-    result.retained = [];
-    result.candidates.push({ path, identity, bytes: result.bytes });
+    candidates.length = candidateStart;
+    retained.length = retainedStart;
+    candidates.push({ path, identity, bytes: tree.bytes });
+  } else if (!isTaskRoot && (allowBuiltins || selected || name === ".git" || tree.hasHardProtection)) {
+    retained.splice(retainedStart, 0, path);
   }
-  return result;
+  return tree;
 }
 
-/** Check every ancestor again before removal. Never follow a replacement symlink or switch devices. */
-function recheck(root: string, candidate: Candidate) {
+/** Verify original ancestors by identity. Changes to unrelated siblings can update ancestor metadata. */
+function recheckAncestors(root: string, path: string, snapshots: Scan["snapshots"]) {
   let current = root;
-  for (const name of relative(root, candidate.path).split("/")) {
-    current = join(current, name);
+  const check = () => {
     const stat = lstatSync(current);
-    if (
-      !stat.isDirectory() ||
-      stat.dev !== candidate.identity.dev ||
-      (current === candidate.path && stat.ino !== candidate.identity.ino)
-    )
-      throw new Error("Run changed");
+    const expected = snapshots.get(current);
+    if (!expected || !stat.isDirectory() || stat.dev !== expected.dev || stat.ino !== expected.ino)
+      throw new Error("Run ancestor changed");
+  };
+  check();
+  for (const name of relative(root, dirname(path)).split("/")) {
+    current = join(current, name);
+    check();
   }
-  const errors: string[] = [];
-  const plan: RemovalPlan = new Map();
-  plan.set(current, candidate.identity);
-  const fresh = scan(current, candidate.identity.dev, "child", errors, undefined, plan);
-  if (errors.length || fresh.bytes !== candidate.bytes || fresh.candidates[0]?.path !== current)
-    throw new Error("Candidate changed");
-  return plan;
 }
 
-/** Preview or delete disposable CLOSED-task subtrees, leaving ledger rows and retention policy intact. */
+/** Reject updates before any unlink, including changes that preserve a tree's total logical bytes. */
+function recheckContents(path: string, scan: Scan) {
+  const stat = lstatSync(path);
+  const expected = scan.snapshots.get(path);
+  if (!expected || !matchesEntrySnapshot(stat, expected)) throw new Error("Candidate changed");
+  if (stat.isFile()) accessSync(path, constants.R_OK);
+  if (!stat.isDirectory()) return;
+  const children = readdirSync(path);
+  if (children.length !== scan.directorySizes.get(path)) throw new Error("Candidate contents changed");
+  for (const child of children) recheckContents(join(path, child), scan);
+}
+
+/** Preview or delete disposable CLOSED-task entries using the scan's original identities. */
 export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
+  const configuredRuns = runsDirectory(ledger.workbenchRoot);
+  const config = loadRunsCleanup(ledger.workbenchRoot);
   const root = canonicalizeMaybePath(ledger.workbenchRoot);
-  const dir = runsDirectory(root);
+  const dir = configuredRuns && join(root, ".workbench", "runs");
   const candidates: string[] = [],
     deleted: string[] = [],
     retained: string[] = [],
@@ -176,32 +286,59 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
   let estimated_bytes = 0,
     deleted_bytes = 0;
   if (dir) {
-    const device = lstatSync(dir).dev;
-    const keep = reportContainers(ledger, dir);
+    const ancestors = new Map([root, dirname(dir), dir].map((path) => [path, lstatSync(path)]));
+    const device = ancestors.get(dir)!.dev;
+    const reports = trackReports(ledger, dir);
+    reports.refresh();
     for (const task of readdirSync(dir)) {
       const path = join(dir, task);
       try {
-        if (ledger.getTask(task)?.status !== "CLOSED" || !lstatSync(path).isDirectory()) {
+        const identity = lstatSync(path);
+        if (ledger.getTask(task)?.status !== "CLOSED" || !identity.isDirectory()) {
           retained.push(path);
           continue;
         }
-        const plan = scan(path, device, "task", failed, keep);
-        for (const entry of plan.retained) retained.push(entry);
-        for (const item of plan.candidates) {
+        if (identity.dev !== device) throw new Error("Cross-device task directory");
+        if (reports.entries.has(dir)) {
+          retained.push(path);
+          continue;
+        }
+        const scan: Scan = {
+          taskRoot: path,
+          device,
+          rules: taskRules(ledger, task, config),
+          reports,
+          snapshots: new Map(ancestors),
+          directorySizes: new Map(),
+          retained,
+          failed,
+          candidates: [],
+        };
+        scan.snapshots.set(path, identity);
+        scanDirectory(path, identity, scan, false, true);
+        for (const item of scan.candidates) {
           candidates.push(item.path);
           estimated_bytes += item.bytes;
           if (!apply) continue;
           try {
-            const entries = recheck(root, item);
-            accessSync(dirname(item.path), constants.W_OK | constants.X_OK);
             if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
+            recheckAncestors(root, item.path, scan.snapshots);
+            accessSync(dirname(item.path), constants.W_OK | constants.X_OK);
             withBoundDirectory(
               root,
               relative(root, dirname(item.path)).split("/"),
               (parent) => {
-                parent.removeTree(basename(item.path), entries, (bytes) => {
+                recheckAncestors(root, item.path, scan.snapshots);
+                recheckContents(item.path, scan);
+                reports.refresh();
+                if (reports.protects(item.path))
+                  throw new Error("Candidate now protects registered evidence");
+                const onDeleted = (bytes: number) => {
                   deleted_bytes += bytes;
-                });
+                };
+                if (item.identity.isDirectory())
+                  parent.removeTree(basename(item.path), scan.snapshots, onDeleted);
+                else parent.removeFile(basename(item.path), item.identity, onDeleted);
               },
               false,
             );
@@ -227,8 +364,26 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
   };
 }
 
+/** Measure logical bytes without using selection rules or following links. */
+function measureTree(path: string, identity: Stats, device: number, failed: string[]): number {
+  if (identity.dev !== device) throw new Error("Cross-device entry");
+  if (identity.isFile()) return identity.size;
+  if (identity.isSymbolicLink()) return 0;
+  if (!identity.isDirectory()) throw new Error("Special file");
+  let bytes = 0;
+  for (const name of readdirSync(path)) {
+    const child = join(path, name);
+    try {
+      bytes += measureTree(child, lstatSync(child), device, failed);
+    } catch {
+      failed.push(child);
+    }
+  }
+  return bytes;
+}
+
 /** Measure logical file sizes across all tasks without following links or changing doctor status. */
-export function runsWarning(ledger: LedgerReader) {
+export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
   try {
     const dir = runsDirectory(ledger.workbenchRoot);
     if (!dir) return;
@@ -238,19 +393,22 @@ export function runsWarning(ledger: LedgerReader) {
     const failed: string[] = [];
     for (const task of readdirSync(dir)) {
       const path = join(dir, task);
-      const stat = lstatSync(path);
-      if (stat.isFile()) total += stat.size;
-      if (!stat.isDirectory() || stat.dev !== device) continue;
-      const { bytes } = scan(path, device, "size", failed);
-      total += bytes;
-      if (ledger.getTask(task)?.status === "CLOSED") closed.push({ task, bytes });
+      try {
+        const stat = lstatSync(path);
+        const bytes = measureTree(path, stat, device, failed);
+        total += bytes;
+        if (stat.isDirectory() && ledger.getTask(task)?.status === "CLOSED") closed.push({ task, bytes });
+      } catch {
+        failed.push(path);
+      }
     }
-    if (total > 1024 * MiB) {
+    if (total > warnTotalMb * MiB) {
       const top = closed
         .sort((a, b) => b.bytes - a.bytes)
         .slice(0, 5)
         .map(({ task, bytes }) => task + " (" + bytes + " bytes)");
-      return `.workbench/runs exceeds 1 GiB (${total} bytes). Largest CLOSED tasks: ${top.join(", ") || "none"}. Preview: forge ledger prune --heavy-runs`;
+      const threshold = warnTotalMb === 1024 ? "1 GiB" : `${warnTotalMb} MiB`;
+      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest CLOSED tasks: ${top.join(", ") || "none"}. Preview: forge ledger prune --heavy-runs`;
     }
     if (failed.length) return "Incomplete .workbench/runs size scan";
   } catch {

@@ -1,4 +1,5 @@
 import { Command, CommanderError } from "commander";
+import { version } from "../../package.json";
 import { registerApplyCommands } from "../apply/cli";
 import {
   CliParseFailure,
@@ -39,6 +40,7 @@ export const addRepo: ReposApi["addRepo"] = (...args) =>
 
 function createProgram() {
   const program = new Command("forge")
+    .version(version, "--version")
     .description("forge-kit CLI")
     .usage("[options] [command]")
     .enablePositionalOptions()
@@ -64,6 +66,8 @@ function createProgram() {
   forge instance contract [kind] [--json]
   forge instance show <kind> <id> [--json]
   forge instance contract tech_stack --json
+  forge instance contract runs_cleanup --json
+  forge instance show runs_cleanup default --json
   forge instance show tech_stack <repo> --json
   forge instance show review default --json
     Shows the configured review policy in value, with source pointing to workbench.yaml.

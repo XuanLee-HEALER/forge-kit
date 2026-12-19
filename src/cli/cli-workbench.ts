@@ -31,6 +31,7 @@ async function instanceItems(root: string) {
     c.delivery,
     ...(c.review ? [c.review] : []),
     ...(c.prTemplate ? [c.prTemplate] : []),
+    c.runsCleanup,
     ...c.techStack.values(),
     ...c.actions.values(),
     ...c.stages.values(),
@@ -61,7 +62,10 @@ function registerInstanceCommands(program: Command) {
     .command("contract [kind]")
     .description("Show the extension contracts")
     .option("--json", "Print JSON")
-    .addHelpText("after", "\n  forge instance contract tech_stack --json")
+    .addHelpText(
+      "after",
+      "\n  forge instance contract tech_stack --json\n  forge instance contract runs_cleanup --json",
+    )
     .action(async (kind: string | undefined, options: { json?: boolean }) => {
       const { printInstanceContracts } = await import("../workbench/instance-contracts");
       printInstanceContracts(kind, Boolean(options.json || instance.opts().json));
@@ -93,7 +97,10 @@ function registerInstanceCommands(program: Command) {
     List omits the review item when extensions.review is absent.
 
   forge instance show tech_stack <repo> --json
-    Shows the effective technology stack rules for a repository. Use . for the root repository.`,
+    Shows the effective technology stack rules for a repository. Use . for the root repository.
+
+  forge instance show runs_cleanup default --json
+    Shows the effective runs cleanup thresholds, glob rules, and repository overrides.`,
     )
     .action(async (kind: string, id: string) => {
       const root = await currentWorkbench();

@@ -13,7 +13,18 @@ import { constants as osConstants } from "node:os";
 import { join, resolve } from "node:path";
 
 /** Entries approved in one physical tree, keyed by absolute path. */
-export type RemovalPlan = Map<string, Pick<Stats, "dev" | "ino" | "size" | "mtimeMs">>;
+export type EntrySnapshot = Pick<Stats, "dev" | "ino" | "size" | "mtimeMs">;
+export type RemovalPlan = Map<string, EntrySnapshot>;
+
+/** Compare the identity and contents metadata approved by a cleanup scan. */
+export function matchesEntrySnapshot(actual: EntrySnapshot, expected: EntrySnapshot): boolean {
+  return (
+    actual.dev === expected.dev &&
+    actual.ino === expected.ino &&
+    actual.size === expected.size &&
+    actual.mtimeMs === expected.mtimeMs
+  );
+}
 
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
@@ -73,6 +84,7 @@ export function withBoundDirectory<T>(
     open: (name: string, flags: number, mode?: number) => number | undefined;
     rename: (source: string, target: string) => void;
     remove: (name: string) => void;
+    removeFile: (name: string, expected: EntrySnapshot, onDeleted: (bytes: number) => void) => void;
     removeTree: (name: string, plan: RemovalPlan, onDeleted: (bytes: number) => void) => void;
   }) => T,
   createMissing = true,
@@ -121,6 +133,10 @@ export function withBoundDirectory<T>(
         if (operations.renameat(fd, ptr(from), fd, ptr(to)) !== 0)
           throw new Error("Cannot replace file atomically");
       },
+      removeFile(name, expected, onDeleted) {
+        checkAncestry();
+        removeFileAt(fd, opened[opened.length - 1].path, name, expected, onDeleted);
+      },
       removeTree(name, plan, onDeleted) {
         checkAncestry();
         removeTreeAt(fd, opened[opened.length - 1].path, name, plan, onDeleted);
@@ -132,6 +148,37 @@ export function withBoundDirectory<T>(
     });
   } finally {
     for (const { fd } of opened.reverse()) closeSync(fd);
+  }
+}
+
+/** Open the file without following links and verify its snapshot before unlinking it in the pinned parent. */
+function removeFileAt(
+  parent: number,
+  path: string,
+  name: string,
+  expected: EntrySnapshot,
+  onDeleted: (bytes: number) => void,
+) {
+  const entry = component(name);
+  const file = join(path, name);
+  const ops = loaded!;
+  if (!lstatSync(file).isFile()) throw new Error("Cleanup file changed");
+  const fd = openEntry(parent, entry, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0);
+  if (fd === undefined) throw new Error("Missing cleanup file");
+  try {
+    const actual = fstatSync(fd);
+    const named = lstatSync(file);
+    if (
+      !actual.isFile() ||
+      !named.isFile() ||
+      !matchesEntrySnapshot(actual, expected) ||
+      !matchesEntrySnapshot(named, expected) ||
+      ops.unlinkat(parent, ptr(entry), 0) !== 0
+    )
+      throw new Error("Cannot remove cleanup file safely");
+    onDeleted(actual.size);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -153,12 +200,7 @@ function removeTreeAt(
   const ops = loaded!;
   try {
     const actual = fstatSync(fd);
-    if (
-      actual.dev !== expected.dev ||
-      actual.ino !== expected.ino ||
-      actual.mtimeMs !== expected.mtimeMs ||
-      !sameDirectory(dir, fd)
-    )
+    if (!matchesEntrySnapshot(actual, expected) || !sameDirectory(dir, fd))
       throw new Error("Cleanup directory changed");
     const children = readdirSync(dir);
     if (!sameDirectory(dir, fd)) throw new Error("Cleanup directory moved");
@@ -166,14 +208,7 @@ function removeTreeAt(
       const path = join(dir, child);
       const known = plan.get(path);
       const stat = lstatSync(path);
-      if (
-        !known ||
-        stat.dev !== actual.dev ||
-        stat.dev !== known.dev ||
-        stat.ino !== known.ino ||
-        stat.size !== known.size ||
-        stat.mtimeMs !== known.mtimeMs
-      )
+      if (!known || stat.dev !== actual.dev || !matchesEntrySnapshot(stat, known))
         throw new Error("Cleanup entry changed");
       if (stat.isDirectory()) {
         removeTreeAt(fd, dir, child, plan, onDeleted);

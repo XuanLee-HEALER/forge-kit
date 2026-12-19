@@ -60,7 +60,7 @@ test("doctor suppresses only expressly skipped optional hints across all reposit
       return report;
     }
     const human = () => s.ok([s.forge, "doctor", "."]).trimEnd().split("\n");
-    const optional = ["runtime", "skill_addenda", "failure_parser", "review", "tech_stack"];
+    const optional = ["runtime", "skill_addenda", "failure_parser", "review", "tech_stack", "runs_cleanup"];
     save();
     const baseline = doctor();
     const baselineText = human();

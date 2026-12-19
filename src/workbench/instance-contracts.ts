@@ -174,6 +174,35 @@ SPEC_FROZEN stores tech_stack_checks with repo, id, status, reason and decision_
       "Inspect SPEC_FROZEN in forge ledger status --task <task-id> --json and match each deviation to its decision_seq.",
     ],
   },
+  runs_cleanup: {
+    yaml_example: `extensions:
+  runs_cleanup:
+    warn_total_mb: 1024
+    min_dir_mb: 256
+    extra_globs: ["**/*.ndjson", "**/heap*.json", "**/.next"]
+    protect_globs: ["reports/summary.ndjson"]
+    repos:
+      ".":
+        min_dir_mb: 128
+        extra_globs: ["**/dist"]
+        protect_globs: ["reports/final"]`,
+    io_protocol: `Configure extensions.runs_cleanup in .workbench/workbench.yaml. All fields are optional.
+Thresholds are positive integers in MiB. warn_total_mb defaults to 1024 and min_dir_mb to 256. Both glob arrays and the repository mapping default to empty.
+Each repository key names a registered repository and accepts only min_dir_mb, extra_globs and protect_globs. Each task uses the distinct global and attached repository globs for each array, plus the largest explicitly configured min_dir_mb among its attached repositories or the global threshold if none is set.
+Globs match task-run-relative POSIX paths, including top-level paths. Blank strings, absolute paths, backslashes and parent traversal segments are rejected. Invalid values and unknown keys stop cleanup. This extension uses only YAML data.
+forge ledger prune --heavy-runs previews candidates. --apply deletes candidates. Both modes report candidates, retained paths, failures, completed deletions and byte counts in JSON.
+Doctor warns strictly above warn_total_mb. optional_skips: [runs_cleanup] suppresses the optional configuration hint.`,
+    invariants: `Cleanup is limited to CLOSED task runs. Built-in clone, node_modules and large temporary-only directory selection remains available. Explicit glob matches may select files or directories at any size.
+Protection covers matching files, whole matching directories, top-level memory.md and registered event meta.report_path entries. An explicitly selected directory containing protected evidence stays in place while safe descendants remain eligible. A protected directory selected solely by the built-in clone or node_modules rule stays in place, and safe descendants may still qualify through explicit rules.
+Cleanup checks task state and candidate identity before deletion, leaves the ledger unchanged and never follows symbolic links. Failures are reported by path and other safe candidates can proceed.`,
+    verify_steps: [
+      "Load the example in a fixture with the root repository registered, then run forge doctor .",
+      "forge instance show runs_cleanup default --json",
+      "forge instance list --json",
+      "forge ledger prune --heavy-runs",
+      "In a disposable fixture, inspect the preview and run forge ledger prune --heavy-runs --apply.",
+    ],
+  },
 };
 
 export type ExtensionKind = keyof typeof contracts;

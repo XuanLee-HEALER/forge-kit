@@ -243,12 +243,22 @@ forge doctor . --json
 
 `forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
-关账不会自动执行清理。`forge doctor` 在 runs 总量超过 1 GiB 时发出非阻断警告，列出最大的五个已关闭任务。
+关账不会自动执行清理。OPEN、HANDED_OFF、CANCELLED 和未知任务均跳过。
+`forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，列出最大的五个已关闭任务。
 
-先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据、远端配置和初始克隆 reflog 记录的克隆和 `node_modules` 整体删除，
+默认规则下，先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据、远端配置和初始克隆 reflog 记录的克隆和 `node_modules` 整体删除，
 内部链接只移除链接本身。包含账本已登记评审报告的候选会被保留。普通目录只将 `.bin`、`.raw`、`.dat`、`.tmp`、`.ndarray`、`.npy`、`.parquet` 和 `.arrow` 视为临时数据，未知格式保留。普通临时数据目录至少 256 MiB 且不含报告或回执才会被选中。
 含报告的容器会保留，仍会查找深处的克隆和依赖目录。顶层文件（含 `memory.md`）保留。
 
+配置 [`extensions.runs_cleanup`](../03-workbench/instance-and-sync.md#配置任务运行目录清理) 后，`min_dir_mb` 调整普通临时数据目录的门槛。
+`extra_globs` 可以选中任意大小的普通文件和子目录，包括顶层文件。只选中 `heap1.json` 时，同级日志和汇总文件保留。
+**选中目录会清理其中所有未受保护的内容，包括未登记的报告。** 例如选中 `dist` 并保护 `dist/reports`，会保留这两个目录，清理其余安全子项。
+
+`protect_globs` 命中的文件或整棵目录、顶层 `memory.md` 和账本 `meta.report_path` 登记的证据始终受保护。
+仅由内置规则选中的克隆或 `node_modules` 含保护项时整树保留，其中另由显式规则选中的安全子项仍可清理。
+清理不会沿链接访问目标。跨设备、不可读取或删除前身份发生变化的条目会阻止整树删除。
+
 结果中的 `candidates`、`retained`、`deleted`、`failed` 是相对工作台的路径清单。
 `estimated_bytes` 和 `deleted_bytes` 分别按逻辑文件长度统计预计及已删除字节，
-稀疏文件、共享数据块等会使可用空间变化与该值不同。若退出非零，核查失败路径的权限和目录变化后重新预览。
+稀疏文件、共享数据块等会使可用空间变化与该值不同。目录部分删除后会计入实际已删字节，只有完整删除的候选才列入 `deleted`。
+若退出非零，先核查 `failed` 所列路径的权限和目录变化。其他候选可能已成功删除，修复后重新预览余项再执行。
