@@ -1,4 +1,13 @@
-import { accessSync, constants, lstatSync, readdirSync, readSync, type Stats } from "node:fs";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
+  type Stats,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isPathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { matchesEntrySnapshot, withBoundDirectory } from "../shared/fs-safe-directory";
@@ -64,8 +73,40 @@ function independentClone(path: string, device: number) {
 }
 
 /**
- * Read newly appended evidence by indexed event id. Resolve both the registered name and its
- * physical name so a reference cannot lose protection because it uses a path alias.
+ * Record lookup dependencies before dot-dot can discard them. Cleanup can still select safe
+ * children of directory dependencies and must retain every symlink in the lookup.
+ */
+function protectReportLookup(raw: string, dir: string, entries: Set<string>, containers: Set<string>) {
+  const absolute = isAbsolute(raw) ? raw : `${process.cwd()}/${raw}`;
+  const parts = absolute.split("/").reverse();
+  let parent = "/";
+  let links = 0;
+  while (parts.length) {
+    const part = parts.pop();
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parent = dirname(parent);
+      continue;
+    }
+    const entry = join(parent, part);
+    const stat = lstatSync(entry);
+    if (stat.isSymbolicLink()) {
+      // Bound expansion if a resolved path changes into a symlink cycle during lookup.
+      if (++links > 40) throw new Error("Registered evidence path changed");
+      if (isPathWithin(dir, entry)) entries.add(entry);
+      const target = readlinkSync(entry);
+      if (isAbsolute(target)) parent = "/";
+      parts.push(...target.split("/").reverse());
+    } else if (stat.isDirectory()) {
+      parent = realpathSync.native(entry);
+      if (isPathWithin(dir, parent)) containers.add(parent);
+    }
+  }
+}
+
+/**
+ * Read newly appended evidence by indexed event id, retaining its registered and physical
+ * names and any directory or symlink required to resolve the original path.
  */
 function trackReports(ledger: LedgerReader, dir: string) {
   const entries = new Set<string>();
@@ -87,8 +128,11 @@ function trackReports(ledger: LedgerReader, dir: string) {
         const bases = isAbsolute(path) ? [process.cwd()] : [process.cwd(), ledger.workbenchRoot];
         for (const base of bases) {
           const lexical = resolve(base, path);
-          const physical = canonicalizeOsPath(base, path) ?? canonicalizeMaybePath(lexical);
-          for (const entry of [lexical, physical]) {
+          const physical = canonicalizeOsPath(base, path);
+          const raw = isAbsolute(path) ? path : `${base}/${path}`;
+          if (physical && (physical !== lexical || raw.split("/").includes("..")))
+            protectReportLookup(raw, dir, entries, containers);
+          for (const entry of [lexical, physical ?? canonicalizeMaybePath(lexical)]) {
             if (!isPathWithin(dir, entry)) continue;
             entries.add(entry);
             for (let parent = dirname(entry); isPathWithin(dir, parent); parent = dirname(parent))
