@@ -206,7 +206,7 @@ export function scanLockedTests(
         attachment.branch,
         boundCheckout,
       );
-      const isNew = postFreezeTests(sourceCoverage, frozen ?? files, globs);
+      const isNew = frozen ? postFreezeTests(sourceCoverage, frozen, globs) : () => false;
       /**
        * Compare matching on-disk tests with the lock, collecting hashes and Git roots only for the
        * primary capture. A delivery checkout can expose drift without replacing captured values.
@@ -247,7 +247,7 @@ export function scanLockedTests(
             }
             if (!frozen && entry.isSymbolicLink()) skipped.add(sha256Hex(path));
             const regular = entry.isFile();
-            if (!matches(path) || (regular && frozen && (bound || !capture) && isNew(path))) continue;
+            if (!matches(path) || (regular && (bound || !capture) && isNew(path))) continue;
             const tests = byRoot.get(gitRoot) ?? [];
             if (!byRoot.has(gitRoot)) byRoot.set(gitRoot, tests);
             tests.push({
@@ -406,7 +406,8 @@ export function scanLockedTests(
           archived ? options.gitlinks : undefined,
           uninitialized,
         )) {
-          if (!matches(path) || (frozen && isNew(path))) continue;
+          // Exclude proven additions using the freeze source even when inspecting a delivery tree.
+          if (!matches(path) || isNew(path)) continue;
           const key = prefix + path;
           seen.add(key);
           const expectedMode = options.frozenModes?.[key] ?? modes[key];

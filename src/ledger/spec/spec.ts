@@ -137,6 +137,8 @@ export function freezeSpec(
       // Compare the captured values again before replacing the old lock, then require a
       // committed object for every newly captured member of an already locked glob.
       const coverage = lockedTestCoverage(ledger, params.task_id);
+      const attachments = new Map<string, number>();
+      for (const { repo } of taskRepos) attachments.set(repo, (attachments.get(repo) ?? 0) + 1);
       const proofs = new Map<string, ((path: string) => boolean)[]>();
       for (const current of snapshot.coverage) {
         const prior = coverage.find(
@@ -161,8 +163,7 @@ export function freezeSpec(
         if (oldHash === undefined) {
           const repoProofs = proofs.get(repo) ?? [];
           const provenNew =
-            repoProofs.length === taskRepos.filter((r) => r.repo === repo).length &&
-            repoProofs.every((prove) => prove(rel));
+            repoProofs.length === attachments.get(repo) && repoProofs.every((prove) => prove(rel));
           if (!provenNew) throw new Error("冻结测试文件发生漂移: " + key);
           continue;
         }
