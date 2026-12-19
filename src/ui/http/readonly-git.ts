@@ -448,6 +448,45 @@ class GitRead {
     return { code: 0, stdout: ids.join("\n") + "\n", stderr: "" };
   }
 
+  /** Read one pathname without admitting any other configuration into the ignore command. */
+  private configuredExcludes(dir: string, path?: string): string | undefined {
+    const result = this.inspect(
+      dir,
+      [
+        "config",
+        ...(path ? ["--file", path] : []),
+        "--no-includes",
+        "--null",
+        "--path",
+        "--get",
+        "core.excludesFile",
+      ],
+      { maxBuffer: catalogLimit },
+    );
+    if (result.stderr || result.code > 1 || result.termination || result.outputLimitExceeded)
+      return unavailable("Git ignore configuration could not be verified.");
+    if (result.code === 1) return undefined;
+    if (!result.stdout.endsWith("\0")) return unavailable("Git ignore configuration could not be verified.");
+    return result.stdout.slice(0, -1);
+  }
+
+  /** Only the service user's global configuration can select an excludes file outside the checkout. */
+  private globalExcludes(dir: string, home: string, xdgGit: string): string | undefined {
+    const override = process.env.GIT_CONFIG_GLOBAL;
+    const paths = override === undefined ? [join(home, ".gitconfig"), join(xdgGit, "config")] : [override];
+    for (const path of paths) {
+      if (path === "/dev/null") continue;
+      if (!isAbsolute(path)) return unavailable("Git ignore configuration could not be verified.");
+      const file = resolve(path);
+      const stat = this.track(file);
+      if (!stat) continue;
+      if (!stat.isFile()) return unavailable("Git ignore configuration could not be verified.");
+      observePath(file, "content");
+      const excludes = this.configuredExcludes(dir, file);
+      if (excludes !== undefined) return excludes ? resolve(dir, excludes) : "";
+    }
+  }
+
   /** Bind ignore rules to the checkout and the request's existing offline Git policy. */
   private observeIgnoreInputs(dir: string, stdin: Uint8Array | undefined) {
     const { common } = this.repo(dir);
@@ -465,27 +504,42 @@ class GitRead {
         if (parent === dir) break;
       }
     }
-    const excludes = this.inspect(dir, ["config", "--no-includes", "--path", "--get", "core.excludesFile"]);
-    if (excludes.stderr || excludes.code > 1 || excludes.termination)
-      return unavailable("Git ignore configuration could not be verified.");
-    if (excludes.code === 0) {
-      const path = resolve(dir, excludes.stdout.slice(0, -1));
+    const excludes = this.configuredExcludes(dir);
+    let globals: string | undefined;
+    if (excludes !== undefined) {
+      const path = resolve(dir, excludes);
       if (!isPathWithin(dir, path) && !isPathWithin(common, path))
         return unavailable("A Git excludes file is outside the verified checkout.");
       rules.add(path);
     } else {
-      rules.add(join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "ignore"));
+      const home = process.env.HOME ?? homedir();
+      const xdgGit = join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git");
+      globals = this.globalExcludes(dir, home, xdgGit);
+      if (globals !== "" && globals !== "/dev/null") rules.add(globals ?? join(xdgGit, "ignore"));
     }
     for (const file of rules) {
-      if (this.track(file)?.isFile()) observePath(file, "content");
+      const stat = this.track(file);
+      if (stat && file === globals && !stat.isFile())
+        return unavailable("Git ignore configuration could not be verified.");
+      if (stat?.isFile()) observePath(file, "content");
     }
+    return globals;
   }
 
   run(dir: string, args: string[], invocation: Invocation, timeoutMs: number, stdin?: Uint8Array) {
     try {
       if (args[0] === "hash-object") return this.hash(dir, args.slice(2));
       const command = args.find((arg) => !globalArgs.has(arg));
-      if (command === "check-ignore") this.observeIgnoreInputs(dir, stdin);
+      if (command === "check-ignore") {
+        const excludes = this.observeIgnoreInputs(dir, stdin);
+        if (excludes !== undefined)
+          invocation.argv.splice(
+            invocation.argv.length - args.length,
+            0,
+            "-c",
+            `core.excludesFile=${excludes}`,
+          );
+      }
       const result = runProcess(invocation.argv, { env: invocation.env, timeoutMs, stdin });
       if (
         result.code &&

@@ -294,10 +294,14 @@ export function mixedIncrements(
       for (const { start, end, current, previous, budget } of spans) {
         if (!budget || !uncovered.has(current)) continue;
         const selected = selectedAt.get(end);
+        // An anonymous repeat shares the prior request's position. A native mirror may
+        // own that position, but its matching cumulative reading proves the same zero delta.
         const repeat =
           start === end &&
           !positiveUsage(budget) &&
-          (!selected || counterSource(selected.current) === counterSource(current));
+          (!selected ||
+            counterSource(selected.current) === counterSource(current) ||
+            (selected.end === end && comparable(previous?.total ?? null, selected.current.total)));
         const mirror =
           selected?.start === start && selected.end === end && comparable(budget, selected.budget);
         if ((repeat || mirror) && coversPlaceholder(current, budget, current, previous))
