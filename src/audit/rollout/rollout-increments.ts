@@ -125,6 +125,34 @@ function counterSpans(
   return sources;
 }
 
+/** Check placeholders in capture order. Mirror alignment can fold a later zero-delta
+ * reading back onto an earlier request, so request positions alone cannot bound a gap. */
+function checkPlaceholders(samples: Sample[], chosen: CounterSpan[], sources: CounterSpan[][], note: Note) {
+  const uncovered = new Set(samples.filter((sample) => sample.placeholder));
+  if (!uncovered.size) return;
+  const selected = new Map(chosen.map((span) => [span.end, span]));
+  for (const spans of sources) {
+    if (!spans.length) continue;
+    let cursor = 0;
+    let priorCovered = false;
+    for (const { start, end, current, previous, budget } of spans) {
+      const owner = selected.get(end);
+      const covered: boolean =
+        !!budget &&
+        ((owner?.start === start && comparable(budget, owner.budget)) ||
+          (start === end && priorCovered && !positiveUsage(budget)));
+      priorCovered = covered;
+      while (cursor < samples.length) {
+        const sample = samples[cursor++];
+        if (covered && uncovered.has(sample) && coversPlaceholder(sample, budget!, current, previous))
+          uncovered.delete(sample);
+        if (sample === current) break;
+      }
+    }
+  }
+  if (uncovered.size) note("Inconsistent token counters");
+}
+
 /** Reconcile overlapping counter streams and per-request observations without counting a mirrored request twice. */
 export function mixedIncrements(
   samples: Sample[],
@@ -231,17 +259,7 @@ export function mixedIncrements(
   const primary = [...threadSpans, ...chooseFallback(event, threadSpans)].sort((a, b) => a.start - b.start);
   const chosen = [...primary, ...chooseFallback(legacy, primary)];
 
-  const placeholders = new Map<number, Sample[]>();
-  const uncovered = new Set<Sample>();
-  for (const sample of samples) {
-    if (!sample.placeholder) continue;
-    const position = positions.get(sample)!;
-    const atPosition = placeholders.get(position);
-    if (atPosition) atPosition.push(sample);
-    else placeholders.set(position, [sample]);
-    uncovered.add(sample);
-  }
-  const selectedAt = new Map<number, CounterSpan>();
+  checkPlaceholders(samples, chosen, [native, event, legacy], note);
   const increments: { position: number; increment: RolloutIncrement }[] = [];
   for (const interval of chosen) {
     const { start, end, current, previous, budget } = interval;
@@ -252,10 +270,6 @@ export function mixedIncrements(
     const covered =
       source === "event" && exactlyCovers(budget!, measuredInSpan(requests, measured, "native", start, end));
     for (let position = start + 1; position <= end; position++) {
-      if (placeholders.has(position)) selectedAt.set(position, interval);
-      for (const sample of placeholders.get(position) ?? []) {
-        if (coversPlaceholder(sample, budget!, current, previous)) uncovered.delete(sample);
-      }
       const request = measured[position];
       if (!request || (!covered && !sourceObserved(requests[position], source))) continue;
       measured[position] = null;
@@ -287,28 +301,6 @@ export function mixedIncrements(
     const reconciled = reconcileSpan(finalBudget, candidates, span, note);
     for (const [index, increment] of reconciled.entries())
       increments.push({ position: increment.cumulative ? end : candidatePositions[index], increment });
-  }
-  // A zero-delta repeat or an equivalent mirror proves coverage without adding another increment.
-  if (uncovered.size) {
-    for (const spans of [native, event, legacy]) {
-      for (const { start, end, current, previous, budget } of spans) {
-        if (!budget || !uncovered.has(current)) continue;
-        const selected = selectedAt.get(end);
-        // An anonymous repeat shares the prior request's position. A native mirror may
-        // own that position, but its matching cumulative reading proves the same zero delta.
-        const repeat =
-          start === end &&
-          !positiveUsage(budget) &&
-          (!selected ||
-            counterSource(selected.current) === counterSource(current) ||
-            (selected.end === end && comparable(previous?.total ?? null, selected.current.total)));
-        const mirror =
-          selected?.start === start && selected.end === end && comparable(budget, selected.budget);
-        if ((repeat || mirror) && coversPlaceholder(current, budget, current, previous))
-          uncovered.delete(current);
-      }
-    }
-    if (uncovered.size) note("Inconsistent token counters");
   }
   for (const { end, warning, recovered } of warnings) {
     if (warning) note(warning);
