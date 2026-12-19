@@ -1,4 +1,4 @@
-import { BinCmdOperator as Bin, RedirOperator as Redir, type Stmt } from "sh-syntax/sync";
+import { BinCmdOperator as Bin, RedirOperator as Redir, walk, type Stmt } from "sh-syntax/sync";
 import {
   callWords,
   projectShell,
@@ -108,8 +108,14 @@ export const isFileOutput = (op: number) => !inputOps.has(op);
 
 export function evidenceShellCalls(
   cmd: string,
+  allowStatementSequence = false,
 ): { raw: string; words: ShellWord[]; redirected: boolean }[] | null {
   return projectShell(cmd, null, (source) => {
+    if (allowStatementSequence)
+      walk(source.ast, (node) => {
+        if (node.type === "CmdSubst" || node.type === "ProcSubst")
+          throw new Error("Unsupported nested evidence command");
+      });
     const header =
       /^[ \t]*set[ \t]+(?:-e|-eu|-euo[ \t]+pipefail|-o[ \t]+errexit)[ \t]*(?:\r?\n|&&|;)[ \t]*/.exec(
         cmd,
@@ -121,7 +127,7 @@ export function evidenceShellCalls(
         stmt.background ||
         stmt.negated ||
         stmt.coprocess ||
-        stmt.semicolon.line ||
+        (!allowStatementSequence && stmt.semicolon.line) ||
         stmt.redirs.some((r) => r.hdoc)
       )
         throw new Error("Unsupported evidence statement");
@@ -132,7 +138,8 @@ export function evidenceShellCalls(
           !node.x ||
           !node.y ||
           stmt.redirs.length ||
-          (source.offset(node.x.end) > start &&
+          (!allowStatementSequence &&
+            source.offset(node.x.end) > start &&
             /[\r\n]/.test(cmd.slice(source.offset(node.x.end), source.offset(node.y.start)))))
       )
         throw new Error("Unsupported evidence chain");
@@ -159,6 +166,10 @@ export function evidenceShellCalls(
         }),
       )
       .filter((group) => group.length);
-    return groups.length > 1 && (!head || groups.some((group) => group.length !== 1)) ? null : groups.flat();
+    return !allowStatementSequence &&
+      groups.length > 1 &&
+      (!head || groups.some((group) => group.length !== 1))
+      ? null
+      : groups.flat();
   });
 }

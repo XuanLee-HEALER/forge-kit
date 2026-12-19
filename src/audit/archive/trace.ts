@@ -4,7 +4,7 @@ import type { Stage } from "../cost/usage";
 import { redactAuditText, sensitiveKey } from "../../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string, turnId, type RolloutRecord } from "../rollout/rollout-record";
-import { execWrapperCommand, summarizeOutput, type OutputCall } from "./trace-output";
+import { execWrapperCommand, shellExecution, summarizeOutput, type OutputCall } from "./trace-output";
 
 export type TraceEntry = {
   ts: string | null;
@@ -95,8 +95,13 @@ function toolCallId({ payload }: RolloutRecord, index: number) {
 
 type WorkflowCommand = { ts: string; stage: Stage };
 
-/** Recognize workflow commands only when the wrapper names one literal, simple shell invocation. */
-function workflowCommand(ts: string | null, command: string | undefined): WorkflowCommand | undefined {
+/** Accept one literal workflow invocation from a shell tool or its JS wrapper. */
+function workflowCommand(
+  ts: string | null,
+  call: OutputCall,
+  wrapped = execWrapperCommand(call),
+): WorkflowCommand | undefined {
+  const command = wrapped ?? shellExecution(call)?.cmd;
   if (!ts || command === undefined) return;
   const [executable, action, target] = tokenizeSimpleShellCommand(command) ?? [];
   if (!executable || basename(executable) !== "forge") return;
@@ -122,7 +127,7 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
       const id = toolCallId(record, index);
       if (ids.has(id)) continue;
       ids.add(id);
-      const command = workflowCommand(record.ts, execWrapperCommand(traceCall(record.payload)));
+      const command = workflowCommand(record.ts, traceCall(record.payload));
       if (command) workflow_commands.push(command);
     }
     return { tool_calls: ids.size, trace: [], workflow_commands };
@@ -198,7 +203,7 @@ export function createTrace(records: RolloutRecord[], session: string, role: str
       if (calls.has(callId)) continue;
       const call = traceCall(payload);
       const command = execWrapperCommand(call);
-      const workflow = workflowCommand(ts, command);
+      const workflow = workflowCommand(ts, call, command);
       if (workflow) workflow_commands.push(workflow);
       const parameters = toolParameters(command === undefined ? call.parameters : { cmd: command });
       calls.set(callId, call);

@@ -11,6 +11,8 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 主会话（Root）在派发前查 `forge ledger readiness <task-id> --json`，结合 `verification_hints` 和项目实际情况，决定验证档位、具体命令、环境和夹具。提示是只读建议，匹配当前候选的完整通过回执后静默。全套测试、构建或隔离检出等耗时的完整 `forge verify` 交给 executor，首次派发显式使用 `fork_turns="none"`。executor 按主会话指定步骤运行至结束，一次返回正式回执和关键结果，失败按实际阶段、退出状态和脱敏日志交回主会话。安装依赖、切换环境、变更验证档位、改配置或放宽检查由主会话裁决。主会话避免反复轮询日志。
 
+新决策或评审打回使长时间验收或压测作废时，先中止旧轮，或先推进新规格与实现。不要用超长 `wait_agent` 阻塞主控。确需长等时分段等待并回报进度，作废结果不得作为新候选的验收证据。
+
 1. 用 `forge instance list --json` 查阶段、环境和准备动作，用 `forge doctor . --json` 定位配置问题。已有全局设置可由各仓逐字段继承。依赖旧隐式阶段、旧隔离自动安装或新登记的仓，用 `$apply` 整理项目命令。在 `.workbench/workbench.yaml` 定义准备动作、验证动作和阶段，再设置全局或仓级 `extensions.verification` 的 `prepare` 和 `stages`。仓级 `prepare` 列表整组替换，`[]` 清空。
 2. 默认 `worktree` 在干净的任务检出中执行，沿用本机 HOME、工具链和现成依赖，跳过准备动作。全局或仓级可配置 `environment: isolated`，也可在本次命令加 `--isolated`，以固定 SHA 重建临时检出并使用独立 HOME。隔离检出按顺序执行 `purpose: prepare` 的动作，各类锁文件对应的准备命令都由项目声明，列表为空时直接验证。
 3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修复期间只跑受影响的定向测试。交付前在最终候选 SHA 直接执行一次 `forge verify --task "$TASK" --repo "$REPO"`，由它运行全部配置阶段并生成正式回执，避免先手动跑同一 SHA 的全量套件。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对有序阶段和退出状态。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。

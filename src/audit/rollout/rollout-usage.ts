@@ -1,4 +1,4 @@
-import { checkedUsage, positiveUsage } from "./rollout-counters";
+import { checkedUsage, isPlaceholder, positiveUsage } from "./rollout-counters";
 import { mixedIncrements, singleStreamIncrements } from "./rollout-increments";
 import { object, string, turnId, type RolloutRecord } from "./rollout-record";
 import { mergeReplay } from "./rollout-requests";
@@ -71,25 +71,27 @@ export function rolloutUsage(
         : (info.total_token_usage ?? payload.total_token_usage),
       note,
     );
-    const last = checkedUsage(
-      native
-        ? (payload.usage ?? payload.last_token_usage ?? info.last_token_usage)
-        : (info.last_token_usage ?? payload.last_token_usage),
-      note,
-    );
-    if (!total && !last) continue;
+    const usage = native ? payload.usage : undefined;
+    const lastRaw = native
+      ? (payload.last_token_usage ?? info.last_token_usage)
+      : (info.last_token_usage ?? payload.last_token_usage);
+    const placeholder = usage == null && isPlaceholder(lastRaw);
+    const last = placeholder ? null : checkedUsage(usage ?? lastRaw, note);
+    if (!total && !last && !placeholder) continue;
     const sampleTurn = turn ?? latestTurn;
     const model =
       string(payload.model) ?? (sampleTurn ? contexts.get(sampleTurn)?.model : null) ?? lastObservedModel;
-    if (string(payload.model)) {
+    if ((total || last) && string(payload.model)) {
       if (model !== lastObservedModel) modelEpoch++;
       context = { ...context, model };
       lastObservedModel = model;
       if (sampleTurn) contexts.set(sampleTurn, { model, effort: contexts.get(sampleTurn)?.effort ?? null });
     }
     const effort = string(payload.effort);
-    if (model) models.add(model);
-    if (effort) efforts.add(effort);
+    if (total || last) {
+      if (model) models.add(model);
+      if (effort) efforts.add(effort);
+    }
     const responseId = string(payload.response_id),
       requestId = string(payload.request_id);
     const id = responseId ?? requestId ?? string(payload.event_id) ?? string(payload.id);
@@ -101,6 +103,7 @@ export function rolloutUsage(
       threadTotal,
       total,
       last,
+      placeholder,
       model,
       ts,
       turn: sampleTurn,
@@ -111,15 +114,18 @@ export function rolloutUsage(
       ordinal: record.ordinal,
     };
     const source = native ? identified.native : identified.event;
-    const first = id ? source.get(id) : undefined;
+    const identity = total || last ? id : null;
+    const first = identity ? source.get(identity) : undefined;
     if (first) mergeReplay(first, sample, note);
     else {
       samples.push(sample);
-      if (id) source.set(id, sample);
+      if (identity) source.set(identity, sample);
     }
   }
 
-  const mixed = samples.length > 1 && samples.some((sample) => sample.native !== samples[0].native);
+  const measured = samples.find((sample) => sample.total || sample.last);
+  const mixed =
+    measured && samples.some((sample) => sample.native !== measured.native && (sample.total || sample.last));
   const increments = mixed
     ? mixedIncrements(samples, session_id, role, note, onMirror)
     : singleStreamIncrements(samples, session_id, role, note);

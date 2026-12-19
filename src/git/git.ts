@@ -111,7 +111,13 @@ export function checkoutEnvironment(source = process.env) {
 type OfflineInvocation = { argv: [string, ...string[]]; env: NodeJS.ProcessEnv };
 type GitReadScope = {
   prepare: (dir: string, args: string[], invocation: OfflineInvocation) => OfflineInvocation;
-  run: (dir: string, args: string[], invocation: OfflineInvocation, timeoutMs: number) => GitRunResult;
+  run: (
+    dir: string,
+    args: string[],
+    invocation: OfflineInvocation,
+    timeoutMs: number,
+    stdin?: Uint8Array,
+  ) => GitRunResult;
 };
 const gitReadScope = new AsyncLocalStorage<GitReadScope>();
 
@@ -145,7 +151,7 @@ export function offlineGitInvocation(dir: string, args: string[]): OfflineInvoca
     "-C",
     dir,
     "--no-pager",
-    "--literal-pathspecs",
+    ...(args[0] === "check-ignore" ? [] : ["--literal-pathspecs"]),
     "-c",
     "core.fsmonitor=false",
     "-c",
@@ -159,16 +165,22 @@ export function offlineGitInvocation(dir: string, args: string[]): OfflineInvoca
 }
 
 /** Run Git in an explicit checkout, optionally prohibiting all transport during local proof. */
-export function runGit(dir: string, args: string[], timeoutMs = 10_000, localOnly = false): GitRunResult {
+export function runGit(
+  dir: string,
+  args: string[],
+  timeoutMs = 10_000,
+  localOnly = false,
+  stdin?: Uint8Array,
+): GitRunResult {
   const scope = gitReadScope.getStore();
-  if (scope) return scope.run(dir, args, offlineGitInvocation(dir, args), timeoutMs);
+  if (scope) return scope.run(dir, args, offlineGitInvocation(dir, args), timeoutMs, stdin);
   const env = checkoutEnvironment();
   if (localOnly) {
     // GIT_CONFIG applies only to the config command, not to Git transport.
     delete env.GIT_CONFIG;
     Object.assign(env, { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" });
   }
-  return runProcess(["git", "-C", dir, ...args], { timeoutMs, env });
+  return runProcess(["git", "-C", dir, ...args], { timeoutMs, env, stdin });
 }
 
 /**

@@ -2,6 +2,7 @@ import { mkdtempSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withImmediateTx } from "../../ledger/transactions";
 import type { LedgerReader } from "../../ledger/types";
+import type { CloseCapture } from "../rollout/close-turn";
 import { ensurePrivateIgnored } from "../../shared/audit-ignore";
 import { redactAuditText } from "../../shared/redact";
 import { legacyArchiveText, prepareLegacyArchive, type ArchiveLedger } from "./files-legacy";
@@ -74,7 +75,13 @@ function publishAudit(
   }
 }
 
-function writeAudit(ledger: ArchiveLedger, taskId: string, options: AuditOptions, legacy: boolean) {
+function writeAudit(
+  ledger: ArchiveLedger,
+  taskId: string,
+  options: AuditOptions,
+  legacy: boolean,
+  close?: CloseCapture,
+) {
   requireAuditTask(taskId);
   if (ledger.db.inTransaction)
     throw new Error(
@@ -84,7 +91,7 @@ function writeAudit(ledger: ArchiveLedger, taskId: string, options: AuditOptions
   let draft: string | undefined;
   let legacyDraft: ReturnType<typeof prepareLegacyArchive> | undefined;
   try {
-    const { summary, trace } = buildAudit(snapshot, !options.noTrace);
+    const { summary, trace } = buildAudit(snapshot, !options.noTrace, close);
     const root = auditRoot(ledger.workbenchRoot, true);
     if (!root) throw new Error("Audit directory is unavailable");
     withImmediateTx(ledger.db, () => {
@@ -150,10 +157,10 @@ export function auditTask(ledger: ArchiveLedger, taskId: string, options: AuditO
 export function autoAudit(
   ledger: ArchiveLedger,
   taskId: string,
-  options: { legacy?: boolean } = {},
+  options: { legacy?: boolean; close?: CloseCapture } = {},
 ): string | null {
   try {
-    const result = writeAudit(ledger, taskId, {}, options.legacy !== false);
+    const result = writeAudit(ledger, taskId, {}, options.legacy !== false, options.close);
     if (result.warnings.length) {
       const shown = result.warnings
         .slice(0, 3)

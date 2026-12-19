@@ -10,9 +10,16 @@ import {
 } from "../../shared/read-observer";
 import { join } from "node:path";
 import { runGit } from "../../git/git";
-import { matchesGlob } from "../../shared/path";
+import { canonicalizeMaybePath, matchesGlob } from "../../shared/path";
 import type { TaskReadAccess, LockedGitlinks, LockedTreeEntry } from "../types";
-import { excludedTestDirectories, isPostFreezeTest, type LockedTestCoverage } from "./locked-test-membership";
+import {
+  coverageAtCheckout,
+  excludedTestDirectories,
+  ignorableTestPaths,
+  ignoredCheckoutPaths,
+  type LockedTestCoverage,
+  postFreezeTests,
+} from "./locked-test-membership";
 
 // Expand gitlinks at the exact revision pinned by the parent. All reads stay local.
 function* treeEntries(
@@ -188,17 +195,29 @@ export function scanLockedTests(
       const byRepository = new Map<string, string[]>();
       const matches = (path: string) => globs.some((glob) => matchesGlob(path, glob));
       const missingOnDisk = new Set<string>();
-      const skipped: string[] = [];
-      const priorCoverage = options.frozenCoverage?.find(
-        ({ repo, branch }) => repo === attachment.repo && branch === attachment.branch,
+      const skipped = new Set<string>();
+      const mayIgnore = ignorableTestPaths(globs, attachment.repo, frozen, priorLock?.files);
+      const boundCheckout = canonicalizeMaybePath(
+        attachment.worktree ?? join(ledger.workbenchRoot, attachment.repo),
       );
-      const isNew = (path: string) => frozen && isPostFreezeTest(priorCoverage, frozen, globs, path);
+      const sourceCoverage = coverageAtCheckout(
+        options.frozenCoverage,
+        attachment.repo,
+        attachment.branch,
+        boundCheckout,
+      );
+      const isNew = postFreezeTests(sourceCoverage, frozen ?? files, globs);
       /**
        * Compare matching on-disk tests with the lock, collecting hashes and Git roots only for the
        * primary capture. A delivery checkout can expose drift without replacing captured values.
        */
       function scanCheckout(root: string, capture: boolean) {
         const seen = new Set<string>();
+        const bound = registered && realpathSync(root) === boundCheckout;
+        const byRoot = new Map<
+          string,
+          { path: string; relative: string; regular: boolean; mayIgnore: boolean }[]
+        >();
         // Follow tracked paths and literal locks even inside otherwise pruned dependencies.
         const inspect = new Set<string>();
         const indexed = existsSync(join(root, ".git"))
@@ -226,11 +245,35 @@ export function scanLockedTests(
               visit(path, existsSync(join(root, path, ".git")) ? path : gitRoot, insideDependency);
               continue;
             }
-            if (!frozen && entry.isSymbolicLink()) skipped.push(sha256Hex(path));
-            if (!matches(path) || isNew(path)) continue;
+            if (!frozen && entry.isSymbolicLink()) skipped.add(sha256Hex(path));
+            const regular = entry.isFile();
+            if (!matches(path) || (regular && frozen && (bound || !capture) && isNew(path))) continue;
+            const tests = byRoot.get(gitRoot) ?? [];
+            if (!byRoot.has(gitRoot)) byRoot.set(gitRoot, tests);
+            tests.push({
+              path,
+              relative: gitRoot ? path.slice(gitRoot.length + 1) : path,
+              regular,
+              mayIgnore: regular && (!frozen || (bound && sourceCoverage !== undefined)) && mayIgnore(path),
+            });
+          }
+        }
+        if (existsSync(root)) visit("", "");
+        for (const [gitRoot, tests] of byRoot) {
+          const ignored = ignoredCheckoutPaths(
+            join(root, gitRoot),
+            tests.filter((test) => test.mayIgnore).map((test) => test.relative),
+          );
+          if (!ignored) throw new Error("Cannot inspect ignored tests in " + join(root, gitRoot));
+          for (const test of tests) {
+            const { path } = test;
+            if (test.mayIgnore && ignored.has(test.relative)) {
+              if (!frozen && capture) skipped.add(sha256Hex(path));
+              continue;
+            }
             const key = prefix + path;
             seen.add(key);
-            if (!entry.isFile()) {
+            if (!test.regular) {
               drift.add(key);
               continue;
             }
@@ -248,12 +291,11 @@ export function scanLockedTests(
               files[key] = hash;
               disk.add(path);
               const paths = byRepository.get(gitRoot) ?? [];
-              paths.push(gitRoot ? path.slice(gitRoot.length + 1) : path);
-              byRepository.set(gitRoot, paths);
+              if (!byRepository.has(gitRoot)) byRepository.set(gitRoot, paths);
+              paths.push(test.relative);
             }
           }
         }
-        if (existsSync(root)) visit("", "");
         for (const key of Object.keys(frozen ?? {})) {
           if (key.startsWith(prefix) && !seen.has(key))
             (capture && archived ? missingOnDisk : drift).add(key);
@@ -303,13 +345,14 @@ export function scanLockedTests(
       ) {
         scanCheckout(candidate.checkoutDir, false);
       }
-      const committedAdditions = priorLock
-        ? [...disk].filter(
-            (path) =>
-              !Object.hasOwn(priorLock.files, prefix + path) &&
-              priorLock.globs.some((glob) => matchesGlob(path, glob)),
-          )
-        : [];
+      const committedAdditions =
+        priorLock && !amendedSnapshot
+          ? [...disk].filter(
+              (path) =>
+                !Object.hasOwn(priorLock.files, prefix + path) &&
+                priorLock.globs.some((glob) => matchesGlob(path, glob)),
+            )
+          : [];
       if (!existsSync(join(dir, ".git"))) {
         for (const path of committedAdditions) drift.add(prefix + path);
         for (const key of formerlyTracked) if (key.startsWith(prefix)) drift.add(key);
@@ -325,20 +368,12 @@ export function scanLockedTests(
       // checkout so later non-test changes cannot invalidate or replace the closure snapshot.
       if (options.newMounts && attachment.head_sha) refs.add(attachment.head_sha);
       if (!refs.size) for (const path of committedAdditions) drift.add(prefix + path);
-      const boundCheckout = attachment.worktree ?? join(ledger.workbenchRoot, attachment.repo);
-      if (
-        !frozen &&
-        scannedDiskPath &&
-        registered &&
-        refs.size &&
-        existsSync(boundCheckout) &&
-        realpathSync(boundCheckout) === scannedDiskPath
-      ) {
+      if (!frozen && scannedDiskPath && registered && refs.size && boundCheckout === scannedDiskPath) {
         coverage.push({
           repo: attachment.repo,
           branch: attachment.branch,
           checkout_sha256: sha256Hex(scannedDiskPath),
-          skipped_paths_sha256: skipped,
+          skipped_paths_sha256: [...skipped],
         });
       }
       revisions[attachment.repo] = [...new Set([...(revisions[attachment.repo] ?? []), ...refs])];
@@ -371,7 +406,7 @@ export function scanLockedTests(
           archived ? options.gitlinks : undefined,
           uninitialized,
         )) {
-          if (!matches(path) || isNew(path)) continue;
+          if (!matches(path) || (frozen && isNew(path))) continue;
           const key = prefix + path;
           seen.add(key);
           const expectedMode = options.frozenModes?.[key] ?? modes[key];

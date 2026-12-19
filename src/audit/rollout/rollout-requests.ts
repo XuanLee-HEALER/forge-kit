@@ -47,6 +47,7 @@ export function mergeReplay(first: Sample, replay: Sample, note: Note) {
     (first.last && replay.last && !sharedCountersAgree(first.last, replay.last))
   ) {
     note("Conflicting duplicate usage record");
+    if (replay.placeholder) note("Inconsistent token counters");
     return;
   }
   if (!first.total) {
@@ -55,6 +56,7 @@ export function mergeReplay(first: Sample, replay: Sample, note: Note) {
   } else if (sameCounter) {
     first.total = withMissing(first.total, replay.total);
   }
+  first.placeholder ||= replay.placeholder;
   first.last = first.last ? withMissing(first.last, replay.last) : replay.last;
   if (first.turn === replay.turn) first.model ??= replay.model;
 }
@@ -91,7 +93,7 @@ export function alignRequests(samples: Sample[], note: Note) {
     sample.requestId && "request:" + sample.requestId,
   ];
   for (const sample of samples) {
-    if (sample.native) continue;
+    if (sample.native || (!sample.total && !sample.last)) continue;
     for (const key of requestKeys(sample)) if (key) byId.set(key, byId.has(key) ? null : sample);
   }
   const peers = new Map<Sample, Sample>();
@@ -102,7 +104,7 @@ export function alignRequests(samples: Sample[], note: Note) {
     if (a.last && b.last && !sharedCountersAgree(a.last, b.last)) note("Conflicting duplicate usage record");
   }
   for (const sample of samples) {
-    if (!sample.native) continue;
+    if (!sample.native || (!sample.total && !sample.last)) continue;
     for (const key of requestKeys(sample)) {
       const event = key ? byId.get(key) : undefined;
       if (!event || peers.has(event) || sameRequest(sample, event) !== true) continue;
@@ -127,7 +129,7 @@ export function alignRequests(samples: Sample[], note: Note) {
       (!sample.last || (prior.last && sharedCountersAgree(sample.last, prior.last)))
     ) {
       repeated.set(sample, repeated.get(prior) ?? prior);
-    } else {
+    } else if (sample.total || sample.last) {
       observations.push(sample);
     }
   }

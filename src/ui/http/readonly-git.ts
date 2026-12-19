@@ -20,6 +20,7 @@ const readCommands = new Set([
   "symbolic-ref",
   "worktree",
   "check-ref-format",
+  "check-ignore",
   "show-ref",
   "cat-file",
   "ls-files",
@@ -284,6 +285,7 @@ class GitRead {
       const [command, ...operands] = args.slice(args.findIndex((arg) => !globalArgs.has(arg)));
       if (
         !readCommands.has(command) ||
+        (command === "check-ignore" && operands.join(" ") !== "-z --stdin") ||
         (command === "worktree" && operands.join(" ") !== "list --porcelain -z") ||
         (command === "symbolic-ref" && (operands.length !== 2 || operands[0] !== "--quiet")) ||
         (command === "hash-object" && operands[0] !== "--")
@@ -446,12 +448,50 @@ class GitRead {
     return { code: 0, stdout: ids.join("\n") + "\n", stderr: "" };
   }
 
-  run(dir: string, args: string[], invocation: Invocation, timeoutMs: number) {
+  /** Bind ignore rules to the checkout and the request's existing offline Git policy. */
+  private observeIgnoreInputs(dir: string, stdin: Uint8Array | undefined) {
+    const { common } = this.repo(dir);
+    const paths = Buffer.from(stdin ?? [])
+      .toString()
+      .split("\0");
+    const rules = new Set([join(common, "info", "exclude")]);
+    if (paths.pop() !== "" || !paths.length) return unavailable("The Git ignore input is invalid.");
+    for (const raw of paths) {
+      const path = raw.slice(2);
+      if (!raw.startsWith("./") || !changePath(path))
+        return unavailable("A Git ignore path cannot be verified.");
+      for (let parent = dirname(join(dir, path)); ; parent = dirname(parent)) {
+        rules.add(join(parent, ".gitignore"));
+        if (parent === dir) break;
+      }
+    }
+    const excludes = this.inspect(dir, ["config", "--no-includes", "--path", "--get", "core.excludesFile"]);
+    if (excludes.stderr || excludes.code > 1 || excludes.termination)
+      return unavailable("Git ignore configuration could not be verified.");
+    if (excludes.code === 0) {
+      const path = resolve(dir, excludes.stdout.slice(0, -1));
+      if (!isPathWithin(dir, path) && !isPathWithin(common, path))
+        return unavailable("A Git excludes file is outside the verified checkout.");
+      rules.add(path);
+    } else {
+      rules.add(join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "ignore"));
+    }
+    for (const file of rules) {
+      if (this.track(file)?.isFile()) observePath(file, "content");
+    }
+  }
+
+  run(dir: string, args: string[], invocation: Invocation, timeoutMs: number, stdin?: Uint8Array) {
     try {
       if (args[0] === "hash-object") return this.hash(dir, args.slice(2));
-      const result = runProcess(invocation.argv, { env: invocation.env, timeoutMs });
       const command = args.find((arg) => !globalArgs.has(arg));
-      if (result.code && !["rev-parse", "symbolic-ref", "show-ref", "merge-base"].includes(command ?? ""))
+      if (command === "check-ignore") this.observeIgnoreInputs(dir, stdin);
+      const result = runProcess(invocation.argv, { env: invocation.env, timeoutMs, stdin });
+      if (
+        result.code &&
+        !(command === "check-ignore" && result.code === 1 && !result.stderr) &&
+        !["rev-parse", "symbolic-ref", "show-ref", "merge-base"].includes(command ?? "")
+      )
         incompleteRead();
       if (result.termination) return unavailable("An attached Git read could not complete.");
       return result;

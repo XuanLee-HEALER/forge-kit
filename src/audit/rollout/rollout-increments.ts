@@ -27,6 +27,22 @@ type CounterSpan = {
   recovered?: RolloutUsage;
 };
 
+/** Verify that a selected budget proves usage at a placeholder's observation. */
+function coversPlaceholder(sample: Sample, budget: RolloutUsage, current: Sample, previous?: Sample) {
+  if (coreFields.some((field) => budget[field] === null)) return false;
+  if (!previous) return sample === current;
+  const source = counterSource(current);
+  if (
+    counterSource(previous) !== source ||
+    (sample.total ? sample !== current : source !== "native" && sample.native !== current.native)
+  )
+    return false;
+  return (
+    (!previous.ts || !current.ts || previous.ts <= current.ts) &&
+    (!sample.ts || ((!previous.ts || previous.ts <= sample.ts) && (!current.ts || sample.ts <= current.ts)))
+  );
+}
+
 /** Require each core counter to match the observed requests. Entirely missing counters stay unknown. */
 function exactlyCovers(budget: RolloutUsage, requests: RolloutIncrement[]) {
   return coreFields.every((key) => {
@@ -215,6 +231,17 @@ export function mixedIncrements(
   const primary = [...threadSpans, ...chooseFallback(event, threadSpans)].sort((a, b) => a.start - b.start);
   const chosen = [...primary, ...chooseFallback(legacy, primary)];
 
+  const placeholders = new Map<number, Sample[]>();
+  const uncovered = new Set<Sample>();
+  for (const sample of samples) {
+    if (!sample.placeholder) continue;
+    const position = positions.get(sample)!;
+    const atPosition = placeholders.get(position);
+    if (atPosition) atPosition.push(sample);
+    else placeholders.set(position, [sample]);
+    uncovered.add(sample);
+  }
+  const selectedAt = new Map<number, CounterSpan>();
   const increments: { position: number; increment: RolloutIncrement }[] = [];
   for (const interval of chosen) {
     const { start, end, current, previous, budget } = interval;
@@ -225,6 +252,10 @@ export function mixedIncrements(
     const covered =
       source === "event" && exactlyCovers(budget!, measuredInSpan(requests, measured, "native", start, end));
     for (let position = start + 1; position <= end; position++) {
+      if (placeholders.has(position)) selectedAt.set(position, interval);
+      for (const sample of placeholders.get(position) ?? []) {
+        if (coversPlaceholder(sample, budget!, current, previous)) uncovered.delete(sample);
+      }
       const request = measured[position];
       if (!request || (!covered && !sourceObserved(requests[position], source))) continue;
       measured[position] = null;
@@ -257,6 +288,24 @@ export function mixedIncrements(
     for (const [index, increment] of reconciled.entries())
       increments.push({ position: increment.cumulative ? end : candidatePositions[index], increment });
   }
+  // A zero-delta repeat or an equivalent mirror proves coverage without adding another increment.
+  if (uncovered.size) {
+    for (const spans of [native, event, legacy]) {
+      for (const { start, end, current, previous, budget } of spans) {
+        if (!budget || !uncovered.has(current)) continue;
+        const selected = selectedAt.get(end);
+        const repeat =
+          start === end &&
+          !positiveUsage(budget) &&
+          (!selected || counterSource(selected.current) === counterSource(current));
+        const mirror =
+          selected?.start === start && selected.end === end && comparable(budget, selected.budget);
+        if ((repeat || mirror) && coversPlaceholder(current, budget, current, previous))
+          uncovered.delete(current);
+      }
+    }
+    if (uncovered.size) note("Inconsistent token counters");
+  }
   for (const { end, warning, recovered } of warnings) {
     if (warning) note(warning);
     if (recovered && measured[end]) measured[end] = { ...measured[end], usage: recovered };
@@ -273,8 +322,10 @@ export function singleStreamIncrements(samples: Sample[], session_id: string, ro
     for (const entry of entries) increments.push(entry);
   }
   let baseline: Sample | undefined;
+  let placeholders: Sample[] = [];
   let pending: { request: RolloutIncrement; turn: string | null }[] = [];
   for (const sample of samples) {
+    if (sample.placeholder) placeholders.push(sample);
     const common = { session_id, role, model: sample.model, ts: sample.ts };
     const identity = sampleIdentity(sample);
     const request = sample.last && { ...common, identity, from_ts: sample.turnStart, usage: sample.last };
@@ -284,8 +335,18 @@ export function singleStreamIncrements(samples: Sample[], session_id: string, ro
     }
     const earlier = pending.map((entry) => entry.request);
     const candidates = request ? [...earlier, request] : earlier;
+    const firstBudget =
+      !baseline && (exactlyCovers(sample.total, candidates) || (!candidates.length && sample.fresh));
+    const budget = baseline?.total
+      ? difference(sample.total, baseline.total)
+      : firstBudget
+        ? sample.total
+        : null;
+    for (const placeholder of placeholders)
+      if (!budget || !coversPlaceholder(placeholder, budget, sample, baseline))
+        note("Inconsistent token counters");
+    placeholders = [];
     if (baseline?.total) {
-      const budget = difference(sample.total, baseline.total);
       const sameModel = sample.model === baseline.model && sample.modelEpoch === baseline.modelEpoch;
       if (budget) {
         const from = baseline.ts ?? undefined;
@@ -313,7 +374,7 @@ export function singleStreamIncrements(samples: Sample[], session_id: string, ro
         note("Cumulative token counter reset without recoverable baseline");
       }
     } else {
-      if (exactlyCovers(sample.total, candidates) || (!candidates.length && sample.fresh)) {
+      if (firstBudget) {
         const span = {
           ...common,
           identity: identity && "span:" + identity,
@@ -340,6 +401,7 @@ export function singleStreamIncrements(samples: Sample[], session_id: string, ro
     baseline = sample;
     pending = [];
   }
+  if (placeholders.length) note("Inconsistent token counters");
   for (const { request } of pending) increments.push(request);
   return increments;
 }

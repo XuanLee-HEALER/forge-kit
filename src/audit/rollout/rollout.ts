@@ -1,5 +1,6 @@
 import { redactAuditText } from "../../shared/redact";
 import { string, timestamp, turnId, type RolloutRecord } from "./rollout-record";
+import { currentClose, observedCloseInterval, type CloseCapture } from "./close-turn";
 import { rolloutUsage } from "./rollout-usage";
 import type { RolloutIncrement, RolloutUsage } from "./rollout-usage-types";
 import { createTrace, type TraceEntry } from "../archive/trace";
@@ -37,14 +38,22 @@ function roleBucket(raw: string | null) {
 }
 
 /** Collect session timestamp bounds and paired turn intervals, reporting incomplete boundaries. */
-function sessionTime(records: RolloutRecord[], note: Note) {
+function sessionTime(
+  records: RolloutRecord[],
+  note: Note,
+  captured: number,
+  close?: ReturnType<typeof currentClose>,
+) {
   let started_at: string | null = null,
     ended_at: string | null = null;
-  const starts = new Map<string, string>();
+  const starts = new Map<string, { id: string; start: string; index: number }>();
   const completed = new Set<string>();
   const intervals: [number, number][] = [];
   let complete = true;
-  for (const { type, ts, payload } of records) {
+  let ordered = true;
+  let lastEnd = -Infinity;
+  let lastBoundary = -1;
+  for (const [index, { type, ts, payload }] of records.entries()) {
     if (ts) {
       if (!started_at || ts < started_at) started_at = ts;
       if (!ended_at || ts > ended_at) ended_at = ts;
@@ -56,10 +65,14 @@ function sessionTime(records: RolloutRecord[], note: Note) {
     const id = explicitId ?? "implicit";
     const start = timestamp(payload.started_at);
     if (kind === "task_started" || kind === "turn_started") {
-      if (starts.has(id) || completed.has(id) || !(start ?? ts)) complete = false;
-      if (start ?? ts) starts.set(id, (start ?? ts)!);
+      const from = start ?? ts;
+      if (starts.has(id) || completed.has(id) || !from) complete = false;
+      if (starts.size || !from || Date.parse(from) < lastEnd || (payload.started_at !== undefined && !start))
+        ordered = false;
+      lastBoundary = index;
+      if (from) starts.set(id, { id, start: from, index });
     } else if (["task_complete", "task_completed", "turn_completed", "turn_aborted"].includes(kind)) {
-      const paired = starts.get(id);
+      const paired = starts.get(id)?.start;
       const from = start ?? paired;
       const to = timestamp(payload.completed_at) ?? ts;
       if (from && to && from <= to) intervals.push([Date.parse(from), Date.parse(to)]);
@@ -68,13 +81,36 @@ function sessionTime(records: RolloutRecord[], note: Note) {
         note("Turn boundary is missing or inconsistent");
       }
       if ((start && paired && start !== paired) || completed.has(id)) complete = false;
+      if (
+        !from ||
+        !to ||
+        Date.parse(from) < lastEnd ||
+        (starts.size && !paired) ||
+        (payload.started_at !== undefined && !start) ||
+        (payload.completed_at !== undefined && !timestamp(payload.completed_at))
+      )
+        ordered = false;
+      lastBoundary = index;
+      if (to) lastEnd = Date.parse(to);
       if (explicitId) completed.add(explicitId);
       starts.delete(id);
     }
   }
-  if (starts.size || !intervals.length) note("Turn boundaries are incomplete");
+  const open = starts.size === 1 ? starts.values().next().value : undefined;
+  const observed =
+    close && complete && ordered && open?.index === lastBoundary
+      ? observedCloseInterval(records, open, captured, close)
+      : undefined;
+  const pairedComplete = complete && !starts.size && intervals.length > 0;
+  if (!observed && (starts.size || !intervals.length)) note("Turn boundaries are incomplete");
   if (!started_at || !ended_at) note("Session timestamps are missing");
-  return { started_at, ended_at, intervals, complete: complete && !starts.size && intervals.length > 0 };
+  return {
+    started_at,
+    ended_at,
+    intervals,
+    observed,
+    complete: pairedComplete || !!observed,
+  };
 }
 
 /** Infer a stage from one kind of workflow call wholly within a measured request's paired turn. */
@@ -98,8 +134,14 @@ function workflowStage(
 }
 
 /** Attribute captured records and usage to task anchors within their time window. Trace inclusion is optional. */
-export function readRollouts(evidence: Evidence, captured: number, includeTrace: boolean) {
+export function readRollouts(
+  evidence: Evidence,
+  captured: number,
+  includeTrace: boolean,
+  close?: CloseCapture,
+) {
   const { anchors, lifecycleSessions, roles, task } = evidence;
+  const closing = currentClose(evidence, close);
   const start = Date.parse(task.created_at),
     end = task.closed_at ? Date.parse(task.closed_at) : captured;
   const inWindow = (ts: string | null) => ts !== null && Date.parse(ts) >= start && Date.parse(ts) <= end;
@@ -107,6 +149,7 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
   let shared = false;
   const warnings = new Set<string>();
   const sessions: RolloutSession[] = [];
+  const conflictingRoles = new Set<string>();
   const written = new Map<string, { files: SessionFile[]; session: RolloutSession }>();
   const increments: RolloutIncrement[] = [];
   const intervals: [number, number][] = [];
@@ -120,6 +163,7 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     note("No session anchors");
     return {
       sessions,
+      conflictingRoles,
       increments,
       intervals,
       session_intervals,
@@ -198,7 +242,11 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     }
     for (const role of rolesBySession.get(id) ?? []) observed.push(role);
     const conflicting = new Set(observed);
-    if (conflicting.size > 1) note("Conflicting rollout roles");
+    if (conflicting.size > 1) {
+      note("Conflicting rollout roles");
+      if ([...conflicting].some((value) => value !== "reviewer" && !value.startsWith("reviewer-")))
+        conflictingRoles.add(redactAuditText(id));
+    }
     const first = observed[0];
     // A lifecycle event identifies its caller and supplies a fallback for missing role metadata.
     const role =
@@ -208,6 +256,7 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       note(`Session role is missing or unknown: ${redactAuditText(id)}`);
     let encrypted_count = 0;
     let incompleteRecords = false;
+    let repeatedOrdinal = false;
     const records = mergedRecords(
       files,
       (message) => {
@@ -217,9 +266,24 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       (count) => {
         encrypted_count += count;
       },
+      () => {
+        repeatedOrdinal = true;
+      },
     );
     if (!records.length) continue;
-    const time = sessionTime(records, note);
+    const thisClose =
+      closing &&
+      !child &&
+      role === "main" &&
+      conflicting.size <= 1 &&
+      !incompleteRecords &&
+      !repeatedOrdinal &&
+      files.length === 1 &&
+      files[0].active &&
+      id === canonical(closing.sessionId)
+        ? closing
+        : undefined;
+    const time = sessionTime(records, note, captured, thisClose);
     const startedAt = started ?? time.started_at;
     const usage = rolloutUsage(records, id, role, (message) => {
       note(message);
@@ -263,6 +327,11 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     for (const [a, b] of time.intervals) {
       if (b >= start && a <= end) clipped.push([Math.max(start, a), Math.min(end, b)]);
     }
+    session_intervals[session_id] = time.observed ? [...clipped] : clipped;
+    if (time.observed) {
+      const [a, b] = time.observed;
+      if (b >= start && a <= end) clipped.push([Math.max(start, a), Math.min(end, b)]);
+    }
     const session: RolloutSession = {
       session_id,
       parent_session_id: null,
@@ -294,7 +363,6 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
       });
     }
     intervals.push(...clipped);
-    session_intervals[session_id] = clipped;
     for (const entry of projected.trace) trace.push(entry);
   }
   const links = archivedParents(written, canonical);
@@ -311,6 +379,7 @@ export function readRollouts(evidence: Evidence, captured: number, includeTrace:
     );
   return {
     sessions,
+    conflictingRoles,
     increments,
     intervals,
     session_intervals,

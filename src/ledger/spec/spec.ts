@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { matchesGlob } from "../../shared/path";
 import { loadTaskTechStack } from "../../workbench/instance";
-import { isPostFreezeTest } from "./locked-test-membership";
+import { postFreezeTests } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
 import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
@@ -87,9 +87,7 @@ export function freezeSpec(
       : null;
     const snapshot = scanLockedTests(ledger, params.task_id, lockedGlobs, {
       amendedSnapshot: testsUnlocked,
-      priorLock: testsUnlocked
-        ? undefined
-        : { globs: prevSpec.locked_test_globs, files: prevSpec.locked_test_files },
+      priorLock: { globs: prevSpec.locked_test_globs, files: prevSpec.locked_test_files },
     });
     if (priorFrozen) {
       const priorRepos = Object.keys(priorFrozen.locked_test_revisions ?? {}).sort(
@@ -139,6 +137,18 @@ export function freezeSpec(
       // Compare the captured values again before replacing the old lock, then require a
       // committed object for every newly captured member of an already locked glob.
       const coverage = lockedTestCoverage(ledger, params.task_id);
+      const proofs = new Map<string, ((path: string) => boolean)[]>();
+      for (const current of snapshot.coverage) {
+        const prior = coverage.find(
+          (scope) =>
+            scope.repo === current.repo &&
+            scope.branch === current.branch &&
+            scope.checkout_sha256 === current.checkout_sha256,
+        );
+        const paths = proofs.get(current.repo) ?? [];
+        paths.push(postFreezeTests(prior, prevSpec.locked_test_files, prevSpec.locked_test_globs));
+        proofs.set(current.repo, paths);
+      }
       for (const key of new Set([
         ...Object.keys(prevSpec.locked_test_files),
         ...Object.keys(snapshot.files),
@@ -149,16 +159,10 @@ export function freezeSpec(
         if (!prevSpec.locked_test_globs.some((glob) => matchesGlob(rel, glob))) continue;
         const oldHash = prevSpec.locked_test_files[key];
         if (oldHash === undefined) {
-          const provenNew = taskRepos
-            .filter((r) => r.repo === repo)
-            .every((r) =>
-              isPostFreezeTest(
-                coverage.find((scope) => scope.repo === repo && scope.branch === r.branch),
-                prevSpec.locked_test_files,
-                prevSpec.locked_test_globs,
-                rel,
-              ),
-            );
+          const repoProofs = proofs.get(repo) ?? [];
+          const provenNew =
+            repoProofs.length === taskRepos.filter((r) => r.repo === repo).length &&
+            repoProofs.every((prove) => prove(rel));
           if (!provenNew) throw new Error("冻结测试文件发生漂移: " + key);
           continue;
         }

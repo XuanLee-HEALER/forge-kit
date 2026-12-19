@@ -3,14 +3,19 @@ import { writeTargets } from "./write-targets";
 import { runGit } from "../git/git";
 import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hooks/hook-io";
 import { activeSpecTaskIds, listActiveSpecLocks, lockedTestCoverage } from "../ledger/spec/spec-state";
-import { isPostFreezeTest, type LockedTestCoverage } from "../ledger/spec/locked-test-membership";
+import {
+  coverageAtCheckout,
+  excludedTestDirectories,
+  ignorableTestPaths,
+  ignoredCheckoutPaths,
+  postFreezeTests,
+} from "../ledger/spec/locked-test-membership";
 import { Ledger } from "../ledger/store";
 import { inspectShell } from "../shared/shell-ast";
-import { existsSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, lstatSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";
 import { relativePathWithin } from "../shared/fs-safe";
-import { sha256Hex } from "../shared/hash";
 
 /** Index actual checkout roots by branch, returning null if the Git registry cannot be read. */
 function registeredWorktreeRoots(repoRoot: string): Map<string, string[]> | null {
@@ -66,8 +71,19 @@ export function checkSpecAndTestLocks(
       }
     }
 
-    type LockRoot = { root: string; repo: string; branch: string; coverage?: LockedTestCoverage };
-    type UnboundWorktreeMatcher = { worktreesDir: string; branch: string; repo: string };
+    type LockRoot = {
+      root: string;
+      repo: string;
+      branch: string;
+      hasCoverage: boolean;
+      isNew: (path: string) => boolean;
+      mayIgnore: (path: string) => boolean;
+    };
+    type UnboundWorktreeMatcher = {
+      worktreesDir: string;
+      branch: string;
+      repo: string;
+    };
     type ResolvedLock = {
       task_id: string;
       lockedSpecFiles: Array<{
@@ -114,9 +130,16 @@ export function checkSpecAndTestLocks(
       for (const r of taskRepos) {
         const repoRoot = canonicalizeMaybePath(resolve(wbReal, r.repo));
         const root = r.worktree ? canonicalizeMaybePath(r.worktree) : repoRoot;
-        const scope = coverage.find((scope) => scope.repo === r.repo && scope.branch === r.branch);
-        const checkoutCoverage = scope?.checkout_sha256 === sha256Hex(root) ? scope : undefined;
-        explicitRoots.push({ root, repo: r.repo, branch: r.branch, coverage: checkoutCoverage });
+        const scope = coverageAtCheckout(coverage, r.repo, r.branch, root);
+        const mayIgnore = ignorableTestPaths(lockedTestGlobs, r.repo, st.locked_test_files);
+        explicitRoots.push({
+          root,
+          repo: r.repo,
+          branch: r.branch,
+          hasCoverage: scope !== undefined,
+          isNew: postFreezeTests(scope, st.locked_test_files, lockedTestGlobs),
+          mayIgnore,
+        });
         const roots = new Set([root]);
         if (directoryRemovals.size && lockedTestGlobs.length) {
           let registeredRoots = registeredRootsByRepo.get(repoRoot);
@@ -168,6 +191,25 @@ export function checkSpecAndTestLocks(
       return b;
     };
 
+    const ignoreCache = new Map<string, Map<string, boolean | null>>();
+    /** Use the nearest Git root inside the locked checkout and cache each indexed ignore decision. */
+    const ignoredTarget = (root: string, target: string): boolean | null => {
+      for (let dir = dirname(target); relativePathWithin(root, dir) !== null; dir = dirname(dir)) {
+        if (existsSync(join(dir, ".git"))) {
+          const path = relative(dir, target);
+          const decisions = ignoreCache.get(dir) ?? new Map<string, boolean | null>();
+          if (!ignoreCache.has(dir)) ignoreCache.set(dir, decisions);
+          if (!decisions.has(path)) {
+            const ignored = ignoredCheckoutPaths(dir, [path]);
+            decisions.set(path, ignored ? ignored.has(path) : null);
+          }
+          return decisions.get(path)!;
+        }
+        if (dir === root) break;
+      }
+      return false;
+    };
+
     /**
      * Protect frozen files and check their parent directories for subtree operations.
      * For removals, also follow a locked branch to its registered checkout.
@@ -189,18 +231,25 @@ export function checkSpecAndTestLocks(
       // Member keys and skipped-path hashes use native directory entry names.
       // Only matchesGlob applies the existing separator normalization.
       let matchedRoot = false;
-      for (const { root, repo, branch, coverage } of lock.explicitRoots) {
+      for (const { root, repo, branch, hasCoverage, isNew, mayIgnore } of lock.explicitRoots) {
         const rel = relativePathWithin(root, absTarget);
         if (rel === null) continue;
         matchedRoot = true;
         if (Object.hasOwn(lock.frozenTests, repo + "/" + rel)) return true;
-        if (
-          rel &&
-          matches(rel) &&
-          (!isPostFreezeTest(coverage, lock.frozenTests, lock.lockedTestGlobs, rel) ||
-            getWorktreeBranch(root) !== branch)
-        )
+        if (!rel || !matches(rel)) continue;
+        if (!hasCoverage || !existsSync(join(root, ".git")) || getWorktreeBranch(root) !== branch)
           return true;
+        const stat = lstatSync(absTarget, { throwIfNoEntry: false });
+        // Removal candidates include ordinary unlinks. A missing subtree target stays protected.
+        if (stat ? !stat.isFile() : removesDirectory) return true;
+        if (isNew(rel)) continue;
+        if (
+          mayIgnore(rel) &&
+          !rel.split("/").some((part) => excludedTestDirectories.has(part)) &&
+          ignoredTarget(root, absTarget) === true
+        )
+          continue;
+        return true;
       }
       if (matchedRoot) return false;
       for (const uw of lock.unboundWorktrees) {

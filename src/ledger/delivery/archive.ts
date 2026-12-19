@@ -19,6 +19,7 @@ export interface CloseTaskParams {
   forceReason?: string;
   actor?: string;
   session_id?: string | null;
+  runtimeSessionId?: string;
 }
 
 /** Close atomically with the accepted or forced gate snapshot, then optionally publish the audit archive. */
@@ -26,7 +27,7 @@ export function closeTask(
   ledger: TaskReader,
   params: CloseTaskParams,
 ): { task: TaskRecord; archivePath: string | null } {
-  withImmediateTx(ledger.db, () => {
+  const closeEvent = withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "OPEN") {
@@ -52,7 +53,7 @@ export function closeTask(
       checked.metadata,
       checked.missing,
     );
-    appendEventInTx(ledger.db, {
+    const event = appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "TASK_CLOSED",
       actor: params.actor ?? "agent",
@@ -70,10 +71,21 @@ export function closeTask(
     ledger.db
       .query("UPDATE tasks SET status = 'CLOSED', closed_at = ?, updated_at = ? WHERE task_id = ?")
       .run(ts, ts, params.task_id);
+    return event;
   });
 
   const task = ledger.getTask(params.task_id)!;
-  const archivePath = params.archive === false ? null : autoAudit(ledger, task.task_id);
+  const close =
+    params.runtimeSessionId && params.runtimeSessionId === closeEvent.session_id
+      ? {
+          taskId: closeEvent.task_id,
+          sessionId: params.runtimeSessionId,
+          closedAt: closeEvent.ts,
+          tipHash: closeEvent.entry_hash,
+          workbenchRoot: ledger.workbenchRoot,
+        }
+      : undefined;
+  const archivePath = params.archive === false ? null : autoAudit(ledger, task.task_id, { close });
   return { task, archivePath };
 }
 

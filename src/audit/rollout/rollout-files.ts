@@ -210,7 +210,7 @@ export function sessionMeta(payload: Record<string, unknown>, path: string, ts: 
     path,
   };
 }
-export type SessionFile = ReturnType<typeof sessionMeta>;
+export type SessionFile = ReturnType<typeof sessionMeta> & { active?: boolean };
 
 /** Resolve the active and archive roots together, honoring the audit directory override. */
 function rolloutDirectories() {
@@ -261,7 +261,7 @@ export function indexRollouts(note: Note) {
         continue;
       }
       const list = groups.get(meta.id) ?? [];
-      list.push(meta);
+      list.push({ ...meta, active: path === active });
       groups.set(meta.id, list);
     }
   }
@@ -299,7 +299,12 @@ export function findSessionFiles(sessionId: string) {
 }
 
 /** Prefer the most complete copy and merge additional record occurrences without reusing an ordinal. */
-export function mergedRecords(files: SessionFile[], note: Note, onEncrypted?: (count: number) => void) {
+export function mergedRecords(
+  files: SessionFile[],
+  note: Note,
+  onEncrypted?: (count: number) => void,
+  onRepeatedOrdinal?: () => void,
+) {
   /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
   const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
   const encryptedCounts = new Map<string, number>();
@@ -314,6 +319,7 @@ export function mergedRecords(files: SessionFile[], note: Note, onEncrypted?: (c
           if (record.ordinal !== null) {
             const duplicate = seen.get(record.ordinal);
             if (duplicate) {
+              onRepeatedOrdinal?.();
               if (identityOf(duplicate) !== identityOf(record))
                 note("Conflicting records with one rollout ordinal");
               return;

@@ -211,43 +211,66 @@ const literalField = new RegExp(
   "iy",
 );
 
-/** Decode only literal strings from a single supported exec wrapper. Never evaluate the script. */
-function wrappedCommand(input: string) {
+/** Decode literal exec wrapper arguments without evaluating the script. */
+function wrappedExec(input: string, requireExecution = false) {
   let call: RegExpMatchArray | undefined;
   for (const token of input.matchAll(jsToken)) {
     if (!/^tools\b/.test(token[0])) continue;
-    if (call || !/^tools\s*\.\s*exec_command$/.test(token[0])) return "";
+    if (call || !/^tools\s*\.\s*exec_command$/.test(token[0])) return;
     call = token;
   }
-  if (!call) return "";
-  const args = input.slice(call.index! + call[0].length);
+  if (!call) return;
+  const endOfName = call.index! + call[0].length;
+  const args = input.slice(endOfName);
   const opening = /^\s*\(\s*\{/.exec(args);
-  if (!opening) return "";
+  if (!opening) return;
   literalField.lastIndex = opening[0].length;
-  let command = "";
+  const fields = new Map<string, string>();
   let matched: RegExpExecArray | null;
   while ((matched = literalField.exec(args))) {
     const [, key, value, end] = matched;
-    if (/^['"]?cmd['"]?$/.test(key)) {
-      if (command || !/^["'`]/.test(value)) return "";
+    const name = key.replace(/^["']|["']$/g, "");
+    if (name === "cmd" || (requireExecution && name === "workdir")) {
+      if (fields.has(name) || !/^["'`]/.test(value)) return;
+      let literal: string;
       if (value.startsWith('"')) {
         try {
-          command = JSON.parse(value);
+          literal = JSON.parse(value);
         } catch {
-          return "";
+          return;
         }
       } else {
-        if (value.includes("\\") || (value.startsWith("`") && value.includes("${"))) return "";
-        command = value.slice(1, -1);
+        if (value.includes("\\") || (value.startsWith("`") && value.includes("${"))) return;
+        literal = value.slice(1, -1);
       }
-      if (!command.trim()) return "";
+      if (!literal.trim()) return;
+      fields.set(name, literal);
     }
     if (end === "}" || /^\s*}/.test(args.slice(literalField.lastIndex))) {
       const closing = end === "}" ? /^\s*\)/ : /^\s*}\s*\)/;
-      return closing.test(args.slice(literalField.lastIndex)) ? command : "";
+      const callEnd = closing.exec(args.slice(literalField.lastIndex));
+      const cmd = fields.get("cmd");
+      if (!callEnd || !cmd) return;
+      if (requireExecution) {
+        const head = input.slice(0, call.index).trim();
+        const tail = args.slice(literalField.lastIndex + callEnd[0].length).trim();
+        const pragma = head.replace(/^\/\/ @exec: [^\r\n]*\r?\n\s*/, "");
+        // Accept an awaited call, optionally assigned or written via the standard text helper.
+        const assigned = /^(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*await$/.exec(pragma);
+        const written = /^(?:text|notify)\(\s*await$/.test(pragma);
+        if (written ? !/^\)\s*;?$/.test(tail) : pragma !== "await" && !assigned) return;
+        if (!written && !/^;?$/.test(tail)) {
+          const print = /^;\s*text\(\s*([a-zA-Z_$][\w$]*)(?:\.output)?\s*\)\s*;?$/.exec(tail);
+          if (!assigned || print?.[1] !== assigned[1]) return;
+        }
+      }
+      return { cmd, workdir: fields.get("workdir") };
     }
   }
-  return "";
+}
+
+function wrappedCommand(input: string) {
+  return wrappedExec(input)?.cmd ?? "";
 }
 
 function isExecWrapper(call: OutputCall) {
@@ -257,9 +280,39 @@ function isExecWrapper(call: OutputCall) {
   );
 }
 
+function wrapperScript(call: OutputCall) {
+  let raw = call.parameters;
+  if (typeof raw === "string" && /^\s*\{/.test(raw)) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  const args = object(raw);
+  return string(args.code ?? args.input ?? raw);
+}
+
 /** Return the single proven shell command for trace projection and output filtering. */
 export function execWrapperCommand(call: OutputCall): string | undefined {
   if (!isExecWrapper(call)) return;
+  const script = wrapperScript(call);
+  return (script && wrappedCommand(script)) || undefined;
+}
+
+/** Decode only tool submissions that actually invoke a shell command, with their explicit workdir. */
+export function shellExecution(call: OutputCall): { cmd: string; workdir?: string } | undefined {
+  if (isExecWrapper(call)) {
+    const script = wrapperScript(call);
+    return script ? wrappedExec(script, true) : undefined;
+  }
+  if (
+    (call.namespace !== null && !["functions", "shell", "terminal"].includes(call.namespace)) ||
+    !/^(?:(?:functions|shell|terminal)[.__]+)?(?:exec_command|shell_command|run_command|shell|terminal)$/.test(
+      call.name,
+    )
+  )
+    return;
   let raw = call.parameters;
   if (typeof raw === "string" && /^\s*\{/.test(raw)) {
     try {
@@ -269,8 +322,9 @@ export function execWrapperCommand(call: OutputCall): string | undefined {
     }
   }
   const args = object(raw);
-  const script = string(args.code ?? args.input ?? raw);
-  return (script && wrappedCommand(script)) || undefined;
+  const cmd = string(args.cmd ?? args.command ?? raw);
+  if (cmd && (args.workdir === undefined || typeof args.workdir === "string"))
+    return { cmd, workdir: string(args.workdir) ?? undefined };
 }
 
 const checkScript = /^(?:build|check|compile|lint|test|tsc|type-?check|verify)(?::[\w:-]+)?$/;

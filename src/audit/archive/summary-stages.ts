@@ -10,6 +10,18 @@ const reviewerRoles = new Set<string>(
   roles.filter((role) => role === "reviewer" || role.startsWith("reviewer-")),
 );
 
+/** In start order, merged windows of the same stage can never overlap each other. */
+function concurrent(windows: Window[]) {
+  let lastEnd = -Infinity;
+  for (const { stage, start, end } of windows) {
+    if (stage === "impl" || stage === "unclassified" || start === end) continue;
+    if (start < lastEnd) return true;
+    lastEnd = end;
+  }
+  return false;
+}
+
+/** Classify each increment once, using role and command evidence to resolve parallel stages. */
 export function stageClassifier(
   evidence: Evidence,
   sessions: Session[],
@@ -17,6 +29,7 @@ export function stageClassifier(
   captured: number,
 ) {
   const windows: Window[] = [];
+  const frozenCycles: [number, number][] = [];
   const add = (stage: Stage, start: number, end: number) => {
     if (Number.isFinite(start) && Number.isFinite(end) && start <= end) windows.push({ stage, start, end });
   };
@@ -37,6 +50,7 @@ export function stageClassifier(
     if (freeze) add("grill", start, time(freeze.ts));
     const implementationStart = freeze ? time(freeze.ts) : wasFrozen ? start : NaN;
     wasFrozen ||= Boolean(freeze);
+    if (wasFrozen) frozenCycles.push([implementationStart, end]);
     let implementationEnd = end;
     function downstream(stage: Stage, from: number, to: number, recorded: number) {
       if (Number.isFinite(from) && Number.isFinite(to) && from >= start && to <= recorded && from <= to) {
@@ -104,7 +118,8 @@ export function stageClassifier(
       else merged.push(window);
     }
   }
-  // Explicit workflow windows outrank role and command inference. The default implementation window does not.
+  merged.sort((a, b) => a.start - b.start);
+  // A single explicit window still outranks a conflicting role or command.
   return (ts: unknown, fromTs: unknown, role: Role, workflow?: Stage): Stage => {
     const end = time(ts);
     const start = time(fromTs);
@@ -115,6 +130,15 @@ export function stageClassifier(
       start === end ? window.start <= start && window.end >= end : window.start < end && window.end > start,
     );
     const inferred = byRole ?? workflow;
+    const grill = overlapping.find((window) => window.stage === "grill");
+    if (grill && start < end) return grill.start <= start && end <= grill.end ? "grill" : "unclassified";
+    if (
+      inferred &&
+      !grill &&
+      frozenCycles.some(([from, to]) => from <= start && end <= to) &&
+      concurrent(overlapping)
+    )
+      return inferred;
     if (inferred && overlapping.every((window) => window.stage === "impl" || window.stage === "unclassified"))
       return inferred;
     const stage = overlapping[0]?.stage;

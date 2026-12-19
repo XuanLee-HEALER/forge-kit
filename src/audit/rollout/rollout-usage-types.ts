@@ -32,6 +32,7 @@ export type Sample = {
   threadTotal: boolean;
   total: RolloutUsage | null;
   last: RolloutUsage | null;
+  placeholder: boolean;
   model: string | null;
   ts: string | null;
   turn: string | null;

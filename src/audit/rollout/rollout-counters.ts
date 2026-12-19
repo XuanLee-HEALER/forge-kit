@@ -40,19 +40,40 @@ function rederive(usage: RolloutUsage): RolloutUsage {
   return usage;
 }
 
-/** Decode nonnegative safe counters, reporting invalid fields and rejecting inconsistent totals. */
+/** Recognize the original last-token placeholder without interpreting its reported total as usage. */
+export function isPlaceholder(raw: unknown) {
+  const counters = object(raw);
+  const total = counters.total_tokens;
+  return (
+    counters.input_tokens === 0 &&
+    counters.output_tokens === 0 &&
+    typeof total === "number" &&
+    Number.isSafeInteger(total) &&
+    total > 0 &&
+    tokenFields.every((key) => key === "total_tokens" || !Object.hasOwn(counters, key) || counters[key] === 0)
+  );
+}
+
+/** Reject invalid values before deriving missing counters, so a bad field cannot masquerade as omitted. */
 export function checkedUsage(raw: unknown, note: Note): RolloutUsage | null {
   if (!raw || typeof raw !== "object") return null;
   const source = object(raw);
   if (!tokenFields.some((key) => Object.hasOwn(source, key))) return null;
   const usage = emptyUsage();
   for (const key of tokenFields) {
-    if (key === "uncached_input_tokens") continue;
     const value = source[key];
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) usage[key] = value;
-    else if (value !== undefined && value !== null) note("Invalid token counter");
+    else if (value !== undefined && value !== null) {
+      note("Invalid token counter");
+      return null;
+    }
   }
-  if (!consistent(rederive(usage))) {
+  const uncached = usage.uncached_input_tokens;
+  rederive(usage);
+  if (
+    !consistent(usage) ||
+    (uncached !== null && usage.uncached_input_tokens !== null && uncached !== usage.uncached_input_tokens)
+  ) {
     note("Inconsistent token counters");
     return null;
   }
