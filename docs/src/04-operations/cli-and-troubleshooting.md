@@ -257,6 +257,7 @@ forge doctor . --json
 `protect_globs` 命中的文件或整棵目录、顶层 `memory.md` 和账本 `meta.report_path` 登记的证据始终受保护。
 仅由内置规则选中的克隆或 `node_modules` 含保护项时整树保留，其中另由显式规则选中的安全子项仍可清理。
 清理不会沿链接访问目标。跨设备、不可读取或删除前身份发生变化的条目会阻止整树删除。
+如果多个任务 ID 指向同一个物理运行目录（例如卷不区分大小写），清理会保留该目录并报告失败。请先核对任务归属。
 
 结果中的 `candidates`、`retained`、`deleted`、`failed` 是相对工作台的路径清单。
 `estimated_bytes` 和 `deleted_bytes` 分别按逻辑文件长度统计预计及已删除字节，

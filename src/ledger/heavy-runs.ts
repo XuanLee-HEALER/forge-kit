@@ -2,7 +2,7 @@ import { accessSync, constants, lstatSync, readdirSync, readSync, type Stats } f
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isPathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { matchesEntrySnapshot, withBoundDirectory } from "../shared/fs-safe-directory";
-import { canonicalizeMaybePath } from "../shared/path";
+import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
 import { runGit } from "../git/git";
 import { loadRunsCleanup, type RunsCleanup } from "../workbench/instance-runs-cleanup";
 import type { LedgerReader } from "./types";
@@ -84,9 +84,11 @@ function trackReports(ledger: LedgerReader, dir: string) {
       const end = highWater.get()?.id ?? 0;
       if (end <= checkedThrough) return;
       for (const { path } of reports.all(checkedThrough, end)) {
-        const names = isAbsolute(path) ? [path] : [path, resolve(ledger.workbenchRoot, path)];
-        for (const name of names) {
-          for (const entry of [resolve(name), canonicalizeMaybePath(name)]) {
+        const bases = isAbsolute(path) ? [process.cwd()] : [process.cwd(), ledger.workbenchRoot];
+        for (const base of bases) {
+          const lexical = resolve(base, path);
+          const physical = canonicalizeOsPath(base, path) ?? canonicalizeMaybePath(lexical);
+          for (const entry of [lexical, physical]) {
             if (!isPathWithin(dir, entry)) continue;
             entries.add(entry);
             for (let parent = dirname(entry); isPathWithin(dir, parent); parent = dirname(parent))
@@ -111,7 +113,8 @@ function taskRules(ledger: LedgerReader, task: string, config: RunsCleanup) {
   const select = new Set(config.extra_globs);
   const protect = new Set(config.protect_globs);
   let override: number | undefined;
-  for (const { repo } of ledger.getTaskRepos(task)) {
+  const attachments = Object.keys(config.repos).length ? ledger.getTaskRepos(task) : [];
+  for (const { repo } of attachments) {
     if (!Object.hasOwn(config.repos, repo)) continue;
     const rules = config.repos[repo];
     if (rules.min_dir_mb !== undefined) override = Math.max(override ?? 0, rules.min_dir_mb);
@@ -126,7 +129,13 @@ function taskRules(ledger: LedgerReader, task: string, config: RunsCleanup) {
 }
 
 type Candidate = { path: string; bytes: number; identity: Stats };
-type Tree = { bytes: number; pureTemporary: boolean; hasHardProtection: boolean; hasLink: boolean };
+type Tree = {
+  bytes: number;
+  pureTemporary: boolean;
+  hasHardProtection: boolean;
+  hasLink: boolean;
+  hasBuiltinCandidate: boolean;
+};
 type Scan = {
   taskRoot: string;
   device: number;
@@ -156,7 +165,13 @@ function scanDirectory(
   const local = relative(taskRoot, path);
   if (reports.entries.has(path)) {
     retained.push(path);
-    return { bytes: 0, pureTemporary: false, hasHardProtection: true, hasLink: false };
+    return {
+      bytes: 0,
+      pureTemporary: false,
+      hasHardProtection: true,
+      hasLink: false,
+      hasBuiltinCandidate: false,
+    };
   }
 
   const names = readdirSync(path);
@@ -171,6 +186,7 @@ function scanDirectory(
     pureTemporary: !hasGit && !receipt.test(name),
     hasHardProtection: reports.containers.has(path),
     hasLink: false,
+    hasBuiltinCandidate: false,
   };
   const candidateStart = candidates.length;
   const retainedStart = retained.length;
@@ -203,6 +219,7 @@ function scanDirectory(
         tree.pureTemporary &&= subtree.pureTemporary;
         tree.hasHardProtection ||= subtree.hasHardProtection;
         tree.hasLink ||= subtree.hasLink;
+        tree.hasBuiltinCandidate ||= subtree.hasBuiltinCandidate;
       } else if (stat.isFile()) {
         accessSync(entry, constants.R_OK);
         tree.bytes += stat.size;
@@ -225,17 +242,16 @@ function scanDirectory(
     }
   }
 
+  // Keep the built-in threshold's bottom-up selection even when globs select extra entries.
   const pureCandidate =
-    allowBuiltins &&
-    tree.pureTemporary &&
-    candidates.length === candidateStart &&
-    tree.bytes >= rules.minimumBytes;
+    allowBuiltins && tree.pureTemporary && !tree.hasBuiltinCandidate && tree.bytes >= rules.minimumBytes;
   if (
     !isTaskRoot &&
     !tree.hasHardProtection &&
     failed.length === failureStart &&
     (builtin || (selected && !tree.hasLink) || pureCandidate)
   ) {
+    tree.hasBuiltinCandidate ||= builtin || pureCandidate;
     candidates.length = candidateStart;
     retained.length = retainedStart;
     candidates.push({ path, identity, bytes: tree.bytes });
@@ -290,10 +306,32 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
     const device = ancestors.get(dir)!.dev;
     const reports = trackReports(ledger, dir);
     reports.refresh();
+    // Task IDs are ASCII and case-sensitive in the ledger. The volume may resolve aliases.
+    const aliases = ledger.db.query<{ task_id: string }, [string]>(
+      "SELECT task_id FROM tasks WHERE task_id = ? COLLATE NOCASE",
+    );
+    const hasSharedDirectory = (task: string, identity: Stats) => {
+      const matchingIds = aliases.all(task);
+      if (matchingIds.length < 2) return false;
+      let owners = 0;
+      for (const { task_id } of matchingIds) {
+        const stat = task_id === task ? identity : lstatSync(join(dir, task_id), { throwIfNoEntry: false });
+        if (stat?.isDirectory() && stat.dev === identity.dev && stat.ino === identity.ino) {
+          owners++;
+          if (owners === 2) return true;
+        }
+      }
+      return false;
+    };
     for (const task of readdirSync(dir)) {
       const path = join(dir, task);
       try {
         const identity = lstatSync(path);
+        if (identity.isDirectory() && hasSharedDirectory(task, identity)) {
+          retained.push(path);
+          failed.push(path);
+          continue;
+        }
         if (ledger.getTask(task)?.status !== "CLOSED" || !identity.isDirectory()) {
           retained.push(path);
           continue;
@@ -333,6 +371,11 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
                 reports.refresh();
                 if (reports.protects(item.path))
                   throw new Error("Candidate now protects registered evidence");
+                if (hasSharedDirectory(task, identity)) {
+                  if (!retained.includes(path)) retained.push(path);
+                  throw new Error("Task directory is shared");
+                }
+                if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
                 const onDeleted = (bytes: number) => {
                   deleted_bytes += bytes;
                 };

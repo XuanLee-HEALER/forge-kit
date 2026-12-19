@@ -534,7 +534,7 @@ export function registerQueryCommands(ledger: Command) {
     .option("--runs-only")
     .option(
       "--heavy-runs",
-      "Preview CLOSED task clones, node_modules and temporary data directories (>=256 MiB by default). extensions.runs_cleanup.extra_globs also selects files and entire directories, including unregistered reports. protect_globs, registered reports and top-level memory.md take precedence. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
+      "Preview CLOSED task clones, node_modules and temporary data directories (>=256 MiB by default). Save reports outside clones and dependencies first. Unknown formats and registered reports are retained in ordinary directories. extensions.runs_cleanup.extra_globs also selects files and entire directories, including unregistered reports. protect_globs, registered reports and top-level memory.md take precedence. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
     )
     .option("--apply")
     .action(async (options) => {
