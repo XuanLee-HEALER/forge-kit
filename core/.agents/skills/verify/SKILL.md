@@ -43,4 +43,4 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 每个 prepare 单独使用仓级或全局 `prepare_timeout_ms`，缺省取 `max(300000, timeout_ms)`。离线准备失败时核查日志，缺缓存则预热或去掉 `--offline` 重试。
 
-收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后可用 `forge ledger prune --heavy-runs` 预览所有 CLOSED 任务的候选。核对保留项和删除范围后加 `--apply` 执行。
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。

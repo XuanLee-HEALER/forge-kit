@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -186,6 +187,7 @@ function freeze(f: Fixture, id: string, depth: "targeted" | "full") {
         ? `${doc} for the synthetic change.\n` + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
         : `${doc} for the synthetic change.\n`,
     );
+  if (depth === "full") confirmFixtureSpec(f.s.work, id);
   return f.ledger("freeze", id, "--lock-tests", "contract.txt").spec;
 }
 

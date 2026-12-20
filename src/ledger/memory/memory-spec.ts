@@ -42,7 +42,8 @@ type SpecReason =
   | "not_regular_file"
   | "unreadable";
 
-interface MemorySpec {
+interface MemorySpec
+  extends Pick<TaskSpecState, "ssot_confirmed" | "ssot_confirmed_seq" | "ssot_confirmed_sha256"> {
   state: TaskSpecState["state"];
   freeze_seq: number | null;
   amend_seq: number | null;
@@ -57,6 +58,9 @@ export function memorySpec(root: string, spec: TaskSpecState): MemorySpec {
   const directory = spec.spec_dir ?? join(".workbench", "specs", spec.task_id);
   const result: MemorySpec = {
     state: spec.state,
+    ssot_confirmed: spec.ssot_confirmed,
+    ssot_confirmed_seq: spec.ssot_confirmed_seq,
+    ssot_confirmed_sha256: spec.ssot_confirmed_sha256,
     freeze_seq: spec.freeze_seq,
     amend_seq: spec.amend_seq,
     spec_dir: spec.state === "NONE" ? null : memoryText(directory),

@@ -1,15 +1,63 @@
 import { realpathSync } from "node:fs";
+import { sha256Hex } from "../../shared/hash";
 import { matchesGlob } from "../../shared/path";
 import { loadTaskTechStack } from "../../workbench/instance";
 import { postFreezeTests } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
-import { readSpecAssumptions } from "./spec-assumptions";
+import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
-import { readFreezeDocuments } from "./spec-documents";
+import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
+import { readFreezeDocuments, readInitialSsot } from "./spec-documents";
 import { lockedTestCoverage, readFrozenPayload } from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { EventRecord, LedgerReader, SpecFrozenPayload, TaskSpecState } from "../types";
+import type {
+  EventRecord,
+  LedgerReader,
+  SpecConfirmedEvent,
+  SpecConfirmedPayload,
+  SpecFrozenPayload,
+  TaskSpecState,
+} from "../types";
+
+/** Record the exact SSOT approved by an operator's root-session prompt before first freeze. */
+export function confirmSpecFromPrompt(
+  ledger: LedgerReader,
+  taskId: string,
+  sessionId: string,
+): SpecConfirmedEvent {
+  if (!sessionId.trim()) throw new Error("Spec confirmation requires a root session");
+  return withImmediateTx(ledger.db, () => {
+    const task = ledger.getTask(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    if (
+      task.status !== "OPEN" ||
+      task.verification_depth === "targeted" ||
+      ledger.getSpecState(taskId).freeze_seq !== null
+    ) {
+      throw new Error(`Spec confirmation requires an OPEN, unfrozen full task: ${taskId}`);
+    }
+
+    const { relDir, docPath, bytes } = readInitialSsot(ledger, taskId);
+    if (assumptionsGateEnabled(ledger, taskId)) readSpecAssumptions(bytes, docPath);
+    const identity = {
+      event_type: "SPEC_CONFIRMED",
+      actor: "human",
+      session_id: sessionId,
+    } as const;
+    const event = appendEventInTx(ledger.db, {
+      ...identity,
+      task_id: taskId,
+      payload: {
+        spec_dir: relDir,
+        doc_key: "ssot",
+        doc_path: docPath,
+        doc_sha256: sha256Hex(bytes),
+      } satisfies SpecConfirmedPayload,
+    });
+    return { ...event, ...identity };
+  });
+}
 
 /** Validate and persist a frozen document and test snapshot in one immediate transaction. */
 export function freezeSpec(
@@ -182,6 +230,23 @@ export function freezeSpec(
       assumptionsDocument && assumptionsBytes
         ? readSpecAssumptions(assumptionsBytes, files[assumptionsDocument])
         : null;
+    if (
+      prevSpec.freeze_seq === null &&
+      !lightweight &&
+      task.verification_depth !== "targeted" &&
+      specConfirmGateEnabled(ledger, params.task_id)
+    ) {
+      const confirmation = latestSpecConfirmation(ledger, params.task_id)?.payload;
+      if (
+        confirmation?.spec_dir !== relDir ||
+        confirmation.doc_path !== files.ssot ||
+        confirmation.doc_sha256 !== hashes.ssot
+      ) {
+        throw new Error(
+          `当前 ${files.ssot} 需要操作者确认。请向操作者展示 SSOT 或本次改动，等待其在主会话聊天框单独发送一行「确认规格 ${params.task_id}」或「confirm spec ${params.task_id}」。`,
+        );
+      }
+    }
     const payload: SpecFrozenPayload = {
       ...(specsOnly && { specs_only: true }),
       ...(assumptions && { assumptions }),

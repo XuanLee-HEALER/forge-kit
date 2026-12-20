@@ -1,9 +1,10 @@
 import { basename, isAbsolute } from "node:path";
-import { resolveCdTarget, splitLeadingEnv } from "../../shared/shell-command";
+import { resolveCdTarget, splitLeadingEnv, unwrapShellPrefix } from "../../shared/shell-command";
 import { evidenceShellCalls } from "../../shared/shell-segments";
+import type { ShellToken } from "../../shared/shell-words";
 import { findWorkbenchRoot } from "../../workbench/config";
 import type { Evidence } from "../archive/summary-evidence";
-import { shellExecution } from "../archive/trace-output";
+import { closeShellExecution } from "../archive/trace-output";
 import { string, turnId, type RolloutRecord } from "./rollout-record";
 
 export type CloseCapture = {
@@ -65,22 +66,40 @@ function closeArgument(args: string[]) {
   return operand;
 }
 
+function isCloseInvocation([executable, category, action]: string[]) {
+  return !!executable && basename(executable) === "forge" && category === "ledger" && action === "close";
+}
+
+function invokesClose(words: ShellToken[]) {
+  const { cmdToks } = splitLeadingEnv(words);
+  if (isCloseInvocation(cmdToks)) return true;
+  const { bin, args, ambiguous } = unwrapShellPrefix(cmdToks);
+  return !ambiguous && bin === "forge" && args[0] === "ledger" && args[1] === "close";
+}
+
 /** Find a unique literal close invocation in a supported shell sequence and verify its workbench. */
-function closesTask(command: string, directory: string | null, close: CurrentClose) {
-  const statements = evidenceShellCalls(command, true);
+function closesTask(
+  { cmd, literalUntil = Infinity }: NonNullable<ReturnType<typeof closeShellExecution>>,
+  directory: string | null,
+  close: CurrentClose,
+) {
+  const statements = evidenceShellCalls(cmd, true);
   if (!statements) return false;
   let cwd = directory && isAbsolute(directory) ? directory : null;
   let matched = false;
-  for (const { words, redirected } of statements) {
-    const {
-      envToks,
-      cmdToks: [executable, ...args],
-    } = splitLeadingEnv(words);
+  for (const statement of statements) {
+    const { words, redirected, dynamicRedirect, piped, pipedOutput, nested, nestedCalls, end } = statement;
+    const { envToks, cmdToks } = splitLeadingEnv(words);
+    const [executable, ...args] = cmdToks;
     const name = executable && basename(executable);
-    if (name === "forge" && args[0] === "ledger" && args[1] === "close") {
+    if (nestedCalls.some(invokesClose)) return false;
+    if (isCloseInvocation(cmdToks)) {
       if (
         matched ||
         redirected ||
+        piped ||
+        nested ||
+        end > literalUntil ||
         !cwd ||
         envToks.some((value) => !value.startsWith("PATH=")) ||
         words.some((word) => !word.isEnvAssign && word.hasExpansion) ||
@@ -95,6 +114,13 @@ function closesTask(command: string, directory: string | null, close: CurrentClo
       matched = true;
       continue;
     }
+    // Later commands cannot change the already attributed invocation. Still
+    // inspect them above for a second literal close.
+    if (matched) {
+      if (invokesClose(words)) return false;
+      continue;
+    }
+    if (piped || pipedOutput || dynamicRedirect || nested) return false;
     if (!name || name === "export") {
       if ((name ? args : envToks).some((value) => !value.startsWith("PATH="))) return false;
       continue;
@@ -102,6 +128,18 @@ function closesTask(command: string, directory: string | null, close: CurrentClo
     if (
       words.some((word) => word.hasExpansion) ||
       [
+        "pushd",
+        "popd",
+        "shopt",
+        "hash",
+        "enable",
+        "trap",
+        "read",
+        "declare",
+        "typeset",
+        "local",
+        "unset",
+        "readonly",
         "alias",
         "unalias",
         "eval",
@@ -165,7 +203,9 @@ export function observedCloseInterval(
       if (id) calls.add(id);
       if (index <= open.index) continue;
       latest = undefined;
-      const shell = shellExecution({
+      if (!id || outputs.has(id)) return;
+      pending.add(id);
+      const shell = closeShellExecution({
         name: string(payload.name) ?? "",
         namespace: string(payload.namespace),
         parameters: payload.arguments ?? payload.input,
@@ -173,17 +213,13 @@ export function observedCloseInterval(
       const invoked = ts ? Date.parse(ts) : NaN;
       const callTurn = turnId(payload);
       if (
-        id &&
         shell &&
         (!callTurn || callTurn === open.id) &&
         invoked >= Math.max(start, close.lifecycleStart) &&
         invoked <= closed &&
-        closesTask(shell.cmd, shell.workdir ?? cwd, close)
-      ) {
-        if (outputs.has(id)) return;
-        pending.add(id);
+        closesTask(shell, shell.workdir ?? cwd, close)
+      )
         latest = id;
-      }
     } else if (
       kind === "message" ||
       (type === "event_msg" &&

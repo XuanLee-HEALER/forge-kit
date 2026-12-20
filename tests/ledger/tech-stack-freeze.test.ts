@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -120,6 +121,7 @@ function createFixture(s: ReturnType<typeof sandbox>) {
     const body = "# Scope\n\nKeep the existing public contract.\n";
     if (mode === "full") {
       write("ssot.md", "# Requirements\n\nPreserve the public contract.\n");
+      confirmFixtureSpec(s.work, id, s.env.FORGE_SESSION_ID);
       write("test-spec.md", "# Tests\n\nVerify the public contract.\n");
     }
     const spec = (extra = "") => write(document, body + (extra ? `\n${extra}` : ""));
@@ -232,7 +234,7 @@ test(
 test(
   "F2 freezes only declarations in the chosen document and its stack check section",
   () => {
-    withInstance(({ configure, open }) => {
+    withInstance(({ s, configure, open }) => {
       configure({ web: [date, tags, search, tooltip] });
       const full = open("full-grammar");
       const light = open("light-grammar", "targeted");
@@ -243,6 +245,7 @@ test(
       ];
       const rows = [...list, "- web/tooltip — N/A: No hint is added."].join("\n");
       full.write("ssot.md", `# Requirements\n\n${section(rows)}`);
+      confirmFixtureSpec(s.work, full.id, s.env.FORGE_SESSION_ID);
       missingRule(full, date, tags, search, tooltip);
       full.spec(`${section("Use the project rules below.")}\n## Other considerations\n\n${rows}`);
       missingRule(full, date, tags, search, tooltip);

@@ -7,9 +7,10 @@ import {
 } from "../ledger/review/risk-waivers";
 import { approveRunbookFromUserPrompt, revokeRunbook } from "../ledger/delivery/runbook";
 import { humanFastTrack } from "../ledger/delivery/fast-track";
+import { confirmSpecFromPrompt } from "../ledger/spec/spec";
 import { Ledger } from "../ledger/store";
 import { existsSync } from "node:fs";
-import { ledgerDbPath, type RunbookActions } from "../ledger/types";
+import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "../ledger/types";
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];
@@ -67,6 +68,31 @@ function pendingApprovalHint(ledger: Ledger, id: string) {
   }
 }
 
+/** Explain the single-line format for eligible tasks mentioned in a mixed prompt. */
+function specConfirmationHints(workbenchRoot: string, prompt: string): string[] {
+  const mentions = prompt.matchAll(
+    /(?<![a-z0-9_])(?:确认规格|批准规格|confirm spec|approve spec)\s+([a-z0-9._-]{3,80})(?![a-z0-9._-])/gi,
+  );
+  const ids = new Set(Array.from(mentions, (mention) => mention[1]));
+  if (!ids.size || !existsSync(ledgerDbPath(workbenchRoot))) return [];
+
+  const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500, readonly: true });
+  try {
+    return [...ids].flatMap((id) => {
+      const task = ledger.getTask(id);
+      if (
+        task?.status !== "OPEN" ||
+        task.verification_depth === "targeted" ||
+        ledger.getSpecState(id).freeze_seq !== null
+      )
+        return [];
+      return [`规格确认未生效。编辑完成后，请在主会话聊天框单独发送一行纯文本「确认规格 ${id}」。`];
+    });
+  } finally {
+    ledger.closeDb();
+  }
+}
+
 /** Only whole, single-line human directives in a root session can change approval state. */
 export function handleUserPromptRunbookDirectives(
   workbenchRoot: string,
@@ -81,6 +107,23 @@ export function handleUserPromptRunbookDirectives(
 
   const singleLine = !/[\r\n\u2028\u2029]/.test(rawPrompt);
   const approvalSingleLine = singleLine && !/[\v\f\u0085]/.test(rawPrompt);
+  const spec =
+    approvalSingleLine &&
+    /^(?:确认规格|批准规格|confirm spec|approve spec)[ \t]+([a-z0-9._-]{3,80})$/i.exec(prompt);
+  if (spec) {
+    const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
+    const id = spec[1];
+    try {
+      const receipt = confirmSpecFromPrompt(ledger, id, sessionId);
+      const { doc_sha256 } = JSON.parse(receipt.payload_json) as SpecConfirmedPayload;
+      return `已确认规格 ${id}（SSOT ${doc_sha256.slice(0, 8)}）。可派生 tech-spec.md 与 test-spec.md，独立评审后冻结。`;
+    } catch (error) {
+      return `规格确认 ${id} 未生效：${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      ledger.closeDb();
+    }
+  }
+
   const approval = singleLine && /^(?:批准|approve)[ \t]+(.+)$/i.exec(prompt);
   const requested = approval ? approval[1].split(/[ \t]*[,，][ \t]*|[ \t]+/) : [];
   if (
@@ -138,7 +181,8 @@ export function handleUserPromptRunbookDirectives(
   const candidates = new Set(
     prompt.match(/(?<![\w-])(?:[br]w-\d{4}-[a-f0-9]{4}|ft-\d+-[a-f0-9]+)(?![\w-])/g),
   );
-  if (!ids && !candidates.size) return undefined;
+  const specHints = specConfirmationHints(workbenchRoot, prompt);
+  if (!ids && !candidates.size) return specHints.length ? specHints.join("\n") : undefined;
   const approve = requested.length > 0 && requested.every((id) => /^rb-[a-z0-9-]{1,32}$/i.test(id));
   const revoke =
     singleLine &&
@@ -152,7 +196,7 @@ export function handleUserPromptRunbookDirectives(
   const readonly = !approve && !revoke;
   if (readonly && !existsSync(ledgerDbPath(workbenchRoot))) return undefined;
   const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500, readonly });
-  const notes: string[] = [];
+  const notes = specHints;
   try {
     for (const id of candidates) {
       const hint = pendingApprovalHint(ledger, id);

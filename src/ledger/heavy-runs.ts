@@ -334,7 +334,19 @@ function recheckContents(path: string, scan: Scan) {
 }
 
 /** Preview or delete disposable CLOSED-task entries using the scan's original identities. */
-export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
+export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: string[]) {
+  const selected = taskIds?.length ? new Set(taskIds) : undefined;
+  if (selected) {
+    const invalid: string[] = [];
+    for (const taskId of selected) {
+      const task = ledger.getTask(taskId);
+      if (task?.status !== "CLOSED")
+        invalid.push(`${JSON.stringify(taskId)} (${task?.status ?? "unknown task"})`);
+    }
+    if (invalid.length)
+      throw new Error(`--task requires CLOSED tasks. Invalid task IDs: ${invalid.join(", ")}`);
+  }
+
   const configuredRuns = runsDirectory(ledger.workbenchRoot);
   const config = loadRunsCleanup(ledger.workbenchRoot);
   const root = canonicalizeMaybePath(ledger.workbenchRoot);
@@ -367,7 +379,9 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean) {
       }
       return false;
     };
+    // Match exact entry names before touching any task directory. The volume may ignore case.
     for (const task of readdirSync(dir)) {
+      if (selected && !selected.has(task)) continue;
       const path = join(dir, task);
       try {
         const identity = lstatSync(path);

@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { isolateHome } from "../helpers/hermetic";
 import { nativeReview } from "../helpers/native-review";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -55,6 +56,8 @@ function freezeFixture(ledger: Ledger, task_id: string) {
         ? "Exercise the ledger workflow." + "\n\n## Assumptions & Missing Inputs\n- NONE\n"
         : "Exercise the ledger workflow.",
     );
+  if (ledger.getTask(task_id)?.verification_depth === "full")
+    confirmSpecFromPrompt(ledger, task_id, "fixture");
   ledger.freezeSpec({ task_id });
 }
 
@@ -951,6 +954,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       writeFileSync(join(specDir, "tech-spec.md"), "# Tech Spec\nTransactional debit\n");
       writeFileSync(join(specDir, "test-spec.md"), "# Test Spec\nHurl case for INV-1\n");
 
+      confirmSpecFromPrompt(ledger, "20261123-cycle", "fixture");
       const frozen = ledger.freezeSpec({
         task_id: "20261123-cycle",
         locked_test_globs: ["*.hurl"],
@@ -1113,7 +1117,10 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     try {
       const { writeFileSync, symlinkSync, unlinkSync } = require("node:fs") as typeof import("node:fs");
       const specDir = join(dir, "docs", "custom specs");
-      Bun.spawnSync(["mkdir", "-p", specDir]);
+      mkdirSync(specDir, { recursive: true });
+      const defaultSpecParent = join(dir, ".workbench/specs");
+      mkdirSync(defaultSpecParent, { recursive: true });
+      symlinkSync(specDir, join(defaultSpecParent, "20261123-hard"));
       writeFileSync(join(dir, "AGENTS.md"), "# Workbench Agents\n");
 
       ledger.openTask({
@@ -1169,6 +1176,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         join(specDir, "ssot.md"),
         "# SSOT\nINV-1: server decides\n\n## Assumptions & Missing Inputs\n- NONE\n",
       );
+      confirmSpecFromPrompt(ledger, "20261123-hard", "fixture");
       const f1 = ledger.freezeSpec({ task_id: "20261123-hard", spec_dir: specDir });
       expect(f1.spec.evidence_floor_seq.lint).toBe(f1.event.seq);
       expect(f1.spec.evidence_floor_seq.test).toBe(f1.event.seq);

@@ -14,14 +14,16 @@ function* leaves(
   stmts: Stmt[],
   piped = false,
   check?: (stmt: Stmt) => void,
-): Generator<{ stmt: Stmt; piped: boolean }> {
+  pipedOutput = false,
+): Generator<{ stmt: Stmt; piped: boolean; pipedOutput: boolean }> {
   for (const stmt of stmts) {
     check?.(stmt);
     const cmd = stmt.cmd;
     if (cmd?.type === "BinaryCmd" && cmd.x && cmd.y) {
-      yield* leaves([cmd.x], piped, check);
-      yield* leaves([cmd.y], cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll, check);
-    } else yield { stmt, piped };
+      const pipe = cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll;
+      yield* leaves([cmd.x], piped, check, pipe || pipedOutput);
+      yield* leaves([cmd.y], pipe, check, pipedOutput);
+    } else yield { stmt, piped, pipedOutput };
     piped = false;
   }
 }
@@ -109,13 +111,20 @@ export const isFileOutput = (op: number) => !inputOps.has(op);
 export function evidenceShellCalls(
   cmd: string,
   allowStatementSequence = false,
-): { raw: string; words: ShellWord[]; redirected: boolean }[] | null {
+):
+  | {
+      raw: string;
+      words: ShellWord[];
+      redirected: boolean;
+      dynamicRedirect: boolean;
+      nested: boolean;
+      nestedCalls: ShellWord[][];
+      piped: boolean;
+      pipedOutput: boolean;
+      end: number;
+    }[]
+  | null {
   return projectShell(cmd, null, (source) => {
-    if (allowStatementSequence)
-      walk(source.ast, (node) => {
-        if (node.type === "CmdSubst" || node.type === "ProcSubst")
-          throw new Error("Unsupported nested evidence command");
-      });
     const header =
       /^[ \t]*set[ \t]+(?:-e|-eu|-euo[ \t]+pipefail|-o[ \t]+errexit)[ \t]*(?:\r?\n|&&|;)[ \t]*/.exec(
         cmd,
@@ -134,7 +143,7 @@ export function evidenceShellCalls(
       const node = stmt.cmd;
       if (
         node?.type === "BinaryCmd" &&
-        (node.op !== Bin.AndStmt ||
+        ((node.op !== Bin.AndStmt && !(allowStatementSequence && node.op === Bin.Pipe)) ||
           !node.x ||
           !node.y ||
           stmt.redirs.length ||
@@ -147,20 +156,35 @@ export function evidenceShellCalls(
     let head = false;
     const groups = source.ast.stmts
       .map((root) =>
-        Array.from(leaves([root], false, check)).flatMap(({ stmt }) => {
+        Array.from(leaves([root], false, check)).flatMap(({ stmt, piped, pipedOutput }) => {
           if (stmt.cmd?.type !== "CallExpr") throw new Error("Unsupported evidence command");
           if (source.offset(stmt.end) <= start) {
             if (head || stmt.redirs.length) throw new Error("Invalid set preamble");
             head = true;
             return [];
           }
-          if (stmt.redirs.some((redir) => redir.word && shellWord(redir.word, source).hasExpansion))
-            throw new Error("Indeterminate evidence command");
+          const dynamicRedirect = stmt.redirs.some(
+            (redir) => redir.word && shellWord(redir.word, source).hasExpansion,
+          );
+          if (dynamicRedirect && !allowStatementSequence) throw new Error("Indeterminate evidence command");
+          let nested = false;
+          const nestedCalls: ShellWord[][] = [];
+          if (allowStatementSequence)
+            walk(stmt, (node) => {
+              if (node.type === "CmdSubst" || node.type === "ProcSubst") nested = true;
+              if (node.type === "CallExpr" && node !== stmt.cmd) nestedCalls.push(callWords(node, source));
+            });
           return [
             {
               raw: statementSource(stmt, source),
               words: callWords(stmt.cmd, source),
               redirected: !!stmt.redirs.length,
+              dynamicRedirect,
+              nested,
+              nestedCalls,
+              piped,
+              pipedOutput,
+              end: source.offset(stmt.end),
             },
           ];
         }),

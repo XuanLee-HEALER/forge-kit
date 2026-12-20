@@ -6,6 +6,7 @@ import {
   type GateState,
   decodeGateSnapshot,
 } from "../../ledger/readiness/gate-snapshot";
+import { latestSpecConfirmation } from "../../ledger/spec/spec-confirmation";
 import type { ReadLedger } from "./ledger-reader";
 import type { EventRecord, TaskRecord } from "../../ledger/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
@@ -202,8 +203,16 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
       }
     }
   }
+  const receipt = close && latestSpecConfirmation(ledger, close.task_id, close.seq);
   return {
-    spec: { locked_test_files, amend_reason, stale_stages: [...staleStages] },
+    spec: {
+      ssot_confirmed: !!receipt,
+      ssot_confirmed_seq: receipt?.seq ?? null,
+      ssot_confirmed_sha256: receipt?.payload.doc_sha256 ?? null,
+      locked_test_files,
+      amend_reason,
+      stale_stages: [...staleStages],
+    },
     assumptions: payload?.assumptions ?? null,
     tech_stack: payload?.tech_stack_checks ?? null,
   };

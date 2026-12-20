@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,6 +43,7 @@ test("full freeze checks the SSOT even when the technical spec has a valid decla
   put(task, "test-spec.md", "Check the supported paths.");
   expect(assertRejected(task)).toContain("ssot.md");
   put(task, "ssot.md", chinese + "\n- conFirmed：Ship locally\n- CONFIRMED — Retain receipts");
+  confirmSpecFromPrompt(f.ledger, task, "fixture");
   const summary = JSON.stringify(assertFrozen(task));
   for (const value of ["CONFIRMED", "Ship locally", "Retain receipts"]) expect(summary).toContain(value);
 });

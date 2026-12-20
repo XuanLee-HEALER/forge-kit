@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -243,6 +244,7 @@ function absorbFixture(s: Sandbox) {
         "Prove current review coverage and verification witness at HEAD.\n",
       );
     }
+    if (full) confirmFixtureSpec(s.work, id, session);
     return ledger(session, "freeze", id, "--lock-tests", "check.ts");
   }
   function review(

@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -60,6 +61,7 @@ function setup(s: Sandbox, testGlob = lockTest, baselineTest = lockTest) {
       file === "ssot.md" ? "before\n" + "\n\n## Assumptions & Missing Inputs\n- NONE\n" : "before\n",
     );
   }
+  confirmFixtureSpec(s.work, task);
   ledger("freeze", task, "--lock-tests", testGlob);
   return { release, ledger };
 }

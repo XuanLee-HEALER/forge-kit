@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test as register } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -132,6 +133,7 @@ function preparePullRequest(
     "--summary",
     "fixture operator confirms the scope and test cases",
   );
+  if (track === "full") confirmFixtureSpec(s.work, "ship-task", "operator");
   ledger("freeze", "ship-task", "--lock-tests", "example.test.ts");
   if (defect) {
     ledger("amend", "ship-task", "--scope", "invariant", "--reason", "confirmed exact case requirement");

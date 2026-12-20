@@ -2,6 +2,7 @@ import { relative, resolve } from "node:path";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { LockedTestCoverage } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
+import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
 import type {
@@ -243,8 +244,15 @@ export function getSpecState(
     pendingStaleStages,
     floors,
   } = readSpecEvents(ledger, task_id);
+  const confirmation = latestSpecConfirmation(ledger, task_id);
+  const confirmationState = {
+    ssot_confirmed: confirmation !== null,
+    ssot_confirmed_seq: confirmation?.seq ?? null,
+    ssot_confirmed_sha256: confirmation?.payload.doc_sha256 ?? null,
+  };
   if (freezeSeq === null) {
     return {
+      ...confirmationState,
       task_id,
       state: "NONE",
       freeze_seq: null,
@@ -292,6 +300,7 @@ export function getSpecState(
   return {
     task_id,
     state: isAmended ? "AMENDED" : "FROZEN",
+    ...confirmationState,
     freeze_seq: freezeSeq,
     amend_seq: amendSeq,
     spec_dir: specDir,

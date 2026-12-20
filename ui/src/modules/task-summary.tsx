@@ -248,6 +248,14 @@ function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProp
         <span>
           冻结轮次 <code>{spec.freeze_seq ?? "—"}</code>
         </span>
+        {spec.ssot_confirmed && spec.ssot_confirmed_sha256 && (
+          <span>
+            SSOT 确认记录{" "}
+            <code title={spec.ssot_confirmed_sha256}>
+              #{spec.ssot_confirmed_seq} · {spec.ssot_confirmed_sha256.slice(0, 8)}
+            </code>
+          </span>
+        )}
         {(!closure || spec.freeze_seq !== null) && (
           <span>
             锁定测试 <code>{lockedTests.length}</code>

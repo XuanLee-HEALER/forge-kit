@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger/ledger";
@@ -65,6 +66,7 @@ test("Guard follows a frozen test lock when its branch moves to a registered lin
         base_sha: head,
         head_sha: head,
       });
+      confirmSpecFromPrompt(ledger, "cleanup", "fixture");
       ledger.freezeSpec({ task_id: "cleanup", locked_test_globs: [contract] });
     } finally {
       ledger.closeDb();

@@ -329,3 +329,35 @@ test(
     }),
   30_000,
 );
+
+test(
+  "a pending exec helper with a literal close and trailing interpolation completes the root turn",
+  () =>
+    withInstalled((f) => {
+      const id = "wrapped-close";
+      const main = reviewSession(id);
+      task(f, id, main, 2);
+      f.s.env.CODEX_THREAD_ID = main;
+      const records = openTurn(6, "closing");
+      Object.assign(records[1].payload, { cwd: f.s.work });
+      f.put(main, [
+        ...records,
+        {
+          ...row(9, "response_item", {
+            type: "custom_tool_call",
+            name: "exec",
+            call_id: "current",
+            input:
+              'await eval(load(""))(`forge ledger close wrapped-close --summary \'done\' | head -c 490; git -C app switch main; ls ${load("d")}/x`, 520)',
+          }),
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      f.json("close", id);
+      const summary = f.summary(id);
+      expect(summary.archive_status, summary.warnings.join("\n")).toBe("complete");
+      expect(summary.sessions).toMatchObject([{ session_id: main, turns: 1 }]);
+      expect(summary.warnings.join("\n")).not.toMatch(incomplete);
+    }),
+  30000,
+);

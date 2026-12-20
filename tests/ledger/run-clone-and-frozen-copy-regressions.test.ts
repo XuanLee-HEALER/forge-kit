@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
 import { existsSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
@@ -99,6 +100,7 @@ test("Guard denies copy commands that can overwrite a frozen test descendant", (
         "Fixture\n\n## Assumptions & Missing Inputs\n- NONE\n",
       );
     }
+    confirmFixtureSpec(s.work, task);
     ledger("freeze", task, "--lock-tests", "tests/*.test.ts");
     expect(JSON.parse(ledger("spec-status", task)).locked_test_files[`./${frozen}`]).toBeDefined();
 

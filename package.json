@@ -1,6 +1,6 @@
 {
   "name": "forge-kit",
-  "version": "0.12.9",
+  "version": "0.12.10",
   "private": true,
   "type": "module",
   "files": [
@@ -18,7 +18,8 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "bun --bun run tsc --noEmit && bun --bun run tsc --project ui/tsconfig.json && biome check . && bun scripts/check-structure.ts",
+    "typecheck": "bun --bun run tsc --noEmit && bun --bun run tsc --project ui/tsconfig.json",
+    "check": "bun run typecheck && biome check . && bun scripts/check-structure.ts",
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",

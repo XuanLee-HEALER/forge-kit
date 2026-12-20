@@ -327,6 +327,56 @@ export function shellExecution(call: OutputCall): { cmd: string; workdir?: strin
     return { cmd, workdir: string(args.workdir) ?? undefined };
 }
 
+const helperCall = new RegExp(
+  String.raw`^await\s+(?:eval\s*\(\s*load\s*\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)\s*\)|([a-zA-Z_$][\w$]*))\s*\(\s*(` +
+    jsLiteral.source +
+    String.raw`)\s*(?:,\s*\d+\s*)?\)\s*;?$`,
+);
+const templateSubstitution = /\$\{(?:[^{}"'`\\]|"[^"\\]*"|'[^'\\]*')+\}/gy;
+const nonShellHelpers = new Set(["eval", "load", "store", "text", "notify", "image", "audio", "exit"]);
+
+/** Close attribution can use stored shell helpers in addition to direct tool calls.
+ * Keep this path separate from trace projection, which must treat the script as opaque.
+ */
+export function closeShellExecution(
+  call: OutputCall,
+): { cmd: string; workdir?: string; literalUntil?: number } | undefined {
+  const direct = shellExecution(call);
+  if (direct || !isExecWrapper(call)) return direct;
+  const script = wrapperScript(call)
+    ?.trim()
+    .replace(/^\/\/ @exec: [^\r\n]*\r?\n\s*/, "");
+  const match = script && helperCall.exec(script);
+  if (!match) return;
+  const [, name, literal] = match;
+  if (nonShellHelpers.has(name)) return;
+  if (literal.startsWith('"')) {
+    try {
+      return { cmd: JSON.parse(literal) };
+    } catch {
+      return;
+    }
+  }
+  if (literal.includes("\\")) return;
+  const body = literal.slice(1, -1);
+  if (!literal.startsWith("`")) return { cmd: body };
+  const literalUntil = body.indexOf("${");
+  if (literalUntil === -1) return { cmd: body };
+  let cmd = "";
+  let start = 0;
+  let next = literalUntil;
+  // Mask interpolation for shell parsing and retain the literal boundary. A
+  // shell quote cannot make JS interpolation literal.
+  while (next !== -1) {
+    templateSubstitution.lastIndex = next;
+    if (!templateSubstitution.exec(body)) return;
+    cmd += body.slice(start, next) + "FORGE_TEMPLATE_VALUE";
+    start = templateSubstitution.lastIndex;
+    next = body.indexOf("${", start);
+  }
+  return { cmd: cmd + body.slice(start), literalUntil };
+}
+
 const checkScript = /^(?:build|check|compile|lint|test|tsc|type-?check|verify)(?::[\w:-]+)?$/;
 const packageRunners = new Set(["bun", "npm", "pnpm", "yarn"]);
 const checkPrograms = new Set(["eslint", "hurl", "mypy", "pytest", "tsc", "vitest"]);

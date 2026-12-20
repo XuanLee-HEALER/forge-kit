@@ -14,6 +14,7 @@ const memoryChanges = new Set([
   ...parentChanges,
   "ENDPOINT_UPDATED",
   "TASK_RETARGETED",
+  "SPEC_CONFIRMED",
   "SPEC_FROZEN",
   "SPEC_AMENDED",
   "DECISION_RECORDED",

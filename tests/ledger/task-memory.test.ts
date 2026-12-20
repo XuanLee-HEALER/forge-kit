@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
@@ -182,6 +183,7 @@ test(
       const draft = "# Original declaration\n\n- INV-07 Keep the recorded version.\n\nBODY-SENTINEL-ORIGINAL";
       f.open(parentSession, id, "local", "--depth", "full");
       const defaultFile = fullSpec(f, defaultDir, draft);
+      confirmFixtureSpec(f.s.work, id, parentSession);
       f.ledger(parentSession, "decide", id, "--key", "review", "--summary", "Keep the verified range");
       expect(m.query(id).spec).toMatchObject({ title: null, reason: expect.any(String) });
       f.ledger(parentSession, "freeze", id);
@@ -293,6 +295,7 @@ test(
       const big = "oversized-spec";
       f.open(parentSession, big, "local", "--depth", "full");
       fullSpec(f, `.workbench/specs/${big}`, "# Oversized declaration\n\n" + "Long body ".repeat(110_000));
+      confirmFixtureSpec(f.s.work, big, parentSession);
       f.ledger(parentSession, "freeze", big);
       expect(m.currentCache(big).spec).toMatchObject({
         state: "FROZEN",
@@ -396,6 +399,7 @@ test(
         `.workbench/specs/${id}`,
         `# 规格 ${fixtureSecret}\n\n- INV-03 ${"规".repeat(1340)} ${fixtureSecret}\n\nBODY-SENTINEL`,
       );
+      confirmFixtureSpec(f.s.work, id, parentSession);
       f.ledger(parentSession, "freeze", id);
 
       const file = join(f.s.work, m.memoryPath(id));
@@ -680,6 +684,7 @@ test(
         `.workbench/specs/${full}`,
         "# Full verification requirement\n\n- INV-01 Verification covers configured stages.",
       );
+      confirmFixtureSpec(f.s.work, full, parentSession);
       f.ledger(parentSession, "freeze", full);
       const targeted = f.invoke(
         candidateCli,

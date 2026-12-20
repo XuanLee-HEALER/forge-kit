@@ -134,6 +134,9 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
         [spec.state, spec.freeze_seq !== null ? "freeze #" + spec.freeze_seq : null, spec.reason, spec.title]
           .filter(Boolean)
           .join(" · "),
+        ...(spec.ssot_confirmed
+          ? [`SSOT confirmed #${spec.ssot_confirmed_seq} · ${spec.ssot_confirmed_sha256}`]
+          : []),
         ...spec.invariants,
       ],
     },

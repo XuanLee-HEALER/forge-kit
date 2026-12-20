@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -103,6 +104,7 @@ test("G02 Guard preserves distinct ledger, specification and test locks during s
         base_sha: head,
         head_sha: head,
       });
+      confirmSpecFromPrompt(ledger, "cleanup", "fixture");
       ledger.freezeSpec({ task_id: "cleanup", locked_test_globs: ["tests/contract.txt"] });
     } finally {
       ledger.closeDb();

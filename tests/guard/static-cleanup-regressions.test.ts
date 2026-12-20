@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -85,6 +86,7 @@ test("Guard permits an unrelated copy into a locked test's directory and still d
         base_sha: head,
         head_sha: head,
       });
+      confirmSpecFromPrompt(ledger, "cleanup", "fixture");
       ledger.freezeSpec({ task_id: "cleanup", locked_test_globs: ["tests/contract.txt"] });
     } finally {
       ledger.closeDb();

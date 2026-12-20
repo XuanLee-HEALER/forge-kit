@@ -211,6 +211,7 @@ export function openTask(
         title: params.title,
         endpoint: params.endpoint,
         assumptions_gate: true,
+        spec_confirm_gate: true,
         ...(params.workflow_version !== "0.4" && { workflow_version: "0.5", specs_only: true }),
         verification_depth: params.depth,
         base_sha: base,

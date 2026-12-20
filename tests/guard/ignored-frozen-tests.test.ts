@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
 import { chmodSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -82,6 +83,7 @@ test("L1–L3 installed freeze and Guard honor Git ignores and original test cov
     }
     const status = () => ledger("spec-status", id);
     const events = () => ledger("status", "--task", id, "--json").events;
+    confirmFixtureSpec(s.work, id);
     const freeze = () => run("freeze", id, "--lock-tests", "tests/**/*.test.ts", "--lock-tests", literal);
     const ready = () => JSON.parse(run("readiness", id, "--json").out);
     const guard = (command: string) => {

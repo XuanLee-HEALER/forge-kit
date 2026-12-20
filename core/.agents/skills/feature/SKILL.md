@@ -13,12 +13,20 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 新决策或评审打回使长时间验收或压测作废时，先中止旧轮，或先推进新规格与实现。不要用超长 `wait_agent` 阻塞主控。确需长等时分段等待并回报进度，作废结果不得作为新候选的验收证据。
 
+完整模式写完 `ssot.md` 并清零 `OPEN:` 后暂停，展示承诺摘要与文件路径，请操作者在主会话聊天框单独发送一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动完整流程或填写 `CONFIRMED:` 均不代表确认。新任务在账本记录 `SPEC_CONFIRMED` 前禁止派发技术规格和测试规格作者。首次冻结前改动 SSOT 须重新展示并确认。
+
+禁止用 `request_user_input` 或 `request_user_input_async` 收集 `确认规格`、`批准`、`快轨批准` 等 Forge 纯文本指令。其他裁决优先用上述结构化工具，或单独简短提问并立即结束本轮。禁止把待决问题埋在进度长文里，或用 `send_message_to_user_async` 提问后继续执行。
+
+冻结后的实施与修复阶段，主控只编排账本与规格、派发独立评审和验证、简报进展。业务及生产代码、数据库迁移、契约测试一律交给 `implementer` 修改，主控禁止直接改动。
+
+`forge ledger amend` 不另设人工审批门槛。每次 `--reason` 须如实写明操作者对本次具体变更的明确批准，或说明属于无人值守的测试夹具或接线修复，并保留原业务断言和阈值。禁止虚构或沿用旧批准。交付报告逐项列出所有修订及理由。
+
 1. **定档和确认。** 默认完整模式。只有改动局部单纯、未触及核心不变量或关键契约、主干已有覆盖三者均满足才用轻量模式。用 grill 收敛需求。
 2. **冻结。** 完整模式先由操作者确认 SSOT 并授权开工。用命名角色 `implementer` 将同一 SSOT 分别交给两个无共享历史的作者，一位产出技术规格，另一位产出测试规格，互不读取对方产物。独立命名角色 `reviewer` 按正确性、性能、兼容性和简单性评技术规格，另按下文双向核对测试规格。首次派发每位 `implementer` 和 `reviewer` 时均显式使用 `fork_turns="none"`。修正阻断项并复核。两份派生规格独立评审通过、SSOT 承诺及风险边界一致时，自动冻结三份文件并进入双轨实施。发现新分歧时先由操作者裁决。轻量模式以用户确认的 `scope.md` 冻结。变更其中的交付范围须经用户确认，以 `requirement` 或 `invariant` 范围 amend。仅修订测试或技术方案时保留已冻结的范围承诺。使用 `forge ledger freeze <task-id>`。
    用 `forge instance show tech_stack <repo> --json` 查每个挂载仓。已配置规则时，在完整模式的 `tech-spec.md` 或轻量模式的 `scope.md` 写入 `## Tech Stack Check`，按 `<repo>/<id>` 逐条标注 `USE`、`N/A` 或 `DEVIATE` 并说明理由。
    优先采用 `prefer`。确实无法满足需求时，先向操作者说明原因及替代方案，获同意后用 `forge ledger decide <task-id> --key stack:<repo>:<id> --summary "..."` 落账，再冻结。
    实现中途需要偏离时，同样先取得同意并执行 `decide`，再执行 `amend --scope tech_spec`、更新选型核对并重冻。轻量模式只改 `scope.md` 的核对章节，保留章节外原文。
-   完整模式在 `ssot.md`、轻量模式在 `scope.md` 写唯一的二级章节 `## Assumptions & Missing Inputs` 或 `## 假设与缺失输入`。无未确认假设可写 `- NONE`；已确认边界逐条写 `- CONFIRMED: ...`；缺失输入写 `- OPEN: ...`。存在 OPEN 时先向操作者取证，将结论写入正式正文或转为 CONFIRMED，清零后冻结。
+   完整模式在 `ssot.md`、轻量模式在 `scope.md` 写唯一的二级章节 `## Assumptions & Missing Inputs` 或 `## 假设与缺失输入`。无未确认假设可写 `- NONE`；已确认边界逐条写 `- CONFIRMED: ...`；缺失输入写 `- OPEN: ...`。存在 OPEN 时先向操作者取证，将结论写入正式正文或转为 CONFIRMED，清零后请操作者确认规格，再按所选模式完成冻结。
 
 3. **双轨实施。** 规格冻结后用命名角色 `implementer` 同时派发两个独立上下文，分别负责实现和用例，并约定文件归属。首次派发每位 `implementer` 时均显式使用 `fork_turns="none"`。完整模式给实现作者 SSOT 与技术规格，给测试作者同一 SSOT 与测试规格。轻量模式给两位作者同一份 scope。两位作者各自依据冻结输入开工，均可在另一方尚未产出文件时推进。选 B 隔离特例时，核对规格和 `forge ledger decide` 均已记录适用范围、下线条件与重议触发。实现限定于外围模块及单一接线，核心实体、表、签名零侵入，避免特殊开关和单例抽象，允许少量边缘重复。确认移除模块与接线后核心测试可原样通过。再次叠加同类特例或达到下线条件时请操作者重议。夹具需能清理，契约用例落盘后用 freeze 的 `--lock-tests` 绑定路径。改动冻结承诺须经操作者裁决后 amend 并重验受影响下游。
    每个 `implementer` 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话，禁止用 `followup_task` 长期续用同一会话。
@@ -40,4 +48,4 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 新增回归文件可在完整测试锁快照之外继续编辑，提交后用完整的 `freeze --lock-tests` 列表纳锁。已锁文件须先获准修订。
 
-收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后可用 `forge ledger prune --heavy-runs` 预览所有 CLOSED 任务的候选。核对保留项和删除范围后加 `--apply` 执行。
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。

@@ -1,7 +1,10 @@
 export const assumptionsHelp = `For tasks opened with v0.8.0 or later, ssot.md (full) or scope.md (targeted)
 must contain one ## Assumptions & Missing Inputs or ## 假设与缺失输入 section.
 Use - NONE, or list - CONFIRMED: <boundary> and - OPEN: <missing input>.
-Resolve every OPEN with the operator before freezing. See the grill skill for table examples.`;
+Resolve every OPEN with the operator before freezing. See the grill skill for table examples.
+For new full tasks, present ssot.md and wait for the operator to send a single line
+"confirm spec <task_id>" in the root chat before deriving the other documents.
+The first freeze checks the confirmed path and digest. Reconfirm any edits before that freeze.`;
 
 export const reviewRecordUsage =
   "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
@@ -75,7 +78,8 @@ entries. Absent values are null.
   pending_without_repos is true when a child without repositories still needs
   task-level disposition. Children are ordered by creation time and ID.
   spec has state (NONE, FROZEN or AMENDED), freeze_seq, amend_seq, spec_dir,
-  reason, title and invariants. The seq fields identify ledger events. Title
+  ssot_confirmed, ssot_confirmed_seq, ssot_confirmed_sha256, reason, title
+  and invariants. The seq fields identify ledger events. Title
   and invariants come from the matched SSOT. reason explains unavailable text,
   for example not_frozen, no_ssot or drift.
   decisions[] lists active locked decisions with seq, key and summary.
@@ -255,7 +259,7 @@ Commands:
               --no-trace replaces the archive with summaries only and removes its existing trace.
   cost      [<task_id> | --task <id>] [--days N] [--json]
   cancel    <task_id> --reason <text>
-  prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--apply] | --audit-traces-only [--apply]
+  prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--task <task_id>...] [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 
 export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>

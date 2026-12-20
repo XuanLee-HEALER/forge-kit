@@ -89,4 +89,6 @@ delivery: {endpoint: rollout, stages: [ship, rollout]}
 
 当前冻结周期内同仓、分支、HEAD 的 manual/fail 须经后续同键 manual/pass 覆盖。带缺口关账须由操作者明确同意，`--force` 与 `--force-incomplete` 均须附非空原因。
 
-收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后可用 `forge ledger prune --heavy-runs` 预览所有 CLOSED 任务的候选。核对保留项和删除范围后加 `--apply` 执行。
+交付报告逐项列出所有 amend、具体理由和批准情况，区分本次明确批准与无人值守的夹具或接线修复。
+
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。

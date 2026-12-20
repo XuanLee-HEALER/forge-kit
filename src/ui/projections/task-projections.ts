@@ -26,6 +26,7 @@ export const milestoneTypes = [
   "TASK_CANCELLED",
   "TASK_RESUMED",
   "TASK_RETARGETED",
+  "SPEC_CONFIRMED",
   "SPEC_FROZEN",
   "SPEC_AMENDED",
   "BLOCKER_OPENED",

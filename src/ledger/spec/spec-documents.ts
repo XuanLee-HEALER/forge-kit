@@ -20,15 +20,8 @@ function relativeSpecPath(root: string, path: string): string | null {
   return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : null;
 }
 
-/** Read and hash the required documents using the task's previous layout and recorded directory policy. */
-export function readFreezeDocuments(
-  ledger: TaskReadAccess,
-  params: { task_id: string; spec_dir?: string },
-  task: NonNullable<ReturnType<TaskReadAccess["getTask"]>>,
-  wbReal: string,
-  previous: TaskSpecState,
-) {
-  const rawDir = params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
+/** Resolve a specification directory and return its canonical workbench-relative spelling. */
+function resolveSpecDirectory(wbReal: string, rawDir: string) {
   const absDir = resolve(wbReal, rawDir);
   if (!existsSync(absDir)) {
     throw new Error(`Spec directory does not exist: ${rawDir}`);
@@ -42,6 +35,48 @@ export function readFreezeDocuments(
     throw new Error(`Spec directory must reside inside workbench root: ${rawDir}`);
   }
 
+  return { realDir, relDir };
+}
+
+/** Read a regular document whose resolved path stays inside the selected specification directory. */
+function readSpecDocument(realDir: string, relDir: string, name: string) {
+  const docPath = relDir + "/" + name;
+  const absFile = join(realDir, name);
+  if (!existsSync(absFile)) {
+    throw new Error(`Missing required spec document: ${docPath}`);
+  }
+  const realFile = realpathSync(absFile);
+  if (!statSync(realFile).isFile()) {
+    throw new Error(`Spec document is not a regular file: ${docPath}`);
+  }
+  if (!relativeSpecPath(realDir, realFile)) {
+    throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${docPath}`);
+  }
+  return readFileSync(realFile);
+}
+
+/** Read the standalone SSOT before its derived documents are available. */
+export function readInitialSsot(ledger: TaskReadAccess, taskId: string) {
+  const { realDir, relDir } = resolveSpecDirectory(
+    realpathSync(ledger.workbenchRoot),
+    join(".workbench", "specs", taskId),
+  );
+  const docPath = relDir + "/ssot.md";
+  const bytes = readSpecDocument(realDir, relDir, "ssot.md");
+  if (!bytes.toString("utf8").trim()) throw new Error(`Spec document is empty: ${docPath}`);
+  return { relDir, docPath, bytes };
+}
+
+/** Read and hash the required documents using the task's previous layout and recorded directory policy. */
+export function readFreezeDocuments(
+  ledger: TaskReadAccess,
+  params: { task_id: string; spec_dir?: string },
+  task: NonNullable<ReturnType<TaskReadAccess["getTask"]>>,
+  wbReal: string,
+  previous: TaskSpecState,
+) {
+  const rawDir = params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
+  const { realDir, relDir } = resolveSpecDirectory(wbReal, rawDir);
   const lightweight = previous.files
     ? Object.hasOwn(previous.files, "scope")
     : task.verification_depth === "targeted" && usesV05(ledger, params.task_id);
@@ -75,18 +110,7 @@ export function readFreezeDocuments(
   let stackBytes = Buffer.alloc(0);
   for (const [key, fname] of Object.entries(fileNames)) {
     files[key] = relDir + "/" + fname;
-    const absFile = join(realDir, fname);
-    if (!existsSync(absFile)) {
-      throw new Error(`Missing required spec document: ${files[key]}`);
-    }
-    const realFile = realpathSync(absFile);
-    if (!statSync(realFile).isFile()) {
-      throw new Error(`Spec document is not a regular file: ${files[key]}`);
-    }
-    if (!relativeSpecPath(realDir, realFile)) {
-      throw new Error(`Spec document resolves outside selected spec directory (${relDir}): ${files[key]}`);
-    }
-    const bytes = readFileSync(realFile);
+    const bytes = readSpecDocument(realDir, relDir, fname);
     if (key === assumptionsDocument) assumptionsBytes = bytes;
     if (!bytes.toString("utf8").trim()) {
       if (key === assumptionsDocument) readSpecAssumptions(bytes, files[key]);

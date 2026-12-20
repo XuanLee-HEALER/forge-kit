@@ -174,6 +174,9 @@ export interface TaskDetail {
   task_repos: Array<Omit<Binding, "freeze_seq"> & { base_sha: string | null; worktree: string | null }>;
   readiness: Readiness | null;
   spec: {
+    ssot_confirmed?: boolean;
+    ssot_confirmed_seq?: number | null;
+    ssot_confirmed_sha256?: string | null;
     state: string | null;
     freeze_seq: number | null;
     drift_detected: boolean;

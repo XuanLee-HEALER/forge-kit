@@ -43,6 +43,7 @@ const eventPayloads: Readonly<Record<string, ArchiveIdentifiers>> = {
     closed_repos: [binding],
     gate_snapshot: { spec: drift, attachments: [{ ...binding, spec: drift }] },
   },
+  SPEC_CONFIRMED: { spec_dir: identifier, doc_path: identifier },
   SPEC_FROZEN: {
     spec_dir: identifier,
     files: { scope: identifier, ssot: identifier, tech_spec: identifier, test_spec: identifier },

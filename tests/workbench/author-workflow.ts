@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox } from "../helpers/sandbox";
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 
 // Opt in with "bun tests/workbench/author-workflow.ts". This evaluates installed work instructions with real Codex sessions.
 const s = sandbox();
@@ -292,6 +293,8 @@ try {
     const docs: Record<string, string> = {};
     if (track === "full") {
       docs["ssot.md"] = contract + "\n\n## Assumptions & Missing Inputs\n- NONE\n";
+      s.privateFile(`.workbench/specs/${track}/ssot.md`, docs["ssot.md"]);
+      confirmFixtureSpec(s.work, track, s.env.FORGE_SESSION_ID);
       ledger(
         "decide",
         track,
@@ -332,8 +335,9 @@ try {
         "Scope: update normalize.ts only. Main already tests normalized labels in existing.test.ts. Supplemental regression cases: " +
         contract +
         "\n\n## Assumptions & Missing Inputs\n- NONE\n";
-    for (const [file, content] of Object.entries(docs))
-      s.privateFile(".workbench/specs/" + track + "/" + file, content);
+    for (const [file, content] of Object.entries(docs)) {
+      if (file !== "ssot.md") s.privateFile(".workbench/specs/" + track + "/" + file, content);
+    }
     assert.notEqual(JSON.parse(ledger("spec-status", track)).state, "FROZEN");
     if (track === "targeted")
       ledger(

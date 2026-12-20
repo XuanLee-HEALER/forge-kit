@@ -3,6 +3,7 @@ import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, rmSync, wr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { appendEventInTx } from "../../src/ledger/transactions";
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { Ledger } from "../../src/ledger/ledger";
 import { resolveTaskCheckout } from "../../src/ledger/checkout";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
@@ -431,6 +432,7 @@ test("checkout-relative base and role floor follow the feature branch across a w
   ]);
   expect(opened.exitCode).toBe(0);
   expect(ledger.getTaskRepos("fix")[0].base_sha).toBe(head);
+  confirmSpecFromPrompt(ledger, "fix", "fixture");
   const floor = ledger.freezeSpec({ task_id: "fix" }).spec.evidence_floor_seq.review;
   git("worktree", "move", first, moved);
   const result = invoke(["reviews", "fix"]);

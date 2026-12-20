@@ -1,3 +1,4 @@
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { isolateHome } from "../helpers/hermetic";
 import { nativeReview } from "../helpers/native-review";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -452,6 +453,7 @@ describe("frozen evidence and delivery readiness", () => {
       base_sha: head,
       head_sha: head,
     });
+    confirmSpecFromPrompt(ledger, "20261123-spec", "fixture");
     ledger.freezeSpec({
       task_id: "20261123-spec",
       locked_test_globs: ["*.hurl"],
@@ -591,6 +593,7 @@ describe("frozen evidence and delivery readiness", () => {
       branch: "feat/wt",
       worktree: wtFeat,
     });
+    confirmSpecFromPrompt(ledger, "20261123-wt", "fixture");
     ledger.freezeSpec({
       task_id: "20261123-wt",
       locked_test_globs: ["tests/**/*.hurl"],

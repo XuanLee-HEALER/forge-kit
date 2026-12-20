@@ -1,3 +1,4 @@
+import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
 import { stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
@@ -38,6 +39,7 @@ function prepareFrozenTests(s: Sandbox) {
       "Frozen fixture\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
   }
+  confirmFixtureSpec(s.work, task);
   ledger("freeze", task, "--lock-tests", "tests/**.test.ts");
   const frozen = JSON.parse(ledger("spec-status", task)).locked_test_files;
   expect(frozen[`./${previousTest}`]).toBeDefined();

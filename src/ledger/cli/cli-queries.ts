@@ -219,13 +219,15 @@ export const queryCommands = {
       auditTracesOnly?: boolean;
       runsOnly?: boolean;
       heavyRuns?: boolean;
+      task?: string[];
       apply: boolean;
     },
   ) {
+    if (values.task?.length && !values.heavyRuns) throw new Error("--task requires --heavy-runs");
     if (values.heavyRuns) {
       if (values.before !== undefined || values.runsOnly || values.auditTracesOnly)
         throw new Error("--heavy-runs cannot be combined with another prune mode");
-      const result = pruneHeavyRuns(ledger, Boolean(values.apply));
+      const result = pruneHeavyRuns(ledger, Boolean(values.apply), values.task);
       console.log(JSON.stringify(result, null, 2));
       if (result.failed.length) process.exitCode = 1;
       return;

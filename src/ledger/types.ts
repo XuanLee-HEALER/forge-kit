@@ -89,9 +89,25 @@ export interface SpecAmendedPayload {
   stale_stages: string[];
 }
 
+export interface SpecConfirmedPayload {
+  spec_dir: string;
+  doc_key: "ssot";
+  doc_path: string;
+  doc_sha256: string;
+}
+
+export type SpecConfirmedEvent = EventRecord & {
+  event_type: "SPEC_CONFIRMED";
+  actor: "human";
+  session_id: string;
+};
+
 export interface TaskSpecState {
   task_id: string;
   state: "NONE" | "FROZEN" | "AMENDED";
+  ssot_confirmed: boolean;
+  ssot_confirmed_seq: number | null;
+  ssot_confirmed_sha256: string | null;
   freeze_seq: number | null;
   amend_seq: number | null;
   spec_dir: string | null;
