@@ -21,7 +21,14 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 
-独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail` 按实际结果登记，并绑定任务、repo、分支和 HEAD。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
+独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail`（语法概览）按实际结果登记。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
+
+`pass|fail` 表示二选一。先将 `TASK` 设为任务 ID，`REPO` 和 `BRANCH` 设为任务已挂载的仓库名和分支，`HEAD` 设为实际验收的完整提交 SHA，`SUMMARY` 设为非空的实际结果摘要。验收通过时执行以下命令。验收失败时将 `--status pass` 改为 `--status fail`，在摘要中记录实际失败项和观测结果。
+
+```sh
+forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
+  --repo "$REPO" --branch "$BRANCH" --sha "$HEAD"
+```
 
 交付前的 readiness 和 baseline waiver 用于主干合并与最终交付。尚缺证据时，继续执行验证，并在实例授权范围内部署到中间环境、运行集成验收，按实际结果登记通过或失败。
 

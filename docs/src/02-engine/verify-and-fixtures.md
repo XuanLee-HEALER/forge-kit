@@ -85,8 +85,14 @@ L1 的 `prepare` 按顺序引用 `purpose: prepare` 动作。空列表直接进�
 预计超过两分钟的压测、全量端到端和隔离验收等命令由 executor 在后台执行，标准输出和错误输出写入任务运行日志。
 每隔 60–120 秒检查进程是否存活及日志尾，结束时核对退出码。禁用 `write_stdin` 配合 10–20 秒短等待轮询。
 
-独立于 `forge verify` 的全量端到端、压测和人工走查使用 `forge ledger record --kind manual --status pass|fail`
-按实际结果登记，并绑定任务、repo、分支和 HEAD。该记录进入 `verify` 归因和未解决失败门禁，禁用 `note` 替代。
+独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail`（语法概览）按实际结果登记。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
+
+`pass|fail` 表示二选一。先将 `TASK` 设为任务 ID，`REPO` 和 `BRANCH` 设为任务已挂载的仓库名和分支，`HEAD` 设为实际验收的完整提交 SHA，`SUMMARY` 设为非空的实际结果摘要。验收通过时执行以下命令。验收失败时将 `--status pass` 改为 `--status fail`，在摘要中记录实际失败项和观测结果。
+
+```sh
+forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
+  --repo "$REPO" --branch "$BRANCH" --sha "$HEAD"
+```
 
 新决策或评审打回使长时间验收或压测作废时，先中止旧轮，或先推进新规格与实现。不要用超长 `wait_agent` 阻塞主控。确需长等时分段等待并回报进度，作废结果不得作为新候选的验收证据。
 
