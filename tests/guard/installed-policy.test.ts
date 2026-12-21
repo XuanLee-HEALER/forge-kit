@@ -100,6 +100,41 @@ function deny(s: Sandbox, command: string, reason: RegExp, tool?: string) {
 }
 
 test(
+  "G01 installed Guard distinguishes tar extraction to stdout from writes",
+  () => {
+    const s = sandbox();
+    try {
+      setup(s);
+      for (const command of [
+        "cd .workbench && tar -xOf archive.tgz ship-policy.yaml",
+        "tar -xOf archive.tgz -C .workbench ship-policy.yaml",
+        "tar --extract --to-stdout --file=archive.tgz --directory .workbench ship-policy.yaml",
+      ]) {
+        expect(guard(s, command), command).toBeUndefined();
+      }
+      const protectedTarget = /ship-policy|策略|保险丝/i;
+      for (const argumentsToTar of [
+        "-xf archive.tgz ship-policy.yaml",
+        "-xf archiveO.tgz ship-policy.yaml",
+        "-xfarchiveO.tgz ship-policy.yaml",
+        "-xf archive.tgz -- O",
+        "--extract --file archive.tgz --to-command=cat ship-policy.yaml",
+        "-xOf archive.tgz --to-command cat ship-policy.yaml",
+      ]) {
+        deny(s, `cd .workbench && tar ${argumentsToTar}`, protectedTarget);
+      }
+      s.privateFile("Output/fixture", "fixture");
+      deny(s, "tar -xf archive.tgz -C Output/../.workbench ship-policy.yaml", protectedTarget);
+      deny(s, `tar -cf ${policy} path`, protectedTarget);
+      deny(s, `tar -xOf archive.tgz path > ${policy}`, protectedTarget);
+    } finally {
+      s.cleanup();
+    }
+  },
+  fixtureTimeout,
+);
+
+test(
   "G01 installed Guard allows literal heredoc, quoted pipe and nested local execution",
   () => {
     const s = sandbox();

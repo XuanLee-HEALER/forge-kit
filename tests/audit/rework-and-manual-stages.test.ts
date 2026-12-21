@@ -41,9 +41,13 @@ function expectStages(f: Audit, id: string, steps: Step[], probes: Probe[], appr
     "targeted",
   );
   const records = new Map<string, ReturnType<typeof row>[]>([["main", []]]);
+  const byStage: Record<string, number> = {};
+  const byRole: Record<string, number> = {};
   const expected = probes.map(([at, stage, role = "main"], index) => {
     const turn = id + "-" + index;
     const usage = input(index + 13);
+    byStage[stage] = (byStage[stage] ?? 0) + usage.total_tokens;
+    byRole[role] = (byRole[role] ?? 0) + usage.total_tokens;
     const entries = records.get(role) ?? [];
     entries.push(
       row(at, "event_msg", { type: "task_started", turn_id: turn }),
@@ -88,6 +92,10 @@ function expectStages(f: Audit, id: string, steps: Step[], probes: Probe[], appr
       (entry: { usage: { total_tokens: number } }) => entry.usage.total_tokens > 0,
     ),
   ).toEqual(expect.arrayContaining(expected));
+  for (const [stage, total_tokens] of Object.entries(byStage))
+    expect(summary.by_stage[stage]).toMatchObject({ total_tokens });
+  for (const [role, total_tokens] of Object.entries(byRole))
+    expect(summary.by_role[role]).toMatchObject({ total_tokens });
   expect(summary.usage.total_tokens).toBe(probes.reduce((sum, _, index) => sum + index + 13, 0));
   expect(f.json("cost", id, "--json")).toMatchObject({ by_stage: summary.by_stage, usage: summary.usage });
 }
@@ -120,7 +128,7 @@ test(
           [78, "verify"],
           [90, "impl", "analyst"],
           [103, "verify"],
-          [115, "unclassified"],
+          [115, "impl"],
           [140, "impl"],
           [160, "grill"],
           [185, "impl"],
@@ -225,6 +233,21 @@ test(
         ],
       );
       expectStages(f, "manual-without-freeze", [evidence(40, "manual", "pass")], [[20, "unclassified"]]);
+      expectStages(
+        f,
+        "note-cannot-claim-verification",
+        [
+          [10, "SPEC_FROZEN"],
+          evidence(35, "manual", "fail", timing(25, 35)),
+          evidence(55, "note", "pass", timing(45, 55), "manual"),
+          evidence(80, "manual", "pass", timing(70, 80)),
+        ],
+        [
+          [29, "verify"],
+          [49, "impl"],
+          [74, "verify"],
+        ],
+      );
     }),
   30_000,
 );
@@ -322,6 +345,63 @@ test(
           [15, "impl"],
           [35, "ship"],
           [55, "impl"],
+        ],
+      );
+    }),
+  30_000,
+);
+
+test(
+  "S03 successful rounds reopen implementation around a locked-test refreeze",
+  () =>
+    withAudit((f) => {
+      expectStages(
+        f,
+        "successive-rounds",
+        [
+          [10, "SPEC_FROZEN"],
+          evidence(30, "review", "pass", timing(20, 30)),
+          [45, "SPEC_FROZEN"],
+          evidence(80, "verify", "pass", timing(70, 80)),
+          evidence(110, "review", "pass", timing(100, 110)),
+          evidence(140, "verify", "pass", timing(130, 140)),
+          evidence(170, "manual", "pass", timing(160, 170)),
+          [200, "TASK_CLOSED"],
+        ],
+        [
+          [24, "review", "scanner"],
+          [35, "impl"],
+          [50, "impl", "executor"],
+          [60, "impl", "analyst"],
+          [74, "verify"],
+          [90, "impl", "scanner"],
+          [104, "review"],
+          [116, "impl", "analyst"],
+          [134, "verify", "executor"],
+          [149, "impl"],
+          [164, "verify"],
+          [184, "ship"],
+        ],
+      );
+      expectStages(
+        f,
+        "refreeze-without-downstream",
+        [
+          [10, "SPEC_FROZEN"],
+          evidence(30, "verify", "pass", timing(20, 30)),
+          [45, "SPEC_FROZEN"],
+          [70, "SPEC_AMENDED"],
+          [90, "SPEC_FROZEN"],
+          evidence(110, "verify", "pass", timing(100, 110)),
+          [135, "TASK_CLOSED"],
+        ],
+        [
+          [35, "impl", "executor"],
+          [55, "impl", "scanner"],
+          [75, "grill"],
+          [94, "impl"],
+          [104, "verify"],
+          [120, "ship"],
         ],
       );
     }),

@@ -328,18 +328,18 @@ test(
 );
 
 test(
-  "INV-06/07 the installed ship skill gates forced close and the candidate declares v0.12.11",
+  "R01 the candidate declares v0.12.12 and the installed ship Skill gates forced close",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.12.11");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.12.12");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.12.11" },
+        kit: { version: "0.12.12" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.11");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.12.11");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.12");
+      expect(s.ok([candidate, "--version"]).trim()).toBe("0.12.12");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;
@@ -362,6 +362,38 @@ test(
     } finally {
       s.cleanup();
       expect(existsSync(s.root)).toBe(false);
+    }
+  },
+  timeout,
+);
+
+test(
+  "S04 and S05 installed terminal acceptance and executor instructions",
+  () => {
+    const s = sandbox();
+    try {
+      s.ok([candidate, "init", s.work]);
+      for (const skill of ["ship", "verify"]) {
+        const { body } = JSON.parse(s.ok([s.forge, "instance", "show", "skill", skill, "--json"])).value;
+        const instruction = (body as string).split("\n").find((line) => line.includes("--kind manual"));
+        expect(instruction, skill).toContain("独立于 `forge verify`");
+        expect(instruction, skill).toMatch(/全量端到端.*压测.*人工走查/);
+        expect(instruction, skill).toMatch(
+          /forge ledger record --kind manual --status pass\|fail.*按实际结果/,
+        );
+        expect(instruction, skill).toMatch(/禁用 `note` 替代/);
+      }
+
+      const executor = Bun.TOML.parse(s.read(".codex/agents/executor.toml")) as {
+        developer_instructions: string;
+      };
+      const instructions = executor.developer_instructions;
+      expect(instructions).toMatch(/超过两分钟.*压测.*全量端到端.*隔离验收.*在后台执行/);
+      expect(instructions).toMatch(/stdout.*stderr.*重定向.*日志/);
+      expect(instructions).toMatch(/60[–-]120 秒.*存活.*日志尾/);
+      expect(instructions).toMatch(/禁止.*write_stdin.*10[–-]20 秒/);
+    } finally {
+      s.cleanup();
     }
   },
   timeout,

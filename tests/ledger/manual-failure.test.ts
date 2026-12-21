@@ -68,6 +68,8 @@ test(
       for (let attempt = 0; attempt < 2; attempt++) {
         record("fail");
         expect(readiness(false).missing.join("\n")).toMatch(manualFailure);
+        record("pass", { kind: "note" });
+        expect(readiness(false).missing.join("\n")).toMatch(manualFailure);
         rejectClose(manualFailure);
         expect(f.status(id).task.status).toBe("OPEN");
         record("pass");
