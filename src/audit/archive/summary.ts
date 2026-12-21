@@ -1,5 +1,6 @@
 import { redactAuditText } from "../../shared/redact";
 import type { RolloutInputs } from "../rollout/rollout-files";
+import type { RolloutPrefixObserver } from "../rollout/rollout-prefixes";
 import { readRollouts } from "../rollout/rollout";
 import { usageIdentityKey } from "../rollout/rollout-requests";
 import { time, type Evidence } from "./summary-evidence";
@@ -19,10 +20,15 @@ function activeDuration(intervals: [number, number][]) {
   return valid.length ? duration : null;
 }
 
-export function buildAudit(evidence: Evidence, includeTrace: boolean, inputs?: RolloutInputs) {
+export function buildAudit(
+  evidence: Evidence,
+  includeTrace: boolean,
+  inputs?: RolloutInputs,
+  prefixes?: RolloutPrefixObserver,
+) {
   const captured = Date.now();
   const { task } = evidence;
-  const rollout = readRollouts(evidence, captured, includeTrace, inputs);
+  const rollout = readRollouts(evidence, captured, includeTrace, inputs, prefixes);
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
   const values = increments.map((increment) => increment.usage);

@@ -4,6 +4,7 @@ import { withImmediateTx } from "../../ledger/transactions";
 import type { LedgerReader } from "../../ledger/types";
 import { ensurePrivateIgnored } from "../../shared/audit-ignore";
 import { redactAuditText } from "../../shared/redact";
+import { rolloutPrefixesFile, trackRolloutPrefixes, type RolloutPrefix } from "../rollout/rollout-prefixes";
 import { legacyArchiveText, prepareLegacyArchive, type ArchiveLedger } from "./files-legacy";
 import {
   auditChild,
@@ -58,7 +59,7 @@ export function auditBatchVersion(root: string, task: string) {
     }
     batches.push([
       version(path),
-      ...["summary.json", "summary.md", "trace.jsonl", "refresh-session"].map((file) =>
+      ...["summary.json", "summary.md", "trace.jsonl", "refresh-session", rolloutPrefixesFile].map((file) =>
         version(auditChild(path, file)),
       ),
     ]);
@@ -72,6 +73,7 @@ export function prepareAuditDraft(
   summary: Summary,
   trace: ReturnType<typeof buildAudit>["trace"] | undefined,
   session?: string,
+  prefixes?: RolloutPrefix[],
 ) {
   const draft = mkdtempSync(join(root, tempPrefix));
   try {
@@ -88,6 +90,8 @@ export function prepareAuditDraft(
         /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/.test(session) && redactAuditText(session) === session;
       writePrivateFile(join(draft, "refresh-session"), safe ? session : "");
     }
+    if (prefixes && summary.warnings.includes("Turn boundaries are incomplete"))
+      writePrivateFile(join(draft, rolloutPrefixesFile), JSON.stringify(prefixes));
     return draft;
   } catch (error) {
     removeBatch(draft);
@@ -144,12 +148,19 @@ function writeAudit(ledger: ArchiveLedger, taskId: string, options: AuditOptions
     const root = auditRoot(ledger.workbenchRoot, true);
     if (!root) throw new Error("Audit directory is unavailable");
     const previous = auditBatchVersion(root, taskId);
-    const { summary, trace } = buildAudit(snapshot, !options.noTrace);
+    const prefixes = trackRolloutPrefixes();
+    const { summary, trace } = buildAudit(snapshot, !options.noTrace, undefined, prefixes);
     withImmediateTx(ledger.db, () => {
       if (auditRoot(ledger.workbenchRoot) !== root) throw new Error("Audit directory changed");
       ensurePrivateIgnored(ledger.workbenchRoot, ["audit"]);
     });
-    draft = prepareAuditDraft(root, summary, options.noTrace ? undefined : trace, options.session);
+    draft = prepareAuditDraft(
+      root,
+      summary,
+      options.noTrace ? undefined : trace,
+      options.session,
+      prefixes.recorded(),
+    );
     if (legacy) {
       legacyDraft = prepareLegacyArchive(
         ledger,

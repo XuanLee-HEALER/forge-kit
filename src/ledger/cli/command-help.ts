@@ -12,6 +12,12 @@ export const reviewRecordUsage =
 export const costHelp = `
 Run inside a workbench with local read access. No task session or network
 credentials are required. The command reads existing audit archives and pricing.
+
+When the relevant turns of a CLOSED or HANDED_OFF task finish, the command may
+recalculate an eligible partial archive and replace the entire audit batch.
+If refresh fails, the command uses the existing summary. Retry later or run
+forge ledger archive <task_id> to refresh manually.
+
 Omit the task ID for workspace totals, or supply it with --task or as an argument.
 If you use both forms they must match. By default all creation dates are included.
 --days takes a positive integer in the supported date range and counts back in

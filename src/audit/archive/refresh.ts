@@ -12,6 +12,12 @@ import {
   RolloutInputChanged,
   type RolloutInputs,
 } from "../rollout/rollout-files";
+import {
+  readRolloutPrefixes,
+  rolloutPrefixesFile,
+  rolloutPrefixesMaxBytes,
+  verifyRolloutPrefixes,
+} from "../rollout/rollout-prefixes";
 import { auditBatchVersion, prepareAuditDraft, publishAudit } from "./files";
 import {
   auditChild,
@@ -141,9 +147,12 @@ function refreshableBatch(root: string, task: string, budget: RefreshBudget, exp
     !summary.warnings.includes(incompleteTurnWarning)
   )
     return null;
+  const prefixesPath = auditChild(path, rolloutPrefixesFile);
+  const prefixes = auditFile(prefixesPath);
+  if (!prefixes || prefixes.size > rolloutPrefixesMaxBytes) return null;
   const trace = !!auditFile(auditChild(path, "trace.jsonl"));
   if (auditBatchVersion(root, task) !== version) return null;
-  return { summary, session, trace, version };
+  return { summary, session, trace, version, prefixesPath, prefixes };
 }
 
 /** Refresh one archived terminal task. Readers retain the old summary on any failed safety check. */
@@ -219,7 +228,11 @@ export function refreshAudit(
       );
       if (open) return null;
     }
-    const { summary, trace } = buildAudit(evidence, current.trace, inputs);
+    const previous = readRolloutPrefixes(readRefreshFile(current.prefixesPath, current.prefixes, budget));
+    if (!previous) return null;
+    const prefixes = verifyRolloutPrefixes(previous);
+    const { summary, trace } = buildAudit(evidence, current.trace, inputs, prefixes);
+    if (!prefixes.preserved()) return null;
     if (summary.archive_status === "no_rollout" || summary.warnings.includes(incompleteTurnWarning))
       return null;
     const rebuilt = new Set(summary.sessions.map(({ session_id }) => session_id));

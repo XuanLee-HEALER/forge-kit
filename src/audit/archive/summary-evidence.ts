@@ -25,12 +25,19 @@ type Approval = {
   completed_at?: string;
   revoked_at?: string;
 };
-type Payload = { kind?: string; status?: string; source?: string; meta?: Record<string, unknown> };
+type Payload = {
+  kind?: string;
+  status?: string;
+  source?: string;
+  summary?: unknown;
+  meta?: Record<string, unknown>;
+};
 export type StageResult = {
   event: EventRecord;
   meta: Record<string, unknown>;
   kind: "review" | "manual" | (typeof verification)[number];
   status?: "pass" | "fail";
+  summary?: string;
 };
 type Review = StageResult & { session?: string };
 type EvidenceReader = Pick<LedgerReader, "db" | "getTask" | "getTaskEvents" | "getTaskRepos">;
@@ -191,7 +198,14 @@ export function captureEvidence(ledger: EvidenceReader, taskId: string, explicit
                   (meta.report_status === "pass" || (source !== "subagent" && !meta.report_status))
                 ? "pass"
                 : undefined;
-          reviews.push({ event, session: reviewSession, meta, kind: "review", status });
+          reviews.push({
+            event,
+            session: reviewSession,
+            meta,
+            kind: "review",
+            status,
+            summary: typeof payload.summary === "string" ? payload.summary : undefined,
+          });
           rework.review_records++;
           if (meta.report_status === "blocked") rework.review_blocked++;
           if (meta.report_status === "incomplete") rework.review_incomplete++;

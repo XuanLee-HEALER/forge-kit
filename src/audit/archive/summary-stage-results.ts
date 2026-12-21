@@ -1,4 +1,4 @@
-import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
+import { decodeGateSnapshot, type GateSnapshotAttachment } from "../../ledger/readiness/gate-snapshot";
 import { normalizeReviewRole, type EventRecord } from "../../ledger/types";
 import type { Stage } from "../cost/usage";
 import { time, type StageResult } from "./summary-evidence";
@@ -63,22 +63,66 @@ export function reworkWindows(windows: Window[], results: TimedResult[], frozen:
 function resultScope({ event, kind, meta }: StageResult) {
   const scope = [kind, event.repo, event.branch];
   if (kind === "manual") return JSON.stringify([...scope, event.sha]);
-  if (kind === "review") {
-    const role = normalizeReviewRole(typeof meta.role === "string" ? meta.role : undefined);
-    return JSON.stringify([...scope, role, meta.base ?? meta.base_sha]);
-  }
   return JSON.stringify([...scope, meta.mode, meta.environment, meta.stage, meta.command]);
+}
+
+/** A reported fix needs the same review scope and a compatible range, confirmed at close for nonexact ancestry. */
+function repairsReview(pass: TimedResult, issue: TimedResult, attachments: GateSnapshotAttachment[]) {
+  const role = (result: TimedResult) =>
+    normalizeReviewRole(typeof result.meta.role === "string" ? result.meta.role : undefined);
+  if (
+    issue.event.repo !== pass.event.repo ||
+    issue.event.branch !== pass.event.branch ||
+    role(issue) !== role(pass) ||
+    issue.meta.review_task_id !== pass.meta.review_task_id ||
+    issue.meta.freeze_seq !== pass.meta.freeze_seq ||
+    issue.meta.review_floor_seq !== pass.meta.review_floor_seq
+  )
+    return false;
+
+  const passBase = pass.meta.base ?? pass.meta.base_sha;
+  const passHead = pass.meta.head ?? pass.meta.head_sha ?? pass.event.sha;
+  const issueBase = issue.meta.base ?? issue.meta.base_sha;
+  const issueHead = issue.meta.head ?? issue.meta.head_sha ?? issue.event.sha;
+  if (
+    typeof passBase !== "string" ||
+    !passBase ||
+    typeof passHead !== "string" ||
+    !passHead ||
+    typeof issueBase !== "string" ||
+    !issueBase ||
+    typeof issueHead !== "string" ||
+    !issueHead ||
+    passBase === passHead ||
+    issueBase === issueHead
+  )
+    return false;
+
+  const gate = attachments.find(
+    (row) =>
+      row.repo === pass.event.repo &&
+      row.branch === pass.event.branch &&
+      row.freeze_seq === pass.meta.freeze_seq,
+  )?.stages.review;
+  if (gate?.state === "fail") return false;
+
+  // Equality establishes a full repeat or a repair immediately after a blocked prefix.
+  if (passBase === issueBase && passHead === issueHead) return true;
+  if (passBase === issueHead) return issue.meta.report_status === "blocked" && passHead !== issueBase;
+
+  // The recorded gate checked Git ancestry and resolved issues for this attachment and freeze.
+  return gate?.state === "pass";
 }
 
 /** Find an eligible close-only delivery window from same-cycle results and exact recorded review waivers. */
 export function deliveryStart(results: TimedResult[], closed: EventRecord, frozen: number) {
   if (!Number.isFinite(frozen)) return undefined;
+  const attachments = decodeGateSnapshot(closed.payload_json, closed.ts).snapshot?.attachments ?? [];
   const waivers = new Set(
-    decodeGateSnapshot(closed.payload_json, closed.ts).snapshot?.attachments.flatMap((row) =>
-      row.review_waivers.map(({ review_seq }) => review_seq),
-    ),
+    attachments.flatMap((row) => row.review_waivers.map(({ review_seq }) => review_seq)),
   );
-  const unresolved = new Map<string, TimedResult>();
+  const unresolvedReviews = new Map<number, TimedResult>();
+  const unresolvedVerifications = new Set<string>();
   let passed = false;
   let latest = -Infinity;
   for (const result of results.toSorted((a, b) => a.event.seq - b.event.seq)) {
@@ -86,16 +130,27 @@ export function deliveryStart(results: TimedResult[], closed: EventRecord, froze
     const ended = result.end !== undefined && result.end >= frozen ? result.end : undefined;
     if (ended !== undefined) latest = Math.max(latest, ended);
     if (!result.status) continue;
-    const scope = resultScope(result);
-    if (result.status === "fail") unresolved.set(scope, result);
-    else if (ended !== undefined) {
-      passed = true;
-      unresolved.delete(scope);
+    if (result.status === "pass" && ended !== undefined) passed = true;
+
+    if (result.kind === "review") {
+      if (result.status === "fail") unresolvedReviews.set(result.event.seq, result);
+      else {
+        for (const [, reference] of result.summary?.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi) ?? []) {
+          const seq = Number(reference);
+          const issue = unresolvedReviews.get(seq);
+          if (issue && repairsReview(result, issue, attachments)) unresolvedReviews.delete(seq);
+        }
+      }
+    } else {
+      const scope = resultScope(result);
+      if (result.status === "fail") unresolvedVerifications.add(scope);
+      else if (ended !== undefined) unresolvedVerifications.delete(scope);
     }
   }
   if (
     passed &&
-    [...unresolved.values()].every(({ kind, event }) => kind === "review" && waivers.has(event.seq))
+    !unresolvedVerifications.size &&
+    [...unresolvedReviews.keys()].every((seq) => waivers.has(seq))
   ) {
     return latest;
   }

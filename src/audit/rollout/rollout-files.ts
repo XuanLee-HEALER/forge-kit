@@ -11,6 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { sha256Hex } from "../../shared/hash";
+import type { RolloutPrefixObserver } from "./rollout-prefixes";
 import { object, string, timestamp, type RolloutRecord } from "./rollout-record";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
@@ -121,6 +122,7 @@ function recordsIn(
   note: Note,
   onEncrypted?: (key: string) => void,
   inputs?: RolloutInputs,
+  prefixes?: RolloutPrefixObserver,
 ) {
   let invalid = 0;
   const decode = new TextDecoder("utf-8", { fatal: true });
@@ -176,6 +178,7 @@ function recordsIn(
       const stat = fstatSync(fd);
       if (!stat.isFile() || !(stat.mode & 0o444)) throw new Error("Unreadable rollout");
       inputs?.witness(path, stat);
+      const prefix = prefixes?.file(stat);
       const chunk = Buffer.allocUnsafe(64 * 1024);
       const parts: Buffer[] = [];
       let count: number;
@@ -186,6 +189,7 @@ function recordsIn(
         if (!count) break;
         inputs?.consume(count);
         remaining -= count;
+        prefix?.update(chunk.subarray(0, count));
         let offset = 0;
         while (offset < count) {
           const newline = chunk.indexOf(10, offset);
@@ -201,11 +205,13 @@ function recordsIn(
         }
       }
       if (parts.length) line(Buffer.concat(parts));
+      prefix?.finish();
     } finally {
       closeSync(fd);
     }
   } catch (error) {
     if (error instanceof RolloutInputChanged) throw error;
+    prefixes?.unreadable();
     note("Rollout file unreadable");
   } finally {
     if (invalid) note(`Rollout skipped ${invalid} invalid JSONL or UTF-8 line(s)`);
@@ -355,6 +361,7 @@ export function mergedRecords(
   onEncrypted?: (count: number) => void,
   inputs?: RolloutInputs,
   boundariesOnly = false,
+  prefixes?: RolloutPrefixObserver,
 ) {
   /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
   const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
@@ -403,6 +410,7 @@ export function mergedRecords(
             }
           : undefined,
         inputs,
+        prefixes,
       );
       return records;
     })

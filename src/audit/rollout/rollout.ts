@@ -1,3 +1,4 @@
+import type { RolloutPrefixObserver } from "./rollout-prefixes";
 import { redactAuditText } from "../../shared/redact";
 import { string, timestamp, turnId, type RolloutRecord } from "./rollout-record";
 import { rolloutUsage } from "./rollout-usage";
@@ -132,6 +133,7 @@ export function readRollouts(
   captured: number,
   includeTrace: boolean,
   inputs?: RolloutInputs,
+  prefixes?: RolloutPrefixObserver,
 ) {
   const { anchors, lifecycleSessions, roles, task } = evidence;
   const start = Date.parse(task.created_at),
@@ -258,6 +260,8 @@ export function readRollouts(
         encrypted_count += count;
       },
       inputs,
+      false,
+      prefixes,
     );
     if (!records.length) continue;
     const time = sessionTime(records, note, start, end, captured);
