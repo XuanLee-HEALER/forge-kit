@@ -16,7 +16,8 @@ credentials are required. The command reads existing audit archives and pricing.
 When the relevant turns of a CLOSED or HANDED_OFF task finish, the command may
 recalculate an eligible partial archive and replace the entire audit batch.
 If refresh fails, the command uses the existing summary. Retry later or run
-forge ledger archive <task_id> to refresh manually.
+forge ledger archive <task_id> to refresh manually. Reuse the original
+--session <id> and --no-trace options if they were used for that archive.
 
 Omit the task ID for workspace totals, or supply it with --task or as an argument.
 If you use both forms they must match. By default all creation dates are included.
