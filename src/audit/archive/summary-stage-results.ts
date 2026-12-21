@@ -38,7 +38,7 @@ export function manualStartEnd(
     return [start, end];
 }
 
-/** Fill unused time after failures and after passes that lead into another round or freeze. */
+/** Fill unused time after failures and after passes that lead into a later actual window or refreeze. */
 export function reworkWindows(
   windows: Window[],
   results: TimedResult[],
@@ -49,16 +49,18 @@ export function reworkWindows(
   if (!Number.isFinite(frozen)) return [];
   const occupied = windows.toSorted((a, b) => a.start - b.start);
   const rework: Window[] = [];
-  let nextStart: number | undefined;
-  for (const result of results.toSorted((a, b) => b.event.seq - a.event.seq)) {
+  for (const result of results) {
     if (!result.status || result.end === undefined || result.end < frozen) continue;
-    const followingStart = nextStart;
-    nextStart = result.start;
     let start = result.end;
     let limit = end;
     if (result.status === "pass") {
-      if (followingStart === undefined && lastFreeze <= result.event.seq) continue;
-      limit = Math.min(limit, followingStart ?? end);
+      let followingStart = Infinity;
+      for (const next of results) {
+        if (next !== result && next.status && next.start !== undefined && next.start >= result.end)
+          followingStart = Math.min(followingStart, next.start);
+      }
+      if (followingStart === Infinity && lastFreeze <= result.event.seq) continue;
+      limit = Math.min(limit, followingStart);
     }
     for (const window of occupied) {
       if (window.start === result.end && window.end === result.end) continue;
