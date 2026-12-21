@@ -405,3 +405,44 @@ test(
     }),
   30_000,
 );
+
+for (const field of ["status", "tip_hash"] as const) {
+  test(
+    `A06 publication rechecks terminal ledger ${field} after preparing the draft`,
+    () =>
+      withAudit((f) => {
+        const id = "ledger-changed-before-publication";
+        fixture(f, id).end();
+        const before = witness(f, id);
+        const trace = f.read(id, "trace.jsonl");
+        const prepare = batches.prepareAuditDraft;
+        const original = process.env.FORGE_CODEX_SESSIONS_DIR;
+        process.env.FORGE_CODEX_SESSIONS_DIR = f.s.env.FORGE_CODEX_SESSIONS_DIR;
+        const publication = spyOn(batches, "prepareAuditDraft").mockImplementation((...args) => {
+          const draft = prepare(...args);
+          f.db((db) => {
+            const query =
+              field === "status"
+                ? "UPDATE tasks SET status = 'OPEN' WHERE task_id = ?"
+                : "UPDATE tasks SET tip_hash = 'fixture-new-tip' WHERE task_id = ?";
+            db.query(query).run(id);
+          });
+          return draft;
+        });
+        try {
+          expect(costReport(f.s.work, id, undefined)).toMatchObject({
+            usage,
+            rollup: { parent: { audit_status: "partial" } },
+          });
+          expect(publication).toHaveBeenCalledTimes(1);
+          expect(witness(f, id)).toEqual(before);
+          expect(f.read(id, "trace.jsonl")).toBe(trace);
+        } finally {
+          publication.mockRestore();
+          if (original === undefined) delete process.env.FORGE_CODEX_SESSIONS_DIR;
+          else process.env.FORGE_CODEX_SESSIONS_DIR = original;
+        }
+      }),
+    30_000,
+  );
+}
