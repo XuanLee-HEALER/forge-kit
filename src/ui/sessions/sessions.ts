@@ -1,4 +1,4 @@
-import { type createRefreshBudget, refreshAudit } from "../../audit/archive/refresh";
+import { refreshUiAudits, sessionAuditRefresh } from "../audit-refresh";
 import { timestamp } from "../../audit/rollout/rollout-record";
 import { notFound, UiError } from "../http/http-error";
 import type { Instance } from "../registry";
@@ -172,7 +172,7 @@ export function inspectSessions(
 ): SessionInspection {
   const evidence = sessionEvidence(instance, taskId);
   if (!arm && (evidence.task.status === "CLOSED" || evidence.task.status === "HANDED_OFF"))
-    refreshAudit(instance.root, taskId);
+    refreshUiAudits(instance.root, [taskId]);
   if (terminalTask(evidence.task))
     return {
       response: arm
@@ -342,7 +342,7 @@ export function openSession(
   taskId: string,
   sessionId: string,
   asOf?: number,
-  refresh?: ReturnType<typeof createRefreshBudget>,
+  refresh = sessionAuditRefresh(),
 ): AuthorizedSession {
   if (!publicSessionId(sessionId)) throw sessionNotFound();
   const evidence = sessionEvidence(instance, taskId);
@@ -357,7 +357,7 @@ export function openSession(
       captured,
       diagnosticsForRead,
     );
-    if (evidence.task.status === "CLOSED" && refreshAudit(instance.root, taskId, refresh))
+    if (evidence.task.status === "CLOSED" && refresh(instance.root, taskId))
       return openArchivedSession(instance, taskId, sessionId, evidence, captured, diagnostics());
     return authorized;
   }
@@ -379,6 +379,6 @@ export function openSession(
     member = authorizeSessions(current, evidence, captured, note).members.get(sessionId);
     if (member?.capture !== verified) throw sessionNotFound();
   }
-  if (evidence.task.status === "HANDED_OFF") refreshAudit(instance.root, taskId, refresh);
+  if (evidence.task.status === "HANDED_OFF") refresh(instance.root, taskId);
   return { file: verified.file, scope: member.scope, warnings: values() };
 }

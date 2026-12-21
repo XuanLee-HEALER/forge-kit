@@ -1,4 +1,6 @@
-import { costReport, costWindow } from "../../audit/cost/cost";
+import { auditRefreshCandidateLimit, auditRefreshTimeMs } from "../../audit/archive/refresh-budget";
+import { costWindow, readCostReport } from "../../audit/cost/cost-report";
+import { refreshUiAudits } from "../audit-refresh";
 import { tokenFields } from "../../audit/cost/usage";
 import { invalidRequest } from "./http-error";
 import { requireOnlineRoot } from "../projections/ledger-reader";
@@ -106,6 +108,24 @@ export function redactReport(raw: Record<string, unknown>): Record<string, unkno
     }
   }
   return safe;
+}
+
+/** Collect the report's eligible archives, then reread only when the worker publishes an update. */
+function costReport(
+  root: string,
+  task: string | undefined,
+  since: number | undefined,
+  options: Parameters<typeof readCostReport>[3],
+) {
+  const candidates = new Set<string>();
+  const deadline = Date.now() + auditRefreshTimeMs;
+  const observed = readCostReport(root, task, since, options, (_, id) => {
+    if (candidates.size < auditRefreshCandidateLimit && Date.now() < deadline) candidates.add(id);
+    return null;
+  });
+  return refreshUiAudits(root, [...candidates], deadline)
+    ? readCostReport(root, task, since, options)
+    : observed;
 }
 
 /** Project the shared CLI report using the instance UI's default date window and D1 model totals. */

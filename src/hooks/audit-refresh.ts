@@ -75,7 +75,8 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
     `)
       .all(session, candidateLimit);
     if (Date.now() >= deadline) return;
-    const { createRefreshBudget, refreshAudit } = await import("../audit/archive/refresh");
+    const { createRefreshBudget } = await import("../audit/archive/refresh-budget");
+    const { refreshAudit } = await import("../audit/archive/refresh");
     const budget = createRefreshBudget({
       deadline,
       candidates: candidateLimit,

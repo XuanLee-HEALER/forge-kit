@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readSync } from "node:fs";
-import { createRefreshBudget } from "../../audit/archive/refresh";
+import { sessionAuditRefresh } from "../audit-refresh";
 import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ErrorScope, invalidRequest, notFound, UiError } from "../http/http-error";
 import { projectMarkdown } from "../markdown/project";
@@ -437,7 +437,7 @@ export function sessionTranscript(
   );
   const cursor = options.cursor === null ? null : decodeCursor(options.cursor, request);
   const asOf = cursor?.asOf ?? Date.now();
-  const refresh = createRefreshBudget();
+  const refresh = sessionAuditRefresh();
   try {
     const authorization = openSession(instance, taskId, sessionId, asOf, refresh);
     const { file, scope, warnings } = authorization;

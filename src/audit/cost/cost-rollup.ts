@@ -6,6 +6,7 @@ import { redactAuditText } from "../../shared/redact";
 import type { ModelsConfig } from "../../workbench/config";
 import {
   type ArchiveRead,
+  type CostRefresh,
   attributedBuckets,
   combinedEstimate,
   estimatedCost,
@@ -14,7 +15,6 @@ import {
 } from "./cost-metrics";
 import { disjointMeasurements } from "./cost-overlap";
 import type { ReadSummary } from "./cost-summary";
-import { createRefreshBudget } from "../archive/refresh";
 import type { Rework } from "../archive/summary";
 import { sumUsage, tokenFields, type Usage } from "./usage";
 
@@ -52,7 +52,7 @@ function projectRow(
   task: CostTask,
   since: number | undefined,
   pricing: ModelsConfig["pricing"],
-  budget: ReturnType<typeof createRefreshBudget>,
+  refresh: CostRefresh | undefined,
   observed?: ArchiveRead,
 ) {
   const task_id = redactAuditText(task.task_id);
@@ -65,7 +65,7 @@ function projectRow(
   });
   if (since !== undefined && created < since) return excluded();
   const { summary, damaged } =
-    observed ?? readSelectedCostSummary(root, task.task_id, since, created, budget);
+    observed ?? readSelectedCostSummary(root, task.task_id, since, created, refresh);
   if (since !== undefined && !Number.isFinite(created)) {
     const fallback = Date.parse(summary?.created_at ?? "");
     if (!Number.isFinite(fallback)) return excluded(["Creation time is unknown."]);
@@ -132,7 +132,7 @@ export function taskRollup(
   since: number | undefined,
   pricing: ModelsConfig["pricing"],
   parentArchive?: ArchiveRead,
-  refresh = createRefreshBudget(),
+  refresh?: CostRefresh,
 ) {
   const selected = projectRow(root, scope.parent, since, pricing, refresh, parentArchive);
   const { warnings: parentWarnings, ...parent } = selected.row;

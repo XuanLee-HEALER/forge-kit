@@ -1,10 +1,11 @@
 import type { ModelsConfig } from "../../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
 import { readAuditSummaryValue } from "../archive/files-reader";
-import { type createRefreshBudget, incompleteTurnWarning, refreshAudit } from "../archive/refresh";
+import { incompleteTurnWarning } from "../archive/refresh-budget";
 import { roles, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
+export type CostRefresh = (root: string, taskId: string) => Summary | null;
 
 /** Preserve the distinction between an absent archive and a rejected or unreadable archive. */
 export function readCostSummary(root: string, taskId: string): ArchiveRead {
@@ -25,7 +26,7 @@ export function readSelectedCostSummary(
   taskId: string,
   since: number | undefined,
   ledgerDate: number | undefined,
-  budget: ReturnType<typeof createRefreshBudget>,
+  refresh?: CostRefresh,
 ): ArchiveRead {
   const observed = readCostSummary(root, taskId);
   const summary = observed.summary;
@@ -33,7 +34,7 @@ export function readSelectedCostSummary(
     return observed;
   const created = Number.isFinite(ledgerDate) ? ledgerDate! : Date.parse(summary.created_at);
   if (since !== undefined && (!Number.isFinite(created) || created < since)) return observed;
-  const updated = refreshAudit(root, taskId, budget);
+  const updated = refresh?.(root, taskId);
   return updated ? { summary: updated, damaged: false } : observed;
 }
 
