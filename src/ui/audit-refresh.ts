@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import {
   auditRefreshCandidateLimit,
   auditRefreshTimeMs,
-  auditRefreshWorkerFlag,
+  auditRefreshWorkerCommand,
 } from "../audit/archive/refresh-budget";
 
 /** Run only the release's archive refresher. A registered workbench never selects the executable. */
@@ -15,7 +15,7 @@ export function refreshUiAudits(root: string, tasks: string[], deadline = Date.n
   );
   try {
     const result = Bun.spawnSync(
-      [process.execPath, entry, auditRefreshWorkerFlag, root, String(deadline), ...tasks],
+      [process.execPath, entry, auditRefreshWorkerCommand, root, String(deadline), ...tasks],
       {
         stdin: "ignore",
         stdout: "pipe",

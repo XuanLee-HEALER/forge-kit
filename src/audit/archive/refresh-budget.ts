@@ -2,7 +2,7 @@ import { RolloutInputChanged } from "../rollout/rollout-files";
 
 export const incompleteTurnWarning = "Turn boundaries are incomplete";
 
-export const auditRefreshWorkerFlag = "--internal-audit-refresh";
+export const auditRefreshWorkerCommand = "internal-audit-refresh";
 export const auditRefreshTimeMs = 250;
 export const auditRefreshCandidateLimit = 16;
 

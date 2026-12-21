@@ -1,6 +1,7 @@
 import { Command, CommanderError } from "commander";
 import { version } from "../../package.json";
 import { registerApplyCommands } from "../apply/cli";
+import { auditRefreshWorkerCommand } from "../audit/archive/refresh-budget";
 import {
   CliParseFailure,
   currentWorkbench,
@@ -87,6 +88,16 @@ function createProgram() {
   registerToolCommands(program);
   registerLedgerCommands(program);
   registerUiCommands(program);
+  program
+    .command(auditRefreshWorkerCommand, { hidden: true })
+    .description("Refresh eligible audit archives for the supplied tasks")
+    .argument("<root>", "absolute workbench path")
+    .argument("<deadline>", "deadline as Unix time in milliseconds")
+    .argument("<tasks...>", "task IDs to refresh")
+    .action(async (root: string, deadline: string, tasks: string[]) => {
+      const { runAuditRefreshWorker } = await import("../audit/archive/refresh-worker");
+      runAuditRefreshWorker(root, deadline, tasks);
+    });
   for (const command of program.commands) {
     if (command.name() !== "ledger" && command.name() !== "waiver") continue;
     command.hook("preAction", async (_parent, action) => {

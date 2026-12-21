@@ -2,8 +2,8 @@ import { isAbsolute } from "node:path";
 import { refreshAudit } from "./refresh";
 import { auditRefreshCandidateLimit, auditRefreshTimeMs, createRefreshBudget } from "./refresh-budget";
 
-/** Process one request with the archive-only refresher and return whether a batch was published. */
-export function runAuditRefreshWorker([root, rawDeadline, ...tasks]: string[]): void {
+/** Process one bounded refresh request and write a success marker only when a batch was published. */
+export function runAuditRefreshWorker(root: string, rawDeadline: string, tasks: string[]): void {
   const now = Date.now();
   const deadline = Number(rawDeadline);
   if (
