@@ -11,7 +11,7 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 主会话（Root）在派发前查 `forge ledger readiness <task-id> --json`，结合 `verification_hints` 和项目实际情况，决定验证档位、具体命令、环境和夹具。提示是只读建议，匹配当前候选的完整通过回执后静默。全套测试、构建或隔离检出等耗时的完整 `forge verify` 交给 executor，首次派发显式使用 `fork_turns="none"`。executor 按主会话指定步骤运行至结束，一次返回正式回执和关键结果，失败按实际阶段、退出状态和脱敏日志交回主会话。安装依赖、切换环境、变更验证档位、改配置或放宽检查由主会话裁决。主会话避免反复轮询日志。
 
-预计十分钟以上的压测、全量端到端等长任务在后台运行，把 stdout 和 stderr 重定向到任务运行目录的日志。执行者按分钟分段 `sleep`，醒来后检查进程状态和日志尾，退出时核对实际退出码。避免每隔 10–20 秒调用 `write_stdin` 轮询。
+预计超过两分钟的压测、全量端到端、隔离验收等命令在后台运行，将 stdout 和 stderr 重定向到任务运行目录的日志。每隔 60–120 秒检查进程是否存活及日志尾，结束时核对退出码。禁止用 `write_stdin` 配合 10–20 秒短等待空转。
 
 新决策或评审打回使长时间验收或压测作废时，先中止旧轮，或先推进新规格与实现。不要用超长 `wait_agent` 阻塞主控。确需长等时分段等待并回报进度，作废结果不得作为新候选的验收证据。
 
@@ -20,6 +20,8 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修复期间只跑受影响的定向测试。交付前在最终候选 SHA 直接执行一次 `forge verify --task "$TASK" --repo "$REPO"`，由它运行全部配置阶段并生成正式回执，避免先手动跑同一 SHA 的全量套件。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对有序阶段和退出状态。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
+
+独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail` 按实际结果登记，并绑定任务、repo、分支和 HEAD。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
 
 交付前的 readiness 和 baseline waiver 用于主干合并与最终交付。尚缺证据时，继续执行验证，并在实例授权范围内部署到中间环境、运行集成验收，按实际结果登记通过或失败。
 

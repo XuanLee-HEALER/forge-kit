@@ -28,6 +28,9 @@ flowchart TD
 确认交付前，逐 repo 核对挂载分支、候选 SHA、冻结摘要、锁定测试、评审、验证和未关闭的 blocker。
 按实例声明收集 `required_evidence`。如果验收本身依赖中间环境，可以在获准部署到中间环境后登记实际结果。
 验收项的人工豁免只满足对应项，终点仍需适用的回执。
+独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，按实际结果用
+`forge ledger record --kind manual --status pass|fail` 登记。记录绑定任务、repo、分支和 HEAD，
+进入 `verify` 归因及未解决失败门禁。禁用 `note` 替代。
 
 ### PR 合入主干
 

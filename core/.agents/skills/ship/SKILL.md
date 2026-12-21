@@ -87,6 +87,8 @@ delivery: {endpoint: rollout, stages: [ship, rollout]}
 
 ## 运行产物与收尾
 
+独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail` 按实际结果登记，并绑定任务、repo、分支和 HEAD。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
+
 当前冻结周期内同仓、分支、HEAD 的 manual/fail 须经后续同键 manual/pass 覆盖。带缺口关账须由操作者明确同意，`--force` 与 `--force-incomplete` 均须附非空原因。
 
 交付报告逐项列出所有 amend、具体理由和批准情况，区分本次明确批准与无人值守的夹具或接线修复。

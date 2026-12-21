@@ -15,9 +15,11 @@ HTTP 端只接受 GET，页面没有写账、批准、重跑、修改文件或�
 账本读取使用只读连接和读事务，缺库时不会创建，Schema 不兼容时不会迁移。
 Git 变更页走本地只读命令，按任务挂载定位 repo 和 checkout，浏览时不会更新分支或联络远端。
 
-会话和成本 GET 可以刷新所读任务已有的审计批次。仅当任务为 `CLOSED` 或 `HANDED_OFF`，
-摘要为 `partial` 且包含 `Turn boundaries are incomplete` 时，才检查关联 rollout 的真实回合结束。
-这项操作的持久化范围限于符合条件的审计批次。遇到只读文件、锁冲突、输入变化或刷新异常时，继续返回原读取结果。
+会话和成本 GET 可以刷新所读任务已有的审计批次。任务须为 `CLOSED` 或 `HANDED_OFF`，
+且摘要为 `partial`、包含 `Turn boundaries are incomplete`，关联 rollout 自捕获后有更新。
+同步刷新上限为 250 ms 和 32 MiB。预计超出体积预算或短时限耗尽时，GET 返回原摘要并将候选交给同一发行包的后台 CLI。
+后台按工作台和任务去重，成功后下一次读取可见新摘要。遇到锁冲突、输入变化或刷新异常时继续返回原读取结果。
+刷新只持久化符合条件的审计批次。UI 服务通过轻量进程入口调用 CLI，账本连接保持只读，服务产物不加载 Shell 解析器或 WASM。
 
 ```mermaid
 flowchart TD

@@ -44,6 +44,7 @@ export function stageClassifier(
   );
   const sessionsById = new Map(sessions.map((session) => [session.session_id, session]));
   let wasFrozen = false;
+  const freezes = new Set<number>();
   for (const [index, boundary] of eventBounds.entries()) {
     if (!resets.has(boundary.event_type)) continue;
     const next = eventBounds[index + 1];
@@ -51,8 +52,14 @@ export function stageClassifier(
     const end = next ? time(next.ts) : captured;
     const inCycle = (seq: number) => seq > boundary.seq && (!next || seq < next.seq);
     const cycleEvents = evidence.events.filter((event) => inCycle(event.seq));
-    const freeze = cycleEvents.find((event) => event.event_type === "SPEC_FROZEN");
-    if (boundary.event_type === "TASK_OPENED" || boundary.event_type === "SPEC_AMENDED") wasFrozen = false;
+    const cycleFreezes = cycleEvents.filter((event) => event.event_type === "SPEC_FROZEN");
+    const freeze = cycleFreezes[0];
+    const lastFreeze = cycleFreezes.at(-1)?.seq ?? 0;
+    if (boundary.event_type === "TASK_OPENED" || boundary.event_type === "SPEC_AMENDED") {
+      wasFrozen = false;
+      freezes.clear();
+    }
+    for (const event of cycleFreezes) freezes.add(event.seq);
     if (freeze) add("grill", start, time(freeze.ts));
     const implementationStart = freeze ? time(freeze.ts) : wasFrozen ? start : NaN;
     wasFrozen ||= Boolean(freeze);
@@ -65,7 +72,7 @@ export function stageClassifier(
         implementationEnd = Math.min(implementationEnd, from);
         const endInCycle = Math.min(to, end);
         add(stage, from, endInCycle);
-        if (from <= endInCycle) return endInCycle;
+        if (from <= endInCycle) return { start: from, end: endInCycle };
       } else {
         // An unbounded receipt ends the known implementation window. Only a
         // recorded start can place the ambiguity before the receipt itself.
@@ -92,14 +99,19 @@ export function stageClassifier(
             )
           : [];
       if (id) lastReview.set(id, recorded);
-      let latest: number | undefined;
+      let interval: Pick<TimedResult, "start" | "end"> | undefined;
       if (!Number.isFinite(from) && turns.length) {
         for (const [begin, finish] of turns) {
           const bound = downstream("review", begin, finish, recorded);
-          if (bound !== undefined) latest = Math.max(latest ?? bound, bound);
+          if (bound) {
+            interval = {
+              start: Math.min(interval?.start ?? bound.start, bound.start),
+              end: Math.max(interval?.end ?? bound.end, bound.end),
+            };
+          }
         }
-      } else latest = downstream("review", from, to, recorded);
-      results.push({ ...review, end: latest });
+      } else interval = downstream("review", from, to, recorded);
+      results.push({ ...review, ...interval });
     }
     for (const receipt of evidence.receipts.filter((receipt) => inCycle(receipt.event.seq))) {
       const { event, meta } = receipt;
@@ -109,7 +121,7 @@ export function stageClassifier(
           meta.finished_at ??
           (typeof meta.duration_ms === "number" ? started + meta.duration_ms : undefined),
       );
-      results.push({ ...receipt, end: downstream("verify", started, finished, time(event.ts)) });
+      results.push({ ...receipt, ...downstream("verify", started, finished, time(event.ts)) });
     }
     let hasApproval = false;
     for (const approval of evidence.approvalRows) {
@@ -141,14 +153,16 @@ export function stageClassifier(
         end,
         Number.isFinite(previous) ? previous : implementationStart,
       );
-      results.push({ ...receipt, end: interval && downstream("verify", ...interval, recorded) });
+      results.push({ ...receipt, ...(interval && downstream("verify", ...interval, recorded)) });
     }
     if (next?.event_type === "TASK_CLOSED") {
       const from =
-        hasApproval || handoffs.length ? undefined : deliveryStart(results, next, implementationStart);
+        hasApproval || handoffs.length
+          ? undefined
+          : deliveryStart(results, next, implementationStart, freezes, lastFreeze, evidence.task.endpoint);
       add("ship", from ?? end, end);
     }
-    windows.push(...reworkWindows(windows.slice(firstWindow), results, implementationStart, end));
+    windows.push(...reworkWindows(windows.slice(firstWindow), results, implementationStart, end, lastFreeze));
     if (implementationStart < implementationEnd) add("impl", implementationStart, implementationEnd);
   }
   const merged: Window[] = [];

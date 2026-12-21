@@ -147,6 +147,76 @@ function isRemoval({ prefix }: ShellInvocation): boolean {
   );
 }
 
+const tarLongValues = new Set([
+  "--directory",
+  "--file",
+  "--exclude",
+  "--exclude-from",
+  "--files-from",
+  "--strip-components",
+  "--to-command",
+  "--transform",
+  "--blocking-factor",
+  "--tape-length",
+]);
+const tarLongFlags = new Set([
+  "--extract",
+  "--to-stdout",
+  "--gzip",
+  "--bzip2",
+  "--xz",
+  "--zstd",
+  "--verbose",
+  "--preserve-permissions",
+  "--keep-old-files",
+  "--no-same-owner",
+  "--no-same-permissions",
+]);
+
+/** Recognize explicit stdout extraction only when every option has a known argument boundary. */
+function tarExtraction(args: string[]) {
+  let extract = false;
+  let stdout = false;
+  let toCommand = false;
+  let known = true;
+  let directory: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = equals === -1 ? arg : arg.slice(0, equals);
+      if (tarLongValues.has(name)) {
+        const value = equals === -1 ? args[++i] : arg.slice(equals + 1);
+        known &&= Boolean(value);
+        if (name === "--to-command") toCommand = true;
+        if (name === "--directory") directory ??= value;
+      } else {
+        known &&= equals === -1 && tarLongFlags.has(name);
+        extract ||= name === "--extract";
+        stdout ||= name === "--to-stdout";
+      }
+    } else if (arg.startsWith("-")) {
+      for (let position = 1; position < arg.length; position++) {
+        const flag = arg[position];
+        if ("fCTbX".includes(flag)) {
+          const value = arg.slice(position + 1) || args[++i];
+          known &&= Boolean(value);
+          if (flag === "C") directory ??= value;
+          break;
+        }
+        if (!"xOazjJvpkm".includes(flag)) {
+          known = false;
+          break;
+        }
+        extract ||= flag === "x";
+        stdout ||= flag === "O";
+      }
+    }
+  }
+  return { extract, directory, stdoutOnly: known && stdout && !toCommand, known };
+}
+
 /** Extract write paths and optionally identify operands whose descendants can be affected. */
 export function writeTargets(
   input: CodexHookInput,
@@ -197,9 +267,14 @@ export function writeTargets(
     if (bin === "tar") {
       const dest = tarCreateDestination(args);
       if (dest) paths.push(dest);
-      if (args.some((a) => a === "--extract" || /^-[a-zA-Z]*x/.test(a))) {
-        const directory = args.findIndex((a) => a === "-C" || a === "--directory");
-        paths.push(directory >= 0 ? (args[directory + 1] ?? ".") : ".");
+      const extraction = tarExtraction(args);
+      const stdoutOnly =
+        extraction.stdoutOnly && !prefix.effective("TAR_OPTIONS") && !args.some((arg) => dynamic.has(arg));
+      // Retain the previous protection when the option grammar is uncertain.
+      const fallback = !extraction.known && args.some((a) => a === "--extract" || /^-[a-zA-Z]*x/.test(a));
+      if ((extraction.extract || fallback) && !stdoutOnly) {
+        const directory = fallback ? args.findIndex((a) => a === "-C" || a === "--directory") : -1;
+        paths.push(extraction.directory ?? (directory >= 0 ? args[directory + 1] : undefined) ?? ".");
       }
     }
     if (bin === "dd") paths.push(...args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3)));

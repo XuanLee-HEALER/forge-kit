@@ -4,7 +4,7 @@ import type { Stage } from "../cost/usage";
 import { time, type StageResult } from "./summary-evidence";
 
 export type Window = { stage: Stage; start: number; end: number };
-export type TimedResult = StageResult & { end?: number };
+export type TimedResult = StageResult & { start?: number; end?: number };
 
 const finishFields = ["completed_at", "ended_at", "finished_at"] as const;
 
@@ -38,19 +38,32 @@ export function manualStartEnd(
     return [start, end];
 }
 
-/** Fill only unused post-failure time before the next downstream window. */
-export function reworkWindows(windows: Window[], results: TimedResult[], frozen: number, end: number) {
+/** Fill unused time after failures and after passes that lead into another round or freeze. */
+export function reworkWindows(
+  windows: Window[],
+  results: TimedResult[],
+  frozen: number,
+  end: number,
+  lastFreeze: number,
+) {
   if (!Number.isFinite(frozen)) return [];
   const occupied = windows.toSorted((a, b) => a.start - b.start);
   const rework: Window[] = [];
-  for (const result of results) {
-    if (result.status !== "fail" || result.end === undefined || result.end < frozen) continue;
+  let nextStart: number | undefined;
+  for (const result of results.toSorted((a, b) => b.event.seq - a.event.seq)) {
+    if (!result.status || result.end === undefined || result.end < frozen) continue;
+    const followingStart = nextStart;
+    nextStart = result.start;
     let start = result.end;
     let limit = end;
+    if (result.status === "pass") {
+      if (followingStart === undefined && lastFreeze <= result.event.seq) continue;
+      limit = Math.min(limit, followingStart ?? end);
+    }
     for (const window of occupied) {
       if (window.start === result.end && window.end === result.end) continue;
       if (window.start >= start) {
-        limit = window.start;
+        limit = Math.min(limit, window.start);
         break;
       }
       start = Math.max(start, window.end);
@@ -66,8 +79,21 @@ function resultScope({ event, kind, meta }: StageResult) {
   return JSON.stringify([...scope, meta.mode, meta.environment, meta.stage, meta.command]);
 }
 
-/** A reported fix needs the same review scope and a compatible range, confirmed at close for nonexact ancestry. */
-function repairsReview(pass: TimedResult, issue: TimedResult, attachments: GateSnapshotAttachment[]) {
+function reviewFreeze(result: TimedResult, freezes: ReadonlySet<number>) {
+  const seq = result.meta.freeze_seq;
+  if (!Object.hasOwn(result.meta, "freeze_seq")) return undefined;
+  return typeof seq === "number" && freezes.has(seq) && seq < result.event.seq ? seq : NaN;
+}
+
+/** Resolve only explicitly referenced issues with matching scope and proved range. */
+function repairsReview(
+  pass: TimedResult,
+  issue: TimedResult,
+  attachments: GateSnapshotAttachment[],
+  freezes: ReadonlySet<number>,
+) {
+  const passFreeze = reviewFreeze(pass, freezes);
+  const issueFreeze = reviewFreeze(issue, freezes);
   const role = (result: TimedResult) =>
     normalizeReviewRole(typeof result.meta.role === "string" ? result.meta.role : undefined);
   if (
@@ -75,7 +101,11 @@ function repairsReview(pass: TimedResult, issue: TimedResult, attachments: GateS
     issue.event.branch !== pass.event.branch ||
     role(issue) !== role(pass) ||
     issue.meta.review_task_id !== pass.meta.review_task_id ||
-    issue.meta.freeze_seq !== pass.meta.freeze_seq ||
+    Number.isNaN(passFreeze) ||
+    Number.isNaN(issueFreeze) ||
+    (passFreeze === undefined || issueFreeze === undefined
+      ? passFreeze !== issueFreeze
+      : passFreeze < issueFreeze) ||
     issue.meta.review_floor_seq !== pass.meta.review_floor_seq
   )
     return false;
@@ -111,13 +141,32 @@ function repairsReview(pass: TimedResult, issue: TimedResult, attachments: GateS
   if (passBase === issueHead) return issue.meta.report_status === "blocked" && passHead !== issueBase;
 
   // The recorded gate checked Git ancestry and resolved issues for this attachment and freeze.
-  return gate?.state === "pass";
+  return passFreeze !== undefined && gate?.state === "pass";
 }
 
 /** Find an eligible close-only delivery window from same-cycle results and exact recorded review waivers. */
-export function deliveryStart(results: TimedResult[], closed: EventRecord, frozen: number) {
+export function deliveryStart(
+  results: TimedResult[],
+  closed: EventRecord,
+  frozen: number,
+  freezes: ReadonlySet<number>,
+  lastFreeze: number,
+  endpoint: string,
+) {
   if (!Number.isFinite(frozen)) return undefined;
-  const attachments = decodeGateSnapshot(closed.payload_json, closed.ts).snapshot?.attachments ?? [];
+  const { snapshot, status, force_incomplete, force_reason } = decodeGateSnapshot(
+    closed.payload_json,
+    closed.ts,
+  );
+  if (
+    force_incomplete ||
+    force_reason ||
+    (endpoint === "local" &&
+      (status === "unavailable" ||
+        (snapshot && (snapshot.endpoint !== endpoint || snapshot.readiness.state !== "pass"))))
+  )
+    return undefined;
+  const attachments = snapshot?.attachments ?? [];
   const waivers = new Set(
     attachments.flatMap((row) => row.review_waivers.map(({ review_seq }) => review_seq)),
   );
@@ -130,7 +179,13 @@ export function deliveryStart(results: TimedResult[], closed: EventRecord, froze
     const ended = result.end !== undefined && result.end >= frozen ? result.end : undefined;
     if (ended !== undefined) latest = Math.max(latest, ended);
     if (!result.status) continue;
-    if (result.status === "pass" && ended !== undefined) passed = true;
+    if (
+      result.status === "pass" &&
+      ended !== undefined &&
+      result.event.seq > lastFreeze &&
+      (result.kind !== "review" || !Number.isNaN(reviewFreeze(result, freezes)))
+    )
+      passed = true;
 
     if (result.kind === "review") {
       if (result.status === "fail") unresolvedReviews.set(result.event.seq, result);
@@ -138,7 +193,7 @@ export function deliveryStart(results: TimedResult[], closed: EventRecord, froze
         for (const [, reference] of result.summary?.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi) ?? []) {
           const seq = Number(reference);
           const issue = unresolvedReviews.get(seq);
-          if (issue && repairsReview(result, issue, attachments)) unresolvedReviews.delete(seq);
+          if (issue && repairsReview(result, issue, attachments, freezes)) unresolvedReviews.delete(seq);
         }
       }
     } else {
