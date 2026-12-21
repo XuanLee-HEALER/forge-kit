@@ -15,7 +15,7 @@ export function refreshUiAudits(root: string, tasks: string[], deadline = Date.n
   );
   try {
     const result = Bun.spawnSync(
-      [process.execPath, entry, auditRefreshWorkerCommand, root, String(deadline), ...tasks],
+      [process.execPath, entry, auditRefreshWorkerCommand, root, String(deadline), "--", ...tasks],
       {
         stdin: "ignore",
         stdout: "pipe",
