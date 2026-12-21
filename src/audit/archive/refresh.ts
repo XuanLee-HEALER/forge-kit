@@ -9,6 +9,7 @@ import { validateSummary } from "../cost/cost-summary";
 import {
   inventoryRollouts,
   rolloutFileId,
+  rolloutFilenameSessionId,
   RolloutInputChanged,
   type RolloutInputs,
 } from "../rollout/rollout-files";
@@ -171,21 +172,37 @@ export function refreshAudit(
     const previous = readRolloutPrefixes(readRefreshFile(current.prefixesPath, current.prefixes, budget));
     if (!previous) return null;
     const since = Date.parse(current.summary.captured_at);
+    const updated = (entry: Stats) => Math.max(entry.mtimeMs, entry.ctimeMs) >= since;
     const warnings: string[] = [];
     const inventory = inventoryRollouts((message) => warnings.push(message), inputs);
-    const stats = new Map(inventory.files.map(({ path, stat }) => [path, stat!]));
     const physical = new Map(inventory.files.map(({ stat }) => [rolloutFileId(stat!), stat!]));
     let knownBytes = 0;
+    let knownUpdated = false;
     for (const [id, bytes] of previous) {
       const entry = physical.get(id);
       if (!entry || entry.size < bytes) return null;
       knownBytes += entry.size;
+      knownUpdated ||= updated(entry);
     }
-    const updated = (entry: Stats) => Math.max(entry.mtimeMs, entry.ctimeMs) >= since;
-    if (![...physical.values()].some(updated)) return null;
-    budget.estimate(knownBytes);
     const evidence = captureEvidence(ledger, taskId, current.session);
     if (evidence.task.tip_hash !== task.tip_hash || !evidence.anchors.length) return null;
+    if (!knownUpdated) {
+      // A new physical copy can carry an update even while every witnessed inode stays unchanged.
+      const knownSessions = new Set(evidence.anchors.map((id) => id.toLowerCase()));
+      for (const { session_id } of current.summary.sessions) knownSessions.add(session_id.toLowerCase());
+      const witnessed = new Set(previous.map(([id]) => id));
+      const changedSessions = new Set<string>();
+      for (const { path, stat } of inventory.files) {
+        budget.checkpoint();
+        const id = rolloutFilenameSessionId(path);
+        if (!id) continue;
+        if (witnessed.has(rolloutFileId(stat!))) knownSessions.add(id);
+        if (updated(stat!)) changedSessions.add(id);
+      }
+      if (![...changedSessions].some((id) => knownSessions.has(id))) return null;
+    }
+    budget.estimate(knownBytes);
+    const stats = new Map(inventory.files.map(({ path, stat }) => [path, stat!]));
     const anchors = new Set(evidence.anchors);
     const prefixes = verifyRolloutPrefixes(previous);
     const { summary, trace } = buildAudit(evidence, current.trace, inputs, prefixes, {

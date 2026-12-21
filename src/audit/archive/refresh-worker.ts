@@ -35,15 +35,16 @@ export function runAuditRefreshWorker(
   )
     return;
   if (background) {
+    // Reject stale launches before granting an independent attempt budget to each task.
     if (deadline <= now) return;
     for (const task of new Set(tasks)) {
-      if (Date.now() >= deadline) break;
+      const taskDeadline = Date.now() + auditRefreshBackgroundMs;
       try {
         withAuditRefreshLock(root, task, (canonical) => {
           refreshAudit(
             canonical,
             task,
-            createRefreshBudget({ deadline, bytes: auditRefreshLargeBytes, candidates: 1 }),
+            createRefreshBudget({ deadline: taskDeadline, bytes: auditRefreshLargeBytes, candidates: 1 }),
             session,
           );
         });

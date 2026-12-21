@@ -24,6 +24,11 @@ export function isSessionUuid(value: string): boolean {
   return value.length === 36 && sessionUuid.test(value);
 }
 
+/** Return the session UUID encoded in a Codex filename without opening the rollout. */
+export function rolloutFilenameSessionId(path: string): string | undefined {
+  return filenameUuid.exec(basename(path))?.[1]?.toLowerCase();
+}
+
 export type Note = (message: string) => void;
 
 /** Bound refresh reads and bind each visited input to a filesystem witness. */
@@ -412,7 +417,7 @@ export function findAuditSessionFiles(ids: readonly string[], inputs?: RolloutIn
       continue;
     }
     for (const file of filesIn(root, ignore, inputs)) {
-      const id = filenameUuid.exec(basename(file))?.[1]?.toLowerCase();
+      const id = rolloutFilenameSessionId(file);
       if (id && requested.has(id)) named.push(file);
       else if (!id) unnamed.push(file);
     }
