@@ -4,11 +4,11 @@ import { withLedgerPublicationLock } from "../../ledger/publication-lock";
 import type { LedgerReader, TaskRecord } from "../../ledger/types";
 import { withBoundRegularFile } from "../../shared/fs-safe";
 import { redactAuditText } from "../../shared/redact";
+import { tokenFields } from "../cost/usage";
 import { validateSummary } from "../cost/cost-summary";
-import { auditObservationEnd, sessionTime } from "../rollout/rollout";
 import {
-  findAuditSessionFiles,
-  mergedRecords,
+  inventoryRollouts,
+  rolloutFileId,
   RolloutInputChanged,
   type RolloutInputs,
 } from "../rollout/rollout-files";
@@ -35,7 +35,12 @@ import { auditOwner, findStagedAudit } from "./files-staging-read";
 import { buildAudit, type Summary } from "./summary";
 import { captureEvidence } from "./summary-evidence";
 
-import { createRefreshBudget, incompleteTurnWarning, type RefreshBudget } from "./refresh-budget";
+import {
+  createRefreshBudget,
+  incompleteTurnWarning,
+  RefreshBudgetExceeded,
+  type RefreshBudget,
+} from "./refresh-budget";
 
 function terminal(task: TaskRecord | null): task is TaskRecord {
   return task?.status === "CLOSED" || task?.status === "HANDED_OFF";
@@ -85,7 +90,13 @@ function readRefreshFile(path: string, file: Stats, budget: RefreshBudget) {
 }
 
 /** Open only a safe active batch and bind every member to the version used for the draft. */
-function refreshableBatch(root: string, task: string, budget: RefreshBudget, explicitSession?: string) {
+function refreshableBatch(
+  root: string,
+  task: string,
+  budget: RefreshBudget,
+  reserve: () => boolean,
+  explicitSession?: string,
+) {
   const path = auditChild(root, task);
   if (!auditDirectory(path, true) || auditStat(auditChild(root, backupName(task)))) return null;
   const version = auditBatchVersion(root, task);
@@ -97,7 +108,7 @@ function refreshableBatch(root: string, task: string, budget: RefreshBudget, exp
     (explicitSession !== undefined && session !== explicitSession) ||
     (session !== undefined &&
       (!/^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/.test(session) || redactAuditText(session) !== session)) ||
-    !budget.candidate(task) ||
+    !reserve() ||
     !inspectBatch(path)
   )
     return null;
@@ -127,8 +138,11 @@ export function refreshAudit(
   taskId: string,
   budget = createRefreshBudget(),
   explicitSession?: string,
+  onBudgetExceeded?: () => void,
 ): Summary | null {
-  if (!validAuditTask(taskId)) return null;
+  if (!validAuditTask(taskId) || !budget.canConsider(taskId)) return null;
+  let counted = false;
+  const reserve = () => (counted = budget.candidate(taskId));
   let draft: string | undefined;
   let draftRoot: string | null = null;
   let db: ReturnType<typeof readAuditDatabase> = null;
@@ -136,7 +150,7 @@ export function refreshAudit(
     budget.checkpoint();
     const audit = auditRoot(root);
     if (!audit) return null;
-    const current = refreshableBatch(audit, taskId, budget, explicitSession);
+    const current = refreshableBatch(audit, taskId, budget, reserve, explicitSession);
     if (!current) return null;
     db = readAuditDatabase(root);
     if (!db) return null;
@@ -154,58 +168,50 @@ export function refreshAudit(
       getTaskRepos: (id) => getTaskRepos({ db: connection, workbenchRoot: root }, id),
     } satisfies Pick<LedgerReader, "db" | "workbenchRoot" | "getTask" | "getTaskEvents" | "getTaskRepos">;
     const { inputs, unchanged } = inputWitnesses(budget);
-    const previousSessions = new Set(current.summary.sessions.map(({ session_id }) => session_id));
-    const files = findAuditSessionFiles([...previousSessions], inputs);
-    if (!files.size || [...files.values()].some((group) => !group.length)) return null;
-    const captured = Date.now();
+    const previous = readRolloutPrefixes(readRefreshFile(current.prefixesPath, current.prefixes, budget));
+    if (!previous) return null;
     const since = Date.parse(current.summary.captured_at);
-    const changed = [...files.values()].flat().some(({ path }) => {
-      const entry = lstatSync(path);
-      inputs.witness(path, entry);
-      return Math.max(entry.mtimeMs, entry.ctimeMs) >= since;
-    });
-    if (!changed) return null;
+    const warnings: string[] = [];
+    const inventory = inventoryRollouts((message) => warnings.push(message), inputs);
+    const stats = new Map(inventory.files.map(({ path, stat }) => [path, stat!]));
+    const physical = new Map(inventory.files.map(({ stat }) => [rolloutFileId(stat!), stat!]));
+    let knownBytes = 0;
+    for (const [id, bytes] of previous) {
+      const entry = physical.get(id);
+      if (!entry || entry.size < bytes) return null;
+      knownBytes += entry.size;
+    }
+    const updated = (entry: Stats) => Math.max(entry.mtimeMs, entry.ctimeMs) >= since;
+    if (![...physical.values()].some(updated)) return null;
+    budget.estimate(knownBytes);
     const evidence = captureEvidence(ledger, taskId, current.session);
     if (evidence.task.tip_hash !== task.tip_hash || !evidence.anchors.length) return null;
     const anchors = new Set(evidence.anchors);
-    const captures = [...files.values()].flat();
-    const anchored = captures.some(
-      ({ id, alias }) => (id && anchors.has(id)) || (alias && anchors.has(alias)),
-    );
-    if (
-      !anchored ||
-      (current.session &&
-        !captures.some(({ id, alias }) => id === current.session || alias === current.session))
-    )
-      return null;
-    const start = Date.parse(task.created_at);
-    const end = auditObservationEnd(evidence, captured);
-    for (const group of files.values()) {
-      const records = mergedRecords(group, () => {}, undefined, inputs, true);
-      let open = false;
-      sessionTime(
-        records,
-        (warning) => {
-          if (warning === incompleteTurnWarning) open = true;
-        },
-        start,
-        end,
-        captured,
-      );
-      if (open) return null;
-    }
-    const previous = readRolloutPrefixes(readRefreshFile(current.prefixesPath, current.prefixes, budget));
-    if (!previous) return null;
     const prefixes = verifyRolloutPrefixes(previous);
-    const { summary, trace } = buildAudit(evidence, current.trace, inputs, prefixes);
+    const { summary, trace } = buildAudit(evidence, current.trace, inputs, prefixes, {
+      inventory,
+      warnings,
+      select(files) {
+        const matches = (id: string) => files.some((file) => file.id === id || file.alias === id);
+        return (
+          [...anchors].some(matches) &&
+          (!current.session || matches(current.session)) &&
+          files.some(({ path }) => updated(stats.get(path)!))
+        );
+      },
+    });
     if (!prefixes.preserved()) return null;
     if (summary.archive_status === "no_rollout" || summary.warnings.includes(incompleteTurnWarning))
       return null;
-    const rebuilt = new Set(summary.sessions.map(({ session_id }) => session_id));
-    if ([...previousSessions].some((id) => !rebuilt.has(id))) return null;
+    const rebuilt = new Map(summary.sessions.map((item) => [item.session_id, item]));
+    for (const previous of current.summary.sessions) {
+      const next = rebuilt.get(previous.session_id);
+      if (!next || tokenFields.some((field) => (next.usage[field] ?? -1) < (previous.usage[field] ?? -1)))
+        return null;
+    }
     const overlaps = current.summary.overlapping_tasks ?? [];
     if (
-      rebuilt.size !== previousSessions.size &&
+      rebuilt.size !== current.summary.sessions.length &&
       ((current.summary.shared_session && !summary.shared_session) ||
         overlaps.some((id) => !summary.overlapping_tasks.includes(id)))
     )
@@ -226,6 +232,8 @@ export function refreshAudit(
           fresh.status !== task.status ||
           fresh.tip_hash !== task.tip_hash ||
           auditRoot(root) !== audit ||
+          auditOwner(connection, taskId) !== owner ||
+          findStagedAudit(audit, taskId, owner, true) ||
           auditBatchVersion(audit, taskId) !== current.version ||
           !unchanged()
         )
@@ -237,8 +245,10 @@ export function refreshAudit(
       },
       true,
     );
-  } catch {
-    budget.onError?.();
+  } catch (error) {
+    if (error instanceof RefreshBudgetExceeded && onBudgetExceeded) {
+      if (counted || reserve()) onBudgetExceeded();
+    } else budget.onError?.();
     return null;
   } finally {
     db?.close();

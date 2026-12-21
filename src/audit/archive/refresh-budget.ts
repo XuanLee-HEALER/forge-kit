@@ -1,40 +1,55 @@
-import { RolloutInputChanged } from "../rollout/rollout-files";
-
 export const incompleteTurnWarning = "Turn boundaries are incomplete";
 
 export const auditRefreshWorkerCommand = "internal-audit-refresh";
 export const auditRefreshTimeMs = 250;
 export const auditRefreshCandidateLimit = 16;
+export const auditRefreshBytes = 32 * 1024 * 1024;
+export const auditRefreshLargeBytes = 256 * 1024 * 1024;
+export const auditRefreshBackgroundMs = 15_000;
+export const auditRefreshHandoffMs = 35;
 
-type RefreshOptions = { deadline?: number; bytes?: number; candidates?: number; onError?: () => void };
+/** A short refresh can hand off budget exhaustion while leaving input failures alone. */
+export class RefreshBudgetExceeded extends Error {}
+
+type RefreshOptions = {
+  deadline?: number;
+  bytes?: number;
+  candidates?: number;
+  onError?: () => void;
+};
 export type RefreshBudget = ReturnType<typeof createRefreshBudget>;
 
 /** Share one deadline, byte allowance and candidate set across an entire read request. */
 export function createRefreshBudget(options: RefreshOptions = {}) {
   const { deadline = Date.now() + auditRefreshTimeMs, onError } = options;
   let candidates = options.candidates ?? auditRefreshCandidateLimit;
-  let bytes = options.bytes ?? 32 * 1024 * 1024;
+  let bytes = options.bytes ?? auditRefreshBytes;
   const seen = new Set<string>();
   const checkpoint = () => {
-    if (Date.now() >= deadline) throw new RolloutInputChanged();
+    if (Date.now() >= deadline) throw new RefreshBudgetExceeded();
   };
+  const estimate = (size: number) => {
+    checkpoint();
+    if (size > bytes) throw new RefreshBudgetExceeded();
+  };
+  const canConsider = (task: string) => candidates > 0 && !seen.has(task);
   return {
+    canConsider,
     candidate(task: string) {
-      if (candidates <= 0 || bytes <= 0 || seen.has(task) || Date.now() >= deadline) return false;
+      if (!canConsider(task)) return false;
       candidates--;
       seen.add(task);
       return true;
     },
     checkpoint,
+    estimate,
     readSize(limit: number) {
-      checkpoint();
-      if (bytes <= 0) throw new RolloutInputChanged();
+      estimate(1);
       return Math.min(bytes, limit);
     },
     consume(size: number) {
-      checkpoint();
+      estimate(size);
       bytes -= size;
-      if (bytes < 0) throw new RolloutInputChanged();
     },
     onError,
   };

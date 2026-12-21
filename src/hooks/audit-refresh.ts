@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { deferAuditRefresh } from "../audit/archive/refresh-process";
 import { logHookError } from "./diagnostics";
 import type { CodexHookInput } from "./hook-io";
 
@@ -7,6 +8,8 @@ const recentExplicitLimit = 6;
 const refreshTimeoutMs = 450;
 const refreshBytes = 16 * 1024 * 1024;
 const diagnostic = "Session audit refresh failed";
+
+type HookCandidates = { associated: string[]; explicit: string[] };
 
 function mainSession(input: CodexHookInput) {
   if (input.agent_id || input.agent_type) return;
@@ -23,11 +26,19 @@ export function refreshHookAudits(root: string, input: CodexHookInput): void {
     const child = spawnSync(process.execPath, [process.argv[1], "ledger-hook", "--refresh-audits"], {
       cwd: root,
       input: JSON.stringify({ hook_event_name: input.hook_event_name, session_id: session }),
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       timeout: refreshTimeoutMs,
       killSignal: "SIGKILL",
     });
-    if (child.error || child.status !== 0) logHookError(root, diagnostic);
+    if (child.error || child.status !== 0) {
+      logHookError(root, diagnostic);
+      const selection = child.stdout?.toString();
+      if (selection) {
+        const { associated, explicit } = JSON.parse(selection) as HookCandidates;
+        deferAuditRefresh(root, associated.slice(0, candidateLimit));
+        deferAuditRefresh(root, explicit.slice(0, Math.max(0, candidateLimit - associated.length)), session);
+      }
+    }
   } catch {
     logHookError(root, diagnostic);
   }
@@ -74,7 +85,22 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
       ORDER BY COALESCE(t.closed_at, t.updated_at) DESC, task_id LIMIT ?2
     `)
       .all(session, candidateLimit);
-    if (Date.now() >= deadline) return;
+    const associated = rows.map(({ task_id }) => task_id);
+    // An explicit archive session can be absent from the ledger history. Inspect only
+    // a few recent owners, and require the exact sidecar session before reading a summary.
+    const explicit =
+      rows.length >= candidateLimit
+        ? []
+        : db
+            .query<{ task_id: string }, [number]>(`
+            SELECT task_id FROM tasks WHERE status IN ('CLOSED', 'HANDED_OFF')
+            ORDER BY COALESCE(closed_at, updated_at) DESC, task_id LIMIT ?
+          `)
+            .all(recentExplicitLimit)
+            .map(({ task_id }) => task_id)
+            .filter((task) => !associated.includes(task));
+    // The parent can hand off the same bounded candidates if the outside deadline interrupts us.
+    process.stdout.write(JSON.stringify({ associated, explicit } satisfies HookCandidates));
     const { createRefreshBudget } = await import("../audit/archive/refresh-budget");
     const { refreshAudit } = await import("../audit/archive/refresh");
     const budget = createRefreshBudget({
@@ -83,24 +109,15 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
       bytes: refreshBytes,
       onError: () => logHookError(root, diagnostic),
     });
-    for (const { task_id } of rows) {
-      if (Date.now() >= deadline) return;
-      refreshAudit(root, task_id, budget);
+    const deferred: HookCandidates = { associated: [], explicit: [] };
+    for (const task of associated) {
+      refreshAudit(root, task, budget, undefined, () => deferred.associated.push(task));
     }
-    // An explicit archive session can be absent from the ledger history. Inspect only
-    // a few recent owners, and require the exact sidecar session before reading a summary.
-    if (Date.now() >= deadline || rows.length >= candidateLimit) return;
-    const associated = new Set(rows.map(({ task_id }) => task_id));
-    const recent = db
-      .query<{ task_id: string }, [number]>(`
-        SELECT task_id FROM tasks WHERE status IN ('CLOSED', 'HANDED_OFF')
-        ORDER BY COALESCE(closed_at, updated_at) DESC, task_id LIMIT ?
-      `)
-      .all(recentExplicitLimit);
-    for (const { task_id } of recent) {
-      if (Date.now() >= deadline) return;
-      if (!associated.has(task_id)) refreshAudit(root, task_id, budget, session);
+    for (const task of explicit) {
+      refreshAudit(root, task, budget, session, () => deferred.explicit.push(task));
     }
+    deferAuditRefresh(root, deferred.associated);
+    deferAuditRefresh(root, deferred.explicit, session);
   } catch {
     logHookError(root, diagnostic);
   } finally {

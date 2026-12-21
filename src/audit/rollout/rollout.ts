@@ -10,6 +10,8 @@ import type { Evidence } from "../archive/summary-evidence";
 import {
   indexRollouts,
   mergedRecords,
+  prepareRolloutReads,
+  type RolloutInventory,
   type Note,
   type RolloutInputs,
   type SessionFile,
@@ -127,6 +129,12 @@ function workflowStage(
   return stage;
 }
 
+export type RolloutRefresh = {
+  inventory: RolloutInventory;
+  warnings: string[];
+  select(files: SessionFile[]): boolean;
+};
+
 /** Attribute captured records and usage to task anchors within their time window. Trace inclusion is optional. */
 export function readRollouts(
   evidence: Evidence,
@@ -134,6 +142,7 @@ export function readRollouts(
   includeTrace: boolean,
   inputs?: RolloutInputs,
   prefixes?: RolloutPrefixObserver,
+  refresh?: RolloutRefresh,
 ) {
   const { anchors, lifecycleSessions, roles, task } = evidence;
   const start = Date.parse(task.created_at),
@@ -141,7 +150,7 @@ export function readRollouts(
   const inWindow = (ts: string | null) => ts !== null && Date.parse(ts) >= start && Date.parse(ts) <= end;
   const overlapping = new Set<string>();
   let shared = false;
-  const warnings = new Set<string>();
+  const warnings = new Set(refresh?.warnings);
   const sessions: RolloutSession[] = [];
   const conflictingRoles = new Set<string>();
   const written = new Map<string, { files: SessionFile[]; session: RolloutSession }>();
@@ -168,7 +177,8 @@ export function readRollouts(
       usage_incomplete: true,
     };
   }
-  const { groups, activeMissing } = indexRollouts(note, inputs);
+  const prepared = refresh && inputs && prepareRolloutReads(refresh.inventory, inputs);
+  const { groups, activeMissing } = indexRollouts(note, inputs, refresh?.inventory, prepared?.cursors);
   const { sessions: selected, canonical, roots, parents } = sessionTree(groups, anchors, note);
   if (activeMissing && !selected.length) note("Session directory missing");
   const currentAnchors = new Set(anchors.map(canonical));
@@ -210,20 +220,30 @@ export function readRollouts(
     observed.push(role);
     rolesBySession.set(id, observed);
   }
-  for (const { id, files } of selected) {
+  const observations = selected.flatMap(({ id, files }) => {
+    inputs?.checkpoint();
     let child = false;
     let started: string | undefined;
     for (const file of files) {
       child ||= Boolean(file.parent || file.subagent);
       if (file.started && (started === undefined || file.started < started)) started = file.started;
     }
-    if (child && foreign.has(id)) continue;
+    if (child && foreign.has(id)) return [];
     if (child && !started) {
       note(`Child session start is missing: ${redactAuditText(id)}`);
       usage_incomplete = true;
-      continue;
+      return [];
     }
-    if (child && started && !inWindow(started)) continue;
+    if (child && started && !inWindow(started)) return [];
+    return [{ id, files, child, started }];
+  });
+  if (prepared) {
+    const files = observations.flatMap((session) => session.files);
+    if (refresh?.select(files)) prepared.select(files);
+    else observations.length = 0;
+  }
+  for (const { id, files, child, started } of observations) {
+    inputs?.checkpoint();
     const observed: string[] = [];
     let unrecognizedRole = false;
     for (const file of files) {
@@ -260,16 +280,18 @@ export function readRollouts(
         encrypted_count += count;
       },
       inputs,
-      false,
       prefixes,
+      prepared,
     );
     if (!records.length) continue;
     const time = sessionTime(records, note, start, end, captured);
+    inputs?.checkpoint();
     const startedAt = started ?? time.started_at;
     const usage = rolloutUsage(records, id, role, (message) => {
       note(message);
       if (message !== "Actual model is missing for usage") usage_incomplete = true;
     });
+    inputs?.checkpoint();
     const display = (values: string[]) => (values.length ? redactAuditText(values.join(", ")) : null);
     if (!usage.model.length) note("Session model is missing");
     if (!usage.effort.length) note("Session effort is missing");

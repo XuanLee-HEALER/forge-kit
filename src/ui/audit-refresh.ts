@@ -1,32 +1,32 @@
-import { resolve } from "node:path";
 import {
   auditRefreshCandidateLimit,
+  auditRefreshHandoffMs,
   auditRefreshTimeMs,
-  auditRefreshWorkerCommand,
 } from "../audit/archive/refresh-budget";
+import { auditRefreshCommand, deferAuditRefresh } from "../audit/archive/refresh-process";
 
-/** Run only the release's archive refresher. A registered workbench never selects the executable. */
+/** Refresh synchronously when time allows and hand off bounded candidates after a timeout. */
 export function refreshUiAudits(root: string, tasks: string[], deadline = Date.now() + auditRefreshTimeMs) {
   const timeout = deadline - Date.now();
-  if (timeout <= 0 || !tasks.length || tasks.length > auditRefreshCandidateLimit) return false;
-  const entry = resolve(
-    import.meta.dir,
-    import.meta.file === "audit-refresh.ts" ? "../bin/cli.ts" : "cli.js",
-  );
-  try {
-    const result = Bun.spawnSync(
-      [process.execPath, entry, auditRefreshWorkerCommand, root, String(deadline), "--", ...tasks],
-      {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout,
-      },
-    );
-    return result.exitCode === 0 && result.stdout.toString() === "published";
-  } catch {
-    return false;
+  if (!tasks.length || tasks.length > auditRefreshCandidateLimit) return false;
+  if (timeout > auditRefreshHandoffMs) {
+    try {
+      const result = Bun.spawnSync(
+        [...auditRefreshCommand(), root, String(deadline - auditRefreshHandoffMs), "--", ...tasks],
+        {
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout,
+        },
+      );
+      if (result.exitCode === 0) return result.stdout.toString() === "published";
+    } catch {
+      // Preserve the original HTTP result if the synchronous worker fails.
+    }
   }
+  deferAuditRefresh(root, tasks);
+  return false;
 }
 
 /** Share the single refresh attempt across both authorization reads of a transcript. */

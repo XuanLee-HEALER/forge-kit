@@ -94,10 +94,19 @@ function createProgram() {
     .argument("<root>", "absolute workbench path")
     .argument("<deadline>", "deadline as Unix time in milliseconds")
     .argument("<tasks...>", "task IDs to refresh")
-    .action(async (root: string, deadline: string, tasks: string[]) => {
-      const { runAuditRefreshWorker } = await import("../audit/archive/refresh-worker");
-      runAuditRefreshWorker(root, deadline, tasks);
-    });
+    .option("--background", "refresh independently with the background budget")
+    .option("--session <id>", "require an explicit archive session")
+    .action(
+      async (
+        root: string,
+        deadline: string,
+        tasks: string[],
+        options: { background?: boolean; session?: string },
+      ) => {
+        const { runAuditRefreshWorker } = await import("../audit/archive/refresh-worker");
+        runAuditRefreshWorker(root, deadline, tasks, options);
+      },
+    );
   for (const command of program.commands) {
     if (command.name() !== "ledger" && command.name() !== "waiver") continue;
     command.hook("preAction", async (_parent, action) => {

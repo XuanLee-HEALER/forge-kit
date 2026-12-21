@@ -1,7 +1,7 @@
 import { redactAuditText } from "../../shared/redact";
 import type { RolloutInputs } from "../rollout/rollout-files";
 import type { RolloutPrefixObserver } from "../rollout/rollout-prefixes";
-import { readRollouts } from "../rollout/rollout";
+import { readRollouts, type RolloutRefresh } from "../rollout/rollout";
 import { usageIdentityKey } from "../rollout/rollout-requests";
 import { time, type Evidence } from "./summary-evidence";
 import { stageClassifier } from "./summary-stages";
@@ -20,27 +20,31 @@ function activeDuration(intervals: [number, number][]) {
   return valid.length ? duration : null;
 }
 
+/** Build an archive and trace together, optionally continuing a prepared refresh inventory. */
 export function buildAudit(
   evidence: Evidence,
   includeTrace: boolean,
   inputs?: RolloutInputs,
   prefixes?: RolloutPrefixObserver,
+  refresh?: RolloutRefresh,
 ) {
   const captured = Date.now();
   const { task } = evidence;
-  const rollout = readRollouts(evidence, captured, includeTrace, inputs, prefixes);
+  const rollout = readRollouts(evidence, captured, includeTrace, inputs, prefixes, refresh);
+  inputs?.checkpoint();
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
   const values = increments.map((increment) => increment.usage);
   const roleKeys = increments.map((increment) => roles.find((role) => role === increment.role) ?? "other");
-  const stageKeys = increments.map(({ ts, from_ts, workflow_stage, session_id }, index) =>
-    classify(
+  const stageKeys = increments.map(({ ts, from_ts, workflow_stage, session_id }, index) => {
+    inputs?.checkpoint();
+    return classify(
       ts,
       from_ts,
       rollout.conflictingRoles.has(session_id) ? "other" : roleKeys[index],
       workflow_stage,
-    ),
-  );
+    );
+  });
   const modelKeys = increments.map(({ model }) => (model && model === redactAuditText(model) ? model : ""));
   const modelNames = [...new Set(modelKeys)].sort();
   const usageMissing = tokenFields.filter(

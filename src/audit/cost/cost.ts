@@ -1,5 +1,5 @@
 import { refreshAudit } from "../archive/refresh";
-import { createRefreshBudget } from "../archive/refresh-budget";
+import { auditRefreshLargeBytes, createRefreshBudget } from "../archive/refresh-budget";
 import { costWindow, readCostReport } from "./cost-report";
 import { tokenFields, type Usage } from "./usage";
 
@@ -10,7 +10,7 @@ export function costReport(
   since: number | undefined,
   options?: Parameters<typeof readCostReport>[3],
 ) {
-  const budget = createRefreshBudget();
+  const budget = createRefreshBudget({ deadline: Date.now() + 10_000, bytes: auditRefreshLargeBytes });
   return readCostReport(root, task, since, options, (root, id) => refreshAudit(root, id, budget));
 }
 

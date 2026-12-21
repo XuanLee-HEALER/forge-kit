@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { RefreshBudgetExceeded } from "../archive/refresh-budget";
 import { sha256Hex } from "../../shared/hash";
 import type { RolloutPrefixObserver } from "./rollout-prefixes";
 import { object, string, timestamp, type RolloutRecord } from "./rollout-record";
@@ -31,9 +32,18 @@ export type RolloutInputs = {
   witness(path: string, entry: Stats | null): void;
   readSize(limit: number): number;
   consume(bytes: number): void;
+  estimate(bytes: number): void;
 };
 
 export class RolloutInputChanged extends Error {}
+
+/** Identify copies by physical file so hard links share one refresh read. */
+export function rolloutFileId(stat: Stats) {
+  return `${stat.dev}:${stat.ino}`;
+}
+
+type RolloutCursor = { chunks: Buffer[]; offset: number };
+type RolloutCursors = Map<string, RolloutCursor>;
 
 const relevant = new Set([
   "session_meta",
@@ -108,7 +118,7 @@ function filesIn(root: string, note: Note, inputs?: RolloutInputs) {
         else if (entry.isFile() && extname(path) === ".jsonl") files.push(path);
       }
     } catch (error) {
-      if (error instanceof RolloutInputChanged) throw error;
+      if (error instanceof RolloutInputChanged || error instanceof RefreshBudgetExceeded) throw error;
       note("Session directory unreadable");
     }
   }
@@ -123,6 +133,8 @@ function recordsIn(
   onEncrypted?: (key: string) => void,
   inputs?: RolloutInputs,
   prefixes?: RolloutPrefixObserver,
+  cursors?: RolloutCursors,
+  probing = false,
 ) {
   let invalid = 0;
   const decode = new TextDecoder("utf-8", { fatal: true });
@@ -178,27 +190,39 @@ function recordsIn(
       const stat = fstatSync(fd);
       if (!stat.isFile() || !(stat.mode & 0o444)) throw new Error("Unreadable rollout");
       inputs?.witness(path, stat);
+      const key = rolloutFileId(stat);
+      const cursor = cursors?.get(key) ?? { chunks: [], offset: 0 };
+      if (probing) cursors?.set(key, cursor);
+      else cursors?.delete(key);
       const prefix = prefixes?.file(stat);
-      const chunk = Buffer.allocUnsafe(64 * 1024);
+      const chunk = Buffer.allocUnsafe(probing && cursors ? 4096 : 64 * 1024);
       const parts: Buffer[] = [];
-      let count: number;
-      let remaining = stat.size;
-      while (!inputs || remaining > 0) {
-        const limit = inputs?.readSize(Math.min(remaining, chunk.length)) ?? chunk.length;
-        count = readSync(fd, chunk, 0, limit, null);
-        if (!count) break;
-        inputs?.consume(count);
-        remaining -= count;
-        prefix?.update(chunk.subarray(0, count));
-        let offset = 0;
-        while (offset < count) {
-          const newline = chunk.indexOf(10, offset);
-          if (newline < offset || newline >= count) {
-            parts.push(Buffer.from(chunk.subarray(offset, count)));
+      let index = 0;
+      while (index < cursor.chunks.length || !inputs || cursor.offset < stat.size) {
+        inputs?.checkpoint();
+        let bytes = cursor.chunks[index++];
+        if (!bytes) {
+          const limit = inputs?.readSize(Math.min(stat.size - cursor.offset, chunk.length)) ?? chunk.length;
+          const count = readSync(fd, chunk, 0, limit, cursor.offset);
+          if (!count) {
+            if (inputs) throw new RolloutInputChanged();
             break;
           }
-          const bytes = chunk.subarray(offset, newline);
-          const complete = parts.length ? Buffer.concat([...parts, bytes]) : bytes;
+          inputs?.consume(count);
+          cursor.offset += count;
+          bytes = chunk.subarray(0, count);
+          if (probing && cursors) cursor.chunks.push(Buffer.from(bytes));
+        }
+        prefix?.update(bytes);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const newline = bytes.indexOf(10, offset);
+          if (newline < 0) {
+            parts.push(Buffer.from(bytes.subarray(offset)));
+            break;
+          }
+          const tail = bytes.subarray(offset, newline);
+          const complete = parts.length ? Buffer.concat([...parts, tail]) : tail;
           parts.length = 0;
           if (line(complete) === false) return;
           offset = newline + 1;
@@ -210,7 +234,7 @@ function recordsIn(
       closeSync(fd);
     }
   } catch (error) {
-    if (error instanceof RolloutInputChanged) throw error;
+    if (error instanceof RolloutInputChanged || error instanceof RefreshBudgetExceeded) throw error;
     prefixes?.unreadable();
     note("Rollout file unreadable");
   } finally {
@@ -259,7 +283,7 @@ function rolloutDirectories() {
 }
 
 /** Inspect the first valid session metadata record without reading the rest of the rollout. */
-function metadataIn(file: string, note: Note, inputs?: RolloutInputs) {
+function metadataIn(file: string, note: Note, inputs?: RolloutInputs, cursors?: RolloutCursors) {
   let meta: SessionFile | undefined;
   recordsIn(
     file,
@@ -273,14 +297,17 @@ function metadataIn(file: string, note: Note, inputs?: RolloutInputs) {
     note,
     undefined,
     inputs,
+    undefined,
+    cursors,
+    true,
   );
   return meta;
 }
 
-/** Index both capture roots and defer a missing active directory diagnostic until anchors are resolved. */
-export function indexRollouts(note: Note, inputs?: RolloutInputs) {
+/** Inventory capture paths once. Refresh callers bind each regular path to its initial stat. */
+export function inventoryRollouts(note: Note, inputs?: RolloutInputs) {
   const { active, paths } = rolloutDirectories();
-  const groups = new Map<string, SessionFile[]>();
+  const files: { path: string; active: boolean; stat: Stats | null }[] = [];
   let activeMissing = false;
   for (const path of paths) {
     let root: string | null;
@@ -296,17 +323,69 @@ export function indexRollouts(note: Note, inputs?: RolloutInputs) {
       continue;
     }
     for (const file of filesIn(root, note, inputs)) {
-      const meta = metadataIn(file, note, inputs);
-      if (!meta?.id) {
-        note("Rollout metadata missing");
-        continue;
-      }
-      const list = groups.get(meta.id) ?? [];
-      list.push({ ...meta, active: path === active });
-      groups.set(meta.id, list);
+      const stat = inputs ? lstatSync(file) : null;
+      inputs?.witness(file, stat);
+      if (stat && !stat.isFile()) throw new RolloutInputChanged();
+      files.push({ path: file, active: path === active, stat });
     }
   }
-  return { groups, activeMissing };
+  return { files, activeMissing };
+}
+
+export type RolloutInventory = ReturnType<typeof inventoryRollouts>;
+
+/** Index current and historical metadata. Refresh callers retain the input cursors for the body. */
+export function indexRollouts(
+  note: Note,
+  inputs?: RolloutInputs,
+  inventory = inventoryRollouts(note, inputs),
+  cursors?: RolloutCursors,
+) {
+  const groups = new Map<string, SessionFile[]>();
+  const physicalMeta = new Map<string, SessionFile | undefined>();
+  for (const { path, active, stat } of inventory.files) {
+    const key = stat && rolloutFileId(stat);
+    const meta =
+      key && physicalMeta.has(key) ? physicalMeta.get(key) : metadataIn(path, note, inputs, cursors);
+    if (key) {
+      physicalMeta.set(key, meta);
+      if (!meta?.id) cursors?.delete(key);
+    }
+    if (!meta?.id) {
+      note("Rollout metadata missing");
+      continue;
+    }
+    const list = groups.get(meta.id) ?? [];
+    list.push({ ...meta, path, active });
+    groups.set(meta.id, list);
+  }
+  return { groups, activeMissing: inventory.activeMissing };
+}
+
+/** Bind a selected input set to the already-probed offsets and check the unread byte total. */
+export function prepareRolloutReads(inventory: RolloutInventory, inputs: RolloutInputs) {
+  const stats = new Map(inventory.files.map(({ path, stat }) => [path, stat!]));
+  const cursors: RolloutCursors = new Map();
+  return {
+    cursors,
+    select(files: SessionFile[]) {
+      const selected = new Set<string>();
+      let remaining = 0;
+      for (const { path } of files) {
+        inputs.checkpoint();
+        const stat = stats.get(path)!;
+        const id = rolloutFileId(stat);
+        if (selected.has(id)) continue;
+        selected.add(id);
+        remaining += stat.size - (cursors.get(id)?.offset ?? 0);
+      }
+      for (const id of cursors.keys()) if (!selected.has(id)) cursors.delete(id);
+      inputs.estimate(remaining);
+    },
+    id(path: string) {
+      return rolloutFileId(stats.get(path)!);
+    },
+  };
 }
 
 /** Locate one session using filename UUIDs, with a metadata-only fallback for older filenames. */
@@ -360,36 +439,24 @@ export function mergedRecords(
   note: Note,
   onEncrypted?: (count: number) => void,
   inputs?: RolloutInputs,
-  boundariesOnly = false,
   prefixes?: RolloutPrefixObserver,
+  prepared?: ReturnType<typeof prepareRolloutReads>,
 ) {
   /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
   const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
   const encryptedCounts = new Map<string, number>();
+  const physicalCopies = new Map<string, RolloutRecord[]>();
   const copies = files
     .map((file) => {
+      const key = prepared?.id(file.path);
+      const prior = key === undefined ? undefined : physicalCopies.get(key);
+      if (prior) return prior;
       const records: RolloutRecord[] = [];
       const seen = new Map<number, RolloutRecord>();
       const skipped = new Map<string, number>();
       recordsIn(
         file.path,
         (record): undefined => {
-          if (
-            boundariesOnly &&
-            record.type !== "rollout_gap" &&
-            !(
-              record.type === "event_msg" &&
-              [
-                "task_started",
-                "turn_started",
-                "task_complete",
-                "task_completed",
-                "turn_completed",
-                "turn_aborted",
-              ].includes(String(record.payload.type))
-            )
-          )
-            return;
           if (record.ordinal !== null) {
             const duplicate = seen.get(record.ordinal);
             if (duplicate) {
@@ -411,7 +478,9 @@ export function mergedRecords(
           : undefined,
         inputs,
         prefixes,
+        prepared?.cursors,
       );
+      if (key !== undefined) physicalCopies.set(key, records);
       return records;
     })
     .sort((a, b) => b.length - a.length);

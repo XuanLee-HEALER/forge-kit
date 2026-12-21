@@ -120,7 +120,7 @@ function costReport(
   const candidates = new Set<string>();
   const deadline = Date.now() + auditRefreshTimeMs;
   const observed = readCostReport(root, task, since, options, (_, id) => {
-    if (candidates.size < auditRefreshCandidateLimit && Date.now() < deadline) candidates.add(id);
+    if (candidates.size < auditRefreshCandidateLimit) candidates.add(id);
     return null;
   });
   return refreshUiAudits(root, [...candidates], deadline)
