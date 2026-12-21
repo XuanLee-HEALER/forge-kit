@@ -1,4 +1,4 @@
-import { BinCmdOperator as Bin, RedirOperator as Redir, walk, type Stmt } from "sh-syntax/sync";
+import { BinCmdOperator as Bin, RedirOperator as Redir, type Stmt } from "sh-syntax/sync";
 import {
   callWords,
   projectShell,
@@ -14,16 +14,15 @@ function* leaves(
   stmts: Stmt[],
   piped = false,
   check?: (stmt: Stmt) => void,
-  pipedOutput = false,
-): Generator<{ stmt: Stmt; piped: boolean; pipedOutput: boolean }> {
+): Generator<{ stmt: Stmt; piped: boolean }> {
   for (const stmt of stmts) {
     check?.(stmt);
     const cmd = stmt.cmd;
     if (cmd?.type === "BinaryCmd" && cmd.x && cmd.y) {
       const pipe = cmd.op === Bin.Pipe || cmd.op === Bin.PipeAll;
-      yield* leaves([cmd.x], piped, check, pipe || pipedOutput);
-      yield* leaves([cmd.y], pipe, check, pipedOutput);
-    } else yield { stmt, piped, pipedOutput };
+      yield* leaves([cmd.x], piped, check);
+      yield* leaves([cmd.y], pipe, check);
+    } else yield { stmt, piped };
     piped = false;
   }
 }
@@ -108,20 +107,11 @@ const inputOps: ReadonlySet<number> = new Set([
 ]);
 export const isFileOutput = (op: number) => !inputOps.has(op);
 
-export function evidenceShellCalls(
-  cmd: string,
-  allowStatementSequence = false,
-):
+export function evidenceShellCalls(cmd: string):
   | {
       raw: string;
       words: ShellWord[];
       redirected: boolean;
-      dynamicRedirect: boolean;
-      nested: boolean;
-      nestedCalls: ShellWord[][];
-      piped: boolean;
-      pipedOutput: boolean;
-      end: number;
     }[]
   | null {
   return projectShell(cmd, null, (source) => {
@@ -136,19 +126,18 @@ export function evidenceShellCalls(
         stmt.background ||
         stmt.negated ||
         stmt.coprocess ||
-        (!allowStatementSequence && stmt.semicolon.line) ||
+        stmt.semicolon.line ||
         stmt.redirs.some((r) => r.hdoc)
       )
         throw new Error("Unsupported evidence statement");
       const node = stmt.cmd;
       if (
         node?.type === "BinaryCmd" &&
-        ((node.op !== Bin.AndStmt && !(allowStatementSequence && node.op === Bin.Pipe)) ||
+        (node.op !== Bin.AndStmt ||
           !node.x ||
           !node.y ||
           stmt.redirs.length ||
-          (!allowStatementSequence &&
-            source.offset(node.x.end) > start &&
+          (source.offset(node.x.end) > start &&
             /[\r\n]/.test(cmd.slice(source.offset(node.x.end), source.offset(node.y.start)))))
       )
         throw new Error("Unsupported evidence chain");
@@ -156,44 +145,25 @@ export function evidenceShellCalls(
     let head = false;
     const groups = source.ast.stmts
       .map((root) =>
-        Array.from(leaves([root], false, check)).flatMap(({ stmt, piped, pipedOutput }) => {
+        Array.from(leaves([root], false, check)).flatMap(({ stmt }) => {
           if (stmt.cmd?.type !== "CallExpr") throw new Error("Unsupported evidence command");
           if (source.offset(stmt.end) <= start) {
             if (head || stmt.redirs.length) throw new Error("Invalid set preamble");
             head = true;
             return [];
           }
-          const dynamicRedirect = stmt.redirs.some(
-            (redir) => redir.word && shellWord(redir.word, source).hasExpansion,
-          );
-          if (dynamicRedirect && !allowStatementSequence) throw new Error("Indeterminate evidence command");
-          let nested = false;
-          const nestedCalls: ShellWord[][] = [];
-          if (allowStatementSequence)
-            walk(stmt, (node) => {
-              if (node.type === "CmdSubst" || node.type === "ProcSubst") nested = true;
-              if (node.type === "CallExpr" && node !== stmt.cmd) nestedCalls.push(callWords(node, source));
-            });
+          if (stmt.redirs.some((redir) => redir.word && shellWord(redir.word, source).hasExpansion))
+            throw new Error("Indeterminate evidence command");
           return [
             {
               raw: statementSource(stmt, source),
               words: callWords(stmt.cmd, source),
               redirected: !!stmt.redirs.length,
-              dynamicRedirect,
-              nested,
-              nestedCalls,
-              piped,
-              pipedOutput,
-              end: source.offset(stmt.end),
             },
           ];
         }),
       )
       .filter((group) => group.length);
-    return !allowStatementSequence &&
-      groups.length > 1 &&
-      (!head || groups.some((group) => group.length !== 1))
-      ? null
-      : groups.flat();
+    return groups.length > 1 && (!head || groups.some((group) => group.length !== 1)) ? null : groups.flat();
   });
 }

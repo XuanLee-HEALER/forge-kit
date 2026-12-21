@@ -259,12 +259,13 @@ export function registerToolCommands(program: Command) {
   program
     .command("ledger-hook")
     .description("Process a Codex ledger hook from stdin")
+    .addOption(new Option("--refresh-audits").hideHelp())
     .allowUnknownOption()
     .allowExcessArguments()
-    .action(async () => {
+    .action(async (options: { refreshAudits?: boolean }) => {
       await currentWorkbench();
       const { runLedgerHookCli } = await import("../hooks/ledger-hook");
-      await runLedgerHookCli();
+      await runLedgerHookCli(options.refreshAudits);
     });
 
   let evaluate = false;

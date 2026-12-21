@@ -182,7 +182,6 @@ export const queryCommands = {
       task_id,
       summary: values.summary,
       session_id: lifecycleSession(values.sessionId),
-      runtimeSessionId: lifecycleSession(),
       archive: values.archive !== false,
       forceIncomplete: Boolean(values.forceIncomplete || values.force),
       forceReason: values.reason,

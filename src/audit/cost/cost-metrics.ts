@@ -1,6 +1,7 @@
 import type { ModelsConfig } from "../../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
 import { readAuditSummaryValue } from "../archive/files-reader";
+import { type createRefreshBudget, incompleteTurnWarning, refreshAudit } from "../archive/refresh";
 import { roles, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
@@ -16,6 +17,24 @@ export function readCostSummary(root: string, taskId: string): ArchiveRead {
   } catch {
     return { summary: undefined, damaged: true };
   }
+}
+
+/** Refresh only included partial archives, sharing the caller's cost report budget. */
+export function readSelectedCostSummary(
+  root: string,
+  taskId: string,
+  since: number | undefined,
+  ledgerDate: number | undefined,
+  budget: ReturnType<typeof createRefreshBudget>,
+): ArchiveRead {
+  const observed = readCostSummary(root, taskId);
+  const summary = observed.summary;
+  if (summary?.archive_status !== "partial" || !summary.warnings.includes(incompleteTurnWarning))
+    return observed;
+  const created = Number.isFinite(ledgerDate) ? ledgerDate! : Date.parse(summary.created_at);
+  if (since !== undefined && (!Number.isFinite(created) || created < since)) return observed;
+  const updated = refreshAudit(root, taskId, budget);
+  return updated ? { summary: updated, damaged: false } : observed;
 }
 
 export const legacyExecutorUsage: Usage = {

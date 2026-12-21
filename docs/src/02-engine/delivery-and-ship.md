@@ -96,6 +96,10 @@ forge ledger push-sync <task-id> --repo <repo> --branch <branch> --ref main
 候选或见证漂移时，应按批次报告处理，需改候选则退回功能 thread。
 批次声明的生产执行动作还须按登记内容取得回执。
 确认所需回执、各 PR 合并结果以及适用的目标侧观察后，`release complete` 完成批次并关成员任务。
+
+关账、移交和批次完成先提交账本状态，再尝试发布审计归档。相关回合缺少真实结束记录时，
+摘要保持 `partial`。回合结束后，后续成本或会话读取及关联主会话 Hook 可自动封口，
+也可用 `forge ledger archive <task-id>` 重做归档。归档结果独立于终态操作的回执。
 外部更新逐项发生，期间任何一项受阻都可能留下部分合并结果。
 
 **代码路标。** `src/ledger/delivery/handoff.ts` 固定移交快照，

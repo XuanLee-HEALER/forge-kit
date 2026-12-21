@@ -1,3 +1,4 @@
+import { refreshHookAudits, runHookAuditRefresh } from "./audit-refresh";
 import { verifiedPr } from "../ledger/delivery/pr";
 import { recordEvidence } from "../ledger/evidence";
 import { redactSecrets } from "../shared/redact";
@@ -411,7 +412,7 @@ export function handleLedgerHook(
   }
 }
 
-export async function runLedgerHookCli(): Promise<void> {
+export async function runLedgerHookCli(refreshOnly = false): Promise<void> {
   let root = process.cwd();
   let stage = "working directory";
   try {
@@ -425,11 +426,13 @@ export async function runLedgerHookCli(): Promise<void> {
     if (!parsed.input) return;
     stage = "working directory";
     root = findWorkbenchRoot(parsed.input.cwd);
+    if (refreshOnly) return await runHookAuditRefresh(root, parsed.input);
     stage = "output";
     const res = handleLedgerHook(root, parsed.input);
     if (res.sessionContext) emitSessionStartContext(res.sessionContext);
     if (res.compactMessage) emitPostCompactMessage(res.compactMessage);
     if (res.userPromptContext) emitUserPromptSubmitContext(res.userPromptContext);
+    refreshHookAudits(root, parsed.input);
   } catch {
     logHookError(root, `Ledger hook ${stage} failed`);
   }

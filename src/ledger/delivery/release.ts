@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../session";
 import { autoAudit } from "../../audit/archive/files";
 import { requireChildDelivery } from "../absorb/child-delivery";
 import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "../types";
@@ -427,6 +428,7 @@ function releasedChildSnapshot(ledger: Ledger, task: TaskRecord, items: ReturnTy
 }
 
 export function completeRelease(ledger: Ledger, id: string, summary?: string) {
+  const session_id = lifecycleSession();
   const result = withVerifiedRelease(ledger, id, (release, checked) => {
     const task_ids = [...new Set(checked.items.map((i) => i.task_id))];
     for (const task_id of task_ids) requireResolvedChildren(ledger, task_id);
@@ -471,6 +473,7 @@ export function completeRelease(ledger: Ledger, id: string, summary?: string) {
         ts,
         event_type: "TASK_CLOSED",
         actor: "agent",
+        session_id,
         payload: {
           release_id: id,
           runbook_id: release.runbook_id,

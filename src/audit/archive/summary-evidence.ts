@@ -19,13 +19,21 @@ const lifecycle = new Set([
 const verification = ["verify", "test", "lint", "build"] as const;
 type Approval = {
   approved_session_id?: string;
+  created_at?: string;
+  authorization_at?: string;
   approved_at?: string;
   completed_at?: string;
   revoked_at?: string;
 };
 type Payload = { kind?: string; status?: string; source?: string; meta?: Record<string, unknown> };
-type Review = { event: EventRecord; session?: string; meta: Record<string, unknown> };
-type Receipt = { event: EventRecord; meta: Record<string, unknown> };
+export type StageResult = {
+  event: EventRecord;
+  meta: Record<string, unknown>;
+  kind: "review" | "manual" | (typeof verification)[number];
+  status?: "pass" | "fail";
+};
+type Review = StageResult & { session?: string };
+type EvidenceReader = Pick<LedgerReader, "db" | "getTask" | "getTaskEvents" | "getTaskRepos">;
 
 export function time(value: unknown) {
   return typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
@@ -37,7 +45,7 @@ function sessionID(value: unknown) {
     : undefined;
 }
 
-function approvals(ledger: LedgerReader, task: string): Approval[] {
+function approvals(ledger: EvidenceReader, task: string): Approval[] {
   const columns = (table: string) =>
     new Set(
       ledger.db
@@ -84,12 +92,17 @@ function approvals(ledger: LedgerReader, task: string): Approval[] {
           "SELECT * FROM fast_track_envelopes WHERE task_id=?",
         )
         .all(task)
-        .map((row) => ({ approved_session_id: row.approved_session_id, approved_at: row.redeemed_at }))
+        .map((row) => ({
+          approved_session_id: row.approved_session_id,
+          created_at: row.created_at,
+          authorization_at: row.approved_at,
+          approved_at: row.redeemed_at,
+        }))
     : [];
   return [...rows, ...envelopes];
 }
 
-export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSession?: string) {
+export function captureEvidence(ledger: EvidenceReader, taskId: string, explicitSession?: string) {
   return ledger.db
     .transaction(() => {
       const task = ledger.getTask(taskId);
@@ -101,7 +114,8 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
       const roles: Record<string, string> = Object.create(null);
       const warnings: string[] = [];
       const reviews: Review[] = [];
-      const receipts: Receipt[] = [];
+      const receipts: StageResult[] = [];
+      const manual: StageResult[] = [];
       const rounds = new Set<string>();
       let freeze: number | null = null;
       let missingRound = false;
@@ -169,7 +183,15 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
               if (role !== "reviewer" || !previous?.startsWith("reviewer-")) roles[reviewSession] = role;
             }
           }
-          reviews.push({ event, session: reviewSession, meta });
+          const status = meta.reused_from
+            ? undefined
+            : meta.report_status === "blocked" || meta.report_status === "incomplete"
+              ? "fail"
+              : payload.status === "pass" &&
+                  (meta.report_status === "pass" || (source !== "subagent" && !meta.report_status))
+                ? "pass"
+                : undefined;
+          reviews.push({ event, session: reviewSession, meta, kind: "review", status });
           rework.review_records++;
           if (meta.report_status === "blocked") rework.review_blocked++;
           if (meta.report_status === "incomplete") rework.review_incomplete++;
@@ -184,16 +206,23 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
             rounds.add(JSON.stringify(candidate));
           else missingRound = true;
         }
+        if (
+          payload.kind === "manual" &&
+          payload.source === "manual" &&
+          (payload.status === "pass" || payload.status === "fail")
+        ) {
+          manual.push({ event, meta, kind: "manual", status: payload.status });
+        }
         const kind = verification.find((candidate) => candidate === payload.kind);
         if (
           !kind ||
           (source !== "tool" && source !== "hook") ||
           meta.reused === true ||
           meta.reused_from ||
-          !["pass", "fail"].includes(payload.status ?? "")
+          (payload.status !== "pass" && payload.status !== "fail")
         )
           continue;
-        receipts.push({ event, meta });
+        receipts.push({ event, meta, kind, status: payload.status });
         if (payload.status === "fail") rework[`${kind}_failures`]++;
       }
       rework.review_rounds = missingRound ? null : rounds.size;
@@ -250,6 +279,7 @@ export function captureEvidence(ledger: LedgerReader, taskId: string, explicitSe
         roles,
         reviews,
         receipts,
+        manual,
         rework,
         warnings,
       };

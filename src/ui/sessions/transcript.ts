@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readSync } from "node:fs";
+import { createRefreshBudget } from "../../audit/archive/refresh";
 import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ErrorScope, invalidRequest, notFound, UiError } from "../http/http-error";
 import { projectMarkdown } from "../markdown/project";
@@ -436,8 +437,9 @@ export function sessionTranscript(
   );
   const cursor = options.cursor === null ? null : decodeCursor(options.cursor, request);
   const asOf = cursor?.asOf ?? Date.now();
+  const refresh = createRefreshBudget();
   try {
-    const authorization = openSession(instance, taskId, sessionId, asOf);
+    const authorization = openSession(instance, taskId, sessionId, asOf, refresh);
     const { file, scope, warnings } = authorization;
     const identity = fileIdentity(file);
     if (cursor && (scope.digest !== cursor.scope || identity !== cursor.file || file.size < cursor.size))
@@ -454,7 +456,7 @@ export function sessionTranscript(
       readPage(fd, file, scope, initial, cursor, options, warnings),
     );
 
-    const refreshed = openSession(instance, taskId, sessionId, asOf);
+    const refreshed = openSession(instance, taskId, sessionId, asOf, refresh);
     const latest = refreshed.file;
     if (
       refreshed.scope.digest !== scope.digest ||

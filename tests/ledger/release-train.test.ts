@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { evaluatePreToolUse } from "../../src/guard/guard";
 import { Ledger } from "../../src/ledger/ledger";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { appendEventInTx } from "../../src/ledger/transactions";
+import { rolloutForRelease } from "../helpers/release-audit";
 import { sweepMergedBranches } from "../../src/workbench/wb-git";
 
 import {
@@ -22,6 +23,15 @@ import {
   useReleaseFixture,
 } from "../helpers/release";
 useReleaseFixture();
+let savedRollouts: string | undefined;
+beforeEach(() => {
+  savedRollouts = process.env.FORGE_CODEX_SESSIONS_DIR;
+  process.env.FORGE_CODEX_SESSIONS_DIR = join(root, ".codex", "sessions");
+});
+afterEach(() => {
+  if (savedRollouts === undefined) delete process.env.FORGE_CODEX_SESSIONS_DIR;
+  else process.env.FORGE_CODEX_SESSIONS_DIR = savedRollouts;
+});
 
 test("v3 migration preserves data, FTS rowids, chains and foreign keys", () => {
   const path = join(root, "v3.sqlite"),
@@ -79,7 +89,12 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   writeFileSync(tracked, "SELECT 2;");
   expect(rejects("handoff", first.task, "--sql", "db:" + tracked)).toContain("verified commit");
   writeFileSync(tracked, "SELECT 1;");
-  const original = cmd("handoff", first.task, "--sql", "db:" + tracked);
+  const audit = rolloutForRelease(root, ledger, first.task);
+  const original = cmd("handoff", first.task, "--session-id", audit.session, "--sql", "db:" + tracked);
+  audit.partial();
+  audit.complete();
+  cmd("cost", first.task, "--json");
+  audit.sealed();
   expect(original.trailers[0]).toBe(
     ["Forge-Task: " + first.task, "Verified-Head: " + first.head, "Ledger-Tip: " + original.ledger_tip].join(
       "\n",
@@ -248,11 +263,16 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   expect(rejects("release", "complete", id)).toContain("atomic rollback");
   for (const f of [first, second, third]) expect(ledger.getTask(f.task)?.status).toBe("HANDED_OFF");
   ledger.db.exec("DROP TRIGGER fail_close");
+  const releaseAudit = rolloutForRelease(root, ledger, third.task);
   expect(cmd("release", "complete", id, "--summary", "accepted").task_ids.sort()).toEqual([
     first.task,
     second.task,
     third.task,
   ]);
+  releaseAudit.partial();
+  releaseAudit.complete();
+  cmd("cost", third.task, "--json");
+  releaseAudit.sealed();
   for (const f of [first, second, third]) {
     expect(ledger.getTask(f.task)?.status).toBe("CLOSED");
     expect(JSON.parse(ledger.getTaskEvents(f.task).at(-1)!.payload_json)).toMatchObject({

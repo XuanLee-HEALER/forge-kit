@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { memoryChange, type MemoryChange } from "./memory/memory-events";
+import { withLedgerPublicationLock } from "./publication-lock";
 import { canonicalJson, computeEntryHash, nowIso, type EventRecord } from "./types";
 
 const memoryPublishers = new WeakMap<Database, (changes: MemoryChange[]) => void>();
@@ -118,7 +119,7 @@ export function appendEventInTx(
 }
 
 /** Roll back nested changes at their savepoint and publish only after the outer commit. */
-export function withImmediateTx<T>(db: Database, fn: () => T): T {
+export function withImmediateTx<T>(db: Database, fn: () => T, options: { archiveFiles?: boolean } = {}): T {
   if (db.inTransaction) {
     const pending = pendingMemory.get(db);
     const start = pending?.length ?? 0;
@@ -135,8 +136,17 @@ export function withImmediateTx<T>(db: Database, fn: () => T): T {
   if (publish) pendingMemory.set(db, pending);
   let result: T;
   try {
-    result = fn();
-    db.exec("COMMIT;");
+    const commit = () => db.exec("COMMIT;");
+    if (options.archiveFiles) {
+      result = withLedgerPublicationLock(db.filename, () => {
+        const value = fn();
+        commit();
+        return { value };
+      })!.value;
+    } else {
+      result = fn();
+      withLedgerPublicationLock(db.filename, commit);
+    }
   } catch (err) {
     try {
       db.exec("ROLLBACK;");

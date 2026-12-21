@@ -1,8 +1,14 @@
 import { redactAuditText } from "../../shared/redact";
 import { time, type Evidence } from "./summary-evidence";
+import {
+  deliveryStart,
+  manualStartEnd,
+  reworkWindows,
+  type TimedResult,
+  type Window,
+} from "./summary-stage-results";
 import { roles, stages, type Role, type Stage } from "../cost/usage";
 
-type Window = { stage: Stage; start: number; end: number };
 type Session = { session_id: string; role: string | null };
 const resets = new Set(["TASK_OPENED", "TASK_REOPENED", "TASK_RESUMED", "SPEC_AMENDED"]);
 const endings = new Set(["TASK_CLOSED", "TASK_CANCELLED"]);
@@ -51,11 +57,15 @@ export function stageClassifier(
     const implementationStart = freeze ? time(freeze.ts) : wasFrozen ? start : NaN;
     wasFrozen ||= Boolean(freeze);
     if (wasFrozen) frozenCycles.push([implementationStart, end]);
+    const firstWindow = windows.length;
+    const results: TimedResult[] = [];
     let implementationEnd = end;
     function downstream(stage: Stage, from: number, to: number, recorded: number) {
       if (Number.isFinite(from) && Number.isFinite(to) && from >= start && to <= recorded && from <= to) {
         implementationEnd = Math.min(implementationEnd, from);
-        add(stage, from, Math.min(to, end));
+        const endInCycle = Math.min(to, end);
+        add(stage, from, endInCycle);
+        if (from <= endInCycle) return endInCycle;
       } else {
         // An unbounded receipt ends the known implementation window. Only a
         // recorded start can place the ambiguity before the receipt itself.
@@ -65,7 +75,8 @@ export function stageClassifier(
       }
     }
     const lastReview = new Map<string, number>();
-    for (const { event, meta, session } of evidence.reviews.filter((review) => inCycle(review.event.seq))) {
+    for (const review of evidence.reviews.filter((review) => inCycle(review.event.seq))) {
+      const { event, meta, session } = review;
       const recorded = time(event.ts);
       const id = session && redactAuditText(session);
       const observed = id ? sessionsById.get(id) : undefined;
@@ -81,31 +92,63 @@ export function stageClassifier(
             )
           : [];
       if (id) lastReview.set(id, recorded);
-      if (!Number.isFinite(from) && turns.length)
-        for (const [begin, finish] of turns) downstream("review", begin, finish, recorded);
-      else downstream("review", from, to, recorded);
+      let latest: number | undefined;
+      if (!Number.isFinite(from) && turns.length) {
+        for (const [begin, finish] of turns) {
+          const bound = downstream("review", begin, finish, recorded);
+          if (bound !== undefined) latest = Math.max(latest ?? bound, bound);
+        }
+      } else latest = downstream("review", from, to, recorded);
+      results.push({ ...review, end: latest });
     }
-    for (const { event, meta } of evidence.receipts.filter((receipt) => inCycle(receipt.event.seq))) {
+    for (const receipt of evidence.receipts.filter((receipt) => inCycle(receipt.event.seq))) {
+      const { event, meta } = receipt;
       const started = time(meta.started_at);
       const finished = time(
         meta.ended_at ??
           meta.finished_at ??
           (typeof meta.duration_ms === "number" ? started + meta.duration_ms : undefined),
       );
-      downstream("verify", started, finished, time(event.ts));
+      results.push({ ...receipt, end: downstream("verify", started, finished, time(event.ts)) });
     }
+    let hasApproval = false;
     for (const approval of evidence.approvalRows) {
+      hasApproval ||= [approval.created_at, approval.authorization_at, approval.approved_at].some((value) => {
+        const at = time(value);
+        return start <= at && at <= end;
+      });
       const approved = time(approval.approved_at);
       if (approved < start || approved > end || !Number.isFinite(approved)) continue;
       const settled = time(approval.completed_at ?? approval.revoked_at);
       implementationEnd = Math.min(implementationEnd, approved);
       add("ship", approved, Number.isFinite(settled) ? Math.min(settled, end) : end);
     }
-    for (const handoff of cycleEvents.filter((event) => event.event_type === "HANDOFF_RECORDED")) {
+    const handoffs = cycleEvents.filter((event) => event.event_type === "HANDOFF_RECORDED");
+    for (const handoff of handoffs) {
       implementationEnd = Math.min(implementationEnd, time(handoff.ts));
       add("ship", time(handoff.ts), end);
     }
-    if (next?.event_type === "TASK_CLOSED") add("ship", end, end);
+    for (const receipt of evidence.manual.filter((receipt) => inCycle(receipt.event.seq))) {
+      const recorded = time(receipt.event.ts);
+      let previous = -Infinity;
+      for (const result of results) {
+        if (result.end !== undefined && result.end <= recorded) previous = Math.max(previous, result.end);
+      }
+      const interval = manualStartEnd(
+        receipt.meta,
+        recorded,
+        start,
+        end,
+        Number.isFinite(previous) ? previous : implementationStart,
+      );
+      results.push({ ...receipt, end: interval && downstream("verify", ...interval, recorded) });
+    }
+    if (next?.event_type === "TASK_CLOSED") {
+      const from =
+        hasApproval || handoffs.length ? undefined : deliveryStart(results, next, implementationStart);
+      add("ship", from ?? end, end);
+    }
+    windows.push(...reworkWindows(windows.slice(firstWindow), results, implementationStart, end));
     if (implementationStart < implementationEnd) add("impl", implementationStart, implementationEnd);
   }
   const merged: Window[] = [];

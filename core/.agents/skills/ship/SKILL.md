@@ -91,4 +91,6 @@ delivery: {endpoint: rollout, stages: [ship, rollout]}
 
 交付报告逐项列出所有 amend、具体理由和批准情况，区分本次明确批准与无人值守的夹具或接线修复。
 
-收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。
+收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。建议在任务 checkout 内单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
+
+关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。 禁止临时移出 `.workbench/runs/` 绕过重型运行产物清理。通过 `extensions.runs_cleanup.protect_globs` 声明保留项。

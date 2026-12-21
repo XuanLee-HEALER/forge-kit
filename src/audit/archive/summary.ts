@@ -1,5 +1,5 @@
 import { redactAuditText } from "../../shared/redact";
-import type { CloseCapture } from "../rollout/close-turn";
+import type { RolloutInputs } from "../rollout/rollout-files";
 import { readRollouts } from "../rollout/rollout";
 import { usageIdentityKey } from "../rollout/rollout-requests";
 import { time, type Evidence } from "./summary-evidence";
@@ -19,10 +19,10 @@ function activeDuration(intervals: [number, number][]) {
   return valid.length ? duration : null;
 }
 
-export function buildAudit(evidence: Evidence, includeTrace: boolean, close?: CloseCapture) {
+export function buildAudit(evidence: Evidence, includeTrace: boolean, inputs?: RolloutInputs) {
   const captured = Date.now();
   const { task } = evidence;
-  const rollout = readRollouts(evidence, captured, includeTrace, close);
+  const rollout = readRollouts(evidence, captured, includeTrace, inputs);
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
   const values = increments.map((increment) => increment.usage);

@@ -7,11 +7,12 @@ import {
   combinedEstimate,
   legacyExecutorUsage,
   modelBuckets,
-  readCostSummary,
+  readSelectedCostSummary,
   type ArchiveRead,
 } from "./cost-metrics";
 import { taskRollup, readCostScope } from "./cost-rollup";
 import type { ReadSummary as Summary } from "./cost-summary";
+import { createRefreshBudget } from "../archive/refresh";
 import { listAuditTasks, readAuditDatabase } from "../archive/files-reader";
 import type { Rework } from "../archive/summary";
 import { sumUsage, tokenFields, type Usage } from "./usage";
@@ -119,6 +120,7 @@ export function costReport(
   const ids = task === undefined ? [...new Set([...dates.keys(), ...listed])].sort() : [task];
   const summaries: Summary[] = [];
   let ownArchive: ArchiveRead | undefined;
+  const refresh = createRefreshBudget();
   const coverage = {
     matched_tasks: 0,
     readable_summaries: 0,
@@ -131,7 +133,7 @@ export function costReport(
   for (const id of ids) {
     const date = dates.get(id);
     if (since !== undefined && date !== undefined && date < since) continue;
-    const archive = readCostSummary(root, id);
+    const archive = readSelectedCostSummary(root, id, since, date, refresh);
     if (scope) ownArchive = archive;
     const { summary, damaged } = archive;
     if (since !== undefined) {
@@ -205,7 +207,7 @@ export function costReport(
       estimated_cost,
       estimated_cost_usd: estimated_cost,
       warnings: [...new Set([...(summary?.warnings ?? []), ...warnings])],
-      ...(scope && { rollup: taskRollup(root, scope, since, pricing, ownArchive) }),
+      ...(scope && { rollup: taskRollup(root, scope, since, pricing, ownArchive, refresh) }),
     };
   }
   const totals = aggregate(disjoint ?? [], summaries);

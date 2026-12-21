@@ -178,7 +178,7 @@ const openTurn = (at: number, turn: string) => [
 
 for (const earlier of [false, true]) {
   test(
-    `A3–A4 direct close observes the current ${earlier ? "last" : "first"} turn for one capture`,
+    `B01 direct close waits for the current ${earlier ? "last" : "first"} turn to complete`,
     () =>
       withInstalled((f) => {
         const id = "current-close";
@@ -215,11 +215,11 @@ for (const earlier of [false, true]) {
         const closed = f.json("close", id).task;
         expect(closed.status).toBe("CLOSED");
         const summary = f.summary(id);
-        expect(summary.archive_status, summary.warnings.join("\n")).toBe("complete");
-        expect(summary.warnings.join("\n")).not.toMatch(incomplete);
+        expect(summary.archive_status).toBe("partial");
+        expect(summary.warnings).toContain("Turn boundaries are incomplete");
         expect(summary.usage).toMatchObject(measured);
         const end = Math.min(Date.parse(closed.closed_at), Date.parse(summary.captured_at));
-        expect(summary.active_ms).toBe(end - Date.parse(timestamp(6)) + (earlier ? 2_000 : 0));
+        expect(summary.active_ms).toBe(earlier ? 2_000 : null);
         expect(readFileSync(file, "utf8")).toBe(original);
         expect(f.trace(id)).toContainEqual(
           expect.objectContaining({ kind: "tool_call", call_id: "current" }),
@@ -228,13 +228,23 @@ for (const earlier of [false, true]) {
           expect.objectContaining({ kind: "tool_output", call_id: "current" }),
         );
         const events = f.status(id).events;
+        const output = {
+          ...row(10, "response_item", {
+            type: earlier ? "custom_tool_call_output" : "function_call_output",
+            call_id: "current",
+            output: "Process exited with code 0",
+          }),
+          timestamp: closed.closed_at,
+        };
+        f.put(main, [...records, output]);
         f.json("archive", id);
         expect(f.summary(id)).toMatchObject({ archive_status: "partial", usage: measured });
         expect(f.summary(id).warnings.join("\n")).toMatch(incomplete);
-        f.put(main, [...records, { ...complete(10, "closing", 6), timestamp: closed.closed_at }]);
+        f.put(main, [...records, output, { ...complete(10, "closing", 6), timestamp: closed.closed_at }]);
         f.json("archive", id);
         expect(f.summary(id)).toMatchObject({
           archive_status: "complete",
+          warnings: [],
           usage: measured,
           active_ms: end - Date.parse(timestamp(6)) + (earlier ? 2_000 : 0),
         });
@@ -248,7 +258,7 @@ for (const earlier of [false, true]) {
 }
 
 test(
-  "A4–A5 direct close preserves incomplete diagnostics without proof of the current tail",
+  "B01 direct close preserves incomplete diagnostics without proof of the current tail",
   () =>
     withInstalled((f) => {
       const cases = [
@@ -328,36 +338,4 @@ test(
       }
     }),
   30_000,
-);
-
-test(
-  "a pending exec helper with a literal close and trailing interpolation completes the root turn",
-  () =>
-    withInstalled((f) => {
-      const id = "wrapped-close";
-      const main = reviewSession(id);
-      task(f, id, main, 2);
-      f.s.env.CODEX_THREAD_ID = main;
-      const records = openTurn(6, "closing");
-      Object.assign(records[1].payload, { cwd: f.s.work });
-      f.put(main, [
-        ...records,
-        {
-          ...row(9, "response_item", {
-            type: "custom_tool_call",
-            name: "exec",
-            call_id: "current",
-            input:
-              'await eval(load(""))(`forge ledger close wrapped-close --summary \'done\' | head -c 490; git -C app switch main; ls ${load("d")}/x`, 520)',
-          }),
-          timestamp: new Date().toISOString(),
-        },
-      ]);
-      f.json("close", id);
-      const summary = f.summary(id);
-      expect(summary.archive_status, summary.warnings.join("\n")).toBe("complete");
-      expect(summary.sessions).toMatchObject([{ session_id: main, turns: 1 }]);
-      expect(summary.warnings.join("\n")).not.toMatch(incomplete);
-    }),
-  30000,
 );

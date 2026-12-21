@@ -43,22 +43,26 @@ export function retryPruneItems(ledger: LedgerReader, staged: StagedAudit[]): st
   const pending = () => staged.map((item) => auditPruneWarning(item.task, "finish cleanup or recovery for"));
   if (ledger.db.inTransaction) return pending();
   try {
-    return withImmediateTx(ledger.db, () => {
-      const warnings: string[] = [];
-      for (const item of staged) {
-        const owned = auditOwner(ledger.db, item.task) === item.hash;
-        try {
-          if (auditRoot(ledger.workbenchRoot) !== item.root) throw new Error("Audit directory changed");
-          const current = findStagedAudit(item.root, item.task, item.hash);
-          if (!current) continue;
-          if (owned) restoreStagedAudit(current);
-          else reclaimStagedAudit(current);
-        } catch {
-          warnings.push(auditPruneWarning(item.task, owned ? "restore" : "reclaim"));
+    return withImmediateTx(
+      ledger.db,
+      () => {
+        const warnings: string[] = [];
+        for (const item of staged) {
+          const owned = auditOwner(ledger.db, item.task) === item.hash;
+          try {
+            if (auditRoot(ledger.workbenchRoot) !== item.root) throw new Error("Audit directory changed");
+            const current = findStagedAudit(item.root, item.task, item.hash);
+            if (!current) continue;
+            if (owned) restoreStagedAudit(current);
+            else reclaimStagedAudit(current);
+          } catch {
+            warnings.push(auditPruneWarning(item.task, owned ? "restore" : "reclaim"));
+          }
         }
-      }
-      return warnings;
-    });
+        return warnings;
+      },
+      { archiveFiles: true },
+    );
   } catch {
     return pending();
   }
@@ -107,7 +111,7 @@ export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: bool
     return { cutoff, candidates, deleted, warnings };
   };
   try {
-    return apply ? withImmediateTx(ledger.db, scan) : scan();
+    return apply ? withImmediateTx(ledger.db, scan, { archiveFiles: true }) : scan();
   } catch {
     throw new Error(
       "Audit trace retention could not access the audit directory safely. Retry with forge ledger prune --audit-traces-only.",

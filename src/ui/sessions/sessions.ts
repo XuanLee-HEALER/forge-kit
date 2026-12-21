@@ -1,3 +1,4 @@
+import { type createRefreshBudget, refreshAudit } from "../../audit/archive/refresh";
 import { timestamp } from "../../audit/rollout/rollout-record";
 import { notFound, UiError } from "../http/http-error";
 import type { Instance } from "../registry";
@@ -170,6 +171,8 @@ export function inspectSessions(
   arm?: (directories: string[]) => void,
 ): SessionInspection {
   const evidence = sessionEvidence(instance, taskId);
+  if (!arm && (evidence.task.status === "CLOSED" || evidence.task.status === "HANDED_OFF"))
+    refreshAudit(instance.root, taskId);
   if (terminalTask(evidence.task))
     return {
       response: arm
@@ -339,13 +342,25 @@ export function openSession(
   taskId: string,
   sessionId: string,
   asOf?: number,
+  refresh?: ReturnType<typeof createRefreshBudget>,
 ): AuthorizedSession {
   if (!publicSessionId(sessionId)) throw sessionNotFound();
   const evidence = sessionEvidence(instance, taskId);
   const captured = asOf ?? evidence.captured;
   const diagnosticsForRead = diagnostics();
-  if (terminalTask(evidence.task))
-    return openArchivedSession(instance, taskId, sessionId, evidence, captured, diagnosticsForRead);
+  if (terminalTask(evidence.task)) {
+    const authorized = openArchivedSession(
+      instance,
+      taskId,
+      sessionId,
+      evidence,
+      captured,
+      diagnosticsForRead,
+    );
+    if (evidence.task.status === "CLOSED" && refreshAudit(instance.root, taskId, refresh))
+      return openArchivedSession(instance, taskId, sessionId, evidence, captured, diagnostics());
+    return authorized;
+  }
   const { note, values } = diagnosticsForRead;
   const { captures, limited } = discoverSessions(evidence, captured, note);
   if (limited) throw sessionNotFound();
@@ -364,5 +379,6 @@ export function openSession(
     member = authorizeSessions(current, evidence, captured, note).members.get(sessionId);
     if (member?.capture !== verified) throw sessionNotFound();
   }
+  if (evidence.task.status === "HANDED_OFF") refreshAudit(instance.root, taskId, refresh);
   return { file: verified.file, scope: member.scope, warnings: values() };
 }

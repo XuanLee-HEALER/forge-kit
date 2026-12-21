@@ -15,6 +15,10 @@ HTTP 端只接受 GET，页面没有写账、批准、重跑、修改文件或�
 账本读取使用只读连接和读事务，缺库时不会创建，Schema 不兼容时不会迁移。
 Git 变更页走本地只读命令，按任务挂载定位 repo 和 checkout，浏览时不会更新分支或联络远端。
 
+会话和成本 GET 可以刷新所读任务已有的审计批次。仅当任务为 `CLOSED` 或 `HANDED_OFF`，
+摘要为 `partial` 且包含 `Turn boundaries are incomplete` 时，才检查关联 rollout 的真实回合结束。
+这项操作的持久化范围限于符合条件的审计批次。遇到只读文件、锁冲突、输入变化或刷新异常时，继续返回原读取结果。
+
 ```mermaid
 flowchart TD
     CLI["CLI 工作台命令"] -->|登记| Registry["本机实例注册表"]

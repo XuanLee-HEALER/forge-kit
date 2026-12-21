@@ -10,10 +10,11 @@ import {
   combinedEstimate,
   estimatedCost,
   modelBuckets,
-  readCostSummary,
+  readSelectedCostSummary,
 } from "./cost-metrics";
 import { disjointMeasurements } from "./cost-overlap";
 import type { ReadSummary } from "./cost-summary";
+import { createRefreshBudget } from "../archive/refresh";
 import type { Rework } from "../archive/summary";
 import { sumUsage, tokenFields, type Usage } from "./usage";
 
@@ -51,6 +52,7 @@ function projectRow(
   task: CostTask,
   since: number | undefined,
   pricing: ModelsConfig["pricing"],
+  budget: ReturnType<typeof createRefreshBudget>,
   observed?: ArchiveRead,
 ) {
   const task_id = redactAuditText(task.task_id);
@@ -62,7 +64,8 @@ function projectRow(
     summary: undefined,
   });
   if (since !== undefined && created < since) return excluded();
-  const { summary, damaged } = observed ?? readCostSummary(root, task.task_id);
+  const { summary, damaged } =
+    observed ?? readSelectedCostSummary(root, task.task_id, since, created, budget);
   if (since !== undefined && !Number.isFinite(created)) {
     const fallback = Date.parse(summary?.created_at ?? "");
     if (!Number.isFinite(fallback)) return excluded(["Creation time is unknown."]);
@@ -129,15 +132,16 @@ export function taskRollup(
   since: number | undefined,
   pricing: ModelsConfig["pricing"],
   parentArchive?: ArchiveRead,
+  refresh = createRefreshBudget(),
 ) {
-  const selected = projectRow(root, scope.parent, since, pricing, parentArchive);
+  const selected = projectRow(root, scope.parent, since, pricing, refresh, parentArchive);
   const { warnings: parentWarnings, ...parent } = selected.row;
   const warnings = parentWarnings.map((warning) => redactAuditText(parent.task_id + " — " + warning));
   const observations = selected.summary ? [{ id: scope.parent.task_id, summary: selected.summary }] : [];
   let covered_child_count = 0;
   let billingIncomplete = parent.billing_usage_incomplete;
   const children = scope.children.map(({ task, summary, pendingClose }) => {
-    const child = projectRow(root, task, since, pricing);
+    const child = projectRow(root, task, since, pricing, refresh);
     if (child.summary) {
       observations.push({ id: task.task_id, summary: child.summary });
       covered_child_count++;

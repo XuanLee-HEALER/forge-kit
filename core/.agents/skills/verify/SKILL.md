@@ -11,6 +11,8 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 主会话（Root）在派发前查 `forge ledger readiness <task-id> --json`，结合 `verification_hints` 和项目实际情况，决定验证档位、具体命令、环境和夹具。提示是只读建议，匹配当前候选的完整通过回执后静默。全套测试、构建或隔离检出等耗时的完整 `forge verify` 交给 executor，首次派发显式使用 `fork_turns="none"`。executor 按主会话指定步骤运行至结束，一次返回正式回执和关键结果，失败按实际阶段、退出状态和脱敏日志交回主会话。安装依赖、切换环境、变更验证档位、改配置或放宽检查由主会话裁决。主会话避免反复轮询日志。
 
+预计十分钟以上的压测、全量端到端等长任务在后台运行，把 stdout 和 stderr 重定向到任务运行目录的日志。执行者按分钟分段 `sleep`，醒来后检查进程状态和日志尾，退出时核对实际退出码。避免每隔 10–20 秒调用 `write_stdin` 轮询。
+
 新决策或评审打回使长时间验收或压测作废时，先中止旧轮，或先推进新规格与实现。不要用超长 `wait_agent` 阻塞主控。确需长等时分段等待并回报进度，作废结果不得作为新候选的验收证据。
 
 1. 用 `forge instance list --json` 查阶段、环境和准备动作，用 `forge doctor . --json` 定位配置问题。已有全局设置可由各仓逐字段继承。依赖旧隐式阶段、旧隔离自动安装或新登记的仓，用 `$apply` 整理项目命令。在 `.workbench/workbench.yaml` 定义准备动作、验证动作和阶段，再设置全局或仓级 `extensions.verification` 的 `prepare` 和 `stages`。仓级 `prepare` 列表整组替换，`[]` 清空。

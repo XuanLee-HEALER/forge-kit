@@ -1,4 +1,13 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  type Stats,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { sha256Hex } from "../../shared/hash";
@@ -14,6 +23,16 @@ export function isSessionUuid(value: string): boolean {
 }
 
 export type Note = (message: string) => void;
+
+/** Bound refresh reads and bind each visited input to a filesystem witness. */
+export type RolloutInputs = {
+  checkpoint(): void;
+  witness(path: string, entry: Stats | null): void;
+  readSize(limit: number): number;
+  consume(bytes: number): void;
+};
+
+export class RolloutInputChanged extends Error {}
 
 const relevant = new Set([
   "session_meta",
@@ -69,22 +88,26 @@ function safeRoot(path: string) {
 }
 
 /** List eligible JSONL paths in lexical order and report unreadable or symlink entries. */
-function filesIn(root: string, note: Note) {
+function filesIn(root: string, note: Note, inputs?: RolloutInputs) {
   const files: string[] = [];
   const pending = [root];
   while (pending.length) {
+    inputs?.checkpoint();
     const dir = pending.pop()!;
     try {
       const stat = lstatSync(dir);
+      inputs?.witness(dir, stat);
       if (!stat.isDirectory() || !(stat.mode & 0o444) || !(stat.mode & 0o111))
         throw new Error("Unreadable session directory");
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        inputs?.checkpoint();
         const path = join(dir, entry.name);
         if (entry.isSymbolicLink()) note("Session directory or file symlink skipped");
         else if (entry.isDirectory()) pending.push(path);
         else if (entry.isFile() && extname(path) === ".jsonl") files.push(path);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof RolloutInputChanged) throw error;
       note("Session directory unreadable");
     }
   }
@@ -97,6 +120,7 @@ function recordsIn(
   visit: (record: RolloutRecord) => false | undefined,
   note: Note,
   onEncrypted?: (key: string) => void,
+  inputs?: RolloutInputs,
 ) {
   let invalid = 0;
   const decode = new TextDecoder("utf-8", { fatal: true });
@@ -151,10 +175,17 @@ function recordsIn(
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile() || !(stat.mode & 0o444)) throw new Error("Unreadable rollout");
+      inputs?.witness(path, stat);
       const chunk = Buffer.allocUnsafe(64 * 1024);
       const parts: Buffer[] = [];
       let count: number;
-      while ((count = readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      let remaining = stat.size;
+      while (!inputs || remaining > 0) {
+        const limit = inputs?.readSize(Math.min(remaining, chunk.length)) ?? chunk.length;
+        count = readSync(fd, chunk, 0, limit, null);
+        if (!count) break;
+        inputs?.consume(count);
+        remaining -= count;
         let offset = 0;
         while (offset < count) {
           const newline = chunk.indexOf(10, offset);
@@ -173,7 +204,8 @@ function recordsIn(
     } finally {
       closeSync(fd);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof RolloutInputChanged) throw error;
     note("Rollout file unreadable");
   } finally {
     if (invalid) note(`Rollout skipped ${invalid} invalid JSONL or UTF-8 line(s)`);
@@ -221,7 +253,7 @@ function rolloutDirectories() {
 }
 
 /** Inspect the first valid session metadata record without reading the rest of the rollout. */
-function metadataIn(file: string, note: Note) {
+function metadataIn(file: string, note: Note, inputs?: RolloutInputs) {
   let meta: SessionFile | undefined;
   recordsIn(
     file,
@@ -233,12 +265,14 @@ function metadataIn(file: string, note: Note) {
       return false;
     },
     note,
+    undefined,
+    inputs,
   );
   return meta;
 }
 
 /** Index both capture roots and defer a missing active directory diagnostic until anchors are resolved. */
-export function indexRollouts(note: Note) {
+export function indexRollouts(note: Note, inputs?: RolloutInputs) {
   const { active, paths } = rolloutDirectories();
   const groups = new Map<string, SessionFile[]>();
   let activeMissing = false;
@@ -251,11 +285,12 @@ export function indexRollouts(note: Note) {
       continue;
     }
     if (!root) {
+      inputs?.witness(path, null);
       if (path === active) activeMissing = true;
       continue;
     }
-    for (const file of filesIn(root, note)) {
-      const meta = metadataIn(file, note);
+    for (const file of filesIn(root, note, inputs)) {
+      const meta = metadataIn(file, note, inputs);
       if (!meta?.id) {
         note("Rollout metadata missing");
         continue;
@@ -270,8 +305,14 @@ export function indexRollouts(note: Note) {
 
 /** Locate one session using filename UUIDs, with a metadata-only fallback for older filenames. */
 export function findSessionFiles(sessionId: string) {
-  const id = sessionId.toLowerCase();
-  const matching: string[] = [];
+  return findAuditSessionFiles([sessionId]).get(sessionId) ?? [];
+}
+
+/** Locate a set of known sessions in one pass, preferring UUID matches before legacy metadata. */
+export function findAuditSessionFiles(ids: readonly string[], inputs?: RolloutInputs) {
+  const requested = new Map(ids.map((id) => [id.toLowerCase(), id]));
+  const matches = new Map(ids.map((id) => [id, [] as SessionFile[]]));
+  const named: string[] = [];
   const unnamed: string[] = [];
   const ignore = () => {};
   for (const path of rolloutDirectories().paths) {
@@ -281,21 +322,30 @@ export function findSessionFiles(sessionId: string) {
     } catch {
       continue;
     }
-    if (!root) continue;
-    for (const file of filesIn(root, ignore)) {
-      const namedId = filenameUuid.exec(basename(file))?.[1]?.toLowerCase();
-      if (namedId === id) matching.push(file);
-      else if (!namedId) unnamed.push(file);
+    if (!root) {
+      inputs?.witness(path, null);
+      continue;
+    }
+    for (const file of filesIn(root, ignore, inputs)) {
+      const id = filenameUuid.exec(basename(file))?.[1]?.toLowerCase();
+      if (id && requested.has(id)) named.push(file);
+      else if (!id) unnamed.push(file);
     }
   }
-  function matchingMetadata(files: string[]) {
-    return files.flatMap((file) => {
-      const meta = metadataIn(file, ignore);
-      return meta && (meta.id?.toLowerCase() === id || meta.alias?.toLowerCase() === id) ? [meta] : [];
-    });
+  function add(files: string[], wanted: Map<string, string>) {
+    for (const file of files) {
+      const meta = metadataIn(file, ignore, inputs);
+      if (!meta) continue;
+      for (const id of new Set([meta.id, meta.alias])) {
+        const match = id && wanted.get(id.toLowerCase());
+        if (match) matches.get(match)!.push(meta);
+      }
+    }
   }
-  const identified = matchingMetadata(matching);
-  return identified.length ? identified : matchingMetadata(unnamed);
+  add(named, requested);
+  const fallback = new Map([...requested].filter(([, id]) => !matches.get(id)?.length));
+  if (fallback.size) add(unnamed, fallback);
+  return matches;
 }
 
 /** Prefer the most complete copy and merge additional record occurrences without reusing an ordinal. */
@@ -303,7 +353,8 @@ export function mergedRecords(
   files: SessionFile[],
   note: Note,
   onEncrypted?: (count: number) => void,
-  onRepeatedOrdinal?: () => void,
+  inputs?: RolloutInputs,
+  boundariesOnly = false,
 ) {
   /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
   const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
@@ -316,10 +367,25 @@ export function mergedRecords(
       recordsIn(
         file.path,
         (record): undefined => {
+          if (
+            boundariesOnly &&
+            record.type !== "rollout_gap" &&
+            !(
+              record.type === "event_msg" &&
+              [
+                "task_started",
+                "turn_started",
+                "task_complete",
+                "task_completed",
+                "turn_completed",
+                "turn_aborted",
+              ].includes(String(record.payload.type))
+            )
+          )
+            return;
           if (record.ordinal !== null) {
             const duplicate = seen.get(record.ordinal);
             if (duplicate) {
-              onRepeatedOrdinal?.();
               if (identityOf(duplicate) !== identityOf(record))
                 note("Conflicting records with one rollout ordinal");
               return;
@@ -336,6 +402,7 @@ export function mergedRecords(
               if (count > (encryptedCounts.get(key) ?? 0)) encryptedCounts.set(key, count);
             }
           : undefined,
+        inputs,
       );
       return records;
     })
