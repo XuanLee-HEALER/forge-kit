@@ -176,8 +176,30 @@ forge ledger relay "$TASK" --summary "已通过解析器自测" --next "核对�
 `--summary` 和 `--next` 必填且去掉首尾空白后须有内容。`--completed`、`--remaining` 和 `--risk` 可重复，保留各自的输入顺序和重复项。
 Forge 核对任务为 OPEN，并从每个挂载 repo 的任务 checkout 采集实际分支和完整 HEAD，记录当前冻结序号，未冻结时为 `null`。
 脱敏后的进度和快照写入 `SESSION_RELAY_RECORDED`，同时更新 `.workbench/runs/<task-id>/relay.md`。
-成功 JSON 包含 `task_id`、`seq`、`relay_path`、`repos`（含各 repo 的 `head`）和 `guidance`。收到该回执后可关闭旧主会话，另开主会话执行 `$ready`。
-参数、采集或持久化失败时命令非零退出，保留上次有效接力。
+成功 JSON 包含 `task_id`、事件序号 `seq`、`relay_path`、`repos` 和 `guidance`。
+`repos` 中每项包含 `repo`、`branch` 和完整的 `head`。以下是成功回执示例。
+
+```json
+{
+  "task_id": "example-task",
+  "seq": 42,
+  "relay_path": ".workbench/runs/example-task/relay.md",
+  "repos": [
+    {
+      "repo": ".",
+      "branch": "feat/example-task",
+      "head": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ],
+  "guidance": "You can safely close the old main session. Open a new main session and run $ready."
+}
+```
+
+收到成功回执后可关闭旧主会话，另开主会话执行 `$ready`。命令非零退出时保留旧主会话，按错误修复后重试。
+
+- **参数或任务错误。** 核对任务 ID 对应一个 OPEN 任务，并补齐非空的 `--summary` 和 `--next`。
+- **checkout 采集失败。** 检查错误涉及的挂载 repo，确认任务 checkout 可读取、检出挂载分支且能解析完整 HEAD。
+- **持久化失败。** 检查账本和卡片目录的写入权限，确认已有的 `relay.md` 是只有一个硬链接的常规文件。如果报错提示无法恢复卡片，先用 `forge ledger memory "$TASK" --json` 核对已提交的接力，修复卡片路径或权限问题后重新登记，由成功的登记重建卡片。
 
 Memory、会话启动和压缩恢复在原有任务范围内显示 OPEN 任务的最新接力，账本保留历史。JSON 中 `relay.repos[].head` 是记录时的快照，`repos[].live_head_sha` 是当前 checkout 的实时 HEAD，`repos[].head_sha` 仍用于证据绑定。摘要过长时用 `forge ledger memory "$TASK" --json` 查完整接力。没有接力的任务仍可按原方式恢复。
 任务进入 HANDED_OFF、CLOSED 或 CANCELLED 后，活跃投影即隐藏接力。Relay 保留任务状态、thread 权限、审批和证据效力，发版队列继续由 `handoff` 管理。

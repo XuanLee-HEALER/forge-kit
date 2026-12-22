@@ -317,8 +317,13 @@ export function registerEvidenceCommands(ledger: Command) {
     .option("--risk <note>", "Repeat for each risk", collectOption)
     .addHelpText(
       "after",
-      "\nRecords the latest progress and attached HEADs for an OPEN task and publishes relay.md. " +
-        "After the JSON receipt confirms success, close the old main session, open a new one and run $ready.",
+      "\nRecords the latest progress and attached HEADs for an OPEN task and publishes relay.md.\n" +
+        "The JSON receipt contains task_id, seq, relay_path, repos (repo, branch, head), and guidance.\n" +
+        "After the JSON receipt confirms success, close the old main session, open a new one and run $ready.\n" +
+        "\nOn failure, keep the old main session open. Check the OPEN task ID and nonblank --summary and --next.\n" +
+        "For snapshot errors, check the attached task checkout and its branch and HEAD.\n" +
+        "For write errors, check ledger and card write access. If the card could not be restored,\n" +
+        "check the committed relay with forge ledger memory <task_id> --json. Fix the write issue and retry.",
     )
     .action((taskId, options) =>
       withLedger(async (db) => {
