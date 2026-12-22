@@ -45,12 +45,47 @@ for (const version of ["0.5.7", "0.6.2"] as const)
       const originalLedger = snapshot(s.work);
       const taskTable = originalLedger.schema.findIndex(({ name }) => name === "tasks");
       const upgradedLedger = {
-        schema: originalLedger.schema.map((table, index) =>
-          index === taskTable ? { ...table, columns: [...table.columns, "parent_task_id"] } : table,
-        ),
-        rows: originalLedger.rows.map((rows, index) =>
-          index === taskTable ? rows.map((row) => [...row, null]) : rows,
-        ),
+        schema: [
+          {
+            name: "break_glass",
+            columns: [
+              "break_glass_id",
+              "reason",
+              "status",
+              "session_id",
+              "ttl_minutes",
+              "prepared_at",
+              "activated_at",
+              "expires_at",
+              "exited_at",
+              "exit_summary",
+            ],
+          },
+          {
+            name: "break_glass_commands",
+            columns: [
+              "id",
+              "break_glass_id",
+              "session_id",
+              "tool_use_id",
+              "command",
+              "cwd",
+              "ts",
+              "returned_at",
+              "exit_code",
+            ],
+          },
+          ...originalLedger.schema.map((table, index) =>
+            index === taskTable ? { ...table, columns: [...table.columns, "parent_task_id"] } : table,
+          ),
+        ],
+        rows: [
+          [],
+          [],
+          ...originalLedger.rows.map((rows, index) =>
+            index === taskTable ? rows.map((row) => [...row, null]) : rows,
+          ),
+        ],
       };
       const installed = releaseCLI(s);
       const run = (...args: string[]) => s.ok([s.forge, ...args]);
