@@ -136,6 +136,18 @@ flowchart TD
 - `incomplete` 要在原会话扩大核验范围，覆盖原失败报告的完整区间并补齐所缺证据，再登记通过。
   例如 `B..H1` 缺少关键调用方材料，仅复核 `H1..H2` 无法解除缺证。
 
+## 连续阻断与体积提示
+
+`review-record` 另按任务、规范化 repo、分支和角色统计连续有效的原生 `blocked`，覆盖 L1、L2、L3 的任意组合。
+从最近 `SPEC_CONFIRMED` 或 `requirement`、`invariant` 范围的 `SPEC_AMENDED` 之后起算。无此边界的历史任务从首条登记起算。
+同组 `pass` 清零，`incomplete` 不计。提交变化、`test_spec` 或 `tech_spec` 修订及 `--lock-tests` 重冻均延续计数。
+第三轮起回执返回 `circuit_breaker`，其中 `triggered` 为 `true`，`reason` 为 `convergence_stalled`，`consecutive_blocked` 为实际轮数，`latest_risk` 为本轮风险。
+立即停止自动修补，交操作者审视上游抽象或范围边界。现有 L3 熔断独立判断。两者同时触发时，顶层显示通用原因，`l3` 保留独立触发及其轮数。历史评审的验收效力仍按原冻结边界判断。
+
+`review-record` 以实际评审区间统计体积，`readiness --json` 以实际交付区间统计。
+区间提交数、端点差异文件数和增删行总和分别在 `advisories` 的 `commit_count`、`file_count`、`changed_lines` 中按 repo 返回。
+文件数超过 80、增删超过 8,000 行、或只有一笔提交且增删超过 3,000 行，满足任一条件即建议按逻辑切片。Git 统计失败会略过该项。建议独立于评审登记和交付门禁。
+
 ## 豁免的适用条件与生命周期
 
 豁免在账本中经历 `PENDING`、`APPROVED` 或 `REVOKED`，审批会重新核对申请绑定的条件。

@@ -108,6 +108,10 @@ CI 入口和缓存决定档位、命令、环境及夹具。默认 `worktree` �
 
 ## 静态检查与提交边界
 
+Slice Commit 按单主题组织实现和测试。每个切片可编译、相关自测通过后立即提交，返工按问题域分组。提交前核对状态、逐文件暂存并带 pathspec 提交，避免积攒到整项任务完成。grill 预计超过约 40–50 个文件或净增约 4,000–5,000 行时，主动建议顺序可交付的任务或子里程碑。
+
+Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor。主控只收最多 15 行结构化摘要与路径，压缩后按需读短段落。严格契约的长程任务须设检查点和停机条件。完成独立阶段或累计多次压缩时，按 [Session Relay](../02-engine/parent-child-and-memory.md#session-relay-记录-open-任务的接力点) 登记并接续。
+
 `bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查和源码结构检查。
 `biome.json` 约束纳入范围的 TypeScript、TSX 与 JSON，排除了生成物、依赖和实例目录。
 结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。

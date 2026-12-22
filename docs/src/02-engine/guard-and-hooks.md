@@ -30,7 +30,7 @@ flowchart TD
 | `PreToolUse` | `forge guard` | 读取工具输入与适用策略，命中保护时返回拒绝 |
 | `PostToolUse` | `forge ledger-hook` | 从已返回的工具结果提取提交或 PR 证据，并在归属明确时写账 |
 | `SessionStart` | `forge ledger-hook` | 补充聚焦任务记忆，`source=compact` 时通过 `hookSpecificOutput.additionalContext` 恢复规则、应急状态和任务记忆 |
-| `PostCompact` | `forge ledger-hook` | 通过 `systemMessage` 返回同一套压缩恢复上下文 |
+| `PostCompact` | `forge ledger-hook` | 通过 `systemMessage` 恢复规则、应急态和任务记忆，沿用独立事件的预算 |
 | `UserPromptSubmit` | `forge ledger-hook` | 从主会话用户的整句指令识别 Runbook、快轨和豁免等人工批准，处理支持的撤销指令 |
 
 安装资产为五类事件各配置了 10 秒命令超时。Guard 的策略检查另有 7 秒预算，
@@ -49,6 +49,22 @@ Hook 提示在聊天框单独发送一行 `批准 <id>` 或 `快轨批准 <id>`�
 豁免和快轨的单行检查在去掉首尾空白前执行，覆盖 CR、LF、垂直制表符、换页符、U+0085、U+2028 和 U+2029。
 禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。正式批准仍须匹配相应的整句语法，
 并通过批准对象自己的会话、状态及有效期检查。
+
+## 压缩恢复预算
+
+`SessionStart` 在 `source=compact` 时，`hookSpecificOutput.additionalContext` 最多 4,500 个 UTF-8 字节，计入标题、分隔符和重读提示。依次分配给 Break-Glass 应急提示、`[Workbench Post-Compact Rules]`、聚焦记忆（含活跃接力）、`AGENTS.local.md`。各段在 UTF-8 字符边界裁剪，余量不足时可省略低优先级段。普通启动沿用 4,096 字节聚焦记忆预算。独立 `PostCompact` 沿用 16,384 字节的本地规则预算。
+
+本地规则经文件身份与路径检查后安全读取，先脱敏，再取首个顺序正确的完整标记对之间的正文。
+
+```markdown
+<!-- forge:compact-start -->
+继续前先核对目标 repo 的部署环境。
+<!-- forge:compact-end -->
+```
+
+无完整标记对时按余量取文件前段，附“按需重读 AGENTS.local.md 全文”。无法安全读取时跳过本地规则。空间不足时从账本读取完整任务记忆，按需打开规则文件的相关段落。
+
+`forge doctor .` 使用同一安全读取和选段规则估算用量，计入核心规则、标题等格式开销和 1,024 字节基础记忆预留。估算达到 4,050 字节，或原文件超过 2,000 字节且缺少完整标记对时发出 `[WARN]`，列出原文件和估算字节数以及 4,500 字节上限。可以添加成对标记或精简规则。诊断只提供建议，最终 Hook 输出按实测字节数限长。
 
 ## 从 Shell 文本到实际目标
 

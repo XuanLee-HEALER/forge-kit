@@ -164,6 +164,24 @@ JSON 保留全部 repo 和子任务。证据应同时读取证据状态与新鲜
 `pending_absorb` 只列已经关闭而仍待处置的子任务，活跃的子任务可在 `children` 查到。
 做正式交付决定时使用 readiness。
 
+### Session Relay 记录 OPEN 任务的接力点
+
+独立阶段结束或主会话已多次压缩（例如至少三次）时，在旧主会话登记进度。
+
+```sh
+forge ledger relay "$TASK" --summary "已通过解析器自测" --next "核对帮助输出后提交文档" \
+  --completed "解析器实现" --remaining "使用文档" --risk "安装包中的帮助须单独核验"
+```
+
+`--summary` 和 `--next` 必填且去掉首尾空白后须有内容。`--completed`、`--remaining` 和 `--risk` 可重复，保留各自的输入顺序和重复项。
+Forge 核对任务为 OPEN，并从每个挂载 repo 的任务 checkout 采集实际分支和完整 HEAD，记录当前冻结序号，未冻结时为 `null`。
+脱敏后的进度和快照写入 `SESSION_RELAY_RECORDED`，同时更新 `.workbench/runs/<task-id>/relay.md`。
+成功 JSON 包含 `task_id`、`seq`、`relay_path`、`repos`（含各 repo 的 `head`）和 `guidance`。收到该回执后可关闭旧主会话，另开主会话执行 `$ready`。
+参数、采集或持久化失败时命令非零退出，保留上次有效接力。
+
+Memory、会话启动和压缩恢复在原有任务范围内显示 OPEN 任务的最新接力，账本保留历史。JSON 中 `relay.repos[].head` 是记录时的快照，`repos[].live_head_sha` 是当前 checkout 的实时 HEAD，`repos[].head_sha` 仍用于证据绑定。摘要过长时用 `forge ledger memory "$TASK" --json` 查完整接力。没有接力的任务仍可按原方式恢复。
+任务进入 HANDED_OFF、CLOSED 或 CANCELLED 后，活跃投影即隐藏接力。Relay 保留任务状态、thread 权限、审批和证据效力，发版队列继续由 `handoff` 管理。
+
 ### 三个 Hook 衔接写入和接续
 
 ```mermaid
@@ -185,10 +203,7 @@ flowchart TD
   先展开会话事件关联的活跃任务，再补充当前目录所在的最具体 checkout 对应的活跃任务。
   其余 OPEN 或 HANDED_OFF 任务各用一行显示任务号、状态、标题和挂载分支。
   摘要最多八项、4096 字节，有待发布移交时可一并提示。超出预算可用 `forge ledger memory <task-id> --json` 查阅。
-- **压缩恢复**通过 `SessionStart` 的 `additionalContext` 或 `PostCompact` 的 `systemMessage`
-  输出核心规则、脱敏的本地约定与同一套任务简报。本地约定最多 16384 字节，
-  超出时按 UTF-8 边界截断并提示重读。核心规则在没有任务与本地规则时仍会恢复。
-  ACTIVE 应急提示单独展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。
+- **压缩恢复**在 `source=compact` 的 `SessionStart` 按应急态、核心规则、聚焦任务记忆和本地规则的顺序补入上下文，总量最多 4,500 字节。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
 
 **代码路标。** `src/ledger/memory/memory.ts` 与 `src/ledger/memory/memory-evidence.ts` 生成投影，
 `src/ledger/memory/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，

@@ -63,6 +63,7 @@ flowchart TD
 | 安装 | `init` | 为指定目录安装工作台，先检查已有文件冲突 | [安装计划](../03-workbench/instance-and-sync.md) |
 | 安装 | `add-repo` | 登记已有 repo，`--workbench` 指定所属工作台 | [repo card](../03-workbench/living-map.md) |
 | 安装 | `sync` | 更新受管资产，可用 `--no-ui-register` 跳过自动注册 | [同步边界](../03-workbench/instance-and-sync.md) |
+| 开发接力 | `ledger relay <task-id>` | 记录 OPEN 任务进度和各 repo 的 HEAD，供新主会话用 `$ready` 接续 | [Session Relay](../02-engine/parent-child-and-memory.md#session-relay-记录-open-任务的接力点) |
 | 诊断 | `doctor` | 检查安装、配置及账本，`--json` 保留结构化问题 | [健康检查](../03-workbench/instance-and-sync.md) |
 | 配置 | `instance` | `contract` 查契约，`list` 和 `show` 查有效值，`run` 实际执行阶段 | [实例策略](../03-workbench/instance-and-sync.md) |
 | 测绘 | `apply` | 离线扫描，`check` 复核锚点，`status` 查看地图 | [活地图](../03-workbench/living-map.md) |
@@ -102,7 +103,7 @@ forge ledger memory "$TASK" --json
 对照 `configured_environment`、`prepare_actions` 和 `touched_dependency_or_build_files`。
 `prefer_isolated` 提醒 Root 考虑本次加 `--isolated`，`use_configured` 建议沿用配置，
 `configure_prepare_or_confirm_worktree` 则先检查准备需求。已有匹配完整通过回执时该 repo 不再提示。
-[建议规则](../02-engine/ledger-and-evidence.md)与交付缺口分别计算。
+[验证建议](../02-engine/ledger-and-evidence.md)和 `advisories` 中的 [Diff 切片建议](../02-engine/review-model.md#连续阻断与体积提示)均独立于交付缺口。
 
 逐条回执的 `freshness` 在 memory 中。它用账本记录的 `head_sha` 判断版本绑定，
 而 readiness 会重新定位候选。分支刚前进时，两处的版本可能不同。
@@ -157,6 +158,8 @@ forge ui status --json
 访问 `http://127.0.0.1:4319/`，检查后停止前台进程。
 若单工作台预览正常，核对服务和终端使用的注册表路径，确认后再补登记。
 若报告套件资源缺失，检查服务包和静态目录。保持回环监听，禁止向公网转发。
+
+压缩后缺少本地约定时，用 `forge doctor . --json` 查估算字节数，并核对 `AGENTS.local.md` 的完整标记对。见 [Hook 的压缩预算](../02-engine/guard-and-hooks.md#压缩恢复预算)。
 
 ### 5. 页面能打开，任务却停在旧版本或 doctor 告警
 
