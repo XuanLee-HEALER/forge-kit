@@ -172,6 +172,7 @@ export function checkOrdinaryRunbookReadiness(
           head_sha: head,
           checkoutDir: dir,
           checkEndpoint: false,
+          specLockScope: scope ? "attachment" : undefined,
           requireDeploymentCi: requiresProductionCi(root, task.endpoint) && !hostedCi,
         },
         false,

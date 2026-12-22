@@ -253,7 +253,7 @@ forge doctor . --json
 ```
 
 `branches` 的每项包含候选的 repo 名称和分支名。`command` 是建议的独立预览命令，空清单时仍会返回。
-`branches: []` 可能表示未发现候选，也可能表示关账后的探测失败。关账结果仍为 `CLOSED`。
+`branches: []` 可能表示未发现候选，也可能表示关账期间的探测失败。关账结果仍为 `CLOSED`。
 运行 `command` 重新预览并核对结果。关账回执只提供候选，实际删除结果记录在 `.workbench/sweep-log.jsonl`。
 
 关账期间只读探测 Git 和 PR。可信的 PR 合并见证可随成功关账一并写入账本，绑定任务挂载的 repo、分支和精确 HEAD。
