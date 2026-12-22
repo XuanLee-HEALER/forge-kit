@@ -18,6 +18,8 @@ import {
   runbookTask,
 } from "./runbook-readiness";
 import {
+  checkActiveOrdinaryRunbookScope,
+  checkApprovedOrdinaryRunbookPrs,
   checkOrdinaryActionScope,
   checkOrdinaryRunbookReadiness,
   checkOrdinaryRunbookScope,
@@ -506,7 +508,8 @@ export function listActiveApprovedRunbooks(
         sid,
       );
       if (actions.ordinary_scope) {
-        checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+        if (tagPush) checkActiveOrdinaryRunbookScope(ledger, record, actions);
+        else checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
         if (Date.parse(r.expires_at ?? "") <= Date.now()) continue;
       }
       out.push({ record, actions });
@@ -520,6 +523,17 @@ export function listActiveApprovedRunbooks(
 /** Settle the applicable approved plan without changing the task or its attachments. */
 export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): RunbookRecord {
   const id = runbook_id.trim().toLowerCase();
+  const approved = ledger.getRunbook(id);
+  let verifiedHash: string | undefined;
+  // Observe hosted state before taking the writer lock. The transaction rechecks the local binding.
+  if (approved?.status === "APPROVED" && sha256String(approved.actions_json) === approved.actions_hash) {
+    const actions = JSON.parse(approved.actions_json) as RunbookActions;
+    if (actions.ordinary_scope) {
+      const snapshot = checkOrdinaryRunbookScope(ledger, approved.task_ids, actions);
+      if (snapshot) checkApprovedOrdinaryRunbookPrs(snapshot);
+      verifiedHash = approved.actions_hash;
+    }
+  }
   return withImmediateTx(ledger.db, () => {
     const rb = ledger.getRunbook(id);
     if (!rb) throw new Error(`Runbook not found: ${id}`);
@@ -546,6 +560,8 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
       );
     if (rb.status !== "APPROVED" && actions.ordinary_scope)
       throw new Error("Scoped runbook requires human approval before completion: " + id);
+    if (actions.ordinary_scope && rb.actions_hash !== verifiedHash)
+      throw new Error("Runbook approval changed during completion: " + id);
     checkOrdinaryRunbookScope(ledger, rb.task_ids, actions);
     if (rb.status !== "APPROVED" && actions.after_merge_tags?.length)
       throw new Error("After-merge tag runbook requires human approval before completion: " + id);

@@ -5,12 +5,13 @@ import { collectPrScope, observeRangeBase, readRangeOrigin } from "../../git/git
 import { parseGitRemoteRepo } from "../../shared/gh-remote";
 import { repoOrigin } from "../../git/remote";
 import { currentTaskCheckout } from "../checkout";
-import { inspectPr, requiredChecksPending } from "./pr";
+import { inspectPr, PrUnavailable, requiredChecksPending } from "./pr";
 import type { TaskReader } from "../queries";
 import type {
   RunbookActions,
   RunbookAfterMergeTagAction,
   RunbookPrAction,
+  RunbookRecord,
   TaskRepoRecord,
   OrdinaryRunbookScope,
 } from "../types";
@@ -244,21 +245,53 @@ export function checkOrdinaryActionScope(
 }
 
 /** Read the hosted revision bracketing a required-checks request. */
-function readPrRevision(dir: string, pin: NonNullable<RunbookPrAction["pin"]>) {
-  const current = inspectPr(dir, pin.branch, pin.url, process.env, undefined, {
-    bin: process.env.FORGE_GH_BIN,
-    baseOid: true,
-    revision: true,
-  });
+function readPrRevision(dir: string, pin: NonNullable<RunbookPrAction["pin"]>, allowMerged: boolean) {
+  let current: ReturnType<typeof inspectPr>;
+  try {
+    current = inspectPr(dir, pin.branch, pin.url, process.env, undefined, {
+      bin: process.env.FORGE_GH_BIN,
+      baseOid: true,
+      revision: true,
+    });
+  } catch (error) {
+    if (allowMerged && error instanceof PrUnavailable)
+      throw new Error("Unable to verify runbook PR: " + pin.url);
+    throw error;
+  }
   if (
     current.url !== pin.url ||
-    current.state !== "OPEN" ||
     current.headRefOid !== pin.head ||
     current.baseRefName !== pin.base ||
-    current.baseRefOid !== pin.base_oid
+    (current.state === "OPEN"
+      ? current.baseRefOid !== pin.base_oid
+      : !allowMerged || !isOid(current.mergeCommit?.oid))
   )
     throw new Error("Runbook PR HEAD, base or association changed during preflight: " + pin.url);
-  return JSON.stringify([current.id, current.updatedAt]);
+  return JSON.stringify([
+    current.id,
+    current.updatedAt,
+    current.state,
+    current.state === "MERGED" ? current.mergeCommit.oid : null,
+  ]);
+}
+
+/** Recheck required CI for the pinned revision, including after that revision has merged. */
+function checkOrdinaryRunbookPrs(
+  snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>,
+  allowMerged: boolean,
+) {
+  return snapshot.prs.map(({ action: { pin }, dir }) => {
+    // gh pr checks resolves the current PR. Verify that the result falls within the pinned revision.
+    const revision = readPrRevision(dir, pin, allowMerged);
+    const pending = requiredChecksPending(dir, pin.url, { allowEmptyForBranch: pin.branch });
+    const confirm = () => {
+      if (readPrRevision(dir, pin, allowMerged) !== revision)
+        throw new Error("Runbook PR changed while checking required CI: " + pin.url);
+    };
+    confirm();
+    if (pending) throw new Error("Required CI checks pending: " + pin.url);
+    return confirm;
+  });
 }
 
 /** Check each pinned PR's required CI and capture the linked after-merge ranges. */
@@ -267,18 +300,7 @@ export function finalizeOrdinaryActions(
   deferred: AfterMergeTagInput[],
   snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>,
 ) {
-  const confirmPrs = snapshot.prs.map(({ action: { pin }, dir }) => {
-    // gh pr checks resolves the current PR. Verify that the result falls within the pinned revision.
-    const revision = readPrRevision(dir, pin);
-    const pending = requiredChecksPending(dir, pin.url, { allowEmptyForBranch: pin.branch });
-    const confirm = () => {
-      if (readPrRevision(dir, pin) !== revision)
-        throw new Error("Runbook PR changed while checking required CI: " + pin.url);
-    };
-    confirm();
-    if (pending) throw new Error("Required CI checks pending: " + pin.url);
-    return confirm;
-  });
+  const confirmPrs = checkOrdinaryRunbookPrs(snapshot, false);
   const ranges = new Map<string, Omit<RunbookAfterMergeTagAction, "tag">>();
   const after_merge_tags = deferred.map((tag) => {
     const existing = ranges.get(tag.repo);
@@ -310,4 +332,32 @@ export function finalizeOrdinaryActions(
     tags: snapshot.tags,
     ...(after_merge_tags.length ? { after_merge_tags } : {}),
   };
+}
+
+/** Revalidate hosted evidence only for an approved, explicitly scoped wave. */
+export function checkApprovedOrdinaryRunbookPrs(snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>) {
+  const confirmPrs = checkOrdinaryRunbookPrs(snapshot, true);
+  if (confirmPrs.length > 1) {
+    for (const confirm of confirmPrs) confirm();
+  }
+}
+
+/** Recheck a scoped grant for redemption, then confirm its local binding survived the remote reads. */
+export function checkActiveOrdinaryRunbookScope(
+  ledger: TaskReader,
+  record: RunbookRecord,
+  actions: RunbookActions,
+) {
+  const snapshot = checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+  if (!snapshot?.prs.length) return;
+  checkApprovedOrdinaryRunbookPrs(snapshot);
+  checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+  const current = ledger.getRunbook(record.runbook_id);
+  if (
+    current?.status !== "APPROVED" ||
+    current.actions_hash !== record.actions_hash ||
+    current.approved_session_id !== record.approved_session_id ||
+    !(Date.parse(current.expires_at ?? "") > Date.now())
+  )
+    throw new Error("Runbook approval changed during verification: " + record.runbook_id);
 }

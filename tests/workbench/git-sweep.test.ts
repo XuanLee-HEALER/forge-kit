@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,8 +11,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
 import { isolateHome } from "../helpers/hermetic";
+import { nativeReview } from "../helpers/native-review";
 
 isolateHome();
 setDefaultTimeout(20_000);
@@ -21,6 +24,8 @@ const owner = "fixture-org";
 const host = "example.invalid";
 const repoName = "fixture-repo";
 const slug = `${host}/${owner}/${repoName}`;
+const otherRepo = "other-repo";
+const originUrl = (repo: string) => `git@${host}:${owner}/${repo}.git`;
 let root: string;
 
 beforeEach(() => {
@@ -41,6 +46,7 @@ type PrEvidence = {
   isCrossRepository: boolean;
   headRepository: { name: string };
   headRepositoryOwner: { login: string };
+  mergeCommit?: { oid: string };
 };
 type GhState = {
   prs?: Record<string, Partial<PrEvidence>>;
@@ -51,8 +57,10 @@ type GhState = {
 function fixture() {
   const repo = join(root, repoName);
   const remote = join(root, "origin.git");
+  const otherRemote = join(root, "other.git");
   const wb = join(root, ".workbench");
   const gh = join(wb, "fixture-gh");
+  const ssh = join(wb, "fixture-ssh");
   const ghState = join(wb, "gh-state.json");
   const ghCalls = join(wb, "gh-calls.jsonl");
   const log = join(wb, "sweep-log.jsonl");
@@ -62,7 +70,9 @@ function fixture() {
     FORGE_GH_BIN: gh,
     SWEEP_FIXTURE_GH_STATE: ghState,
     SWEEP_FIXTURE_GH_CALLS: ghCalls,
-    GIT_ALLOW_PROTOCOL: "file",
+    GIT_ALLOW_PROTOCOL: "file:ssh",
+    GIT_SSH_COMMAND: Bun.$.escape(ssh),
+    GIT_SSH_VARIANT: "simple",
   };
   mkdirSync(repo);
   mkdirSync(remote);
@@ -79,10 +89,37 @@ function fixture() {
     return result.out.trim();
   }
 
-  function configure(protectedBranches = ["main"]) {
+  // Keep hosted URLs visible to Git while routing the wire protocol to local bare repositories.
+  writeFileSync(
+    ssh,
+    `#!${process.execPath}
+const [host, command] = process.argv.slice(2);
+const match = /^git-(upload-pack|receive-pack) '([^']+)'$/.exec(command ?? "");
+if (host !== ${JSON.stringify(`git@${host}`)} || !match) process.exit(2);
+const targets = ${JSON.stringify({
+      [`${owner}/${repoName}.git`]: remote,
+      [`${owner}/${otherRepo}.git`]: otherRemote,
+    })};
+const target = targets[match[2]];
+if (!target) process.exit(2);
+const result = Bun.spawnSync(["git", match[1], target], {
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
+process.exit(result.exitCode);
+`,
+    { mode: 0o700 },
+  );
+
+  function configure(protectedBranches = ["main"], extensions?: object) {
     writeFileSync(
       join(wb, "workbench.yaml"),
-      `name: fixture\nrepos: [${repoName}]\ngit_org: ${owner}\nguard:\n  protected_branches: ${JSON.stringify(protectedBranches)}\n`,
+      stringify({
+        name: "fixture",
+        repos: [repoName],
+        git_org: owner,
+        guard: { protected_branches: protectedBranches },
+        extensions,
+      }),
     );
   }
 
@@ -123,8 +160,7 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
   git(repo, "config", "user.name", "Fixture");
   git(repo, "config", "user.email", "fixture@example.invalid");
   git(repo, "config", "commit.gpgsign", "false");
-  git(repo, "remote", "add", "origin", `https://${slug}.git`);
-  git(repo, "remote", "set-url", "--push", "origin", remote);
+  git(repo, "remote", "add", "origin", originUrl(repoName));
   git(repo, "commit", "--allow-empty", "-m", "base");
   const base = git(repo, "rev-parse", "HEAD");
 
@@ -148,8 +184,7 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
       git(repo, "commit", "-m", `Squash ${name}`);
     }
     git(repo, "push", "origin", "main", name);
-    // Synchronize through the local bare repo and prohibit every other Git transport.
-    git(repo, "fetch", remote, "+refs/heads/*:refs/remotes/origin/*");
+    git(repo, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*");
     return { name, tip, worktree };
   }
 
@@ -166,7 +201,7 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
     };
   }
 
-  function open(task: string, branch: Branch, mergedPr?: PrEvidence) {
+  function open(task: string, branch: Branch) {
     const ledger = new Ledger(root);
     try {
       ledger.openTask({
@@ -180,26 +215,6 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
         base_sha: base,
         head_sha: branch.tip,
       });
-      if (mergedPr) {
-        ledger.recordEvidence({
-          task_id: task,
-          repo: repoName,
-          branch: branch.name,
-          sha: branch.tip,
-          kind: "pr",
-          status: "pass",
-          source: "tool",
-          actor: "tool",
-          summary: mergedPr.url,
-          meta: {
-            state: mergedPr.state,
-            pr_url: mergedPr.url,
-            pr_head_oid: mergedPr.headRefOid,
-            base_branch: mergedPr.baseRefName,
-            target_oid: git(repo, "rev-parse", "refs/remotes/origin/main"),
-          },
-        });
-      }
     } finally {
       ledger.closeDb();
     }
@@ -209,9 +224,15 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
     return run(root, [process.execPath, cliPath, ...args]);
   }
 
-  function close(task: string) {
+  function close(task: string, force = true) {
     // Exercise the public close path while waiving development readiness in this cleanup fixture.
-    const result = cli("ledger", "close", task, "--no-archive", "--force", "--reason", "Sweep fixture");
+    const result = cli(
+      "ledger",
+      "close",
+      task,
+      "--no-archive",
+      ...(force ? ["--force", "--reason", "Sweep fixture"] : []),
+    );
     expect(result.code, result.err).toBe(0);
     const payload = JSON.parse(result.out);
     expect(payload.task.status).toBe("CLOSED");
@@ -237,6 +258,7 @@ if (args[1] === "list" && args[args.indexOf("--state") + 1] === "open") {
   return {
     repo,
     remote,
+    otherRemote,
     base,
     log,
     ghCalls,
@@ -335,20 +357,97 @@ test("T14 closes with a hint and sweeps only the selected ancestor and GitHub-pr
   }
 });
 
-test("T14 recognizes a non-ancestor tip through a recorded ledger delivery without a live PR view", () => {
+test("T14 uses the close-recorded merge after the live merged PR becomes unavailable", () => {
   const f = fixture();
   const branch = f.branch("ledger-squash", "squash");
-  f.open("ledger-merge", branch, f.pr(branch));
-  expect(f.close("ledger-merge")).toEqual({
+  const task = "ledger-merge";
+  const mergeCommit = { oid: f.git(f.repo, "rev-parse", "refs/remotes/origin/main") };
+  f.open(task, branch);
+  const wb = join(root, ".workbench");
+  for (const name of ["models.toml", "ship-policy.yaml"])
+    copyFileSync(join(import.meta.dir, "../../templates", name), join(wb, name));
+  f.configure(["main"], {
+    actions: {
+      test: {
+        purpose: "verify",
+        argv: [
+          "bun",
+          "-e",
+          "if ((await Bun.file('ledger-squash.txt').text()) !== 'ledger-squash\\n') process.exit(1);",
+        ],
+      },
+    },
+    stages: { test: { action: "test" } },
+    verification: { stages: ["test"] },
+  });
+  const specs = join(wb, "specs", task);
+  mkdirSync(specs, { recursive: true });
+  writeFileSync(
+    join(specs, "scope.md"),
+    "Verify that the close witness survives an unavailable merged PR.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+  );
+  const frozen = f.cli("ledger", "freeze", task);
+  expect(frozen.code, frozen.err).toBe(0);
+  const verified = f.cli("verify", "--task", task, "--repo", repoName, "--mode", "all");
+  expect(verified.code, verified.err + verified.out).toBe(0);
+  const ledger = new Ledger(root);
+  try {
+    nativeReview(ledger, task, { repo: repoName, branch: branch.name, head: branch.tip, base: f.base });
+  } finally {
+    ledger.closeDb();
+  }
+  f.respond({ prs: { [branch.name]: { ...f.pr(branch), mergeCommit } } });
+  expect(f.close(task, false)).toEqual({
     branches: [{ repo: repoName, branch: branch.name }],
-    command: "forge git sweep --task ledger-merge",
+    command: `forge git sweep --task ${task}`,
   });
   f.assertRetained(branch);
-  const result = f.sweep(taskArgs("ledger-merge"), true);
+  expect(existsSync(f.log)).toBe(false);
+
+  const selection = taskArgs(task);
+  f.respond({ open: [branch.name] });
+  assertSkipped(f, branch, selection, "open PR, skipped");
+  f.respond();
+  const result = f.sweep(selection, true);
   expect(result.code, result.err).toBe(0);
   expect(f.refs(branch)).toEqual([false, false]);
   expect(existsSync(branch.worktree)).toBe(false);
 });
+
+test.each(["separate", "multiple"] as const)(
+  "T14 retains both remote refs with %s push destinations",
+  (destinations) => {
+    const f = fixture();
+    const branch = f.branch("owned-ancestor", "merge");
+    f.open(branch.name, branch);
+    f.close(branch.name);
+    f.git(root, "init", "--bare", "-b", "main", f.otherRemote);
+    const otherUrl = originUrl(otherRepo);
+    f.git(f.repo, "push", otherUrl, "main", branch.name);
+    if (destinations === "multiple")
+      f.git(f.repo, "config", "--add", "remote.origin.pushurl", originUrl(repoName));
+    f.git(f.repo, "config", "--add", "remote.origin.pushurl", otherUrl);
+
+    const selection = taskArgs(branch.name);
+    const preview = f.sweep(selection);
+    expect(preview.code, preview.err).toBe(0);
+    expect(planned(preview.out, "local")).toEqual([branch.name]);
+    expect(planned(preview.out, "remote")).toEqual([]);
+    expect(preview.out).toContain("remote branch ownership could not be verified");
+    f.assertRetained(branch);
+
+    const applied = f.sweep(selection, true);
+    expect(applied.code, applied.err).toBe(0);
+    expect(f.refs(branch)).toEqual([false, branch.tip]);
+    expect(f.git(f.otherRemote, "rev-parse", `refs/heads/${branch.name}`)).toBe(branch.tip);
+    expect(existsSync(branch.worktree)).toBe(false);
+    const receipts = readFileSync(f.log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(receipts.map(({ kind }) => kind)).toEqual(["worktree", "local"]);
+  },
+);
 
 function assertSkipped(
   f: ReturnType<typeof fixture>,

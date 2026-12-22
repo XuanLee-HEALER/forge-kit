@@ -7,7 +7,7 @@ import { redactSecrets } from "../shared/redact";
 import { callWords } from "../shared/shell-words";
 import { classifySql } from "../shared/sql";
 import { sqlClientInput, sqlDiagnosticHost } from "../shared/sql-client";
-import type { ApprovedRunbookEntry } from "./runbook-state";
+import { checkApprovedSqlRunbook, type ApprovedRunbookEntry } from "./runbook-state";
 
 const httpClients = new Set(["curl", "wget", "http", "https"]);
 export function isHttpWriteCommand(cmd: string | ShellInvocation[]): boolean {
@@ -210,7 +210,8 @@ export function checkProdDb(
             approved!.some(
               (r) =>
                 r.actions.sql_files?.length &&
-                migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts),
+                migrationMatches(call, workbenchRoot, resolveGitDirFlags(cwd, dirs) ?? cwd, r, hosts) &&
+                checkApprovedSqlRunbook(workbenchRoot, r),
             ),
         )
       )

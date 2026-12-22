@@ -238,14 +238,15 @@ function byToolId(db: Database, input: ShellReceiptInput): CommandReceipt | null
     : null;
 }
 
-/** An explicit result ID can conflict only with unlabelled pending events. */
+/** Find matching pending events across unsettled and closed records, including late replies. */
 function pendingCommands(db: Database, input: ShellReceiptInput): CommandReceipt[] {
   return db
-    .query<CommandReceipt, [string]>(
+    .query<CommandReceipt, [string, string, string]>(
       `SELECT * FROM break_glass_commands WHERE session_id=? AND returned_at IS NULL
+       AND command=? AND cwd=?
        ${input.toolId ? "AND tool_use_id IS NULL" : ""} ORDER BY id LIMIT 2`,
     )
-    .all(input.session);
+    .all(input.session, input.command, input.cwd);
 }
 
 function insertReceipt(
@@ -308,10 +309,11 @@ export function finishBreakGlassCommand(
   const entry = shellReceiptInput(input, command, cwd);
   // A missing or non-file database contains no emergency binding for the passive hook.
   if (!entry || !statSync(ledgerDbPath(root), { throwIfNoEntry: false })?.isFile()) return false;
-  const canMatch = (db: Database) =>
-    Boolean(
-      byToolId(db, entry) || pendingCommands(db, entry).length || unsettled(db)?.session_id === entry.session,
-    );
+  const canMatch = (db: Database) => {
+    if (byToolId(db, entry) || pendingCommands(db, entry).length) return true;
+    const current = unsettled(db);
+    return current?.status === "ACTIVE" && current.session_id === entry.session;
+  };
   if (!readMode(root, false, canMatch)) return false;
 
   return writeMode(root, (db) => {

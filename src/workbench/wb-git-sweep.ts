@@ -1,10 +1,13 @@
 import { appendFileSync, closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { isOid, listWorkbenchRepos, runGit } from "../git/git";
+import { checkoutOriginUrls } from "../git/git-pin";
 import { repoOrigin } from "../git/remote";
 import { inspectPr, originPrNumber } from "../ledger/delivery/pr";
 import { Ledger } from "../ledger/store";
+import { appendEventInTx, withImmediateTx } from "../ledger/transactions";
 import { ledgerDbPath, type TaskRecord, type TaskRepoRecord } from "../ledger/types";
+import { parseGitRemoteRepo } from "../shared/gh-remote";
 import { canonicalRepoPath, loadWorkbenchConfig } from "./config";
 import { defaultGitRef, keptGitBranches, queryOpenPrs, readGitRefs, readGitWorktrees } from "./wb-git-probe";
 
@@ -26,12 +29,14 @@ type Operation = Branch & { sha: string; kind: "local" | "remote" | "worktree"; 
 type GitRef = NonNullable<ReturnType<typeof readGitRefs>>[number];
 type Candidate = { local?: GitRef; remote?: GitRef; merged: Set<string> };
 type MergeReceipt = { head: string; base: string; target: string; url: string };
+type ObservedMerge = Branch & MergeReceipt;
+const SWEEP_MERGE_OBSERVED = "SWEEP_MERGE_OBSERVED";
 
 function branchKey(repo: string, branch: string) {
   return JSON.stringify([repo, branch]);
 }
 
-/** Read the latest tool-authored pr-sync evidence for the attachment's recorded head. */
+/** Read the latest tool-authored merge observation for the attachment's recorded head. */
 function mergeReceipt(ledger: Ledger, attachment: TaskRepoRecord): MergeReceipt | undefined {
   const { task_id, repo, branch, head_sha, attached_at } = attachment;
   if (!head_sha || !isOid(head_sha)) return;
@@ -39,9 +44,12 @@ function mergeReceipt(ledger: Ledger, attachment: TaskRepoRecord): MergeReceipt 
     .query<{ payload_json: string }, [string, string, string, string, string]>(
       `SELECT payload_json FROM events
        WHERE task_id = ? AND canonical_repo(repo) = ? AND branch = ? AND sha = ? AND ts >= ?
-         AND event_type = 'EVIDENCE_CAPTURED' AND actor = 'tool'
-         AND json_extract(payload_json, '$.kind') = 'pr'
-         AND json_extract(payload_json, '$.source') = 'tool'
+         AND actor = 'tool'
+         AND (event_type = '${SWEEP_MERGE_OBSERVED}' OR (
+           event_type = 'EVIDENCE_CAPTURED'
+           AND json_extract(payload_json, '$.kind') = 'pr'
+           AND json_extract(payload_json, '$.source') = 'tool'
+         ))
        ORDER BY seq DESC LIMIT 1`,
     )
     .get(task_id, repo, branch, head_sha, attached_at);
@@ -128,6 +136,14 @@ function ledgerScope(root: string, taskIds: string[]) {
   return scope;
 }
 
+/** Accept one effective push URL only when both directions resolve to the proved hosted origin. */
+function provedPushUrl(path: string, origin: ReturnType<typeof repoOrigin>): string | undefined {
+  if (!origin) return;
+  const urls = checkoutOriginUrls(path);
+  const expected = JSON.stringify(origin);
+  if (urls?.every((url) => JSON.stringify(parseGitRemoteRepo(url)) === expected)) return urls[1];
+}
+
 /** Resolve a repository's sweep protections. Incomplete Git or PR observations cannot authorize writes. */
 function repoSnapshot(root: string, repo: string, guard: ReturnType<typeof loadWorkbenchConfig>["guard"]) {
   const path = join(root, repo);
@@ -149,7 +165,7 @@ function repoSnapshot(root: string, repo: string, guard: ReturnType<typeof loadW
   )
     return null;
   const pullRequests = queryOpenPrs(path, origin);
-  const pushUrl = runGit(path, ["remote", "get-url", "--push", "origin"]).stdout.trim();
+  const pushUrl = provedPushUrl(path, origin);
   const email = runGit(path, ["config", "user.email"]).stdout.trim();
   const worktrees = readGitWorktrees(root, path);
   if (!worktrees || pullRequests.status === "unknown") return null;
@@ -169,7 +185,7 @@ function repoSnapshot(root: string, repo: string, guard: ReturnType<typeof loadW
 
 type Snapshot = NonNullable<ReturnType<typeof repoSnapshot>>;
 
-/** Accept a pr-sync receipt when the observed target commit is still on the integration ref. */
+/** Accept a ledger receipt when its observed target commit is still on the integration ref. */
 function ledgerMergedTips(snapshot: Snapshot, receipts: MergeReceipt[], tips: string[]) {
   const merged = new Set<string>();
   if (!snapshot.origin) return merged;
@@ -186,13 +202,20 @@ function ledgerMergedTips(snapshot: Snapshot, receipts: MergeReceipt[], tips: st
 }
 
 /** A merged PR supplies evidence only for its own origin, target, branch and exact tip. */
-function mergedPrTip(snapshot: Snapshot, branch: string): string | undefined {
+function mergedPr(
+  snapshot: Snapshot,
+  branch: string,
+  includeMergeCommit = false,
+): { head: string; target?: string; url: string } | undefined {
   if (!snapshot.origin) return;
   try {
     const pr = inspectPr(snapshot.path, branch, undefined, process.env, 20_000, {
       bin: process.env.FORGE_GH_BIN || "gh",
+      baseOid: includeMergeCommit,
     });
-    if (pr.state === "MERGED" && pr.baseRefName === snapshot.target) return pr.headRefOid;
+    if (pr.state !== "MERGED" || pr.baseRefName !== snapshot.target) return;
+    const target = pr.mergeCommit?.oid;
+    return { head: pr.headRefOid, target: isOid(target) ? target : undefined, url: pr.url };
   } catch {
     // The caller reports that exact-tip merge evidence could not be established.
   }
@@ -247,6 +270,7 @@ function planRepository(
   org: string | undefined,
   report: (message: string) => void,
   skippedOpenTasks: Set<string>,
+  observeMerge?: (proof: ObservedMerge) => void,
 ): Operation[] {
   const branches = new Map<string, Candidate>();
   const selected = scope.closed.get(repo) ?? new Set<string>();
@@ -306,15 +330,30 @@ function planRepository(
       continue;
     }
     const owned = remote && remoteOwned(snapshot, remote, org) ? remote : undefined;
-    if (remote && !owned && selected.has(branch))
+    if (remote && !owned && (selected.has(branch) || (snapshot.origin && !snapshot.pushUrl)))
       report(`${label}: remote branch ownership could not be verified, skipped remote ref`);
     if (!local && !owned) continue;
     const pending = [local, owned].flatMap((row) => (row && !merged.has(row.sha) ? [row.sha] : []));
     for (const tip of ledgerMergedTips(snapshot, scope.receipts.get(branchKey(repo, branch)) ?? [], pending))
       merged.add(tip);
     if (selected.has(branch) && pending.some((tip) => !merged.has(tip))) {
-      const prTip = mergedPrTip(snapshot, branch);
-      if (prTip) merged.add(prTip);
+      const pr = mergedPr(snapshot, branch, Boolean(observeMerge));
+      if (pr && pending.includes(pr.head)) {
+        merged.add(pr.head);
+        if (
+          observeMerge &&
+          pr.target &&
+          runGit(snapshot.path, ["merge-base", "--is-ancestor", pr.target, snapshot.headRef]).code === 0
+        )
+          observeMerge({
+            repo,
+            branch,
+            head: pr.head,
+            base: snapshot.target,
+            target: pr.target,
+            url: pr.url,
+          });
+      }
     }
     const proven = (sha: string) => merged.has(sha);
     if (pending.some((tip) => !proven(tip)))
@@ -381,7 +420,7 @@ function safeToApply(
     !gitProof &&
     (!scope.closed.get(repo)?.has(branch) ||
       (!ledgerMergedTips(snapshot, scope.receipts.get(key) ?? [], [sha]).has(sha) &&
-        mergedPrTip(snapshot, branch) !== sha))
+        mergedPr(snapshot, branch)?.head !== sha))
   )
     return false;
   const current = readGitRefs(snapshot.path, ref)?.find((row) => row.ref === ref);
@@ -408,7 +447,10 @@ function applyOperation(root: string, snapshot: Snapshot, operation: Operation):
   let args: string[];
   if (kind === "worktree") args = ["worktree", "remove", "--", path!];
   else if (kind === "local") args = ["update-ref", "--no-deref", "-d", ref, sha];
-  else args = ["push", "origin", `--force-with-lease=${ref}:${sha}`, `:${ref}`];
+  else {
+    if (!snapshot.pushUrl || provedPushUrl(snapshot.path, snapshot.origin) !== snapshot.pushUrl) return false;
+    args = ["push", "origin", `--force-with-lease=${ref}:${sha}`, `:${ref}`];
+  }
   const log = openSync(join(root, ".workbench", "sweep-log.jsonl"), "a");
   try {
     const result = runGit(snapshot.path, args, kind === "remote" ? 60_000 : 30_000);
@@ -424,6 +466,15 @@ function applyOperation(root: string, snapshot: Snapshot, operation: Operation):
 
 /** Preview or perform exact-tip branch cleanup after validating any explicit CLOSED task scope. */
 export function sweepMergedBranches(workbenchRoot: string, opts: SweepOptions, report = console.log) {
+  return sweep(workbenchRoot, opts, report);
+}
+
+function sweep(
+  workbenchRoot: string,
+  opts: SweepOptions,
+  report: (message: string) => void,
+  observeMerge?: (proof: ObservedMerge) => void,
+) {
   const root = existsSync(workbenchRoot) ? realpathSync(workbenchRoot) : workbenchRoot;
   const scope = ledgerScope(root, opts.taskIds ?? []);
   const cfg = loadWorkbenchConfig(root);
@@ -458,7 +509,17 @@ export function sweepMergedBranches(workbenchRoot: string, opts: SweepOptions, r
       report(`${repo}: worktree or open PR status unavailable, skipped`);
       continue;
     }
-    const plan = planRepository(snapshot, repo, scope, opts, keep, cfg.git_org, report, skippedOpenTasks);
+    const plan = planRepository(
+      snapshot,
+      repo,
+      scope,
+      opts,
+      keep,
+      cfg.git_org,
+      report,
+      skippedOpenTasks,
+      observeMerge,
+    );
     for (const { kind, branch, path, sha } of plan) {
       if (kind === "local") plannedLocal.push({ repo, branch });
       if (kind === "remote") plannedRemote.push({ repo, branch });
@@ -503,11 +564,44 @@ export function sweepMergedBranches(workbenchRoot: string, opts: SweepOptions, r
   };
 }
 
-/** Suggest scoped cleanup after a successful close, keeping probe errors outside the close result. */
-export function closeSweepHint(root: string, taskId: string) {
+/** Persist tool observations for sweep alone, bound to the closed attachment's recorded head. */
+function recordSweepMerges(ledger: Ledger, taskId: string, proofs: ObservedMerge[]) {
+  if (!proofs.length) return;
+  withImmediateTx(ledger.db, () => {
+    if (ledger.getTask(taskId)?.status !== "CLOSED") return;
+    const attachments = ledger.getTaskRepos(taskId);
+    for (const { repo, branch, head, base, target, url } of proofs) {
+      if (!attachments.some((row) => row.repo === repo && row.branch === branch && row.head_sha === head))
+        continue;
+      appendEventInTx(ledger.db, {
+        task_id: taskId,
+        event_type: SWEEP_MERGE_OBSERVED,
+        actor: "tool",
+        repo,
+        branch,
+        sha: head,
+        payload: {
+          status: "pass",
+          summary: url,
+          meta: { state: "MERGED", pr_url: url, pr_head_oid: head, base_branch: base, target_oid: target },
+        },
+      });
+    }
+  });
+}
+
+/** Suggest scoped cleanup after close and retain any verified merge observations for future sweeps. */
+export function closeSweepHint(ledger: Ledger, taskId: string) {
   const command = "forge git sweep --task " + Bun.$.escape(taskId);
   try {
-    const plan = sweepMergedBranches(root, { apply: false, fetch: false, taskIds: [taskId] }, () => {});
+    const proofs: ObservedMerge[] = [];
+    const plan = sweep(
+      ledger.workbenchRoot,
+      { apply: false, fetch: false, taskIds: [taskId] },
+      () => {},
+      (proof) => proofs.push(proof),
+    );
+    recordSweepMerges(ledger, taskId, proofs);
     const branches = new Map<string, Branch>();
     for (const branch of [...plan.plannedLocal, ...plan.plannedRemote])
       branches.set(branchKey(branch.repo, branch.branch), branch);

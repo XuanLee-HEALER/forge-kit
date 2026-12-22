@@ -2,7 +2,10 @@ import { canonicalRepoPath } from "../workbench/config";
 import { isOid, withinProcessDeadline } from "../git/git";
 import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/delivery/runbook";
 import { Ledger } from "../ledger/store";
-import { checkOrdinaryRunbookScope } from "../ledger/delivery/runbook-ordinary";
+import {
+  checkActiveOrdinaryRunbookScope,
+  checkOrdinaryRunbookScope,
+} from "../ledger/delivery/runbook-ordinary";
 import {
   sha256String,
   type RunbookActions,
@@ -31,6 +34,21 @@ export function loadApprovedRunbooksForSession(
       : listActiveApprovedRunbooks(opened, sessionId);
   } catch {
     return [];
+  } finally {
+    ledger?.closeDb();
+  }
+}
+
+/** Recheck hosted evidence only after a SQL command matches a scoped grant. */
+export function checkApprovedSqlRunbook(root: string, entry: ApprovedRunbookEntry) {
+  if (!entry.actions.ordinary_scope || !entry.actions.prs.length) return true;
+  let ledger: Ledger | undefined;
+  try {
+    ledger = new Ledger(root, { readonly: true, busyTimeoutMs: 500 });
+    checkActiveOrdinaryRunbookScope(ledger, entry.record, entry.actions);
+    return true;
+  } catch {
+    return false;
   } finally {
     ledger?.closeDb();
   }
@@ -104,9 +122,7 @@ export function readTagRegistrations(
     ledger = new Ledger(root, { readonly: true, busyTimeoutMs: busyTimeout(deadline) });
     const result = new Map<string, RegisteredTag>();
     const rows = runbookId
-      ? ledger.db
-          .query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?")
-          .iterate(runbookId)
+      ? ledger.db.query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?").all(runbookId)
       : ledger.db.query<RunbookRecord, []>("SELECT * FROM runbooks").iterate();
     for (const row of rows) {
       busyTimeout(deadline);
@@ -126,13 +142,13 @@ export function readTagRegistrations(
         if (scopeReady !== undefined) return scopeReady;
         try {
           const opened = ledger!;
-          withinProcessDeadline(deadline, () =>
-            checkOrdinaryRunbookScope(
-              opened,
-              row.task_id ? [row.task_id] : [],
-              actions as unknown as RunbookActions,
-            ),
-          );
+          withinProcessDeadline(deadline, () => {
+            const task_ids = row.task_id ? [row.task_id] : [];
+            const plan = actions as unknown as RunbookActions;
+            // The initial registration scan is local. Only the selected grant is redeemed here.
+            if (runbookId) checkActiveOrdinaryRunbookScope(opened, { ...row, task_ids }, plan);
+            else checkOrdinaryRunbookScope(opened, task_ids, plan);
+          });
           return (scopeReady = true);
         } catch {
           return (scopeReady = false);

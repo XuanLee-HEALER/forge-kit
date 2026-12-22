@@ -1,5 +1,5 @@
 import { readBreakGlassFromDb, breakGlassLockMessage } from "../break-glass";
-import { auditTask } from "../../audit/archive/files";
+import { auditTask, autoAudit } from "../../audit/archive/files";
 import { pruneAuditTraces } from "../../audit/archive/prune";
 import { lifecycleSession } from "../session";
 import { redactAuditText } from "../../shared/redact";
@@ -182,16 +182,19 @@ export const queryCommands = {
     },
   ) {
     if (!task_id) throw new Error("Usage: forge ledger close <task_id>");
-    const res = ledger.closeTask({
+    ledger.closeTask({
       task_id,
       summary: values.summary,
       session_id: lifecycleSession(values.sessionId),
-      archive: values.archive !== false,
+      archive: false,
       forceIncomplete: Boolean(values.forceIncomplete || values.force),
       forceReason: values.reason,
       actor: values.actor,
     });
-    printArchiveResult({ ...res, sweepable: closeSweepHint(ledger.workbenchRoot, task_id) });
+    const sweepable = closeSweepHint(ledger, task_id);
+    const task = ledger.getTask(task_id)!;
+    const archivePath = values.archive === false ? null : autoAudit(ledger, task_id);
+    printArchiveResult({ task, archivePath, sweepable });
   },
 
   archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {

@@ -245,6 +245,9 @@ forge doctor . --json
 用 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 并列预览。
 核对候选和删除范围，经确认后分别加 `--apply`。可为 sweep 重复声明已关闭任务。
 sweep 保留活跃任务占用、保护分支、未合 PR 和脏工作树。Squash 或 Rebase Merge 的分支只有在交付证据能核实当前 tip 时才可清理。
+Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支，省略 `--task` 的 `--apply` 也会保留这些登记。
+若需清理过期登记，在对应 repo 单独运行 `git worktree prune --dry-run --verbose`，核对该 repo 的所有候选并确认后，
+再单独运行 `git worktree prune --verbose`。登记清理后重新预览 sweep。
 可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或未 CLOSED 时整批在扫描前拒绝。已关闭任务缺少运行目录时没有候选。其他清理模式不接受 `--task`。
 
 省略任务选择时，`forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用

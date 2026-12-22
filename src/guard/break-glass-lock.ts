@@ -1,4 +1,3 @@
-import { forgeCallArgs } from "./forge-call";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CodexHookInput } from "../hooks/hook-io";
@@ -8,6 +7,7 @@ import { canonicalizeMaybePath } from "../shared/path";
 import type { ShellInvocation } from "../shared/shell-ast";
 import type { WorkbenchConfig } from "../workbench/config";
 import { readGitWorktrees } from "../workbench/wb-git-probe";
+import { forgeCallArgs } from "./forge-call";
 
 const ledgerReads = new Set([
   "cost",
@@ -30,15 +30,34 @@ function isDevelopmentCall(root: string, call: ShellInvocation) {
   if (call.uncertainScript) return true;
   const args = forgeCallArgs(root, call);
   if (!args) return false;
-  if (call.words.some((word) => word.hasExpansion)) return true;
+  const offset = call.words.length - args.length;
+  const hasExpansion = (start: number, end?: number) =>
+    call.words.slice(start, end).some((word) => word.hasExpansion);
+  if (hasExpansion(0, offset + 1)) return true;
   const [command, operation, subcommand] = args;
   if (command === "verify" || command === "ship") return true;
+  if (hasExpansion(offset + 1, offset + 2)) return true;
   if (command === "waiver") return !!operation && !["help", "-h", "--help", "list"].includes(operation);
-  if (command === "git" && operation === "sweep") return args.includes("--apply");
-  if (command !== "ledger" || !operation || ["help", "-h", "--help"].includes(operation)) return false;
+  if (command === "git" && operation === "sweep") return args.includes("--apply") || hasExpansion(offset + 2);
+  if (command === "guard" && operation === "break-glass" && ["status", "list", "exit"].includes(subcommand))
+    return hasExpansion(offset + 2, offset + 3);
+  if (command !== "ledger") return hasExpansion(offset + 2);
+  if (!operation || ["help", "-h", "--help"].includes(operation)) return false;
   if (ledgerReads.has(operation)) return false;
-  if (operation === "memory") return args.includes("--refresh");
-  if (operation === "prune") return args.includes("--apply");
+  if (operation === "memory") {
+    if (args.includes("--refresh")) return true;
+    const operands = call.words
+      .slice(offset + 2)
+      .filter((word) => word.hasExpansion || word.value !== "--json");
+    // With one task operand and no other positional words, expanding to --refresh leaves
+    // Commander without its required task ID. Unquoted or multi-argument expansion can supply both.
+    return (
+      operands.some((word) => word.hasExpansion) &&
+      !(operands.length === 1 && operands[0].quotedScalarExpansion)
+    );
+  }
+  if (operation === "prune") return args.includes("--apply") || hasExpansion(offset + 2);
+  if (hasExpansion(offset + 2, offset + 3)) return true;
   if (operation === "runbook") return !["list", "show", "help", "-h", "--help"].includes(subcommand);
   if (operation === "waiver") return !["list", "help", "-h", "--help"].includes(subcommand);
   if (operation === "release" || operation === "fast-track")

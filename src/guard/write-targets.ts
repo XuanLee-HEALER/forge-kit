@@ -248,6 +248,35 @@ function tarExtraction(args: string[]) {
   return { extract, directory, stdoutOnly: known && stdout && !toCommand, known };
 }
 
+/** Separate chmod's mode or read-only reference from the files whose permissions it changes. */
+function chmodTargets(args: string[], dynamic: ReadonlySet<string>, fallback: string[]): string[] {
+  // Expansions can change both option parsing and the number of file operands.
+  if (args.some((arg) => dynamic.has(arg))) throw new TargetResolutionError("写入目标存在动态展开");
+  const symbolicMode = /^(?:[ugoa]*[+=-][rwxXstugo]*)+(?:,(?:[ugoa]*[+=-][rwxXstugo]*)+)*$/;
+  let reference = false;
+  let optionsEnded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!optionsEnded) {
+      if (arg === "--") {
+        optionsEnded = true;
+        continue;
+      }
+      if (arg === "--reference" || arg.startsWith("--reference=")) {
+        reference = true;
+        if (arg === "--reference") i++;
+        continue;
+      }
+      if (/^-[RfhHLvPc]+$/.test(arg) || /^(?:--recursive|--quiet|--silent|--verbose|--changes)$/.test(arg))
+        continue;
+    }
+    const targets = args.slice(reference ? i : i + 1);
+    if (!optionsEnded && targets.some((target) => target !== "-" && target.startsWith("-"))) return fallback;
+    return reference || /^[0-7]+$/.test(arg) || symbolicMode.test(arg) ? targets : fallback;
+  }
+  return fallback;
+}
+
 /** Extract write paths and optionally identify operands whose descendants can be affected. */
 export function writeTargets(
   input: CodexHookInput,
@@ -280,7 +309,10 @@ export function writeTargets(
     const bin = git ? (["mv", "rm"].includes(git.subcmd) ? git.subcmd : "git") : prefix.bin;
     const flags = [...prefix.dirs, ...(git?.gitDirFlags ?? [])];
     const args = git?.subArgs ?? prefix.args;
-    const endOptions = ["rm", "mv", "cp", "rsync"].includes(bin ?? "") ? args.indexOf("--") : -1;
+    const endOptions =
+      (emergencyActive && bin === "chmod") || ["rm", "mv", "cp", "rsync"].includes(bin ?? "")
+        ? args.indexOf("--")
+        : -1;
     if (bin === "rm" && args.some((arg) => dynamic.has(arg)))
       throw new TargetResolutionError("写入目标存在动态展开");
     const operands = args.filter((a, i) => a && (!a.startsWith("-") || (endOptions >= 0 && i > endOptions)));
@@ -294,7 +326,8 @@ export function writeTargets(
       ? ["mv", "rm"].includes(git.subcmd)
       : ["chmod", "chown", "tee", "rm", "rmdir", "mv", "touch", "truncate"].includes(bin ?? "") ||
         deletesFoundPaths;
-    if (writesOperands) paths.push(...operands);
+    if (writesOperands)
+      paths.push(...(emergencyActive && bin === "chmod" ? chmodTargets(args, dynamic, operands) : operands));
     const edit = bin === "sed" || bin === "gsed" || bin === "perl" ? inPlaceEdit(bin, args) : null;
     if (edit?.files.length && dynamic.has(edit.parameter))
       throw new TargetResolutionError("写入目标存在动态展开");

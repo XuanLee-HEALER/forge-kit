@@ -15,6 +15,9 @@ function displayRecord(record: BreakGlassRecord & { expired: boolean }): string 
     .join(" · ");
 }
 
+const jsonContractHelp =
+  "See “应急 JSON 输出” in docs/src/02-engine/guard-and-hooks.md for the JSON contract.";
+
 /** Register the four emergency commands without opening the ledger or reading stdin during help. */
 export function registerBreakGlassCommands(guard: Command): void {
   const emergency = guard.command("break-glass").description("Prepare, inspect, or close an emergency mode");
@@ -34,7 +37,8 @@ export function registerBreakGlassCommands(guard: Command): void {
   emergency
     .command("status")
     .description("Show the current prepared or active emergency record")
-    .option("--json", "Print a JSON object")
+    .option("--json", "Print {current: record | null}")
+    .addHelpText("after", `\n${jsonContractHelp}`)
     .action(async ({ json }: { json?: boolean }) => {
       const root = await currentWorkbench();
       const { readBreakGlass, breakGlassExpired, breakGlassLockMessage } = await import(
@@ -52,7 +56,8 @@ export function registerBreakGlassCommands(guard: Command): void {
   emergency
     .command("list")
     .description("List emergency records and redacted command receipts")
-    .option("--json", "Print a JSON object")
+    .option("--json", "Print {records: [...]} with command receipts")
+    .addHelpText("after", `\n${jsonContractHelp}`)
     .action(async ({ json }: { json?: boolean }) => {
       const root = await currentWorkbench();
       const { listBreakGlass, breakGlassExpired } = await import("../ledger/break-glass");

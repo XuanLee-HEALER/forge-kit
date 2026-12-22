@@ -147,7 +147,7 @@ PR 的必需 CI 属于合并条件，部署观察属于目标结果，两处都�
 内容摘要和时效。已有任务关联的适用动作会经过 readiness 与必需 CI 检查。
 
 分波用 `forge ledger runbook create --task <id> --repo <repo> --repo <repo> --title <text> <actions>`。
-每张单对应一个 OPEN 任务，重复声明取所选挂载仓的并集。PR、固定 Tag 和 after-merge Tag 都须属于本波。
+显式声明分波仓库的单对应一个 OPEN 任务，重复声明取所选挂载仓的并集。PR、固定 Tag 和 after-merge Tag 都须属于本波。
 共享 SQL 和 Kubernetes 命令沿用声明范围，所有声明仓都须就绪。省略 `--repo` 时，共享操作检查全部挂载仓。
 审批绑定本波仓库范围、checkout 分支、HEAD 和登记动作。每波独立批准并完成，保留各波回执。
 全部波次完成并满足原关账门禁后 close。handoff 仍按整项任务移交。

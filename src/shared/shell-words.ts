@@ -42,6 +42,7 @@ export interface ShellWord extends ShellToken {
   end: number;
   pathnameExpansion?: true;
   staticHomePath?: true;
+  quotedScalarExpansion?: true;
 }
 
 /** Locate a legal bracket expression in a pattern whose quoted metacharacters are masked. */
@@ -119,6 +120,16 @@ export function shellWord(
     })
     .join("");
   const glob = couldGlob && hasPathnameExpansion(pattern);
+  // A sole double-quoted named variable expands to one argument, including when empty.
+  const quotedScalarExpansion =
+    context === "word" &&
+    dynamic &&
+    node.parts.length === 1 &&
+    first.type === "DblQuoted" &&
+    !first.dollar &&
+    first.parts.length === 1 &&
+    first.parts[0].type === "ParamExp" &&
+    /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/.test(value);
   // The home directory still needs shell expansion for path-sensitive callers.
   return {
     ...span,
@@ -126,6 +137,7 @@ export function shellWord(
     ...(dynamic || home || glob ? { hasExpansion: true } : {}),
     ...(!dynamic && !home && glob ? { pathnameExpansion: true } : {}),
     ...(home && !dynamic && !glob ? { staticHomePath: true } : {}),
+    ...(quotedScalarExpansion ? { quotedScalarExpansion: true } : {}),
   };
 }
 

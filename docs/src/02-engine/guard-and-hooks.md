@@ -146,10 +146,71 @@ ACTIVE 时，全局暂停常规研发写入、验证和委派。注册 repo 与�
 过期后全局锁仍然持续，直到 `forge guard break-glass exit <bg-id> --summary <结果>` 结账。
 `status` 展示当前状态，`list` 查询历史与脱敏命令轨迹。应急过程遵循单轨执行纪律。
 
+### 应急 JSON 输出
+
+`forge guard break-glass status --json` 返回 `{"current":null}`，或在 `current` 中返回一条 `PREPARED` 或 `ACTIVE` 的记录。例如，待激活的单返回以下结果。
+
+```json
+{
+  "current": {
+    "break_glass_id": "bg-0115-abcd",
+    "reason": "核对服务状态",
+    "status": "PREPARED",
+    "session_id": null,
+    "ttl_minutes": 15,
+    "prepared_at": "2026-01-15T08:00:00.000Z",
+    "activated_at": null,
+    "expires_at": null,
+    "exited_at": null,
+    "exit_summary": null,
+    "expired": false
+  }
+}
+```
+
+`forge guard break-glass list --json` 返回 `{"records":[]}`，或在 `records` 中按开单从新到旧返回记录。每条记录还包含 `commands` 数组，无轨迹时为空。以下是一张到期待结账的单。
+
+```json
+{
+  "records": [{
+    "break_glass_id": "bg-0115-abcd",
+    "reason": "核对服务状态",
+    "status": "ACTIVE",
+    "session_id": "example-session",
+    "ttl_minutes": 15,
+    "prepared_at": "2026-01-15T08:00:00.000Z",
+    "activated_at": "2026-01-15T08:01:00.000Z",
+    "expires_at": "2026-01-15T08:16:00.000Z",
+    "exited_at": null,
+    "exit_summary": null,
+    "commands": [{
+      "id": 1,
+      "break_glass_id": "bg-0115-abcd",
+      "session_id": "example-session",
+      "tool_use_id": "example-tool-use",
+      "command": "kubectl rollout status deployment/app --timeout=30s",
+      "cwd": "/tmp/example",
+      "ts": "2026-01-15T08:02:00.000Z",
+      "returned_at": "2026-01-15T08:02:30.000Z",
+      "exit_code": null
+    }],
+    "expired": true
+  }]
+}
+```
+
+- `status` 的值为 `PREPARED`、`ACTIVE`、`CLOSED` 或 `REVOKED`。时间使用 UTC ISO 8601 字符串。`prepared_at` 始终有值。激活后才填写 `session_id`、`activated_at` 和 `expires_at`，结账后才填写 `exited_at` 和 `exit_summary`，其余阶段对应字段为 `null`。
+- 对 `ACTIVE` 单，当前时间达到或超过 `expires_at` 时，`expired` 为 `true`。此时应急豁免失效，全局锁持续到结账。其他状态下为 `false`。
+- `commands` 按提交顺序返回，`command` 和 `cwd` 已脱敏。`ts` 是轨迹登记时间。`tool_use_id` 缺失时为 `null`，`returned_at` 在结果尚未登记时为 `null`，`exit_code: null` 表示退出码未知。
+
+命令失败时，按错误提示修正参数后重试。若提示已有未结单，先查询 `status`，再由主会话撤销 `PREPARED` 单或用 `exit` 结账 `ACTIVE` 单。
+
 ## PostToolUse 快路径的实际成本
 
 这里的快路径发生在启动 Hook 进程、读取调用 JSON、定位工作台和加载配置之后。
-账本禁用、工具无 Shell 命令、没有登记 repo 或分类无候选时，PostToolUse 返回而无需打开 SQLite。
+工具无 Shell 命令时，PostToolUse 会直接返回。Shell 事件具有有效的主会话身份且账本数据库文件存在时，
+Hook 先打开 SQLite 查询应急绑定，命中时处理应急轨迹后返回。即使禁用研发账本，也会检查应急绑定。
+研发采证在账本启用且有登记 repo 时才进行分类，分类无候选时跳过研发采证的数据库操作。
 对有退出码的 Shell 工具，分类仍可能解析 AST。它也可能在拿到工具结果后提取输出文本，
 所以节约的是后续数据库和核验成本，进程启动、配置读取与分类仍有开销。
 
