@@ -225,7 +225,7 @@ flowchart TD
   先展开会话事件关联的活跃任务，再补充当前目录所在的最具体 checkout 对应的活跃任务。
   其余 OPEN 或 HANDED_OFF 任务各用一行显示任务号、状态、标题和挂载分支。
   摘要最多八项、4096 字节，有待发布移交时可一并提示。超出预算可用 `forge ledger memory <task-id> --json` 查阅。
-- **压缩恢复**在 `source=compact` 的 `SessionStart` 按应急态、核心规则、聚焦任务记忆和本地规则的顺序补入上下文，总量最多 4,500 字节。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
+- **压缩恢复**在 `source=compact` 的 `SessionStart` 通过 `hookSpecificOutput.additionalContext` 依次补入应急态、核心规则、聚焦任务记忆和本地规则，总量最多 4,500 字节。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
 
 **代码路标。** `src/ledger/memory/memory.ts` 与 `src/ledger/memory/memory-evidence.ts` 生成投影，
 `src/ledger/memory/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，
