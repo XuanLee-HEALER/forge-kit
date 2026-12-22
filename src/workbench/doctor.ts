@@ -12,6 +12,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { loadApplyMap } from "../apply/cards";
+import { compactBudgetWarning } from "../hooks/compact-rules";
 import {
   findWorkbenchRoot,
   isProductionDb,
@@ -297,6 +298,9 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       });
     }
   }
+
+  const compactWarning = compactBudgetWarning(root);
+  if (compactWarning) issues.push({ level: "warn", check: "compact-budget", message: compactWarning });
 
   const models = loadModelsConfig(root);
   const expectedAgentModel: Record<string, { model: string; effort: string }> = {
