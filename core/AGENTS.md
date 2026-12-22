@@ -8,6 +8,15 @@
 
 Git 命令用 `git -C <仓>` 或在指定工作树内执行。沿用指定分支，保留已有改动。共享工作树禁止 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。提交前核对 status、逐文件暂存、带 pathspec 提交。核对已合分支和工作树的实际归属后再清理。
 
+## 高危操作与应急
+
+优先用 `forge rt` 限制工具输出。绝不打印 Secret 明文，命令与日志只保留必要的脱敏结果。常态禁止裸写生产数据库、直接读取或修改 Secret、访问 Kubernetes 原始 API 和 Kubernetes 端口转发，也禁止绕过账本保护、强推保护分支或生产标签。常规生产交付使用已批准的流程。
+
+1. 用 `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 准备独立应急单，默认 15 分钟。
+2. 由操作者在主会话单独发送一行 `进入应急模式 <bg-id>`。待激活的单可在主会话用 `撤销应急模式 <bg-id>` 撤销。
+3. 用 `forge guard break-glass status` 核对单号与时效。获权主会话单轨处置，禁止委派，常规研发全局锁定。到期即失去豁免，锁持续到结账。
+4. 核对实际结果，用 `forge guard break-glass exit <bg-id> --summary <结果>` 结账。
+
 ## 正式开发
 
 一项正式需求或缺陷绑定一个任务账本和工作 thread；用 `forge ledger status` 核对既有任务，跨仓使用 attach。临时查数、日志与沟通直接处理。冻结规格存入 `.workbench/specs/<task-id>/`，附件、临时脚本、日志、补丁和夹具存入 `.workbench/runs/<task-id>/`。实例配置的调整作为单独明确的实例更新，测试使用独立实例夹具。
@@ -34,7 +43,7 @@ review 根据固定变更范围给出独立报告。派发原生只读角色前�
 
 建议在任务 checkout 内单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 
-关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。 禁止临时移出 `.workbench/runs/` 绕过重型运行产物清理。通过 `extensions.runs_cleanup.protect_globs` 声明保留项。
+关账后并列执行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支、工作树、保留项与删除范围，经确认后分别加 `--apply`。禁止临时移出 `.workbench/runs/` 绕过重型运行产物清理。通过 `extensions.runs_cleanup.protect_globs` 声明保留项。
 
 ## 委派
 

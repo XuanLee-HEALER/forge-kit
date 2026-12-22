@@ -1,7 +1,8 @@
 import { canonicalRepoPath } from "../workbench/config";
-import { isOid } from "../git/git";
+import { isOid, withinProcessDeadline } from "../git/git";
 import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/delivery/runbook";
 import { Ledger } from "../ledger/store";
+import { checkOrdinaryRunbookScope } from "../ledger/delivery/runbook-ordinary";
 import {
   sha256String,
   type RunbookActions,
@@ -24,7 +25,10 @@ export function loadApprovedRunbooksForSession(
       workbenchRoot,
       tagPush ? { readonly: true, busyTimeoutMs: busyTimeout(deadline) } : undefined,
     );
-    return listActiveApprovedRunbooks(ledger, sessionId, tagPush);
+    const opened = ledger;
+    return tagPush
+      ? withinProcessDeadline(deadline, () => listActiveApprovedRunbooks(opened, sessionId, tagPush))
+      : listActiveApprovedRunbooks(opened, sessionId);
   } catch {
     return [];
   } finally {
@@ -115,6 +119,25 @@ export function readTagRegistrations(
         throw new Error("Invalid runbook integrity");
       const actions: unknown = JSON.parse(row.actions_json);
       if (!record(actions)) throw new Error("Invalid runbook actions");
+      // One deferred wave may register multiple tags. Recheck its binding at most once.
+      let scopeReady: boolean | undefined;
+      const waveReady = () => {
+        if (!Object.hasOwn(actions, "ordinary_scope")) return true;
+        if (scopeReady !== undefined) return scopeReady;
+        try {
+          const opened = ledger!;
+          withinProcessDeadline(deadline, () =>
+            checkOrdinaryRunbookScope(
+              opened,
+              row.task_id ? [row.task_id] : [],
+              actions as unknown as RunbookActions,
+            ),
+          );
+          return (scopeReady = true);
+        } catch {
+          return (scopeReady = false);
+        }
+      };
       for (const key of ["tags", "after_merge_tags"] as const) {
         if (!Object.hasOwn(actions, key)) continue;
         const list = actions[key];
@@ -143,7 +166,8 @@ export function readTagRegistrations(
             !row.completed_at &&
             session?.trim() &&
             row.approved_session_id === session.trim() &&
-            Date.parse(row.expires_at ?? "") > Date.now()
+            Date.parse(row.expires_at ?? "") > Date.now() &&
+            waveReady()
           )
             registration.approved.push({
               id: row.runbook_id,

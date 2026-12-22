@@ -270,13 +270,14 @@ Commands:
   runbook   <create|show|list|complete|revoke> [options]`;
 
 export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>
-  create --title <text> [--id rb-xxxx] [--task <id> ...] <actions>
+  create --title <text> [--id rb-xxxx] [--task <id> ...] [--repo <repo> ...] <actions>
     Child tasks cannot authorize main-branch or production changes. Check the actual
     target branch and configured endpoint before registering a plan.
     Ordinary runbook actions may repeat. Register at least one of:
       --pr <repo>:<number>  --tag <repo>:<tag>:<40-character SHA>
       --tag <repo>:<tag>:after-merge  --sql <host>:<path>  --kubectl "<command>"
     Repeat --task for a single approval covering multiple tasks and PRs. Each linked task must be OPEN.
+    Repeat --repo with one OPEN task to select a wave. All selected repos must be ready.
     Each linked PR must target main and match its verified attached branch and HEAD with required CI satisfied.
     Production tags require endpoint prod for their associated tasks.
     An after-merge tag requires a linked open PR in the same repo. The runbook locks origin/main and each PR's change range.

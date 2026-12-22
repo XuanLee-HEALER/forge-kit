@@ -239,9 +239,12 @@ forge doctor . --json
 | 关账后警告从哪里来 | `src/ledger/delivery/archive.ts`、`src/audit/archive/files.ts` |
 | 健康探测为何与总览不同 | `src/ui/service.ts`、`src/ui/projections/task-projections.ts` |
 
-## 清理已关闭任务的临时目录
+## 清理已关闭任务的分支、工作树与运行目录
 
-关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。
+关账回执中的 `sweepable` 列出识别出的分支候选与建议命令。
+用 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 并列预览。
+核对候选和删除范围，经确认后分别加 `--apply`。可为 sweep 重复声明已关闭任务。
+sweep 保留活跃任务占用、保护分支、未合 PR 和脏工作树。Squash 或 Rebase Merge 的分支只有在交付证据能核实当前 tip 时才可清理。
 可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或未 CLOSED 时整批在扫描前拒绝。已关闭任务缺少运行目录时没有候选。其他清理模式不接受 `--task`。
 
 省略任务选择时，`forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用

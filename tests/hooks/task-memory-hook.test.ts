@@ -33,8 +33,8 @@ function invokeHook(s: Sandbox, input: Record<string, unknown> | string, cwd = s
   return out;
 }
 
-function start(s: Sandbox) {
-  const out = invokeHook(s, { hook_event_name: "SessionStart", source: "startup" });
+function start(s: Sandbox, session_id?: string) {
+  const out = invokeHook(s, { hook_event_name: "SessionStart", source: "startup", session_id });
   if (!out.trim()) return "";
   const parsed = JSON.parse(out);
   expect(parsed).toEqual({
@@ -43,8 +43,8 @@ function start(s: Sandbox) {
   return parsed.hookSpecificOutput.additionalContext as string;
 }
 
-function compact(s: Sandbox) {
-  const parsed = JSON.parse(invokeHook(s, { hook_event_name: "PostCompact", trigger: "auto" }));
+function compact(s: Sandbox, session_id?: string) {
+  const parsed = JSON.parse(invokeHook(s, { hook_event_name: "PostCompact", trigger: "auto", session_id }));
   expect(parsed).toEqual({ systemMessage: expect.any(String) });
   return parsed.systemMessage as string;
 }
@@ -54,7 +54,7 @@ function compactParts(message: string) {
 }
 
 test(
-  "H01 real SessionStart and PostCompact share grouped live memory and retain their signal fields",
+  "H01 real SessionStart and PostCompact share focused live memory and retain their signal fields",
   () =>
     withParentFixture((f) => {
       const m = memoryFixture(f);
@@ -131,15 +131,28 @@ test(
       const forged = "FORGED-MEMORY-CACHE";
       f.s.privateFile(m.memoryPath(parent), forged);
       f.s.privateFile(m.memoryPath(handed), forged);
-      const startSection = start(f.s);
-      const compactMessage = compact(f.s);
+      const unbound = start(f.s);
+      expect(unbound.split("\n")).toContain(
+        "- handed-aside (HANDED_OFF): handed-aside [other:feature/handoff]",
+      );
+      for (const marker of [
+        "Run the contract",
+        "Current FAT approval",
+        "Handoff FAT receipt",
+        "## Specification",
+        "quality",
+      ]) {
+        expect(unbound).not.toContain(marker);
+      }
+      const startSection = start(f.s, parentSession);
+      const compactMessage = compact(f.s, parentSession);
       const [core, localSection, memory, ...extras] = compactParts(compactMessage);
       expect(extras).toEqual([]);
       expect(core).toStartWith(coreHeader + "\n");
       expect(localSection).toBe(localHeader + "\n" + local);
       expect(memory).toBe(startSection);
       expect(memory).toStartWith(ledgerHeader + "\n");
-      expect(memory.indexOf(parent)).toBeLessThan(memory.indexOf(child));
+      expect(memory.indexOf("# Task " + parent)).toBeLessThan(memory.indexOf("- " + child));
       for (const marker of [
         "Active review",
         child,
@@ -165,7 +178,7 @@ test(
 );
 
 test(
-  "H02 large grouped hook memory and local guidance stay within independent UTF-8 budgets",
+  "H02 large focused hook memory and local guidance stay within independent UTF-8 budgets",
   () =>
     withParentFixture((f) => {
       const local =
@@ -198,8 +211,8 @@ test(
           `独立说明 ${fixtureSecret} ${"字".repeat(500)}`,
         );
       }
-      const startSection = start(f.s);
-      const compactMessage = compact(f.s);
+      const startSection = start(f.s, parentSession);
+      const compactMessage = compact(f.s, parentSession);
       const [core, localSection, memory] = compactParts(compactMessage);
       expect(core).toStartWith(coreHeader + "\n");
       expect(localSection).toStartWith(localHeader + "\nLocal rule sentinel");

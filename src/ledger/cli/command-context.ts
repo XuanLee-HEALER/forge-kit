@@ -9,11 +9,24 @@ import {
 } from "../../cli/cli-options";
 import type { Ledger } from "../store";
 
-/** Open the current workbench ledger for one action and close it even if the action rejects. */
-export async function withLedger<T>(handle: (ledger: Ledger) => T | Promise<T>, readonly = false) {
+/** Open one action connection. Compatible task reads preserve the v7 schema until the next write. */
+export async function withLedger<T>(
+  handle: (ledger: Ledger) => T | Promise<T>,
+  readonly: boolean | "compatible" = false,
+) {
   const { findWorkbenchRoot } = await import("../../workbench/config");
   const { Ledger } = await import("../store");
-  const ledger = new Ledger(findWorkbenchRoot(), { readonly });
+  const root = findWorkbenchRoot();
+  if (readonly === "compatible" && (await ledgerExists())) {
+    const { supportsTaskInspection, readLedgerSchemaVersion } = await import("../schema-version");
+    const reader = new Ledger(root, { readonly: true });
+    try {
+      if (supportsTaskInspection(readLedgerSchemaVersion(reader.db))) return await handle(reader);
+    } finally {
+      reader.closeDb();
+    }
+  }
+  const ledger = new Ledger(root, { readonly: readonly === true });
   try {
     return await handle(ledger);
   } finally {

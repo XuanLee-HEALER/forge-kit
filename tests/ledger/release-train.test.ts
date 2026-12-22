@@ -65,7 +65,7 @@ test("v3 migration preserves data, FTS rowids, chains and foreign keys", () => {
       before[0].map((row) => ({ ...(row as object), parent_task_id: null })),
       ...before.slice(1),
     ]);
-    expect(migrated.db.query("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(migrated.db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     expect(migrated.db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(migrated.db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(

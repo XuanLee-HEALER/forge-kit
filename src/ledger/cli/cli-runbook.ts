@@ -7,6 +7,7 @@ export function createRunbookCli(
   values: {
     id?: string;
     task?: string[];
+    repo?: string[];
     title?: string;
     tag?: string[];
     pr?: string[];
@@ -51,6 +52,7 @@ export function createRunbookCli(
   const rec = ledger.createRunbook({
     runbook_id: values.id,
     task_ids: values.task,
+    repos: values.repo,
     after_merge_tags: deferred,
     ...(values.exact && { exact_stages: values.stage ?? [], exact_push: values.push ?? [] }),
     title: values.title,

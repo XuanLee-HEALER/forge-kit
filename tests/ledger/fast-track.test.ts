@@ -65,7 +65,7 @@ test("v4 migrates additively with release history, FTS and valid FK/hash chains"
       before[0].map((row) => ({ ...(row as object), parent_task_id: null })),
       ...before.slice(1),
     ]);
-    expect(migrated.db.query("pragma user_version").get()).toEqual({ user_version: 7 });
+    expect(migrated.db.query("pragma user_version").get()).toEqual({ user_version: 8 });
     expect(migrated.db.query("pragma foreign_key_check").all()).toEqual([]);
     expect(migrated.verify().ok).toBe(true);
     expect(

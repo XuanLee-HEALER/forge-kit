@@ -21,6 +21,7 @@ export class TargetResolutionError extends Error {
       | "写入目标存在动态展开"
       | "相对路径缺少确定的工作目录"
       | "符号链接循环或层级过深"
+      | "无法确定写入目标"
       | "无法确定 SQLite 数据库文件"
       | "无法确定内联解释器代码",
   ) {
@@ -116,9 +117,39 @@ function followEditSymlink(file: string, cwd: string | null): string {
   throw new TargetResolutionError("符号链接循环或层级过深");
 }
 
-function absolute(cwd: string | null, path: string): string {
+function normalAbsolute(cwd: string | null, path: string): string {
   if (!cwd && !isAbsolute(path)) throw new TargetResolutionError("相对路径缺少确定的工作目录");
   return canonicalizeOsPath(cwd ?? "/", path) ?? canonicalizeMaybePath(resolve(cwd ?? "/", path));
+}
+
+/** Resolve the existing prefix of a new target, following even a dangling link to its intended path. */
+function emergencyAbsolute(cwd: string | null, path: string): string {
+  if (!isAbsolute(path) && (!cwd || !isAbsolute(cwd)))
+    throw new TargetResolutionError("相对路径缺少确定的工作目录");
+  let current = isAbsolute(path) ? path : `${cwd}/${path}`;
+  const tail: string[] = [];
+  for (let links = 0; links < 40; ) {
+    try {
+      return resolve(realpathSync.native(current), ...tail.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ELOOP") throw new TargetResolutionError("符号链接循环或层级过深");
+      if (code !== "ENOENT" || current === "/") throw error;
+    }
+    try {
+      const link = readlinkSync(current);
+      current = isAbsolute(link) ? link : `${dirname(current)}/${link}`;
+      links++;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const component = basename(current);
+      if (!["ENOENT", "EINVAL"].includes(code ?? "") || component === "..")
+        throw new TargetResolutionError("无法确定写入目标");
+      tail.push(component);
+      current = dirname(current);
+    }
+  }
+  throw new TargetResolutionError("符号链接循环或层级过深");
 }
 
 /** Resolve the existing prefix before appending missing components. Never fold .. through a link. */
@@ -222,16 +253,19 @@ export function writeTargets(
   input: CodexHookInput,
   commands = inspectShell(extractShellCommand(input) ?? "", extractToolWorkdir(input)),
   directoryRemovals?: Set<string>,
+  emergencyActive = false,
 ): string[] {
   if (input.tool_name === "Read") return [];
   const workdir = extractToolWorkdir(input);
-  const targets = new Set(
-    extractTouchedFilePaths(input)
-      .filter(Boolean)
-      .map((p) => absolute(workdir, p)),
-  );
-  const shell = extractShellCommand(input);
   const explicitWorkdir = extractToolWorkdir(input, null);
+  const absolute = emergencyActive ? emergencyAbsolute : normalAbsolute;
+  const targets = new Set<string>();
+  for (const path of extractTouchedFilePaths(input, emergencyActive)) {
+    const cwd = emergencyActive ? explicitWorkdir : workdir;
+    targets.add(absolute(cwd, path));
+    if (emergencyActive) targets.add(resolve(absolute(cwd, dirname(path)), basename(path)));
+  }
+  const shell = extractShellCommand(input);
   // Check rm operands without a guessed cwd before collecting the existing policy targets.
   const strictRemovals =
     shell && (!explicitWorkdir || !isAbsolute(explicitWorkdir)) && commands.some(isRemoval)

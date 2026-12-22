@@ -3,6 +3,21 @@ import { isOid, checkoutEnvironment, runProcess } from "../../git/git";
 
 export class PrUnavailable extends Error {}
 
+/** Return the number of a canonical PR URL belonging to the expected origin. */
+export function originPrNumber(origin: NonNullable<ReturnType<typeof repoOrigin>>, url: unknown) {
+  if (typeof url !== "string") return null;
+  let canonical: string;
+  try {
+    canonical = new URL(url).href;
+  } catch {
+    return null;
+  }
+  const prefix = "https://" + origin.host + "/" + origin.owner + "/" + origin.repo + "/pull/";
+  if (!canonical.toLowerCase().startsWith(prefix)) return null;
+  const num = canonical.slice(prefix.length);
+  return /^[1-9]\d*$/.test(num) ? num : null;
+}
+
 export function inspectPr(
   dir: string,
   branch: string | undefined,
@@ -14,19 +29,7 @@ export function inspectPr(
   const origin = repoOrigin(dir);
   if (!origin) throw new Error("Expected a GitHub origin");
   const slug = origin.owner + "/" + origin.repo;
-  const urlPrefix = "https://" + origin.host + "/" + slug + "/pull/";
-  function prNumber(url: unknown) {
-    if (typeof url !== "string") return null;
-    let canonical: string;
-    try {
-      canonical = new URL(url).href;
-    } catch {
-      return null;
-    }
-    if (!canonical.toLowerCase().startsWith(urlPrefix)) return null;
-    const num = canonical.slice(urlPrefix.length);
-    return /^[1-9]\d*$/.test(num) ? num : null;
-  }
+  const prNumber = (url: unknown) => originPrNumber(origin, url);
   const number = pr && (/^[1-9]\d*$/.test(pr) ? pr : prNumber(pr));
   const selector = pr ? (number ? pr : null) : branch;
   if (!selector || selector.startsWith("-")) throw new Error("Expected a PR number or URL in origin");

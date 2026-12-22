@@ -77,10 +77,11 @@ export function registerRunbookCommands(ledger: Command) {
   );
 
   leaf(runbook, "create", "Create an ordinary or exact runbook")
-    .usage(`--title <text> [--id <rb-id>] [--task <id>]... <actions>
+    .usage(`--title <text> [--id <rb-id>] [--task <id>]... [--repo <repo>]... <actions>
        forge ledger runbook create --exact --task <id> --title <text> [--id <rb-id>] <actions>`)
     .option("--id <rb-id>")
     .option("--task <task_id>", "Repeat for each linked task", collectOption)
+    .option("--repo <repo>", "Repeat for each repository in this ordinary runbook wave", collectOption)
     .option("--title <text>")
     .option("--tag <repo:tag:sha>", "Repeat for each tag", collectOption)
     .option("--pr <repo:number>", "Repeat for each PR", collectOption)

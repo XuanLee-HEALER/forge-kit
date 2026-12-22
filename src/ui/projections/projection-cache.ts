@@ -1,3 +1,4 @@
+import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import { createSha256 } from "../../shared/hash";
 import { withSpecReadScope } from "../../ledger/spec/spec-read-scope";
 import type { ReadLedger } from "./ledger-reader";
@@ -54,7 +55,7 @@ function ledgerRevision(ledger: ReadLedger, database: string, id: string | undef
     table("SELECT * FROM task_repos WHERE task_id=? ORDER BY repo, branch", id);
     table("SELECT * FROM events WHERE task_id=? AND event_type IN (" + types + ") ORDER BY seq", id);
     if (task?.parent_task_id) add(ledger.getTask(task.parent_task_id));
-    else if (ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version === 7) {
+    else if (supportsTaskInspection(readLedgerSchemaVersion(ledger.db))) {
       const children = "SELECT task_id FROM tasks WHERE parent_task_id=?";
       table("SELECT * FROM tasks WHERE parent_task_id=? ORDER BY task_id", id);
       table(`SELECT * FROM task_repos WHERE task_id IN (${children}) ORDER BY task_id,repo,branch`, id);

@@ -1,7 +1,9 @@
+import { readBreakGlassFromDb, breakGlassLockMessage } from "../break-glass";
 import { auditTask } from "../../audit/archive/files";
 import { pruneAuditTraces } from "../../audit/archive/prune";
 import { lifecycleSession } from "../session";
 import { redactAuditText } from "../../shared/redact";
+import { closeSweepHint } from "../../workbench/wb-git-sweep";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { handedOffOwner } from "../queries";
 import type { Ledger } from "../store";
@@ -78,6 +80,8 @@ export const queryCommands = {
     values: { task?: string; repo?: string; branch?: string; json: boolean },
     summary = false,
   ) {
+    const emergency = readBreakGlassFromDb(ledger.db);
+    if (emergency?.status === "ACTIVE") console.error(breakGlassLockMessage(emergency));
     if (values.task) {
       const task = ledger.getTask(values.task);
       if (!task) throw new Error(`Task not found: ${values.task}`);
@@ -187,7 +191,7 @@ export const queryCommands = {
       forceReason: values.reason,
       actor: values.actor,
     });
-    printArchiveResult(res);
+    printArchiveResult({ ...res, sweepable: closeSweepHint(ledger.workbenchRoot, task_id) });
   },
 
   archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {

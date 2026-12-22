@@ -106,7 +106,8 @@ export function extractToolWorkdir(
   return input.cwd ?? fallback;
 }
 
-export function extractTouchedFilePaths(input: CodexHookInput): string[] {
+/** Collect structured file targets and both sides of a patch or an explicitly named move tool. */
+export function extractTouchedFilePaths(input: CodexHookInput, includeMoveTools = false): string[] {
   const ti = input.tool_input;
   if (!ti || typeof ti !== "object") return [];
   const obj = ti as Record<string, unknown>;
@@ -115,6 +116,14 @@ export function extractTouchedFilePaths(input: CodexHookInput): string[] {
   for (const key of ["file_path", "path", "target_file", "notebook_path"]) {
     if (typeof obj[key] === "string" && obj[key]) {
       paths.push(obj[key] as string);
+    }
+  }
+
+  const name = input.tool_name?.toLowerCase().split(/__|\./).at(-1);
+  if (includeMoveTools && ["move_file", "rename_file"].includes(name ?? "")) {
+    for (const key of ["source", "destination", "source_path", "destination_path", "old_path", "new_path"]) {
+      const path = obj[key];
+      if (typeof path === "string" && path) paths.push(path);
     }
   }
 
@@ -155,6 +164,18 @@ export function extractResponseExitCode(resp: unknown): number | null {
     if (m) return Number(m[1]);
   }
   return null;
+}
+
+/** Read trusted response metadata without matching exit-like text inside command output. */
+export function extractShellAuditExitCode(response: unknown): number | null {
+  const exitCode =
+    typeof response === "string"
+      ? /^(?:(?:Chunk ID|Wall time):[^\r\n]*\r?\n)*(?:Process exited with code[ \t]+|Exit(?:_|[ \t]+)code:[ \t]*)(-?\d+)[ \t]*(?:\r?\n|$)/i.exec(
+          response,
+        )?.[1]
+      : extractResponseExitCode(response);
+  const value = typeof exitCode === "string" ? Number(exitCode) : exitCode;
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 }
 
 export function extractResponseText(resp: unknown): string {

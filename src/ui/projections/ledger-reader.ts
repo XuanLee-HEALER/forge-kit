@@ -1,3 +1,4 @@
+import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -149,12 +150,13 @@ function checkLedger(root: string) {
 
 /** Probe the schema without migrating it, touching event contents, or running a chain check. */
 function checkSchema(ledger: ReadLedger): void {
-  const version = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
-  if (version?.user_version !== 6 && version?.user_version !== 7) throw ledgerIncompatible();
+  const version = readLedgerSchemaVersion(ledger.db);
+  const parentSchema = supportsTaskInspection(version);
+  if (version !== 6 && !parentSchema) throw ledgerIncompatible();
   const hasParent = ledger.db
     .query("SELECT 1 FROM pragma_table_info('tasks') WHERE name='parent_task_id'")
     .get();
-  if (Boolean(hasParent) !== (version.user_version === 7)) throw ledgerIncompatible();
+  if (Boolean(hasParent) !== parentSchema) throw ledgerIncompatible();
   const placeholders = schemaObjects.map(() => "?").join(",");
   const row = ledger.db
     .query<{ count: number }, string[]>(

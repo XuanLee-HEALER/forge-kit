@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { digest, releaseCLI } from "../helpers/historical-kit";
 import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
-import { sandbox, type Sandbox } from "../helpers/sandbox";
+import { kit as sourceKit, sandbox, type Sandbox } from "../helpers/sandbox";
 
 const release = sandbox();
 const timeout = 60_000;
@@ -328,18 +328,18 @@ test(
 );
 
 test(
-  "R01 the candidate declares v0.12.12 and the installed ship Skill gates forced close",
+  "R01 the candidate declares v0.13.0 and the installed ship Skill gates forced close",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.12.12");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.0");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.12.12" },
+        kit: { version: "0.13.0" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.12.12");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.12.12");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.0");
+      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.0");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;
@@ -359,6 +359,62 @@ test(
       expect(instruction).toHaveLength(1);
       for (const gate of gates) expect(instruction[0]).toMatch(gate);
       expect(instruction[0]).toMatch(/明确同意.*才可执行/);
+
+      const wave = body.split("\n").find((line) => line.includes("跨仓分波"));
+      for (const term of ["重复传 `--repo <repo>`", "PR、SQL、after-merge Tag 和预期重启", "每波单独批准"]) {
+        expect(wave).toContain(term);
+      }
+      const checkWaiting = (instructions: string) => {
+        expect(instructions).toMatch(/gh run watch --exit-status/);
+        expect(instructions).toMatch(/kubectl rollout status --timeout/);
+        expect(instructions).toMatch(/禁止[^。\n]*高频[^。\n]*sleep[^。\n]*write_stdin[^。\n]*短轮询/);
+      };
+      checkWaiting(body);
+      for (const role of ["executor", "scanner"]) {
+        const agent = Bun.TOML.parse(s.read(`.codex/agents/${role}.toml`));
+        checkWaiting(String(Reflect.get(agent, "developer_instructions")));
+      }
+      const checkCleanup = (instructions: string) => {
+        const cleanup = instructions.split("\n").find((line) => line.includes("forge git sweep --task"));
+        for (const term of ["forge ledger prune --heavy-runs --task", "预览", "确认后", "--apply"]) {
+          expect(cleanup).toContain(term);
+        }
+      };
+      const rules = s.read("AGENTS.md");
+      for (const term of [
+        "forge rt",
+        "绝不打印 Secret 明文",
+        "禁止裸写生产数据库",
+        "Kubernetes 原始 API",
+        "break-glass prepare",
+        "进入应急模式",
+        "break-glass status",
+        "break-glass exit",
+      ]) {
+        expect(rules).toContain(term);
+      }
+      checkCleanup(body);
+      checkCleanup(rules);
+
+      const design = (page: string) => readFileSync(join(sourceKit, "docs/src", page + ".md"), "utf8");
+      const runbook = design("02-engine/delivery-and-ship");
+      expect(runbook).toContain("--repo <repo> --repo <repo>");
+      checkWaiting(runbook);
+      const guard = design("02-engine/guard-and-hooks");
+      for (const term of [
+        "auth can-i",
+        "port-forward",
+        "break-glass prepare",
+        "break-glass exit",
+        "全局锁",
+      ]) {
+        expect(guard).toContain(term);
+      }
+      const memory = design("02-engine/parent-child-and-memory");
+      for (const term of ["SessionStart", "PostCompact", "additionalContext", "systemMessage", "checkout"]) {
+        expect(memory).toContain(term);
+      }
+      expect(design("04-operations/cli-and-troubleshooting")).toContain("forge git sweep --task");
     } finally {
       s.cleanup();
       expect(existsSync(s.root)).toBe(false);

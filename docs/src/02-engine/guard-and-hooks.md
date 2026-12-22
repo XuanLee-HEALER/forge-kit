@@ -29,8 +29,8 @@ flowchart TD
 | --- | --- | --- |
 | `PreToolUse` | `forge guard` | 读取工具输入与适用策略，命中保护时返回拒绝 |
 | `PostToolUse` | `forge ledger-hook` | 从已返回的工具结果提取提交或 PR 证据，并在归属明确时写账 |
-| `SessionStart` | `forge ledger-hook` | 账本启用时补充任务记忆摘要 |
-| `PostCompact` | `forge ledger-hook` | 补回核心工作规则及本地补充约定，账本启用时附上任务摘要 |
+| `SessionStart` | `forge ledger-hook` | 补充聚焦任务记忆，`source=compact` 时通过 `hookSpecificOutput.additionalContext` 恢复规则、应急状态和任务记忆 |
+| `PostCompact` | `forge ledger-hook` | 通过 `systemMessage` 返回同一套压缩恢复上下文 |
 | `UserPromptSubmit` | `forge ledger-hook` | 从主会话用户的整句指令识别 Runbook、快轨和豁免等人工批准，处理支持的撤销指令 |
 
 安装资产为五类事件各配置了 10 秒命令超时。Guard 的策略检查另有 7 秒预算，
@@ -129,6 +129,22 @@ Guard 的 `prod_db_hosts` 保护独立于快轨策略。关闭快轨 SQL 动作�
 能识别的只读语句按只读处理。文件迁移的批准要求命令形态、连接目标、
 文件路径与 SHA-256 等证据匹配，流水线或来源不明的输入无法充当这个证明。
 若配置要求提供生产数据库主机而清单为空，Guard 会拒绝已识别的数据库客户端调用和 HTTP 写命令。
+
+默认 Kubernetes Guard 按实际调用识别操作和资源。权限探测如
+`kubectl auth can-i get secret/app -n prod` 与常规状态检查可用。
+直接读取或修改 Secret，以及 `--raw` 和 `port-forward` 受拦截。
+复合命令中的每条独立调用仍会检查。实例可以提供自己的匹配式。
+
+## 应急授权与全局锁
+
+`forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 准备一张应急单，
+TTL 可设为 1 到 60 分钟，默认 15 分钟。只有主会话人工整行 `进入应急模式 <bg-id>`
+或 `enter break-glass <bg-id>` 可激活并开始计时。待激活的单可用 `撤销应急模式 <bg-id>` 撤销。
+
+ACTIVE 时，全局暂停常规研发写入、验证和委派。注册 repo 与工作树受写保护，实际位于运行目录
+或 `/tmp` 的临时脚本可写。账本始终受保护。只有绑定的主会话在有效期内获得普通运维约束的豁免。
+过期后全局锁仍然持续，直到 `forge guard break-glass exit <bg-id> --summary <结果>` 结账。
+`status` 展示当前状态，`list` 查询历史与脱敏命令轨迹。应急过程遵循单轨执行纪律。
 
 ## PostToolUse 快路径的实际成本
 

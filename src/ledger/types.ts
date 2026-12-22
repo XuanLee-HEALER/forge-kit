@@ -261,7 +261,14 @@ export interface ReleaseObserver {
   stage: StageAction;
 }
 
+export interface OrdinaryRunbookScope {
+  endpoint: string;
+  depth: string;
+  repos: Array<{ repo: string; branch: string; head: string; origin_hash: string | null }>;
+}
+
 export interface RunbookActions {
+  ordinary_scope?: OrdinaryRunbookScope;
   release_observers?: ReleaseObserver[];
   task_ids?: string[];
   after_merge_tags?: RunbookAfterMergeTagAction[];

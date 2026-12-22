@@ -1,3 +1,4 @@
+import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ReadLedger } from "../projections/ledger-reader";
@@ -141,7 +142,7 @@ function readChanges(ledger: ReadLedger, previous: Baseline | undefined): Baseli
           .query<Milestone, [number, number]>(`
     SELECT task_id,seq,event_type,ts,
            ${
-             db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version === 7
+             supportsTaskInspection(readLedgerSchemaVersion(db))
                ? "(SELECT parent_task_id FROM tasks WHERE tasks.task_id=events.task_id) AS parent_task_id,"
                : ""
            }

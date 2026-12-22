@@ -682,7 +682,7 @@ test("H01 / C05 Observatory reads parent costs and historical ledgers with the e
     ];
     const before = readOnlyState();
     expect(before).toMatchObject([
-      { database: { version: { user_version: 7 } } },
+      { database: { version: { user_version: 8 } } },
       { database: { version: { user_version: 6 } } },
     ]);
 

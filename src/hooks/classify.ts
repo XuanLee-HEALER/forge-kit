@@ -1,3 +1,8 @@
+import {
+  finishBreakGlassCommand,
+  handleBreakGlassPrompt,
+  renderBreakGlassContext,
+} from "../ledger/break-glass";
 import { refreshHookAudits, runHookAuditRefresh } from "./audit-refresh";
 import { verifiedPr } from "../ledger/delivery/pr";
 import { recordEvidence } from "../ledger/evidence";
@@ -11,6 +16,7 @@ import {
   emitUserPromptSubmitContext,
   extractResponseExitCode,
   extractResponseText,
+  extractShellAuditExitCode,
   extractShellCommand,
   extractToolWorkdir,
   readHookStdinStrict,
@@ -228,34 +234,58 @@ function ledgerHook(
 } {
   const evName = input.hook_event_name ?? "";
   if (evName === "UserPromptSubmit") {
-    const userPromptContext = handleUserPromptRunbookDirectives(workbenchRoot, input);
+    const userPromptContext =
+      handleBreakGlassPrompt(workbenchRoot, input) ?? handleUserPromptRunbookDirectives(workbenchRoot, input);
     return { userPromptContext, recorded: 0 };
   }
 
-  if (evName === "PostCompact") {
+  const focus = { sessionId: input.session_id, cwd: input.cwd };
+  if (evName === "PostCompact" || (evName === "SessionStart" && input.source === "compact")) {
     let ledgerEnabled = false;
     try {
       ledgerEnabled = loadWorkbenchConfig(workbenchRoot).ledger.enabled;
     } catch {
-      logHookError(workbenchRoot, "PostCompact configuration read failed");
+      logHookError(workbenchRoot, `${evName} configuration read failed`);
     }
-    return { compactMessage: formatPostCompactMessage(workbenchRoot, ledgerEnabled), recorded: 0 };
+    let emergencyContext = "";
+    try {
+      emergencyContext = renderBreakGlassContext(workbenchRoot, input);
+    } catch {
+      logHookError(workbenchRoot, `${evName} emergency state read failed`);
+    }
+    const context = formatPostCompactMessage(workbenchRoot, ledgerEnabled, { ...focus, emergencyContext });
+    return evName === "PostCompact"
+      ? { compactMessage: context, recorded: 0 }
+      : { sessionContext: context, recorded: 0 };
   }
-  const cfg = loadWorkbenchConfig(workbenchRoot);
-  if (!cfg.ledger.enabled) return { recorded: 0 };
-
-  // FAST PATH for PostToolUse: do NOT open SQLite for non-shell or non-dev commands!
+  // Non-shell tool results need neither emergency receipts nor development evidence.
   if (evName === "PostToolUse") {
     const prDeadline = Date.now() + 2500;
     const cmd = extractShellCommand(input);
     if (!cmd) return { recorded: 0 };
+    const workdir = extractToolWorkdir(input);
+    if (
+      finishBreakGlassCommand(
+        workbenchRoot,
+        input,
+        cmd,
+        workdir,
+        extractShellAuditExitCode(input.tool_response),
+      )
+    )
+      return { recorded: 0 };
+    const cfg = loadWorkbenchConfig(workbenchRoot);
+    if (!cfg.ledger.enabled) return { recorded: 0 };
     const registeredRepos = new Set(cfg.repos);
     if (registeredRepos.size === 0) return { recorded: 0 };
 
-    const exitCode = extractResponseExitCode(input.tool_response);
     const outputText = extractResponseText(input.tool_response);
-    const workdir = extractToolWorkdir(input);
-    const items = classifyPostToolEvidence(cmd, workdir, exitCode, outputText);
+    const items = classifyPostToolEvidence(
+      cmd,
+      workdir,
+      extractResponseExitCode(input.tool_response),
+      outputText,
+    );
     if (items.length === 0) return { recorded: 0 };
 
     const ledger = new Ledger(workbenchRoot, {
@@ -383,8 +413,8 @@ function ledgerHook(
     }
   }
 
-  if (evName === "SessionStart") {
-    const summary = readHookMemory(workbenchRoot);
+  if (evName === "SessionStart" && loadWorkbenchConfig(workbenchRoot).ledger.enabled) {
+    const summary = readHookMemory(workbenchRoot, focus);
     return { sessionContext: summary || undefined, recorded: 0 };
   }
 

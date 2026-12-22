@@ -1,17 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { withImmediateTx } from "./transactions";
+import { readLedgerSchemaVersion, SCHEMA_VERSION } from "./schema-version";
 export { verify } from "./chain-check";
 
-const SCHEMA_VERSION = 7;
-
 export function ensureInitialized(db: Database): void {
-  const versionRow = db.query("PRAGMA user_version;").get() as {
-    user_version?: number;
-  } | null;
-  if (versionRow?.user_version === SCHEMA_VERSION) {
-    return;
-  }
-  db.exec("PRAGMA journal_mode = WAL;");
+  const version = readLedgerSchemaVersion(db);
+  if (version === SCHEMA_VERSION) return;
+  // v7 already selected its journal mode. Reconfiguring it can race with another
+  // initializer's immediate transaction before SQLite can wait for that writer.
+  if (version !== 7) db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA synchronous = NORMAL;");
   db.exec("PRAGMA foreign_keys = OFF");
   try {
@@ -30,8 +27,11 @@ export function ensureInitialized(db: Database): void {
                  DROP TABLE tasks; ALTER TABLE tasks_v4 RENAME TO tasks`);
       } else if (user_version < 4) createTasks(db, "tasks");
       initSchema(db);
-      db.exec("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
-      db.exec("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
+      if (user_version < 7) {
+        db.exec("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
+        db.exec("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
+      }
+      initBreakGlassSchema(db);
       if (db.query("PRAGMA foreign_key_check").get())
         throw new Error("Ledger migration failed foreign_key_check");
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -196,4 +196,40 @@ function initSchema(db: Database): void {
         VALUES ('delete', old.id, old.task_id, old.event_type, old.payload_json);
       END;
     `);
+}
+
+/** Keep the global mode and its audit independent of task lifecycle and event history. */
+function initBreakGlassSchema(db: Database): void {
+  db.exec(`
+    CREATE TABLE break_glass (
+      break_glass_id TEXT PRIMARY KEY,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('PREPARED','ACTIVE','CLOSED','REVOKED')),
+      session_id TEXT,
+      ttl_minutes INTEGER NOT NULL CHECK(ttl_minutes BETWEEN 1 AND 60),
+      prepared_at TEXT NOT NULL,
+      activated_at TEXT,
+      expires_at TEXT,
+      exited_at TEXT,
+      exit_summary TEXT
+    );
+    CREATE UNIQUE INDEX idx_break_glass_unsettled ON break_glass((1))
+      WHERE status IN ('PREPARED','ACTIVE');
+    CREATE TABLE break_glass_commands (
+      id INTEGER PRIMARY KEY,
+      break_glass_id TEXT NOT NULL REFERENCES break_glass(break_glass_id),
+      session_id TEXT NOT NULL,
+      tool_use_id TEXT,
+      command TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      ts TEXT NOT NULL,
+      returned_at TEXT,
+      exit_code INTEGER
+    );
+    CREATE INDEX idx_break_glass_commands_order ON break_glass_commands(break_glass_id,id);
+    CREATE INDEX idx_break_glass_commands_pending ON break_glass_commands(session_id,id)
+      WHERE returned_at IS NULL;
+    CREATE UNIQUE INDEX idx_break_glass_commands_event ON break_glass_commands(session_id,tool_use_id)
+      WHERE tool_use_id IS NOT NULL;
+  `);
 }

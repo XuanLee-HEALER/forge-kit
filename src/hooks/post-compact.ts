@@ -63,14 +63,21 @@ function readLocalRules(workbenchRoot: string): string {
   }
 }
 
-export function formatPostCompactMessage(workbenchRoot: string, ledgerEnabled: boolean): string {
+/** Restore workbench rules even when ledger memory is unavailable or disabled. */
+export function formatPostCompactMessage(
+  workbenchRoot: string,
+  ledgerEnabled: boolean,
+  options: { sessionId?: string; cwd?: string; emergencyContext?: string } = {},
+): string {
   const sections = [CORE_RULES];
   const localRules = readLocalRules(workbenchRoot);
   if (localRules) sections.push(localRules);
 
+  if (options.emergencyContext) sections.push(options.emergencyContext);
+
   if (ledgerEnabled) {
     try {
-      const summary = readHookMemory(workbenchRoot);
+      const summary = readHookMemory(workbenchRoot, options);
       if (summary) sections.push(summary);
     } catch {
       logHookError(workbenchRoot, "PostCompact memory projection failed");

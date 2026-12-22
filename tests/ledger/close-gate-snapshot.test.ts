@@ -561,7 +561,9 @@ test(
           return {
             version: db.query("PRAGMA user_version").get(),
             definitions: db
-              .query("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name")
+              .query<{ name: string; type: string; tbl_name: string; sql: string | null }, []>(
+                "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name",
+              )
               .all(),
           };
         } finally {
@@ -595,11 +597,29 @@ test(
       } = after.task;
       expect(pending.task).toMatchObject(frozen);
       const persisted = snapshot(f.s.work);
-      expect(persisted.schema).toEqual(before.schema);
+      const originalTables = new Set(before.schema.map(({ name }) => name));
+      expect(persisted.schema.filter(({ name }) => originalTables.has(name))).toEqual(before.schema);
       for (const [index, { name }] of before.schema.entries()) {
-        if (name !== "tasks" && name !== "events") expect(persisted.rows[index]).toEqual(before.rows[index]);
+        const migratedIndex = persisted.schema.findIndex((entry) => entry.name === name);
+        if (name !== "tasks" && name !== "events") {
+          expect(persisted.rows[migratedIndex]).toEqual(before.rows[index]);
+        }
       }
-      expect(readSchema()).toEqual(schema);
+      const migrated = readSchema();
+      expect(migrated.version).toEqual({ user_version: 8 });
+      const oldNames = new Set(schema.definitions.map((definition) => (definition as { name: string }).name));
+      const definitions = migrated.definitions as { name: string; type: string; tbl_name: string }[];
+      expect(definitions.filter(({ name }) => oldNames.has(name))).toEqual(schema.definitions);
+      expect(
+        definitions
+          .filter(({ name, type }) => !oldNames.has(name) && type === "table")
+          .map(({ name }) => name),
+      ).toEqual(["break_glass", "break_glass_commands"]);
+      expect(
+        definitions
+          .filter(({ name }) => !oldNames.has(name))
+          .every(({ tbl_name }) => tbl_name === "break_glass" || tbl_name === "break_glass_commands"),
+      ).toBe(true);
       expect(readFileSync(oldArchive)).toEqual(legacyBytes);
       expect(f.ledger(parentSession, "verify", "--json")).toMatchObject({ ok: true });
     }),

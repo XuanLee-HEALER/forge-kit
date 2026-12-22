@@ -173,7 +173,7 @@ flowchart TD
     Commit --> Cache["刷新任务及关联缓存"]
     Commit --> Snapshot["从账本读取有界简报"]
     Start["SessionStart 请求当前简报"] --> Snapshot
-    Compact["PostCompact 恢复上下文"] --> Snapshot
+    Compact["压缩后 SessionStart 或 PostCompact"] --> Snapshot
     Compact --> Rules["补入核心及可读的本地约定"]
     Snapshot --> Thread["接手 thread 核对任务现状"]
     Rules --> Thread
@@ -182,11 +182,13 @@ flowchart TD
 - **PostToolUse** 根据 Shell 命令、工作目录和返回结果筛选证据。无法识别命令或缺少可归属结果时可以提前返回。
   成功登记后由账本事务的提交后发布刷新缓存。单看命令历史无法确定证据已入账。
 - **SessionStart** 在账本启用且数据库存在时，从只读快照构建活跃任务简报。
-  按父子关系分组，最多选取八项，整体预算为 4096 字节。
-  有待发布移交时可一并提示。任务太多或空间不足时，按摘要中的命令查询。
-- **PostCompact** 补入固定规约和可安全读取的本地约定，账本启用时再附上同样的实时简报。
-  即使账本投影失败，核心规则仍可恢复。接续会话据此回到冻结规格和当前任务，
-  需要更全的信息时重跑 `memory --json`，证据是否满足交付则再查 readiness。
+  先展开会话事件关联的活跃任务，再补充当前目录所在的最具体 checkout 对应的活跃任务。
+  其余 OPEN 或 HANDED_OFF 任务各用一行显示任务号、状态、标题和挂载分支。
+  摘要最多八项、4096 字节，有待发布移交时可一并提示。超出预算可用 `forge ledger memory <task-id> --json` 查阅。
+- **压缩恢复**通过 `SessionStart` 的 `additionalContext` 或 `PostCompact` 的 `systemMessage`
+  输出核心规则、脱敏的本地约定与同一套任务简报。本地约定最多 16384 字节，
+  超出时按 UTF-8 边界截断并提示重读。核心规则在没有任务与本地规则时仍会恢复。
+  ACTIVE 应急提示单独展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。
 
 **代码路标。** `src/ledger/memory/memory.ts` 与 `src/ledger/memory/memory-evidence.ts` 生成投影，
 `src/ledger/memory/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，

@@ -415,7 +415,7 @@ export function registerQueryCommands(ledger: Command) {
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.list(db, Boolean(options.json));
-      }),
+      }, "compatible"),
     );
   taskLeaf(ledger, "show", "Show one task including its direct children and evidence")
     .option("--json", "Output the status JSON object")
@@ -428,7 +428,7 @@ export function registerQueryCommands(ledger: Command) {
         if (!task) throw new Error("Expected task ID");
         const { queryCommands } = await import("./cli-queries");
         queryCommands.status(db, { ...options, task }, !options.json);
-      }),
+      }, "compatible"),
     );
   leaf(ledger, "status", "Show task status")
     .addHelpText(
@@ -444,7 +444,7 @@ export function registerQueryCommands(ledger: Command) {
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.status(db, options);
-      }),
+      }, "compatible"),
     );
 
   leaf(ledger, "query", "Search task ledgers")
@@ -461,7 +461,7 @@ export function registerQueryCommands(ledger: Command) {
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.query(db, options);
-      }),
+      }, "compatible"),
     );
 
   leaf(ledger, "verify", "Verify the event chain")
@@ -472,7 +472,7 @@ export function registerQueryCommands(ledger: Command) {
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.verify(db, options);
-      }),
+      }, "compatible"),
     );
 
   taskLeaf(ledger, "close", "Close and archive a task")

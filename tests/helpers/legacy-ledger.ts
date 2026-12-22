@@ -12,12 +12,17 @@ export function withLegacyLedger<T>(fixtureRoot: string, write: () => T): T {
   try {
     db.transaction(() => {
       if (
-        db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version !== 7 ||
-        db.query("SELECT 1 FROM tasks WHERE parent_task_id IS NOT NULL LIMIT 1").get()
+        db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version !== 8 ||
+        db.query("SELECT 1 FROM tasks WHERE parent_task_id IS NOT NULL LIMIT 1").get() ||
+        db.query("SELECT 1 FROM break_glass LIMIT 1").get()
       )
-        throw new Error("Expected single-level v7 fixture");
+        throw new Error("Expected a single-level v8 fixture without emergency records");
       db.exec(
-        "DROP INDEX idx_tasks_parent; ALTER TABLE tasks DROP COLUMN parent_task_id; PRAGMA user_version=6",
+        `DROP TABLE break_glass_commands;
+         DROP TABLE break_glass;
+         DROP INDEX idx_tasks_parent;
+         ALTER TABLE tasks DROP COLUMN parent_task_id;
+         PRAGMA user_version=6`,
       );
     })();
     try {

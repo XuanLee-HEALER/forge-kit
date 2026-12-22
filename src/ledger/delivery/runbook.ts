@@ -18,9 +18,12 @@ import {
   runbookTask,
 } from "./runbook-readiness";
 import {
+  checkOrdinaryActionScope,
   checkOrdinaryRunbookReadiness,
+  checkOrdinaryRunbookScope,
   finalizeOrdinaryActions,
   observeOrdinaryPrs,
+  ordinaryRunbookScope,
   type AfterMergeTagInput,
 } from "./runbook-ordinary";
 import { withImmediateTx } from "../transactions";
@@ -61,7 +64,8 @@ export interface RunbookCreateParams {
   task_id?: string | null;
   task_ids?: string[];
   title: string;
-  actions: Partial<Omit<RunbookActions, "task_ids" | "after_merge_tags">>;
+  repos?: string[];
+  actions: Partial<Omit<RunbookActions, "task_ids" | "after_merge_tags" | "ordinary_scope">>;
   after_merge_tags?: AfterMergeTagInput[];
   exact_stages?: string[];
   exact_push?: string[];
@@ -84,6 +88,7 @@ function requireRunbookDelivery(
   requireChildDelivery(ledger, ids, { branches, production, session, tags: actions.tags });
 }
 
+/** Register a plan atomically after checking action integrity and any linked delivery evidence. */
 export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): RunbookRecord {
   const title = params.title.trim();
   if (!title) throw new Error("Runbook title is required");
@@ -101,6 +106,21 @@ export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): 
     );
   const canonicalRepo = (raw: string) =>
     raw.trim() && (ids.length ? canonicalRepoPath(ledger.workbenchRoot, raw.trim()) : raw.trim());
+
+  let scope: string[] | undefined;
+  if (params.repos !== undefined) {
+    if (exactRequested || ids.length !== 1)
+      throw new Error("Runbook --repo requires an ordinary runbook with exactly one --task <id>");
+    if (!params.repos.length || params.repos.some((repo) => !repo.trim()))
+      throw new Error("Runbook --repo requires a non-empty repository");
+    scope = [...new Set(params.repos.map(canonicalRepo))];
+    runbookTask(ledger, singleId!);
+    const attached = ledger.getTaskRepos(singleId!);
+    for (const repo of scope) {
+      if (!attached.some((row) => row.repo === repo))
+        throw new Error("Runbook --repo is unknown or not attached to " + singleId + ": " + repo);
+    }
+  }
 
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -230,12 +250,17 @@ export function createRunbook(ledger: TaskReader, params: RunbookCreateParams): 
   if (snapshot && exact) checkExactRunbookCi(normalized, snapshot, exact);
   let recheckOrdinary: (() => void) | undefined;
   if (ids.length && !exact) {
+    if (scope) checkOrdinaryActionScope(scope, normalized, deferred);
     const input = { ...normalized, task_ids: ids, prs: observeOrdinaryPrs(ledger, ids, normalized) };
-    const observed = checkOrdinaryRunbookReadiness(ledger, ids, input, deferred);
+    const observed = checkOrdinaryRunbookReadiness(ledger, ids, input, deferred, scope);
     normalized = finalizeOrdinaryActions(input, deferred, observed);
+    const binding = scope && ordinaryRunbookScope(observed);
+    if (binding) normalized.ordinary_scope = binding;
     recheckOrdinary = () => {
+      const current = checkOrdinaryRunbookReadiness(ledger, ids, input, deferred, scope);
       if (
-        canonicalJson(checkOrdinaryRunbookReadiness(ledger, ids, input, deferred)) !== canonicalJson(observed)
+        canonicalJson(current) !== canonicalJson(observed) ||
+        (binding && canonicalJson(ordinaryRunbookScope(current)) !== canonicalJson(binding))
       )
         throw new Error(
           "Runbook task endpoint, verification depth, origin or attached HEAD changed during preflight",
@@ -308,6 +333,7 @@ export function listRunbooks(ledger: LedgerReader, status?: RunbookStatus): Runb
     .map(readRunbook);
 }
 
+/** Bind the pending plan to the caller's human approval after checking its live evidence. */
 export function approveRunbookFromUserPrompt(
   ledger: ReleaseLedger,
   params: {
@@ -332,6 +358,15 @@ export function approveRunbookFromUserPrompt(
     const pending = ledger.getRunbook(id);
     if (pending?.status !== "PENDING") throw new Error("Runbook is not PENDING: " + id);
     const observations = releaseId ? observe(ledger, detail(ledger, releaseId), deadline) : null;
+    if (sha256String(pending.actions_json) !== pending.actions_hash)
+      throw new Error(`Runbook ${id} integrity check failed (actions_hash mismatch)`);
+    const pendingActions = JSON.parse(pending.actions_json) as RunbookActions;
+    const scoped = checkOrdinaryRunbookScope(ledger, pending.task_ids, pendingActions);
+    if (scoped) {
+      const checked = finalizeOrdinaryActions(pendingActions, pendingActions.after_merge_tags ?? [], scoped);
+      if (canonicalJson(checked) !== pending.actions_json)
+        throw new Error("Runbook PR or after-merge range changed; recreate runbook " + id);
+    }
 
     return withImmediateTx(ledger.db, () => {
       const rb = ledger.getRunbook(id);
@@ -355,6 +390,7 @@ export function approveRunbookFromUserPrompt(
       const actions = JSON.parse(rb.actions_json) as RunbookActions;
       const taskIds = releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : rb.task_ids;
       requireRunbookDelivery(ledger, taskIds, actions, sessionId);
+      checkOrdinaryRunbookScope(ledger, taskIds, actions);
       for (const sf of actions.sql_files ?? []) {
         const diskHash = sha256File(sf.path);
         if (!diskHash || diskHash !== sf.sha256) {
@@ -401,6 +437,11 @@ function matchesTagPush(
     )
   )
     return false;
+  if (actions.ordinary_scope)
+    return actions.ordinary_scope.repos.some(
+      ({ repo, head, origin_hash }) =>
+        repo === target.repo && head === target.commit && origin_hash === target.originHash,
+    );
   if (!Object.hasOwn(actions, "exact")) return true;
   const plan = actions.exact;
   return (
@@ -417,8 +458,9 @@ function matchesTagPush(
   );
 }
 
+/** Return usable session approvals, ignoring grants whose scoped versions or readiness have drifted. */
 export function listActiveApprovedRunbooks(
-  ledger: LedgerReader,
+  ledger: TaskReader,
   session_id: string,
   tagPush?: TagPushTarget,
 ): Array<{ record: RunbookRecord; actions: RunbookActions }> {
@@ -463,6 +505,10 @@ export function listActiveApprovedRunbooks(
         actions,
         sid,
       );
+      if (actions.ordinary_scope) {
+        checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+        if (Date.parse(r.expires_at ?? "") <= Date.now()) continue;
+      }
       out.push({ record, actions });
     } catch {
       // Ignore malformed
@@ -471,6 +517,7 @@ export function listActiveApprovedRunbooks(
   return out;
 }
 
+/** Settle the applicable approved plan without changing the task or its attachments. */
 export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): RunbookRecord {
   const id = runbook_id.trim().toLowerCase();
   return withImmediateTx(ledger.db, () => {
@@ -497,6 +544,9 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
       throw new Error(
         "Prepare and approve a fast-track envelope for this exact runbook before executing its actions.",
       );
+    if (rb.status !== "APPROVED" && actions.ordinary_scope)
+      throw new Error("Scoped runbook requires human approval before completion: " + id);
+    checkOrdinaryRunbookScope(ledger, rb.task_ids, actions);
     if (rb.status !== "APPROVED" && actions.after_merge_tags?.length)
       throw new Error("After-merge tag runbook requires human approval before completion: " + id);
     if (

@@ -1,3 +1,4 @@
+import { breakGlassLockMessage, readBreakGlass } from "../ledger/break-glass";
 import type { CodexHookInput } from "./hook-io";
 import { approveWaiverFromPrompt, listWaivers, waiverIdPattern } from "../ledger/review/baseline-waivers";
 import {
@@ -14,6 +15,14 @@ import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "..
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];
+  if (actions.ordinary_scope) {
+    parts.push(
+      "本波仓：" +
+        actions.ordinary_scope.repos
+          .map(({ repo, branch, head }) => `${repo}:${branch}@${head.slice(0, 8)}`)
+          .join("、"),
+    );
+  }
   for (const t of actions.tags ?? []) {
     parts.push(`tag(${t.repo}:${t.tag}@${t.sha.slice(0, 8)})`);
   }
@@ -93,6 +102,12 @@ function specConfirmationHints(workbenchRoot: string, prompt: string): string[] 
   }
 }
 
+/** Leave read-only hints available, while normal approval writes require an inactive emergency lock. */
+function promptWriteLock(root: string): string | undefined {
+  const record = readBreakGlass(root);
+  return record?.status === "ACTIVE" ? breakGlassLockMessage(record) : undefined;
+}
+
 /** Only whole, single-line human directives in a root session can change approval state. */
 export function handleUserPromptRunbookDirectives(
   workbenchRoot: string,
@@ -111,6 +126,8 @@ export function handleUserPromptRunbookDirectives(
     approvalSingleLine &&
     /^(?:确认规格|批准规格|confirm spec|approve spec)[ \t]+([a-z0-9._-]{3,80})$/i.exec(prompt);
   if (spec) {
+    const lock = promptWriteLock(workbenchRoot);
+    if (lock) return lock;
     const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     const id = spec[1];
     try {
@@ -131,6 +148,8 @@ export function handleUserPromptRunbookDirectives(
     requested.length &&
     requested.every((id) => waiverIdPattern.test(id) || riskWaiverIdPattern.test(id))
   ) {
+    const lock = promptWriteLock(workbenchRoot);
+    if (lock) return lock;
     const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     try {
       const notes: string[] = [];
@@ -154,6 +173,8 @@ export function handleUserPromptRunbookDirectives(
     approvalSingleLine &&
     /^(快轨批准|快轨撤销|fast-track approve|fast-track revoke)[ \t]+(ft-\d+-[a-f0-9]+)$/.exec(prompt);
   if (fast) {
+    const lock = promptWriteLock(workbenchRoot);
+    if (lock) return lock;
     const ledger = new Ledger(workbenchRoot);
     try {
       const e = humanFastTrack(
@@ -195,6 +216,10 @@ export function handleUserPromptRunbookDirectives(
   const deadline = Date.now() + 4500;
   const readonly = !approve && !revoke;
   if (readonly && !existsSync(ledgerDbPath(workbenchRoot))) return undefined;
+  if (!readonly) {
+    const lock = promptWriteLock(workbenchRoot);
+    if (lock) return lock;
+  }
   const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500, readonly });
   const notes = specHints;
   try {

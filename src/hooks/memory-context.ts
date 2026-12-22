@@ -1,122 +1,100 @@
-import { lstatSync } from "node:fs";
-import { renderMemory, taskMemory, type TaskMemory } from "../ledger/memory/memory";
-import { memoryText } from "../ledger/memory/memory-text";
+import { lstatSync, realpathSync } from "node:fs";
+import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
+import { renderMemory, taskMemory } from "../ledger/memory/memory";
+import { memoryText } from "../ledger/memory/memory-text";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath, type TaskRecord } from "../ledger/types";
+import { isPathWithin } from "../shared/fs-safe";
 
 const maximumTasks = 8;
 const maximumBytes = 4096;
 const header = "[Workbench Active Task Ledgers]";
 const lookUp = "See forge ledger list --json and forge ledger memory <task_id> --json.";
 
-function countSuffix(count: number, shown: number): string {
-  return count > shown ? ` (+${count - shown} more)` : "";
-}
+type MemoryFocus = { sessionId?: string; cwd?: string };
 
-/** Summarize several tasks without suppressing the presence of blockers or pending children. */
-function shortMemory(memory: TaskMemory): string {
-  const { task, repos, decisions, blockers, pending_absorb } = memory;
-  const groups = [
-    `${task.task_id} (${task.status}): ${memoryText(task.title, 75)}`,
-    blockers.length &&
-      `blockers: ${memoryText(blockers[0].blocker_id, 35)} ${memoryText(blockers[0].summary, 55)}${countSuffix(blockers.length, 1)}`,
-    pending_absorb.length &&
-      `pending absorption: ${memoryText(pending_absorb[0].task_id, 50)}${countSuffix(pending_absorb.length, 1)}`,
-    decisions.length &&
-      `decisions: ${memoryText(decisions[0].key, 35)}=${memoryText(decisions[0].summary, 55)}${countSuffix(decisions.length, 1)}`,
-  ];
-  const repoLines = repos.slice(0, 2).map((repo) => {
-    const reviews =
-      repo.reviews
-        .slice(0, 2)
-        .map((review) => `${memoryText(review.role, 24)} ${review.status ?? ""} ${review.freshness}`.trim())
-        .join(", ") + countSuffix(repo.reviews.length, 2);
-    return `  ${memoryText(repo.repo, 45)}:${memoryText(repo.branch, 60)} · review ${reviews || "missing"} · verify ${repo.verification.depth ?? ""} ${repo.verification.status ?? ""} ${repo.verification.freshness} · FAT ${repo.fat.status ?? ""} ${repo.fat.freshness}`;
-  });
-  if (repos.length > 2) repoLines.push(`  ${repos.length - 2} more repositories`);
-  return [`- ${groups.filter(Boolean).join(" | ")}`, ...repoLines].join("\n");
-}
-
-type ActiveTask = Pick<TaskRecord, "task_id" | "parent_task_id">;
-type Group = { id: string; tasks: ActiveTask[] };
-
-function activeGroups(ledger: Ledger): { groups: Group[]; total: number } {
-  const tasks = ledger.db
-    .query("SELECT * FROM tasks WHERE status IN ('OPEN', 'HANDED_OFF') ORDER BY updated_at DESC, task_id")
-    .all() as TaskRecord[];
-  const groups = new Map<string, Group>();
-  for (const task of tasks) {
-    const id = task.parent_task_id ?? task.task_id;
-    let group = groups.get(id);
-    if (!group) {
-      group = { id, tasks: [] };
-      groups.set(id, group);
-    }
-    if (task.parent_task_id) group.tasks.push(task);
-    else group.tasks.unshift(task);
-  }
-  return { groups: [...groups.values()], total: tasks.length };
-}
-
-/** Build the same bounded live memory context for SessionStart and PostCompact. */
-export function readHookMemory(root: string): string {
+/** Project bounded active-task context from one read-only snapshot, expanding only matched tasks. */
+export function readHookMemory(root: string, focus: MemoryFocus = {}): string {
   if (!lstatSync(ledgerDbPath(root), { throwIfNoEntry: false })) return "";
   const ledger = new Ledger(root, { readonly: true });
   try {
-    return ledger.db.transaction(() => formatHookMemory(ledger)).deferred();
+    return ledger.db.transaction(() => formatHookMemory(ledger, focus)).deferred();
   } finally {
     ledger.closeDb();
   }
 }
 
-function formatHookMemory(ledger: Ledger): string {
+/** Resolve the active task attached to the most specific verified checkout containing the hook cwd. */
+function directoryTask(ledger: Ledger, tasks: TaskRecord[], cwd?: string): string | undefined {
+  if (!cwd) return;
+  let canonical: string;
+  try {
+    canonical = realpathSync(cwd);
+  } catch {
+    return;
+  }
+  let best: { id: string; length: number } | undefined;
+  for (const { task_id } of tasks) {
+    for (const row of ledger.getTaskRepos(task_id)) {
+      try {
+        const checkout = resolveTaskCheckout(ledger.workbenchRoot, row);
+        if (!checkout.registered) continue;
+        const dir = realpathSync(checkout.dir);
+        if (dir.length > (best?.length ?? 0) && isPathWithin(dir, canonical)) {
+          best = { id: task_id, length: dir.length };
+        }
+      } catch {
+        // An unavailable or unverifiable checkout cannot identify the current task.
+      }
+    }
+  }
+  return best?.id;
+}
+
+/** Prioritize the hook session, followed by checkout focus, then fit whole entries into the byte budget. */
+function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
   const handoffs = availableHandoffs(ledger).length;
   const quiet = handoffs
     ? `Handoffs awaiting release: ${handoffs} (run forge ledger release create --from-handoffs --title "<title>")`
     : "";
-  const { groups, total } = activeGroups(ledger);
-  if (!total) return quiet;
+  const tasks = ledger.db
+    .query<TaskRecord & { session_match: number }, [string | null]>(
+      `SELECT t.*, EXISTS (
+         SELECT 1 FROM events e WHERE e.task_id=t.task_id AND e.session_id=?
+       ) AS session_match FROM tasks t
+       WHERE t.status IN ('OPEN', 'HANDED_OFF')
+       ORDER BY t.updated_at DESC, t.task_id`,
+    )
+    .all(focus.sessionId?.trim() || null);
+  if (!tasks.length) return quiet;
 
-  const entries: Array<{ heading: string; memory: TaskMemory }> = [];
-  for (const group of groups) {
-    if (entries.length === maximumTasks) break;
-    const grouped = group.tasks.length > 1 || Boolean(group.tasks[0].parent_task_id);
-    for (const [index, task] of group.tasks.entries()) {
-      if (entries.length === maximumTasks) break;
-      entries.push({
-        heading: grouped && index === 0 ? `Parent ${memoryText(group.id, 80)}\n` : "",
-        memory: taskMemory(ledger, task.task_id),
-      });
-    }
-  }
-  const join = (lines: string[], remaining: number, compact = false) => {
+  const focused = new Set(tasks.filter((task) => task.session_match).map((task) => task.task_id));
+  const directory = directoryTask(ledger, tasks, focus.cwd);
+  if (directory) focused.add(directory);
+  const byId = new Map(tasks.map((task) => [task.task_id, task]));
+  const entries = [
+    ...focused,
+    ...tasks.filter((task) => !focused.has(task.task_id)).map((task) => task.task_id),
+  ].slice(0, maximumTasks);
+  const join = (lines: string[], remaining: number) => {
     const omission = remaining ? `${remaining} more active tasks omitted. ` : "";
-    return [header, ...lines, quiet, remaining || compact ? omission + lookUp : ""]
-      .filter(Boolean)
-      .join("\n");
+    return [header, ...lines, quiet, omission + lookUp].filter(Boolean).join("\n");
   };
-  if (total <= 3) {
-    const rich = join(
-      entries.map(({ heading, memory }) => heading + memory.markdown.trimEnd()),
-      0,
-    );
-    if (Buffer.byteLength(rich) <= maximumBytes) return rich;
-    const overhead =
-      Buffer.byteLength(join([], 0)) +
-      entries.reduce((bytes, { heading }) => bytes + Buffer.byteLength(heading) + 1, 0);
-    const perTask = Math.floor((maximumBytes - overhead) / total);
-    return join(
-      entries.map(({ heading, memory }) => heading + renderMemory(memory, perTask).trimEnd()),
-      0,
-    );
-  }
-
   const lines: string[] = [];
-  for (const { heading, memory } of entries) {
-    const line = heading + shortMemory(memory);
-    if (Buffer.byteLength(join([...lines, line], total - lines.length - 1, true)) > maximumBytes) break;
+  const expanded = Math.min(focused.size, maximumTasks);
+  for (const id of entries) {
+    const remaining = tasks.length - lines.length;
+    const available = maximumBytes - Buffer.byteLength(join(lines, remaining)) - 1;
+    const task = byId.get(id)!;
+    const branches = ledger
+      .getTaskRepos(id)
+      .map((row) => `${memoryText(row.repo, 60)}:${memoryText(row.branch, 80)}`);
+    const line = focused.has(id)
+      ? renderMemory(taskMemory(ledger, id), Math.floor(available / (expanded - lines.length))).trimEnd()
+      : `- ${memoryText(id, 80)} (${task.status}): ${memoryText(task.title, 100)}${branches.length ? ` [${branches.join(", ")}]` : ""}`;
+    if (!line || Buffer.byteLength(line) > available) break;
     lines.push(line);
   }
-  return join(lines, total - lines.length, true);
+  return join(lines, tasks.length - lines.length);
 }

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { checkoutOriginHash } from "../../git/git-pin";
 import { isOid } from "../../git/git";
 import { collectPrScope, observeRangeBase, readRangeOrigin } from "../../git/git-range";
 import { parseGitRemoteRepo } from "../../shared/gh-remote";
@@ -6,9 +7,16 @@ import { repoOrigin } from "../../git/remote";
 import { currentTaskCheckout } from "../checkout";
 import { inspectPr, requiredChecksPending } from "./pr";
 import type { TaskReader } from "../queries";
+import type {
+  RunbookActions,
+  RunbookAfterMergeTagAction,
+  RunbookPrAction,
+  TaskRepoRecord,
+  OrdinaryRunbookScope,
+} from "../types";
+import { canonicalJson } from "../types";
 import { checkReadiness, requiresProductionCi } from "../readiness/readiness";
 import { hasProductionTag, runbookTask } from "./runbook-readiness";
-import type { RunbookActions, RunbookAfterMergeTagAction, RunbookPrAction, TaskRepoRecord } from "../types";
 
 export type AfterMergeTagInput = Pick<RunbookAfterMergeTagAction, "repo" | "tag">;
 
@@ -16,6 +24,7 @@ function repositoryResource(origin: ReturnType<typeof parseGitRemoteRepo>) {
   return origin && [origin.host, origin.owner, origin.repo].join("/");
 }
 
+/** Resolve hosted PRs against their canonical attached repositories at registration. */
 export function observeOrdinaryPrs(ledger: TaskReader, ids: string[], actions: RunbookActions) {
   const attached = ids.flatMap((id) => {
     runbookTask(ledger, id);
@@ -52,15 +61,22 @@ export function observeOrdinaryPrs(ledger: TaskReader, ids: string[], actions: R
   });
 }
 
+/** Check the ordinary plan against its selected, verified checkout versions and ledger evidence. */
 export function checkOrdinaryRunbookReadiness(
   ledger: TaskReader,
   ids: string[],
   actions: RunbookActions,
   deferred: AfterMergeTagInput[],
+  scope?: string[],
 ) {
   const root = ledger.workbenchRoot;
   const tasks = ids.map((id) => runbookTask(ledger, id));
-  const attached = ids.flatMap((id) => ledger.getTaskRepos(id));
+  const attachments = ids.flatMap((id) => ledger.getTaskRepos(id));
+  const attached = scope ? attachments.filter((row) => scope.includes(row.repo)) : attachments;
+  for (const repo of scope ?? []) {
+    if (!attached.some((row) => row.repo === repo))
+      throw new Error("Runbook --repo is unknown or not attached to " + ids[0] + ": " + repo);
+  }
   const checkouts = new Map<TaskRepoRecord, ReturnType<typeof currentTaskCheckout>>();
   const selected = new Set<TaskRepoRecord>();
   function checkout(row: TaskRepoRecord) {
@@ -121,6 +137,7 @@ export function checkOrdinaryRunbookReadiness(
       throw new Error("An after-merge tag requires a linked open PR targeting main in " + tag.repo);
   }
   if (
+    scope ||
     (!actions.prs.length && !actions.tags.length && !deferred.length) ||
     actions.sql_files.length ||
     actions.kubectl_commands.length
@@ -157,7 +174,13 @@ export function checkOrdinaryRunbookReadiness(
       missing.push(...check.missing.map((message) => `${task.task_id} ${repo.repo}:${branch}: ${message}`));
     }
   }
-  if (missing.length) throw new Error("Runbook readiness has missing evidence:\n- " + missing.join("\n- "));
+  if (missing.length) {
+    const hint =
+      !scope && new Set(repos.map(({ repo }) => repo)).size > 1
+        ? "\nUse --repo <repo> to register separate waves for a single OPEN task."
+        : "";
+    throw new Error("Runbook readiness has missing evidence:\n- " + missing.join("\n- ") + hint);
+  }
   return {
     tasks: tasks.map((task) => ({
       id: task.task_id,
@@ -170,6 +193,57 @@ export function checkOrdinaryRunbookReadiness(
   };
 }
 
+/** Persist only stable task and checkout identity, including the effective origin digest when present. */
+export function ordinaryRunbookScope(
+  snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>,
+): OrdinaryRunbookScope {
+  const [{ endpoint, depth }] = snapshot.tasks;
+  return {
+    endpoint,
+    depth,
+    repos: snapshot.repos
+      .map(({ repo, branch, head, dir }) => ({
+        repo,
+        branch,
+        head,
+        origin_hash: checkoutOriginHash(dir) ?? null,
+      }))
+      .sort((a, b) => a.repo.localeCompare(b.repo) || a.branch.localeCompare(b.branch)),
+  };
+}
+
+/** Recheck the approved wave's scope and readiness with the pinned PR identities. */
+export function checkOrdinaryRunbookScope(ledger: TaskReader, ids: string[], actions: RunbookActions) {
+  const binding = actions.ordinary_scope;
+  if (!binding) return;
+  if (ids.length !== 1 || !binding.repos.length)
+    throw new Error("Invalid ordinary runbook repository binding");
+  const scope = [...new Set(binding.repos.map(({ repo }) => repo))];
+  const deferred = actions.after_merge_tags ?? [];
+  checkOrdinaryActionScope(scope, actions, deferred);
+  const snapshot = checkOrdinaryRunbookReadiness(ledger, ids, actions, deferred, scope);
+  if (canonicalJson(ordinaryRunbookScope(snapshot)) !== canonicalJson(binding))
+    throw new Error("Runbook repository scope or checkout version changed: " + scope.join(", "));
+  return snapshot;
+}
+
+/** Reject actions outside the wave before observing any hosted destination. */
+export function checkOrdinaryActionScope(
+  scope: string[],
+  actions: RunbookActions,
+  deferred: AfterMergeTagInput[],
+) {
+  for (const pr of actions.prs) {
+    if (!scope.includes(pr.repo))
+      throw new Error("Runbook PR outside --repo scope: " + pr.repo + "#" + pr.number);
+  }
+  for (const tag of [...actions.tags, ...deferred]) {
+    if (!scope.includes(tag.repo))
+      throw new Error("Runbook tag outside --repo scope: " + tag.repo + ":" + tag.tag);
+  }
+}
+
+/** Read the hosted revision bracketing a required-checks request. */
 function readPrRevision(dir: string, pin: NonNullable<RunbookPrAction["pin"]>) {
   const current = inspectPr(dir, pin.branch, pin.url, process.env, undefined, {
     bin: process.env.FORGE_GH_BIN,
@@ -187,6 +261,7 @@ function readPrRevision(dir: string, pin: NonNullable<RunbookPrAction["pin"]>) {
   return JSON.stringify([current.id, current.updatedAt]);
 }
 
+/** Check each pinned PR's required CI and capture the linked after-merge ranges. */
 export function finalizeOrdinaryActions(
   actions: RunbookActions,
   deferred: AfterMergeTagInput[],

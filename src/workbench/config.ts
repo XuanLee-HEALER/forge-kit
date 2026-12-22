@@ -88,13 +88,17 @@ const DEFAULT_LEDGER: LedgerConfig = {
   protected_code_globs: ["*.go", "*.ts", "*.tsx", "*.js", "*.jsx", "*.svelte", "*.py", "*.sql", "*.proto"],
 };
 
+const defaultSensitiveInfraPatterns = ["^redis-cli\\b.*\\b(?:flushdb|flushall|shutdown|config\\s+set)\\b"];
+
+/** Test whether the instance uses the built-in infrastructure policy, including kubectl argument parsing. */
+export function usesDefaultSensitiveInfraPolicy(guard: GuardConfig): boolean {
+  return guard.sensitive_infra_patterns === defaultSensitiveInfraPatterns;
+}
+
 const DEFAULT_GUARD: GuardConfig = {
   custom_block_patterns: [],
   // Inherit historical credential and destructive infrastructure protections unless configured.
-  sensitive_infra_patterns: [
-    "^kubectl\\b.*(?:--raw(?:=|\\s)|\\bport-forward\\b|[\\s,]secrets?(?:[/.\\s,]|$))",
-    "^redis-cli\\b.*\\b(?:flushdb|flushall|shutdown|config\\s+set)\\b",
-  ],
+  sensitive_infra_patterns: defaultSensitiveInfraPatterns,
   prod_db_hosts: [],
   prod_db_targets: [],
   require_prod_db_hosts: false,

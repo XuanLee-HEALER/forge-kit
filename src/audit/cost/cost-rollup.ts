@@ -1,3 +1,4 @@
+import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import type { Database } from "bun:sqlite";
 import { summarizeChildren } from "../../ledger/absorb/children";
 import { getTaskRepos } from "../../ledger/read-queries";
@@ -23,8 +24,7 @@ type CostScope = { parent: CostTask; children: ReturnType<typeof summarizeChildr
 
 /** Read the selected task and its direct children inside the caller's database snapshot. */
 export function readCostScope(db: Database, root: string, id: string): CostScope | undefined {
-  const schema = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
-  if (schema?.user_version !== 7) return;
+  if (!supportsTaskInspection(readLedgerSchemaVersion(db))) return;
   const parent = db
     .query<CostTask & Pick<TaskRecord, "parent_task_id">, [string]>(
       "SELECT task_id, title, status, created_at, parent_task_id FROM tasks WHERE task_id=?",

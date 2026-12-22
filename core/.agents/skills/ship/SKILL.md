@@ -38,11 +38,11 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 ### 生产交付
 
 1. 确认任务终点和各挂载分支的 HEAD。生产标签要求 `prod`。操作者确认调整终点后执行 `forge ledger retarget <task-id> --endpoint prod --reason <text>`。
-2. 执行 `forge ledger readiness <task-id> --json`，核对各仓当前 HEAD 的验证、评审和 blocker。补齐缺口后用 `forge ledger runbook create --task <task-id> --title <text> <actions>` 登记。Forge 会复查就绪条件及拟登记动作的必需 CI。
+2. 执行 `forge ledger readiness <task-id> --json`，核对各仓当前 HEAD 的验证、评审和 blocker。补齐缺口后用 `forge ledger runbook create --task <task-id> --title <text> <actions>` 登记。Forge 会复查就绪条件及拟登记动作的必需 CI。跨仓分波时，为同一 OPEN 任务重复传 `--repo <repo>`，声明本波涉及的全部仓。共享 SQL 和 Kubernetes 命令沿用本波范围。把同波且应一起兑现的 PR、SQL、after-merge Tag 和预期重启登记在一张单里，每波单独批准和完成。任务保持 OPEN，直到全部波次及终点见证齐备。
 3. 向操作者展示发版单范围。
    - 普通发版单在主会话收到单独的 `批准 <rb-id>` 后执行获批动作，再执行 `forge ledger runbook complete <rb-id>`。
    - 精确快轨按下文取得主会话批准，再执行 `forge ship run --envelope <ft-id>`。执行器核验动作回执并完成发版单。
-4. 读取部署目标的实际状态，核对终点及候选 SHA。有独立观察动作时使用该观察入口。按实例规则登记部署见证；普通生产任务可用 `forge ledger record <task-id> --repo <repo> --branch <branch> --sha <head> --kind prod --status pass --summary <result>`。全部仓的见证齐备后随即执行 `forge ledger close <task-id>`。
+4. 读取部署目标的实际状态，核对终点及候选 SHA。有独立观察动作时使用该观察入口。线上观测优先使用 `gh run watch --exit-status`、`kubectl rollout status --timeout=<时限>` 等带结束条件的阻塞命令。禁止用高频 `sleep` 或 `write_stdin` 短轮询。按实例规则登记部署见证；普通生产任务可用 `forge ledger record <task-id> --repo <repo> --branch <branch> --sha <head> --kind prod --status pass --summary <result>`。全部仓的见证齐备后随即执行 `forge ledger close <task-id>`。
 
 5. 遇工具异常等特殊情况，经操作者明确授权改走人工发布后，先实际核验上线结果并登记 `prod/pass` 回执。若常规关账仍受阻，须再取得操作者对强制关账的明确同意，才可执行 `forge ledger close <task-id> --force-incomplete --reason "<原因>"` 归档。
 
@@ -102,4 +102,4 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 
 收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。建议在任务 checkout 内单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 
-关账后用 `forge ledger prune --heavy-runs --task <task-id>` 预览本任务候选，核对保留项与删除范围后用 `forge ledger prune --heavy-runs --task <task-id> --apply` 执行。 禁止临时移出 `.workbench/runs/` 绕过重型运行产物清理。通过 `extensions.runs_cleanup.protect_globs` 声明保留项。
+关账后并列执行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支、工作树、保留项与删除范围，经确认后分别加 `--apply`。禁止临时移出 `.workbench/runs/` 绕过重型运行产物清理。通过 `extensions.runs_cleanup.protect_globs` 声明保留项。

@@ -1,3 +1,4 @@
+import { registerBreakGlassCommands } from "../guard/break-glass-cli";
 import { type Command, Option } from "commander";
 import {
   collectOption,
@@ -118,7 +119,7 @@ function registerGitCommands(program: Command) {
       `
   forge git <status|sweep> [options]
   status [--prs] [--json] [--repo <name>] [--all-discovered]
-  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered]`,
+  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered] [--task <id>]...`,
     )
     .action((_options, command: Command) => command.outputHelp());
   const status = git
@@ -138,6 +139,7 @@ function registerGitCommands(program: Command) {
     .command("sweep")
     .description("Inspect or remove merged branches and worktrees")
     .option("--apply", "Apply the proposed cleanup")
+    .option("--task <id>", "Repeat to select CLOSED tasks", collectOption)
     .option("--repo <name>", "Select a repository")
     .option("--keep <regex>", "Keep matching branches")
     .option("--no-fetch", "Skip fetching remotes")
@@ -145,6 +147,7 @@ function registerGitCommands(program: Command) {
     .action(
       async (options: {
         apply?: boolean;
+        task?: string[];
         repo?: string;
         keep?: string;
         fetch?: boolean;
@@ -154,6 +157,7 @@ function registerGitCommands(program: Command) {
         const { sweepMergedBranches } = await import("../workbench/wb-git");
         sweepMergedBranches(root, {
           apply: Boolean(options.apply),
+          taskIds: options.task,
           repo: options.repo,
           keepPattern: options.keep,
           fetch: options.fetch,
@@ -276,6 +280,7 @@ export function registerToolCommands(program: Command) {
     .allowUnknownOption()
     .allowExcessArguments()
     .action((options: { evaluate?: boolean }) => runGuard(evaluate && Boolean(options.evaluate)));
+  registerBreakGlassCommands(guard);
   const parseGuardOptions = guard.parseOptions.bind(guard);
   guard.parseOptions = (argv) => {
     // The parent launches the timed evaluation process. Only the original

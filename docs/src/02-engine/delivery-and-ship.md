@@ -146,6 +146,12 @@ PR 的必需 CI 属于合并条件，部署观察属于目标结果，两处都�
 普通发版单可以关联多项任务。展示给操作者的范围应包含 repo、远端、资源、候选、
 内容摘要和时效。已有任务关联的适用动作会经过 readiness 与必需 CI 检查。
 
+分波用 `forge ledger runbook create --task <id> --repo <repo> --repo <repo> --title <text> <actions>`。
+每张单对应一个 OPEN 任务，重复声明取所选挂载仓的并集。PR、固定 Tag 和 after-merge Tag 都须属于本波。
+共享 SQL 和 Kubernetes 命令沿用声明范围，所有声明仓都须就绪。省略 `--repo` 时，共享操作检查全部挂载仓。
+审批绑定本波仓库范围、checkout 分支、HEAD 和登记动作。每波独立批准并完成，保留各波回执。
+全部波次完成并满足原关账门禁后 close。handoff 仍按整项任务移交。
+
 禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。发版单和快轨都要求操作者在主会话聊天框发送单行纯文本。
 操作者在主会话单独发一行 `批准 <rb-id>` 或 `approve <rb-id>`。
 同类单号可在一行用空格、英文逗号或中文逗号分隔，逐单处理并返回结果。
@@ -165,7 +171,7 @@ Guard 对受控动作读取当前会话的未过期授权，并核对命中的�
 `gh pr merge <pr> --merge --match-head-commit <head>`，保留获批 HEAD 在目标分支上的可达性。
 仅登记仓库和编号的项没有获批的固定 SHA，不能据此执行上述固定版本合并。
 
-命令约束 HEAD，目标分支仍可能在核对后前移。发现漂移时停止，检查未完成时等待。
+命令约束 HEAD，目标分支仍可能在核对后前移。发现漂移时停止。线上观测优先使用 `gh run watch --exit-status`、`kubectl rollout status --timeout=<时限>` 等带结束条件的阻塞命令。禁止用高频 `sleep` 或 `write_stdin` 短轮询。
 提交后读取平台合并结果和远端目标引用。平台拒绝或命令失败时也先查询结果，
 未确认成功再交由操作者处理。已合并的 PR 直接核验，避免重复提交。
 

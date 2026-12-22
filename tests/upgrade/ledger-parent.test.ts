@@ -214,7 +214,7 @@ function oldLedger() {
 
 function checkMigration(f: ReturnType<typeof oldLedger>) {
   expect(f.ledger(parentSession, "verify", "--json")).toEqual(f.verified);
-  expect(version(f.path)).toEqual([{ user_version: 7 }]);
+  expect(version(f.path)).toEqual([{ user_version: 8 }]);
   expect(
     sql(f.path, "SELECT name,type,\"notnull\" FROM pragma_table_info('tasks') WHERE name='parent_task_id'"),
   ).toEqual([{ name: "parent_task_id", type: "TEXT", notnull: 0 }]);
@@ -310,12 +310,13 @@ function disk(path: string) {
   };
 }
 
-test("T15 Observatory reads real v6 and v7 files without changing bytes, mtime or ledger directory", async () => {
+test("T15 Observatory reads v6, v7 and v8 files without changing bytes, mtime or ledger directory", async () => {
   const f = oldLedger();
   const http = httpFixture();
   try {
     const v6 = http.workspace("v6", { missing: true });
     const v7 = http.workspace("v7", { missing: true });
+    const v8 = http.workspace("v8", { missing: true });
     // A standalone copy uses a checkpointed rollback journal mode and no external sidecars.
     expect(sql(f.path, "SELECT count(*) AS total FROM tasks")).toEqual([{ total: 2 }]);
     sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
@@ -325,6 +326,9 @@ test("T15 Observatory reads real v6 and v7 files without changing bytes, mtime o
     expect(sql(f.path, "SELECT count(*) AS total FROM tasks")).toEqual([{ total: 3 }]);
     sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
     writeFixtureFile(v7.dbPath, readFileSync(f.path));
+    writeFixtureFile(v8.dbPath, readFileSync(f.path));
+    // The candidate produced the version 8 copy. Strip only the additive emergency schema from version 7.
+    sql(v7.dbPath, "DROP TABLE break_glass_commands; DROP TABLE break_glass; PRAGMA user_version=7", false);
     const corrupt = http.workspace("corrupt", { missing: true });
     const unknown = http.workspace("unknown", { missing: true });
     const protectedDb = http.workspace("protected", { missing: true });
@@ -335,8 +339,10 @@ test("T15 Observatory reads real v6 and v7 files without changing bytes, mtime o
     symlinkSync(v6.dbPath, protectedDb.dbPath);
     http.registry();
     const server = http.start();
-    const before = [disk(v6.dbPath), disk(v7.dbPath)];
-    for (const id of ["v6", "v7"]) {
+    const versions = [v6, v7, v8];
+    const before = versions.map(({ dbPath }) => disk(dbPath));
+    expect(before.map((state) => state.version)).toEqual([6, 7, 8].map((user_version) => [{ user_version }]));
+    for (const id of ["v6", "v7", "v8"]) {
       const taskId = id === "v6" ? "parent" : "child";
       const parentId = id === "v6" ? null : "parent";
       const detail = await http.json<TaskDetail>(server, taskPath(id, taskId));
@@ -357,7 +363,7 @@ test("T15 Observatory reads real v6 and v7 files without changing bytes, mtime o
         });
       }
     }
-    expect([disk(v6.dbPath), disk(v7.dbPath)]).toEqual(before);
+    expect(versions.map(({ dbPath }) => disk(dbPath))).toEqual(before);
   } finally {
     await http.close();
     f.s.cleanup();
@@ -389,7 +395,7 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
       process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
     f.ok(["bun", "install", "--offline", "--frozen-lockfile"], release);
     const { version } = JSON.parse(readFileSync(join(release, "package.json"), "utf8"));
-    expect(version).toBe("0.12.12");
+    expect(version).toBe("0.13.0");
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version },
       managed: { bin_bundles: ["cli.js"] },
