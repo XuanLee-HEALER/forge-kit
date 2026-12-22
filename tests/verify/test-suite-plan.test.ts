@@ -33,6 +33,7 @@ const serialUi = [
   "changes-recovery",
   "changes",
   "history-http",
+  "observatory-boundaries",
   "observatory-limits",
   "relationships-http",
   "session-http",

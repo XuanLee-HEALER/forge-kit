@@ -31,6 +31,7 @@ const serialFiles = new Set([
   "tests/ui/changes-recovery.test.ts",
   "tests/ui/changes.test.ts",
   "tests/ui/history-http.test.ts",
+  "tests/ui/observatory-boundaries.test.ts",
   "tests/ui/observatory-limits.test.ts",
   "tests/ui/relationships-http.test.ts",
   "tests/ui/session-http.test.ts",
