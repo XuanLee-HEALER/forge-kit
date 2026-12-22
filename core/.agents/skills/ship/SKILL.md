@@ -87,6 +87,8 @@ delivery: {endpoint: rollout, stages: [ship, rollout]}
 
 ## 运行产物与收尾
 
+关账前若核心栈、目录结构或对外包边界有变化，复核 repo card 与实例的 `tech_stack` 记录是否仍准确。
+
 独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail`（语法概览）按实际结果登记。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
 
 `pass|fail` 表示二选一。先将 `TASK` 设为任务 ID，`REPO` 和 `BRANCH` 设为任务已挂载的仓库名和分支，`HEAD` 设为实际验收的完整提交 SHA，`SUMMARY` 设为非空的实际结果摘要。验收通过时执行以下命令。验收失败时将 `--status pass` 改为 `--status fail`，在摘要中记录实际失败项和观测结果。

@@ -20,6 +20,6 @@ description: 收到 QA 缺陷、生产缺陷或报警时，先在对应环境只
 4. 独立编写复现及修复后的契约检查，按冻结范围修正实现。新增范围之外的恢复机制、状态机、跨模块重构或其他扩展，须先取得操作者明确授权。自查时对照基线逐项核对 diff 中修改或删除的既有用户可见文案、提示、样式或类名、错误语义和默认行为，仅保留冻结规格明确授权的行为变更。
 5. 派发原生评审角色前查 `forge ledger reviews <task-id>`，用 review 复核受影响角色，再用 verify 运行适用环境的回归与集成验证。按 ship 完成授权交付。
 
-登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3`。回执出现 `circuit_breaker.triggered` 时先停止自动修补，交由操作者决定续修或按 review 的 `rw-` 流程接受当前版本的 L3 风险。
+登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3`。回执出现 `circuit_breaker.triggered` 时立即停止自动修补。`reason=convergence_stalled` 时请操作者审视上游抽象或范围边界。触发独立 L3 熔断时仍按 review 说明风险和修复代价，适用的 L3 接受走 `rw-` 流程。
 
 **输出与完成条件**为根因、触发条件、修复版本、回归证据和回执。仍缺目标环境证据时标明未证实的结论。

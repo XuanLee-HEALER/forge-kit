@@ -30,7 +30,7 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 
-登记结果出现 L3 熔断提示 `circuit_breaker.triggered: true` 时停止自动续修，向操作者说明触发前提、损失和修复代价。操作者可选择继续修复或接受当前 L3 边界。接受时用 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<接受理由与触发前提>" --revisit "<重议条件>"` 申请，由操作者在主会话单行发送 `批准 rw-...` 或 `approve rw-...`，再核对 readiness。批准只解除精确 HEAD 和冻结轮上该条阻断并计入适用的已审范围，无需重冻或重审。撤销、提交或重冻后旧批准失效。实际改变冻结承诺时仍按 amend 流程处理。
+登记结果出现 `circuit_breaker.triggered: true` 时立即停止自动续修。`reason=convergence_stalled` 表示同任务、规范化 repo、分支、角色连续至少三轮有效 blocked（任意 L1/L2/L3），请操作者审视上游抽象或范围边界。独立 L3 熔断仍适用。说明触发前提、损失和修复代价，由操作者决定是否继续修复或接受适用的当前 L3 边界。接受时用 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<接受理由与触发前提>" --revisit "<重议条件>"` 申请，由操作者在主会话单行发送 `批准 rw-...` 或 `approve rw-...`，再核对 readiness。批准只解除精确 HEAD 和冻结轮上该条阻断并计入适用的已审范围，无需重冻或重审。撤销、提交或重冻后旧批准失效。实际改变冻结承诺时仍按 amend 流程处理。
 
 ## 按实例策略派发
 
