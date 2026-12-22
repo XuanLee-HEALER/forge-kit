@@ -1,3 +1,4 @@
+import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { isSessionUuid } from "../../audit/rollout/rollout-files";
 import { reviewSessionTime } from "../../audit/rollout/review-session-time";
 import { sha256Hex } from "../../shared/hash";
@@ -37,6 +38,7 @@ interface ReviewOptions {
 }
 
 type ReviewRecord = EventRecord & {
+  advisories?: DiffAdvisory[];
   circuit_breaker?: {
     triggered: true;
     consecutive_blocked: number;
@@ -188,7 +190,7 @@ export function recordReview(
   const config = loadModelsConfig(root);
   const tier = reviewRoleModel(config, role);
   const sessionTime = session ? reviewSessionTime(session) : undefined;
-  return withImmediateTx(ledger.db, () => {
+  const { receipt, dir, from, to, repoId } = withImmediateTx(ledger.db, () => {
     if (ledger.getTask(task)?.status !== "OPEN") throw new Error("Review registration requires an OPEN task");
     const spec = getSpecState(ledger, task, { metadataOnly: true });
     if (spec.state !== "FROZEN") throw new Error("Review registration requires a FROZEN specification");
@@ -247,6 +249,14 @@ export function recordReview(
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,
     );
-    return reviewCircuitBreaker(ledger, event, spec, role, risk);
+    return {
+      receipt: reviewCircuitBreaker(ledger, event, spec, role, risk),
+      dir,
+      from,
+      to,
+      repoId: attachment.repo,
+    };
   });
+  const advisory = diffAdvisory(repoId, dir, from, to);
+  return advisory ? { ...receipt, advisories: [advisory] } : receipt;
 }

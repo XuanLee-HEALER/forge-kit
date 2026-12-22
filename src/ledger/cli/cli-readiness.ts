@@ -1,3 +1,4 @@
+import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { canonicalRepoPath, type ReviewRole } from "../../workbench/config";
 import type { WaiverReceipt } from "../review/baseline-waivers";
 import { childReadinessGaps } from "../absorb/children";
@@ -30,6 +31,7 @@ export function readinessCli(
         [];
       const baseline_waivers: WaiverReceipt[] = [];
       const required_evidence: RequiredEvidenceResult[] = [];
+      const advisories: DiffAdvisory[] = [];
       const verification_hints: ReturnType<typeof verificationHint>[] = [];
       if (!task) missing.push("Task not found: " + task_id);
       else if (task.status !== "OPEN")
@@ -82,6 +84,10 @@ export function readinessCli(
             required_evidence.push(...check.required_evidence);
             if (values.json && context?.verification && !hasFullReceipt)
               verification_hints.push(verificationHint(repo, context.verification, dir, row.base_sha, head));
+            if (values.json) {
+              const advisory = diffAdvisory(repo, dir, row.base_sha, head);
+              if (advisory) advisories.push(advisory);
+            }
           } catch (error) {
             missing.push(label + " · " + (error instanceof Error ? error.message : String(error)));
           }
@@ -97,6 +103,7 @@ export function readinessCli(
         baseline_waivers,
         required_evidence,
         verification_hints,
+        ...(advisories.length > 0 && { advisories }),
       };
     })
     .deferred();
