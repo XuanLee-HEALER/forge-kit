@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
 import { task } from "../../src/ui/projections/task-projections";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
@@ -50,9 +52,10 @@ function change(repo: Repo, description: string) {
 }
 
 type Status = "blocked" | "pass" | "incomplete";
+type ReviewTarget = Pick<Task, "id" | "repo">;
 function reviewArgs(
   f: Fixture,
-  t: Task,
+  t: ReviewTarget,
   status: Status,
   {
     repo = t.repo,
@@ -99,7 +102,7 @@ function reviewArgs(
 }
 
 type ReviewOptions = Parameters<typeof reviewArgs>[3];
-function review(f: Fixture, t: Task, status: Status, options?: ReviewOptions) {
+function review(f: Fixture, t: ReviewTarget, status: Status, options?: ReviewOptions) {
   return f.ledger(...reviewArgs(f, t, status, options));
 }
 
@@ -116,7 +119,7 @@ function circuit(receipt: { circuit_breaker?: { triggered?: boolean } }, count?:
   });
 }
 
-function reviews(f: Fixture, t: Task) {
+function reviews(f: Fixture, t: ReviewTarget) {
   return f.ledger("reviews", t.id);
 }
 
@@ -149,10 +152,10 @@ function unchanged(f: Fixture, t: Task, args: string[], message: RegExp, checkRe
   if (gate) expect(readiness(f, t, t.repo)).toEqual(gate);
 }
 
-function setRoles(f: Fixture, roles: string[]) {
+function setRoles(f: Fixture, roles: string[], depth = "targeted") {
   const path = ".workbench/workbench.yaml";
   const config = parse(f.s.read(path));
-  config.extensions.review = { required_roles: { targeted: roles } };
+  config.extensions.review = { required_roles: { [depth]: roles } };
   f.s.privateFile(path, stringify(config));
 }
 
@@ -262,7 +265,9 @@ test(
       circuit(review(f, t, "incomplete", { role: "business" }));
       circuit(review(f, t, "blocked", { risk: "L3" }), 4);
       circuit(review(f, t, "pass", { role: "business" }));
-      circuit(review(f, t, "blocked", { risk: "L3" }));
+      const afterOtherRolePass = review(f, t, "blocked", { risk: "L3" });
+      stalled(afterOtherRolePass, 3, "L3");
+      expect(afterOtherRolePass.circuit_breaker.l3).toBeUndefined();
       circuit(review(f, t, "blocked", { risk: "L3", role: "comments" }), 2);
     });
   },
@@ -288,6 +293,274 @@ test(
       review(f, t, "pass", { repo: sibling });
       review(f, t, "pass", { repo: branch });
       circuit(review(f, t, "blocked", { risk: "L3" }), 2);
+    });
+  },
+  timeout,
+);
+
+const fixtureAssumptions = "\n\n## Assumptions & Missing Inputs\n- NONE\n";
+
+function confirmedTask(f: Fixture, repo: Repo, id: string) {
+  f.ledger(
+    "open",
+    "--id",
+    id,
+    "--title",
+    id,
+    "--repo",
+    repo.name,
+    "--branch",
+    repo.branch,
+    "--worktree",
+    repo.dir,
+    "--base",
+    repo.base,
+    "--head",
+    repo.head(),
+    "--depth",
+    "full",
+    "--endpoint",
+    "local",
+    "--session-id",
+    "fixture-main",
+  );
+  const dir = `.workbench/specs/${id}`;
+  const put = (name: string, body: string) => f.s.privateFile(`${dir}/${name}.md`, body + "\n");
+  put("ssot", "Preserve the fixture contract." + fixtureAssumptions);
+  const earlier = f.ledger("spec-status", id);
+  expect(earlier.freeze_seq).toBeNull();
+  f.s.hook("UserPromptSubmit", { session_id: "fixture-main", prompt: `确认规格 ${id}` });
+  put("test-spec", "Exercise the contract.");
+  put("tech-spec", "Keep the existing entry point.");
+  const freeze = (...locks: string[]) =>
+    f.ledger("freeze", id, ...locks.flatMap((path) => ["--lock-tests", path])).spec;
+  const first = freeze("contract.txt");
+  expect(first.ssot_confirmed_seq).toBeGreaterThan(0);
+  expect(first.freeze_seq).toBeGreaterThan(first.ssot_confirmed_seq);
+  return { id, repo, put, freeze };
+}
+
+function noConvergence(receipt: { circuit_breaker?: { triggered?: boolean; reason?: string } }) {
+  expect(receipt.circuit_breaker?.reason).not.toBe("convergence_stalled");
+}
+
+function stalled(receipt: { circuit_breaker?: { guidance?: string } }, rounds: number, risk: string) {
+  expect(receipt.circuit_breaker).toMatchObject({
+    triggered: true,
+    reason: "convergence_stalled",
+    consecutive_blocked: rounds,
+    latest_risk: risk,
+    guidance: expect.stringMatching(/stop auto-patching.*operator.*(upstream abstraction|scope boundary)/i),
+  });
+}
+
+test(
+  "V1 native review convergence survives test and technical refreezes without reviving review evidence",
+  () => {
+    withLifecycle(candidate, (f) => {
+      f.configure({ passes: true });
+      setRoles(f, ["quality", "business"], "full");
+      const repo = f.initRepo("service");
+      const t = confirmedTask(f, repo, "review-cross-freeze");
+      const first = review(f, t, "blocked", { risk: "L1" });
+      circuit(first);
+      const oldHead = repo.head();
+
+      f.ledger("amend", t.id, "--scope", "test_spec", "--reason", "Extend the fixture checks");
+      t.put("test-spec", "Exercise the contract and the existing targeted check.");
+      change(repo, "Adjust the first candidate");
+      const locked = t.freeze("contract.txt", "targeted-pass.test.ts");
+      expect(locked.locked_test_globs).toEqual(["contract.txt", "targeted-pass.test.ts"]);
+      const second = review(f, t, "blocked", { risk: "L2" });
+      circuit(second);
+      expect(repo.head()).not.toBe(oldHead);
+      expect(second.seq).toBeGreaterThan(locked.freeze_seq);
+      const historical = review(f, t, "pass", { role: "business" });
+
+      f.ledger(
+        "amend",
+        t.id,
+        "--scope",
+        "tech_spec",
+        "--reason",
+        "Revise the fixture implementation approach",
+      );
+      t.put("tech-spec", "Keep the existing entry point and simplify the implementation.");
+      const current = t.freeze();
+      const third = review(f, t, "blocked", { risk: "L1" });
+      const fourth = review(f, t, "blocked", { risk: "L2" });
+      expect(current.freeze_seq).toBeGreaterThan(second.seq);
+      stalled(third, 3, "L1");
+      stalled(fourth, 4, "L2");
+      const history = reviews(f, t);
+      expect(history.map((row: { seq: number; status: string }) => [row.seq, row.status])).toEqual([
+        [first.seq, "blocked"],
+        [second.seq, "blocked"],
+        [historical.seq, "pass"],
+        [third.seq, "blocked"],
+        [fourth.seq, "blocked"],
+      ]);
+      const blocked = f.call("ledger", "readiness", t.id, "--json");
+      expect(blocked.code).toBe(1);
+      const view = JSON.parse(blocked.out);
+      expect(view).toMatchObject({ ready: false, freeze_seq: current.freeze_seq });
+      expect(view.missing.join("\n")).toMatch(/business/i);
+      expect(view.missing.join("\n")).toMatch(/quality/i);
+      expect(f.ledger("spec-status", t.id)).toEqual(current);
+      expect(f.ledger("status", "--task", t.id, "--json").task.status).toBe("OPEN");
+      expect(f.ledger("waiver", "list", "--task", t.id)).toEqual([]);
+    });
+  },
+  timeout,
+);
+
+test(
+  "V2 task, repo, branch and role are independent while CLI repo aliases share a review group",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const branch = f.checkout(repo, "parallel", repo.head());
+      const sibling = f.siblingClone(repo);
+      const other = f.open(repo, "prior-task");
+      circuit(review(f, other, "blocked", { risk: "L1" }));
+      circuit(review(f, other, "blocked", { risk: "L2" }));
+      review(f, other, "pass");
+      circuit(review(f, other, "blocked", { risk: "L1" }));
+      const ending = review(f, other, "blocked", { risk: "L2" });
+      circuit(ending);
+      f.ledger("cancel", other.id, "--reason", "Release the fixture attachment");
+      const t = f.open(repo, "review-group-isolation", "local", [sibling, branch]);
+      const first = review(f, t, "blocked", { risk: "L1" });
+      const second = review(f, t, "blocked", { risk: "L2", repo: { ...repo, name: "./service/" } });
+      expect(second.repo).toBe(repo.name);
+      circuit(first);
+      circuit(second);
+      for (const group of [{ repo: sibling }, { repo: branch }, { role: "business" }]) {
+        review(f, t, "pass", group);
+        circuit(review(f, t, "blocked", { ...group, risk: "L1" }));
+        circuit(review(f, t, "blocked", { ...group, risk: "L2" }));
+        stalled(review(f, t, "blocked", { ...group, risk: "L1" }), 3, "L1");
+      }
+      stalled(review(f, t, "blocked", { risk: "L2" }), 3, "L2");
+      expect(reviews(f, other).at(-1)).toMatchObject({ seq: ending.seq, status: "blocked" });
+
+      review(f, t, "pass");
+      circuit(review(f, t, "blocked", { risk: "L2" }));
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      stalled(review(f, t, "blocked", { risk: "L2" }), 3, "L2");
+    });
+  },
+  timeout,
+);
+
+test.each(["requirement", "invariant"])(
+  "V2 a %s amendment starts a fresh convergence cycle after confirmation",
+  (scope) => {
+    withLifecycle(candidate, (f) => {
+      const t = confirmedTask(f, f.initRepo("service"), "review-cycle-reset");
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      circuit(review(f, t, "blocked", { risk: "L2" }));
+      f.ledger("amend", t.id, "--scope", scope, "--reason", "Change the approved fixture behavior");
+      t.put("ssot", "Preserve the revised fixture contract." + fixtureAssumptions);
+      t.freeze();
+      circuit(review(f, t, "blocked", { risk: "L2" }));
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      stalled(review(f, t, "blocked", { risk: "L2" }), 3, "L2");
+    });
+  },
+  timeout,
+);
+
+test(
+  "V2 historical receipts start at the latest confirmation or at the first native review",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const repo = f.initRepo("service");
+      const t = f.open(repo, "historical-review-cycle");
+      const first = review(f, t, "blocked", { risk: "L1" });
+      const second = review(f, t, "blocked", { risk: "L2" });
+      circuit(first);
+      circuit(second);
+      const before = reviews(f, t);
+      refusal(f.call("ledger", ...reviewArgs(f, t, "blocked", { risk: "invalid" })), /risk/i);
+      expect(reviews(f, t)).toEqual(before);
+      const native = t.evidence().find(({ seq }) => seq === second.seq)!;
+      const ledger = new Ledger(f.s.work);
+      try {
+        ledger.recordEvidence({
+          task_id: t.id,
+          repo: repo.name,
+          branch: repo.branch,
+          sha: repo.head(),
+          kind: "review",
+          source: "tool",
+          actor: "tool",
+          status: "fail",
+          summary,
+          meta: native.receipt.meta,
+        });
+      } finally {
+        ledger.closeDb();
+      }
+
+      const third = review(f, t, "blocked", { risk: "L2" });
+      stalled(third, 3, "L2");
+      review(f, t, "pass");
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      const lastBeforeConfirmation = review(f, t, "blocked", { risk: "L2" });
+      circuit(lastBeforeConfirmation);
+
+      // Only the disposable historical fixture puts a confirmation after valid frozen reviews.
+      const dir = `.workbench/specs/${t.id}-archive`;
+      const ssot = "Historical fixture scope." + fixtureAssumptions;
+      const docPath = dir + "/ssot.md";
+      f.s.privateFile(docPath, ssot);
+      const confirmation = (() => {
+        using db = new Database(join(f.s.work, ".workbench/ledger/ledger.sqlite"));
+        return withImmediateTx(db, () =>
+          appendEventInTx(db, {
+            task_id: t.id,
+            actor: "human",
+            session_id: "fixture-main",
+            event_type: "SPEC_CONFIRMED",
+            payload: {
+              spec_dir: dir,
+              doc_key: "ssot",
+              doc_path: docPath,
+              doc_sha256: createHash("sha256").update(ssot).digest("hex"),
+            },
+          }),
+        );
+      })();
+      expect(confirmation.seq).toBeGreaterThan(lastBeforeConfirmation.seq);
+      const current = f.ledger("freeze", t.id, "--lock-tests", "contract.txt").spec;
+      expect(current).toMatchObject({ state: "FROZEN", ssot_confirmed_seq: confirmation.seq });
+      expect(current.freeze_seq).toBeGreaterThan(confirmation.seq);
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      circuit(review(f, t, "blocked", { risk: "L2" }));
+      stalled(review(f, t, "blocked", { risk: "L1" }), 3, "L1");
+    });
+  },
+  timeout,
+);
+
+test(
+  "V3 L3 still triggers on two current-freeze blocked reviews and remains visible on a dual hit",
+  () => {
+    withLifecycle(candidate, (f) => {
+      const t = f.open(f.initRepo("service"), "review-dual-stop");
+      circuit(review(f, t, "blocked", { risk: "L1" }));
+      const second = review(f, t, "blocked", { risk: "L3" });
+      circuit(second, 2);
+      noConvergence(second);
+      const third = review(f, t, "blocked", { risk: "L3" });
+      stalled(third, 3, "L3");
+      expect(third.circuit_breaker.l3).toMatchObject({ triggered: true, consecutive_blocked: 3 });
+
+      const next = f.open(f.checkout(t.repo, "l3-refreeze", t.repo.head()), "review-l3-refreeze");
+      circuit(review(f, next, "blocked", { risk: "L1" }));
+      f.ledger("freeze", next.id, "--lock-tests", "contract.txt", "--lock-tests", "targeted-pass.test.ts");
+      circuit(review(f, next, "blocked", { risk: "L3" }));
     });
   },
   timeout,
