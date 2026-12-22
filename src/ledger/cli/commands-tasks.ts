@@ -349,6 +349,8 @@ export function registerEvidenceCommands(ledger: Command) {
         "If Git cannot prove forward progress from the baseline and recorded head on that branch, the report can remain recorded without changing the head. Check the attachment and local history.\n" +
         "Use forge ledger memory <task-id> for freshness and forge ledger readiness <task-id> for delivery.\n" +
         "On a blocked L3, two or more blocked reviews since the last pass in this task, repo, branch and freeze return circuit_breaker.triggered, consecutive_blocked, latest_risk and guidance. Stop auto-patching and ask the operator to choose a fix or an rw- waiver.\n" +
+        "Three consecutive blocked reviews for the same task, repo, branch and role in a requirement cycle return convergence_stalled. Stop auto-patching and ask the operator to reassess the upstream abstraction or scope boundary.\n" +
+        "Large review diffs return advisory commit, file and changed-line counts.\n" +
         "To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.",
     )
     .action((taskId, options) =>
@@ -592,7 +594,8 @@ export function registerInspectionCommands(ledger: Command) {
       "after",
       "\n" +
         commandHelp.readiness +
-        "\nUnresolved children block readiness across all repositories, including with --repo. Close or cancel active children, then absorb or discard remaining closed scopes.",
+        "\nUnresolved children block readiness across all repositories, including with --repo. Close or cancel active children, then absorb or discard remaining closed scopes.\n" +
+        "JSON advisories show large delivery diffs and suggest splitting changes into logical slices.",
     )
     .action(async (taskId, options) => {
       if (!(await ledgerExists())) throw new Error("No task ledger in this workbench");
