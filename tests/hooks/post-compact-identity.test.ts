@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger/store";
+import { fixtureSecret } from "../ledger/memory-fixture";
 
 const cli = join(import.meta.dir, "../../src/bin/cli.ts");
 
@@ -56,13 +57,18 @@ test.each(["dev", "ino"])(
       const script = join(workbench, "identity-preload.ts");
       const marker = join(workbench, "closed-descriptor");
       writeFileSync(script, preload);
-      const input = Buffer.from(
-        JSON.stringify({ hook_event_name: "PostCompact", cwd: workbench, trigger: "auto" }),
-      );
-      const run = (options: string[] = []) => {
-        const result = Bun.spawnSync([process.execPath, ...options, cli, "ledger-hook"], {
+      const run = (
+        options: string[] = [],
+        command = ["ledger-hook"],
+        event = {
+          hook_event_name: "PostCompact",
+          trigger: "auto",
+          source: "",
+        },
+      ) => {
+        const result = Bun.spawnSync([process.execPath, ...options, cli, ...command], {
           cwd: workbench,
-          stdin: input,
+          stdin: Buffer.from(JSON.stringify({ ...event, cwd: workbench })),
           env: {
             PATH: process.env.PATH,
             HOME: workbench,
@@ -71,9 +77,11 @@ test.each(["dev", "ino"])(
             TEST_DESCRIPTOR_MARKER: marker,
           },
         });
-        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(result.exitCode).toBe(command[0] === "doctor" ? 1 : 0);
         expect(result.stderr.toString()).toBe("");
-        return JSON.parse(result.stdout.toString()) as { systemMessage: string };
+        const output = result.stdout.toString();
+        expect(output.includes(fixtureSecret)).toBe(false);
+        return JSON.parse(output);
       };
 
       const matching = run();
@@ -88,6 +96,28 @@ test.each(["dev", "ino"])(
       expect(run(["--preload", script])).toEqual({ ...matching, systemMessage: core + "\n\n" + activeTasks });
       expect(readFileSync(marker, "utf8")).toBe("closed");
       expect(run()).toEqual(matching);
+
+      const compact = (options?: string[]) =>
+        run(options, ["ledger-hook"], {
+          hook_event_name: "SessionStart",
+          source: "compact",
+          trigger: "",
+        }).hookSpecificOutput.additionalContext as string;
+      expect(compact()).toBe(
+        core + "\n\n" + activeTasks + "\n\n" + local + "\n按需重读 AGENTS.local.md 全文",
+      );
+      expect(compact(["--preload", script])).toBe(core + "\n\n" + activeTasks);
+      expect(readFileSync(marker, "utf8")).toBe("closed");
+
+      for (const name of ["models.toml", "ship-policy.yaml"]) {
+        copyFileSync(join(import.meta.dir, "../../templates", name), join(workbench, ".workbench", name));
+      }
+      writeFileSync(rulesPath, fixtureSecret + " " + "x".repeat(8_000));
+      const doctor = (options?: string[]) =>
+        run(options, ["doctor", ".", "--json"]).issues.map((issue: { check: string }) => issue.check);
+      expect(doctor()).toContain("compact-budget");
+      expect(doctor(["--preload", script])).not.toContain("compact-budget");
+      expect(readFileSync(marker, "utf8")).toBe("closed");
     } finally {
       rmSync(workbench, { recursive: true, force: true });
     }

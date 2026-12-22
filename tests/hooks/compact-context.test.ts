@@ -9,7 +9,7 @@ import { buildHookBundle, compactContext, installedHook } from "./installed-hook
 const configPath = ".workbench/workbench.yaml";
 const session = "fixture-main";
 
-test("T04/T05 installed compact hook prioritizes session and deepest checkout with independent budgets", () => {
+test("T04/T05 installed compact hook prioritizes session and deepest checkout within the final budget", () => {
   const build = sandbox();
   const s = sandbox(buildHookBundle(build));
   try {
@@ -106,19 +106,17 @@ test("T04/T05 installed compact hook prioritizes session and deepest checkout wi
     });
 
     const firstRule = "Synthetic local rules " + fixtureSecret + " ";
-    const prefix =
-      firstRule + "x".repeat(16_382 - Buffer.byteLength(firstRule.replace(fixtureSecret, "***")));
-    s.privateFile("AGENTS.local.md", prefix + "规" + "后一条规则".repeat(100));
+    s.privateFile("AGENTS.local.md", firstRule + "x".repeat(9_000) + "后一条规则");
     const local =
       compact()
         .split(localHeader + "\n")[1]
         ?.split("\n\n" + ledgerHeader)[0] ?? "";
     expect(local).toStartWith("Synthetic local rules");
-    expect(local).not.toContain(fixtureSecret);
+    expect(local.includes(fixtureSecret)).toBe(false);
     expect(local).not.toContain("\uFFFD");
     expect(local.includes("后一条规则")).toBe(false);
     expect(local).toMatch(/重读|AGENTS\.local\.md|read/i);
-    expect(Buffer.byteLength(local)).toBeLessThanOrEqual(16_384);
+    expect(Buffer.byteLength(compact())).toBeLessThanOrEqual(4_500);
     rmSync(join(s.work, "AGENTS.local.md"));
     expect(compact()).toContain("[Workbench Post-Compact Rules]");
     expect(compact()).not.toContain(localHeader);
@@ -140,7 +138,7 @@ test("T04/T05 installed compact hook prioritizes session and deepest checkout wi
     expect(bytesBounded).toContain("# Task session-work");
     expect(bytesBounded).toMatch(/省略|omitt|shorten|more|remaining/i);
     expect(bytesBounded).not.toContain("\uFFFD");
-    expect(Buffer.byteLength(ledgerHeader + bytesBounded)).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(compact({ session_id: session }))).toBeLessThanOrEqual(4_500);
   } finally {
     s.cleanup();
     build.cleanup();
