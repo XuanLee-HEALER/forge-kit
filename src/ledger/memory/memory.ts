@@ -4,6 +4,7 @@ import { getActiveDecisions } from "../spec/decision-queries";
 import { memoryRepos } from "./memory-evidence";
 import { memorySpec } from "./memory-spec";
 import { memoryText, trimUtf8 } from "./memory-text";
+import { latestRelay, relayRows } from "../relay/relay-projection";
 import { getSpecState } from "../spec/spec-state";
 import type { LedgerReader } from "../types";
 
@@ -44,6 +45,7 @@ function readMemory(ledger: LedgerReader, id: string) {
     pending_without_repos: pendingClose,
   }));
   const spec = getSpecState(ledger, id, { metadataOnly: true });
+  const relay = task.status === "OPEN" ? latestRelay(ledger, id) : undefined;
   return {
     task: {
       task_id: memoryText(id, 160) ?? "",
@@ -52,6 +54,7 @@ function readMemory(ledger: LedgerReader, id: string) {
       endpoint: memoryText(task.endpoint, 96),
       verification_depth: task.verification_depth,
     },
+    ...(relay ? { relay } : {}),
     parent_task_id: memoryText(task.parent_task_id, 160),
     parent_title: memoryText(parent?.title),
     children,
@@ -63,7 +66,7 @@ function readMemory(ledger: LedgerReader, id: string) {
       .filter(({ event_type }) => event_type !== "DECISION_RECORDED")
       .map(({ seq, key, summary }) => ({ seq, key: memoryText(key, 160), summary: memoryText(summary) })),
     blockers: openBlockers(ledger.db, id),
-    repos: memoryRepos(ledger, task, spec),
+    repos: memoryRepos(ledger, task, spec, relay !== undefined),
     memory_path: ".workbench/runs/" + (memoryText(id, 160) ?? "") + "/memory.md",
   };
 }
@@ -96,8 +99,9 @@ type MemorySection = { heading: string; rows: string[] };
 
 /** Build summary sections in priority order. Receipt details follow the per-repo conclusions. */
 function memorySections(memory: MemoryProjection): MemorySection[] {
-  const { blockers, pending_absorb, repos, children, decisions, spec } = memory;
+  const { relay, blockers, pending_absorb, repos, children, decisions, spec } = memory;
   return [
+    ...(relay ? [{ heading: "Session Relay", rows: relayRows(relay, memoryText) }] : []),
     {
       heading: "Blockers",
       rows: blockers.map(({ blocker_id, summary }) => `${blocker_id ?? "?"} · ${summary ?? ""}`),
@@ -117,7 +121,8 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
           repo.reviews.map((review) => `${review.role} ${showReceipt(review)}`).join(", ") || "missing";
         const { verification } = repo;
         const depth = verification.depth ? verification.depth + " " : "";
-        return `${repo.repo}:${repo.branch} · ${range} | Review ${reviews} | Verify ${depth}${showReceipt(verification, true)} | FAT ${showReceipt(repo.fat, true)} | Deployment ${showReceipt(repo.deployment, true)}`;
+        const live = relay ? ` | Live HEAD ${repo.live_head_sha ?? "unavailable"}` : "";
+        return `${repo.repo}:${repo.branch} · ${range}${live} | Review ${reviews} | Verify ${depth}${showReceipt(verification, true)} | FAT ${showReceipt(repo.fat, true)} | Deployment ${showReceipt(repo.deployment, true)}`;
       }),
     },
     {

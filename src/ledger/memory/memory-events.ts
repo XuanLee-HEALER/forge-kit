@@ -1,3 +1,5 @@
+import { relayEventType } from "../relay/relay-projection";
+
 const parentChanges = new Set([
   "TASK_OPENED",
   "TASK_REOPENED",
@@ -12,6 +14,7 @@ const parentChanges = new Set([
 
 const memoryChanges = new Set([
   ...parentChanges,
+  relayEventType,
   "ENDPOINT_UPDATED",
   "TASK_RETARGETED",
   "SPEC_CONFIRMED",

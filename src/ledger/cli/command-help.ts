@@ -91,6 +91,10 @@ entries. Absent values are null.
   for example not_frozen, no_ssot or drift.
   decisions[] lists active locked decisions with seq, key and summary.
   blockers[] lists OPEN blockers with seq, blocker_id and summary.
+  An OPEN task with a Session Relay has relay with seq, summary, next,
+  completed[], remaining[], risk[], freeze_seq and repos[] (repo, branch, head).
+  These are the recorded HEADs. Top-level repos[].live_head_sha is the current
+  Git HEAD when readable. repos[].head_sha is the recorded evidence binding.
   repos[] is ordered by name and branch. Each row has repo, branch, base_sha,
   head_sha, reviews[], verification, fat, deployment and inherited.
 
@@ -249,6 +253,7 @@ Commands:
   fast-track revoke <id> [--reason <reason>] (PENDING)
   ACTIVE: send "快轨撤销 <id>" as the entire message in the approving root session.
           Inspect the receipt and target for any claimed action.
+  relay     <task_id> --summary <text> --next <text> [--completed <item>]... [--remaining <item>]... [--risk <note>]...
   handoff   <task_id> [--session-id <id>] [--sql host:path ...] [--rollback note]
   resume    <task_id> [--reason note]
   release   create --title text [--from-handoffs | --tasks ids | --prs repo#num,...] [--order repos]\n            PR selectors include every attachment of the selected handoff.

@@ -2,7 +2,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
 import { renderMemory, taskMemory } from "../ledger/memory/memory";
-import { memoryText } from "../ledger/memory/memory-text";
+import { memoryText, trimUtf8 } from "../ledger/memory/memory-text";
+import { latestRelay, relayRows } from "../ledger/relay/relay-projection";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath, type TaskRecord } from "../ledger/types";
 import { isPathWithin } from "../shared/fs-safe";
@@ -12,7 +13,7 @@ const maximumBytes = 4096;
 const header = "[Workbench Active Task Ledgers]";
 const lookUp = "See forge ledger list --json and forge ledger memory <task_id> --json.";
 
-type MemoryFocus = { sessionId?: string; cwd?: string };
+type MemoryFocus = { sessionId?: string; cwd?: string; byteBudget?: number };
 
 /** Project bounded active-task context from one read-only snapshot, expanding only matched tasks. */
 export function readHookMemory(root: string, focus: MemoryFocus = {}): string {
@@ -54,6 +55,7 @@ function directoryTask(ledger: Ledger, tasks: TaskRecord[], cwd?: string): strin
 
 /** Prioritize the hook session, followed by checkout focus, then fit whole entries into the byte budget. */
 function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
+  const budget = Math.min(maximumBytes, focus.byteBudget ?? maximumBytes);
   const handoffs = availableHandoffs(ledger).length;
   const quiet = handoffs
     ? `Handoffs awaiting release: ${handoffs} (run forge ledger release create --from-handoffs --title "<title>")`
@@ -67,7 +69,7 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
        ORDER BY t.updated_at DESC, t.task_id`,
     )
     .all(focus.sessionId?.trim() || null);
-  if (!tasks.length) return quiet;
+  if (!tasks.length) return Buffer.byteLength(quiet) <= budget ? quiet : "";
 
   const focused = new Set(tasks.filter((task) => task.session_match).map((task) => task.task_id));
   const directory = directoryTask(ledger, tasks, focus.cwd);
@@ -81,19 +83,33 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
     const omission = remaining ? `${remaining} more active tasks omitted. ` : "";
     return [header, ...lines, quiet, omission + lookUp].filter(Boolean).join("\n");
   };
+  if (Buffer.byteLength(join([], tasks.length)) > budget)
+    return Buffer.byteLength(lookUp) <= budget ? lookUp : "";
   const lines: string[] = [];
   const expanded = Math.min(focused.size, maximumTasks);
   for (const id of entries) {
     const remaining = tasks.length - lines.length;
-    const available = maximumBytes - Buffer.byteLength(join(lines, remaining)) - 1;
+    const available = budget - Buffer.byteLength(join(lines, remaining)) - 1;
     const task = byId.get(id)!;
     const branches = ledger
       .getTaskRepos(id)
       .map((row) => `${memoryText(row.repo, 60)}:${memoryText(row.branch, 80)}`);
-    const line = focused.has(id)
+    let line = focused.has(id)
       ? renderMemory(taskMemory(ledger, id), Math.floor(available / (expanded - lines.length))).trimEnd()
       : `- ${memoryText(id, 80)} (${task.status}): ${memoryText(task.title, 100)}${branches.length ? ` [${branches.join(", ")}]` : ""}`;
     if (!line || Buffer.byteLength(line) > available) break;
+    const relay = !focused.has(id) && task.status === "OPEN" ? latestRelay(ledger, id) : undefined;
+    if (relay) {
+      let remainingBytes = available - Buffer.byteLength(line);
+      for (const row of relayRows(relay, memoryText)) {
+        const shortened = Buffer.byteLength(row) > 300 ? trimUtf8(row, 297) + "…" : row;
+        const detail = "\n  " + shortened;
+        const length = Buffer.byteLength(detail);
+        if (length > remainingBytes) continue;
+        line += detail;
+        remainingBytes -= length;
+      }
+    }
     lines.push(line);
   }
   return join(lines, tasks.length - lines.length);

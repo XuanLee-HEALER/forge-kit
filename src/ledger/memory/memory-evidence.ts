@@ -1,3 +1,4 @@
+import { currentTaskCheckout } from "../checkout";
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import {
@@ -290,8 +291,22 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
   return facts;
 }
 
+/** Read current Git independently from the ledger's evidence binding. */
+function liveHead(ledger: LedgerReader, repo: TaskRepoRecord): string | null {
+  try {
+    return currentTaskCheckout(ledger.workbenchRoot, repo).head;
+  } catch {
+    return null;
+  }
+}
+
 /** Read each attachment's latest evidence and retain bound child evidence as a separate fact. */
-export function memoryRepos(ledger: LedgerReader, task: TaskRecord, spec: TaskSpecState) {
+export function memoryRepos(
+  ledger: LedgerReader,
+  task: TaskRecord,
+  spec: TaskSpecState,
+  includeLiveHeads = false,
+) {
   const repos = ledger
     .getTaskRepos(task.task_id)
     .sort((a, b) =>
@@ -312,6 +327,7 @@ export function memoryRepos(ledger: LedgerReader, task: TaskRecord, spec: TaskSp
       branch: memoryText(repo.branch, 256) ?? "",
       base_sha: recordedOid(repo.base_sha),
       head_sha: recordedOid(repo.head_sha),
+      ...(includeLiveHeads ? { live_head_sha: liveHead(ledger, repo) } : {}),
       reviews,
       verification: verificationReceipt(binding, latest?.get("verification")),
       fat: deliveryReceipt(binding, latest?.get("fat"), "fat"),

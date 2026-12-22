@@ -306,6 +306,28 @@ export function registerEvidenceCommands(ledger: Command) {
       }),
     );
 
+  taskLeaf(ledger, "relay", "Record progress for the next main session")
+    .usage(
+      "<task_id> --summary <text> --next <text> [--completed <item>]... [--remaining <item>]... [--risk <note>]...",
+    )
+    .requiredOption("--summary <text>", "Current task progress")
+    .requiredOption("--next <text>", "Exact next step")
+    .option("--completed <item>", "Repeat for each completed slice", collectOption)
+    .option("--remaining <item>", "Repeat for each remaining slice", collectOption)
+    .option("--risk <note>", "Repeat for each risk", collectOption)
+    .addHelpText(
+      "after",
+      "\nRecords the latest progress and attached HEADs for an OPEN task and publishes relay.md. " +
+        "After the JSON receipt confirms success, close the old main session, open a new one and run $ready.",
+    )
+    .action((taskId, options) =>
+      withLedger(async (db) => {
+        if (!taskId) throw new Error("Expected task ID");
+        const { recordRelay } = await import("../relay/relay");
+        console.log(JSON.stringify(recordRelay(db, taskId, options), null, 2));
+      }),
+    );
+
   taskLeaf(ledger, "review-record", "Register an independent review")
     .usage(reviewRecordUsage)
     .option("--repo <repo>")
