@@ -1,3 +1,5 @@
+import { redactSecrets } from "../../shared/redact";
+import { trimUtf8 } from "../memory/memory-text";
 import type { TaskReadAccess } from "../types";
 
 export const relayEventType = "SESSION_RELAY_RECORDED";
@@ -14,6 +16,29 @@ export type RelaySnapshot = {
 
 type Relay = RelaySnapshot & { seq: number };
 
+/** Keep command whitespace visible in Markdown and escape controls that could alter the display. */
+function nextRow(value: string): string {
+  const next = redactSecrets(value);
+  const controls = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/u;
+  if (controls.test(next)) {
+    const json = Array.from(JSON.stringify(next), (character) =>
+      controls.test(character) ? "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0") : character,
+    ).join("");
+    return "Next (JSON string): " + json;
+  }
+  if (!/[^\S ]| {2}/u.test(next)) return "Next: " + next;
+  const fenceLength = (next.match(/~+/g) ?? []).reduce((length, run) => Math.max(length, run.length + 1), 3);
+  const fence = "~".repeat(fenceLength);
+  return `Next:\n\n${fence}\n${next}\n${fence}`;
+}
+
+/** Keep the next step whole so a partial command cannot be mistaken for the recorded action. */
+export function fitRelayRow(row: string, bytes: number): string {
+  if (Buffer.byteLength(row) <= bytes) return row;
+  if (row.startsWith("Next:") || row.startsWith("Next (JSON string):")) return "Next: …";
+  return trimUtf8(row, bytes - 3) + "…";
+}
+
 /** Present the recorded facts in order of recovery priority, preserving every recorded SHA. */
 export function relayRows(
   relay: Relay,
@@ -22,7 +47,7 @@ export function relayRows(
   return [
     `Relay #${relay.seq} · ${relay.freeze_seq === null ? "No freeze" : "freeze #" + relay.freeze_seq}`,
     "Summary: " + display(relay.summary, Infinity),
-    "Next: " + display(relay.next, Infinity),
+    nextRow(relay.next),
     ...relay.repos.map(
       ({ repo, branch, head }) =>
         `Recorded HEAD ${head} · ${display(repo, Infinity)}:${display(branch, Infinity)}`,

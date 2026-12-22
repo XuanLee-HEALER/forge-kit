@@ -4,7 +4,7 @@ import { getActiveDecisions } from "../spec/decision-queries";
 import { memoryRepos } from "./memory-evidence";
 import { memorySpec } from "./memory-spec";
 import { memoryText, trimUtf8 } from "./memory-text";
-import { latestRelay, relayRows } from "../relay/relay-projection";
+import { fitRelayRow, latestRelay, relayRows } from "../relay/relay-projection";
 import { getSpecState } from "../spec/spec-state";
 import type { LedgerReader } from "../types";
 
@@ -188,7 +188,12 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
     let section = "\n\n## " + heading;
     const available = heading === "Evidence details" ? Math.min(maxBody, markdownTarget) : maxBody;
     for (const row of rows) {
-      const fitted = Buffer.byteLength(row) > 600 ? trimUtf8(row, 597) + "…" : row;
+      const fitted =
+        heading === "Session Relay"
+          ? fitRelayRow(row, 600)
+          : Buffer.byteLength(row) > 600
+            ? trimUtf8(row, 597) + "…"
+            : row;
       const entry = section + "\n- " + fitted;
       const length = Buffer.byteLength(entry);
       if (size + length > available) {

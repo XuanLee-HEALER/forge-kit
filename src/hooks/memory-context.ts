@@ -2,8 +2,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
 import { renderMemory, taskMemory } from "../ledger/memory/memory";
-import { memoryText, trimUtf8 } from "../ledger/memory/memory-text";
-import { latestRelay, relayRows } from "../ledger/relay/relay-projection";
+import { memoryText } from "../ledger/memory/memory-text";
+import { fitRelayRow, latestRelay, relayRows } from "../ledger/relay/relay-projection";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath, type TaskRecord } from "../ledger/types";
 import { isPathWithin } from "../shared/fs-safe";
@@ -102,8 +102,7 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
     if (relay) {
       let remainingBytes = available - Buffer.byteLength(line);
       for (const row of relayRows(relay, memoryText)) {
-        const shortened = Buffer.byteLength(row) > 300 ? trimUtf8(row, 297) + "…" : row;
-        const detail = "\n  " + shortened;
+        const detail = "\n  " + fitRelayRow(row, 300);
         const length = Buffer.byteLength(detail);
         if (length > remainingBytes) continue;
         line += detail;
