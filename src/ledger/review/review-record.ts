@@ -13,6 +13,7 @@ import {
 import { isOid, runGit } from "../../git/git";
 import { resolveTaskCheckout } from "../checkout";
 import { recordEvidence } from "../evidence";
+import { convergenceBlocked } from "./convergence";
 import { compareReviewTrees } from "./review-range";
 import { readReviewReceipt } from "./review-receipt";
 import { getSpecState } from "../spec/spec-state";
@@ -39,7 +40,9 @@ type ReviewRecord = EventRecord & {
   circuit_breaker?: {
     triggered: true;
     consecutive_blocked: number;
-    latest_risk: "L3";
+    latest_risk: "L1" | "L2" | "L3";
+    reason?: "convergence_stalled";
+    l3?: { triggered: true; consecutive_blocked: number };
     guidance: string;
   };
 };
@@ -105,6 +108,44 @@ function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpec
     if (review.status === "blocked") blocked++;
   }
   return blocked;
+}
+
+/** Report the current convergence stop while retaining the independent L3 protection. */
+function reviewCircuitBreaker(
+  ledger: Ledger,
+  event: EventRecord,
+  spec: TaskSpecState,
+  role: string,
+  risk?: "L1" | "L2" | "L3",
+): ReviewRecord {
+  if (risk === undefined) return event;
+  const l3Blocked = risk === "L3" ? consecutiveBlocked(ledger, event, spec) : 0;
+  const stalled = convergenceBlocked(ledger, event, role);
+  if (stalled >= 3) {
+    return {
+      ...event,
+      circuit_breaker: {
+        triggered: true,
+        reason: "convergence_stalled",
+        consecutive_blocked: stalled,
+        latest_risk: risk,
+        guidance:
+          "Stop auto-patching immediately and ask the operator to reassess the upstream abstraction or scope boundary.",
+        ...(l3Blocked >= 2 && { l3: { triggered: true, consecutive_blocked: l3Blocked } }),
+      },
+    };
+  }
+  if (l3Blocked < 2) return event;
+  return {
+    ...event,
+    circuit_breaker: {
+      triggered: true,
+      consecutive_blocked: l3Blocked,
+      latest_risk: "L3",
+      guidance:
+        "L3 circuit breaker triggered: stop auto-patching and escalate to the operator to decide whether to continue fixing or approve an rw- risk waiver.",
+    },
+  };
 }
 
 /** Register an inspected native report against the current freeze and attached branch. */
@@ -206,18 +247,6 @@ export function recordReview(
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,
     );
-    if (risk !== "L3") return event;
-    const blocked = consecutiveBlocked(ledger, event, spec);
-    if (blocked < 2) return event;
-    return {
-      ...event,
-      circuit_breaker: {
-        triggered: true,
-        consecutive_blocked: blocked,
-        latest_risk: "L3",
-        guidance:
-          "L3 circuit breaker triggered: stop auto-patching and escalate to the operator to decide whether to continue fixing or approve an rw- risk waiver.",
-      },
-    };
+    return reviewCircuitBreaker(ledger, event, spec, role, risk);
   });
 }

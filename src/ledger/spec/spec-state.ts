@@ -95,7 +95,11 @@ function readSpecEvents(ledger: TaskReadAccess, task_id: string) {
 }
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
-function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
+function replaySpecEvents(
+  ledger: TaskReadAccess,
+  task_id: string,
+  reviewBindings?: Map<number, { floor: number; until: number }>,
+) {
   const rows = ledger.db
     .query(
       `SELECT seq, event_type, payload_json FROM events
@@ -129,6 +133,8 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
     try {
       if (row.event_type === "SPEC_FROZEN") {
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
+        const previous = freezeSeq === null ? undefined : reviewBindings?.get(freezeSeq);
+        if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
@@ -156,6 +162,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
           if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
           if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
         }
+        reviewBindings?.set(row.seq, { floor: floors.review, until: Number.POSITIVE_INFINITY });
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
       } else if (row.event_type === "CHILD_ABSORBED") {
@@ -175,6 +182,8 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;
+        const previous = freezeSeq === null ? undefined : reviewBindings?.get(freezeSeq);
+        if (previous) previous.until = Math.min(previous.until, row.seq);
         if (p.scope && VALID_SPEC_AMEND_SCOPES.has(p.scope)) {
           amendScope = p.scope;
           pendingAmendScopes.add(p.scope);
@@ -210,6 +219,13 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string) {
     pendingStaleStages,
     floors,
   };
+}
+
+/** Recover original review bindings for historical diagnostics without extending evidence validity. */
+export function historicalReviewBindings(ledger: TaskReadAccess, task_id: string) {
+  const bindings = new Map<number, { floor: number; until: number }>();
+  replaySpecEvents(ledger, task_id, bindings);
+  return bindings;
 }
 
 /** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */

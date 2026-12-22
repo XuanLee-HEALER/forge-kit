@@ -51,12 +51,48 @@ export function readReviewReceipt(
     return;
 
   const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
+  return parseReceipt(event, payload, spec.task_id, freeze, floor);
+}
+
+/** Validate the original freeze and report identity for a native historical registration. */
+export function readHistoricalReviewReceipt(
+  event: EventRecord,
+  bindings: ReadonlyMap<number, { floor: number; until: number }>,
+): ReviewReceipt | undefined {
+  if (
+    event.event_type !== "EVIDENCE_CAPTURED" ||
+    event.actor !== "subagent" ||
+    !event.sha ||
+    !isOid(event.sha)
+  )
+    return;
+  const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
+  const freeze = payload?.meta?.freeze_seq;
+  if (typeof freeze !== "number") return;
+  const binding = bindings.get(freeze);
+  if (!binding || event.seq < Math.max(binding.floor, freeze + 1) || event.seq >= binding.until) return;
+  const receipt = parseReceipt(event, payload, event.task_id, freeze, binding.floor);
+  if (!receipt?.native || !receipt.summary.trim()) return;
+  if (receipt.status === "blocked") {
+    if (receipt.risk !== "L1" && receipt.risk !== "L2" && receipt.risk !== "L3") return;
+  } else if (receipt.risk !== undefined) return;
+  return receipt;
+}
+
+function parseReceipt(
+  event: ReviewEvent,
+  payload: ReviewPayload | null,
+  taskId: string,
+  freeze: number,
+  floor: number,
+): ReviewReceipt | undefined {
   const meta = payload?.meta;
   if (
     !meta ||
+    !event.sha ||
     meta.freeze_seq !== freeze ||
     meta.review_floor_seq !== floor ||
-    meta.review_task_id !== spec.task_id ||
+    meta.review_task_id !== taskId ||
     meta.head !== event.sha ||
     typeof meta.base !== "string" ||
     !isOid(meta.base) ||
