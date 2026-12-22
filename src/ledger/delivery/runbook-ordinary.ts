@@ -78,14 +78,23 @@ export function checkOrdinaryRunbookReadiness(
     if (!attached.some((row) => row.repo === repo))
       throw new Error("Runbook --repo is unknown or not attached to " + ids[0] + ": " + repo);
   }
+  const sharedActions = actions.sql_files.length > 0 || actions.kubectl_commands.length > 0;
+  const waveHint = "\nUse --repo <repo> to register separate waves for a single OPEN task.";
+  const hintOnCheckoutFailure = !scope && sharedActions && new Set(attached.map(({ repo }) => repo)).size > 1;
   const checkouts = new Map<TaskRepoRecord, ReturnType<typeof currentTaskCheckout>>();
   const selected = new Set<TaskRepoRecord>();
   function checkout(row: TaskRepoRecord) {
     const existing = checkouts.get(row);
     if (existing) return existing;
-    const value = currentTaskCheckout(root, row);
-    checkouts.set(row, value);
-    return value;
+    try {
+      const value = currentTaskCheckout(root, row);
+      checkouts.set(row, value);
+      return value;
+    } catch (error) {
+      if (hintOnCheckoutFailure && error instanceof Error)
+        throw new Error(error.message + waveHint, { cause: error });
+      throw error;
+    }
   }
   function owner(repo: string, head: string, label: string, branch?: string) {
     const matches = attached.filter((row) => {
@@ -137,12 +146,7 @@ export function checkOrdinaryRunbookReadiness(
     if (!prs.some((pr) => pr.action.repo === tag.repo))
       throw new Error("An after-merge tag requires a linked open PR targeting main in " + tag.repo);
   }
-  if (
-    scope ||
-    (!actions.prs.length && !actions.tags.length && !deferred.length) ||
-    actions.sql_files.length ||
-    actions.kubectl_commands.length
-  ) {
+  if (scope || (!actions.prs.length && !actions.tags.length && !deferred.length) || sharedActions) {
     for (const row of attached) selected.add(row);
   }
   const repos = [...selected].map((row) => ({ task_id: row.task_id, ...checkout(row) }));
@@ -176,10 +180,7 @@ export function checkOrdinaryRunbookReadiness(
     }
   }
   if (missing.length) {
-    const hint =
-      !scope && new Set(repos.map(({ repo }) => repo)).size > 1
-        ? "\nUse --repo <repo> to register separate waves for a single OPEN task."
-        : "";
+    const hint = !scope && new Set(repos.map(({ repo }) => repo)).size > 1 ? waveHint : "";
     throw new Error("Runbook readiness has missing evidence:\n- " + missing.join("\n- ") + hint);
   }
   return {

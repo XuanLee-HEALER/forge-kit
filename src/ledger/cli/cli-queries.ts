@@ -3,7 +3,7 @@ import { auditTask, autoAudit } from "../../audit/archive/files";
 import { pruneAuditTraces } from "../../audit/archive/prune";
 import { lifecycleSession } from "../session";
 import { redactAuditText } from "../../shared/redact";
-import { closeSweepHint } from "../../workbench/wb-git-sweep";
+import { closeWithSweepHint } from "../../workbench/wb-git-sweep";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { handedOffOwner } from "../queries";
 import type { Ledger } from "../store";
@@ -182,17 +182,14 @@ export const queryCommands = {
     },
   ) {
     if (!task_id) throw new Error("Usage: forge ledger close <task_id>");
-    ledger.closeTask({
+    const { task, sweepable } = closeWithSweepHint(ledger, {
       task_id,
       summary: values.summary,
       session_id: lifecycleSession(values.sessionId),
-      archive: false,
       forceIncomplete: Boolean(values.forceIncomplete || values.force),
       forceReason: values.reason,
       actor: values.actor,
     });
-    const sweepable = closeSweepHint(ledger, task_id);
-    const task = ledger.getTask(task_id)!;
     const archivePath = values.archive === false ? null : autoAudit(ledger, task_id);
     printArchiveResult({ task, archivePath, sweepable });
   },

@@ -241,17 +241,35 @@ forge doctor . --json
 
 ## 清理已关闭任务的分支、工作树与运行目录
 
-关账回执中的 `sweepable` 列出识别出的分支候选与建议命令。
+成功关账的 JSON 回执包含 `sweepable`。以下示例只展示该字段。
+
+```json
+{
+  "sweepable": {
+    "branches": [{ "repo": ".", "branch": "feat/example-task" }],
+    "command": "forge git sweep --task example-task"
+  }
+}
+```
+
+`branches` 的每项包含候选的 repo 名称和分支名。`command` 是建议的独立预览命令，空清单时仍会返回。
+`branches: []` 可能表示未发现候选，也可能表示关账后的探测失败。关账结果仍为 `CLOSED`。
+运行 `command` 重新预览并核对结果。关账回执只提供候选，实际删除结果记录在 `.workbench/sweep-log.jsonl`。
+
+关账期间只读探测 Git 和 PR。可信的 PR 合并见证可随成功关账一并写入账本，绑定任务挂载的 repo、分支和精确 HEAD。
+该见证仅供后续 sweep 使用，readiness 不采纳。关账后生成的清理提示本身只读。
+
 用 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 并列预览。
 核对候选和删除范围，经确认后分别加 `--apply`。可为 sweep 重复声明已关闭任务。
 sweep 保留活跃任务占用、保护分支、未合 PR 和脏工作树。Squash 或 Rebase Merge 的分支只有在交付证据能核实当前 tip 时才可清理。
 Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支，省略 `--task` 的 `--apply` 也会保留这些登记。
 若需清理过期登记，在对应 repo 单独运行 `git worktree prune --dry-run --verbose`，核对该 repo 的所有候选并确认后，
 再单独运行 `git worktree prune --verbose`。登记清理后重新预览 sweep。
-可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或未 CLOSED 时整批在扫描前拒绝。已关闭任务缺少运行目录时没有候选。其他清理模式不接受 `--task`。
+可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或未 CLOSED 时整批在扫描前拒绝。
 
 省略任务选择时，`forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
+已关闭任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。其他 prune 模式不接受 `--task`。
 关账不会自动执行清理。OPEN、HANDED_OFF、CANCELLED 和未知任务均跳过。
 `forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，列出最大的五个已关闭任务。
 

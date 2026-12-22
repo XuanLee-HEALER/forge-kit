@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isOid, listWorkbenchRepos, runGit } from "../git/git";
 import { checkoutOriginUrls } from "../git/git-pin";
 import { repoOrigin } from "../git/remote";
+import type { CloseTaskParams } from "../ledger/delivery/archive";
 import { inspectPr, originPrNumber } from "../ledger/delivery/pr";
 import { Ledger } from "../ledger/store";
 import { appendEventInTx, withImmediateTx } from "../ledger/transactions";
@@ -69,12 +70,13 @@ function mergeReceipt(ledger: Ledger, attachment: TaskRepoRecord): MergeReceipt 
 }
 
 /** Validate the entire selection and capture branch ownership in one read-only ledger snapshot. */
-function ledgerScope(root: string, taskIds: string[]) {
+function ledgerScope(root: string, taskIds: string[], closingTaskId?: string) {
   const scope = {
     closed: new Map<string, Set<string>>(),
     receipts: new Map<string, MergeReceipt[]>(),
     protectedRefs: new Set<string>(),
     protectedWorktrees: new Set<string>(),
+    closingTip: undefined as string | undefined,
   };
   if (taskIds.some((id) => !id.trim())) throw new Error("--task requires a nonempty CLOSED task ID");
   if (!existsSync(ledgerDbPath(root))) {
@@ -87,7 +89,9 @@ function ledgerScope(root: string, taskIds: string[]) {
     for (const id of taskIds) {
       const task = ledger.getTask(id);
       if (!task) throw new Error("Task not found: " + id);
-      if (task.status !== "CLOSED") throw new Error("Sweep requires a CLOSED task: " + id);
+      if (id === closingTaskId && task.status === "OPEN") scope.closingTip = task.tip_hash;
+      else if (task.status !== "CLOSED" || id === closingTaskId)
+        throw new Error("Sweep requires a CLOSED task: " + id);
     }
     const selected = new Set(taskIds);
     const managed = ledger.db
@@ -96,10 +100,11 @@ function ledgerScope(root: string, taskIds: string[]) {
       )
       .all();
     for (const task of managed) {
-      if (task.status === "CLOSED" && selected.size && !selected.has(task.task_id)) continue;
+      const closed = task.status === "CLOSED" || task.task_id === closingTaskId;
+      if (closed && selected.size && !selected.has(task.task_id)) continue;
       for (const row of ledger.getTaskRepos(task.task_id)) {
         const repo = canonicalRepoPath(root, row.repo);
-        if (task.status === "CLOSED") {
+        if (closed) {
           const branches = scope.closed.get(repo) ?? new Set<string>();
           branches.add(row.branch);
           scope.closed.set(repo, branches);
@@ -473,10 +478,10 @@ function sweep(
   workbenchRoot: string,
   opts: SweepOptions,
   report: (message: string) => void,
-  observeMerge?: (proof: ObservedMerge) => void,
+  preview?: { scope: ReturnType<typeof ledgerScope>; observeMerge: (proof: ObservedMerge) => void },
 ) {
   const root = existsSync(workbenchRoot) ? realpathSync(workbenchRoot) : workbenchRoot;
-  const scope = ledgerScope(root, opts.taskIds ?? []);
+  const scope = preview?.scope ?? ledgerScope(root, opts.taskIds ?? []);
   const cfg = loadWorkbenchConfig(root);
   const keep = new RegExp(opts.keepPattern || DEFAULT_KEEP_RE);
   const onlyRepo = opts.repo && canonicalRepoPath(root, opts.repo);
@@ -518,7 +523,7 @@ function sweep(
       cfg.git_org,
       report,
       skippedOpenTasks,
-      observeMerge,
+      preview?.observeMerge,
     );
     for (const { kind, branch, path, sha } of plan) {
       if (kind === "local") plannedLocal.push({ repo, branch });
@@ -564,49 +569,70 @@ function sweep(
   };
 }
 
-/** Persist tool observations for sweep alone, bound to the closed attachment's recorded head. */
+/** Store exact-tip observations before the closing event. The caller owns the close transaction. */
 function recordSweepMerges(ledger: Ledger, taskId: string, proofs: ObservedMerge[]) {
-  if (!proofs.length) return;
-  withImmediateTx(ledger.db, () => {
-    if (ledger.getTask(taskId)?.status !== "CLOSED") return;
-    const attachments = ledger.getTaskRepos(taskId);
-    for (const { repo, branch, head, base, target, url } of proofs) {
-      if (!attachments.some((row) => row.repo === repo && row.branch === branch && row.head_sha === head))
-        continue;
-      appendEventInTx(ledger.db, {
-        task_id: taskId,
-        event_type: SWEEP_MERGE_OBSERVED,
-        actor: "tool",
-        repo,
-        branch,
-        sha: head,
-        payload: {
-          status: "pass",
-          summary: url,
-          meta: { state: "MERGED", pr_url: url, pr_head_oid: head, base_branch: base, target_oid: target },
-        },
-      });
-    }
-  });
+  const attachments = ledger.getTaskRepos(taskId);
+  for (const { repo, branch, head, base, target, url } of proofs) {
+    if (!attachments.some((row) => row.repo === repo && row.branch === branch && row.head_sha === head))
+      continue;
+    appendEventInTx(ledger.db, {
+      task_id: taskId,
+      event_type: SWEEP_MERGE_OBSERVED,
+      actor: "tool",
+      repo,
+      branch,
+      sha: head,
+      payload: {
+        status: "pass",
+        summary: url,
+        meta: { state: "MERGED", pr_url: url, pr_head_oid: head, base_branch: base, target_oid: target },
+      },
+    });
+  }
 }
 
-/** Suggest scoped cleanup after close and retain any verified merge observations for future sweeps. */
-export function closeSweepHint(ledger: Ledger, taskId: string) {
-  const command = "forge git sweep --task " + Bun.$.escape(taskId);
+/** Preview the post-close scope without holding the writer lock during Git and PR probes. */
+function prepareCloseSweep(ledger: Ledger, taskId: string) {
   try {
+    const root = realpathSync(ledger.workbenchRoot);
+    const scope = ledgerScope(root, [taskId], taskId);
+    if (!scope.closed.size) return;
     const proofs: ObservedMerge[] = [];
-    const plan = sweep(
-      ledger.workbenchRoot,
-      { apply: false, fetch: false, taskIds: [taskId] },
-      () => {},
-      (proof) => proofs.push(proof),
-    );
-    recordSweepMerges(ledger, taskId, proofs);
+    const plan = sweep(root, { apply: false, fetch: false, taskIds: [taskId] }, () => {}, {
+      scope,
+      observeMerge: (proof) => proofs.push(proof),
+    });
     const branches = new Map<string, Branch>();
     for (const branch of [...plan.plannedLocal, ...plan.plannedRemote])
       branches.set(branchKey(branch.repo, branch.branch), branch);
-    return { branches: [...branches.values()], command };
+    return { tip: scope.closingTip, proofs, branches: [...branches.values()] };
   } catch {
-    return { branches: [], command };
+    // An unavailable preview must not affect the close.
   }
+}
+
+/** Close through the ordinary gates and keep sweep observations in the same atomic event chain. */
+export function closeWithSweepHint(ledger: Ledger, params: Omit<CloseTaskParams, "archive">) {
+  const taskId = params.task_id;
+  const command = "forge git sweep --task " + Bun.$.escape(taskId);
+  const close = () => ledger.closeTask({ ...params, archive: false }).task;
+  const preview =
+    params.forceIncomplete && !params.forceReason?.trim() ? undefined : prepareCloseSweep(ledger, taskId);
+  if (!preview || (!preview.branches.length && !preview.proofs.length))
+    return { task: close(), sweepable: { branches: [], command } };
+
+  return withImmediateTx(ledger.db, () => {
+    const pending = ledger.getTask(taskId);
+    let branches: Branch[] = [];
+    if (pending?.status === "OPEN" && pending.tip_hash === preview.tip) {
+      try {
+        if (preview.proofs.length)
+          withImmediateTx(ledger.db, () => recordSweepMerges(ledger, taskId, preview.proofs));
+        branches = preview.branches;
+      } catch {
+        // A rolled-back witness write leaves the original close path available.
+      }
+    }
+    return { task: close(), sweepable: { branches, command } };
+  });
 }
