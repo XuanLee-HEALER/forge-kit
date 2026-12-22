@@ -73,9 +73,11 @@ export function readHistoricalReviewReceipt(
   if (!binding || event.seq < Math.max(binding.floor, freeze + 1) || event.seq >= binding.until) return;
   const receipt = parseReceipt(event, payload, event.task_id, freeze, binding.floor);
   if (!receipt?.native || !receipt.summary.trim()) return;
-  if (receipt.status === "blocked") {
+  // Older native registrations could record a blocked review without risk.
+  if (receipt.risk !== undefined) {
+    if (receipt.status !== "blocked") return;
     if (receipt.risk !== "L1" && receipt.risk !== "L2" && receipt.risk !== "L3") return;
-  } else if (receipt.risk !== undefined) return;
+  }
   return receipt;
 }
 
