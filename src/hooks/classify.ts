@@ -24,7 +24,7 @@ import {
 } from "./hook-io";
 import { logHookError } from "./diagnostics";
 import { readHookMemory } from "./memory-context";
-import { formatPostCompactMessage } from "./post-compact";
+import { formatCompactSessionContext, formatPostCompactMessage } from "./post-compact";
 import { handleUserPromptRunbookDirectives } from "./runbook-prompt";
 import type { CapturedEvidence } from "./types";
 import { Ledger } from "../ledger/store";
@@ -253,10 +253,10 @@ function ledgerHook(
     } catch {
       logHookError(workbenchRoot, `${evName} emergency state read failed`);
     }
-    const context = formatPostCompactMessage(workbenchRoot, ledgerEnabled, { ...focus, emergencyContext });
+    const options = { ...focus, emergencyContext };
     return evName === "PostCompact"
-      ? { compactMessage: context, recorded: 0 }
-      : { sessionContext: context, recorded: 0 };
+      ? { compactMessage: formatPostCompactMessage(workbenchRoot, ledgerEnabled, options), recorded: 0 }
+      : { sessionContext: formatCompactSessionContext(workbenchRoot, ledgerEnabled, options), recorded: 0 };
   }
   // Non-shell tool results need neither emergency receipts nor development evidence.
   if (evName === "PostToolUse") {
