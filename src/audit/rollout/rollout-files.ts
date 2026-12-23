@@ -13,7 +13,14 @@ import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { RefreshBudgetExceeded } from "../archive/refresh-budget";
 import { sha256Hex } from "../../shared/hash";
 import type { RolloutPrefixObserver } from "./rollout-prefixes";
-import { object, string, timestamp, turnId, type RolloutRecord } from "./rollout-record";
+import {
+  cumulativeUsagePayload,
+  object,
+  string,
+  timestamp,
+  turnId,
+  type RolloutRecord,
+} from "./rollout-record";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const sessionUuid = new RegExp("^" + uuid + "$", "i");
@@ -445,6 +452,7 @@ function usageSlot({ type, ts, ordinal, payload }: RolloutRecord) {
   if (
     ordinal !== null ||
     !ts ||
+    cumulativeUsagePayload(payload, kind === "token_usage_record") != null ||
     [payload.response_id, payload.request_id, payload.event_id, payload.id].some(string)
   )
     return null;

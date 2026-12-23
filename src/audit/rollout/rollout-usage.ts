@@ -1,6 +1,6 @@
 import { checkedUsage, isPlaceholder, positiveUsage } from "./rollout-counters";
 import { mixedIncrements, singleStreamIncrements } from "./rollout-increments";
-import { object, string, turnId, type RolloutRecord } from "./rollout-record";
+import { cumulativeUsagePayload, object, string, turnId, type RolloutRecord } from "./rollout-record";
 import { mergeReplay } from "./rollout-requests";
 import type { MirrorIdentity, Note, Sample } from "./rollout-usage-types";
 import { sumUsage } from "../cost/usage";
@@ -65,12 +65,7 @@ export function rolloutUsage(
     if (native && string(payload.thread_id) && payload.thread_id !== session_id) continue;
     const info = object(payload.info);
     const threadTotal = native && payload.thread_token_usage != null;
-    const total = checkedUsage(
-      native
-        ? (payload.thread_token_usage ?? payload.total_token_usage ?? info.total_token_usage)
-        : (info.total_token_usage ?? payload.total_token_usage),
-      note,
-    );
+    const total = checkedUsage(cumulativeUsagePayload(payload, native), note);
     const usage = native ? payload.usage : undefined;
     const lastRaw = native
       ? (payload.last_token_usage ?? info.last_token_usage)
