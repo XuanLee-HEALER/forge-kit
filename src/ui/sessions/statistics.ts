@@ -1,4 +1,7 @@
 import { object, string, timestamp, turnId, type RolloutRecord } from "../../audit/rollout/rollout-record";
+import { mergeRolloutRecords } from "../../audit/rollout/rollout-files";
+import { isActiveCapture } from "./graph";
+import type { Capture } from "./discovery";
 import { rolloutUsage } from "../../audit/rollout/rollout-usage";
 import { sumUsage, tokenFields, usageByModel } from "../../audit/cost/usage";
 import { priceModelUsage } from "../../audit/cost/cost-metrics";
@@ -385,6 +388,7 @@ export function sessionStats(
   started: string | null,
   note: Note,
   pricing: ModelsConfig["pricing"],
+  captureCopies?: { primaryActive: boolean; mirrors: readonly Capture[] | null },
 ): { stats: SessionStats; activity: string | null } {
   const stats = unknownStats(true);
   let cursor: Cursor;
@@ -501,10 +505,42 @@ export function sessionStats(
       project(fact, !lostLifecycle || line > overflow.lifecycleGap);
   }
 
-  const used = rolloutUsage(records, id, role, (warning) => {
+  let accountingRecords = records;
+  const unreconciled = () => {
+    incomplete = true;
+    note("Some session token usage could not be reconciled.");
+  };
+  if (captureCopies && !incomplete) {
+    const { primaryActive, mirrors } = captureCopies;
+    if (mirrors === null) unreconciled();
+    else if (mirrors.length) {
+      const copies = [{ active: primaryActive, records }];
+      for (const mirror of mirrors) {
+        try {
+          const copy = update(mirror.file, mirror.headerDigest);
+          if (copy.incomplete || copy.overflow) {
+            unreconciled();
+            break;
+          }
+          copies.push({
+            active: isActiveCapture(mirror),
+            records: copy.facts.flatMap(({ record, encrypted }) => (encrypted ? [] : [record])),
+          });
+        } catch {
+          unreconciled();
+          break;
+        }
+      }
+      if (!incomplete)
+        accountingRecords = mergeRolloutRecords(copies, (warning) => {
+          if (warning !== "Duplicate rollout files") unreconciled();
+        });
+    }
+  }
+
+  const used = rolloutUsage(accountingRecords, id, role, (warning) => {
     if (warning !== "Actual model is missing for usage" && warning !== "Token usage is missing") {
-      incomplete = true;
-      note("Some session token usage could not be reconciled.");
+      unreconciled();
     }
   });
   const usable = used.increments.filter((increment) => {

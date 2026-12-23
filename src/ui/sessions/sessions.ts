@@ -12,7 +12,7 @@ import {
   sameCapture,
   type Discovery,
 } from "./discovery";
-import { authorizeSessions, preferredCapture } from "./graph";
+import { authorizeSessions, isActiveCapture, preferredCapture } from "./graph";
 import {
   makeScope,
   publicSessionId,
@@ -223,11 +223,18 @@ export function inspectSessions(
       Number(b.capture.file.mtime - a.capture.file.mtime) ||
       a.id.localeCompare(b.id),
   );
-  for (const member of ordered.slice(0, maxLiveStatistics)) {
-    const { capture, id, role, scope } = member;
+  const retained = ordered.slice(0, maxLiveStatistics);
+  // Reserve one read for each listed session before spending this refresh's budget on mirror copies.
+  let filesAvailable = maxLiveStatistics - retained.length;
+  for (const { capture, mirrors, id, role, scope } of retained) {
+    const eligible = mirrors && mirrors.length <= filesAvailable ? mirrors : null;
+    filesAvailable -= eligible?.length ?? 0;
     stats.set(
       id,
-      sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note, pricing),
+      sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note, pricing, {
+        primaryActive: isActiveCapture(capture),
+        mirrors: eligible,
+      }),
     );
   }
   if (ordered.length > maxLiveStatistics)
@@ -266,7 +273,14 @@ export function inspectSessions(
       tool_calls: node.tool_calls,
       last_activity_at: observed?.activity ?? node.started_at,
       authorization,
-      milestone: JSON.stringify([node.status, node.turns, node.ended_at, node.tool_calls, node.usage]),
+      milestone: JSON.stringify([
+        node.status,
+        node.turns,
+        node.ended_at,
+        node.tool_calls,
+        node.usage,
+        node.estimated_cost_usd,
+      ]),
     });
   }
   return {

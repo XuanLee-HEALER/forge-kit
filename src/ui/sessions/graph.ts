@@ -9,6 +9,7 @@ const knownRoles = new Set<string>(accountingRoles);
 type Member = {
   id: string;
   capture: Capture;
+  mirrors: Capture[] | null;
   parent: string | null;
   role: string;
   scope: SessionScope;
@@ -20,12 +21,16 @@ type Graph = {
   direct: Set<string>;
 };
 
+/** Distinguish the active and archived discovery roots without altering transcript selection. */
+export function isActiveCapture(capture: Capture) {
+  return !capture.file.path.includes("/archived_sessions/");
+}
+
 /** Prefer the current capture, then the most complete copy, with a stable tie break. */
 export function preferredCapture(group: Capture[]): Capture {
   return group.sort(
     (a, b) =>
-      Number(a.file.path.includes("/archived_sessions/")) -
-        Number(b.file.path.includes("/archived_sessions/")) ||
+      Number(isActiveCapture(b)) - Number(isActiveCapture(a)) ||
       b.file.size - a.file.size ||
       a.file.path.localeCompare(b.file.path),
   )[0];
@@ -63,6 +68,7 @@ export function authorizeSessions(
 
   const parents = new Map<string, string>();
   const children = new Map<string, string[]>();
+  const conflictingParents = new Set<string>();
   for (const [id, group] of groups) {
     const refs = new Set(group.flatMap(({ meta }) => (meta.parent ? [meta.parent] : [])));
     const possible = new Set([...refs].map(canonical));
@@ -71,6 +77,7 @@ export function authorizeSessions(
       refs.has("!conflicting") ||
       (refs.size > 0 && group.some(({ meta }) => !meta.parent))
     ) {
+      conflictingParents.add(id);
       note("Conflicting rollout parent threads.");
       continue;
     }
@@ -223,6 +230,8 @@ export function authorizeSessions(
     members.set(id, {
       id,
       capture,
+      mirrors:
+        conflictingParents.has(id) && group.length > 1 ? null : group.filter((copy) => copy !== capture),
       parent,
       role: role ?? (child && !life.has(id) ? "other" : "main"),
       scope,

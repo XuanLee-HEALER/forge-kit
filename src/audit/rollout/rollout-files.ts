@@ -459,7 +459,10 @@ function usageSlot({ type, ts, ordinal, payload }: RolloutRecord) {
   return JSON.stringify([kind, ts, turnId(payload)]);
 }
 
-/** Prefer the most complete copy and merge additional record occurrences without reusing an ordinal. */
+/** Compare record occurrences using type, timestamp and payload, independently of ordinal. */
+const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
+
+/** Read captured rollout files and reconcile additional record occurrences without reusing an ordinal. */
 export function mergedRecords(
   files: SessionFile[],
   note: Note,
@@ -468,49 +471,51 @@ export function mergedRecords(
   prefixes?: RolloutPrefixObserver,
   prepared?: ReturnType<typeof prepareRolloutReads>,
 ) {
-  /** Compare record occurrences across copies using type, timestamp and payload, independently of ordinal. */
-  const identityOf = (record: RolloutRecord) => JSON.stringify([record.type, record.ts, record.payload]);
   const encryptedCounts = new Map<string, number>();
   const physicalCopies = new Map<string, RolloutRecord[]>();
-  const copies = files
-    .map((file) => {
-      const key = prepared?.id(file.path);
-      const prior = key === undefined ? undefined : physicalCopies.get(key);
-      if (prior) return { active: file.active, records: prior };
-      const records: RolloutRecord[] = [];
-      const seen = new Map<number, RolloutRecord>();
-      const skipped = new Map<string, number>();
-      recordsIn(
-        file.path,
-        (record): undefined => {
-          if (record.ordinal !== null) {
-            const duplicate = seen.get(record.ordinal);
-            if (duplicate) {
-              if (identityOf(duplicate) !== identityOf(record))
-                note("Conflicting records with one rollout ordinal");
-              return;
-            }
-            seen.set(record.ordinal, record);
+  const copies = files.map((file) => {
+    const key = prepared?.id(file.path);
+    const prior = key === undefined ? undefined : physicalCopies.get(key);
+    if (prior) return { active: file.active, records: prior };
+    const records: RolloutRecord[] = [];
+    const seen = new Map<number, RolloutRecord>();
+    const skipped = new Map<string, number>();
+    recordsIn(
+      file.path,
+      (record): undefined => {
+        if (record.ordinal !== null) {
+          const duplicate = seen.get(record.ordinal);
+          if (duplicate) {
+            if (identityOf(duplicate) !== identityOf(record))
+              note("Conflicting records with one rollout ordinal");
+            return;
           }
-          records.push(record);
-        },
-        note,
-        onEncrypted
-          ? (key) => {
-              const count = (skipped.get(key) ?? 0) + 1;
-              skipped.set(key, count);
-              if (count > (encryptedCounts.get(key) ?? 0)) encryptedCounts.set(key, count);
-            }
-          : undefined,
-        inputs,
-        prefixes,
-        prepared?.cursors,
-      );
-      if (key !== undefined) physicalCopies.set(key, records);
-      return { active: file.active, records };
-    })
-    .sort((a, b) => b.records.length - a.records.length);
+          seen.set(record.ordinal, record);
+        }
+        records.push(record);
+      },
+      note,
+      onEncrypted
+        ? (key) => {
+            const count = (skipped.get(key) ?? 0) + 1;
+            skipped.set(key, count);
+            if (count > (encryptedCounts.get(key) ?? 0)) encryptedCounts.set(key, count);
+          }
+        : undefined,
+      inputs,
+      prefixes,
+      prepared?.cursors,
+    );
+    if (key !== undefined) physicalCopies.set(key, records);
+    return { active: file.active, records };
+  });
   if (onEncrypted) onEncrypted([...encryptedCounts.values()].reduce((sum, count) => sum + count, 0));
+  return mergeRolloutRecords(copies, note);
+}
+
+/** Reconcile records from attested copies of one session; prefer active copies for ambiguous anonymous slots. */
+export function mergeRolloutRecords(captures: { active?: boolean; records: RolloutRecord[] }[], note: Note) {
+  const copies = [...captures].sort((a, b) => b.records.length - a.records.length);
   const baseline = copies[0]?.records ?? [];
   if (copies.length <= 1) return baseline;
   note("Duplicate rollout files");
