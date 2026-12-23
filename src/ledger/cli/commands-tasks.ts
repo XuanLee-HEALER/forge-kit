@@ -297,7 +297,7 @@ Both sides of a modification or rename must qualify. Role triggers inspect
 every changed path, including both sides of a rename.`,
     )
     .action(async (taskId, options) => {
-      const id = requireId(taskId);
+      const id = requireId(taskId, "Expected a task ID for review-plan");
       if (!(await ledgerExists())) throw new Error("No task ledger in this workbench");
       await withLedger(async (db) => {
         const { reviewPlan, formatReviewPlan } = await import("../review/review-plan");
