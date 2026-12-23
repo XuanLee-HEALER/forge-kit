@@ -237,9 +237,29 @@ export function recordEndpoint(
   }
 }
 
+/** Interpret an exact receipt after the caller establishes its task, repo, branch and version. */
+export function requiredEvidenceStatus(
+  { requiredKinds, floors, specState }: Context,
+  ev: Pick<ReceiptEvent, "actor" | "seq">,
+  p: Pick<Payload, "kind" | "status"> & { source?: unknown },
+): EvidenceResult["status"] | undefined {
+  if (
+    p.kind &&
+    requiredKinds.has(p.kind) &&
+    (p.kind === "fat"
+      ? ev.seq >= floors.fat
+      : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
+    (p.status === "pass" || p.status === "fail") &&
+    !(EXECUTABLE_EVIDENCE.has(p.kind) && evidenceSource(p, ev.actor) === "manual") &&
+    // Classify push delivery evidence by its recorded source before validating the receipt.
+    !isToolPushEvidence(p, ev.actor)
+  )
+    return p.status;
+}
+
 /** Fold admissible events into branch evidence and required receipt statuses, keeping event order. */
 export function collectEvidence(ctx: Context) {
-  const { params, ledger, requiredKinds, waiverBinding, floors, specState } = ctx;
+  const { params, ledger, waiverBinding, floors, specState } = ctx;
   const requiredRepoPath = resolve(ledger.workbenchRoot, params.repo);
   const latestRequired = new Map<string, EvidenceResult>();
   let manualFailure: string | undefined;
@@ -283,19 +303,9 @@ export function collectEvidence(ctx: Context) {
         }
       }
       if (EXECUTABLE_EVIDENCE.has(p.kind) && source === "manual") continue;
-      if (
-        requiredKinds.has(p.kind) &&
-        matchesRecordedRepo &&
-        waiverBinding &&
-        ev.branch === waiverBinding.branch &&
-        (p.kind === "fat"
-          ? ev.seq >= floors.fat
-          : specState.freeze_seq !== null && ev.seq > specState.freeze_seq) &&
-        (p.status === "pass" || p.status === "fail") &&
-        // Classify push delivery evidence by its recorded source before validating the receipt.
-        !isToolPushEvidence(p, ev.actor)
-      ) {
-        latestRequired.set(p.kind, { seq: ev.seq, status: p.status });
+      if (matchesRecordedRepo && waiverBinding && ev.branch === waiverBinding.branch) {
+        const status = requiredEvidenceStatus(ctx, ev, p);
+        if (status) latestRequired.set(p.kind, { seq: ev.seq, status });
       }
       recordVerification(ctx, p, ev, evidence);
       if (p.kind === "lint") {

@@ -196,9 +196,7 @@ export function advancementProof(
     if (cached) return cached;
     const result = (receipts.get(key) ?? []).flatMap((event) => {
       const payload = parsed.get(event.seq)!;
-      return event.event_type === "EVIDENCE_CAPTURED" &&
-        payload.status === "fail" &&
-        rules.definition(event, payload, kind)
+      return event.event_type === "EVIDENCE_CAPTURED" && rules.isFailure(event, payload, kind)
         ? [event.seq]
         : [];
     });
@@ -246,7 +244,7 @@ export function advancementProof(
         event.seq > lastFailure &&
         event.seq <= through &&
         intact(event) &&
-        rules.passPolicy(event, parsed.get(event.seq)!, kind, to),
+        rules.resolvesFailure(event, parsed.get(event.seq)!, kind, to),
     );
     if (!realPass)
       throw new Error(`target ${to} has unresolved ${kind} failure #${lastFailure}; collect fresh evidence`);

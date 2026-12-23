@@ -5,6 +5,7 @@ import {
   currentVerificationMeta,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
+import { requiredEvidenceStatus } from "../readiness/readiness-evidence";
 import type { Context } from "../readiness/readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, type EventRecord } from "../types";
 import type { AdvancePolicy } from "./projection";
@@ -97,13 +98,6 @@ export function receiptRules(ctx: Context, dir: string, attachmentFloor: number)
     if (source === "subagent") return;
     if ((source === "tool" || source === "hook") && event.actor !== source) return;
     if (EXECUTABLE_EVIDENCE.has(kind) && source === "manual") return;
-    if (
-      payload.meta?.delivery_endpoint !== undefined ||
-      payload.meta?.stage_receipts !== undefined ||
-      payload.meta?.runbook_id !== undefined ||
-      payload.meta?.action_id !== undefined
-    )
-      return;
     return { source, meta: payload.meta };
   }
 
@@ -123,7 +117,16 @@ export function receiptRules(ctx: Context, dir: string, attachmentFloor: number)
     head: string,
   ): AdvancePolicy | undefined {
     const binding = definition(event, payload, kind);
-    if (!binding || payload.status !== "pass" || payload.meta?.waiver_id !== undefined) return;
+    if (
+      !binding ||
+      payload.status !== "pass" ||
+      payload.meta?.waiver_id !== undefined ||
+      payload.meta?.delivery_endpoint !== undefined ||
+      payload.meta?.stage_receipts !== undefined ||
+      payload.meta?.runbook_id !== undefined ||
+      payload.meta?.action_id !== undefined
+    )
+      return;
     if (kind !== "verify")
       return {
         rule: "versioned_evidence",
@@ -168,5 +171,20 @@ export function receiptRules(ctx: Context, dir: string, attachmentFloor: number)
     };
   }
 
-  return { assertKind, definition, non_advanceable_globs, passPolicy };
+  /** Exact failures take precedence even if their metadata bars carrying a positive receipt. */
+  function isFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string) {
+    if (event.seq < evidenceFloor(kind) || payload.status !== "fail") return false;
+    return requiredEvidenceStatus(ctx, event, payload) === "fail" || !!definition(event, payload, kind);
+  }
+
+  /** A later exact success can resolve a target failure independently of carry eligibility. */
+  function resolvesFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string, head: string) {
+    if (event.seq < evidenceFloor(kind) || payload.status !== "pass") return false;
+    return (
+      (kind !== "verify" && requiredEvidenceStatus(ctx, event, payload) === "pass") ||
+      !!passPolicy(event, payload, kind, head)
+    );
+  }
+
+  return { assertKind, isFailure, non_advanceable_globs, passPolicy, resolvesFailure };
 }
