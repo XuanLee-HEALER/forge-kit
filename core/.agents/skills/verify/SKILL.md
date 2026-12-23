@@ -30,11 +30,20 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
   --repo "$REPO" --branch "$BRANCH" --sha "$HEAD"
 ```
 
-交付前的 readiness 和 baseline waiver 用于主干合并与最终交付。尚缺证据时，继续执行验证，并在实例授权范围内部署到中间环境、运行集成验收，按实际结果登记通过或失败。
+仅在合并主干、最终交付或关账前申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段继续采集实际验证结果，留待最终门禁核对。
 
 环境验收可用 `extensions.verification.required_evidence` 配置，仓级 `repos.<repo>.required_evidence` 整体覆盖全局列表。用 `forge ledger readiness "$TASK" --repo "$REPO"` 核对当前 HEAD，按输出命令登记实际结果。人工豁免用 `forge ledger waiver create --task "$TASK" --repo "$REPO" --evidence <kind> --sha "$HEAD" --reason <理由>` 登记，操作者在主会话单独发送 `批准 <bw-id>`。
 
-**输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。必需验收有通过回执或有效人工豁免后交给 ship。
+同冻结轮内已有合格实测、目标增量通过独立评审时，可显式递进相应验证证据：
+
+```sh
+forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
+  --from "$SOURCE_HEAD" --to "$HEAD" --kind verify --reason "$REASON"
+```
+
+核对 readiness 逐笔披露的原始回执、差异、有效性和实际采信。命中 `non_advanceable_globs` 或递进失效时补实测。
+
+**输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。必需验收已取得通过回执、有效递进证明或适用人工豁免后交给 ship。
 
 在隔离验证中，`--offline` 向准备动作传递 `FORGE_VERIFY_OFFLINE=1`。各动作负责选用工具的离线选项或已预热的缓存。将锁文件、配置、模块及其他固定输入列入动作的 `inputs`。通过参数传入由程序写入的输出路径。
 

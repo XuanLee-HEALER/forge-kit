@@ -155,6 +155,12 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 `src/ledger/readiness/readiness-evidence.ts` 应用回执，`src/ledger/readiness/readiness-gaps.ts` 解释缺口，
 `src/ledger/memory/memory-evidence.ts` 投影单项证据的深度。
 
+## 证据递进的仓库红线
+
+在 `extensions.verification.non_advanceable_globs` 配置可阻止证据递进的路径。仓级 `repos.<repo>.non_advanceable_globs` 整体覆盖全局列表，显式 `[]` 清空，省略则继承，默认没有红线。使用以 repo 根为基准的相对路径 glob，通配符为 `*`、`**`、`?`。空白、绝对路径、越界段和非法通配符语法报告配置键及下标。用 `forge instance contract verification` 和 `forge doctor` 核对。
+
+递进按完整 Git 差异匹配，覆盖新增、修改、删除和重命名两端，也包括生成文件和锁文件。命中任一规则须在目标版本补实测。详见[证据递进](ledger-and-evidence.md#证据递进)。
+
 ## 失败解析与存量基线豁免
 
 要判断修复后的失败是否仍属于已确认的存量问题，验证器比较稳定的失败标识。
@@ -194,7 +200,7 @@ flowchart TD
     Compare --> Receipt["核对定向测试并记录引用"]
 ```
 
-发起基线豁免审批前，确认所有改动已提交，工作树干净。
+仅在合并主干、最终交付或关账前申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段继续采集实际结果。申请前确认所有改动已提交、工作树干净。
 阶段豁免以 `bw-` 标识跟踪。申请时查找当前候选、当前冻结轮和当前策略下实际失败的完整验证回执，
 再按官方日志的路径、文件身份、内容摘要和输出边界重算指纹。配置了解析器的阶段必须有原始指纹，
 且日志重放要得到相同指纹。可选的 `--baseline-log` 登记附带日志的摘要。用于匹配的指纹来自正式日志。
