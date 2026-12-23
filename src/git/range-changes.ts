@@ -15,7 +15,9 @@ const readLimit = 32 * 1024 * 1024;
 const hexSha = /^(?:[a-f0-9]{4,64})$/i;
 
 function read(cwd: string, args: string[], attributes?: string) {
-  const { argv, env } = offlineGitInvocation(cwd, ["-c", "advice.graftFileDeprecated=false", ...args]);
+  const { argv, env } = offlineGitInvocation(cwd, args);
+  // Let the request scope validate the command before applying this fixed local override.
+  argv.splice(argv.length - args.length, 0, "-c", "advice.graftFileDeprecated=false");
   env.GIT_GRAFT_FILE = "/dev/null";
   env.GIT_ATTR_SOURCE = attributes;
   env.GIT_DIFF_OPTS = undefined;
