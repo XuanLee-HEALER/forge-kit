@@ -7,7 +7,7 @@ import {
   decodeGateSnapshot,
 } from "../../ledger/readiness/gate-snapshot";
 import { latestSpecConfirmation } from "../../ledger/spec/spec-confirmation";
-import { effectiveTestBaseline } from "../../ledger/spec/spec-state";
+import { archivedLockedTestFiles } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
 import type { EventRecord, TaskRecord } from "../../ledger/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
@@ -179,8 +179,7 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
   let amend_reason: string | null = null;
   const staleStages = new Set<string>();
   if (close && freeze !== null) {
-    const baseline = effectiveTestBaseline(ledger, close.task_id, close.seq);
-    if (baseline?.freezeSeq === freeze) locked_test_files = baseline.files ?? {};
+    locked_test_files = archivedLockedTestFiles(ledger, close.task_id, freeze, close.seq);
     const rows = ledger.db
       .query<Pick<EventRecord, "event_type" | "payload_json">, [string, number, number, number]>(
         `SELECT event_type, payload_json FROM events

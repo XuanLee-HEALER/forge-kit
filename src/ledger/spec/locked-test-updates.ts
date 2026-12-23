@@ -42,6 +42,25 @@ export function regularTestMode(mode: string) {
 
 const sha256 = /^[a-f0-9]{64}$/;
 
+type Attachment = { task_id: string; repo: string; branch: string; base_sha: string | null };
+
+/** Use persisted repo IDs for archived mounts. Each detach ends its preceding generation. */
+function recordedAttachmentGeneration(ledger: TaskReadAccess, attachment: Attachment, before: number) {
+  const events = ledger.db
+    .query<{ seq: number; event_type: string }, [string, string, string, number]>(
+      `SELECT seq, event_type FROM events
+       WHERE task_id=? AND repo=? AND branch=? AND seq<?
+         AND event_type IN ('REPO_ATTACHED','REPO_DETACHED') ORDER BY seq DESC`,
+    )
+    .iterate(attachment.task_id, attachment.repo, attachment.branch, before);
+  let generation: number | null = null;
+  for (const event of events) {
+    if (event.event_type === "REPO_DETACHED") break;
+    generation = event.seq;
+  }
+  return generation;
+}
+
 /** Bind recorded updates to the unchanged mount generation and the child's normal closure. */
 function boundUpdate(
   ledger: TaskReadAccess,
@@ -52,6 +71,7 @@ function boundUpdate(
   childId: string,
   close: ClosedEvidence,
   closeSeq: number,
+  repoIdentity: "live" | "recorded",
 ) {
   const { repo, branch, base_sha } = proof;
   if (
@@ -65,17 +85,19 @@ function boundUpdate(
   )
     return false;
   const mount = { task_id: taskId, repo, branch, base_sha };
-  const generation = attachmentGeneration(ledger, mount, seq);
+  const readGeneration = repoIdentity === "recorded" ? recordedAttachmentGeneration : attachmentGeneration;
+  const generation = readGeneration(ledger, mount, seq);
   if (
     generation === null ||
     generation !== proof.parent_attachment_seq ||
-    generation !== attachmentGeneration(ledger, mount, before)
+    generation !== readGeneration(ledger, mount, before)
   )
     return false;
+  const repoColumn = repoIdentity === "recorded" ? "repo" : "canonical_repo(repo)";
   const parentAttachment = ledger.db
     .query<{ base_sha: string | null }, [string, string, string, number]>(
       `SELECT json_extract(payload_json, '$.base_sha') AS base_sha FROM events
-       WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND seq<? AND event_type='REPO_ATTACHED'
+       WHERE task_id=? AND ${repoColumn}=? AND branch=? AND seq<? AND event_type='REPO_ATTACHED'
        ORDER BY seq DESC LIMIT 1`,
     )
     .get(taskId, repo, branch, seq);
@@ -88,10 +110,10 @@ function boundUpdate(
       row.base_sha === proof.child_base &&
       row.head_sha === proof.child_head,
   );
-  return child && child.attachment_seq === attachmentGeneration(ledger, child, closeSeq);
+  return child && child.attachment_seq === readGeneration(ledger, child, closeSeq);
 }
 
-/** Apply each bound repo result atomically to its previous effective values, using ledger metadata only. */
+/** Apply each bound repo result atomically to its previous effective values. */
 export function applyLockedTestUpdates(
   ledger: TaskReadAccess,
   taskId: string,
@@ -99,6 +121,7 @@ export function applyLockedTestUpdates(
   before: number,
   payload: AbsorbedLockUpdates,
   baseline: LockedTestBaseline,
+  repoIdentity: "live" | "recorded" = "live",
 ): LockedTestBaseline {
   if (!baseline.files || !Array.isArray(payload.results)) return baseline;
   const results = payload.results.filter(
@@ -123,7 +146,19 @@ export function applyLockedTestUpdates(
   const blobs = { ...baseline.blobs };
   const modes = { ...baseline.modes };
   for (const proof of results) {
-    if (!boundUpdate(ledger, taskId, event.seq, before, proof, payload.child_id, close, payload.close_seq))
+    if (
+      !boundUpdate(
+        ledger,
+        taskId,
+        event.seq,
+        before,
+        proof,
+        payload.child_id,
+        close,
+        payload.close_seq,
+        repoIdentity,
+      )
+    )
       continue;
     const seen = new Set<string>();
     const updates = proof.locked_test_updates!;
