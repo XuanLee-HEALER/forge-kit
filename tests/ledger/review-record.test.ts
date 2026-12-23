@@ -292,6 +292,50 @@ test("A1 resolves the review session roots in priority order and persists reliab
   }
 });
 
+test("R07 registers quality synthesis and the global report under separate native sessions", () => {
+  const controller = reviewSession("controller");
+  const business = reviewSession("global-business");
+  const workers = [reviewSession("quality-lane-one"), reviewSession("quality-lane-two")];
+  const round = join(f.root, ".workbench", "runs", task, "review-lanes", head, controller, "1");
+  mkdirSync(round, { recursive: true });
+  const reports = {
+    "synthesis.md": "# Review synthesis\n\nBusiness and both quality lanes cover the pinned revision.\n",
+    "lane-1.md": `# First quality candidate\n\nWorker ${workers[0]}\n`,
+    "lane-2.md": `# Second quality candidate\n\nWorker ${workers[1]}\n`,
+    "quality.md": `# Quality pass\n\nSynthesis: synthesis.md\nController: ${controller}\nWorkers: ${workers.join(", ")}\n`,
+    "business.md": `# Business pass\n\nSynthesis: synthesis.md\nReviewer: ${business}\n`,
+  };
+  for (const [name, text] of Object.entries(reports)) writeFileSync(join(round, name), text);
+  expect(ok("reviews", task)).toEqual([]);
+
+  for (const [role, session, model, effort] of [
+    ["quality", controller, "fixture-controller-override", "medium"],
+    ["business", business, "fixture-business-override", "high"],
+  ] as const) {
+    report = join(round, `${role}.md`);
+    ok(...args(role), "--session-id", session, "--model", model, "--effort", effort);
+    const registered = ok("reviews", task).at(-1);
+    expect(registered).toMatchObject({
+      role,
+      session_id: session,
+      model,
+      effort,
+      repo: "service",
+      branch: "feature",
+      base,
+      head,
+      status: "pass",
+      report_sha256: createHash("sha256").update(reports[`${role}.md`]).digest("hex"),
+    });
+    expect(readFileSync(resolve(f.root, registered.report_path), "utf8")).toBe(reports[`${role}.md`]);
+    const event = events().at(-1)!;
+    expect(JSON.parse(event.payload_json).meta.freeze_seq).toBe(f.ledger.getSpecState(task).freeze_seq);
+  }
+  expect(ok("reviews", task)).toHaveLength(2);
+  for (const [name, text] of Object.entries(reports))
+    expect(readFileSync(join(round, name), "utf8")).toBe(text);
+});
+
 test("A2 rejects non-UUID reviews before writing and supports offline or incomplete sessions", () => {
   const runs = join(f.root, ".workbench", "runs", task);
   const files = () => {
