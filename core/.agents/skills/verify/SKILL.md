@@ -30,7 +30,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
   --repo "$REPO" --branch "$BRANCH" --sha "$HEAD"
 ```
 
-仅在合并主干、最终交付或关账前申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段继续采集实际验证结果，留待最终门禁核对。
+仅在合并主干、最终交付或关账前申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段按实例授权继续采集实际验证结果，照实登记通过或失败，留待最终门禁核对。
 
 环境验收可用 `extensions.verification.required_evidence` 配置，仓级 `repos.<repo>.required_evidence` 整体覆盖全局列表。用 `forge ledger readiness "$TASK" --repo "$REPO"` 核对当前 HEAD，按输出命令登记实际结果。人工豁免用 `forge ledger waiver create --task "$TASK" --repo "$REPO" --evidence <kind> --sha "$HEAD" --reason <理由>` 登记，操作者在主会话单独发送 `批准 <bw-id>`。
 

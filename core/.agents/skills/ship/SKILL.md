@@ -11,7 +11,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令、主会话审批和绑定执行由主控负责。
 
-合并主干、最终交付或关账前核验 readiness，只在这些阶段申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段继续采集 required_evidence 等实际结果。
+合并主干、最终交付或关账前核验 readiness，只在这些阶段申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段按实例授权继续采集 required_evidence 等实际结果。
 
 ## 子任务与父会话接收
 
