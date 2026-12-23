@@ -16,6 +16,8 @@ import {
   type Gaps,
   type RequiredEvidenceResult,
 } from "./readiness-gaps";
+import type { EvidenceAdvancement, EvidenceMeasurement } from "../advance/projection";
+import { applyAdvancements } from "../advance/readiness";
 import { checkReviewReadiness } from "../review/review-readiness";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */
@@ -45,6 +47,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
         required_review_roles: undefined,
         baseline_waivers: [] as WaiverReceipt[],
         required_evidence: [] as RequiredEvidenceResult[],
+        evidence_advancements: undefined as EvidenceAdvancement[] | undefined,
+        evidence_measurements: undefined as EvidenceMeasurement[] | undefined,
       },
     };
   }
@@ -75,7 +79,13 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
           failed: false,
           missing: "Specify one attached branch to verify delivery evidence",
         };
-  const { byBranch, latestRequired, manualFailure } = collectEvidence(ctx);
+  const evidence = collectEvidence(ctx);
+  const evidence_advancements = applyAdvancements(ctx, evidence);
+  const { byBranch, latestRequired, manualFailure } = evidence;
+  const evidence_measurements =
+    evidence_advancements && waiverBinding
+      ? exactMeasurements(waiverBinding.branch, params, byBranch, latestRequired)
+      : undefined;
   const summary = summarizeBranches(byBranch, attachments);
   const verification: Gaps = { missing: [], hasExplicitFailure: false };
   checkVerification(ctx, byBranch, summary, verification);
@@ -113,6 +123,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
       required_review_roles: review.requiredRoles,
       baseline_waivers: missing.length === 0 ? baselineWaivers : [],
       required_evidence,
+      ...(evidence_advancements && { evidence_advancements }),
+      ...(evidence_measurements?.length && { evidence_measurements }),
     },
     context: ctx,
     endpoint,
@@ -125,4 +137,24 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
       hasExplicitFailure: verification.hasExplicitFailure || requirements.hasExplicitFailure,
     },
   };
+}
+
+/** Describe exact receipts alongside advancements without treating waivers or inherited passes as measured. */
+function exactMeasurements(
+  branch: string,
+  params: ReadinessParams,
+  byBranch: ReturnType<typeof collectEvidence>["byBranch"],
+  required: ReturnType<typeof collectEvidence>["latestRequired"],
+): EvidenceMeasurement[] {
+  const measurements: EvidenceMeasurement[] = [];
+  const identify = (kind: string) => ({ repo: params.repo, branch, sha: params.head_sha, kind });
+  const verification = byBranch.get(branch);
+  const receipt = verification?.verificationReceipt;
+  if (receipt && !verification?.baselineWaivers?.length)
+    measurements.push({ ...identify("verify"), ...receipt });
+  for (const [kind, requirement] of required) {
+    if (requirement.source !== "advanced" && (kind !== "verify" || requirement.seq !== receipt?.seq))
+      measurements.push({ ...identify(kind), seq: requirement.seq, status: requirement.status });
+  }
+  return measurements;
 }

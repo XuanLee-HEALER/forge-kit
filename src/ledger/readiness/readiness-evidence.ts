@@ -17,7 +17,7 @@ import { isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "../types";
 
-export type EvidenceResult = { seq: number; status: "pass" | "fail" };
+export type EvidenceResult = { seq: number; status: "pass" | "fail"; source?: "advanced" };
 
 type Payload = {
   source?: EvidenceSource;
@@ -50,6 +50,7 @@ export type BranchEvidence = {
   unexecutedStages?: string[];
   endpoint?: string;
   absorptionVerificationGap?: string;
+  verificationReceipt?: EvidenceResult;
 };
 
 /** Read attachment history and evidence for the candidate SHA in event order. */
@@ -133,6 +134,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       );
       if (status === "fail") {
         evidence.checks.set("verify", "fail");
+        evidence.verificationReceipt = { seq: ev.seq, status };
         evidence.baselineWaivers = undefined;
         evidence.needsTargetedTest = needsTargetedTest;
         const executed = new Set(
@@ -142,6 +144,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       }
       if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
         evidence.checks.set("verify", "pass");
+        evidence.verificationReceipt = { seq: ev.seq, status };
         evidence.baselineWaivers = references;
         evidence.needsTargetedTest = false;
         evidence.unexecutedStages = undefined;

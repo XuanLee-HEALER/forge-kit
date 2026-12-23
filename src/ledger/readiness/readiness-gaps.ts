@@ -21,6 +21,7 @@ export interface RequiredEvidenceResult {
   status: "pass" | "missing" | "fail" | "waived";
   receipt_seq?: number;
   receipt_status?: EvidenceResult["status"];
+  receipt_source?: EvidenceResult["source"];
   waiver_id?: string;
 }
 
@@ -161,6 +162,7 @@ export function checkRequiredEvidence(
       kind,
       status,
       ...(receipt && { receipt_seq: receipt.seq, receipt_status: receipt.status }),
+      ...(receipt?.source && { receipt_source: receipt.source }),
       ...(waiver && { waiver_id: waiver.waiver_id }),
     });
     if (status === "missing" || status === "fail") {

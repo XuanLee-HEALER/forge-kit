@@ -1,6 +1,7 @@
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { canonicalRepoPath, type ReviewRole } from "../../workbench/config";
 import type { WaiverReceipt } from "../review/baseline-waivers";
+import { advancementText, type EvidenceAdvancement, type EvidenceMeasurement } from "../advance/projection";
 import { childReadinessGaps } from "../absorb/children";
 import type { TaskReader } from "../queries";
 import { inspectReadiness, requiresProductionCi } from "../readiness/readiness";
@@ -9,6 +10,9 @@ import type { RequiredEvidenceResult } from "../readiness/readiness-gaps";
 import { getSpecState } from "../spec/spec-state";
 
 import { readinessCheckout } from "../readiness/readiness-checkout";
+
+const baselineWaiverHint =
+  "Request bw- only before merging into the main branch, final delivery, or task close. Collect actual evidence for intermediate FAT acceptance and PRs that will remain unmerged.";
 
 /** Report readiness from a read transaction and signal failure through the CLI exit code. */
 export function readinessCli(
@@ -31,6 +35,9 @@ export function readinessCli(
         [];
       const baseline_waivers: WaiverReceipt[] = [];
       const required_evidence: RequiredEvidenceResult[] = [];
+      const evidence_advancements: EvidenceAdvancement[] = [];
+      const evidence_measurements: EvidenceMeasurement[] = [];
+      let showBaselineWaiverHint = false;
       const advisories: DiffAdvisory[] = [];
       const verification_hints: ReturnType<typeof verificationHint>[] = [];
       if (!task) missing.push("Task not found: " + task_id);
@@ -82,8 +89,15 @@ export function readinessCli(
             );
             baseline_waivers.push(...check.baseline_waivers);
             required_evidence.push(...check.required_evidence);
-            if (values.json && context?.verification && !hasFullReceipt)
-              verification_hints.push(verificationHint(repo, context.verification, dir, row.base_sha, head));
+            if (check.evidence_advancements) evidence_advancements.push(...check.evidence_advancements);
+            if (check.evidence_measurements) evidence_measurements.push(...check.evidence_measurements);
+            const verification = context?.verification;
+            showBaselineWaiverHint ||=
+              !!verification &&
+              ((!hasFullReceipt && verification.stages.length > 0) ||
+                check.required_evidence.some(({ status }) => status === "missing" || status === "fail"));
+            if (values.json && verification && !hasFullReceipt)
+              verification_hints.push(verificationHint(repo, verification, dir, row.base_sha, head));
             if (values.json) {
               const advisory = diffAdvisory(repo, dir, row.base_sha, head);
               if (advisory) advisories.push(advisory);
@@ -103,6 +117,9 @@ export function readinessCli(
         baseline_waivers,
         required_evidence,
         verification_hints,
+        ...(showBaselineWaiverHint && { baseline_waiver_hint: baselineWaiverHint }),
+        ...(evidence_advancements.length > 0 && { evidence_advancements }),
+        ...(evidence_measurements.length > 0 && { evidence_measurements }),
         ...(advisories.length > 0 && { advisories }),
       };
     })
@@ -129,7 +146,11 @@ export function readinessCli(
             " @ " +
             evidence.head,
         );
+    for (const { seq, kind, repo, branch, sha, status } of report.evidence_measurements ?? [])
+      console.log(`Measured #${seq} ${kind} · ${repo}:${branch} @ ${sha} · ${status}`);
+    for (const record of report.evidence_advancements ?? []) console.log(advancementText(record));
     for (const gap of report.missing) console.log("- " + gap);
+    if (report.baseline_waiver_hint) console.log(report.baseline_waiver_hint);
   }
   if (!report.ready) process.exitCode = 1;
 }
