@@ -30,7 +30,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
     const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
-    const expectedLock = { kit_version: "0.13.2", managed_files: hashes };
+    const expectedLock = { kit_version: "0.13.3", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(
@@ -68,11 +68,17 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
       expect(guidance, path).toBeDefined();
       expect(priorDelegation[index], path).not.toContain(guidance!);
       expect(readFileSync(join(release, "core", path), "utf8"), path).toContain(guidance!);
-      for (const text of ["构建", "隔离检出", 'fork_turns="none"', "一次", "正式回执", "关键结果", "轮询"]) {
+      for (const text of ["构建", "隔离检出", "一次", "正式回执", "关键结果", "轮询"]) {
         expect(guidance, path).toContain(text);
       }
-      expect(guidance, path).toMatch(/首次/);
-      expect(guidance, path).toMatch(/(?:验证|运行至)结束/);
+      if (path === "AGENTS.md") {
+        expect(installed).toMatch(/首次或重新派发[^\n]*`executor`[^\n]*fork_turns="none"/);
+        expect(guidance).toMatch(/完整验证[^\n]*一次返回正式回执/);
+      } else {
+        expect(guidance, path).toContain('fork_turns="none"');
+        expect(guidance, path).toMatch(/首次/);
+        expect(guidance, path).toMatch(/(?:验证|运行至)结束/);
+      }
       expect(guidance, path).not.toMatch(/\bgpt-\S+|\bclaude-\S+|\bgemini-\S+/i);
     }
     const help = s.ok([s.forge, "verify", "--help"]);
