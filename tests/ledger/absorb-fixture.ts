@@ -404,3 +404,21 @@ function absorbFixture(s: Sandbox) {
 
 export type AbsorbFixture = ReturnType<typeof absorbFixture>;
 export type AbsorbRepo = ReturnType<AbsorbFixture["repo"]>;
+
+/** Approve a test-only waiver via the public human prompt hook in the child fixture session. */
+export function approveAbsorbWaiver(f: AbsorbFixture, id: string) {
+  const result = Bun.spawnSync([process.execPath, join(kit, "src/bin/cli.ts"), "ledger-hook"], {
+    cwd: f.s.work,
+    env: f.s.env,
+    stdin: Buffer.from(
+      JSON.stringify({
+        hook_event_name: "UserPromptSubmit",
+        cwd: f.s.work,
+        session_id: childSession,
+        prompt: `批准 ${id}`,
+      }),
+    ),
+  });
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString()).toContain(`${id} APPROVED`);
+}
