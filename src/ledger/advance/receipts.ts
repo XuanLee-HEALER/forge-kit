@@ -140,21 +140,25 @@ export function receiptRules(ctx: Context, dir: string, attachmentFloor: number)
       !instance ||
       !verification ||
       !environment ||
-      (environment !== "isolated" && environment !== verification.environment) ||
-      meta.startup_failure ||
-      !completedVerificationStages(meta.stages, verification.stages) ||
-      (meta.stages as Record<string, unknown>[]).some((stage) =>
-        ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(stage, key)),
-      )
+      !meta.policy_sha256 ||
+      meta.startup_failure
     )
       return;
-
+    if (environment !== "isolated" && environment !== verification.environment)
+      throw new Error("verification policy environment changed; rerun forge verify");
     const fromPolicy = policyAt(event.sha, environment);
     const toPolicy = policyAt(head, environment);
     if (meta.policy_sha256 !== fromPolicy || toPolicy !== fromPolicy)
       throw new Error(
         `verification policy or ordered stages changed from ${event.sha} to ${head}; rerun forge verify`,
       );
+    if (
+      !completedVerificationStages(meta.stages, verification.stages) ||
+      (meta.stages as Record<string, unknown>[]).some((stage) =>
+        ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(stage, key)),
+      )
+    )
+      return;
     return {
       rule: "verify",
       non_advanceable_globs,

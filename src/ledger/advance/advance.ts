@@ -41,7 +41,8 @@ export function advanceEvidence(ledger: TaskQueryReader, taskId: string, options
     options.repo === undefined ? undefined : canonicalRepoPath(ledger.workbenchRoot, options.repo);
   return withImmediateTx(ledger.db, () => {
     const task = ledger.getTask(taskId);
-    if (task?.status !== "OPEN") throw new Error("Evidence advancement requires an OPEN task");
+    if (!task) throw new Error("Task not found: " + taskId);
+    if (task.status !== "OPEN") throw new Error("Evidence advancement requires an OPEN task");
     const matching = ledger
       .getTaskRepos(taskId)
       .filter(
