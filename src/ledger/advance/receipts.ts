@@ -5,7 +5,7 @@ import {
   currentVerificationMeta,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
-import { requiredEvidenceStatus } from "../readiness/readiness-evidence";
+import { manualEvidenceStatus, requiredEvidenceStatus } from "../readiness/readiness-evidence";
 import type { Context } from "../readiness/readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, type EventRecord } from "../types";
 import type { AdvancePolicy } from "./projection";
@@ -174,13 +174,18 @@ export function receiptRules(ctx: Context, dir: string, attachmentFloor: number)
   /** Exact failures take precedence even if their metadata bars carrying a positive receipt. */
   function isFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string) {
     if (event.seq < evidenceFloor(kind) || payload.status !== "fail") return false;
-    return requiredEvidenceStatus(ctx, event, payload) === "fail" || !!definition(event, payload, kind);
+    return (
+      manualEvidenceStatus(specState.freeze_seq, event, payload) === "fail" ||
+      requiredEvidenceStatus(ctx, event, payload) === "fail" ||
+      !!definition(event, payload, kind)
+    );
   }
 
   /** A later exact success can resolve a target failure independently of carry eligibility. */
   function resolvesFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string, head: string) {
     if (event.seq < evidenceFloor(kind) || payload.status !== "pass") return false;
     return (
+      manualEvidenceStatus(specState.freeze_seq, event, payload) === "pass" ||
       (kind !== "verify" && requiredEvidenceStatus(ctx, event, payload) === "pass") ||
       !!passPolicy(event, payload, kind, head)
     );

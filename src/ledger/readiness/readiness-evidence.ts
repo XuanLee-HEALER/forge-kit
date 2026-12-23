@@ -271,6 +271,22 @@ export function requiredEvidenceStatus(
     return p.status;
 }
 
+/** Interpret built-in manual evidence after the caller establishes its exact version and attachment. */
+export function manualEvidenceStatus(
+  freezeSeq: number | null,
+  ev: Pick<ReceiptEvent, "actor" | "seq">,
+  p: Pick<Payload, "kind" | "status"> & { source?: unknown },
+): EvidenceResult["status"] | undefined {
+  if (
+    p.kind === "manual" &&
+    evidenceSource(p, ev.actor) === "manual" &&
+    freezeSeq !== null &&
+    ev.seq > freezeSeq &&
+    (p.status === "pass" || p.status === "fail")
+  )
+    return p.status;
+}
+
 /** Fold admissible events into branch evidence and required receipt statuses, keeping event order. */
 export function collectEvidence(ctx: Context) {
   const { params, ledger, waiverBinding, floors, specState } = ctx;
@@ -301,26 +317,17 @@ export function collectEvidence(ctx: Context) {
       const source = evidenceSource(p, ev.actor);
       // A legacy repo alias can point to a different checkout by the time readiness reads it.
       const matchesRecordedRepo = ev.repo && resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath;
-      if (
-        p.kind === "manual" &&
-        source === "manual" &&
-        matchesRecordedRepo &&
-        waiverBinding &&
-        ev.branch === waiverBinding.branch &&
-        specState.freeze_seq !== null &&
-        ev.seq > specState.freeze_seq
-      ) {
-        if (p.status === "pass") manualFailure = undefined;
-        if (p.status === "fail") {
+      if (matchesRecordedRepo && waiverBinding && ev.branch === waiverBinding.branch) {
+        const manual = manualEvidenceStatus(specState.freeze_seq, ev, p);
+        if (manual === "pass") manualFailure = undefined;
+        if (manual === "fail") {
           const summary = typeof p.summary === "string" && p.summary.trim();
           manualFailure = `${params.repo}:${ev.branch} has unresolved manual/fail evidence (event #${ev.seq})${summary ? " — " + summary : ""}`;
         }
-      }
-      if (EXECUTABLE_EVIDENCE.has(p.kind) && source === "manual") continue;
-      if (matchesRecordedRepo && waiverBinding && ev.branch === waiverBinding.branch) {
         const status = requiredEvidenceStatus(ctx, ev, p);
         if (status) latestRequired.set(p.kind, { seq: ev.seq, status });
       }
+      if (EXECUTABLE_EVIDENCE.has(p.kind) && source === "manual") continue;
       recordVerification(ctx, p, ev, evidence);
       if (p.kind === "lint") {
         if (ev.seq >= floors.lint) evidence.checks.set("lint", p.status);
