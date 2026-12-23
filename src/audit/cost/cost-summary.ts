@@ -1,8 +1,8 @@
 import { redactAuditText } from "../../shared/redact";
 import type { Rework, Summary } from "../archive/summary";
 import {
+  accountingRoles,
   roles,
-  rolesBeforeController,
   rolesBeforeExecutor,
   stages,
   sumUsage,
@@ -97,8 +97,8 @@ export function validArchiveSessionFields(value: Record<string, unknown>): boole
 
 /** Accept the role keys in current archives and preserve each historical key set. */
 function summaryRoleKeys(buckets: unknown) {
-  if (!record(buckets) || Object.hasOwn(buckets, "review-controller")) return roles;
-  if (Object.hasOwn(buckets, "executor")) return rolesBeforeController;
+  if (!record(buckets) || Object.hasOwn(buckets, "review-controller")) return accountingRoles;
+  if (Object.hasOwn(buckets, "executor")) return roles;
   return Object.hasOwn(buckets, "reviewer") ? rolesBeforeExecutor : rolesBeforeReviewer;
 }
 
@@ -149,8 +149,7 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
   if (value.usage_entries !== undefined) {
     if (!Array.isArray(value.usage_entries)) throw new Error("Invalid audit usage entries");
     const sessions = new Set(value.sessions.map((session) => session.session_id));
-    const entryRoles =
-      roleKeys === roles || roleKeys === rolesBeforeController ? roleKeys : rolesBeforeExecutor;
+    const entryRoles = roleKeys === accountingRoles || roleKeys === roles ? roleKeys : rolesBeforeExecutor;
     entries = value.usage_entries.map((entry) => {
       if (
         !record(entry) ||

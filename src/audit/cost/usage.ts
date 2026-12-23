@@ -22,11 +22,11 @@ export const roles = [
   "scanner",
   "executor",
   "other",
-  "review-controller",
 ] as const;
-export const rolesBeforeController = roles.filter((role) => role !== "review-controller");
-export const rolesBeforeExecutor = rolesBeforeController.filter((role) => role !== "executor");
-export type Role = (typeof roles)[number];
+/** Current session roles. Standard cost reports retain the existing role keys when no controller contributed. */
+export const accountingRoles = [...roles, "review-controller"] as const;
+export const rolesBeforeExecutor = roles.filter((role) => role !== "executor");
+export type Role = (typeof accountingRoles)[number];
 export const stages = ["grill", "impl", "review", "verify", "ship", "unclassified"] as const;
 export type Stage = (typeof stages)[number];
 

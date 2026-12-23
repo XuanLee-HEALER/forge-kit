@@ -2,7 +2,7 @@ import type { ModelsConfig } from "../../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
 import { readAuditSummaryValue } from "../archive/files-reader";
 import { incompleteTurnWarning } from "../archive/refresh-budget";
-import { roles, rolesBeforeController, stages, sumUsage, type Usage } from "./usage";
+import { accountingRoles, roles, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
 export type CostRefresh = (root: string, taskId: string) => Summary | null;
@@ -114,9 +114,7 @@ export function attributedBuckets(summaries: Summary[]) {
         ),
       ]),
     );
-  const roleKeys = summaries.some(({ by_role }) => by_role["review-controller"])
-    ? roles
-    : rolesBeforeController;
+  const roleKeys = summaries.some(({ by_role }) => by_role["review-controller"]) ? accountingRoles : roles;
   return { by_role: groups("by_role", roleKeys), by_stage: groups("by_stage", stages) };
 }
 

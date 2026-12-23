@@ -7,7 +7,7 @@ import {
 } from "../../ledger/types";
 import { redactAuditText } from "../../shared/redact";
 import type { WaiverReceipt } from "../../ledger/review/baseline-waivers";
-import { roles as auditRoles } from "../cost/usage";
+import { accountingRoles as auditRoles } from "../cost/usage";
 
 const lifecycle = new Set([
   "TASK_OPENED",

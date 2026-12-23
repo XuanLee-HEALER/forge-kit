@@ -4,7 +4,7 @@ import { string, timestamp, turnId, type RolloutRecord } from "./rollout-record"
 import { rolloutUsage } from "./rollout-usage";
 import type { RolloutIncrement, RolloutUsage } from "./rollout-usage-types";
 import { createTrace, type TraceEntry } from "../archive/trace";
-import { roles as auditRoles, sumUsage, usageByModel, type Usage } from "../cost/usage";
+import { accountingRoles as auditRoles, sumUsage, usageByModel, type Usage } from "../cost/usage";
 import type { Evidence } from "../archive/summary-evidence";
 
 import {

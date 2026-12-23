@@ -1,6 +1,6 @@
 import { normalizeReviewRole, type TaskReadAccess, type TaskRecord } from "../../ledger/types";
 import { sha256Hex } from "../../shared/hash";
-import { roles } from "../../audit/cost/usage";
+import { accountingRoles } from "../../audit/cost/usage";
 import { taskNotFound } from "../http/http-error";
 import { withReadLedger } from "../projections/ledger-reader";
 import type { Instance } from "../registry";
@@ -17,7 +17,7 @@ const lifecycle = new Set([
   "HANDOFF_RECORDED",
   "TASK_CLOSED",
 ]);
-const canonicalRoles = new Set<string>(roles);
+const canonicalRoles = new Set<string>(accountingRoles);
 
 /** A public identifier must survive URI and redaction round trips unchanged. */
 export function publicSessionId(value: unknown): value is string {

@@ -9,8 +9,8 @@ import { usageIdentityKey } from "../rollout/rollout-requests";
 import { time, type Evidence } from "./summary-evidence";
 import { stageClassifier } from "./summary-stages";
 import {
+  accountingRoles,
   roles,
-  rolesBeforeController,
   stages,
   sumUsage,
   tokenFields,
@@ -72,7 +72,9 @@ export function buildAudit(
   const classify = stageClassifier(evidence, rollout.sessions, rollout.session_intervals, captured);
   const increments = rollout.increments;
   const values = increments.map((increment) => increment.usage);
-  const roleKeys = increments.map((increment) => roles.find((role) => role === increment.role) ?? "other");
+  const roleKeys = increments.map(
+    (increment) => accountingRoles.find((role) => role === increment.role) ?? "other",
+  );
   const stageKeys = increments.map(({ ts, from_ts, workflow_stage, session_id }, index) => {
     inputs?.checkpoint();
     return classify(
@@ -153,7 +155,7 @@ export function buildAudit(
       ) ||
       rollout.usage_incomplete,
     by_role: usageBuckets(
-      roleKeys.includes("review-controller") ? roles : rolesBeforeController,
+      roleKeys.includes("review-controller") ? accountingRoles : roles,
       values,
       (index) => roleKeys[index],
     ),

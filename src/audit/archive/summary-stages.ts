@@ -7,13 +7,15 @@ import {
   type TimedResult,
   type Window,
 } from "./summary-stage-results";
-import { roles, stages, type Role, type Stage } from "../cost/usage";
+import { accountingRoles, stages, type Role, type Stage } from "../cost/usage";
 
 type Session = { session_id: string; role: string | null };
 const resets = new Set(["TASK_OPENED", "TASK_REOPENED", "TASK_RESUMED", "SPEC_AMENDED"]);
 const endings = new Set(["TASK_CLOSED", "TASK_CANCELLED"]);
 const reviewerRoles = new Set<string>(
-  roles.filter((role) => role === "review-controller" || role === "reviewer" || role.startsWith("reviewer-")),
+  accountingRoles.filter(
+    (role) => role === "review-controller" || role === "reviewer" || role.startsWith("reviewer-"),
+  ),
 );
 
 /** In start order, merged windows of the same stage can never overlap each other. */

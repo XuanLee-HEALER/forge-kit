@@ -1,10 +1,10 @@
 import { sha256Hex } from "../../shared/hash";
-import { roles } from "../../audit/cost/usage";
+import { accountingRoles } from "../../audit/cost/usage";
 import type { Capture } from "./discovery";
 import { makeScope, type SessionEvidence, type SessionScope, taskWindow } from "./scope";
 
 type Note = (warning: string) => void;
-const knownRoles = new Set<string>(roles);
+const knownRoles = new Set<string>(accountingRoles);
 
 type Member = {
   id: string;
