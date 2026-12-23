@@ -177,6 +177,9 @@ local 任务正常关账、门禁通过、阻断已解决且有可信的通过�
 单任务成本视图对缺少的 `executor` 桶提供历史兼容零值，聚合也按兼容规则处理，
 归档中的原有桶和缺失的历史字段由读取层保留。
 
+归档摘要保留门禁采信的 `evidence_sources`。其中子任务来源包含 `child_id` 与原始 `receipt_seq`，
+适用时附递进或阶段豁免引用。追查历史交付时，以档案保存的 repo 和候选为坐标。
+
 ## Parent Cost Rollup
 
 `forge ledger cost <task-id>` 查看该任务的归档测量。

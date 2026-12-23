@@ -211,6 +211,14 @@ flowchart TD
 
 `advance --json` 返回本次写入的证明数组。成功写入的条目标为 `valid: true`、`accepted: false`。readiness 重新校验证明，只有实际填补对应验证缺口时才标为 `accepted: true`。readiness 保留实测和逐笔递进记录。原始回执仍属于其实测版本。当前实测能够恢复通过时，已失效的递进记录仍可追溯。
 
+### 采信证据的来源
+
+readiness 的 `evidence_sources` 按 repo、分支、候选 `head` 和 `kind` 列出本次实际采信的 `receipt_seq`。
+`source` 取 `direct`、`advanced`、`child_direct` 或 `child_advanced`，分别对应父任务直接回执、父任务递进、
+子任务直接回执和子任务递进。子来源附 `child_id`，递进来源可追溯 `advancement_seq`。
+继承的验证含基线豁免时，`waived_stages` 列出阶段、豁免 ID、批准事件序号和定向测试序号。
+父任务实测列表保留原有归属，子任务的来源编号指回原账本。
+
 ### readiness 怎样建议验证环境
 
 `forge ledger readiness <task-id> --json` 在顶层返回只读数组 `verification_hints`。

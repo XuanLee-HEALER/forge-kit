@@ -99,7 +99,7 @@ Root 查 `forge ledger readiness "$TASK" --repo "$REPO" --json`，结合 `verifi
 CI 入口和缓存决定档位、命令、环境及夹具。默认 `worktree` 复用已有依赖。若锁文件发生变化，
 先核对 `prepare_actions` 能否从空目录准备依赖，再决定是否加 `--isolated`。
 
-全套测试、构建或隔离 checkout 等耗时验证交给 `executor`，首次派发显式设置 `fork_turns="none"`。
+全套测试、构建或隔离 checkout 等耗时验证交给 `executor`。首次或重新派发任一角色均用 `spawn_agent` 显式设置 `fork_turns="none"`。只有续接同一代理的既有任务时才使用 `followup_task` 或 `send_message`。
 最终候选直接运行一次完整 `forge verify`，由执行者一次返回正式回执和关键结果。
 失败时带回阶段、退出状态和脱敏日志。额外安装依赖、切换环境、变更档位、修改配置或放宽检查由 Root 裁决。
 

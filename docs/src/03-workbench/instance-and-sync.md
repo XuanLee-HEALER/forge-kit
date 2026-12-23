@@ -63,16 +63,22 @@ extensions:
     staticCheck: {action: check}
   verification:
     stages: [staticCheck]
+    max_parser_input_mb: 8
     repos:
       ".":
         environment: isolated
         prepare: [deps]
+        max_parser_input_mb: 16
 ```
 
 `cwd: "."` 映射到目标 checkout 根，`inputs` 相对于动作目录。
 `extensions.verification.repos.<repo>.prepare` 省略时继承全局准备列表，显式列表整组替换，`[]` 清空。
 `environment`、`stages`、`required_evidence` 独立继承。默认 `worktree` 跳过准备，
 `isolated` 顺序运行准备动作后再执行阶段。多语言项目可按[地图草案](living-map.md)分别配置。
+
+`max_parser_input_mb` 接受 1 到 64 MiB 的整数，repo 覆写优先于全局，省略时缺省为 4 MiB。
+本例根 repo 的有效上限为 16 MiB，其余 repo 缺少覆写时使用 8 MiB。用 `forge instance contract verification` 查看字段规则，
+用 `forge instance list --json` 查看配置。无效值由 `forge doctor` 报告字段和范围。
 
 未声明交付设置时使用内置 `ship` 阶段与 `pr` 终点。运行阶段以前要核对其用途与执行授权。
 
