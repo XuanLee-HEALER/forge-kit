@@ -48,6 +48,7 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
         http.json<{
           evidence_advancements: Array<{ valid: boolean; invalid_reason?: string }>;
           verification: Array<{ seq: number }>;
+          closure?: { status: string };
         }>(server, taskPath(instance, f.task));
       const initial = await get();
       expect(initial.evidence_advancements).toEqual([
@@ -111,6 +112,18 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
         await item.getByText("当前检查 · 已失效", { exact: true }).waitFor();
         await item.locator("summary").click();
         expect(await item.innerText()).toContain(latest.evidence_advancements[0].invalid_reason!);
+        f.verify();
+        f.deliver(f.authorize());
+        const archived = await get();
+        expect(archived.closure).toMatchObject({ status: "available" });
+        expect(archived.evidence_advancements).toEqual([
+          { ...latest.evidence_advancements[0], witness: "close" },
+        ]);
+        expect(archived.verification).toContainEqual(
+          expect.objectContaining({ head_sha: h2, status: "pass" }),
+        );
+        await page.reload();
+        await item.getByText("关账见证 · 已失效", { exact: true }).waitFor();
       } finally {
         await browser.close();
       }
