@@ -394,8 +394,22 @@ test("D1 effective review skill and read-only roles can load the installed rubri
     expect(review.value.body).toContain(`](${resource})`);
     const guidance: string = review.value.body;
     expect(guidance).toMatch(/forge ledger reviews[\s\S]+spawn_agent[\s\S]+fork_turns="none"/);
-    expect(guidance).toMatch(/续聊所有必需角色[^\n]*受修复影响的其他角色[^\n]*followup_task[^\n]*原会话 ID/);
-    expect(guidance).toMatch(/原会话不可续聊或规格 amend[^\n]*新开会话全审/);
+    expect(guidance).toMatch(/standard.*并行派发必需角色.*无必需角色时选择一个适用角色/);
+    expect(guidance).toMatch(/partitioned.*Root 只派一个只读 `review-controller`/);
+    for (const scope of ["2–4 个 Lane", "15–25 个手写文件", "按符号或职责划分", "槽位不足时分批覆盖"]) {
+      expect(guidance).toContain(scope);
+    }
+    expect(guidance).toMatch(/按批并行派发全局.*reviewer-business.*reviewer-comments.*reviewer-quality/);
+    expect(guidance).toMatch(/独立上下文和固定范围.*一跳邻域.*跨片线索交 controller/);
+    expect(guidance).toMatch(/Verification & Synthesis Pass.*反证.*合并同因意见.*剔除误报、纯风格及已有问题/);
+    expect(guidance).toMatch(/唯一综合报告.*影响、可达条件、风险、候选取舍、覆盖缺口.*incomplete/);
+    expect(guidance).toContain("review-lanes/<head>/<controller-uuid>/<round>/");
+    expect(guidance).toMatch(/清单绑定 task、repo、branch、freeze_seq、base\/head.*父子 UUID/);
+    expect(guidance).toMatch(/全局角色登记各自 UUID.*quality 登记.*controller UUID.*全部质量 worker UUID/);
+    expect(guidance).toMatch(/Lane 原稿只作为候选证据.*覆盖默认模型或 effort 时按实际生效值登记/);
+    expect(guidance).toMatch(/followup_task.*原会话.*按原 UUID 唤回 controller.*全局会话和 Lane/);
+    expect(guidance).toMatch(/复核增量、历史未决和跨片影响.*原生 UUID 登记/);
+    expect(guidance).toMatch(/必要会话无法恢复或规格 amend.*独立上下文重新派发.*全审任务基线至候选/);
     expect(guidance).toMatch(/incomplete[^\n]*原会话扩大范围[^\n]*缺证区间/);
     expect(guidance).toContain(`](${apiResource})`);
     for (const rule of ["required_roles", "role_triggers", "readiness"]) expect(guidance).toContain(rule);
