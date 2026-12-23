@@ -33,6 +33,25 @@ function requiredEvidence(value: unknown, path: string): string[] {
   });
 }
 
+/** Decode slash-separated repository globs using the supported wildcard grammar. */
+function nonAdvanceableGlobs(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) throw new Error(path + " must be an array of repository-relative globs");
+  return value.map((glob: unknown, index) => {
+    const entry = `${path}[${index}]`;
+    if (typeof glob !== "string" || !glob || /[\s\u0000-\u001f\u007f]/.test(glob))
+      throw new Error(entry + " must be a nonempty glob without whitespace or control characters");
+    const segments = glob.replace(/^\.\//, "").split("/");
+    if (
+      /^[a-z]:/i.test(segments[0]) ||
+      segments.some((segment) => !segment || segment === "." || segment === "..")
+    )
+      throw new Error(entry + " must remain within the repository");
+    if (/[\\{}\[\]]|\*{3,}|[!@+?*]\(/.test(glob) || glob.startsWith("!"))
+      throw new Error(entry + " has invalid glob syntax (supported wildcards: *, **, ?)");
+    return glob;
+  });
+}
+
 export type VerificationEnvironment = "worktree" | "isolated";
 interface VerificationSelection {
   prepare_timeout_ms: number;
@@ -40,6 +59,7 @@ interface VerificationSelection {
   prepare: string[];
   stages: string[];
   required_evidence: string[];
+  non_advanceable_globs?: string[];
 }
 export interface VerificationSettings extends VerificationSelection {
   max_concurrent?: number;
@@ -55,12 +75,14 @@ export function resolveVerificationForRepo(
 ): VerificationSelection {
   const global = config.verification.value;
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
+  const non_advanceable_globs = override?.non_advanceable_globs ?? global.non_advanceable_globs;
   return {
     prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
     environment: override?.environment ?? global.environment ?? "worktree",
     prepare: override?.prepare ?? global.prepare ?? [],
     stages: override?.stages ?? global.stages ?? [],
     required_evidence: override?.required_evidence ?? global.required_evidence ?? [],
+    ...(non_advanceable_globs && { non_advanceable_globs }),
   };
 }
 
@@ -127,6 +149,7 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
       "prepare",
       "stages",
       "required_evidence",
+      "non_advanceable_globs",
       "timeout_ms",
       "prepare_timeout_ms",
       "failure_log_retention_days",
@@ -200,7 +223,18 @@ export function decodeVerificationSettings(
       );
     originalKeys.set(repo, key);
     const settings = record(value, path);
-    known(settings, ["prepare_timeout_ms", "environment", "prepare", "stages", "required_evidence"], path);
+    known(
+      settings,
+      [
+        "prepare_timeout_ms",
+        "environment",
+        "prepare",
+        "stages",
+        "required_evidence",
+        "non_advanceable_globs",
+      ],
+      path,
+    );
     if (!Object.keys(settings).length)
       throw new Error(
         path + " must configure environment, prepare, stages, required_evidence or prepare_timeout_ms",
@@ -220,6 +254,12 @@ export function decodeVerificationSettings(
       }),
       ...(Object.hasOwn(settings, "required_evidence") && {
         required_evidence: requiredEvidence(settings.required_evidence, path + ".required_evidence"),
+      }),
+      ...(Object.hasOwn(settings, "non_advanceable_globs") && {
+        non_advanceable_globs: nonAdvanceableGlobs(
+          settings.non_advanceable_globs,
+          path + ".non_advanceable_globs",
+        ),
       }),
     };
   }
@@ -248,6 +288,12 @@ export function decodeVerificationSettings(
         v.required_evidence === undefined
           ? []
           : requiredEvidence(v.required_evidence, verificationPath + ".required_evidence"),
+      ...(Object.hasOwn(v, "non_advanceable_globs") && {
+        non_advanceable_globs: nonAdvanceableGlobs(
+          v.non_advanceable_globs,
+          verificationPath + ".non_advanceable_globs",
+        ),
+      }),
       repos: overridesByRepo,
     },
   };
