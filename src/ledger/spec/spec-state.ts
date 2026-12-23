@@ -96,29 +96,20 @@ function readSpecEvents(ledger: TaskReadAccess, task_id: string, before = Infini
   );
 }
 
-function storedLockFiles(files: Record<string, string> | undefined) {
-  return files && typeof files === "object" && !Array.isArray(files) ? files : undefined;
-}
-
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
 function replaySpecEvents(
   ledger: TaskReadAccess,
   task_id: string,
   before: number,
   reviewBindings?: Map<number, { floor: number; until: number }>,
-  recordedFreeze?: number,
 ) {
   const rows = ledger.db
     .query(
       `SELECT id, seq, event_type, payload_json FROM events
-         WHERE task_id = ? AND seq >= ? AND seq < ?
-         AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
+         WHERE task_id = ? AND seq < ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
-    .all(task_id, recordedFreeze ?? 0, before) as Pick<
-    EventRecord,
-    "id" | "seq" | "event_type" | "payload_json"
-  >[];
+    .all(task_id, before) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
 
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
@@ -144,19 +135,14 @@ function replaySpecEvents(
   for (const row of rows) {
     try {
       if (row.event_type === "SPEC_FROZEN") {
-        if (recordedFreeze !== undefined && row.seq !== recordedFreeze) continue;
-        const p =
-          recordedFreeze === undefined
-            ? readFrozenPayload(ledger.workbenchRoot, row.payload_json)
-            : (JSON.parse(row.payload_json) as Partial<SpecFrozenPayload>);
+        const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
         const previous = freezeSeq === null ? undefined : reviewBindings?.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
         if (p.files) files = p.files;
-        lockedFiles =
-          recordedFreeze === undefined ? p.locked_test_files : storedLockFiles(p.locked_test_files);
+        lockedFiles = p.locked_test_files;
         coverage = lockedFiles ? (p.locked_test_coverage ?? []) : [];
         gitlinks = p.locked_gitlinks ?? {};
         freezeRefs = p.locked_test_revisions ?? {};
@@ -190,8 +176,7 @@ function replaySpecEvents(
         if (!freezeSeq || payload.freeze_seq !== freezeSeq) continue;
         const locks = payload.new_mount_locks;
         if (locks) {
-          const addedFiles = recordedFreeze === undefined ? locks.files : storedLockFiles(locks.files);
-          if (recordedFreeze === undefined || addedFiles) lockedFiles = { ...addedFiles, ...lockedFiles };
+          lockedFiles = { ...locks.files, ...lockedFiles };
           coverage = [...coverage, ...(locks.coverage ?? [])];
           frozenModes = { ...locks.modes, ...frozenModes };
           frozenOids = { ...locks.blobs, ...frozenOids };
@@ -200,15 +185,12 @@ function replaySpecEvents(
           gitlinks = { ...locks.gitlinks, ...gitlinks };
         }
         if (amendSeq !== null && amendSeq > freezeSeq) continue;
-        const effective = applyLockedTestUpdates(
-          ledger,
-          task_id,
-          row,
-          before,
-          payload,
-          { files: lockedFiles, modes: frozenModes, blobs: frozenOids, tracked: trackedFiles },
-          recordedFreeze === undefined ? "live" : "recorded",
-        );
+        const effective = applyLockedTestUpdates(ledger, task_id, row, before, payload, {
+          files: lockedFiles,
+          modes: frozenModes,
+          blobs: frozenOids,
+          tracked: trackedFiles,
+        });
         lockedFiles = effective.files;
         frozenOids = effective.blobs;
         frozenModes = effective.modes;
@@ -253,16 +235,6 @@ function replaySpecEvents(
     pendingStaleStages,
     floors,
   };
-}
-
-/** Replay lock files for the captured freeze using repo IDs and mount events stored before close. */
-export function archivedLockedTestFiles(
-  ledger: TaskReadAccess,
-  taskId: string,
-  freeze: number,
-  close: number,
-) {
-  return replaySpecEvents(ledger, taskId, close, undefined, freeze).lockedFiles ?? {};
 }
 
 /** Recover original review bindings for historical diagnostics without extending evidence validity. */

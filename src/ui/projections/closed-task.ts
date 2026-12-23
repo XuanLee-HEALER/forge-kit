@@ -6,12 +6,16 @@ import {
   type GateState,
   decodeGateSnapshot,
 } from "../../ledger/readiness/gate-snapshot";
+import {
+  type AbsorbedLockUpdates,
+  type LockedTestBaseline,
+  applyLockedTestUpdates,
+} from "../../ledger/spec/locked-test-updates";
 import { latestSpecConfirmation } from "../../ledger/spec/spec-confirmation";
-import { archivedLockedTestFiles } from "../../ledger/spec/spec-state";
-import type { ReadLedger } from "./ledger-reader";
-import type { EventRecord, TaskRecord } from "../../ledger/types";
+import type { EventRecord, SpecFrozenPayload, TaskRecord } from "../../ledger/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
 import { archivedEvidenceSummary } from "./evidence-summary";
+import type { ReadLedger } from "./ledger-reader";
 
 type CloseEvent = Pick<EventRecord, "task_id" | "seq" | "ts" | "payload_json">;
 type Repo = Pick<GateSnapshotAttachment, "repo" | "branch">;
@@ -175,17 +179,20 @@ function attachmentEvidence(root: string, repos: Repo[], snapshot: GateSnapshot 
 /** Read display metadata for the captured freeze through the close event, without resolving lock paths. */
 function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, freeze: number | null) {
   let payload: Record<string, unknown> | null = null;
-  let locked_test_files: Record<string, string> = {};
+  let locks: LockedTestBaseline = { files: undefined, modes: undefined, blobs: {}, tracked: {} };
+  let amended = false;
   let amend_reason: string | null = null;
   const staleStages = new Set<string>();
   if (close && freeze !== null) {
-    locked_test_files = archivedLockedTestFiles(ledger, close.task_id, freeze, close.seq);
     const rows = ledger.db
-      .query<Pick<EventRecord, "event_type" | "payload_json">, [string, number, number, number]>(
-        `SELECT event_type, payload_json FROM events
+      .query<
+        Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">,
+        [string, number, number, number]
+      >(
+        `SELECT id, seq, event_type, payload_json FROM events
          WHERE task_id=? AND seq<? AND (
            (seq=? AND event_type='SPEC_FROZEN') OR
-           (seq>? AND event_type='SPEC_AMENDED')
+           (seq>? AND event_type IN ('SPEC_AMENDED', 'CHILD_ABSORBED'))
          ) ORDER BY seq`,
       )
       .all(close.task_id, close.seq, freeze, freeze);
@@ -194,10 +201,36 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
       if (!data) continue;
       if (row.event_type === "SPEC_FROZEN") {
         payload = data;
+        const frozen: Partial<SpecFrozenPayload> = data;
+        locks = {
+          files: object(frozen.locked_test_files) ? frozen.locked_test_files : undefined,
+          modes: frozen.locked_test_modes,
+          blobs: frozen.locked_test_blobs ?? {},
+          tracked: frozen.tracked_locked_tests ?? {},
+        };
       } else if (row.event_type === "SPEC_AMENDED") {
+        amended = true;
         amend_reason = typeof data.reason === "string" ? data.reason : null;
         if (Array.isArray(data.stale_stages)) {
           for (const stage of data.stale_stages) if (typeof stage === "string") staleStages.add(stage);
+        }
+      } else if (payload && data.freeze_seq === freeze) {
+        const absorbed = data as typeof data &
+          AbsorbedLockUpdates & { new_mount_locks?: Partial<LockedTestBaseline> };
+        const added = absorbed.new_mount_locks;
+        if (added) {
+          locks = {
+            files: object(added.files) ? { ...added.files, ...locks.files } : locks.files,
+            modes: { ...added.modes, ...locks.modes },
+            blobs: { ...added.blobs, ...locks.blobs },
+            tracked: { ...added.tracked, ...locks.tracked },
+          };
+        }
+        if (amended) continue;
+        try {
+          locks = applyLockedTestUpdates(ledger, close.task_id, row, close.seq, absorbed, locks, "recorded");
+        } catch {
+          // Ignore malformed historical lock proofs.
         }
       }
     }
@@ -208,7 +241,7 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
       ssot_confirmed: !!receipt,
       ssot_confirmed_seq: receipt?.seq ?? null,
       ssot_confirmed_sha256: receipt?.payload.doc_sha256 ?? null,
-      locked_test_files,
+      locked_test_files: locks.files ?? {},
       amend_reason,
       stale_stages: [...staleStages],
     },
