@@ -21,6 +21,32 @@ import {
   releaseLeaf,
 } from "./command-context";
 
+/** Bind evidence advancement to the current task ledger at action time. */
+export function registerAdvanceCommands(ledger: Command) {
+  taskLeaf(ledger, "advance", "Advance version-bound verification evidence after independent review")
+    .usage(
+      "<task_id> [--repo <repo>] [--branch <branch>] --from <sha> [--to <sha>] --kind <kind> [--kind <kind>...] --reason <text> [--check-seq <seq>] [--json]",
+    )
+    .option("--repo <repo>", "Select the attached repository")
+    .option("--branch <branch>", "Select the attached branch")
+    .requiredOption("--from <sha>", "Source commit")
+    .option("--to <sha>", "Target commit (default: attached branch HEAD)")
+    .requiredOption("--kind <kind>", "Verification evidence kind, repeatable", collectOption)
+    .requiredOption("--reason <text>", "Explain why the changes preserve the evidence conclusion")
+    .option("--check-seq <seq>", "Verify the latest task event sequence before writing")
+    .option("--json", "Print the written evidence advancement records as JSON")
+    .action((taskId, options) =>
+      withLedger(async (db) => {
+        const { advanceEvidence } = await import("../advance/advance");
+        const { advancementText } = await import("../advance/projection");
+        const records = advanceEvidence(db, requireId(taskId, "Expected a task ID"), options);
+        console.log(
+          options.json ? JSON.stringify(records, null, 2) : records.map(advancementText).join("\n"),
+        );
+      }),
+    );
+}
+
 /** Bind handoff and resume to the current workbench at action time. */
 export function registerHandoffCommands(ledger: Command) {
   taskLeaf(ledger, "handoff", "Hand off a verified task for release")

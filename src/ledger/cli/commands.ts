@@ -10,6 +10,7 @@ import {
   registerInspectionCommands,
 } from "./commands-tasks";
 import {
+  registerAdvanceCommands,
   registerHandoffCommands,
   registerRunbookCommands,
   registerReleaseCommands,
@@ -37,6 +38,7 @@ export function registerLedgerCommands(program: Command) {
 
   registerTaskCommands(ledger);
   registerEvidenceCommands(ledger);
+  registerAdvanceCommands(ledger);
   registerQueryCommands(ledger);
   registerInspectionCommands(ledger);
   registerHandoffCommands(ledger);
