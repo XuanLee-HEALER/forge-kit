@@ -59,6 +59,7 @@ export function readinessCli(
               result: check,
               context,
               hasFullReceipt,
+              hasWaivableVerificationFailure,
             } = inspectReadiness(
               ledger,
               {
@@ -93,8 +94,9 @@ export function readinessCli(
             if (check.evidence_measurements) evidence_measurements.push(...check.evidence_measurements);
             const verification = context?.verification;
             showBaselineWaiverHint ||=
-              !!verification &&
-              ((!hasFullReceipt && verification.stages.length > 0) ||
+              context?.specState.state === "FROZEN" &&
+              !context.specState.drift_detected &&
+              (hasWaivableVerificationFailure ||
                 check.required_evidence.some(({ status }) => status === "missing" || status === "fail"));
             if (values.json && verification && !hasFullReceipt)
               verification_hints.push(verificationHint(repo, verification, dir, row.base_sha, head));

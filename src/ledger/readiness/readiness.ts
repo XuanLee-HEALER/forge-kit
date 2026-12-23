@@ -130,6 +130,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
     endpoint,
     baselineWaivers,
     hasFullReceipt: summary.hasFullReceipt,
+    hasWaivableVerificationFailure:
+      !!waiverBinding && !!byBranch.get(waiverBinding.branch)?.hasWaivableVerificationFailure,
     specification,
     review,
     verification: {

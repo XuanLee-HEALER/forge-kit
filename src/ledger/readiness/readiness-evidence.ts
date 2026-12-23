@@ -51,6 +51,7 @@ export type BranchEvidence = {
   endpoint?: string;
   absorptionVerificationGap?: string;
   verificationReceipt?: EvidenceResult;
+  hasWaivableVerificationFailure?: boolean;
 };
 
 /** Read attachment history and evidence for the candidate SHA in event order. */
@@ -135,6 +136,18 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       if (status === "fail") {
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
+        evidence.hasWaivableVerificationFailure =
+          p.status === "fail" &&
+          !meta.startup_failure &&
+          (meta.environment === "isolated" || meta.environment === verification?.environment) &&
+          Array.isArray(meta.stages) &&
+          meta.stages.some(
+            (stage) =>
+              verification?.stages.includes(stage?.stage) &&
+              stage.termination === "" &&
+              Number.isInteger(stage?.exit_code) &&
+              stage.exit_code !== 0,
+          );
         evidence.baselineWaivers = undefined;
         evidence.needsTargetedTest = needsTargetedTest;
         const executed = new Set(
@@ -145,6 +158,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
         evidence.checks.set("verify", "pass");
         evidence.verificationReceipt = { seq: ev.seq, status };
+        evidence.hasWaivableVerificationFailure = false;
         evidence.baselineWaivers = references;
         evidence.needsTargetedTest = false;
         evidence.unexecutedStages = undefined;
