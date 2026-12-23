@@ -31,10 +31,37 @@ export function registerAdvanceCommands(ledger: Command) {
     .option("--branch <branch>", "Select the attached branch")
     .requiredOption("--from <sha>", "Source commit")
     .option("--to <sha>", "Target commit (default: attached branch HEAD)")
-    .requiredOption("--kind <kind>", "Verification evidence kind, repeatable", collectOption)
+    .requiredOption(
+      "--kind <kind>",
+      "verify, manual, fat, or an instance-configured version-bound verification kind (repeatable)",
+      collectOption,
+    )
     .requiredOption("--reason <text>", "Explain why the changes preserve the evidence conclusion")
     .option("--check-seq <seq>", "Verify the latest task event sequence before writing")
     .option("--json", "Print the written evidence advancement records as JSON")
+    .addHelpText(
+      "after",
+      `
+Source evidence requirements
+  Use a passing exact-version receipt from the current freeze or a valid earlier
+  advancement. verify requires a successful tool run with matching policy and
+  stages. FAT acceptance applies to verification. Review, approvals, rollouts,
+  deployment and delivery receipts cannot advance.
+
+If rejected, inspect the failure and collect fresh exact-version evidence or
+record the missing independent native review. Recheck the ledger before
+retrying with --check-seq.
+
+Example
+  forge ledger advance example --repo . --from 1234567 --kind verify \\
+    --reason "Updated user-facing documentation only" --json
+
+A successful write returns an array of records with valid=true and
+accepted=false. Readiness rechecks each proof. It marks accepted=true in
+evidence_advancements when the proof fills a gate gap at its target.
+  forge ledger readiness example --repo . --json
+`,
+    )
     .action((taskId, options) =>
       withLedger(async (db) => {
         const { advanceEvidence } = await import("../advance/advance");
