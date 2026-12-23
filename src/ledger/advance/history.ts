@@ -52,7 +52,17 @@ function fields(value: Record<string, unknown>) {
 /** Keep recoverable provenance when a failed proof has malformed optional fields. */
 export function advancementWitness(record: EvidenceAdvancement): EvidenceAdvancement {
   const { seq, task_id, repo, branch, sha, valid, accepted, invalid_reason } = record;
-  return { seq, task_id, repo, branch, sha, valid, accepted, invalid_reason, ...fields({ ...record }) };
+  return {
+    seq,
+    task_id,
+    repo,
+    branch,
+    sha,
+    valid,
+    accepted,
+    ...(invalid_reason !== undefined && { invalid_reason }),
+    ...fields({ ...record }),
+  };
 }
 
 /** Check stored proof projections without invoking live verification or accepting an unchecked proof. */
