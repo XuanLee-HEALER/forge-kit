@@ -13,7 +13,7 @@ import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { RefreshBudgetExceeded } from "../archive/refresh-budget";
 import { sha256Hex } from "../../shared/hash";
 import type { RolloutPrefixObserver } from "./rollout-prefixes";
-import { object, string, timestamp, type RolloutRecord } from "./rollout-record";
+import { object, string, timestamp, turnId, type RolloutRecord } from "./rollout-record";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const sessionUuid = new RegExp("^" + uuid + "$", "i");
@@ -438,6 +438,15 @@ export function findAuditSessionFiles(ids: readonly string[], inputs?: RolloutIn
   return matches;
 }
 
+/** Identify unkeyed usage observations whose exporter slots collide across copies of a session. */
+function usageSlot({ type, ts, payload }: RolloutRecord) {
+  const kind = type === "event_msg" ? string(payload.type) : type;
+  if (kind !== "token_count" && kind !== "token_usage_record") return null;
+  if (!ts || [payload.response_id, payload.request_id, payload.event_id, payload.id].some(string))
+    return null;
+  return JSON.stringify([kind, ts, turnId(payload)]);
+}
+
 /** Prefer the most complete copy and merge additional record occurrences without reusing an ordinal. */
 export function mergedRecords(
   files: SessionFile[],
@@ -455,7 +464,7 @@ export function mergedRecords(
     .map((file) => {
       const key = prepared?.id(file.path);
       const prior = key === undefined ? undefined : physicalCopies.get(key);
-      if (prior) return prior;
+      if (prior) return { active: file.active, records: prior };
       const records: RolloutRecord[] = [];
       const seen = new Map<number, RolloutRecord>();
       const skipped = new Map<string, number>();
@@ -486,19 +495,31 @@ export function mergedRecords(
         prepared?.cursors,
       );
       if (key !== undefined) physicalCopies.set(key, records);
-      return records;
+      return { active: file.active, records };
     })
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => b.records.length - a.records.length);
   if (onEncrypted) onEncrypted([...encryptedCounts.values()].reduce((sum, count) => sum + count, 0));
-  const baseline = copies[0] ?? [];
+  const baseline = copies[0]?.records ?? [];
   if (copies.length <= 1) return baseline;
   note("Duplicate rollout files");
   const records: RolloutRecord[] = [];
   const identities = new Set<string>();
   const ordinals = new Map<number, string>();
+  // Multiple captures can disagree about a legacy counter at the same instant.
+  // Prefer the current capture for that slot. Keep keyed samples and distinct observations
+  // available to the existing request, occurrence and ordinal reconciliation.
+  const slotOwners = new Map<string, (typeof copies)[number]>();
+  for (const copy of [...copies].sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)))) {
+    for (const record of copy.records) {
+      const slot = usageSlot(record);
+      if (slot && !slotOwners.has(slot)) slotOwners.set(slot, copy);
+    }
+  }
   for (const copy of copies) {
     const counts = new Map<string, number>();
-    for (const record of copy) {
+    for (const record of copy.records) {
+      const slot = usageSlot(record);
+      if (slot && slotOwners.get(slot) !== copy) continue;
       const key = identityOf(record);
       const occurrence = (counts.get(key) ?? 0) + 1;
       counts.set(key, occurrence);
@@ -516,7 +537,7 @@ export function mergedRecords(
       records.push(record);
     }
   }
-  return records.length === baseline.length
+  return records.length === baseline.length && records.every((record, index) => record === baseline[index])
     ? baseline
     : records.sort((a, b) => {
         if (a.ordinal !== null && b.ordinal !== null) return a.ordinal - b.ordinal;

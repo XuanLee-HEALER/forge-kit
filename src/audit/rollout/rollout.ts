@@ -201,6 +201,9 @@ export function readRollouts(
     if (rootMembership.has(id)) return rootMembership.get(id);
     const seen = new Set<string>([id]);
     for (const ref of seen) {
+      // An explicitly owned foreign branch cannot establish overlap by following its
+      // parent back into an anchor that belongs to the current task.
+      if (ref !== id && !currentAnchors.has(id) && currentAnchors.has(ref)) break;
       if (roots.has(ref) || (currentAnchors.has(ref) && !parents.has(ref))) {
         rootMembership.set(id, true);
         return true;
