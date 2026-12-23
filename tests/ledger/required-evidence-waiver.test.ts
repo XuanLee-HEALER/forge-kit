@@ -101,6 +101,21 @@ test(
       readyCandidate(f, t);
       const original = record(f, t, "staging", "fail");
       gaps(f, t, ["staging"], "failed");
+      const missing = f.call("ledger", "readiness", t.id);
+      expect(missing.code).toBe(1);
+      expect(missing.out).toMatch(
+        /Request bw- only before merging into the main branch, final delivery, or task close/,
+      );
+      expect(missing.out).toMatch(
+        /Collect actual evidence for intermediate FAT acceptance and PRs that will remain unmerged/,
+      );
+      expect(readiness(f, t)).toMatchObject({ baseline_waiver_hint: expect.any(String) });
+
+      for (const skill of ["verify", "ship"]) {
+        const installed = f.s.read(`.agents/skills/${skill}/SKILL.md`);
+        expect(installed).toMatch(/合并主干、最终交付或关账前.*申请 `bw-`/);
+        expect(installed).toMatch(/FAT 中间部署验收和仅提未合并 PR.*实际/);
+      }
       const id = approveWaiver(f, t, "staging");
       const binding = { repo: t.repo.name, branch: t.repo.branch, head: t.repo.head(), kind: "staging" };
       expect(ready(f, t).required_evidence).toEqual([
@@ -111,6 +126,7 @@ test(
       expectWaiver(f, t, id, "REVOKED");
       gaps(f, t, ["staging"], "failed");
       const current = record(f, t, "staging");
+      expect(ready(f, t)).not.toHaveProperty("baseline_waiver_hint");
       expect(ready(f, t).required_evidence).toEqual([
         { ...binding, status: "pass", receipt_status: "pass", receipt_seq: current.seq },
       ]);
