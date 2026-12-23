@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { sharedSessionFixture } from "../helpers/audit-shared-session-fixture";
 import { releaseCLI } from "../helpers/historical-kit";
-import { sandbox } from "../helpers/sandbox";
+import { kit, sandbox } from "../helpers/sandbox";
 
 const bundles = sandbox();
 let candidate: string;
@@ -89,3 +91,50 @@ test(
     }),
   30_000,
 );
+
+const isolatedDispatch =
+  /^首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-\*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。$/m;
+
+test(
+  "D01 synced guidance isolates every new dispatch and stays within the rendered budget",
+  () =>
+    withInstalled(({ s }) => {
+      const rules = s.read("AGENTS.md");
+      expect(rules).toMatch(isolatedDispatch);
+      expect(Buffer.byteLength(rules, "utf8")).toBeLessThan(8_000);
+      const report = JSON.parse(s.ok([s.forge, "doctor", ".", "--json"]));
+      expect(report.ok).toBe(true);
+      expect(report.issues.filter(({ check }: { check: string }) => check === "compact-budget")).toEqual([]);
+
+      for (const id of ["feature", "ship", "subtask", "ready"]) {
+        const shown = JSON.parse(s.ok([s.forge, "instance", "show", "skill", id, "--json"]));
+        expect(shown.source, id).toBe("core");
+        expect(shown.value.body, id).toMatch(isolatedDispatch);
+        expect(s.read(`.agents/skills/${id}/SKILL.md`)).toContain(shown.value.body.trim());
+        if (id === "subtask") {
+          expect(shown.value.body).toMatch(
+            /^4\. [^\n]*逐 repo 按有效验证环境执行 `forge verify --task <child-id> --repo <repo>`，配置为 `isolated` 时追加 `--isolated`。/m,
+          );
+        }
+      }
+      const design = readFileSync(join(kit, "docs/src/01-architecture/design-decisions.md"), "utf8");
+      expect(design).toMatch(isolatedDispatch);
+    }),
+  30_000,
+);
+
+test("D02 the distribution assertion rejects inherited context and dispatch disguised as a continuation", () => {
+  const roles =
+    "`scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*`";
+  const dispatch = `首次或重新派发 ${roles} 时，` + '`spawn_agent` 一律显式设置 `fork_turns="none"`。';
+  const continuation = "用 `followup_task` 或 `send_message` 续接同一代理的既有任务。";
+  const valid = dispatch + continuation;
+  expect(valid).toMatch(isolatedDispatch);
+  for (const legacy of [
+    valid.replace(' 一律显式设置 `fork_turns="none"`', ""),
+    valid.replace(roles, "`executor`"),
+    valid.replace("首次或重新派发", "首次派发").replace("续接同一代理的既有任务", "重新派发既有任务"),
+  ]) {
+    expect(legacy).not.toMatch(isolatedDispatch);
+  }
+});
