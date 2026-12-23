@@ -12,7 +12,7 @@ rendered_files = [
 
 agent_files = [
   "scanner.toml", "executor.toml", "analyst.toml", "implementer.toml", "reviewer.toml",
-  "reviewer-business.toml", "reviewer-quality.toml", "reviewer-simplify.toml", "reviewer-comments.toml",
+  "review-controller.toml", "reviewer-business.toml", "reviewer-quality.toml", "reviewer-simplify.toml", "reviewer-comments.toml",
 ]
 copied_files = [
   ".codex/config.toml",

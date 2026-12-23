@@ -4,3 +4,7 @@ model_reasoning_effort = "medium"
 
 # Keep project docs lean; AGENTS.md stays well under 32 KiB.
 project_doc_max_bytes = 32768
+
+[agents]
+max_threads = 8
+max_depth = 2
