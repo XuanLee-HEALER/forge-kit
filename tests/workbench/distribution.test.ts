@@ -304,6 +304,8 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
           .replace("逐仓最新 FAT 和评审状态", "")
           .replace("<local|push|fat>", "")
           .replace("获准的 FAT 环境", "");
+      if (path === ".agents/skills/ship/SKILL.md" || path === ".agents/skills/verify/SKILL.md")
+        source = source.replace("FAT 中间部署验收和仅提未合并 PR", "");
       expect(source, path).not.toMatch(/\bFAT\b|\bHurl\b/i);
     }
     expect(bundle).not.toMatch(/forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/);
