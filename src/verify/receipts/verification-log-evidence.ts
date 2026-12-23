@@ -22,18 +22,8 @@ export function recordedFailureFingerprint(
   maxInputBytes: number,
 ) {
   if (stage.failure_parser_input_over_limit === true) return "over_limit";
-  const witness = stage.output_boundary;
   const path = stage.log_path;
-  if (
-    witness?.version !== 1 ||
-    witness.sha256 !== stage.output_sha256 ||
-    typeof witness.checkout !== "string" ||
-    !isAbsolute(witness.checkout) ||
-    typeof path !== "string" ||
-    !officialLogName.test(basename(path))
-  )
-    return;
-  const checkout = witness.checkout;
+  if (typeof path !== "string" || !officialLogName.test(basename(path))) return;
 
   try {
     let directory = realpathSync(root);
@@ -62,8 +52,17 @@ export function recordedFailureFingerprint(
         unchanged(lstatSync(file, { bigint: true })) &&
         realpathSync(path) === file;
       if (!sameContents(opened)) return;
-      // Size is sufficient to refuse a read. A replayed fingerprint still requires the digest.
+      // A bound file's size can rule out legacy logs without a comparable witness.
       if (opened.size > maxInputBytes) return unchangedPath() ? "over_limit" : undefined;
+      const witness = stage.output_boundary;
+      if (
+        witness?.version !== 1 ||
+        witness.sha256 !== stage.output_sha256 ||
+        typeof witness.checkout !== "string" ||
+        !isAbsolute(witness.checkout)
+      )
+        return;
+      const checkout = witness.checkout;
       const bytes = Buffer.alloc(Number(before.size));
       let offset = 0;
       while (offset < bytes.length) {

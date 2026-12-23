@@ -98,6 +98,7 @@ let partialLine = false;
 let previousInput: string | undefined;
 let partialInput = false;
 let comparable = true;
+let inputBytes = 0;
 function capture(stream: NodeJS.ReadableStream, channel: string) {
   let ended = false;
   const redactor = secretRedactor((data) => {
@@ -116,6 +117,8 @@ function capture(stream: NodeJS.ReadableStream, channel: string) {
     try {
       if (chunk === undefined) redactor.finish();
       else if (chunk.length) {
+        // Each latin1 code unit represents one original byte, before redaction.
+        inputBytes += chunk.length;
         if (partialInput && previousInput !== channel) comparable = false;
         previousInput = channel;
         partialInput = !chunk.endsWith("\n");
@@ -149,6 +152,6 @@ owner.on("close", (code, signal) => {
     else reason = outcome?.reason ?? "Verification command returned no status";
   }
   if (reason) process.stderr.write(redactSecrets(reason));
-  else if (comparable) process.stdout.write("forge-verification-boundaries-v1\n");
+  process.stdout.write(`forge-verification-output-v1 ${inputBytes} ${comparable ? 1 : 0}\n`);
   process.exitCode = reason || code === null || code < 0 ? 1 : code;
 });

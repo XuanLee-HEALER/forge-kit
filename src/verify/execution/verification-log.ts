@@ -86,6 +86,7 @@ export class VerificationLog {
   private readonly fd: number;
   private closed = false;
   private unsavedNote = "";
+  private inputBytes = 0;
   private witnessedFailure = false;
   constructor(
     dir: string,
@@ -137,8 +138,9 @@ export class VerificationLog {
                   : ""),
           );
     if (termination) this.note(termination);
-    this.witnessedFailure =
-      !termination && proc.status !== 0 && proc.stdout === "forge-verification-boundaries-v1\n";
+    const output = /^forge-verification-output-v1 (\d+) ([01])\n$/.exec(proc.stdout ?? "");
+    if (output) this.inputBytes += Number(output[1]);
+    this.witnessedFailure = !termination && proc.status !== 0 && output?.[2] === "1";
     return { code: proc.status ?? 1, termination };
   }
 
@@ -166,7 +168,7 @@ export class VerificationLog {
 
   /**
    * Finalize the output digest, publish failed or requested successful logs and close the journal.
-   * Include a failure fingerprint only for witnessed output within the parser’s byte limit.
+   * Check the byte limit for all failed stage logs, and fingerprint only witnessed output.
    * Read or publication errors propagate to the caller.
    */
   finish(
@@ -183,21 +185,22 @@ export class VerificationLog {
     let tail = Buffer.alloc(0);
     let bytes = 0;
     const chunks: Buffer[] = [];
-    const collect = failed && evidence && this.witnessedFailure;
+    const maxInputBytes = failed ? evidence?.maxInputBytes : undefined;
+    const witnessed = failed && evidence && this.witnessedFailure;
+    let inputOverLimit = maxInputBytes !== undefined && this.inputBytes > maxInputBytes;
     this.read(0, (chunk) => {
       hash.update(chunk);
       if (publish) tail = Buffer.concat([tail, chunk]).subarray(-2048);
-      if (collect && bytes <= evidence.maxInputBytes) {
-        bytes += chunk.length;
-        if (bytes > evidence.maxInputBytes) chunks.length = 0;
-        else chunks.push(Buffer.from(chunk));
-      }
+      if (maxInputBytes === undefined || inputOverLimit) return;
+      bytes += chunk.length;
+      inputOverLimit = bytes > maxInputBytes;
+      if (inputOverLimit) chunks.length = 0;
+      else if (witnessed) chunks.push(Buffer.from(chunk));
     });
-    const inputOverLimit = collect && bytes > evidence.maxInputBytes;
     const output = [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n");
     const output_sha256 = hash.digest("hex");
     const failure_fingerprint =
-      collect && !inputOverLimit
+      witnessed && !inputOverLimit
         ? fingerprintVerificationFailure(
             Buffer.concat(chunks, bytes),
             evidence.checkout,
@@ -207,7 +210,7 @@ export class VerificationLog {
         : undefined;
     const result = {
       output_sha256,
-      ...(collect && {
+      ...(witnessed && {
         output_boundary: { version: 1, sha256: output_sha256, checkout: evidence.checkout },
       }),
       ...(inputOverLimit && { failure_parser_input_over_limit: true as const }),
