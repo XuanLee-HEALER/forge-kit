@@ -9,16 +9,26 @@ import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/de
 import { inspectPr } from "../ledger/delivery/pr";
 import { canonicalJson } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
-import { checkEnvelopeApproval, approvedCheckouts, AwaitingOperator } from "./ship-preflight";
+import {
+  checkEnvelopeApproval,
+  approvedCheckouts,
+  AwaitingOperator,
+  type AdvancementObserver,
+} from "./ship-preflight";
 
-export function resolveFrontPlan(ledger: Ledger, e: Envelope, execute: boolean) {
+export function resolveFrontPlan(
+  ledger: Ledger,
+  e: Envelope,
+  execute: boolean,
+  observeAdvancements?: AdvancementObserver,
+) {
   const { anchor } = preparedScope(ledger, e);
   if (anchor.mode !== "frozen-scope-v1") return;
   const bound = ledger.db
     .query("SELECT runbook_id FROM exact_ship_envelopes WHERE envelope_id=?")
     .get(e.envelope_id);
   if (bound) return;
-  const { checkouts, pins } = approvedCheckouts(ledger, e);
+  const { checkouts, pins } = approvedCheckouts(ledger, e, undefined, observeAdvancements);
   const cfg = resolveInstance(ledger.workbenchRoot);
   const sequence = deliveryStages(cfg);
   const stages = sequence.filter((stage) => !stage.core).map((stage) => stage.id);

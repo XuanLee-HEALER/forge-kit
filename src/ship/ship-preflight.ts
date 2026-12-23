@@ -119,7 +119,14 @@ export function checkEnvelopeApproval(ledger: Ledger, e: Envelope) {
   return validateScope(ledger, e);
 }
 
-export function approvedCheckouts(ledger: Ledger, e: Envelope, plan?: ExactPlan) {
+export type AdvancementObserver = (records: EvidenceAdvancement[]) => void;
+
+export function approvedCheckouts(
+  ledger: Ledger,
+  e: Envelope,
+  plan?: ExactPlan,
+  observeAdvancements?: AdvancementObserver,
+) {
   const policy = checkEnvelopeApproval(ledger, e);
   const paths: string[] = JSON.parse(e.allowed_path_globs_json);
   const repos: string[] = JSON.parse(e.allowed_repos_json);
@@ -133,27 +140,34 @@ export function approvedCheckouts(ledger: Ledger, e: Envelope, plan?: ExactPlan)
   }));
   const evidenceAdvancements: EvidenceAdvancement[] = [];
   // Check every local review gate before observing even the first remote repository.
+  let firstFailure: { error: unknown } | undefined;
   for (const { row, pin, dir } of checkouts) {
-    const mergeIndex = plan?.actions.findIndex((a) => a.kind === "pr" && a.repo === row.repo) ?? -1;
-    const hostedCi =
-      plan?.ci.some((a) => a.repo === row.repo) &&
-      (mergeIndex < 0 || !plan.actions.slice(0, mergeIndex).some((a) => a.kind !== "pr"));
-    const check = checkReadiness(
-      ledger,
-      {
-        task_id: e.task_id,
-        repo: row.repo,
-        branch: row.branch,
-        checkoutDir: dir,
-        head_sha: pin.head,
-        requireDeploymentCi:
-          !!plan && policy.require_ci_green_for_prod && e.target_endpoint === "prod" && !hostedCi,
-      },
-      false,
-    );
-    if (check.evidence_advancements) evidenceAdvancements.push(...check.evidence_advancements);
-    if (!check.ready) throw new DeliveryNotReady(check.missing.join(", "), evidenceAdvancements);
+    try {
+      const mergeIndex = plan?.actions.findIndex((a) => a.kind === "pr" && a.repo === row.repo) ?? -1;
+      const hostedCi =
+        plan?.ci.some((a) => a.repo === row.repo) &&
+        (mergeIndex < 0 || !plan.actions.slice(0, mergeIndex).some((a) => a.kind !== "pr"));
+      const check = checkReadiness(
+        ledger,
+        {
+          task_id: e.task_id,
+          repo: row.repo,
+          branch: row.branch,
+          checkoutDir: dir,
+          head_sha: pin.head,
+          requireDeploymentCi:
+            !!plan && policy.require_ci_green_for_prod && e.target_endpoint === "prod" && !hostedCi,
+        },
+        false,
+      );
+      if (check.evidence_advancements) evidenceAdvancements.push(...check.evidence_advancements);
+      if (!check.ready) throw new Error(check.missing.join(", "));
+    } catch (error) {
+      firstFailure ??= { error };
+    }
   }
+  observeAdvancements?.(evidenceAdvancements);
+  if (firstFailure) throw firstFailure.error;
   for (const { row, pin, dir } of checkouts) {
     if (
       git(dir, ["status", "--porcelain", "-z", "--untracked-files=all"]) ||
@@ -183,12 +197,17 @@ export function checkRunbookApproval(rb: RunbookRecord, e: Envelope) {
  * Return the plan, checkout directories and confirmed merge observations when ready.
  * Pending CI or manual work raises AwaitingOperator, while mismatched pins or policy throw.
  */
-export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
+export function preflight(
+  ledger: Ledger,
+  e: Envelope,
+  candidate?: ExactPlan,
+  observeAdvancements?: AdvancementObserver,
+) {
   const exact = candidate ? undefined : exactRunbook(ledger, e);
   const plan = candidate ?? exact!.plan;
   const rb = exact?.rb;
   if (candidate) requireChildShipPlan(ledger, e.task_id, candidate);
-  const { checkouts, pins, evidenceAdvancements } = approvedCheckouts(ledger, e, plan);
+  const { checkouts, pins, evidenceAdvancements } = approvedCheckouts(ledger, e, plan, observeAdvancements);
   if (rb) checkRunbookApproval(rb, e);
   if (canonicalJson(pins) !== canonicalJson(plan.pins)) throw new Error("Approved commit or remote changed");
   checkDeliveryDefinition(ledger.workbenchRoot, plan);
@@ -296,15 +315,6 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
 }
 
 export class AwaitingOperator extends Error {}
-
-export class DeliveryNotReady extends Error {
-  constructor(
-    message: string,
-    readonly evidenceAdvancements: EvidenceAdvancement[],
-  ) {
-    super(message);
-  }
-}
 
 export function checkAuthorization(ledger: Ledger, id: string) {
   const current = envelope(ledger, id);
