@@ -1,15 +1,29 @@
+import { isSessionUuid } from "../../audit/rollout/rollout-files";
 import { reviewRolesForPaths } from "../review/review-policy";
 import { reviewCoverageGap, type ReviewRange } from "../review/review-range";
 import { readReviewReceipt } from "../review/review-receipt";
 import type { ReviewSettings } from "../../workbench/instance";
 import type { EventRecord, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
+import { eventPayload } from "./receipts";
 
 /** Read only independent native receipts from the current attachment and freeze. */
 export function nativeReviewReceipts(events: EventRecord[], spec: TaskSpecState) {
   return events.flatMap((event) => {
     try {
       const receipt = readReviewReceipt(event, spec);
-      return receipt?.native ? [{ ...receipt, seq: event.seq }] : [];
+      if (!receipt?.native) return [];
+      if (receipt.status === "pass") {
+        const session = event.session_id;
+        const payloadSession = eventPayload<{ meta?: { session_id?: unknown } }>(event).meta?.session_id;
+        if (
+          !session ||
+          !isSessionUuid(session) ||
+          typeof payloadSession !== "string" ||
+          payloadSession.toLowerCase() !== session.toLowerCase()
+        )
+          return [];
+      }
+      return [{ ...receipt, seq: event.seq }];
     } catch {
       return [];
     }
@@ -77,7 +91,7 @@ export function proveNativeReview(
   });
   if (!required.length || (roles.size ? gaps.length : gaps.length === required.length))
     throw new Error(
-      "independent review pass required for " +
+      "independent review pass required with a native session UUID for " +
         (gaps.length ? gaps.join(", ") : "at least one role with complete coverage"),
     );
 }
