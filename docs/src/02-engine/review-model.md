@@ -8,7 +8,7 @@ Forge 按 repo 和分支固定任务基线、被审的提交端点、交付候�
 readiness 在消费证据时按角色拼接区间，并单独核对尚未处置的意见。
 同一角色复核局部修复可以保留首轮工作，也能留下每一段实际读过的差异。
 
-本章以 v0.11.6 的评审与豁免行为为准。
+本章描述 v0.13.2 的分层评审与覆盖判定。
 
 ## 固定输入、角色和会话
 
@@ -27,6 +27,36 @@ readiness 在消费证据时按角色拼接区间，并单独核对尚未处置�
 规格与用例材料另外用 `reviewer` 审查，提交评审的四类登记角色以表中取值为准。
 默认只派发策略计算出的必需角色。角色清单为空时选一个适用角色。
 大型重构、性能专项或操作者要求时可追加 `simplify`，策略要求该角色时也须派发。
+
+分诊命令读取固定的本地 Git 对象：
+
+```sh
+forge ledger review-plan "$TASK" --repo "$REPO" --branch "$BRANCH" --base "$BASE" --head "$HEAD" --json
+```
+
+省略端点时取任务基线和挂载分支的本地 HEAD。显式端点接受完整或无歧义 SHA，且须满足任务基线 ≤ base < head ≤ 本地 HEAD 的祖先关系。
+计划按字面路径排序。删除按旧路径，其他按新路径归入顶层目录，根文件归 `.`。重命名计一个文件，角色按两端路径触发。
+二进制计入文件数，行数不可计，行数合计使用已计量项。文本和 JSON 均展示总数、手写数、手写增删、分组、排除样例和省略数。
+手写文件数达到 30 或手写增删合计达到 1500 行时进入 `partitioned`，其余为 `standard`。
+
+规模排除精确文件名 `bun.lock`、`bun.lockb`、`package-lock.json`、`npm-shrinkwrap.json`、`pnpm-lock.yaml`、`yarn.lock`、`Cargo.lock`、`go.sum`、`go.work.sum`、`Gemfile.lock`、`Pipfile.lock`、`poetry.lock`、`pdm.lock`、`uv.lock`、`pylock.toml`、`composer.lock`。
+普通文件位于 `generated/`、`__generated__/`，或文件名匹配 `*.generated.*`、`*.gen.*`，也计为排除。
+blob 开头 8192 字节内的前导注释可提供 `@generated`，或同时含 `DO NOT EDIT` 和明确生成来源的标记。新增检查新端，删除检查旧端，修改和重命名两端都须符合；其余计作手写。
+角色策略以完整差异路径计算。锁文件、生成内容以及重命名两端均可触发。
+
+### 原生派发与复核
+
+`standard` 由 Root 直接并行派发；`partitioned` 只派 `review-controller`。controller 动态划分 2–4 个 Lane，按语义记录覆盖、交界和排除。
+每片通常为 15–25 个手写文件。少量大文件可按符号或职责分片，超大范围分批覆盖。controller 同时派发全局 business、适用 comments、其他必需全局角色和各片 quality。
+片区质量意见限定本片与一跳，跨片问题由 controller 反查。controller 独立完成 Verification & Synthesis Pass，并按角色返回证据、影响、可达条件、风险、取舍和覆盖缺口。没有足够证据的角色标为 `incomplete`。
+
+Root 将原稿、唯一综合报告、角色分节及清单保存到 `.workbench/runs/<task-id>/review-lanes/<head>/<controller-uuid>/<round>/`。
+清单记录 task、repo、branch、freeze_seq、base/head、角色、片区、父子 UUID、实际模型和 effort。各分节引用综合报告。
+quality 分节列出所有质量 worker UUID，并以 controller UUID 作为登记会话。其他全局角色登记自身 UUID。覆盖默认模型或 effort 时按实际生效值登记。
+复核沿原会话处理增量、历史未决和跨片影响，按实际范围登记。必要会话无法恢复或规格修订后，全审受影响角色的完整范围。
+
+托管 Codex 配置启用 `agents.max_threads = 8` 和 `agents.max_depth = 2`。会话观察按 `parent_thread_id` 连接，
+先索引 UUID 再还原多层边，重复记录按会话和原计费用量标识归并。历史树保留更深的层级，孤儿、歧义和环不会成为可跨任务的关系。
 
 首次派发用原生角色，指定 `fork_turns="none"`，以任务书提供的固定输入在独立上下文只读审查。
 多个角色通常并行，存在材料依赖时可串行。主会话保留实际可核验的原生会话 ID、派发和收稿时间及耗时，原样保存报告。
@@ -190,8 +220,8 @@ flowchart TD
 
 | 关注点 | 位置 |
 | --- | --- |
-| 角色派发、风险及接口文档判据 | `core/.agents/skills/review/SKILL.md` 及其 `references/`，`core/.codex/agents/reviewer*.toml` |
-| 按深度与改动路径计算角色 | `src/ledger/review/review-policy.ts` |
+| 角色派发、风险及接口文档判据 | `core/.agents/skills/review/SKILL.md` 及其 `references/`，`core/.codex/agents/review-controller.toml` 和 `reviewer*.toml` |
+| 固定 Git 范围分诊和角色选择 | `src/git/range-changes.ts`、`src/ledger/review/review-plan.ts`、`src/ledger/review/review-policy.ts` |
 | 登记报告、校验冻结绑定和触发熔断 | `src/ledger/review/review-record.ts`、`src/ledger/review/review-receipt.ts` |
 | 祖先关系、区间拼接和未决项 | `src/ledger/review/review-range.ts`、`src/ledger/review/review-readiness.ts` |
 | 风险豁免、基线豁免与主会话审批 | `src/ledger/review/risk-waivers.ts`、`src/ledger/review/baseline-waivers.ts`、`src/hooks/runbook-prompt.ts` |

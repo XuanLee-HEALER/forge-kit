@@ -41,7 +41,7 @@ Slice Commit：单主题，可编译、自测通过即提交。返工按问题�
 
 ## 评审、验证与交付
 
-review 根据固定变更范围给出独立报告。派发原生只读角色前先执行 `forge ledger reviews <task-id>`，对照历史版本、范围与角色结果决定本次角色。主线程保存返回的原始报告，以 `forge ledger review-record` 逐份绑定版本、角色和会话。verify 在目标 SHA 的干净检出中运行目标仓声明的阶段，从公开入口核对交付行为。报告记录实际输出、退出状态或持久化结果，并区分执行通过、仅编译、失败和未验证。ship 以实例终点和本次授权为准，默认完成 PR 合入 main 并核验远端回执。移交与批次按各自任务记录版本和见证。外部 PR 意见使用 pr-triage。
+review 派发前查 `forge ledger reviews <task-id>`、冻结规格与 `forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller，由其分片与综合。主线程保留原稿并用 `forge ledger review-record` 登记角色、范围和会话。verify 在目标 SHA 的干净检出中运行目标仓声明的阶段，从公开入口核对交付行为。报告记录实际输出、退出状态或持久化结果，并区分执行通过、仅编译、失败和未验证。ship 以实例终点和本次授权为准，默认完成 PR 合入 main 并核验远端回执。移交与批次按各自任务记录版本和见证。外部 PR 意见使用 pr-triage。
 
 在执行不可逆动作前，核对精确资源、版本、具体动作及内容摘要。快轨可在规格冻结时先批准范围与终点。runbook 与快轨均需主会话整句人工批准，受授权会话、时效和外部状态约束。发生漂移时停止并保留已确认回执。凭据只在适用环境使用，日志仅呈现脱敏结果。最小权限、分支保护及所需 CI 检查由部署方实施。
 
@@ -55,4 +55,4 @@ Thin Orchestrator：约 40 行以上的日志、diff、检索与排查须委派�
 
 ready 生成现场摘要。广度只读检索与日志整理交给 scanner，原因与影响分析交给 analyst，实现与测试分别交给独立的 implementer。常规多步事务、高频机械修复循环及耗时的完整验证（全套测试、构建、隔离检出）交给 executor，首次派发显式使用 `fork_turns="none"`。验证结束后一次返回正式回执和关键结果，主会话避免反复轮询日志。单条轻量命令、主会话人工审批及绑定执行由主控负责。
 
-reviewer 独立审查规格与用例，reviewer-business、reviewer-quality、reviewer-simplify、reviewer-comments 分别审查固定提交的业务、质量、简单性与性能、注释与接口文档。任务书指明输入、权限、输出和完成条件。实例在 `.workbench/models.toml` 配置模型档位。
+reviewer 审查规格与用例。提交评审用 review Skill 的角色。任务书列输入、权限、输出和完成条件，模型档位见 `.workbench/models.toml`。
