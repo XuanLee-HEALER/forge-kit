@@ -233,7 +233,12 @@ export function inspectSessions(
       id,
       sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note, pricing, {
         primaryActive: isActiveCapture(capture),
-        mirrors: eligible,
+        mirrors:
+          eligible?.map((mirror) => ({
+            file: mirror.file,
+            headerDigest: mirror.headerDigest,
+            active: isActiveCapture(mirror),
+          })) ?? null,
       }),
     );
   }

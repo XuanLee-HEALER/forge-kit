@@ -1,7 +1,5 @@
 import { object, string, timestamp, turnId, type RolloutRecord } from "../../audit/rollout/rollout-record";
 import { mergeRolloutRecords } from "../../audit/rollout/rollout-files";
-import { isActiveCapture } from "./graph";
-import type { Capture } from "./discovery";
 import { rolloutUsage } from "../../audit/rollout/rollout-usage";
 import { sumUsage, tokenFields, usageByModel } from "../../audit/cost/usage";
 import { priceModelUsage } from "../../audit/cost/cost-metrics";
@@ -40,6 +38,7 @@ export type SessionNode = {
 };
 
 type Note = (warning: string) => void;
+type AccountingCopy = { file: BoundSessionFile; headerDigest: string; active: boolean };
 type SessionStats = Omit<SessionNode, "session_id" | "parent_session_id" | "role" | "subtree">;
 type Observation = { record: RolloutRecord; encrypted: boolean; digest?: string };
 type Range = { first: string; last: string };
@@ -388,7 +387,7 @@ export function sessionStats(
   started: string | null,
   note: Note,
   pricing: ModelsConfig["pricing"],
-  captureCopies?: { primaryActive: boolean; mirrors: readonly Capture[] | null },
+  captureCopies?: { primaryActive: boolean; mirrors: readonly AccountingCopy[] | null },
 ): { stats: SessionStats; activity: string | null } {
   const stats = unknownStats(true);
   let cursor: Cursor;
@@ -523,7 +522,7 @@ export function sessionStats(
             break;
           }
           copies.push({
-            active: isActiveCapture(mirror),
+            active: mirror.active,
             records: copy.facts.flatMap(({ record, encrypted }) => (encrypted ? [] : [record])),
           });
         } catch {
