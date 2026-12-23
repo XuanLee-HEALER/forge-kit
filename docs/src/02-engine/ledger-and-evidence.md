@@ -205,11 +205,11 @@ flowchart TD
 
 ### 证据递进
 
-`forge ledger advance <task-id> --repo <repo> --branch <branch> --from <sha> --to <sha> --kind <kind> --reason <理由>` 在同一 OPEN 任务和挂载内为新版本追加验证证明。`--to` 默认指向当前分支 HEAD。重复 `--kind` 在同一事务内处理，可用 `--check-seq` 核对写入前的任务事件序号。允许完整验证、手工验收、FAT 及实例声明中具备精确版本来源的验证证据。独立评审、部署、交付和批准继续走原入口。
+`forge ledger advance <task-id> --repo <repo> --branch <branch> --from <sha> --to <sha> --kind <kind> --reason <理由>` 在同一 OPEN 任务和挂载内为新版本追加验证证明。`--to` 默认指向当前分支 HEAD。重复 `--kind` 在同一事务内处理，可用 `--check-seq` 核对写入前的任务事件序号。`--kind` 接受 `verify`（完整验证）、`manual`（手工验收）、`fat`（FAT 验收），以及在实例 `required_evidence` 中声明且既有登记入口能绑定精确版本和合格来源的验证证据。独立评审、部署、交付和批准继续走原入口。
 
 来源须为目标版本的严格祖先，任务基线至目标须有全部适用角色的独立评审覆盖，同一有效冻结轮内须有可核对的原始通过回执。完整验证还须核对两端环境、策略摘要和有序阶段。系统逐跳核对来源、原始回执、冻结轮、策略、差异和写入时的事件快照。命中路径红线或出现相关未解失败时须补实测。上游证明失效会传递到后继。
 
-readiness 保留实测和逐笔递进记录，只有有效证明才可能填补对应的验证缺口。原始回执仍属于其实测版本。当前实测能够恢复通过时，已失效的递进记录仍可追溯。
+`advance --json` 返回本次写入的证明数组。成功写入的条目标为 `valid: true`、`accepted: false`。readiness 重新校验证明，只有实际填补对应验证缺口时才标为 `accepted: true`。readiness 保留实测和逐笔递进记录。原始回执仍属于其实测版本。当前实测能够恢复通过时，已失效的递进记录仍可追溯。
 
 ### readiness 怎样建议验证环境
 

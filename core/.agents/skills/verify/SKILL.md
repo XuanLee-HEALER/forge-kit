@@ -41,7 +41,7 @@ forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
   --from "$SOURCE_HEAD" --to "$HEAD" --kind verify --reason "$REASON"
 ```
 
-核对 readiness 逐笔披露的原始回执、差异、有效性和实际采信。命中 `non_advanceable_globs` 或递进失效时补实测。
+`--kind` 允许 `verify`、`manual`、`fat`，以及实例 `required_evidence` 中有合格来源和精确版本绑定的验证证据。独立评审、批准、部署和交付沿用各自入口。写入成功时 `--json` 返回 `valid: true`、`accepted: false`。核对 readiness 逐笔披露的原始回执、差异和有效性，实际填补缺口的证明会标为 `accepted: true`。命中 `non_advanceable_globs` 或递进失效时补实测。
 
 **输出与完成条件**为绑定版本的静态、执行及集成结果、退出状态和夹具清理结果。缺权限、缺外部服务、执行失败和仅编译分别注明。必需验收已取得通过回执、有效递进证明或适用人工豁免后交给 ship。
 
