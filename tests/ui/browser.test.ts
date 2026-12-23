@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Browser, Locator, Page, Response } from "playwright-core";
 import { projectMarkdown } from "../../src/ui/markdown/project";
 import iconBaseline from "../fixtures/observatory-icons-v0121.json";
+import { tokenCount, tokens } from "../helpers/audit-cli";
 import { checkEventTargets, checkSpecTargets, seedArtifactTargets } from "./browser-artifact-targets";
 import {
   allowedLinks,
@@ -36,7 +37,17 @@ import { seedBrowserGates } from "./browser-gate-fixture";
 import { checkBrowserGates, checkDoctorUnavailableStates, checkGateInitialStates } from "./browser-gates";
 import { writeFixtureFile } from "./http-fixture";
 import { fullMarkdown, markdownSecret, oversizedProjection, parserFailureText } from "./markdown-fixture";
-import { encodeRecord, message, noMarkers, rolloutBody, toolCall, toolOutput, turn } from "./session-fixture";
+import {
+  encodeRecord,
+  message,
+  noMarkers,
+  rolloutBody,
+  row,
+  taskWithSession,
+  toolCall,
+  toolOutput,
+  turn,
+} from "./session-fixture";
 
 const build = browserBuild();
 let browser: Browser;
@@ -705,6 +716,71 @@ async function checkSessionTree(page: Page, traffic: ReturnType<typeof observeBr
   await shown(page.getByText("部分 Token 统计未知，占比按已知用量计算。", exact));
   expect(await card(page, unknownSession).getByRole("progressbar").count()).toBe(0);
 }
+
+test("R10 built session tree shows deep review roles and exact self and subtree charges", async () => {
+  const task = "review-browser-tree";
+  const model = "fixture-review-browser";
+  await runBrowser(
+    "light",
+    "R10",
+    async ({ page }) => {
+      await openPanel(page, "会话");
+      const root = card(page, "browser-review-root");
+      const controller = card(page, "browser-review-controller");
+      const worker = card(page, "browser-review-worker");
+      const leaf = card(page, "browser-review-history");
+      await shown(root);
+      await shown(controller);
+      await shown(worker);
+      await shown(leaf);
+      expect(await root.innerText()).toMatch(
+        /Token 13[\s\S]+费用 US\$21\.00[\s\S]+子树合计 130 Token · US\$210\.00/,
+      );
+      expect(await controller.innerText()).toMatch(
+        /review-controller[\s\S]+费用 US\$42\.00[\s\S]+子树合计 117 Token · US\$189\.00/,
+      );
+      expect(await worker.innerText()).toMatch(
+        /reviewer-quality[\s\S]+费用 US\$63\.00[\s\S]+子树合计 91 Token · US\$147\.00/,
+      );
+      expect(await leaf.innerText()).toMatch(/implementer[\s\S]+费用 US\$84\.00/);
+      expect(await leaf.innerText()).not.toContain("子树合计");
+      await shown(root.locator("..").locator(":scope > ul").getByText("browser-review-controller", exact));
+      await shown(controller.locator("..").locator(":scope > ul").getByText("browser-review-worker", exact));
+      await shown(worker.locator("..").locator(":scope > ul").getByText("browser-review-history", exact));
+    },
+    {
+      entry: taskHref("alpha", task),
+      seed({ alpha, sessions }) {
+        taskWithSession(alpha.ledger!, task, { session: "browser-review-root" });
+        const pricing = join(alpha.path, ".workbench/models.toml");
+        appendFileSync(
+          pricing,
+          `\n[pricing."${model}"]\ninput_per_1m = 1000000\ncached_input_per_1m = 2000000\noutput_per_1m = 3000000\n`,
+        );
+        for (const [id, parent, role, weight] of [
+          ["browser-review-root", undefined, undefined, 1],
+          ["browser-review-controller", "browser-review-root", "review-controller", 2],
+          ["browser-review-worker", "browser-review-controller", "reviewer-quality", 3],
+          ["browser-review-history", "browser-review-worker", "implementer", 4],
+        ] as const) {
+          writeFixtureFile(
+            join(sessions, "rollout-" + id + ".jsonl"),
+            rolloutBody(
+              id,
+              [
+                turn(1, id, "task_started"),
+                row(1, "turn_context", { turn_id: id, model, effort: "low" }),
+                tokenCount(2, tokens(10 * weight, 2 * weight, 0, 3 * weight, 0)),
+                turn(4, id, "task_complete"),
+              ],
+              { parent, role },
+            ),
+          );
+        }
+      },
+    },
+  );
+}, 30_000);
 
 const firstPage = (query: URLSearchParams) => !query.has("cursor");
 const nextPage = (query: URLSearchParams) => Boolean(query.get("cursor"));
