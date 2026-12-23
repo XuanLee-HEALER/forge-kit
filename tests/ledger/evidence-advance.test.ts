@@ -661,7 +661,7 @@ test(
 );
 
 test(
-  "A06 a pre-freeze instance receipt cannot advance across the evidence floor",
+  "A06 a pre-freeze receipt and current baseline waiver cannot supply an eligible source",
   () => {
     withReviewDelivery(
       (f) => {
@@ -670,6 +670,31 @@ test(
         const stale = record(f, "staging", "pass", h1);
         f.freeze();
         expect(stale.seq).toBeLessThan(f.status().spec.freeze_seq);
+        const waiver = f.ledger(
+          "waiver",
+          "create",
+          "--task",
+          f.task,
+          "--repo",
+          "app",
+          "--evidence",
+          "staging",
+          "--sha",
+          h1,
+          "--reason",
+          "The fixture staging environment was unavailable",
+        );
+        f.s.hook("UserPromptSubmit", {
+          session_id: f.s.env.FORGE_SESSION_ID,
+          prompt: `批准 ${waiver.waiver_id}`,
+        });
+        expect(readiness(f).required_evidence).toContainEqual(
+          expect.objectContaining({
+            kind: "staging",
+            status: "waived",
+            waiver_id: waiver.waiver_id,
+          }),
+        );
         const h2 = f.change("second candidate");
         f.native(f.base, h2);
         rejects(f, /staging|source|floor|freeze/i, () => advance(f, h1, ["--kind", "staging"]));
