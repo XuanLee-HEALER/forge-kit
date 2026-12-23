@@ -19,6 +19,8 @@ import {
 const task = "review-tree";
 const model = "fixture-review";
 const legacyModel = "fixture-historical";
+const rolloutDate = timestamp(0).slice(0, 10).replaceAll("-", "/");
+const rolloutFile = (id: string) => `${rolloutDate}/rollout-${id}.jsonl`;
 const pricedModels = `
 [pricing."${model}"]
 input_per_1m = 1000000
@@ -113,7 +115,7 @@ test("R10 deep native and historical rollouts are attributed and priced once in 
     f.rollout("tree-worker-b", records("tree-worker-b", 4), {
       parent: "tree-controller",
       role: "reviewer-quality",
-      file: "rollout-01.jsonl",
+      file: rolloutFile("01"),
     });
     const legacy = row(0, "session_meta", {
       thread_id: "tree-history",
@@ -126,39 +128,48 @@ test("R10 deep native and historical rollouts are attributed and priced once in 
       },
     });
     writeFixtureFile(
-      join(f.sessions, "rollout-02.jsonl"),
+      join(f.sessions, rolloutFile("02")),
       [legacy, ...records("tree-history", 5, legacyModel)].map(encodeRecord).join(""),
     );
     f.rollout("tree-worker-a", records("tree-worker-a", 3), {
       parent: "tree-controller",
       role: "reviewer-quality",
-      file: "rollout-03.jsonl",
+      file: rolloutFile("03"),
     });
     f.rollout("tree-worker-a", records("tree-worker-a", 300), {
       parent: "tree-controller",
       role: "reviewer-quality",
       archived: true,
     });
-    f.rollout("tree-root", records("tree-root", 1), { file: "rollout-04.jsonl" });
+    f.rollout("tree-root", records("tree-root", 1), { file: rolloutFile("04") });
     f.rollout("tree-controller", records("tree-controller", 2), {
       parent: "tree-root",
       role: "review-controller",
-      file: "rollout-05.jsonl",
+      file: rolloutFile("05"),
     });
     for (const [id, parent] of [
       ["tree-orphan", "missing"],
       ["tree-cycle-a", "tree-cycle-b"],
       ["tree-cycle-b", "tree-cycle-a"],
-      ["tree-foreign", "tree-root"],
+      ["tree-foreign", undefined],
       ["tree-foreign-child", "tree-foreign"],
     ]) {
-      f.rollout(id, records(id, 100), { parent, role: "reviewer-quality" });
+      f.rollout(id, records(id, 100), { parent, role: "reviewer-quality", file: rolloutFile(id) });
     }
 
     f.registry();
     const server = await f.start();
     const sessionRoute = sessionListPath("alpha", task);
-    checkTree(await f.json<SessionList>(server, sessionRoute), "live");
+    const live = await f.json<SessionList>(server, sessionRoute);
+    checkTree(live, "live");
+    expect(live.warnings).toEqual(
+      expect.arrayContaining([expect.stringMatching(/parent session/i), expect.stringMatching(/cycle/i)]),
+    );
+    const foreign = await f.json<SessionList>(server, sessionListPath("alpha", "different-task"));
+    expect(foreign.sessions.map(({ session_id }) => session_id)).toEqual([
+      "tree-foreign",
+      "tree-foreign-child",
+    ]);
 
     auditCommand(path, env, ["ledger", "close", task]);
     const audit = JSON.parse(f.read(join(path, ".workbench/audit", task, "summary.json"))) as Summary;
@@ -186,6 +197,46 @@ test("R10 deep native and historical rollouts are attributed and priced once in 
     expect(auditCommand(path, env, ["ledger", "cost", task, "--json"])).toMatchObject(cost);
     expect(await f.json(server, taskPath("alpha", task) + "/cost")).toMatchObject(cost);
     checkTree(await f.json<SessionList>(server, sessionRoute), "archive");
+  } finally {
+    await f.close();
+  }
+});
+
+test("R10 mirror reconciliation counts distinct ordinals at the same timestamp", async () => {
+  const f = sessionFixture();
+  try {
+    const { ledger, path } = f.workspace("alpha");
+    const id = "ordinal-review";
+    const env = { ...f.env, FORGE_CODEX_SESSIONS_DIR: f.sessions };
+    auditCommand(path, env, [
+      "ledger",
+      "open",
+      "--id",
+      id,
+      "--title",
+      id,
+      "--endpoint",
+      "investigation",
+      "--depth",
+      "targeted",
+      "--session-id",
+      id,
+    ]);
+    ledger!.db.query("UPDATE tasks SET created_at = ? WHERE task_id = ?").run(timestamp(-10), id);
+    const models = join(path, ".workbench/models.toml");
+    writeFixtureFile(models, f.read(models) + pricedModels);
+
+    const [start, context, input, end] = records(id, 1);
+    const initial = { ...input, ordinal: 10 };
+    const additional = { ...tokenCount(2, tokens(20, 4, 0, 6, 0)), ordinal: 11 };
+    f.rollout(id, [start, context, initial, end], { file: rolloutFile(id) });
+    f.rollout(id, [start, context, initial, additional, end], { archived: true });
+
+    auditCommand(path, env, ["ledger", "close", id]);
+    expect(auditCommand(path, env, ["ledger", "cost", id, "--json"])).toMatchObject({
+      usage: { total_tokens: 39 },
+      estimated_cost: 63,
+    });
   } finally {
     await f.close();
   }
