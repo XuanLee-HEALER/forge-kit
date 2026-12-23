@@ -155,7 +155,9 @@ export function readinessCli(
     for (const { seq, kind, repo, branch, sha, status } of report.evidence_measurements ?? [])
       console.log(`Measured #${seq} ${kind} · ${repo}:${branch} @ ${sha} · ${status}`);
     for (const record of report.evidence_advancements ?? []) console.log(advancementText(record));
-    for (const record of report.evidence_sources ?? []) console.log(evidenceSourceText(record));
+    // Keep the ordinary verification report terse while disclosing inherited and required evidence.
+    for (const record of report.evidence_sources ?? [])
+      if (record.kind !== "verify" || record.source !== "direct") console.log(evidenceSourceText(record));
     for (const gap of report.missing) console.log("- " + gap);
     if (report.baseline_waiver_hint) console.log(report.baseline_waiver_hint);
   }
