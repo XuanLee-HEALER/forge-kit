@@ -14,6 +14,7 @@ import {
   verificationFloor,
   type BoundAbsorption,
   type ClosedEvidence,
+  type SourceReference,
   type VerificationProof,
   type VerificationWaiverReference,
 } from "./absorb-evidence-bindings";
@@ -172,7 +173,7 @@ function passingWaivers(
   if (status === "pass") return references;
 }
 
-/** Prove one candidate's verification independently of review coverage. */
+/** Select a current receipt, or recheck a legacy isolated source while honoring newer failures. */
 export function planAbsorbedVerification(
   ledger: TaskReadAccess,
   child: Child,
@@ -183,6 +184,7 @@ export function planAbsorbedVerification(
   sameTree: boolean,
   dir: string,
   instance: Instance | undefined,
+  legacySource?: SourceReference,
 ): VerificationProof {
   if (!sameTree) return missing("Git tree differs from the closed child head");
   const configured = instance && resolveVerificationForRepo(instance, child.repo);
@@ -214,13 +216,17 @@ export function planAbsorbedVerification(
   let waivers: ReturnType<typeof listWaivers> | undefined;
   const getWaivers = () => (waivers ??= listWaivers(ledger, { task: child.task_id }));
   let diagnostic: string | undefined;
+  let newerPass = false;
   for (const ev of events) {
+    if (legacySource && ev.seq < legacySource.seq) break;
     const receipt = verificationMeta(ev, child, close, closeSeq);
     if (!receipt) continue;
     const { meta, status } = receipt;
     if (status !== "fail" && status !== "pass") continue;
-    if (status === "fail" && meta.startup_failure && !meta.policy_sha256)
-      return missing("latest child forge verify witness failed");
+    if (status === "fail" && meta.startup_failure && !meta.policy_sha256) {
+      if (!newerPass) return missing("latest child forge verify witness failed");
+      continue;
+    }
     const environment = meta.environment;
     if (environment !== "isolated" && environment !== configured.environment) {
       diagnostic ??= isolated
@@ -248,7 +254,10 @@ export function planAbsorbedVerification(
       diagnostic ??= `${isolated}verification policy no longer matches the child witness`;
       continue;
     }
-    if (status === "fail") return missing(`latest child ${isolated}forge verify witness failed`);
+    if (status === "fail") {
+      if (!newerPass) return missing(`latest child ${isolated}forge verify witness failed`);
+      continue;
+    }
     if (!depthMatches(ledger, child, close, ev.seq, depth)) {
       diagnostic ??= "child verification execution depth is below the parent requirement";
       continue;
@@ -266,6 +275,13 @@ export function planAbsorbedVerification(
     );
     if (!references) {
       diagnostic ??= `child ${isolated}forge verify witness lacks successful execution of all stages`;
+      continue;
+    }
+    if (
+      legacySource &&
+      (ev.seq !== legacySource.seq || ev.entry_hash !== legacySource.entry_hash || environment !== "isolated")
+    ) {
+      newerPass = true;
       continue;
     }
     return {
@@ -305,14 +321,26 @@ export function absorbedVerificationAt(
   } catch {
     return missing("could not attest the closed child and parent candidate trees");
   }
+  const original = proof.verification;
+  const legacySource = original.environment === undefined ? original.source : undefined;
   let current: VerificationProof;
   try {
-    current = planAbsorbedVerification(ledger, child, close, close_seq, depth, head, sameTree, dir, instance);
+    current = planAbsorbedVerification(
+      ledger,
+      child,
+      close,
+      close_seq,
+      depth,
+      head,
+      sameTree,
+      dir,
+      instance,
+      legacySource,
+    );
   } catch {
     return missing("original forge verify witness is unavailable");
   }
   if (!current.inherited) return current;
-  const original = proof.verification;
   if (
     current.policy_sha256 !== original.policy_sha256 ||
     current.environment !== (original.environment ?? "isolated")
