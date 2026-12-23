@@ -10,22 +10,41 @@ import { reviewSession } from "./review-session";
 interface ReviewOptions {
   role?: string;
   status?: string;
+  risk?: "L1" | "L2" | "L3";
   summary?: string;
   body?: string;
   session?: string;
 }
 
-export function withReviewDelivery(run: (fixture: ReturnType<typeof reviewDelivery>) => void) {
+export function withReviewDelivery(
+  run: (fixture: ReturnType<typeof reviewDelivery>) => void,
+  options?: { skipFreeze?: boolean; controlledVerification?: boolean },
+) {
   const s = sandbox();
   try {
-    run(reviewDelivery(s));
+    run(reviewDelivery(s, options));
   } finally {
     s.cleanup();
     expect(existsSync(s.root)).toBe(false);
   }
 }
 
-function reviewDelivery(s: ReturnType<typeof sandbox>) {
+export async function withAsyncReviewDelivery(
+  run: (fixture: ReturnType<typeof reviewDelivery>) => Promise<void>,
+) {
+  const s = sandbox();
+  try {
+    await run(reviewDelivery(s, { controlledVerification: true }));
+  } finally {
+    s.cleanup();
+    expect(existsSync(s.root)).toBe(false);
+  }
+}
+
+function reviewDelivery(
+  s: ReturnType<typeof sandbox>,
+  { skipFreeze = false, controlledVerification = false } = {},
+) {
   s.fresh();
   s.env.FORGE_SESSION_ID = "fixture-operator";
   const config = parse(s.read(".workbench/workbench.yaml"));
@@ -40,16 +59,26 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
       guard: { ...config.guard, protected_branches: [branch], allow_protected_ff: [branch] },
       extensions: {
         delivery: { endpoint: "push", stages: ["ship"] },
-        verification: { environment: "isolated", stages: ["check"] },
-        stages: { check: { action: "check" } },
-        actions: { check: { purpose: "verify", cwd: ".", argv: ["bun", "check.ts"], inputs: ["check.ts"] } },
+        verification: {
+          environment: "isolated",
+          stages: controlledVerification ? ["smoke", "check"] : ["check"],
+        },
+        stages: { check: { action: "check" }, ...(controlledVerification && { smoke: { action: "smoke" } }) },
+        actions: {
+          check: { purpose: "verify", cwd: ".", argv: ["bun", "check.ts"], inputs: ["check.ts"] },
+          ...(controlledVerification && {
+            smoke: { purpose: "verify", argv: ["bun", "-e", "process.exit(0)"] },
+          }),
+        },
       },
     }),
   );
   const app = join(s.work, repoName);
+  const failureFlag = join(s.root, "force-check-failure");
   s.privateFile(
     "app/check.ts",
-    'const revision = await Bun.file("revision.txt").text(); if (!revision.trim()) process.exit(1);\n',
+    'const revision = await Bun.file("revision.txt").text(); if (!revision.trim()) process.exit(1);\n' +
+      (controlledVerification ? "if (Bun.env.FORGE_FIXTURE_VERIFICATION) process.exit(23);\n" : ""),
   );
   const git = (...args: string[]) => s.git(app, ...args).trim();
   git("init", "-b", branch);
@@ -95,17 +124,33 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     "A nonempty revision is successfully reviewed and verified.\n\n## Assumptions & Missing Inputs\n- NONE\n",
   );
   const freeze = () => ledger("freeze", task, "--lock-tests", "check.ts");
-  freeze();
+  if (!skipFreeze) freeze();
   const status = () => ledger("status", "--task", task, "--json");
   const deliveryEvents = () =>
     status().events.filter(
-      (event: { payload_json: string }) => JSON.parse(event.payload_json).meta?.delivery_endpoint === "push",
+      (event: { event_type: string; payload_json: string }) =>
+        event.event_type === "EVIDENCE_CAPTURED" &&
+        JSON.parse(event.payload_json).meta?.delivery_endpoint === "push",
     );
   const reviews = () => ledger("reviews", task);
-  const verify = () =>
-    expect(
-      JSON.parse(s.ok([s.forge, "verify", "--task", task, "--cwd", app, "--mode", "all", "--offline"])),
-    ).toMatchObject({ ok: true, head: head() });
+  const runVerify = () =>
+    s.run([
+      s.forge,
+      "verify",
+      "--task",
+      task,
+      "--cwd",
+      app,
+      "--mode",
+      "all",
+      "--offline",
+      ...(existsSync(failureFlag) ? ["--fixture-env", `FORGE_FIXTURE_VERIFICATION=${failureFlag}`] : []),
+    ]);
+  const verify = () => {
+    const result = runVerify();
+    expect(result.code, result.err + result.out).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({ ok: true, head: head() });
+  };
   let reports = 0;
   function native(
     from: string,
@@ -113,6 +158,7 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     {
       role = "quality",
       status = "pass",
+      risk = "L2",
       summary = "Reviewed the pinned revision",
       body = summary + "\n",
       session = reviewSession(`fixture-${role}`),
@@ -134,7 +180,7 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
       to,
       "--status",
       status,
-      ...(status === "blocked" ? ["--risk", "L2"] : []),
+      ...(status === "blocked" ? ["--risk", risk] : []),
       "--summary",
       summary,
       "--report",
@@ -223,6 +269,8 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     deliveryEvents,
     reviews,
     verify,
+    runVerify,
+    failureFlag,
     native,
     authorize,
     previouslyRegisteredRunbook,
@@ -230,5 +278,6 @@ function reviewDelivery(s: ReturnType<typeof sandbox>) {
     eligible,
     blocked,
     deliver,
+    ship,
   };
 }
