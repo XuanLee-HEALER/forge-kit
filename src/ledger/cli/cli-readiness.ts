@@ -9,6 +9,7 @@ import { verificationHint } from "../readiness/verification-hint";
 import type { RequiredEvidenceResult } from "../readiness/readiness-gaps";
 import { getSpecState } from "../spec/spec-state";
 
+import { evidenceSourceText, type EvidenceSourceRecord } from "../readiness/evidence-sources";
 import { readinessCheckout } from "../readiness/readiness-checkout";
 
 const baselineWaiverHint =
@@ -37,6 +38,7 @@ export function readinessCli(
       const required_evidence: RequiredEvidenceResult[] = [];
       const evidence_advancements: EvidenceAdvancement[] = [];
       const evidence_measurements: EvidenceMeasurement[] = [];
+      const evidence_sources: EvidenceSourceRecord[] = [];
       let showBaselineWaiverHint = false;
       const advisories: DiffAdvisory[] = [];
       const verification_hints: ReturnType<typeof verificationHint>[] = [];
@@ -92,6 +94,7 @@ export function readinessCli(
             required_evidence.push(...check.required_evidence);
             if (check.evidence_advancements) evidence_advancements.push(...check.evidence_advancements);
             if (check.evidence_measurements) evidence_measurements.push(...check.evidence_measurements);
+            if (check.evidence_sources) evidence_sources.push(...check.evidence_sources);
             const verification = context?.verification;
             showBaselineWaiverHint ||=
               context?.specState.state === "FROZEN" &&
@@ -122,6 +125,7 @@ export function readinessCli(
         ...(showBaselineWaiverHint && { baseline_waiver_hint: baselineWaiverHint }),
         ...(evidence_advancements.length > 0 && { evidence_advancements }),
         ...(evidence_measurements.length > 0 && { evidence_measurements }),
+        ...(evidence_sources.length > 0 && { evidence_sources }),
         ...(advisories.length > 0 && { advisories }),
       };
     })
@@ -151,6 +155,7 @@ export function readinessCli(
     for (const { seq, kind, repo, branch, sha, status } of report.evidence_measurements ?? [])
       console.log(`Measured #${seq} ${kind} · ${repo}:${branch} @ ${sha} · ${status}`);
     for (const record of report.evidence_advancements ?? []) console.log(advancementText(record));
+    for (const record of report.evidence_sources ?? []) console.log(evidenceSourceText(record));
     for (const gap of report.missing) console.log("- " + gap);
     if (report.baseline_waiver_hint) console.log(report.baseline_waiver_hint);
   }

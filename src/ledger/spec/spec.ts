@@ -8,7 +8,7 @@ import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions"
 import { checkRefreezeScope } from "./spec-amendment";
 import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
 import { readFreezeDocuments, readInitialSsot } from "./spec-documents";
-import { lockedTestCoverage, readFrozenPayload } from "./spec-state";
+import { effectiveTestBaseline, lockedTestCoverage, readFrozenPayload } from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../transactions";
 import type {
@@ -184,6 +184,7 @@ export function freezeSpec(
     if (prevSpec.locked_test_globs.length && !testsUnlocked) {
       // Compare the captured values again before replacing the old lock, then require a
       // committed object for every newly captured member of an already locked glob.
+      const baseline = effectiveTestBaseline(ledger, params.task_id);
       const coverage = lockedTestCoverage(ledger, params.task_id);
       const attachments = new Map<string, number>();
       for (const { repo } of taskRepos) attachments.set(repo, (attachments.get(repo) ?? 0) + 1);
@@ -215,8 +216,8 @@ export function freezeSpec(
           if (!provenNew) throw new Error("冻结测试文件发生漂移: " + key);
           continue;
         }
-        const oldMode = priorFrozen?.locked_test_modes?.[key];
-        const oldOid = priorFrozen?.tracked_locked_tests?.[key];
+        const oldMode = baseline?.modes?.[key];
+        const oldOid = baseline?.tracked[key];
         if (
           oldHash !== snapshot.files[key] ||
           (oldMode && oldMode !== snapshot.modes[key]) ||

@@ -1,11 +1,16 @@
 import { isOid } from "../../git/git";
 import { gitRangePaths, isGitAncestor, readGitRangeChanges, resolveGitCommit } from "../../git/range-changes";
 import { matchesGlob } from "../../shared/path";
-import type { Context } from "../readiness/readiness-context";
-import { canonicalJson, computeEntryHash, type EventRecord, type TaskRepoRecord } from "../types";
+import {
+  canonicalJson,
+  computeEntryHash,
+  type EventRecord,
+  type TaskRecord,
+  type TaskRepoRecord,
+} from "../types";
 import { nativeReviewReceipts, proveNativeReview } from "./native-review";
 import type { AdvanceDiffStat, AdvancePayload, EvidenceAdvancement } from "./projection";
-import { eventPayload, receiptRules } from "./receipts";
+import { eventPayload, receiptRules, type ReceiptRuleContext } from "./receipts";
 
 export const advancementEventType = "EVIDENCE_ADVANCED";
 
@@ -44,7 +49,7 @@ export function projectAdvancement(
 
 /** Evaluate one consistent task snapshot in ascending event order, reusing fixed Git and receipt facts. */
 export function advancementProof(
-  ctx: Context,
+  ctx: ReceiptRuleContext & { task: Pick<TaskRecord, "verification_depth"> },
   attachment: TaskRepoRecord,
   dir: string,
   live: string,

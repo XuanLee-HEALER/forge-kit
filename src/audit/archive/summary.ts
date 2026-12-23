@@ -1,5 +1,6 @@
 import { advancementHistory } from "../../ledger/advance/history";
 import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
+import { isEvidenceSourceRecord } from "../../ledger/readiness/evidence-sources";
 import { redactAuditText } from "../../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import type { RolloutInputs } from "../rollout/rollout-files";
@@ -61,6 +62,44 @@ function auditedAdvancements({ task, events }: Evidence) {
   }));
 }
 
+/** Disclose the persisted source projection at the witnessed revision with audit text redaction. */
+function auditedSources({ task, events }: Evidence) {
+  const close = task.status === "CLOSED" && events.findLast(({ event_type }) => event_type === "TASK_CLOSED");
+  const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts).snapshot : null;
+  const delivered = events.findLast(({ event_type }) => event_type === "FAST_TRACK_REDEEMED");
+  let records: unknown;
+  try {
+    records = snapshot
+      ? snapshot.attachments.flatMap(({ evidence_sources }) => evidence_sources ?? [])
+      : delivered && JSON.parse(delivered.payload_json).evidence_sources;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(records)) return [];
+  return records.filter(isEvidenceSourceRecord).map((record) => {
+    const { repo, branch, kind, child_id, waived_stages, head, source, receipt_seq, advancement_seq } =
+      record;
+    return {
+      repo: redactAuditText(repo),
+      branch: redactAuditText(branch),
+      kind: redactAuditText(kind),
+      head,
+      source,
+      receipt_seq,
+      ...(advancement_seq !== undefined && { advancement_seq }),
+      ...(child_id && { child_id: redactAuditText(child_id) }),
+      ...(waived_stages && {
+        waived_stages: waived_stages.map(({ stage_id, waiver_id, waiver_approval_seq, targeted_seq }) => ({
+          stage_id: redactAuditText(stage_id),
+          waiver_id: redactAuditText(waiver_id),
+          waiver_approval_seq,
+          targeted_seq,
+        })),
+      }),
+    };
+  });
+}
+
 /** Build an archive and trace together, optionally continuing a prepared refresh inventory. */
 export function buildAudit(
   evidence: Evidence,
@@ -104,6 +143,7 @@ export function buildAudit(
     warnings.push("Token coverage is incomplete for " + usageMissing.join(", ") + ".");
   if (modelNames.includes("")) warnings.push("Some token usage has no identifiable model.");
   const evidence_advancements = auditedAdvancements(evidence);
+  const evidence_sources = auditedSources(evidence);
   const summary = {
     schema_version: 1,
     task_id: redactAuditText(task.task_id),
@@ -133,6 +173,7 @@ export function buildAudit(
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
     ...(evidence_advancements.length && { evidence_advancements }),
+    ...(evidence_sources.length && { evidence_sources }),
     sessions: rollout.sessions.map((item) => ({
       session_id: item.session_id,
       parent_session_id: item.parent_session_id,
@@ -186,6 +227,7 @@ export function summaryMarkdown(summary: Summary) {
     shared_session,
     baseline_waivers,
     evidence_advancements,
+    evidence_sources,
     task_id,
     usage,
     by_role,
@@ -243,6 +285,10 @@ export function summaryMarkdown(summary: Summary) {
     ...Object.entries(rework).map(([key, value]) => row([key, value])),
     "",
   ];
+  if (evidence_sources?.length) {
+    result.push("", "## Evidence sources", "", ...header(["Receipt", "Source"]));
+    for (const record of evidence_sources) result.push(row([record.receipt_seq, JSON.stringify(record)]));
+  }
   if (evidence_advancements?.length) {
     result.push("## Evidence advancement", "", ...header(["Record", "Proof"]));
     for (const proof of evidence_advancements) result.push(row([proof.seq, JSON.stringify(proof)]));

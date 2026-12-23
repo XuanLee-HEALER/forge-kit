@@ -13,14 +13,14 @@ import {
   checkEnvelopeApproval,
   approvedCheckouts,
   AwaitingOperator,
-  type AdvancementObserver,
+  type DeliveryEvidenceObserver,
 } from "./ship-preflight";
 
 export function resolveFrontPlan(
   ledger: Ledger,
   e: Envelope,
   execute: boolean,
-  observeAdvancements?: AdvancementObserver,
+  observeEvidence?: DeliveryEvidenceObserver,
 ) {
   const { anchor } = preparedScope(ledger, e);
   if (anchor.mode !== "frozen-scope-v1") return;
@@ -28,7 +28,7 @@ export function resolveFrontPlan(
     .query("SELECT runbook_id FROM exact_ship_envelopes WHERE envelope_id=?")
     .get(e.envelope_id);
   if (bound) return;
-  const { checkouts, pins } = approvedCheckouts(ledger, e, undefined, observeAdvancements);
+  const { checkouts, pins } = approvedCheckouts(ledger, e, undefined, observeEvidence);
   const cfg = resolveInstance(ledger.workbenchRoot);
   const sequence = deliveryStages(cfg);
   const stages = sequence.filter((stage) => !stage.core).map((stage) => stage.id);

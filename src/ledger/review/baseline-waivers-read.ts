@@ -105,11 +105,12 @@ export function waiverEvidence(
   binding: Binding,
   kind: "verify" | "test",
   floor: number,
+  before = Infinity,
 ) {
   return ledger.db
-    .query<{ seq: number; payload_json: string }, [string, string, string, string, number, string]>(
+    .query<{ seq: number; payload_json: string }, [string, string, string, string, number, number, string]>(
       `SELECT seq, payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND sha=?
-     AND seq>=? AND event_type='EVIDENCE_CAPTURED' AND actor='tool' AND json_extract(payload_json,'$.source')='tool'
+     AND seq>=? AND seq<? AND event_type='EVIDENCE_CAPTURED' AND actor='tool' AND json_extract(payload_json,'$.source')='tool'
      AND json_extract(payload_json,'$.kind')=? ORDER BY seq DESC`,
     )
     .iterate(
@@ -118,13 +119,19 @@ export function waiverEvidence(
       binding.branch,
       binding.head,
       Math.max((binding.freeze_seq ?? 0) + 1, floor),
+      before,
       kind,
     );
 }
 
-function* targetedResults(ledger: Pick<LedgerReader, "db">, binding: Binding, floor: number) {
+function* targetedResults(
+  ledger: Pick<LedgerReader, "db">,
+  binding: Binding,
+  floor: number,
+  before = Infinity,
+) {
   if (binding.freeze_seq === null) return;
-  for (const row of waiverEvidence(ledger, binding, "test", floor)) {
+  for (const row of waiverEvidence(ledger, binding, "test", floor, before)) {
     const { status, meta } = JSON.parse(row.payload_json);
     if (
       meta?.mode === "targeted" &&
@@ -228,11 +235,23 @@ export function waivedStageTargetedReceipt(
 ) {
   if (currentTargeted === undefined || !("failure_fingerprint" in waiver)) return currentTargeted;
   if (result.targeted_seq === undefined) return;
-  for (const targeted of targetedResults(ledger, binding, floor)) {
+  const seq = priorTargetedTestReceipt(ledger, binding, receiptSeq, floor);
+  if (seq === result.targeted_seq) return seq;
+}
+
+/** Find the targeted pass at execution time, unless a failure has since invalidated it. */
+export function priorTargetedTestReceipt(
+  ledger: Pick<LedgerReader, "db">,
+  binding: Binding,
+  receiptSeq: number,
+  floor: number,
+  before = Infinity,
+) {
+  for (const targeted of targetedResults(ledger, binding, floor, before)) {
     // A later failed test invalidates this full receipt even after another
     // targeted pass. The selected stage needs a new full execution.
     if (!targeted.passed) return;
-    if (targeted.seq < receiptSeq) return targeted.seq === result.targeted_seq ? targeted.seq : undefined;
+    if (targeted.seq < receiptSeq) return targeted.seq;
   }
 }
 

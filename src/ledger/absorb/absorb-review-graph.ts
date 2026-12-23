@@ -161,6 +161,42 @@ export function absorbedReviewCoverage(
   }
 }
 
+/** Prove each required child role covered the effective child delta using only its own sources. */
+export function independentChildReviewGaps(
+  dir: string,
+  policy: RolePolicy,
+  base: string,
+  head: string,
+  paths: Set<string>,
+  sources: AbsorbedReviewRange["sources"],
+) {
+  return withObjectReader(dir, Date.now() + 10_000, (reader) => {
+    const graph = new ReviewGraph(reader, base);
+    const required = roles(policy, [...paths]);
+    const changes = graph
+      .range(base, head)
+      .filter((commit) => graph.edge(commit).paths.some((path) => paths.has(path)));
+    const byRole = new Map<string, Set<string>>();
+    for (const source of sources) {
+      if (
+        !graph.ancestor(base, source.base) ||
+        !graph.ancestor(source.base, source.head) ||
+        !graph.ancestor(source.head, head)
+      )
+        continue;
+      const covered = byRole.get(source.role) ?? new Set<string>();
+      for (const oid of graph.coverage(source)) covered.add(oid);
+      byRole.set(source.role, covered);
+    }
+    const covers = (role: string) => {
+      const covered = byRole.get(role);
+      return covered && changes.every(({ oid }) => covered.has(oid));
+    };
+    if (required.size) return [...required.keys()].filter((role) => !covers(role));
+    return [...byRole.keys()].some(covers) ? [] : ["independent review"];
+  });
+}
+
 /** Compute the paths applicable to an already isolated part of the absorbed history. */
 function roles({ settings, repo, depth }: RolePolicy, paths: string[]) {
   return reviewRolesForPaths(settings, depth, repo, paths);

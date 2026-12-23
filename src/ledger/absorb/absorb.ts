@@ -1,6 +1,6 @@
 import { isOid, runGit, runProcess, withGitReadScope } from "../../git/git";
 import { getCanonicalGitCommonDir } from "../../git/git-cmd";
-import { installedInstance, verificationPolicy } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workbench/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { planEvidence } from "./absorb-evidence";
 import { attachmentGeneration, type ClosedEvidence } from "./absorb-evidence-bindings";
@@ -164,7 +164,7 @@ function planRepo(
     throw new Error("Child head " + childHead + " is not merged into " + repo + ":" + parent.branch);
   const reviewPolicy = () => JSON.stringify(installedInstance(ledger.workbenchRoot)?.review?.value);
   const expectedReview = reviewPolicy();
-  const proof = planEvidence(ledger, { ...parent, head_sha: old }, child, close, newHead, dir);
+  const evidence = planEvidence(ledger, { ...parent, head_sha: old }, child, close, newHead, dir, !!existing);
   const result = {
     repo,
     branch: parent.branch,
@@ -175,7 +175,7 @@ function planRepo(
     child_head: childHead,
     child_branch: child.branch,
     is_new: !existing,
-    ...proof,
+    ...evidence.proof,
   };
   return {
     result,
@@ -201,15 +201,7 @@ function planRepo(
       }
     },
     recheck() {
-      if (proof.verification.inherited) {
-        const instance = installedInstance(ledger.workbenchRoot);
-        if (
-          !instance ||
-          verificationPolicy(ledger.workbenchRoot, repo, newHead, instance, "isolated", dir) !==
-            proof.verification.policy_sha256
-        )
-          throw new Error("Verification policy changed during absorb: " + repo);
-      }
+      evidence.recheck();
       if (reviewPolicy() !== expectedReview) throw new Error("Review policy changed during absorb: " + repo);
       if (common !== getCanonicalGitCommonDir(dir) || live !== head())
         throw new Error("Git target changed during absorb: " + repo);

@@ -1,11 +1,13 @@
 import { relative, resolve } from "node:path";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { LockedTestCoverage } from "./locked-test-membership";
+import { applyLockedTestUpdates, type AbsorbedLockUpdates } from "./locked-test-updates";
 import { scanLockedTests } from "./locked-tests";
 import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
 import type {
+  EventRecord,
   TaskReadAccess,
   LockedGitlinks,
   SpecAmendedPayload,
@@ -87,10 +89,10 @@ export function lockedTestCoverage(ledger: TaskReadAccess, task_id: string) {
   return readSpecEvents(ledger, task_id).coverage;
 }
 
-function readSpecEvents(ledger: TaskReadAccess, task_id: string) {
+function readSpecEvents(ledger: TaskReadAccess, task_id: string, before = Infinity) {
   return readSpecOnce(
-    () => JSON.stringify(["events", ledger.workbenchRoot, task_id]),
-    () => replaySpecEvents(ledger, task_id),
+    () => JSON.stringify(["events", ledger.workbenchRoot, task_id, before]),
+    () => replaySpecEvents(ledger, task_id, before),
   );
 }
 
@@ -98,15 +100,16 @@ function readSpecEvents(ledger: TaskReadAccess, task_id: string) {
 function replaySpecEvents(
   ledger: TaskReadAccess,
   task_id: string,
+  before: number,
   reviewBindings?: Map<number, { floor: number; until: number }>,
 ) {
   const rows = ledger.db
     .query(
-      `SELECT seq, event_type, payload_json FROM events
-         WHERE task_id = ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
+      `SELECT id, seq, event_type, payload_json FROM events
+         WHERE task_id = ? AND seq < ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
-    .all(task_id) as Array<{ seq: number; event_type: string; payload_json: string }>;
+    .all(task_id, before) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
 
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
@@ -166,19 +169,32 @@ function replaySpecEvents(
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
       } else if (row.event_type === "CHILD_ABSORBED") {
-        // Add only newly mounted repositories without changing freeze identity or evidence floors.
-        const { freeze_seq, new_mount_locks: locks } = JSON.parse(row.payload_json) as {
+        const payload = JSON.parse(row.payload_json) as AbsorbedLockUpdates & {
           freeze_seq: number | null;
           new_mount_locks?: ReturnType<typeof scanLockedTests>;
         };
-        if (!locks || !freezeSeq || freeze_seq !== freezeSeq) continue;
-        lockedFiles = { ...locks.files, ...lockedFiles };
-        coverage = [...coverage, ...(locks.coverage ?? [])];
-        frozenModes = { ...locks.modes, ...frozenModes };
-        frozenOids = { ...locks.blobs, ...frozenOids };
-        trackedFiles = { ...locks.tracked, ...trackedFiles };
-        freezeRefs = { ...locks.revisions, ...freezeRefs };
-        gitlinks = { ...locks.gitlinks, ...gitlinks };
+        if (!freezeSeq || payload.freeze_seq !== freezeSeq) continue;
+        const locks = payload.new_mount_locks;
+        if (locks) {
+          lockedFiles = { ...locks.files, ...lockedFiles };
+          coverage = [...coverage, ...(locks.coverage ?? [])];
+          frozenModes = { ...locks.modes, ...frozenModes };
+          frozenOids = { ...locks.blobs, ...frozenOids };
+          trackedFiles = { ...locks.tracked, ...trackedFiles };
+          freezeRefs = { ...locks.revisions, ...freezeRefs };
+          gitlinks = { ...locks.gitlinks, ...gitlinks };
+        }
+        if (amendSeq !== null && amendSeq > freezeSeq) continue;
+        const effective = applyLockedTestUpdates(ledger, task_id, row, before, payload, {
+          files: lockedFiles,
+          modes: frozenModes,
+          blobs: frozenOids,
+          tracked: trackedFiles,
+        });
+        lockedFiles = effective.files;
+        frozenOids = effective.blobs;
+        frozenModes = effective.modes;
+        trackedFiles = effective.tracked;
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;
@@ -224,8 +240,26 @@ function replaySpecEvents(
 /** Recover original review bindings for historical diagnostics without extending evidence validity. */
 export function historicalReviewBindings(ledger: TaskReadAccess, task_id: string) {
   const bindings = new Map<number, { floor: number; until: number }>();
-  replaySpecEvents(ledger, task_id, bindings);
+  replaySpecEvents(ledger, task_id, Infinity, bindings);
   return bindings;
+}
+
+/** Return effective test locks at the given event boundary without scanning test paths. */
+export function effectiveTestBaseline(ledger: TaskReadAccess, taskId: string, before = Infinity) {
+  const { freezeSeq, amendSeq, lockedFiles, frozenModes, frozenOids, trackedFiles } = readSpecEvents(
+    ledger,
+    taskId,
+    before,
+  );
+  if (freezeSeq === null) return;
+  return {
+    freezeSeq,
+    amended: amendSeq !== null && amendSeq > freezeSeq,
+    files: lockedFiles,
+    modes: frozenModes,
+    blobs: frozenOids,
+    tracked: trackedFiles,
+  };
 }
 
 /** Replay freeze and amendment events in sequence, then check recorded paths unless metadata-only rules apply. */

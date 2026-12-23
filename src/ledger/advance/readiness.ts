@@ -45,6 +45,16 @@ export function applyAdvancements(ctx: Context, evidence: ReturnType<typeof coll
       ![...byBranch.values()].some(({ checks }) => checks.get(kind) === "fail")
     ) {
       branch.checks.set(kind, "pass");
+      if (record.root_receipt_seq !== undefined)
+        branch.carriedVerification = {
+          repo: attachment.repo,
+          branch: attachment.branch,
+          head: params.head_sha,
+          kind,
+          receipt_seq: record.root_receipt_seq,
+          source: "advanced",
+          advancement_seq: record.seq,
+        };
       byBranch.set(attachment.branch, branch);
       record.accepted = true;
     }
@@ -55,7 +65,12 @@ export function applyAdvancements(ctx: Context, evidence: ReturnType<typeof coll
       specState.state === "FROZEN" &&
       !waiverForEvidence(getWaivers(), waiverBinding, kind)
     ) {
-      latestRequired.set(kind, { seq: record.seq, status: "pass", source: "advanced" });
+      latestRequired.set(kind, {
+        seq: record.seq,
+        status: "pass",
+        source: "advanced",
+        root_receipt_seq: record.root_receipt_seq,
+      });
       record.accepted = true;
     }
   }

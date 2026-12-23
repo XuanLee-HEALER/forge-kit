@@ -2,10 +2,11 @@ import { existsSync } from "../../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../../workbench/config";
 import type { WaiverReceipt } from "../review/baseline-waivers-read";
+import { recordAbsorbedRequiredEvidence } from "../absorb/absorb-required-evidence";
 import { childReadinessGaps } from "../absorb/children";
 import type { TaskQueryReader } from "../read-queries";
 import { readinessContext, type ReadinessParams } from "./readiness-context";
-import { collectEvidence, summarizeBranches } from "./readiness-evidence";
+import { collectEvidence, recordAbsorbedVerification, summarizeBranches } from "./readiness-evidence";
 import {
   checkBlockers,
   checkDeploymentCi,
@@ -19,6 +20,7 @@ import {
 import type { EvidenceAdvancement, EvidenceMeasurement } from "../advance/projection";
 import { applyAdvancements } from "../advance/readiness";
 import { checkReviewReadiness } from "../review/review-readiness";
+import type { EvidenceSourceRecord } from "./evidence-sources";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */
 export function requiresProductionCi(root: string, endpoint: string) {
@@ -49,6 +51,7 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
         required_evidence: [] as RequiredEvidenceResult[],
         evidence_advancements: undefined as EvidenceAdvancement[] | undefined,
         evidence_measurements: undefined as EvidenceMeasurement[] | undefined,
+        evidence_sources: undefined as EvidenceSourceRecord[] | undefined,
       },
     };
   }
@@ -82,6 +85,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   const evidence = collectEvidence(ctx);
   const evidence_advancements = applyAdvancements(ctx, evidence);
   const { byBranch, latestRequired, manualFailure } = evidence;
+  recordAbsorbedVerification(ctx, byBranch);
+  recordAbsorbedRequiredEvidence(ctx, latestRequired);
   const evidence_measurements =
     evidence_advancements && waiverBinding
       ? exactMeasurements(waiverBinding.branch, params, byBranch, latestRequired)
@@ -96,6 +101,9 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   }
   const requirements: Gaps = { missing: [], hasExplicitFailure: false };
   const required_evidence = checkRequiredEvidence(ctx, latestRequired, requirements);
+  const evidence_sources = waiverBinding
+    ? acceptedSources(waiverBinding.branch, params, byBranch, latestRequired)
+    : [];
   const endpoint: Gaps = { missing: [], hasExplicitFailure: false };
   checkEndpoint(ctx, summary.latestEndpointStatus, endpoint);
   const baselineWaivers = waiverBinding ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? []) : [];
@@ -125,6 +133,7 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
       required_evidence,
       ...(evidence_advancements && { evidence_advancements }),
       ...(evidence_measurements?.length && { evidence_measurements }),
+      ...(evidence_sources.length && { evidence_sources }),
     },
     context: ctx,
     endpoint,
@@ -155,8 +164,43 @@ function exactMeasurements(
   if (receipt && !verification?.baselineWaivers?.length)
     measurements.push({ ...identify("verify"), ...receipt });
   for (const [kind, requirement] of required) {
-    if (requirement.source !== "advanced" && (kind !== "verify" || requirement.seq !== receipt?.seq))
+    if (!requirement.source && (kind !== "verify" || requirement.seq !== receipt?.seq))
       measurements.push({ ...identify(kind), seq: requirement.seq, status: requirement.status });
   }
   return measurements;
+}
+
+/** Project only passes that decide their respective gate, ordered by gate and configuration. */
+function acceptedSources(
+  branch: string,
+  params: ReadinessParams,
+  byBranch: ReturnType<typeof collectEvidence>["byBranch"],
+  required: ReturnType<typeof collectEvidence>["latestRequired"],
+): EvidenceSourceRecord[] {
+  const sources: EvidenceSourceRecord[] = [];
+  const identity = { repo: params.repo, branch, head: params.head_sha };
+  const verification = byBranch.get(branch);
+  if (verification?.carriedVerification) sources.push(verification.carriedVerification);
+  else if (verification?.verificationReceipt?.status === "pass")
+    sources.push({
+      ...identity,
+      kind: "verify",
+      receipt_seq: verification.verificationReceipt.seq,
+      source: "direct",
+    });
+  for (const [kind, receipt] of required) {
+    if (receipt.status !== "pass") continue;
+    const receipt_seq = receipt.root_receipt_seq ?? receipt.seq;
+    if (sources.some((record) => record.kind === kind && record.receipt_seq === receipt_seq)) continue;
+    const advancement_seq = receipt.source === "advanced" ? receipt.seq : receipt.advancement_seq;
+    sources.push({
+      ...identity,
+      kind,
+      receipt_seq,
+      source: receipt.source ?? "direct",
+      ...(receipt.child_id && { child_id: receipt.child_id }),
+      ...(advancement_seq && { advancement_seq }),
+    });
+  }
+  return sources;
 }

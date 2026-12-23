@@ -1,5 +1,5 @@
 import { advancementWitness, isAdvancementWitness } from "../ledger/advance/history";
-import type { EvidenceAdvancement } from "../ledger/advance/projection";
+import { isEvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot } from "../workbench/config";
 import { Ledger } from "../ledger/store";
@@ -15,6 +15,7 @@ import { sha256String, canonicalJson, nowIso } from "../ledger/types";
 import { withImmediateTx } from "../ledger/transactions";
 import {
   live,
+  type DeliveryEvidence,
   type PrAction,
   approvedCheckouts,
   checkRunbookApproval,
@@ -24,31 +25,43 @@ import {
 import { resolveFrontPlan } from "./ship-plan";
 import { observed, WaitingForTarget, reconcileStage, perform } from "./ship-execute";
 
-function disclosedAdvancements(records?: EvidenceAdvancement[]) {
-  return records?.length ? { evidence_advancements: records.map(advancementWitness) } : {};
+function disclosedEvidence(records?: DeliveryEvidence, persist = false) {
+  return {
+    ...(records?.evidenceAdvancements.length && {
+      evidence_advancements: records.evidenceAdvancements.map(advancementWitness),
+    }),
+    ...(records &&
+      (persist || records.evidenceSources.length) && { evidence_sources: records.evidenceSources }),
+  };
 }
 
-/** Return the readiness proof captured by this envelope, even after its live inputs have changed. */
-function witnessedAdvancements(ledger: Ledger, task: string, id: string) {
-  const row = ledger.db
-    .query<{ payload_json: string }, [string, string]>(
-      `SELECT payload_json FROM events
-       WHERE task_id=? AND event_type IN ('FAST_TRACK_REDEEMED','SHIP_ACTION_CONFIRMED','FAST_TRACK_DEGRADED')
-         AND json_valid(payload_json) AND json_extract(payload_json,'$.envelope_id')=?
-         AND json_type(payload_json,'$.evidence_advancements')='array' ORDER BY seq DESC LIMIT 1`,
-    )
-    .get(task, id);
-  const records: unknown = row && JSON.parse(row.payload_json).evidence_advancements;
-  return disclosedAdvancements(Array.isArray(records) ? records.filter(isAdvancementWitness) : undefined);
+/** Return the historical readiness witnesses captured by this envelope. */
+function witnessedEvidence(ledger: Ledger, task: string, id: string) {
+  function recorded(field: "evidence_advancements" | "evidence_sources") {
+    const row = ledger.db
+      .query<{ payload_json: string }, [string, string, string]>(
+        `SELECT payload_json FROM events
+         WHERE task_id=? AND event_type IN ('FAST_TRACK_REDEEMED','SHIP_ACTION_CONFIRMED','FAST_TRACK_DEGRADED')
+           AND json_valid(payload_json) AND json_extract(payload_json,'$.envelope_id')=?
+           AND json_type(payload_json,?)='array' ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(task, id, "$." + field);
+    const records: unknown = row && JSON.parse(row.payload_json)[field];
+    return Array.isArray(records) ? (records as unknown[]) : [];
+  }
+  return disclosedEvidence({
+    evidenceAdvancements: recorded("evidence_advancements").filter(isAdvancementWitness),
+    evidenceSources: recorded("evidence_sources").filter(isEvidenceSourceRecord),
+  });
 }
 
-function state(ledger: Ledger, id: string, reason?: string, advancement?: EvidenceAdvancement[]) {
+function state(ledger: Ledger, id: string, reason?: string, evidence?: DeliveryEvidence) {
   const e = envelope(ledger, id),
     records = receipts(ledger, id);
   const proof =
-    advancement !== undefined && e.status !== "REDEEMED"
-      ? disclosedAdvancements(advancement)
-      : witnessedAdvancements(ledger, e.task_id, id);
+    evidence !== undefined && e.status !== "REDEEMED"
+      ? disclosedEvidence(evidence)
+      : witnessedEvidence(ledger, e.task_id, id);
   if (e.status === "REDEEMED") return { ok: true, status: e.status, receipts: records, ...proof };
   return {
     ok: false,
@@ -131,24 +144,24 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
     }
     const execute = cmd === "run" && !values.dryRun;
     let expectedToken: string | null = null;
-    let advancement: EvidenceAdvancement[] | undefined;
-    const observeAdvancements = (records: EvidenceAdvancement[]) => {
-      advancement = records;
+    let evidence: DeliveryEvidence | undefined;
+    const observeEvidence = (records: DeliveryEvidence) => {
+      evidence = records;
     };
     try {
       if (execute) {
         if (!acquireRunner(ledger, id)) return state(ledger, id);
         expectedToken = String(process.pid);
       }
-      const candidate = resolveFrontPlan(ledger, envelope(ledger, id), execute, observeAdvancements);
-      const preview = preflight(ledger, envelope(ledger, id), candidate, observeAdvancements);
+      const candidate = resolveFrontPlan(ledger, envelope(ledger, id), execute, observeEvidence);
+      const preview = preflight(ledger, envelope(ledger, id), candidate, observeEvidence);
       const { plan } = preview;
       if (cmd === "evaluate" || values.dryRun)
-        return { ok: true, status: "ELIGIBLE", plan, ...disclosedAdvancements(preview.evidenceAdvancements) };
+        return { ok: true, status: "ELIGIBLE", plan, ...disclosedEvidence(preview) };
       for (const [index, action] of plan.actions.entries()) {
         const current = envelope(ledger, id);
-        if (current.status !== "ACTIVE") return state(ledger, id, undefined, advancement);
-        let { dirs, evidenceAdvancements } = preflight(ledger, current, undefined, observeAdvancements);
+        if (current.status !== "ACTIVE") return state(ledger, id, undefined, evidence);
+        let { dirs, ...observedEvidence } = preflight(ledger, current, undefined, observeEvidence);
         const hash = sha256String(canonicalJson(action));
         const claim = withImmediateTx(ledger.db, () => {
           const old = receipts(ledger, id).find((r) => r.action_index === index);
@@ -177,7 +190,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               Bun.sleepSync(100);
             if (receipts(ledger, id).find((r) => r.action_index === index)?.status === "confirmed") continue;
             if (validOwner(claim.owner_pid) || envelope(ledger, id).status !== "ACTIVE")
-              return state(ledger, id, "Action claimed; inspect receipts", advancement);
+              return state(ledger, id, "Action claimed; inspect receipts", evidence);
           }
           if (action.kind === "push")
             throw new Error(
@@ -202,11 +215,11 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               "Uncertain outcome for a claimed item; inspect target and receipts before manual recovery",
             );
         } else {
-          ({ dirs, evidenceAdvancements } = preflight(
+          ({ dirs, ...observedEvidence } = preflight(
             ledger,
             envelope(ledger, id),
             undefined,
-            observeAdvancements,
+            observeEvidence,
           ));
           observation = perform(ledger, current, action, dirs, index, plan);
         }
@@ -224,17 +237,17 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               observation,
               endpoint: plan.endpoint,
               versions: plan.pins,
-              ...disclosedAdvancements(evidenceAdvancements),
+              ...disclosedEvidence(observedEvidence, true),
             });
         });
       }
-      const { verifiedMerges } = preflight(ledger, envelope(ledger, id), undefined, observeAdvancements);
+      const { verifiedMerges } = preflight(ledger, envelope(ledger, id), undefined, observeEvidence);
       return withImmediateTx(ledger.db, () => {
         const current = envelope(ledger, id);
-        if (current.status !== "ACTIVE") return state(ledger, id, undefined, advancement);
+        if (current.status !== "ACTIVE") return state(ledger, id, undefined, evidence);
         if (current.run_token !== expectedToken)
           throw new Error("Delivery runner changed before confirmation");
-        const { pins, evidenceAdvancements } = approvedCheckouts(ledger, current, plan, observeAdvancements);
+        const { pins, ...observedEvidence } = approvedCheckouts(ledger, current, plan, observeEvidence);
         const exact = exactRunbook(ledger, current);
         checkRunbookApproval(exact.rb, current);
         if (canonicalJson(pins) !== canonicalJson(plan.pins))
@@ -356,19 +369,19 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
           runbook_id: rb.runbook_id,
           endpoint: plan.endpoint,
           versions: plan.pins,
-          ...disclosedAdvancements(evidenceAdvancements),
+          ...disclosedEvidence(observedEvidence, true),
         });
         return state(ledger, id);
       });
     } catch (err) {
       if (!execute && !binding)
-        return state(ledger, id, err instanceof Error ? err.message : String(err), advancement);
+        return state(ledger, id, err instanceof Error ? err.message : String(err), evidence);
       return withImmediateTx(ledger.db, () => {
         const current = envelope(ledger, id);
         const reason = redactSecrets(err instanceof Error ? err.message : String(err));
-        if (current.status !== "ACTIVE") return state(ledger, id, undefined, advancement);
+        if (current.status !== "ACTIVE") return state(ledger, id, undefined, evidence);
         // Evaluation may fail after an executor has claimed its first external action.
-        if (current.run_token !== expectedToken) return state(ledger, id, reason, advancement);
+        if (current.run_token !== expectedToken) return state(ledger, id, reason, evidence);
         if (err instanceof AwaitingOperator) {
           if (expectedToken)
             ledger.db
@@ -379,7 +392,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
           ledger.db
             .query("UPDATE fast_track_envelopes SET run_token=NULL WHERE envelope_id=? AND run_token IS ?")
             .run(id, expectedToken);
-          return state(ledger, id, err.message, advancement);
+          return state(ledger, id, err.message, evidence);
         }
         if (err instanceof WaitingForTarget) {
           ledger.db
@@ -392,7 +405,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               "UPDATE fast_track_envelopes SET run_token=NULL WHERE envelope_id=? AND status='ACTIVE' AND run_token=?",
             )
             .run(id, String(process.pid));
-          return state(ledger, id, err.message, advancement);
+          return state(ledger, id, err.message, evidence);
         }
         const status = Date.parse(current.expires_at!) <= Date.now() ? "EXPIRED" : "DEGRADED";
         if (
@@ -404,9 +417,9 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
         )
           trackEvent(ledger, initial, "FAST_TRACK_DEGRADED", {
             reason,
-            ...disclosedAdvancements(advancement),
+            ...disclosedEvidence(evidence, true),
           });
-        return state(ledger, id, undefined, advancement);
+        return state(ledger, id, undefined, evidence);
       });
     }
   } finally {

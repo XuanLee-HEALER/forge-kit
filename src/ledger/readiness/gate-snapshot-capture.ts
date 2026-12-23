@@ -99,6 +99,7 @@ export function inspectedSnapshotAttachment(
     ...(result.evidence_advancements?.length && {
       evidence_advancements: result.evidence_advancements.map(advancementWitness),
     }),
+    ...(result.evidence_sources?.length && { evidence_sources: result.evidence_sources }),
     evidence_waivers: result.required_evidence.flatMap(({ kind, waiver_id, status }) =>
       status === "waived" && waiver_id ? [{ kind, waiver_id, status }] : [],
     ),

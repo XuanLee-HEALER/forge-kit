@@ -1,9 +1,12 @@
 import { RangeError as GitRangeError, withObjectReader } from "../../git/range-objects";
+import { resolveVerificationForRepo } from "../../workbench/instance";
 import { installedInstance } from "../../workbench/workflow-config";
 import { attachmentGeneration, verificationFloor, type ClosedEvidence } from "./absorb-evidence-bindings";
+import { planLockedTestUpdates } from "./absorb-locked-tests";
+import { planAbsorbedRequiredEvidence } from "./absorb-required-evidence";
 import { absorbedReviewCoverage, absorbedReviewGaps } from "./absorb-review-graph";
 import { closedReviewSources } from "./absorb-review-sources";
-import { planAbsorbedVerification } from "./absorb-verification";
+import { matchingAbsorptionPolicy, planAbsorbedVerification } from "./absorb-verification";
 import { parentReviewFacts } from "../review/review-readiness";
 import { ReviewGitError, reviewAncestry, reviewBaseline } from "../review/review-range";
 import { getSpecState } from "../spec/spec-state";
@@ -18,6 +21,7 @@ export function planEvidence(
   closeEvent: EventRecord,
   newHead: string,
   dir: string,
+  existing: boolean,
 ) {
   const close = JSON.parse(closeEvent.payload_json) as ClosedEvidence;
   const frozenChild = close.closed_repos.find(
@@ -69,6 +73,10 @@ export function planEvidence(
     return { sources, composed };
   };
   const { sources, composed } = reviewPlan(evidence, child.repo, oldHead, newHead);
+  const lockedTestUpdates =
+    frozenParent && existing
+      ? planLockedTestUpdates(ledger, parent, frozenChild, closeEvent, newHead, dir, sources)
+      : undefined;
 
   const review = (composed?.reviews ?? []).map((role) => ({
     role: role.role,
@@ -88,6 +96,17 @@ export function planEvidence(
         instance,
       )
     : { inherited: false, reason: "parent specification is not frozen" };
+  const required = planAbsorbedRequiredEvidence(
+    ledger,
+    parent,
+    frozenChild,
+    close,
+    closeEvent.seq,
+    newHead,
+    dir,
+    instance,
+    frozenParent && sameTree,
+  );
   const gaps = [
     ...(frozenParent ? [] : ["The parent specification must be frozen for review coverage"]),
     ...[...native.issues].map(([seq, issue]) => issue.role + " review #" + seq + " remains unresolved"),
@@ -108,19 +127,39 @@ export function planEvidence(
   });
   if (!verification.inherited) {
     gaps.push(`Verification for ${parent.repo}@${newHead}: ${verification.reason}`);
+    const isolated = instance && resolveVerificationForRepo(instance, child.repo).environment === "isolated";
     next_steps.push(
-      `forge verify --task ${Bun.$.escape(parent.task_id)} --repo ${Bun.$.escape(parent.repo)} --isolated`,
+      `forge verify --task ${Bun.$.escape(parent.task_id)} --repo ${Bun.$.escape(parent.repo)}${isolated ? " --isolated" : ""}`,
     );
   }
   return {
-    review,
-    review_sources: sources,
-    verification,
-    gaps,
-    next_steps,
-    parent_attachment_seq: attachmentGeneration(ledger, parent),
-    parent_review_floor: spec.evidence_floor_seq.review,
-    parent_verification_floor: verificationFloor(spec.evidence_floor_seq),
+    proof: {
+      review,
+      review_sources: sources,
+      verification,
+      ...(required.required_evidence?.length && { required_evidence: required.required_evidence }),
+      ...(lockedTestUpdates?.length && { locked_test_updates: lockedTestUpdates }),
+      gaps: [...gaps, ...required.gaps],
+      next_steps: [...next_steps, ...required.next_steps],
+      parent_attachment_seq: attachmentGeneration(ledger, parent),
+      parent_review_floor: spec.evidence_floor_seq.review,
+      parent_verification_floor: verificationFloor(spec.evidence_floor_seq),
+    },
+    recheck() {
+      if (verification.inherited) {
+        const current = matchingAbsorptionPolicy(
+          ledger.workbenchRoot,
+          frozenChild,
+          newHead,
+          dir,
+          installedInstance(ledger.workbenchRoot),
+          verification.environment,
+        );
+        if (!current || current !== verification.policy_sha256)
+          throw new Error("Verification policy changed during absorb: " + child.repo);
+      }
+      required.recheck();
+    },
   };
 }
 

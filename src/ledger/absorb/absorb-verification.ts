@@ -1,25 +1,42 @@
+import { withObjectReader } from "../../git/range-objects";
 import {
-  completedVerificationStages,
   currentVerificationMeta,
   fullVerificationStatus,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
-import { resolveVerificationForRepo, type resolveInstance } from "../../workbench/instance";
+import {
+  resolveVerificationForRepo,
+  type resolveInstance,
+  type VerificationEnvironment,
+} from "../../workbench/instance";
 import { verificationPolicy } from "../../workbench/workflow-config";
 import {
-  referencedEvent,
   verificationFloor,
   type BoundAbsorption,
   type ClosedEvidence,
   type VerificationProof,
+  type VerificationWaiverReference,
 } from "./absorb-evidence-bindings";
-import type { EventRecord, TaskReadAccess, TaskSpecState, VerificationDepth } from "../types";
+import {
+  listWaivers,
+  matchesWaiverBinding,
+  priorTargetedTestReceipt,
+  waiverIdPattern,
+  waiverReferenceValid,
+} from "../review/baseline-waivers-read";
+import {
+  canonicalJson,
+  type EventRecord,
+  type TaskReadAccess,
+  type TaskSpecState,
+  type VerificationDepth,
+} from "../types";
 
 type Child = ClosedEvidence["closed_repos"][number];
 type Instance = ReturnType<typeof resolveInstance>;
 type Receipt = { kind?: string; status?: string; source?: string; meta?: FullVerificationMeta };
 
-/** Require passing configured isolation, in the original child mount, before crediting the receipt. */
+/** Select the formal full receipt only within the closed child attachment and freeze. */
 function verificationMeta(ev: EventRecord, child: Child, close: ClosedEvidence, closeSeq: number) {
   if (
     ev.task_id !== child.task_id ||
@@ -67,15 +84,92 @@ function depthMatches(
   return !!executed && (depth !== "full" || (executed === "full" && close.verification_depth === "full"));
 }
 
-/** Validate a completed, unwaived isolated receipt against the current ordered stages. */
-function isIsolatedPass(meta: FullVerificationMeta, status: string, stages: string[], policy: string) {
-  return (
-    meta.environment === "isolated" &&
-    !meta.startup_failure &&
-    completedVerificationStages(meta.stages, stages) &&
-    !(meta.stages as { waiver_id?: string }[]).some((stage) => stage.waiver_id) &&
-    fullVerificationStatus(status, meta, stages, policy) === "pass"
-  );
+const missing = (reason: string): VerificationProof => ({ inherited: false, reason });
+
+/** Check both candidates with the actual receipt environment and the current repository configuration. */
+export function matchingAbsorptionPolicy(
+  root: string,
+  child: Child,
+  newHead: string,
+  dir: string,
+  instance: Instance | undefined,
+  environment: string | undefined,
+) {
+  if (!instance || !child.head_sha) return;
+  const configured = resolveVerificationForRepo(instance, child.repo);
+  if (!configured.stages.length || (environment !== "isolated" && environment !== configured.environment))
+    return;
+  const childPolicy = verificationPolicy(root, child.repo, child.head_sha, instance, environment, dir);
+  const parentPolicy =
+    child.head_sha === newHead
+      ? childPolicy
+      : verificationPolicy(root, child.repo, newHead, instance, environment, dir);
+  if (childPolicy === parentPolicy) return parentPolicy;
+}
+
+/** Revalidate every waived stage without admitting a receipt that the tool recorded as failed. */
+function passingWaivers(
+  ledger: TaskReadAccess,
+  child: Child,
+  close: ClosedEvidence,
+  closeSeq: number,
+  ev: EventRecord,
+  meta: FullVerificationMeta,
+  stages: string[],
+  policy: string,
+  getWaivers: () => ReturnType<typeof listWaivers>,
+) {
+  if (
+    meta.startup_failure ||
+    !Array.isArray(meta.stages) ||
+    meta.stages.some(
+      (stage) =>
+        stage?.waiver_id !== undefined && (!waiverIdPattern.test(stage.waiver_id) || stage.exit_code === 0),
+    )
+  )
+    return;
+  const binding = {
+    task_id: child.task_id,
+    repo: child.repo,
+    branch: child.branch,
+    head: ev.sha!,
+    freeze_seq: close.freeze_seq,
+  };
+  const references: VerificationWaiverReference[] = [];
+  let targeted: number | undefined;
+  const status = fullVerificationStatus("pass", meta, stages, policy, (result) => {
+    const waiver = waiverReferenceValid(getWaivers(), binding, result, ev.seq, meta);
+    const approvalSeq = waiver?.approval_seq;
+    if (!waiver || !approvalSeq || !matchesWaiverBinding(waiver, binding)) return false;
+    const approval = ledger.db
+      .query<Pick<EventRecord, "session_id">, [string, number, string, string, string]>(
+        `SELECT session_id FROM events WHERE task_id=? AND seq=? AND repo=? AND branch=? AND sha=?
+         AND event_type='BASELINE_WAIVER_APPROVED' AND actor='human'`,
+      )
+      .get(child.task_id, approvalSeq, child.repo, child.branch, binding.head);
+    if (
+      !approval?.session_id ||
+      approvalSeq <= child.attachment_seq ||
+      approvalSeq <= (close.freeze_seq ?? Infinity)
+    )
+      return false;
+    targeted ??= priorTargetedTestReceipt(
+      ledger,
+      binding,
+      ev.seq,
+      Math.max(close.evidence_floor_seq.test, child.attachment_seq + 1),
+      closeSeq,
+    );
+    if (targeted === undefined || targeted !== result.targeted_seq) return false;
+    references.push({
+      stage_id: result.stage,
+      waiver_id: waiver.waiver_id,
+      waiver_approval_seq: approvalSeq,
+      targeted_seq: targeted,
+    });
+    return true;
+  });
+  if (status === "pass") return references;
 }
 
 /** Prove one candidate's verification independently of review coverage. */
@@ -90,34 +184,18 @@ export function planAbsorbedVerification(
   dir: string,
   instance: Instance | undefined,
 ): VerificationProof {
-  const missing = (reason: string): VerificationProof => ({ inherited: false, reason });
   if (!sameTree) return missing("Git tree differs from the closed child head");
-  if (!child.head_sha || close.freeze_seq === null)
-    return missing("missing isolated forge verify witness at the closed child head");
+  const configured = instance && resolveVerificationForRepo(instance, child.repo);
+  const isolated = configured?.environment !== "worktree" ? "isolated " : "";
+  const absent = `missing ${isolated}forge verify witness at the closed child head`;
+  if (!child.head_sha || close.freeze_seq === null || close.force_incomplete) return missing(absent);
   if (depth === "full" && close.verification_depth !== "full")
     return missing("closed child verification depth is below the parent requirement");
-  if (!instance) return missing("current isolated verification policy is unavailable");
-  const configured = resolveVerificationForRepo(instance, child.repo);
+  if (!configured) return missing("current isolated verification policy is unavailable");
   if (!configured.stages.length)
-    return missing("current isolated verification policy has no configured stages");
-  let parentPolicy: string;
-  let childPolicy: string;
-  try {
-    parentPolicy = verificationPolicy(ledger.workbenchRoot, child.repo, newHead, instance, "isolated", dir);
-    childPolicy = verificationPolicy(
-      ledger.workbenchRoot,
-      child.repo,
-      child.head_sha,
-      instance,
-      "isolated",
-      dir,
-    );
-  } catch {
-    return missing("could not attest the current isolated verification policy inputs");
-  }
-  if (childPolicy !== parentPolicy)
-    return missing("isolated verification policy differs between child and parent");
+    return missing(`current ${isolated}verification policy has no configured stages`);
 
+  const policies = new Map<VerificationEnvironment, string | undefined>();
   const events = ledger.db
     .query<EventRecord, [string, string, string, string, number, number]>(
       `SELECT * FROM events WHERE task_id=? AND repo=? AND branch=? AND sha=? AND seq>=? AND seq<?
@@ -133,6 +211,8 @@ export function planAbsorbedVerification(
       Math.max(child.attachment_seq + 1, close.freeze_seq + 1, verificationFloor(close.evidence_floor_seq)),
       closeSeq,
     );
+  let waivers: ReturnType<typeof listWaivers> | undefined;
+  const getWaivers = () => (waivers ??= listWaivers(ledger, { task: child.task_id }));
   let diagnostic: string | undefined;
   for (const ev of events) {
     const receipt = verificationMeta(ev, child, close, closeSeq);
@@ -141,30 +221,62 @@ export function planAbsorbedVerification(
     if (status !== "fail" && status !== "pass") continue;
     if (status === "fail" && meta.startup_failure && !meta.policy_sha256)
       return missing("latest child forge verify witness failed");
-    if (meta.environment !== "isolated") {
-      diagnostic ??= "child forge verify witness did not use an isolated checkout";
+    const environment = meta.environment;
+    if (environment !== "isolated" && environment !== configured.environment) {
+      diagnostic ??= isolated
+        ? "child forge verify witness did not use an isolated checkout"
+        : "child forge verify witness did not use an eligible checkout";
       continue;
     }
-    if (meta.policy_sha256 !== childPolicy) {
-      diagnostic ??= "isolated verification policy no longer matches the child witness";
+    if (!policies.has(environment)) {
+      try {
+        policies.set(
+          environment,
+          matchingAbsorptionPolicy(ledger.workbenchRoot, child, newHead, dir, instance, environment),
+        );
+      } catch {
+        diagnostic ??= `could not attest the current ${isolated}verification policy inputs`;
+        policies.set(environment, undefined);
+      }
+    }
+    const policy = policies.get(environment);
+    if (!policy) {
+      diagnostic ??= `${isolated}verification policy differs between child and parent`;
       continue;
     }
-    if (status === "fail") return missing("latest child isolated forge verify witness failed");
+    if (meta.policy_sha256 !== policy) {
+      diagnostic ??= `${isolated}verification policy no longer matches the child witness`;
+      continue;
+    }
+    if (status === "fail") return missing(`latest child ${isolated}forge verify witness failed`);
     if (!depthMatches(ledger, child, close, ev.seq, depth)) {
       diagnostic ??= "child verification execution depth is below the parent requirement";
       continue;
     }
-    if (!isIsolatedPass(meta, status, configured.stages, childPolicy)) {
-      diagnostic ??= "child isolated forge verify witness lacks successful execution of all stages";
+    const references = passingWaivers(
+      ledger,
+      child,
+      close,
+      closeSeq,
+      ev,
+      meta,
+      configured.stages,
+      policy,
+      getWaivers,
+    );
+    if (!references) {
+      diagnostic ??= `child ${isolated}forge verify witness lacks successful execution of all stages`;
       continue;
     }
     return {
       inherited: true,
       source: { seq: ev.seq, entry_hash: ev.entry_hash },
-      policy_sha256: parentPolicy,
+      policy_sha256: policy,
+      environment,
+      ...(references.length > 0 && { waivers: references }),
     };
   }
-  return missing(diagnostic ?? "missing isolated forge verify witness at the closed child head");
+  return missing(diagnostic ?? absent);
 }
 
 /** Recheck the original source at the selected parent SHA against the current policy and depth. */
@@ -174,20 +286,43 @@ export function absorbedVerificationAt(
   spec: TaskSpecState,
   head: string,
   depth: VerificationDepth,
-  stages: string[],
-  expectedPolicy: string | undefined,
+  dir: string | undefined,
+  instance: Instance | undefined,
 ): VerificationProof {
   const { proof, child, close, close_seq } = binding;
-  if (head !== proof.new_head)
-    return { inherited: false, reason: "parent candidate changed after absorption" };
+  if (head !== proof.new_head) return missing("parent candidate changed after absorption");
   if (!proof.verification.inherited) return proof.verification;
-  if (!expectedPolicy || proof.verification.policy_sha256 !== expectedPolicy)
-    return { inherited: false, reason: "isolated verification policy changed after absorption" };
-  const ev = proof.verification.source && referencedEvent(ledger, child.task_id, proof.verification.source);
-  const receipt = ev && verificationMeta(ev, child, close, close_seq);
-  if (!ev || !receipt || !isIsolatedPass(receipt.meta, receipt.status, stages, expectedPolicy))
-    return { inherited: false, reason: "original isolated forge verify witness is unavailable" };
-  if (binding.seq <= (spec.freeze_seq ?? Infinity) || !depthMatches(ledger, child, close, ev.seq, depth))
-    return { inherited: false, reason: "child verification depth is below the current parent requirement" };
-  return proof.verification;
+  if (binding.seq <= (spec.freeze_seq ?? Infinity))
+    return missing("parent specification changed after absorption");
+  if (!dir || !child.head_sha) return missing("original forge verify witness is unavailable");
+  let sameTree: boolean;
+  try {
+    sameTree = withObjectReader(
+      dir,
+      Date.now() + 10_000,
+      (reader) => reader.tree(proof.child_head) === reader.tree(head),
+    );
+  } catch {
+    return missing("could not attest the closed child and parent candidate trees");
+  }
+  let current: VerificationProof;
+  try {
+    current = planAbsorbedVerification(ledger, child, close, close_seq, depth, head, sameTree, dir, instance);
+  } catch {
+    return missing("original forge verify witness is unavailable");
+  }
+  if (!current.inherited) return current;
+  const original = proof.verification;
+  if (
+    current.policy_sha256 !== original.policy_sha256 ||
+    current.environment !== (original.environment ?? "isolated")
+  )
+    return missing("verification policy changed after absorption");
+  if (
+    current.source?.seq !== original.source?.seq ||
+    current.source?.entry_hash !== original.source?.entry_hash ||
+    canonicalJson(current.waivers ?? []) !== canonicalJson(original.waivers ?? [])
+  )
+    return missing("original forge verify witness is unavailable");
+  return current;
 }

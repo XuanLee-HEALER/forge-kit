@@ -7,6 +7,7 @@ import {
   decodeGateSnapshot,
 } from "../../ledger/readiness/gate-snapshot";
 import { latestSpecConfirmation } from "../../ledger/spec/spec-confirmation";
+import { effectiveTestBaseline } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
 import type { EventRecord, TaskRecord } from "../../ledger/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
@@ -174,16 +175,18 @@ function attachmentEvidence(root: string, repos: Repo[], snapshot: GateSnapshot 
 /** Read display metadata for the captured freeze through the close event, without resolving lock paths. */
 function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, freeze: number | null) {
   let payload: Record<string, unknown> | null = null;
-  let locked_test_files: Record<string, unknown> = {};
+  let locked_test_files: Record<string, string> = {};
   let amend_reason: string | null = null;
   const staleStages = new Set<string>();
   if (close && freeze !== null) {
+    const baseline = effectiveTestBaseline(ledger, close.task_id, close.seq);
+    if (baseline?.freezeSeq === freeze) locked_test_files = baseline.files ?? {};
     const rows = ledger.db
       .query<Pick<EventRecord, "event_type" | "payload_json">, [string, number, number, number]>(
         `SELECT event_type, payload_json FROM events
          WHERE task_id=? AND seq<? AND (
            (seq=? AND event_type='SPEC_FROZEN') OR
-           (seq>? AND event_type IN ('CHILD_ABSORBED','SPEC_AMENDED'))
+           (seq>? AND event_type='SPEC_AMENDED')
          ) ORDER BY seq`,
       )
       .all(close.task_id, close.seq, freeze, freeze);
@@ -192,10 +195,6 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
       if (!data) continue;
       if (row.event_type === "SPEC_FROZEN") {
         payload = data;
-        locked_test_files = object(data.locked_test_files) ?? {};
-      } else if (row.event_type === "CHILD_ABSORBED" && data.freeze_seq === freeze) {
-        const locks = object(object(data.new_mount_locks)?.files);
-        if (locks) locked_test_files = { ...locks, ...locked_test_files };
       } else if (row.event_type === "SPEC_AMENDED") {
         amend_reason = typeof data.reason === "string" ? data.reason : null;
         if (Array.isArray(data.stale_stages)) {

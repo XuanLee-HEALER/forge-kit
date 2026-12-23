@@ -7,7 +7,10 @@ import type { EventRecord, TaskRepoRecord, TaskSpecState, VerificationDepth } fr
 import { eventPayload } from "./receipts";
 
 /** Read only independent native receipts from the current attachment and freeze. */
-export function nativeReviewReceipts(events: EventRecord[], spec: TaskSpecState) {
+export function nativeReviewReceipts(
+  events: EventRecord[],
+  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq">,
+) {
   return events.flatMap((event) => {
     try {
       const receipt = readReviewReceipt(event, spec);

@@ -22,6 +22,8 @@ export interface RequiredEvidenceResult {
   receipt_seq?: number;
   receipt_status?: EvidenceResult["status"];
   receipt_source?: EvidenceResult["source"];
+  child_id?: string;
+  advancement_seq?: number;
   waiver_id?: string;
 }
 
@@ -66,7 +68,7 @@ export function checkSpecification({ specState, requireFullVerification, params 
 
 /** Report explicit verification failures and missing checks for the applicable workflow depth. */
 export function checkVerification(
-  { task, params, requireFullVerification, waiverBinding }: Context,
+  { task, params, requireFullVerification, waiverBinding, verification }: Context,
   byBranch: Map<string | null, BranchEvidence>,
   summary: Summary,
   result: Gaps,
@@ -81,7 +83,7 @@ export function checkVerification(
   if (requireFullVerification) {
     if (!hasFullReceipt) {
       result.missing.push(
-        `Missing completed verification for the configured environment and stages; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)}`,
+        `Missing completed verification for the configured environment and stages; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)}${verification?.environment === "isolated" ? " --isolated" : ""}`,
       );
       const evidence = waiverBinding && byBranch.get(waiverBinding.branch);
       if (evidence && evidence.absorptionVerificationGap)
@@ -139,6 +141,11 @@ export function checkDeploymentCi(
   }
 }
 
+/** Bind a missing required receipt to the exact version and mount in the suggested command. */
+export function requiredEvidenceHint(params: ReadinessParams, branch: string, kind: string) {
+  return `forge ledger record ${shellQuote(params.task_id)} ${shellOption("--repo", params.repo)} ${shellOption("--branch", branch)} --sha ${shellQuote(params.head_sha)} --kind ${shellQuote(kind)} --status pass --summary '<验收结果>'`;
+}
+
 /** Resolve each required receipt or admissible waiver and append gaps in configuration order. */
 export function checkRequiredEvidence(
   { params, requiredKinds, waiverBinding, specState, getWaivers }: Context,
@@ -163,6 +170,8 @@ export function checkRequiredEvidence(
       status,
       ...(receipt && { receipt_seq: receipt.seq, receipt_status: receipt.status }),
       ...(receipt?.source && { receipt_source: receipt.source }),
+      ...(receipt?.child_id && { child_id: receipt.child_id }),
+      ...(receipt?.advancement_seq && { advancement_seq: receipt.advancement_seq }),
       ...(waiver && { waiver_id: waiver.waiver_id }),
     });
     if (status === "missing" || status === "fail") {
@@ -172,7 +181,7 @@ export function checkRequiredEvidence(
           ? `Latest required evidence "${kind}" failed`
           : `Missing required evidence "${kind}"`;
       const hint = branch
-        ? `; run forge ledger record ${shellQuote(params.task_id)} ${shellOption("--repo", params.repo)} ${shellOption("--branch", branch)} --sha ${shellQuote(params.head_sha)} --kind ${shellQuote(kind)} --status pass --summary '<验收结果>'`
+        ? "; run " + requiredEvidenceHint(params, branch, kind)
         : "; specify one attached branch";
       result.missing.push(`${gap} for ${params.repo}@${params.head_sha}${hint}`);
     }

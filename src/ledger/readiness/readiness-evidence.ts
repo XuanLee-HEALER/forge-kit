@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { resolveTaskCheckout } from "../checkout";
+import type { EvidenceSourceRecord } from "./evidence-sources";
 import { isOid } from "../../git/git";
 import {
   currentVerificationMeta,
@@ -17,7 +19,14 @@ import { isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "../types";
 
-export type EvidenceResult = { seq: number; status: "pass" | "fail"; source?: "advanced" };
+export type EvidenceResult = {
+  seq: number;
+  status: "pass" | "fail";
+  source?: Exclude<EvidenceSourceRecord["source"], "direct">;
+  root_receipt_seq?: number;
+  advancement_seq?: number;
+  child_id?: string;
+};
 
 type Payload = {
   source?: EvidenceSource;
@@ -51,6 +60,7 @@ export type BranchEvidence = {
   endpoint?: string;
   absorptionVerificationGap?: string;
   verificationReceipt?: EvidenceResult;
+  carriedVerification?: EvidenceSourceRecord;
   hasWaivableVerificationFailure?: boolean;
 };
 
@@ -253,7 +263,13 @@ export function recordEndpoint(
 
 /** Interpret an exact receipt after the caller establishes its task, repo, branch and version. */
 export function requiredEvidenceStatus(
-  { requiredKinds, floors, specState }: Context,
+  {
+    requiredKinds,
+    floors,
+    specState,
+  }: Pick<Context, "requiredKinds" | "floors"> & {
+    specState: Pick<Context["specState"], "freeze_seq">;
+  },
   ev: Pick<ReceiptEvent, "actor" | "seq">,
   p: Pick<Payload, "kind" | "status"> & { source?: unknown },
 ): EvidenceResult["status"] | undefined {
@@ -342,18 +358,23 @@ export function collectEvidence(ctx: Context) {
     }
   }
 
-  recordAbsorbedVerification(ctx, byBranch);
   return { byBranch, latestRequired, manualFailure };
 }
 
 /** Apply a bound child pass only where no actual parent verify result already decides the gate. */
-function recordAbsorbedVerification(ctx: Context, byBranch: Map<string | null, BranchEvidence>) {
+export function recordAbsorbedVerification(ctx: Context, byBranch: Map<string | null, BranchEvidence>) {
   if (!ctx.requireFullVerification || ctx.attachments.length !== 1) return;
   const [attachment] = ctx.attachments;
   const absorptions = boundAbsorptions(ctx.ledger, attachment, ctx.specState, "verify");
   if (!absorptions.length) return;
   const branch = byBranch.get(attachment.branch) ?? { checks: new Map<string, string>() };
   if (branch.checks.has("verify")) return;
+  let dir: string;
+  try {
+    dir = ctx.params.checkoutDir ?? resolveTaskCheckout(ctx.ledger.workbenchRoot, attachment).dir;
+  } catch {
+    return;
+  }
   byBranch.set(attachment.branch, branch);
   const head = ctx.params.head_sha;
   const exact = absorptions.filter((entry) => entry.proof.new_head === head);
@@ -364,12 +385,22 @@ function recordAbsorbedVerification(ctx: Context, byBranch: Map<string | null, B
       ctx.specState,
       head,
       ctx.task.verification_depth,
-      ctx.verification?.stages ?? [],
-      ctx.expectedPolicy("isolated"),
+      dir,
+      ctx.instance,
     );
-    if (result.inherited) {
+    if (result.inherited && result.source) {
       branch.checks.set("verify", "pass");
       branch.absorptionVerificationGap = undefined;
+      branch.carriedVerification = {
+        repo: attachment.repo,
+        branch: attachment.branch,
+        head,
+        kind: "verify",
+        receipt_seq: result.source.seq,
+        source: "child_direct",
+        child_id: binding.child.task_id,
+        ...(result.waivers?.length && { waived_stages: result.waivers }),
+      };
       return;
     }
     branch.absorptionVerificationGap ??= result.reason;

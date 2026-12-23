@@ -1,3 +1,4 @@
+import type { VerificationEnvironment } from "../../workbench/instance";
 import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
 type Attachment = Pick<TaskRepoRecord, "task_id" | "repo" | "branch" | "base_sha">;
@@ -6,6 +7,21 @@ type Floor = TaskSpecState["evidence_floor_seq"];
 export interface SourceReference {
   seq: number;
   entry_hash: string;
+}
+
+export interface RequiredEvidenceProof {
+  kind: string;
+  source: SourceReference;
+  advancement?: SourceReference;
+}
+
+export interface LockedTestUpdate {
+  path: string;
+  old_sha256: string;
+  new_sha256: string;
+  old_blob: string;
+  new_blob: string;
+  mode: string;
 }
 
 export interface ReviewReference extends SourceReference {
@@ -22,6 +38,15 @@ export interface VerificationProof {
   reason?: string;
   source?: SourceReference;
   policy_sha256?: string;
+  environment?: VerificationEnvironment;
+  waivers?: VerificationWaiverReference[];
+}
+
+export interface VerificationWaiverReference {
+  stage_id: string;
+  waiver_id: string;
+  waiver_approval_seq: number;
+  targeted_seq: number;
 }
 
 export interface AbsorbedProof {
@@ -38,6 +63,8 @@ export interface AbsorbedProof {
   parent_verification_floor: number;
   review_sources: ReviewReference[];
   verification: VerificationProof;
+  required_evidence?: RequiredEvidenceProof[];
+  locked_test_updates?: LockedTestUpdate[];
 }
 
 export interface ClosedEvidence {
@@ -45,6 +72,7 @@ export interface ClosedEvidence {
   freeze_seq: number | null;
   verification_depth: VerificationDepth;
   evidence_floor_seq: Floor;
+  force_incomplete?: boolean;
 }
 
 interface AbsorbedPayload {
@@ -93,11 +121,15 @@ export function boundAbsorptions(
   ledger: TaskReadAccess,
   attachment: Attachment,
   spec: TaskSpecState,
-  kind: "review" | "verify",
+  kind: "review" | "verify" | "required",
 ): BoundAbsorption[] {
   if (spec.state !== "FROZEN" || spec.freeze_seq === null) return [];
   const floor =
-    kind === "review" ? spec.evidence_floor_seq.review : verificationFloor(spec.evidence_floor_seq);
+    kind === "review"
+      ? spec.evidence_floor_seq.review
+      : kind === "verify"
+        ? verificationFloor(spec.evidence_floor_seq)
+        : 0;
   const events = ledger.db
     .query<{ seq: number; payload_json: string }, [string, number]>(
       `SELECT seq,payload_json FROM events WHERE task_id=? AND event_type='CHILD_ABSORBED' AND seq>=? ORDER BY seq`,
@@ -117,15 +149,19 @@ export function boundAbsorptions(
       !proof ||
       proof.base_sha !== attachment.base_sha ||
       proof.parent_attachment_seq !== generation ||
-      (kind === "review" ? proof.parent_review_floor : proof.parent_verification_floor) !== floor
+      (kind === "review" && proof.parent_review_floor !== floor) ||
+      (kind === "verify" && proof.parent_verification_floor !== floor)
     )
       continue;
+    const childTask = ledger.getTask(payload.child_id);
+    if (childTask?.parent_task_id !== attachment.task_id || childTask.status !== "CLOSED") continue;
     const closeEvent = referencedEvent(ledger, payload.child_id, {
       seq: payload.close_seq,
       entry_hash: payload.close_hash,
     });
     if (!closeEvent || closeEvent.event_type !== "TASK_CLOSED") continue;
     const close = JSON.parse(closeEvent.payload_json) as ClosedEvidence;
+    if (close.force_incomplete) continue;
     const child = close.closed_repos?.find(
       (row) =>
         row.task_id === payload.child_id &&

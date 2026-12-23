@@ -51,8 +51,19 @@ export function eventPayload<T extends object>(event: EventRecord): Partial<T> {
   }
 }
 
-/** Index real verification and attestation receipts and bind pass policy to both fixed versions. */
-export function receiptRules(ctx: Context, dir: string, attachmentFloor: number) {
+export type ReceiptRuleContext = Pick<
+  Context,
+  "instance" | "verification" | "floors" | "params" | "requiredKinds"
+> & {
+  ledger: Pick<Context["ledger"], "workbenchRoot">;
+  specState: Pick<
+    Context["specState"],
+    "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq"
+  >;
+};
+
+/** Bind evidence rules to the supplied live or historical freeze and mount. */
+export function receiptRules(ctx: ReceiptRuleContext, dir: string, attachmentFloor: number) {
   const { instance, verification, specState, floors, params, requiredKinds, ledger } = ctx;
   const freeze = specState.freeze_seq ?? 0;
   const non_advanceable_globs = verification?.non_advanceable_globs ?? [];
