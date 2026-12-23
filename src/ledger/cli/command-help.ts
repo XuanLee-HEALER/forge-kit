@@ -237,6 +237,7 @@ Commands:
   reviews <task_id>
   pr-sync <task_id> --repo <repo> [--pr <number-or-url>] [--branch <branch>]
   push-sync <task_id> --repo <repo> [--branch <branch>] [--ref <remote-ref>]
+  review-plan <task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]
   review-record ${reviewRecordUsage}
                 --risk is required for blocked and forbidden for pass/incomplete.
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.

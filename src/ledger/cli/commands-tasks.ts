@@ -8,7 +8,7 @@ import {
 } from "../../cli/cli-options";
 import { assumptionsHelp, commandHelp, costHelp, reviewRecordUsage } from "./command-help";
 
-import { withLedger, ledgerExists, parserErrors, leaf, taskLeaf } from "./command-context";
+import { withLedger, ledgerExists, parserErrors, leaf, taskLeaf, requireId } from "./command-context";
 
 const childDefaultBranchHelp = `
 Default branch checks can use a valid local remote HEAD when fetch and push
@@ -275,6 +275,36 @@ export function registerEvidenceCommands(ledger: Command) {
         evidenceCommands.reviews(db, taskId);
       }, true),
     );
+
+  taskLeaf(ledger, "review-plan", "Plan independent review for a fixed local Git range")
+    .usage("<task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]")
+    .option("--repo <repo>", "Select an attached repository")
+    .option("--branch <branch>", "Select an attached branch")
+    .option("--base <sha>", "Commit SHA, defaulting to the task baseline")
+    .option("--head <sha>", "Commit SHA, defaulting to the local branch tip")
+    .option("--json", "Print the plan as JSON")
+    .addHelpText(
+      "after",
+      `
+The range must be on the attached branch's history, after or at the task baseline
+with a strictly later head. At 30 handwritten changed files or 1500 handwritten
+added and deleted lines the tier is partitioned.
+
+Scale excludes common dependency lock files, regular files in generated/ or
+__generated__/ directories, *.generated.* and *.gen.* names, and files with a
+leading comment marked @generated or DO NOT EDIT with a generated source.
+Both sides of a modification or rename must qualify. Role triggers inspect
+every changed path, including both sides of a rename.`,
+    )
+    .action(async (taskId, options) => {
+      const id = requireId(taskId);
+      if (!(await ledgerExists())) throw new Error("No task ledger in this workbench");
+      await withLedger(async (db) => {
+        const { reviewPlan, formatReviewPlan } = await import("../review/review-plan");
+        const plan = await reviewPlan(db, id, options);
+        console.log(options.json ? JSON.stringify(plan, null, 2) : formatReviewPlan(plan));
+      }, true);
+    });
 
   taskLeaf(ledger, "pr-sync", "Record the current pull request state")
     .usage("<task_id> --repo <repo> [--pr <number-or-url>] [--branch <branch>]")
