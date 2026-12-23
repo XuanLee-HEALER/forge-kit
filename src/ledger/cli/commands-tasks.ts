@@ -88,8 +88,16 @@ Example: forge ledger absorb feature --child fix --repo . --json
 Returns parent_id, child_id, repos, close_seq, close_hash and results by repo. Inspect
 old_head/new_head, child_head, review, verification.inherited, gaps and next_steps.
 Review covers proven intervals only. Review any merge edits at the listed commit.
-Verify can carry over only with the same tree, sufficient depth and a matching
-isolated policy. Parent delivery evidence is separate.
+Verify can carry over from the exact child HEAD to the new parent HEAD when the
+Git trees match and the effective passing receipt meets the required depth,
+ordered stages and both heads' current policies for its execution environment.
+A repo configured for worktree accepts worktree or isolated receipts. A repo
+configured for isolated requires isolated receipts.
+For a frozen parent with the same tree, each required evidence kind can inherit
+an eligible pass for the same repo at the exact child HEAD, including a valid
+advancement. The child evidence must be effective before normal closure.
+Applicable parent results take precedence. Obtain the parent endpoint's delivery
+receipts independently.
 Exit 0 records the disposition even with evidence gaps. Run readiness after
 supplementing evidence. Identical retries reuse receipts (reused=true).
 Wrong owner, conflicts or unprovable versions exit 1 without partial updates.

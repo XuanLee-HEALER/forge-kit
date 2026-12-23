@@ -214,6 +214,7 @@ flowchart TD
 ### 采信证据的来源
 
 readiness 的 `evidence_sources` 按 repo、分支、候选 `head` 和 `kind` 列出本次实际采信的 `receipt_seq`。
+某个 repo 没有实际采信的来源时，`readiness --json` 省略该 repo 的 `evidence_sources`。
 `source` 取 `direct`、`advanced`、`child_direct` 或 `child_advanced`，分别对应父任务直接回执、父任务递进、
 子任务直接回执和子任务递进。子来源附 `child_id`，递进来源可追溯 `advancement_seq`。
 继承的验证含基线豁免时，`waived_stages` 列出阶段、豁免 ID、批准事件序号和定向测试序号。
