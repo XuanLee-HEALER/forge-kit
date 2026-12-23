@@ -439,10 +439,14 @@ export function findAuditSessionFiles(ids: readonly string[], inputs?: RolloutIn
 }
 
 /** Identify unkeyed usage observations whose exporter slots collide across copies of a session. */
-function usageSlot({ type, ts, payload }: RolloutRecord) {
+function usageSlot({ type, ts, ordinal, payload }: RolloutRecord) {
   const kind = type === "event_msg" ? string(payload.type) : type;
   if (kind !== "token_count" && kind !== "token_usage_record") return null;
-  if (!ts || [payload.response_id, payload.request_id, payload.event_id, payload.id].some(string))
+  if (
+    ordinal !== null ||
+    !ts ||
+    [payload.response_id, payload.request_id, payload.event_id, payload.id].some(string)
+  )
     return null;
   return JSON.stringify([kind, ts, turnId(payload)]);
 }
