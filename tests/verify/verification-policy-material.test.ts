@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { resolveInstance, type VerificationEnvironment } from "../../src/workbench/instance";
 import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { child, childSession, parent, parentSession, withAbsorbFixture } from "../ledger/absorb-fixture";
 import { prepareFixture, verifyFail, verifyPass } from "./prepare-fixture";
 
 test("T02 effective and configured environment, ordered IDs, stage and action fields bind policy", () => {
@@ -190,3 +191,110 @@ test("T02 binds instance executable and parser material, and rejects invalid dec
     f.s.cleanup();
   }
 }, 20_000);
+
+test("P04 omitted and explicit 4 MiB produce the baseline verification receipt digest", () => {
+  const f = prepareFixture();
+  try {
+    const checks = { check: { purpose: "verify" as const, cwd: ".", argv: ["/usr/bin/true"] } };
+    f.configure(checks, { environment: "worktree" });
+    const { head } = f.open();
+    const read = () =>
+      verificationPolicy(f.s.work, "service", head, resolveInstance(f.s.work), "worktree", f.dir);
+    // The baseline candidate emitted this receipt digest for the fixture's external check action.
+    const baseline = "ec4d13368a9442e1b697886af79129be0b255525a011a71943a223d0c1d73ad3";
+    expect(read()).toBe(baseline);
+    verifyPass(f.verify());
+    expect(f.receipts()).toMatchObject([{ sha: head, status: "pass", meta: { policy_sha256: baseline } }]);
+    const path = ".workbench/workbench.yaml";
+    const configured = parse(f.s.read(path));
+    configured.extensions.verification.max_parser_input_mb = 4;
+    f.s.privateFile(path, stringify(configured));
+    expect(read()).toBe(baseline);
+    expect(verifyPass(f.verify())).toMatchObject({ ok: true, head, reused: true });
+    expect(f.receipts()).toHaveLength(1);
+  } finally {
+    f.s.cleanup();
+  }
+}, 20_000);
+
+test("P04 a parser-limit change blocks readiness reuse and absorption only in repos with a new effective limit", async () => {
+  await withAbsorbFixture((f) => {
+    const path = ".workbench/workbench.yaml";
+    const first = parse(f.s.read(path));
+    first.extensions.verification.repos = { stable: { max_parser_input_mb: 16 } };
+    f.s.privateFile(path, stringify(first));
+
+    const changed = f.repo("app");
+    const pinned = f.repo("stable");
+    const repos = [changed, pinned] as const;
+    f.task(parentSession, parent);
+    for (const repo of repos) f.attach("parent", repo, repo.base, repo.startParent());
+    f.freeze(parentSession, parent);
+    const verifyEvent = (task: string, repo: string) => {
+      const event = f
+        .status(task)
+        .events.findLast(
+          ({ event_type, repo: name, payload_json }) =>
+            event_type === "EVIDENCE_CAPTURED" && name === repo && JSON.parse(payload_json).kind === "verify",
+        );
+      expect(event).toBeDefined();
+      return { seq: event!.seq, policy: JSON.parse(event!.payload_json).meta.policy_sha256 };
+    };
+    for (const repo of repos) {
+      f.review("parent", repo, repo.base, repo.head());
+      f.verify("parent", repo);
+      expect(f.readiness(repo.name).ready).toBe(true);
+    }
+    const oldPinned = verifyEvent(parent, pinned.name);
+    f.task(childSession, child, "--parent", parent);
+    for (const repo of repos) {
+      repo.startChild(repo.head());
+      f.attach("child", repo, repo.head(), repo.childCommit("notes.txt", "Short follow-up"));
+    }
+    f.freeze(childSession, child);
+    for (const repo of repos) {
+      f.review("child", repo, repo.head(), repo.childHead());
+      f.verify("child", repo);
+    }
+    f.closeChild();
+
+    const changedLimit = structuredClone(first);
+    changedLimit.extensions.verification.max_parser_input_mb = 8;
+    f.s.privateFile(path, stringify(changedLimit));
+    expect(f.readiness(changed.name).missing.join("\n")).toMatch(/verification|验证/i);
+    expect(f.readiness(pinned.name).missing.join("\n")).not.toMatch(/verification|验证/i);
+    expect(f.verify("parent", pinned)).toMatchObject({ reused: true });
+    expect(verifyEvent(parent, pinned.name)).toEqual(oldPinned);
+
+    for (const repo of repos) {
+      repo.merge("--no-ff");
+      expect(repo.ancestor(repo.childHead(), repo.head())).toBe(true);
+      expect(repo.head()).not.toBe(repo.childHead());
+      expect(repo.tree(repo.head())).toBe(repo.tree(repo.childHead()));
+    }
+    const absorbed = f.absorb();
+    expect(absorbed.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          repo: changed.name,
+          new_head: changed.head(),
+          verification: expect.objectContaining({ inherited: false }),
+          next_steps: expect.arrayContaining([
+            expect.stringContaining(`forge verify --task ${parent} --repo ${changed.name} --isolated`),
+          ]),
+        }),
+        expect.objectContaining({
+          repo: pinned.name,
+          new_head: pinned.head(),
+          verification: expect.objectContaining({ inherited: true }),
+        }),
+      ]),
+    );
+    expect(f.readiness(changed.name).ready).toBe(false);
+    expect(f.readiness(pinned.name).ready).toBe(true);
+    f.verify("parent", changed);
+    expect(verifyEvent(parent, changed.name).policy).not.toBe(verifyEvent(child, changed.name).policy);
+    expect(verifyEvent(child, pinned.name).policy).toBe(oldPinned.policy);
+    expect(f.readiness(changed.name).ready).toBe(true);
+  });
+}, 45_000);

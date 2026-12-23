@@ -949,3 +949,40 @@ test(
   },
   timeout,
 );
+
+for (const override of [undefined, 16]) {
+  test(
+    `P04 verification advancement after a global parser limit change with repo override ${override ?? "unset"}`,
+    () =>
+      withCandidate(
+        (f, h1, h2) => {
+          const original = receipts(f, "verify", h1).at(-1)!;
+          expect(original.receipt).toMatchObject({ source: "tool", status: "pass" });
+          verificationConfig(f, { max_parser_input_mb: 8 });
+          if (override !== undefined) {
+            expect(accepted(f, h1)).toMatchObject([
+              {
+                sha: h2,
+                root_receipt_seq: original.seq,
+                policy: expect.objectContaining({ policy_sha256: original.receipt.meta.policy_sha256 }),
+              },
+            ]);
+            expect(readiness(f).missing.join("\n")).not.toMatch(verifyGap);
+          } else {
+            rejects(f, policyGap, () => advance(f, h1, ["--kind", "verify"]));
+            expect(readiness(f).missing.join("\n")).toMatch(verifyGap);
+            f.verify();
+            const current = receipts(f, "verify", h2).at(-1)!;
+            expect(current.receipt).toMatchObject({ source: "tool", status: "pass" });
+            expect(current.receipt.meta.policy_sha256).not.toBe(original.receipt.meta.policy_sha256);
+            expect(readiness(f).missing.join("\n")).not.toMatch(verifyGap);
+          }
+        },
+        {
+          beforeVerify: (f) =>
+            verificationConfig(f, override ? { repos: { app: { max_parser_input_mb: override } } } : {}),
+        },
+      ),
+    timeout,
+  );
+}

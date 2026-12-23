@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { parse, stringify } from "yaml";
 import { bindFailureParser } from "../../src/verify/failure-parser/failure-parser-execution";
 import { fingerprintVerificationFailure } from "../../src/verify/failure-parser/failure-parser";
 import { releaseCLI } from "../helpers/historical-kit";
@@ -155,7 +156,21 @@ test(
   timeout,
 );
 
-const byteLimit = 4 * 1024 * 1024;
+const miB = 1_048_576;
+const byteLimit = 4 * miB;
+
+function parserInputConfig(f: Fixture, global?: number, repos?: Record<string, number>) {
+  const path = ".workbench/workbench.yaml";
+  const document = parse(f.s.read(path));
+  const verification = document.extensions.verification;
+  if (global !== undefined) verification.max_parser_input_mb = global;
+  for (const [repo, limit] of Object.entries(repos ?? {})) {
+    verification.repos ??= {};
+    verification.repos[repo] = { ...verification.repos[repo], max_parser_input_mb: limit };
+  }
+  f.s.privateFile(path, stringify(document));
+}
+
 function paddedProtocol() {
   const payload = protocol(["检查"]);
   return payload + " ".repeat(byteLimit - Buffer.byteLength(payload));
@@ -166,6 +181,7 @@ test(
   () =>
     withLifecycle(candidate, (f) => {
       const control = fixture(f);
+      parserInputConfig(f, 8);
       const task = f.open(f.initRepo("service"), "protocol-limits", "push");
       const names = Array.from({ length: 4096 }, (_, index) => "failure-" + index);
       control.output(protocol([...names, names[0], names[0], names[100]]));
@@ -184,6 +200,140 @@ test(
       control.output(aboveLimit);
       expect(full(task).failure_fingerprint).toBeUndefined();
       expect(listed(f, task)).toEqual([]);
+    }),
+  timeout,
+);
+
+const largeDiagnosticTail = "verified 尾部 feature";
+const largeLogParser = `
+  import { readFileSync, writeFileSync } from "node:fs";
+  const text = readFileSync(0, "utf8").trimEnd();
+  const tail = text.slice(text.lastIndexOf("\\n") + 1);
+  if (tail !== ${JSON.stringify(largeDiagnosticTail)}) process.exit(5);
+  writeFileSync(1, JSON.stringify({version: 1, failures: [tail]}));
+`;
+
+/** Fill with UTF-8 diagnostics while keeping the parsed sentinel at the final byte boundary. */
+function largeDiagnostic(bytes: number) {
+  const line = "检查 fixture output " + "x".repeat(256) + "\n";
+  const tail = "\n" + largeDiagnosticTail + "\n";
+  const remaining = bytes - Buffer.byteLength(tail);
+  const lines = Math.floor(remaining / Buffer.byteLength(line));
+  return line.repeat(lines) + "x".repeat(remaining % Buffer.byteLength(line)) + tail;
+}
+
+const inputLimitMessage = /max_parser_input_mb|input limit|matching fingerprint|有效.*指纹/i;
+
+for (const { global, overrides, limit } of [
+  { global: undefined, overrides: undefined, limit: 4 },
+  { global: 8, overrides: { sibling: 16 }, limit: 8 },
+  { global: 8, overrides: { service: 16 }, limit: 16 },
+] as const) {
+  test(
+    `P01 accepts exactly ${limit} MiB of real UTF-8 stage output and rejects one more byte`,
+    () =>
+      withLifecycle(candidate, (f) => {
+        const control = fixture(f);
+        control.configure({ parser: instanceParser(f, largeLogParser) });
+        parserInputConfig(f, global, overrides);
+        const task = f.open(f.initRepo("service"), "parser-input-boundary", "push");
+        const atLimit = largeDiagnostic(limit * miB);
+        for (const [extra, diagnostic] of [atLimit, atLimit + "\n"].entries()) {
+          const bytes = limit * miB + extra;
+          expect(Buffer.byteLength(diagnostic)).toBe(bytes);
+          expect(diagnostic.length).toBeLessThan(bytes);
+          control.output(diagnostic);
+          const stage = full(task);
+          const log = readFileSync(stage.log_path);
+          expect(log.byteLength).toBe(bytes);
+          expect(stage.output_boundary.sha256).toBe(hash(log));
+          expect(stage.output_sha256).toBe(hash(diagnostic));
+          expect(stage.output_excerpt).toContain(largeDiagnosticTail);
+          if (extra === 0) {
+            expect(stage.failure_fingerprint).toEqual(expectedFingerprint(largeDiagnosticTail));
+          } else {
+            expect(stage.failure_fingerprint).toBeUndefined();
+            refusal(create(f, task), inputLimitMessage);
+            expect(listed(f, task)).toEqual([]);
+          }
+        }
+      }),
+    timeout,
+  );
+}
+
+test(
+  "P02 reproduces a large official log and binds the separate baseline attachment by digest",
+  () =>
+    withLifecycle(candidate, (f) => {
+      const control = fixture(f);
+      control.configure({ parser: instanceParser(f, largeLogParser) });
+      parserInputConfig(f, 8);
+      const task = f.open(f.initRepo("service"), "large-waiver-log", "push");
+      task.review();
+
+      const diagnostic = largeDiagnostic(5 * miB);
+      control.output(diagnostic);
+      const stage = full(task);
+      const reported = task.evidence().at(-1)!;
+      expect(stage.output_sha256).toBe(hash(diagnostic));
+      expect(stage.failure_fingerprint).toEqual(expectedFingerprint(largeDiagnosticTail));
+
+      const attachment = Buffer.alloc(8 * miB, "a");
+      const path = f.s.privateFile("baseline-attachment.log", "");
+      const createWithAttachment = () => create(f, task, task.repo, "baseline", ["--baseline-log", path]);
+      writeFileSync(path, attachment);
+      const first = success(createWithAttachment());
+      expect(first.waiver_id).toMatch(/^bw-\d{4}-[0-9a-f]{4}$/);
+      expect(first).toMatchObject({
+        failure_seq: reported.seq,
+        failure_fingerprint: stage.failure_fingerprint,
+        baseline_log_sha256: hash(attachment),
+      });
+      attachment[0] = "b".charCodeAt(0);
+      writeFileSync(path, attachment);
+      const second = success(createWithAttachment());
+      expect(second).toMatchObject({
+        failure_seq: reported.seq,
+        failure_fingerprint: first.failure_fingerprint,
+        baseline_log_sha256: hash(attachment),
+      });
+      expect(second.baseline_log_sha256).not.toBe(first.baseline_log_sha256);
+
+      const ledgerBefore = listed(f, task);
+      expect(ledgerBefore).toContainEqual(expect.objectContaining({ waiver_id: first.waiver_id }));
+      expect(ledgerBefore).toContainEqual(expect.objectContaining({ waiver_id: second.waiver_id }));
+      writeFileSync(path, Buffer.concat([attachment, Buffer.from("c")]));
+      refusal(createWithAttachment(), /baseline log[^\n]*max_parser_input_mb/i);
+      expect(listed(f, task)).toEqual(ledgerBefore);
+
+      writeFileSync(path, attachment);
+      writeFileSync(stage.log_path, "changed" + diagnostic.slice("changed".length));
+      refusal(createWithAttachment(), /fingerprint|identity|身份/i);
+      expect(listed(f, task)).toEqual(ledgerBefore);
+      writeFileSync(stage.log_path, diagnostic);
+
+      f.approve(first.waiver_id);
+      const approval = listed(f, task).find((row) => row.waiver_id === first.waiver_id)!;
+      expect(approval?.status).toBe("APPROVED");
+      expect(typeof approval.approval_seq).toBe("number");
+      const testReceipt = targeted(task);
+      expect(full(task, { waiver: first.waiver_id })).toMatchObject({
+        failure_fingerprint: first.failure_fingerprint,
+        waiver_approval_seq: approval.approval_seq,
+        targeted_seq: testReceipt.seq,
+      });
+      showsWaiver(ready(f, task), first.waiver_id, "baseline");
+
+      const oversized = largeDiagnostic(8 * miB) + "\n";
+      control.output(oversized);
+      const unmodified = full(task);
+      expect(unmodified.failure_fingerprint).toBeUndefined();
+      expect(hash(readFileSync(unmodified.log_path))).toBe(unmodified.output_boundary.sha256);
+      expect(unmodified.output_sha256).toBe(hash(oversized));
+      const approved = listed(f, task);
+      refusal(createWithAttachment(), inputLimitMessage);
+      expect(listed(f, task)).toEqual(approved);
     }),
   timeout,
 );
@@ -229,8 +379,11 @@ test.each(verificationModes)(
     withParserCli(mode, (f) => {
       const control = fixture(f);
       const task = f.open(f.initRepo("service"), "parser-fail-closed", "push");
+      const names = Array.from({ length: 4096 }, (_, index) => "parser-failure-" + index);
       const outputs = {
         "at limit": paddedProtocol(),
+        "features at limit": protocol(names),
+        "too many features": protocol([...names, "one-more"]),
         nonzero: protocol(["alpha"]),
         timeout: protocol(["alpha"]),
         oversize: paddedProtocol() + " ",
@@ -258,6 +411,7 @@ test.each(verificationModes)(
   if (mode === "nonzero") process.exit(7);
 `;
       control.configure({ parser: instanceParser(f, parser, ["parser-responses.json"]) });
+      parserInputConfig(f, 8);
       function denied(label: string) {
         control.output(label + "\n");
         const started = performance.now();
@@ -273,9 +427,11 @@ test.each(verificationModes)(
       }
       control.output("at limit\n");
       expect(full(task).failure_fingerprint).toEqual(expectedFingerprint("检查"));
+      control.output("features at limit\n");
+      expect(full(task).failure_fingerprint).toEqual(expectedFingerprint(...names));
       // Isolate failed captures from the prior valid official failure for the same HEAD.
       task.amend();
-      for (const mode of Object.keys(outputs).filter((mode) => mode !== "at limit")) denied(mode);
+      for (const mode of Object.keys(outputs).filter((mode) => !mode.endsWith("at limit"))) denied(mode);
 
       const launch = f.s.privateFile("parser-fixture/broken-parser", "#!/nonexistent/fixture-interpreter\n");
       chmodSync(launch, 0o755);

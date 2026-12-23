@@ -257,6 +257,7 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
         stages: [],
         prepare: [],
         prepare_timeout_ms: 300_000,
+        max_parser_input_mb: 4,
         required_evidence: [],
       });
     const root = f.open(".", "root");

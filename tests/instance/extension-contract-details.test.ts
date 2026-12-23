@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parse, stringify } from "yaml";
-import { withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
 import { bootstrap, sandbox } from "../helpers/sandbox";
 
 const timeout = 60_000;
@@ -151,6 +151,111 @@ test(
           `${reviewGap}. quality has not covered delivery HEAD (${range}). comments has not covered delivery HEAD (${range}) (triggered by "product.txt")`,
         ],
       });
+    });
+  },
+  timeout,
+);
+
+test(
+  "P01 public contracts and the instance view describe parser input settings",
+  () => {
+    withLifecycle(bootstrap, (f) => {
+      for (const format of [[], ["--json"]]) {
+        const contract = (kind: string) => {
+          const result = f.call("instance", "contract", kind, ...format);
+          expect(result.code, result.err).toBe(0);
+          return result.out;
+        };
+        const verification = contract("verification");
+        expect(verification).toContain("repos.<repo>.max_parser_input_mb");
+        expect(verification).toMatch(/1 to 64 MiB/);
+        expect(verification).toMatch(/1_?048_?576 bytes/);
+        expect(verification).toMatch(/max_parser_input_mb[^\n]*global[^\n]*then 4/i);
+        const parser = contract("failure_parser");
+        expect(parser).toMatch(/max_parser_input_mb[^\n]*repo override[^\n]*global[^\n]*4 MiB by default/i);
+        expect(parser).toMatch(/stdout[^\n]*direct fingerprint JSON[^\n]*separate 4 MiB limit/i);
+      }
+
+      const path = ".workbench/workbench.yaml";
+      const config = parse(f.s.read(path));
+      Object.assign(config.extensions.verification, {
+        max_parser_input_mb: 8,
+        repos: { service: { max_parser_input_mb: 16 } },
+      });
+      f.s.privateFile(path, stringify(config));
+      expect(success(f.call("instance", "list", "--json"))).toContainEqual(
+        expect.objectContaining({
+          kind: "verification",
+          id: "default",
+          value: expect.objectContaining({
+            max_parser_input_mb: 8,
+            repos: { service: expect.objectContaining({ max_parser_input_mb: 16 }) },
+          }),
+        }),
+      );
+    });
+  },
+  timeout,
+);
+
+test(
+  "P03 decoder and doctor reject invalid parser input settings at each level",
+  () => {
+    withLifecycle(bootstrap, (f) => {
+      const path = ".workbench/workbench.yaml";
+      const original = parse(f.s.read(path));
+      for (const [repo, field] of [
+        [false, "extensions.verification.max_parser_input_mb"],
+        [true, "extensions.verification.repos.service.max_parser_input_mb"],
+      ] as const) {
+        for (const value of [0, -1, 1.25, 65, "8", null, true]) {
+          const config = structuredClone(original);
+          const setting = { max_parser_input_mb: value };
+          Object.assign(config.extensions.verification, repo ? { repos: { service: setting } } : setting);
+          f.s.privateFile(path, stringify(config));
+          const listing = f.call("instance", "list", "--json");
+          refusal(listing, /integer from 1 to 64 MiB/i);
+          expect(listing.err).toContain(field);
+          const doctor = f.call("doctor", ".", "--json");
+          expect(doctor.code, doctor.out + doctor.err).toBe(1);
+          const report = JSON.parse(doctor.out);
+          expect(report.ok).toBe(false);
+          expect(report.issues).toContainEqual(
+            expect.objectContaining({
+              level: "error",
+              message: expect.stringMatching(/integer from 1 to 64 MiB/i),
+            }),
+          );
+          expect(
+            report.issues.some(
+              ({ message }: { message: string }) =>
+                message.includes(field) && /integer from 1 to 64 MiB/i.test(message),
+            ),
+          ).toBe(true);
+        }
+      }
+      for (const [global, repo] of [
+        [1, 64],
+        [64, 1],
+      ]) {
+        const config = structuredClone(original);
+        Object.assign(config.extensions.verification, {
+          max_parser_input_mb: global,
+          repos: { service: { max_parser_input_mb: repo } },
+        });
+        f.s.privateFile(path, stringify(config));
+        const listing = success(f.call("instance", "list", "--json"));
+        expect(listing).toContainEqual(
+          expect.objectContaining({
+            kind: "verification",
+            value: expect.objectContaining({
+              max_parser_input_mb: global,
+              repos: { service: expect.objectContaining({ max_parser_input_mb: repo }) },
+            }),
+          }),
+        );
+        expect(success(f.call("doctor", ".", "--json")).ok).toBe(true);
+      }
     });
   },
   timeout,
