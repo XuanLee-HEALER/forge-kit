@@ -1,7 +1,7 @@
 import { advancementHistory } from "../../ledger/advance/history";
 import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
 import { redactAuditText } from "../../shared/redact";
-import { redactAuditRuntimeCommand } from "./runtime-query";
+import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import type { RolloutInputs } from "../rollout/rollout-files";
 import type { RolloutPrefixObserver } from "../rollout/rollout-prefixes";
 import { readRollouts, type RolloutRefresh } from "../rollout/rollout";
@@ -40,18 +40,22 @@ function auditedAdvancements({ task, events }: Evidence) {
     events,
     snapshot?.attachments.flatMap(({ evidence_advancements }) => evidence_advancements ?? []),
     "close",
-  ).map(({ task_id, repo, branch, reason, invalid_reason, diff_files, policy, ...record }) => ({
+  ).map(({ task_id, repo, branch, kind, reason, invalid_reason, diff_files, policy, ...record }) => ({
     ...record,
     task_id: redactAuditText(task_id),
     repo: repo === null ? null : redactAuditText(repo),
     branch: branch === null ? null : redactAuditText(branch),
+    ...(kind !== undefined && { kind: safeProse(kind) }),
     ...(reason !== undefined && { reason: safeProse(reason) }),
     ...(invalid_reason !== undefined && { invalid_reason: safeProse(invalid_reason) }),
     ...(diff_files && { diff_files: diff_files.map(redactAuditText) }),
     ...(policy && {
       policy: {
         ...policy,
-        non_advanceable_globs: policy.non_advanceable_globs.map(redactAuditText),
+        non_advanceable_globs: redactAuditArguments(policy.non_advanceable_globs),
+        ...(policy.rule === "verify"
+          ? { environment: safeProse(policy.environment), stages: redactAuditArguments(policy.stages) }
+          : { source: safeProse(policy.source) }),
       },
     }),
   }));
