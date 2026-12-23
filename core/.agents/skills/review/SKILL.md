@@ -39,7 +39,7 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 登记角色为 business、quality、simplify 或 comments。`review-record --status blocked --risk L1|L2|L3` 必须选择一个等级；pass 和 incomplete 须省略 `--risk`。用 `ledger reviews` 查看序号和风险等级。
 
-修复后先查历史。同一冻结轮且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2。用 `followup_task` 唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。standard 由 Root 唤回必需角色和受影响角色。partitioned 由 Root 按原 UUID 唤回 controller，再由其唤回相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。原会话不可续聊或规格 amend 后，对受影响角色以 `fork_turns="none"` 新开会话并全审任务基线至 HEAD。操作者改写已审历史时按 amend 和重冻流程从基线重审。
+修复后先查历史。同一冻结轮且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2。用 `followup_task` 在原会话唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。standard 由 Root 唤回必需角色和受影响角色。partitioned 由 Root 按原 UUID 唤回 controller，再由其唤回相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。必要会话无法恢复或规格 amend 时，以独立上下文重新派发受影响角色，全审任务基线至候选。原会话不可续聊或规格 amend 后，用 `fork_turns="none"` 新开会话，任务书要求全审任务基线至 HEAD。操作者改写已审历史时按 amend 和重冻流程从基线重审。
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 
