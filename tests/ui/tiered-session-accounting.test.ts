@@ -153,7 +153,7 @@ test("R10 deep native and historical rollouts are attributed and priced once in 
       ["tree-cycle-b", "tree-cycle-a"],
       ["tree-foreign", undefined],
       ["tree-foreign-child", "tree-foreign"],
-    ]) {
+    ] as const) {
       f.rollout(id, records(id, 100), { parent, role: "reviewer-quality", file: rolloutFile(id) });
     }
 
