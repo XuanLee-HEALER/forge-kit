@@ -46,7 +46,7 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
       const server = http.start({ staticRoot: realpathSync(join(build.dist, "ui")) });
       const get = () =>
         http.json<{
-          evidence_advancements: Array<{ valid: boolean; invalid_reason?: string }>;
+          evidence_advancements: Array<{ witness: string; valid: boolean; invalid_reason?: string }>;
           verification: Array<{ seq: number }>;
           closure?: { status: string };
         }>(server, taskPath(instance, f.task));
