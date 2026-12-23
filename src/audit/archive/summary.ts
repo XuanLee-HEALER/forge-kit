@@ -1,6 +1,7 @@
 import { advancementHistory } from "../../ledger/advance/history";
 import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
 import { redactAuditText } from "../../shared/redact";
+import { redactAuditRuntimeCommand } from "./runtime-query";
 import type { RolloutInputs } from "../rollout/rollout-files";
 import type { RolloutPrefixObserver } from "../rollout/rollout-prefixes";
 import { readRollouts, type RolloutRefresh } from "../rollout/rollout";
@@ -32,18 +33,20 @@ function activeDuration(intervals: [number, number][]) {
 
 /** Reconstruct evidence history from frozen witnesses and redact its free text before publishing. */
 function auditedAdvancements({ task, events }: Evidence) {
+  const safeProse = (value: string) => redactAuditText(redactAuditRuntimeCommand(value));
   const close = task.status === "CLOSED" && events.findLast(({ event_type }) => event_type === "TASK_CLOSED");
   const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts).snapshot : null;
   return advancementHistory(
     events,
     snapshot?.attachments.flatMap(({ evidence_advancements }) => evidence_advancements ?? []),
     "close",
-  ).map(({ repo, branch, reason, invalid_reason, diff_files, policy, ...record }) => ({
+  ).map(({ task_id, repo, branch, reason, invalid_reason, diff_files, policy, ...record }) => ({
     ...record,
+    task_id: redactAuditText(task_id),
     repo: repo === null ? null : redactAuditText(repo),
     branch: branch === null ? null : redactAuditText(branch),
-    ...(reason !== undefined && { reason: redactAuditText(reason) }),
-    ...(invalid_reason !== undefined && { invalid_reason: redactAuditText(invalid_reason) }),
+    ...(reason !== undefined && { reason: safeProse(reason) }),
+    ...(invalid_reason !== undefined && { invalid_reason: safeProse(invalid_reason) }),
     ...(diff_files && { diff_files: diff_files.map(redactAuditText) }),
     ...(policy && {
       policy: {
