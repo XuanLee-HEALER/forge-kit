@@ -1,18 +1,18 @@
 # {{WORKBENCH_NAME}} 工作台
 
-接单先读现有的 `AGENTS.local.md`、目标仓自己的约定及对应的 `.workbench/repos/<repo>.md`（根仓为 `.workbench/root-repo.md`）。在工作台根把 `$PWD/.workbench/bin` 加入 PATH，即可使用 `forge`。
+接单先读 `AGENTS.local.md`（如有）、目标仓约定及 `.workbench/repos/<repo>.md`（根仓用 `.workbench/root-repo.md`）。在工作台根把 `$PWD/.workbench/bin` 加入 PATH 使用 `forge`。
 
 ## 定位与授权
 
-用 `forge instance list --json` 查当前实例的验证环境、交付终点、阶段和技能来源。使用技能前用 `forge instance show skill <id> --json` 读取有效版本；描述、正文和相对资源一起生效。实例扩展说明和技能只提供工作指引。Forge 记录流程节点的批准及目标侧回执。节点内的命令权限由 Codex 与平台控制，实例沿用自己的 Guard 配置。
+用 `forge instance list --json` 查实例验证环境、交付终点、阶段和技能来源。用技能前先读 `forge instance show skill <id> --json`；描述、正文和相对资源均有效。实例扩展说明与技能仅作指引。Forge 记录节点批准与目标侧回执。Codex 与平台控制节点内的命令权限，实例沿用自身 Guard 配置。
 
-Git 命令用 `git -C <仓>` 或在指定工作树内执行。沿用指定分支，保留已有改动。共享工作树禁止 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。提交前核对 status、逐文件暂存、带 pathspec 提交。核对已合分支和工作树的实际归属后再清理。
+Git 用 `git -C <仓>` 或在指定工作树内执行。沿用指定分支，保留已有改动。共享工作树禁止 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。提交前查 status、逐文件暂存、带 pathspec 提交。清理前核实已合分支和工作树归属。
 
 Slice Commit：单主题，可编译、自测通过即提交。返工按问题域分组。
 
 ## 高危操作与应急
 
-优先用 `forge rt` 限制工具输出。绝不打印 Secret 明文，命令与日志只保留必要的脱敏结果。常态禁止裸写生产数据库、直接读取或修改 Secret、访问 Kubernetes 原始 API 和 Kubernetes 端口转发，也禁止绕过账本保护、强推保护分支或生产标签。常规生产交付使用已批准的流程。
+优先用 `forge rt` 限制输出。绝不打印 Secret 明文，命令和日志只留必要的脱敏结果。常态禁止裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API、Kubernetes 端口转发、绕过账本保护及强推保护分支或生产标签。常规生产交付走已批准流程。
 
 1. 用 `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 准备独立应急单，默认 15 分钟。
 2. 由操作者在主会话单独发送一行 `进入应急模式 <bg-id>`。待激活的单可在主会话用 `撤销应急模式 <bg-id>` 撤销。
@@ -55,6 +55,6 @@ Thin Orchestrator：约 40 行以上的日志、diff、检索与排查须委派�
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
-ready 生成现场摘要。scanner 检索和整理日志，analyst 分析原因与影响，独立 implementer 分别实现与测试。executor 执行常规多步事务、机械修复循环和完整验证（全套测试、构建、隔离检出），一次返回正式回执和关键结果。主控执行轻量命令、主会话审批和绑定动作，避免轮询日志。
+ready 摘要现场。scanner 只读检索、整理日志，analyst 分析因果与影响，独立 implementer 分别实现、测试。executor 执行常规多步事务、机械修复循环及完整验证（全套测试、构建、隔离检出），一次回报正式回执和关键结果。主控负责单条轻量命令、主会话审批和绑定执行，勿轮询日志。
 
 reviewer 审查规格与用例。提交评审用 review Skill 的角色。任务书列输入、权限、输出和完成条件，模型档位见 `.workbench/models.toml`。

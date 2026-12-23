@@ -22,7 +22,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 1. 父会话用 `forge ledger memory <parent-id>`、`forge ledger readiness <parent-id>` 或 `forge ledger list --json` 确认待处置的已关闭子任务及剩余范围。父任务为 HANDED_OFF 时先执行 `forge ledger resume <parent-id>`，由有权的 OPEN 父会话处置。
 2. 父任务已挂载的仓先把子任务提交合入对应父分支。冲突解决提交单独做增量评审。父任务尚未挂载的仓由吸收操作直接接收已关闭的子分支，沿用该分支。
 3. 执行 `forge ledger absorb <parent-id> --child <child-id>`，可重复传 `--repo <repo>` 分批接收。放弃剩余范围时执行 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，保留 Git 历史。强制关闭的子任务沿用现有处置限制。
-4. 检查吸收回执及父任务 readiness，核对各 repo 实际采用的子任务验证与必需证据来源，按提示补齐缺项。父任务按自己的终点取得交付回执。
+4. 检查吸收回执及父任务 readiness，核对各 repo 实际采用的子任务验证与必需证据来源。按证据缺口补齐评审或验证等缺项，再核对父任务 readiness。父任务按自己的终点取得交付回执。
 
 ## 单任务
 
