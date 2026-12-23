@@ -5,11 +5,13 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 # 交付与归档
 
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
+
 请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。发起基线豁免审批前，确认所有改动已提交，工作树干净。
 
 **输入**为任务、冻结规格、各挂载仓与分支、待交付 SHA、实际验证和审查证据、实例终点及授权。用 `forge instance list --json` 确定阶段，用 `forge ledger status` 核对任务；缺省交付终点为 PR 合入 main。
 
-多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令、主会话审批和绑定执行由主控负责。
+多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令、主会话审批和绑定执行由主控负责。
 
 合并主干、最终交付或关账前核验 readiness，只在这些阶段申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段按实例授权继续采集 required_evidence 等实际结果。
 
@@ -20,7 +22,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 1. 父会话用 `forge ledger memory <parent-id>`、`forge ledger readiness <parent-id>` 或 `forge ledger list --json` 确认待处置的已关闭子任务及剩余范围。父任务为 HANDED_OFF 时先执行 `forge ledger resume <parent-id>`，由有权的 OPEN 父会话处置。
 2. 父任务已挂载的仓先把子任务提交合入对应父分支。冲突解决提交单独做增量评审。父任务尚未挂载的仓由吸收操作直接接收已关闭的子分支，沿用该分支。
 3. 执行 `forge ledger absorb <parent-id> --child <child-id>`，可重复传 `--repo <repo>` 分批接收。放弃剩余范围时执行 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，保留 Git 历史。强制关闭的子任务沿用现有处置限制。
-4. 检查吸收回执的证据缺口，补齐评审或验证，再核对父任务 readiness。父任务按自己的终点取得交付回执。
+4. 检查吸收回执及父任务 readiness，核对各 repo 实际采用的子任务验证与必需证据来源，按提示补齐缺项。父任务按自己的终点取得交付回执。
 
 ## 单任务
 

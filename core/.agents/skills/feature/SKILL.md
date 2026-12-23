@@ -5,6 +5,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 # 实施需求
 
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
+
 目标仓未规定的工程细节遵循[默认工程规范](references/default-engineering-standards.md)。
 
 **输入**为需求、目标仓及分支、授权终点和实例工作说明。先用 `forge ledger status` 恢复既有任务，或用 `forge ledger open` 登记 repo、branch、endpoint 和 depth。endpoint 取操作者授权的最终交付目标，缺省取实例终点。阶段性停在中间环境验证时沿用该终点。一项正式任务沿用同一账本。

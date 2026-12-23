@@ -53,6 +53,8 @@ review 派发前查 `forge ledger reviews <task-id>`、冻结规格与 `forge le
 
 Thin Orchestrator：约 40 行以上的日志、diff、检索与排查须委派，只收最多 15 行结构化摘要与路径。压缩后勿读回整份长文件。
 
-ready 生成现场摘要。广度只读检索与日志整理交给 scanner，原因与影响分析交给 analyst，实现与测试分别交给独立的 implementer。常规多步事务、高频机械修复循环及耗时的完整验证（全套测试、构建、隔离检出）交给 executor，首次派发显式使用 `fork_turns="none"`。验证结束后一次返回正式回执和关键结果，主会话避免反复轮询日志。单条轻量命令、主会话人工审批及绑定执行由主控负责。
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
+
+ready 生成现场摘要。scanner 检索和整理日志，analyst 分析原因与影响，独立 implementer 分别实现与测试。executor 执行常规多步事务、机械修复循环和完整验证（全套测试、构建、隔离检出），一次返回正式回执和关键结果。主控执行轻量命令、主会话审批和绑定动作，避免轮询日志。
 
 reviewer 审查规格与用例。提交评审用 review Skill 的角色。任务书列输入、权限、输出和完成条件，模型档位见 `.workbench/models.toml`。

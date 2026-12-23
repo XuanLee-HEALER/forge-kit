@@ -5,6 +5,8 @@ description: 仅在操作者显式要求开启子任务或调用 $subtask 时使
 
 # 子任务
 
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
+
 仅在操作者显式要求开启子任务或调用 `$subtask` 后，在独立会话执行下列流程。同需求 QA、缺陷修复和继续迭代默认留在原任务原分支，禁止自行拆账、切分支。
 
 开子账或重开子任务时，账本依次采用 `--session-id`、`CODEX_THREAD_ID`、`FORGE_SESSION_ID` 中首个有效值。若与父任务最近一次开账或重开的会话相同，命令退出 1，账本保持原样。确需拆分时，另开独立会话运行 `$subtask`。重开已有子任务时使用与父任务独立的会话。
@@ -15,6 +17,6 @@ description: 仅在操作者显式要求开启子任务或调用 $subtask 时使
 
    获取和推送同址的命名远端可使用有效的本地 remote HEAD。Forge 不会自动刷新该引用。远端默认分支改名后，刷新前可能漏拦新默认分支并继续拦截旧分支。先用 `git fetch <remote>` 更新远端跟踪引用，再运行 `git remote set-head <remote> -a`。有分离推送地址时，Forge 查询实际推送端的默认分支。遇到解析失败时核对该地址与连接。
 
-4. 按冻结规格独立实施和测试，执行独立 `$review` 与 `forge verify --task <child-id> --repo <repo> --isolated`。可在获准的 FAT 环境做人验。满足子账终点与关账条件后独立执行 `forge ledger close <child-id>`。
+4. 按冻结规格独立实施和测试，执行独立 `$review`。逐 repo 按有效验证环境执行 `forge verify --task <child-id> --repo <repo>`，配置为 `isolated` 时追加 `--isolated`。可在获准的 FAT 环境做人验。满足子账终点与关账条件后独立执行 `forge ledger close <child-id>`。
 
 关账后输出实际父子 ID 和逐仓接入说明。已有仓先合入父分支，冲突解决提交单独增量评审。新仓由父会话直接接收子分支。给出替换为实际 ID 的 `forge ledger absorb <parent-id> --child <child-id>` 及 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，由父会话按 `$ship` 指引处置。
