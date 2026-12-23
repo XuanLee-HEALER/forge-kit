@@ -107,7 +107,12 @@ export function authorizeSessions(
   }
 
   const direct = new Set(evidence.anchors.map(canonical).filter((value): value is string => value !== null));
-  const foreignAnchors = new Set(evidence.peers.map(({ session_id }) => canonical(session_id)));
+  const foreignAnchors = new Set(
+    evidence.peers.flatMap(({ session_id }) => {
+      const id = canonical(session_id);
+      return id ? [id] : [...(aliases.get(session_id) ?? [])];
+    }),
+  );
   const life = new Set([...evidence.lifecycleAnchors].map(canonical));
   const selected = new Set<string>();
   const seen = new Set<string>();
@@ -183,7 +188,8 @@ export function authorizeSessions(
         if (knownRoles.has(normalized)) roleChoices.add(normalized);
         else if (knownRoles.has("reviewer-" + normalized)) roleChoices.add("reviewer-" + normalized);
       }
-    for (const value of roleById.get(id) ?? []) roleChoices.add(value);
+    for (const value of roleById.get(id) ?? [])
+      if (value !== "reviewer-quality" || !roleChoices.has("review-controller")) roleChoices.add(value);
     if (roleChoices.size > 1) note("Conflicting rollout roles.");
     let role = roleChoices.values().next().value;
     if (role === "reviewer") role = [...roleChoices].find((value) => value.startsWith("reviewer-")) ?? role;

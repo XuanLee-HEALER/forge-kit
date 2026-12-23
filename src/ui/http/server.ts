@@ -58,10 +58,9 @@ function sessionsResponse(value: ReturnType<typeof listSessions>): Response {
   const safe = redactUiValue(value) as typeof value;
   const counter = (value: unknown) =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-  for (const [index, session] of safe.sessions.entries()) {
-    const usage = value.sessions[index].usage;
+  const usageCounters = (usage: (typeof value.sessions)[number]["usage"]) => {
     const rate = usage.cache_hit_rate;
-    session.usage = {
+    return {
       uncached_input_tokens: counter(usage.uncached_input_tokens),
       cached_input_tokens: counter(usage.cached_input_tokens),
       output_tokens: counter(usage.output_tokens),
@@ -69,6 +68,11 @@ function sessionsResponse(value: ReturnType<typeof listSessions>): Response {
       cache_hit_rate:
         typeof rate === "number" && Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : null,
     };
+  };
+  for (const [index, session] of safe.sessions.entries()) {
+    const observed = value.sessions[index];
+    session.usage = usageCounters(observed.usage);
+    if (session.subtree && observed.subtree) session.subtree.usage = usageCounters(observed.subtree.usage);
   }
   return jsonResponse(safe, 200);
 }

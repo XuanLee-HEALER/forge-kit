@@ -2,7 +2,7 @@ import type { ModelsConfig } from "../../workbench/config";
 import { validateSummary, type ReadSummary as Summary } from "./cost-summary";
 import { readAuditSummaryValue } from "../archive/files-reader";
 import { incompleteTurnWarning } from "../archive/refresh-budget";
-import { roles, stages, sumUsage, type Usage } from "./usage";
+import { roles, rolesBeforeController, stages, sumUsage, type Usage } from "./usage";
 
 export type ArchiveRead = { summary: Summary | undefined; damaged: boolean };
 export type CostRefresh = (root: string, taskId: string) => Summary | null;
@@ -51,9 +51,14 @@ export const legacyExecutorUsage: Usage = {
 
 /** Price one archive's model buckets, returning null when billing coverage or rates are unavailable. */
 export function estimatedCost(summary: Summary, pricing: ModelsConfig["pricing"]) {
-  if (summary.billing_usage_incomplete || !Object.keys(summary.by_model).length) return null;
+  return summary.billing_usage_incomplete ? null : priceModelUsage(summary.by_model, pricing);
+}
+
+/** Price independently measured model buckets using the same rates and completeness rules as cost reports. */
+export function priceModelUsage(byModel: Record<string, Usage>, pricing: ModelsConfig["pricing"]) {
+  if (!Object.keys(byModel).length) return null;
   let amount = 0;
-  for (const [model, usage] of Object.entries(summary.by_model)) {
+  for (const [model, usage] of Object.entries(byModel)) {
     const input = usage.uncached_input_tokens;
     const cached = usage.cached_input_tokens;
     const output = usage.output_tokens;
@@ -109,7 +114,10 @@ export function attributedBuckets(summaries: Summary[]) {
         ),
       ]),
     );
-  return { by_role: groups("by_role", roles), by_stage: groups("by_stage", stages) };
+  const roleKeys = summaries.some(({ by_role }) => by_role["review-controller"])
+    ? roles
+    : rolesBeforeController;
+  return { by_role: groups("by_role", roleKeys), by_stage: groups("by_stage", stages) };
 }
 
 /** Aggregate only the model measurements retained by the same deduplication pass as pricing. */

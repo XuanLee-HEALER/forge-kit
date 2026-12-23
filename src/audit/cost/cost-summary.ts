@@ -1,6 +1,14 @@
 import { redactAuditText } from "../../shared/redact";
 import type { Rework, Summary } from "../archive/summary";
-import { roles, rolesBeforeExecutor, stages, sumUsage, tokenFields, type Usage } from "./usage";
+import {
+  roles,
+  rolesBeforeController,
+  rolesBeforeExecutor,
+  stages,
+  sumUsage,
+  tokenFields,
+  type Usage,
+} from "./usage";
 
 const reworkFields = [
   "review_records",
@@ -18,7 +26,7 @@ const archiveStatuses = ["complete", "partial", "no_rollout"];
 const rolesBeforeReviewer = rolesBeforeExecutor.filter((role) => role !== "reviewer");
 type ReadEntry = Omit<Summary["usage_entries"][number], "session_id"> & { session_id?: string };
 type Session = Summary["sessions"][number];
-type ArchiveFields = Pick<Session, "parent_session_id" | "turns" | "encrypted_count">;
+type ArchiveFields = Pick<Session, "parent_session_id" | "turns" | "encrypted_count" | "usage_by_model">;
 type ReadSession = Omit<Session, keyof ArchiveFields> & Partial<ArchiveFields>;
 export type ReadSummary = Omit<
   Summary,
@@ -27,8 +35,8 @@ export type ReadSummary = Omit<
   Partial<Pick<Summary, "shared_session" | "overlapping_tasks">> & {
     sessions: ReadSession[];
     usage_entries?: ReadEntry[];
-    by_role: Omit<Summary["by_role"], "reviewer" | "executor"> &
-      Partial<Pick<Summary["by_role"], "reviewer" | "executor">>;
+    by_role: Omit<Summary["by_role"], "reviewer" | "executor" | "review-controller"> &
+      Partial<Pick<Summary["by_role"], "reviewer" | "executor" | "review-controller">>;
   };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -79,13 +87,18 @@ export function validArchiveSessionFields(value: Record<string, unknown>): boole
       parent === null ||
       (typeof parent === "string" && parent.trim().length > 0 && safeString(parent))) &&
     (!Object.hasOwn(value, "turns") || turns === null || count(turns)) &&
-    (!Object.hasOwn(value, "encrypted_count") || count(encrypted))
+    (!Object.hasOwn(value, "encrypted_count") || count(encrypted)) &&
+    (!Object.hasOwn(value, "usage_by_model") ||
+      (validUsage(value.usage) &&
+        validBuckets(value.usage_by_model, value.usage) &&
+        Object.keys(value.usage_by_model as object).every(safeString)))
   );
 }
 
-/** Accept only the current role keys or one of the two historical key sets. */
+/** Accept the role keys in current archives and preserve each historical key set. */
 function summaryRoleKeys(buckets: unknown) {
-  if (!record(buckets) || Object.hasOwn(buckets, "executor")) return roles;
+  if (!record(buckets) || Object.hasOwn(buckets, "review-controller")) return roles;
+  if (Object.hasOwn(buckets, "executor")) return rolesBeforeController;
   return Object.hasOwn(buckets, "reviewer") ? rolesBeforeExecutor : rolesBeforeReviewer;
 }
 
@@ -136,7 +149,8 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
   if (value.usage_entries !== undefined) {
     if (!Array.isArray(value.usage_entries)) throw new Error("Invalid audit usage entries");
     const sessions = new Set(value.sessions.map((session) => session.session_id));
-    const entryRoles = roleKeys === roles ? roles : rolesBeforeExecutor;
+    const entryRoles =
+      roleKeys === roles || roleKeys === rolesBeforeController ? roleKeys : rolesBeforeExecutor;
     entries = value.usage_entries.map((entry) => {
       if (
         !record(entry) ||
@@ -185,6 +199,7 @@ export function validateSummary(value: unknown, id: string): ReadSummary {
       ...(Object.hasOwn(session, "parent_session_id") && { parent_session_id: session.parent_session_id }),
       ...(Object.hasOwn(session, "turns") && { turns: session.turns }),
       ...(Object.hasOwn(session, "encrypted_count") && { encrypted_count: session.encrypted_count }),
+      ...(session.usage_by_model && { usage_by_model: projectBuckets(session.usage_by_model) }),
       role: session.role,
       model: session.model,
       effort: session.effort,

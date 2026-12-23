@@ -1,6 +1,8 @@
 import { object, string, timestamp, turnId, type RolloutRecord } from "../../audit/rollout/rollout-record";
 import { rolloutUsage } from "../../audit/rollout/rollout-usage";
-import { sumUsage, tokenFields } from "../../audit/cost/usage";
+import { sumUsage, tokenFields, usageByModel } from "../../audit/cost/usage";
+import { priceModelUsage } from "../../audit/cost/cost-metrics";
+import type { ModelsConfig } from "../../workbench/config";
 import { sha256Hex } from "../../shared/hash";
 import { redactUiText } from "../response-redaction";
 import { scopeAllows, scopeIncludesSpan, type SessionScope } from "./scope";
@@ -29,11 +31,13 @@ export type SessionNode = {
   tool_calls: number | null;
   encrypted_count: number | null;
   usage: SessionUsage;
+  estimated_cost_usd: number | null;
+  subtree?: { usage: SessionUsage; estimated_cost_usd: number | null };
   transcript_available: boolean | null;
 };
 
 type Note = (warning: string) => void;
-type SessionStats = Omit<SessionNode, "session_id" | "parent_session_id" | "role">;
+type SessionStats = Omit<SessionNode, "session_id" | "parent_session_id" | "role" | "subtree">;
 type Observation = { record: RolloutRecord; encrypted: boolean; digest?: string };
 type Range = { first: string; last: string };
 type Milestone = { fact: Observation; line: number; bytes: number };
@@ -133,6 +137,7 @@ export function unknownStats(transcript_available: boolean | null): SessionStats
     tool_calls: null,
     encrypted_count: null,
     usage: sessionUsage(null),
+    estimated_cost_usd: null,
     transcript_available,
   };
 }
@@ -379,6 +384,7 @@ export function sessionStats(
   scope: SessionScope,
   started: string | null,
   note: Note,
+  pricing: ModelsConfig["pricing"],
 ): { stats: SessionStats; activity: string | null } {
   const stats = unknownStats(true);
   let cursor: Cursor;
@@ -524,6 +530,17 @@ export function sessionStats(
     callsIncomplete || cursor.incomplete || overlapsScope(scope, overflow?.tools ?? null) ? null : calls.size;
   stats.encrypted_count =
     cursor.incomplete || overlapsScope(scope, overflow?.encrypted ?? null) ? null : encrypted;
-  if (!incomplete) stats.usage = sessionUsage(sumUsage(usable.map((increment) => increment.usage)));
+  if (!incomplete) {
+    stats.usage = sessionUsage(sumUsage(usable.map((increment) => increment.usage)));
+    if (
+      usable.every(
+        ({ usage }) =>
+          usage.uncached_input_tokens !== null &&
+          usage.cached_input_tokens !== null &&
+          usage.output_tokens !== null,
+      )
+    )
+      stats.estimated_cost_usd = priceModelUsage(usageByModel(usable), pricing);
+  }
   return { stats, activity };
 }

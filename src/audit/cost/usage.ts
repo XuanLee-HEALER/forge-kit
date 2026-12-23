@@ -22,8 +22,10 @@ export const roles = [
   "scanner",
   "executor",
   "other",
+  "review-controller",
 ] as const;
-export const rolesBeforeExecutor = roles.filter((role) => role !== "executor");
+export const rolesBeforeController = roles.filter((role) => role !== "review-controller");
+export const rolesBeforeExecutor = rolesBeforeController.filter((role) => role !== "executor");
 export type Role = (typeof roles)[number];
 export const stages = ["grill", "impl", "review", "verify", "ship", "unclassified"] as const;
 export type Stage = (typeof stages)[number];
@@ -58,4 +60,16 @@ export function usageBuckets<Key extends string>(
     Key,
     Usage
   >;
+}
+
+/** Keep deduplicated usage associated with its actual model, including unknown-model measurements. */
+export function usageByModel(entries: { model: string | null; usage: Usage }[]) {
+  const groups = new Map<string, Usage[]>();
+  for (const { model, usage } of entries) {
+    const key = model ?? "";
+    const items = groups.get(key) ?? [];
+    items.push(usage);
+    groups.set(key, items);
+  }
+  return Object.fromEntries([...groups].map(([model, items]) => [model, sumUsage(items)]));
 }

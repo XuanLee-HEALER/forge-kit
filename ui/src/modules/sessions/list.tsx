@@ -13,6 +13,11 @@ const statuses: Record<SessionNode["status"], string> = {
 };
 
 const counts = new Intl.NumberFormat("zh-CN");
+const dollars = new Intl.NumberFormat("zh-CN", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 
 /** Present the server's redacted diagnostics together with partial or empty results. */
@@ -116,6 +121,22 @@ function SessionBranch({
           {node.usage.cache_hit_rate !== null && (
             <span>
               缓存命中率 <b>{percent.format(node.usage.cache_hit_rate)}</b>
+            </span>
+          )}
+          {node.estimated_cost_usd != null && (
+            <span>
+              费用 <b>{dollars.format(node.estimated_cost_usd)}</b>
+            </span>
+          )}
+          {node.subtree && (
+            <span>
+              子树合计 <b>{count(node.subtree.usage.total_tokens)}</b> Token
+              {node.subtree.estimated_cost_usd !== null && (
+                <>
+                  {" "}
+                  · <b>{dollars.format(node.subtree.estimated_cost_usd)}</b>
+                </>
+              )}
             </span>
           )}
           {share !== null && (

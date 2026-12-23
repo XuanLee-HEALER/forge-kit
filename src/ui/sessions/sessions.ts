@@ -1,5 +1,7 @@
 import { refreshUiAudits, sessionAuditRefresh } from "../audit-refresh";
 import { timestamp } from "../../audit/rollout/rollout-record";
+import { priceModelUsage } from "../../audit/cost/cost-metrics";
+import { loadModelsConfig } from "../../workbench/config";
 import { notFound, UiError } from "../http/http-error";
 import type { Instance } from "../registry";
 import { redactUiValue } from "../response-redaction";
@@ -24,6 +26,7 @@ import {
 import type { BoundSessionFile } from "./session-file";
 import { displayField, safeCount, type SessionNode, sessionStats, sessionUsage } from "./statistics";
 import { readSessionSummary } from "./summary";
+import { addSubtreeAccounting } from "./subtree-accounting";
 
 export type { SessionNode, SessionUsage } from "./statistics";
 export type SessionsResponse = {
@@ -51,6 +54,13 @@ export type AuthorizedSession = { file: BoundSessionFile; scope: SessionScope; w
 const maxWarnings = 32;
 const maxResponseBytes = 1024 * 1024;
 const maxLiveStatistics = 64;
+function instancePricing(root: string) {
+  try {
+    return loadModelsConfig(root).pricing;
+  } catch {
+    return undefined;
+  }
+}
 const sessionNotFound = () => notFound(undefined, "session");
 const unavailable = () =>
   new UiError(
@@ -73,12 +83,14 @@ function diagnostics() {
 
 /** Apply the list envelope's exact byte budget after UI projection of every candidate node. */
 function boundedList(response: SessionsResponse): SessionsResponse {
+  addSubtreeAccounting(response.sessions);
   const base = Buffer.byteLength(JSON.stringify(redactUiValue({ ...response, sessions: [] })));
   const sessions: SessionNode[] = [];
   let bytes = base + 128; // Space for the truncation diagnostic and the fixed numeric usage fields.
   for (const node of response.sessions) {
     const redacted = redactUiValue(node) as SessionNode;
     redacted.usage = node.usage;
+    if (node.subtree && redacted.subtree) redacted.subtree.usage = node.subtree.usage;
     bytes += Buffer.byteLength(JSON.stringify(redacted)) + 1;
     if (bytes > maxResponseBytes) {
       response.warnings = [
@@ -96,6 +108,7 @@ function boundedList(response: SessionsResponse): SessionsResponse {
 /** Read a static terminal-task projection without resolving the Codex directory. */
 function archiveList(instance: Instance, taskId: string, evidence: SessionEvidence): SessionsResponse {
   const { summary, warnings } = readSessionSummary(instance.root, taskId);
+  const pricing = instancePricing(instance.root);
   const { start, end } = taskWindow(evidence.task, evidence.captured);
   const ids = new Set(summary?.sessions.map(({ session_id }) => session_id) ?? []);
   const overlapping = new Set<string>();
@@ -131,6 +144,10 @@ function archiveList(instance: Instance, taskId: string, evidence: SessionEviden
         tool_calls: uncertain ? null : safeCount(node.tool_calls),
         encrypted_count: uncertain ? null : safeCount(node.encrypted_count),
         usage: sessionUsage(uncertain ? null : node.usage),
+        estimated_cost_usd:
+          !uncertain && node.usage_by_model
+            ? priceModelUsage(node.usage_by_model as Parameters<typeof priceModelUsage>[0], pricing)
+            : null,
         transcript_available: null,
       };
     })
@@ -199,6 +216,7 @@ export function inspectSessions(
   if (!evidence.anchors.length) note("The task has no known session anchors.");
   if (!members.size) note("No matching rollout sessions were available.");
   const stats = new Map<string, ReturnType<typeof sessionStats>>();
+  const pricing = instancePricing(instance.root);
   const ordered = [...members.values()].sort(
     (a, b) =>
       Number(direct.has(b.id)) - Number(direct.has(a.id)) ||
@@ -209,7 +227,7 @@ export function inspectSessions(
     const { capture, id, role, scope } = member;
     stats.set(
       id,
-      sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note),
+      sessionStats(capture.file, capture.headerDigest, id, role, scope, capture.meta.started, note, pricing),
     );
   }
   if (ordered.length > maxLiveStatistics)
@@ -232,6 +250,7 @@ export function inspectSessions(
         tool_calls: null,
         encrypted_count: null,
         usage: sessionUsage(null),
+        estimated_cost_usd: null,
         transcript_available: true,
         started_at: scopeAllows(scope, capture.meta.started) ? capture.meta.started : null,
       }),

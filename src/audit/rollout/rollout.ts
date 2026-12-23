@@ -4,7 +4,7 @@ import { string, timestamp, turnId, type RolloutRecord } from "./rollout-record"
 import { rolloutUsage } from "./rollout-usage";
 import type { RolloutIncrement, RolloutUsage } from "./rollout-usage-types";
 import { createTrace, type TraceEntry } from "../archive/trace";
-import { roles as auditRoles, sumUsage } from "../cost/usage";
+import { roles as auditRoles, sumUsage, usageByModel, type Usage } from "../cost/usage";
 import type { Evidence } from "../archive/summary-evidence";
 
 import {
@@ -32,6 +32,7 @@ export type RolloutSession = {
   ended_at: string | null;
   tool_calls: number;
   usage: RolloutUsage;
+  usage_by_model?: Record<string, Usage>;
 };
 
 const knownRoles = new Set<string>(auditRoles);
@@ -179,7 +180,17 @@ export function readRollouts(
   }
   const prepared = refresh && inputs && prepareRolloutReads(refresh.inventory, inputs);
   const { groups, activeMissing } = indexRollouts(note, inputs, refresh?.inventory, prepared?.cursors);
-  const { sessions: selected, canonical, roots, parents } = sessionTree(groups, anchors, note);
+  const {
+    sessions: selected,
+    canonical,
+    roots,
+    parents,
+  } = sessionTree(
+    groups,
+    anchors,
+    evidence.peerAnchors.map(({ session_id }) => session_id),
+    note,
+  );
   if (activeMissing && !selected.length) note("Session directory missing");
   const currentAnchors = new Set(anchors.map(canonical));
   const lifecycleAnchors = new Set(Array.from(lifecycleSessions, canonical));
@@ -194,7 +205,8 @@ export function readRollouts(
         rootMembership.set(id, true);
         return true;
       }
-      for (const parent of parents.get(ref) ?? []) seen.add(parent);
+      const parent = parents.get(ref);
+      if (parent) seen.add(parent);
     }
     rootMembership.set(id, false);
     return false;
@@ -255,6 +267,15 @@ export function readRollouts(
       }
     }
     for (const role of rolesBySession.get(id) ?? []) observed.push(role);
+    // A controller's quality registration attests the lane synthesis, while the rollout supplies its native role.
+    if (observed.includes("review-controller")) {
+      const qualityHint = rolesBySession.get(id)?.includes("reviewer-quality");
+      if (
+        qualityHint &&
+        !files.some(({ roles }) => roles.some((raw) => roleBucket(raw) === "reviewer-quality"))
+      )
+        observed.splice(observed.lastIndexOf("reviewer-quality"), 1);
+    }
     const conflicting = new Set(observed);
     if (conflicting.size > 1) {
       note("Conflicting rollout roles");
@@ -270,6 +291,7 @@ export function readRollouts(
       note(`Session role is missing or unknown: ${redactAuditText(id)}`);
     let encrypted_count = 0;
     let incompleteRecords = false;
+    let incompleteUsage = false;
     const records = mergedRecords(
       files,
       (message) => {
@@ -289,7 +311,7 @@ export function readRollouts(
     const startedAt = started ?? time.started_at;
     const usage = rolloutUsage(records, id, role, (message) => {
       note(message);
-      if (message !== "Actual model is missing for usage") usage_incomplete = true;
+      if (message !== "Actual model is missing for usage") incompleteUsage = usage_incomplete = true;
     });
     inputs?.checkpoint();
     const display = (values: string[]) => (values.length ? redactAuditText(values.join(", ")) : null);
@@ -305,7 +327,7 @@ export function readRollouts(
       // have timestamps precise enough to keep when it straddles a boundary.
       if ((inside && first < start) || (last > end && first < end)) {
         note("Cumulative usage crosses the task boundary without a separable request record");
-        usage_incomplete = true;
+        incompleteUsage = usage_incomplete = true;
         return false;
       }
       return inside;
@@ -317,7 +339,7 @@ export function readRollouts(
       )
     ) {
       note("Usage billing fields are incomplete");
-      usage_incomplete = true;
+      incompleteUsage = usage_incomplete = true;
     }
     const projected = createTrace(
       records.filter((record) => inWindow(record.ts)),
@@ -346,6 +368,16 @@ export function readRollouts(
       ended_at: time.ended_at,
       tool_calls: projected.tool_calls,
       usage: sumUsage(measured.map((increment) => increment.usage)),
+      ...(!incompleteRecords &&
+        !incompleteUsage &&
+        measured.length && {
+          usage_by_model: usageByModel(
+            measured.map(({ model, usage }) => ({
+              model: model && redactAuditText(model) === model ? model : null,
+              usage,
+            })),
+          ),
+        }),
     };
     written.set(id, { files, session });
     sessions.push(session);

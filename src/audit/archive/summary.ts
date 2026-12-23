@@ -7,7 +7,15 @@ import { readRollouts, type RolloutRefresh } from "../rollout/rollout";
 import { usageIdentityKey } from "../rollout/rollout-requests";
 import { time, type Evidence } from "./summary-evidence";
 import { stageClassifier } from "./summary-stages";
-import { roles, stages, sumUsage, tokenFields, usageBuckets, type Usage } from "../cost/usage";
+import {
+  roles,
+  rolesBeforeController,
+  stages,
+  sumUsage,
+  tokenFields,
+  usageBuckets,
+  type Usage,
+} from "../cost/usage";
 
 function activeDuration(intervals: [number, number][]) {
   let end = -Infinity;
@@ -128,6 +136,7 @@ export function buildAudit(
       ended_at: item.ended_at,
       tool_calls: item.tool_calls,
       usage: item.usage,
+      ...(item.usage_by_model && { usage_by_model: item.usage_by_model }),
     })),
     usage: sumUsage(values),
     usage_missing: usageMissing,
@@ -140,7 +149,11 @@ export function buildAudit(
           usage.output_tokens === null,
       ) ||
       rollout.usage_incomplete,
-    by_role: usageBuckets(roles, values, (index) => roleKeys[index]),
+    by_role: usageBuckets(
+      roleKeys.includes("review-controller") ? roles : rolesBeforeController,
+      values,
+      (index) => roleKeys[index],
+    ),
     by_stage: usageBuckets(stages, values, (index) => stageKeys[index]),
     by_model: usageBuckets(modelNames, values, (index) => modelKeys[index]),
     rework: evidence.rework,

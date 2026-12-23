@@ -288,6 +288,8 @@ export interface SessionNode {
     total_tokens: number | null;
     cache_hit_rate: number | null;
   };
+  estimated_cost_usd?: number | null;
+  subtree?: { usage: SessionNode["usage"]; estimated_cost_usd: number | null };
   transcript_available: boolean | null;
 }
 
