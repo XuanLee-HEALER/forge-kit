@@ -40,13 +40,14 @@ function parsedOid(output: string) {
 /** Resolve a Git SHA or unique hexadecimal abbreviation to a commit object, independently of ref names. */
 export function resolveGitCommit(cwd: string, sha: string) {
   if (!hexSha.test(sha)) throw new Error("Invalid Git commit SHA: " + sha);
-  const matches = read(cwd, ["rev-parse", "--disambiguate=" + sha.toLowerCase()]);
+  const prefix = sha.toLowerCase();
+  const matches = read(cwd, ["rev-parse", "--disambiguate=" + prefix]);
   if (matches.code) throw new Error("Cannot resolve Git commit SHA: " + sha);
   const candidates = matches.output ? matches.output.trimEnd().split("\n") : [];
-  const exact = candidates.find((candidate) => candidate === sha.toLowerCase());
+  const exact = candidates.find((candidate) => candidate === prefix);
   if (!exact && candidates.length > 1) throw new Error("Ambiguous Git commit SHA: " + sha);
   const oid = exact ?? candidates[0];
-  if (!oid || !isOid(oid)) throw new Error("Missing Git commit object: " + sha);
+  if (!oid || !isOid(oid) || !oid.startsWith(prefix)) throw new Error("Missing Git commit object: " + sha);
   const object = read(cwd, ["cat-file", "-t", oid]);
   if (object.code || object.output !== "commit\n")
     throw new Error("Missing or invalid Git commit object: " + sha);
