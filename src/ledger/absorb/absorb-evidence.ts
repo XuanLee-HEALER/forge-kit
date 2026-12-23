@@ -105,7 +105,7 @@ export function planEvidence(
     newHead,
     dir,
     instance,
-    frozenParent && sameTree,
+    { eligible: frozenParent && sameTree, existing },
   );
   const gaps = [
     ...(frozenParent ? [] : ["The parent specification must be frozen for review coverage"]),

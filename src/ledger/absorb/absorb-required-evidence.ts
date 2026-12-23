@@ -7,7 +7,12 @@ import { applyAdvancements } from "../advance/readiness";
 import { resolveTaskCheckout } from "../checkout";
 import { readinessContext, type Context } from "../readiness/readiness-context";
 import { collectEvidence, requiredEvidenceStatus } from "../readiness/readiness-evidence";
-import { checkRequiredEvidence, requiredEvidenceHint, type Gaps } from "../readiness/readiness-gaps";
+import {
+  checkRequiredEvidence,
+  requiredEvidenceHint,
+  type Gaps,
+  type RequiredEvidenceResult,
+} from "../readiness/readiness-gaps";
 import type { TaskQueryReader } from "../read-queries";
 import {
   canonicalJson,
@@ -61,9 +66,10 @@ function closedRequiredEvidence(
     requiredKinds,
   };
   const decided = new Set<string>();
+  const directFloor = Math.max(child.attachment_seq, close.freeze_seq);
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
-    if (event.seq <= child.attachment_seq) break;
+    if (event.seq <= directFloor) break;
     if (
       event.event_type !== "EVIDENCE_CAPTURED" ||
       event.repo !== child.repo ||
@@ -145,7 +151,7 @@ export function planAbsorbedRequiredEvidence(
   head: string,
   dir: string,
   instance: Instance | undefined,
-  eligible: boolean,
+  { eligible, existing }: { eligible: boolean; existing: boolean },
 ) {
   const verification = instance && resolveVerificationForRepo(instance, child.repo);
   const requiredKinds = new Set(verification?.required_evidence);
@@ -157,16 +163,22 @@ export function planAbsorbedRequiredEvidence(
   const next_steps: string[] = [];
   if (requiredKinds.size) {
     const params = { task_id: parent.task_id, repo: parent.repo, branch: parent.branch, head_sha: head };
-    const ctx = readinessContext(
-      ledger,
-      { ...params, checkoutDir: dir },
-      ledger.getTask(parent.task_id)!,
-      false,
-    );
-    const evidence = collectEvidence(ctx);
-    applyAdvancements(ctx, evidence);
-    const readiness: Gaps = { missing: [], hasExplicitFailure: false };
-    for (const { kind, status } of checkRequiredEvidence(ctx, evidence.latestRequired, readiness)) {
+    let outcomes: Pick<RequiredEvidenceResult, "kind" | "status">[];
+    if (existing) {
+      const ctx = readinessContext(
+        ledger,
+        { ...params, checkoutDir: dir, specLockScope: "attachment" },
+        ledger.getTask(parent.task_id)!,
+        false,
+      );
+      const evidence = collectEvidence(ctx);
+      applyAdvancements(ctx, evidence);
+      const readiness: Gaps = { missing: [], hasExplicitFailure: false };
+      outcomes = checkRequiredEvidence(ctx, evidence.latestRequired, readiness);
+    } else {
+      outcomes = [...requiredKinds].map((kind) => ({ kind, status: "missing" }));
+    }
+    for (const { kind, status } of outcomes) {
       if (status === "pass" || status === "waived" || (status === "missing" && inherited.has(kind))) continue;
       gaps.push(
         (status === "fail" ? "Latest required evidence" : "Missing required evidence") +
