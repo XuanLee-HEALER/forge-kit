@@ -103,6 +103,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
             <summary>交付记录</summary>
             <EvidenceTable evidence={detail.delivery} />
           </details>
+          <AdvancementHistory detail={detail} />
           <ApprovalHistory approvals={detail.approvals} />
         </div>
       </Section>
@@ -205,9 +206,51 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
             ))}
           </details>
         )}
+        <AdvancementHistory detail={detail} />
         <ApprovalHistory approvals={detail.approvals} />
       </div>
     </Section>
+  );
+}
+
+const advancementWitness = {
+  current: "当前检查",
+  close: "关账见证",
+  ship: "交付见证",
+  unchecked: "未校验",
+};
+
+function AdvancementHistory({ detail }: { detail: TaskDetail }) {
+  const records = detail.evidence_advancements ?? [];
+  if (!records.length) return detail.closure ? <p class="muted">档案中无证据递进记录。</p> : null;
+  return (
+    <details open>
+      <summary>证据递进</summary>
+      {records.map((record) => (
+        <details key={record.seq} class="gate-binding">
+          <summary>
+            <strong>
+              #{record.seq} {record.kind ?? "未知类型"}
+            </strong>{" "}
+            <span>
+              {advancementWitness[record.witness]} ·{" "}
+              {record.valid === null
+                ? "有效性未知"
+                : !record.valid
+                  ? "已失效"
+                  : record.accepted
+                    ? "有效，已采信"
+                    : "有效，未采信"}
+            </span>
+          </summary>
+          <p>
+            <code>{record.carried_from_sha ?? "未知来源"}</code> → <code>{record.sha ?? "未知目标"}</code>
+          </p>
+          {record.invalid_reason && <p>{record.invalid_reason}</p>}
+          <DataBlock value={record} />
+        </details>
+      ))}
+    </details>
   );
 }
 

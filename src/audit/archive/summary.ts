@@ -1,3 +1,5 @@
+import { advancementHistory } from "../../ledger/advance/history";
+import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
 import { redactAuditText } from "../../shared/redact";
 import type { RolloutInputs } from "../rollout/rollout-files";
 import type { RolloutPrefixObserver } from "../rollout/rollout-prefixes";
@@ -18,6 +20,30 @@ function activeDuration(intervals: [number, number][]) {
     end = Math.max(end, finish);
   }
   return valid.length ? duration : null;
+}
+
+/** Reconstruct evidence history from frozen witnesses and redact its free text before publishing. */
+function auditedAdvancements({ task, events }: Evidence) {
+  const close = task.status === "CLOSED" && events.findLast(({ event_type }) => event_type === "TASK_CLOSED");
+  const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts).snapshot : null;
+  return advancementHistory(
+    events,
+    snapshot?.attachments.flatMap(({ evidence_advancements }) => evidence_advancements ?? []),
+    "close",
+  ).map(({ repo, branch, reason, invalid_reason, diff_files, policy, ...record }) => ({
+    ...record,
+    repo: repo === null ? null : redactAuditText(repo),
+    branch: branch === null ? null : redactAuditText(branch),
+    ...(reason !== undefined && { reason: redactAuditText(reason) }),
+    ...(invalid_reason !== undefined && { invalid_reason: redactAuditText(invalid_reason) }),
+    ...(diff_files && { diff_files: diff_files.map(redactAuditText) }),
+    ...(policy && {
+      policy: {
+        ...policy,
+        non_advanceable_globs: policy.non_advanceable_globs.map(redactAuditText),
+      },
+    }),
+  }));
 }
 
 /** Build an archive and trace together, optionally continuing a prepared refresh inventory. */
@@ -60,6 +86,7 @@ export function buildAudit(
   if (rollout.sessions.length && usageMissing.length)
     warnings.push("Token coverage is incomplete for " + usageMissing.join(", ") + ".");
   if (modelNames.includes("")) warnings.push("Some token usage has no identifiable model.");
+  const evidence_advancements = auditedAdvancements(evidence);
   const summary = {
     schema_version: 1,
     task_id: redactAuditText(task.task_id),
@@ -88,6 +115,7 @@ export function buildAudit(
       usage: inc.usage,
     })),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
+    ...(evidence_advancements.length && { evidence_advancements }),
     sessions: rollout.sessions.map((item) => ({
       session_id: item.session_id,
       parent_session_id: item.parent_session_id,
@@ -135,6 +163,7 @@ export function summaryMarkdown(summary: Summary) {
     overlapping_tasks,
     shared_session,
     baseline_waivers,
+    evidence_advancements,
     task_id,
     usage,
     by_role,
@@ -192,6 +221,11 @@ export function summaryMarkdown(summary: Summary) {
     ...Object.entries(rework).map(([key, value]) => row([key, value])),
     "",
   ];
+  if (evidence_advancements?.length) {
+    result.push("## Evidence advancement", "", ...header(["Record", "Proof"]));
+    for (const proof of evidence_advancements) result.push(row([proof.seq, JSON.stringify(proof)]));
+    result.push("");
+  }
   if (warnings.length) result.push("## Warnings", "", ...warnings.map((warning) => "- " + cell(warning)), "");
   return result.join("\n");
 }

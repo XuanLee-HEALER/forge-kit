@@ -1,3 +1,4 @@
+import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
 import {
@@ -321,12 +322,18 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
   const { reviewBindings, ...gates } = closedTaskDetail(ledger, row, close, history);
   const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+  const evidence_advancements = advancementHistory(
+    advancementEvents(ledger, taskId),
+    gates.readiness?.attachments.flatMap(({ result }) => result.evidence_advancements ?? []),
+    "close",
+  );
   return redactClosedTask(
     ledger.workbenchRoot,
     {
       task: taskFields(row),
       ...taskFamily(ledger, row),
       ...gates,
+      ...(evidence_advancements.length && { evidence_advancements }),
       reviews: archivedReviews(ledger.workbenchRoot, reviewBindings, reviewEvents),
       verification,
       approvals: [
@@ -338,6 +345,15 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
     },
     "detail",
   );
+}
+
+function advancementEvents(ledger: ReadLedger, taskId: string) {
+  return ledger.db
+    .query<EventRecord, [string]>(
+      `SELECT * FROM events WHERE task_id=? AND event_type IN
+     ('EVIDENCE_ADVANCED','SHIP_ACTION_CONFIRMED','FAST_TRACK_REDEEMED','FAST_TRACK_DEGRADED') ORDER BY seq`,
+    )
+    .all(taskId);
 }
 
 /** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */
@@ -358,6 +374,10 @@ export function task(ledger: ReadLedger, taskId: string) {
   const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
   const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
+  const evidence_advancements = advancementHistory(
+    advancementEvents(ledger, taskId),
+    readiness.attachments.flatMap(({ result }) => result?.evidence_advancements ?? []),
+  );
   const reviews = readiness.attachments.map(({ repo, branch, head_sha, freeze_seq, result }) => ({
     repo,
     branch,
@@ -388,6 +408,7 @@ export function task(ledger: ReadLedger, taskId: string) {
       ),
     })),
     readiness,
+    ...(evidence_advancements.length && { evidence_advancements }),
     spec,
     assumptions: witness?.assumptions ?? null,
     tech_stack: witness?.tech_stack_checks ?? null,

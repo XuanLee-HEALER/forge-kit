@@ -7,15 +7,22 @@ const drift = {
   drifted_files: [identifier],
   drifted_locked_tests: [identifier],
 } satisfies ArchiveIdentifiers;
+const proof = {
+  ...binding,
+  diff_files: [identifier],
+  policy: { non_advanceable_globs: [identifier] },
+} satisfies ArchiveIdentifiers;
+const capturedProofs = { evidence_advancements: [proof] } satisfies ArchiveIdentifiers;
 const receipts = { latest_pass: binding, latest_failure: binding };
 const evidence = { review: receipts, verify: receipts, fat: receipts, overall: receipts };
 const gates = {
   stages: [{ attachments: [binding] }],
-  readiness: { attachments: [binding] },
+  readiness: { attachments: [{ ...binding, result: capturedProofs }] },
   evidence_summary: evidence,
 } satisfies ArchiveIdentifiers;
 const detail = {
   ...gates,
+  ...capturedProofs,
   task_repos: [binding],
   attachment_evidence: [{ ...binding, evidence_summary: evidence }],
   spec: { ...drift, locked_test_files: identifierKeys },
@@ -41,8 +48,12 @@ const disposition = {
 const eventPayloads: Readonly<Record<string, ArchiveIdentifiers>> = {
   TASK_CLOSED: {
     closed_repos: [binding],
-    gate_snapshot: { spec: drift, attachments: [{ ...binding, spec: drift }] },
+    gate_snapshot: { spec: drift, attachments: [{ ...binding, spec: drift, ...capturedProofs }] },
   },
+  EVIDENCE_ADVANCED: proof,
+  SHIP_ACTION_CONFIRMED: capturedProofs,
+  FAST_TRACK_REDEEMED: capturedProofs,
+  FAST_TRACK_DEGRADED: capturedProofs,
   SPEC_CONFIRMED: { spec_dir: identifier, doc_path: identifier },
   SPEC_FROZEN: {
     spec_dir: identifier,

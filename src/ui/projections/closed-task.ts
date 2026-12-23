@@ -109,6 +109,7 @@ export function closedGates(close: CloseEvent | undefined, history?: EvidenceHis
             recordedReviewRoles: entry.recorded_review_roles,
             baseline_waivers: entry.baseline_waivers,
             evidence_waivers: entry.evidence_waivers,
+            ...(entry.evidence_advancements && { evidence_advancements: entry.evidence_advancements }),
             review_waivers: entry.review_waivers,
           },
           reason: null,

@@ -1,3 +1,4 @@
+import type { EvidenceAdvancement } from "../../src/ledger/advance/projection";
 import type { MarkdownNode } from "../../src/ui/markdown/nodes";
 
 export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";
@@ -164,6 +165,12 @@ export interface Milestone {
   summary: string | null;
 }
 
+export type AdvancementObservation = Omit<EvidenceAdvancement, "valid" | "accepted"> & {
+  witness: "current" | "close" | "ship" | "unchecked";
+  valid: boolean | null;
+  accepted: boolean | null;
+};
+
 export interface TaskDetail {
   task: Task;
   parent: TaskIdentity | null;
@@ -173,6 +180,7 @@ export interface TaskDetail {
   attachment_evidence: Array<Pick<Binding, "repo" | "branch"> & { evidence_summary: EvidenceSummary }>;
   task_repos: Array<Omit<Binding, "freeze_seq"> & { base_sha: string | null; worktree: string | null }>;
   readiness: Readiness | null;
+  evidence_advancements?: AdvancementObservation[];
   spec: {
     ssot_confirmed?: boolean;
     ssot_confirmed_seq?: number | null;

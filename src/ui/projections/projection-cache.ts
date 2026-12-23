@@ -19,13 +19,22 @@ const approvalTables = [
 const gateEventTypes = [
   ...evidenceHistoryEventTypes,
   "TASK_CLOSED",
+  "EVIDENCE_ADVANCED",
   "CHILD_ABSORBED",
   "CHILD_DISCARDED",
   "RISK_WAIVER_CREATED",
   "RISK_WAIVER_APPROVED",
   "RISK_WAIVER_REVOKED",
 ];
-const detailEventTypes = [...new Set([...gateEventTypes, ...milestoneTypes])];
+const detailEventTypes = [
+  ...new Set([
+    ...gateEventTypes,
+    ...milestoneTypes,
+    "SHIP_ACTION_CONFIRMED",
+    "FAST_TRACK_REDEEMED",
+    "FAST_TRACK_DEGRADED",
+  ]),
+];
 
 /** Digest the current snapshot's applicable rows without decoding ledger payloads. */
 function ledgerRevision(ledger: ReadLedger, database: string, id: string | undefined): string {
