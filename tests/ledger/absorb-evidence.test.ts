@@ -104,6 +104,7 @@ for (const mode of ["--ff-only", "--no-ff"])
         }
         a.merge(mode);
         const p1 = a.head();
+        expect(a.ancestor(c1, p1)).toBe(true);
         expect(a.tree(p1)).toBe(a.tree(c1));
         if (mode === "--ff-only") expect(p1).toBe(c1);
         else {
@@ -162,9 +163,25 @@ for (const mode of ["--ff-only", "--no-ff"])
         expect(after.spec.freeze_seq).toBe(before.spec.freeze_seq);
         expect(after.spec.evidence_floor_seq).toEqual(before.spec.evidence_floor_seq);
         const absorbed = after.events.at(-1)!;
-        expect(JSON.parse(absorbed.payload_json).results).toMatchObject([
-          { repo: a.name, verification: { inherited: true, policy_sha256: sourcePolicy } },
-        ]);
+        expect(JSON.parse(absorbed.payload_json)).toMatchObject({
+          child_id: child,
+          close_seq: close.seq,
+          close_hash: close.entry_hash,
+          results: [
+            {
+              repo: a.name,
+              child_head: c1,
+              new_head: p1,
+              verification: {
+                inherited: true,
+                policy_sha256: sourcePolicy,
+                source: { seq: source.seq, entry_hash: source.entry_hash },
+              },
+            },
+          ],
+        });
+        expect(f.absorb()).toMatchObject({ reused: true, results: receipt.results });
+        expect(f.status().events).toEqual(after.events);
         expect(after.events.slice(before.events.length).map((event) => event.event_type)).toEqual([
           "CHILD_ABSORBED",
         ]);
