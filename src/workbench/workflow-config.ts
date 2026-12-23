@@ -11,6 +11,7 @@ import {
 import { parseYamlFile } from "./config";
 import { failureParserPolicy } from "../verify/failure-parser/failure-parser-policy";
 import { bindFailureParser } from "../verify/failure-parser/failure-parser-execution";
+import { defaultParserInputMb } from "../verify/failure-parser/failure-parser";
 import { verificationActionBindings } from "./verification-action-bindings";
 
 export function installedInstance(root: string) {
@@ -52,6 +53,7 @@ function calculateVerificationPolicy(
     environment: configuredEnvironment,
     prepare,
     prepare_timeout_ms,
+    max_parser_input_mb,
     stages,
   } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
@@ -103,6 +105,7 @@ function calculateVerificationPolicy(
       prepare_timeout_ms,
       preparation,
       sequence,
+      ...(max_parser_input_mb === defaultParserInputMb ? [] : [{ max_parser_input_mb }]),
     ]),
   );
 }

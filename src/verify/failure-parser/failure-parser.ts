@@ -5,6 +5,12 @@ import { failureParserSource } from "../execution/embedded-scripts";
 import { extractFailureFingerprint, maxFingerprintBytes } from "./verification-fingerprint";
 
 export const failureParserTimeoutMs = 5_000;
+export const defaultParserInputMb = 4;
+
+/** Convert a decoded parser input budget from MiB to its exact byte limit. */
+export function parserInputBytes(mib: number) {
+  return mib * 1_048_576;
+}
 
 export interface FailureParser {
   argv: string[];
@@ -13,12 +19,14 @@ export interface FailureParser {
   resolverPath?: string;
 }
 
+/** Fingerprint complete redacted stage output within the raw input and JSON protocol limits. */
 export function fingerprintVerificationFailure(
   bytes: Buffer,
   checkout: string,
   bindParser: () => FailureParser | undefined,
+  maxInputBytes = parserInputBytes(defaultParserInputMb),
 ) {
-  if (bytes.length > maxFingerprintBytes) return;
+  if (bytes.length > maxInputBytes) return;
   try {
     const parser = bindParser();
     if (!parser) return extractFailureFingerprint(bytes);

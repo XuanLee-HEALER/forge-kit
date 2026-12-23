@@ -3,7 +3,7 @@ import { fstatSync, lstatSync, readSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { withBoundRegularFile } from "../../shared/fs-safe";
 import { fingerprintVerificationFailure, type FailureParser } from "../failure-parser/failure-parser";
-import { failureSubset, maxFingerprintBytes } from "../failure-parser/verification-fingerprint";
+import { failureSubset } from "../failure-parser/verification-fingerprint";
 import type { VerificationStageResult } from "./verification-receipt";
 
 const officialLogName = /^verify-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.log$/;
@@ -11,14 +11,17 @@ const officialLogName = /^verify-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.lo
 /**
  * Recompute a stage’s failure fingerprint from its witnessed log in the task’s verification directory.
  * Bind the bounded read to the inspected file and require unchanged metadata, path and digest.
- * Return undefined when the evidence is missing, invalid, unreadable or disagrees with the stage.
+ * An over-limit receipt stays ineligible after log retention. For other failures, return undefined
+ * when the evidence is missing, invalid, unreadable or disagrees with the stage.
  */
 export function recordedFailureFingerprint(
   root: string,
   task: string,
   stage: VerificationStageResult,
   bindParser: (checkout: string) => FailureParser | undefined,
+  maxInputBytes: number,
 ) {
+  if (stage.failure_parser_input_over_limit === true) return "over_limit";
   const witness = stage.output_boundary;
   const path = stage.log_path;
   if (
@@ -46,7 +49,7 @@ export function recordedFailureFingerprint(
     )
       return;
     const before = lstatSync(file, { bigint: true });
-    if (!before.isFile() || before.size > maxFingerprintBytes) return;
+    if (!before.isFile()) return;
     return withBoundRegularFile(file, before, (fd, opened) => {
       /** Compare observed size and nanosecond change times before trusting the digest check. */
       const sameContents = (after: typeof before) =>
@@ -54,7 +57,13 @@ export function recordedFailureFingerprint(
       /** Require the same regular file identity as well as unchanged content metadata. */
       const unchanged = (after: typeof before) =>
         after.isFile() && before.dev === after.dev && before.ino === after.ino && sameContents(after);
+      const unchangedPath = () =>
+        unchanged(fstatSync(fd, { bigint: true })) &&
+        unchanged(lstatSync(file, { bigint: true })) &&
+        realpathSync(path) === file;
       if (!sameContents(opened)) return;
+      // Size is sufficient to refuse a read. A replayed fingerprint still requires the digest.
+      if (opened.size > maxInputBytes) return unchangedPath() ? "over_limit" : undefined;
       const bytes = Buffer.alloc(Number(before.size));
       let offset = 0;
       while (offset < bytes.length) {
@@ -62,14 +71,13 @@ export function recordedFailureFingerprint(
         if (!read) return;
         offset += read;
       }
-      if (
-        !unchanged(fstatSync(fd, { bigint: true })) ||
-        !unchanged(lstatSync(file, { bigint: true })) ||
-        realpathSync(path) !== file ||
-        sha256Hex(bytes) !== witness.sha256
-      )
-        return;
-      const fingerprint = fingerprintVerificationFailure(bytes, checkout, () => bindParser(checkout));
+      if (!unchangedPath() || sha256Hex(bytes) !== witness.sha256) return;
+      const fingerprint = fingerprintVerificationFailure(
+        bytes,
+        checkout,
+        () => bindParser(checkout),
+        maxInputBytes,
+      );
       if (
         "failure_fingerprint" in stage &&
         (!failureSubset(fingerprint, stage.failure_fingerprint) ||

@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
-import { sha256File } from "../../shared/path";
+import { sha256BoundedFile } from "../../shared/hash";
+import { parserInputBytes } from "../../verify/failure-parser/failure-parser";
 import { redactSecrets } from "../../shared/redact";
 import { validFailureFingerprint } from "../../verify/failure-parser/verification-fingerprint";
 import { recordedFailureFingerprint } from "../../verify/receipts/verification-log-evidence";
@@ -71,9 +72,6 @@ type CreateWaiver = { task: string; repo: string; sha: string; reason: string; s
 export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
   const reason = redactSecrets(params.reason.trim());
   if (!reason) throw new Error("A baseline waiver requires a non-empty --reason");
-  const baselineLogDigest =
-    params.baselineLog === undefined ? undefined : sha256File(resolve(params.baselineLog));
-  if (baselineLogDigest === null) throw new Error("Baseline log must be a readable regular file");
   return withImmediateTx(ledger.db, () => {
     const snap = executionSnapshot(ledger, params);
     if (!snap.freeze_seq || snap.head !== params.sha)
@@ -85,6 +83,15 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         throw new Error("Evidence kind is not configured for " + snap.repo + ": " + params.evidence);
       return appendWaiver(ledger, snap, { evidence_kind: params.evidence }, reason, params.session);
     }
+    const { max_parser_input_mb } = selection;
+    const maxInputBytes = parserInputBytes(max_parser_input_mb);
+    const inputLimit = ` exceeds the parser input limit (${max_parser_input_mb} MiB from max_parser_input_mb)`;
+    const baselineLogDigest =
+      params.baselineLog === undefined
+        ? undefined
+        : sha256BoundedFile(resolve(params.baselineLog), maxInputBytes);
+    if (baselineLogDigest === null) throw new Error("Baseline log must be a readable regular file");
+    if (baselineLogDigest === "over_limit") throw new Error("Baseline log" + inputLimit);
     const stageId = params.stage;
     if (!selection.stages.includes(stageId))
       throw new Error("Stage is not configured for " + snap.repo + ": " + stageId);
@@ -120,7 +127,6 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         stageId +
         ". Stages with a failure_parser require a matching fingerprint from verification and log replay. " +
         "Check the parser configuration and sandbox availability. See forge instance contract failure_parser";
-      if (parser && !validFailureFingerprint(stage.failure_fingerprint)) throw new Error(parserFailure);
 
       const fingerprint = recordedFailureFingerprint(
         ledger.workbenchRoot,
@@ -128,6 +134,7 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         stage,
         (checkout) => {
           if (!parser) return;
+          if (!validFailureFingerprint(stage.failure_fingerprint)) throw new Error(parserFailure);
           const recordedCheckout = lstatSync(checkout, { throwIfNoEntry: false });
           const executionDir = recordedCheckout ? checkout : snap.dir;
           if (executionDir !== snap.dir) {
@@ -146,7 +153,10 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
             policy,
           );
         },
+        maxInputBytes,
       );
+      if (fingerprint === "over_limit")
+        throw new Error("Official failed verification log for stage " + stageId + inputLimit);
       if (parser && !fingerprint) throw new Error(parserFailure);
       return appendWaiver(
         ledger,

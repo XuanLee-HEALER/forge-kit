@@ -19,7 +19,6 @@ import { taskRunDirectory } from "../../ledger/task-runs";
 import { redactSecrets } from "../../shared/redact";
 import { verificationSupervisorSource } from "./embedded-scripts";
 import { fingerprintVerificationFailure, type FailureParser } from "../failure-parser/failure-parser";
-import { maxFingerprintBytes } from "../failure-parser/verification-fingerprint";
 import type { VerificationLaunch } from "./verification-launch";
 import type { VerificationSupervisorLease } from "./verification-lease";
 
@@ -173,7 +172,11 @@ export class VerificationLog {
   finish(
     failed: boolean,
     keepSuccess = false,
-    evidence?: { checkout: string; bindParser: () => FailureParser | undefined },
+    evidence?: {
+      checkout: string;
+      bindParser: () => FailureParser | undefined;
+      maxInputBytes: number;
+    },
   ) {
     const publish = failed || keepSuccess;
     const hash = createSha256();
@@ -184,22 +187,30 @@ export class VerificationLog {
     this.read(0, (chunk) => {
       hash.update(chunk);
       if (publish) tail = Buffer.concat([tail, chunk]).subarray(-2048);
-      if (collect) {
+      if (collect && bytes <= evidence.maxInputBytes) {
         bytes += chunk.length;
-        if (bytes <= maxFingerprintBytes) chunks.push(Buffer.from(chunk));
+        if (bytes > evidence.maxInputBytes) chunks.length = 0;
+        else chunks.push(Buffer.from(chunk));
       }
     });
+    const inputOverLimit = collect && bytes > evidence.maxInputBytes;
     const output = [tail.toString().trim(), this.unsavedNote].filter(Boolean).join("\n");
     const output_sha256 = hash.digest("hex");
     const failure_fingerprint =
-      collect && bytes <= maxFingerprintBytes
-        ? fingerprintVerificationFailure(Buffer.concat(chunks), evidence.checkout, evidence.bindParser)
+      collect && !inputOverLimit
+        ? fingerprintVerificationFailure(
+            Buffer.concat(chunks, bytes),
+            evidence.checkout,
+            evidence.bindParser,
+            evidence.maxInputBytes,
+          )
         : undefined;
     const result = {
       output_sha256,
       ...(collect && {
         output_boundary: { version: 1, sha256: output_sha256, checkout: evidence.checkout },
       }),
+      ...(inputOverLimit && { failure_parser_input_over_limit: true as const }),
       ...(failure_fingerprint && { failure_fingerprint }),
       ...(publish && {
         output_excerpt: output || (failed ? "Verification failed without output" : ""),

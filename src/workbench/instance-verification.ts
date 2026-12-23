@@ -2,8 +2,18 @@ import { statSync } from "../shared/read-observer";
 import { normalize, relative } from "node:path";
 import { localPath, relativePath } from "../shared/local-files";
 import { defaultVerificationTimeout } from "../verify/execution/verification-log";
+import { defaultParserInputMb } from "../verify/failure-parser/failure-parser";
 import { canonicalRepoPath } from "./config";
 import { instanceId, known, record, str, strings, type Effective } from "./instance-config";
+
+const maxParserInputMb = 64;
+
+/** Decode the optional byte budget with a diagnostic specific to its declaration scope. */
+function parserInputMb(value: unknown, path: string) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > maxParserInputMb)
+    throw new Error(`${path}.max_parser_input_mb must be an integer from 1 to ${maxParserInputMb} MiB`);
+  return value;
+}
 
 const reservedEvidence = new Set([
   "commit",
@@ -61,22 +71,26 @@ interface VerificationSelection {
   required_evidence: string[];
   non_advanceable_globs?: string[];
 }
+type ResolvedVerificationSelection = VerificationSelection & { max_parser_input_mb: number };
+
 export interface VerificationSettings extends VerificationSelection {
+  max_parser_input_mb?: number;
   max_concurrent?: number;
   timeout_ms: number;
   failure_log_retention_days: number;
-  repos: Record<string, Partial<VerificationSelection>>;
+  repos: Record<string, Partial<ResolvedVerificationSelection>>;
 }
 
 /** Select each verification field from the repository override before falling back to instance defaults. */
 export function resolveVerificationForRepo(
   config: { verification: Effective<VerificationSettings> },
   repo: string,
-): VerificationSelection {
+): ResolvedVerificationSelection {
   const global = config.verification.value;
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
   const non_advanceable_globs = override?.non_advanceable_globs ?? global.non_advanceable_globs;
   return {
+    max_parser_input_mb: override?.max_parser_input_mb ?? global.max_parser_input_mb ?? defaultParserInputMb,
     prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
     environment: override?.environment ?? global.environment ?? "worktree",
     prepare: override?.prepare ?? global.prepare ?? [],
@@ -154,6 +168,7 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
       "prepare_timeout_ms",
       "failure_log_retention_days",
       "max_concurrent",
+      "max_parser_input_mb",
       "repos",
     ],
     verificationPath,
@@ -227,6 +242,7 @@ export function decodeVerificationSettings(
       settings,
       [
         "prepare_timeout_ms",
+        "max_parser_input_mb",
         "environment",
         "prepare",
         "stages",
@@ -240,6 +256,9 @@ export function decodeVerificationSettings(
         path + " must configure environment, prepare, stages, required_evidence or prepare_timeout_ms",
       );
     overridesByRepo[repo] = {
+      ...(Object.hasOwn(settings, "max_parser_input_mb") && {
+        max_parser_input_mb: parserInputMb(settings.max_parser_input_mb, path),
+      }),
       ...(Object.hasOwn(settings, "prepare_timeout_ms") && {
         prepare_timeout_ms: positiveInteger("prepare_timeout_ms", 0, 2_147_483_647, settings, path),
       }),
@@ -271,6 +290,9 @@ export function decodeVerificationSettings(
     value: {
       ...(v.max_concurrent !== undefined && {
         max_concurrent: positiveInteger("max_concurrent", 1, Number.MAX_SAFE_INTEGER),
+      }),
+      ...(Object.hasOwn(v, "max_parser_input_mb") && {
+        max_parser_input_mb: parserInputMb(v.max_parser_input_mb, verificationPath),
       }),
       timeout_ms,
       prepare_timeout_ms: positiveInteger("prepare_timeout_ms", Math.max(300_000, timeout_ms), 2_147_483_647),

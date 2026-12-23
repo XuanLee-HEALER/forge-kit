@@ -19,6 +19,8 @@ export interface VerificationStageResult {
   output_boundary?: { version: number; sha256: string; checkout?: string };
   log_path?: string;
   failure_fingerprint?: FailureFingerprint;
+  /** Retain the input-limit outcome when the failed log is no longer available for replay. */
+  failure_parser_input_over_limit?: true;
   waiver_id?: string;
   waiver_approval_seq?: number;
   targeted_seq?: number;

@@ -3,9 +3,11 @@ import { sha256Hex } from "../../shared/hash";
 import { redactArguments } from "../../shared/redact";
 import {
   runInstanceStage,
+  resolveVerificationForRepo,
   type VerificationEnvironment,
   type resolveInstance,
 } from "../../workbench/instance";
+import { parserInputBytes } from "../failure-parser/failure-parser";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { StageResult, VerificationRun } from "./verification-run";
 import { executableFor } from "./verification-runner";
@@ -36,6 +38,7 @@ export function executeVerificationStages(
     return;
   }
   if (config) {
+    const maxInputBytes = parserInputBytes(resolveVerificationForRepo(config, snap.repo).max_parser_input_mb);
     for (const id of stages) {
       schedule?.checkpoint();
       run.phase = "stage " + id;
@@ -67,6 +70,7 @@ export function executeVerificationStages(
         termination,
         ...run.finishLog(run.phase, code !== 0, false, {
           checkout: dir,
+          maxInputBytes,
           bindParser: () => execution!.parser(id),
         }),
       };
