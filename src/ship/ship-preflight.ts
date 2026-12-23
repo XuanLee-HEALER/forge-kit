@@ -1,3 +1,5 @@
+import type { EvidenceAdvancement } from "../ledger/advance/projection";
+import { checkReadiness } from "../ledger/readiness/readiness";
 import { sha256Hex } from "../shared/hash";
 import { checkStagePin } from "../verify/execution/stage-observation";
 import { diffScope, prospectiveMergeTree, git } from "./ship-diff";
@@ -129,22 +131,28 @@ export function approvedCheckouts(ledger: Ledger, e: Envelope, plan?: ExactPlan)
     pin: pins.find((p) => p.repo === row.repo && p.branch === row.branch)!,
     dir: resolveTaskCheckout(ledger.workbenchRoot, row).dir,
   }));
+  const evidenceAdvancements: EvidenceAdvancement[] = [];
   // Check every local review gate before observing even the first remote repository.
   for (const { row, pin, dir } of checkouts) {
     const mergeIndex = plan?.actions.findIndex((a) => a.kind === "pr" && a.repo === row.repo) ?? -1;
     const hostedCi =
       plan?.ci.some((a) => a.repo === row.repo) &&
       (mergeIndex < 0 || !plan.actions.slice(0, mergeIndex).some((a) => a.kind !== "pr"));
-    const check = ledger.checkPushReadiness({
-      task_id: e.task_id,
-      repo: row.repo,
-      branch: row.branch,
-      checkoutDir: dir,
-      head_sha: pin.head,
-      requireDeploymentCi:
-        !!plan && policy.require_ci_green_for_prod && e.target_endpoint === "prod" && !hostedCi,
-    });
-    if (!check.ready) throw new Error(check.missing.join(", "));
+    const check = checkReadiness(
+      ledger,
+      {
+        task_id: e.task_id,
+        repo: row.repo,
+        branch: row.branch,
+        checkoutDir: dir,
+        head_sha: pin.head,
+        requireDeploymentCi:
+          !!plan && policy.require_ci_green_for_prod && e.target_endpoint === "prod" && !hostedCi,
+      },
+      false,
+    );
+    if (check.evidence_advancements) evidenceAdvancements.push(...check.evidence_advancements);
+    if (!check.ready) throw new DeliveryNotReady(check.missing.join(", "), evidenceAdvancements);
   }
   for (const { row, pin, dir } of checkouts) {
     if (
@@ -157,7 +165,7 @@ export function approvedCheckouts(ledger: Ledger, e: Envelope, plan?: ExactPlan)
     if (lines > policy.max_lines_changed || files.size > policy.max_files_changed)
       throw new Error("Diff exceeds policy limits");
   }
-  return { checkouts, pins };
+  return { checkouts, pins, evidenceAdvancements };
 }
 
 export function checkRunbookApproval(rb: RunbookRecord, e: Envelope) {
@@ -180,7 +188,7 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
   const plan = candidate ?? exact!.plan;
   const rb = exact?.rb;
   if (candidate) requireChildShipPlan(ledger, e.task_id, candidate);
-  const { checkouts, pins } = approvedCheckouts(ledger, e, plan);
+  const { checkouts, pins, evidenceAdvancements } = approvedCheckouts(ledger, e, plan);
   if (rb) checkRunbookApproval(rb, e);
   if (canonicalJson(pins) !== canonicalJson(plan.pins)) throw new Error("Approved commit or remote changed");
   checkDeliveryDefinition(ledger.workbenchRoot, plan);
@@ -284,10 +292,19 @@ export function preflight(ledger: Ledger, e: Envelope, candidate?: ExactPlan) {
         " to verify the remote receipts.",
     );
   }
-  return { plan, dirs, verifiedMerges };
+  return { plan, dirs, verifiedMerges, evidenceAdvancements };
 }
 
 export class AwaitingOperator extends Error {}
+
+export class DeliveryNotReady extends Error {
+  constructor(
+    message: string,
+    readonly evidenceAdvancements: EvidenceAdvancement[],
+  ) {
+    super(message);
+  }
+}
 
 export function checkAuthorization(ledger: Ledger, id: string) {
   const current = envelope(ledger, id);

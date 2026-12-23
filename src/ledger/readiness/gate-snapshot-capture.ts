@@ -1,3 +1,4 @@
+import { advancementWitness } from "../advance/history";
 import type { TaskRepoRecord, TaskSpecState } from "../types";
 import {
   aggregateGateOutcomes,
@@ -95,6 +96,9 @@ export function inspectedSnapshotAttachment(
       waiver_id,
       status: "waived",
     })),
+    ...(result.evidence_advancements?.length && {
+      evidence_advancements: result.evidence_advancements.map(advancementWitness),
+    }),
     evidence_waivers: result.required_evidence.flatMap(({ kind, waiver_id, status }) =>
       status === "waived" && waiver_id ? [{ kind, waiver_id, status }] : [],
     ),

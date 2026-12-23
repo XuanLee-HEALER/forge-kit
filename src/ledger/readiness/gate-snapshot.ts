@@ -1,4 +1,6 @@
 import { isOid } from "../../git/git";
+import { isAdvancementWitness } from "../advance/history";
+import type { EvidenceAdvancement } from "../advance/projection";
 import type { AppliedReviewWaiver } from "../review/risk-waivers";
 
 export type GateState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";
@@ -30,6 +32,7 @@ export interface GateSnapshotAttachment {
   review_waivers: AppliedReviewWaiver[];
   baseline_waivers: { stage_id: string; waiver_id: string; status: "waived" }[];
   evidence_waivers: { kind: string; waiver_id: string; status: "waived" }[];
+  evidence_advancements?: EvidenceAdvancement[];
 }
 
 type Force = { force_incomplete: boolean; force_reason: string | null };
@@ -133,6 +136,18 @@ function attachment(value: unknown, endpoint: string): value is GateSnapshotAtta
     !reviewWaivers(value.review_waivers) ||
     !waivers(value.baseline_waivers, "stage_id") ||
     !waivers(value.evidence_waivers, "kind")
+  )
+    return false;
+  if (
+    value.evidence_advancements !== undefined &&
+    (!Array.isArray(value.evidence_advancements) ||
+      !value.evidence_advancements.every(
+        (record: unknown) =>
+          isAdvancementWitness(record) &&
+          record.repo === value.repo &&
+          record.branch === value.branch &&
+          (!record.accepted || (record.sha === value.head_sha && record.freeze_seq === value.freeze_seq)),
+      ))
   )
     return false;
   const results = [value.readiness];
