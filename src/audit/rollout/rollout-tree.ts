@@ -37,12 +37,14 @@ export function sessionTree(
   const parents = new Map<string, string>();
   const children = new Map<string, string[]>();
   const diagnostics = new Map<string, string>();
+  const unresolved = new Map<string, Set<string>>();
   for (const [id, files] of groups) {
     const candidates = new Set(files.flatMap(({ parentRefs }) => parentRefs.map(canonical)));
     const parent = candidates.values().next().value;
     if (!parent) continue;
     if (candidates.size > 1 || files.some(({ parentRefs }) => !parentRefs.length)) {
       diagnostics.set(id, "Conflicting rollout parent threads");
+      unresolved.set(id, candidates);
     } else if (!groups.has(parent)) {
       diagnostics.set(id, "Missing parent thread");
     } else {
@@ -83,10 +85,27 @@ export function sessionTree(
     }
   }
   if (roots.size > 1) note("Multiple rollout roots");
+  for (const id of selected)
+    for (const child of children.get(id) ?? []) if (!boundary(child)) selected.add(child);
+
+  // Retain a conflicting capture as an unlinked node only when its known parent
+  // candidates all belong to the proven selection. It cannot bring in descendants.
+  const unlinked: string[] = [];
+  for (const [id, candidates] of unresolved) {
+    if (selected.has(id) || boundary(id)) continue;
+    const refs = [...candidates];
+    if (
+      refs.some((ref) => selected.has(ref)) &&
+      refs.every(
+        (ref) => selected.has(ref) || (!groups.has(ref) && !aliases.has(aliasKey(ref)) && !foreign.has(ref)),
+      )
+    )
+      unlinked.push(id);
+  }
+  for (const id of unlinked) selected.add(id);
   for (const id of selected) {
     const diagnostic = diagnostics.get(id);
     if (diagnostic) note(diagnostic);
-    for (const child of children.get(id) ?? []) if (!boundary(child)) selected.add(child);
   }
   return {
     sessions: [...selected].sort().map((id) => ({ id, files: groups.get(id)! })),
