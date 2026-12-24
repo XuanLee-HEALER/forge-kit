@@ -1,0 +1,28 @@
+{
+  "kind": "verify",
+  "meta": {
+    "duration_ms": 697,
+    "environment": "isolated",
+    "freeze_seq": 3,
+    "mode": "all",
+    "policy_sha256": "0fff528372d44fb1ae0ca419320124ffea7214ebb7dd3dc3c90a176acb72abaa",
+    "reuse_key": "525fcb77400fc480aae6ce7fd98926aa5e10b4f8e6d49ef818f5b78e602dc319",
+    "review_task_id": "child-adjustment",
+    "stages": [
+      {
+        "action": "check",
+        "command": ["forge", "instance", "run", "check"],
+        "exit_code": 0,
+        "kind": "verify",
+        "options_sha256": "a10d8bfd723b8262bfd1429687341c7878e9fe84a9aecdf8a6f0dab92dd04829",
+        "output_sha256": "0b6ec9450d5e7d58ed841df3f2cfadfd9d53d9576bf44384a9593b17b7965832",
+        "stage": "check",
+        "termination": ""
+      }
+    ],
+    "started_at": "2026-12-24T05:14:17.626Z"
+  },
+  "source": "tool",
+  "status": "pass",
+  "summary": "Configured verification stages"
+}
