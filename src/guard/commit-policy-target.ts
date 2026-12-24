@@ -9,7 +9,7 @@ import { runGit } from "../git/git";
 import { relativePathWithin } from "../shared/fs-safe";
 import { canonicalizeOsPath } from "../shared/path";
 import { locateRepo } from "../workbench/locate-repo";
-import type { ShellInvocation } from "../shared/shell-ast";
+import type { ShellInvocation } from "../command-analysis/shell-ast";
 
 export type CommitTarget = { cwd: string; checkout: string; repo: string };
 export type CommitCandidate = NonNullable<ReturnType<typeof commitCandidate>>;

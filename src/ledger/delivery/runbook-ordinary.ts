@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { checkoutOriginHash } from "../../git/git-pin";
 import { isOid } from "../../git/git";
 import { collectPrScope, observeRangeBase, readRangeOrigin } from "../../git/git-range";
-import { parseGitRemoteRepo } from "../../shared/gh-remote";
+import { parseGitRemoteRepo } from "../../command-analysis/gh-remote";
 import { repoOrigin } from "../../git/remote";
 import { currentTaskCheckout } from "../checkout";
 import { inspectPr, PrUnavailable, requiredChecksPending } from "./pr";

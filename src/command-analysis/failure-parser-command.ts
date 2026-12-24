@@ -1,7 +1,7 @@
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { interpreterScript } from "./action-program";
-import { localPath } from "./local-files";
-import { existsSync, realpathSync, resolveProgram } from "./read-observer";
+import { localPath } from "../shared/local-files";
+import { existsSync, realpathSync, resolveProgram } from "../shared/read-observer";
 
 export function failureParserProgram(program: string, cwd: string) {
   const path = program.includes("/") && !isAbsolute(program) ? localPath(cwd, program) : program;

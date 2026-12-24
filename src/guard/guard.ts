@@ -6,7 +6,7 @@ export {
   stripUnquotedShellRedirections,
   unwrapShellPrefix,
   type ShellToken,
-} from "../shared/shell";
+} from "../command-analysis/shell";
 export { checkLedgerTamper } from "./tamper";
 export {
   extractGhPrSubcommand,
@@ -14,7 +14,7 @@ export {
   parseGhRepoSpec,
   parseGitRemoteRepo,
   type ParsedGhPrCreateArgs,
-} from "../shared/gh-remote";
+} from "../command-analysis/gh-remote";
 export { qualifyGhRepoSpec, resolveGhDefaultHost } from "../workbench/gh-host";
 export { checkProdDb, isHttpWriteCommand } from "./sql-http";
 export type { ApprovedRunbookEntry } from "./runbook-state";

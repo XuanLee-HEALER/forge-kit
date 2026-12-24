@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { pinnedTreeFiles } from "../git/pinned-tree";
-import { interpreterScript } from "../shared/action-program";
+import { interpreterScript } from "../command-analysis/action-program";
 import { isPathWithin } from "../shared/fs-safe";
 import { sha256Hex } from "../shared/hash";
 import { localPath, readRequired, relativePath } from "../shared/local-files";

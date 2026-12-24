@@ -1,4 +1,4 @@
-import { parseGitRemoteRepo } from "../shared/gh-remote";
+import { parseGitRemoteRepo } from "../command-analysis/gh-remote";
 import { runGit } from "./git";
 
 /** Read the checkout's origin and return its hosted identity, or null for an unrecognized address. */

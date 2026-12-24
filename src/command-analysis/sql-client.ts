@@ -1,6 +1,6 @@
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { RedirOperator as Redir } from "sh-syntax/sync";
-import { normalizeDbHosts } from "./db-host";
+import { normalizeDbHosts } from "../shared/db-host";
 import { staticStdin, type ShellInvocation } from "./shell-ast";
 import { classifySql, type SqlDialect } from "./sql";
 

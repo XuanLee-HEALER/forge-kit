@@ -24,6 +24,20 @@ export function realpathWithin(root: string, path: string, { includeRoot = true 
   return offset !== null && (offset !== "" || includeRoot) ? target : null;
 }
 
+type FileIdentity = { dev: number | bigint; ino: number | bigint };
+
+/** Read the original device and inode values without losing precision. */
+export function physicalFileIdentity(stat: FileIdentity) {
+  return [stat.dev, stat.ino] as const;
+}
+
+/** Compare physical identities using the original numeric representations. */
+export function samePhysicalFile(a: FileIdentity, b: FileIdentity): boolean {
+  const [device, inode] = physicalFileIdentity(a);
+  const [otherDevice, otherInode] = physicalFileIdentity(b);
+  return device === otherDevice && inode === otherInode;
+}
+
 type FileStats<I> = I extends bigint ? safeFs.BigIntStats : safeFs.Stats;
 
 /**
@@ -42,8 +56,7 @@ export function withBoundRegularFile<T, I extends number | bigint>(
   try {
     const opened =
       typeof expected.dev === "bigint" ? safeFs.fstatSync(fd, { bigint: true }) : safeFs.fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino)
-      throw new Error(mismatchMessage);
+    if (!opened.isFile() || !samePhysicalFile(opened, expected)) throw new Error(mismatchMessage);
     return read(fd, opened as FileStats<I>);
   } finally {
     safeFs.closeSync(fd);

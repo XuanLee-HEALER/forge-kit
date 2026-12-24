@@ -45,7 +45,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalizeOsPath, sha256File } from "../../shared/path";
-import { tokenizeSimpleShellCommand } from "../../shared/shell";
+import { tokenizeSimpleShellCommand } from "../../command-analysis/shell";
 
 export function normalizeKubectlTokens(tokens: string[]): string[] | null {
   if (tokens.length < 2) return null;

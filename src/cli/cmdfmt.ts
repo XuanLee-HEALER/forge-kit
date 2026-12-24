@@ -1,7 +1,7 @@
 import { findWorkbenchRoot, loadDbEnvironments, loadWorkbenchConfig } from "../workbench/config";
 import { redactSecrets } from "../shared/redact";
-import { inspectShell } from "../shared/shell-ast";
-import { sqlClientInput } from "../shared/sql-client";
+import { inspectShell } from "../command-analysis/shell-ast";
+import { sqlClientInput } from "../command-analysis/sql-client";
 
 export function summarizeCommand(
   cmd: string,

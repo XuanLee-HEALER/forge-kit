@@ -1,7 +1,7 @@
 import { lstatSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
-import type { ShellInvocation } from "../shared/shell-ast";
+import type { ShellInvocation } from "../command-analysis/shell-ast";
 import { readInstanceConfig } from "../workbench/instance-config";
 import { resolveCommitPolicy, type CommitPolicy } from "../workbench/instance-commit-policy";
 import { parseCommitOptions, type CommitSource } from "./commit-policy-options";

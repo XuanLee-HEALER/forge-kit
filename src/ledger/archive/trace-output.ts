@@ -1,8 +1,8 @@
 import { extractGitSubcommand } from "../../git/git-cmd";
 import { redactAuditOutputLabels, redactAuditText } from "../../shared/redact";
-import { splitLeadingEnv } from "../../shared/shell-command";
-import { evidenceShellCalls } from "../../shared/shell-segments";
-import { tokenizeSimpleShellCommand } from "../../shared/shell-words";
+import { splitLeadingEnv } from "../../command-analysis/shell-command";
+import { evidenceShellCalls } from "../../command-analysis/shell-segments";
+import { tokenizeSimpleShellCommand } from "../../command-analysis/shell-words";
 import { redactAuditRuntimeCommand } from "./runtime-query";
 import { object, string } from "../../rollout/rollout-record";
 

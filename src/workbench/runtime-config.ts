@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, resolveProgram } from "../shared/read-observer";
 import { basename, join, resolve } from "node:path";
-import { interpreterScript } from "../shared/action-program";
+import { interpreterScript } from "../command-analysis/action-program";
 
 export const RUNTIME_PRIMITIVES = ["status", "changes", "logs", "query", "metrics"] as const;
 export type RuntimePrimitive = (typeof RUNTIME_PRIMITIVES)[number];

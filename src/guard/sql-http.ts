@@ -2,11 +2,16 @@ import { normalizeDbHosts } from "../shared/db-host";
 import { RedirOperator as Redir } from "sh-syntax/sync";
 import { migrationCredentialUri, migrationMatches, migrationUriOptionsAreSafe } from "./db-migration";
 import { resolveGitDirFlags } from "../git/git-cmd";
-import { inspectShell, originalShellCall, staticStdin, type ShellInvocation } from "../shared/shell-ast";
+import {
+  inspectShell,
+  originalShellCall,
+  staticStdin,
+  type ShellInvocation,
+} from "../command-analysis/shell-ast";
 import { redactSecrets } from "../shared/redact";
-import { callWords } from "../shared/shell-words";
-import { classifySql } from "../shared/sql";
-import { sqlClientInput, sqlDiagnosticHost } from "../shared/sql-client";
+import { callWords } from "../command-analysis/shell-words";
+import { classifySql } from "../command-analysis/sql";
+import { sqlClientInput, sqlDiagnosticHost } from "../command-analysis/sql-client";
 import { checkApprovedSqlRunbook, type ApprovedRunbookEntry } from "./runbook-state";
 
 const httpClients = new Set(["curl", "wget", "http", "https"]);

@@ -1,6 +1,6 @@
 import { RedirOperator as Redir, type Redirect } from "sh-syntax/sync";
 import { redactArguments, redactAuditText } from "../../shared/redact";
-import { shellSource } from "../../shared/shell-words";
+import { shellSource } from "../../command-analysis/shell-words";
 
 const runtimeQuery =
   /(?:^|[^\w.-])(?:forge|src\/bin\/cli\.ts|dist\/cli\.js|\.workbench\/bin\/cli\.js)(?:["']?\s+(?:--\s+)?["']?|["']\s*,\s*["'])rt(?:["']?\s+["']?|["']\s*,\s*["'])query\b/;

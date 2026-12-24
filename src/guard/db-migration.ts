@@ -1,6 +1,6 @@
 import { RedirOperator as Redir, type CmdSubst, type Stmt, type Word } from "sh-syntax/sync";
-import { originalShellCall, type ShellInvocation } from "../shared/shell-ast";
-import { shellWord, type ShellSource, type ShellWord } from "../shared/shell-words";
+import { originalShellCall, type ShellInvocation } from "../command-analysis/shell-ast";
+import { shellWord, type ShellSource, type ShellWord } from "../command-analysis/shell-words";
 import { normalizeDbHosts } from "../shared/db-host";
 import { canonicalizeOsPath, sha256File } from "../shared/path";
 

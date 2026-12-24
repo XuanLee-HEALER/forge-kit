@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, readFileSync, type BigIntStats } from "node:fs";
-import { replaceWithTemporaryFile } from "../../shared/fs-safe";
+import { replaceWithTemporaryFile, samePhysicalFile } from "../../shared/fs-safe";
 import { withBoundDirectory } from "../../shared/fs-safe-directory";
 
 const name = "relay.md";
@@ -12,14 +12,10 @@ function checkRegular(fd: number): BigIntStats {
   return stat;
 }
 
-function sameFile(actual: BigIntStats, expected: BigIntStats): boolean {
-  return actual.dev === expected.dev && actual.ino === expected.ino;
-}
-
 function sameVersion(actual: BigIntStats | undefined, expected: BigIntStats | undefined): boolean {
   if (!actual || !expected) return actual === expected;
   return (
-    sameFile(actual, expected) &&
+    samePhysicalFile(actual, expected) &&
     actual.size === expected.size &&
     actual.mtimeNs === expected.mtimeNs &&
     actual.ctimeNs === expected.ctimeNs
@@ -56,7 +52,7 @@ function replaceCard(dir: Directory, bytes: Uint8Array, expected: BigIntStats | 
     },
     publish: () => {
       const candidate = inspect(dir, temporary, (_, stat) => stat);
-      if (!candidate || !sameFile(candidate, written))
+      if (!candidate || !samePhysicalFile(candidate, written))
         throw new Error("Temporary relay file changed before publication");
       if (
         !sameVersion(
@@ -87,7 +83,7 @@ export function publishRelayCard(root: string, taskId: string, markdown: string)
         path,
         (dir) => {
           const current = inspect(dir, name, (fd, stat) =>
-            sameFile(stat, published) && readFileSync(fd).equals(bytes)
+            samePhysicalFile(stat, published) && readFileSync(fd).equals(bytes)
               ? { stat, snapshot: fstatSync(fd) }
               : undefined,
           );

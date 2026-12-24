@@ -1,4 +1,5 @@
-import { isOid, runGit, runProcess, withGitReadScope } from "../../git/git";
+import { readCommitRevision, resolvedCommitOid } from "../../git/commit-revision";
+import { isOid, runProcess, withGitReadScope } from "../../git/git";
 import { getCanonicalGitCommonDir } from "../../git/git-cmd";
 import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
@@ -38,9 +39,8 @@ interface Receipt {
 function commit(dir: string, ref: string) {
   if (!ref.startsWith("refs/heads/") && !/^[0-9a-f]{7,64}$/i.test(ref))
     throw new Error("Invalid commit: " + ref);
-  const result = runGit(dir, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
-  const sha = result.stdout.trim();
-  if (result.code || !isOid(sha)) throw new Error("Cannot verify commit " + ref);
+  const sha = resolvedCommitOid(readCommitRevision(dir, ref));
+  if (!sha) throw new Error("Cannot verify commit " + ref);
   return sha;
 }
 

@@ -8,7 +8,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { withBoundRegularFile } from "../../shared/fs-safe";
+import { physicalFileIdentity, withBoundRegularFile } from "../../shared/fs-safe";
 import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ReadKind, withReadObserver } from "../../shared/read-observer";
 import { missingPath } from "./ledger-reader";
@@ -24,7 +24,7 @@ const maximumInputs = 24000;
 const maximumContent = 8 * 1024 * 1024;
 
 function identity(stat: BigIntStats) {
-  return [stat.dev, stat.ino, stat.mode].join(":");
+  return [...physicalFileIdentity(stat), stat.mode].join(":");
 }
 
 function revision(stat: BigIntStats) {

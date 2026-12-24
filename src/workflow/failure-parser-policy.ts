@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { runGit } from "../git/git";
-import { failureParserCommandIssue, failureParserScript } from "../shared/failure-parser-command";
+import { failureParserCommandIssue, failureParserScript } from "../command-analysis/failure-parser-command";
 import { relativePath } from "../shared/local-files";
 import { realpathSync, statSync } from "../shared/read-observer";
 import type { resolveInstance } from "../workbench/instance";

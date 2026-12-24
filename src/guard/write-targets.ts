@@ -2,9 +2,9 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readlinkSync, realpathSync, statSync } from "node:fs";
 import { RedirOperator as Redir } from "sh-syntax/sync";
 import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
-import { copyDestination, tarCreateDestination } from "../shared/shell-command";
-import { isFileOutput } from "../shared/shell-segments";
-import { inspectShell, type ShellInvocation } from "../shared/shell-ast";
+import { copyDestination, tarCreateDestination } from "../command-analysis/shell-command";
+import { isFileOutput } from "../command-analysis/shell-segments";
+import { inspectShell, type ShellInvocation } from "../command-analysis/shell-ast";
 import {
   extractShellCommand,
   extractToolWorkdir,
@@ -12,7 +12,7 @@ import {
   type CodexHookInput,
 } from "../hook-protocol/hook-io";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../shared/path";
-import { sqlClientInput } from "../shared/sql-client";
+import { sqlClientInput } from "../command-analysis/sql-client";
 
 /** Only fixed, non-input diagnostic text may cross the hook boundary. */
 export class TargetResolutionError extends Error {

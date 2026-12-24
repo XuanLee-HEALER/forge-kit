@@ -1,3 +1,4 @@
+import { readCommitRevision } from "../../git/commit-revision";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid, checkoutEnvironment, runGit, runProcess } from "../../git/git";
 import { usesV05 } from "../types";
@@ -19,7 +20,7 @@ export function attached(ledger: Ledger, task: string, repo: string, branch?: st
 }
 
 function commit(dir: string, ref: string) {
-  const r = runGit(dir, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
+  const r = readCommitRevision(dir, ref);
   if (r.code) throw new Error("Cannot resolve commit " + ref);
   return r.stdout.trim();
 }

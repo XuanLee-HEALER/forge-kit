@@ -11,7 +11,7 @@ import {
   failureParserCommandIssue,
   failureParserProgram,
   failureParserScript,
-} from "../shared/failure-parser-command";
+} from "../command-analysis/failure-parser-command";
 import { localPath, relativePath } from "../shared/local-files";
 import { known, readInstanceConfig, record, str, strings, type Effective } from "./instance-config";
 import { isProjectVerification, projectDirectory, repositoryGlob } from "./instance-verification";

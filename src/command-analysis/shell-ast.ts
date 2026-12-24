@@ -22,7 +22,7 @@ import {
   type ShellSource,
   type ShellWord,
 } from "./shell-words";
-import { canonicalizeOsPath } from "./path";
+import { canonicalizeOsPath } from "../shared/path";
 import { isAbsolute, resolve } from "node:path";
 
 type Directory = string | null;

@@ -8,7 +8,7 @@ import { inspectPr, originPrNumber } from "../ledger/delivery/pr";
 import { Ledger } from "../ledger/store";
 import { appendEventInTx, withImmediateTx } from "../ledger/transactions";
 import { ledgerDbPath, type TaskRecord, type TaskRepoRecord } from "../ledger/types";
-import { parseGitRemoteRepo } from "../shared/gh-remote";
+import { parseGitRemoteRepo } from "../command-analysis/gh-remote";
 import { canonicalRepoPath, loadWorkbenchConfig } from "../workbench/config";
 import { defaultGitRef, keptGitBranches, queryOpenPrs, readGitRefs, readGitWorktrees } from "./wb-git-probe";
 

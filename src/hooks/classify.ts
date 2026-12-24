@@ -33,11 +33,16 @@ import {
   parseGhPrCreateArgs,
   parseGhRepoSpec,
   parseGitRemoteRepo,
-} from "../shared/gh-remote";
+} from "../command-analysis/gh-remote";
 import { qualifyGhRepoSpec } from "../workbench/gh-host";
 import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
-import type { ShellWord } from "../shared/shell-words";
-import { evidenceShellCalls, resolveCdTarget, splitLeadingEnv, unwrapShellPrefix } from "../shared/shell";
+import type { ShellWord } from "../command-analysis/shell-words";
+import {
+  evidenceShellCalls,
+  resolveCdTarget,
+  splitLeadingEnv,
+  unwrapShellPrefix,
+} from "../command-analysis/shell";
 
 function diffPathGlobs(
   words: ShellWord[],

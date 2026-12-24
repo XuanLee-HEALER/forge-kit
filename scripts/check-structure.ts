@@ -17,20 +17,7 @@ const boundaryRules: readonly BoundaryRule[] = [
     id: 1,
     sources: ["shared/"],
     anyOtherModule: true,
-    targets: [
-      "ledger/",
-      "ui/",
-      "audit/",
-      "verify/",
-      "guard/",
-      "hooks/",
-      "ship/",
-      "apply/",
-      "rt/",
-      "cli/",
-      "workbench/",
-      "git/",
-    ],
+    targets: [],
   },
   {
     id: 2,
@@ -77,6 +64,7 @@ const boundaryRules: readonly BoundaryRule[] = [
       "assets/",
       "rollout/",
       "hook-protocol/",
+      "command-analysis/",
       "workbench/",
     ],
     targets: ["ui/"],
@@ -133,9 +121,10 @@ function findDeprecatedReferences(root: string): string[] {
       .sort();
     if (!files.length) continue;
     const snapshots = new Map<string, ts.IScriptSnapshot>();
+    const options = compilerOptionsAt(join(root, config));
     const service = ts.createLanguageService({
       ...ts.sys,
-      getCompilationSettings: () => compilerOptionsAt(join(root, config)),
+      getCompilationSettings: () => options,
       getScriptFileNames: () => files,
       getScriptVersion: () => "0",
       getCurrentDirectory: () => root,

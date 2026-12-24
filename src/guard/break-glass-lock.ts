@@ -4,7 +4,7 @@ import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { breakGlassLockMessage, type BreakGlassRecord } from "../ledger/break-glass";
 import { isPathWithin } from "../shared/fs-safe";
 import { canonicalizeMaybePath } from "../shared/path";
-import type { ShellInvocation } from "../shared/shell-ast";
+import type { ShellInvocation } from "../command-analysis/shell-ast";
 import type { WorkbenchConfig } from "../workbench/config";
 import { readGitWorktrees } from "../workbench-ops/wb-git-probe";
 import { forgeCallArgs } from "./forge-call";

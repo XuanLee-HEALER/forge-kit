@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { interpreterScript } from "../shared/action-program";
+import { interpreterScript } from "../command-analysis/action-program";
 import { canonicalizeMaybePath } from "../shared/path";
-import type { ShellInvocation } from "../shared/shell-ast";
+import type { ShellInvocation } from "../command-analysis/shell-ast";
 
 /** Identify installed and project Forge entry points invoked directly or through a literal interpreter. */
 export function forgeCallArgs(root: string, call: ShellInvocation): string[] | null {

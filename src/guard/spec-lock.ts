@@ -11,7 +11,7 @@ import {
   postFreezeTests,
 } from "../ledger/spec/locked-test-membership";
 import { Ledger } from "../ledger/store";
-import { inspectShell } from "../shared/shell-ast";
+import { inspectShell } from "../command-analysis/shell-ast";
 import { existsSync, lstatSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { canonicalizeMaybePath, matchesGlob } from "../shared/path";

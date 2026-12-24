@@ -1,6 +1,6 @@
 import { opendirSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
-import { isPathWithin } from "../../shared/fs-safe";
+import { isPathWithin, samePhysicalFile } from "../../shared/fs-safe";
 import { sha256Hex } from "../../shared/hash";
 import { sessionMeta, type SessionFile } from "../../rollout/rollout-files";
 import { object, timestamp } from "../../rollout/rollout-record";
@@ -40,10 +40,9 @@ function forgetCapture(path: string) {
 
 function sameFile(a: BoundSessionFile, b: BoundSessionFile) {
   return (
-    a.dev === b.dev &&
-    a.ino === b.ino &&
+    samePhysicalFile(a, b) &&
     a.chain.length === b.chain.length &&
-    a.chain.every((dir, index) => dir.dev === b.chain[index].dev && dir.ino === b.chain[index].ino)
+    a.chain.every((dir, index) => samePhysicalFile(dir, b.chain[index]))
   );
 }
 

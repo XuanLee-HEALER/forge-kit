@@ -1,7 +1,8 @@
+import { commitRevisionArguments, resolvedCommitOid } from "../../git/commit-revision";
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { checkoutDefaultBranch } from "../../git/default-branch";
-import { isOid, offlineGitInvocation, runProcess } from "../../git/git";
+import { offlineGitInvocation, runProcess } from "../../git/git";
 import { getCanonicalGitCommonDir } from "../../git/git-cmd";
 import { requireActiveParent } from "./children";
 import type { LedgerReader, TaskRecord, TaskRepoRecord } from "../types";
@@ -14,9 +15,8 @@ function readGit(dir: string, args: string[]) {
 }
 
 function commit(dir: string, ref: string): string | null {
-  const result = readGit(dir, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
-  const sha = result.stdout.trim();
-  return result.code || result.termination || !isOid(sha) ? null : sha;
+  const result = readGit(dir, commitRevisionArguments(ref));
+  return result.termination ? null : resolvedCommitOid(result);
 }
 
 function contains(dir: string, from: string, to: string) {

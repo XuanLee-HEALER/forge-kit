@@ -1,3 +1,4 @@
+import { readCommitRevision, resolvedCommitOid } from "../../git/commit-revision";
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { isSessionUuid } from "../../rollout/rollout-files";
 import { reviewSessionTime } from "../../rollout/review-session-time";
@@ -11,7 +12,7 @@ import {
   reviewRoleModel,
   reviewRoles,
 } from "../../workbench/config";
-import { isOid, runGit } from "../../git/git";
+import { runGit } from "../../git/git";
 import { resolveTaskCheckout } from "../checkout";
 import { recordEvidence } from "../evidence";
 import { convergenceBlocked } from "./convergence";
@@ -50,16 +51,9 @@ type ReviewRecord = EventRecord & {
 };
 
 function commit(dir: string, revision: string) {
-  const result = runGit(dir, [
-    "--no-replace-objects",
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    revision + "^{commit}",
-  ]);
-  if (result.code || !isOid(result.stdout.trim()))
-    throw new Error("Cannot resolve review commit: " + revision);
-  return result.stdout.trim();
+  const oid = resolvedCommitOid(readCommitRevision(dir, revision, true));
+  if (!oid) throw new Error("Cannot resolve review commit: " + revision);
+  return oid;
 }
 
 function pinnedCommit(dir: string, sha: string) {

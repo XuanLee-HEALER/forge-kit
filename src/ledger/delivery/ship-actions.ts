@@ -7,7 +7,7 @@ import { loadDbEnvironments, loadWorkbenchConfig } from "../../workbench/config"
 import { localPath, resolveInstance } from "../../workbench/instance";
 import { diagnoseActionProgram } from "../../workbench/instance-actions";
 import { isOid, runGit } from "../../git/git";
-import { interpreterScript } from "../../shared/action-program";
+import { interpreterScript } from "../../command-analysis/action-program";
 import { sha256File } from "../../shared/path";
 import { checkoutOriginHash } from "../../git/git-pin";
 import { resolveTaskCheckout } from "../checkout";

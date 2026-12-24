@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { tokenizeSimpleShellCommand } from "../../shared/shell-words";
+import { tokenizeSimpleShellCommand } from "../../command-analysis/shell-words";
 import type { Stage } from "../cost/usage";
 import { redactAuditText, sensitiveKey } from "../../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";

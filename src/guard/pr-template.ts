@@ -7,11 +7,11 @@ import {
   type GhPrParseIssue,
   parseGhPrArgs,
   parseGhRepoSpec,
-} from "../shared/gh-remote";
+} from "../command-analysis/gh-remote";
 import { qualifyGhRepoSpec } from "../workbench/gh-host";
 import { repoOrigin } from "../git/remote";
 import { resolveGitDirFlags } from "../git/git-cmd";
-import type { ShellInvocation } from "../shared/shell-ast";
+import type { ShellInvocation } from "../command-analysis/shell-ast";
 import { readInstanceConfig } from "../workbench/instance-config";
 import { resolvePrTemplate } from "../workbench/instance-pr-template";
 import { writeTargets } from "./write-targets";

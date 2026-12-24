@@ -18,8 +18,8 @@ import {
   resolveLocalCommit,
   unambiguousLocalTag,
 } from "../git/git-cmd";
-import { inspectShell, originalShellCall, type ShellInvocation } from "../shared/shell-ast";
-import { shellWord } from "../shared/shell-words";
+import { inspectShell, originalShellCall, type ShellInvocation } from "../command-analysis/shell-ast";
+import { shellWord } from "../command-analysis/shell-words";
 import { GUARD_REPLY_MARGIN_MS, guardDeadline } from "./budget";
 import { defaultBranchDenial, displayBranch } from "./default-branch";
 import {

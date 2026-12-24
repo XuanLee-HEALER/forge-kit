@@ -1,6 +1,6 @@
 import { isOid, runGit } from "./git";
 import { checkoutOriginUrls, originUrlsHash } from "./git-pin";
-import { parseGitRemoteRepo } from "../shared/gh-remote";
+import { parseGitRemoteRepo } from "../command-analysis/gh-remote";
 import type { PrScope } from "./pr-scope";
 import { drift, unavailable, withObjectReader, readTagObject } from "./range-objects";
 import { assignOriginals, inclusionGroups, expectedTree } from "./range-replay";

@@ -1,4 +1,4 @@
-import type { ShellWord } from "../shared/shell-words";
+import type { ShellWord } from "../command-analysis/shell-words";
 
 type SourceKind = "message" | "file";
 export type CommitSource = { kind: SourceKind; word?: ShellWord; value?: string };

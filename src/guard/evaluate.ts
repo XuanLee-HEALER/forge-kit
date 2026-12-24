@@ -8,7 +8,7 @@ import {
   usesDefaultSensitiveInfraPolicy,
 } from "../workbench/config";
 import { checkGitPhysicalFuse, checkGitPushTargets } from "./git-gh";
-import { inspectShell, sqlClients, type ShellInvocation } from "../shared/shell-ast";
+import { inspectShell, sqlClients, type ShellInvocation } from "../command-analysis/shell-ast";
 import { loadApprovedRunbooksForSession } from "./runbook-state";
 import { checkSpecAndTestLocks } from "./spec-lock";
 import { checkProdDb, isHttpWriteCommand } from "./sql-http";
