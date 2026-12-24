@@ -6,7 +6,7 @@
 
 用 `forge instance list --json` 查实例验证环境、交付终点、阶段和技能来源。用技能前先读 `forge instance show skill <id> --json`；描述、正文和相对资源均有效。实例扩展说明与技能仅作指引。Forge 记录节点批准与目标侧回执。Codex 与平台控制节点内的命令权限，实例沿用自身 Guard 配置。
 
-Git 用 `git -C <仓>` 或在指定工作树内执行。沿用指定分支，保留已有改动。共享工作树禁止 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。提交前查 status、逐文件暂存、带 pathspec 提交。清理前核实已合分支和工作树归属。
+用 `git -C <仓>` 或在指定工作树内执行，沿用指定分支并保留已有改动。共享工作树禁 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。查 status 后逐文件暂存，带 pathspec 提交。清理前核实已合分支和工作树归属。
 
 Slice Commit：单主题，可编译、自测通过即提交。返工按问题域分组。
 
@@ -23,7 +23,7 @@ Slice Commit：单主题，可编译、自测通过即提交。返工按问题�
 
 一项正式需求或缺陷绑定一个任务账本和工作 thread；用 `forge ledger status` 核对既有任务，跨仓使用 attach。临时查数、日志与沟通直接处理。冻结规格存入 `.workbench/specs/<task-id>/`，附件、临时脚本、日志、补丁和夹具存入 `.workbench/runs/<task-id>/`。实例配置的调整作为单独明确的实例更新，测试使用独立实例夹具。
 
-需求用 grill 对齐可观察的承诺，feature 负责实施到交付。完整模式默认产出 SSOT、互相隔离派生的技术与测试规格、独立评审，操作者确认 SSOT 并授权开工后，派生规格独立评审通过且承诺与风险边界一致即可自动冻结。轻量模式须同时满足改动局部单纯、未触及核心不变量或关键契约、主干已有测试覆盖。轻量规格写出修改范围、已有覆盖及补充用例，经操作者确认后冻结。两档下游均执行独立实现和测试、评审、完整验证及交付。
+需求用 grill 对齐可观察承诺，feature 负责实施到交付。默认完整模式。操作者确认 SSOT 并授权开工后，技术与测试规格各自独立派生，经独立评审通过且与 SSOT 承诺和风险一致即自动冻结。轻量模式须同时满足改动局部单纯、未触及核心不变量或关键契约、主干已有测试覆盖。轻量规格列明修改范围、已有覆盖及补充用例，操作者确认后冻结。两档均执行独立实现和测试、评审、完整验证及交付。
 
 完整模式写完 `ssot.md` 并清零 `OPEN:` 后暂停，展示承诺摘要与文件路径，请操作者在主会话聊天框单独发送一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动完整流程或填写 `CONFIRMED:` 均不代表确认。新任务在账本记录 `SPEC_CONFIRMED` 前禁止派发技术规格和测试规格作者。首次冻结前改动 SSOT 须重新展示并确认。
 
@@ -55,8 +55,8 @@ Thin Orchestrator：约 40 行以上的日志、diff、检索与排查须委派�
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
-ready 摘要现场。scanner 只读查证、整理日志，analyst 分析因果和影响，独立 implementer 分做实现与测试，executor 执行多步事务、机械修复和完整验证。主控管轻量命令、主会话审批及绑定执行。
+ready 摘要。scanner 只读查证、整理日志，analyst 分析因果与影响，独立 implementer 分做实现、测试。executor 执行多步事务、机械修复和完整验证（全套测试、构建、隔离检出），一次返回正式回执和关键结果。主控负责轻量命令、主会话审批及绑定执行，勿短轮询。
 
-主控按长任务量级给 `wait_agent` 单次充足上限（如 600–1200 秒），原生消息提前唤醒，避免短轮询。Silent-Until-Terminal/Blocked：仅完成、卡点需裁决或异常止损时向 /root 结构化报结果、证据位置及所需决策，禁例行心跳。
+长任务按量级用 `wait_agent` 单次长等（如 600–1200 秒），原生消息提前唤醒。候选作废即停旧轮，禁用旧证据。Silent-Until-Terminal/Blocked：仅完成、阻塞需裁决或异常止损时向 /root 结构化报结果、证据位置和所需决策，禁例行心跳。
 
 reviewer 审查规格与用例。提交评审用 review Skill 的角色。任务书列输入、权限、输出和完成条件，模型档位见 `.workbench/models.toml`。
