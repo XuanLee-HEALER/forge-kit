@@ -2,250 +2,42 @@ import {
   BinCmdOperator as Bin,
   ProcOperator as Proc,
   CaseOperator as Case,
-  ParExpOperator as Param,
-  RedirOperator as Redir,
   type Assign,
   type BaseNode,
   type CallExpr,
   type Command,
-  type ParamExp,
-  type Redirect,
   type Stmt,
 } from "sh-syntax/sync";
-import { parseEnvSplitString, resolveCdTarget, unwrapShellPrefix } from "./shell-command";
-import {
-  callWords,
-  shellAssignment,
-  shellSource,
-  shellWord,
-  statementSource,
-  type ShellSource,
-  type ShellWord,
-} from "./shell-words";
+import { resolveCdTarget, unwrapShellPrefix } from "./shell-command";
+import { shellAssignment, shellSource, statementSource, type ShellSource } from "./shell-words";
 import { canonicalizeOsPath } from "../shared/path";
 import { isAbsolute, resolve } from "node:path";
 
-type Directory = string | null;
-export type ShellRedirection = {
-  op: number;
-  fd: string;
-  explicitFd: boolean;
-  target?: ShellWord;
-  heredoc?: ShellWord;
-};
-
-type Input = {
-  redirect?: ShellRedirection;
-  pipeline?: true;
-  producer?: ShellInvocation;
-  unknown?: true;
-  indirect?: true;
-};
-
-export type ShellInvocation = {
-  raw: string;
-  words: ShellWord[];
-  prefix: ReturnType<typeof unwrapShellPrefix>;
-  cwds: Directory[];
-  redirs: ShellRedirection[];
-  stdin: Input;
-  inheritedDbSettings: string[];
-  uncertainScript?: boolean;
-  functionInvocation?: boolean;
-};
-
-export const sqlClients = new Set(["usql", "psql", "mysql", "sqlite3", "clickhouse-client"]);
-
-const stdinOps: ReadonlySet<number> = new Set([
-  Redir.RdrIn,
-  Redir.RdrInOut,
-  Redir.DplIn,
-  Redir.Hdoc,
-  Redir.DashHdoc,
-  Redir.WordHdoc,
-]);
-
-function projectRedirection(redir: Redirect, source: ShellSource): ShellRedirection {
-  const { op } = redir;
-  const target = redir.word ? shellWord(redir.word, source) : undefined;
-  const quotedDelimiter = redir.word?.parts.some((part) => part.type !== "Lit" || part.value.includes("\\"));
-  const heredoc = redir.hdoc
-    ? shellWord(redir.hdoc, source, quotedDelimiter ? "literal" : "heredoc")
-    : undefined;
-  if (heredoc && op === Redir.DashHdoc) heredoc.value = heredoc.value.replace(/^\t+/gm, "");
-  return { op, explicitFd: !!redir.n, fd: redir.n?.value ?? (stdinOps.has(op) ? "0" : "1"), target, heredoc };
-}
-
-function invocationWords(words: ShellWord[]) {
-  const values = () => words.map((word) => word.value);
-  let prefix = unwrapShellPrefix(values());
-  for (let depth = 0; prefix.split || prefix.bin === "exec"; depth++) {
-    if (depth >= nestedShellLimit) throw new Error("shell 包装命令嵌套超过安全检查上限");
-    if (prefix.split) {
-      const { index, length, value } = prefix.split;
-      const replaced = words.slice(index, index + length);
-      if (replaced.some((word) => word.hasExpansion)) throw new Error("无法确定 env -S 参数");
-      const expanded = parseEnvSplitString(value).map((value) => ({
-        value,
-        start: replaced[0].start,
-        end: replaced.at(-1)!.end,
-        isEnvAssign: false,
-      }));
-      words = [...words.slice(0, index), ...expanded, ...words.slice(index + length)];
-    } else {
-      const executable = words.length - prefix.args.length - 1;
-      let i = executable + 1,
-        clear = false;
-      for (; /^-[acl]+$/.test(words[i]?.value ?? ""); i++) {
-        if (words[i].value.includes("c")) clear = true;
-        if (words[i].value.includes("a")) i++;
-      }
-      if (words[i]?.value === "--") i++;
-      const envFlags = clear ? ["env", "-i"].map((value) => ({ ...words[executable], value })) : [];
-      words = [...words.slice(0, executable), ...envFlags, ...words.slice(i)];
-    }
-    prefix = unwrapShellPrefix(values());
-  }
-  return { words, prefix };
-}
-
-function projectCall(cmd: CallExpr, file: ShellSource) {
-  const original = callWords(cmd, file);
-  const { words, prefix } = invocationWords(original);
-  const executable = words.length - prefix.args.length - 1;
-  if (prefix.bin && words[executable]?.hasExpansion) throw new Error("无法确定 shell 命令名");
-  const overrides = new Map<string, string[]>();
-  for (const key of keys) {
-    const value = prefix.environmentOverride(key);
-    if (value === undefined) continue;
-    const assignment = words.slice(0, executable).findLast((word) => word.value.startsWith(key + "="));
-    overrides.set(key, [
-      assignment?.hasExpansion && assignment.value === key + "=" + value ? unknown : value,
-    ]);
-  }
-  const name = original[cmd.assigns.length]?.value;
-  return { words, prefix, overrides, name, dynamic: words.some((word) => word.hasExpansion) };
-}
-
-/** Undefined means no explicit stdin, null means the input is indeterminate. */
-export function staticStdin({ stdin }: ShellInvocation): string | undefined | null {
-  if (stdin.unknown) return null;
-  if (stdin.redirect) {
-    const { op, target, heredoc } = stdin.redirect;
-    if (heredoc) return heredoc.hasExpansion ? null : heredoc.value;
-    if (op === Redir.WordHdoc && target && !target.hasExpansion) return target.value + "\n";
-    return null;
-  }
-  if (!stdin.pipeline) return undefined;
-  const producer = stdin.producer;
-  if (
-    !producer ||
-    producer.functionInvocation ||
-    producer.words.some((word) => word.hasExpansion) ||
-    producer.redirs.length
-  )
-    return null;
-  const { bin, args } = producer.prefix;
-  if (bin === "echo" && !args.some((a) => a.startsWith("-") || a.includes("\\")))
-    return args.join(" ") + "\n";
-  if (bin === "printf" && /^(?:%s|%s\\n)$/.test(args[0] ?? "") && args.length === 2)
-    return args[1] + (args[0] === "%s" ? "" : "\n");
-  if (bin === "printf" && args.length === 1 && !/[%\\]/.test(args[0])) return args[0];
-  return null;
-}
-
-const nestedShellLimit = 24;
-const unknown = "${?}";
-const keys = [
-  "PGHOST",
-  "PGHOSTADDR",
-  "PGSERVICE",
-  "PGSERVICEFILE",
-  "MYSQL_HOST",
-  "CLICKHOUSE_HOST",
-  "PSQLRC",
-  "USQLRC",
-  "MYSQL_HOME",
-  "MYSQL_GROUP_SUFFIX",
-  "MYSQL_TEST_LOGIN_FILE",
-];
-type Scope = {
-  cwd: Directory;
-  previous: Directory;
-  db: Map<string, string[]>;
-  funcs: Map<string, Set<Stmt | null>>;
-  local?: Map<string, boolean>;
-  returned?: boolean;
-  exiting?: boolean;
-  loopExit?: number;
-  lastpipe?: boolean;
-};
-const copy = (s: Scope): Scope => ({
-  ...s,
-  db: new Map(s.db),
-  funcs: new Map(s.funcs),
-  local: s.local && new Map(s.local),
-});
-const isolate = (s: Scope): Scope => ({ ...copy(s), returned: false, exiting: false, loopExit: 0 });
-const transferring = (s: Scope) => s.returned || s.exiting || s.loopExit;
-const setting = (s: Scope, key: string) => s.db.get(key) ?? [""];
-function possible(a: string[], b: string[]) {
-  const values = [...new Set([...a, ...b])];
-  return values.length > 64 ? [unknown] : values;
-}
-function merge(a: Scope, b: Scope) {
-  a.returned ||= b.returned;
-  a.exiting ||= b.exiting;
-  a.loopExit = Math.max(a.loopExit ?? 0, b.loopExit ?? 0);
-  if (a.cwd !== b.cwd) a.cwd = null;
-  if (a.previous !== b.previous) a.previous = null;
-  a.lastpipe ||= b.lastpipe;
-  for (const key of keys) a.db.set(key, possible(setting(a, key), setting(b, key)));
-  for (const name of new Set([...a.funcs.keys(), ...b.funcs.keys()]))
-    a.funcs.set(name, new Set([...(a.funcs.get(name) ?? [null]), ...(b.funcs.get(name) ?? [null])]));
-  if (a.local && b.local)
-    for (const key of new Set([...a.local.keys(), ...b.local.keys()]))
-      a.local.set(key, a.local.get(key) === true && b.local.get(key) === true);
-}
-function setDb(s: Scope, key: string, values: string[], widen = false) {
-  s.db.set(key, widen || transferring(s) ? possible(setting(s, key), values) : values);
-}
-
-function subshell(node: BaseNode): boolean {
-  if (node.type !== "CmdSubst") return ["Subshell", "ProcSubst", "CoprocClause"].includes(node.type);
-  const sub = node as { tempFile?: boolean; replyVar?: boolean };
-  return !sub.tempFile && !sub.replyVar;
-}
-
-function loopSetting(cmd: Command, file: ShellSource): [string, string[]] | undefined {
-  if (
-    cmd.type !== "ForClause" ||
-    cmd.loop?.type !== "WordIter" ||
-    !cmd.loop.name ||
-    !keys.includes(cmd.loop.name.value)
-  )
-    return;
-  const items =
-    cmd.loop.inPos.line && !cmd.select ? cmd.loop.items.map((item) => shellWord(item, file)) : undefined;
-  if (items?.length !== 0)
-    return [
-      cmd.loop.name.value,
-      possible([], items?.map((word) => (word.hasExpansion ? unknown : word.value)) ?? [unknown]),
-    ];
-}
-
-function indirect(node: BaseNode, file: ShellSource, state: Scope) {
-  if (node.type === "ParamExp") {
-    const { param, exp } = node as ParamExp;
-    if (
-      param &&
-      keys.includes(param.value) &&
-      (exp?.op === Param.AssignUnset || exp?.op === Param.AssignUnsetOrNull)
-    )
-      setDb(state, param.value, [unknown]);
-  } else if (["ArithmExp", "ArithmCmd", "LetClause", "CStyleLoop"].includes(node.type))
-    for (const key of keys) if (file.source(node).includes(key)) setDb(state, key, [unknown]);
-}
+import {
+  nestedShellLimit,
+  keys,
+  unknown,
+  type Scope,
+  copy,
+  isolate,
+  transferring,
+  setting,
+  possible,
+  merge,
+  setDb,
+  subshell,
+  loopSetting,
+  indirect,
+} from "./shell-ast-scope";
+import {
+  type Input,
+  type ShellInvocation,
+  projectRedirection,
+  stdinOps,
+  projectCall,
+  nestedText,
+} from "./shell-ast-invocation";
+export { type ShellInvocation, type ShellRedirection, sqlClients, staticStdin } from "./shell-ast-invocation";
 const originals = new WeakMap<ShellInvocation, { node: Stmt; source: ShellSource }>();
 export const originalShellCall = (call: ShellInvocation) => originals.get(call);
 
@@ -638,30 +430,4 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
   for (const [body, { source, state, called }] of functions)
     if (!called) run(body, () => visit(body, source, state, {}));
   return commands;
-}
-
-function nestedText(call: ShellInvocation): string | undefined {
-  const { bin, args } = call.prefix;
-  if (bin === "eval") {
-    if (call.words.some((word) => word.hasExpansion)) throw new Error("无法确定 eval 脚本");
-    return args.join(" ");
-  }
-  if (!["sh", "bash", "dash", "zsh", "ksh"].includes(bin ?? "")) return;
-  let i = 0,
-    readStdin = false;
-  for (; i < args.length && args[i] !== "--" && args[i].startsWith("-"); i++) {
-    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[i])) {
-      const word = call.words[call.words.length - args.length + i + 1];
-      if (!word || word.hasExpansion) throw new Error("无法确定 shell 的 -c 脚本");
-      return word.value;
-    }
-    readStdin ||= /^-[A-Za-z]*s[A-Za-z]*$/.test(args[i]);
-    if (args[i] === "-o" || args[i] === "-O") i++;
-  }
-  if (args[i] === "--") i++;
-  if (i === args.length || readStdin) {
-    const text = staticStdin(call);
-    if (text !== null) return text;
-    call.uncertainScript = true;
-  }
 }
