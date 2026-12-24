@@ -43,6 +43,8 @@ const testDomains: Record<string, string[]> = {
   "src/git/commit-revision.ts": ["ledger", "audit"],
   "src/git/pinned-tree.ts": ["ledger", "audit"],
   "src/git/prospective-merge.ts": ["ship"],
+  "src/shared/fs-safe.ts": ["ledger", "audit", "ui"],
+  "src/shared/darwin-syscalls.ts": ["ledger", "audit"],
   "src/bin": ["cli"],
   "src/apply": ["apply"],
   "src/git": ["git"],
