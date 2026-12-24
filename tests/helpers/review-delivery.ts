@@ -18,7 +18,7 @@ interface ReviewOptions {
 
 export function withReviewDelivery(
   run: (fixture: ReturnType<typeof reviewDelivery>) => void,
-  options?: { skipFreeze?: boolean; controlledVerification?: boolean },
+  options?: { skipFreeze?: boolean; controlledVerification?: boolean; full?: boolean },
 ) {
   const s = sandbox();
   try {
@@ -43,7 +43,7 @@ export async function withAsyncReviewDelivery(
 
 function reviewDelivery(
   s: ReturnType<typeof sandbox>,
-  { skipFreeze = false, controlledVerification = false } = {},
+  { skipFreeze = false, controlledVerification = false, full = false } = {},
 ) {
   s.fresh();
   s.env.FORGE_SESSION_ID = "fixture-operator";
@@ -58,7 +58,10 @@ function reviewDelivery(
       repos: [repoName],
       guard: { ...config.guard, protected_branches: [branch], allow_protected_ff: [branch] },
       extensions: {
-        delivery: { endpoint: "push", stages: ["ship"] },
+        delivery: full ? { endpoint: "local" } : { endpoint: "push", stages: ["ship"] },
+        ...(full && {
+          review: { required_roles: { full: ["business", "quality", "simplify", "comments"] } },
+        }),
         verification: {
           environment: "isolated",
           stages: controlledVerification ? ["smoke", "check"] : ["check"],
@@ -114,15 +117,21 @@ function reviewDelivery(
     "--head",
     base,
     "--endpoint",
-    "push",
+    full ? "local" : "push",
     "--depth",
-    "targeted",
+    full ? "full" : "targeted",
   );
-  const scope = `.workbench/specs/${task}/scope.md`;
+  const specDir = `.workbench/specs/${task}`;
+  const scope = `${specDir}/${full ? "ssot" : "scope"}.md`;
   s.privateFile(
     scope,
     "A nonempty revision is successfully reviewed and verified.\n\n## Assumptions & Missing Inputs\n- NONE\n",
   );
+  if (full) {
+    s.hook("UserPromptSubmit", { session_id: s.env.FORGE_SESSION_ID, prompt: `确认规格 ${task}` });
+    s.privateFile(`${specDir}/tech-spec.md`, "Keep the existing revision reader.\n");
+    s.privateFile(`${specDir}/test-spec.md`, "Check nonempty revisions.\n");
+  }
   const freeze = () => ledger("freeze", task, "--lock-tests", "check.ts");
   if (!skipFreeze) freeze();
   const status = () => ledger("status", "--task", task, "--json");
@@ -264,6 +273,7 @@ function reviewDelivery(
     remote,
     ledger,
     scope,
+    specDir,
     freeze,
     status,
     deliveryEvents,

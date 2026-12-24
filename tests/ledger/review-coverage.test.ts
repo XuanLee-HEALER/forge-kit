@@ -297,7 +297,7 @@ test(
 
 for (const scope of ["requirement", "test_spec"])
   test(
-    `T07 refreezing after ${scope} amendment invalidates earlier review coverage`,
+    `S04 T07 refreezing after ${scope} amendment applies the correct review coverage`,
     () => {
       withReviewDelivery((f) => {
         const h1 = f.change("first review revision");
@@ -320,8 +320,13 @@ for (const scope of ["requirement", "test_spec"])
         const d = f.change("final revision");
         f.native(h1, d);
         f.verify();
-        expect(f.blocked(f.authorizePreviouslyRegistered())).not.toMatch(new RegExp(`#${oldFailure}\\b`));
-        f.native(f.base, d, { session: reviewSession("fixture-new-cycle") });
+        if (scope === "requirement") {
+          expect(f.blocked(f.authorizePreviouslyRegistered())).not.toMatch(new RegExp(`#${oldFailure}\\b`));
+          f.native(f.base, d, { session: reviewSession("fixture-new-cycle") });
+        } else {
+          expect(f.blocked(f.authorizePreviouslyRegistered())).toMatch(issue("comments", oldFailure));
+          f.native(f.base, d, { role: "comments", summary: `Verified the original finding #${oldFailure}` });
+        }
         f.eligible(f.authorize());
         expect(f.reviews().slice(0, history.length)).toEqual(history);
       });
