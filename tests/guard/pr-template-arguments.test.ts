@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseGhPrCreateArgs, parseGhPrEditArgs } from "../../src/shared/gh-remote";
+import { parseGhPrCreateArgs, parseGhPrEditArgs } from "../../src/command-analysis/gh-remote";
 
 const title = "feat: describe the change";
 const body = "## Summary\nDescribe the change\n";

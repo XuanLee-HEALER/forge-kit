@@ -592,3 +592,25 @@ test(
   },
   timeout,
 );
+
+test(
+  "S3-02 absorb preserves the recorded revision input boundary and resolves abbreviated commit IDs",
+  async () => {
+    await withAbsorbFixture((f) => {
+      const [{ repo: a, old, head }] = prepare(f);
+      a.merge();
+      const setRecordedHead = (value: string) =>
+        f.unsafeSql(
+          `UPDATE task_repos SET head_sha='${value}' WHERE task_id='${parent}' AND repo='${a.name}'`,
+        );
+      for (const invalid of ["HEAD", old.slice(0, 6), "0".repeat(40)]) {
+        setRecordedHead(invalid);
+        f.rejectAbsorb(/invalid commit|cannot verify commit/i);
+      }
+      setRecordedHead(a.git("rev-parse", "--short=7", old));
+      expect(f.absorb().results).toMatchObject([{ old_head: old, new_head: head, child_head: head }]);
+      expect(f.attachment(a.name).head_sha).toBe(head);
+    });
+  },
+  timeout,
+);

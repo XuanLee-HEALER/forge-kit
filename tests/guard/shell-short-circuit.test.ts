@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inspectShell } from "../../src/shared/shell-ast";
+import { inspectShell } from "../../src/command-analysis/shell-ast";
 import { sandbox } from "../helpers/sandbox";
 
 const cases = [

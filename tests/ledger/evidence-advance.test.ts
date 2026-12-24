@@ -986,3 +986,20 @@ for (const override of [undefined, 16]) {
     timeout,
   );
 }
+
+test(
+  "S3-02 advance resolves commit abbreviations and rejects symbolic refs",
+  () => {
+    withCandidate((f, h1, h2) => {
+      f.git("branch", "source-revision", h1);
+      for (const from of ["source-revision", "HEAD", "000", "0".repeat(40)]) {
+        rejects(f, /commit|sha|object/i, () => advance(f, from, ["--kind", "verify"]));
+      }
+      const source = f.git("rev-parse", "--short=4", h1);
+      const target = f.git("rev-parse", "--short=4", h2);
+      const [row] = accepted(f, source, ["--kind", "verify", "--to", target]);
+      expect(row).toMatchObject({ sha: h2, carried_from_sha: h1, valid: true });
+    });
+  },
+  timeout,
+);

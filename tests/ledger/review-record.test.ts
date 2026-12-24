@@ -597,3 +597,27 @@ test("native findings list every unresolved sequence by role until explicitly re
   expect(ok("reviews", task).slice(0, original.length)).toEqual(original);
   expect(ok("verify", "--task", task).ok).toBe(true);
 }, 30_000);
+
+test("S3-02 review requires pinned SHA prefixes and reads original commits despite replacements", () => {
+  const shortBase = f.git("rev-parse", "--short=4", base);
+  const shortHead = f.git("rev-parse", "--short=4", head);
+  expect(shortBase.length).toBeGreaterThanOrEqual(4);
+  expect(shortHead.length).toBeGreaterThanOrEqual(4);
+  expect(base.startsWith(shortBase)).toBe(true);
+  expect(head.startsWith(shortHead)).toBe(true);
+  for (const invalid of ["HEAD", "refs/heads/feature", "000", "0".repeat(40)]) {
+    rejected(args("quality", "pass", base, invalid));
+  }
+  const alias = head.startsWith("0000000") ? "1111111" : "0000000";
+  f.git("branch", alias, head);
+  rejected(args("quality", "pass", base, alias));
+
+  // Replacing the head with the base makes their trees identical for ordinary Git reads.
+  f.git("replace", head, base);
+  expect(f.git("rev-parse", head + "^{tree}")).toBe(f.git("rev-parse", base + "^{tree}"));
+  const event = ok(...args("quality", "pass", shortBase, shortHead));
+  expect(event.sha).toBe(head);
+  expect(JSON.parse(event.payload_json).meta).toMatchObject({ base, head });
+  expect(events().at(-1)?.sha).toBe(head);
+  f.git("replace", "-d", head);
+});

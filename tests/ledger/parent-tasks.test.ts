@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { childSession, parentSession, withParentFixture } from "./parent-fixture";
 
@@ -288,3 +289,35 @@ test(
     }),
   30_000,
 );
+
+test("S3-02 child attachment resolves local refs and rejects missing objects without remote reads", async () => {
+  await withParentFixture((f) => {
+    const app = f.repo("app");
+    const { open, ledger, reject, status } = f;
+    app.git("branch", "feature/parent", app.base);
+    const parentHead = app.commit("feature/parent", "parent-progress");
+    app.git("branch", "fix/short", parentHead);
+    const childHead = app.commit("fix/short", "short-progress");
+    open(parentSession, "parent", "local", "--repo", "app", "--branch", "feature/parent");
+    open(childSession, "child", "local", "--parent", "parent");
+    writeFileSync(join(f.s.bin, "git-remote-offline"), '#!/bin/sh\n: > "$PROBE_LOG"\nexit 98\n', {
+      mode: 0o755,
+    });
+    f.s.env.GIT_ALLOW_PROTOCOL = "file:offline";
+    app.git("remote", "set-url", "origin", "offline::sentinel");
+    app.git("config", "remote.origin.promisor", "true");
+    app.git("config", "remote.origin.partialclonefilter", "blob:none");
+    const attach = ["attach", "child", "--repo", "app", "--branch", "fix/short", "--base"];
+    reject(/base/i, childSession, ...attach, "0".repeat(40));
+    expect(existsSync(f.s.env.PROBE_LOG)).toBe(false);
+    ledger(childSession, ...attach, "refs/heads/feature/parent");
+    expect(status("child").repos).toMatchObject([
+      { repo: "app", branch: "fix/short", base_sha: parentHead, head_sha: childHead },
+    ]);
+    ledger(childSession, ...attach, app.git("rev-parse", "--short=4", parentHead));
+    expect(status("child").repos).toMatchObject([
+      { repo: "app", branch: "fix/short", base_sha: parentHead, head_sha: childHead },
+    ]);
+    expect(existsSync(f.s.env.PROBE_LOG)).toBe(false);
+  });
+}, 20_000);

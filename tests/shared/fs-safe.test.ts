@@ -19,6 +19,7 @@ import {
   atomicWriteFile,
   isPathWithin,
   realpathWithin,
+  samePhysicalFile,
   withBoundRegularFile,
 } from "../../src/shared/fs-safe";
 
@@ -137,4 +138,11 @@ test("atomic writes leave the target and a colliding temporary path intact", () 
   expect(readFileSync(path, "utf8")).toBe("old bytes");
   expect(readFileSync(temporaryPath, "utf8")).toBe("other writer's bytes");
   expect(readdirSync(root).sort()).toEqual(["data", "data.tmp"]);
+});
+
+test("S3-03 physical file identity preserves both bigint fields at full precision", () => {
+  const identity = { dev: 1n << 60n, ino: 1n << 62n };
+  expect(samePhysicalFile(identity, { ...identity })).toBe(true);
+  expect(samePhysicalFile(identity, { ...identity, dev: identity.dev + 1n })).toBe(false);
+  expect(samePhysicalFile(identity, { ...identity, ino: identity.ino + 1n })).toBe(false);
 });
