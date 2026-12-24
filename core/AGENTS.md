@@ -4,7 +4,7 @@
 
 ## 定位与授权
 
-用 `forge instance list --json` 查验证环境、交付终点、阶段及技能来源。用技能前读 `forge instance show skill <id> --json`，描述、正文及相对资源均有效。实例扩展说明、技能仅作指引。Forge 记节点批准与目标侧回执。Codex 与平台控制节点内命令权限，实例沿用自身 Guard。
+用 `forge instance list --json` 查验证环境、交付终点、阶段及技能来源。用技能前读 `forge instance show skill <id> --json`，描述、正文及相对资源有效。实例扩展说明、技能仅作指引。Forge 记节点批准与目标侧回执。Codex 与平台控制节点内命令权限，实例沿用自身 Guard。
 
 用 `git -C <仓>` 或在指定工作树执行，沿用指定分支、保留改动。共享工作树禁 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。查 status 后逐文件暂存，带 pathspec 提交。清理前核实已合分支及工作树归属。
 
