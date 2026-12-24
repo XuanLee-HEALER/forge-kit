@@ -16,11 +16,13 @@ export function adminFixture() {
   const xdg = join(root, "xdg");
   const callsPath = join(root, "service-calls.jsonl");
   const statePath = join(root, "launchctl-state");
+  const launcherArgsPath = join(root, "launcher-args.jsonl");
   const env = { ...s.env, XDG_CONFIG_HOME: xdg, FORGE_UI_REGISTRY: registry, FAKE_UI_PLATFORM: "darwin" };
   const hostGuard = join(root, "guard-host-actions.ts");
   writeFileSync(
     hostGuard,
     `import {basename, join} from "node:path";
+import {appendFileSync} from "node:fs";
 if (process.env.FAKE_UI_PLATFORM)
   Object.defineProperty(process, "platform", { value: process.env.FAKE_UI_PLATFORM });
 for (const operation of ["spawn", "spawnSync"]) {
@@ -30,7 +32,10 @@ for (const operation of ["spawn", "spawnSync"]) {
     const executable = command?.[0];
     const tool = executable && basename(executable);
     if (tool === "launchctl") command[0] = join(${JSON.stringify(s.bin)}, tool);
-    if (["open", "xdg-open", "rundll32"].includes(tool)) command[0] = join(${JSON.stringify(s.bin)}, "open");
+    if (["open", "xdg-open", "rundll32"].includes(tool)) {
+      appendFileSync(${JSON.stringify(launcherArgsPath)}, JSON.stringify(command) + "\\n");
+      command[0] = join(${JSON.stringify(s.bin)}, "open");
+    }
     return original(argv, ...rest);
   };
 }`,
@@ -43,6 +48,10 @@ const [action] = process.argv.slice(2);
 const file = Bun.file(${JSON.stringify(callsPath)});
 await Bun.write(file, (await file.exists() ? await file.text() : "") +
   JSON.stringify([${JSON.stringify(command)}, ...process.argv.slice(2)]) + "\\n");
+if (${JSON.stringify(command)} === "open" && process.env.FAKE_OPEN_FAILURE) {
+  console.error("mock browser failed");
+  process.exit(7);
+}
 if (${JSON.stringify(command)} === "launchctl") {
   const state = Bun.file(${JSON.stringify(statePath)});
   if (process.env.FAKE_LAUNCHCTL_FAILURE === action) {
@@ -104,5 +113,27 @@ if (${JSON.stringify(command)} === "launchctl") {
       .split("\n")
       .map((line) => JSON.parse(line));
   }
-  return { ...s, root, registry, xdg, env, statePath, hostGuard, calls, workspace, run, ok, read, write };
+  function launcherArgs(): string[][] {
+    if (!existsSync(launcherArgsPath)) return [];
+    return readFileSync(launcherArgsPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  }
+  return {
+    ...s,
+    root,
+    registry,
+    xdg,
+    env,
+    statePath,
+    hostGuard,
+    calls,
+    launcherArgs,
+    workspace,
+    run,
+    ok,
+    read,
+    write,
+  };
 }
