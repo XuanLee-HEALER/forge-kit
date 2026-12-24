@@ -15,7 +15,7 @@ Slice Commit：单主题，可编译、自测通过即提交。返工按问题�
 优先用 `forge rt` 限制输出。绝不打印 Secret 明文，命令与日志只留必要脱敏结果。常态禁止裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API、Kubernetes 端口转发、绕过账本保护及强推保护分支或生产标签。常规生产交付走已批准流程。
 
 1. 用 `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 准备独立应急单，默认 15 分钟。
-2. 由操作者在主会话单独发送一行 `进入应急模式 <bg-id>`。待激活的单可在主会话用 `撤销应急模式 <bg-id>` 撤销。
+2. 操作者在主会话单独发送一行 `进入应急模式 <bg-id>`。待激活的单可在主会话用 `撤销应急模式 <bg-id>` 撤销。
 3. 用 `forge guard break-glass status` 核对单号与时效。获权主会话单轨处置，禁委派，常规研发全局锁定。到期即失去豁免，锁持续到结账。
 4. 核对实际结果，用 `forge guard break-glass exit <bg-id> --summary <结果>` 结账。
 
@@ -49,7 +49,7 @@ review 派发前查 `forge ledger reviews <task-id>`、冻结规格和 `forge le
 
 建议在任务 checkout 单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 
-关账后并列执行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支、工作树、保留项及删除范围，经确认分别加 `--apply`。禁临时移出 `.workbench/runs/` 绕过重型运行产物清理。用 `extensions.runs_cleanup.protect_globs` 声明保留项。
+关账后并列执行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支、工作树、保留项及删除范围，经确认后分别加 `--apply`。禁临时移出 `.workbench/runs/` 绕过重型运行产物清理。用 `extensions.runs_cleanup.protect_globs` 声明保留项。
 
 ## 委派
 
