@@ -456,7 +456,10 @@ test(
       const instructions = executor.developer_instructions;
       expect(instructions).toMatch(/超过两分钟.*压测.*全量端到端.*隔离验收.*在后台执行/);
       expect(instructions).toMatch(/stdout.*stderr.*重定向.*日志/);
-      expect(instructions).toMatch(/60[–-]120 秒.*存活.*日志尾/);
+      expect(instructions).toMatch(/等待命令结束.*核对实际退出码/);
+      expect(instructions).not.toMatch(/每(?:隔)?\s*60[–-]120 秒.*(?:存活|日志尾)/);
+      expect(instructions).toMatch(/Silent-Until-Terminal\/Blocked[^\n]*向 \/root[^\n]*证据位置/);
+      expect(instructions).toMatch(/禁止例行心跳[^\n]*仍在运行[^\n]*第 N 步完成/);
       expect(instructions).toMatch(/禁止.*write_stdin.*10[–-]20 秒/);
     } finally {
       s.cleanup();
