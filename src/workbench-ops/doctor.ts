@@ -6,11 +6,9 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   statSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { loadApplyMap } from "../apply/cards";
 import { compactBudgetWarning } from "../hooks/compact-rules";
 import {
@@ -38,21 +36,10 @@ import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../
 import type { ExtensionKind } from "../workbench/instance-contracts";
 import { runtimeWarnings } from "../workbench/runtime-config";
 import { diagnoseInstanceActionPrograms } from "../workbench/instance-actions";
-import {
-  CORE_SKILLS,
-  checkLocalSkillSource,
-  checkSkillBinding,
-  planSkill,
-  readCoreSkill,
-  skillDocument,
-} from "../assets/skills";
 
-export interface DoctorIssue {
-  level: "error" | "warn";
-  check: string;
-  message: string;
-}
-
+import { type DoctorIssue, inspectSkillSources } from "./doctor-skills";
+export type { DoctorIssue } from "./doctor-skills";
+export { checkCodexHooksTrust } from "./doctor-hooks-trust";
 interface ExtensionHint {
   extension: ExtensionKind;
   scope: string;
@@ -489,141 +476,4 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     root,
     issues,
   };
-}
-
-function inspectSkillSources(
-  root: string,
-  lock: InstallLock,
-  effective: ReturnType<typeof resolveInstanceSettings>,
-  issues: DoctorIssue[],
-) {
-  const release =
-    typeof lock.kit_root === "string" && existsSync(join(lock.kit_root, "kit.toml"))
-      ? lock.kit_root
-      : undefined;
-  const managed = lock.managed_files ?? {};
-  const skillLock = { ...lock, managed_files: managed };
-  const warn = (message: string) => issues.push({ level: "warn", check: "skills", message });
-  const error = (message: string) => issues.push({ level: "error", check: "skills", message });
-  if (!release)
-    warn(
-      "Forge release source unavailable; cannot reassemble skills for source verification. Installed files were checked against kit-lock.json.",
-    );
-
-  for (const id of CORE_SKILLS) {
-    const source = effective.skillSources.get(id);
-    const document = skillDocument(id);
-    const directory = dirname(document);
-    const locked = lock.skill_customizations?.[id];
-    try {
-      checkSkillBinding(id, skillLock, source);
-    } catch (problem) {
-      error((problem as Error).message);
-    }
-    for (const [rel, digest] of Object.entries(locked?.resources ?? {})) {
-      if (managed[directory + "/" + rel] !== digest)
-        error(
-          `skill_customizations.${id} disagrees with the installed manifest for ${rel}; restore the matching kit-lock.json`,
-        );
-    }
-    // The first core triage projection arrived in v0.6.3.
-    if (
-      id === "triage" &&
-      !source &&
-      !Object.hasOwn(managed, document) &&
-      /^(?:0\.5\.\d+|0\.6\.[0-2])$/.test(lock.kit_version)
-    )
-      continue;
-
-    let core: ReturnType<typeof readCoreSkill> | undefined;
-    if (release) {
-      try {
-        core = readCoreSkill(release, id);
-      } catch (problem) {
-        warn(`Cannot reassemble skill "${id}" from the release source. ${(problem as Error).message}`);
-      }
-    }
-    if (!Object.hasOwn(managed, document))
-      error(`Missing ${document} in kit-lock.json; restore the matching lock or run forge sync`);
-    try {
-      if (!core) {
-        if (source) checkLocalSkillSource(root, id, source, skillLock);
-        continue;
-      }
-      const plan = planSkill(root, id, core, source);
-      const expected = plan.customization;
-      const changedFiles = [...plan.files]
-        .filter(([rel, file]) => managed[join(directory, rel)] !== hash(file.bytes))
-        .map(([rel]) => rel);
-      const metadataChanged =
-        locked &&
-        expected &&
-        ((locked.core_base_sha256 !== undefined && locked.core_base_sha256 !== expected.core_base_sha256) ||
-          locked.supplement_body_sha256 !== expected.supplement_body_sha256 ||
-          Object.keys(locked.resources ?? {}).length !== Object.keys(expected.resources).length ||
-          Object.entries(expected.resources).some(([rel, digest]) => locked.resources?.[rel] !== digest));
-      if (metadataChanged || changedFiles.length) {
-        const files = changedFiles.join(", ");
-        (source ? error : warn)(
-          `Skill "${id}" sources differ from the installed projection${files ? ` (${files})` : ""}; run forge sync`,
-        );
-      }
-    } catch (problem) {
-      error(`Cannot reassemble skill "${id}". ${(problem as Error).message}; then run forge sync`);
-    }
-  }
-}
-
-export function checkCodexHooksTrust(
-  workbenchRoot: string,
-  codexHome?: string,
-): { checked: boolean; trustedCount: number; totalCount: number; hooksPath: string } {
-  const hooksPath = join(workbenchRoot, ".codex", "hooks.json");
-  const resolvedHooksPath = existsSync(hooksPath) ? realpathSync(hooksPath) : hooksPath;
-  const homeDir = codexHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  const configPath = join(homeDir, "config.toml");
-
-  if (!existsSync(resolvedHooksPath) || !existsSync(configPath)) {
-    return { checked: false, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
-  }
-
-  try {
-    const hooksJson = JSON.parse(readFileSync(resolvedHooksPath, "utf8")) as {
-      hooks?: Record<string, Array<{ hooks?: unknown[] }>>;
-    };
-    let totalCount = 0;
-    for (const groups of Object.values(hooksJson.hooks ?? {})) {
-      if (!Array.isArray(groups)) continue;
-      for (const g of groups) {
-        if (Array.isArray(g?.hooks)) totalCount += g.hooks.length;
-      }
-    }
-    if (totalCount === 0) {
-      return { checked: true, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
-    }
-
-    const parsedConfig = Bun.TOML.parse(readFileSync(configPath, "utf8")) as {
-      hooks?: {
-        state?: Record<string, { enabled?: boolean; trusted_hash?: string }>;
-      };
-    };
-    const stateMap = parsedConfig.hooks?.state ?? {};
-    let trustedCount = 0;
-    for (const [key, state] of Object.entries(stateMap)) {
-      if (
-        (key.startsWith(`${resolvedHooksPath}:`) ||
-          key.startsWith(`file:${resolvedHooksPath}:`) ||
-          key.startsWith(`${hooksPath}:`) ||
-          key.startsWith(`file:${hooksPath}:`)) &&
-        state?.enabled !== false &&
-        typeof state?.trusted_hash === "string" &&
-        state.trusted_hash.length > 0
-      ) {
-        trustedCount++;
-      }
-    }
-    return { checked: true, trustedCount, totalCount, hooksPath: resolvedHooksPath };
-  } catch {
-    return { checked: false, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
-  }
 }
