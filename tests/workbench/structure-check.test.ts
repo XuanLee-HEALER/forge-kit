@@ -337,3 +337,86 @@ test("S2-02 shared cannot import a newly named upper layer even without a cycle"
   });
   expect(valid.code, valid.stderr).toBe(0);
 });
+
+test("T08 accepts an acyclic ledger facade, domains, and shared base", () => {
+  const { code, stderr } = checkStructure({
+    "src/ledger/store.ts": 'export { left } from "./a/one";\nexport { right } from "./b/one";\n',
+    "src/ledger/a/one.ts": 'export { value as left } from "../base/api";\n',
+    "src/ledger/b/one.ts": 'export { value as right } from "../base/api";\n',
+    "src/ledger/base/api.ts": "export const value = 1;\n",
+  });
+  expect(code, stderr).toBe(0);
+});
+
+/** These fixtures contain only one-way file edges. Require a closed ledger-domain chain and its file edges. */
+function expectLedgerCycle(files: Record<string, string>, nodes: string[], edges: string[]) {
+  const { code, stderr } = checkStructure(files);
+  expect(code, stderr).not.toBe(0);
+  expect(stderr).not.toContain("Circular source dependency:");
+  expect(stderr).not.toContain("Circular top-level module dependency:");
+  const chains = nodes.map((node, index) =>
+    [...nodes.slice(index), ...nodes.slice(0, index), node].join(" -> "),
+  );
+  expect(chains, stderr).toContain(
+    stderr
+      .split("\n")
+      .find((line) => line.startsWith("Circular ledger submodule dependency:"))
+      ?.replace("Circular ledger submodule dependency: ", "") ?? "",
+  );
+  for (const edge of edges) expect(stderr).toContain(edge);
+}
+
+test("T08 rejects a two-domain ledger cycle without a file cycle", () => {
+  expectLedgerCycle(
+    {
+      "src/ledger/a/one.ts": 'import "../b/one";\n',
+      "src/ledger/b/one.ts": "export {};\n",
+      "src/ledger/b/two.ts": 'import "../a/two";\n',
+      "src/ledger/a/two.ts": "export {};\n",
+    },
+    ["ledger/a", "ledger/b"],
+    ["src/ledger/a/one.ts -> src/ledger/b/one.ts", "src/ledger/b/two.ts -> src/ledger/a/two.ts"],
+  );
+});
+
+test("T08 rejects a three-domain ledger cycle without any reciprocal direct edge", () => {
+  expectLedgerCycle(
+    {
+      "src/ledger/a/entry.ts": 'export { value } from "../b/value";\n',
+      "src/ledger/b/value.ts": "export const value = 1;\n",
+      "src/ledger/b/entry.ts": 'export { value } from "../new-domain/nested/value";\n',
+      "src/ledger/new-domain/nested/value.ts": "export const value = 2;\n",
+      "src/ledger/new-domain/entry.ts": 'export { value } from "../a/value";\n',
+      "src/ledger/a/value.ts": "export const value = 3;\n",
+    },
+    ["ledger/a", "ledger/b", "ledger/new-domain"],
+    [
+      "src/ledger/a/entry.ts -> src/ledger/b/value.ts",
+      "src/ledger/b/entry.ts -> src/ledger/new-domain/nested/value.ts",
+      "src/ledger/new-domain/entry.ts -> src/ledger/a/value.ts",
+    ],
+  );
+});
+
+test("T08 base and facade are separate nodes and both participate in cross-file cycles", () => {
+  expectLedgerCycle(
+    {
+      "src/ledger/store.ts": 'import "./base/one";\n',
+      "src/ledger/base/one.ts": "export {};\n",
+      "src/ledger/base/two.ts": 'import "../types";\n',
+      "src/ledger/types.ts": "export {};\n",
+    },
+    ["ledger", "ledger/base"],
+    ["src/ledger/store.ts -> src/ledger/base/one.ts", "src/ledger/base/two.ts -> src/ledger/types.ts"],
+  );
+});
+
+test("T08 requires classification of a new ledger root file instead of dropping its edges", () => {
+  const { code, stderr } = checkStructure({
+    "src/ledger/store.ts": 'import "./new-root";\n',
+    "src/ledger/new-root.ts": 'import "./new-domain/value";\n',
+    "src/ledger/new-domain/value.ts": "export {};\n",
+  });
+  expect(code, stderr).not.toBe(0);
+  expect(stderr).toContain("Unclassified ledger root source file: src/ledger/new-root.ts");
+});
