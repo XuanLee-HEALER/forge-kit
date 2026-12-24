@@ -90,6 +90,7 @@ export function planEvidence(
         close,
         closeEvent.seq,
         parentTask.verification_depth,
+        parent.base_sha,
         newHead,
         sameTree,
         dir,

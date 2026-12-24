@@ -192,6 +192,7 @@ export function planAbsorbedVerification(
   close: ClosedEvidence,
   closeSeq: number,
   depth: VerificationDepth,
+  parentBase: string,
   newHead: string,
   sameTree: boolean,
   dir: string,
@@ -205,29 +206,31 @@ export function planAbsorbedVerification(
   if (!child.head_sha || close.freeze_seq === null || close.force_incomplete) return missing(absent);
   if (depth === "full" && close.verification_depth !== "full")
     return missing("closed child verification depth is below the parent requirement");
-  if (!configured) return missing("current isolated verification policy is unavailable");
+  if (!instance || !configured) return missing("current isolated verification policy is unavailable");
   if (!configured.stages.length)
     return missing(`current ${isolated}verification policy has no configured stages`);
 
-  const conditional = hasConditionalVerificationStages(instance!, configured.stages);
-  let choice: VerificationSelection | null | undefined;
-  /** The closed child attachment supplies the base for its own source receipt. */
-  function childSelection() {
-    if (choice === undefined) {
-      try {
-        choice = verificationSelection(
-          dir,
-          child.base_sha,
-          child.head_sha!,
-          instance!,
-          configured!.stages,
-        ).receipt;
-      } catch {
-        choice = null;
-      }
+  const { head_sha: childHead, base_sha: childBase } = child;
+  const { stages } = configured;
+  const conditional = hasConditionalVerificationStages(instance, stages);
+  let childChoice: VerificationSelection | null | undefined;
+  let parentChoice: VerificationSelection | null | undefined;
+  const selectionAt = (base: string, head: string) => {
+    try {
+      return verificationSelection(dir, base, head, instance, stages).receipt;
+    } catch {
+      return null;
     }
-    return choice ?? undefined;
-  }
+  };
+  // The persisted child receipt must bind the independently computed inputs on both sides.
+  const boundSelection = (meta: FullVerificationMeta) => {
+    if (meta.base_sha !== parentBase || childBase !== parentBase) return;
+    if (childChoice === undefined) childChoice = selectionAt(childBase, childHead);
+    if (!childChoice || meta.changed_files_sha256 !== childChoice.changed_files_sha256) return;
+    if (parentChoice === undefined)
+      parentChoice = childHead === newHead ? childChoice : selectionAt(parentBase, newHead);
+    if (parentChoice?.changed_files_sha256 === meta.changed_files_sha256) return childChoice;
+  };
 
   const policies = new Map<VerificationEnvironment, string | undefined>();
   const events = ledger.db
@@ -304,7 +307,7 @@ export function planAbsorbedVerification(
       configured.stages,
       policy,
       getWaivers,
-      { conditional, selection: hasVerificationSelection(meta) ? childSelection() : undefined },
+      { conditional, selection: hasVerificationSelection(meta) ? boundSelection(meta) : undefined },
     );
     if (!references) {
       diagnostic ??= `child ${isolated}forge verify witness lacks successful execution of all stages`;
@@ -364,6 +367,7 @@ export function absorbedVerificationAt(
       close,
       close_seq,
       depth,
+      proof.base_sha,
       head,
       sameTree,
       dir,
