@@ -124,6 +124,7 @@ function findDeprecatedReferences(root: string): string[] {
     const options = compilerOptionsAt(join(root, config));
     const service = ts.createLanguageService({
       ...ts.sys,
+      useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
       getCompilationSettings: () => options,
       getScriptFileNames: () => files,
       getScriptVersion: () => "0",
