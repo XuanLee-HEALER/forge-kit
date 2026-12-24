@@ -28,14 +28,15 @@ function prepare(f: AbsorbFixture, differentBase: boolean) {
   f.task(parentSession, parent);
   const parentBase = app.base;
   app.git("switch", "-c", app.branch("parent"));
-  app.git("commit", "--allow-empty", "-m", "Equivalent baseline tree at a distinct commit");
-  const childBase = differentBase ? app.head() : parentBase;
-  const childStart = app.parentCommit("parent.txt", "Parent reviewed change");
-  f.attach("parent", app, parentBase, childStart);
+  f.attach("parent", app, parentBase, parentBase);
   f.freeze(parentSession, parent);
-  f.review("parent", app, parentBase, childStart);
+  // The equivalent fork point is an empty commit above the recorded parent baseline.
+  if (differentBase)
+    app.git("commit", "--allow-empty", "-m", "Equivalent baseline tree at a distinct commit");
+  const childBase = app.head();
   f.task(childSession, child, "--parent", parent);
-  app.startChild(childStart);
+  app.startChild(childBase);
+  app.childCommit("parent.txt", "Parent reviewed change");
   const head = app.childCommit("reviewed.txt", "Child verified change");
   f.attach("child", app, childBase, head);
   f.freeze(childSession, child);
