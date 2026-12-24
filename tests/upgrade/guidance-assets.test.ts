@@ -30,7 +30,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
     const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
-    const expectedLock = { kit_version: "0.13.5", managed_files: hashes };
+    const expectedLock = { kit_version: "0.13.6", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(
