@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { isPathWithin } from "../shared/fs-safe";
 import { checkoutEnvironment, isOid, offlineGitInvocation, runProcess, withinProcessDeadline } from "./git";
 import type { Commit, PrScope } from "./pr-scope";
+import { decodeChangedPaths } from "./changed-paths";
 
 const maxCommits = 4096;
 const maxGitBytes = 32 * 1024 * 1024;
@@ -356,15 +357,7 @@ export class ObjectReader {
       ]),
       "changed paths",
     );
-    let decoded: string;
-    try {
-      decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes);
-    } catch {
-      return unavailable("undecodable changed paths");
-    }
-    if (decoded && !decoded.endsWith("\0")) unavailable("truncated changed paths");
-    const paths = decoded ? decoded.slice(0, -1).split("\0") : [];
-    if (paths.includes("")) unavailable("empty changed path");
+    const paths = decodeChangedPaths(result.bytes, unavailable);
     this.paths.set(key, paths);
     return paths;
   }
