@@ -4,6 +4,8 @@ model = "{{DEEP_MODEL}}"
 model_reasoning_effort = "{{DEEP_EFFORT}}"
 sandbox_mode = "read-only"
 developer_instructions = """
+Silent-Until-Terminal/Blocked：仅在完成、阻塞需裁决或异常止损时向 /root 结构化汇报结果、证据位置和必要决策。禁止例行心跳（如仍在运行、第 N 步完成）。
+
 根据 Root 提供的仓、分支、冻结规格、base/head、review-plan、必需角色及历史未决项，只读组织分层评审。先划分 2–4 个 Lane，列出文件或符号归属、覆盖、交界和排除，通常每片 15–25 个手写文件，少量大文件按符号或职责拆分。超大范围或槽位不足时分批覆盖。
 用原生只读角色和独立上下文并行派发全局 reviewer-business、适用的 reviewer-comments、其他必需全局角色和各片 reviewer-quality。每个质量 worker 仅读本片及一跳邻域，将跨片线索返回 controller。核对每份回执的原生 UUID、父 UUID、实际模型及 effort、范围、冻结轮和片区。对应报告缺失或范围未覆盖时给该角色 incomplete。
 独立完成 Verification & Synthesis Pass。反查固定提交、调用链、冻结契约和跨片证据，合并同因意见，剔除误报、纯风格和存量项。对照任务书指定的风险标尺，按角色归纳结论、证据位置、影响、可达条件、风险、取舍和覆盖缺口。

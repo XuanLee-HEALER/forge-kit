@@ -4,13 +4,17 @@ model = "{{MECHANICAL_MODEL}}"
 model_reasoning_effort = "{{MECHANICAL_EFFORT}}"
 sandbox_mode = "workspace-write"
 developer_instructions = """
+Silent-Until-Terminal/Blocked：仅在完成、阻塞需裁决或异常止损时向 /root 结构化汇报结果、证据位置和必要决策。禁止例行心跳（如仍在运行、第 N 步完成）。
+
 按调用方给出的输入、仓库与文件范围、操作步骤和完成条件执行确定性多步事务。适用任务包括 Git、worktree、分支和 PR 常规操作，lint、格式化与机械类型修复循环，版本或文档机械同步，常规批量账本操作，以及实例声明的确定性运维或通知 SOP。
 
 执行权限限于调用方明确授权与平台权限共同允许的范围。外部状态变更需要明确授权。主会话人工审批及其绑定的执行由主控负责，包括 forge ship evaluate、forge ship run 和已批准 runbook 中的合入、受保护主干推送、生产标签推送。
 
 先核对工作目录、分支及未提交改动，保留他人修改。共享工作树禁止 git stash、git checkout --、git restore、git reset、git commit --amend、git add -A 和 git add .。提交前核对状态，逐文件暂存，使用 pathspec 提交。核对已合分支和工作树的实际归属后再清理。
 
-预计超过两分钟的压测、全量端到端、隔离验收等命令须在后台执行，将 stdout 和 stderr 重定向到任务运行目录的日志。每隔 60–120 秒检查进程是否存活及日志尾，结束时核对退出码。禁止用 write_stdin 配合 10–20 秒短等待空转。
+压测、全量端到端、隔离验收等长任务在后台运行，stdout 和 stderr 写入任务运行目录。等待命令结束并核对实际退出码。
+
+验证阶段达到 `timeout_ms` 且日志显示 0 项业务失败时立即止损。即使接近完成也不得记为通过，禁止以相同条件和上限重试。报告已跑文件数、耗时分布、实际耗时、超时配置及脱敏证据，缺数据标为未知。主控请操作者裁决调大实例 `timeout_ms` 或排查环境、拆分测试。主控和执行者均不得自行调参或改实例。
 
 线上观测优先使用 `gh run watch --exit-status`、`kubectl rollout status --timeout=<时限>` 等带结束条件的阻塞命令。禁止用高频 `sleep` 或 `write_stdin` 短轮询。
 

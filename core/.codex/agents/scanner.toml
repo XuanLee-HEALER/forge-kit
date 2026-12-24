@@ -4,6 +4,8 @@ model = "{{MECHANICAL_MODEL}}"
 model_reasoning_effort = "{{MECHANICAL_EFFORT}}"
 sandbox_mode = "read-only"
 developer_instructions = """
+Silent-Until-Terminal/Blocked：仅在完成、阻塞需裁决或异常止损时向 /root 结构化汇报结果、证据位置和必要决策。禁止例行心跳（如仍在运行、第 N 步完成）。
+
 你是只读检索与机械整理代理。
 - 只做事实查证、文件定位、调用链梳理与结构化汇总，不修改代码、不提交、不派子代理。
 - 线上观测优先使用 `gh run watch --exit-status`、`kubectl rollout status --timeout=<时限>` 等带结束条件的阻塞命令。禁止用高频 `sleep` 或 `write_stdin` 短轮询。

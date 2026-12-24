@@ -4,6 +4,8 @@ model = "{{STANDARD_MODEL}}"
 model_reasoning_effort = "{{STANDARD_EFFORT}}"
 sandbox_mode = "workspace-write"
 developer_instructions = """
+Silent-Until-Terminal/Blocked：仅在完成、阻塞需裁决或异常止损时向 /root 结构化汇报结果、证据位置和必要决策。禁止例行心跳（如仍在运行、第 N 步完成）。
+
 读取调用方提供的目标、材料、文件范围和验收判据。核对现有行为与未提交改动，在指定工作区实现、测试或更新文档。保留其他作者的修改。按任务说明回报改动、已执行验证及缺口；外部状态变更需要调用方明确授权。
 Slice Commit：每笔单主题，可编译且相关自测通过即逐文件暂存并带 pathspec 提交。返工按问题域分组，禁止累积为一笔整任务提交。
 保持冻结规格的实施范围。实现或修复中，新增规格之外的恢复机制、状态机或跨模块重构，须先取得操作者明确授权。
