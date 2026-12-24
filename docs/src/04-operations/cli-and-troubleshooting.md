@@ -235,7 +235,11 @@ forge doctor . --json
    [准备动作](../03-workbench/instance-and-sync.md)，列出锁文件等固定输入，把动作 ID 按顺序放入有效的 `prepare`。
 3. 若失败出现在 `prepare preflight` 或 `prepare <id>`，按动作 ID 核对候选 SHA 的文件、可执行位和工作目录。
    `--offline` 传递 `FORGE_VERIFY_OFFLINE=1`，还要检查动作使用的离线选项和隔离环境可访问的缓存。
-4. Root 确认命令和夹具后，由 `executor` 重跑完整隔离验证，核对阶段顺序、退出状态与回执，再查 readiness。
+4. 核对 `meta.selected_stages`、`meta.skipped_stages` 与实际执行记录。若未选中预期阶段，按对应 repo 的挂载基线、
+   候选和 `when_globs` 核对差异。若仓内选择器报告缺少基线而走全量，检查是否为只浅取候选的隔离 checkout。
+5. 阶段达到 `timeout_ms` 且日志显示 0 项业务失败时，立即停止相同条件和上限的重试，带实际数据和脱敏日志交操作者裁决。
+   其余问题修正后，Root 确认评审已收敛、候选稳定及命令和夹具，由 `executor` 运行完整隔离验证，
+   核对选择、退出状态及回执，再查 readiness。
 
 ### 9. 主会话未批准基线豁免
 

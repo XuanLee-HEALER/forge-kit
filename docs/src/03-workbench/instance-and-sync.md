@@ -59,10 +59,16 @@ extensions:
       argv: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"]
       inputs: ["package.json", "bun.lock"]
     check: {purpose: verify, cwd: ".", argv: ["bun", "run", "check"], inputs: ["package.json"]}
+    affectedTests:
+      purpose: verify
+      cwd: "."
+      argv: ["bun", "run", "test:affected"]
+      inputs: ["package.json", "bun.lock", "scripts/test-affected.ts", "scripts/test-all.ts", "scripts/test-suite-plan.ts", "scripts/test-suite-scheduling.ts"]
   stages:
     staticCheck: {action: check}
+    affectedTests: {action: affectedTests}
   verification:
-    stages: [staticCheck]
+    stages: [staticCheck, affectedTests]
     max_parser_input_mb: 8
     repos:
       ".":
@@ -75,6 +81,15 @@ extensions:
 `extensions.verification.repos.<repo>.prepare` 省略时继承全局准备列表，显式列表整组替换，`[]` 清空。
 `environment`、`stages`、`required_evidence` 独立继承。默认 `worktree` 跳过准备，
 `isolated` 顺序运行准备动作后再执行阶段。多语言项目可按[地图草案](living-map.md)分别配置。
+
+如需按路径筛选阶段，在 `extensions.stages.<id>.when_globs` 声明非空字符串数组，例如
+`when_globs: ["services/**", "rules.json"]`。字段只允许用于绑定 `purpose: verify` 的阶段。
+规则与 `non_advanceable_globs` 的 repo 相对路径语法相同，支持 `*`、`**`、`?`，裸文件名匹配 repo 根。
+配置报错会指出该字段及不合法的数组项。省略时该阶段总会被选中，示例中的测试选择器因此也会收到可信空集。
+
+完整验证比较当前挂载 repo 的基线与候选，并把只读变更清单交给选中的动作。
+变更输入、选择回执和有效跳过的判定见[阶段执行、回执与失效](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)。
+仓内接入及全量回退见[受影响测试](../04-operations/development-and-testing.md#受影响测试)。
 
 `max_parser_input_mb` 接受 1 到 64 MiB 的整数，repo 覆写优先于全局，省略时缺省为 4 MiB。
 本例根 repo 的有效上限为 16 MiB，其余 repo 缺少覆写时使用 8 MiB。用 `forge instance contract verification` 查看字段规则，

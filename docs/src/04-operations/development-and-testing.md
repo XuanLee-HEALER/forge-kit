@@ -94,14 +94,18 @@ workspace=/path/to/workspace
 
 ### 从定向测试到完整验证
 
-开发时运行受影响的用例。最终候选确定后，`verify` 和 `feature` 两个 Skill 采用相同分工。
+开发和修补期间运行定向或受影响的自测。`verify` 和 `feature` 两个 Skill 采用相同分工。
 Root 查 `forge ledger readiness "$TASK" --repo "$REPO" --json`，结合 `verification_hints`、
 CI 入口和缓存决定档位、命令、环境及夹具。默认 `worktree` 复用已有依赖。若锁文件发生变化，
 先核对 `prepare_actions` 能否从空目录准备依赖，再决定是否加 `--isolated`。
 
 全套测试、构建或隔离 checkout 等耗时验证交给 `executor`。首次或重新派发任一角色均用 `spawn_agent` 显式设置 `fork_turns="none"`。只有续接同一代理的既有任务时才使用 `followup_task` 或 `send_message`。
-最终候选直接运行一次完整 `forge verify`，由执行者一次返回正式回执和关键结果。
+独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，直接运行完整 `forge verify`。
+新提交导致旧回执失效时，停止旧轮并重新核对评审范围。
+Root 按预计量级给 `wait_agent` 单次充足上限（如 600–1200 秒），由原生消息唤醒。
+执行者仅在完成、阻塞需裁决或异常止损时结构化回报结果和证据位置。
 失败时带回阶段、退出状态和脱敏日志。额外安装依赖、切换环境、变更档位、修改配置或放宽检查由 Root 裁决。
+阶段达到时限且日志显示 0 项业务失败时，按[验证止损规则](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)提交证据，由操作者裁决。
 
 升级后隔离运行缺依赖时，先查项目是否声明了准备动作。
 历史夹具准备器负责旧版产物，当前项目的依赖由 L1 单独配置，详见[升级排障](cli-and-troubleshooting.md)。
@@ -121,6 +125,30 @@ Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交
 启用后，`pre-commit` 将暂存的 `.ts`、`.json` 和索引中的 `biome.json`
 读入临时目录运行 Biome。只暂存文件的一部分时，Hook 看到的是本次提交包含的字节。
 失败时按提示修正工作文件，复核后暂存预期改动。整 repo 类型检查、依赖图与测试仍有各自的运行入口。
+
+## 受影响测试
+
+`bun run test:affected` 可作为仓内开发入口，也可由配置的验证阶段调用。
+Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与重导出，沿逆向依赖查找直接和传递影响，
+再加入实际变更的测试及 CLI、子进程等隐式依赖的目录映射。删除与重命名的旧路径参与分析。
+有命中时把稳定去重的现存测试文件交给 `test:all` 调度。可信的零命中输出 `0 affected test files` 并退出 0。
+全量回归由 CI/CD 承担。
+
+```sh
+bun run test:affected --changed-file src/verify/wb-verify.ts
+bun run test:affected --base "$BASE" --head "$HEAD"
+```
+
+日常开发可重复传 `--changed-file`。重命名请传两端，删除请传旧路径。使用 SHA 对时须提供完整的一对，
+并在候选 checkout 运行。两类输入互斥，且优先于 Core 清单。未提供显式参数时读取
+`FORGE_VERIFY_CHANGED_FILES_FILE`，基线取 `FORGE_VERIFY_BASE_SHA`。缺少来源、清单不可读或分析不可靠时，
+输出原因并走全量 `test:all`。
+
+变更涉及锁文件、TypeScript 或 Biome 配置、选择器、调度器或构建入口时走全量。
+`package.json` 和 `kit.toml` 也走全量，除非能从基线与候选内容证明只涉及顶层 `version`。
+经证明的版本例外仍保留静态依赖及实际变更的版本测试。隔离 checkout 浅取候选，
+基线对象可能不可读，此时保守回退全量。该检查只读本地对象，保持浅检出边界。
+动作接入和固定输入示例见[实例配置](../03-workbench/instance-and-sync.md#私有配置各管什么)。
 
 ## 整套测试的两阶段调度
 
