@@ -168,7 +168,7 @@ export function listRiskWaivers(
   return [...waivers.values()];
 }
 
-/** Resolve the attached report and reject receipts from earlier attachment generations. */
+/** Resolve a report issued while attached to the same task, repository and branch that is now attached. */
 export function boundRiskReview(
   ledger: TaskReadAccess,
   attachment: TaskRepoRecord,
@@ -186,13 +186,13 @@ export function boundRiskReview(
     )
     .get(task_id, repo, branch, seq);
   if (!mount || mount.event_type !== "REPO_ATTACHED") return;
-  const detached = ledger.db
-    .query(
-      `SELECT 1 FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=?
-      AND event_type='REPO_DETACHED' AND seq>? LIMIT 1`,
+  const currentMount = ledger.db
+    .query<{ event_type: string }, [string, string, string]>(
+      `SELECT event_type FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=?
+      AND event_type IN ('REPO_ATTACHED','REPO_DETACHED') ORDER BY seq DESC LIMIT 1`,
     )
-    .get(task_id, repo, branch, seq);
-  if (detached) return;
+    .get(task_id, repo, branch);
+  if (currentMount?.event_type !== "REPO_ATTACHED") return;
   const review = readBoundReviewReceipt(event, spec, ledger);
   if (review) return { review, freeze_seq: JSON.parse(event.payload_json).meta.freeze_seq as number };
 }
