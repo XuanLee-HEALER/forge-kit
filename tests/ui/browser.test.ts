@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, Locator, Page, Response } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page, Response } from "playwright-core";
 import { projectMarkdown } from "../../src/ui/markdown/project";
 import iconBaseline from "../fixtures/observatory-icons-v0121.json";
 import { tokenCount, tokens } from "../helpers/audit-cli";
@@ -50,19 +50,13 @@ import {
 } from "./session-fixture";
 
 const build = browserBuild();
-let browser: Browser;
 let components: string;
 
 beforeAll(async () => {
   components = await build.prepare();
-  browser = await build.launch();
 }, 30_000);
-afterAll(async () => {
-  try {
-    await browser?.close();
-  } finally {
-    build.cleanup();
-  }
+afterAll(() => {
+  build.cleanup();
 });
 
 type Theme = "light" | "dark";
@@ -196,12 +190,16 @@ async function runBrowser(
   }>,
 ) {
   const fixture = browserFixture(build.dist, { localGit: options?.localGit });
-  const context = await browser.newContext({
-    viewport: options?.viewport ?? { width: 1280, height: 720 },
-    colorScheme: theme,
-  });
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
   let page: Page | undefined;
   try {
+    // Share the build, but keep the Chrome process lifetime within each test.
+    browser = await build.launch();
+    context = await browser.newContext({
+      viewport: options?.viewport ?? { width: 1280, height: 720 },
+      colorScheme: theme,
+    });
     options?.seed?.(fixture);
     await fixture.start();
     page = await context.newPage();
@@ -239,9 +237,13 @@ async function runBrowser(
       await page?.unrouteAll({ behavior: "wait" });
     } finally {
       try {
-        await context.close();
+        await context?.close();
       } finally {
-        await fixture.close();
+        try {
+          await browser?.close();
+        } finally {
+          await fixture.close();
+        }
       }
     }
   }
