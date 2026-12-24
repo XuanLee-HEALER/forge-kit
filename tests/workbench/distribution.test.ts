@@ -344,12 +344,12 @@ async function checkBundleInputs(root: string) {
   );
   expect(
     service.filter((path) =>
-      /sh-syntax|src\/ledger\/(?:store|schema|tasks|transactions)\.ts$|src\/ledger\/delivery\/.*runbook|src\/ledger\/archive\/files(?:-staging)?\.ts$/.test(
+      /sh-syntax|src\/ledger\/(?:store|schema|tasks|transactions|base\/(?:schema|transactions)|task-lifecycle\/(?:tasks|task-attachments))\.ts$|src\/ledger\/delivery\/.*runbook|src\/ledger\/archive\/files(?:-staging)?\.ts$/.test(
         path,
       ),
     ),
   ).toEqual([]);
-  expect(service.some((path) => path.endsWith("src/ledger/read-queries.ts"))).toBe(true);
+  expect(service.some((path) => path.endsWith("src/ledger/base/read-queries.ts"))).toBe(true);
   expect(application.filter((path) => /mdast|micromark|lucide-preact/.test(path))).toEqual([]);
   expect(application.some((path) => path.endsWith("ui/src/icons.tsx"))).toBe(true);
   expect(
