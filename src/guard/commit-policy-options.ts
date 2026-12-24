@@ -104,7 +104,6 @@ export function parseCommitOptions(words: ShellWord[]) {
       continue;
     }
 
-    if (arg === "-h" && !word.hasExpansion) enabled.add("help");
     for (let j = 1; j < arg.length; j++) {
       const flag = arg[j];
       const name = shortValues[flag];
@@ -115,6 +114,7 @@ export function parseCommitOptions(words: ShellWord[]) {
         }
         break;
       }
+      if (flag === "h" && !word.hasExpansion) enabled.add("help");
       if (flag === "e" && !word.hasExpansion) enabled.delete("no-edit");
       if (flag === "z" && !word.hasExpansion) enabled.add("null");
     }
