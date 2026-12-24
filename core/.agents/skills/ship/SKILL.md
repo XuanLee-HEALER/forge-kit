@@ -19,14 +19,16 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 子任务按 `$subtask` 在独立短分支交付到获准的子任务终点，独立关账后移交父会话。
 
+子任务仅负责初始分叉点 P0（base_sha）至 C_end 的开发、评审、验证、可选 FAT 和关账。禁止子任务同步或合入 P0 后父分支更新，禁止子任务合回父分支。父任务独占合并、冲突解决、语义适配、合并边复核和集成验证，完成后执行 ledger absorb。
+
 1. 父会话用 `forge ledger memory <parent-id>`、`forge ledger readiness <parent-id>` 或 `forge ledger list --json` 确认待处置的已关闭子任务及剩余范围。父任务为 HANDED_OFF 时先执行 `forge ledger resume <parent-id>`，由有权的 OPEN 父会话处置。
 2. 父任务已挂载的仓先把子任务提交合入对应父分支。冲突解决提交单独做增量评审。父任务尚未挂载的仓由吸收操作直接接收已关闭的子分支，沿用该分支。
-3. 执行 `forge ledger absorb <parent-id> --child <child-id>`，可重复传 `--repo <repo>` 分批接收。放弃剩余范围时执行 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，保留 Git 历史。强制关闭的子任务沿用现有处置限制。
+3. 父任务完成合并边复核及集成验证后，执行 `forge ledger absorb <parent-id> --child <child-id>`，可重复传 `--repo <repo>` 分批接收。放弃剩余范围时执行 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，保留 Git 历史。强制关闭的子任务沿用现有处置限制。
 4. 检查吸收回执及父任务 readiness，核对各 repo 实际采用的子任务验证与必需证据来源。按证据缺口补齐评审或验证等缺项，再核对父任务 readiness。父任务按自己的终点取得交付回执。
 
 ## 单任务
 
-1. 确认冻结摘要、锁定测试和干净工作树；核对当前冻结周期和目标 SHA 的独立评审及验证证据。用 `forge ledger readiness <task-id> --json` 核对各仓的 `required_evidence`、实测结果、逐笔递进及适用人工豁免。递进证明须核对来源 SHA、目标 SHA、原始回执、差异和实际采信。`advance` 的成功写入回执标为 `valid: true`、`accepted: false`，readiness 在有效证明实际填补缺口时才标为 `accepted: true`。缺项按提示登记实际结果，到适用阶段再申请证据豁免，由操作者在主会话单独发送 `批准 <bw-id>`。当前范围仍有 blocked、error、incomplete 的已执行角色或未关闭 blocker 时暂停。历史结果保持原始归属。
+1. 确认冻结摘要、锁定测试和干净工作树；核对角色水位有效的独立评审覆盖及当前冻结周期与目标 SHA 的验证证据。用 `forge ledger readiness <task-id> --json` 核对各仓的 `required_evidence`、实测结果、逐笔递进及适用人工豁免。递进证明须核对来源 SHA、目标 SHA、原始回执、差异和实际采信。`advance` 的成功写入回执标为 `valid: true`、`accepted: false`，readiness 在有效证明实际填补缺口时才标为 `accepted: true`。缺项按提示登记实际结果，到适用阶段再申请证据豁免，由操作者在主会话单独发送 `批准 <bw-id>`。当前范围仍有未处置的 blocked、error、incomplete 的已执行角色或未关闭 blocker 时暂停。历史结果保持原始归属。
 2. 按实例阶段创建或更新 PR：默认创建正式 PR（Ready for review），除非操作者明确要求，不得擅自使用 `--draft` 降级（在 PR 中说明已复现的基线失败，在合并前按基线豁免流程处理）。通过 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>` 核对远端 HEAD，将 `forge ledger tip <task-id>` 的见证附入 PR。外部意见用 pr-triage。检查目标分支、固定 HEAD 及必需 CI。
 3. 采用精确动作批准时，先用 `forge ledger runbook create` 登记动作。普通发版单可重复传 `--task <id>` 关联多个任务。需在合并后确定标签目标时，登记同仓目标为 main 的 PR 和 `--tag <repo>:<tag>:after-merge`。即使实例未启用快轨，也可按普通批准与回执流程完成。向用户展示仓、远端、资源、版本、内容摘要和适用时效。主会话单独发送 `批准 <rb-id>` 或 `approve <rb-id>` 后方可兑现。获批主会话用 `forge ledger runbook show <rb-id>` 核对批准状态、会话、期限和登记动作。按绑定核对规范 PR URL、源分支、目标分支、固定 HEAD、实时 base OID 和必需检查。核对通过后用 `gh pr merge <pr> --merge --match-head-commit <head>` 合并。已合并的项直接核验远端结果。仅登记仓库和编号的历史项由操作者核对当前 HEAD、目标分支及必需检查，该登记项没有绑定提交 SHA。授权失效、漂移、检查未通过或证据不足时暂停相关项。平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。刷新目标引用，核验登记 PR 的合并结果及获批 HEAD 可达性。使用后置标签时，核对合并后的远端 main，用 `git tag <tag> <verified-commit>` 在该提交创建本地标签；若标签已存在，先核实其实际目标。缺少 Git 对象时补齐后重试，范围漂移时按实际范围重新建单并批准。在获批会话独立执行 `git push origin refs/tags/<tag>` 并核对远端标签。Guard 通过 `proveTagRange` 核验标签范围，证明不足时暂停。
 4. 核验远端 main 包含待交付提交或相应受核验的合并结果，再登记回执。实例另有终点时按已授权的阶段、顺序和版本继续，记录实际外部状态。到达本次终点后执行 `forge ledger close <task-id>`。核对 ship 摘要和关账档案保留的逐笔递进见证，包括有效性、实际采信和失效原因。
@@ -102,7 +104,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 
 当前冻结周期内同仓、分支、HEAD 的 manual/fail 须经后续同键 manual/pass 覆盖。带缺口关账须由操作者明确同意，`--force` 与 `--force-incomplete` 均须附非空原因。
 
-交付报告逐项列出所有 amend、具体理由和批准情况，区分本次明确批准与无人值守的夹具或接线修复。
+交付报告逐项列出所有 amend、具体理由和批准情况，区分本次明确批准与无人值守的夹具或接线修复。单列 readiness 中仍有效的人工不修复和风险接受处置，包含 waiver_id、review_seq、角色、原风险等级、理由、重议条件及人工审批 seq；核对其适用性，其他证据缺口和独立门禁仍须满足。
 
 收集验收报告、日志和回执并保存到任务运行目录顶层，及时清理临时克隆和重型压测目录。建议在任务 checkout 内单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 

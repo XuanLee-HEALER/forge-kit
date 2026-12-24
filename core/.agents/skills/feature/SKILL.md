@@ -9,6 +9,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 目标仓未规定的工程细节遵循[默认工程规范](references/default-engineering-standards.md)。
 
+涉及鉴权、测试或验收辅助、环境边界时，先查实际代码控制点，再据证据判断风险。禁止未读代码直接拒绝；严格遵守操作者明确的安全与交付边界，禁止擅加白名单等未请求限制。
+
 **输入**为需求、目标仓及分支、授权终点和实例工作说明。先用 `forge ledger status` 恢复既有任务，或用 `forge ledger open` 登记 repo、branch、endpoint 和 depth。endpoint 取操作者授权的最终交付目标，缺省取实例终点。阶段性停在中间环境验证时沿用该终点。一项正式任务沿用同一账本。
 
 多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，实现与测试分别交给独立的 `implementer`，单条轻量命令和主会话审批及绑定执行由主控负责。
@@ -22,6 +24,10 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 冻结后的实施与修复阶段，主控只编排账本与规格、派发独立评审和验证、简报进展。业务及生产代码、数据库迁移、契约测试一律交给 `implementer` 修改，主控禁止直接改动。
 
 `forge ledger amend` 不另设人工审批门槛。每次 `--reason` 须如实写明操作者对本次具体变更的明确批准，或说明属于无人值守的测试夹具或接线修复，并保留原业务断言和阈值。禁止虚构或沿用旧批准。交付报告逐项列出所有修订及理由。
+
+完整模式的 `ssot.md` 只承载初始核心不变量与稳定业务契约，夹具、验收登录和环境接线写入 `test-spec.md`。首冻仅有三份规格。首冻后兼容新增承诺通过 `forge ledger amend --scope addendum` 首次创建或追加 `addendum.md`，另起 Markdown 条目写明承诺和适用边界。只解锁增补及两份派生规格，保留 SSOT 哈希、旧增补条目和已锁测试。独立评审增补、派生规格和新增代码时，对照 SSOT 和前序条目核查语义一致性；哈希一致不能代替语义审查。冲突列为 blocked，经操作者确认后用 `requirement` 或 `invariant` 修订 SSOT 并全量重审。
+
+重冻按角色水位保留有效评审覆盖。requirement/invariant 推进全部角色，tech_spec 只推进 quality/simplify，addendum/test_spec 不推进。按 review-plan 分派实际待审范围；评审覆盖复用不豁免验证。子任务只开发、评审和验证从初始分叉点 P0 到 C_end 的自身差异，独立关账，不引入 P0 后父分支更新、不合回父分支；父任务独占集成、冲突解决、语义适配、合并边复核、集成验证及 absorb。
 
 Thin Orchestrator：预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor，只收最多 15 行结构化摘要与产物路径。压缩后按需读短段落。
 
@@ -59,7 +65,7 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
 - 逐条 `INV-*` 核对至少一个正例和一个关键反例。覆盖公开主路径、L1 失败与恢复、适用红线和已承诺的兼容基线。
 - 逐用例指出所依据的承诺，核对断言是否能区分正确与错误行为。一个用例可覆盖多项承诺。剪除罕见条件的笛卡尔积、与公开入口重复的内部用例、未承诺的历史混跑和框架自带行为。技能与角色指引可用实际任务书、评审报告或对照场景核验。
 
-登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3`。回执出现 `circuit_breaker.triggered` 时立即停止自动修补。`reason=convergence_stalled` 时请操作者审视上游抽象或范围边界。触发独立 L3 熔断时仍按 review 说明风险和修复代价，适用的 L3 接受走 `rw-` 流程。
+登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3`。回执出现 `circuit_breaker.triggered` 时立即停止自动修补。`reason=convergence_stalled` 时请操作者审视上游抽象或范围边界。触发独立 L3 熔断时仍按 review 说明风险和修复代价。操作者可通过 `rw-` 流程人工接受 L1/L2/L3 的不修复处置或原 L3 风险豁免；审批提示保留原等级和影响，批准前不解阻。
 
 **输出与完成条件**为冻结规格、绑定实际 SHA 的评审和验证证据、交付回执及账本状态。正式移交时报告接收方和见证，外部条件未满足时说明实际停在哪一步。
 

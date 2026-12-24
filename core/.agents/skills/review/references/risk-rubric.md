@@ -24,7 +24,7 @@
 
 同一问题的局部补丁开始引入新机制、明显放大复杂度或反复引发邻近回归时，停止叠加。向操作者说明触发前提，以及继续封堵与接受边界各自的损失、恢复效果和实现代价，由操作者裁决。改变冻结承诺须经确认并执行 `forge ledger amend`。
 
-登记阻断使用 `forge ledger review-record` 的 `--status blocked --risk L1|L2|L3`。同任务、仓、分支和冻结轮内，自最近一次 pass 以来已累计至少两条有效 blocked，且最新一条为 L3 时，回执返回 `circuit_breaker.triggered: true`。出现该提示，或上轮 L3 补丁直接引发相邻 L3 回归时，即使命中实质红线也须立即停止自动续修。说明触发前提、实际损失、继续修补的复杂度及接受边界的后果，由操作者决定续修或接受。若接受当前版本的 L3，以 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<理由与前提>" --revisit "<重议条件>"` 申请，操作者在主会话单行发送 `批准 rw-...`。readiness 只按获批的评审、HEAD 与冻结轮解除阻断。
+登记阻断使用 `forge ledger review-record` 的 `--status blocked --risk L1|L2|L3`。同任务、仓、分支和冻结轮内，自最近一次 pass 以来已累计至少两条有效 blocked，且最新一条为 L3 时，回执返回 `circuit_breaker.triggered: true`。出现该提示，或上轮 L3 补丁直接引发相邻 L3 回归时，即使命中实质红线也须立即停止自动续修。说明触发前提、实际损失、继续修补的复杂度及接受边界的后果，由操作者决定续修或接受。对 native blocked L1/L2/L3 不修复，以 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<理由与前提>" --revisit "<重议条件>" --disposition wont_fix` 申请；原 L3 risk_waiver 用法省略 disposition。审批提示保留原等级与影响，尤其是 L1/L2 或红线，评审人仍按原判据登记阻断。只有操作者在主会话单行发送 `批准 rw-...` 或 `approve rw-...` 并经 UserPromptSubmit hook 记录 actor=human 后生效。readiness 按 task_id、repo、branch、review_seq、role、report_sha256 解除精确阻断，覆盖仍按 Git 祖先链核对。显式撤销或该角色水位越过该评审时失效，无关提交、HEAD 变化及未推进该角色水位的重冻保留效力。有效处置清单内的问题不得重复阻断；后续代码导致更严重回归时可作为新问题阻断。
 
 独立的收敛计数按同任务、规范化 repo、分支和角色计算，任意 L1/L2/L3 连续 blocked 至少三轮时返回 `circuit_breaker.triggered: true` 和 `reason=convergence_stalled`。此时立即停止自动续修，交操作者审视上游抽象或范围边界。同组 pass、规格确认、requirement 或 invariant 修订重置计数。提交变化、test_spec 或 tech_spec 修订及锁测重冻延续计数。双命中时顶层展示通用原因，`l3` 保留独立触发和旧计数。
 
