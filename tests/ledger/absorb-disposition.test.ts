@@ -401,7 +401,7 @@ for (const recover of [false, true])
           "FAT sign-off pending",
         );
         f.closeChild("--force-incomplete", "--reason", "Fixture forced closure");
-        a.merge();
+        if (!recover) a.merge();
         f.rejectAbsorb(/force|blocker|incomplete|强关|阻断/i);
         if (!recover) {
           expect(f.absorb("--discard", "--reason", "Documented abandonment").repos).toEqual([a.name]);
@@ -422,6 +422,8 @@ for (const recover of [false, true])
         f.review("child", a, old, head);
         f.verify("child", a);
         const close = f.closeChild();
+        // Integrate only after the recovered child independently closes.
+        a.merge();
         expect(f.absorb()).toMatchObject({
           close_seq: close.seq,
           close_hash: close.entry_hash,
