@@ -1,3 +1,4 @@
+import { readEffectiveReviewWaivers, type BoundReviewWaiver } from "../ledger/review/risk-waivers-read";
 import type { EvidenceAdvancement } from "../ledger/advance/projection";
 import type { EvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { checkReadiness } from "../ledger/readiness/readiness";
@@ -123,6 +124,7 @@ export function checkEnvelopeApproval(ledger: Ledger, e: Envelope) {
 export interface DeliveryEvidence {
   evidenceAdvancements: EvidenceAdvancement[];
   evidenceSources: EvidenceSourceRecord[];
+  reviewWaivers: BoundReviewWaiver[];
 }
 
 export type DeliveryEvidenceObserver = (records: DeliveryEvidence) => void;
@@ -146,6 +148,8 @@ export function approvedCheckouts(
   }));
   const evidenceAdvancements: EvidenceAdvancement[] = [];
   const evidenceSources: EvidenceSourceRecord[] = [];
+  const reviewWaivers: BoundReviewWaiver[] = [];
+  const spec = ledger.getSpecState(e.task_id);
   // Check every local review gate before observing even the first remote repository.
   let firstFailure: { error: unknown } | undefined;
   for (const { row, pin, dir } of checkouts) {
@@ -167,6 +171,13 @@ export function approvedCheckouts(
         },
         false,
       );
+      reviewWaivers.push(
+        ...readEffectiveReviewWaivers(ledger, row, spec).map((waiver) => ({
+          ...waiver,
+          repo: row.repo,
+          branch: row.branch,
+        })),
+      );
       if (check.evidence_advancements) evidenceAdvancements.push(...check.evidence_advancements);
       if (check.evidence_sources) evidenceSources.push(...check.evidence_sources);
       if (!check.ready) throw new Error(check.missing.join(", "));
@@ -174,7 +185,7 @@ export function approvedCheckouts(
       firstFailure ??= { error };
     }
   }
-  observeEvidence?.({ evidenceAdvancements, evidenceSources });
+  observeEvidence?.({ evidenceAdvancements, evidenceSources, reviewWaivers });
   if (firstFailure) throw firstFailure.error;
   for (const { row, pin, dir } of checkouts) {
     if (
@@ -187,7 +198,7 @@ export function approvedCheckouts(
     if (lines > policy.max_lines_changed || files.size > policy.max_files_changed)
       throw new Error("Diff exceeds policy limits");
   }
-  return { checkouts, pins, evidenceAdvancements, evidenceSources };
+  return { checkouts, pins, evidenceAdvancements, evidenceSources, reviewWaivers };
 }
 
 export function checkRunbookApproval(rb: RunbookRecord, e: Envelope) {

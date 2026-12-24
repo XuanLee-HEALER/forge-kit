@@ -369,7 +369,7 @@ export function registerWaiverCommands(parent: Command) {
   const waiver = parserErrors(
     parent
       .command("waiver")
-      .description("Manage verification, evidence and L3 review waivers")
+      .description("Manage verification, evidence and review dispositions")
       .argument("[operation]")
       .addHelpText("after", "\n" + waiverUsage)
       .allowExcessArguments()
@@ -382,13 +382,14 @@ export function registerWaiverCommands(parent: Command) {
       }),
   );
 
-  leaf(waiver, "create", "Request a verification, evidence or L3 review waiver")
+  leaf(waiver, "create", "Request a verification, evidence or review disposition")
     .usage(
-      "--task <id> --repo <repo> --reason <text> (--review <seq> --revisit <text> | --sha <head> (--stage <stage> [--baseline-log <path>] | --evidence <configured-kind>))",
+      "--task <id> --repo <repo> --reason <text> (--review <seq> --revisit <text> [--disposition <type>] | --sha <head> (--stage <stage> [--baseline-log <path>] | --evidence <configured-kind>))",
     )
     .option("--task <id>")
     .option("--repo <repo>")
-    .option("--review <seq>", "Sequence of the current blocked L3 review")
+    .option("--review <seq>", "Sequence of the effective native blocked review")
+    .option("--disposition <type>", "risk_waiver (L3, default) or wont_fix (L1/L2/L3)")
     .option("--revisit <text>", "Conditions for reconsidering the accepted risk")
     .option("--stage <stage>")
     .option("--evidence <configured-kind>")

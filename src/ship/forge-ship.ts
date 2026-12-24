@@ -1,3 +1,4 @@
+import { isBoundReviewWaiver } from "../ledger/review/risk-waivers-read";
 import { advancementWitness, isAdvancementWitness } from "../ledger/advance/history";
 import { isEvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { redactSecrets } from "../shared/redact";
@@ -27,6 +28,7 @@ import { observed, WaitingForTarget, reconcileStage, perform } from "./ship-exec
 
 function disclosedEvidence(records?: DeliveryEvidence, persist = false) {
   return {
+    ...(records && (persist || records.reviewWaivers.length) && { review_waivers: records.reviewWaivers }),
     ...(records?.evidenceAdvancements.length && {
       evidence_advancements: records.evidenceAdvancements.map(advancementWitness),
     }),
@@ -37,7 +39,7 @@ function disclosedEvidence(records?: DeliveryEvidence, persist = false) {
 
 /** Return the historical readiness witnesses captured by this envelope. */
 function witnessedEvidence(ledger: Ledger, task: string, id: string) {
-  function recorded(field: "evidence_advancements" | "evidence_sources") {
+  function recorded(field: "evidence_advancements" | "evidence_sources" | "review_waivers") {
     const row = ledger.db
       .query<{ payload_json: string }, [string, string, string]>(
         `SELECT payload_json FROM events
@@ -52,6 +54,7 @@ function witnessedEvidence(ledger: Ledger, task: string, id: string) {
   return disclosedEvidence({
     evidenceAdvancements: recorded("evidence_advancements").filter(isAdvancementWitness),
     evidenceSources: recorded("evidence_sources").filter(isEvidenceSourceRecord),
+    reviewWaivers: recorded("review_waivers").filter(isBoundReviewWaiver),
   });
 }
 

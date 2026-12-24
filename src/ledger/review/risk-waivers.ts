@@ -1,59 +1,81 @@
 import { randomBytes } from "node:crypto";
 import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
-import { readReviewReceipt } from "./review-receipt";
 import { getSpecState } from "../spec/spec-state";
 import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { EventRecord, LedgerReader } from "../types";
+import type { LedgerReader } from "../types";
 
-import { branchHead, isBlockedL3Review, listRiskWaivers, type RiskBinding } from "./risk-waivers-read";
+import {
+  boundRiskReview,
+  isDisposableReview,
+  isReviewDisposition,
+  listRiskWaivers,
+  type RiskBinding,
+  type ReviewDisposition,
+} from "./risk-waivers-read";
 
 export {
   applicableReviewWaivers,
+  readEffectiveReviewWaivers,
+  readTaskReviewWaivers,
   listRiskWaivers,
   riskWaiverIdPattern,
   type AppliedReviewWaiver,
 } from "./risk-waivers-read";
 
-function currentReview(ledger: LedgerReader, task_id: string, repo: string, review_seq: number) {
+/** Bind a request to the current effective native blocked receipt. */
+function currentReview(
+  ledger: LedgerReader,
+  task_id: string,
+  repo: string,
+  review_seq: number,
+  disposition: ReviewDisposition,
+) {
   if (ledger.getTask(task_id)?.status !== "OPEN") throw new Error("Risk waiver requires an OPEN task");
   const spec = getSpecState(ledger, task_id, { metadataOnly: true });
   if (spec.state !== "FROZEN" || spec.freeze_seq === null)
     throw new Error("Risk waiver requires a FROZEN specification");
-  const event = ledger.db
-    .query<EventRecord, [string, number]>(
-      "SELECT * FROM events WHERE task_id=? AND seq=? AND json_valid(payload_json)",
-    )
-    .get(task_id, review_seq);
-  const review = event ? readReviewReceipt(event, spec) : undefined;
-  if (
-    !event?.repo ||
-    canonicalRepoPath(ledger.workbenchRoot, event.repo) !== repo ||
-    !isBlockedL3Review(review)
-  )
-    throw new Error("Risk waiver requires a current native blocked L3 review on the selected repository");
-  const attachment = ledger
-    .getTaskRepos(task_id)
-    .find((row) => row.repo === repo && row.branch === event.branch);
-  if (!attachment) throw new Error("Risk waiver review branch is not attached to the task");
-  if (branchHead(ledger, attachment) !== review.head)
-    throw new Error("Risk waiver review HEAD differs from attached branch HEAD");
-  return {
-    task_id,
-    repo,
-    branch: attachment.branch,
-    head: review.head,
-    freeze_seq: spec.freeze_seq,
-    review_seq,
-    role: review.role,
-    report_sha256: review.report_sha256,
-  } satisfies RiskBinding;
+  for (const attachment of ledger.getTaskRepos(task_id)) {
+    if (attachment.repo !== repo) continue;
+    const binding = boundRiskReview(ledger, attachment, spec, review_seq);
+    if (!binding || !isDisposableReview(binding.review, disposition)) continue;
+    const { review, freeze_seq } = binding;
+    return {
+      task_id,
+      repo,
+      branch: attachment.branch,
+      head: review.head,
+      freeze_seq,
+      review_seq,
+      role: review.role,
+      report_sha256: review.report_sha256,
+      disposition,
+      risk: review.risk,
+      impact: redactSecrets(review.summary),
+    } satisfies RiskBinding;
+  }
+  throw new Error(
+    disposition === "risk_waiver"
+      ? "Risk waiver requires a current native blocked L3 review on the selected repository"
+      : "wont_fix requires a current native blocked L1/L2/L3 review on the selected repository",
+  );
 }
 
 export function createRiskWaiver(
   ledger: LedgerReader,
-  params: { task: string; repo: string; review: string; reason: string; revisit: string; session?: string },
+  params: {
+    task: string;
+    repo: string;
+    review: string;
+    reason: string;
+    revisit: string;
+    disposition?: string;
+    session?: string;
+  },
 ) {
+  const disposition = params.disposition ?? "risk_waiver";
+  if (!isReviewDisposition(disposition))
+    throw new Error("Unknown review disposition: " + redactSecrets(disposition));
   const seq = Number(params.review);
   if (!/^\d+$/.test(params.review) || !Number.isSafeInteger(seq) || seq < 1)
     throw new Error("Risk waiver requires a positive safe integer in --review");
@@ -62,7 +84,7 @@ export function createRiskWaiver(
   if (!reason || !revisit) throw new Error("Risk waiver requires nonempty --reason and --revisit");
   const repo = canonicalRepoPath(ledger.workbenchRoot, params.repo);
   return withImmediateTx(ledger.db, () => {
-    const binding = currentReview(ledger, params.task, repo, seq);
+    const binding = currentReview(ledger, params.task, repo, seq, disposition);
     const date = new Date();
     const day = String(date.getMonth() + 1).padStart(2, "0") + String(date.getDate()).padStart(2, "0");
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -90,11 +112,18 @@ export function approveRiskWaiverFromPrompt(ledger: LedgerReader, id: string, se
   return withImmediateTx(ledger.db, () => {
     const waiver = listRiskWaivers(ledger, { id })[0];
     if (!waiver || waiver.status !== "PENDING") throw new Error("Risk waiver is not PENDING: " + id);
-    const binding = currentReview(ledger, waiver.task_id, waiver.repo, waiver.review_seq);
+    const binding = currentReview(
+      ledger,
+      waiver.task_id,
+      canonicalRepoPath(ledger.workbenchRoot, waiver.repo),
+      waiver.review_seq,
+      waiver.disposition,
+    );
     if (
       waiver.branch !== binding.branch ||
       waiver.head !== binding.head ||
       waiver.freeze_seq !== binding.freeze_seq ||
+      waiver.risk !== binding.risk ||
       waiver.role !== binding.role ||
       waiver.report_sha256 !== binding.report_sha256
     )
@@ -107,7 +136,7 @@ export function approveRiskWaiverFromPrompt(ledger: LedgerReader, id: string, se
       repo: waiver.repo,
       branch: waiver.branch,
       sha: waiver.head,
-      payload: { waiver_id: id, created_seq: waiver.created_seq },
+      payload: { waiver_id: id, created_seq: waiver.created_seq, disposition: waiver.disposition },
     });
     return listRiskWaivers(ledger, { id })[0];
   });

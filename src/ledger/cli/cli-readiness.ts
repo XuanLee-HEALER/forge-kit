@@ -1,5 +1,6 @@
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { canonicalRepoPath, type ReviewRole } from "../../workbench/config";
+import { readTaskReviewWaivers, type BoundReviewWaiver } from "../review/risk-waivers-read";
 import type { WaiverReceipt } from "../review/baseline-waivers";
 import { advancementText, type EvidenceAdvancement, type EvidenceMeasurement } from "../advance/projection";
 import { childReadinessGaps } from "../absorb/children";
@@ -35,6 +36,11 @@ export function readinessCli(
       const bindings: { repo: string; branch: string; head: string; required_review_roles?: ReviewRole[] }[] =
         [];
       const baseline_waivers: WaiverReceipt[] = [];
+      const review_waivers: BoundReviewWaiver[] = task
+        ? readTaskReviewWaivers(ledger, task_id).filter(
+            (waiver) => repo === undefined || repo === waiver.repo,
+          )
+        : [];
       const required_evidence: RequiredEvidenceResult[] = [];
       const evidence_advancements: EvidenceAdvancement[] = [];
       const evidence_measurements: EvidenceMeasurement[] = [];
@@ -120,6 +126,7 @@ export function readinessCli(
         missing,
         bindings,
         baseline_waivers,
+        review_waivers,
         required_evidence,
         verification_hints,
         ...(showBaselineWaiverHint && { baseline_waiver_hint: baselineWaiverHint }),
@@ -137,6 +144,10 @@ export function readinessCli(
       console.log("Endpoint " + report.endpoint + " · freeze " + (report.freeze_seq ?? "none"));
     for (const binding of report.bindings)
       console.log(binding.repo + ":" + binding.branch + " @ " + binding.head);
+    for (const waiver of report.review_waivers)
+      console.log(
+        `${waiver.waiver_id} · ${waiver.disposition} · ${waiver.risk} · ${waiver.repo}:${waiver.branch} · #${waiver.review_seq} · ${waiver.role} · ${waiver.reason} · revisit: ${waiver.revisit} · approved #${waiver.approval_seq}`,
+      );
     for (const waiver of report.baseline_waivers)
       console.log(waiver.waiver_id + " · " + waiver.stage_id + " · " + waiver.repo + " @ " + waiver.head);
     for (const evidence of report.required_evidence)

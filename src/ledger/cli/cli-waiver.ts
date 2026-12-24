@@ -5,6 +5,7 @@ import {
   listRiskWaivers,
   revokeRiskWaiver,
   riskWaiverIdPattern,
+  readTaskReviewWaivers,
 } from "../review/risk-waivers";
 import { lifecycleSession } from "../session";
 import type { LedgerReader } from "../types";
@@ -21,9 +22,10 @@ export function createWaiverCli(
     baselineLog?: string;
     review?: string;
     revisit?: string;
+    disposition?: string;
   },
 ) {
-  const { task, repo, stage, evidence, sha, reason, baselineLog, review, revisit } = values;
+  const { task, repo, stage, evidence, sha, reason, baselineLog, review, revisit, disposition } = values;
   if (review !== undefined) {
     if (
       !task ||
@@ -42,12 +44,13 @@ export function createWaiverCli(
       review,
       reason,
       revisit,
+      disposition,
       session: lifecycleSession(),
     });
     console.log(JSON.stringify(waiver, null, 2));
     return;
   }
-  if (revisit !== undefined) throw new Error(waiverUsage);
+  if (revisit !== undefined || disposition !== undefined) throw new Error(waiverUsage);
   if (!task || !repo || !sha || !reason || (stage === undefined) === (evidence === undefined))
     throw new Error(waiverUsage);
   const common = { task, repo, sha, reason, session: lifecycleSession() };
@@ -66,7 +69,16 @@ export function createWaiverCli(
 }
 
 export function listWaiversCli(ledger: LedgerReader, values: { task?: string }) {
-  const waivers = [...listWaivers(ledger, values), ...listRiskWaivers(ledger, values)];
+  const reviews = listRiskWaivers(ledger, values);
+  const effective = new Set(
+    [...new Set(reviews.map(({ task_id }) => task_id))]
+      .flatMap((task) => readTaskReviewWaivers(ledger, task))
+      .map(({ waiver_id }) => waiver_id),
+  );
+  const waivers = [
+    ...listWaivers(ledger, values),
+    ...reviews.map((review) => ({ ...review, effective: effective.has(review.waiver_id) })),
+  ];
   console.log(JSON.stringify(waivers, null, 2));
 }
 

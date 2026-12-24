@@ -1,3 +1,4 @@
+import { archivedReviewWaivers } from "./review-waivers";
 import { advancementHistory } from "../../ledger/advance/history";
 import { decodeGateSnapshot } from "../../ledger/readiness/gate-snapshot";
 import { isEvidenceSourceRecord } from "../../ledger/readiness/evidence-sources";
@@ -144,6 +145,7 @@ export function buildAudit(
   if (modelNames.includes("")) warnings.push("Some token usage has no identifiable model.");
   const evidence_advancements = auditedAdvancements(evidence);
   const evidence_sources = auditedSources(evidence);
+  const review_waivers = archivedReviewWaivers(evidence.events);
   const summary = {
     schema_version: 1,
     task_id: redactAuditText(task.task_id),
@@ -171,6 +173,7 @@ export function buildAudit(
       model: modelKeys[i],
       usage: inc.usage,
     })),
+    ...(review_waivers.length && { review_waivers }),
     ...(Array.isArray(evidence.baselineWaivers) && { baseline_waivers: evidence.baselineWaivers }),
     ...(evidence_advancements.length && { evidence_advancements }),
     ...(evidence_sources.length && { evidence_sources }),
@@ -226,6 +229,7 @@ export function summaryMarkdown(summary: Summary) {
     overlapping_tasks,
     shared_session,
     baseline_waivers,
+    review_waivers,
     evidence_advancements,
     evidence_sources,
     task_id,
@@ -285,6 +289,11 @@ export function summaryMarkdown(summary: Summary) {
     ...Object.entries(rework).map(([key, value]) => row([key, value])),
     "",
   ];
+  if (review_waivers?.length) {
+    result.push("## Accepted review dispositions", "", ...header(["Waiver", "Disposition"]));
+    for (const record of review_waivers) result.push(row([record.waiver_id, JSON.stringify(record)]));
+    result.push("");
+  }
   if (evidence_sources?.length) {
     result.push("", "## Evidence sources", "", ...header(["Receipt", "Source"]));
     for (const record of evidence_sources) result.push(row([record.receipt_seq, JSON.stringify(record)]));

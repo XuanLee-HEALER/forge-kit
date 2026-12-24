@@ -19,6 +19,7 @@ import {
   writePrivateFile,
 } from "./files-path";
 
+import { archivedReviewWaivers } from "./review-waivers";
 import { tokenFields } from "../cost/usage";
 
 const usageCounters: ReadonlySet<string> = new Set(tokenFields);
@@ -80,6 +81,11 @@ export function legacyArchiveText(task: TaskRecord, repos: TaskRepoRecord[], eve
     lines.push(
       `- \`${safe(repo.repo)}\` (${safe(repo.branch)}): base=\`${safe(repo.base_sha ?? "-")}\`, head=\`${safe(repo.head_sha ?? "-")}\``,
     );
+  }
+  const reviews = archivedReviewWaivers(events);
+  if (reviews.length) {
+    lines.push("", "## Accepted review dispositions", "");
+    for (const review of reviews) lines.push("- " + JSON.stringify(review));
   }
   lines.push("", "## Event Chain", "");
   for (const event of events) {

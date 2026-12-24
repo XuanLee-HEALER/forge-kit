@@ -63,6 +63,11 @@ function pinnedPrHandoff(id: string, actions: RunbookActions, releaseId?: string
   );
 }
 
+/** Surface the exact review risk and operator decision before and after approval. */
+function describeReviewDisposition(review: ReturnType<typeof listRiskWaivers>[number]) {
+  return `${review.waiver_id} ${review.disposition} · ${review.risk} · review #${review.review_seq} · ${review.impact} · reason: ${review.reason} · revisit: ${review.revisit}`;
+}
+
 /** A mention may explain how to approve a pending request, but never authorizes it. */
 function pendingApprovalHint(ledger: Ledger, id: string) {
   if (id.startsWith("ft-")) {
@@ -71,9 +76,11 @@ function pendingApprovalHint(ledger: Ledger, id: string) {
       .get(id);
     if (pending) return `未识别为快轨批准。请在主会话聊天框单独发送一行纯文本「快轨批准 ${id}」。`;
   } else {
-    const list = riskWaiverIdPattern.test(id) ? listRiskWaivers : listWaivers;
-    if (list(ledger, { id })[0]?.status === "PENDING")
-      return `未识别为豁免批准。请在主会话聊天框单独发送一行纯文本「批准 ${id}」。`;
+    const hint = `未识别为豁免批准。请在主会话聊天框单独发送一行纯文本「批准 ${id}」。`;
+    if (riskWaiverIdPattern.test(id)) {
+      const review = listRiskWaivers(ledger, { id })[0];
+      if (review?.status === "PENDING") return hint + "\n" + describeReviewDisposition(review);
+    } else if (listWaivers(ledger, { id })[0]?.status === "PENDING") return hint;
   }
 }
 
@@ -156,9 +163,13 @@ export function handleUserPromptRunbookDirectives(
       for (const id of new Set(requested)) {
         const risk = riskWaiverIdPattern.test(id);
         try {
-          const approve = risk ? approveRiskWaiverFromPrompt : approveWaiverFromPrompt;
-          const record = approve(ledger, id, sessionId);
-          notes.push(record.waiver_id + " " + record.status);
+          if (risk) {
+            const record = approveRiskWaiverFromPrompt(ledger, id, sessionId);
+            notes.push(record.waiver_id + " " + record.status + "\n" + describeReviewDisposition(record));
+          } else {
+            const record = approveWaiverFromPrompt(ledger, id, sessionId);
+            notes.push(record.waiver_id + " " + record.status);
+          }
         } catch (error) {
           notes.push(id + (risk ? " risk" : " baseline") + " waiver approval refused: " + error);
         }

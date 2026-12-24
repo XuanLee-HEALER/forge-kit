@@ -5,6 +5,7 @@ import { memoryRepos } from "./memory-evidence";
 import { memorySpec } from "./memory-spec";
 import { memoryText, trimUtf8 } from "./memory-text";
 import { fitRelayRow, latestRelay, relayRows } from "../relay/relay-projection";
+import { readTaskReviewWaivers } from "../review/risk-waivers-read";
 import { getSpecState } from "../spec/spec-state";
 import type { LedgerReader } from "../types";
 
@@ -66,6 +67,7 @@ function readMemory(ledger: LedgerReader, id: string) {
       .filter(({ event_type }) => event_type !== "DECISION_RECORDED")
       .map(({ seq, key, summary }) => ({ seq, key: memoryText(key, 160), summary: memoryText(summary) })),
     blockers: openBlockers(ledger.db, id),
+    review_waivers: readTaskReviewWaivers(ledger, id),
     repos: memoryRepos(ledger, task, spec, relay !== undefined),
     memory_path: ".workbench/runs/" + (memoryText(id, 160) ?? "") + "/memory.md",
   };
@@ -99,7 +101,7 @@ type MemorySection = { heading: string; rows: string[] };
 
 /** Build summary sections in priority order. Receipt details follow the per-repo conclusions. */
 function memorySections(memory: MemoryProjection): MemorySection[] {
-  const { relay, blockers, pending_absorb, repos, children, decisions, spec } = memory;
+  const { relay, blockers, pending_absorb, repos, children, decisions, spec, review_waivers } = memory;
   return [
     ...(relay ? [{ heading: "Session Relay", rows: relayRows(relay, memoryText) }] : []),
     {
@@ -111,6 +113,13 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
       rows: pending_absorb.map(
         (child) =>
           `${child.task_id} · ${child.title} · ${child.pending_without_repos ? "task-level (no repositories)" : child.pending.join(", ")}`,
+      ),
+    },
+    {
+      heading: "Accepted review dispositions",
+      rows: review_waivers.map(
+        (waiver) =>
+          `${waiver.waiver_id} · ${waiver.disposition} · ${waiver.risk} · #${waiver.review_seq} · ${waiver.role} · ${waiver.repo}:${waiver.branch} · ${waiver.reason} · revisit: ${waiver.revisit} · approved #${waiver.approval_seq}`,
       ),
     },
     {
@@ -142,6 +151,7 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
         ...(spec.ssot_confirmed
           ? [`SSOT confirmed #${spec.ssot_confirmed_seq} · ${spec.ssot_confirmed_sha256}`]
           : []),
+        ...(spec.addendum ? ["Addendum " + spec.addendum] : []),
         ...spec.invariants,
       ],
     },

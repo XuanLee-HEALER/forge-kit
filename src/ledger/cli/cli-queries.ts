@@ -1,3 +1,4 @@
+import { archivedReviewWaivers } from "../../audit/archive/review-waivers";
 import { readBreakGlassFromDb, breakGlassLockMessage } from "../break-glass";
 import { auditTask, autoAudit } from "../../audit/archive/files";
 import { pruneAuditTraces } from "../../audit/archive/prune";
@@ -89,6 +90,7 @@ export const queryCommands = {
       const closed =
         task.status === "CLOSED" && events.findLast((event) => event.event_type === "TASK_CLOSED");
       const baselineWaivers = closed && JSON.parse(closed.payload_json).baseline_waivers;
+      const review_waivers = closed ? archivedReviewWaivers(events) : [];
       const data = {
         task: related(ledger, task),
         spec: ledger.getSpecState(values.task),
@@ -96,6 +98,7 @@ export const queryCommands = {
         blockers: ledger.getTaskBlockers(values.task),
         events,
         ...(baselineWaivers && { baseline_waivers: baselineWaivers }),
+        ...(review_waivers.length && { review_waivers }),
         evidence: events
           .filter((event) => event.event_type === "EVIDENCE_CAPTURED")
           .map((event) => {
@@ -107,6 +110,7 @@ export const queryCommands = {
         printRelations(data.task);
         for (const row of data.repos)
           console.log(`  ${row.repo}:${row.branch} @ ${row.head_sha ?? "unknown"}`);
+        for (const waiver of review_waivers) console.log("  " + JSON.stringify(waiver));
         for (const item of data.evidence) console.log("  " + item);
       } else console.log(JSON.stringify(data, null, 2));
     } else if (values.repo && values.branch) {
@@ -191,7 +195,8 @@ export const queryCommands = {
       actor: values.actor,
     });
     const archivePath = values.archive === false ? null : autoAudit(ledger, task_id);
-    printArchiveResult({ task, archivePath, sweepable });
+    const review_waivers = archivedReviewWaivers(ledger.getTaskEvents(task_id));
+    printArchiveResult({ task, archivePath, sweepable, ...(review_waivers.length && { review_waivers }) });
   },
 
   archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {

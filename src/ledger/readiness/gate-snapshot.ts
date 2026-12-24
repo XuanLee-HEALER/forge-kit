@@ -117,7 +117,17 @@ function reviewWaivers(value: unknown) {
         nonempty(item.waiver_id) &&
         sequence(item.review_seq) &&
         nonempty(item.role) &&
-        item.status === "APPROVED",
+        item.status === "APPROVED" &&
+        (["disposition", "risk", "reason", "revisit", "approval_seq", "effective"].every(
+          (key) => item[key] === undefined,
+        ) ||
+          ((item.disposition === "risk_waiver"
+            ? item.risk === "L3"
+            : item.disposition === "wont_fix" && ["L1", "L2", "L3"].includes(String(item.risk))) &&
+            nonempty(item.reason) &&
+            nonempty(item.revisit) &&
+            sequence(item.approval_seq) &&
+            item.effective === true)),
     )
   );
 }
