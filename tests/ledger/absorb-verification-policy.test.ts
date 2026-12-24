@@ -103,8 +103,12 @@ function prepare(f: AbsorbFixture, includeTargeted = false, includeSibling = tru
   }
   const stableBefore = stable && f.readiness(stable.name);
   f.task(childSession, child, "--parent", parent);
-  const base = app.head();
-  app.startChild(base);
+  app.startChild(app.base);
+  // Independently commit equivalent bytes so the same-tree merge has no shared post-P0 commit.
+  writeFileSync(join(app.childDir, "parent.txt"), readFileSync(join(app.dir, "parent.txt")));
+  app.short("add", "--", "parent.txt");
+  app.short("commit", "-m", "Independent child change matching parent content");
+  expect(app.ancestor(app.head(), app.childHead())).toBe(false);
   app.childCommit("child.txt", "Reviewed addition");
   if (includeTargeted) {
     app.childCommit(
@@ -392,7 +396,18 @@ test(
   async () => {
     await withAbsorbFixture((f) => {
       verificationConfig(f, "isolated");
-      const { app } = prepare(f, false, false);
+      const app = f.repo("app");
+      f.task(parentSession, parent);
+      const childBase = app.startParent();
+      f.attach("parent", app, app.base, childBase);
+      f.freeze(parentSession, parent);
+      f.review("parent", app, app.base, childBase);
+      f.task(childSession, child, "--parent", parent);
+      app.startChild(childBase);
+      const head = app.childCommit("child.txt", "Reviewed addition");
+      f.attach("child", app, childBase, head);
+      f.freeze(childSession, child);
+      f.review("child", app, childBase, head);
       success(runVerify(f, app, "child"));
       useHistoricalReceipt(f, receipt(f));
       f.closeChild();
