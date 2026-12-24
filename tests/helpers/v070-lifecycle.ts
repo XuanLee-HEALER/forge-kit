@@ -193,6 +193,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
     endpoint = "local",
     attached: Repo[] = [],
     beforeFreeze?: () => void,
+    depth: "targeted" | "full" = "targeted",
   ) {
     ledger(
       "open",
@@ -213,7 +214,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
       "--head",
       repo.head(),
       "--depth",
-      "targeted",
+      depth,
       "--endpoint",
       endpoint,
     );
@@ -236,9 +237,14 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
     for (const other of attached) attach(other);
     beforeFreeze?.();
     const scope = s.privateFile(
-      ".workbench/specs/" + id + "/scope.md",
+      ".workbench/specs/" + id + (depth === "full" ? "/ssot.md" : "/scope.md"),
       "Verify and review this candidate.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
+    if (depth === "full") {
+      s.hook("UserPromptSubmit", { session_id: "fixture-main", prompt: `确认规格 ${id}` });
+      s.privateFile(`.workbench/specs/${id}/tech-spec.md`, "Keep the existing entry point.\n");
+      s.privateFile(`.workbench/specs/${id}/test-spec.md`, "Verify the fixture contract.\n");
+    }
     const freeze = () => ledger("freeze", id, "--lock-tests", "contract.txt").spec.freeze_seq as number;
     freeze();
     const status = () => ledger("status", "--task", id, "--json");
