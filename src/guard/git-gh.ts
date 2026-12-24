@@ -28,9 +28,14 @@ import {
   type DeferredTagApproval,
 } from "./runbook-state";
 
-export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: WorkbenchConfig): string | null {
+export function checkGitPhysicalFuse(
+  cmd: string | ShellInvocation[],
+  cfg: WorkbenchConfig,
+  expandedWriteFeedback?: (call: ShellInvocation) => string | null,
+): string | null {
   const commands = typeof cmd === "string" ? inspectShell(cmd, process.cwd()) : cmd;
-  for (const { prefix, words } of commands) {
+  for (const call of commands) {
+    const { prefix, words } = call;
     if (prefix.bin !== "git") continue;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git) continue;
@@ -75,8 +80,10 @@ export function checkGitPhysicalFuse(cmd: string | ShellInvocation[], cfg: Workb
     if (
       ["push", "checkout", "add", "commit", "stash", "clean"].includes(git.subcmd) &&
       words.some((word) => word.hasExpansion && /[$`]/.test(word.value))
-    )
-      return "物理保险丝：无法确定 Git 写入参数。";
+    ) {
+      const feedback = expandedWriteFeedback?.(call);
+      return "物理保险丝：无法确定 Git 写入参数。" + (feedback ? "\n" + feedback : "");
+    }
   }
   return null;
 }

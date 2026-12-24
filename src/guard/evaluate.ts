@@ -15,6 +15,7 @@ import { checkProdDb, isHttpWriteCommand } from "./sql-http";
 import { TargetResolutionError, writeTargets } from "./write-targets";
 import { checkLedgerTamper } from "./tamper";
 import { checkPrTemplate } from "./pr-template";
+import { checkCommitPolicy, commitExpansionFeedback } from "./commit-policy";
 import {
   emitPreToolUseDeny,
   extractShellCommand,
@@ -84,6 +85,10 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
     ? emergencyShellDenial(workbenchRoot, input, cfg, commands, toolWorkdir, deadline)
     : ordinaryShellDenial(workbenchRoot, input, cfg, commands, cmd, toolWorkdir, deadline);
   if (refusal) return refusal;
+  if (cfg.hasCommitPolicy) {
+    const commit = checkCommitPolicy(workbenchRoot, commands);
+    if (commit) return commit;
+  }
   if (Date.now() >= deadline) return GUARD_TIMEOUT_MESSAGE;
   if (active) beginBreakGlassCommand(workbenchRoot, active, input, cmd, toolWorkdir, privileged);
   return null;
@@ -122,7 +127,11 @@ function ordinaryShellDenial(
   ) {
     return "物理保险丝（fail-closed）：工作台已启用 require_prod_db_hosts，但未配置任何 prod_db_hosts，拒绝执行数据库/HTTP 写命令直至补齐配置。";
   }
-  const git = checkGitPhysicalFuse(commands, cfg);
+  const git = checkGitPhysicalFuse(
+    commands,
+    cfg,
+    cfg.hasCommitPolicy ? (call) => commitExpansionFeedback(workbenchRoot, call) : undefined,
+  );
   if (git) return git;
   for (const {
     prefix: { bin, args },
