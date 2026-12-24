@@ -4,8 +4,6 @@ import { readChangedCommitPaths } from "../../git/changed-paths";
 import { sha256Hex } from "../../shared/hash";
 import { matchesGlob } from "../../shared/path";
 import type { resolveInstance } from "../../workbench/instance";
-import { createTemporaryDirectory } from "../isolation/verification-temp";
-import type { VerificationRun } from "./verification-run";
 
 export interface VerificationSelection {
   base_sha: string;
@@ -52,10 +50,9 @@ export function verificationSelection(
   return { bytes, receipt };
 }
 
-/** Create a private read-only manifest whose directory belongs to the verification run. */
-export function writeVerificationManifest(run: VerificationRun, bytes: Uint8Array) {
-  run.temporary ??= createTemporaryDirectory(run.snap.dir);
-  const changedFilesFile = join(run.temporary, "changed-files");
+/** Create a read-only manifest in the caller's private temporary directory. */
+export function writeVerificationManifest(temporary: string, bytes: Uint8Array) {
+  const changedFilesFile = join(temporary, "changed-files");
   writeFileSync(changedFilesFile, bytes, { flag: "wx", mode: 0o600 });
   chmodSync(changedFilesFile, 0o400);
   return changedFilesFile;

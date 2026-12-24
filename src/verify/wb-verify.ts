@@ -16,6 +16,7 @@ import { reuseVerification } from "./receipts/verification-receipt-reuse";
 import { VerificationRun, type VerificationKind } from "./execution/verification-run";
 import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
 import { enterVerificationScope } from "./isolation/verification-scope";
+import { createTemporaryDirectory } from "./isolation/verification-temp";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { executeVerificationStages } from "./execution/verification-stages";
@@ -96,9 +97,10 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       run.schedule.checkpoint();
       run.selection = receipt;
       run.phase = "verification changed-file manifest";
+      run.temporary ??= createTemporaryDirectory(snap.dir);
       run.stageInputs = {
         baseSha: receipt.base_sha,
-        changedFilesFile: writeVerificationManifest(run, bytes),
+        changedFilesFile: writeVerificationManifest(run.temporary, bytes),
       };
     }
     const selectedStages = run.selection?.selected_stages ?? [];
