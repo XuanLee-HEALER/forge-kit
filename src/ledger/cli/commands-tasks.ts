@@ -294,7 +294,7 @@ export function registerEvidenceCommands(ledger: Command) {
     .usage("<task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]")
     .option("--repo <repo>", "Select an attached repository")
     .option("--branch <branch>", "Select an attached branch")
-    .option("--base <sha>", "Explicit commit SHA; defaults to uncovered review ranges")
+    .option("--base <sha>", "Explicit commit SHA; defaults to the first dispatch range")
     .option("--head <sha>", "Commit SHA, defaulting to the local branch tip")
     .option("--json", "Print the plan as JSON")
     .addHelpText(
@@ -302,9 +302,21 @@ export function registerEvidenceCommands(ledger: Command) {
       `
 The range must be on the attached branch's history, after or at the task baseline
 with a strictly later head. At 30 handwritten changed files or 1500 handwritten
-added and deleted lines the tier is partitioned. With no explicit range, plans
-use valid role coverage to size pending ranges. Explicit selections retain all
-other pending ranges and unresolved issues in the plan.
+added and deleted lines the tier is partitioned.
+
+pending_ranges lists all coverage gaps, with roles, tier and stats for each gap.
+dispatch_ranges groups all roles needing review by registerable base..head,
+with tier and stats for the actual review to assign. Its head is the live tip,
+and its tree diff is nonempty. With no explicit range the top-level range and
+stats describe the first dispatch range, or the baseline..tip range when empty.
+An explicit selection changes only the top-level range and stats. An empty
+dispatch_ranges array means there is no range to dispatch. Always check blockers
+separately for unresolved issues, even when the coverage gaps are empty.
+required_roles describes the overall role policy.
+
+Examples: a gap H1..H2 with tip H3 dispatches H1..H3. When H3 has the same
+tree as H1, the dispatch widens to the task baseline. If one role needs a full
+review and another needs a small tail review, dispatch each with its own tier.
 
 Scale excludes common dependency lock files, regular files in generated/ or
 __generated__/ directories, *.generated.* and *.gen.* names, and files with a

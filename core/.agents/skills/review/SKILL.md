@@ -7,7 +7,9 @@ description: 需要独立审查固定版本的变更或复核修复时，查看�
 
 请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。
 
-1. 派发前运行 `forge ledger reviews <task-id>` 和 `forge ledger review-plan <task-id> --repo <repo> --branch <branch> --json`。核对冻结规格、挂载、基线、固定候选 HEAD、完整路径、必需角色、已审范围和未决项。复核也核对实际拟审的 `--base` 与 `--head`。按计划列出的每段待审区间及角色分别采用该区间的 standard 或 partitioned 分诊。全量和增量混合时分开派发；显式选择区间不能消除其他缺口。子任务只审初始分叉点 P0 至 C_end 的自身差异，引入 P0 后父分支更新时停止派发并恢复合规分支，父任务独占集成及其评审验证。
+1. 派发前运行 `forge ledger reviews <task-id>` 和 `forge ledger review-plan <task-id> --repo <repo> --branch <branch> --json`。核对冻结规格、挂载、基线、固定候选 HEAD、完整路径、必需角色、已审范围和未决项。`pending_ranges` 列完整覆盖缺口；按 `dispatch_ranges` 的每段可登记 base/head、角色、tier 和 stats 派发，登记终点须为当前分支 HEAD 且树差异非空。`required_roles` 表示整体策略。未显式选择时，顶层范围与规模为首段派发范围，空清单时回退到基线至 HEAD；`dispatch_ranges: []` 表示无区间需派发，仍须独立检查 `blockers`。显式 `--base`/`--head` 只改变顶层范围与规模，保留其他缺口和未决项。子任务只审初始分叉点 P0 至 C_end 的自身差异，引入 P0 后父分支更新时停止派发并恢复合规分支，父任务独占集成及其评审验证。
+
+   例如，H1..H2 缺口后已有 H2..H3 覆盖，派发 H1..H3，保留原缺口供核对；H1 与 H3 树相同时扩大至任务基线。quality 需从基线全审、business 只需小增量时，分别按各 `dispatch_ranges` 区间的 standard 或 partitioned 分诊派发。
 2. `standard` 默认仅派发 `forge ledger readiness` 算出的必需角色中该区间待审角色，即 `required_roles` 和命中的 `role_triggers` 所需补齐的评审。 不默认附带 `reviewer-simplify`，仅在大型重构、性能专项或操作者要求时额外追加，策略要求时照常派发。Root 任务书注明工作台根、repo、分支、固定 base/head、冻结轮和规格、计划中的完整范围及必需角色、角色水位、历史摘要、有效人工处置清单及报告路径。自举评审给候选检出的标尺路径。用 Codex 原生 `spawn_agent` 按角色名派发，首轮用 `fork_turns="none"`。规格与用例使用 `reviewer`。
 3. `standard` 由 Root 直接并行派发必需角色。无必需角色时选择一个适用角色。业务、实现和接口文档分别由 `reviewer-business`、`reviewer-quality` 和 `reviewer-comments` 评审。接口文档使用[接口文档标尺](references/api-doc-rubric.md)。审稿人返回完整 Markdown 原稿。
 4. `partitioned` 由 Root 只派一个只读 `review-controller`。按下文完成分片与综合，Root 收稿后回答未决项并逐角色登记。各角色均遵守[风险标尺](references/risk-rubric.md)和下文的阻断、熔断规则。
@@ -41,7 +43,7 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 登记角色为 business、quality、simplify 或 comments。`review-record --status blocked --risk L1|L2|L3` 必须选择一个等级；pass 和 incomplete 须省略 `--risk`。用 `ledger reviews` 查看序号和风险等级。
 
-修复后先查历史。角色水位仍有效且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2。用 `followup_task` 在原会话唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。standard 由 Root 唤回待审角色和受影响角色。partitioned 由 Root 按原 UUID 唤回 controller，再由其唤回相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。重冻后 requirement/invariant 推进全部角色水位，tech_spec 推进 quality/simplify，addendum/test_spec 不推进。水位推进的角色从任务基线全审，保留有效覆盖的角色按 review-plan 补审实际缺口（例如 H1..H2）。必要会话无法恢复时，用 `fork_turns="none"` 新开独立会话按实际缺口评审并核查历史未决。操作者改写已审历史时按 amend 和重冻流程从基线重审。
+修复后先查历史。角色水位仍有效且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2。用 `followup_task` 在原会话唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。standard 由 Root 唤回待审角色和受影响角色。partitioned 由 Root 按原 UUID 唤回 controller，再由其唤回相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。重冻后 requirement/invariant 推进全部角色水位，tech_spec 推进 quality/simplify，addendum/test_spec 不推进。水位推进的角色从任务基线全审，保留有效覆盖的角色按 review-plan 的 dispatch_ranges 补审（例如 H1..H2），同时核对实际缺口。必要会话无法恢复时，用 `fork_turns="none"` 新开独立会话按可登记范围评审并核查历史未决。操作者改写已审历史时按 amend 和重冻流程从基线重审。
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 

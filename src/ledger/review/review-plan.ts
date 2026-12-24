@@ -17,7 +17,7 @@ import { absorbedReviewCoverage } from "../absorb/absorb-review-graph";
 import { readAbsorbedReviewSources } from "../absorb/absorb-review-sources";
 import { readEffectiveReviewWaivers } from "./risk-waivers-read";
 import { parentReviewFacts } from "./review-readiness";
-import { pendingReviewRanges, reviewAncestry, type ReviewRange } from "./review-range";
+import { compareReviewTrees, pendingReviewRanges, reviewAncestry, type ReviewRange } from "./review-range";
 import { reviewRolesForPaths } from "./review-policy";
 
 const thresholds = { handwritten_files: 30, handwritten_lines: 1500 };
@@ -44,6 +44,7 @@ const lockNames = new Set([
 type Exclusion = "dependency_lock" | "generated_path" | "generated_header";
 type ExcludedSample = { path: string; reason: Exclusion; old_path?: string; old_reason?: Exclusion };
 type PlanOptions = { repo?: string; branch?: string; base?: string; head?: string };
+type RoleRange = ReviewRange & { roles: string[] };
 type Stats = {
   total_files: number;
   excluded_files: number;
@@ -206,14 +207,9 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
   ].sort();
   const spec = ledger.getSpecState(taskId);
   const ancestor = reviewAncestry(dir);
-  const ranges = new Map<string, { base: string; head: string; roles: string[] }>();
+  const ranges = new Map<string, RoleRange>();
   const blockers: string[] = [];
-  const add = (range: ReviewRange, role?: string) => {
-    const key = range.base + ":" + range.head;
-    const pending = ranges.get(key) ?? { ...range, roles: [] };
-    if (role !== undefined && !pending.roles.includes(role)) pending.roles.push(role);
-    ranges.set(key, pending);
-  };
+  const add = (range: ReviewRange, role?: string) => addRoleRange(ranges, range, role);
   if (spec.state === "FROZEN") {
     const facts = parentReviewFacts(ledger, attachment, liveHead, spec, dir, ancestor);
     for (const [seq, issue] of facts.issues)
@@ -257,12 +253,24 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
   } else if (required_roles.length) {
     for (const role of required_roles) add({ base: baseline, head: liveHead }, role);
   } else add({ base: baseline, head: liveHead });
-  const pending_ranges = [];
-  for (const pending of ranges.values()) {
-    const result = await rangeStats(dir, readGitRangeChanges(dir, pending.base, pending.head));
-    pending_ranges.push({ ...pending, tier: result.tier, stats: result });
+  const statsByRange = new Map<string, Awaited<ReturnType<typeof rangeStats>>>();
+  async function sizeRanges(ranges: Iterable<RoleRange>) {
+    const sized = [];
+    for (const range of ranges) {
+      const key = range.base + ":" + range.head;
+      let stats = statsByRange.get(key);
+      if (!stats) {
+        stats = await rangeStats(dir, readGitRangeChanges(dir, range.base, range.head));
+        statsByRange.set(key, stats);
+      }
+      sized.push({ ...range, tier: stats.tier, stats });
+    }
+    return sized;
   }
-  const selected = !explicit ? pending_ranges[0] : undefined;
+  const pending_ranges = await sizeRanges(ranges.values());
+  const dispatch = dispatchReviewRanges(dir, ranges.values(), baseline, liveHead, ancestor, blockers);
+  const dispatch_ranges = await sizeRanges(dispatch);
+  const selected = !explicit ? dispatch_ranges[0] : undefined;
   return {
     repo,
     branch,
@@ -271,9 +279,58 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
     ...(selected?.stats ?? (await rangeStats(dir, entries))),
     required_roles,
     pending_ranges,
+    dispatch_ranges,
     blockers,
     review_waivers: readEffectiveReviewWaivers(ledger, attachment, spec),
   };
+}
+
+function addRoleRange(ranges: Map<string, RoleRange>, range: ReviewRange, role?: string) {
+  const key = range.base + ":" + range.head;
+  const pending = ranges.get(key) ?? { ...range, roles: [] };
+  if (role !== undefined && !pending.roles.includes(role)) pending.roles.push(role);
+  ranges.set(key, pending);
+}
+
+/** Extend each role's missing intervals to the live tip, as native registration requires. */
+function dispatchReviewRanges(
+  dir: string,
+  gaps: Iterable<RoleRange>,
+  baseline: string,
+  head: string,
+  ancestor: ReturnType<typeof reviewAncestry>,
+  blockers: string[],
+) {
+  const byRole = new Map<string | undefined, ReviewRange[]>();
+  for (const gap of gaps) {
+    for (const role of gap.roles.length ? gap.roles : [undefined]) {
+      const ranges = byRole.get(role) ?? [];
+      ranges.push(gap);
+      byRole.set(role, ranges);
+    }
+  }
+  const dispatch = new Map<string, RoleRange>();
+  for (const [role, ranges] of byRole) {
+    // One report can span several missing intervals. Divergent bases need a common baseline.
+    let base = ranges.find((candidate) => ranges.every((gap) => ancestor(candidate.base, gap.base)))?.base;
+    if (!base || !ancestor(baseline, base)) base = baseline;
+    let trees = compareReviewTrees(dir, base, head);
+    if (trees === "equal" && base !== baseline) {
+      // A reverted increment can have identical endpoint trees despite a remaining coverage gap.
+      base = baseline;
+      trees = compareReviewTrees(dir, base, head);
+    }
+    if (trees === "unavailable") throw new Error("Cannot inspect dispatch review trees");
+    if (trees === "equal") {
+      blockers.push(
+        (role ?? "Independent") +
+          " review cannot be dispatched: task baseline and live HEAD trees are identical",
+      );
+      continue;
+    }
+    addRoleRange(dispatch, { base, head }, role);
+  }
+  return dispatch.values();
 }
 
 /** Classify a fixed review interval using only its actual tree diff. */
@@ -335,6 +392,11 @@ export function formatReviewPlan(plan: Awaited<ReturnType<typeof reviewPlan>>) {
     ...(!plan.pending_ranges.length ? ["Pending review: none"] : []),
     ...plan.pending_ranges.flatMap((range) => [
       `Pending review: ${range.base}..${range.head} · ${range.roles.join(", ") || "any role"} · ${range.tier}`,
+      ...statLines(range.stats).map((line) => "  " + line),
+    ]),
+    ...(!plan.dispatch_ranges.length ? ["Dispatch review: none"] : []),
+    ...plan.dispatch_ranges.flatMap((range) => [
+      `Dispatch review: ${range.base}..${range.head} · ${range.roles.join(", ") || "any role"} · ${range.tier}`,
       ...statLines(range.stats).map((line) => "  " + line),
     ]),
     ...plan.blockers.map((blocker) => "Blocked: " + blocker),

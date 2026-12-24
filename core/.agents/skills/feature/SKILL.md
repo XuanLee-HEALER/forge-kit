@@ -27,7 +27,7 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 完整模式的 `ssot.md` 只承载初始核心不变量与稳定业务契约，夹具、验收登录和环境接线写入 `test-spec.md`。首冻仅有三份规格。首冻后兼容新增承诺通过 `forge ledger amend --scope addendum` 首次创建或追加 `addendum.md`，另起 Markdown 条目写明承诺和适用边界。只解锁增补及两份派生规格，保留 SSOT 哈希、旧增补条目和已锁测试。独立评审增补、派生规格和新增代码时，对照 SSOT 和前序条目核查语义一致性；哈希一致不能代替语义审查。冲突列为 blocked，经操作者确认后用 `requirement` 或 `invariant` 修订 SSOT 并全量重审。
 
-重冻按角色水位保留有效评审覆盖。requirement/invariant 推进全部角色，tech_spec 只推进 quality/simplify，addendum/test_spec 不推进。按 review-plan 分派实际待审范围；评审覆盖复用不豁免验证。子任务只开发、评审和验证从初始分叉点 P0 到 C_end 的自身差异，独立关账，不引入 P0 后父分支更新、不合回父分支；父任务独占集成、冲突解决、语义适配、合并边复核、集成验证及 absorb。
+重冻按角色水位保留有效评审覆盖。requirement/invariant 推进全部角色，tech_spec 只推进 quality/simplify，addendum/test_spec 不推进。按 review-plan 的 dispatch_ranges 分派实际可登记范围，并核对 pending_ranges 覆盖缺口和 blockers；评审覆盖复用不豁免验证。子任务只开发、评审和验证从初始分叉点 P0 到 C_end 的自身差异，独立关账，不引入 P0 后父分支更新、不合回父分支；父任务独占集成、冲突解决、语义适配、合并边复核、集成验证及 absorb。
 
 Thin Orchestrator：预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor，只收最多 15 行结构化摘要与产物路径。压缩后按需读短段落。
 
