@@ -70,19 +70,20 @@ export function proveChildAttachment(
     .filter((mount) => sameRepository(ledger, repo, common, mount.repo));
   if (parents.some((mount) => mount.branch === branch))
     throw new Error("Child branch " + label + " is also attached to parent task " + parent.task_id);
-  if (!parents.length) return { base: ownBase ?? head, head };
-  const eligible: string[] = [];
+  if (!parents.length) return { base: ownBase ?? head, head, parentSource: null };
+  const eligible: { base: string; parentSource: Attachment }[] = [];
   for (const mount of parents) {
     const parentHead = commit(dir, "refs/heads/" + mount.branch);
     if (!parentHead) throw new Error("Cannot resolve parent branch " + mount.repo + ":" + mount.branch);
     const start = ownBase ?? parentHead;
-    if (contains(dir, start, parentHead) && contains(dir, start, head)) eligible.push(start);
+    if (contains(dir, start, parentHead) && contains(dir, start, head))
+      eligible.push({ base: start, parentSource: { repo: mount.repo, branch: mount.branch } });
   }
   if (eligible.length > 1)
     throw new Error("Ambiguous parent branch for child base in " + label + " on " + parent.task_id);
   if (!eligible.length)
     throw new Error("Child base must be reachable from a parent branch and an ancestor of " + label);
-  return { base: eligible[0], head };
+  return { ...eligible[0], head };
 }
 
 /** Prevent a parent attachment from sharing an active child's branch through a worktree alias. */

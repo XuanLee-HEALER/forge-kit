@@ -4,6 +4,7 @@ import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
 import { resolveVerificationForRepo } from "../../workbench/instance";
 import { installedInstance } from "../../workbench/workflow-config";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../checkout";
+import { childHistoryGap } from "../absorb/child-history";
 import type { TaskReader } from "../queries";
 import type { GateSnapshotAttachment } from "../readiness/gate-snapshot";
 import {
@@ -193,6 +194,8 @@ export function checkCloseReadiness(ledger: TaskReader, task: TaskRecord, force:
     const checked: CloseInspection = investigation
       ? { head: null, inspection: null, missing: [], reason: "" }
       : inspectAttachment(ledger, task, row, force);
+    const historyGap = childHistoryGap(ledger, task, row, checked.head);
+    if (historyGap) throw new Error(historyGap);
     if (checked.inspection) {
       const { inspection, head } = checked;
       inspected = true;

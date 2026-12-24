@@ -300,6 +300,7 @@ function attachRepoInTx(
   }
   if (!base && (history.length || previous))
     throw new Error("Recover the original attachment start with --base <commit-sha>");
+  let parentSource: ReturnType<typeof proveChildAttachment>["parentSource"] | undefined;
   if (task.parent_task_id) {
     // Recovery preserves the original baseline, but must not hide an invalid explicit request.
     if (recovered && params.base_sha != null && params.base_sha !== base)
@@ -308,6 +309,7 @@ function attachRepoInTx(
     if (params.head_sha != null && params.head_sha !== proof.head)
       throw new Error("--head does not match the child branch head " + proof.head);
     base = proof.base;
+    parentSource = proof.parentSource;
     params = { ...params, head_sha: proof.head };
   }
   const worktree = checkout.registered
@@ -362,6 +364,7 @@ function attachRepoInTx(
           }
         : {}),
       head_sha: params.head_sha ?? null,
+      ...(!history.length && parentSource !== undefined && { parent_source: parentSource }),
     },
   });
 }

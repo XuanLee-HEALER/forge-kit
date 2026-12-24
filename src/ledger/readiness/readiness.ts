@@ -4,6 +4,7 @@ import { canonicalRepoPath, loadShipPolicy } from "../../workbench/config";
 import type { WaiverReceipt } from "../review/baseline-waivers-read";
 import { recordAbsorbedRequiredEvidence } from "../absorb/absorb-required-evidence";
 import { childReadinessGaps } from "../absorb/children";
+import { childHistoryGap } from "../absorb/child-history";
 import type { TaskQueryReader } from "../read-queries";
 import { readinessContext, type ReadinessParams } from "./readiness-context";
 import { collectEvidence, recordAbsorbedVerification, summarizeBranches } from "./readiness-evidence";
@@ -62,6 +63,10 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   params = { ...params, repo: canonicalRepoPath(ledger.workbenchRoot, params.repo) };
   const ctx = readinessContext(ledger, params, task, closing);
   const { attachments, specState, instance, policyCheckout, waiverBinding } = ctx;
+  if (attachments.length === 1) {
+    const gap = childHistoryGap(ledger, task, attachments[0], params.head_sha);
+    if (gap) blockers.missing.push(gap);
+  }
   const specification: Gaps = { missing: [], hasExplicitFailure: false };
   checkSpecification(ctx, specification);
   const review =
