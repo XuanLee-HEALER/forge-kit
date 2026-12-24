@@ -12,6 +12,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 import { candidateCli } from "./parent-fixture";
 
 const timeout = 45_000;
@@ -44,7 +45,7 @@ function closeReviewedChild(f: AbsorbFixture, a: AbsorbRepo, base: string, file:
   f.attach("child", a, base, head);
   f.freeze(childSession, child);
   f.review("child", a, base, head, role);
-  f.verify("child", a);
+  verifyHistoricalChild(f, a);
   f.closeChild();
   return head;
 }

@@ -10,6 +10,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 import { refusal } from "../helpers/v070-lifecycle";
 import { reviewSession } from "../helpers/review-session";
 
@@ -78,7 +79,7 @@ for (const mode of ["--ff-only", "--no-ff"])
         expect(p0).not.toBe(a.base);
         expect(a.ancestor(a.base, p0)).toBe(true);
         expect(a.ancestor(p0, c1)).toBe(true);
-        f.verify("child", a);
+        verifyHistoricalChild(f, a);
         const source = verifyEvent(f, child, a);
         expect(source.sha).toBe(c1);
         const sourcePolicy = JSON.parse(source.payload_json).meta.policy_sha256;
@@ -203,7 +204,7 @@ test(
   async () => {
     await withAbsorbFixture((f) => {
       const { a, b, p0, c1 } = prepare(f, { childPath: "external-api.txt" });
-      f.verify("child", a);
+      verifyHistoricalChild(f, a);
       f.closeChild();
       f.config.extensions.review.role_triggers.push({
         role: "comments",
@@ -235,7 +236,7 @@ test(
   async () => {
     await withAbsorbFixture((f) => {
       const { a, p0, c1 } = prepare(f, { parentGap: true });
-      f.verify("child", a);
+      verifyHistoricalChild(f, a);
       f.closeChild();
       f.ledger(
         parentSession,
@@ -276,7 +277,7 @@ for (const conflict of [true, false])
     async () => {
       await withAbsorbFixture((f) => {
         const { a, b, p0, c1 } = prepare(f, { childPath: conflict ? "shared.txt" : "child.txt" });
-        f.verify("child", a);
+        verifyHistoricalChild(f, a);
         f.closeChild();
         const stable = evidenceOf(f, b);
         const first = a.parentCommit(
@@ -341,7 +342,7 @@ for (const difference of ["depth", "policy", "worktree", "older-head"] as const)
         let c1 = initial;
         if (difference === "depth") f.review("child", a, p0, c1, "business");
         if (difference === "older-head") {
-          f.verify("child", a);
+          verifyHistoricalChild(f, a);
           const old = verifyEvent(f, child, a);
           expect(old.sha).toBe(initial);
           c1 = a.childCommit("another.txt", "second short branch adjustment");
@@ -352,7 +353,7 @@ for (const difference of ["depth", "policy", "worktree", "older-head"] as const)
         if (difference === "worktree" || difference === "older-head")
           f.config.extensions.verification.environment = "worktree";
         f.configure();
-        f.verify("child", a);
+        verifyHistoricalChild(f, a);
         const childVerify = verifyEvent(f, child, a);
         expect(childVerify.sha).toBe(c1);
         expect(JSON.parse(childVerify.payload_json).meta.environment).toBe(
@@ -502,7 +503,7 @@ for (const change of ["policy", "requirement"])
     async () => {
       await withAbsorbFixture((f) => {
         const { a, c1 } = prepare(f);
-        f.verify("child", a);
+        verifyHistoricalChild(f, a);
         f.closeChild();
         a.merge();
         expect(f.absorb().results[0].verification.inherited).toBe(true);

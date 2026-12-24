@@ -10,6 +10,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 
 function requireAppEvidence(f: AbsorbFixture, ...kinds: string[]) {
   f.s.privateFile(
@@ -39,7 +40,7 @@ function attachChild(f: AbsorbFixture, repo: AbsorbRepo) {
 
 function verifyChild(f: AbsorbFixture, repo: AbsorbRepo) {
   f.review("child", repo, repo.head(), repo.childHead());
-  f.verify("child", repo);
+  verifyHistoricalChild(f, repo);
 }
 
 function recordChild(f: AbsorbFixture, repo: AbsorbRepo, kind: "fat" | "staging"): { seq: number } {

@@ -18,6 +18,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { useHistoricalReceipt } from "./absorb-receipt-fixture";
 
 const timeout = 45_000;
 type Environment = "worktree" | "isolated";
@@ -112,9 +113,9 @@ function prepare(f: AbsorbFixture, includeTargeted = false, includeSibling = tru
     );
   }
   const head = app.childHead();
-  f.attach("child", app, base, head);
+  f.attach("child", app, app.base, head);
   f.freeze(childSession, child);
-  f.review("child", app, base, head);
+  f.review("child", app, app.base, head);
   return { app, stable, stableBefore, head };
 }
 
@@ -393,6 +394,7 @@ test(
       verificationConfig(f, "isolated");
       const { app } = prepare(f, false, false);
       success(runVerify(f, app, "child"));
+      useHistoricalReceipt(f, receipt(f));
       f.closeChild();
       app.merge();
       f.absorb();

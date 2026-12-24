@@ -10,6 +10,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 import { candidateCli } from "./parent-fixture";
 import { reviewSession } from "../helpers/review-session";
 
@@ -96,7 +97,7 @@ test(
       const blocked = recordReview(base, blockedHead, "FAT adjustment is incomplete", "blocked");
       const head = app.childCommit("adjustment.txt", "Completed FAT adjustment");
       const repair = recordReview(blockedHead, head, `Verified the repair #${blocked.seq}`, "pass");
-      f.verify("child", app);
+      verifyHistoricalChild(f, app);
       f.closeChild();
       app.merge();
 

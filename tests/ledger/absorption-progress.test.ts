@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { child, childSession, parent, parentSession, withAbsorbFixture } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 
 const timeout = 45_000;
 
@@ -24,7 +25,7 @@ test(
       f.attach("child", app, p0, c1);
       f.freeze(childSession, child);
       f.review("child", app, p0, c1);
-      f.verify("child", app);
+      verifyHistoricalChild(f, app);
       f.closeChild();
 
       f.config.extensions.review.role_triggers.push({ role: "comments", globs: ["api.ts"] });
@@ -147,7 +148,7 @@ test(
       f.review("child", app, p0, c1);
       expect(f.attachment(app.name, child).head_sha).toBe(c1);
       expect(f.attachment(app.name, parent).head_sha).toBe(p0);
-      f.verify("child", app);
+      verifyHistoricalChild(f, app);
       f.closeChild();
 
       const independent = app.parentCommit("local.ts", "export const parentChange = true;");

@@ -13,6 +13,7 @@ import {
   parentSession,
   withAbsorbFixture,
 } from "./absorb-fixture";
+import { verifyHistoricalChild } from "./absorb-receipt-fixture";
 
 const timeout = 45_000;
 const verificationGap = /missing completed verification/i;
@@ -163,7 +164,7 @@ function prepare(
     f.review("child", repo, repo.head(), repo.childHead());
     f.verify("child", repo);
   }
-  f.verify("child", app);
+  verifyHistoricalChild(f, app);
   const requiresTemporaryScope = defect && !["missing-review", "waiver", "forced"].includes(defect);
   if (requiresTemporaryScope)
     requireEvidence(f, defect === "wrong-target" ? ["staging"] : ["fat"], others.length > 0);
