@@ -17,6 +17,7 @@ const kinds = [
   "delivery",
   "skill_addenda",
   "pr_template",
+  "commit_policy",
   "tech_stack",
   "runs_cleanup",
 ] as const;
@@ -42,6 +43,7 @@ test(
       delivery: /stages:.*observe:.*delivery:.*endpoint:/s,
       skill_addenda: /skills:.*(?:append|prepend|override):/s,
       pr_template: /pr_template:.*required_headings:/s,
+      commit_policy: /commit_policy:.*repos:.*subject_pattern:.*max_subject_length:.*guidance:/s,
       tech_stack: /tech_stack:.*repos:/s,
       runs_cleanup: /runs_cleanup:.*warn_total_mb:.*min_dir_mb:.*extra_globs:.*protect_globs:.*repos:/s,
     };
@@ -62,6 +64,7 @@ test(
       delivery: [/FORGE_ACTION_ID/, /FORGE_APPROVED_HEADS/, /completed/, /versions/, /timeout/i],
       skill_addenda: [/Markdown/i, /forge sync/, /forge instance show skill/],
       pr_template: [/PreToolUse/, /gh pr create/, /--body-file/],
+      commit_policy: [/PreToolUse/, /git commit/, /--git-dir/, /linked worktrees/i, /shell expansion/i],
       tech_stack: [
         /forge instance list --json/,
         /forge instance show tech_stack\b/,
@@ -90,6 +93,13 @@ test(
       delivery: [/inputs/, /relative/, /read-only/, /versions/],
       skill_addenda: [/manifest/, /resources/, /permissions/],
       pr_template: [/title_pattern/, /required_headings/, /disallow_draft/, /ordered/],
+      commit_policy: [
+        /registered repositories/,
+        /JavaScript regular expression/,
+        /1 to 500/,
+        /Unicode code points/,
+        /both must pass/,
+      ],
       tech_stack: [/\bid\b/i, /\bfile\b/i, /(?:\bfreeze\b|冻结)/i],
       runs_cleanup: [/CLOSED/, /memory\.md/, /report_path/],
     };
