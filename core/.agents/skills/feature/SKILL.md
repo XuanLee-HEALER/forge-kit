@@ -48,7 +48,7 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
    每个 `implementer` 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话，禁止用 `followup_task` 长期续用同一会话。
 4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看 `forge ledger reviews <task-id>`，由工作 agent 选择本轮角色。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发和修补期只做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。最终候选按 verify 指引验证，同版本同条件的成功回执可供其他线程复用。主会话（Root）用 `forge ledger readiness <task-id> --json` 查询 `verification_hints`，结合项目实际情况决定验证档位、具体命令、环境和夹具。默认 `worktree` 复用本地依赖，`isolated` 先运行项目声明的准备动作，`--offline` 给这些动作传递离线意图。耗时完整验证由 executor 按已指定步骤运行，首次派发显式使用 `fork_turns="none"`，执行结束后一次返回正式回执和关键结果。失败按实际阶段、退出状态和脱敏日志交给主会话。安装依赖、切换环境、变更档位、改配置或放宽检查由主会话裁决。
 
-压测、全量端到端等长任务在后台运行，stdout 和 stderr 写入任务运行目录。执行者等待命令结束后核对实际退出码，按完成、阻塞需裁决或异常止损一次回报。
+预计十分钟以上的压测、全量端到端等长任务在后台运行，stdout 和 stderr 重定向到任务运行目录的日志。执行者等待命令结束后核对实际退出码，按完成、阻塞需裁决或异常止损一次回报。
 
 5. **交付。** 使用 ship 到达实例及用户指定的终点。默认取得 PR 合入 main 的远端回执。外部 PR 意见按 pr-triage 裁决并验证新版本。
 
