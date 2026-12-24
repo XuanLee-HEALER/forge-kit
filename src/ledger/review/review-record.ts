@@ -17,7 +17,7 @@ import { recordEvidence } from "../evidence";
 import { convergenceBlocked } from "./convergence";
 import { compareReviewTrees } from "./review-range";
 import { readReviewReceipt } from "./review-receipt";
-import { getSpecState } from "../spec/spec-state";
+import { getSpecState, minimumReviewFloor, roleReviewFloor } from "../spec/spec-state";
 import type { Ledger } from "../store";
 import { withImmediateTx } from "../transactions";
 import type { EventRecord, TaskSpecState } from "../types";
@@ -100,11 +100,11 @@ function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpec
       current.task_id,
       current.repo,
       current.branch,
-      Math.max(spec.evidence_floor_seq.review, (spec.freeze_seq ?? 0) + 1),
+      Math.max(minimumReviewFloor(spec), (spec.freeze_seq ?? 0) + 1),
     );
   let blocked = 0;
   for (const event of records) {
-    const review = readReviewReceipt(event, spec);
+    const review = readReviewReceipt(event, spec, ledger);
     if (!review?.native) continue;
     if (review.status === "pass") break;
     if (review.status === "blocked") blocked++;
@@ -244,7 +244,7 @@ export function recordReview(
           effort: options.effort ?? tier.effort,
           freeze_seq: spec.freeze_seq,
           review_task_id: task,
-          review_floor_seq: spec.evidence_floor_seq.review,
+          review_floor_seq: roleReviewFloor(spec, role),
         },
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,

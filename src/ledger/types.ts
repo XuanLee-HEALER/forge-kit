@@ -46,7 +46,8 @@ export type DeliveryEndpoint = string;
 
 export type VerificationDepth = "targeted" | "full";
 
-export type SpecAmendScope = "requirement" | "invariant" | "tech_spec" | "test_spec";
+export type SpecAmendScope = "requirement" | "invariant" | "tech_spec" | "test_spec" | "addendum";
+export type ReviewFloors = Record<import("../workbench/config").ReviewRole, number>;
 
 export type LockedTreeEntry = { path: string; mode: string; oid: string };
 export type LockedGitlinks = Record<string, LockedTreeEntry[]>;
@@ -61,6 +62,8 @@ export interface TechStackCheck {
 
 export interface SpecFrozenPayload {
   specs_only?: boolean;
+  review_floor_seq?: ReviewFloors;
+  addendum_bytes?: number;
   assumptions?:
     | { status: "NONE"; description?: string }
     | {
@@ -122,6 +125,7 @@ export interface TaskSpecState {
   drifted_files: string[];
   drifted_locked_tests: string[];
   drift_detected: boolean;
+  review_floor_seq: ReviewFloors;
   evidence_floor_seq: { lint: number; test: number; review: number; fat: number };
 }
 

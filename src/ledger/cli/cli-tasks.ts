@@ -199,7 +199,7 @@ export const taskCommands = {
   ) {
     if (!task_id || !values.scope || !values.reason) {
       throw new Error(
-        "Usage: forge ledger amend <task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text>",
+        "Usage: forge ledger amend <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text>",
       );
     }
     const res = ledger.amendSpec({

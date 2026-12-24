@@ -1,5 +1,5 @@
 import { relative, resolve } from "node:path";
-import { canonicalRepoPath } from "../../workbench/config";
+import { reviewRoles, type ReviewRole, canonicalRepoPath } from "../../workbench/config";
 import type { LockedTestCoverage } from "./locked-test-membership";
 import { applyLockedTestUpdates, type AbsorbedLockUpdates } from "./locked-test-updates";
 import { scanLockedTests } from "./locked-tests";
@@ -7,6 +7,7 @@ import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
 import type {
+  ReviewFloors,
   EventRecord,
   TaskReadAccess,
   LockedGitlinks,
@@ -22,6 +23,7 @@ export const VALID_SPEC_AMEND_SCOPES = new Set<string>([
   "invariant",
   "tech_spec",
   "test_spec",
+  "addendum",
 ]);
 
 /** Decode a frozen event and normalize historical repository keys while preserving root-repository lock paths. */
@@ -96,12 +98,40 @@ function readSpecEvents(ledger: TaskReadAccess, task_id: string, before = Infini
   );
 }
 
+export type ReviewBinding = { floor: number; roles?: ReviewFloors; until: number };
+
+/** Return a uniform role floor for legacy snapshots and the initial freeze. */
+export function uniformReviewFloors(seq: number): ReviewFloors {
+  return { business: seq, quality: seq, comments: seq, simplify: seq };
+}
+
+/** Apply the union of recorded amendments to the four independent roles. */
+export function nextReviewFloors(prior: ReviewFloors, scopes: Iterable<SpecAmendScope>, seq: number) {
+  const amendments = new Set(scopes);
+  if (amendments.has("requirement") || amendments.has("invariant")) return uniformReviewFloors(seq);
+  if (amendments.has("tech_spec")) return { ...prior, quality: seq, simplify: seq };
+  return { ...prior };
+}
+
+export function roleReviewFloor(
+  spec: Pick<TaskSpecState, "evidence_floor_seq"> & Partial<Pick<TaskSpecState, "review_floor_seq">>,
+  role: string,
+) {
+  return spec.review_floor_seq?.[role as ReviewRole] ?? spec.evidence_floor_seq.review;
+}
+
+export function minimumReviewFloor(
+  spec: Pick<TaskSpecState, "evidence_floor_seq"> & Partial<Pick<TaskSpecState, "review_floor_seq">>,
+) {
+  return Math.min(...reviewRoles.map((role) => roleReviewFloor(spec, role)));
+}
+
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
 function replaySpecEvents(
   ledger: TaskReadAccess,
   task_id: string,
   before: number,
-  reviewBindings?: Map<number, { floor: number; until: number }>,
+  reviewBindings?: Map<number, ReviewBinding>,
 ) {
   const rows = ledger.db
     .query(
@@ -130,6 +160,7 @@ function replaySpecEvents(
   let firstFreezeSeen = false;
   let pendingAmendScopes = new Set<SpecAmendScope>();
   let pendingStaleStages = new Set<string>();
+  let reviewFloors = uniformReviewFloors(0);
   const floors = { lint: 0, test: 0, review: 0, fat: 0 };
 
   for (const row of rows) {
@@ -165,7 +196,19 @@ function replaySpecEvents(
           if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
           if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
         }
-        reviewBindings?.set(row.seq, { floor: floors.review, until: Number.POSITIVE_INFINITY });
+        const expected =
+          reviewFloors.business === 0
+            ? uniformReviewFloors(row.seq)
+            : nextReviewFloors(reviewFloors, pendingAmendScopes, row.seq);
+        const valid =
+          p.review_floor_seq && reviewRoles.every((role) => p.review_floor_seq?.[role] === expected[role]);
+        reviewFloors = valid ? expected : uniformReviewFloors(row.seq);
+        if (!p.review_floor_seq || valid)
+          reviewBindings?.set(row.seq, {
+            floor: floors.review,
+            roles: valid ? expected : undefined,
+            until: Number.POSITIVE_INFINITY,
+          });
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
       } else if (row.event_type === "CHILD_ABSORBED") {
@@ -234,14 +277,20 @@ function replaySpecEvents(
     pendingAmendScopes,
     pendingStaleStages,
     floors,
+    reviewFloors,
   };
 }
 
 /** Recover original review bindings for historical diagnostics without extending evidence validity. */
 export function historicalReviewBindings(ledger: TaskReadAccess, task_id: string) {
-  const bindings = new Map<number, { floor: number; until: number }>();
-  replaySpecEvents(ledger, task_id, Infinity, bindings);
-  return bindings;
+  return readSpecOnce(
+    () => JSON.stringify(["review-bindings", ledger.workbenchRoot, task_id]),
+    () => {
+      const bindings = new Map<number, ReviewBinding>();
+      replaySpecEvents(ledger, task_id, Infinity, bindings);
+      return bindings;
+    },
+  );
 }
 
 /** Return effective test locks at the given event boundary without scanning test paths. */
@@ -293,6 +342,7 @@ export function getSpecState(
     pendingAmendScopes,
     pendingStaleStages,
     floors,
+    reviewFloors,
   } = readSpecEvents(ledger, task_id);
   const confirmation = latestSpecConfirmation(ledger, task_id);
   const confirmationState = {
@@ -320,6 +370,7 @@ export function getSpecState(
       stale_stages: [],
       drifted_files: [],
       evidence_floor_seq: floors,
+      review_floor_seq: reviewFloors,
     };
   }
 
@@ -366,6 +417,7 @@ export function getSpecState(
     stale_stages: isAmended ? [...pendingStaleStages] : [],
     drifted_files: driftedFiles,
     evidence_floor_seq: floors,
+    review_floor_seq: reviewFloors,
   };
 }
 

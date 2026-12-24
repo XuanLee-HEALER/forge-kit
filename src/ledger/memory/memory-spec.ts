@@ -48,6 +48,8 @@ interface MemorySpec
   freeze_seq: number | null;
   amend_seq: number | null;
   spec_dir: string | null;
+  addendum: string | null;
+  review_floor_seq: TaskSpecState["review_floor_seq"];
   reason: SpecReason | null;
   title: string | null;
   invariants: string[];
@@ -64,6 +66,8 @@ export function memorySpec(root: string, spec: TaskSpecState): MemorySpec {
     freeze_seq: spec.freeze_seq,
     amend_seq: spec.amend_seq,
     spec_dir: spec.state === "NONE" ? null : memoryText(directory),
+    addendum: memoryText(spec.files?.addendum),
+    review_floor_seq: spec.review_floor_seq,
     reason: null,
     title: null,
     invariants: [],

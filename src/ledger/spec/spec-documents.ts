@@ -83,6 +83,13 @@ export function readFreezeDocuments(
   const fileNames: Record<string, string> = lightweight
     ? { scope: "scope.md" }
     : { ssot: "ssot.md", tech_spec: "tech-spec.md", test_spec: "test-spec.md" };
+  const hasAddendum = readdirSync(realDir).includes("addendum.md");
+  const frozenAddendum = previous.files?.addendum !== undefined;
+  if (frozenAddendum || (hasAddendum && !lightweight && previous.amend_scopes.includes("addendum"))) {
+    fileNames.addendum = "addendum.md";
+  } else if (hasAddendum) {
+    throw new Error("addendum.md requires an already frozen full specification and an addendum amendment");
+  }
   // Existing tasks retain the directory policy they opened or last froze with.
   const policy = ledger.db
     .query<{ payload_json: string }, [string, number | null]>(
@@ -106,12 +113,14 @@ export function readFreezeDocuments(
       : "ssot"
     : null;
   let assumptionsBytes: Buffer | undefined;
+  let addendumBytes: Buffer | undefined;
   const stackDocument = lightweight ? "scope" : "tech_spec";
   let stackBytes = Buffer.alloc(0);
   for (const [key, fname] of Object.entries(fileNames)) {
     files[key] = relDir + "/" + fname;
     const bytes = readSpecDocument(realDir, relDir, fname);
     if (key === assumptionsDocument) assumptionsBytes = bytes;
+    if (key === "addendum") addendumBytes = bytes;
     if (!bytes.toString("utf8").trim()) {
       if (key === assumptionsDocument) readSpecAssumptions(bytes, files[key]);
       throw new Error(`Spec document is empty: ${files[key]}`);
@@ -128,6 +137,7 @@ export function readFreezeDocuments(
     hashes,
     assumptionsDocument,
     assumptionsBytes,
+    addendumBytes,
     stackDocument,
     stackBytes,
   };

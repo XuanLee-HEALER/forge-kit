@@ -1,6 +1,7 @@
-import { reviewRoles } from "../../workbench/config";
+import { historicalReviewBindings, roleReviewFloor, type ReviewBinding } from "../spec/spec-state";
+import { reviewRoles, type ReviewRole } from "../../workbench/config";
 import { isOid } from "../../git/git";
-import { reviewFactKind, type EventRecord, type TaskSpecState } from "../types";
+import { reviewFactKind, type EventRecord, type TaskSpecState, type TaskReadAccess } from "../types";
 
 type ReviewEvent = Pick<EventRecord, "seq" | "sha" | "event_type" | "actor" | "payload_json">;
 
@@ -34,30 +35,52 @@ export interface ReviewReceipt {
   native: boolean;
 }
 
+/** Match a receipt to its issuance window and then the current independent role floor. */
 export function readReviewReceipt(
   event: ReviewEvent,
-  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq">,
+  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq"> &
+    Partial<Pick<TaskSpecState, "review_floor_seq">>,
+  ledger?: TaskReadAccess,
 ): ReviewReceipt | undefined {
-  const freeze = spec.freeze_seq;
-  const floor = spec.evidence_floor_seq.review;
   if (
     event.event_type !== "EVIDENCE_CAPTURED" ||
     spec.state !== "FROZEN" ||
-    freeze === null ||
-    event.seq < Math.max(floor, freeze + 1) ||
+    spec.freeze_seq === null ||
     !event.sha ||
     !isOid(event.sha)
   )
     return;
-
-  const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
-  return parseReceipt(event, payload, spec.task_id, freeze, floor);
+  try {
+    const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
+    const freeze = payload?.meta?.freeze_seq;
+    const role = payload?.meta?.role;
+    if (
+      typeof freeze !== "number" ||
+      !role ||
+      freeze > spec.freeze_seq ||
+      event.seq <= freeze ||
+      event.seq < roleReviewFloor(spec, role)
+    )
+      return;
+    const binding = ledger
+      ? historicalReviewBindings(ledger, spec.task_id).get(freeze)
+      : freeze === spec.freeze_seq
+        ? { floor: spec.evidence_floor_seq.review, roles: spec.review_floor_seq, until: Infinity }
+        : undefined;
+    if (!binding || event.seq >= binding.until) return;
+    const floor = binding.roles?.[role as ReviewRole] ?? binding.floor;
+    if (event.seq < floor) return;
+    const receipt = parseReceipt(event, payload, spec.task_id, freeze, floor);
+    return binding.roles && !receipt?.native ? undefined : receipt;
+  } catch {
+    return;
+  }
 }
 
 /** Validate the original freeze and report identity for a native historical registration. */
 export function readHistoricalReviewReceipt(
   event: EventRecord,
-  bindings: ReadonlyMap<number, { floor: number; until: number }>,
+  bindings: ReadonlyMap<number, ReviewBinding>,
 ): ReviewReceipt | undefined {
   if (
     event.event_type !== "EVIDENCE_CAPTURED" ||
@@ -70,8 +93,10 @@ export function readHistoricalReviewReceipt(
   const freeze = payload?.meta?.freeze_seq;
   if (typeof freeze !== "number") return;
   const binding = bindings.get(freeze);
-  if (!binding || event.seq < Math.max(binding.floor, freeze + 1) || event.seq >= binding.until) return;
-  const receipt = parseReceipt(event, payload, event.task_id, freeze, binding.floor);
+  if (!binding || event.seq <= freeze || event.seq >= binding.until) return;
+  const floor = binding.roles?.[payload?.meta?.role as ReviewRole] ?? binding.floor;
+  if (event.seq < floor) return;
+  const receipt = parseReceipt(event, payload, event.task_id, freeze, floor);
   if (!receipt?.native || !receipt.summary.trim()) return;
   // Older native registrations could record a blocked review without risk.
   if (receipt.risk !== undefined) {

@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../shared/hash";
 import type { readFreezeDocuments } from "./spec-documents";
 import { getSpecState, VALID_SPEC_AMEND_SCOPES } from "./spec-state";
 import type { readTechStackSection } from "./tech-stack";
@@ -18,17 +19,41 @@ export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {
   invariant: ["tech_spec", "test_spec", "lint", "test", "review"],
   tech_spec: ["lint", "test", "review"],
   test_spec: ["test"],
+  addendum: ["lint", "test"],
 };
 
 /** Enforce the recorded amendment scopes before a new snapshot can replace a frozen one. */
 export function checkRefreezeScope(
   prevSpec: TaskSpecState,
   params: { task_id: string; locked_test_globs?: string[] },
-  { relDir, lightweight, files, hashes }: ReturnType<typeof readFreezeDocuments>,
+  { relDir, lightweight, files, hashes, addendumBytes }: ReturnType<typeof readFreezeDocuments>,
   stackSection: ReturnType<typeof readTechStackSection> | null,
   priorFrozen: Partial<SpecFrozenPayload> | null,
   lockedGlobs: string[],
 ) {
+  const addendumScope = prevSpec.amend_scopes.includes("addendum");
+  if (prevSpec.files?.addendum) {
+    const length = priorFrozen?.addendum_bytes;
+    if (
+      !addendumBytes ||
+      length === undefined ||
+      addendumBytes.length < length ||
+      sha256Hex(addendumBytes.subarray(0, length)) !== prevSpec.hashes?.addendum
+    ) {
+      throw new Error("Cannot re-freeze: addendum.md must preserve all previously frozen bytes");
+    }
+    const appended = addendumBytes.subarray(length).toString("utf8");
+    if (
+      appended &&
+      (!addendumScope ||
+        !/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)\S/.test(appended) ||
+        !(/[\r\n]/.test(appended.slice(0, 1)) || addendumBytes[length - 1] === 10))
+    ) {
+      throw new Error("addendum.md additions require addendum scope and a new Markdown entry");
+    }
+  } else if (addendumBytes && !/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)\S/.test(addendumBytes.toString("utf8"))) {
+    throw new Error("addendum.md must contain a Markdown entry");
+  }
   if (prevSpec.state === "FROZEN") {
     if (prevSpec.spec_dir && relDir !== prevSpec.spec_dir) {
       throw new Error(
@@ -57,8 +82,8 @@ export function checkRefreezeScope(
   } else if (prevSpec.state === "AMENDED") {
     const scopes = new Set<SpecAmendScope>(prevSpec.amend_scopes);
     const allowSsot = scopes.has("requirement") || scopes.has("invariant");
-    const allowTech = allowSsot || scopes.has("tech_spec");
-    const allowTest = allowSsot || scopes.has("test_spec");
+    const allowTech = allowSsot || scopes.has("tech_spec") || addendumScope;
+    const allowTest = allowSsot || scopes.has("test_spec") || addendumScope;
     if (!allowSsot && prevSpec.spec_dir && relDir !== prevSpec.spec_dir) {
       throw new Error(
         `Cannot change spec_dir from ${prevSpec.spec_dir} to ${relDir} outside requirement/invariant amend scope`,
@@ -114,7 +139,7 @@ export function amendSpec(
 ): { event: EventRecord; spec: TaskSpecState } {
   if (!VALID_SPEC_AMEND_SCOPES.has(params.scope)) {
     throw new Error(
-      `Invalid amend scope: ${params.scope}. Must be one of: requirement, invariant, tech_spec, test_spec`,
+      `Invalid amend scope: ${params.scope}. Must be one of: requirement, invariant, tech_spec, test_spec, addendum`,
     );
   }
   if (!params.reason?.trim()) {
@@ -134,6 +159,8 @@ export function amendSpec(
       );
     }
 
+    if (params.scope === "addendum" && cur.files?.scope)
+      throw new Error("addendum scope requires a full specification");
     const payload: SpecAmendedPayload = {
       scope: params.scope,
       reason: params.reason.trim(),

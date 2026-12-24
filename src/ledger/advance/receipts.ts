@@ -65,7 +65,7 @@ export type ReceiptRuleContext = Pick<
   ledger: Pick<Context["ledger"], "workbenchRoot">;
   specState: Pick<
     Context["specState"],
-    "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq"
+    "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq" | "review_floor_seq"
   >;
 };
 

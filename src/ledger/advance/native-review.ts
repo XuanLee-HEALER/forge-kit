@@ -3,17 +3,18 @@ import { reviewRolesForPaths } from "../review/review-policy";
 import { reviewCoverageGap, type ReviewRange } from "../review/review-range";
 import { readReviewReceipt } from "../review/review-receipt";
 import type { ReviewSettings } from "../../workbench/instance";
-import type { EventRecord, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
+import type { EventRecord, TaskRepoRecord, TaskSpecState, TaskReadAccess, VerificationDepth } from "../types";
 import { eventPayload } from "./receipts";
 
 /** Read only independent native receipts from the current attachment and freeze. */
 export function nativeReviewReceipts(
   events: EventRecord[],
-  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq">,
+  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq" | "review_floor_seq">,
+  ledger: TaskReadAccess,
 ) {
   return events.flatMap((event) => {
     try {
-      const receipt = readReviewReceipt(event, spec);
+      const receipt = readReviewReceipt(event, spec, ledger);
       if (!receipt?.native) return [];
       if (receipt.status === "pass") {
         const session = event.session_id;

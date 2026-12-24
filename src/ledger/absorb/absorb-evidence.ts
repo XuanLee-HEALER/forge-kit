@@ -144,6 +144,7 @@ export function planEvidence(
       next_steps: [...next_steps, ...required.next_steps],
       parent_attachment_seq: attachmentGeneration(ledger, parent),
       parent_review_floor: spec.evidence_floor_seq.review,
+      parent_review_floors: spec.review_floor_seq,
       parent_verification_floor: verificationFloor(spec.evidence_floor_seq),
     },
     recheck() {

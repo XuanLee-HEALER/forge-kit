@@ -45,6 +45,7 @@ type Payload = {
   endpoint?: string;
   workflow_version?: string;
   stale_stages?: unknown;
+  review_floor_seq?: import("../../ledger/types").ReviewFloors;
   meta?: FullVerificationMeta & {
     report_status?: string;
     backend?: unknown;
@@ -315,6 +316,7 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
       for (const kind of floorKinds)
         if (state.spec.freeze_seq === null || state.stale.has(kind))
           state.spec.evidence_floor_seq[kind] = event.seq;
+      state.spec.review_floor_seq = data.review_floor_seq;
       state.spec.state = "FROZEN";
       state.spec.freeze_seq = event.seq;
       state.stale.clear();

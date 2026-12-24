@@ -8,7 +8,13 @@ import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions"
 import { checkRefreezeScope } from "./spec-amendment";
 import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
 import { readFreezeDocuments, readInitialSsot } from "./spec-documents";
-import { effectiveTestBaseline, lockedTestCoverage, readFrozenPayload } from "./spec-state";
+import {
+  effectiveTestBaseline,
+  lockedTestCoverage,
+  readFrozenPayload,
+  nextReviewFloors,
+  uniformReviewFloors,
+} from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../transactions";
 import type {
@@ -248,7 +254,16 @@ export function freezeSpec(
         );
       }
     }
+    const last = ledger.db
+      .query<{ seq: number }, [string]>("SELECT seq FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+      .get(params.task_id);
+    const seq = (last?.seq ?? 0) + 1;
     const payload: SpecFrozenPayload = {
+      review_floor_seq:
+        prevSpec.freeze_seq === null
+          ? uniformReviewFloors(seq)
+          : nextReviewFloors(prevSpec.review_floor_seq, prevSpec.amend_scopes, seq),
+      ...(documents.addendumBytes && { addendum_bytes: documents.addendumBytes.length }),
       ...(specsOnly && { specs_only: true }),
       ...(assumptions && { assumptions }),
       ...(techStackChecks && { tech_stack_checks: techStackChecks }),

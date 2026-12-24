@@ -15,6 +15,7 @@ import {
   verificationFloor,
 } from "../absorb/absorb-evidence-bindings";
 import { memoryText } from "./memory-text";
+import { roleReviewFloor } from "../spec/spec-state";
 import { readReviewReceipt } from "../review/review-receipt";
 import {
   evidenceSource,
@@ -96,17 +97,14 @@ function receipt(fact: Fact | undefined, kind: string, gap: string | null, note:
   };
 }
 
-function reviewReceipt(binding: Binding, fact: Fact, role: string) {
+function reviewReceipt(ledger: LedgerReader, binding: Binding, fact: Fact, role: string) {
   const { event, payload } = fact;
-  const review = readReviewReceipt(event, binding.spec);
+  const review = readReviewReceipt(event, binding.spec, ledger);
   const source = evidenceSource(payload, event.actor);
   const reportStatus = payload.meta?.report_status;
   const gap =
-    bindingGap(binding, fact, binding.spec.evidence_floor_seq.review) ??
-    (binding.spec.freeze_seq !== null &&
-    (event.seq <= binding.spec.freeze_seq || payload.meta?.freeze_seq !== binding.spec.freeze_seq)
-      ? "different_freeze"
-      : null) ??
+    bindingGap(binding, fact, roleReviewFloor(binding.spec, role)) ??
+    (!review && source === "subagent" ? "different_freeze" : null) ??
     (source === "hook" ? "observation_only" : null) ??
     (!review || source !== "subagent" ? "unconfirmed_review" : null);
   return {
@@ -342,7 +340,7 @@ export function memoryRepos(
     const reviews = [...(latest?.entries() ?? [])]
       .filter(([category]) => category.startsWith("review:"))
       .sort((a, b) => a[1].event.seq - b[1].event.seq)
-      .map(([category, fact]) => reviewReceipt(binding, fact, category.slice("review:".length)));
+      .map(([category, fact]) => reviewReceipt(ledger, binding, fact, category.slice("review:".length)));
     const inheritedReview = boundAbsorptions(ledger, repo, spec, "review").at(-1);
     const inheritedVerification = boundAbsorptions(ledger, repo, spec, "verify").at(-1);
     return {

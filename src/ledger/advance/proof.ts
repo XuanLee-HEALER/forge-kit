@@ -2,6 +2,7 @@ import { isOid } from "../../git/git";
 import { gitRangePaths, isGitAncestor, readGitRangeChanges, resolveGitCommit } from "../../git/range-changes";
 import { matchesGlob } from "../../shared/path";
 import {
+  type TaskReadAccess,
   canonicalJson,
   computeEntryHash,
   type EventRecord,
@@ -49,7 +50,7 @@ export function projectAdvancement(
 
 /** Evaluate one consistent task snapshot in ascending event order, reusing fixed Git and receipt facts. */
 export function advancementProof(
-  ctx: ReceiptRuleContext & { task: Pick<TaskRecord, "verification_depth"> },
+  ctx: ReceiptRuleContext & { ledger: TaskReadAccess; task: Pick<TaskRecord, "verification_depth"> },
   attachment: TaskRepoRecord,
   dir: string,
   live: string,
@@ -85,6 +86,7 @@ export function advancementProof(
   const reviewReceipts = nativeReviewReceipts(
     history.filter((event) => event.seq > attachmentSeq),
     specState,
+    ctx.ledger,
   );
   const prior = new Map<number, ValidAdvance>();
   const receipts = new Map<string, EventRecord[]>();

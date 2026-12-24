@@ -14,8 +14,13 @@ import {
   ReviewGitError,
   type ReviewRange,
 } from "./review-range";
+import { minimumReviewFloor } from "../spec/spec-state";
 import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";
-import { applicableReviewWaivers, type AppliedReviewWaiver } from "./risk-waivers-read";
+import {
+  applicableReviewWaivers,
+  readEffectiveReviewWaivers,
+  type AppliedReviewWaiver,
+} from "./risk-waivers-read";
 import type { TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
 interface AttachedReview extends ReviewRange {
@@ -168,7 +173,7 @@ export function parentReviewFacts(
   waivers?: AppliedReviewWaiver[],
 ) {
   const { task_id, repo, branch, base_sha } = attachment;
-  const floor = spec.evidence_floor_seq.review;
+  const floor = minimumReviewFloor(spec);
   if (spec.state !== "FROZEN" || spec.freeze_seq === null || !base_sha)
     return { base: base_sha ?? "", issues: unresolvedIssues, byRole: new Map<string, ReviewRange[]>() };
   const events = ledger.db
@@ -189,7 +194,7 @@ export function parentReviewFacts(
            AND json_extract(payload_json, '$.source') = 'subagent' END))
      ORDER BY seq`,
     )
-    .all(task_id, repo, branch, Math.max(floor, spec.freeze_seq + 1));
+    .all(task_id, repo, branch, floor);
   const issues = unresolvedIssues;
   const passes: (AttachedReview & { seq: number; summary: string })[] = [];
   const byRole = new Map<string, ReviewRange[]>();
@@ -197,6 +202,9 @@ export function parentReviewFacts(
   for (const ev of events) {
     if (ev.event_type === "REPO_DETACHED") {
       attachedBase = undefined;
+      passes.length = 0;
+      issues.clear();
+      byRole.clear();
       continue;
     }
     if (ev.event_type === "REPO_ATTACHED") {
@@ -204,7 +212,7 @@ export function parentReviewFacts(
       continue;
     }
     if (attachedBase === undefined) continue;
-    const review = readReviewReceipt(ev, spec);
+    const review = readReviewReceipt(ev, spec, ledger);
     if (!review) continue;
     const range = { role: review.role, base: review.base, head: review.head, attachedBase };
     if (review.status === "pass") passes.push({ ...range, seq: ev.seq, summary: review.summary });
@@ -247,14 +255,14 @@ export function parentReviewFacts(
     }
   }
 
-  for (const [seq, waiver] of applicableReviewWaivers(ledger, attachment, spec, head, issues)) {
+  waivers?.push(...readEffectiveReviewWaivers(ledger, attachment, spec));
+  for (const [seq] of applicableReviewWaivers(ledger, attachment, spec, head, issues)) {
     const issue = issues.get(seq)!;
     if (applies(issue)) {
       byRole.get(issue.role)!.push(issue);
       if (issue.head === head) roles.add(issue.role);
     }
     issues.delete(seq);
-    waivers?.push(waiver);
   }
 
   return { base, issues, byRole };

@@ -87,7 +87,7 @@ export function checkSpecAndTestLocks(
     type ResolvedLock = {
       task_id: string;
       lockedSpecFiles: Array<{
-        kind: "ssot" | "tech_spec" | "test_spec" | "scope";
+        kind: "ssot" | "tech_spec" | "test_spec" | "scope" | "addendum";
         abs: string;
         rel: string;
       }>;
@@ -106,17 +106,24 @@ export function checkSpecAndTestLocks(
     for (const st of activeLocks) {
       const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
       const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
-      const unlockedTech = unlockedSsot || scopes.has("tech_spec");
-      const unlockedTest = unlockedSsot || scopes.has("test_spec");
+      const unlockedAddendum = scopes.has("addendum");
+      const unlockedTech = unlockedSsot || scopes.has("tech_spec") || unlockedAddendum;
+      const unlockedTest = unlockedSsot || scopes.has("test_spec") || unlockedAddendum;
 
       const lockedSpecFiles: ResolvedLock["lockedSpecFiles"] = [];
-      for (const kind of ["ssot", "tech_spec", "test_spec", "scope"] as const) {
+      for (const kind of ["ssot", "tech_spec", "test_spec", "scope", "addendum"] as const) {
         if (
-          !st.files?.[kind] ||
-          { ssot: unlockedSsot, tech_spec: unlockedTech, test_spec: unlockedTest, scope: unlockedSsot }[kind]
+          (!st.files?.[kind] && !(kind === "addendum" && st.files?.ssot && st.spec_dir)) ||
+          {
+            ssot: unlockedSsot,
+            tech_spec: unlockedTech,
+            test_spec: unlockedTest,
+            scope: unlockedSsot,
+            addendum: unlockedAddendum,
+          }[kind]
         )
           continue;
-        const rel = st.files[kind];
+        const rel = st.files?.[kind] ?? st.spec_dir + "/addendum.md";
         lockedSpecFiles.push({ kind, rel, abs: canonicalizeMaybePath(resolve(wbReal, rel)) });
       }
       const taskRepos = ledger!.getTaskRepos(st.task_id);

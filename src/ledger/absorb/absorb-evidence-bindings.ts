@@ -1,3 +1,5 @@
+import { historicalReviewBindings, minimumReviewFloor, roleReviewFloor } from "../spec/spec-state";
+import type { ReviewRole } from "../../workbench/config";
 import type { VerificationEnvironment } from "../../workbench/instance";
 import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
 
@@ -60,6 +62,7 @@ export interface AbsorbedProof {
   child_branch: string;
   parent_attachment_seq: number | null;
   parent_review_floor: number;
+  parent_review_floors?: TaskSpecState["review_floor_seq"];
   parent_verification_floor: number;
   review_sources: ReviewReference[];
   verification: VerificationProof;
@@ -72,6 +75,7 @@ export interface ClosedEvidence {
   freeze_seq: number | null;
   verification_depth: VerificationDepth;
   evidence_floor_seq: Floor;
+  review_floor_seq?: TaskSpecState["review_floor_seq"];
   force_incomplete?: boolean;
 }
 
@@ -126,7 +130,7 @@ export function boundAbsorptions(
   if (spec.state !== "FROZEN" || spec.freeze_seq === null) return [];
   const floor =
     kind === "review"
-      ? spec.evidence_floor_seq.review
+      ? minimumReviewFloor(spec)
       : kind === "verify"
         ? verificationFloor(spec.evidence_floor_seq)
         : 0;
@@ -134,14 +138,16 @@ export function boundAbsorptions(
     .query<{ seq: number; payload_json: string }, [string, number]>(
       `SELECT seq,payload_json FROM events WHERE task_id=? AND event_type='CHILD_ABSORBED' AND seq>=? ORDER BY seq`,
     )
-    .all(attachment.task_id, Math.max(floor, spec.freeze_seq + 1));
+    .all(attachment.task_id, kind === "review" ? floor : Math.max(floor, spec.freeze_seq + 1));
   if (!events.length) return [];
   const generation = attachmentGeneration(ledger, attachment);
   if (generation === null) return [];
   const result: BoundAbsorption[] = [];
+  const bindings = kind === "review" ? historicalReviewBindings(ledger, attachment.task_id) : undefined;
   for (const ev of events) {
     const payload = JSON.parse(ev.payload_json) as AbsorbedPayload;
-    if (payload.freeze_seq !== spec.freeze_seq || !Array.isArray(payload.results)) continue;
+    if ((kind !== "review" && payload.freeze_seq !== spec.freeze_seq) || !Array.isArray(payload.results))
+      continue;
     const proof = payload.results.find(
       (row) => row.repo === attachment.repo && row.branch === attachment.branch,
     );
@@ -149,10 +155,31 @@ export function boundAbsorptions(
       !proof ||
       proof.base_sha !== attachment.base_sha ||
       proof.parent_attachment_seq !== generation ||
-      (kind === "review" && proof.parent_review_floor !== floor) ||
       (kind === "verify" && proof.parent_verification_floor !== floor)
     )
       continue;
+    if (kind === "review") {
+      const original = payload.freeze_seq === null ? undefined : bindings?.get(payload.freeze_seq);
+      if (
+        !original ||
+        payload.freeze_seq === null ||
+        ev.seq <= payload.freeze_seq ||
+        ev.seq >= original.until
+      )
+        continue;
+      if (proof.parent_review_floor !== original.floor || !Array.isArray(proof.review_sources)) continue;
+      const sources = proof.review_sources.filter(({ role }) => {
+        const originalRole = original.roles?.[role as ReviewRole] ?? original.floor;
+        return (
+          ev.seq >= roleReviewFloor(spec, role) &&
+          (original.roles
+            ? proof.parent_review_floors?.[role as ReviewRole] === originalRole
+            : !proof.parent_review_floors)
+        );
+      });
+      // Keep the integration edge even when a role's sources have expired.
+      proof.review_sources = sources;
+    }
     const childTask = ledger.getTask(payload.child_id);
     if (childTask?.parent_task_id !== attachment.task_id || childTask.status !== "CLOSED") continue;
     const closeEvent = referencedEvent(ledger, payload.child_id, {

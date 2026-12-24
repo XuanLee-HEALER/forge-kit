@@ -13,6 +13,7 @@ import {
   type Gaps,
   type RequiredEvidenceResult,
 } from "../readiness/readiness-gaps";
+import { uniformReviewFloors } from "../spec/spec-state";
 import type { TaskQueryReader } from "../read-queries";
 import {
   canonicalJson,
@@ -50,7 +51,7 @@ function closedRequiredEvidence(
   if (!head || close.freeze_seq === null) return selected;
   const events = ledger.getTaskEvents(child.task_id).filter(({ seq }) => seq < closeSeq);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
-  const ctx: ReceiptRuleContext = {
+  const ctx: ReceiptRuleContext & { ledger: TaskReadAccess } = {
     ledger,
     instance,
     verification: resolveVerificationForRepo(instance, child.repo),
@@ -62,6 +63,7 @@ function closedRequiredEvidence(
       freeze_seq: close.freeze_seq,
       drift_detected: false,
       evidence_floor_seq: close.evidence_floor_seq,
+      review_floor_seq: close.review_floor_seq ?? uniformReviewFloors(close.freeze_seq),
     },
     requiredKinds,
   };
