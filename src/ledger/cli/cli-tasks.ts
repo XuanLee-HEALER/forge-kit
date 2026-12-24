@@ -3,6 +3,7 @@ import { installedInstance } from "../../workbench/workflow-config";
 import type { Ledger } from "../store";
 import { retargetTask } from "../tasks";
 import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "../types";
+import { specStatus } from "./command-context";
 
 export const taskCommands = {
   open(
@@ -215,6 +216,6 @@ export const taskCommands = {
     if (!task_id) throw new Error("Usage: forge ledger spec-status <task_id>");
     const task = ledger.getTask(task_id);
     if (!task) throw new Error(`Task not found: ${task_id}`);
-    console.log(JSON.stringify(ledger.getSpecState(task_id), null, 2));
+    console.log(JSON.stringify(specStatus(ledger.getSpecState(task_id)), null, 2));
   },
 };

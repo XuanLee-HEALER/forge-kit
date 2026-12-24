@@ -8,6 +8,12 @@ import {
   reportParseErrors,
 } from "../../cli/cli-options";
 import type { Ledger } from "../store";
+import type { TaskSpecState } from "../types";
+
+/** Preserve the historical unfrozen JSON shape until role review floors become effective. */
+export function specStatus(spec: TaskSpecState) {
+  return spec.freeze_seq === null ? { ...spec, review_floor_seq: undefined } : spec;
+}
 
 /** Open one action connection. Compatible task reads preserve the v7 schema until the next write. */
 export async function withLedger<T>(

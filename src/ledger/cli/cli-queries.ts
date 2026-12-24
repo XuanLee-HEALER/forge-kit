@@ -13,6 +13,7 @@ import { pruneTaskRuns } from "../task-runs";
 import { childSummaries } from "../absorb/children";
 import { evidenceSource, type TaskRecord } from "../types";
 import type { absorb } from "../absorb/absorb";
+import { specStatus } from "./command-context";
 
 /** Report exactly the accepted scope. The parent can still have unrelated readiness gaps. */
 export function printAbsorption(receipt: ReturnType<typeof absorb>) {
@@ -93,7 +94,7 @@ export const queryCommands = {
       const review_waivers = closed ? archivedReviewWaivers(events) : [];
       const data = {
         task: related(ledger, task),
-        spec: ledger.getSpecState(values.task),
+        spec: specStatus(ledger.getSpecState(values.task)),
         repos: ledger.getTaskRepos(values.task),
         blockers: ledger.getTaskBlockers(values.task),
         events,
