@@ -363,7 +363,15 @@ const testDomains: readonly [readonly string[], readonly string[]][] = [
 
   // Historical archive callers also run out of process.
   [["src/ledger/archive/files.ts", "src/ledger/archive/files-reader.ts"], ["upgrade"]],
-  [["src/ledger/rollout/rollout.ts", "src/ledger/rollout/rollout-usage.ts"], ["upgrade"]],
+  [
+    [
+      "src/ledger/rollout",
+      "src/rollout/rollout-record.ts",
+      "src/rollout/rollout-prefixes.ts",
+      "src/rollout/refresh-budget.ts",
+    ],
+    ["upgrade"],
+  ],
 ];
 
 const sourceFiles = new Bun.Glob("{src,scripts,tests,ui}/**/*.{ts,tsx}");
