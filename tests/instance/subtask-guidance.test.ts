@@ -243,7 +243,7 @@ test(
 );
 
 test(
-  "T09 S03 rehearse the handoff for an existing repo and a newly attached repo",
+  "T09 S03 C01 rehearse independent child handoff and parent-side integration",
   () =>
     withAbsorbFixture((f) => {
       f.s.ok([candidate, "init", f.s.work, "--no-ui-register"]);
@@ -260,6 +260,18 @@ test(
         /独立实施和测试.*\$review.*forge verify.*--isolated.*获准的 FAT.*forge ledger close/,
       );
       expect(body).toMatch(/已有仓先合入父分支.*冲突解决提交单独增量评审.*新仓.*直接接收子分支/);
+      const ship = f.s.read(skill("ship"));
+      for (const guidance of [body, ship]) {
+        expect(guidance).toMatch(/P0.*C_end/);
+        expect(guidance).toMatch(
+          /禁止[^。]*同步或合入[^。]*P0[^。]*父分支|禁止[^。]*同步或合入[^。]*父分支[^。]*P0/,
+        );
+        expect(guidance).toMatch(/禁止子任务合回父分支/);
+        expect(guidance).toMatch(
+          /父任务独占[^。]*冲突解决[^。]*语义适配[^。]*合并边复核[^。]*集成验证[^。]*ledger absorb/,
+        );
+      }
+      expect(f.s.ok([f.s.forge, "ledger", "--help"])).not.toContain("sync-parent");
 
       f.task(parentSession, parent, "--endpoint", "push");
       const app = f.repo("app");
