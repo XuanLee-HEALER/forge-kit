@@ -44,7 +44,7 @@ test("T01 session endpoints use the loopback authority and read without persiste
     const a = f.workspace("alpha");
     const b = f.workspace("bravo");
     const ledger = a.ledger!;
-    for (const workspace of [a, b]) workspace.ledger!.db.exec("PRAGMA journal_mode=DELETE");
+    for (const workspace of [a, b]) workspace.ledger!.db.run("PRAGMA journal_mode=DELETE");
     taskWithSession(ledger, selectedTask, { session: "session-alpha" });
     taskWithSession(b.ledger!, selectedTask, { session: "session-bravo" });
     taskWithSession(ledger, "outside-task", { session: "session-outside" });
@@ -110,7 +110,7 @@ test("T01 session endpoints use the loopback authority and read without persiste
     const currentPath = b.dbPath + ".current";
     renameSync(b.dbPath, currentPath);
     const incompatible = new Database(b.dbPath);
-    incompatible.exec(
+    incompatible.run(
       "PRAGMA user_version=1; CREATE TABLE old_tasks(value TEXT); INSERT INTO old_tasks VALUES ('kept')",
     );
     incompatible.close();

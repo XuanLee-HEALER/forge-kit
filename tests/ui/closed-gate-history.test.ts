@@ -27,7 +27,7 @@ test("T08 Observatory reads a v6 archived ledger and cost without migrating or c
     });
     const db = new Database(history.dbPath, { create: false });
     try {
-      db.exec("PRAGMA journal_mode=DELETE");
+      db.run("PRAGMA journal_mode=DELETE");
       expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 6 });
     } finally {
       db.close();

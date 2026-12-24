@@ -324,7 +324,7 @@ function replaceFixturePayload(
       .query<{ sql: string }, []>("SELECT sql FROM sqlite_schema WHERE name='trg_events_no_update'")
       .get()!.sql;
     db.transaction(() => {
-      db.exec("DROP TRIGGER trg_events_no_update");
+      db.run("DROP TRIGGER trg_events_no_update");
       const update = db.query("UPDATE events SET payload_json=?, prev_hash=?, entry_hash=? WHERE id=?");
       let prev_hash = row.prev_hash;
       for (const event of events) {
@@ -334,7 +334,7 @@ function replaceFixturePayload(
         prev_hash = entry_hash;
       }
       db.query("UPDATE tasks SET tip_hash=? WHERE task_id=?").run(prev_hash, id);
-      db.exec(trigger);
+      db.run(trigger);
     })();
   } finally {
     db.close();

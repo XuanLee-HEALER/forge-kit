@@ -610,13 +610,13 @@ function editHistory(
       .query<{ sql: string }, []>("SELECT sql FROM sqlite_schema WHERE name='trg_events_no_update'")
       .get();
     db.transaction(() => {
-      db.exec("DROP TRIGGER trg_events_no_update");
+      db.run("DROP TRIGGER trg_events_no_update");
       db.run("UPDATE events SET payload_json = ? WHERE task_id = ? AND seq = ?", [
         JSON.stringify(payload),
         f.task,
         seq,
       ]);
-      db.exec(trigger!.sql);
+      db.run(trigger!.sql);
     })();
   } finally {
     db.close();

@@ -60,7 +60,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
     const c = f.workspace("charlie");
     for (const { dbPath } of [a, b, c]) readerPaths.add(dbPath);
     const ledger = a.ledger!;
-    ledger.db.exec("PRAGMA journal_mode=WAL");
+    ledger.db.run("PRAGMA journal_mode=WAL");
     openTask(ledger, "alpha-task");
     openTask(b.ledger!, "bravo-task");
     openTask(c.ledger!, "charlie-task");
@@ -203,8 +203,8 @@ test("H07 shares instance updates, observes independently changed watermarks and
     const replacementRoot = f.workspace("replacement");
     readerPaths.add(replacementRoot.dbPath);
     openTask(replacementRoot.ledger!, "recovered-task");
-    replacementRoot.ledger!.db.exec("PRAGMA journal_mode=DELETE");
-    a.ledger!.db.exec("PRAGMA journal_mode=DELETE");
+    replacementRoot.ledger!.db.run("PRAGMA journal_mode=DELETE");
+    a.ledger!.db.run("PRAGMA journal_mode=DELETE");
     writeFixtureFile(a.dbPath + ".next", "fixture corruption");
     renameSync(a.dbPath + ".next", a.dbPath);
     const corrupt = await a1.next("instance.health", ({ available }) => available === false);

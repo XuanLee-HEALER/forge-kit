@@ -36,7 +36,7 @@ afterEach(() => {
 test("v3 migration preserves data, FTS rowids, chains and foreign keys", () => {
   const path = join(root, "v3.sqlite"),
     old = new Database(path);
-  old.exec(readFileSync(join(import.meta.dir, "../fixtures/ledger-v3.sql"), "utf8"));
+  old.run(readFileSync(join(import.meta.dir, "../fixtures/ledger-v3.sql"), "utf8"));
   for (const state of ["OPEN", "CLOSED", "CANCELLED"]) {
     old
       .query("INSERT INTO tasks VALUES(?,? ,?,'pr','targeted',0,NULL,'GENESIS','t','t',NULL)")
@@ -50,10 +50,10 @@ test("v3 migration preserves data, FTS rowids, chains and foreign keys", () => {
       payload: { title: "migrationfixture" },
     });
   }
-  old.exec(
+  old.run(
     "INSERT INTO exemptions VALUES(7,'api','docs',NULL,'doc','t',NULL); INSERT INTO runbooks(runbook_id,title,status,actions_json,actions_hash,created_at) VALUES('rb-fixture','old','PENDING','{}','sha','t')",
   );
-  old.exec("UPDATE tasks SET rowid=27 WHERE task_id='CANCELLED'");
+  old.run("UPDATE tasks SET rowid=27 WHERE task_id='CANCELLED'");
   const tables = ["tasks", "task_repos", "task_blockers", "events", "events_fts", "exemptions", "runbooks"];
   const dump = (db: Database) =>
     tables.map((t) => db.query("SELECT rowid,* FROM " + t + " ORDER BY rowid").all());
@@ -257,12 +257,12 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   const opts = { repo: "web", apply: true, fetch: false };
   expect(sweepMergedBranches(root, opts).skippedOpenTasks).toContain("web:" + second.branch);
   expect(existsSync(second.wt)).toBe(true);
-  ledger.db.exec(
+  ledger.db.run(
     "CREATE TRIGGER fail_close BEFORE UPDATE OF closed_at ON tasks WHEN NEW.task_id='task-3' BEGIN SELECT RAISE(ABORT,'atomic rollback'); END",
   );
   expect(rejects("release", "complete", id)).toContain("atomic rollback");
   for (const f of [first, second, third]) expect(ledger.getTask(f.task)?.status).toBe("HANDED_OFF");
-  ledger.db.exec("DROP TRIGGER fail_close");
+  ledger.db.run("DROP TRIGGER fail_close");
   const releaseAudit = rolloutForRelease(root, ledger, third.task);
   expect(cmd("release", "complete", id, "--summary", "accepted").task_ids.sort()).toEqual([
     first.task,

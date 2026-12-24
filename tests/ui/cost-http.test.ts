@@ -664,7 +664,7 @@ test("H01 / C05 Observatory reads parent costs and historical ledgers with the e
     });
     const historyDb = new Database(historical.dbPath, { create: false });
     try {
-      historyDb.exec("PRAGMA journal_mode=DELETE");
+      historyDb.run("PRAGMA journal_mode=DELETE");
     } finally {
       historyDb.close();
     }

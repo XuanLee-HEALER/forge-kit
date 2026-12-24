@@ -50,9 +50,9 @@ test("external tip witnesses distinguish head, prefix, mismatch and corrupted ch
 
 test("read-only stats tolerate missing tables without creating them", () => {
   const stats = () => JSON.parse(f.cli("ledger", ["stats", "--json"]).stdout.toString());
-  f.ledger.db.exec("DROP TABLE runbooks");
+  f.ledger.db.run("DROP TABLE runbooks");
   expect(stats()).toMatchObject({ tasks: { by_status: { OPEN: 1 } }, runbooks: { APPROVED: 0 } });
-  f.ledger.db.exec("PRAGMA foreign_keys=OFF; DROP TABLE tasks; DROP TABLE events");
+  f.ledger.db.run("PRAGMA foreign_keys=OFF; DROP TABLE tasks; DROP TABLE events");
   expect(stats()).toMatchObject({ tasks: { by_status: { OPEN: 0 } }, verifications: {}, reviews: {} });
   expect(
     f.ledger.db.query("SELECT name FROM sqlite_master WHERE name IN ('tasks','events','runbooks')").all(),

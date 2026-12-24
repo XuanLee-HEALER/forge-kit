@@ -39,7 +39,7 @@ function history(
       const trigger = db
         .query<{ sql: string }, []>("SELECT sql FROM sqlite_schema WHERE name='trg_events_no_update'")
         .get()!;
-      db.exec("DROP TRIGGER trg_events_no_update");
+      db.run("DROP TRIGGER trg_events_no_update");
       const events = db
         .query<EventRecord, [string, number]>("SELECT * FROM events WHERE task_id=? AND seq>=? ORDER BY seq")
         .all(id, seq);
@@ -58,7 +58,7 @@ function history(
         );
       }
       db.run("UPDATE tasks SET tip_hash=? WHERE task_id=?", [prev, id]);
-      db.exec(trigger.sql);
+      db.run(trigger.sql);
     })();
   } finally {
     db.close();

@@ -222,7 +222,7 @@ test("A02 reevaluates listed files and the registry and restores access after sa
   const f = httpFixture();
   try {
     const alpha = imageWorkspace(f);
-    alpha.ledger!.db.exec("PRAGMA journal_mode=DELETE");
+    alpha.ledger!.db.run("PRAGMA journal_mode=DELETE");
     const file = join(alpha.artifactRoot, pngName);
     const bytes = Buffer.concat([png, Buffer.from(pngMarker)]);
     const foreign = join(f.root, "outside.png");
@@ -282,7 +282,7 @@ test.each(
     const f = sessionFixture();
     try {
       const alpha = imageWorkspace(f);
-      alpha.ledger!.db.exec("PRAGMA journal_mode=DELETE");
+      alpha.ledger!.db.run("PRAGMA journal_mode=DELETE");
       const name = `nested/${pngName}`;
       const file = join(alpha.artifactRoot, name);
       const path = identity === "ancestor" ? dirname(file) : file;

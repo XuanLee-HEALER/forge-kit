@@ -626,6 +626,61 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     }
   });
 
+  test("S1-02 initializes all SQLite schema objects and transaction settings", () => {
+    const ledger = new Ledger(dir);
+    try {
+      const rows = ledger.db
+        .query<{ type: string; name: string }, []>(
+          "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .all();
+      const names = (type: string) => rows.filter((row) => row.type === type).map((row) => row.name);
+      expect(names("table")).toEqual([
+        "break_glass",
+        "break_glass_commands",
+        "events",
+        "events_fts",
+        "events_fts_config",
+        "events_fts_data",
+        "events_fts_docsize",
+        "events_fts_idx",
+        "exact_ship_envelopes",
+        "exemptions",
+        "fast_track_envelopes",
+        "release_items",
+        "releases",
+        "runbooks",
+        "ship_action_receipts",
+        "task_blockers",
+        "task_handoffs",
+        "task_repos",
+        "tasks",
+      ]);
+      expect(names("index")).toEqual([
+        "idx_break_glass_commands_event",
+        "idx_break_glass_commands_order",
+        "idx_break_glass_commands_pending",
+        "idx_break_glass_unsettled",
+        "idx_events_task_seq",
+        "idx_events_tool_use_idemp",
+        "idx_events_type_sha",
+        "idx_exemptions_lookup",
+        "idx_runbooks_status_session",
+        "idx_task_repos_head",
+        "idx_task_repos_lookup",
+        "idx_tasks_parent",
+      ]);
+      expect(names("trigger")).toEqual(["trg_events_ad", "trg_events_ai", "trg_events_no_update"]);
+      expect(ledger.db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+      expect(ledger.db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+      expect(ledger.db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+      expect(ledger.db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 2500 });
+      expect(ledger.db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      ledger.closeDb();
+    }
+  });
+
   test("DB trigger blocks UPDATE and verify() catches raw tampering", () => {
     const ledger = new Ledger(dir);
     try {
@@ -637,11 +692,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         depth: "targeted",
       });
       expect(() =>
-        ledger.db.exec("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;"),
+        ledger.db.run("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;"),
       ).toThrow("immutable");
 
-      ledger.db.exec("DROP TRIGGER trg_events_no_update;");
-      ledger.db.exec("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;");
+      ledger.db.run("DROP TRIGGER trg_events_no_update;");
+      ledger.db.run("UPDATE events SET payload_json = '{\"hacked\":true}' WHERE seq = 1;");
       const v = ledger.verify();
       expect(v.ok).toBe(false);
       expect(v.errors.some((e) => e.includes("entry_hash tampered"))).toBe(true);
@@ -696,11 +751,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         });
         ledger.closeTask({ task_id: id, archive: false });
       }
-      ledger.db.exec("UPDATE tasks SET closed_at = '2000-01-01'");
-      const exec = ledger.db.exec.bind(ledger.db);
-      ledger.db.exec = (sql, ...bindings) => {
+      ledger.db.run("UPDATE tasks SET closed_at = '2000-01-01'");
+      const run = ledger.db.run.bind(ledger.db);
+      ledger.db.run = (sql, ...bindings) => {
         if (sql === "BEGIN IMMEDIATE;") other.reopenTask({ task_id: "old-reopened" });
-        return exec(sql, ...bindings);
+        return run(sql, ...bindings);
       };
       const result = ledger.prune({ apply: true, beforeDays: 90 });
       expect(result.candidates).toEqual(["old-closed"]);

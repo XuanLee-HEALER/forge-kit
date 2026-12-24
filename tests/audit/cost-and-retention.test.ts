@@ -291,7 +291,7 @@ test(
       }
       expect(cost("closed")).toEqual(original);
       f.db((db) =>
-        db.exec(`CREATE TRIGGER refuse_test_delete BEFORE DELETE ON tasks
+        db.run(`CREATE TRIGGER refuse_test_delete BEFORE DELETE ON tasks
     WHEN OLD.task_id = 'closed' BEGIN SELECT RAISE(ABORT, 'test delete failure'); END`),
       );
       const fault = f.run("prune", "--before", "4", "--apply");
@@ -299,7 +299,7 @@ test(
       expect(f.status("closed")).toEqual(oldState);
       expect(summaryFiles.map(digest)).toEqual(hashes);
       expect(cost("closed")).toEqual(original);
-      f.db((db) => db.exec("DROP TRIGGER refuse_test_delete"));
+      f.db((db) => db.run("DROP TRIGGER refuse_test_delete"));
       expect(f.json("prune", "--before", "4", "--apply").deleted.sort()).toEqual(["cancelled", "closed"]);
       expect(existsSync(f.path("closed"))).toBe(false);
       expect(existsSync(f.path("cancelled"))).toBe(false);

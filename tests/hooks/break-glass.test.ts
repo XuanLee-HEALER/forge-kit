@@ -164,7 +164,7 @@ test("T08 historical ledger remains readable and concurrent prepare produces one
     const task = "pending-history";
     let baseline: { task: unknown; events: unknown[] };
     try {
-      old.exec(readFileSync(join(import.meta.dir, "../fixtures/ledger-v7-before-gate-snapshot.sql"), "utf8"));
+      old.run(readFileSync(join(import.meta.dir, "../fixtures/ledger-v7-before-gate-snapshot.sql"), "utf8"));
       baseline = {
         task: old.query("SELECT * FROM tasks WHERE task_id = ?").get(task),
         events: old.query("SELECT * FROM events WHERE task_id = ? ORDER BY seq").all(task),

@@ -125,7 +125,7 @@ test("C06 rejects a changed historical archive before extraction", () => {
 function sql(path: string, statement: string, readonly = true) {
   const db = new Database(path, { readonly });
   try {
-    return readonly ? db.query(statement).all() : db.exec(statement);
+    return readonly ? db.query(statement).all() : db.run(statement);
   } finally {
     db.close();
   }

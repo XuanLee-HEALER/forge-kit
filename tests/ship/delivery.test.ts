@@ -626,7 +626,7 @@ test("T05 a historical preparation without node authorization can only verify th
         .all();
       const start = events.findIndex(({ event_type }) => event_type === "FAST_TRACK_PREPARED");
       expect(start).toBeGreaterThan(0);
-      db.exec("DROP TRIGGER trg_events_no_update");
+      db.run("DROP TRIGGER trg_events_no_update");
       const update = db.query(
         "UPDATE events SET payload_json = ?, prev_hash = ?, entry_hash = ? WHERE task_id = ? AND seq = ?",
       );
@@ -640,7 +640,7 @@ test("T05 a historical preparation without node authorization can only verify th
         prev_hash = entry_hash;
       }
       db.query("UPDATE tasks SET tip_hash = ? WHERE task_id = 'ship-task'").run(prev_hash);
-      db.exec(trigger);
+      db.run(trigger);
     })();
   } finally {
     db.close();

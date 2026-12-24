@@ -300,7 +300,7 @@ test("a rejected write to the log terminates the active verification child", () 
 
 test("a rejected ledger transaction retains the original diagnostic and readable log path", () => {
   freeze();
-  f.ledger.db.exec(
+  f.ledger.db.run(
     "CREATE TRIGGER fixture_receipt BEFORE INSERT ON events WHEN NEW.event_type='EVIDENCE_CAPTURED' BEGIN SELECT RAISE(ABORT,'receipt fixture rejected'); END",
   );
   const result = f.cli("verify", ["--kind", "test", "--", "unsupported-runner"]);

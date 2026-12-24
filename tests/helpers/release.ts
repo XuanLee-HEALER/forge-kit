@@ -38,7 +38,7 @@ else if(group==="pr" && cmd==="view"){
   const probe=${JSON.stringify(join(root, "probe"))};
   if(await Bun.file(probe).exists()){
     const db=new Database(await Bun.file(probe).text());
-    db.exec("PRAGMA busy_timeout=100; BEGIN IMMEDIATE; COMMIT");
+    db.run("PRAGMA busy_timeout=100; BEGIN IMMEDIATE; COMMIT");
     db.close();
   }
   const n=key.split("/").pop();console.log(await Bun.file(${JSON.stringify(root)}+"/pr-"+n).text());

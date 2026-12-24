@@ -377,7 +377,7 @@ test(
       const second = app.commit(branch, "refresh-failure");
       const db = new Database(database);
       try {
-        db.exec(
+        db.run(
           `CREATE TRIGGER fixture_hook_error BEFORE INSERT ON events
            WHEN NEW.event_type='COMMIT_RECORDED' BEGIN
              SELECT RAISE(ABORT,'injected hook failure ${fixtureSecret}');
@@ -388,7 +388,7 @@ test(
         expect(f.status(child).events).toEqual(after.events);
         expect(m.cache(child)).toEqual(childBytes);
       } finally {
-        db.exec("DROP TRIGGER fixture_hook_error");
+        db.run("DROP TRIGGER fixture_hook_error");
         db.close();
       }
       const runDir = dirname(join(f.s.work, m.memoryPath(child)));

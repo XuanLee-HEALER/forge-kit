@@ -249,13 +249,13 @@ test(
 
       const db = new Database(join(f.s.work, ".workbench/ledger/ledger.sqlite"));
       try {
-        db.exec(`CREATE TRIGGER reject_fixture_relay BEFORE INSERT ON events
+        db.run(`CREATE TRIGGER reject_fixture_relay BEFORE INSERT ON events
         WHEN NEW.event_type = 'SESSION_RELAY_RECORDED' BEGIN
           SELECT RAISE(ABORT, 'fixture relay insert rejected');
         END`);
         expectRejected(f.call(parentSession, "relay", id, ...relayArgs("blocked-event")), /relay|insert/i);
       } finally {
-        db.exec("DROP TRIGGER reject_fixture_relay");
+        db.run("DROP TRIGGER reject_fixture_relay");
         db.close();
       }
       unchanged();

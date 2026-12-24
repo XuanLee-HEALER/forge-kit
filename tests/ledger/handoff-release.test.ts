@@ -339,11 +339,11 @@ test("canonical and legacy repo spellings share one owner across attachment and 
   const f = feature("services/api", 1);
   symlinkSync(f.dir, join(root, "api-link"));
   ledger.db.query("UPDATE task_repos SET repo='api-link' WHERE task_id=?").run(f.task);
-  ledger.db.exec(
+  ledger.db.run(
     "INSERT INTO task_repos SELECT './services/api/',branch,worktree,task_id,base_sha,head_sha,attached_at FROM task_repos WHERE repo='api-link'",
   );
   expect(ledger.getTaskRepos(f.task).map((r) => r.repo)).toEqual(["services/api"]);
-  ledger.db.exec("UPDATE task_repos SET base_sha=head_sha WHERE repo='api-link'");
+  ledger.db.run("UPDATE task_repos SET base_sha=head_sha WHERE repo='api-link'");
   expect(() => ledger.attachRepo({ task_id: f.task, repo: "services/api", branch: f.branch })).toThrow(
     "Conflicting legacy attachment baselines",
   );

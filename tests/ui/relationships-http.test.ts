@@ -214,11 +214,11 @@ test("H03 overview and detail keep exact cross-table counts and current closure 
     openTask(fixture, "standalone");
     openTask(fixture, "orphan");
     // Simulate a historical incomplete relationship without weakening production foreign keys.
-    fixture.db.exec("PRAGMA foreign_keys=OFF");
+    fixture.db.run("PRAGMA foreign_keys=OFF");
     try {
       fixture.db.query("UPDATE tasks SET parent_task_id='unknown-parent' WHERE task_id='orphan'").run();
     } finally {
-      fixture.db.exec("PRAGMA foreign_keys=ON");
+      fixture.db.run("PRAGMA foreign_keys=ON");
     }
     f.registry();
     const server = f.start();
@@ -314,7 +314,7 @@ test("H04 parent and child snapshots refresh across closure, partial disposition
     const w = projectionFixture(f, "family");
     const other = f.workspace("unrelated");
     openTask(other.ledger!, "other-task");
-    w.ledger.db.exec("PRAGMA journal_mode=DELETE");
+    w.ledger.db.run("PRAGMA journal_mode=DELETE");
     openParent(w.ledger, parentId, "Parent project", "push");
     const parentMount = { ...w.app, branch: "parent-branch" };
     w.git(w.app.dir, "switch", "-c", parentMount.branch);
@@ -364,7 +364,7 @@ test("H04 parent and child snapshots refresh across closure, partial disposition
     disposition(w.ledger, closure, [api.repo], "CHILD_DISCARDED");
     w.evidence(parentId, freeze, parentMount);
     blocker = new Database(w.workspace.dbPath);
-    blocker.exec("BEGIN EXCLUSIVE");
+    blocker.run("BEGIN EXCLUSIVE");
     externalWriter(
       f,
       other.path,
@@ -374,7 +374,7 @@ test("H04 parent and child snapshots refresh across closure, partial disposition
     expect(await f.json(server, route(parentId), 503)).toMatchObject({
       error: { code: "ledger_busy", retryable: true },
     });
-    blocker.exec("ROLLBACK");
+    blocker.run("ROLLBACK");
     const recovered = await f.json<
       Detail & { evidence_summary: { review: { state: string; pass_count: number } } }
     >(server, route(parentId));

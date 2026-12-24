@@ -93,7 +93,7 @@ test(
 
       const db = new Database(join(f.s.work, ".workbench/ledger/ledger.sqlite"));
       try {
-        db.exec(`CREATE TRIGGER fixture_reject_event BEFORE INSERT ON events
+        db.run(`CREATE TRIGGER fixture_reject_event BEFORE INSERT ON events
       WHEN NEW.event_type = 'TASK_RETARGETED' BEGIN SELECT RAISE(ABORT, 'fixture event refused'); END;`);
         refusal(retarget(f, t, "prod", "Verify transaction rollback"), /fixture event refused/i);
         expect(t.status()).toEqual(snapshot);

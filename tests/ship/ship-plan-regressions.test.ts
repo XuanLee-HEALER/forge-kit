@@ -132,7 +132,7 @@ else if (group === "api" && path.includes("/git/commits/")) console.log(git("sho
 else if (group === "api" && path.includes("/compare/")) {
   // Remote observations cannot hold the writer lock needed by a revocation.
   const probe = new Database(${JSON.stringify(ledger.dbPath)});
-  probe.exec("PRAGMA busy_timeout=100; BEGIN IMMEDIATE; COMMIT");
+  probe.run("PRAGMA busy_timeout=100; BEGIN IMMEDIATE; COMMIT");
   probe.close();
   const [ancestor,tip] = path.split("/").pop().split("...");
   git("merge-base","--is-ancestor",ancestor,tip);

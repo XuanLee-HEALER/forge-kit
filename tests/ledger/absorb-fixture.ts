@@ -366,7 +366,7 @@ function absorbFixture(s: Sandbox) {
   function unsafeSql(statement: string) {
     const db = new Database(join(s.work, ".workbench/ledger/ledger.sqlite"));
     try {
-      db.exec(statement);
+      db.run(statement);
     } finally {
       db.close();
     }

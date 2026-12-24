@@ -65,11 +65,16 @@ async function chooseBackdrop(page: Page) {
 
 test("K01 opens on every view, preserves the active control, and closes Doctor one layer at a time", async () => {
   await withPage(async (page, fixture) => {
-    await page.addInitScript(() =>
-      Object.defineProperty(navigator, "platform", {
-        value: sessionStorage.getItem("keyboard-test-platform") ?? "MacIntel",
-      }),
-    );
+    await page.addInitScript(() => {
+      const platform = sessionStorage.getItem("keyboard-test-platform") ?? "macOS";
+      Object.defineProperty(navigator, "userAgentData", { value: { platform } });
+      Object.defineProperty(navigator, "userAgent", {
+        value:
+          platform === "macOS"
+            ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+            : "Mozilla/5.0 (X11; Linux x86_64)",
+      });
+    });
     const banner = page.getByRole("banner");
     const archiveSearch = page.getByRole("searchbox", { name: "搜索归档任务", ...exact });
     const doctor = banner.locator(".health");
@@ -147,7 +152,7 @@ test("K01 opens on every view, preserves the active control, and closes Doctor o
     }
 
     fixture.registry([]);
-    await page.evaluate(() => sessionStorage.setItem("keyboard-test-platform", "Linux x86_64"));
+    await page.evaluate(() => sessionStorage.setItem("keyboard-test-platform", "Linux"));
     await page.goto(fixture.origin + "/");
     await shownText(page, "尚未登记工作台");
     expect(await jump(page).innerText()).toContain("Ctrl+K");
@@ -416,3 +421,61 @@ test("K02 directory grouping, mouse-equivalent execution and network boundaries"
     await page.waitForURL(fixture.origin + overview);
   });
 }, 75_000);
+
+test("IME selection protects a valid palette choice and ordinary Enter recovers after composition", async () => {
+  await withPage(async (page, fixture, traffic) => {
+    nameCatalog(fixture);
+    await page.goto(fixture.origin + taskPath);
+    await shownText(page, "门禁矩阵");
+    await quiet(page, traffic);
+    await neutral(page).focus();
+    await openPalette(page, "Control+k");
+    await paletteInput(page).fill("会话");
+    await shown(chosen(page));
+    expect(await chosen(page).innerText()).toContain("会话");
+    const choice = await chosen(page).innerText();
+    const initial = await locationState(page);
+    const start = traffic.starts.length;
+    for (const scenario of ["composing", "ended", "Process", "Unidentified"]) {
+      await paletteInput(page).evaluate(async (element, signal) => {
+        if (signal === "ended") {
+          element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+          element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        }
+        element.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: signal === "Process" || signal === "Unidentified" ? signal : "Enter",
+            code: "Enter",
+            isComposing: signal === "composing",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }, scenario);
+      await shown(palette(page));
+      await focused(paletteInput(page));
+      expect(await chosen(page).innerText()).toBe(choice);
+      expect(await locationState(page)).toEqual(initial);
+      await noTraffic(page, traffic, start);
+    }
+    await paletteInput(page).evaluate(async (element) => {
+      element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    await page.keyboard.press("Enter");
+    await closedPalette(page);
+    await focused(neutral(page));
+    await page.waitForURL(fixture.origin + taskPath + "?tab=sessions");
+    await shownText(page, "会话树");
+    expect(await locationState(page)).toEqual({
+      path: taskPath + "?tab=sessions",
+      history: initial.history + 1,
+    });
+    await quiet(page, traffic);
+    expect(requestSequence(traffic, start).reads.filter((path) => path.endsWith("/sessions"))).toHaveLength(
+      1,
+    );
+  });
+}, 30_000);

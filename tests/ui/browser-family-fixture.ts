@@ -92,9 +92,9 @@ export function seedBrowserFamily(fixture: Fixture) {
   update.run("CLOSED", timestamp(90), archiveChild);
   update.run("CANCELLED", timestamp(91), archiveTask);
   open(orphan, "Orphan family task");
-  ledger.db.exec("PRAGMA foreign_keys=OFF");
+  ledger.db.run("PRAGMA foreign_keys=OFF");
   ledger.db.query("UPDATE tasks SET parent_task_id=? WHERE task_id=?").run(missingParent, orphan);
-  ledger.db.exec("PRAGMA foreign_keys=ON");
+  ledger.db.run("PRAGMA foreign_keys=ON");
   open(failed, "Failure-only evidence task");
 
   for (const child of familyChildren) {
@@ -169,7 +169,7 @@ export function seedFamilyCosts(fixture: Fixture) {
   });
   const historyDb = new Database(historic.dbPath, { create: false });
   try {
-    historyDb.exec("PRAGMA journal_mode=DELETE");
+    historyDb.run("PRAGMA journal_mode=DELETE");
   } finally {
     historyDb.close();
   }

@@ -17,7 +17,7 @@ export function withLegacyLedger<T>(fixtureRoot: string, write: () => T): T {
         db.query("SELECT 1 FROM break_glass LIMIT 1").get()
       )
         throw new Error("Expected a single-level v8 fixture without emergency records");
-      db.exec(
+      db.run(
         `DROP TABLE break_glass_commands;
          DROP TABLE break_glass;
          DROP INDEX idx_tasks_parent;

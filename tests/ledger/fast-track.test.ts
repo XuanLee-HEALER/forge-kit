@@ -35,8 +35,8 @@ beforeEach(() => writeFileSync(policy(), template));
 test("v4 migrates additively with release history, FTS and valid FK/hash chains", () => {
   const path = join(root, "old.db"),
     db = new Database(path);
-  db.exec(readFileSync(join(import.meta.dir, "../fixtures/ledger-v4.sql"), "utf8"));
-  db.exec(
+  db.run(readFileSync(join(import.meta.dir, "../fixtures/ledger-v4.sql"), "utf8"));
+  db.run(
     "INSERT INTO tasks VALUES('old','title','HANDED_OFF','pr','targeted',0,NULL,'GENESIS','t','t',NULL); INSERT INTO task_repos VALUES('api','feat',NULL,'old',NULL,NULL,'t'); INSERT INTO task_blockers VALUES('old','b','CLOSED','done','t','t'); INSERT INTO runbooks(runbook_id,title,status,actions_json,actions_hash,created_at) VALUES('rb-history','title','COMPLETED','{}','h','t');INSERT INTO releases VALUES('rel','release','VERIFIED','rb-history','[]',NULL,'t','t',NULL);INSERT INTO release_items VALUES('rel','old','api','feat','main',1,'url','head','head','tip','VERIFIED',1); INSERT INTO task_handoffs VALUES('old','t','tip','[]','[]',NULL)",
   );
   appendEventInTx(db, {

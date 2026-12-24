@@ -545,7 +545,7 @@ test(
       mkdirSync(join(f.s.work, ".workbench/ledger"));
       const db = new Database(filename);
       try {
-        db.exec(readFileSync(fixture + ".sql", "utf8"));
+        db.run(readFileSync(fixture + ".sql", "utf8"));
       } finally {
         db.close();
       }

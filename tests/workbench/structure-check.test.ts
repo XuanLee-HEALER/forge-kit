@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -180,3 +188,69 @@ test.each([
   const result = checkStructure({ [source]: sourceContents, [target]: targetContents });
   expectBoundaryViolation(result, rule, source, target);
 });
+
+const deprecatedDeclaration = `
+/** @deprecated Use modern. */
+export const old = 1;
+export const modern = 1;
+/** @deprecated Use the string signature. */
+export function choose(input: number): number;
+export function choose(input: string): string;
+export function choose(input: number | string) { return input; }
+`;
+const deprecatedCall =
+  'import { old, choose } from "./api";\nexport const value = old;\nexport const selected = choose(1);\n';
+const modernCall =
+  'import { modern, choose } from "./api";\nexport const value = modern;\nexport const selected = choose("1");\n';
+
+test.each(["src/domain", "ui/src", "scripts", "tests/domain"])(
+  "S1-01 detects and clears deprecated symbol and signature references in %s",
+  (directory) => {
+    const path = directory + "/consumer.ts";
+    withStructureFixture(
+      { [directory + "/api.ts"]: deprecatedDeclaration, [path]: deprecatedCall },
+      (cwd) => {
+        const invalid = runStructureCheck(cwd);
+        expect(invalid.code, invalid.stderr).toBe(1);
+        expect(invalid.stderr).toMatch(new RegExp(path + ":2:[0-9]+: TS6385:"));
+        expect(invalid.stderr).toMatch(new RegExp(path + ":3:[0-9]+: TS6387:"));
+        writeFileSync(join(cwd, path), modernCall + "\nconst old = 2;\nexport const unrelated = old;\n");
+        const valid = runStructureCheck(cwd);
+        expect(valid.code, valid.stderr).toBe(0);
+      },
+    );
+  },
+);
+
+test("S1-01 bun run check rejects a type-correct formatted deprecated reference and recovers", () => {
+  const path = "src/domain/consumer.ts";
+  withStructureFixture({ "src/domain/api.ts": deprecatedDeclaration, [path]: modernCall }, (cwd) => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ type: "module", scripts: pkg.scripts }, null, 2) + "\n",
+    );
+    copyFileSync(join(root, "biome.json"), join(cwd, "biome.json"));
+    symlinkSync(join(root, "node_modules"), join(cwd, "node_modules"), "dir");
+    mkdirSync(join(cwd, "scripts"), { recursive: true });
+    mkdirSync(join(cwd, "ui/src"), { recursive: true });
+    copyFileSync(join(root, "scripts/check-structure.ts"), join(cwd, "scripts/check-structure.ts"));
+    copyFileSync(join(root, "ui/tsconfig.json"), join(cwd, "ui/tsconfig.json"));
+    writeFileSync(join(cwd, "ui/src/main.ts"), "export {};\n");
+    writeFileSync(join(cwd, path), deprecatedCall);
+    const run = (...args: string[]) => Bun.spawnSync([process.execPath, ...args], { cwd });
+    const format = run("x", "--no-install", "biome", "format", "--write", ".");
+    expect(format.exitCode, format.stderr.toString()).toBe(0);
+    const typecheck = run("run", "typecheck");
+    expect(typecheck.exitCode, typecheck.stderr.toString()).toBe(0);
+    const style = run("x", "--no-install", "biome", "check", ".");
+    expect(style.exitCode, style.stderr.toString()).toBe(0);
+    const invalid = run("run", "check");
+    expect(invalid.exitCode, invalid.stderr.toString()).toBe(1);
+    expect(invalid.stderr.toString()).toContain("TS6385:");
+    expect(invalid.stderr.toString()).toContain("TS6387:");
+    writeFileSync(join(cwd, path), modernCall);
+    const valid = run("run", "check");
+    expect(valid.exitCode, valid.stderr.toString()).toBe(0);
+  });
+}, 30_000);

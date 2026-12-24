@@ -70,12 +70,12 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
     writeFixtureFile(corrupt.dbPath, corruptBytes);
     writeFixtureFile(incompat.dbPath, "");
     const old = new Database(incompat.dbPath);
-    old.exec(
+    old.run(
       "PRAGMA user_version=1; CREATE TABLE old_tasks(value TEXT); INSERT INTO old_tasks VALUES ('kept')",
     );
     old.close();
-    a.ledger!.db.exec("PRAGMA journal_mode=DELETE");
-    busy.ledger!.db.exec("PRAGMA journal_mode=DELETE");
+    a.ledger!.db.run("PRAGMA journal_mode=DELETE");
+    busy.ledger!.db.run("PRAGMA journal_mode=DELETE");
     const { task } = a.ledger!.openTask({
       task_id: "legacy-task",
       title: "Readable legacy workflow",
@@ -162,14 +162,14 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
     expect(fileSnapshot(dirname(incompat.dbPath))).toEqual(incompatibleFiles);
 
     blocker = new Database(busy.dbPath);
-    blocker.exec("BEGIN EXCLUSIVE");
+    blocker.run("BEGIN EXCLUSIVE");
     const locked = await f.json<Failure>(server, `${instancePath("busy")}/overview`, 503);
     expect(locked.error).toMatchObject({
       code: "ledger_busy",
       retryable: true,
       message: expect.stringMatching(/retry/i),
     });
-    blocker.exec("ROLLBACK");
+    blocker.run("ROLLBACK");
     expect((await f.exchange(server, `${instancePath("busy")}/overview`)).status).toBe(200);
     expect((await f.exchange(server, overviewRoute)).status).toBe(200);
     expect(verify.mock.calls.map(([, id]) => id)).toEqual([task.task_id]);

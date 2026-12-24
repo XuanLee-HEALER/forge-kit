@@ -377,13 +377,13 @@ test(
         }
 
         // The storage key admits two distinct spellings of one canonical attachment.
-        ledger.db.exec(`INSERT INTO task_repos
+        ledger.db.run(`INSERT INTO task_repos
           SELECT './app', branch, worktree, task_id, base_sha, head_sha, attached_at
           FROM task_repos WHERE repo = 'app' AND task_id = '${id}'`);
         const ambiguous = ledger.getTaskRepos(id);
         recordEvidence(ledger, receipt, { kind: "verify", freezeSeq: x.freeze });
         expect(ledger.getTaskRepos(id)).toEqual(ambiguous);
-        ledger.db.exec("DELETE FROM task_repos WHERE repo = './app'");
+        ledger.db.run("DELETE FROM task_repos WHERE repo = './app'");
         const accepted = ledger.recordEvidence(receipt);
         expect(accepted.sha).toBe(x.b);
         expect(x.attached().head_sha).toBe(x.a);
@@ -434,7 +434,7 @@ test(
           );
         const first = write(x.b, "verify", "original-evidence");
         expect(x.attached().head_sha).toBe(x.b);
-        ledger.db.exec(`CREATE TRIGGER forbid_same_head BEFORE UPDATE OF head_sha ON task_repos
+        ledger.db.run(`CREATE TRIGGER forbid_same_head BEFORE UPDATE OF head_sha ON task_repos
         WHEN NEW.head_sha = OLD.head_sha BEGIN SELECT RAISE(ABORT, 'extra same-head write'); END`);
         expect(write(x.b).prev_hash).toBe(first.entry_hash);
         for (const kind of ["review", "verify"] as const) {
@@ -499,7 +499,7 @@ for (const source of ["review", "verify"] as const) {
         const rows = snapshot(f.s.work);
         const cache = x.m.cache(id);
         using db = new Database(join(f.s.work, ".workbench/ledger/ledger.sqlite"));
-        db.exec(`CREATE TRIGGER fail_head_update BEFORE UPDATE OF head_sha ON task_repos
+        db.run(`CREATE TRIGGER fail_head_update BEFORE UPDATE OF head_sha ON task_repos
         WHEN NEW.task_id = '${id}' AND NEW.repo = 'app'
         BEGIN SELECT RAISE(ABORT, 'injected head write failure'); END`);
         const fail = x.record(source);
@@ -507,7 +507,7 @@ for (const source of ["review", "verify"] as const) {
         expect(fail.err + fail.out).toContain("injected head write failure");
         expect(snapshot(f.s.work)).toEqual(rows);
         expect(x.m.cache(id)).toEqual(cache);
-        db.exec("DROP TRIGGER fail_head_update");
+        db.run("DROP TRIGGER fail_head_update");
         const retry = x.record(source);
         expect(retry.code, retry.err + retry.out).toBe(0);
         expect(f.status(id).events.slice(before.events.length)).toMatchObject([

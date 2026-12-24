@@ -88,7 +88,7 @@ test(
       // The tied creation times exercise the ID tie-breaker independently of insertion and event order.
       const db = new Database(join(f.s.work, ".workbench/ledger/ledger.sqlite"));
       try {
-        db.exec(
+        db.run(
           `UPDATE tasks SET created_at = CASE task_id WHEN 'ordered-b' THEN '2025-01-01' ELSE '2025-02-01' END WHERE parent_task_id = 'ordered-parent'`,
         );
       } finally {

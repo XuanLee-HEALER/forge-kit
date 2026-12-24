@@ -468,7 +468,7 @@ test("T06 M3 B02 built comparison scopes, superseded responses, real SSE and man
       key: "browser-m3-live",
       summary: "Chrome fixture commit",
     });
-    fixture.alpha.ledger!.db.exec("PRAGMA wal_checkpoint(FULL)");
+    fixture.alpha.ledger!.db.run("PRAGMA wal_checkpoint(FULL)");
     await waitFrame(page, "ledger.milestone", { task_id: primaryTask, seq: event.seq });
     await show(waiting);
     await show(patch(dialog).getByText("working first patch"));
@@ -502,7 +502,7 @@ test("T06 M3 B02 built comparison scopes, superseded responses, real SSE and man
 
     const beforeHealth = counts();
     const database = fixture.alpha.dbPath;
-    fixture.alpha.ledger!.db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
+    fixture.alpha.ledger!.db.run("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
     renameSync(database, `${database}.m3-backup`);
     writeFixtureFile(database, "Browser M3 simulated corrupt database");
     try {

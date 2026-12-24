@@ -42,7 +42,7 @@ test("a failed relay commit reverses card publication and permits retry", async 
       f.call(parentSession, "relay", task, "--summary", summary, "--next", "Inspect recovery");
     const card = join(f.s.work, cardPath);
     using db = new Database(join(f.s.work, dbPath));
-    db.exec(`
+    db.run(`
       CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
       CREATE TABLE fixture_child (
         parent_id INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED
@@ -52,7 +52,7 @@ test("a failed relay commit reverses card publication and permits retry", async 
     function failCommit() {
       const events = f.status(task).events;
       // The trigger succeeds at INSERT, so only COMMIT fails after the card has been published.
-      db.exec(`
+      db.run(`
         CREATE TRIGGER fail_relay_commit AFTER INSERT ON events
         WHEN NEW.event_type = 'SESSION_RELAY_RECORDED' BEGIN
           INSERT INTO fixture_child VALUES (1);
@@ -65,7 +65,7 @@ test("a failed relay commit reverses card publication and permits retry", async 
         expect(failure.out).not.toMatch(/safely close/i);
         expect(f.status(task).events).toEqual(events);
       } finally {
-        db.exec("DROP TRIGGER fail_relay_commit");
+        db.run("DROP TRIGGER fail_relay_commit");
       }
     }
 

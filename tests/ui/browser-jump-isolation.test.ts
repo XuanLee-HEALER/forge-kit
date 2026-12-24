@@ -39,7 +39,7 @@ function seed(fixture: ReturnType<typeof browserFixture>) {
   const alpha = { ...fixture.entries[0], name: "Fixture Twin Workbench" };
   const bravo = { ...fixture.entries[1], name: alpha.name };
   taskWithSession(fixture.bravo.ledger!, bravoOnly);
-  fixture.bravo.ledger!.db.exec("PRAGMA wal_checkpoint(FULL)");
+  fixture.bravo.ledger!.db.run("PRAGMA wal_checkpoint(FULL)");
   fixture.registry([alpha, bravo]);
   return { alpha, bravo };
 }
