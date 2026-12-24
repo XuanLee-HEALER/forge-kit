@@ -1,6 +1,6 @@
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
-import { isSessionUuid } from "../../audit/rollout/rollout-files";
-import { reviewSessionTime } from "../../audit/rollout/review-session-time";
+import { isSessionUuid } from "../../rollout/rollout-files";
+import { reviewSessionTime } from "../../rollout/review-session-time";
 import { sha256Hex } from "../../shared/hash";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

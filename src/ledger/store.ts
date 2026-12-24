@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
-import { exportArchive } from "../audit/archive/files-legacy";
+import { exportArchive } from "./archive/files-legacy";
 import * as archive from "./delivery/archive";
 import * as evidence from "./evidence";
 import { bindMemoryRefresh } from "./memory/memory-refresh";

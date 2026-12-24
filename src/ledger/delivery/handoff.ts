@@ -1,5 +1,5 @@
 import { createSha256, sha256Hex } from "../../shared/hash";
-import { autoAudit } from "../../audit/archive/files";
+import { autoAudit } from "../archive/files";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, relative } from "node:path";

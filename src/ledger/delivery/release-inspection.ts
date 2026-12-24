@@ -1,4 +1,4 @@
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { runGit } from "../../git/git";
 import { sha256File } from "../../shared/path";

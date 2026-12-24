@@ -7,11 +7,14 @@ import {
   resolveInstance,
   resolveVerificationForRepo,
 } from "../workbench/instance";
-import { checkMigration } from "../workbench/managed-assets";
-import { installedInstance, verificationPolicy } from "../workbench/workflow-config";
+import { checkMigration } from "../assets/managed-assets";
+import { installedInstance, verificationPolicy } from "../workflow/workflow-config";
 import { checkVerificationCheckout, prepareVerificationCheckout } from "./isolation/verification-checkout";
 import { snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
-import { defaultVerificationTimeout, verificationLogDirectory } from "./execution/verification-log";
+import {
+  defaultVerificationTimeout,
+  verificationLogDirectory,
+} from "../verification-runtime/execution/verification-log";
 import { reuseVerification } from "./receipts/verification-receipt-reuse";
 import { VerificationRun, type VerificationKind } from "./execution/verification-run";
 import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
@@ -20,7 +23,10 @@ import { createTemporaryDirectory } from "./isolation/verification-temp";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { executeVerificationStages } from "./execution/verification-stages";
-import { verificationSelection, writeVerificationManifest } from "./execution/verification-selection";
+import {
+  verificationSelection,
+  writeVerificationManifest,
+} from "../verification-contracts/verification-selection";
 
 export interface VerifyOptions {
   task?: string;

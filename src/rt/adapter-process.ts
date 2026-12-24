@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import type { RuntimeBinding, RuntimePrimitive } from "./config";
+import type { RuntimeBinding, RuntimePrimitive } from "../workbench/runtime-config";
 import type { RuntimeInputs } from "./options";
 
 export const RUNTIME_ANCESTOR = "FORGE_RT_ANCESTOR";

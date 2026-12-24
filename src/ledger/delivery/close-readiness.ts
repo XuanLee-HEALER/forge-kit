@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { isOid, runGit } from "../../git/git";
 import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
 import { resolveVerificationForRepo } from "../../workbench/instance";
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../checkout";
 import { childHistoryGap } from "../absorb/child-history";
 import type { TaskReader } from "../queries";

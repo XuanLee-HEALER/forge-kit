@@ -3,8 +3,9 @@ import type { EvidenceAdvancement } from "../ledger/advance/projection";
 import type { EvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { checkReadiness } from "../ledger/readiness/readiness";
 import { sha256Hex } from "../shared/hash";
-import { checkStagePin } from "../verify/execution/stage-observation";
-import { diffScope, prospectiveMergeTree, git } from "./ship-diff";
+import { checkStagePin } from "../ledger/delivery/stage-observation";
+import { diffScope } from "./ship-diff";
+import { prospectiveMergeTree, git } from "../git/prospective-merge";
 import { readFileSync } from "node:fs";
 import {
   remoteBranch,

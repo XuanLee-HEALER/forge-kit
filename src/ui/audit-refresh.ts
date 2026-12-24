@@ -2,7 +2,7 @@ import {
   auditRefreshCandidateLimit,
   auditRefreshHandoffMs,
   auditRefreshTimeMs,
-} from "../audit/archive/refresh-budget";
+} from "../rollout/refresh-budget";
 import { auditRefreshCommand, deferAuditRefresh } from "../audit/archive/refresh-process";
 
 /** Refresh synchronously when time allows and hand off bounded candidates after a timeout. */

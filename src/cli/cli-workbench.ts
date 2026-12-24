@@ -5,7 +5,7 @@ import {
   preserveLeadingOperands,
   preserveOptionValueSyntax,
   reportParseErrors,
-} from "./cli-options";
+} from "../cli-base/cli-options";
 
 const uiRegistrationHelp = `
 A successful command normally registers the workbench for Forge UI.
@@ -81,7 +81,7 @@ function registerInstanceCommands(program: Command) {
     .option("--json", "Print JSON")
     .action(async () => {
       const root = await currentWorkbench();
-      const { listInstanceInstalledSkills } = await import("../workbench/skills");
+      const { listInstanceInstalledSkills } = await import("../assets/skills");
       console.log(
         JSON.stringify([...(await instanceItems(root)), ...listInstanceInstalledSkills(root)], null, 2),
       );
@@ -106,7 +106,7 @@ function registerInstanceCommands(program: Command) {
     .action(async (kind: string, id: string) => {
       const root = await currentWorkbench();
       const items = await instanceItems(root);
-      const { instanceInstalledSkill } = await import("../workbench/skills");
+      const { instanceInstalledSkill } = await import("../assets/skills");
       if (kind === "tech_stack") {
         const { canonicalRepoPath } = await import("../workbench/config");
         id = canonicalRepoPath(root, id);
@@ -127,7 +127,7 @@ function registerInstanceCommands(program: Command) {
     .option("--json", "Accepted for compatibility")
     .action(async (stage: string) => {
       const root = await currentWorkbench();
-      const { runInstanceStage } = await import("../workbench/instance");
+      const { runInstanceStage } = await import("../verify/execution/instance-stage-runner");
       process.exitCode = runInstanceStage(root, stage);
     });
   for (const cmd of [instance, list, show, run]) {
@@ -155,7 +155,7 @@ export function registerWorkbenchCommands(program: Command) {
         options: { name?: string; gitOrg?: string; force?: boolean; uiRegister?: boolean },
       ) => {
         if (!targetDir) throw new Error("Usage: forge init <dir>");
-        const { initWorkbench } = await import("../workbench/install");
+        const { initWorkbench } = await import("../workbench-ops/install");
         console.log(
           JSON.stringify(initWorkbench({ targetDir, ...options, force: Boolean(options.force) }), null, 2),
         );
@@ -169,7 +169,7 @@ export function registerWorkbenchCommands(program: Command) {
     .option("--force", "Overwrite an existing repository card")
     .action(async (repoPath: string, options: { workbench?: string; force?: boolean }) => {
       if (!repoPath) throw new Error("Usage: forge add-repo <repo-path>");
-      const { addRepo } = await import("../workbench/repos");
+      const { addRepo } = await import("../workbench-ops/repos");
       console.log(
         JSON.stringify(
           addRepo({ repoPath, workbenchDir: options.workbench, force: Boolean(options.force) }),
@@ -201,7 +201,7 @@ export function registerWorkbenchCommands(program: Command) {
     .allowExcessArguments()
     .allowUnknownOption()
     .action(async (targetDir: string | undefined, options: { uiRegister?: boolean }) => {
-      const { syncWorkbench } = await import("../workbench/install");
+      const { syncWorkbench } = await import("../workbench-ops/install");
       console.log(JSON.stringify(syncWorkbench({ targetDir, uiRegister: options.uiRegister }), null, 2));
     });
   preserveLeadingOperands(sync, 1, "--no-ui-register");
@@ -213,7 +213,7 @@ export function registerWorkbenchCommands(program: Command) {
     .allowUnknownOption()
     .allowExcessArguments()
     .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
-      const { doctorWorkbench, checkCodexHooksTrust } = await import("../workbench/doctor");
+      const { doctorWorkbench, checkCodexHooksTrust } = await import("../workbench-ops/doctor");
       const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
       if (options.json) console.log(JSON.stringify(res, null, 2));
       else {

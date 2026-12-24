@@ -1,4 +1,4 @@
-import { recordedVerificationSelection } from "../../verify/receipts/verification-receipt";
+import { recordedVerificationSelection } from "../../verification-contracts/verification-receipt";
 import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";

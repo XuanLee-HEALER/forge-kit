@@ -1,7 +1,7 @@
 import { sha256Hex } from "../shared/hash";
-import { checkStagePin, observeStage, stageEnvironment } from "../verify/execution/stage-observation";
+import { checkStagePin, observeStage, stageEnvironment } from "../ledger/delivery/stage-observation";
 import { pushFastForward } from "./conditional-merge";
-import { git } from "./ship-diff";
+import { git } from "../git/prospective-merge";
 import { readFileSync } from "node:fs";
 import {
   checkPushPermission,

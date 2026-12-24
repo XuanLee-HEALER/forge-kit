@@ -1,6 +1,6 @@
 import { normalizeReviewRole, type TaskReadAccess, type TaskRecord } from "../../ledger/types";
 import { sha256Hex } from "../../shared/hash";
-import { accountingRoles } from "../../audit/cost/usage";
+import { accountingRoles } from "../../ledger/cost/usage";
 import { taskNotFound } from "../http/http-error";
 import { withReadLedger } from "../projections/ledger-reader";
 import type { Instance } from "../registry";

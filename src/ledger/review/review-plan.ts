@@ -8,7 +8,7 @@ import {
   resolveGitCommit,
 } from "../../git/range-changes";
 import { canonicalRepoPath } from "../../workbench/config";
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { resolveTaskCheckout } from "../checkout";
 import type { Ledger } from "../store";
 import { childHistoryGap } from "../absorb/child-history";

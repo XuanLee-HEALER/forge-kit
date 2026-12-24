@@ -1,5 +1,5 @@
 import { parseDocument } from "yaml";
-import { RuntimeConfigError } from "../rt/config";
+import { RuntimeConfigError } from "./runtime-config";
 import { localPath, readRequired } from "../shared/local-files";
 
 /** Require a mapping at the named field and return the original values for domain decoding. */

@@ -1,4 +1,4 @@
-import { git } from "./ship-diff";
+import { git } from "../git/prospective-merge";
 import { repoOrigin } from "../git/remote";
 import { resolveInstance } from "../workbench/instance";
 import { remoteBranch, deliveryStages, buildPlan, type ExactPlan } from "../ledger/delivery/ship-actions";

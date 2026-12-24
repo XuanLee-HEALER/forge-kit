@@ -22,7 +22,7 @@ import {
   extractToolWorkdir,
   readHookStdinStrict,
   type CodexHookInput,
-} from "../hooks/hook-io";
+} from "../hook-protocol/hook-io";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withinProcessDeadline } from "../git/git";

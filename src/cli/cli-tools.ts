@@ -6,7 +6,7 @@ import {
   legacyParseError,
   preserveOptionValueSyntax,
   reportParseErrors,
-} from "./cli-options";
+} from "../cli-base/cli-options";
 import type { VerifyOptions } from "../verify/wb-verify";
 
 /**
@@ -132,7 +132,7 @@ function registerGitCommands(program: Command) {
     .option("--all-discovered", "Include unregistered repositories")
     .action(async (options: { prs?: boolean; json?: boolean; repo?: string; allDiscovered?: boolean }) => {
       const root = await currentWorkbench();
-      const { showGitStatus } = await import("../workbench/wb-git");
+      const { showGitStatus } = await import("../workbench-ops/wb-git");
       showGitStatus(root, options);
     });
   const sweep = git
@@ -154,7 +154,7 @@ function registerGitCommands(program: Command) {
         allDiscovered?: boolean;
       }) => {
         const root = await currentWorkbench();
-        const { sweepMergedBranches } = await import("../workbench/wb-git");
+        const { sweepMergedBranches } = await import("../workbench-ops/wb-git");
         sweepMergedBranches(root, {
           apply: Boolean(options.apply),
           taskIds: options.task,
@@ -186,7 +186,7 @@ async function runGuard(evaluate: boolean) {
   const startedAt = Date.now();
   const { GUARD_DEADLINE_ENV, GUARD_TIMEOUT_MESSAGE, guardDeadline } = await import("../guard/budget");
   const deadline = guardDeadline(evaluate, startedAt);
-  const { emitPreToolUseDeny } = await import("../hooks/hook-io");
+  const { emitPreToolUseDeny } = await import("../hook-protocol/hook-io");
   try {
     await currentWorkbench();
   } catch {

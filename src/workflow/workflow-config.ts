@@ -1,0 +1,139 @@
+import { sha256Hex } from "../shared/hash";
+import { existsSync, realpathSync } from "../shared/read-observer";
+import { join } from "node:path";
+import {
+  localPath,
+  resolveInstance,
+  resolveVerificationForRepo,
+  verificationDirectory,
+  type VerificationEnvironment,
+} from "../workbench/instance";
+import { parseYamlFile } from "../workbench/config";
+import { failureParserPolicy } from "./failure-parser-policy";
+import { bindFailureParser } from "../verification-runtime/failure-parser/failure-parser-execution";
+import { defaultParserInputMb } from "../verification-runtime/failure-parser/failure-parser";
+import { verificationActionBindings } from "./verification-action-bindings";
+
+export function installedInstance(root: string) {
+  if (!existsSync(join(root, ".workbench/kit-lock.json"))) {
+    const path = join(root, ".workbench/workbench.yaml");
+    if (!existsSync(path) || !parseYamlFile<{ extensions?: unknown }>(path)?.extensions) return undefined;
+  }
+  return resolveInstance(root);
+}
+
+/** Identify the verification policy for one repository, candidate commit and execution environment. */
+export function verificationPolicy(
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  checkout = localPath(root, repo),
+) {
+  return calculateVerificationPolicy(root, repo, head, config, environment, checkout);
+}
+
+/**
+ * Hash the ordered preparation and stages and bind their declared verification inputs.
+ * Pin project files to the selected commit and hash instance files from disk. Reject missing or
+ * out-of-bound inputs and, when requested, populate stage parser bindings.
+ */
+function calculateVerificationPolicy(
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  checkout: string,
+  bindings?: Map<string, ReturnType<typeof failureParserPolicy>>,
+) {
+  root = realpathSync(root);
+  const {
+    environment: configuredEnvironment,
+    prepare,
+    prepare_timeout_ms,
+    max_parser_input_mb,
+    stages,
+  } = resolveVerificationForRepo(config, repo);
+  const digests = new Map<string, string>();
+  const sequence = stages.map((id) => {
+    const stage = config.stages.get(id)!;
+    const action = config.actions.get(stage.value.action)!.value;
+    const directory = verificationDirectory(root, repo, action.cwd, config.repos);
+    const argv = [...action.argv, ...stage.value.options];
+    const binding = verificationActionBindings(root, head, action, argv, directory, checkout, digests);
+    const entry = [id, stage.value, action, binding.policy];
+    if (stage.value.failure_parser) {
+      const parser = failureParserPolicy(
+        root,
+        repo,
+        head,
+        config,
+        stage.value.failure_parser,
+        checkout,
+        digests,
+      );
+      bindings?.set(id, parser);
+      return [...entry, parser.policy];
+    }
+    return entry;
+  });
+  const preparation = prepare.map((id) => {
+    try {
+      const action = config.actions.get(id)!.value;
+      const directory = verificationDirectory(root, repo, action.cwd, config.repos);
+      const binding = verificationActionBindings(
+        root,
+        head,
+        action,
+        action.argv,
+        directory,
+        checkout,
+        digests,
+      );
+      return [id, action, binding.policy];
+    } catch (error) {
+      throw new Error(`Verification prepare action "${id}": ${(error as Error).message}`);
+    }
+  });
+  return sha256Hex(
+    JSON.stringify([
+      environment,
+      configuredEnvironment,
+      config.verification.value.timeout_ms,
+      prepare_timeout_ms,
+      preparation,
+      sequence,
+      ...(max_parser_input_mb === defaultParserInputMb ? [] : [{ max_parser_input_mb }]),
+    ]),
+  );
+}
+
+/** Rebind the stage failure parser only while the recorded verification policy still matches. */
+export function lockedFailureParser(
+  root: string,
+  repo: string,
+  head: string,
+  config: ReturnType<typeof resolveInstance>,
+  environment: VerificationEnvironment,
+  stageId: string,
+  selectedDir: string,
+  executionDir: string,
+  expectedPolicySha256: string,
+) {
+  if (!config.stages.get(stageId)?.value.failure_parser) return undefined;
+  const bindings = new Map<string, ReturnType<typeof failureParserPolicy>>();
+  if (
+    calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings) !==
+    expectedPolicySha256
+  )
+    throw new Error("Configured failure parser policy changed");
+  const parser = bindings.get(stageId);
+  if (!parser) throw new Error("Failure parser is outside the selected verification stages: " + stageId);
+  return bindFailureParser(
+    { root, repo, head, selectedDir, checkout: executionDir, environment, repos: config.repos },
+    (observe) => parser.execution(executionDir, observe),
+    parser.checkCommand,
+  );
+}

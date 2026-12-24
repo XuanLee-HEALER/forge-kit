@@ -21,7 +21,7 @@ import {
   extractToolWorkdir,
   readHookStdinStrict,
   type CodexHookInput,
-} from "./hook-io";
+} from "../hook-protocol/hook-io";
 import { logHookError } from "./diagnostics";
 import { readHookMemory } from "./memory-context";
 import { formatCompactSessionContext, formatPostCompactMessage } from "./post-compact";

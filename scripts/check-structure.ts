@@ -8,6 +8,7 @@ interface BoundaryRule {
   id: number;
   sources: readonly string[];
   targets: readonly string[];
+  anyOtherModule?: boolean;
   excludeSource?: string;
 }
 
@@ -15,6 +16,7 @@ const boundaryRules: readonly BoundaryRule[] = [
   {
     id: 1,
     sources: ["shared/"],
+    anyOtherModule: true,
     targets: [
       "ledger/",
       "ui/",
@@ -45,6 +47,14 @@ const boundaryRules: readonly BoundaryRule[] = [
       "rt/",
       "cli/",
       "workbench/",
+      "workbench-ops/",
+      "verification-runtime/",
+      "verification-contracts/",
+      "workflow/",
+      "cli-base/",
+      "assets/",
+      "rollout/",
+      "hook-protocol/",
     ],
   },
   {
@@ -60,11 +70,34 @@ const boundaryRules: readonly BoundaryRule[] = [
       "rt/",
       "git/",
       "shared/",
+      "verification-runtime/",
+      "verification-contracts/",
+      "workflow/",
+      "cli-base/",
+      "assets/",
+      "rollout/",
+      "hook-protocol/",
+      "workbench/",
     ],
     targets: ["ui/"],
   },
-  { id: 4, sources: ["ledger/"], targets: ["ledger/cli/"], excludeSource: "ledger/cli/" },
-  { id: 5, sources: ["ui/"], targets: ["ship/", "guard/", "apply/", "ledger/cli/", "ledger/delivery/"] },
+  { id: 4, sources: ["ledger/"], targets: ["ledger/cli/", "cli/ledger/"], excludeSource: "ledger/cli/" },
+  {
+    id: 5,
+    sources: ["ui/"],
+    targets: [
+      "ship/",
+      "guard/",
+      "apply/",
+      "ledger/cli/",
+      "cli/ledger/",
+      "ledger/delivery/",
+      "ledger/archive/files.ts",
+      "ledger/archive/files-staging.ts",
+      "audit/archive/files.ts",
+      "audit/archive/files-staging.ts",
+    ],
+  },
 ];
 
 /** Use the project's module resolution settings, including inherited options and aliases. */
@@ -233,6 +266,10 @@ function findBoundaryViolations(graph: ReadonlyMap<string, ReadonlySet<string>>)
       if (rule.excludeSource && source.startsWith(rule.excludeSource)) continue;
 
       for (const target of targets) {
+        if (rule.anyOtherModule && source.split("/")[0] !== target.split("/")[0]) {
+          violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
+          continue;
+        }
         for (const prefix of rule.targets) {
           if (!target.startsWith(prefix)) continue;
           violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
@@ -272,6 +309,24 @@ function findCycle(graph: ReadonlyMap<string, ReadonlySet<string>>): string[] | 
   }
 }
 
+/** Collapse file edges to their first directory and retain one representative edge per pair. */
+function topLevelGraph(graph: ReadonlyMap<string, ReadonlySet<string>>) {
+  const modules = new Map<string, Set<string>>();
+  const representatives = new Map<string, string>();
+  for (const [source, targets] of graph) {
+    const module = source.split("/")[0];
+    if (!modules.has(module)) modules.set(module, new Set());
+    for (const target of targets) {
+      const dependency = target.split("/")[0];
+      if (module === dependency) continue;
+      modules.get(module)!.add(dependency);
+      const key = JSON.stringify([module, dependency]);
+      if (!representatives.has(key)) representatives.set(key, `src/${source} -> src/${target}`);
+    }
+  }
+  return { modules, representatives };
+}
+
 /** List direct files, treating an absent directory as empty for independent structure fixtures. */
 function directFiles(directory: string): string[] {
   if (!ts.sys.directoryExists(directory)) return [];
@@ -295,6 +350,14 @@ const cycle = findCycle(graph);
 if (cycle) {
   const chain = cycle.map((path) => join("src", path)).join(" -> ");
   violations.push(`Circular source dependency: ${chain}`);
+}
+const { modules, representatives } = topLevelGraph(graph);
+const moduleCycle = findCycle(modules);
+if (moduleCycle) {
+  const edges = moduleCycle
+    .slice(1)
+    .map((target, index) => representatives.get(JSON.stringify([moduleCycle[index], target])));
+  violations.push(`Circular top-level module dependency: ${moduleCycle.join(" -> ")}\n${edges.join("\n")}`);
 }
 const boundaryViolations = findBoundaryViolations(graph);
 

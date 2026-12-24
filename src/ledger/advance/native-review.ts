@@ -1,4 +1,4 @@
-import { isSessionUuid } from "../../audit/rollout/rollout-files";
+import { isSessionUuid } from "../../rollout/rollout-files";
 import { reviewRolesForPaths } from "../review/review-policy";
 import { reviewCoverageGap, type ReviewRange } from "../review/review-range";
 import { readReviewReceipt } from "../review/review-receipt";

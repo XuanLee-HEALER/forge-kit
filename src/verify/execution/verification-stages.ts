@@ -1,13 +1,13 @@
+import { runInstanceStage } from "./instance-stage-runner";
 import { listWaivers, targetedTestReceipt, waiverForStage } from "../../ledger/review/baseline-waivers";
 import { sha256Hex } from "../../shared/hash";
 import { redactArguments } from "../../shared/redact";
 import {
-  runInstanceStage,
   resolveVerificationForRepo,
   type VerificationEnvironment,
   type resolveInstance,
 } from "../../workbench/instance";
-import { parserInputBytes } from "../failure-parser/failure-parser";
+import { parserInputBytes } from "../../verification-runtime/failure-parser/failure-parser";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { StageResult, VerificationRun } from "./verification-run";
 import { executableFor } from "./verification-runner";

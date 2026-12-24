@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } fr
 import { dirname } from "node:path";
 import { lockFileDescriptor } from "../../ledger/publication-lock";
 import { ledgerDbPath } from "../../ledger/types";
-import { auditChild, auditDirectory, auditFile } from "./files-path";
+import { auditChild, auditDirectory, auditFile } from "../../ledger/archive/files-path";
 
 /** Hold the same private lock inode through the entire background attempt. */
 export function withAuditRefreshLock(root: string, task: string, refresh: (canonical: string) => void) {

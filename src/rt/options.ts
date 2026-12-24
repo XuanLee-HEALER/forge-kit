@@ -1,4 +1,4 @@
-import type { RuntimePrimitive } from "./config";
+import type { RuntimePrimitive } from "../workbench/runtime-config";
 
 export type RuntimeCommand = RuntimePrimitive | "list";
 

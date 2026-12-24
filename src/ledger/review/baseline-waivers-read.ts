@@ -1,8 +1,11 @@
-import { failureSubset, type FailureFingerprint } from "../../verify/failure-parser/verification-fingerprint";
+import {
+  failureSubset,
+  type FailureFingerprint,
+} from "../../verification-contracts/verification-fingerprint";
 import type {
   FullVerificationMeta,
   VerificationStageResult,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import type { LedgerReader } from "../types";
 
 export const waiverIdPattern = /^bw-\d{4}-[a-f0-9]{4}$/;

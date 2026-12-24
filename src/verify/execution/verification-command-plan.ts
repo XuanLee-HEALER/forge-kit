@@ -1,11 +1,11 @@
 import { realpathSync } from "node:fs";
 import type { resolveInstance } from "../../workbench/instance";
-import { instanceStageCommand, type VerificationStageInputs } from "../../workbench/instance-stage-command";
+import { instanceStageCommand, type VerificationStageInputs } from "./instance-stage-command";
 import { verificationStageCwd, type VerificationEnvironment } from "../../workbench/instance-verification";
-import { bindFailureParser } from "../failure-parser/failure-parser-execution";
-import { failureParserPolicy } from "../failure-parser/failure-parser-policy";
-import { bindVerificationAction } from "./verification-action-execution";
-import { verificationProgramRoots } from "./verification-program-witness";
+import { bindFailureParser } from "../../verification-runtime/failure-parser/failure-parser-execution";
+import { failureParserPolicy } from "../../workflow/failure-parser-policy";
+import { bindVerificationAction } from "../../workflow/verification-action-execution";
+import { verificationProgramRoots } from "../../verification-runtime/execution/verification-program-witness";
 
 type ActionBinding = ReturnType<typeof bindVerificationAction>;
 type Checkout = { dir: string; baseEnv: NodeJS.ProcessEnv };

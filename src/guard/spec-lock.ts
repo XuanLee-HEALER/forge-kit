@@ -1,7 +1,7 @@
 import type { WorkbenchConfig } from "../workbench/config";
 import { writeTargets } from "./write-targets";
 import { runGit } from "../git/git";
-import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hooks/hook-io";
+import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hook-protocol/hook-io";
 import { activeSpecTaskIds, listActiveSpecLocks, lockedTestCoverage } from "../ledger/spec/spec-state";
 import {
   coverageAtCheckout,

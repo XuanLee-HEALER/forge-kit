@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { CodexHookInput } from "../hooks/hook-io";
+import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { breakGlassLockMessage, type BreakGlassRecord } from "../ledger/break-glass";
 import { isPathWithin } from "../shared/fs-safe";
 import { canonicalizeMaybePath } from "../shared/path";
 import type { ShellInvocation } from "../shared/shell-ast";
 import type { WorkbenchConfig } from "../workbench/config";
-import { readGitWorktrees } from "../workbench/wb-git-probe";
+import { readGitWorktrees } from "../workbench-ops/wb-git-probe";
 import { forgeCallArgs } from "./forge-call";
 
 const ledgerReads = new Set([

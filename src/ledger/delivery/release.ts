@@ -1,10 +1,10 @@
 import { lifecycleSession } from "../session";
-import { autoAudit } from "../../audit/archive/files";
+import { autoAudit } from "../archive/files";
 import { requireChildDelivery } from "../absorb/child-delivery";
 import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "../types";
 import { stagePin } from "./ship-actions";
-import { observeStage } from "../../verify/execution/stage-observation";
-import { installedInstance } from "../../workbench/workflow-config";
+import { observeStage } from "./stage-observation";
+import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { randomBytes } from "node:crypto";
 import { childCloseSnapshot } from "../absorb/child-closure";

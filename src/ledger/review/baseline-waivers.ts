@@ -7,18 +7,18 @@ import {
   hasConditionalVerificationStages,
   verificationSelection,
   type VerificationSelection,
-} from "../../verify/execution/verification-selection";
-import { parserInputBytes } from "../../verify/failure-parser/failure-parser";
+} from "../../verification-contracts/verification-selection";
+import { parserInputBytes } from "../../verification-runtime/failure-parser/failure-parser";
 import { redactSecrets } from "../../shared/redact";
-import { validFailureFingerprint } from "../../verify/failure-parser/verification-fingerprint";
-import { recordedFailureFingerprint } from "../../verify/receipts/verification-log-evidence";
+import { validFailureFingerprint } from "../../verification-contracts/verification-fingerprint";
+import { recordedFailureFingerprint } from "../../verification-runtime/receipts/verification-log-evidence";
 import {
   currentVerificationMeta,
   hasVerificationSelection,
   verificationReceiptStages,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
-import { lockedFailureParser, verificationPolicy } from "../../workbench/workflow-config";
+} from "../../verification-contracts/verification-receipt";
+import { lockedFailureParser, verificationPolicy } from "../../workflow/workflow-config";
 import { cleanCheckout, executionSnapshot } from "../delivery/execution";
 import { resolveTaskCheckout } from "../checkout";
 import { appendEventInTx, withImmediateTx } from "../transactions";

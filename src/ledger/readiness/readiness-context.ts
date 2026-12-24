@@ -6,8 +6,8 @@ import {
   hasConditionalVerificationStages,
   verificationSelection,
   type VerificationSelection,
-} from "../../verify/execution/verification-selection";
-import { installedInstance, verificationPolicy } from "../../workbench/workflow-config";
+} from "../../verification-contracts/verification-selection";
+import { installedInstance, verificationPolicy } from "../../workflow/workflow-config";
 import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers-read";
 import type { TaskQueryReader } from "../read-queries";
 import { deploymentStages } from "../delivery/delivery-stages";

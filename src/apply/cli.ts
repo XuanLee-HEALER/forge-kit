@@ -4,7 +4,7 @@ import {
   legacyParseError,
   preserveOptionValueSyntax,
   reportParseErrors,
-} from "../cli/cli-options";
+} from "../cli-base/cli-options";
 
 const applyUsage = `forge apply [<dir>] [--repo <path>...] [--focus <rel-path>...] [--days N] [--json]
 forge apply check [--repo <r>] [--domain <d> | --path <rel-path>...] [--json]

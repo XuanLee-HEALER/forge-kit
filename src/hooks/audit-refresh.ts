@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { deferAuditRefresh } from "../audit/archive/refresh-process";
 import { logHookError } from "./diagnostics";
-import type { CodexHookInput } from "./hook-io";
+import type { CodexHookInput } from "../hook-protocol/hook-io";
 
 const candidateLimit = 8;
 const recentExplicitLimit = 6;
@@ -51,7 +51,7 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
   const deadline = Date.now() + refreshTimeoutMs / 2;
   const { loadWorkbenchConfig } = await import("../workbench/config");
   if (!loadWorkbenchConfig(root).ledger.enabled) return;
-  const { readAuditDatabase } = await import("../audit/archive/files-reader");
+  const { readAuditDatabase } = await import("../ledger/archive/files-reader");
   const db = readAuditDatabase(root);
   if (!db) return;
   try {
@@ -101,8 +101,8 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
             .filter((task) => !associated.includes(task));
     // The parent can hand off the same bounded candidates if the outside deadline interrupts us.
     process.stdout.write(JSON.stringify({ associated, explicit } satisfies HookCandidates));
-    const { createRefreshBudget } = await import("../audit/archive/refresh-budget");
-    const { refreshAudit } = await import("../audit/archive/refresh");
+    const { createRefreshBudget } = await import("../rollout/refresh-budget");
+    const { refreshAudit } = await import("../ledger/archive/refresh");
     const budget = createRefreshBudget({
       deadline,
       candidates: candidateLimit,

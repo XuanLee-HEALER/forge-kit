@@ -1,17 +1,17 @@
 import type { VerificationEnvironment } from "../../workbench/instance";
-import { verificationPolicy } from "../../workbench/workflow-config";
+import { verificationPolicy } from "../../workflow/workflow-config";
 import {
   hasConditionalVerificationStages,
   verificationSelection,
   type VerificationSelection,
-} from "../../verify/execution/verification-selection";
+} from "../../verification-contracts/verification-selection";
 import {
   completedVerificationStages,
   currentVerificationMeta,
   hasVerificationSelection,
   verificationReceiptStages,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import { manualEvidenceStatus, requiredEvidenceStatus } from "../readiness/readiness-evidence";
 import type { Context } from "../readiness/readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, type EventRecord } from "../types";

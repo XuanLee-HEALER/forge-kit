@@ -11,7 +11,7 @@ import {
   recordedVerificationSelection,
   type VerificationStageResult,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 
 const waiverEventTypes = [
   "BASELINE_WAIVER_CREATED",

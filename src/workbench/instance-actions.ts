@@ -1,7 +1,12 @@
 import { constants } from "node:fs";
 import { accessSync, realpathSync, statSync, resolveProgram } from "../shared/read-observer";
 import { basename, delimiter, isAbsolute, join, normalize, relative } from "node:path";
-import { checkRuntimeRecursion, decodeRuntime, RuntimeConfigError, type RuntimeBinding } from "../rt/config";
+import {
+  checkRuntimeRecursion,
+  decodeRuntime,
+  RuntimeConfigError,
+  type RuntimeBinding,
+} from "./runtime-config";
 import {
   failureParserCommandIssue,
   failureParserProgram,

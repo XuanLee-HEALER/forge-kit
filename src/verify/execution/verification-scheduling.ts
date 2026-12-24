@@ -12,9 +12,9 @@ import {
   resumeVerificationSupervisor,
   verificationProcessIdentity,
   verifyPausedVerificationOwner,
-} from "./verification-process-identity";
+} from "../../verification-runtime/execution/verification-process-identity";
 
-import type { VerificationSupervisorLease } from "./verification-lease";
+import type { VerificationSupervisorLease } from "../../verification-runtime/execution/verification-lease";
 
 type ProcessOwner = { pid: number; process_identity?: string };
 type Owner = ProcessOwner & {

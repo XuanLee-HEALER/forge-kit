@@ -14,7 +14,7 @@ import {
   snapshotCheckoutGitlinks,
   type CheckoutGitlink,
 } from "./verification-gitlinks";
-import { VerificationLog } from "../execution/verification-log";
+import { VerificationLog } from "../../verification-runtime/execution/verification-log";
 import type { VerificationRun } from "../execution/verification-run";
 import type { VerificationSchedule } from "../execution/verification-scheduling";
 import { createTemporaryDirectory } from "./verification-temp";

@@ -1,7 +1,7 @@
 import { isOid, offlineGitInvocation, runProcess, withinProcessDeadline } from "../../git/git";
 import { sha256Hex } from "../../shared/hash";
-import { installedInstance } from "../../workbench/workflow-config";
-import { pinnedTreeFiles } from "../spec/locked-tests";
+import { installedInstance } from "../../workflow/workflow-config";
+import { pinnedTreeFiles } from "../../git/pinned-tree";
 import { regularTestMode, type LockedTestBaseline } from "../spec/locked-test-updates";
 import { effectiveTestBaseline } from "../spec/spec-state";
 import type { EventRecord, LockedTreeEntry, TaskReadAccess, TaskRepoRecord } from "../types";

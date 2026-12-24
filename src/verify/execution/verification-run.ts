@@ -6,12 +6,18 @@ import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
 import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
-import type { VerificationStageInputs } from "../../workbench/instance-stage-command";
-import type { VerificationSelection } from "./verification-selection";
-import { verificationPolicy } from "../../workbench/workflow-config";
+import type { VerificationStageInputs } from "./instance-stage-command";
+import type { VerificationSelection } from "../../verification-contracts/verification-selection";
+import { verificationPolicy } from "../../workflow/workflow-config";
 import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
-import { VerificationLog, verificationLogDirectory } from "./verification-log";
-import { fullVerificationStatus, type VerificationStageResult } from "../receipts/verification-receipt";
+import {
+  VerificationLog,
+  verificationLogDirectory,
+} from "../../verification-runtime/execution/verification-log";
+import {
+  fullVerificationStatus,
+  type VerificationStageResult,
+} from "../../verification-contracts/verification-receipt";
 import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
 
 import type { verificationCommandPlan } from "./verification-command-plan";

@@ -1,6 +1,6 @@
 import { RangeError as GitRangeError, withObjectReader } from "../../git/range-objects";
 import { resolveVerificationForRepo } from "../../workbench/instance";
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { attachmentGeneration, verificationFloor, type ClosedEvidence } from "./absorb-evidence-bindings";
 import { planLockedTestUpdates } from "./absorb-locked-tests";
 import { planAbsorbedRequiredEvidence } from "./absorb-required-evidence";

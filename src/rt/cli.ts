@@ -1,6 +1,6 @@
 import { findWorkbenchRoot } from "../workbench/config";
 import { resolveRuntimeInstance } from "../workbench/instance";
-import { checkMigration } from "../workbench/managed-assets";
+import { checkMigration } from "../assets/managed-assets";
 import { executeAdapter, RUNTIME_ANCESTOR } from "./adapter-process";
 import type { LocalChanges } from "./changes";
 import { ChangesError, resolveChangesRefs, selectChangesRepo } from "./changes-git";
@@ -11,7 +11,7 @@ import {
   runtimeWarnings,
   type RuntimeBinding,
   type RuntimePrimitive,
-} from "./config";
+} from "../workbench/runtime-config";
 import {
   resolveRuntimeOptions,
   RuntimeParameterError,

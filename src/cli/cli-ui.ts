@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { reportParseErrors } from "./cli-options";
+import { reportParseErrors } from "../cli-base/cli-options";
 
 /** Register the full help tree without loading management handlers or UI resources. */
 export function registerUiCommands(program: Command): void {

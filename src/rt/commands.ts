@@ -1,5 +1,5 @@
 import type { Command, CommanderError } from "commander";
-import { collectOption, reportParseErrors } from "../cli/cli-options";
+import { collectOption, reportParseErrors } from "../cli-base/cli-options";
 import type { RuntimeCommand, RuntimeCliOptions } from "./options";
 
 const runtimeUsage = `Usage: forge rt <primitive> [options] [--json]

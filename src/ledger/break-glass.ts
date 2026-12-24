@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
-import type { CodexHookInput } from "../hooks/hook-io";
+import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { redactSecrets } from "../shared/redact";
 import { Ledger } from "./store";
 import { withImmediateTx } from "./transactions";

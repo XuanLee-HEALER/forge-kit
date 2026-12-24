@@ -1,6 +1,6 @@
 import { withObjectReader } from "../../git/range-objects";
 import { resolveVerificationForRepo, type resolveInstance } from "../../workbench/instance";
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { advancementProof } from "../advance/proof";
 import { eventPayload, type ReceiptRuleContext } from "../advance/receipts";
 import { applyAdvancements } from "../advance/readiness";

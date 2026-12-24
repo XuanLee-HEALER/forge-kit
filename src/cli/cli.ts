@@ -1,43 +1,43 @@
 import { Command, CommanderError } from "commander";
 import { version } from "../../package.json";
 import { registerApplyCommands } from "../apply/cli";
-import { auditRefreshWorkerCommand } from "../audit/archive/refresh-budget";
+import { auditRefreshWorkerCommand } from "../rollout/refresh-budget";
 import {
   CliParseFailure,
   currentWorkbench,
   installStandardParseErrors,
   reportParseErrors,
-} from "./cli-options";
+} from "../cli-base/cli-options";
 import { registerToolCommands } from "./cli-tools";
 import { registerUiCommands } from "./cli-ui";
 import { registerWorkbenchCommands } from "./cli-workbench";
-import { registerLedgerCommands } from "../ledger/cli/commands";
+import { registerLedgerCommands } from "./ledger/commands";
 import { registerRuntimeCommands } from "../rt/commands";
 
 export { findKitRoot } from "../workbench/kit-root";
-export type { DoctorIssue } from "../workbench/doctor";
+export type { DoctorIssue } from "../workbench-ops/doctor";
 
 // Preserve the synchronous library entry points without loading their modules
 // when registering the command tree or printing help.
-type DoctorApi = typeof import("../workbench/doctor");
-type InstallApi = typeof import("../workbench/install");
-type ReposApi = typeof import("../workbench/repos");
+type DoctorApi = typeof import("../workbench-ops/doctor");
+type InstallApi = typeof import("../workbench-ops/install");
+type ReposApi = typeof import("../workbench-ops/repos");
 
 /** Install a release into a target directory through the synchronous library entry point. */
 export const initWorkbench: InstallApi["initWorkbench"] = (...args) =>
-  (require("../workbench/install") as InstallApi).initWorkbench(...args);
+  (require("../workbench-ops/install") as InstallApi).initWorkbench(...args);
 /** Refresh an existing installation and return its resulting lock and preserved paths. */
 export const syncWorkbench: InstallApi["syncWorkbench"] = (...args) =>
-  (require("../workbench/install") as InstallApi).syncWorkbench(...args);
+  (require("../workbench-ops/install") as InstallApi).syncWorkbench(...args);
 /** Inspect an installation and return its health, issues and extension hints. */
 export const doctorWorkbench: DoctorApi["doctorWorkbench"] = (...args) =>
-  (require("../workbench/doctor") as DoctorApi).doctorWorkbench(...args);
+  (require("../workbench-ops/doctor") as DoctorApi).doctorWorkbench(...args);
 /** Report configured and trusted hook counts, including whether the trust check could run. */
 export const checkCodexHooksTrust: DoctorApi["checkCodexHooksTrust"] = (...args) =>
-  (require("../workbench/doctor") as DoctorApi).checkCodexHooksTrust(...args);
+  (require("../workbench-ops/doctor") as DoctorApi).checkCodexHooksTrust(...args);
 /** Register a local primary checkout and return its repository card and registration status. */
 export const addRepo: ReposApi["addRepo"] = (...args) =>
-  (require("../workbench/repos") as ReposApi).addRepo(...args);
+  (require("../workbench-ops/repos") as ReposApi).addRepo(...args);
 
 function createProgram() {
   const program = new Command("forge")

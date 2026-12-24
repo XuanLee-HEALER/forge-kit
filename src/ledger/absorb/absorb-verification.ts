@@ -3,7 +3,7 @@ import {
   hasConditionalVerificationStages,
   verificationSelection,
   type VerificationSelection,
-} from "../../verify/execution/verification-selection";
+} from "../../verification-contracts/verification-selection";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
@@ -12,13 +12,13 @@ import {
   type VerificationExpectation,
   type VerificationStageResult,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import {
   resolveVerificationForRepo,
   type resolveInstance,
   type VerificationEnvironment,
 } from "../../workbench/instance";
-import { verificationPolicy } from "../../workbench/workflow-config";
+import { verificationPolicy } from "../../workflow/workflow-config";
 import {
   verificationFloor,
   type BoundAbsorption,

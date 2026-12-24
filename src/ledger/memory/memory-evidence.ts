@@ -8,7 +8,7 @@ import {
   hasVerificationSelection,
   recordedVerificationSelection,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import {
   attachmentGeneration,
   boundAbsorptions,

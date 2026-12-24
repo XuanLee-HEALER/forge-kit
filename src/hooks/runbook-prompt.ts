@@ -1,5 +1,5 @@
 import { breakGlassLockMessage, readBreakGlass } from "../ledger/break-glass";
-import type { CodexHookInput } from "./hook-io";
+import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { approveWaiverFromPrompt, listWaivers, waiverIdPattern } from "../ledger/review/baseline-waivers";
 import {
   approveRiskWaiverFromPrompt,

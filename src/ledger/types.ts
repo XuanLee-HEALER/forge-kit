@@ -49,8 +49,8 @@ export type VerificationDepth = "targeted" | "full";
 export type SpecAmendScope = "requirement" | "invariant" | "tech_spec" | "test_spec" | "addendum";
 export type ReviewFloors = Record<import("../workbench/config").ReviewRole, number>;
 
-export type LockedTreeEntry = { path: string; mode: string; oid: string };
-export type LockedGitlinks = Record<string, LockedTreeEntry[]>;
+import type { LockedGitlinks } from "../git/pinned-tree";
+export type { LockedTreeEntry, LockedGitlinks } from "../git/pinned-tree";
 
 export interface TechStackCheck {
   repo: string;

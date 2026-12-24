@@ -9,16 +9,16 @@ import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/transactions";
 import { evidenceSource } from "../../ledger/types";
 import type { VerificationEnvironment, resolveInstance } from "../../workbench/instance";
-import { verificationPolicy } from "../../workbench/workflow-config";
+import { verificationPolicy } from "../../workflow/workflow-config";
 import { recheckCheckoutGitlinks } from "../isolation/verification-gitlinks";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
   type FullVerificationMeta,
-} from "./verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
-import type { VerificationSelection } from "../execution/verification-selection";
+import type { VerificationSelection } from "../../verification-contracts/verification-selection";
 import type { VerificationRun } from "../execution/verification-run";
 
 /** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */

@@ -1,7 +1,7 @@
 import { forgeCallArgs } from "./forge-call";
 import { resolve } from "node:path";
 import type { WorkbenchConfig } from "../workbench/config";
-import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hooks/hook-io";
+import { extractShellCommand, extractToolWorkdir, type CodexHookInput } from "../hook-protocol/hook-io";
 import { inspectShell } from "../shared/shell-ast";
 import { canonicalizeMaybePath } from "../shared/path";
 import { writeTargets } from "./write-targets";

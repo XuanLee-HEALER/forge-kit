@@ -8,7 +8,7 @@ import {
   hasVerificationSelection,
   verificationReceiptStages,
   type FullVerificationMeta,
-} from "../../verify/receipts/verification-receipt";
+} from "../../verification-contracts/verification-receipt";
 import { boundAbsorptions } from "../absorb/absorb-evidence-bindings";
 import { absorbedVerificationAt } from "../absorb/absorb-verification";
 import {

@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { currentWorkbench } from "../cli/cli-options";
+import { currentWorkbench } from "../cli-base/cli-options";
 import type { BreakGlassRecord } from "../ledger/break-glass";
 
 function displayRecord(record: BreakGlassRecord & { expired: boolean }): string {

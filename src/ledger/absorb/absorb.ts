@@ -1,6 +1,6 @@
 import { isOid, runGit, runProcess, withGitReadScope } from "../../git/git";
 import { getCanonicalGitCommonDir } from "../../git/git-cmd";
-import { installedInstance } from "../../workbench/workflow-config";
+import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { planEvidence } from "./absorb-evidence";
 import { attachmentGeneration, type ClosedEvidence } from "./absorb-evidence-bindings";

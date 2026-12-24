@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import {
   buildVerificationScripts,
   embeddedVerificationPlugin,
-} from "../src/verify/execution/embedded-script-build";
+} from "../src/verification-runtime/execution/embedded-script-build";
 
 import { buildDocs } from "./build-docs";
 import { embeddedShellParser } from "./build-shell-parser";
