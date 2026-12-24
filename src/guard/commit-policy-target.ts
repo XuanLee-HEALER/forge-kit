@@ -23,6 +23,7 @@ export function commitCandidate(call: ShellInvocation) {
   const executable = words.length - prefix.args.length - 1;
   const subcommand = words.length - git.subArgs.length - 1;
   if (words[subcommand]?.hasExpansion) return;
+  if (git.globalHelpIndex !== undefined && !words[executable + git.globalHelpIndex]?.hasExpansion) return;
   return {
     call,
     wrapperWords: words.slice(0, executable),

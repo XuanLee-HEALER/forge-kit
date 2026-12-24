@@ -79,6 +79,10 @@ export function parseCommitOptions(words: ShellWord[]) {
     if (arg === "--" && !word.hasExpansion) break;
     if (!arg.startsWith("-") || arg === "-") continue;
 
+    if (arg === "--help-all" && !word.hasExpansion) {
+      enabled.add("help");
+      continue;
+    }
     if (arg.startsWith("--")) {
       const equals = arg.indexOf("=");
       const spelling = arg.slice(2, equals < 0 ? undefined : equals);

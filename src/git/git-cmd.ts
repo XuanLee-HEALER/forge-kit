@@ -21,12 +21,15 @@ export function resolveGitDirFlags(baseCwd: string | null, flags: string[], stri
   return dir;
 }
 
+/** Identify the Git subcommand and the argv position of a global help option, if present. */
 export function extractGitSubcommand(tokens: string[]) {
   const gitIdx = tokens.findIndex((token) => token === "git" || token.endsWith("/git"));
   if (gitIdx < 0) return null;
   const gitDirFlags: string[] = [],
     configs: string[] = [];
   let hasUnsafeGlobalOverride = false;
+  let globalHelpIndex: number | undefined;
+  let beforeTerminator = true;
   for (let i = gitIdx + 1; i < tokens.length; i++) {
     const arg = tokens[i];
     if (!arg.startsWith("-"))
@@ -35,6 +38,7 @@ export function extractGitSubcommand(tokens: string[]) {
         gitDirFlags,
         configs,
         hasUnsafeGlobalOverride,
+        ...(globalHelpIndex !== undefined && { globalHelpIndex }),
         subcmd: arg,
         subArgs: tokens.slice(i + 1),
       };
@@ -45,6 +49,8 @@ export function extractGitSubcommand(tokens: string[]) {
       hasUnsafeGlobalOverride = true;
       if (!arg.includes("=")) i++;
     } else if (arg === "--bare") hasUnsafeGlobalOverride = true;
+    else if (arg === "--") beforeTerminator = false;
+    else if (beforeTerminator && (arg === "--help" || arg === "-h")) globalHelpIndex ??= i;
   }
   return null;
 }
