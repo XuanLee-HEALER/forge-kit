@@ -80,18 +80,18 @@ export function commitPolicyFixture() {
 
   /** The command is sent as hook input. Only the Guard runs, even when the command contains expansions. */
   function hook(command: string, { cwd = app, workdir, agent, env, probe }: HookOptions = {}) {
-    // Probe runs use the same public CLI entry from source so the loader can observe and fault its filesystem calls.
-    const argv = probe
-      ? [
-          process.execPath,
-          "--preload",
-          join(kit, "tests/helpers/commit-policy-io-preload.ts"),
-          join(kit, "src/bin/cli.ts"),
-        ]
-      : [s.forge];
+    // The public Guard launches a separate evaluation child. Inherit the preload
+    // through its environment so the observer runs where the message file is read.
+    const argv = probe ? [process.execPath, join(kit, "src/bin/cli.ts")] : [s.forge];
+    const probeEnv = probe
+      ? {
+          BUN_OPTIONS: "--preload=" + join(kit, "tests/helpers/commit-policy-io-preload.ts"),
+          COMMIT_POLICY_FIXTURE_IO: JSON.stringify(probe),
+        }
+      : {};
     const result = Bun.spawnSync([...argv, "guard"], {
       cwd: s.work,
-      env: { ...s.env, ...env, ...(probe ? { COMMIT_POLICY_FIXTURE_IO: JSON.stringify(probe) } : {}) },
+      env: { ...s.env, ...env, ...probeEnv },
       stdin: Buffer.from(
         JSON.stringify({
           hook_event_name: "PreToolUse",
