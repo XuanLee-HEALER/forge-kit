@@ -324,3 +324,81 @@ test(
   }),
   15_000,
 );
+
+test(
+  "changes preserves branch-paired historical attachments and valid evidence across partial history",
+  withRuntime((f) => {
+    const [oldSha, newSha] = repository(f, "alpha", 2);
+    const [neighborSha] = repository(f, "beta", 1);
+    const audit = auditFixture(f.s);
+    audit.open("attachment-history");
+    audit.db((db) => {
+      const insert = db.query(`INSERT INTO events
+        (task_id,seq,ts,event_type,actor,repo,branch,sha,payload_json,prev_hash,entry_hash)
+        VALUES ('attachment-history',?,?,?,'fixture',?,?,?,?,'fixture-prev','fixture-hash')`);
+      let seq = 20;
+      const push = (
+        seconds: number,
+        type: string,
+        repo: string | null = null,
+        branch: string | null = null,
+        sha: string | null = null,
+        payload = "{}",
+      ) => insert.run(seq++, timestamp(seconds), type, repo, branch, sha, payload);
+      push(1, "REPO_ATTACHED", "./alpha/", "main");
+      push(2, "REPO_ATTACHED", "alpha", "topic");
+      push(3, "REPO_DETACHED", "alpha", "main");
+      // Detaching main must leave topic attached at this close.
+      push(4, "TASK_CLOSED");
+      push(5, "REPO_DETACHED", "./alpha/", "topic");
+      push(6, "TASK_CLOSED");
+      // A later sequence with an identical timestamp cannot restore earlier membership.
+      push(6, "REPO_ATTACHED", "alpha", "topic");
+      push(7, "TASK_CLOSED");
+      db.query(`INSERT INTO task_repos (repo,branch,task_id,attached_at)
+        VALUES ('alpha','topic','attachment-history',?)`).run(timestamp(6));
+      push(
+        8,
+        "HANDOFF_RECORDED",
+        null,
+        null,
+        null,
+        JSON.stringify({
+          items: [
+            { repo: "./alpha/", branch: "main", verified_head: oldSha },
+            { repo: "alpha", branch: "topic", verified_head: newSha },
+            { repo: "beta", branch: "main", verified_head: neighborSha },
+            null,
+          ],
+        }),
+      );
+      push(9, "EVIDENCE_CAPTURED", "alpha", "main", oldSha, '{"kind":"deploy","status":"pass"}');
+      push(10, "EVIDENCE_CAPTURED", "alpha", "topic", newSha, "{invalid");
+    });
+    const before = snapshot(f.s.work);
+    const result = f.success("changes", "--repo", "alpha", "--limit", "20");
+    const record = (type: string, seconds: number, sha: string | null, status: string) => ({
+      type,
+      ts: timestamp(seconds),
+      repo: "alpha",
+      task_id: "attachment-history",
+      release_id: null,
+      sha,
+      sha_known: sha !== null,
+      status,
+    });
+    expect(result.data.ledger).toEqual({
+      coverage: "partial",
+      records: [
+        record("deploy", 9, oldSha, "pass"),
+        record("HANDOFF_RECORDED", 8, newSha, "HANDED_OFF"),
+        record("HANDOFF_RECORDED", 8, oldSha, "HANDED_OFF"),
+        record("TASK_CLOSED", 7, null, "CLOSED"),
+        record("TASK_CLOSED", 4, null, "CLOSED"),
+      ],
+    });
+    expect(result.warnings).toContain("Some local ledger history could not be read or attributed.");
+    expect(snapshot(f.s.work)).toEqual(before);
+  }),
+  15_000,
+);
