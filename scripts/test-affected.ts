@@ -25,6 +25,8 @@ const testDomains: Record<string, string[]> = {
   "src/ui": ["ui"],
   ui: ["ui"],
   "src/cli": ["cli"],
+  "src/bin": ["cli"],
+  "src/apply": ["apply"],
   "src/git": ["git"],
   "src/rt": ["rt"],
   core: ["upgrade", "workbench"],

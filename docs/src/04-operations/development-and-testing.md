@@ -131,6 +131,8 @@ Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交
 `bun run test:affected` 可作为仓内开发入口，也可由配置的验证阶段调用。
 Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与重导出，沿逆向依赖查找直接和传递影响，
 再加入实际变更的测试及 CLI、子进程等隐式依赖的目录映射。删除与重命名的旧路径参与分析。
+`src/bin/` 和 `src/cli/` 的变更都选中 `tests/cli/`，`src/apply/` 的变更选中 `tests/apply/`。
+映射递归覆盖各目录，跨目录变更取并集。
 有命中时把稳定去重的现存测试文件交给 `test:all` 调度。可信的零命中输出 `0 affected test files` 并退出 0。
 全量回归由 CI/CD 承担。
 
