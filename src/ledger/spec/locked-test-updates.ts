@@ -4,7 +4,7 @@ import {
   referencedEvent,
   type ClosedEvidence,
   type LockedTestUpdate,
-} from "../absorb/absorb-evidence-bindings";
+} from "../absorb/absorb-evidence-records";
 import type { EventRecord, TaskReadAccess } from "../types";
 
 export interface LockedTestBaseline {

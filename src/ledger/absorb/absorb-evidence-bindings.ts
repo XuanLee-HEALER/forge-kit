@@ -1,29 +1,30 @@
 import { historicalReviewBindings, minimumReviewFloor, roleReviewFloor } from "../spec/spec-state";
 import type { ReviewRole } from "../../workbench/config";
 import type { VerificationEnvironment } from "../../workbench/instance";
-import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState, VerificationDepth } from "../types";
+import type { TaskReadAccess, TaskRepoRecord, TaskSpecState } from "../types";
+import {
+  attachmentGeneration,
+  referencedEvent,
+  type ClosedEvidence,
+  type LockedTestUpdate,
+  type SourceReference,
+} from "./absorb-evidence-records";
+
+export {
+  attachmentGeneration,
+  referencedEvent,
+  type ClosedEvidence,
+  type LockedTestUpdate,
+  type SourceReference,
+} from "./absorb-evidence-records";
 
 type Attachment = Pick<TaskRepoRecord, "task_id" | "repo" | "branch" | "base_sha">;
 type Floor = TaskSpecState["evidence_floor_seq"];
-
-export interface SourceReference {
-  seq: number;
-  entry_hash: string;
-}
 
 export interface RequiredEvidenceProof {
   kind: string;
   source: SourceReference;
   advancement?: SourceReference;
-}
-
-export interface LockedTestUpdate {
-  path: string;
-  old_sha256: string;
-  new_sha256: string;
-  old_blob: string;
-  new_blob: string;
-  mode: string;
 }
 
 export interface ReviewReference extends SourceReference {
@@ -70,15 +71,6 @@ export interface AbsorbedProof {
   locked_test_updates?: LockedTestUpdate[];
 }
 
-export interface ClosedEvidence {
-  closed_repos: (TaskRepoRecord & { attachment_seq: number })[];
-  freeze_seq: number | null;
-  verification_depth: VerificationDepth;
-  evidence_floor_seq: Floor;
-  review_floor_seq?: TaskSpecState["review_floor_seq"];
-  force_incomplete?: boolean;
-}
-
 interface AbsorbedPayload {
   child_id: string;
   close_seq: number;
@@ -93,31 +85,6 @@ export interface BoundAbsorption {
   close: ClosedEvidence;
   child: ClosedEvidence["closed_repos"][number];
   close_seq: number;
-}
-
-/** Identify the current mount lifetime. Reattaching an active branch can update its recorded head. */
-export function attachmentGeneration(ledger: TaskReadAccess, attachment: Attachment, before = Infinity) {
-  const rows = ledger.db
-    .query<{ seq: number; event_type: string }, [string, string, string, number]>(
-      `SELECT seq, event_type FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?)
-      AND branch=? AND seq<? AND event_type IN ('REPO_ATTACHED','REPO_DETACHED') ORDER BY seq DESC`,
-    )
-    .iterate(attachment.task_id, attachment.repo, attachment.branch, before);
-  let first: number | null = null;
-  for (const row of rows) {
-    if (row.event_type === "REPO_DETACHED") break;
-    first = row.seq;
-  }
-  return first;
-}
-
-/** Resolve a hash-bound event from its originating task without replaying unrelated task streams. */
-export function referencedEvent(ledger: TaskReadAccess, task: string, ref: SourceReference) {
-  return ledger.db
-    .query<EventRecord, [string, number, string]>(
-      "SELECT * FROM events WHERE task_id=? AND seq=? AND entry_hash=?",
-    )
-    .get(task, ref.seq, ref.entry_hash);
 }
 
 /** Read only proofs for the current parent freeze, floor, and attachment lifetime. */
