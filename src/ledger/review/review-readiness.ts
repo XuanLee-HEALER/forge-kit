@@ -202,9 +202,6 @@ export function parentReviewFacts(
   for (const ev of events) {
     if (ev.event_type === "REPO_DETACHED") {
       attachedBase = undefined;
-      passes.length = 0;
-      issues.clear();
-      byRole.clear();
       continue;
     }
     if (ev.event_type === "REPO_ATTACHED") {
