@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertManifest, changeSelectionFixture, selectionTask, skipped } from "./change-selection-fixture";
 
@@ -102,6 +102,16 @@ test("C02 uses each attachment's committed trees and includes both rename endpoi
     f.write(a.source, "uncommitted.new", "dirty untracked file");
     f.open([a, b]);
 
+    f.write(a.dir, "uncommitted.txt", "dirty attached checkout");
+    f.write(a.dir, "uncommitted.new", "untracked in attached checkout");
+    const dirty = f.verify(a);
+    expect(dirty.code).not.toBe(0);
+    expect(dirty.err + dirty.out).toMatch(/uncommitted changes/i);
+    expect(f.events()).toEqual([]);
+    expect(f.evidence()).toEqual([]);
+    f.write(a.dir, "uncommitted.txt", "baseline content\n");
+    rmSync(join(a.dir, "uncommitted.new"));
+
     f.checkPass(f.verify(a));
     const aRows = f.events();
     expect(aRows.map(({ id }) => id)).toEqual(["from", "to", "always"]);
@@ -159,8 +169,9 @@ for (const fault of ["ambiguous attachment", "missing object", "LF path"] as con
       let restore: (() => void) | undefined;
       let run = () => f.verify(r);
       const diagnostic = {
-        "ambiguous attachment": /matching OPEN task|ambiguous|unique|attachment/i,
-        "missing object": /(?:base|diff|change|object|revision)/i,
+        "ambiguous attachment": /matching OPEN task|ambiguous task|unique task attachment/i,
+        "missing object":
+          /(?:read|invalid|missing|bad).*(?:base(?:line)?|Git object)|(?:base(?:line)?|Git object).*(?:unavailable|unreadable|not found)/i,
         "LF path": /LF|newline|represent/i,
       }[fault];
       if (fault === "ambiguous attachment") {
@@ -184,6 +195,7 @@ for (const fault of ["ambiguous attachment", "missing object", "LF path"] as con
         expect(failure.err + failure.out).toMatch(diagnostic);
         expect(f.events()).toEqual([]);
         expect(f.evidence(selectionTask).filter(({ status }) => status === "pass")).toEqual([]);
+        if (fault === "ambiguous attachment") expect(f.evidence("second-open-task")).toEqual([]);
       } finally {
         restore?.();
       }
@@ -230,7 +242,7 @@ test("C06 supplies actual read-only inputs and cleans up successful, failed and 
 
     for (const behavior of [{ exit: 23 }, { sleep: true }]) {
       const start = f.events().length;
-      f.configure(stages, { timeout_ms: behavior.sleep ? 500 : 1200 });
+      f.configure(stages, { timeout_ms: behavior.sleep ? 1000 : 1800 });
       writeFileSync(f.control, JSON.stringify({ id: "middle", ...behavior }));
       const priorPasses = f.evidence().filter(({ status }) => status === "pass");
       const result = f.verify(r, "--mode", "all");
