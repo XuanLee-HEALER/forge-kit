@@ -1,7 +1,7 @@
 // This process starts a new group before launching the command. It owns its
 // PGID through pipe draining, even after the command's former PID is reused.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, lstatSync, openSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 
 import { verificationExecutable, type VerificationLaunch } from "./verification-launch";
 
@@ -71,16 +71,6 @@ function matchesInput(stats: { dev: number; ino: number } | undefined, witness: 
 }
 
 function inputHolders(witness: Input, candidates: Member[]) {
-  if (process.platform === "linux") {
-    return candidates.filter(({ pid }) => {
-      try {
-        const fd = statSync("/proc/" + pid + "/fd/0", { throwIfNoEntry: false });
-        return matchesInput(fd, witness);
-      } catch {
-        return false;
-      }
-    });
-  }
   const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
   if (!lsof) return [];
   try {

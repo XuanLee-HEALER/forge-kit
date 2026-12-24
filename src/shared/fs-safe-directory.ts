@@ -1,4 +1,5 @@
-import { dlopen, ptr, read } from "bun:ffi";
+import { ptr } from "bun:ffi";
+import { darwinErrnoReader, loadDarwinSymbols } from "./darwin-syscalls";
 import {
   closeSync,
   constants,
@@ -29,23 +30,14 @@ export function matchesEntrySnapshot(actual: EntrySnapshot, expected: EntrySnaps
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
 function loadDirectoryOperations() {
-  const darwin = process.platform === "darwin";
-  if (!darwin && process.platform !== "linux")
-    throw new Error("Descriptor-relative filesystem operations are unavailable on this platform");
-  const libc = darwin ? "/usr/lib/libSystem.B.dylib" : "libc.so.6";
-  const { symbols } = dlopen(libc, {
+  const symbols = loadDarwinSymbols({
     // Darwin arm64 passes the variadic mode on the stack, after eight argument registers.
     openat: { args: ["i32", "ptr", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], returns: "i32" },
     mkdirat: { args: ["i32", "ptr", "i32"], returns: "i32" },
     renameat: { args: ["i32", "ptr", "i32", "ptr"], returns: "i32" },
     unlinkat: { args: ["i32", "ptr", "i32"], returns: "i32" },
   });
-  const errno = darwin
-    ? dlopen(libc, { __error: { returns: "ptr", args: [] } }).symbols.__error
-    : dlopen(libc, { __errno_location: { returns: "ptr", args: [] } }).symbols.__errno_location;
-  const address = errno();
-  if (!address) throw new Error("Cannot obtain filesystem error state");
-  return { ...symbols, errno: () => read.i32(address) };
+  return { ...symbols, errno: darwinErrnoReader() };
 }
 
 let loaded: ReturnType<typeof loadDirectoryOperations> | undefined;
@@ -90,6 +82,8 @@ export function withBoundDirectory<T>(
   createMissing = true,
 ): T {
   const names = directories.map(component);
+  if (process.platform !== "darwin")
+    throw new Error("Descriptor-relative filesystem operations are unavailable on this platform");
   const operations = (loaded ??= loadDirectoryOperations());
   const rootPath = resolve(root);
   const physicalRoot = realpathSync.native(rootPath);
@@ -218,7 +212,7 @@ function removeTreeAt(
         throw new Error("Cannot remove cleanup entry");
       if (stat.isFile()) onDeleted(stat.size);
     }
-    const atRemoveDir = process.platform === "darwin" ? 0x80 : 0x200;
+    const atRemoveDir = 0x80;
     if (!sameDirectory(dir, fd) || ops.unlinkat(parent, ptr(entry), atRemoveDir) !== 0)
       throw new Error("Cannot remove cleanup directory");
   } finally {

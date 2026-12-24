@@ -1,6 +1,4 @@
 import { spawnSync as processProbe } from "node:child_process";
-import { lstatSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 
 function processState(pid: number) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
@@ -28,18 +26,6 @@ export function verificationProcessIdentity(pid: number): string | undefined {
 }
 
 function verificationProcessOwnsFile(pid: number, path: string) {
-  if (process.platform === "linux") {
-    try {
-      const file = lstatSync(path);
-      const directory = "/proc/" + pid + "/fd";
-      return readdirSync(directory).some((fd) => {
-        const open = statSync(join(directory, fd), { throwIfNoEntry: false });
-        return open?.dev === file.dev && open.ino === file.ino;
-      });
-    } catch {
-      return false;
-    }
-  }
   const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
   if (!lsof) return false;
   const result = processProbe(lsof, ["-nP", "-a", "-p", String(pid), "-t", "--", path], {

@@ -1,19 +1,16 @@
+import { loadDarwinSymbols } from "../shared/darwin-syscalls";
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 
 type Flock = (fd: number, operation: number) => number;
 let flock: Flock | null | undefined;
 
-/** Lazily resolve flock on the platforms that provide publication locking. */
+/** Lazily resolve Darwin flock, caching unavailable symbols. */
 function resolveFlock(): Flock | null {
-  if (!["linux", "darwin"].includes(process.platform)) return null;
-  const library = process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6";
+  if (process.platform !== "darwin") return null;
   if (flock === undefined) {
     try {
-      const { dlopen, FFIType } = require("bun:ffi") as typeof import("bun:ffi");
-      flock = dlopen(library, {
-        flock: { args: [FFIType.int, FFIType.int], returns: FFIType.int },
-      }).symbols.flock;
+      flock = loadDarwinSymbols({ flock: { args: ["i32", "i32"], returns: "i32" } }).flock;
     } catch {
       flock = null;
     }
@@ -35,7 +32,12 @@ export function withLedgerPublicationLock<T>(
   operation: () => T,
   nonBlocking = false,
 ): T | null {
-  if (!path || path === ":memory:" || !resolveFlock()) return nonBlocking ? null : operation();
+  if (!path || path === ":memory:") return nonBlocking ? null : operation();
+  if (process.platform !== "darwin") {
+    if (nonBlocking) return null;
+    throw new Error("Ledger publication lock is unavailable");
+  }
+  if (!resolveFlock()) return nonBlocking ? null : operation();
   const directory = realpathSync.native(dirname(path));
   const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {

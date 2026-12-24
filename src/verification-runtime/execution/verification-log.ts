@@ -11,7 +11,6 @@ import {
   openSync,
   readSync,
   readdirSync,
-  statSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -30,19 +29,6 @@ function writerGone(path: string, pid?: string) {
       process.kill(Number(pid), 0);
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ESRCH";
-    }
-    if (process.platform === "linux") {
-      // Match the inode because the supervisor opens it via the CLI's link.
-      const directory = "/proc/" + pid + "/fd";
-      try {
-        const file = lstatSync(path);
-        return !readdirSync(directory).some((fd) => {
-          const open = statSync(join(directory, fd), { throwIfNoEntry: false });
-          return open?.dev === file.dev && open.ino === file.ino;
-        });
-      } catch {
-        return false;
-      }
     }
   }
   // Older names have no owner. Remove only when the OS confirms no open fd.

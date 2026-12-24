@@ -137,14 +137,8 @@ export function openUi(directory: string | undefined, options: { uiRegister?: bo
       : registerInstance(path, root);
   if (!instance) throw new Error("Workbench is not registered. Run forge ui register first.");
   const url = `http://forge.localhost:${registry.service.port}/w/${instance.id}`;
-  const launcher =
-    process.platform === "darwin"
-      ? ["open"]
-      : process.platform === "win32"
-        ? ["rundll32", "url.dll,FileProtocolHandler"]
-        : ["xdg-open"];
   try {
-    if (runUiCommand([...launcher, url]).exitCode === 0) return;
+    if (process.platform === "darwin" && runUiCommand(["open", url]).exitCode === 0) return;
   } catch {
     // Print the verified loopback URL without relaying the launcher's output.
   }
