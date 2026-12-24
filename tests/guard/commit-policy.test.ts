@@ -14,7 +14,7 @@ import {
 } from "../helpers/commit-policy-fixture";
 
 const f = commitPolicyFixture();
-const { s, app, tools, linked, unrelated, unregistered, allow, deny, hook, configurePolicy } = f;
+const { s, app, tools, linked, unrelated, noGit, unregistered, allow, deny, hook, configurePolicy } = f;
 const badCommit = "git commit -m bad";
 const patternRule = /subject_pattern/;
 const lengthRule = /max_subject_length/;
@@ -83,7 +83,8 @@ test("G1 uses effective directory, Git target and registration before inspecting
   const skipped = observe([path]);
   allow(command, { cwd: tools, probe: skipped.probe });
   expect(skipped.events()).toEqual([]);
-  for (const cwd of [tools, unregistered, unrelated]) allow(command, { cwd });
+  expect(s.run(["git", "-C", noGit, "rev-parse", "--show-toplevel"]).code).toBe(128);
+  for (const cwd of [tools, unregistered, unrelated, noGit]) allow(command, { cwd });
 
   const { repos: _scope, ...all } = rules;
   for (const policy of [all, { ...all, repos: [] }]) {
@@ -133,12 +134,16 @@ test("G3 respects semantic exemptions without skipping value tokens or the share
   ])
     allow(commit(args));
 
+  for (const command of ["git --help commit", "git -h commit", "git commit --help-all"]) allow(command);
+
   writeFileSync(join(app, "--dry-run"), "bad\n");
   for (const [args, subject] of [
     ["--status -m bad", "bad"],
     ["-m '--dry-run'", "--dry-run"],
+    ["-m --help-all", "--help-all"],
     ["-F --dry-run", "bad"],
     ["-m bad -- --dry-run", "bad"],
+    ["-m bad -- --help-all", "bad"],
     ["--no-edit -m bad", "bad"],
     ["-m bad --no-edit", "bad"],
   ])
@@ -207,6 +212,7 @@ test("G5 reports missing or dynamic subjects, retains the Git fuse and supplies 
   expect(absent).not.toBe(comments);
   for (const command of [variable, substitution, laterDynamic]) {
     const reason = staticDenial(command, expansion, { env });
+    expect(reason).toMatch(/提交消息含 Shell 展开|commit message contains shell expansion/i);
     expect(reason).toContain(dynamicGitFuse);
   }
   expect(existsSync(marker)).toBe(false);
@@ -298,6 +304,7 @@ test("F2 rejects unsafe files without reading external or replacement content", 
   expect(hook(dynamicPath, { env })).toBe(dynamicGitFuse);
   configurePolicy();
   const dynamic = staticDenial(dynamicPath, expansion, { env });
+  expect(dynamic).toMatch(/提交消息文件路径含 Shell 展开|commit message file path contains shell expansion/i);
   expect(dynamic).toContain(dynamicGitFuse);
   const literal = s.privateFile("app/$FILE", compliant);
   allow(commit(file(literal)));

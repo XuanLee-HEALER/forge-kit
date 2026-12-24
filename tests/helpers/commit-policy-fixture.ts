@@ -40,6 +40,7 @@ export function commitPolicyFixture() {
   const tools = join(s.work, "tools");
   const unregistered = join(s.root, "unregistered");
   const unrelated = join(s.work, "unrelated");
+  const noGit = join(s.root, "no-git");
   const linked = join(s.root, "linked-app");
   let candidate: string;
   let config: Record<string, unknown>;
@@ -51,6 +52,7 @@ export function commitPolicyFixture() {
     s.git(s.work, "init", "-b", "fixture");
     for (const repo of [app, tools, unregistered]) addRepo(repo);
     mkdirSync(unrelated);
+    mkdirSync(noGit);
     s.git(app, "worktree", "add", "-b", "fixture-linked", linked);
   }
 
@@ -132,6 +134,7 @@ export function commitPolicyFixture() {
     linked,
     unregistered,
     unrelated,
+    noGit,
     init,
     addRepo,
     configure,
