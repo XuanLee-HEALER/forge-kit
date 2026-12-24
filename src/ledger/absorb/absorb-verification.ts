@@ -1,9 +1,9 @@
 import { withObjectReader } from "../../git/range-objects";
 import {
   hasConditionalVerificationStages,
-  verificationSelection,
   type VerificationSelection,
-} from "../../verification-contracts/verification-selection";
+} from "../../verification-contracts/stage-selection";
+import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import {
   currentVerificationMeta,
   fullVerificationStatus,

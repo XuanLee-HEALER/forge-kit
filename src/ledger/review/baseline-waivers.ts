@@ -5,9 +5,9 @@ import { resolveInstance, resolveVerificationForRepo } from "../../workbench/ins
 import { sha256BoundedFile } from "../../shared/hash";
 import {
   hasConditionalVerificationStages,
-  verificationSelection,
   type VerificationSelection,
-} from "../../verification-contracts/verification-selection";
+} from "../../verification-contracts/stage-selection";
+import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { parserInputBytes } from "../../verification-runtime/failure-parser/failure-parser";
 import { redactSecrets } from "../../shared/redact";
 import { validFailureFingerprint } from "../../verification-contracts/verification-fingerprint";

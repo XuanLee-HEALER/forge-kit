@@ -1,6 +1,3 @@
-import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { readChangedCommitPaths } from "../git/changed-paths";
 import { sha256Hex } from "../shared/hash";
 import { matchesGlob } from "../shared/path";
 import type { resolveInstance } from "../workbench/instance";
@@ -20,18 +17,16 @@ export function hasConditionalVerificationStages(
   return stages.some((id) => config.stages.get(id)!.value.when_globs !== undefined);
 }
 
-/** Resolve the immutable diff, canonical manifest bytes and policy-ordered stage selection together. */
-export function verificationSelection(
-  dir: string,
-  base: string | null,
-  head: string,
+/** Build canonical manifest bytes and policy-ordered stage selection from an immutable changed path set. */
+export function selectVerificationStages(
+  paths: readonly string[],
+  base: string,
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
 ) {
-  const paths = readChangedCommitPaths(dir, base, head);
   const bytes = Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8");
   const receipt: VerificationSelection = {
-    base_sha: base!,
+    base_sha: base,
     changed_files_sha256: sha256Hex(bytes),
     selected_stages: [],
     skipped_stages: [],
@@ -48,12 +43,4 @@ export function verificationSelection(
     else receipt.skipped_stages.push({ id, reason: "no_matching_changes" });
   }
   return { bytes, receipt };
-}
-
-/** Create a read-only manifest in the caller's private temporary directory. */
-export function writeVerificationManifest(temporary: string, bytes: Uint8Array) {
-  const changedFilesFile = join(temporary, "changed-files");
-  writeFileSync(changedFilesFile, bytes, { flag: "wx", mode: 0o600 });
-  chmodSync(changedFilesFile, 0o400);
-  return changedFilesFile;
 }

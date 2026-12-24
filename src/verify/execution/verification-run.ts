@@ -7,7 +7,7 @@ import { withImmediateTx } from "../../ledger/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
 import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
 import type { VerificationStageInputs } from "./instance-stage-command";
-import type { VerificationSelection } from "../../verification-contracts/verification-selection";
+import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
 import {

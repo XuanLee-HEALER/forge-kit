@@ -4,9 +4,9 @@ import { existsSync, realpathSync } from "../../shared/read-observer";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../../workbench/instance";
 import {
   hasConditionalVerificationStages,
-  verificationSelection,
   type VerificationSelection,
-} from "../../verification-contracts/verification-selection";
+} from "../../verification-contracts/stage-selection";
+import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { installedInstance, verificationPolicy } from "../../workflow/workflow-config";
 import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers-read";
 import type { TaskQueryReader } from "../read-queries";

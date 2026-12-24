@@ -2,9 +2,9 @@ import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import {
   hasConditionalVerificationStages,
-  verificationSelection,
   type VerificationSelection,
-} from "../../verification-contracts/verification-selection";
+} from "../../verification-contracts/stage-selection";
+import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import {
   completedVerificationStages,
   currentVerificationMeta,

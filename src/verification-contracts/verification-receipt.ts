@@ -1,5 +1,5 @@
 import { isOid } from "../git/git";
-import type { VerificationSelection } from "./verification-selection";
+import type { VerificationSelection } from "./stage-selection";
 import type { FailureFingerprint } from "./verification-fingerprint";
 
 export interface FullVerificationMeta extends Partial<VerificationSelection> {

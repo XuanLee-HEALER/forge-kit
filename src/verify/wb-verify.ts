@@ -26,7 +26,7 @@ import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
   writeVerificationManifest,
-} from "../verification-contracts/verification-selection";
+} from "../verification-runtime/execution/verification-selection";
 
 export interface VerifyOptions {
   task?: string;

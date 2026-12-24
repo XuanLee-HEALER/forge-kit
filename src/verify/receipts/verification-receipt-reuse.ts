@@ -18,7 +18,7 @@ import {
 } from "../../verification-contracts/verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
-import type { VerificationSelection } from "../../verification-contracts/verification-selection";
+import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 import type { VerificationRun } from "../execution/verification-run";
 
 /** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */
