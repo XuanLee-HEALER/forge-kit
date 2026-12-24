@@ -158,7 +158,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 复用键用于 `verify` 的调用去重。比如只替换夹具字节会让下一次调用的复用键改变，
 而更改已声明的解析规则还会使旧策略摘要失配。
 
-**代码路标。** `src/workbench/workflow-config.ts` 计算策略，
+**代码路标。** `src/workflow/workflow-config.ts` 计算策略，
 `src/verify/execution/verification-stages.ts` 执行阶段，`src/verify/execution/verification-run.ts` 发布结果，
 `src/verify/receipts/verification-reuse.ts` 和 `src/verify/receipts/verification-receipt-reuse.ts` 判定复用。
 
@@ -178,7 +178,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 例如升级套件先执行构建，兼容性测试因缺少夹具无法启动时，应分别记录编译成功、测试启动错误
 和兼容性行为仍未取得执行证据。普通工具观察或手写结论的来源与正式执行回执也应明确标示。
 
-**代码路标。** `src/verify/receipts/verification-receipt.ts` 判定完整阶段结果，
+**代码路标。** `src/verification-contracts/verification-receipt.ts` 判定完整阶段结果，
 `src/ledger/readiness/readiness-evidence.ts` 应用回执，`src/ledger/readiness/readiness-gaps.ts` 解释缺口，
 `src/ledger/memory/memory-evidence.ts` 投影单项证据的深度。
 
@@ -247,9 +247,9 @@ flowchart TD
 对于没有配置解析器、也没有可复核指纹的阶段，兼容的无指纹豁免按原批准 SHA 和冻结轮精确匹配。
 完整回执仍要求通过的定向测试。配置的额外验收证据也可以单独申请豁免，按对应验收类别、SHA 和冻结轮匹配。
 
-**代码路标。** `src/verify/failure-parser/verification-fingerprint.ts` 校验并生成指纹，
-`src/verify/failure-parser/failure-parser-process.ts` 隔离解析进程，
-`src/verify/receipts/verification-log-evidence.ts` 重放正式日志，
+**代码路标。** `src/verification-contracts/verification-fingerprint.ts` 校验并生成指纹，
+`src/verification-runtime/failure-parser/failure-parser-process.ts` 隔离解析进程，
+`src/verification-runtime/receipts/verification-log-evidence.ts` 重放正式日志，
 `src/ledger/review/baseline-waivers.ts` 核对豁免和定向测试引用。
 
 ## 历史夹具从哪里来

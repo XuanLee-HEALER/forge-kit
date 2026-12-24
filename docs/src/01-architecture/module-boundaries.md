@@ -18,15 +18,15 @@ UI 会重复读取任务和会话，审计会处理记录并生成长期留存�
 `src/cli/cli.ts` 由 Commander 组装命令树，命令注册模块承接参数、帮助和错误格式。
 例如 `src/cli/cli-tools.ts` 在 `verify` 动作中加载 `src/verify/wb-verify.ts`，
 后者才负责选择目标、运行阶段和发布结果。
-账本自己的参数适配位于 `src/ledger/cli/`，任务写入和证据规则留在账本领域。
+账本自己的参数适配位于 `src/cli/ledger/`，任务写入和证据规则留在账本领域。
 
-`src/workbench/` 管理工作台定位、配置、资产安装与更新。
+`src/workbench/` 管理工作台定位与配置，`src/workbench-ops/` 管理资产安装与更新。
 `src/apply/` 扫描 repo 并构建 repo 地图，`src/rt/` 接入配置的运行时观测。
 `src/hooks/` 接收会话事件，`src/guard/` 评估工具调用，`src/ship/` 编排交付。
 这些入口和协作模块按各自职责使用账本证据及配置。
 
 `src/git/` 封装 Git 操作，例如解析引用、计算提交范围和比较远端状态。
-`src/shared/` 提供路径、文件、摘要、脱敏及 shell 解析等公共能力。
+`src/shared/` 提供路径、文件、摘要、脱敏等公共能力，`src/command-analysis/` 提供 shell 解析。
 决定某条提交是否满足任务验收的是领域规则，解析提交或计算摘要的是底层操作。
 文件级依赖检查落实本文后述的五条红线，完整的协作关系仍需阅读调用点。
 
@@ -46,7 +46,7 @@ UI 会重复读取任务和会话，审计会处理记录并生成长期留存�
 
 `delivery/` 管交接、交付审批、执行快照、回执及归档时机。
 `absorb/` 处理父子任务的关系、合入证明和证据吸收，保留来源与绑定条件。规格状态按事件回放当前冻结轮的锁测基线，供验证与 readiness 共用。
-`memory/` 把已提交的活动投影成供会话接续的材料，`cli/` 把命令参数转为领域操作。
+`memory/` 把已提交的活动投影成供会话接续的材料，`src/cli/ledger/` 把命令参数转为领域操作。
 查状态变化从 `tasks.ts` 或 `evidence.ts` 入手，查页面上的状态则沿 UI 投影回到账本。
 
 ### `ui` 投影账本和本地观测数据
@@ -64,14 +64,14 @@ UI 管理命令另在 `src/ui/cli.ts` 处理服务生命周期及本地注册信
 
 ### `audit` 把证据整理成归档和成本视图
 
-`src/audit/rollout/` 读取会话记录，恢复会话关系并识别请求与用量。
-`cost/` 处理用量统计、重叠归并和跨任务汇总，供查询和页面复用。
-`archive/` 从账本和会话证据生成审计摘要及可选追踪，并处理归档发布、历史格式和清理。
+`src/rollout/` 读取会话记录，`src/ledger/rollout/` 恢复会话关系并识别请求与用量。
+`src/ledger/cost/` 处理用量统计、重叠归并和跨任务汇总，供查询和页面复用。
+`src/ledger/archive/` 从账本和会话证据生成审计摘要及可选追踪，并处理归档发布、历史格式和清理。
 分开这三处，可以单独核对记录解析、计数口径和文件落盘。
 
 任务关闭路径通过 `src/ledger/delivery/archive.ts` 调用审计归档。
 归档读取账本证据，使用账本事务辅助函数，并维护归档产物。
-成本页通过 `src/ui/http/cost-response.ts` 调用 `audit/cost/`。
+成本页通过 `src/ui/http/cost-response.ts` 调用 `src/ledger/cost/`。
 任务状态的判定属于账本，成本报告依赖可用归档和会话数据的覆盖情况。
 
 ### `verify` 把执行结果绑定到目标版本
@@ -119,17 +119,17 @@ flowchart TD
 ### 五条零豁免的直接依赖红线
 
 以下目录都相对 `src/`，红线编号与 `scripts/check-structure.ts` 一致。
-规则没有按文件或导入边维护豁免名单。第 4 条明确把账本自身的 CLI 子树排除在来源范围外。
+规则没有按文件或导入边维护豁免名单。第 4 条保留旧 CLI 路径约束，同时约束迁入 `cli/ledger/` 的参数适配。
 
 | 编号 | 来源 | 禁止直接依赖 | 防止的耦合 |
 | --- | --- | --- | --- |
 | 1 | `shared/` | `ledger/`、`ui/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`cli/`、`workbench/`、`git/` | 公共能力反向携带调用方规则 |
 | 2 | `git/` | `ledger/`、`ui/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`cli/`、`workbench/` | Git 操作依赖任务、界面或配置策略 |
 | 3 | `ledger/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`git/`、`shared/` | `ui/` | 领域和底层引入 UI 实现 |
-| 4 | `ledger/` 中除 `ledger/cli/` 外的代码 | `ledger/cli/` | 账本内部反向依赖参数或输出适配 |
-| 5 | `ui/` | `ship/`、`guard/`、`apply/`、`ledger/cli/`、`ledger/delivery/` | 观测服务直接调用交付、守卫、扫描或账本命令实现 |
+| 4 | `ledger/` 中除原 `ledger/cli/` 外的代码 | `ledger/cli/`、`cli/ledger/` | 账本内部反向依赖参数或输出适配 |
+| 5 | `ui/` | `ship/`、`guard/`、`apply/`、`ledger/cli/`、`cli/ledger/`、`ledger/delivery/`、`ledger/archive/files.ts`、`ledger/archive/files-staging.ts` | 观测服务直接调用交付、守卫、扫描或账本命令实现 |
 
-第 3 条的来源范围允许 `cli/` 接入 UI 管理动作，允许 `workbench/` 安装流程调用自动注册。
+第 3 条的来源范围允许 `cli/` 接入 UI 管理动作，允许 `workbench-ops/` 安装流程调用自动注册。
 第 5 条允许 `src/ui/projections/` 使用账本门面和只读查询。
 这些调用点仍会经过文件级环检查。
 
