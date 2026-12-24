@@ -31,6 +31,7 @@ async function instanceItems(root: string) {
     c.delivery,
     ...(c.review ? [c.review] : []),
     ...(c.prTemplate ? [c.prTemplate] : []),
+    ...(c.commitPolicy ? [c.commitPolicy] : []),
     c.runsCleanup,
     ...c.techStack.values(),
     ...c.actions.values(),

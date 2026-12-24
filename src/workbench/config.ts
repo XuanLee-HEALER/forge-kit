@@ -40,6 +40,7 @@ export interface WorkbenchConfig {
   ledger: LedgerConfig;
   guard: GuardConfig;
   hasPrTemplate?: true;
+  hasCommitPolicy?: true;
 }
 
 export const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
@@ -252,6 +253,8 @@ export function loadWorkbenchConfig(root: string): WorkbenchConfig {
   const ledgerRaw: Partial<LedgerConfig> = raw?.ledger ?? {};
   const guardRaw: Partial<GuardConfig> = raw?.guard ?? {};
   const extensions = raw?.extensions;
+  const hasCommitPolicy =
+    extensions !== null && typeof extensions === "object" && Object.hasOwn(extensions, "commit_policy");
   const hasPrTemplate =
     extensions !== null && typeof extensions === "object" && Object.hasOwn(extensions, "pr_template");
   return {
@@ -269,6 +272,7 @@ export function loadWorkbenchConfig(root: string): WorkbenchConfig {
       })),
     },
     ...(hasPrTemplate && { hasPrTemplate: true }),
+    ...(hasCommitPolicy && { hasCommitPolicy: true }),
   };
 }
 

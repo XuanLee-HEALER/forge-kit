@@ -88,6 +88,7 @@ export function readInstanceConfig(root: string) {
       "tech_stack",
       "optional_skips",
       "pr_template",
+      "commit_policy",
       "runs_cleanup",
     ],
     loc,
