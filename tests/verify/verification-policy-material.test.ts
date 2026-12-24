@@ -249,11 +249,11 @@ test("P04 a parser-limit change blocks readiness reuse and absorption only in re
     f.task(childSession, child, "--parent", parent);
     for (const repo of repos) {
       repo.startChild(repo.head());
-      f.attach("child", repo, repo.head(), repo.childCommit("notes.txt", "Short follow-up"));
+      f.attach("child", repo, repo.base, repo.childCommit("notes.txt", "Short follow-up"));
     }
     f.freeze(childSession, child);
     for (const repo of repos) {
-      f.review("child", repo, repo.head(), repo.childHead());
+      f.review("child", repo, repo.base, repo.childHead());
       f.verify("child", repo);
     }
     f.closeChild();
