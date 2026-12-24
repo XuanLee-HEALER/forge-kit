@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { resolveInstance, type VerificationEnvironment } from "../../src/workbench/instance";
@@ -248,7 +248,12 @@ test("P04 a parser-limit change blocks readiness reuse and absorption only in re
     const oldPinned = verifyEvent(parent, pinned.name);
     f.task(childSession, child, "--parent", parent);
     for (const repo of repos) {
-      repo.startChild(repo.head());
+      repo.startChild(repo.base);
+      // Keep equal file content without introducing the parent's post-P0 commit.
+      writeFileSync(join(repo.childDir, "parent.txt"), readFileSync(join(repo.dir, "parent.txt")));
+      repo.short("add", "--", "parent.txt");
+      repo.short("commit", "-m", "Independent child change matching parent content");
+      expect(repo.ancestor(repo.head(), repo.childHead())).toBe(false);
       f.attach("child", repo, repo.base, repo.childCommit("notes.txt", "Short follow-up"));
     }
     f.freeze(childSession, child);
