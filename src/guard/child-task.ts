@@ -1,3 +1,5 @@
+import { hasActiveChildTasks } from "../ledger/domain-queries/hook-tasks";
+import { readLedgerSchemaVersion } from "../ledger/base/schema-version";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { proveCheckoutDefaultBranch } from "../git/default-branch";
@@ -48,17 +50,10 @@ export function childTaskCalls(
     busyTimeoutMs: Math.max(1, Math.min(500, deadline - Date.now())),
   });
   try {
-    const version = ledger.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+    const version = readLedgerSchemaVersion(ledger.db);
     if (version === undefined || version < 7) return calls;
     if (sessionChildTask(ledger.db, session)) return new Set(commands);
-    if (
-      !ledger.db
-        .query(
-          "SELECT 1 FROM tasks WHERE parent_task_id IS NOT NULL AND status IN ('OPEN','HANDED_OFF') LIMIT 1",
-        )
-        .get()
-    )
-      return calls;
+    if (!hasActiveChildTasks(ledger.db)) return calls;
     const registered = new Set(cfg.repos.map((repo) => canonicalRepoPath(root, repo)));
     const locations = new Map<string, boolean>();
     const isChild = (dir: string | null) => {

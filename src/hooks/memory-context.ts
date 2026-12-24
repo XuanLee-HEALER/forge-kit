@@ -1,3 +1,4 @@
+import { activeMemoryTasks } from "../ledger/domain-queries/hook-tasks";
 import { lstatSync, realpathSync } from "node:fs";
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
@@ -60,15 +61,7 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
   const quiet = handoffs
     ? `Handoffs awaiting release: ${handoffs} (run forge ledger release create --from-handoffs --title "<title>")`
     : "";
-  const tasks = ledger.db
-    .query<TaskRecord & { session_match: number }, [string | null]>(
-      `SELECT t.*, EXISTS (
-         SELECT 1 FROM events e WHERE e.task_id=t.task_id AND e.session_id=?
-       ) AS session_match FROM tasks t
-       WHERE t.status IN ('OPEN', 'HANDED_OFF')
-       ORDER BY t.updated_at DESC, t.task_id`,
-    )
-    .all(focus.sessionId?.trim() || null);
+  const tasks = activeMemoryTasks(ledger.db, focus.sessionId?.trim() || null);
   if (!tasks.length) return Buffer.byteLength(quiet) <= budget ? quiet : "";
 
   const focused = new Set(tasks.filter((task) => task.session_match).map((task) => task.task_id));

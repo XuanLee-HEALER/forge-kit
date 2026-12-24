@@ -1,3 +1,8 @@
+import {
+  latestSweepMergeObservation,
+  SWEEP_MERGE_OBSERVED,
+  sweepManagedTasks,
+} from "../ledger/domain-queries/sweep-ownership";
 import { appendFileSync, closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { isOid, listWorkbenchRepos, runGit } from "../git/git";
@@ -7,7 +12,7 @@ import type { CloseTaskParams } from "../ledger/delivery/archive";
 import { inspectPr, originPrNumber } from "../ledger/delivery/pr";
 import { Ledger } from "../ledger/store";
 import { appendEventInTx, withImmediateTx } from "../ledger/transactions";
-import { ledgerDbPath, type TaskRecord, type TaskRepoRecord } from "../ledger/types";
+import { ledgerDbPath, type TaskRepoRecord } from "../ledger/types";
 import { parseGitRemoteRepo } from "../command-analysis/gh-remote";
 import { canonicalRepoPath, loadWorkbenchConfig } from "../workbench/config";
 import { defaultGitRef, keptGitBranches, queryOpenPrs, readGitRefs, readGitWorktrees } from "./wb-git-probe";
@@ -31,7 +36,6 @@ type GitRef = NonNullable<ReturnType<typeof readGitRefs>>[number];
 type Candidate = { local?: GitRef; remote?: GitRef; merged: Set<string> };
 type MergeReceipt = { head: string; base: string; target: string; url: string };
 type ObservedMerge = Branch & MergeReceipt;
-const SWEEP_MERGE_OBSERVED = "SWEEP_MERGE_OBSERVED";
 
 function branchKey(repo: string, branch: string) {
   return JSON.stringify([repo, branch]);
@@ -41,19 +45,7 @@ function branchKey(repo: string, branch: string) {
 function mergeReceipt(ledger: Ledger, attachment: TaskRepoRecord): MergeReceipt | undefined {
   const { task_id, repo, branch, head_sha, attached_at } = attachment;
   if (!head_sha || !isOid(head_sha)) return;
-  const event = ledger.db
-    .query<{ payload_json: string }, [string, string, string, string, string]>(
-      `SELECT payload_json FROM events
-       WHERE task_id = ? AND canonical_repo(repo) = ? AND branch = ? AND sha = ? AND ts >= ?
-         AND actor = 'tool'
-         AND (event_type = '${SWEEP_MERGE_OBSERVED}' OR (
-           event_type = 'EVIDENCE_CAPTURED'
-           AND json_extract(payload_json, '$.kind') = 'pr'
-           AND json_extract(payload_json, '$.source') = 'tool'
-         ))
-       ORDER BY seq DESC LIMIT 1`,
-    )
-    .get(task_id, repo, branch, head_sha, attached_at);
+  const event = latestSweepMergeObservation(ledger.db, task_id, repo, branch, head_sha, attached_at);
   if (!event) return;
   const { status, summary, meta } = JSON.parse(event.payload_json);
   if (
@@ -94,11 +86,7 @@ function ledgerScope(root: string, taskIds: string[], closingTaskId?: string) {
         throw new Error("Sweep requires a CLOSED task: " + id);
     }
     const selected = new Set(taskIds);
-    const managed = ledger.db
-      .query<Pick<TaskRecord, "task_id" | "status">, []>(
-        "SELECT task_id, status FROM tasks WHERE status IN ('OPEN','HANDED_OFF','CLOSED')",
-      )
-      .all();
+    const managed = sweepManagedTasks(ledger.db);
     for (const task of managed) {
       const closed = task.status === "CLOSED" || task.task_id === closingTaskId;
       if (closed && selected.size && !selected.has(task.task_id)) continue;

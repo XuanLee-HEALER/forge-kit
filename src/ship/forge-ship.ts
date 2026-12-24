@@ -1,3 +1,4 @@
+import { latestShipWitness, hasFrozenScopePreparation } from "../ledger/domain-queries/ship-history";
 import { isBoundReviewWaiver } from "../ledger/review/risk-waivers-read";
 import { advancementWitness, isAdvancementWitness } from "../ledger/advance/history";
 import { isEvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
@@ -40,14 +41,7 @@ function disclosedEvidence(records?: DeliveryEvidence, persist = false) {
 /** Return the historical readiness witnesses captured by this envelope. */
 function witnessedEvidence(ledger: Ledger, task: string, id: string) {
   function recorded(field: "evidence_advancements" | "evidence_sources" | "review_waivers") {
-    const row = ledger.db
-      .query<{ payload_json: string }, [string, string, string]>(
-        `SELECT payload_json FROM events
-         WHERE task_id=? AND event_type IN ('FAST_TRACK_REDEEMED','SHIP_ACTION_CONFIRMED','FAST_TRACK_DEGRADED')
-           AND json_valid(payload_json) AND json_extract(payload_json,'$.envelope_id')=?
-           AND json_type(payload_json,?)='array' ORDER BY seq DESC LIMIT 1`,
-      )
-      .get(task, id, "$." + field);
+    const row = latestShipWitness(ledger.db, task, id, field);
     const records: unknown = row && JSON.parse(row.payload_json)[field];
     return Array.isArray(records) ? (records as unknown[]) : [];
   }
@@ -118,11 +112,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
       return state(ledger, id, error instanceof Error ? error.message : String(error));
     }
     if (!binding) {
-      const prepared = ledger.db
-        .query(
-          "SELECT 1 FROM events WHERE task_id=? AND event_type='FAST_TRACK_PREPARED' AND json_extract(payload_json,'$.envelope_id')=? AND json_extract(payload_json,'$.mode')='frozen-scope-v1'",
-        )
-        .get(initial.task_id, id);
+      const prepared = hasFrozenScopePreparation(ledger.db, initial.task_id, id);
       if (!prepared)
         return {
           ok: false,

@@ -1,3 +1,4 @@
+import { hasShipSubmissionIntent } from "../ledger/domain-queries/ship-history";
 import { sha256Hex } from "../shared/hash";
 import { checkStagePin, observeStage, stageEnvironment } from "../ledger/delivery/stage-observation";
 import { pushFastForward } from "./conditional-merge";
@@ -77,11 +78,7 @@ export function reconcileStage(
   // Persist intent before invoking the writer, so a crash or asynchronous submission cannot replay it.
   withImmediateTx(ledger.db, () => {
     checkAuthorization(ledger, e.envelope_id);
-    const submitted = ledger.db
-      .query(
-        "SELECT 1 FROM events WHERE task_id=? AND event_type='SHIP_STAGE_SUBMISSION_INTENT' AND json_extract(payload_json,'$.envelope_id')=? AND json_extract(payload_json,'$.index')=? LIMIT 1",
-      )
-      .get(e.task_id, e.envelope_id, index);
+    const submitted = hasShipSubmissionIntent(ledger.db, e.task_id, e.envelope_id, index);
     if (submitted) throw new Error(absentAfterIntent);
     trackEvent(ledger, e, "SHIP_STAGE_SUBMISSION_INTENT", { index, action_id: actionId });
   });

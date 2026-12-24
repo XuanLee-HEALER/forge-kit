@@ -1,3 +1,4 @@
+import { tasksByUpdate } from "../../ledger/domain-queries/task-history";
 import { archivedReviewWaivers } from "../../ledger/archive/review-waivers";
 import { readBreakGlassFromDb, breakGlassLockMessage } from "../../ledger/break-glass";
 import { auditTask, autoAudit } from "../../ledger/archive/files";
@@ -63,9 +64,7 @@ function printRelations(task: ReturnType<typeof related>) {
 
 export const queryCommands = {
   list(ledger: Ledger, json: boolean) {
-    const tasks = ledger.db
-      .query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC,task_id")
-      .all();
+    const tasks = tasksByUpdate(ledger.db);
     if (json)
       console.log(
         JSON.stringify(

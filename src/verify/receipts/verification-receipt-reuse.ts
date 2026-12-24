@@ -1,3 +1,4 @@
+import { verificationReuseEvents } from "../../ledger/domain-queries/verification-reuse";
 import {
   listWaivers,
   targetedTestReceipt,
@@ -33,21 +34,14 @@ function findReusableReceipt(
 ) {
   const waivers = listWaivers(ledger, { task: snap.task_id });
   const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
-  const rows = ledger.db
-    .query<{ seq: number; actor: string; payload_json: string }, [string, string, string, string, number]>(
-      `SELECT seq, actor, payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=? AND branch=? AND sha=? AND seq>=?
-     AND event_type='EVIDENCE_CAPTURED'
-     AND (json_extract(payload_json,'$.kind')='verify' OR
-       (json_extract(payload_json,'$.kind') IN ('lint','test','build','hurl') AND json_extract(payload_json,'$.status')='fail'))
-     ORDER BY seq DESC`,
-    )
-    .iterate(
-      snap.task_id,
-      snap.repo,
-      snap.branch,
-      snap.head,
-      Math.max((snap.freeze_seq ?? 0) + 1, snap.floors.lint, snap.floors.test),
-    );
+  const rows = verificationReuseEvents(
+    ledger.db,
+    snap.task_id,
+    snap.repo,
+    snap.branch,
+    snap.head,
+    Math.max((snap.freeze_seq ?? 0) + 1, snap.floors.lint, snap.floors.test),
+  );
   for (const row of rows) {
     const receipt = JSON.parse(row.payload_json) as {
       kind: string;

@@ -1,3 +1,4 @@
+import { associatedAuditTasks, recentAuditTasks } from "../ledger/domain-queries/hook-tasks";
 import { spawnSync } from "node:child_process";
 import { deferAuditRefresh } from "../audit/archive/refresh-process";
 import { logHookError } from "./diagnostics";
@@ -56,47 +57,14 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
   if (!db) return;
   try {
     db.run("PRAGMA busy_timeout = 0;");
-    const rows = db
-      .query<{ task_id: string }, [string, number]>(`
-      SELECT task_id FROM tasks t
-      WHERE status IN ('CLOSED', 'HANDED_OFF')
-        AND (
-          EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.task_id AND e.session_id = ?1)
-          OR EXISTS (
-            SELECT 1 FROM fast_track_envelopes f WHERE f.task_id = t.task_id AND f.approved_session_id = ?1
-          )
-          OR EXISTS (
-            SELECT 1 FROM runbooks b WHERE b.approved_session_id = ?1 AND (
-              b.task_id = t.task_id
-              OR b.runbook_id IN (
-                SELECT r.runbook_id FROM releases r JOIN release_items i USING(release_id)
-                WHERE i.task_id = t.task_id
-              )
-              OR b.runbook_id IN (
-                SELECT f.redeemed_runbook_id FROM fast_track_envelopes f WHERE f.task_id = t.task_id
-              )
-              OR b.runbook_id IN (
-                SELECT x.runbook_id FROM exact_ship_envelopes x JOIN fast_track_envelopes f USING(envelope_id)
-                WHERE f.task_id = t.task_id
-              )
-            )
-          )
-        )
-      ORDER BY COALESCE(t.closed_at, t.updated_at) DESC, task_id LIMIT ?2
-    `)
-      .all(session, candidateLimit);
+    const rows = associatedAuditTasks(db, session, candidateLimit);
     const associated = rows.map(({ task_id }) => task_id);
     // An explicit archive session can be absent from the ledger history. Inspect only
     // a few recent owners, and require the exact sidecar session before reading a summary.
     const explicit =
       rows.length >= candidateLimit
         ? []
-        : db
-            .query<{ task_id: string }, [number]>(`
-            SELECT task_id FROM tasks WHERE status IN ('CLOSED', 'HANDED_OFF')
-            ORDER BY COALESCE(closed_at, updated_at) DESC, task_id LIMIT ?
-          `)
-            .all(recentExplicitLimit)
+        : recentAuditTasks(db, recentExplicitLimit)
             .map(({ task_id }) => task_id)
             .filter((task) => !associated.includes(task));
     // The parent can hand off the same bounded candidates if the outside deadline interrupts us.

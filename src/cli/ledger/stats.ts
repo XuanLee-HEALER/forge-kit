@@ -1,4 +1,9 @@
-import { evidenceSource, reviewFactKind, type TaskRecord, type EventRecord } from "../../ledger/types";
+import {
+  tasksCreatedSince,
+  evidenceCapturedSince,
+  hasEventHash,
+} from "../../ledger/domain-queries/task-history";
+import { evidenceSource, reviewFactKind } from "../../ledger/types";
 import type { Ledger } from "../../ledger/store";
 
 function tally(counts: Record<string, number>, key: string) {
@@ -22,9 +27,7 @@ export function ledgerStats(ledger: Ledger, days?: number) {
       };
       const durations: number[] = [];
       if (tables.has("tasks"))
-        for (const row of ledger.db
-          .query("SELECT * FROM tasks WHERE created_at>=?")
-          .all(since) as TaskRecord[]) {
+        for (const row of tasksCreatedSince(ledger.db, since)) {
           tally(tasks.by_status, row.status);
           tally(tasks.by_endpoint, row.endpoint);
           if (row.status === "CLOSED" && row.closed_at)
@@ -40,9 +43,7 @@ export function ledgerStats(ledger: Ledger, days?: number) {
       const verifications: Record<string, Record<string, Counts>> = Object.create(null);
       const reviews: Record<string, Counts & { fallback: number }> = Object.create(null);
       if (tables.has("events"))
-        for (const row of ledger.db
-          .query("SELECT actor,payload_json FROM events WHERE ts>=? AND event_type='EVIDENCE_CAPTURED'")
-          .all(since) as EventRecord[]) {
+        for (const row of evidenceCapturedSince(ledger.db, since)) {
           const p = JSON.parse(row.payload_json);
           if (reviewFactKind(p) === "review_selection" || !["pass", "fail", "fallback"].includes(p.status))
             continue;
@@ -106,9 +107,7 @@ export function verifyTipCli(
     .transaction(() => {
       if (!ledger.verify(id).ok) return "mismatch";
       if (ledger.getTask(id)?.tip_hash === hash) return "head";
-      return ledger.db.query("SELECT 1 FROM events WHERE task_id=? AND entry_hash=?").get(id, hash)
-        ? "prefix"
-        : "mismatch";
+      return hasEventHash(ledger.db, id, hash) ? "prefix" : "mismatch";
     })
     .deferred();
   console.log(JSON.stringify({ task_id: id, match }));
