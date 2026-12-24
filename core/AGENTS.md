@@ -55,7 +55,7 @@ Thin Orchestrator：约 40 行以上的日志、diff、检索与排查须委派�
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
-ready 摘要现场。scanner 只读检索并整理日志，analyst 分析因果和影响。独立 implementer 分做实现与测试。executor 负责常规多步事务、机械修复循环、完整验证（全套测试、构建、隔离检出），一次提交正式回执和关键结果。主控负责单条轻量命令、主会话审批及绑定执行，勿轮询日志。
+ready 摘要现场。scanner 只读检索并整理日志，analyst 分析因果和影响。独立 implementer 分做实现与测试。executor 负责常规多步事务、机械修复循环、完整验证（全套测试、构建、隔离检出），一次返回正式回执和关键结果。主控负责单条轻量命令、主会话审批及绑定执行，勿轮询日志。
 
 长任务用 `wait_agent` 按量级设单次上限（如 600–1200 秒），原生消息提前唤醒，禁短轮询。候选作废即停旧轮，禁用旧证据。遵循 Silent-Until-Terminal/Blocked，仅在完成、阻塞需裁决或异常止损时向 /root 结构化报告结果、证据位置及所需决策，禁例行心跳。
 
