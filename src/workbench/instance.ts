@@ -6,7 +6,7 @@ import { localPath } from "../shared/local-files";
 import { VerificationLog, verificationLogDirectory } from "../verify/execution/verification-log";
 import { bindVerificationAction } from "../verify/execution/verification-action-execution";
 import type { VerificationLaunch } from "../verify/execution/verification-launch";
-import { instanceStageCommand } from "./instance-stage-command";
+import { instanceStageCommand, type VerificationStageInputs } from "./instance-stage-command";
 import { deliverySettings, decodeModelsConfig, loadShipPolicy, loadWorkbenchConfig } from "./config";
 import {
   decodeAction,
@@ -251,6 +251,7 @@ export function runInstanceStage(
     env: NodeJS.ProcessEnv;
     environment: VerificationEnvironment;
     config: ReturnType<typeof resolveInstance>;
+    stageInputs?: VerificationStageInputs;
     launch: (command: ReturnType<typeof instanceStageCommand>) => VerificationLaunch;
     onResult?: (result: ReturnType<VerificationLog["run"]>) => void;
   },

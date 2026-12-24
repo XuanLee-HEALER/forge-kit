@@ -40,7 +40,7 @@ export function prepareVerificationCheckout(
   let baseEnv: NodeJS.ProcessEnv = { ...checkoutEnvironment(), ...commonEnv };
   run.phase = "fixture preparation";
   if (run.fixtureEnv?.length) {
-    run.temporary = createTemporaryDirectory(snap.dir);
+    run.temporary ??= createTemporaryDirectory(snap.dir);
     run.fixtures = copyVerificationFixtures(run.temporary, run.fixtureEnv);
   }
   schedule?.checkpoint();

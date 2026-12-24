@@ -4,6 +4,9 @@ import { isOid } from "../../git/git";
 import {
   completedVerificationStages,
   currentVerificationMeta,
+  fullVerificationStatus,
+  hasVerificationSelection,
+  recordedVerificationSelection,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 import {
@@ -141,6 +144,7 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
   const meta = fact?.payload.meta;
   const stages = stageResults(meta);
   const kind = fact?.payload.kind ?? "verify";
+  const selection = kind === "verify" && meta ? recordedVerificationSelection(meta) : undefined;
   let depth: VerificationDepth | null = null;
   let gap: string | null = null;
   let note: string | null = null;
@@ -159,7 +163,7 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
       const current = currentVerificationMeta(meta, spec.task_id, spec.freeze_seq);
       if (!current || spec.state !== "FROZEN" || event.seq <= (spec.freeze_seq ?? 0))
         gap ??= "different_freeze";
-      if (meta?.mode === "all" && (stages.length || meta.startup_failure)) depth = "full";
+      if (meta?.mode === "all" && (stages.length || meta.startup_failure || selection)) depth = "full";
       const recordedStages = Array.isArray(current?.stages)
         ? current.stages.flatMap((stage) =>
             typeof stage?.stage === "string" && stage.stage ? [stage.stage] : [],
@@ -170,7 +174,16 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
         (!current?.policy_sha256 ||
           !/^[a-f0-9]{64}$/.test(current.policy_sha256) ||
           current.startup_failure ||
-          !completedVerificationStages(current.stages, recordedStages))
+          (hasVerificationSelection(current)
+            ? fullVerificationStatus(
+                "pass",
+                current,
+                selection?.ids ?? [],
+                current.policy_sha256,
+                undefined,
+                { selection },
+              ) !== "pass"
+            : !completedVerificationStages(current.stages, recordedStages)))
       )
         gap ??= "incomplete_stages";
       note = "policy_requires_readiness";
@@ -191,7 +204,17 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
     }
     if (payload.status !== "pass" && payload.status !== "fail") gap ??= "unconfirmed_execution";
   }
-  return { ...receipt(fact, kind, gap, note), depth, stages };
+  return {
+    ...receipt(fact, kind, gap, note),
+    depth,
+    stages,
+    ...(selection && {
+      skipped_stages: selection.skipped_stages.map(({ id, reason }) => ({
+        id: memoryText(id, 96) ?? "",
+        reason,
+      })),
+    }),
+  };
 }
 
 /** Check the version binding and recorded target confirmations without looking up live delivery state. */

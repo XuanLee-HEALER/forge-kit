@@ -5,6 +5,7 @@ import type { CheckoutGitlink } from "../isolation/verification-gitlinks";
 /** Bind a receipt to execution tools, offline mode, fixtures and the original worktree when used. */
 export function verificationReuseKey(
   policy: string,
+  changes: { repo: string; base: string; head: string; sha256: string },
   offline: boolean,
   fixtures: Record<string, string>,
   worktree?: { checkout: string; gitlinks: CheckoutGitlink[] },
@@ -18,7 +19,8 @@ export function verificationReuseKey(
   });
   return sha256Hex(
     JSON.stringify([
-      2,
+      3,
+      changes,
       witnesses,
       Bun.version,
       process.platform,

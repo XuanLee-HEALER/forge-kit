@@ -156,6 +156,7 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
             fact.summary ? [fact.kind + " " + fact.summary] : [],
           ),
           ...repo.verification.stages.map((stage) => `${stage.stage} ${stage.status}`),
+          ...(repo.verification.skipped_stages ?? []).map(({ id, reason }) => `${id} skipped (${reason})`),
           ...Object.entries(repo.inherited).flatMap(([kind, proof]) =>
             proof ? [`inherited ${kind} @${proof.sha?.slice(0, 8) ?? "?"} ${proof.reason}`] : [],
           ),

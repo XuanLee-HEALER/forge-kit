@@ -6,6 +6,8 @@ import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
 import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
+import type { VerificationStageInputs } from "../../workbench/instance-stage-command";
+import type { VerificationSelection } from "./verification-selection";
 import { verificationPolicy } from "../../workbench/workflow-config";
 import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
 import { VerificationLog, verificationLogDirectory } from "./verification-log";
@@ -34,6 +36,8 @@ export class VerificationRun {
   fixtures?: ReturnType<typeof copyVerificationFixtures>;
   policyDigest?: string;
   reuseKey?: string;
+  selection?: VerificationSelection;
+  stageInputs?: VerificationStageInputs;
   execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
   temporary?: string;
@@ -126,6 +130,7 @@ export class VerificationRun {
           mode: "all",
           ...(reuseKey && { reuse_key: reuseKey }),
           ...this.fixtureMetadata(),
+          ...this.selection,
           ...(environment && { environment }),
           ...(policyDigest && { policy_sha256: policyDigest }),
           stages: results,
@@ -230,7 +235,7 @@ export class VerificationRun {
         ok =
           fullVerificationStatus(
             "pass",
-            { stages: results, policy_sha256: policyDigest, environment },
+            { ...this.selection, stages: results, policy_sha256: policyDigest, environment },
             stages,
             policyDigest,
             (result) => {
@@ -245,6 +250,7 @@ export class VerificationRun {
               result.targeted_seq = targeted;
               return true;
             },
+            { conditional: true, selection: this.selection },
           ) === "pass";
         if (ok) this.execution?.recheck();
         this.canRecordAborted = false;

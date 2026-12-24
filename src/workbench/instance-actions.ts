@@ -9,7 +9,7 @@ import {
 } from "../shared/failure-parser-command";
 import { localPath, relativePath } from "../shared/local-files";
 import { known, readInstanceConfig, record, str, strings, type Effective } from "./instance-config";
-import { isProjectVerification, projectDirectory } from "./instance-verification";
+import { isProjectVerification, projectDirectory, repositoryGlob } from "./instance-verification";
 import { isPathWithin } from "../shared/fs-safe";
 
 export interface Action {
@@ -23,6 +23,7 @@ export interface Stage {
   options: string[];
   observe?: string;
   failure_parser?: string;
+  when_globs?: string[];
 }
 export const deliveryPurposes = new Set([
   "deliver",
@@ -234,11 +235,15 @@ export function resolveRuntimeInstance(root: string, diagnose = false) {
 /** Link a stage to admitted actions and validate parser and observer purposes in field order. */
 export function decodeStage(v: unknown, path: string, actions: Map<string, Effective<Action>>): Stage {
   const s = record(v, path);
-  known(s, ["action", "options", "observe", "failure_parser"], path);
+  known(s, ["action", "options", "observe", "failure_parser", "when_globs"], path);
   const action = str(s.action, path + ".action");
   const write = actions.get(action)?.value;
   if (!write) throw new Error(`${path}.action references unknown action ${action}; define it under actions`);
   const { purpose } = write;
+  const hasCondition = Object.hasOwn(s, "when_globs");
+  const conditionField = path + ".when_globs";
+  if (hasCondition && purpose !== "verify")
+    throw new Error(conditionField + " is only valid for a verification stage");
   if (purpose === "parse") throw new Error(path + ".action must not run a parse action directly");
   if (purpose === "prepare")
     throw new Error(`${path}.action cannot bind action ${action} with purpose prepare`);
@@ -259,6 +264,11 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
           " must name a registered action with purpose parse; see forge instance contract failure_parser",
       );
     stage.failure_parser = parser;
+  }
+  if (hasCondition) {
+    if (!Array.isArray(s.when_globs) || !s.when_globs.length)
+      throw new Error(conditionField + " must be a nonempty array of repository-relative globs");
+    stage.when_globs = s.when_globs.map((glob, index) => repositoryGlob(glob, `${conditionField}[${index}]`));
   }
   if (s.observe === undefined) return stage;
   const observe = str(s.observe, path + ".observe");

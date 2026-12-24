@@ -5,9 +5,9 @@ export function matchesGlob(
   filePath: string,
   glob: string,
   rootRelative = false,
-  options?: { matchNewlines?: boolean },
+  options?: { matchNewlines?: boolean; posixPath?: boolean },
 ): boolean {
-  const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const normalized = options?.posixPath ? filePath : filePath.replace(/\\/g, "/").replace(/^\/+/, "");
   const base = normalized.split("/").pop() ?? normalized;
   const normGlob = glob.replace(/\\/g, "/").replace(/^\.\//, "");
   const target = rootRelative || normGlob.includes("/") ? normalized : base;
@@ -38,7 +38,8 @@ export function matchesGlob(
     re += /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
     i += 1;
   }
-  re += "$";
+  // A POSIX pathname may end in a line terminator. Only its literal end can finish a match.
+  re += options?.posixPath ? "(?![\\s\\S])" : "$";
   return new RegExp(re, options?.matchNewlines ? "s" : "").test(target);
 }
 

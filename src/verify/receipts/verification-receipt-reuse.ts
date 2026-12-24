@@ -18,6 +18,7 @@ import {
 } from "./verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
+import type { VerificationSelection } from "../execution/verification-selection";
 import type { VerificationRun } from "../execution/verification-run";
 
 /** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */
@@ -28,6 +29,7 @@ function findReusableReceipt(
   stages: string[],
   expectedPolicy: (environment?: string) => string | undefined,
   reuseKey: string,
+  selection: VerificationSelection,
 ) {
   const waivers = listWaivers(ledger, { task: snap.task_id });
   const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
@@ -83,6 +85,7 @@ function findReusableReceipt(
             undefined
         );
       },
+      { conditional: true, selection },
     );
     if (status === "fail") return undefined;
     // A waived failure can change under the same HEAD and policy. Run the
@@ -103,7 +106,8 @@ export function reuseVerification(
   checkout: VerificationCheckout,
   offline: boolean,
 ) {
-  const { root, snap, schedule, fixtures } = run;
+  const { root, snap, schedule, fixtures, selection } = run;
+  if (!selection) return;
   const ledger = run.ledger;
   const { dir, worktreeGitlinks, checkGit } = checkout;
   run.phase = "receipt reuse";
@@ -118,6 +122,7 @@ export function reuseVerification(
   const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
   const candidateKey = verificationReuseKey(
     policyDigest,
+    { repo: snap.repo, base: selection.base_sha, head: snap.head, sha256: selection.changed_files_sha256 },
     offline,
     fixtures?.digests ?? {},
     worktree,
@@ -134,6 +139,7 @@ export function reuseVerification(
         stages,
         expectedPolicy,
         candidateKey,
+        selection,
       );
       if (!candidate) return;
       fixtures?.verify();

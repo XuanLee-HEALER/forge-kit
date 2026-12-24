@@ -19,6 +19,7 @@ import { enterVerificationScope } from "./isolation/verification-scope";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { executeVerificationStages } from "./execution/verification-stages";
+import { verificationSelection, writeVerificationManifest } from "./execution/verification-selection";
 
 export interface VerifyOptions {
   task?: string;
@@ -90,8 +91,17 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       );
       run.schedule.acquire(Boolean(values.replace), config.verification.value.max_concurrent);
       recheckExecution(ledger, snap);
+      run.phase = "verification changed paths";
+      const { bytes, receipt } = verificationSelection(snap.dir, snap.base, snap.head, config, stages);
+      run.schedule.checkpoint();
+      run.selection = receipt;
+      run.phase = "verification changed-file manifest";
+      run.stageInputs = {
+        baseSha: receipt.base_sha,
+        changedFilesFile: writeVerificationManifest(run, bytes),
+      };
     }
-
+    const selectedStages = run.selection?.selected_stages ?? [];
     const offline = Boolean(values.offline);
     const checkout = prepareVerificationCheckout(
       run,
@@ -99,7 +109,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       actualEnvironment,
       timeoutMs,
       kind ? undefined : config,
-      stages,
+      selectedStages,
     );
     Object.assign(checkout.baseEnv, run.fixtures?.env);
     const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
@@ -110,7 +120,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         checkout,
         actualEnvironment,
         prepare,
-        kind ? [] : stages,
+        selectedStages,
         offline,
       );
     if (run.policyDigest && config && selection && run.execution?.keys) {
@@ -141,7 +151,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         selection.prepare_timeout_ms,
         offline,
       );
-    executeVerificationStages(run, config, stages, checkout, actualEnvironment, timeoutMs);
+    executeVerificationStages(run, config, selectedStages, checkout, actualEnvironment, timeoutMs);
     checkVerificationCheckout(run, checkout, checkoutGitlinks, actualEnvironment);
     const ok = run.publish(stages);
     return { ok, task_id: snap.task_id, head: snap.head, results: run.results };

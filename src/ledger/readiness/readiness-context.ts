@@ -1,5 +1,12 @@
-import { existsSync } from "../../shared/read-observer";
+import { resolve } from "node:path";
+import { getCanonicalGitCommonDir, getGitTopLevel } from "../../git/git-cmd";
+import { existsSync, realpathSync } from "../../shared/read-observer";
 import { resolveVerificationForRepo, type VerificationEnvironment } from "../../workbench/instance";
+import {
+  hasConditionalVerificationStages,
+  verificationSelection,
+  type VerificationSelection,
+} from "../../verify/execution/verification-selection";
 import { installedInstance, verificationPolicy } from "../../workbench/workflow-config";
 import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers-read";
 import type { TaskQueryReader } from "../read-queries";
@@ -81,6 +88,36 @@ export function readinessContext(
     }
     return policies.get(environment);
   }
+  const conditional = !!(
+    instance &&
+    verification &&
+    hasConditionalVerificationStages(instance, verification.stages)
+  );
+  let resolvedSelection: VerificationSelection | null | undefined;
+  /** Recompute the manifest once from the unique attachment's own local object database. */
+  function expectedVerificationSelection() {
+    if (resolvedSelection !== undefined) return resolvedSelection ?? undefined;
+    resolvedSelection = null;
+    if (!instance || !verification?.stages.length || attachments.length !== 1) return;
+    try {
+      const primary = realpathSync(resolve(ledger.workbenchRoot, params.repo));
+      if (getGitTopLevel(primary) !== primary) return;
+      const common = getCanonicalGitCommonDir(primary);
+      if (!common) return;
+      const dir =
+        policyCheckout && getCanonicalGitCommonDir(policyCheckout) === common ? policyCheckout : primary;
+      resolvedSelection = verificationSelection(
+        dir,
+        attachments[0].base_sha,
+        params.head_sha,
+        instance,
+        verification.stages,
+      ).receipt;
+      return resolvedSelection;
+    } catch {
+      // Current Git inputs cannot attest a receipt's selection.
+    }
+  }
   const specState = getSpecState(ledger, params.task_id, {
     delivery: params,
     closing,
@@ -124,6 +161,8 @@ export function readinessContext(
     waiverBinding,
     requiredKinds,
     expectedPolicy,
+    conditional,
+    expectedVerificationSelection,
     getWaivers,
     get targeted() {
       return targeted;

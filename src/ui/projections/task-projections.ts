@@ -1,3 +1,4 @@
+import { recordedVerificationSelection } from "../../verify/receipts/verification-receipt";
 import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
@@ -243,6 +244,10 @@ function evidenceHistory(ledger: ReadLedger, task: TaskRecord) {
           verification.push({ ...entry, stage: result.stage, status: stageStatus });
         }
       } else verification.push(entry);
+      if (kind === "verify") {
+        for (const { id, reason } of recordedVerificationSelection(meta)?.skipped_stages ?? [])
+          verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
+      }
     }
     if (["pr", "fat", "prod", "push"].includes(kind) || kind === task.endpoint) {
       delivery.push({

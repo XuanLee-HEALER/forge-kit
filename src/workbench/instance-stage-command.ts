@@ -4,6 +4,11 @@ import type { Action, Stage } from "./instance-actions";
 import type { Effective } from "./instance-config";
 import { verificationStageCwd, type VerificationEnvironment } from "./instance-verification";
 
+export interface VerificationStageInputs {
+  baseSha: string;
+  changedFilesFile: string;
+}
+
 interface StageContext {
   checkout: string;
   head: string;
@@ -11,6 +16,7 @@ interface StageContext {
   repo: string;
   env: NodeJS.ProcessEnv;
   environment: VerificationEnvironment;
+  stageInputs?: VerificationStageInputs;
 }
 
 /** Construct the exact stage invocation for both the verification preflight and stage runner. */
@@ -49,6 +55,10 @@ export function instanceStageCommand(
         FORGE_VERIFY_HEAD: verification.head,
         FORGE_VERIFY_CHECKOUT: verification.checkout,
         FORGE_VERIFY_SHA: verification.head,
+        ...(verification.stageInputs && {
+          FORGE_VERIFY_BASE_SHA: verification.stageInputs.baseSha,
+          FORGE_VERIFY_CHANGED_FILES_FILE: verification.stageInputs.changedFilesFile,
+        }),
       }),
     },
   };

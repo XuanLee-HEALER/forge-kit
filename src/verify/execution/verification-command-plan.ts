@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { resolveInstance } from "../../workbench/instance";
-import { instanceStageCommand } from "../../workbench/instance-stage-command";
+import { instanceStageCommand, type VerificationStageInputs } from "../../workbench/instance-stage-command";
 import { verificationStageCwd, type VerificationEnvironment } from "../../workbench/instance-verification";
 import { bindFailureParser } from "../failure-parser/failure-parser-execution";
 import { failureParserPolicy } from "../failure-parser/failure-parser-policy";
@@ -13,6 +13,7 @@ type Run = {
   root: string;
   snap: { task_id: string; repo: string; head: string; dir: string };
   phase: string;
+  stageInputs?: VerificationStageInputs;
   schedule?: { checkpoint(): void };
 };
 
@@ -91,6 +92,7 @@ export function verificationCommandPlan(
       ...scope,
       task: snap.task_id,
       env: checkout.baseEnv,
+      stageInputs: run.stageInputs,
     });
     const binding = bindVerificationAction(scope, config.actions.get(stage.action)!.value, command, roots);
     stageBindings.set(id, binding);

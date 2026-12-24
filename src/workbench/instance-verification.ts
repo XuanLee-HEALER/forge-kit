@@ -46,20 +46,22 @@ function requiredEvidence(value: unknown, path: string): string[] {
 /** Decode slash-separated repository globs using the supported wildcard grammar. */
 function nonAdvanceableGlobs(value: unknown, path: string): string[] {
   if (!Array.isArray(value)) throw new Error(path + " must be an array of repository-relative globs");
-  return value.map((glob: unknown, index) => {
-    const entry = `${path}[${index}]`;
-    if (typeof glob !== "string" || !glob || /[\s\u0000-\u001f\u007f]/.test(glob))
-      throw new Error(entry + " must be a nonempty glob without whitespace or control characters");
-    const segments = glob.replace(/^\.\//, "").split("/");
-    if (
-      /^[a-z]:/i.test(segments[0]) ||
-      segments.some((segment) => !segment || segment === "." || segment === "..")
-    )
-      throw new Error(entry + " must remain within the repository");
-    if (/[\\{}\[\]]|\*{3,}|[!@+?*]\(/.test(glob) || glob.startsWith("!"))
-      throw new Error(entry + " has invalid glob syntax (supported wildcards: *, **, ?)");
-    return glob;
-  });
+  return value.map((glob: unknown, index) => repositoryGlob(glob, `${path}[${index}]`));
+}
+
+/** Validate a repository-relative glob and retain its declared spelling. */
+export function repositoryGlob(glob: unknown, entry: string): string {
+  if (typeof glob !== "string" || !glob || /[\s\u0000-\u001f\u007f]/.test(glob))
+    throw new Error(entry + " must be a nonempty glob without whitespace or control characters");
+  const segments = glob.replace(/^\.\//, "").split("/");
+  if (
+    /^[a-z]:/i.test(segments[0]) ||
+    segments.some((segment) => !segment || segment === "." || segment === "..")
+  )
+    throw new Error(entry + " must remain within the repository");
+  if (/[\\{}\[\]]|\*{3,}|[!@+?*]\(/.test(glob) || glob.startsWith("!"))
+    throw new Error(entry + " has invalid glob syntax (supported wildcards: *, **, ?)");
+  return glob;
 }
 
 export type VerificationEnvironment = "worktree" | "isolated";

@@ -1,8 +1,15 @@
 import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workbench/workflow-config";
 import {
+  hasConditionalVerificationStages,
+  verificationSelection,
+  type VerificationSelection,
+} from "../../verify/execution/verification-selection";
+import {
   completedVerificationStages,
   currentVerificationMeta,
+  hasVerificationSelection,
+  verificationReceiptStages,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 import { manualEvidenceStatus, requiredEvidenceStatus } from "../readiness/readiness-evidence";
@@ -63,11 +70,34 @@ export type ReceiptRuleContext = Pick<
 };
 
 /** Bind evidence rules to the supplied live or historical freeze and mount. */
-export function receiptRules(ctx: ReceiptRuleContext, dir: string, attachmentFloor: number) {
+export function receiptRules(
+  ctx: ReceiptRuleContext,
+  dir: string,
+  attachmentFloor: number,
+  base: string | null,
+) {
   const { instance, verification, specState, floors, params, requiredKinds, ledger } = ctx;
   const freeze = specState.freeze_seq ?? 0;
   const non_advanceable_globs = verification?.non_advanceable_globs ?? [];
   const policies = new Map<string, string>();
+  const choices = new Map<string, VerificationSelection | undefined>();
+  const conditional = !!(
+    instance &&
+    verification &&
+    hasConditionalVerificationStages(instance, verification.stages)
+  );
+
+  /** Admit a source only when its selection is bound to the original base and head. */
+  function selectionAt(head: string) {
+    if (!choices.has(head)) {
+      try {
+        choices.set(head, verificationSelection(dir, base, head, instance!, verification!.stages).receipt);
+      } catch {
+        choices.set(head, undefined);
+      }
+    }
+    return choices.get(head);
+  }
 
   function assertKind(kind: string) {
     if (
@@ -166,7 +196,13 @@ export function receiptRules(ctx: ReceiptRuleContext, dir: string, attachmentFlo
       throw new Error(
         `verification policy or ordered stages changed from ${event.sha} to ${head}; rerun forge verify`,
       );
+    const executedStages = verificationReceiptStages(meta, verification.stages, {
+      conditional,
+      selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
+    });
     if (
+      meta.failed_phase ||
+      executedStages?.length !== verification.stages.length ||
       !completedVerificationStages(meta.stages, verification.stages) ||
       (meta.stages as Record<string, unknown>[]).some((stage) =>
         ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(stage, key)),

@@ -3,12 +3,19 @@ import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import { sha256BoundedFile } from "../../shared/hash";
+import {
+  hasConditionalVerificationStages,
+  verificationSelection,
+  type VerificationSelection,
+} from "../../verify/execution/verification-selection";
 import { parserInputBytes } from "../../verify/failure-parser/failure-parser";
 import { redactSecrets } from "../../shared/redact";
 import { validFailureFingerprint } from "../../verify/failure-parser/verification-fingerprint";
 import { recordedFailureFingerprint } from "../../verify/receipts/verification-log-evidence";
 import {
   currentVerificationMeta,
+  hasVerificationSelection,
+  verificationReceiptStages,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 import { lockedFailureParser, verificationPolicy } from "../../workbench/workflow-config";
@@ -97,6 +104,8 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       throw new Error("Stage is not configured for " + snap.repo + ": " + stageId);
     const parser = config.stages.get(stageId)!.value.failure_parser;
     const policies = new Map<string, string>();
+    const conditional = hasConditionalVerificationStages(config, selection.stages);
+    let expectedSelection: VerificationSelection | undefined;
     for (const row of waiverEvidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
       const payload = JSON.parse(row.payload_json) as { status: string; meta?: FullVerificationMeta };
       const meta = currentVerificationMeta(payload.meta, snap.task_id, snap.freeze_seq);
@@ -114,6 +123,19 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         );
       const policy = policies.get(environment)!;
       if (meta.policy_sha256 !== policy || !Array.isArray(meta.stages)) continue;
+      const executedStages = verificationReceiptStages(meta, selection.stages, {
+        conditional,
+        selection: hasVerificationSelection(meta)
+          ? (expectedSelection ??= verificationSelection(
+              snap.dir,
+              snap.base,
+              snap.head,
+              config,
+              selection.stages,
+            ).receipt)
+          : undefined,
+      });
+      if (!executedStages?.includes(stageId)) continue;
       const stage = meta.stages.find((stage) => stage?.stage === stageId);
       if (
         payload.status !== "fail" ||

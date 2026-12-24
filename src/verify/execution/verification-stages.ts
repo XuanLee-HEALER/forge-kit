@@ -53,6 +53,7 @@ export function executeVerificationStages(
         config,
         environment,
         env: baseEnv,
+        stageInputs: run.stageInputs,
         log: run.log(run.phase),
         launch: execution!.stages.get(id)!.launch,
         onResult: (result) => {

@@ -5,6 +5,8 @@ import { isOid } from "../../git/git";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
+  hasVerificationSelection,
+  verificationReceiptStages,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 import { boundAbsorptions } from "../absorb/absorb-evidence-bindings";
@@ -107,13 +109,21 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
   ) {
     const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
     if (meta) {
+      const policy = expectedPolicy(meta.environment);
+      const expectation = {
+        conditional: ctx.conditional,
+        selection:
+          policy !== undefined && policy === meta.policy_sha256 && hasVerificationSelection(meta)
+            ? ctx.expectedVerificationSelection()
+            : undefined,
+      };
       const references: WaiverReceipt[] = [];
       let needsTargetedTest = false;
       const status = fullVerificationStatus(
         p.status,
         meta,
         verification?.stages ?? [],
-        expectedPolicy(meta.environment),
+        policy,
         (result) => {
           if (!waiverBinding || ev.branch !== waiverBinding.branch) return false;
           const waivers = ctx.getWaivers(true);
@@ -142,10 +152,12 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
           });
           return true;
         },
+        expectation,
       );
       if (status === "fail") {
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
+        const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
         evidence.hasWaivableVerificationFailure =
           p.status === "fail" &&
           !meta.startup_failure &&
@@ -153,7 +165,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
           Array.isArray(meta.stages) &&
           meta.stages.some(
             (stage) =>
-              verification?.stages.includes(stage?.stage) &&
+              eligibleStages?.includes(stage?.stage) &&
               stage.termination === "" &&
               Number.isInteger(stage?.exit_code) &&
               stage.exit_code !== 0,
@@ -163,7 +175,9 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         const executed = new Set(
           Array.isArray(meta.stages) ? meta.stages.map((result) => result?.stage) : [],
         );
-        evidence.unexecutedStages = verification?.stages.filter((stage) => !executed.has(stage));
+        evidence.unexecutedStages = (eligibleStages ?? verification?.stages)?.filter(
+          (stage) => !executed.has(stage),
+        );
       }
       if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
         evidence.checks.set("verify", "pass");

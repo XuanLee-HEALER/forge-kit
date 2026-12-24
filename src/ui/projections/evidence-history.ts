@@ -5,9 +5,11 @@ import { readReviewReceipt } from "../../ledger/review/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
 import { evidenceSource, reviewFactKind, type EventRecord } from "../../ledger/types";
 import {
-  completedVerificationStages,
   currentVerificationMeta,
   fullVerificationStatus,
+  hasVerificationSelection,
+  recordedVerificationSelection,
+  type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 
@@ -162,14 +164,8 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
       stages.push(result.stage);
     }
   }
-  if (
-    data.status === "pass" &&
-    !completedVerificationStages(meta.stages, stages) &&
-    (!Array.isArray(meta.stages) || !meta.stages.some((result) => result?.waiver_id))
-  )
-    return;
-
-  const status = fullVerificationStatus(data.status, meta, stages, policy, (result) => {
+  const selection = hasVerificationSelection(meta) ? recordedVerificationSelection(meta) : undefined;
+  const acceptsWaiver = (result: VerificationStageResult) => {
     const reference = result.waiver_id && state.waivers.get(result.waiver_id);
     const binding = {
       task_id: event.task_id,
@@ -183,6 +179,9 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
     return (
       !!targeted?.passed && (!("failure_fingerprint" in reference) || targeted.seq === result.targeted_seq)
     );
+  };
+  const status = fullVerificationStatus(data.status, meta, selection?.ids ?? stages, policy, acceptsWaiver, {
+    selection,
   });
   if (data.status === "fail" && status) return "fail";
   if (status === "pass") return "pass";

@@ -1,7 +1,16 @@
 import { withObjectReader } from "../../git/range-objects";
 import {
+  hasConditionalVerificationStages,
+  verificationSelection,
+  type VerificationSelection,
+} from "../../verify/execution/verification-selection";
+import {
   currentVerificationMeta,
   fullVerificationStatus,
+  hasVerificationSelection,
+  verificationReceiptStages,
+  type VerificationExpectation,
+  type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verify/receipts/verification-receipt";
 import {
@@ -119,9 +128,11 @@ function passingWaivers(
   stages: string[],
   policy: string,
   getWaivers: () => ReturnType<typeof listWaivers>,
+  expectation: VerificationExpectation,
 ) {
   if (
     meta.startup_failure ||
+    verificationReceiptStages(meta, stages, expectation)?.length !== stages.length ||
     !Array.isArray(meta.stages) ||
     meta.stages.some(
       (stage) =>
@@ -138,7 +149,7 @@ function passingWaivers(
   };
   const references: VerificationWaiverReference[] = [];
   let targeted: number | undefined;
-  const status = fullVerificationStatus("pass", meta, stages, policy, (result) => {
+  function acceptsWaiver(result: VerificationStageResult) {
     const waiver = waiverReferenceValid(getWaivers(), binding, result, ev.seq, meta);
     const approvalSeq = waiver?.approval_seq;
     if (!waiver || !approvalSeq || !matchesWaiverBinding(waiver, binding)) return false;
@@ -169,8 +180,9 @@ function passingWaivers(
       targeted_seq: targeted,
     });
     return true;
-  });
-  if (status === "pass") return references;
+  }
+  if (fullVerificationStatus("pass", meta, stages, policy, acceptsWaiver, expectation) === "pass")
+    return references;
 }
 
 /** Select a current receipt, or recheck a legacy isolated source while honoring newer failures. */
@@ -196,6 +208,26 @@ export function planAbsorbedVerification(
   if (!configured) return missing("current isolated verification policy is unavailable");
   if (!configured.stages.length)
     return missing(`current ${isolated}verification policy has no configured stages`);
+
+  const conditional = hasConditionalVerificationStages(instance!, configured.stages);
+  let choice: VerificationSelection | null | undefined;
+  /** The closed child attachment supplies the base for its own source receipt. */
+  function childSelection() {
+    if (choice === undefined) {
+      try {
+        choice = verificationSelection(
+          dir,
+          child.base_sha,
+          child.head_sha!,
+          instance!,
+          configured!.stages,
+        ).receipt;
+      } catch {
+        choice = null;
+      }
+    }
+    return choice ?? undefined;
+  }
 
   const policies = new Map<VerificationEnvironment, string | undefined>();
   const events = ledger.db
@@ -272,6 +304,7 @@ export function planAbsorbedVerification(
       configured.stages,
       policy,
       getWaivers,
+      { conditional, selection: hasVerificationSelection(meta) ? childSelection() : undefined },
     );
     if (!references) {
       diagnostic ??= `child ${isolated}forge verify witness lacks successful execution of all stages`;

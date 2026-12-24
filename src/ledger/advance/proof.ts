@@ -81,7 +81,7 @@ export function advancementProof(
     integrity.set(event.seq, result);
     return result;
   }
-  const rules = receiptRules(ctx, dir, attachmentSeq);
+  const rules = receiptRules(ctx, dir, attachmentSeq, attachment.base_sha);
   const reviewReceipts = nativeReviewReceipts(
     history.filter((event) => event.seq > attachmentSeq),
     specState,
