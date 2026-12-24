@@ -150,7 +150,7 @@ Add ## Changes and its description from the accepted example, then retry.`,
     guidance: "Use an English subject such as feat: Add search."`,
     io_protocol: `The PreToolUse Guard checks git commit for all agents, including subagents. The command directory, Git -C and --git-dir select the registered repository. Linked worktrees share its scope. An unresolved or out-of-scope target is skipped.
 Help, read-only requests such as --dry-run, --short and --porcelain, and --no-edit when reusing an existing message are exempt. --status alone still requires a subject. Subjects starting with Merge , Revert , fixup! or squash! are exempt. -n and --no-verify leave the check enabled.
-Supply literal -m/--message or -F/--file arguments. The first nonblank, non-comment line supplies the subject. Files must be readable regular files of at most 256 KiB inside the workbench or target checkout. Relative paths start at Git's effective working directory. The Guard rejects stdin, shell expansion or an unavailable subject. The denial lists the failed rules or the reason the subject was unavailable and includes configured guidance.`,
+Supply literal -m/--message or -F/--file arguments. The first nonblank, non-comment line supplies the subject. Files must be readable regular files of at most 256 KiB inside the workbench or target checkout. Relative paths start at Git's effective working directory. Write the file in a separate command before running git commit -F <file>. The Guard rejects stdin, shell expansion or an unavailable subject. The denial lists the failed rules or the reason the subject was unavailable and includes configured guidance.`,
     invariants: `Only repos, subject_pattern, max_subject_length and guidance are allowed. Omit repos or use an empty list to cover all registered repositories. A nonempty list must name registered repositories.
 At least one subject rule is required. subject_pattern is a nonblank JavaScript regular expression string with its own anchor semantics. max_subject_length is an integer from 1 to 500 and counts Unicode code points. When both rules are set, both must pass. guidance is an optional string.
 An unconfigured extension is omitted from instance list and has no doctor hint. Invalid settings fail instance decoding.`,
@@ -159,7 +159,7 @@ An unconfigured extension is omitted from instance list and has no doctor hint. 
       "forge instance list --json",
       "forge instance show commit_policy default --json",
       "In a registered fixture checkout with staged changes and the example configuration, git commit -m 'feat: Add search' passes the policy.",
-      "In the same fixture, git commit -m 'update search' receives a denial identifying subject_pattern. Amend the command's subject and retry.",
+      "In the same fixture, git commit -m 'update search' receives a denial identifying subject_pattern. Change the subject in the command and retry.",
     ],
   },
   tech_stack: {

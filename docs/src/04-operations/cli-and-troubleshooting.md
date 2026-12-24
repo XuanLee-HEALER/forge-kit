@@ -128,6 +128,18 @@ forge git status --json
 不要把进程成功返回当作允许执行，工具宿主读取的是判定内容。保留保护规则，
 在独立夹具中用脱敏输入复现误判，避免在真实工作台重放写操作。
 
+提交主题策略拒绝时，用以下命令核对配置和字段契约。
+
+```sh
+forge instance show commit_policy default --json
+forge instance contract commit_policy
+forge doctor . --json
+```
+
+先确认命令实际指向的 repo 和 checkout，再按拒绝反馈修正主题。消息和路径须可静态确定。
+例如直接传 `git commit -m 'feat: Add search'`，或先单独将消息写入 checkout 中的文件，再执行 `git commit -F commit-message.txt`。
+两个命令示例均需按任务要求追加相应的 pathspec。
+
 ### 3. close 后出现 partial 归档警告
 
 ```sh

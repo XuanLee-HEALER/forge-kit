@@ -98,6 +98,34 @@ forge instance contract verification --json
 `contract` 给出可配置字段与验收方式，也能在工作台之外查询。
 `instance run <stage-id>` 会实际运行阶段，排查配置和来源时先用查询入口。
 
+## 配置提交主题策略
+
+在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `commit_policy`。本例适用于已登记根 repo `.` 的工作台。
+
+```yaml
+extensions:
+  commit_policy:
+    repos: ["."]
+    subject_pattern: '^(feat|fix|docs): [A-Za-z][A-Za-z0-9 .,!?-]*$'
+    max_subject_length: 72
+    guidance: "Use an English subject such as feat: Add search."
+```
+
+`repos` 省略或为空数组时覆盖所有已登记 repo。非空时逐项使用已登记的 repo 名。
+`subject_pattern` 接受非空白 JavaScript 正则字符串，匹配范围由表达式自身的锚点决定。
+`max_subject_length` 接受 1 到 500 的整数，按 Unicode 码点计数，达到上限仍可通过。
+至少提供一条规则，两条均配置时必须同时满足。可选的 `guidance` 字符串会随拒绝反馈返回。
+
+```sh
+forge instance contract commit_policy
+forge instance list --json
+forge instance show commit_policy default --json
+forge doctor .
+```
+
+`contract` 无需配置即可查询。配置有效时，`list` 和 `show` 返回相同的 `default` 条目。
+配置无效时，`doctor` 会指出对应字段。缺省时，`list` 省略该项，`doctor` 无相关提示。
+
 ## 配置任务运行目录清理
 
 在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `runs_cleanup`。以下示例适用于已登记根仓 `.` 的工作台。

@@ -120,6 +120,7 @@ Guard 从 tar 的参数识别提取模式和标准输出选项，组合短选项
 | 子任务交付 | 会话绑定，或已登记 checkout 与分支对应的子任务身份 | 限制向主分支推送或合并、受限 PR 写入及可识别的生产交付。Forge 交付调用还要验证授权范围 |
 | 生产数据库 | 配置的主机、SQL 来源、客户端参数与有效连接设置 | 拦截识别出的生产写操作，对拟放行的文件迁移核对批准 |
 | 敏感基础设施与 PR 模板 | 配置的拦截模式，或已配置 repo 的 PR 模板 | 处理敏感基础设施调用，并针对可定位的 PR 创建候选核对标题及正文章节等模板约束 |
+| 提交主题 | 已登记 repo 的 `extensions.commit_policy` | 在执行 `git commit` 前核对主题正则和长度 |
 
 一些规则需要把目标解析到语法之外。Git push 直接按 refspec 的远端目标分支判定保护规则，
 不以本地来源分支名为准。宽范围、目标不明或带危险配置覆盖的推送
@@ -259,6 +260,21 @@ PR 查询失败、存在多个候选任务或无法读取可信结果时，缺�
 Hook 异常可查 `.workbench/ledger/hook-errors.log`。正常略过的候选可能没有异常日志。
 既有采证记录仍要通过后续节点对当前 SHA 和交付目标的检查。
 
+## 提交主题策略
+
+实例配置 `extensions.commit_policy` 后，PreToolUse Guard 对指定 repo 的主 checkout 和 linked worktree 执行相同检查。
+当前命令目录、Git 全局 `-C` 和 `--git-dir` 决定目标。目标无法确定或超出范围时跳过本策略。
+主会话和各类 Subagent 使用同一规则，`-n` 与 `--no-verify` 不影响判定。
+
+`--help`、`-h`、`--dry-run`、`--short` 和 `--porcelain` 等帮助或只读调用可略过检查。
+单独的 `--status` 仍需校验，沿用已有消息的 `--no-edit` 可略过检查。以 `Merge `、`Revert `、`fixup!` 或 `squash!` 开头的主题也可略过检查。
+既有 Guard 限制继续生效。
+
+使用字面量 `-m` 或 `-F <file>`。Guard 跳过空白行和以 `#` 开头的注释行，按顺序取首条有效文本行作为主题。
+消息文件须在工作台根或目标 checkout 内，为可读取的常规文件，最多 256 KiB。相对路径从 Git 生效目录解析。
+Shell 展开、stdin 和无法确定主题的写入会被拒绝。规则失败时，Guard 显示主题和各项违规，附上实例配置的 guidance。
+配置见[实例扩展](../03-workbench/instance-and-sync.md#配置提交主题策略)。
+
 ## 代码路标
 
 | 文件 | 阅读入口 |
@@ -269,5 +285,6 @@ Hook 异常可查 `.workbench/ledger/hook-errors.log`。正常略过的候选可
 | `src/guard/write-targets.ts`、`tamper.ts`、`spec-lock.ts` | 写入目标、账本与冻结路径保护 |
 | `src/guard/git-gh.ts`、`child-task.ts`、`child-gh.ts` | 推送 ref、标签证明和子任务交付限制 |
 | `src/guard/sql-http.ts`、`db-migration.ts`、`pr-template.ts` | 生产库检查、批准文件匹配和 PR 模板 |
+| `src/guard/commit-policy.ts` | 提交主题提取、消息文件校验和拒绝反馈 |
 | `src/hooks/classify.ts`、`src/ledger/delivery/pr.ts` | 快路径、提交归属和 PR 远端核验 |
 | `src/hooks/runbook-prompt.ts`、`post-compact.ts`、`memory-context.ts` | 用户提示指令解析、压缩补回与会话记忆 |
