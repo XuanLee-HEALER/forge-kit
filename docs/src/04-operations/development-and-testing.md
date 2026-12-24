@@ -139,8 +139,11 @@ bun run test:affected --changed-file src/verify/wb-verify.ts
 bun run test:affected --base "$BASE" --head "$HEAD"
 ```
 
-日常开发可重复传 `--changed-file`。重命名请传两端，删除请传旧路径。使用 SHA 对时须提供完整的一对，
-并在候选 checkout 运行。两类输入互斥，且优先于 Core 清单。未提供显式参数时读取
+日常开发可重复传 `--changed-file`。重命名请传两端，删除请传旧路径。若路径与选项同名，
+可用 `--changed-file=--base` 或 `--changed-file ./--base`。
+使用 SHA 对时须同时提供 `--base` 和 `--head`。`--head` 必须对应当前 checkout 的 `HEAD`，且 Git 状态必须干净，
+包括未跟踪文件和子模块变更。候选检查失败时以状态码 1 退出，不运行测试，也不回退到全量。
+两类输入互斥，且优先于 Core 清单。未提供显式参数时读取
 `FORGE_VERIFY_CHANGED_FILES_FILE`，基线取 `FORGE_VERIFY_BASE_SHA`。缺少来源、清单不可读或分析不可靠时，
 输出原因并走全量 `test:all`。
 

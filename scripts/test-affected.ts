@@ -295,6 +295,27 @@ async function runTestAll(root: string, files: string[]) {
   }
 }
 
+/** Prevent Commander from consuming a following option as a required value. */
+function rejectMissingOptionValues(command: Command, args: string[]) {
+  const requiredOptions = command.options.filter((option) => option.required);
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (flag === "--") break;
+    const option = requiredOptions.find(({ long }) => long === flag);
+    if (!option) continue;
+    const value = args[++index];
+    if (
+      value === undefined ||
+      value === "--" ||
+      value === "--help" ||
+      value === "-h" ||
+      requiredOptions.some(({ long }) => long === value.split("=", 1)[0])
+    ) {
+      command.error(`error: option '${option.flags}' argument missing`);
+    }
+  }
+}
+
 async function main() {
   const command = new Command()
     .name("test:affected")
@@ -303,7 +324,17 @@ async function main() {
     .option("--head <sha>", "candidate commit SHA", parseSha)
     .option("--changed-file <path>", "changed repository-relative path (repeatable)", appendChangedFile)
     .allowExcessArguments(false)
-    .parse();
+    .addHelpText(
+      "after",
+      "\nUse --base and --head together. --head must match the current HEAD, and Git status must be clean " +
+        "(including untracked files and submodule changes). If this check fails, the command exits with status 1 " +
+        "before running any tests or falling back to test:all.\n" +
+        "For working tree changes, repeat --changed-file and pass both paths for renames. " +
+        "For a path matching an option, use --changed-file=--base or --changed-file ./--base.\n",
+    );
+  const args = process.argv.slice(2);
+  rejectMissingOptionValues(command, args);
+  command.parse(args, { from: "user" });
   const { base, head, changedFile } = command.opts<Options>();
   if ((base === undefined) !== (head === undefined))
     command.error("--base and --head must be provided together");
