@@ -150,7 +150,8 @@ bun run test:affected --base "$BASE" --head "$HEAD"
 输出原因并走全量 `test:all`。
 
 变更涉及锁文件、TypeScript 或 Biome 配置、选择器、调度器或构建入口时走全量。
-`package.json` 和 `kit.toml` 也走全量，除非能从基线与候选内容证明只涉及顶层 `version`。
+清单变更也走全量，除非能从基线与候选内容证明变更仅涉及本仓 `package.json` 的顶层 `version` 或
+`kit.toml` 的 `[kit].version`。
 经证明的版本例外仍保留静态依赖及实际变更的版本测试。隔离 checkout 浅取候选，
 基线对象可能不可读，此时保守回退全量。该检查只读本地对象，保持浅检出边界。
 动作接入和固定输入示例见[实例配置](../03-workbench/instance-and-sync.md#私有配置各管什么)。
