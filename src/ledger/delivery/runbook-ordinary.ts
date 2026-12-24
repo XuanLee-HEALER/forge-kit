@@ -4,9 +4,9 @@ import { isOid } from "../../git/git";
 import { collectPrScope, observeRangeBase, readRangeOrigin } from "../../git/git-range";
 import { parseGitRemoteRepo } from "../../command-analysis/gh-remote";
 import { repoOrigin } from "../../git/remote";
-import { currentTaskCheckout } from "../checkout";
-import { inspectPr, PrUnavailable, requiredChecksPending } from "./pr";
-import type { TaskReader } from "../queries";
+import { currentTaskCheckout } from "../task-checkout/checkout";
+import { inspectPr, PrUnavailable, requiredChecksPending } from "../delivery-plan/pr";
+import type { TaskReader } from "../task-queries/queries";
 import type {
   RunbookActions,
   RunbookAfterMergeTagAction,
@@ -14,8 +14,8 @@ import type {
   RunbookRecord,
   TaskRepoRecord,
   OrdinaryRunbookScope,
-} from "../types";
-import { canonicalJson } from "../types";
+} from "../base/types";
+import { canonicalJson } from "../base/types";
 import { checkReadiness, requiresProductionCi } from "../readiness/readiness";
 import { hasProductionTag, runbookTask } from "./runbook-readiness";
 

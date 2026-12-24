@@ -1,21 +1,25 @@
 import { RangeError as GitRangeError, withObjectReader } from "../../git/range-objects";
 import { resolveVerificationForRepo } from "../../workbench/instance";
 import { installedInstance } from "../../workflow/workflow-config";
-import { attachmentGeneration, verificationFloor, type ClosedEvidence } from "./absorb-evidence-bindings";
+import {
+  attachmentGeneration,
+  verificationFloor,
+  type ClosedEvidence,
+} from "../absorb-facts/absorb-evidence-bindings";
 import { planLockedTestUpdates } from "./absorb-locked-tests";
 import { planAbsorbedRequiredEvidence } from "./absorb-required-evidence";
-import { absorbedReviewCoverage, absorbedReviewGaps } from "./absorb-review-graph";
-import { closedReviewSources } from "./absorb-review-sources";
-import { matchingAbsorptionPolicy, planAbsorbedVerification } from "./absorb-verification";
-import { parentReviewFacts } from "../review/review-readiness";
-import { ReviewGitError, reviewAncestry, reviewBaseline } from "../review/review-range";
+import { absorbedReviewCoverage, absorbedReviewGaps } from "../absorb-facts/absorb-review-graph";
+import { closedReviewSources } from "../absorb-facts/absorb-review-sources";
+import { matchingAbsorptionPolicy, planAbsorbedVerification } from "../absorb-facts/absorb-verification";
+import { parentReviewFacts } from "../review-evaluation/review-readiness";
+import { ReviewGitError, reviewAncestry, reviewBaseline } from "../review-facts/review-range";
 import { getSpecState, historicalReviewBindings } from "../spec/spec-state";
-import type { Ledger } from "../store";
-import type { EventRecord, TaskRepoRecord } from "../types";
+import type { TaskQueryReader } from "../base/read-queries";
+import type { EventRecord, TaskRepoRecord } from "../base/types";
 
 /** Bind original child evidence to one proven parent increment without emitting new evidence facts. */
 export function planEvidence(
-  ledger: Ledger,
+  ledger: TaskQueryReader,
   parent: TaskRepoRecord,
   child: TaskRepoRecord,
   closeEvent: EventRecord,

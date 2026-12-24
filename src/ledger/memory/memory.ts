@@ -1,13 +1,13 @@
 import type { Database } from "bun:sqlite";
-import { summarizeChildren } from "../absorb/children";
+import { summarizeChildren } from "../child-facts/children";
 import { getActiveDecisions } from "../spec/decision-queries";
 import { memoryRepos } from "./memory-evidence";
 import { memorySpec } from "./memory-spec";
 import { memoryText, trimUtf8 } from "./memory-text";
 import { fitRelayRow, latestRelay, relayRows } from "../relay/relay-projection";
-import { readTaskReviewWaivers } from "../review/risk-waivers-read";
+import { readTaskReviewWaivers } from "../review-facts/risk-waivers-read";
 import { getSpecState } from "../spec/spec-state";
-import type { LedgerReader } from "../types";
+import type { LedgerReader } from "../base/types";
 
 const markdownLimit = 4096;
 const markdownTarget = 2500;

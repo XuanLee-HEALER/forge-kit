@@ -9,16 +9,21 @@ import {
 } from "../../git/range-changes";
 import { canonicalRepoPath } from "../../workbench/config";
 import { installedInstance } from "../../workflow/workflow-config";
-import { resolveTaskCheckout } from "../checkout";
-import type { Ledger } from "../store";
-import { childHistoryGap } from "../absorb/child-history";
-import { boundAbsorptions } from "../absorb/absorb-evidence-bindings";
-import { absorbedReviewCoverage } from "../absorb/absorb-review-graph";
-import { readAbsorbedReviewSources } from "../absorb/absorb-review-sources";
-import { readEffectiveReviewWaivers } from "./risk-waivers-read";
-import { parentReviewFacts } from "./review-readiness";
-import { compareReviewTrees, pendingReviewRanges, reviewAncestry, type ReviewRange } from "./review-range";
-import { reviewRolesForPaths } from "./review-policy";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import type { LedgerReader } from "../base/types";
+import { childHistoryGap } from "../child-facts/child-history";
+import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
+import { absorbedReviewCoverage } from "../absorb-facts/absorb-review-graph";
+import { readAbsorbedReviewSources } from "../absorb-facts/absorb-review-sources";
+import { readEffectiveReviewWaivers } from "../review-facts/risk-waivers-read";
+import { parentReviewFacts } from "../review-evaluation/review-readiness";
+import {
+  compareReviewTrees,
+  pendingReviewRanges,
+  reviewAncestry,
+  type ReviewRange,
+} from "../review-facts/review-range";
+import { reviewRolesForPaths } from "../review-facts/review-policy";
 
 const thresholds = { handwritten_files: 30, handwritten_lines: 1500 };
 const maxSamples = 8;
@@ -162,7 +167,7 @@ function addChange(stats: Stats, change: GitRangeChange, excluded: ExcludedSampl
 }
 
 /** Plan independent review from a unique mounted branch and an ordered range of fixed Git objects. */
-export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOptions) {
+export async function reviewPlan(ledger: LedgerReader, taskId: string, options: PlanOptions) {
   const task = ledger.getTask(taskId);
   if (!task) throw new Error("Unknown task: " + taskId);
   if (options.repo === "" || options.branch === "") throw new Error("Expected a nonempty repo or branch");

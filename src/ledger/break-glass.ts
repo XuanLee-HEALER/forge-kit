@@ -4,8 +4,8 @@ import { statSync } from "node:fs";
 import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { redactSecrets } from "../shared/redact";
 import { Ledger } from "./store";
-import { withImmediateTx } from "./transactions";
-import { ledgerDbPath } from "./types";
+import { withImmediateTx } from "./base/transactions";
+import { ledgerDbPath } from "./base/types";
 
 export interface BreakGlassRecord {
   break_glass_id: string;

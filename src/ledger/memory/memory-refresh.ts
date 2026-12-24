@@ -1,8 +1,8 @@
 import { writeMemory } from "./memory-file";
 import { taskMemory } from "./memory";
-import type { MemoryChange } from "./memory-events";
-import { bindMemoryPublisher } from "../transactions";
-import type { LedgerReader } from "../types";
+import type { MemoryChange } from "../base/memory-events";
+import { bindMemoryPublisher } from "../base/transactions";
+import type { LedgerReader } from "../base/types";
 
 /** Project committed changes in a read snapshot, then write each available cache independently. */
 export function bindMemoryRefresh(

@@ -1,7 +1,7 @@
 import { isOid } from "../../git/git";
-import { isAdvancementWitness } from "../advance/history";
-import type { EvidenceAdvancement } from "../advance/projection";
-import type { AppliedReviewWaiver } from "../review/risk-waivers";
+import { isAdvancementWitness } from "../advancement-facts/history";
+import type { EvidenceAdvancement } from "../advancement-facts/projection";
+import type { AppliedReviewWaiver } from "../review-facts/risk-waivers-read";
 import { isEvidenceSourceRecord, type EvidenceSourceRecord } from "./evidence-sources";
 
 export type GateState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";

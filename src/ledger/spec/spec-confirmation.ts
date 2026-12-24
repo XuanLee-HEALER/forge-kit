@@ -1,4 +1,4 @@
-import type { SpecConfirmedPayload, TaskReadAccess } from "../types";
+import type { SpecConfirmedPayload, TaskReadAccess } from "../base/types";
 
 /** Keep pre-gate task openings on their original freeze policy. */
 export function specConfirmGateEnabled(ledger: TaskReadAccess, taskId: string): boolean {

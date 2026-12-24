@@ -1,12 +1,16 @@
 import { realpathSync } from "../../shared/read-observer";
-import { resolveTaskCheckout } from "../checkout";
-import type { TaskRepoRecord } from "../types";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import type { TaskRepoRecord } from "../base/types";
 import { isOid, runGit } from "../../git/git";
 import { attached } from "./delivery-tools";
-import { requireChildDelivery } from "../absorb/child-delivery";
+import { requireChildDelivery } from "../child-policy/child-delivery";
 import { hasLocalPushCommit, inspectPushGit, isFullPushRef, pushBranchHead } from "../../git/push-refs";
-import type { Ledger } from "../store";
-import { withImmediateTx } from "../transactions";
+import type { LedgerReader, EventRecord } from "../base/types";
+import type { RecordEvidenceParams } from "../evidence/evidence";
+
+import { withImmediateTx } from "../base/transactions";
+
+type PushEvidenceLedger = LedgerReader & { recordEvidence(params: RecordEvidenceParams): EventRecord };
 
 /** Capture the effective read URL privately for the transaction's origin drift check. */
 function originReadUrl(dir: string): string {
@@ -83,7 +87,13 @@ function verifyRemoteHead(dir: string, branch: string, head: string, requestedRe
 }
 
 /** Record a tool receipt only after verifying origin and rechecking the attachment under a write transaction. */
-export function syncPush(ledger: Ledger, task: string, repo: string, ref?: string, branch?: string) {
+export function syncPush(
+  ledger: PushEvidenceLedger,
+  task: string,
+  repo: string,
+  ref?: string,
+  branch?: string,
+) {
   const attachment = attached(ledger, task, repo, branch);
   const candidate = pushCandidate(ledger.workbenchRoot, attachment);
   const { dir, head, branchExists } = candidate;

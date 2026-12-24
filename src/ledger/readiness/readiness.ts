@@ -1,11 +1,11 @@
 import { existsSync } from "../../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../../workbench/config";
-import type { WaiverReceipt } from "../review/baseline-waivers-read";
-import { recordAbsorbedRequiredEvidence } from "../absorb/absorb-required-evidence";
-import { childReadinessGaps } from "../absorb/children";
-import { childHistoryGap } from "../absorb/child-history";
-import type { TaskQueryReader } from "../read-queries";
+import type { WaiverReceipt } from "../review-facts/baseline-waivers-read";
+import { recordAbsorbedRequiredEvidence } from "./absorb-required-evidence";
+import { childReadinessGaps } from "../child-facts/children";
+import { childHistoryGap } from "../child-facts/child-history";
+import type { TaskQueryReader } from "../base/read-queries";
 import { readinessContext, type ReadinessParams } from "./readiness-context";
 import { collectEvidence, recordAbsorbedVerification, summarizeBranches } from "./readiness-evidence";
 import {
@@ -18,9 +18,9 @@ import {
   type Gaps,
   type RequiredEvidenceResult,
 } from "./readiness-gaps";
-import type { EvidenceAdvancement, EvidenceMeasurement } from "../advance/projection";
-import { applyAdvancements } from "../advance/readiness";
-import { checkReviewReadiness } from "../review/review-readiness";
+import type { EvidenceAdvancement, EvidenceMeasurement } from "../advancement-facts/projection";
+import { applyAdvancements } from "./advancements";
+import { checkReviewReadiness } from "../review-evaluation/review-readiness";
 import type { EvidenceSourceRecord } from "./evidence-sources";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */

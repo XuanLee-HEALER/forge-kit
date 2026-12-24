@@ -4,8 +4,8 @@ import {
   referencedEvent,
   type ClosedEvidence,
   type LockedTestUpdate,
-} from "../absorb/absorb-evidence-records";
-import type { EventRecord, TaskReadAccess } from "../types";
+} from "../child-facts/absorb-evidence-records";
+import type { EventRecord, TaskReadAccess } from "../base/types";
 
 export interface LockedTestBaseline {
   files: Record<string, string> | undefined;

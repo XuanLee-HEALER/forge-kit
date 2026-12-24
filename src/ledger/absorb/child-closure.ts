@@ -1,7 +1,7 @@
 import { isOid } from "../../git/git";
-import { attachmentGeneration } from "./absorb-evidence-bindings";
+import { attachmentGeneration } from "../absorb-facts/absorb-evidence-bindings";
 import { getSpecState } from "../spec/spec-state";
-import type { LedgerReader, TaskRecord, TaskRepoRecord } from "../types";
+import type { LedgerReader, TaskRecord, TaskRepoRecord } from "../base/types";
 
 /** Bind the exact revisions that passed normal close or release checks to their current evidence context. */
 export function childCloseSnapshot(ledger: LedgerReader, task: TaskRecord, verified: TaskRepoRecord[]) {

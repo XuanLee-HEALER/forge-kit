@@ -4,12 +4,8 @@ import { sha256Hex } from "../../shared/hash";
 import { matchesGlob } from "../../shared/path";
 import { existsSync } from "../../shared/read-observer";
 
-export type LockedTestCoverage = {
-  repo: string;
-  branch: string;
-  checkout_sha256: string;
-  skipped_paths_sha256: string[];
-};
+import type { LockedTestCoverage } from "../base/types";
+export type { LockedTestCoverage } from "../base/types";
 
 export const excludedTestDirectories = new Set([".git", "node_modules", ".venv"]);
 

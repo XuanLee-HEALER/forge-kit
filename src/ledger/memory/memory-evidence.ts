@@ -1,4 +1,4 @@
-import { currentTaskCheckout } from "../checkout";
+import { currentTaskCheckout } from "../task-checkout/checkout";
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import {
@@ -13,10 +13,10 @@ import {
   attachmentGeneration,
   boundAbsorptions,
   verificationFloor,
-} from "../absorb/absorb-evidence-bindings";
+} from "../absorb-facts/absorb-evidence-bindings";
 import { memoryText } from "./memory-text";
 import { roleReviewFloor } from "../spec/spec-state";
-import { readReviewReceipt } from "../review/review-receipt";
+import { readReviewReceipt } from "../review-facts/review-receipt";
 import {
   evidenceSource,
   isRolloutEndpoint,
@@ -28,7 +28,7 @@ import {
   type TaskRepoRecord,
   type TaskSpecState,
   type VerificationDepth,
-} from "../types";
+} from "../base/types";
 
 type ReceiptStatus = "pass" | "fail" | "fallback" | "info" | "blocked" | "incomplete";
 type EvidencePayload = {

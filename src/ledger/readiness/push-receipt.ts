@@ -1,7 +1,7 @@
 import { isOid } from "../../git/git";
 import { isFullPushRef } from "../../git/push-refs";
-import type { TaskQueryReader } from "../read-queries";
-import type { TaskRepoRecord } from "../types";
+import type { TaskQueryReader } from "../base/read-queries";
+import type { TaskRepoRecord } from "../base/types";
 
 type PushEvent = { actor: string; repo: string | null; branch: string | null; sha: string | null };
 type PushPayload = {

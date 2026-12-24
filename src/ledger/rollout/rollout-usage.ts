@@ -9,7 +9,7 @@ import {
 } from "../../rollout/rollout-record";
 import { mergeReplay } from "./rollout-requests";
 import type { MirrorIdentity, Note, Sample } from "./rollout-usage-types";
-import { sumUsage } from "../cost/usage";
+import { sumUsage } from "../cost-facts/usage";
 
 /** Decode request observations in capture order and aggregate reconstructed increments for one session. */
 export function rolloutUsage(

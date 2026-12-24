@@ -1,6 +1,6 @@
 import { runProcess } from "../../git/git";
-import { stagePin, type ShipAction } from "./ship-actions";
-import { canonicalJson } from "../types";
+import { stagePin, type ShipAction } from "../delivery-plan/ship-actions";
+import { canonicalJson } from "../base/types";
 
 type Stage = Extract<ShipAction, { kind: "stage" }>;
 type Revision = { repo: string; head: string };

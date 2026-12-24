@@ -12,10 +12,10 @@ import {
   type CostRefresh,
 } from "./cost-metrics";
 import { taskRollup, readCostScope } from "./cost-rollup";
-import type { ReadSummary as Summary } from "./cost-summary";
+import type { ReadSummary as Summary } from "../archive-schema/cost-summary";
 import { listAuditTasks, readAuditDatabase } from "../archive/files-reader";
-import type { Rework } from "../archive/summary";
-import { sumUsage, tokenFields, type Usage } from "./usage";
+import type { Rework } from "../archive-schema/summary-types";
+import { sumUsage, tokenFields, type Usage } from "../cost-facts/usage";
 
 /** Capture dates and any selected relationship rows from one read-only ledger snapshot. */
 function taskSelection(root: string, task: string | undefined, withRollup: boolean, warnings: string[]) {

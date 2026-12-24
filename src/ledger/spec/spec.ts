@@ -16,7 +16,7 @@ import {
   uniformReviewFloors,
 } from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
-import { appendEventInTx, withImmediateTx } from "../transactions";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
 import type {
   EventRecord,
   LedgerReader,
@@ -24,7 +24,7 @@ import type {
   SpecConfirmedPayload,
   SpecFrozenPayload,
   TaskSpecState,
-} from "../types";
+} from "../base/types";
 
 /** Record the exact SSOT approved by an operator's root-session prompt before first freeze. */
 export function confirmSpecFromPrompt(

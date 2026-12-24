@@ -1,11 +1,11 @@
 import { lstatSync, readSync, type Stats } from "node:fs";
-import { getTask, getTaskEvents, getTaskRepos } from "../read-queries";
-import { withLedgerPublicationLock } from "../publication-lock";
-import type { LedgerReader, TaskRecord } from "../types";
+import { getTask, getTaskEvents, getTaskRepos } from "../base/read-queries";
+import { withLedgerPublicationLock } from "../base/publication-lock";
+import type { LedgerReader, TaskRecord } from "../base/types";
 import { withBoundRegularFile } from "../../shared/fs-safe";
 import { redactAuditText } from "../../shared/redact";
-import { tokenFields } from "../cost/usage";
-import { validateSummary } from "../cost/cost-summary";
+import { tokenFields } from "../cost-facts/usage";
+import { validateSummary } from "../archive-schema/cost-summary";
 import {
   inventoryRollouts,
   rolloutFileId,
@@ -34,7 +34,7 @@ import {
 import { readAuditDatabase } from "./files-reader";
 import { auditOwner, findStagedAudit } from "./files-staging-read";
 import { buildAudit, type Summary } from "./summary";
-import { captureEvidence } from "./summary-evidence";
+import { captureEvidence } from "../archive-facts/summary-evidence";
 
 import {
   createRefreshBudget,

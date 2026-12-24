@@ -2,7 +2,7 @@ import { sha256Hex } from "../../shared/hash";
 import type { readFreezeDocuments } from "./spec-documents";
 import { getSpecState, VALID_SPEC_AMEND_SCOPES } from "./spec-state";
 import type { readTechStackSection } from "./tech-stack";
-import { appendEventInTx, withImmediateTx } from "../transactions";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
 import {
   usesV05,
   type EventRecord,
@@ -11,7 +11,7 @@ import {
   type SpecAmendScope,
   type SpecFrozenPayload,
   type TaskSpecState,
-} from "../types";
+} from "../base/types";
 
 /** Evidence invalidated by each amendment scope in the current workflow. */
 export const SPEC_AMEND_STALE_MAP: Record<SpecAmendScope, string[]> = {

@@ -8,11 +8,11 @@ import {
 } from "../../verification-contracts/stage-selection";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { installedInstance, verificationPolicy } from "../../workflow/workflow-config";
-import { listWaivers, targetedTestReceipt } from "../review/baseline-waivers-read";
-import type { TaskQueryReader } from "../read-queries";
-import { deploymentStages } from "../delivery/delivery-stages";
+import { listWaivers, targetedTestReceipt } from "../review-facts/baseline-waivers-read";
+import type { TaskQueryReader } from "../base/read-queries";
+import { deploymentStages } from "../delivery-plan/delivery-stages";
 import { getSpecState } from "../spec/spec-state";
-import { isRolloutEndpoint, usesV05 } from "../types";
+import { isRolloutEndpoint, usesV05 } from "../base/types";
 
 export interface ReadinessParams {
   task_id: string;

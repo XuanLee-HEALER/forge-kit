@@ -4,17 +4,24 @@ import { getCanonicalGitCommonDir } from "../../git/git-cmd";
 import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { planEvidence } from "./absorb-evidence";
-import { attachmentGeneration, type ClosedEvidence } from "./absorb-evidence-bindings";
-import { childClosure, parentSession } from "./children";
-import { resolveTaskCheckout } from "../checkout";
-import { sameRepository } from "./child-attachments";
-import { reviewAncestry } from "../review/review-range";
-import { lifecycleSession } from "../session";
+import { attachmentGeneration, type ClosedEvidence } from "../absorb-facts/absorb-evidence-bindings";
+import { childClosure, parentSession } from "../child-facts/children";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import { sameRepository } from "../child-facts/child-attachments";
+import { reviewAncestry } from "../review-facts/review-range";
+import { lifecycleSession } from "../base/session";
 import { scanLockedTests } from "../spec/locked-tests";
 import { getSpecState } from "../spec/spec-state";
-import type { Ledger } from "../store";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { EventRecord, TaskRepoRecord } from "../types";
+import type { TaskQueryReader } from "../base/read-queries";
+import type { AttachRepoParams } from "../task-lifecycle/task-attachments";
+
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import type { EventRecord, TaskRepoRecord } from "../base/types";
+
+type AbsorbLedger = TaskQueryReader & {
+  verify(task_id: string): { ok: boolean };
+  attachRepo(params: AttachRepoParams): EventRecord;
+};
 
 interface Options {
   child: string;
@@ -50,7 +57,7 @@ function commit(dir: string, ref: string) {
  * The live tip must still contain the latest recorded progress, checked separately by the caller.
  */
 function priorProgress(
-  ledger: Ledger,
+  ledger: AbsorbLedger,
   parent: TaskRepoRecord,
   recorded: string,
   child: string,
@@ -103,7 +110,7 @@ function priorProgress(
 
 /** Prove the closed tip and previous parent progress independently before planning any writes. */
 function planRepo(
-  ledger: Ledger,
+  ledger: AbsorbLedger,
   id: string,
   repo: string,
   close: EventRecord,
@@ -210,7 +217,7 @@ function planRepo(
 }
 
 /** Replay only dispositions bound to this exact child closure, including zero-repo forced closes. */
-function previous(ledger: Ledger, id: string, close: EventRecord) {
+function previous(ledger: AbsorbLedger, id: string, close: EventRecord) {
   return ledger.db
     .query<{ payload_json: string }, [string, string, number, string]>(
       `SELECT payload_json FROM events WHERE task_id=? AND event_type IN ('CHILD_ABSORBED','CHILD_DISCARDED')
@@ -222,7 +229,7 @@ function previous(ledger: Ledger, id: string, close: EventRecord) {
 }
 
 /** Resolve a request against one consistent ledger snapshot. A racing writer must reselect before commit. */
-function selection(ledger: Ledger, id: string, options: Options) {
+function selection(ledger: AbsorbLedger, id: string, options: Options) {
   const parent = ledger.getTask(id);
   const child = ledger.getTask(options.child);
   const session = lifecycleSession();
@@ -295,7 +302,7 @@ function selection(ledger: Ledger, id: string, options: Options) {
 }
 
 /** Commit one immutable disposition for the pending subset. Git is read offline and never merged here. */
-export function absorb(ledger: Ledger, id: string, options: Options) {
+export function absorb(ledger: AbsorbLedger, id: string, options: Options) {
   if (!id) throw new Error("Expected parent ID");
   const select = () => selection(ledger, id, options);
   const initial = ledger.db.transaction(select).deferred();

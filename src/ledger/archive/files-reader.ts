@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { readdirSync } from "node:fs";
-import { ledgerDbPath } from "../types";
+import { ledgerDbPath } from "../base/types";
 import {
   auditChild,
   auditFile,

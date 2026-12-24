@@ -3,11 +3,11 @@ import { auditRoot, validAuditTask } from "../archive/files-path";
 import { restoreStagedAudit, stageTaskAudit, type StagedAudit } from "../archive/files-staging";
 import { auditPruneWarning, reconcileStagedAudits, retryPruneItems } from "../archive/prune";
 import { childCloseSnapshot } from "../absorb/child-closure";
-import { requireResolvedChildren } from "../absorb/children";
-import type { TaskReader } from "../queries";
-import { removeTaskRunDirectory } from "../task-runs";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import { nowIso, type LedgerReader, type TaskRecord } from "../types";
+import { requireResolvedChildren } from "../child-facts/children";
+import type { TaskReader } from "../task-queries/queries";
+import { removeTaskRunDirectory } from "../task-lifecycle/task-runs";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import { nowIso, type LedgerReader, type TaskRecord } from "../base/types";
 import { captureGateSnapshot } from "../readiness/gate-snapshot-capture";
 import { checkCloseReadiness } from "./close-readiness";
 

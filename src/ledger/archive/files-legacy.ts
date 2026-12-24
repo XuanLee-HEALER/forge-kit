@@ -6,9 +6,9 @@ import {
   type LedgerReader,
   type TaskRecord,
   type TaskRepoRecord,
-} from "../types";
+} from "../base/types";
 import { redactAuditText, sensitiveKey } from "../../shared/redact";
-import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
+import { redactAuditArguments, redactAuditRuntimeCommand } from "../trace/runtime-query";
 import {
   auditChild,
   auditDirectory,
@@ -20,7 +20,7 @@ import {
 } from "./files-path";
 
 import { archivedReviewWaivers } from "./review-waivers";
-import { tokenFields } from "../cost/usage";
+import { tokenFields } from "../cost-facts/usage";
 
 const usageCounters: ReadonlySet<string> = new Set(tokenFields);
 

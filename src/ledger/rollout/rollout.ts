@@ -3,9 +3,9 @@ import { redactAuditText } from "../../shared/redact";
 import { string, timestamp, turnId, type RolloutRecord } from "../../rollout/rollout-record";
 import { rolloutUsage } from "./rollout-usage";
 import type { RolloutIncrement, RolloutUsage } from "./rollout-usage-types";
-import { createTrace, type TraceEntry } from "../archive/trace";
-import { accountingRoles as auditRoles, sumUsage, usageByModel, type Usage } from "../cost/usage";
-import type { Evidence } from "../archive/summary-evidence";
+import { createTrace, type TraceEntry } from "../trace/trace";
+import { accountingRoles as auditRoles, sumUsage, usageByModel, type Usage } from "../cost-facts/usage";
+import type { Evidence } from "../archive-facts/summary-evidence";
 
 import {
   indexRollouts,

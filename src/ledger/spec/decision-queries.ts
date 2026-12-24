@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { EventRecord } from "../types";
+import type { EventRecord } from "../base/types";
 
 /**
  * Read task decisions in event sequence order. Skip malformed payloads and decisions

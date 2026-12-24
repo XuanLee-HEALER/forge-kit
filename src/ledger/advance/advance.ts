@@ -1,17 +1,17 @@
 import { readGitBranchHead, resolveGitCommit } from "../../git/range-changes";
 import { canonicalRepoPath } from "../../workbench/config";
-import { resolveTaskCheckout } from "../checkout";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
 import { readinessContext } from "../readiness/readiness-context";
-import { lifecycleSession } from "../session";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { TaskQueryReader } from "../read-queries";
+import { lifecycleSession } from "../base/session";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import type { TaskQueryReader } from "../base/read-queries";
 import {
   advancementEventType,
   advancementProof,
   errorMessage,
   positiveSequence,
   projectAdvancement,
-} from "./proof";
+} from "../readiness/advancement-proof";
 
 interface AdvanceOptions {
   repo?: string;

@@ -1,17 +1,13 @@
-import { lifecycleSession } from "../session";
+import { lifecycleSession } from "../base/session";
 import { autoAudit } from "../archive/files";
-import { requireChildDelivery } from "../absorb/child-delivery";
-import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "../types";
-import { stagePin } from "./ship-actions";
-import { observeStage } from "./stage-observation";
-import { installedInstance } from "../../workflow/workflow-config";
+import { requireChildDelivery } from "../child-policy/child-delivery";
+import { canonicalJson, isRolloutEndpoint } from "../base/types";
 import { canonicalRepoPath } from "../../workbench/config";
 import { randomBytes } from "node:crypto";
 import { childCloseSnapshot } from "../absorb/child-closure";
-import { requireResolvedChildren } from "../absorb/children";
+import { requireResolvedChildren } from "../child-facts/children";
 import {
   currentHandoff,
-  deploymentStages,
   availableHandoffs,
   detail,
   aggregate,
@@ -22,13 +18,14 @@ import {
   checkedActions,
   productionActions,
   requireActionReceipts,
-} from "./release-inspection";
-import type { Ledger } from "../store";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import { nowIso, type RunbookTagAction, type TaskRecord } from "../types";
+} from "../release-checks/release-inspection";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import { nowIso, type RunbookTagAction, type TaskRecord } from "../base/types";
+import { type ReleaseWriter, releaseObservers, latestReceipt } from "./release-observation";
+export { observeRelease } from "./release-observation";
 
 export function createRelease(
-  ledger: Ledger,
+  ledger: ReleaseWriter,
   values: {
     title?: string;
     fromHandoffs?: boolean;
@@ -136,150 +133,7 @@ export function createRelease(
   });
 }
 
-function releaseObservers(ledger: Ledger, release: ReturnType<typeof detail>): ReleaseObserver[] {
-  const observers: ReleaseObserver[] = [];
-  for (const item of release.items) {
-    const endpoint = ledger.getTask(item.task_id)!.endpoint;
-    if (!isRolloutEndpoint(endpoint) || !usesV05(ledger, item.task_id)) continue;
-    const cfg = installedInstance(ledger.workbenchRoot);
-    const stages = deploymentStages(cfg, endpoint);
-    if (endpoint === "prod" && !stages.length) continue;
-    if (cfg?.delivery.value.endpoint !== endpoint)
-      throw new Error("Release endpoint changed for " + item.task_id);
-    if (!stages.length) throw new Error("Custom release endpoint requires a target observer: " + endpoint);
-    const versions = [{ repo: item.repo, head: item.expected_head_sha }];
-    for (const id of stages) {
-      const stage = stagePin(ledger.workbenchRoot, id);
-      const action_id = sha256String(
-        canonicalJson([
-          release.release_id,
-          item.task_id,
-          item.branch,
-          item.ledger_tip,
-          versions,
-          endpoint,
-          stage,
-        ]),
-      );
-      observers.push({
-        task_id: item.task_id,
-        repo: item.repo,
-        branch: item.branch,
-        action_id,
-        endpoint,
-        stage,
-        versions,
-      });
-    }
-  }
-  return observers;
-}
-
-function latestReceipt(
-  ledger: Ledger,
-  id: string,
-  item: ReturnType<typeof detail>["items"][number],
-  observed: boolean,
-  endpoint: string,
-  runbook: string,
-) {
-  return ledger.db
-    .query<
-      { seq: number; status: string; observations: string | null },
-      [string, string, string, string, string, number, string, string]
-    >(
-      `SELECT seq, json_extract(payload_json,'$.status') AS status, json_extract(payload_json,'$.meta.observations') AS observations FROM events WHERE task_id=?
-     AND canonical_repo(repo)=canonical_repo(?) AND branch=? AND sha=? AND event_type='EVIDENCE_CAPTURED'
-     AND json_extract(payload_json,'$.release_id')=?
-     AND (?=0 OR (json_extract(payload_json,'$.source')='tool' AND json_extract(payload_json,'$.meta.delivery_endpoint')=? AND json_extract(payload_json,'$.meta.observed_runbook')=?))
-     AND json_extract(payload_json,'$.kind')='prod' AND json_type(payload_json,'$.meta.action_id') IS NULL AND json_extract(payload_json,'$.status') IN ('pass','fail') ORDER BY seq DESC LIMIT 1`,
-    )
-    .get(
-      item.task_id,
-      item.repo,
-      item.branch,
-      item.expected_head_sha,
-      id,
-      Number(observed),
-      endpoint,
-      runbook,
-    );
-}
-
-export function observeRelease(ledger: Ledger, id: string) {
-  function approved() {
-    const release = detail(ledger, id);
-    const rb = release.runbook_id && ledger.getRunbook(release.runbook_id);
-    if (
-      release.status !== "APPROVED" ||
-      !rb ||
-      !rb.approved_at ||
-      !["APPROVED", "COMPLETED"].includes(rb.status)
-    )
-      throw new Error("Release observation needs its approved runbook");
-    const pins = checkedActions(release, rb).release_observers ?? [];
-    if (!pins.length || canonicalJson(pins) !== canonicalJson(releaseObservers(ledger, release)))
-      throw new Error("Missing or changed release observer bindings");
-    return { pins, items: release.items, runbook_id: rb.runbook_id };
-  }
-  const { pins, items, runbook_id } = approved();
-  const reports = items.flatMap((item) => {
-    const targets = pins.filter(
-      (p) => p.task_id === item.task_id && p.repo === item.repo && p.branch === item.branch,
-    );
-    if (!targets.length) return [];
-    const latest = () => latestReceipt(ledger, id, item, true, targets[0].endpoint, runbook_id);
-    const before = latest();
-    const states = targets.map((pin) => {
-      try {
-        const fact = observeStage(ledger.workbenchRoot, pin.stage, pin.action_id, pin.endpoint, pin.versions);
-        return { action_id: pin.action_id, state: fact.state };
-      } catch (error) {
-        return { action_id: pin.action_id, state: "unconfirmed", error: String(error) };
-      }
-    });
-    const status: "pass" | "fail" = states.every((row) => row.state === "completed") ? "pass" : "fail";
-    return [{ item, targets, latest, before, states, status }];
-  });
-  withImmediateTx(ledger.db, () => {
-    if (approved().runbook_id !== runbook_id) throw new Error("Release runbook changed during observation");
-    for (const { item, targets, latest, before, states, status } of reports) {
-      const prior = latest();
-      const observations = states.map(({ action_id, state }) => ({ action_id, state }));
-      if (
-        prior?.status === status &&
-        (status === "pass" || prior.observations === canonicalJson(observations))
-      )
-        continue;
-      if (prior?.seq !== before?.seq) throw new Error("Another observation was recorded; observe again");
-      ledger.recordEvidence({
-        task_id: item.task_id,
-        repo: item.repo,
-        branch: item.branch,
-        sha: item.expected_head_sha,
-        kind: "prod",
-        source: "tool",
-        actor: "tool",
-        status,
-        summary:
-          status === "pass" ? "Target confirmed release delivery" : "Target did not confirm release delivery",
-        meta: {
-          delivery_endpoint: targets[0].endpoint,
-          observed_runbook: runbook_id,
-          observation_ids: targets.map((p) => p.action_id),
-          observations,
-        },
-      });
-    }
-  });
-  const states = reports.flatMap((report) => report.states);
-  const unconfirmed = states.find((row) => row.error) ?? states.find((row) => row.state !== "completed");
-  if (unconfirmed)
-    throw new Error(unconfirmed.error ?? "Target has not confirmed delivery for " + unconfirmed.action_id);
-  return { ok: true, release_id: id, runbook_id, observations: pins.length };
-}
-
-export function releaseStatus(ledger: Ledger, id?: string) {
+export function releaseStatus(ledger: ReleaseWriter, id?: string) {
   if (!ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='releases'").get()) {
     if (id !== undefined) throw new Error("Unknown release: " + id);
     return [];
@@ -293,24 +147,24 @@ export function releaseStatus(ledger: Ledger, id?: string) {
     .deferred();
 }
 
-function editableRelease(ledger: Ledger, id: string) {
+function editableRelease(ledger: ReleaseWriter, id: string) {
   const release = detail(ledger, id);
   if (["COMPLETED", "CANCELLED"].includes(release.status)) throw new Error("Release is " + release.status);
   return release;
 }
 
-function verifiedRelease(ledger: Ledger, id: string) {
+function verifiedRelease(ledger: ReleaseWriter, id: string) {
   const release = editableRelease(ledger, id);
   if (!["VERIFIED", "APPROVED"].includes(release.status)) throw new Error("Verify the release first");
   return release;
 }
 
-export function checkReleaseArguments(ledger: Ledger, id: string, verified: boolean) {
+export function checkReleaseArguments(ledger: ReleaseWriter, id: string, verified: boolean) {
   if (verified) verifiedRelease(ledger, id);
   else editableRelease(ledger, id);
 }
 
-export function cancelRelease(ledger: Ledger, id: string, extra: string[]) {
+export function cancelRelease(ledger: ReleaseWriter, id: string, extra: string[]) {
   return withImmediateTx(ledger.db, () => {
     const release = editableRelease(ledger, id);
     if (extra.length || release.status === "APPROVED")
@@ -320,7 +174,7 @@ export function cancelRelease(ledger: Ledger, id: string, extra: string[]) {
   });
 }
 
-export function verifyRelease(ledger: Ledger, id: string) {
+export function verifyRelease(ledger: ReleaseWriter, id: string) {
   const observations = observe(ledger, detail(ledger, id));
   return withImmediateTx(ledger.db, () => {
     editableRelease(ledger, id);
@@ -329,7 +183,7 @@ export function verifyRelease(ledger: Ledger, id: string) {
 }
 
 function withVerifiedRelease<T>(
-  ledger: Ledger,
+  ledger: ReleaseWriter,
   id: string,
   handle: (release: ReturnType<typeof detail>, checked: ReturnType<typeof inspect>) => T,
 ) {
@@ -342,7 +196,11 @@ function withVerifiedRelease<T>(
   });
 }
 
-export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: string[]; kubectl?: string[] }) {
+export function releaseRunbook(
+  ledger: ReleaseWriter,
+  id: string,
+  values: { tag?: string[]; kubectl?: string[] },
+) {
   return withVerifiedRelease(ledger, id, (release, checked) => {
     if (release.runbook_id && ledger.getRunbook(release.runbook_id)?.status !== "REVOKED")
       throw new Error("Release already linked to runbook " + release.runbook_id);
@@ -399,7 +257,11 @@ export function releaseRunbook(ledger: Ledger, id: string, values: { tag?: strin
   });
 }
 
-function releasedChildSnapshot(ledger: Ledger, task: TaskRecord, items: ReturnType<typeof detail>["items"]) {
+function releasedChildSnapshot(
+  ledger: ReleaseWriter,
+  task: TaskRecord,
+  items: ReturnType<typeof detail>["items"],
+) {
   const handoff = currentHandoff(ledger, task.task_id);
   const releaseItems = items.filter((item) => item.task_id === task.task_id);
   const rows = ledger.getTaskRepos(task.task_id);
@@ -427,7 +289,7 @@ function releasedChildSnapshot(ledger: Ledger, task: TaskRecord, items: ReturnTy
   return childCloseSnapshot(ledger, task, verified);
 }
 
-export function completeRelease(ledger: Ledger, id: string, summary?: string) {
+export function completeRelease(ledger: ReleaseWriter, id: string, summary?: string) {
   const session_id = lifecycleSession();
   const result = withVerifiedRelease(ledger, id, (release, checked) => {
     const task_ids = [...new Set(checked.items.map((i) => i.task_id))];

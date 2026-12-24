@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
 import { getSpecState } from "../spec/spec-state";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { LedgerReader } from "../types";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import type { LedgerReader } from "../base/types";
 
 import {
   boundRiskReview,
@@ -12,7 +12,7 @@ import {
   listRiskWaivers,
   type RiskBinding,
   type ReviewDisposition,
-} from "./risk-waivers-read";
+} from "../review-facts/risk-waivers-read";
 
 export {
   applicableReviewWaivers,
@@ -21,7 +21,7 @@ export {
   listRiskWaivers,
   riskWaiverIdPattern,
   type AppliedReviewWaiver,
-} from "./risk-waivers-read";
+} from "../review-facts/risk-waivers-read";
 
 /** Bind a request to the current effective native blocked receipt. */
 function currentReview(

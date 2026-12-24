@@ -1,9 +1,9 @@
 import { redactSecrets } from "../../shared/redact";
-import { currentTaskCheckout } from "../checkout";
-import { lifecycleSession } from "../session";
+import { currentTaskCheckout } from "../task-checkout/checkout";
+import { lifecycleSession } from "../base/session";
 import { getSpecState } from "../spec/spec-state";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { TaskReadAccess } from "../types";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import type { TaskReadAccess } from "../base/types";
 import { publishRelayCard } from "./relay-card";
 
 import { relayEventType, relayRows, type RelaySnapshot } from "./relay-projection";

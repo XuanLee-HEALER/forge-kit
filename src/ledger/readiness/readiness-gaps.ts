@@ -1,8 +1,8 @@
-import { waiverForEvidence } from "../review/baseline-waivers-read";
-import type { TaskQueryReader } from "../read-queries";
+import { waiverForEvidence } from "../review-facts/baseline-waivers-read";
+import type { TaskQueryReader } from "../base/read-queries";
 import type { Context, ReadinessParams } from "./readiness-context";
 import type { BranchEvidence, EvidenceResult, Summary } from "./readiness-evidence";
-import { isRolloutEndpoint } from "../types";
+import { isRolloutEndpoint } from "../base/types";
 
 export type Gaps = { missing: string[]; hasExplicitFailure: boolean };
 

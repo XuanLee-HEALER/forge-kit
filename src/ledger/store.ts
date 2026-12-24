@@ -4,9 +4,9 @@ import { dirname } from "node:path";
 import { canonicalRepoPath } from "../workbench/config";
 import { exportArchive } from "./archive/files-legacy";
 import * as archive from "./delivery/archive";
-import * as evidence from "./evidence";
+import * as evidence from "./evidence/evidence";
 import { bindMemoryRefresh } from "./memory/memory-refresh";
-import * as queries from "./queries";
+import * as queries from "./task-queries/queries";
 import * as readiness from "./readiness/readiness";
 import type { ReadinessParams } from "./readiness/readiness-context";
 import {
@@ -19,11 +19,11 @@ import {
   listRunbooks,
   revokeRunbook,
 } from "./delivery/runbook";
-import { ensureInitialized, verify } from "./schema";
+import { ensureInitialized, verify } from "./base/schema";
 import { amendSpec } from "./spec/spec-amendment";
 import { freezeSpec } from "./spec/spec";
 import { getSpecState, listActiveSpecLocks } from "./spec/spec-state";
-import * as tasks from "./tasks";
+import * as tasks from "./task-lifecycle/tasks";
 import {
   ledgerDbPath,
   type EventRecord,
@@ -36,7 +36,7 @@ import {
   type TaskRecord,
   type TaskRepoRecord,
   type TaskSpecState,
-} from "./types";
+} from "./base/types";
 
 export class Ledger {
   readonly db: Database;

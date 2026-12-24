@@ -1,6 +1,6 @@
 import { unlinkSync } from "node:fs";
-import { withImmediateTx } from "../transactions";
-import type { LedgerReader } from "../types";
+import { withImmediateTx } from "../base/transactions";
+import type { LedgerReader } from "../base/types";
 import { redactAuditText } from "../../shared/redact";
 import { auditChild, auditDirectory, auditFile, auditRoot, backupName, validAuditTask } from "./files-path";
 import {

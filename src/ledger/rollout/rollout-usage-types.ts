@@ -1,4 +1,4 @@
-import type { Stage, Usage } from "../cost/usage";
+import type { Stage, Usage } from "../cost-facts/usage";
 
 export type RolloutUsage = Usage;
 export type RolloutIncrement = {

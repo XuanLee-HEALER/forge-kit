@@ -1,7 +1,7 @@
 import { refreshAudit } from "../archive/refresh";
 import { auditRefreshLargeBytes, createRefreshBudget } from "../../rollout/refresh-budget";
 import { costWindow, readCostReport } from "./cost-report";
-import { tokenFields, type Usage } from "./usage";
+import { tokenFields, type Usage } from "../cost-facts/usage";
 
 /** Build a CLI cost report with one shared in-process archive refresh budget. */
 export function costReport(

@@ -1,7 +1,7 @@
 import { mkdtempSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { withImmediateTx } from "../transactions";
-import type { LedgerReader } from "../types";
+import { withImmediateTx } from "../base/transactions";
+import type { LedgerReader } from "../base/types";
 import { ensurePrivateIgnored } from "../../shared/audit-ignore";
 import { redactAuditText } from "../../shared/redact";
 import {
@@ -23,7 +23,7 @@ import {
   writePrivateFile,
 } from "./files-path";
 import { restoreOwnedAudit } from "./files-staging";
-import { captureEvidence } from "./summary-evidence";
+import { captureEvidence } from "../archive-facts/summary-evidence";
 import { buildAudit, summaryMarkdown, type Summary } from "./summary";
 
 interface AuditOptions {

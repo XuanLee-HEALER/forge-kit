@@ -1,7 +1,7 @@
 import { decodeGateSnapshot, type GateSnapshotAttachment } from "../readiness/gate-snapshot";
-import { normalizeReviewRole, type EventRecord } from "../types";
-import type { Stage } from "../cost/usage";
-import { time, type StageResult } from "./summary-evidence";
+import { normalizeReviewRole, type EventRecord } from "../base/types";
+import type { Stage } from "../cost-facts/usage";
+import { time, type StageResult } from "../archive-facts/summary-evidence";
 
 export type Window = { stage: Stage; start: number; end: number };
 export type TimedResult = StageResult & { start?: number; end?: number };

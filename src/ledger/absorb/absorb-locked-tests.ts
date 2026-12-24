@@ -4,9 +4,13 @@ import { installedInstance } from "../../workflow/workflow-config";
 import { pinnedTreeFiles } from "../../git/pinned-tree";
 import { regularTestMode, type LockedTestBaseline } from "../spec/locked-test-updates";
 import { effectiveTestBaseline } from "../spec/spec-state";
-import type { EventRecord, LockedTreeEntry, TaskReadAccess, TaskRepoRecord } from "../types";
-import type { ClosedEvidence, LockedTestUpdate, ReviewReference } from "./absorb-evidence-bindings";
-import { independentChildReviewGaps } from "./absorb-review-graph";
+import type { EventRecord, LockedTreeEntry, TaskReadAccess, TaskRepoRecord } from "../base/types";
+import type {
+  ClosedEvidence,
+  LockedTestUpdate,
+  ReviewReference,
+} from "../absorb-facts/absorb-evidence-bindings";
+import { independentChildReviewGaps } from "../absorb-facts/absorb-review-graph";
 
 type TreeObject = Pick<LockedTreeEntry, "mode" | "oid">;
 

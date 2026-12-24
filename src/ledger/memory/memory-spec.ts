@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { isPathWithin, realpathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { sha256Hex } from "../../shared/hash";
 import { memoryText } from "./memory-text";
-import type { TaskSpecState } from "../types";
+import type { TaskSpecState } from "../base/types";
 
 const specLimit = 256 * 1024;
 

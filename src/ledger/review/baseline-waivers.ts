@@ -19,10 +19,10 @@ import {
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { lockedFailureParser, verificationPolicy } from "../../workflow/workflow-config";
-import { cleanCheckout, executionSnapshot } from "../delivery/execution";
-import { resolveTaskCheckout } from "../checkout";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import type { LedgerReader } from "../types";
+import { cleanCheckout, executionSnapshot } from "../delivery-checks/execution";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import type { LedgerReader } from "../base/types";
 
 import {
   listWaivers,
@@ -30,7 +30,7 @@ import {
   waiverEvidence,
   type Binding,
   type WaiverTarget,
-} from "./baseline-waivers-read";
+} from "../review-facts/baseline-waivers-read";
 
 export {
   listWaivers,
@@ -41,7 +41,7 @@ export {
   waiverReferenceValid,
   waivedStageTargetedReceipt,
   type WaiverReceipt,
-} from "./baseline-waivers-read";
+} from "../review-facts/baseline-waivers-read";
 
 function appendWaiver(
   ledger: LedgerReader,

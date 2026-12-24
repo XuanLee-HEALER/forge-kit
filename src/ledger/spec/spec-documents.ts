@@ -12,7 +12,7 @@ import { relativePathWithin } from "../../shared/fs-safe";
 import { sha256Hex, sha256File } from "../../shared/hash";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { readSpecOnce } from "./spec-read-scope";
-import { usesV05, type TaskReadAccess, type TaskSpecState } from "../types";
+import { usesV05, type TaskReadAccess, type TaskSpecState } from "../base/types";
 
 /** Return the recorded relative spelling allowed by the spec directory policy. */
 function relativeSpecPath(root: string, path: string): string | null {

@@ -7,13 +7,24 @@ import { canonicalRepoPath } from "../../workbench/config";
 import { normalizeDbHost } from "../../shared/db-host";
 import { runGit } from "../../git/git";
 import { canonicalizeOsPath } from "../../shared/path";
-import { resolveTaskCheckout } from "../checkout";
-import { verifiedPr } from "./pr";
-import { requireReleaseBase, type HandoffItem, type Snapshot } from "./release-inspection";
-import type { Ledger } from "../store";
-import { appendEventInTx, withImmediateTx } from "../transactions";
-import { evidenceSource, isRolloutEndpoint, nowIso } from "../types";
-import { requireChildDelivery } from "../absorb/child-delivery";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import { verifiedPr } from "../delivery-plan/pr";
+import { requireReleaseBase, type HandoffItem, type Snapshot } from "../release-checks/release-inspection";
+import type { ReleaseLedger } from "../release-checks/release-inspection";
+import type { ReadinessParams } from "../readiness/readiness-context";
+
+import { appendEventInTx, withImmediateTx } from "../base/transactions";
+import { evidenceSource, isRolloutEndpoint, nowIso } from "../base/types";
+import { requireChildDelivery } from "../child-policy/child-delivery";
+
+type HandoffLedger = ReleaseLedger & {
+  checkPushReadiness(params: ReadinessParams): {
+    ready: boolean;
+    missing: string[];
+    hasExplicitFailure: boolean;
+    recordedReviewRoles: string[];
+  };
+};
 
 /**
  * Record verified PR and optional SQL bindings for an open PR or rollout task in one ledger transaction.
@@ -21,7 +32,7 @@ import { requireChildDelivery } from "../absorb/child-delivery";
  * ledger tip and PR trailers.
  */
 export function handoff(
-  ledger: Ledger,
+  ledger: HandoffLedger,
   task_id: string,
   sql: string[],
   rollback?: string,
@@ -193,7 +204,7 @@ export function handoff(
   return result;
 }
 
-function invalidateTaskReleases(ledger: Ledger, task_id: string) {
+function invalidateTaskReleases(ledger: HandoffLedger, task_id: string) {
   const affected = ledger.db
     .query<{ release_id: string; runbook_id: string | null }, [string]>(
       "SELECT DISTINCT r.release_id,r.runbook_id FROM releases r JOIN release_items i USING(release_id) WHERE i.task_id=? AND r.status IN ('DRAFT','VERIFIED','APPROVED')",
@@ -211,7 +222,7 @@ function invalidateTaskReleases(ledger: Ledger, task_id: string) {
   }
 }
 
-export function resume(ledger: Ledger, task_id: string, reason?: string) {
+export function resume(ledger: HandoffLedger, task_id: string, reason?: string) {
   return withImmediateTx(ledger.db, () => {
     if (ledger.getTask(task_id)?.status !== "HANDED_OFF")
       throw new Error("Expected HANDED_OFF task: " + task_id);

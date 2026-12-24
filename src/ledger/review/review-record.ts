@@ -13,15 +13,15 @@ import {
   reviewRoles,
 } from "../../workbench/config";
 import { runGit } from "../../git/git";
-import { resolveTaskCheckout } from "../checkout";
-import { recordEvidence } from "../evidence";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import { recordEvidence } from "../evidence/evidence";
 import { convergenceBlocked } from "./convergence";
-import { compareReviewTrees } from "./review-range";
-import { readReviewReceipt } from "./review-receipt";
+import { compareReviewTrees } from "../review-facts/review-range";
+import { readReviewReceipt } from "../review-facts/review-receipt";
 import { getSpecState, historicalReviewBindings, minimumReviewFloor } from "../spec/spec-state";
-import type { Ledger } from "../store";
-import { withImmediateTx } from "../transactions";
-import type { EventRecord, TaskSpecState } from "../types";
+import type { ReleaseLedger } from "../release-checks/release-inspection";
+import { withImmediateTx } from "../base/transactions";
+import type { EventRecord, TaskSpecState } from "../base/types";
 
 interface ReviewOptions {
   repo?: string;
@@ -80,7 +80,7 @@ function readReport(file: string) {
   }
 }
 
-function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpecState) {
+function consecutiveBlocked(ledger: ReleaseLedger, current: EventRecord, spec: TaskSpecState) {
   const records = ledger.db
     .query<EventRecord, [string, string | null, string | null, number]>(
       `SELECT * FROM events
@@ -108,7 +108,7 @@ function consecutiveBlocked(ledger: Ledger, current: EventRecord, spec: TaskSpec
 
 /** Report the current convergence stop while retaining the independent L3 protection. */
 function reviewCircuitBreaker(
-  ledger: Ledger,
+  ledger: ReleaseLedger,
   event: EventRecord,
   spec: TaskSpecState,
   role: string,
@@ -146,7 +146,7 @@ function reviewCircuitBreaker(
 
 /** Register an inspected native report against the current freeze and attached branch. */
 export function recordReview(
-  ledger: Ledger,
+  ledger: ReleaseLedger,
   task: string,
   { risk: suppliedRisk, ...options }: ReviewOptions,
 ): ReviewRecord {

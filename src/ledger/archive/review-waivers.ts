@@ -1,6 +1,6 @@
 import { decodeGateSnapshot } from "../readiness/gate-snapshot";
-import type { BoundReviewWaiver } from "../review/risk-waivers-read";
-import type { EventRecord } from "../types";
+import type { BoundReviewWaiver } from "../review-facts/risk-waivers-read";
+import type { EventRecord } from "../base/types";
 import { redactAuditText } from "../../shared/redact";
 
 /** Preserve the disposition facts attested at closing, even if later revoked. */

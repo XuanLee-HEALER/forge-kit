@@ -1,6 +1,6 @@
 import { object } from "../../rollout/rollout-record";
 import type { Note, RolloutIncrement, RolloutUsage } from "./rollout-usage-types";
-import { tokenFields, type TokenField } from "../cost/usage";
+import { tokenFields, type TokenField } from "../cost-facts/usage";
 
 /** Initialize every counter as unknown so omissions remain distinguishable from zero. */
 function emptyUsage(): RolloutUsage {

@@ -1,10 +1,10 @@
 import { loadWorkbenchConfig } from "../../workbench/config";
-import { currentTaskCheckout } from "../checkout";
-import { requiredChecksPending } from "./pr";
-import type { TaskReader } from "../queries";
+import { currentTaskCheckout } from "../task-checkout/checkout";
+import { requiredChecksPending } from "../delivery-plan/pr";
+import type { TaskReader } from "../task-queries/queries";
 import { checkReadiness, requiresProductionCi } from "../readiness/readiness";
-import { checkDeliveryDefinition, type ExactPlan } from "./ship-actions";
-import { isRolloutEndpoint, type RunbookActions } from "../types";
+import { checkDeliveryDefinition, type ExactPlan } from "../delivery-plan/ship-actions";
+import { isRolloutEndpoint, type RunbookActions } from "../base/types";
 
 export function hasProductionTag(root: string, tags: { tag: string }[] = []) {
   return (

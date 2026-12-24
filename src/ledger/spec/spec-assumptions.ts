@@ -1,4 +1,4 @@
-import type { TaskReadAccess, SpecFrozenPayload } from "../types";
+import type { TaskReadAccess, SpecFrozenPayload } from "../base/types";
 
 type Line = { number: number; text: string };
 type Entry = {

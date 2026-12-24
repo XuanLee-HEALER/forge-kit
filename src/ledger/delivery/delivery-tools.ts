@@ -1,14 +1,18 @@
 import { readCommitRevision } from "../../git/commit-revision";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid, checkoutEnvironment, runGit, runProcess } from "../../git/git";
-import { usesV05 } from "../types";
-import { verifiedPr } from "./pr";
-import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../checkout";
-import type { Ledger } from "../store";
-import { withImmediateTx } from "../transactions";
+import { usesV05 } from "../base/types";
+import { verifiedPr } from "../delivery-plan/pr";
+import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../task-checkout/checkout";
+import type { LedgerReader, EventRecord } from "../base/types";
+import type { RecordEvidenceParams } from "../evidence/evidence";
+
+import { withImmediateTx } from "../base/transactions";
+
+type PrEvidenceLedger = LedgerReader & { recordEvidence(params: RecordEvidenceParams): EventRecord };
 
 /** Select a unique attachment on an open task, with optional branch disambiguation. */
-export function attached(ledger: Ledger, task: string, repo: string, branch?: string) {
+export function attached(ledger: LedgerReader, task: string, repo: string, branch?: string) {
   const rows = ledger
     .getTaskRepos(task)
     .filter(
@@ -52,7 +56,7 @@ function mainContainsHead(dir: string, url: string, head: string): string {
 }
 
 export function syncPr(
-  ledger: Ledger,
+  ledger: PrEvidenceLedger,
   task: string,
   repo: string,
   pr?: string,

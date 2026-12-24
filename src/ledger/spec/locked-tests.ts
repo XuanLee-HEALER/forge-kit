@@ -1,6 +1,6 @@
 import { treeEntries } from "../../git/pinned-tree";
 import { sha256Hex } from "../../shared/hash";
-import { resolveTaskCheckout } from "../checkout";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
 import {
   existsSync,
   incompleteRead,
@@ -12,7 +12,7 @@ import {
 import { join } from "node:path";
 import { runGit } from "../../git/git";
 import { canonicalizeMaybePath, matchesGlob } from "../../shared/path";
-import type { TaskReadAccess, LockedGitlinks } from "../types";
+import type { TaskReadAccess, LockedGitlinks } from "../base/types";
 import {
   coverageAtCheckout,
   excludedTestDirectories,

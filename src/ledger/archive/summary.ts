@@ -1,14 +1,12 @@
+import { auditedAdvancements, auditedSources } from "../archive-schema/summary-projections";
+import type { Summary } from "../archive-schema/summary-types";
 import { archivedReviewWaivers } from "./review-waivers";
-import { advancementHistory } from "../advance/history";
-import { decodeGateSnapshot } from "../readiness/gate-snapshot";
-import { isEvidenceSourceRecord } from "../readiness/evidence-sources";
 import { redactAuditText } from "../../shared/redact";
-import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
 import type { RolloutInputs } from "../../rollout/rollout-files";
 import type { RolloutPrefixObserver } from "../../rollout/rollout-prefixes";
 import { readRollouts, type RolloutRefresh } from "../rollout/rollout";
 import { usageIdentityKey } from "../rollout/rollout-requests";
-import { time, type Evidence } from "./summary-evidence";
+import { time, type Evidence } from "../archive-facts/summary-evidence";
 import { stageClassifier } from "./summary-stages";
 import {
   accountingRoles,
@@ -18,7 +16,7 @@ import {
   tokenFields,
   usageBuckets,
   type Usage,
-} from "../cost/usage";
+} from "../cost-facts/usage";
 
 function activeDuration(intervals: [number, number][]) {
   let end = -Infinity;
@@ -31,74 +29,6 @@ function activeDuration(intervals: [number, number][]) {
     end = Math.max(end, finish);
   }
   return valid.length ? duration : null;
-}
-
-/** Reconstruct evidence history from frozen witnesses and redact its free text before publishing. */
-function auditedAdvancements({ task, events }: Evidence) {
-  const safeProse = (value: string) => redactAuditText(redactAuditRuntimeCommand(value));
-  const close = task.status === "CLOSED" && events.findLast(({ event_type }) => event_type === "TASK_CLOSED");
-  const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts).snapshot : null;
-  return advancementHistory(
-    events,
-    snapshot?.attachments.flatMap(({ evidence_advancements }) => evidence_advancements ?? []),
-    "close",
-  ).map(({ task_id, repo, branch, kind, reason, invalid_reason, diff_files, policy, ...record }) => ({
-    ...record,
-    task_id: redactAuditText(task_id),
-    repo: repo === null ? null : redactAuditText(repo),
-    branch: branch === null ? null : redactAuditText(branch),
-    ...(kind !== undefined && { kind: safeProse(kind) }),
-    ...(reason !== undefined && { reason: safeProse(reason) }),
-    ...(invalid_reason !== undefined && { invalid_reason: safeProse(invalid_reason) }),
-    ...(diff_files && { diff_files: diff_files.map(redactAuditText) }),
-    ...(policy && {
-      policy: {
-        ...policy,
-        non_advanceable_globs: redactAuditArguments(policy.non_advanceable_globs),
-        ...(policy.rule === "verify"
-          ? { environment: safeProse(policy.environment), stages: redactAuditArguments(policy.stages) }
-          : { source: safeProse(policy.source) }),
-      },
-    }),
-  }));
-}
-
-/** Disclose the persisted source projection at the witnessed revision with audit text redaction. */
-function auditedSources({ task, events }: Evidence) {
-  const close = task.status === "CLOSED" && events.findLast(({ event_type }) => event_type === "TASK_CLOSED");
-  const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts).snapshot : null;
-  const delivered = events.findLast(({ event_type }) => event_type === "FAST_TRACK_REDEEMED");
-  let records: unknown;
-  try {
-    records = snapshot
-      ? snapshot.attachments.flatMap(({ evidence_sources }) => evidence_sources ?? [])
-      : delivered && JSON.parse(delivered.payload_json).evidence_sources;
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(records)) return [];
-  return records.filter(isEvidenceSourceRecord).map((record) => {
-    const { repo, branch, kind, child_id, waived_stages, head, source, receipt_seq, advancement_seq } =
-      record;
-    return {
-      repo: redactAuditText(repo),
-      branch: redactAuditText(branch),
-      kind: redactAuditText(kind),
-      head,
-      source,
-      receipt_seq,
-      ...(advancement_seq !== undefined && { advancement_seq }),
-      ...(child_id && { child_id: redactAuditText(child_id) }),
-      ...(waived_stages && {
-        waived_stages: waived_stages.map(({ stage_id, waiver_id, waiver_approval_seq, targeted_seq }) => ({
-          stage_id: redactAuditText(stage_id),
-          waiver_id: redactAuditText(waiver_id),
-          waiver_approval_seq,
-          targeted_seq,
-        })),
-      }),
-    };
-  });
 }
 
 /** Build an archive and trace together, optionally continuing a prepared refresh inventory. */
@@ -146,7 +76,7 @@ export function buildAudit(
   const evidence_advancements = auditedAdvancements(evidence);
   const evidence_sources = auditedSources(evidence);
   const review_waivers = archivedReviewWaivers(evidence.events);
-  const summary = {
+  const summary: Summary = {
     schema_version: 1,
     task_id: redactAuditText(task.task_id),
     status: task.status,
@@ -214,8 +144,7 @@ export function buildAudit(
   return { summary, trace: rollout.trace };
 }
 
-export type Summary = ReturnType<typeof buildAudit>["summary"];
-export type Rework = Summary["rework"];
+export type { Summary, Rework } from "../archive-schema/summary-types";
 
 function cell(value: string | number | null) {
   return String(value ?? "—")

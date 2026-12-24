@@ -1,8 +1,9 @@
 import { redactSecrets } from "../../shared/redact";
-import { trimUtf8 } from "../memory/memory-text";
-import type { TaskReadAccess } from "../types";
+import { trimUtf8 } from "../base/text";
+import type { TaskReadAccess } from "../base/types";
 
-export const relayEventType = "SESSION_RELAY_RECORDED";
+import { relayEventType } from "../base/memory-events";
+export { relayEventType } from "../base/memory-events";
 
 export type RelaySnapshot = {
   summary: string;

@@ -1,5 +1,5 @@
-import { advancementWitness } from "../advance/history";
-import type { TaskRepoRecord, TaskSpecState } from "../types";
+import { advancementWitness } from "../advancement-facts/history";
+import type { TaskRepoRecord, TaskSpecState } from "../base/types";
 import {
   aggregateGateOutcomes,
   type GateOutcome,

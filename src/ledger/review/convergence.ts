@@ -1,10 +1,10 @@
 import { historicalReviewBindings } from "../spec/spec-state";
-import type { Ledger } from "../store";
-import type { EventRecord } from "../types";
-import { readHistoricalReviewReceipt } from "./review-receipt";
+import type { LedgerReader } from "../base/types";
+import type { EventRecord } from "../base/types";
+import { readHistoricalReviewReceipt } from "../review-facts/review-receipt";
 
 /** Count native blocked reviews since the last pass or requirement boundary for this exact review group. */
-export function convergenceBlocked(ledger: Ledger, current: EventRecord, role: string) {
+export function convergenceBlocked(ledger: LedgerReader, current: EventRecord, role: string) {
   const boundary = ledger.db
     .query<{ seq: number }, [string, number]>(
       `SELECT seq FROM events

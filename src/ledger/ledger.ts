@@ -23,7 +23,7 @@ export {
   type TaskSpecState,
   type TaskStatus,
   type VerificationDepth,
-} from "./types";
+} from "./base/types";
 export { SPEC_AMEND_STALE_MAP } from "./spec/spec-amendment";
 export { tokenizeSimpleShellCommand } from "../command-analysis/shell";
 export { normalizeKubectlTokens } from "./delivery/runbook";

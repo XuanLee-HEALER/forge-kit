@@ -3,9 +3,9 @@ import { isOid, runGit } from "../../git/git";
 import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
 import { resolveVerificationForRepo } from "../../workbench/instance";
 import { installedInstance } from "../../workflow/workflow-config";
-import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../checkout";
-import { childHistoryGap } from "../absorb/child-history";
-import type { TaskReader } from "../queries";
+import { prRemoteRefs, reachableFromRefs, resolveTaskCheckout } from "../task-checkout/checkout";
+import { childHistoryGap } from "../child-facts/child-history";
+import type { TaskReader } from "../task-queries/queries";
 import type { GateSnapshotAttachment } from "../readiness/gate-snapshot";
 import {
   inspectedSnapshotAttachment,
@@ -17,10 +17,10 @@ import { hasPushReceipt } from "../readiness/push-receipt";
 import { inspectReadiness } from "../readiness/readiness";
 import type { ReadinessParams } from "../readiness/readiness-context";
 import { checkBlockers, type Gaps, type RequiredEvidenceResult } from "../readiness/readiness-gaps";
-import type { WaiverReceipt } from "../review/baseline-waivers";
+import type { WaiverReceipt } from "../review-facts/baseline-waivers-read";
 import { getSpecState } from "../spec/spec-state";
-import { isRolloutEndpoint, usesV05, type TaskRecord, type TaskRepoRecord } from "../types";
-import { deploymentStages } from "./release-inspection";
+import { isRolloutEndpoint, usesV05, type TaskRecord, type TaskRepoRecord } from "../base/types";
+import { deploymentStages } from "../release-checks/release-inspection";
 
 const unsafeCheckout = "The attached checkout or its locked inputs could not be verified safely.";
 const noBranch = "The attached branch could not be resolved and no admissible delivery candidate was found.";

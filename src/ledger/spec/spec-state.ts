@@ -16,7 +16,7 @@ import type {
   SpecFrozenPayload,
   TaskRepoRecord,
   TaskSpecState,
-} from "../types";
+} from "../base/types";
 
 export const VALID_SPEC_AMEND_SCOPES = new Set<string>([
   "requirement",

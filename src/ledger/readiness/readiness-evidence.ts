@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { resolveTaskCheckout } from "../checkout";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { EvidenceSourceRecord } from "./evidence-sources";
 import { isOid } from "../../git/git";
 import {
@@ -9,17 +9,17 @@ import {
   verificationReceiptStages,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
-import { boundAbsorptions } from "../absorb/absorb-evidence-bindings";
-import { absorbedVerificationAt } from "../absorb/absorb-verification";
+import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
+import { absorbedVerificationAt } from "../absorb-facts/absorb-verification";
 import {
   waivedStageTargetedReceipt,
   waiverReferenceValid,
   type WaiverReceipt,
-} from "../review/baseline-waivers-read";
+} from "../review-facts/baseline-waivers-read";
 import { hasLocalPushCommit } from "../../git/push-refs";
 import { isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
-import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "../types";
+import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "../base/types";
 
 export type EvidenceResult = {
   seq: number;
