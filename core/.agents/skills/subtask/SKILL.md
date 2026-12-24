@@ -19,6 +19,6 @@ description: 仅在操作者显式要求开启子任务或调用 $subtask 时使
 
 4. 按冻结规格独立实施和测试，执行独立 `$review`。逐 repo 按有效验证环境执行 `forge verify --task <child-id> --repo <repo>`，配置为 `isolated` 时追加 `--isolated`。可在获准的 FAT 环境做人验。满足子账终点与关账条件后独立执行 `forge ledger close <child-id>`。
 
-子任务的初始分叉点 P0 为挂载的 `base_sha`，仅负责 P0..C_end 的开发、评审、验证、可选 FAT 和关账。禁止同步或合入父分支在 P0 后的更新，禁止子任务合回父分支。review-plan、readiness 或关账报告引入父分支更新时，恢复为仅含子任务改动的分支，由父任务负责集成。父任务独占合并、冲突解决、父分支演进的语义适配、合并边复核和集成验证，完成后执行 ledger absorb。
+子任务的初始分叉点 P0 为挂载的 `base_sha`，仅负责 P0..C_end 的开发、评审、验证、可选中间环境验收和关账。禁止同步或合入父分支在 P0 后的更新，禁止子任务合回父分支。review-plan、readiness 或关账报告引入父分支更新时，恢复为仅含子任务改动的分支，由父任务负责集成。父任务独占合并、冲突解决、父分支演进的语义适配、合并边复核和集成验证，完成后执行 ledger absorb。
 
 关账后输出实际父子 ID 和逐仓接入说明。已有仓先合入父分支，冲突解决提交单独增量评审。新仓由父会话直接接收子分支。给出替换为实际 ID 的 `forge ledger absorb <parent-id> --child <child-id>` 及 `forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际理由>"`，由父会话按 `$ship` 指引处置。

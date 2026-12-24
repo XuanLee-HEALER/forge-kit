@@ -19,7 +19,7 @@ description: 将已验证的版本交付到授权终点，核验回执并关账�
 
 子任务按 `$subtask` 在独立短分支交付到获准的子任务终点，独立关账后移交父会话。
 
-子任务仅负责初始分叉点 P0（base_sha）至 C_end 的开发、评审、验证、可选 FAT 和关账。禁止子任务同步或合入 P0 后父分支更新，禁止子任务合回父分支。父任务独占合并、冲突解决、语义适配、合并边复核和集成验证，完成后执行 ledger absorb。
+子任务仅负责初始分叉点 P0（base_sha）至 C_end 的开发、评审、验证、可选中间环境验收和关账，中间环境验收沿用 `$subtask` 的授权条件。禁止子任务同步或合入 P0 后父分支更新，禁止子任务合回父分支。父任务独占合并、冲突解决、语义适配、合并边复核和集成验证，完成后执行 ledger absorb。
 
 1. 父会话用 `forge ledger memory <parent-id>`、`forge ledger readiness <parent-id>` 或 `forge ledger list --json` 确认待处置的已关闭子任务及剩余范围。父任务为 HANDED_OFF 时先执行 `forge ledger resume <parent-id>`，由有权的 OPEN 父会话处置。
 2. 父任务已挂载的仓先把子任务提交合入对应父分支。冲突解决提交单独做增量评审。父任务尚未挂载的仓由吸收操作直接接收已关闭的子分支，沿用该分支。
