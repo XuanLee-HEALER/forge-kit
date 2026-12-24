@@ -299,22 +299,61 @@ function findCycle(graph: ReadonlyMap<string, ReadonlySet<string>>): string[] | 
   }
 }
 
-/** Collapse file edges to their first directory and retain one representative edge per pair. */
-function topLevelGraph(graph: ReadonlyMap<string, ReadonlySet<string>>) {
+/** Aggregate file edges by module, excluding unclassified paths and preserving a representative per pair. */
+function aggregateGraph(
+  graph: ReadonlyMap<string, ReadonlySet<string>>,
+  classify: (path: string) => string | undefined,
+) {
+  const classification = new Map([...graph.keys()].map((path) => [path, classify(path)]));
   const modules = new Map<string, Set<string>>();
   const representatives = new Map<string, string>();
   for (const [source, targets] of graph) {
-    const module = source.split("/")[0];
+    const module = classification.get(source);
+    if (module === undefined) continue;
     if (!modules.has(module)) modules.set(module, new Set());
     for (const target of targets) {
-      const dependency = target.split("/")[0];
-      if (module === dependency) continue;
+      const dependency = classification.get(target);
+      if (dependency === undefined || module === dependency) continue;
       modules.get(module)!.add(dependency);
       const key = JSON.stringify([module, dependency]);
       if (!representatives.has(key)) representatives.set(key, `src/${source} -> src/${target}`);
     }
   }
   return { modules, representatives };
+}
+
+/** Collapse file edges to their first directory. */
+function topLevelGraph(graph: ReadonlyMap<string, ReadonlySet<string>>) {
+  return aggregateGraph(graph, (path) => path.split("/")[0]);
+}
+
+// All root ledger entry points belong to the facade; base implementations live in ledger/base/.
+const ledgerFacadeFiles = new Set([
+  "break-glass.ts",
+  "chain-check.ts",
+  "checkout.ts",
+  "evidence.ts",
+  "heavy-runs.ts",
+  "ledger.ts",
+  "publication-lock.ts",
+  "queries.ts",
+  "read-queries.ts",
+  "schema-version.ts",
+  "schema.ts",
+  "session.ts",
+  "store.ts",
+  "task-runs.ts",
+  "tasks.ts",
+  "transactions.ts",
+  "types.ts",
+]);
+
+/** Treat every direct ledger subdirectory as its own module and known root files as one facade. */
+function ledgerModule(path: string): string | undefined {
+  const [topLevel, child, nested] = path.split("/");
+  if (topLevel !== "ledger") return undefined;
+  if (nested !== undefined) return `ledger/${child}`;
+  if (ledgerFacadeFiles.has(child)) return "ledger";
 }
 
 /** List direct files, treating an absent directory as empty for independent structure fixtures. */
@@ -335,6 +374,11 @@ for (const file of directFiles(join(root, "src"))) {
   // The project source root has no entry files. Ignore the same Finder metadata as Git.
   if (file !== ".DS_Store") violations.push(`Unexpected root source file: src/${file}`);
 }
+for (const file of directFiles(join(root, "src", "ledger"))) {
+  if (file !== ".DS_Store" && !ledgerFacadeFiles.has(file)) {
+    violations.push(`Unclassified ledger root source file: src/ledger/${file}`);
+  }
+}
 const graph = sourceGraph(root);
 const cycle = findCycle(graph);
 if (cycle) {
@@ -348,6 +392,14 @@ if (moduleCycle) {
     .slice(1)
     .map((target, index) => representatives.get(JSON.stringify([moduleCycle[index], target])));
   violations.push(`Circular top-level module dependency: ${moduleCycle.join(" -> ")}\n${edges.join("\n")}`);
+}
+const ledgerGraph = aggregateGraph(graph, ledgerModule);
+const ledgerCycle = findCycle(ledgerGraph.modules);
+if (ledgerCycle) {
+  const edges = ledgerCycle
+    .slice(1)
+    .map((target, index) => ledgerGraph.representatives.get(JSON.stringify([ledgerCycle[index], target])));
+  violations.push(`Circular ledger submodule dependency: ${ledgerCycle.join(" -> ")}\n${edges.join("\n")}`);
 }
 const boundaryViolations = findBoundaryViolations(graph);
 
