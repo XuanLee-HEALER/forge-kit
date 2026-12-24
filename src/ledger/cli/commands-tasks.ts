@@ -224,7 +224,13 @@ ${childDefaultBranchHelp}`,
     );
 
   taskLeaf(ledger, "amend", "Amend a task specification")
-    .usage("<task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text> [--actor <name>]")
+    .usage(
+      "<task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text> [--actor <name>]",
+    )
+    .addHelpText(
+      "after",
+      "\nFor full tasks, addendum permits appended Markdown entries and derived spec edits. Preserve SSOT and all frozen entries; conflicts require requirement/invariant and full review.",
+    )
     .option("--scope <scope>")
     .option("--reason <text>")
     .option("--actor <name>", undefined, "agent")
@@ -288,7 +294,7 @@ export function registerEvidenceCommands(ledger: Command) {
     .usage("<task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]")
     .option("--repo <repo>", "Select an attached repository")
     .option("--branch <branch>", "Select an attached branch")
-    .option("--base <sha>", "Commit SHA, defaulting to the task baseline")
+    .option("--base <sha>", "Explicit commit SHA; defaults to uncovered review ranges")
     .option("--head <sha>", "Commit SHA, defaulting to the local branch tip")
     .option("--json", "Print the plan as JSON")
     .addHelpText(
@@ -296,7 +302,9 @@ export function registerEvidenceCommands(ledger: Command) {
       `
 The range must be on the attached branch's history, after or at the task baseline
 with a strictly later head. At 30 handwritten changed files or 1500 handwritten
-added and deleted lines the tier is partitioned.
+added and deleted lines the tier is partitioned. With no explicit range, plans
+use valid role coverage to size pending ranges. Explicit selections retain all
+other pending ranges and unresolved issues in the plan.
 
 Scale excludes common dependency lock files, regular files in generated/ or
 __generated__/ directories, *.generated.* and *.gen.* names, and files with a

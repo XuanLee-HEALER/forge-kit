@@ -11,6 +11,13 @@ import { canonicalRepoPath } from "../../workbench/config";
 import { installedInstance } from "../../workbench/workflow-config";
 import { resolveTaskCheckout } from "../checkout";
 import type { Ledger } from "../store";
+import { childHistoryGap } from "../absorb/child-history";
+import { boundAbsorptions } from "../absorb/absorb-evidence-bindings";
+import { absorbedReviewCoverage } from "../absorb/absorb-review-graph";
+import { readAbsorbedReviewSources } from "../absorb/absorb-review-sources";
+import { readEffectiveReviewWaivers } from "./risk-waivers-read";
+import { parentReviewFacts } from "./review-readiness";
+import { pendingReviewRanges, reviewAncestry, type ReviewRange } from "./review-range";
 import { reviewRolesForPaths } from "./review-policy";
 
 const thresholds = { handwritten_files: 30, handwritten_lines: 1500 };
@@ -173,6 +180,8 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
   const { repo, branch, base_sha } = attachment;
   const { dir } = resolveTaskCheckout(ledger.workbenchRoot, attachment);
   const liveHead = readGitBranchHead(dir, branch);
+  const childGap = childHistoryGap(ledger, task, attachment, liveHead);
+  if (childGap) throw new Error(childGap);
   if (!base_sha) throw new Error("Missing task baseline for " + repo + ":" + branch);
   const baseline = resolveGitCommit(dir, base_sha);
   const base = options.base === undefined ? baseline : resolveGitCommit(dir, options.base);
@@ -185,13 +194,91 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
   if (!isGitAncestor(dir, base, head)) throw new Error("Review base must be an ancestor of head");
   if (!isGitAncestor(dir, head, liveHead)) throw new Error("Review head is outside the live branch ancestry");
 
+  const explicit = options.base !== undefined || options.head !== undefined;
   const entries = readGitRangeChanges(dir, base, head);
   if (!entries.length) throw new Error("Empty review range: no Git tree changes");
-  const paths = gitRangePaths(entries);
+  const allPaths = gitRangePaths(
+    base === baseline && head === liveHead ? entries : readGitRangeChanges(dir, baseline, liveHead),
+  );
   const settings = installedInstance(ledger.workbenchRoot)?.review?.value;
   const required_roles = [
-    ...reviewRolesForPaths(settings, task.verification_depth, repo, paths).keys(),
+    ...reviewRolesForPaths(settings, task.verification_depth, repo, allPaths).keys(),
   ].sort();
+  const spec = ledger.getSpecState(taskId);
+  const ancestor = reviewAncestry(dir);
+  const ranges = new Map<string, { base: string; head: string; roles: string[] }>();
+  const blockers: string[] = [];
+  const add = (range: ReviewRange, role?: string) => {
+    const key = range.base + ":" + range.head;
+    const pending = ranges.get(key) ?? { ...range, roles: [] };
+    if (role !== undefined && !pending.roles.includes(role)) pending.roles.push(role);
+    ranges.set(key, pending);
+  };
+  if (spec.state === "FROZEN") {
+    const facts = parentReviewFacts(ledger, attachment, liveHead, spec, dir, ancestor);
+    for (const [seq, issue] of facts.issues)
+      blockers.push(issue.role + " " + issue.status + " review #" + seq);
+    const absorbed = boundAbsorptions(ledger, attachment, spec, "review");
+    const composed =
+      absorbed.length &&
+      absorbedReviewCoverage(
+        dir,
+        { repo, settings, depth: task.verification_depth },
+        baseline,
+        liveHead,
+        facts.byRole,
+        absorbed.map((binding) => ({
+          ...binding.proof,
+          sources: readAbsorbedReviewSources(ledger, binding),
+        })),
+      );
+    if (composed) {
+      for (const review of composed.reviews) {
+        if (review.prefix) add({ base: baseline, head: liveHead }, review.role);
+        else for (const gap of review.gaps) add({ base: gap.base, head: gap.head }, review.role);
+      }
+    } else if (required_roles.length) {
+      for (const role of required_roles)
+        for (const range of pendingReviewRanges(facts.byRole.get(role) ?? [], baseline, liveHead, ancestor))
+          add(range, role);
+    } else {
+      const optional = [...facts.byRole].map(([role, evidence]) => ({
+        role,
+        ranges: pendingReviewRanges(evidence, baseline, liveHead, ancestor),
+      }));
+      // Prefer a continuous review prefix from one role; never combine roles.
+      const selected =
+        optional.find((item) => !item.ranges.length) ??
+        optional.find((item) => item.ranges[0]?.base !== baseline) ??
+        optional[0];
+      if (selected) for (const range of selected.ranges) add(range, selected.role);
+      else add({ base: baseline, head: liveHead });
+    }
+  } else if (required_roles.length) {
+    for (const role of required_roles) add({ base: baseline, head: liveHead }, role);
+  } else add({ base: baseline, head: liveHead });
+  const pending_ranges = [];
+  for (const pending of ranges.values()) {
+    const result = await rangeStats(dir, readGitRangeChanges(dir, pending.base, pending.head));
+    pending_ranges.push({ ...pending, tier: result.tier, stats: result });
+  }
+  const selected = !explicit ? pending_ranges[0] : undefined;
+  return {
+    repo,
+    branch,
+    base: selected?.base ?? base,
+    head: selected?.head ?? head,
+    ...(selected?.stats ?? (await rangeStats(dir, entries))),
+    required_roles,
+    pending_ranges,
+    blockers,
+    review_waivers: readEffectiveReviewWaivers(ledger, attachment, spec),
+  };
+}
+
+/** Classify a fixed review interval using only its actual tree diff. */
+async function rangeStats(dir: string, entries: GitRangeChange[]) {
+  const paths = gitRangePaths(entries);
   const excluded = await exclusions(dir, entries);
   const totals = emptyStats();
   const groups = new Map<string, Stats>();
@@ -210,17 +297,12 @@ export async function reviewPlan(ledger: Ledger, taskId: string, options: PlanOp
     (key) => totals[key] >= thresholds[key],
   );
   return {
-    repo,
-    branch,
-    base,
-    head,
     paths,
     ...totals,
     groups: [...groups.keys()].sort().map((group) => ({ group, ...groups.get(group)! })),
     tier: triggered.length ? "partitioned" : "standard",
     thresholds,
     triggered,
-    required_roles,
   };
 }
 
@@ -250,6 +332,13 @@ export function formatReviewPlan(plan: Awaited<ReturnType<typeof reviewPlan>>) {
     `Thresholds: ${plan.thresholds.handwritten_files} handwritten files or ${plan.thresholds.handwritten_lines} handwritten lines`,
     `Triggered: ${plan.triggered.join(", ") || "none"}`,
     `Required roles: ${plan.required_roles.join(", ") || "none"}`,
+    ...(!plan.pending_ranges.length ? ["Pending review: none"] : []),
+    ...plan.pending_ranges.flatMap((range) => [
+      `Pending review: ${range.base}..${range.head} · ${range.roles.join(", ") || "any role"} · ${range.tier}`,
+      ...statLines(range.stats).map((line) => "  " + line),
+    ]),
+    ...plan.blockers.map((blocker) => "Blocked: " + blocker),
+    ...plan.review_waivers.map((waiver) => "Accepted review disposition: " + JSON.stringify(waiver)),
     "Changed paths:",
     ...plan.paths.map((path) => "  " + JSON.stringify(path)),
     "Groups:",

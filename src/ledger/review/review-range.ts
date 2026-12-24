@@ -63,12 +63,8 @@ export function reviewAncestry(dir: string): IsAncestor {
   };
 }
 
-export function reviewCoverageGap(
-  ranges: ReviewRange[],
-  base: string,
-  head: string,
-  ancestor: IsAncestor,
-): string | undefined {
+/** Recover the maximal continuous coverage endpoints from a fixed task baseline. */
+function reachableReviewEnds(ranges: ReviewRange[], base: string, ancestor: IsAncestor) {
   // Each range already proved strict ancestry, so exact joins need only compare endpoint IDs.
   const adjacent = new Map<string, string[]>();
   for (const range of ranges) {
@@ -79,7 +75,6 @@ export function reviewCoverageGap(
   const reached = new Set([base]);
   for (const covered of reached) {
     for (const end of adjacent.get(covered) ?? []) {
-      if (end === head) return undefined;
       reached.add(end);
     }
   }
@@ -89,11 +84,43 @@ export function reviewCoverageGap(
     for (const range of ranges) {
       if (reached.has(range.head) || !ancestor(range.base, covered) || !ancestor(covered, range.head))
         continue;
-      if (range.head === head) return undefined;
       reached.add(range.head);
     }
   }
 
+  return reached;
+}
+
+/** Use actual full OIDs for the missing intervals, conservatively widening ambiguous forks. */
+export function pendingReviewRanges(
+  ranges: ReviewRange[],
+  base: string,
+  head: string,
+  ancestor: IsAncestor,
+): ReviewRange[] {
+  const reached = reachableReviewEnds(ranges, base, ancestor);
+  if (reached.has(head)) return [];
+  const endpoints = [...reached].filter((candidate) => ancestor(candidate, head));
+  const covered =
+    endpoints.find((candidate) => endpoints.every((other) => ancestor(other, candidate))) ?? base;
+  const remaining = ranges.filter(
+    (range) => !reached.has(range.head) && ancestor(covered, range.base) && ancestor(range.head, head),
+  );
+  const next = remaining.find((candidate) =>
+    remaining.every((other) => ancestor(candidate.base, other.base)),
+  );
+  if (!next || next.base === covered) return [{ base: covered, head }];
+  return [{ base: covered, head: next.base }, ...pendingReviewRanges(remaining, next.base, head, ancestor)];
+}
+
+export function reviewCoverageGap(
+  ranges: ReviewRange[],
+  base: string,
+  head: string,
+  ancestor: IsAncestor,
+): string | undefined {
+  const reached = reachableReviewEnds(ranges, base, ancestor);
+  if (reached.has(head)) return undefined;
   let nextBase: string | undefined;
   const endpoints = [...reached];
   for (const range of ranges) {

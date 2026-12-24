@@ -85,6 +85,7 @@ entries. Absent values are null.
   pending_without_repos is true when a child without repositories still needs
   task-level disposition. Children are ordered by creation time and ID.
   spec has state (NONE, FROZEN or AMENDED), freeze_seq, amend_seq, spec_dir,
+  review_floor_seq by role and addendum path when recorded,
   ssot_confirmed, ssot_confirmed_seq, ssot_confirmed_sha256, reason, title
   and invariants. The seq fields identify ledger events. Title
   and invariants come from the matched SSOT. reason explains unavailable text,
@@ -206,7 +207,8 @@ inputs changed and preparation is available. configure_prepare_or_confirm_worktr
 missing preparation after such changes or on any isolated run with an empty list. Dependency-free
 projects may proceed. Check reason if the diff is unavailable. Matching full passes are omitted.
 An empty array means no suggestions, even if other gates are still open.
-An approved rw- accepts one blocked L3 review at the exact HEAD and freeze. Its role gains the reviewed range.
+An approved rw- accepts a particular blocked review. Its role gains the reviewed range when ancestry is valid.
+The JSON report lists effective accepted dispositions independently of coverage.
 When the review policy can be evaluated, each binding includes required_review_roles for its HEAD.
 Each listed role must cover the task baseline through that HEAD. An empty list uses the default
 review gate requiring continuous coverage by at least one role.
@@ -228,7 +230,10 @@ Commands:
   retarget     <task_id> --endpoint <local|push|pr|fat|prod> [--depth <targeted|full>] --reason <text>
               Child endpoints: local, push, fat only. Top-level retarget excludes push.
   freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...
-  amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec> --reason <text>
+  amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text>
+              addendum permits new Markdown entries and derived spec updates in full mode.
+              Preserve the original SSOT and earlier entries; independently review compatibility.
+              Conflicting changes require requirement/invariant amendment and full review.
   spec-status <task_id>
   decide      <task_id> --key <k> --summary <text> [--supersedes <seq>]
   blocker   <task_id> <open|close> --id <bid> --summary <text>
@@ -307,7 +312,7 @@ The user approves in the main session with the standalone reply "批准 <runbook
 export const waiverUsage = `Usage:
   forge ledger waiver create --task <id> --repo <repo> --stage <stage> --sha <head> --reason <text> [--baseline-log <path>]
   forge ledger waiver create --task <id> --repo <repo> --evidence <configured-kind> --sha <head> --reason <text>
-  forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason <text> --revisit <text>
+  forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason <text> --revisit <text> [--disposition <risk_waiver|wont_fix>]
   forge ledger waiver list [--task <id>]
   forge ledger waiver revoke <id> [--reason <text>]
 
@@ -315,10 +320,10 @@ export const waiverUsage = `Usage:
 Stage creation requires an actual configured-stage failure at the current frozen HEAD.
 Select exactly one of --stage, --evidence and --review. For --review, supply the review seq
 from ledger reviews on an OPEN task with a FROZEN specification. Only a blocked subagent
-review recorded at L3 on the attached branch's current HEAD qualifies. Give the accepted
-risk and its prerequisites in --reason and the reconsideration condition in --revisit.
-Creation returns a PENDING rw- ID. Approval covers only that report, HEAD and freeze.
-A new commit, a new freeze or revocation invalidates its coverage. List includes bw- and rw-.
+review with a valid report qualifies. The default risk_waiver accepts L3; wont_fix accepts L1, L2 or L3.
+Give the accepted risk and its prerequisites in --reason and the reconsideration condition in --revisit.
+Creation returns a PENDING rw- ID. Approval is bound to the task, repo, branch, role and exact report.
+Revocation or advancement of that role's review floor invalidates its coverage. List includes bw- and rw-.
 
 Approve in the main session with one standalone message: 批准 <waiver_id>
 To approve multiple waivers in one standalone message, use 批准 <waiver_id1> <waiver_id2>.
