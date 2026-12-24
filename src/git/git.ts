@@ -108,6 +108,19 @@ export function checkoutEnvironment(source = process.env) {
   return env;
 }
 
+/** Strip additional inherited settings for strict bound reads without imposing them on ordinary Git. */
+export function isolateReadEnvironment(env: NodeJS.ProcessEnv) {
+  for (const key of Object.keys(env)) {
+    if (
+      /^GIT_(?:EXEC_PATH|SSH(?:_COMMAND|_VARIANT)?|ASKPASS|ATTR_SOURCE|DIFF_OPTS|DIFF_PATH_COUNTER|CONFIG_PARAMETERS)$/.test(
+        key,
+      )
+    )
+      delete env[key];
+  }
+  delete env.SSH_ASKPASS;
+}
+
 type OfflineInvocation = { argv: [string, ...string[]]; env: NodeJS.ProcessEnv };
 type GitReadScope = {
   prepare: (dir: string, args: string[], invocation: OfflineInvocation) => OfflineInvocation;
