@@ -2,7 +2,7 @@ import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { pushFastForward } from "../../src/ship/conditional-merge";
 import { canonicalJson, sha256String } from "../../src/ledger/types";
 import { diffScope } from "../../src/ship/ship-diff";
-import { fastTrackCommand } from "../../src/ledger/cli/fast-track-command";
+import { fastTrackCommand } from "../../src/cli/ledger/fast-track-command";
 import { envelope, validateScope } from "../../src/ledger/delivery/fast-track";
 import { beforeEach, test, expect } from "bun:test";
 import { Database } from "bun:sqlite";

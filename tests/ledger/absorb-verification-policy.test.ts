@@ -5,7 +5,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { stringify } from "yaml";
 import { computeEntryHash, type EventRecord } from "../../src/ledger/types";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import { success } from "../helpers/v070-lifecycle";
 import { protocol } from "../helpers/verification-waiver";
 import {

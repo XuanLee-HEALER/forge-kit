@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runGit } from "../../src/git/git";
 import { Ledger } from "../../src/ledger/ledger";
-import { collectGitFacts, sweepMergedBranches } from "../../src/workbench/wb-git";
+import { collectGitFacts, sweepMergedBranches } from "../../src/workbench-ops/wb-git";
 
 isolateHome();
 

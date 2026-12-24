@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import { prepareFixture, verifyPass } from "./prepare-fixture";
 
 test("verification policy binds the original commit tree when a replacement ref exists", () => {

@@ -6,7 +6,7 @@ import { prune } from "../../src/ledger/delivery/archive";
 import { checkReadiness } from "../../src/ledger/readiness/readiness";
 import { recordReview } from "../../src/ledger/review/review-record";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import type { Instance, Overview, StageId, TaskDetail } from "../../ui/src/contracts";
 import { developerGit } from "../helpers/git-tool";
 import { isolateHome } from "../helpers/hermetic";

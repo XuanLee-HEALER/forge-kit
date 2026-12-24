@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import * as batches from "../../src/audit/archive/files";
-import { costReport } from "../../src/audit/cost/cost";
+import * as batches from "../../src/ledger/archive/files";
+import { costReport } from "../../src/ledger/cost/cost";
 import { withLedgerPublicationLock } from "../../src/ledger/publication-lock";
 import { row, withAudit, type auditFixture } from "../helpers/audit-cli";
 import { complete, context, event, input } from "../helpers/audit-request-fixture";

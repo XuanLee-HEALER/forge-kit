@@ -187,7 +187,7 @@ test("C02 automatic registration honors path precedence, opt-outs and test runti
     writeFileSync(
       inTests,
       `import {test} from "bun:test";
-       import {initWorkbench,syncWorkbench} from ${JSON.stringify(join(dirname(sourceEntry), "../workbench/install.ts"))};
+       import {initWorkbench,syncWorkbench} from ${JSON.stringify(join(dirname(sourceEntry), "../workbench-ops/install.ts"))};
        test("installation in Bun's test runtime", () => {
          delete process.env.BUN_ENV;
          delete process.env.NODE_ENV;

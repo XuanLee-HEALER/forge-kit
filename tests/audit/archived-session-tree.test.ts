@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { auditTask } from "../../src/audit/archive/files";
-import { buildAudit } from "../../src/audit/archive/summary";
-import { captureEvidence } from "../../src/audit/archive/summary-evidence";
+import { auditTask } from "../../src/ledger/archive/files";
+import { buildAudit } from "../../src/ledger/archive/summary";
+import { captureEvidence } from "../../src/ledger/archive/summary-evidence";
 import { Ledger } from "../../src/ledger/store";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { auditFixture, row, timestamp, tokenCount, tokens, withAudit } from "../helpers/audit-cli";

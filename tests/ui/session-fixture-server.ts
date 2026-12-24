@@ -36,22 +36,25 @@ const probe = JSON.stringify(join(import.meta.dir, "session-fixture-probe.ts"));
 Bun.plugin({
   name: "Fixture Codex I/O probe",
   setup(build) {
-    build.onLoad({ filter: /\/src\/(?:ui|audit|shared)\/.*\.ts$/ }, ({ path }) => ({
-      loader: "ts",
-      contents:
-        readFileSync(path, "utf8").replaceAll('"node:fs"', probe) +
-        (path.includes("/src/ui/sessions/") ||
-        (artifact && /\/src\/ui\/http\/artifact(?:s|-image)\.ts$/.test(path))
-          ? `
+    build.onLoad(
+      { filter: /\/src\/(?:ui|audit|shared|ledger\/(?:archive|cost|rollout)|rollout)\/.*\.ts$/ },
+      ({ path }) => ({
+        loader: "ts",
+        contents:
+          readFileSync(path, "utf8").replaceAll('"node:fs"', probe) +
+          (path.includes("/src/ui/sessions/") ||
+          (artifact && /\/src\/ui\/http\/artifact(?:s|-image)\.ts$/.test(path))
+            ? `
 import { probeBuffer as Buffer } from ${probe};
 `
-          : "") +
-        (path.endsWith("/src/ui/sessions/observer.ts")
-          ? `
+            : "") +
+          (path.endsWith("/src/ui/sessions/observer.ts")
+            ? `
 import { observerSetTimeout as setTimeout, observerClearTimeout as clearTimeout } from ${probe};
 `
-          : ""),
-    }));
+            : ""),
+      }),
+    );
   },
 });
 if (process.env.FORGE_FIXTURE_MARKDOWN_PROBE === "1") {

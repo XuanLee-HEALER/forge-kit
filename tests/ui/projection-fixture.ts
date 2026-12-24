@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { recordReview } from "../../src/ledger/review/review-record";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import type { Overview, Stage, TaskDetail } from "../../ui/src/contracts";
 import type { Sandbox } from "../helpers/sandbox";
 import { developerGit } from "../helpers/git-tool";

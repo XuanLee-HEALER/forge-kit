@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { captureEvidence } from "../../src/audit/archive/summary-evidence";
+import { captureEvidence } from "../../src/ledger/archive/summary-evidence";
 import type { Ledger } from "../../src/ledger/ledger";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { row } from "./audit-cli";

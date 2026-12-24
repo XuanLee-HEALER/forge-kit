@@ -7,7 +7,7 @@ import { Ledger } from "../../src/ledger/ledger";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { rolloutForRelease } from "../helpers/release-audit";
-import { sweepMergedBranches } from "../../src/workbench/wb-git";
+import { sweepMergedBranches } from "../../src/workbench-ops/wb-git";
 
 import {
   root,

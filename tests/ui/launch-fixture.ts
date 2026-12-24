@@ -3,8 +3,8 @@ import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync, writeFi
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import { sha256Hex } from "../../src/shared/hash";
-import { CORE_SKILLS } from "../../src/workbench/instance";
-import { skillDocument } from "../../src/workbench/skills";
+import { CORE_SKILLS } from "../../src/assets/skills";
+import { skillDocument } from "../../src/assets/skills";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";

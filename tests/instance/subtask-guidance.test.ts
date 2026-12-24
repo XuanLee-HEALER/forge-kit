@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CORE_SKILLS } from "../../src/workbench/skills";
+import { CORE_SKILLS } from "../../src/assets/skills";
 import { digest, releaseCLI } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { sandbox } from "../helpers/sandbox";

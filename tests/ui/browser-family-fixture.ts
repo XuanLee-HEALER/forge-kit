@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { recordReview } from "../../src/ledger/review/review-record";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import {
   costArchive,
   exclusiveChild,

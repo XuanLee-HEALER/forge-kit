@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import type { Summary } from "../../src/audit/archive/summary";
+import type { Summary } from "../../src/ledger/archive/summary";
 import { tokenCount, tokens } from "../helpers/audit-cli";
 import { auditCommand } from "./audit-http-fixture";
 import { taskPath, writeFixtureFile } from "./http-fixture";

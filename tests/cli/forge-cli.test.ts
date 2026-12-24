@@ -26,11 +26,11 @@ import {
   initWorkbench,
   syncWorkbench,
 } from "../../src/cli/cli";
-import { recoverInstall } from "../../src/workbench/managed-assets";
+import { recoverInstall } from "../../src/assets/managed-assets";
 import { loadModelsConfig, loadWorkbenchConfig } from "../../src/workbench/config";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
 import { stagePin } from "../../src/ledger/delivery/ship-actions";
-import { observeStage } from "../../src/verify/execution/stage-observation";
+import { observeStage } from "../../src/ledger/delivery/stage-observation";
 import { Ledger } from "../../src/ledger/ledger";
 import { parseYamlText } from "../../src/shared/yaml";
 
@@ -1032,7 +1032,7 @@ test("Y3 register reports the existing persistence error when its YAML readback 
     const repo = join(s.work, "candidate");
     mkdirSync(repo);
     s.ok(["git", "init", "-b", "main"], repo);
-    const module = join(import.meta.dir, "../../src/workbench/repos.ts");
+    const module = join(import.meta.dir, "../../src/workbench-ops/repos.ts");
     // Replace only the second config read in this child. The filesystem write is still real.
     const result = s.run([
       process.execPath,

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Summary } from "../../src/audit/archive/summary";
+import type { Summary } from "../../src/ledger/archive/summary";
 import { sandbox } from "../helpers/sandbox";
 import { auditCommand } from "./audit-http-fixture";
 import { archiveTask } from "./browser-content";

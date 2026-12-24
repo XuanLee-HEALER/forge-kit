@@ -8,7 +8,7 @@ import type { EventRecord } from "../../src/ledger/types";
 import { taskGates } from "../../src/ui/projections/task-gates";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 import { gitProbe } from "./projection-cache-fixture";

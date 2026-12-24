@@ -3,7 +3,7 @@ import { chmodSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { resolveInstance, type VerificationEnvironment } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import { child, childSession, parent, parentSession, withAbsorbFixture } from "../ledger/absorb-fixture";
 import { prepareFixture, verifyFail, verifyPass } from "./prepare-fixture";
 

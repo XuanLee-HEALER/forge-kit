@@ -8,18 +8,24 @@ const fsProbe = JSON.stringify(join(import.meta.dir, "refresh-io-probe.ts"));
 Bun.plugin({
   name: "Audit refresh fixture observation",
   setup(build) {
-    build.onLoad({ filter: /\/src\/(?:audit|hooks|ui|shared)\/.*\.ts$/ }, ({ path }) => {
-      let contents = readFileSync(path, "utf8")
-        .replaceAll('"node:fs"', fsProbe)
-        .replaceAll('"bun:sqlite"', fsProbe)
-        .replaceAll(
-          'import { spawnSync } from "node:child_process"',
-          `import { spawnHook as spawnSync } from ${fsProbe}`,
-        );
-      if (path.endsWith("/src/ui/audit-refresh.ts"))
-        contents += `\nimport { uiRefreshClock as Date } from ${fsProbe};\n`;
-      return { loader: "ts", contents };
-    });
+    build.onLoad(
+      {
+        filter:
+          /\/src\/(?:audit|hooks|ui|shared|ledger\/(?:archive|cost|rollout)|rollout|hook-protocol)\/.*\.ts$/,
+      },
+      ({ path }) => {
+        let contents = readFileSync(path, "utf8")
+          .replaceAll('"node:fs"', fsProbe)
+          .replaceAll('"bun:sqlite"', fsProbe)
+          .replaceAll(
+            'import { spawnSync } from "node:child_process"',
+            `import { spawnHook as spawnSync } from ${fsProbe}`,
+          );
+        if (path.endsWith("/src/ui/audit-refresh.ts"))
+          contents += `\nimport { uiRefreshClock as Date } from ${fsProbe};\n`;
+        return { loader: "ts", contents };
+      },
+    );
   },
 });
 

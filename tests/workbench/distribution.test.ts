@@ -344,7 +344,7 @@ async function checkBundleInputs(root: string) {
   );
   expect(
     service.filter((path) =>
-      /sh-syntax|src\/ledger\/(?:store|schema|tasks|transactions)\.ts$|src\/ledger\/delivery\/.*runbook|src\/audit\/archive\/files(?:-staging)?\.ts$/.test(
+      /sh-syntax|src\/ledger\/(?:store|schema|tasks|transactions)\.ts$|src\/ledger\/delivery\/.*runbook|src\/ledger\/archive\/files(?:-staging)?\.ts$/.test(
         path,
       ),
     ),

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Summary } from "../../src/audit/archive/summary";
+import type { Summary } from "../../src/ledger/archive/summary";
 import { appendEventInTx } from "../../src/ledger/transactions";
 import { row, timestamp, withAudit } from "../helpers/audit-cli";
 import { complete, context, event, input } from "../helpers/audit-request-fixture";

@@ -11,8 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { bindFailureParser } from "../../src/verify/failure-parser/failure-parser-execution";
-import { fingerprintVerificationFailure } from "../../src/verify/failure-parser/failure-parser";
+import { bindFailureParser } from "../../src/verification-runtime/failure-parser/failure-parser-execution";
+import { fingerprintVerificationFailure } from "../../src/verification-runtime/failure-parser/failure-parser";
 import { releaseCLI } from "../helpers/historical-kit";
 import {
   approveWaiver,

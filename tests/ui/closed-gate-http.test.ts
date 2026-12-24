@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { resolveInstance } from "../../src/workbench/instance";
-import { verificationPolicy } from "../../src/workbench/workflow-config";
+import { verificationPolicy } from "../../src/workflow/workflow-config";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { isolateHome } from "../helpers/hermetic";
 import {

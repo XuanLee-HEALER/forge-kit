@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { captureEvidence, type Evidence } from "../../src/audit/archive/summary-evidence";
-import { stageClassifier } from "../../src/audit/archive/summary-stages";
+import { captureEvidence, type Evidence } from "../../src/ledger/archive/summary-evidence";
+import { stageClassifier } from "../../src/ledger/archive/summary-stages";
 import { Ledger } from "../../src/ledger/ledger";
 import { auditEpoch, auditFixture, row } from "../helpers/audit-cli";
 import { complete, context, event, input } from "../helpers/audit-request-fixture";

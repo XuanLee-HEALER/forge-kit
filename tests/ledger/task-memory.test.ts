@@ -42,7 +42,7 @@ test(
         expect(help.out).toMatch(/memory\b/);
       }
       for (const flag of ["--json", "--refresh"]) expect(memoryHelp.out).toContain(flag);
-      expect(readFileSync(join(import.meta.dir, "../../src/ledger/cli/command-help.ts"), "utf8")).toMatch(
+      expect(readFileSync(join(import.meta.dir, "../../src/cli/ledger/command-help.ts"), "utf8")).toMatch(
         /memory[^\n]*--json[^\n]*--refresh/,
       );
 
