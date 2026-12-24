@@ -97,6 +97,7 @@ test(
         endpoint: "local",
         ready: false,
         baseline_waivers: [],
+        review_waivers: [],
         required_evidence: [],
       };
       function readiness() {
