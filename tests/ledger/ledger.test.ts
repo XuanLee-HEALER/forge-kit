@@ -1050,7 +1050,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         }).ready,
       ).toBe(false);
 
-      // Revise test-spec.md and re-freeze. The prior lint still satisfies static verification.
+      // Revise test-spec.md and re-freeze. The prior lint and review remain valid.
       writeFileSync(join(specDir, "test-spec.md"), "# Test Spec\nHurl case 1 & 2\n");
       const refrozen = ledger.freezeSpec({ task_id: "20261123-cycle" });
       expect(refrozen.spec.state).toBe("FROZEN");
@@ -1063,11 +1063,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       });
       expect(postAmend.ready).toBe(false);
       expect(postAmend.missing.join(" ")).not.toContain("static check (lint)");
-      expect(postAmend.missing.join(" ")).toMatch(/review/i);
+      expect(postAmend.missing.join(" ")).not.toMatch(/review/i);
+      expect(postAmend.recordedReviewRoles).toEqual(["quality"]);
       expect(postAmend.missing.join(" ")).toContain("hurl");
 
-      // Register a current review and re-run Hurl and FAT acceptance.
-      reviewCycle();
+      // Re-run Hurl and FAT acceptance with the preserved review.
       ledger.recordEvidence({
         source: "tool",
         task_id: "20261123-cycle",
@@ -1210,21 +1210,20 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         }).ready,
       ).toBe(true);
 
-      // Lock-only re-freeze preserves executable evidence and rejects dropping locks.
+      // Lock-only re-freeze preserves executable and review evidence and rejects dropping locks.
       const fLock = ledger.freezeSpec({
         task_id: "20261123-hard",
         locked_test_globs: ["tests/**/*.hurl"],
       });
       expect(fLock.spec.spec_dir).toBe(f1.spec.spec_dir);
       expect(fLock.spec.locked_test_globs).toEqual(["tests/**/*.hurl"]);
-      expect(
-        ledger.checkPushReadiness({
-          task_id: "20261123-hard",
-          repo: "api-svc",
-          head_sha: api.head,
-        }).missing,
-      ).toEqual([expect.stringMatching(/review/i)]);
-      reviewHard();
+      const afterLockFreeze = ledger.checkPushReadiness({
+        task_id: "20261123-hard",
+        repo: "api-svc",
+        head_sha: api.head,
+      });
+      expect(afterLockFreeze.missing).toEqual([]);
+      expect(afterLockFreeze.ready).toBe(true);
       expect(() => ledger.freezeSpec({ task_id: "20261123-hard", locked_test_globs: [] })).toThrow(
         "Cannot remove locked test glob",
       );

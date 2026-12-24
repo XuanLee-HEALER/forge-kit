@@ -657,15 +657,7 @@ test("pre-code approval covers B..C when remote main is A and only additive test
   const missing = ledger.checkPushReadiness({ task_id: task, repo: "api", branch: "next-task", head_sha: c });
   expect(missing.ready).toBe(false);
   verifyFeature(target, { review: false });
-  const staleReview = ledger.checkPushReadiness({
-    task_id: task,
-    repo: "api",
-    branch: "next-task",
-    head_sha: c,
-  });
-  expect(staleReview.ready).toBe(false);
-  expect(staleReview.missing.join(" ")).toMatch(/review/i);
-  verifyFeature(target);
+  // Independent verification is refreshed while the review remains valid across the lock-only freeze.
   const current = ledger.checkPushReadiness({ task_id: task, repo: "api", branch: "next-task", head_sha: c });
   expect(current.ready, current.missing.join("; ")).toBe(true);
   expect(() => validateScope(ledger, envelope(ledger, id))).not.toThrow();

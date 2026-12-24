@@ -44,7 +44,7 @@ const cases = [
 for (const scenario of cases) {
   const { title, refreeze, range } = scenario;
   const resolvesBlock = range !== "unreferenced";
-  const ready = resolvesBlock || refreeze;
+  const ready = resolvesBlock;
   const forced = !ready || ("forceClose" in scenario && scenario.forceClose);
   test(
     title,
