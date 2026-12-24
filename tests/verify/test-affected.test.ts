@@ -1,0 +1,384 @@
+import { expect, test } from "bun:test";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { kit, sandbox } from "../helpers/sandbox";
+import { summary, waitFor, withSuite } from "./test-suite-fixture";
+
+const entry = "bun scripts/test-affected.ts";
+const first = "tests/first.test.ts";
+const second = "tests/深 处.test.ts";
+const sentinel = "tests/unrelated.test.ts";
+const manifestPath = "FORGE_VERIFY_CHANGED_FILES_FILE";
+
+function copySelector(work: string) {
+  for (const path of [
+    "scripts/test-affected.ts",
+    "src/git/changed-paths.ts",
+    "src/git/git.ts",
+    "src/shared/read-observer.ts",
+  ]) {
+    const target = join(work, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(kit, path), target);
+  }
+  mkdirSync(join(work, "node_modules"));
+  symlinkSync(join(kit, "node_modules/commander"), join(work, "node_modules/commander"));
+}
+
+/** Keep the public selector and capture the exact file list it hands to the runner. */
+function selectorFixture() {
+  const s = sandbox();
+  const trace = join(s.root, "runner-log");
+  try {
+    s.env.AFFECTED_TRACE = trace;
+    const scripts = JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).scripts;
+    expect(scripts["test:affected"]).toBe(entry);
+    const manifest = (fields?: object) =>
+      s.privateFile("package.json", JSON.stringify({ version: "1.0.0", scripts, ...fields }));
+    manifest();
+    s.privateFile(
+      "scripts/test-all.ts",
+      `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.AFFECTED_TRACE, JSON.stringify(process.argv.slice(2)) + "\\n");
+process.exitCode = Number(process.env.AFFECTED_RUNNER_EXIT ?? 0);`,
+    );
+    copySelector(s.work);
+    s.git(s.work, "init", "-q");
+    s.privateFile(".git/info/exclude", "/node_modules/\n");
+    s.git(s.work, "config", "user.name", "Fixture");
+    s.git(s.work, "config", "user.email", "fixture@example.invalid");
+    const commit = () => {
+      s.git(s.work, "add", "--all");
+      s.git(s.work, "commit", "-qm", "fixture tree");
+      return s.git(s.work, "rev-parse", "HEAD").trim();
+    };
+    return {
+      ...s,
+      manifest,
+      commit,
+      runAffected(...args: string[]) {
+        rmSync(trace, { force: true });
+        const result = s.run([process.execPath, "run", "test:affected", ...args]);
+        const calls = Bun.file(trace).size
+          ? readFileSync(trace, "utf8")
+              .trimEnd()
+              .split("\n")
+              .map((line) => JSON.parse(line) as string[])
+          : [];
+        return { ...result, calls, output: result.out + result.err };
+      },
+    };
+  } catch (error) {
+    s.cleanup();
+    throw error;
+  }
+}
+
+type Selector = ReturnType<typeof selectorFixture>;
+
+function withSelector(run: (fixture: Selector) => void) {
+  const fixture = selectorFixture();
+  try {
+    run(fixture);
+  } finally {
+    fixture.cleanup();
+  }
+}
+
+function changed(...paths: string[]) {
+  return paths.flatMap((path) => ["--changed-file", path]);
+}
+
+function expectSelected(result: ReturnType<Selector["runAffected"]>, files: string[]) {
+  expect(result.code, result.output).toBe(0);
+  expect(result.calls, result.output).toEqual([files]);
+}
+
+function expectZero(result: ReturnType<Selector["runAffected"]>) {
+  expect(result.code, result.output).toBe(0);
+  expect(result.out).toContain("0 affected test files");
+  expect(result.calls).toEqual([]);
+}
+
+test("S01 selects committed trees, repeated explicit paths, or the Core manifest in that order", () => {
+  withSelector((fixture) => {
+    for (const file of [first, second, sentinel]) fixture.privateFile(file, "// initial\n");
+    const base = fixture.commit();
+    fixture.privateFile(first, "// changed in head\n");
+    const head = fixture.commit();
+    fixture.env[manifestPath] = join(fixture.root, "fixture-paths");
+    writeFileSync(fixture.env[manifestPath], second + "\n");
+
+    expectSelected(fixture.runAffected("--base", base, "--head", head), [first]);
+    expectSelected(fixture.runAffected(...changed(sentinel, first, sentinel)), [first, sentinel]);
+    expectSelected(fixture.runAffected(), [second]);
+  });
+});
+
+test("S01 rejects incomplete or conflicting explicit sources before invoking the runner", () => {
+  withSelector((fixture) => {
+    fixture.privateFile(first, "// probe");
+    const sha = fixture.commit();
+    fixture.env[manifestPath] = fixture.privateFile("fixture-paths", first + "\n");
+    for (const args of [
+      ["--base", sha],
+      ["--head", sha],
+      ["--base"],
+      ["--head"],
+      ["--changed-file"],
+      ["--base", sha, "--head", sha, ...changed(first)],
+    ]) {
+      const result = fixture.runAffected(...args);
+      expect(result.code, result.output).not.toBe(0);
+      expect(result.output).toMatch(/--base|--head|--changed-file/);
+      expect(result.calls).toEqual([]);
+    }
+  });
+});
+
+test("S01 diagnoses unavailable inputs, invokes full selection, and preserves its exit status", () => {
+  withSelector((fixture) => {
+    fixture.privateFile(first, "// probe");
+    fixture.privateFile(sentinel, "// leaves static selection to prove");
+    const head = fixture.commit();
+    fixture.env.AFFECTED_RUNNER_EXIT = "23";
+    const expectFallback = (result: ReturnType<Selector["runAffected"]>, reason: RegExp) => {
+      expect(result.code, result.output).toBe(23);
+      expect(result.output).toMatch(reason);
+      expect(result.calls).toEqual([[]]);
+    };
+
+    expectFallback(fixture.runAffected(), /source|input|FORGE_VERIFY_CHANGED_FILES_FILE|来源|输入|清单/i);
+    fixture.env[manifestPath] = join(fixture.root, "missing-manifest");
+    expectFallback(fixture.runAffected(), /read|ENOENT|missing-manifest|读取/i);
+    expectFallback(
+      fixture.runAffected("--base", "1".repeat(40), "--head", head),
+      /git|base|bad object|基线/i,
+    );
+    const invalidSource = fixture.privateFile("src/unreadable.ts", "");
+    writeFileSync(invalidSource, Buffer.from([0xff]));
+    fixture.commit();
+    expectFallback(fixture.runAffected(...changed(first)), /unreadable\.ts|analy[sz]|分析/i);
+    fixture.privateFile("src/unreadable.ts", "// readable again");
+    fixture.commit();
+    fixture.env[manifestPath] = fixture.privateFile("empty-manifest", "");
+    expectZero(fixture.runAffected());
+  });
+});
+
+test("S02 follows surviving static consumers of changes, deletions and cross-directory renames", () => {
+  withSelector((fixture) => {
+    for (const [file, source] of Object.entries({
+      "src/feature/ref.ts": "export const marker = 1;",
+      "src/unused/ref.ts": "export const marker = 2;",
+      "src/gone/index.ts": "export const gone = 3;",
+      "src/old/rename.ts": "export const renamed = 'one unchanged renamed source';",
+      "scripts/bridge/index.ts": "export * from '../../src/feature/ref.ts'; import '../../ui/top';",
+      "ui/top.tsx": "import '../scripts/bridge'; export const view = <div />;",
+      "tests/support.ts": "export * from '../scripts/bridge';",
+      "tests/direct.test.ts": "import '../src/feature/ref';",
+      "tests/transitive.test.ts": "import './support'; import '../ui/top';",
+      "tests/gone-consumer.test.ts": "import '../src/gone';",
+      "tests/rename-consumer.test.ts": "import '../src/old/rename';",
+      "tests/deleted.test.ts": "import '../src/feature/ref';",
+      "tests/edited.test.ts": "// before",
+      "tests/same-name.test.ts": "import '../src/unused/ref';",
+      [sentinel]: "// unrelated",
+    }))
+      fixture.privateFile(file, source);
+
+    const base = fixture.commit();
+    fixture.privateFile("src/feature/ref.ts", "export const marker = 10;");
+    fixture.privateFile("tests/edited.test.ts", "// after");
+    fixture.privateFile("tests/added.test.ts", "// new");
+    fixture.privateFile("src/new/rename.ts", "");
+    renameSync(join(fixture.work, "src/old/rename.ts"), join(fixture.work, "src/new/rename.ts"));
+    rmSync(join(fixture.work, "src/gone/index.ts"));
+    rmSync(join(fixture.work, "tests/deleted.test.ts"));
+    const head = fixture.commit();
+    const files = [
+      "tests/added.test.ts",
+      "tests/direct.test.ts",
+      "tests/edited.test.ts",
+      "tests/gone-consumer.test.ts",
+      "tests/rename-consumer.test.ts",
+      "tests/transitive.test.ts",
+    ];
+    expectSelected(fixture.runAffected("--base", base, "--head", head), files);
+    expectSelected(fixture.runAffected("--base", base, "--head", head), files);
+  });
+});
+
+const domains = [
+  ["src/guard", ["guard", "hooks"]],
+  ["src/workbench", ["instance", "workbench"]],
+  ["src/verify", ["verify"]],
+  ["src/ledger", ["audit", "ledger"]],
+  ["src/ship", ["ship"]],
+  ["src/ui", ["ui"]],
+  ["ui", ["ui"]],
+  ["src/cli", ["cli"]],
+  ["src/git", ["git"]],
+  ["src/rt", ["rt"]],
+  ["core", ["upgrade", "workbench"]],
+] as const;
+const domainTest = (domain: string) => "tests/" + domain + "/deep/nested/probe.test.ts";
+
+test("S03 selects the exact transitive domain union alongside ordinary static consumers", () => {
+  withSelector((fixture) => {
+    for (const [domain, targets] of domains) {
+      fixture.privateFile(domain + "/deep/nested/probe.ts", "// implicit");
+      fixture.privateFile(domain + "-other/deep/nested/probe.ts", "// prefix only");
+      for (const target of targets) fixture.privateFile(domainTest(target), "// probe");
+    }
+    fixture.privateFile(domainTest("guard-other"), "// prefix only");
+    fixture.privateFile("src/independent.ts", "export const marker = 1;");
+    fixture.privateFile("tests/static.test.ts", "import '../src/independent';");
+    fixture.privateFile(domainTest("audit"), "import '../../../../src/independent';");
+    fixture.privateFile(sentinel, "// unrelated");
+    fixture.commit();
+
+    for (const [domain, targets] of domains) {
+      expectSelected(
+        fixture.runAffected(...changed(domain + "/deep/nested/probe.ts")),
+        targets.map(domainTest),
+      );
+      expectZero(fixture.runAffected(...changed(domain + "-other/deep/nested/probe.ts")));
+    }
+    expectSelected(
+      fixture.runAffected(
+        ...changed("src/ledger/deep/nested/probe.ts", "src/ship/deep/nested/probe.ts", "src/independent.ts"),
+      ),
+      [domainTest("audit"), domainTest("ledger"), domainTest("ship"), "tests/static.test.ts"],
+    );
+  });
+});
+
+test("S04 infrastructure changes force the full runner, even with a local hit", () => {
+  withSelector((fixture) => {
+    fixture.privateFile(first, "// local hit");
+    fixture.privateFile(sentinel, "// must remain eligible during full selection");
+    fixture.commit();
+    for (const path of [
+      "bun.lock",
+      "tsconfig.json",
+      "biome.json",
+      "scripts/test-all.ts",
+      "scripts/test-suite-plan.ts",
+      "scripts/test-suite-scheduling.ts",
+      "scripts/test-affected.ts",
+      "scripts/build.ts",
+    ])
+      expectSelected(fixture.runAffected(...changed(path, first)), []);
+  });
+});
+
+test("S04 uses both manifests to distinguish version bumps from other package changes", () => {
+  withSelector((fixture) => {
+    fixture.privateFile("kit.toml", '[kit]\nversion = "1.0.0"\n');
+    fixture.privateFile("tests/kit.test.ts", "import '../kit.toml';");
+    fixture.privateFile("tests/package.test.ts", "import '../package.json';");
+    fixture.privateFile("tests/version.test.ts", "// asserts the version");
+    fixture.privateFile(sentinel, "// unrelated");
+    let base = fixture.commit();
+    const missingBase = fixture.runAffected(...changed("package.json"));
+    expectSelected(missingBase, []);
+    expect(missingBase.output).toMatch(/base|基线/i);
+
+    fixture.manifest({ version: "1.0.1" });
+    fixture.privateFile("tests/version.test.ts", "// updated version assertion");
+    let head = fixture.commit();
+    expectSelected(fixture.runAffected("--base", base, "--head", head), [
+      "tests/package.test.ts",
+      "tests/version.test.ts",
+    ]);
+
+    base = head;
+    fixture.privateFile("kit.toml", '[kit]\nversion = "1.0.1"\n');
+    fixture.privateFile("tests/version.test.ts", "// updated kit version assertion");
+    head = fixture.commit();
+    expectSelected(fixture.runAffected("--base", base, "--head", head), [
+      "tests/kit.test.ts",
+      "tests/version.test.ts",
+    ]);
+
+    for (const update of [
+      { dependencies: { example: "1.0.0" } },
+      { scripts: { "test:affected": entry, "test:all": "bun scripts/test-all.ts", example: "true" } },
+      { description: "a non-version change" },
+    ]) {
+      base = head;
+      fixture.manifest({ version: "1.0.1", ...update });
+      head = fixture.commit();
+      expectSelected(fixture.runAffected("--base", base, "--head", head), []);
+    }
+  });
+});
+
+test("S05 documentation-only changes never invoke the full runner", () => {
+  withSelector((fixture) => {
+    fixture.privateFile(sentinel, "// would be called during full selection");
+    fixture.privateFile("docs/guide.md", "# Guide");
+    fixture.commit();
+    expectZero(fixture.runAffected(...changed("docs/guide.md")));
+  });
+});
+
+test("S05 uses real test:all phase and fixture rules, and returns its failure status", async () => {
+  await withSuite(async (suite) => {
+    const ordinary = "tests/ship/delivery.test.ts";
+    const serial = "tests/ui/changes.test.ts";
+    copySelector(suite.work);
+    suite.privateFile(
+      "package.json",
+      JSON.stringify({ scripts: { "test:affected": entry, "test:all": "bun scripts/test-all.ts" } }),
+    );
+    suite.add(ordinary, { blocked: true, fail: true });
+    suite.add(serial);
+    suite.add(sentinel, { fail: true });
+    const args = changed(serial, ordinary);
+    const run = suite.run(args, "2", "test:affected");
+    try {
+      await waitFor(() => suite.starts().length === 2, "both ordinary shards before the serial job");
+      expect(suite.starts().map(({ file }) => file)).toEqual([ordinary, ordinary]);
+      expect(
+        suite
+          .starts()
+          .map(({ shard }) => shard)
+          .sort(),
+      ).toEqual([0, 1]);
+      expect(suite.buildCount()).toBe(1);
+      expect(suite.starts().every(({ shards, bundle }) => shards === 2 && bundle === "export {};")).toBe(
+        true,
+      );
+    } finally {
+      suite.release();
+    }
+    const failed = await run.result();
+    expect(failed.code, failed.output).toBe(1);
+    expect(suite.starts().map(({ file }) => file)).toEqual([ordinary, ordinary, serial]);
+    expect(summary(failed.output)).toMatchObject({ pass: 1, fail: 2, workers: 2 });
+
+    suite.add(ordinary);
+    const retried = await suite.run(args, "2", "test:affected").result();
+    expect(retried.code, retried.output).toBe(0);
+    expect(suite.starts().map(({ file }) => file)).toEqual([
+      ordinary,
+      ordinary,
+      serial,
+      ordinary,
+      ordinary,
+      serial,
+    ]);
+    expect(summary(retried.output)).toMatchObject({ pass: 3, fail: 0, workers: 2 });
+    expect(suite.temporaryEntries()).toEqual([suite.unrelated]);
+  });
+}, 20_000);
