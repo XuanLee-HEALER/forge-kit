@@ -2,7 +2,7 @@ import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
 import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState } from "../types";
 import { getSpecState } from "../spec/spec-state";
-import { readReviewReceipt, type ReviewReceipt } from "./review-receipt";
+import { readBoundReviewReceipt, type ReviewReceipt } from "./review-receipt";
 
 export const riskWaiverIdPattern = /^rw-\d{4}-[a-f0-9]{4}$/;
 
@@ -193,7 +193,7 @@ export function boundRiskReview(
     )
     .get(task_id, repo, branch, seq);
   if (detached) return;
-  const review = readReviewReceipt(event, spec, ledger);
+  const review = readBoundReviewReceipt(event, spec, ledger);
   if (review) return { review, freeze_seq: JSON.parse(event.payload_json).meta.freeze_seq as number };
 }
 
@@ -260,7 +260,7 @@ export function applicableReviewWaivers(
   issues: ReadonlyMap<number, ReviewReceipt>,
 ) {
   const waivers = new Map<number, AppliedReviewWaiver>();
-  if (!issues.size) return waivers;
+  if (spec.state !== "FROZEN" || !issues.size) return waivers;
   for (const waiver of readEffectiveReviewWaivers(ledger, attachment, spec)) {
     if (issues.has(waiver.review_seq) && !waivers.has(waiver.review_seq))
       waivers.set(waiver.review_seq, waiver);

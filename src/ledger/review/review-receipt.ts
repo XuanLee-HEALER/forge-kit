@@ -35,20 +35,26 @@ export interface ReviewReceipt {
   native: boolean;
 }
 
-/** Match a receipt to its issuance window and then the current independent role floor. */
+type ReceiptSpec = Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq"> &
+  Partial<Pick<TaskSpecState, "review_floor_seq">>;
+
+/** Read a review eligible for frozen-specification evidence. */
 export function readReviewReceipt(
   event: ReviewEvent,
-  spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq"> &
-    Partial<Pick<TaskSpecState, "review_floor_seq">>,
+  spec: ReceiptSpec,
   ledger?: TaskReadAccess,
 ): ReviewReceipt | undefined {
-  if (
-    event.event_type !== "EVIDENCE_CAPTURED" ||
-    spec.state !== "FROZEN" ||
-    spec.freeze_seq === null ||
-    !event.sha ||
-    !isOid(event.sha)
-  )
+  if (spec.state !== "FROZEN") return;
+  return readBoundReviewReceipt(event, spec, ledger);
+}
+
+/** Match issuance and role floor independently of pending amendments; this does not establish coverage. */
+export function readBoundReviewReceipt(
+  event: ReviewEvent,
+  spec: ReceiptSpec,
+  ledger?: TaskReadAccess,
+): ReviewReceipt | undefined {
+  if (event.event_type !== "EVIDENCE_CAPTURED" || spec.freeze_seq === null || !event.sha || !isOid(event.sha))
     return;
   try {
     const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
