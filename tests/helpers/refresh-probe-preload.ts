@@ -11,7 +11,7 @@ Bun.plugin({
     build.onLoad(
       {
         filter:
-          /\/src\/(?:audit|hooks|ui|shared|ledger\/(?:archive|cost|rollout)|rollout|hook-protocol)\/.*\.ts$/,
+          /\/src\/(?:audit|hooks|ui|shared|ledger\/(?:archive|archive-facts|cost|cost-facts|rollout|trace)|rollout|hook-protocol)\/.*\.ts$/,
       },
       ({ path }) => {
         let contents = readFileSync(path, "utf8")
