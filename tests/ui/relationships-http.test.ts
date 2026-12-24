@@ -320,7 +320,8 @@ test("H04 parent and child snapshots refresh across closure, partial disposition
     w.git(w.app.dir, "switch", "-c", parentMount.branch);
     w.attach(parentId, parentMount);
     openChild(w.ledger, "changing-child");
-    w.attach("changing-child");
+    // The child starts at the parent's candidate, the actual fork point.
+    w.attach("changing-child", { ...w.app, base: parentMount.head });
     const api = w.clone();
     w.attach("changing-child", api);
     const freeze = w.freeze(parentId);
