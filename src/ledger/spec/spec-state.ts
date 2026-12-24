@@ -127,12 +127,7 @@ export function minimumReviewFloor(
 }
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
-function replaySpecEvents(
-  ledger: TaskReadAccess,
-  task_id: string,
-  before: number,
-  reviewBindings?: Map<number, ReviewBinding>,
-) {
+function replaySpecEvents(ledger: TaskReadAccess, task_id: string, before: number) {
   const rows = ledger.db
     .query(
       `SELECT id, seq, event_type, payload_json FROM events
@@ -141,6 +136,7 @@ function replaySpecEvents(
     )
     .all(task_id, before) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
 
+  const reviewBindings = new Map<number, ReviewBinding>();
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
   let specDir: string | null = null;
@@ -167,7 +163,7 @@ function replaySpecEvents(
     try {
       if (row.event_type === "SPEC_FROZEN") {
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
-        const previous = freezeSeq === null ? undefined : reviewBindings?.get(freezeSeq);
+        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
@@ -204,7 +200,7 @@ function replaySpecEvents(
           p.review_floor_seq && reviewRoles.every((role) => p.review_floor_seq?.[role] === expected[role]);
         reviewFloors = valid ? expected : uniformReviewFloors(row.seq);
         if (!p.review_floor_seq || valid)
-          reviewBindings?.set(row.seq, {
+          reviewBindings.set(row.seq, {
             floor: floors.review,
             roles: valid ? expected : undefined,
             until: Number.POSITIVE_INFINITY,
@@ -241,7 +237,7 @@ function replaySpecEvents(
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;
-        const previous = freezeSeq === null ? undefined : reviewBindings?.get(freezeSeq);
+        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         if (p.scope && VALID_SPEC_AMEND_SCOPES.has(p.scope)) {
           amendScope = p.scope;
@@ -278,19 +274,13 @@ function replaySpecEvents(
     pendingStaleStages,
     floors,
     reviewFloors,
+    reviewBindings,
   };
 }
 
 /** Recover original review bindings for historical diagnostics without extending evidence validity. */
 export function historicalReviewBindings(ledger: TaskReadAccess, task_id: string) {
-  return readSpecOnce(
-    () => JSON.stringify(["review-bindings", ledger.workbenchRoot, task_id]),
-    () => {
-      const bindings = new Map<number, ReviewBinding>();
-      replaySpecEvents(ledger, task_id, Infinity, bindings);
-      return bindings;
-    },
-  );
+  return readSpecEvents(ledger, task_id).reviewBindings;
 }
 
 /** Return effective test locks at the given event boundary without scanning test paths. */
