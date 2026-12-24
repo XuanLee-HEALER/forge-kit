@@ -1,9 +1,15 @@
+import {
+  readEvidenceHistoryEvents,
+  waiverEventTypes,
+  type HistoricalEvent,
+} from "../../ledger/ui-queries/history";
+export { evidenceHistoryEventTypes } from "../../ledger/ui-queries/history";
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import { waiverReferenceValid } from "../../ledger/review/baseline-waivers-read";
 import { readReviewReceipt } from "../../ledger/review/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
-import { evidenceSource, reviewFactKind, type EventRecord } from "../../ledger/types";
+import { evidenceSource, reviewFactKind } from "../../ledger/types";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
@@ -12,25 +18,6 @@ import {
   type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
-
-const waiverEventTypes = [
-  "BASELINE_WAIVER_CREATED",
-  "BASELINE_WAIVER_APPROVED",
-  "BASELINE_WAIVER_REVOKED",
-] as const;
-
-export const evidenceHistoryEventTypes = [
-  "TASK_OPENED",
-  "TASK_REOPENED",
-  "TASK_RETARGETED",
-  "ENDPOINT_UPDATED",
-  "SPEC_FROZEN",
-  "SPEC_AMENDED",
-  "REPO_ATTACHED",
-  "REPO_DETACHED",
-  "EVIDENCE_CAPTURED",
-  ...waiverEventTypes,
-] as const;
 
 export type EvidenceKind = "review" | "verify" | "fat";
 export type EvidenceGroup = EvidenceKind | "overall";
@@ -57,10 +44,6 @@ type Payload = {
   };
 };
 
-type HistoricalEvent = Pick<
-  EventRecord,
-  "task_id" | "seq" | "actor" | "ts" | "repo" | "branch" | "sha" | "event_type" | "payload_json"
->;
 type BoundEvent = HistoricalEvent & { repo: string; branch: string; sha: string };
 type Fact = {
   seq: number;
@@ -336,13 +319,7 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
 
 /** Fold ordered ledger history once for an overview or one detail, without looking up Git state. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
-  const rows = ledger.db
-    .query<HistoricalEvent, string[]>(
-      `SELECT task_id, seq, actor, ts, repo, branch, sha, event_type, payload_json FROM events
-     WHERE event_type IN (${evidenceHistoryEventTypes.map((type) => "'" + type + "'").join(",")})
-     ${taskId === undefined ? "" : "AND task_id=?"} ORDER BY task_id, seq`,
-    )
-    .iterate(...(taskId === undefined ? [] : [taskId]));
+  const rows = readEvidenceHistoryEvents(ledger.db, taskId);
   const histories = new Map<string, Pick<State, "overall" | "attachments">>();
   let state: State | undefined;
   for (const event of rows) {

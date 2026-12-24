@@ -1,3 +1,4 @@
+import { matchesUiSchema } from "../../ledger/ui-queries/schema";
 import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -30,21 +31,6 @@ function readLedger(db: Database, workbenchRoot: string): ReadLedger {
   };
   return ledger;
 }
-
-const schemaObjects = [
-  "tasks",
-  "task_repos",
-  "task_blockers",
-  "events",
-  "events_fts",
-  "runbooks",
-  "fast_track_envelopes",
-  "exact_ship_envelopes",
-  "ship_action_receipts",
-  "task_handoffs",
-  "releases",
-  "release_items",
-];
 
 export const ledgerMissing = () =>
   new UiError(
@@ -153,17 +139,7 @@ function checkSchema(ledger: ReadLedger): void {
   const version = readLedgerSchemaVersion(ledger.db);
   const parentSchema = supportsTaskInspection(version);
   if (version !== 6 && !parentSchema) throw ledgerIncompatible();
-  const hasParent = ledger.db
-    .query("SELECT 1 FROM pragma_table_info('tasks') WHERE name='parent_task_id'")
-    .get();
-  if (Boolean(hasParent) !== parentSchema) throw ledgerIncompatible();
-  const placeholders = schemaObjects.map(() => "?").join(",");
-  const row = ledger.db
-    .query<{ count: number }, string[]>(
-      `SELECT COUNT(*) AS count FROM sqlite_schema WHERE type='table' AND name IN (${placeholders})`,
-    )
-    .get(...schemaObjects);
-  if (row?.count !== schemaObjects.length) throw ledgerIncompatible();
+  if (!matchesUiSchema(ledger.db, parentSchema)) throw ledgerIncompatible();
 }
 
 /** Open an existing compatible ledger for one synchronous snapshot and always close it. */

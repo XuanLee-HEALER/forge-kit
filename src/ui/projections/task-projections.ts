@@ -1,13 +1,15 @@
+import {
+  readOverviewTasks,
+  readMilestones,
+  readAdvancementEvents,
+  readEventPayload,
+} from "../../ledger/ui-queries/history";
+export { milestoneTypes } from "../../ledger/ui-queries/history";
 import { recordedVerificationSelection } from "../../verification-contracts/verification-receipt";
 import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
-import {
-  EXECUTABLE_EVIDENCE,
-  isRolloutEndpoint,
-  type EventRecord,
-  type TaskRecord,
-} from "../../ledger/types";
+import { EXECUTABLE_EVIDENCE, isRolloutEndpoint, type TaskRecord } from "../../ledger/types";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { resolveInstanceSettings } from "../../workbench/instance";
 import { diagnoseInstanceActionPrograms } from "../../workbench/instance-actions";
@@ -20,33 +22,6 @@ import { redactClosedTask } from "./archive-redaction";
 import { type Attention, attentionRows } from "./task-attention";
 import { childCounts, taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
-
-export const milestoneTypes = [
-  "TASK_OPENED",
-  "TASK_REOPENED",
-  "TASK_CLOSED",
-  "TASK_CANCELLED",
-  "TASK_RESUMED",
-  "TASK_RETARGETED",
-  "SPEC_CONFIRMED",
-  "SPEC_FROZEN",
-  "SPEC_AMENDED",
-  "BLOCKER_OPENED",
-  "BLOCKER_CLOSED",
-  "HANDOFF_RECORDED",
-  "EVIDENCE_CAPTURED",
-  "SHIP_PLAN_BOUND",
-  "FAST_TRACK_PREPARED",
-  "FAST_TRACK_APPROVED",
-  "FAST_TRACK_REVOKED",
-  "BASELINE_WAIVER_APPROVED",
-  "BASELINE_WAIVER_REVOKED",
-  "RISK_WAIVER_APPROVED",
-  "RISK_WAIVER_REVOKED",
-  "REPO_ATTACHED",
-  "REPO_DETACHED",
-  "ENDPOINT_UPDATED",
-] as const;
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
@@ -120,7 +95,7 @@ function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boo
 
 /** Read the instance cockpit in the enclosing ledger snapshot. */
 export function overview(ledger: ReadLedger, instance: InstanceSummary) {
-  const rows = ledger.db.query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC, task_id").all();
+  const rows = readOverviewTasks(ledger.db);
   const attention = attentionRows(ledger);
   const counts = childCounts(ledger, rows);
   const histories = readEvidenceHistory(ledger);
@@ -192,13 +167,7 @@ const string = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
 function evidenceHistory(ledger: ReadLedger, task: TaskRecord) {
-  const rows = ledger.db
-    .query<EventRecord, [string]>(
-      `SELECT * FROM events WHERE task_id=? AND event_type IN (
-      ${milestoneTypes.map((type) => "'" + type + "'").join(",")}
-    ) ORDER BY seq ASC`,
-    )
-    .all(task.task_id);
+  const rows = readMilestones(ledger.db, task.task_id);
   const verification = [];
   const delivery = [];
   const reviewEvents = [];
@@ -353,12 +322,7 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
 }
 
 function advancementEvents(ledger: ReadLedger, taskId: string) {
-  return ledger.db
-    .query<EventRecord, [string]>(
-      `SELECT * FROM events WHERE task_id=? AND event_type IN
-     ('EVIDENCE_ADVANCED','SHIP_ACTION_CONFIRMED','FAST_TRACK_REDEEMED','FAST_TRACK_DEGRADED') ORDER BY seq`,
-    )
-    .all(taskId);
+  return readAdvancementEvents(ledger.db, taskId);
 }
 
 /** Read the requested task and its current binding plus historical evidence in the enclosing snapshot. */
@@ -368,14 +332,7 @@ export function task(ledger: ReadLedger, taskId: string) {
   if (row.status === "CLOSED") return archivedTask(ledger, row);
   const task_repos = ledger.getTaskRepos(row.task_id);
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
-  const frozen =
-    spec.freeze_seq === null
-      ? null
-      : ledger.db
-          .query<{ payload_json: string }, [string, number]>(
-            "SELECT payload_json FROM events WHERE task_id=? AND seq=?",
-          )
-          .get(taskId, spec.freeze_seq);
+  const frozen = spec.freeze_seq === null ? null : readEventPayload(ledger.db, taskId, spec.freeze_seq);
   const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
   const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);

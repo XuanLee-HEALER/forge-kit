@@ -1,3 +1,5 @@
+import { readEventPayload } from "../../ledger/ui-queries/history";
+import { readEndpointEvents } from "../../ledger/ui-queries/endpoint";
 import { readinessCheckout } from "../../ledger/readiness/readiness-checkout";
 import { hasLocalPushCommit } from "../../git/push-refs";
 import { inspectReadiness, requiresProductionCi } from "../../ledger/readiness/readiness";
@@ -80,17 +82,14 @@ function specOutcome(spec: TaskSpecState) {
 /** Recognize only exact receipts within the current attached and frozen revision. */
 function endpointStatus(context: Context) {
   const { params, specState, ledger } = context;
-  const rows = ledger.db
-    .query<Parameters<typeof recordEndpoint>[2], [string, string, string, string, number]>(
-      `SELECT seq, actor, repo, branch, sha, event_type, payload_json FROM events
-     WHERE task_id=? AND repo=? AND branch=? AND sha=? AND event_type='EVIDENCE_CAPTURED' AND seq > MAX(?, COALESCE((
-       SELECT MAX(attached.seq) FROM events attached
-       WHERE attached.task_id=events.task_id AND attached.repo=events.repo AND attached.branch=events.branch
-         AND attached.event_type='REPO_ATTACHED'
-     ), 0))
-     ORDER BY seq`,
-    )
-    .all(params.task_id, params.repo, params.branch!, params.head_sha, specState.freeze_seq ?? 0);
+  const rows = readEndpointEvents(
+    ledger.db,
+    params.task_id,
+    params.repo,
+    params.branch!,
+    params.head_sha,
+    specState.freeze_seq ?? 0,
+  );
   const received: BranchEvidence = { checks: new Map() };
   for (const row of rows) {
     let payload: Parameters<typeof recordEndpoint>[1];
@@ -248,11 +247,7 @@ export function taskGates(ledger: ReadLedger, task: TaskRecord, repos: TaskRepoR
   const locks = new Set(known.flatMap(({ drifted_locked_tests }) => drifted_locked_tests));
   // Unavailable checkouts still permit a direct check of frozen workbench documents.
   if (!known.length && metadata.state === "FROZEN" && metadata.files && metadata.hashes) {
-    const frozen = ledger.db
-      .query<{ payload_json: string }, [string, number]>(
-        "SELECT payload_json FROM events WHERE task_id=? AND seq=?",
-      )
-      .get(id, metadata.freeze_seq!);
+    const frozen = readEventPayload(ledger.db, id, metadata.freeze_seq!);
     try {
       const specsOnly =
         frozen && readFrozenPayload(ledger.workbenchRoot, frozen.payload_json).specs_only === true;

@@ -1,4 +1,9 @@
 import {
+  readLatestCloseEvents,
+  readRawClosedRepos,
+  readClosedSpecEvents,
+} from "../../ledger/ui-queries/closed-task";
+import {
   type GateOutcome,
   type GateSnapshot,
   type GateSnapshotAttachment,
@@ -47,14 +52,7 @@ function isRepo(value: unknown): value is Repo {
 
 /** Select only the latest close event per closed task from the enclosing SQLite snapshot. */
 export function latestCloseEvents(ledger: ReadLedger, taskId?: string) {
-  const rows = ledger.db
-    .query<CloseEvent, string[]>(
-      `SELECT task_id, seq, ts, payload_json FROM events WHERE (task_id, seq) IN (
-        SELECT task_id, (SELECT MAX(seq) FROM events WHERE task_id=tasks.task_id AND event_type='TASK_CLOSED')
-        FROM tasks WHERE status='CLOSED'${taskId === undefined ? "" : " AND task_id=?"}
-      )`,
-    )
-    .all(...(taskId === undefined ? [] : [taskId]));
+  const rows = readLatestCloseEvents(ledger.db, taskId);
   return new Map(rows.map((row) => [row.task_id, row]));
 }
 
@@ -67,9 +65,7 @@ export function storedTaskRepos(
   const recorded = storedPayload(close?.payload_json)?.closed_repos;
   if (Array.isArray(recorded) && recorded.every(isRepo))
     return recorded.map(({ repo, branch }) => ({ repo, branch }));
-  return ledger.db
-    .query<Repo, [string]>("SELECT repo, branch FROM task_repos WHERE task_id=? ORDER BY attached_at,rowid")
-    .all(taskId);
+  return readRawClosedRepos(ledger.db, taskId);
 }
 
 function aggregate(outcomes: GateOutcome[]): GateOutcome {
@@ -184,18 +180,7 @@ function closedSpecMetadata(ledger: ReadLedger, close: CloseEvent | undefined, f
   let amend_reason: string | null = null;
   const staleStages = new Set<string>();
   if (close && freeze !== null) {
-    const rows = ledger.db
-      .query<
-        Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">,
-        [string, number, number, number]
-      >(
-        `SELECT id, seq, event_type, payload_json FROM events
-         WHERE task_id=? AND seq<? AND (
-           (seq=? AND event_type='SPEC_FROZEN') OR
-           (seq>? AND event_type IN ('SPEC_AMENDED', 'CHILD_ABSORBED'))
-         ) ORDER BY seq`,
-      )
-      .all(close.task_id, close.seq, freeze, freeze);
+    const rows = readClosedSpecEvents(ledger.db, close.task_id, close.seq, freeze);
     for (const row of rows) {
       const data = storedPayload(row.payload_json);
       if (!data) continue;

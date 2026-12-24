@@ -1,3 +1,4 @@
+import { activeTaskCount } from "../ledger/ui-queries/history";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReadLedger } from "./projections/ledger-reader";
@@ -60,12 +61,7 @@ export function summarizeInstance(instance: Instance, ledger?: ReadLedger): Inst
   let active_task_count: number | null = null;
   let unavailable_reason: string | null = null;
   if (online) {
-    const count = (opened: ReadLedger) =>
-      opened.db
-        .query<{ total: number }, []>(
-          "SELECT COUNT(*) AS total FROM tasks WHERE status IN ('OPEN','HANDED_OFF')",
-        )
-        .get()!.total;
+    const count = (opened: ReadLedger) => activeTaskCount(opened.db);
     try {
       active_task_count = ledger ? count(ledger) : withReadLedger(root, count);
     } catch (error) {
