@@ -17,7 +17,7 @@ import { recordEvidence } from "../evidence";
 import { convergenceBlocked } from "./convergence";
 import { compareReviewTrees } from "./review-range";
 import { readReviewReceipt } from "./review-receipt";
-import { getSpecState, minimumReviewFloor, roleReviewFloor } from "../spec/spec-state";
+import { getSpecState, historicalReviewBindings, minimumReviewFloor } from "../spec/spec-state";
 import type { Ledger } from "../store";
 import { withImmediateTx } from "../transactions";
 import type { EventRecord, TaskSpecState } from "../types";
@@ -194,6 +194,9 @@ export function recordReview(
     if (ledger.getTask(task)?.status !== "OPEN") throw new Error("Review registration requires an OPEN task");
     const spec = getSpecState(ledger, task, { metadataOnly: true });
     if (spec.state !== "FROZEN") throw new Error("Review registration requires a FROZEN specification");
+    const binding =
+      spec.freeze_seq === null ? undefined : historicalReviewBindings(ledger, task).get(spec.freeze_seq);
+    if (!binding) throw new Error("Review registration requires a valid frozen review binding");
     const rows = ledger
       .getTaskRepos(task)
       .filter((row) => (!repo || row.repo === repo) && (!options.branch || row.branch === options.branch));
@@ -244,7 +247,8 @@ export function recordReview(
           effort: options.effort ?? tier.effort,
           freeze_seq: spec.freeze_seq,
           review_task_id: task,
-          review_floor_seq: roleReviewFloor(spec, role),
+          // A legacy freeze still issues scalar receipts; its effective role floor can be higher.
+          review_floor_seq: binding.roles?.[role] ?? binding.floor,
         },
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,

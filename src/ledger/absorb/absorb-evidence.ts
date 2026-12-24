@@ -9,7 +9,7 @@ import { closedReviewSources } from "./absorb-review-sources";
 import { matchingAbsorptionPolicy, planAbsorbedVerification } from "./absorb-verification";
 import { parentReviewFacts } from "../review/review-readiness";
 import { ReviewGitError, reviewAncestry, reviewBaseline } from "../review/review-range";
-import { getSpecState } from "../spec/spec-state";
+import { getSpecState, historicalReviewBindings } from "../spec/spec-state";
 import type { Ledger } from "../store";
 import type { EventRecord, TaskRepoRecord } from "../types";
 
@@ -50,6 +50,11 @@ export function planEvidence(
   }
 
   const frozenParent = spec.state === "FROZEN" && spec.freeze_seq !== null;
+  const parentReviewBinding =
+    spec.freeze_seq === null
+      ? undefined
+      : historicalReviewBindings(ledger, parent.task_id).get(spec.freeze_seq);
+  const parentReviewFloors = frozenParent ? parentReviewBinding?.roles : spec.review_floor_seq;
   const native = parentReviewFacts(ledger, parent, newHead, spec, dir);
   const evidence = () => {
     const sources = frozenParent ? closedReviewSources(ledger, frozenChild, close, closeEvent.seq, dir) : [];
@@ -144,7 +149,8 @@ export function planEvidence(
       next_steps: [...next_steps, ...required.next_steps],
       parent_attachment_seq: attachmentGeneration(ledger, parent),
       parent_review_floor: spec.evidence_floor_seq.review,
-      parent_review_floors: spec.review_floor_seq,
+      // Preserve the issuing freeze's format; legacy freezes have only a scalar binding.
+      ...(parentReviewFloors && { parent_review_floors: parentReviewFloors }),
       parent_verification_floor: verificationFloor(spec.evidence_floor_seq),
     },
     recheck() {
