@@ -318,6 +318,7 @@ async function visitDestination(
         fixture.addEventListener("submit", (event) => {
           event.preventDefault();
           fixture.dataset.submitted = "true";
+          fixture.dataset.submitCount = String(Number(fixture.dataset.submitCount ?? "0") + 1);
         });
         main.prepend(fixture);
       });
@@ -335,9 +336,11 @@ async function visitDestination(
     await page.keyboard.up("Enter");
     if (command.kind === "tab") {
       expect(await form.getAttribute("data-submitted")).toBeNull();
+      expect(await form.getAttribute("data-submit-count")).toBeNull();
       await focused(form.getByRole("button", { name: "Fixture submit", ...exact }));
       await page.keyboard.press("Enter");
       expect(await form.getAttribute("data-submitted")).toBe("true");
+      expect(await form.getAttribute("data-submit-count")).toBe("1");
     }
     await closedPalette(page);
   } else if (command.kind === "tab") {
@@ -459,6 +462,12 @@ test("IME selection protects a valid palette choice and ordinary Enter recovers 
       expect(await locationState(page)).toEqual(initial);
       await noTraffic(page, traffic, start);
     }
+    await page.keyboard.press("Escape");
+    await closedPalette(page);
+    await focused(neutral(page));
+    await openPalette(page, "Control+k");
+    await paletteInput(page).fill("会话");
+    expect(await chosen(page).innerText()).toBe(choice);
     await paletteInput(page).evaluate(async (element) => {
       element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
       element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
