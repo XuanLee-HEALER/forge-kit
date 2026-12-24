@@ -28,7 +28,7 @@ export function useWorkspaceKeys(onKeyDown: (event: KeyboardEvent) => void) {
     };
     const dispatch = (event: KeyboardEvent) => {
       if (!event.repeat) releaseEnter(event);
-      if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || composing || event.isComposing || event.key === "Process") return;
       const enter = event.key === "Enter";
       if (enter && consumedEnter.has(event.code)) {
         event.preventDefault();

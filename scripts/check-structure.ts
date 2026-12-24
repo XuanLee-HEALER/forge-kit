@@ -69,7 +69,10 @@ const boundaryRules: readonly BoundaryRule[] = [
 
 /** Use the project's module resolution settings, including inherited options and aliases. */
 function compilerOptions(root: string): ts.CompilerOptions {
-  const configPath = join(root, "tsconfig.json");
+  return compilerOptionsAt(join(root, "tsconfig.json"));
+}
+
+function compilerOptionsAt(configPath: string): ts.CompilerOptions {
   if (!ts.sys.fileExists(configPath)) {
     return { module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler };
   }
@@ -81,6 +84,55 @@ function compilerOptions(root: string): ts.CompilerOptions {
     },
   });
   return config?.options ?? {};
+}
+
+/** Inspect deprecation suggestions in each project's effective compiler context. */
+function findDeprecatedReferences(root: string): string[] {
+  const violations: string[] = [];
+  for (const [directories, config] of [
+    [["src", "scripts", "tests"], "tsconfig.json"],
+    [["ui/src"], "ui/tsconfig.json"],
+  ] as const) {
+    const files = directories
+      .flatMap((directory) =>
+        ts.sys.readDirectory(join(root, directory), [".ts", ".tsx", ".mts", ".cts"], ["**/node_modules/**"]),
+      )
+      .sort();
+    if (!files.length) continue;
+    const snapshots = new Map<string, ts.IScriptSnapshot>();
+    const service = ts.createLanguageService({
+      ...ts.sys,
+      getCompilationSettings: () => compilerOptionsAt(join(root, config)),
+      getScriptFileNames: () => files,
+      getScriptVersion: () => "0",
+      getCurrentDirectory: () => root,
+      getDefaultLibFileName: ts.getDefaultLibFilePath,
+      getScriptSnapshot(fileName) {
+        const existing = snapshots.get(fileName);
+        if (existing) return existing;
+        const content = ts.sys.readFile(fileName);
+        if (content === undefined) return undefined;
+        const snapshot = ts.ScriptSnapshot.fromString(content);
+        snapshots.set(fileName, snapshot);
+        return snapshot;
+      },
+    });
+    try {
+      for (const file of files) {
+        for (const diagnostic of service.getSuggestionDiagnostics(file)) {
+          if (diagnostic.code !== 6385 && diagnostic.code !== 6387) continue;
+          const position = diagnostic.file?.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+          const location = position ? `:${position.line + 1}:${position.character + 1}` : "";
+          violations.push(
+            `${relative(root, file)}${location}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`,
+          );
+        }
+      }
+    } finally {
+      service.dispose();
+    }
+  }
+  return violations;
 }
 
 /** Extract literal module specifiers directly from syntax, including references erased at emit time. */
@@ -230,7 +282,7 @@ function directFiles(directory: string): string[] {
 }
 
 const root = process.cwd();
-const violations: string[] = [];
+const violations: string[] = findDeprecatedReferences(root);
 for (const file of directFiles(join(root, "tests"))) {
   if (file.endsWith(".test.ts")) violations.push(`Unexpected root test file: tests/${file}`);
 }

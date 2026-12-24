@@ -55,7 +55,7 @@ export async function runHookAuditRefresh(root: string, input: CodexHookInput): 
   const db = readAuditDatabase(root);
   if (!db) return;
   try {
-    db.exec("PRAGMA busy_timeout = 0;");
+    db.run("PRAGMA busy_timeout = 0;");
     const rows = db
       .query<{ task_id: string }, [string, number]>(`
       SELECT task_id FROM tasks t

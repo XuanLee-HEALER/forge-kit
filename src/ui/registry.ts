@@ -169,8 +169,8 @@ function updateRegistry<T>(path: string, update: (registry: Registry) => T): T {
     const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
     const db = new Database(lock, { create: true });
     try {
-      db.exec("PRAGMA busy_timeout = 5000;");
-      db.exec("BEGIN IMMEDIATE;");
+      db.run("PRAGMA busy_timeout = 5000;");
+      db.run("BEGIN IMMEDIATE;");
       const registry = readRegistry(target);
       const previous = JSON.stringify(registry);
       const result = update(registry);

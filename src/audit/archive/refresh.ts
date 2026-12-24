@@ -156,7 +156,7 @@ export function refreshAudit(
     db = readAuditDatabase(root);
     if (!db) return null;
     const connection = db;
-    connection.exec("PRAGMA busy_timeout = 0;");
+    connection.run("PRAGMA busy_timeout = 0;");
     const task = getTask(connection, taskId);
     if (!terminal(task) || task.created_at !== current.summary.created_at) return null;
     const owner = auditOwner(connection, taskId);

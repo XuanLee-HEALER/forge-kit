@@ -175,8 +175,8 @@ export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, datab
       db.function("canonical_repo", (repo) =>
         typeof repo === "string" ? canonicalRepoPath(root, repo) : null,
       );
-      db.exec("PRAGMA busy_timeout = 2000;");
-      db.exec("PRAGMA foreign_keys = ON;");
+      db.run("PRAGMA busy_timeout = 2000;");
+      db.run("PRAGMA foreign_keys = ON;");
       const ledger = readLedger(db, root);
       const result = db.transaction(() => {
         checkSchema(ledger);

@@ -13,15 +13,15 @@ export function withConfigWriteLock<T>(yamlPath: string, fn: () => T): T {
   const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
   const db = new Database(lockDbPath, { create: true });
   try {
-    db.exec("PRAGMA busy_timeout = 60000;");
-    db.exec("BEGIN IMMEDIATE;");
+    db.run("PRAGMA busy_timeout = 60000;");
+    db.run("BEGIN IMMEDIATE;");
     try {
       const result = fn();
-      db.exec("COMMIT;");
+      db.run("COMMIT;");
       return result;
     } catch (e) {
       try {
-        db.exec("ROLLBACK;");
+        db.run("ROLLBACK;");
       } catch {
         // Ignore rollback failure
       }

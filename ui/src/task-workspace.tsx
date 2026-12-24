@@ -1,5 +1,5 @@
 import { ArrowLeft } from "./icons";
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren, TargetedKeyboardEvent } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { instanceHref, taskApi, taskHref, useResource } from "./client";
 import { BindingLine, GateStatus, ResourceView, stageNames, State } from "./components";
@@ -156,7 +156,7 @@ function TaskHeader({
 function TaskTabs({ tab, activate }: { tab: TaskTab; activate: (tab: TaskTab) => void }) {
   const [focus, setFocus] = useState({ selected: tab, entry: tab });
   const entry = focus.selected === tab ? focus.entry : tab;
-  const onKeyDown = (event: JSX.TargetedKeyboardEvent<HTMLButtonElement>, index: number) => {
+  const onKeyDown = (event: TargetedKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     const offset = event.key === "ArrowLeft" ? -1 : 1;

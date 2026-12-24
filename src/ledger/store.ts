@@ -62,8 +62,8 @@ export class Ledger {
     );
     // Set busy_timeout FIRST (lower than outer hook timeout to prevent colliding timeouts).
     const busyMs = opts?.busyTimeoutMs ?? 2500;
-    this.db.exec(`PRAGMA busy_timeout = ${busyMs};`);
-    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.run(`PRAGMA busy_timeout = ${busyMs};`);
+    this.db.run("PRAGMA foreign_keys = ON;");
     if (!opts?.readonly) {
       ensureInitialized(this.db);
       bindMemoryRefresh(this, opts?.onMemoryRefreshError ?? (() => {}));

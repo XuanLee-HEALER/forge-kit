@@ -1,8 +1,8 @@
-import { h, type JSX, toChildArray } from "preact";
+import { h, type SVGAttributes, toChildArray } from "preact";
 
 // Shapes and class names from Lucide 1.91.0. See icons-license.txt.
 type Shape = readonly [tag: string, attributes: Record<string, string>];
-type IconProps = Omit<JSX.SVGAttributes<SVGSVGElement>, "size"> & {
+type IconProps = Omit<SVGAttributes<SVGSVGElement>, "size"> & {
   color?: string;
   size?: string | number;
   absoluteStrokeWidth?: boolean;

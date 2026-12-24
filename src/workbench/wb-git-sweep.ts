@@ -85,7 +85,7 @@ function ledgerScope(root: string, taskIds: string[], closingTaskId?: string) {
   }
   const ledger = new Ledger(root, { readonly: true });
   try {
-    ledger.db.exec("BEGIN");
+    ledger.db.run("BEGIN");
     for (const id of taskIds) {
       const task = ledger.getTask(id);
       if (!task) throw new Error("Task not found: " + id);

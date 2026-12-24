@@ -186,7 +186,7 @@ export function prune(
     throw new Error([auditPruneWarning(failedTask, failure), ...warnings].join("\n"));
   }
   result.warnings.push(...retryPruneItems(ledger, staged));
-  if (result.deleted.length) ledger.db.exec("VACUUM;");
+  if (result.deleted.length) ledger.db.run("VACUUM;");
   const { warnings, ...counts } = result;
   return { ...counts, ...(warnings.length ? { warnings } : {}) };
 }

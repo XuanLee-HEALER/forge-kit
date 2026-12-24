@@ -93,7 +93,8 @@ export interface TopBarProps {
   overview?: OverviewRequest;
 }
 
-const quickJumpShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+const quickJumpShortcut = /Mac|iPhone|iPad|iPod|iOS/i.test(platform || navigator.userAgent) ? "⌘K" : "Ctrl+K";
 
 /** Display instance navigation, registration health and display controls on every route. */
 export function TopBar({

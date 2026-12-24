@@ -8,9 +8,9 @@ export function ensureInitialized(db: Database): void {
   if (version === SCHEMA_VERSION) return;
   // v7 already selected its journal mode. Reconfiguring it can race with another
   // initializer's immediate transaction before SQLite can wait for that writer.
-  if (version !== 7) db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA synchronous = NORMAL;");
-  db.exec("PRAGMA foreign_keys = OFF");
+  if (version !== 7) db.run("PRAGMA journal_mode = WAL;");
+  db.run("PRAGMA synchronous = NORMAL;");
+  db.run("PRAGMA foreign_keys = OFF");
   try {
     withImmediateTx(db, () => {
       const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
@@ -23,26 +23,26 @@ export function ensureInitialized(db: Database): void {
         createTasks(db, "tasks_v4");
         const columns =
           "task_id,title,status,endpoint,verification_depth,open_blockers,last_verified_sha,tip_hash,created_at,updated_at,closed_at";
-        db.exec(`INSERT INTO tasks_v4(rowid,${columns}) SELECT rowid,${columns} FROM tasks;
+        db.run(`INSERT INTO tasks_v4(rowid,${columns}) SELECT rowid,${columns} FROM tasks;
                  DROP TABLE tasks; ALTER TABLE tasks_v4 RENAME TO tasks`);
       } else if (user_version < 4) createTasks(db, "tasks");
       initSchema(db);
       if (user_version < 7) {
-        db.exec("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
-        db.exec("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
+        db.run("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
+        db.run("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
       }
       initBreakGlassSchema(db);
       if (db.query("PRAGMA foreign_key_check").get())
         throw new Error("Ledger migration failed foreign_key_check");
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
   } finally {
-    db.exec("PRAGMA foreign_keys = ON");
+    db.run("PRAGMA foreign_keys = ON");
   }
 }
 
 function createTasks(db: Database, name: "tasks" | "tasks_v4") {
-  db.exec(`CREATE TABLE ${name} (
+  db.run(`CREATE TABLE ${name} (
         task_id            TEXT PRIMARY KEY,
         title              TEXT NOT NULL,
         status             TEXT NOT NULL CHECK (status IN ('OPEN','HANDED_OFF','CLOSED','CANCELLED')),
@@ -58,7 +58,7 @@ function createTasks(db: Database, name: "tasks" | "tasks_v4") {
 }
 
 function initSchema(db: Database): void {
-  db.exec(`
+  db.run(`
       CREATE TABLE IF NOT EXISTS fast_track_envelopes (
         envelope_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
         status TEXT NOT NULL CHECK(status IN ('PENDING','ACTIVE','REDEEMED','DEGRADED','REVOKED','EXPIRED')),
@@ -200,7 +200,7 @@ function initSchema(db: Database): void {
 
 /** Keep the global mode and its audit independent of task lifecycle and event history. */
 function initBreakGlassSchema(db: Database): void {
-  db.exec(`
+  db.run(`
     CREATE TABLE break_glass (
       break_glass_id TEXT PRIMARY KEY,
       reason TEXT NOT NULL,

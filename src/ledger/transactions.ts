@@ -130,13 +130,13 @@ export function withImmediateTx<T>(db: Database, fn: () => T, options: { archive
       throw error;
     }
   }
-  db.exec("BEGIN IMMEDIATE;");
+  db.run("BEGIN IMMEDIATE;");
   const publish = memoryPublishers.get(db);
   const pending: MemoryChange[] = [];
   if (publish) pendingMemory.set(db, pending);
   let result: T;
   try {
-    const commit = () => db.exec("COMMIT;");
+    const commit = () => db.run("COMMIT;");
     if (options.archiveFiles) {
       result = withLedgerPublicationLock(db.filename, () => {
         const value = fn();
@@ -149,7 +149,7 @@ export function withImmediateTx<T>(db: Database, fn: () => T, options: { archive
     }
   } catch (err) {
     try {
-      db.exec("ROLLBACK;");
+      db.run("ROLLBACK;");
     } catch {
       // Ignore rollback error
     }
