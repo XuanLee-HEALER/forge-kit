@@ -23,6 +23,7 @@
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",
+    "test:affected": "bun scripts/test-affected.ts",
     "forge": "bun src/bin/cli.ts",
     "format": "biome format --write .",
     "format:check": "biome format .",
