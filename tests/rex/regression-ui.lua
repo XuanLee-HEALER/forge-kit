@@ -82,7 +82,11 @@ if mode=="modal" then
   assert(run("forge_ask_input",{cwd=root,question={question="Try again"},timeout=1}).status=="answered")
   print("modal-ok")
 else
+  if mode=="connected" then
+    assert(run("forge_ask_input",{cwd=root,question={question="Establish client capability"},timeout=1}).status=="answered")
+  end
+  local before=calls
   local outcome=run("forge_ask_pick",{probe=true,cwd=root})
-  assert(calls==0,"probe displayed UI")
-  print('{"status":"'..outcome.status..'"}')
+  assert(calls==before,"probe displayed UI")
+  print('{"status":"'..outcome.status..'","client_verified":'..tostring(outcome.client_verified==true)..'}')
 end

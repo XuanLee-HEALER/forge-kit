@@ -92,7 +92,7 @@ test("T03-2 conflicting asset and init ownership preserve original bytes", () =>
 function revision(f: ReturnType<typeof rexFixture>, rev: number, reloadFailure = false) {
   f.setMock(`if (args[0] === '--version') console.log('Rex 1.0.1 rev ${rev}');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:${rev}}));
-    else if (args[0] === 'do') console.log(JSON.stringify({status:'available'}));
+    else if (args[0] === 'do') console.log(JSON.stringify({status:'available',client_verified:true}));
     else if (args.join(' ') === 'config reload') process.exit(${reloadFailure ? 1 : 0});
     else process.exit(1);`);
 }

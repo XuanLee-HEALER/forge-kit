@@ -43,20 +43,22 @@ if mode=="no-forge" then
   assert(outcome.status=="failed")
   assert(prompts==0)
 else
-  assert(probe().status=="available", "new roster was not probed")
+  assert(probe().status=="unverified", "new roster was not probed")
   assert(ask().status=="unsupported", "actual unsupported result was lost")
   outcome=probe()
   assert(outcome.status=="unsupported", "same unsupported roster still marked available")
   assert(prompts==1, "probe presented UI")
   if mode=="mixed" then
-    clients[2]={client_id="new-client",version="fixture-new",kind="app",connection_state="connected"}
+    local old_client=clients[1]
+    clients[1]={client_id="new-client",version="fixture-new",kind="app",connection_state="connected"}
     reply="answered"
-    assert(probe().status=="available", "client roster change did not recover")
+    assert(probe().status=="unverified", "client roster change did not recover")
     assert(ask().status=="answered")
+    clients[2]=old_client
     outcome=probe()
     assert(outcome.status=="available")
     assert(prompts==2)
   end
 end
 -- Diagnostics in this fixture are fixed printable strings.
-print('{"status":"' .. outcome.status .. '","detail":"' .. (outcome.detail or "") .. '","client_unsupported":' .. tostring(outcome.client_unsupported == true) .. '}')
+print('{"status":"' .. outcome.status .. '","detail":"' .. (outcome.detail or "") .. '","client_unsupported":' .. tostring(outcome.client_unsupported == true) .. ',"client_verified":' .. tostring(outcome.client_verified == true) .. '}')

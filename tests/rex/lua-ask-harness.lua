@@ -52,5 +52,10 @@ if action_name == 'list' then
   print(encode(names))
 else
   assert(actions[action_name], 'missing action ' .. action_name)
-  print(encode(actions[action_name].run({block_id='fixture-pane', session_id='fixture-session', origin='api', client_id='fixture-client'}, input.args)))
+  local ctx={block_id='fixture-pane', session_id='fixture-session', origin='api', client_id='fixture-client'}
+  if input.verified and input.args.probe then
+    input.reply={value='fixture answer'}
+    assert(actions.forge_ask_input.run(ctx,{cwd=input.args.cwd,timeout=1,question={question='Establish client capability'}}).status=='answered')
+  end
+  print(encode(actions[action_name].run(ctx, input.args)))
 end

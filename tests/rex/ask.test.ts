@@ -15,7 +15,7 @@ const questions = [
   { id: "text", question: "Describe the answer", placeholder: "Type here" },
 ];
 
-function useLua(f: RexFixture, replies: Record<string, unknown>) {
+function useLua(f: RexFixture, replies: Record<string, unknown>, verified = false) {
   const lua = Bun.which("lua");
   if (!lua) throw new Error("Rex Action tests require Lua");
   const events = join(f.root, "ui.jsonl");
@@ -37,7 +37,7 @@ function useLua(f: RexFixture, replies: Record<string, unknown>) {
       const action = args[1];
       const payload = JSON.parse(args[args.indexOf('--args') + 1]);
       const reply = (${JSON.stringify(replies)})[payload.question?.id] ?? {};
-      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply}));
+      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,verified:${verified}}));
       const result = Bun.spawnSync([${JSON.stringify(lua)}, ${JSON.stringify(harness)}, ${JSON.stringify(f.config)}, ${JSON.stringify(events)}, action, ${JSON.stringify(input)}]);
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
@@ -172,7 +172,7 @@ test("T02-4 Guard tool choice follows available native UI without changing basel
       return p.stdout.toString().trim() ? JSON.parse(p.stdout.toString()) : null;
     };
     const tools = ["request_user_input", "request_user_input_async"];
-    useLua(f, {});
+    useLua(f, {}, true);
     expect(tools.map((tool) => guard(tool, { questions }))).toEqual([null, null]);
     f.install();
     for (const tool of tools) {
