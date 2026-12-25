@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -11,12 +11,20 @@ type Step = {
   run?: string;
   with?: Record<string, unknown>;
   if?: string;
+  env?: Record<string, string>;
   "continue-on-error"?: boolean;
 };
 type Job = {
   "runs-on"?: string;
   steps?: Step[];
-  needs?: string;
+  name?: string;
+  needs?: string | string[];
+  if?: string;
+  "continue-on-error"?: boolean;
+  "timeout-minutes"?: number;
+  strategy?: { "fail-fast": boolean; matrix: Record<string, string[]> };
+  env?: Record<string, string>;
+  outputs?: Record<string, string>;
   uses?: string;
   with?: Record<string, unknown>;
   permissions?: Record<string, string>;
@@ -35,29 +43,66 @@ function assertSuccessGates(steps: Step[]) {
   }
 }
 
-test("W01 CI checks, full tests with public historical preparation, and complete macOS build", () => {
+function assertJob(job: Job, timeout?: number) {
+  expect(job["runs-on"]).toBe("macos-latest");
+  expect(job["timeout-minutes"]).toBeGreaterThan(0);
+  if (timeout !== undefined) expect(job["timeout-minutes"]).toBe(timeout);
+  expect(job["continue-on-error"]).not.toBe(true);
+  assertSuccessGates(job.steps!);
+}
+
+function assertMatrix(job: Job) {
+  assertJob(job, 35);
+  expect(job.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { shard: ["1/4", "2/4", "3/4", "4/4"] },
+  });
+  expect(job.env?.FORGE_TEST_WORKERS).toBe("2");
+  expect(uses(job.steps!, "actions/checkout@")?.with?.["fetch-depth"]).toBe(0);
+  expect(uses(job.steps!, "./.github/actions/prepare-tests")).toBeDefined();
+  expect(runs(job.steps!)).toContain(
+    'bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"',
+  );
+}
+
+test("W01 CI checks, four test shards, stable successful full-test gate, and macOS build", () => {
   const ci = workflow("ci");
   expect(ci.on).toEqual({ push: { branches: ["main"] }, pull_request: null, workflow_dispatch: null });
-  expect(Object.keys(ci.jobs).sort()).toEqual(["build-and-smoke", "check", "test"]);
-  for (const job of Object.values(ci.jobs)) {
-    expect(job["runs-on"]).toBe("macos-latest");
-    assertSuccessGates(job.steps!);
-  }
+  expect(Object.keys(ci.jobs).sort()).toEqual([
+    "build-and-smoke",
+    "check",
+    "prepare-fixtures",
+    "test",
+    "test-all",
+  ]);
+  assertJob(ci.jobs.check, 15);
+  assertJob(ci.jobs["build-and-smoke"], 15);
+  assertJob(ci.jobs["prepare-fixtures"]);
   expect(runs(ci.jobs.check.steps!)).toEqual(["just --list", "just setup", "just check"]);
-  const testSteps = ci.jobs.test.steps!;
-  expect(uses(testSteps, "actions/checkout@")?.with?.["fetch-depth"]).toBe(0);
-  expect(uses(testSteps, "./.github/actions/prepare-tests")).toBeDefined();
-  expect(runs(testSteps)).toEqual(["just setup", "bun scripts/test-with-historical-fixtures.ts"]);
-  const dependencies = action("prepare-tests");
-  expect(runs(dependencies).join("\n")).toMatch(/FORGE_BROWSER_EXECUTABLE=/);
-  expect(uses(dependencies, "actions/cache@")?.with?.path).toContain(".workbench/fixtures/historical");
-  expect(uses(dependencies, "actions/cache@")?.with?.key).toContain("bun.lock");
-  const tools = action("setup-tools");
-  expect(uses(tools, "oven-sh/setup-bun@")?.with?.["bun-version"]).toBe("1.4.4");
-  for (const binary of ["mdbook", "mdbook-mermaid"]) {
-    expect(runs(tools).join("\n")).toMatch(
-      new RegExp(`download "https://github.com/[^"]+${binary}[^"]+\\.tar\\.gz" ${binary}`),
-    );
+  assertMatrix(ci.jobs.test);
+  expect(ci.jobs.test.needs).toEqual("prepare-fixtures");
+  expect(runs(ci.jobs.test.steps!)).toEqual([
+    "just setup",
+    'bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"',
+  ]);
+  const gate = ci.jobs["test-all"];
+  assertJob(gate);
+  expect(gate.name ?? "test-all").toBe("test-all");
+  expect(gate.needs).toBe("test");
+  expect(gate.if).toMatch(/always\(\)/);
+  const gateStep = gate.steps!.find((step) => step.run)!;
+  expect({ ...gate.env, ...gateStep.env }.TEST_RESULT).toBe("${{ needs.test.result }}");
+  const s = sandbox();
+  try {
+    // Actions aggregates the matrix into needs.test.result. Missing input
+    // simulates an unavailable required result; timeout is reported as failure.
+    for (const result of ["success", "failure", "cancelled", "skipped", "timed-out", ""]) {
+      s.env.TEST_RESULT = result;
+      const check = s.run(["bash", "-euo", "pipefail", "-c", gateStep.run!]);
+      expect(check.code === 0, result).toBe(result === "success");
+    }
+  } finally {
+    s.cleanup();
   }
   expect(runs(ci.jobs["build-and-smoke"].steps!)).toEqual([
     "just setup",
@@ -67,29 +112,134 @@ test("W01 CI checks, full tests with public historical preparation, and complete
   ]);
 });
 
-test("W02 release checks real tag and version before all gates and verifies four assets before publishing", () => {
+test("T01 all actual workflow and composite action references use locked major versions", () => {
+  const expected = {
+    "actions/checkout": "v7",
+    "actions/cache": "v6",
+    "actions/configure-pages": "v6",
+    "actions/upload-pages-artifact": "v5",
+    "actions/deploy-pages": "v5",
+    "oven-sh/setup-bun": "v2",
+  };
+  const files = [
+    ...readdirSync(join(kit, ".github/workflows"))
+      .filter((file) => file.endsWith(".yml"))
+      .map((file) => join(kit, ".github/workflows", file)),
+    ...readdirSync(join(kit, ".github/actions")).map((dir) =>
+      join(kit, ".github/actions", dir, "action.yml"),
+    ),
+  ];
+  const seen = new Set<string>();
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    expect(source).not.toMatch(/FORCE_JAVASCRIPT_ACTIONS_TO_NODE\d+|ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION/);
+    const yaml = parse(source);
+    const steps: Step[] =
+      yaml.runs?.steps ?? Object.values(yaml.jobs as Record<string, Job>).flatMap((job) => job.steps ?? []);
+    for (const step of steps) {
+      if (!step.uses || step.uses.startsWith("./")) continue;
+      const [resource, version] = step.uses.split("@");
+      const key = resource.startsWith("actions/cache/") ? "actions/cache" : resource;
+      if (key in expected) {
+        expect(version, step.uses).toBe(expected[key as keyof typeof expected]);
+        seen.add(key);
+      }
+    }
+  }
+  expect([...seen].sort()).toEqual(Object.keys(expected).sort());
+  const tools = action("setup-tools");
+  expect(uses(tools, "oven-sh/setup-bun@")?.with?.["bun-version"]).toBe("1.4.4");
+  for (const binary of ["mdbook", "mdbook-mermaid"]) {
+    expect(runs(tools).join("\n")).toMatch(
+      new RegExp(`download "https://github.com/[^"]+${binary}[^"]+\\.tar\\.gz" ${binary}`),
+    );
+  }
+});
+
+test("W02 preparation validates and saves shared historical cache before shards consume it", () => {
+  for (const name of ["ci", "release"]) {
+    const jobs = workflow(name).jobs;
+    const prepare = jobs["prepare-fixtures"];
+    expect(uses(prepare.steps!, "actions/checkout@")?.with?.["fetch-depth"]).toBe(0);
+    expect(uses(prepare.steps!, "./.github/actions/prepare-fixtures")).toBeDefined();
+    expect([jobs.test.needs].flat()).toContain("prepare-fixtures");
+    expect(jobs.test.if ?? "").not.toMatch(/always\(|failure\(|cancelled\(/);
+  }
+  const prepare = action("prepare-fixtures");
+  const dependencies = action("prepare-tests");
+  const restore = action("restore-fixtures");
+  const restoreStep = uses(restore, "actions/cache/restore@")!;
+  const save = uses(prepare, "actions/cache/save@")!;
+  expect(restoreStep.with?.path).toContain(".workbench/fixtures/historical");
+  expect(restoreStep.with?.path).toContain("~/.bun/install/cache");
+  for (const input of [
+    "runner.os",
+    "runner.arch",
+    "bun-1.4.4",
+    "bun.lock",
+    "scripts/historical-fixture-*.ts",
+    "scripts/prepare-historical-fixtures.ts",
+    "package.json",
+    "justfile",
+    "src/shared/hash.ts",
+  ]) {
+    expect(restore.find((step) => step.id === "key")?.env?.CACHE_KEY).toContain(input);
+  }
+  expect(save.with?.path).toBe(restoreStep.with?.path);
+  expect(restoreStep.with?.key).toBe("${{ steps.key.outputs.key }}");
+  expect(save.with?.key).toBe("${{ steps.restore.outputs.key }}");
+  expect(save.if).toBe("steps.restore.outputs.cache-hit != 'true'");
+  expect(restoreStep["continue-on-error"]).toBe(true);
+  expect(save["continue-on-error"]).toBe(true);
+  const validate = prepare.find((step) => step.run?.includes("just fixtures-json --online"))!;
+  expect(prepare.indexOf(uses(prepare, "./.github/actions/restore-fixtures")!)).toBeLessThan(
+    prepare.indexOf(validate),
+  );
+  expect(prepare.indexOf(validate)).toBeLessThan(prepare.indexOf(save));
+  expect(validate["continue-on-error"]).not.toBe(true);
+  expect(validate.if ?? "").not.toMatch(/cache-hit|always\(|failure\(|cancelled\(/);
+  expect(save.if).toBeTruthy();
+  expect(save.if).not.toMatch(/always\(|failure\(|cancelled\(/);
+  expect(uses(dependencies, "./.github/actions/restore-fixtures")).toBeDefined();
+  expect(uses(dependencies, "actions/cache/save@")).toBeUndefined();
+  expect(runs(dependencies).join("\n")).toMatch(/FORGE_BROWSER_EXECUTABLE=/);
+});
+
+test("W03 release checks real tag and version before all gates and verifies four assets before publishing", () => {
   const release = workflow("release");
   expect(release.on.push).toEqual({ tags: ["v*.*.*"] });
   expect(release.on.workflow_dispatch).toMatchObject({ inputs: { tag: { required: true } } });
-  const job = release.jobs.release;
-  expect(job["runs-on"]).toBe("macos-latest");
-  const steps = job.steps!;
-  assertSuccessGates(steps);
-  expect(uses(steps, "actions/checkout@")?.with).toMatchObject({
+  const { check, test: testJob, release: job } = release.jobs;
+  assertJob(check);
+  assertJob(job);
+  assertMatrix(testJob);
+  expect(check.outputs?.sha).toBeTruthy();
+  expect(check.outputs?.tag).toBeTruthy();
+  expect(uses(check.steps!, "actions/checkout@")?.with).toMatchObject({
     ref: "refs/tags/${{ inputs.tag || github.ref_name }}",
     "fetch-depth": 0,
   });
-  expect(uses(steps, "./.github/actions/prepare-tests")).toBeDefined();
+  expect(release.jobs["prepare-fixtures"].needs).toBe("check");
+  expect(testJob.needs).toEqual(["check", "prepare-fixtures"]);
+  expect(job.needs).toEqual(["check", "prepare-fixtures", "test"]);
+  expect(job.if ?? "").not.toMatch(/always\(|failure\(|cancelled\(/);
+  for (const target of [testJob, release.jobs["prepare-fixtures"], job]) {
+    expect(uses(target.steps!, "actions/checkout@")?.with?.ref).toBe("${{ needs.check.outputs.sha }}");
+  }
+  expect(uses(job.steps!, "actions/checkout@")?.with?.["persist-credentials"]).toBe(false);
+  expect(job.permissions?.contents).toBe("write");
+  for (const other of Object.values(release.jobs).filter((candidate) => candidate !== job)) {
+    expect(other.permissions?.contents).not.toBe("write");
+  }
+  expect(runs(check.steps!)).toContain("just check");
+  const steps = job.steps!;
   const commands = runs(steps);
-  expect(commands.slice(3, -1)).toEqual([
-    "just check",
-    "bun scripts/test-with-historical-fixtures.ts",
-    "just build",
-    "just package",
-    "just smoke-portable",
-  ]);
+  expect(commands.slice(-5, -2)).toEqual(["just build", "just package", "just smoke-portable"]);
   const verifyTag = steps.find((step) => step.name === "Verify release tag")!.run!;
-  const verifyVersion = steps.find((step) => step.name === "Verify release version")!.run!;
+  const verifyInitialTag = check.steps!.find((step) => step.name === "Verify release tag")!.run!;
+  const verifyFinalVersion = steps.find((step) => step.name === "Verify release version")!.run!;
+  const verifyRemote = steps.find((step) => step.name === "Verify current remote release tag")!.run!;
+  const verifyVersion = check.steps!.find((step) => step.name === "Verify release version")!.run!;
   const publish = commands.at(-1)!;
   const s = sandbox();
   try {
@@ -117,12 +267,26 @@ test("W02 release checks real tag and version before all gates and verifies four
       "-m",
       "second",
     );
+    const newerCommit = s.git(s.work, "rev-parse", "HEAD").trim();
     const shell = (script: string) => s.run(["bash", "-euo", "pipefail", "-c", script]);
     s.env.GITHUB_OUTPUT = join(s.root, "outputs");
     s.env.RELEASE_TAG = "v0.13.9";
+    s.env.RELEASE_SHA = s.git(s.work, "rev-parse", "v0.13.9^{commit}").trim();
+    s.env.RELEASE_VERSION = "0.13.9";
+    expect(shell(verifyInitialTag).code).not.toBe(0);
     expect(shell(verifyTag).code).not.toBe(0);
     s.git(s.work, "checkout", "--detach", "v0.13.9");
     expect(shell(verifyTag).code).toBe(0);
+    expect(shell(verifyInitialTag).code).toBe(0);
+    expect(s.read("../outputs")).toContain("sha=" + s.env.RELEASE_SHA);
+    // A real local remote exercises the final tag revalidation, without publishing.
+    s.git(s.work, "remote", "add", "origin", s.work);
+    expect(shell(verifyRemote).code).toBe(0);
+    s.git(s.work, "tag", "-f", "v0.13.9", newerCommit);
+    expect(shell(verifyRemote).code).not.toBe(0);
+    expect(shell(verifyTag).code).not.toBe(0);
+    s.git(s.work, "tag", "-f", "v0.13.9", s.env.RELEASE_SHA);
+    expect(shell(verifyRemote).code).toBe(0);
     s.env.RELEASE_TAG = "v0.0.1";
     expect(shell(verifyTag).code).not.toBe(0);
     s.privateFile("scripts/check-version.ts", 'console.log("0.13.9");');
@@ -130,6 +294,10 @@ test("W02 release checks real tag and version before all gates and verifies four
     expect(mismatch.code, JSON.stringify(mismatch)).not.toBe(0);
     s.env.RELEASE_TAG = "v0.13.9";
     expect(shell(verifyVersion).code).toBe(0);
+    expect(shell(verifyFinalVersion).code).toBe(0);
+    s.env.RELEASE_VERSION = "0.0.1";
+    expect(shell(verifyFinalVersion).code).not.toBe(0);
+    s.env.RELEASE_VERSION = "0.13.9";
 
     const marker = join(s.root, "gh-called");
     s.env.GH_CALLED = marker;
@@ -142,6 +310,18 @@ test("W02 release checks real tag and version before all gates and verifies four
     s.privateFile("dist-release/" + archive + ".sha256", digest);
     s.privateFile("dist-release/SHA256SUMS.txt", digest);
     s.privateFile("scripts/install.sh", "fixture installer");
+    expect(shell(publish).code).not.toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    s.privateFile("dist-release/install.sh", "fixture installer");
+    s.privateFile("dist-release/" + archive + ".sha256", "bad checksum");
+    expect(shell(publish).code).not.toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    s.privateFile("dist-release/" + archive + ".sha256", digest);
+    s.privateFile("dist-release/SHA256SUMS.txt", "bad checksum");
+    expect(shell(publish).code).not.toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    s.privateFile("dist-release/SHA256SUMS.txt", digest);
+    s.privateFile("dist-release/install.sh", "different installer");
     expect(shell(publish).code).not.toBe(0);
     expect(existsSync(marker)).toBe(false);
     s.privateFile("dist-release/install.sh", "fixture installer");
@@ -175,7 +355,9 @@ test("W03 Pages deployment chains the built Book to configured Pages and the rel
     workflow_dispatch: null,
     workflow_call: { inputs: { ref: { required: true } } },
   });
+  assertJob(docs.jobs.deploy);
   const steps = docs.jobs.deploy.steps!;
+  expect(uses(steps, "actions/checkout@")?.with?.ref).toBe("${{ inputs.ref || github.ref }}");
   assertSuccessGates(steps);
   expect(steps.flatMap((step) => step.uses ?? step.run ?? [])).toEqual([
     expect.stringMatching(/^actions\/checkout@/),

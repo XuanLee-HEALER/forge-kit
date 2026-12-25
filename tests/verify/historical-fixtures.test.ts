@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -315,3 +316,51 @@ test("T04/F04 the default and selected outputs emit fixture arguments without pe
     s.cleanup();
   }
 });
+
+test("W02 a completed preparation cache remains reusable after a failing consumer and repairs corrupted restores", async () => {
+  const producer = workspace();
+  const consumer = workspace();
+  try {
+    const prepared = await report(producer.launch(["--json"]));
+    expect(prepared.code, prepared.stderr).toBe(0);
+    const source = join(realpathSync(producer.work), ".workbench/fixtures/historical");
+    const restored = join(realpathSync(consumer.work), ".workbench/fixtures/historical");
+    expect(JSON.parse(prepared.stdout)).toMatchObject({
+      built: artifacts.length,
+      reused: 0,
+      manifest: manifestFor(source),
+    });
+    // Model a cache saved by the success of preparation alone, then restored
+    // independently in a shard. A later test failure must not invalidate its artifacts.
+    const cache = join(producer.root, "saved-cache");
+    cpSync(source, cache, { recursive: true });
+    cpSync(cache, restored, { recursive: true });
+    const failedTest = consumer.run(["bun", "-e", "process.exit(1)"]);
+    expect(failedTest.code).toBe(1);
+    const warm = await report(consumer.launch(["--json"]));
+    expect(warm.code, warm.stderr).toBe(0);
+    expect(JSON.parse(warm.stdout)).toMatchObject({
+      built: 0,
+      reused: artifacts.length,
+      manifest: manifestFor(restored),
+    });
+    expect(consumer.attempts()).toEqual([]);
+    for (const artifact of artifacts) {
+      expectVerified(cache, artifact);
+      expectVerified(restored, artifact);
+    }
+    writeFileSync(join(restored, repair.file), "corrupt cache entry");
+    const recovered = await report(consumer.launch(["--json"]));
+    expect(recovered.code, recovered.stderr).toBe(0);
+    expect(JSON.parse(recovered.stdout)).toMatchObject({
+      built: 1,
+      reused: artifacts.length - 1,
+      manifest: manifestFor(restored),
+    });
+    expect(consumer.attempts().map(({ name }) => name)).toEqual([repair.name]);
+    for (const artifact of artifacts) expectVerified(restored, artifact);
+  } finally {
+    producer.cleanup();
+    consumer.cleanup();
+  }
+}, 15_000);
