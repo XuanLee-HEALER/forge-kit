@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { docsManifestName, inspectDocsOutput, inspectStandaloneBook } from "./build-docs";
+import { backupLegacyBook, docsManifestName, inspectDocsOutput, inspectStandaloneBook } from "./build-docs";
 import { inspectBuildOutput } from "./build-ui";
 
 type Entries = Map<string, "file" | "directory">;
@@ -83,11 +83,9 @@ function releaseEntries(root: string): Entries {
 
 /** Preflight every output tree before deleting any entries; never recursively remove unknown files. */
 function clean(root: string): void {
-  const entries = [
-    distributionEntries(join(root, "dist")),
-    releaseEntries(root),
-    inspectStandaloneBook(root),
-  ];
+  const standalone = inspectStandaloneBook(root);
+  const entries = [distributionEntries(join(root, "dist")), releaseEntries(root), standalone.entries];
+  if (standalone.legacy) backupLegacyBook(standalone.legacy);
   for (const tree of entries) {
     for (const [path, type] of tree) {
       if (type === "directory") rmdirSync(path);

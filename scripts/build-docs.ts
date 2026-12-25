@@ -9,7 +9,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve, win32 } from "node:path";
 import { withBoundRegularFile } from "../src/shared/fs-safe";
 
@@ -118,8 +118,29 @@ function inspectBookOutput(
   return inspectTree(book, readManifest(manifest, manifestStatus));
 }
 
+/** Recognize old mdBook output without guessing ownership of individual files. */
+function inspectLegacyBook(parent: string): string | undefined {
+  if (!lstatSync(parent).isDirectory()) throw unexpectedOutput(parent);
+  const book = join(parent, "book");
+  const status = lstatSync(book, { throwIfNoEntry: false });
+  if (!status || lstatSync(join(parent, standaloneManifestName), { throwIfNoEntry: false })) return undefined;
+  if (!status.isDirectory()) throw unexpectedOutput(book);
+  const entries = inspectTree(book);
+  if (!entries.size) return undefined;
+  if (entries.get("index.html") !== "file") throw unexpectedOutput(book);
+  return book;
+}
+
+/** Keep every legacy file intact in a uniquely named sibling before replacing the old output. */
+export function backupLegacyBook(book: string): void {
+  const backup = mkdtempSync(join(book, "..", ".book-backup-"));
+  const saved = join(backup, "book");
+  renameSync(book, saved);
+  console.error(`Preserved existing unmanifested book at ${saved}`);
+}
+
 /** Discover both build tools using the same search path passed to the preprocessor. */
-function docsBuildTools(): { mdbook: string; path: string } {
+function docsBuildTools(requireMermaid = true): { mdbook: string; path: string } {
   const search = process.env.PATH?.split(delimiter).map((entry) => resolve(entry)) ?? [];
   const cargoHome = process.env.CARGO_HOME;
   if (cargoHome) search.push(resolve(cargoHome, "bin"));
@@ -129,14 +150,21 @@ function docsBuildTools(): { mdbook: string; path: string } {
   const mermaid = Bun.which("mdbook-mermaid", { PATH: path });
   const hint = " Add the tool to PATH or install it in $CARGO_HOME/bin or ~/.cargo/bin.";
   if (!mdbook) throw new Error("Missing build tool: mdbook." + hint);
-  if (!mermaid) throw new Error("Missing build tool: mdbook-mermaid." + hint);
+  if (requireMermaid && !mermaid) throw new Error("Missing build tool: mdbook-mermaid." + hint);
   return { mdbook, path };
+}
+
+function writeManifest(path: string, entries: ReadonlyMap<string, EntryType>, flag: "w" | "wx"): void {
+  const recorded = Array.from(entries, ([path, type]) => ({ path, type }));
+  writeFileSync(path, JSON.stringify({ version: manifestVersion, entries: recorded }) + "\n", { flag });
 }
 
 /** Publish the validated book, then remove only known old entries from private staging. */
 function publishDocs(dist: string, staging: string, bookName: string, manifestName: string): void {
   const book = join(dist, bookName);
   const previous = join(staging, "previous");
+  const legacy = bookName === "book" && inspectLegacyBook(dist);
+  if (legacy) backupLegacyBook(legacy);
   const owned = inspectBookOutput(dist, bookName, manifestName);
   if (owned) renameSync(book, previous);
   renameSync(join(staging, bookName), book);
@@ -157,10 +185,12 @@ export async function buildDocs(root: string, dist: string): Promise<void> {
 }
 
 /** Validate the standalone parent and book before building or cleaning. */
-export function inspectStandaloneBook(root: string): Map<string, EntryType> {
+export function inspectStandaloneBook(root: string): { entries: Map<string, EntryType>; legacy?: string } {
   const parent = join(root, "docs");
   const entries = new Map<string, EntryType>();
-  if (!lstatSync(parent, { throwIfNoEntry: false })) return entries;
+  if (!lstatSync(parent, { throwIfNoEntry: false })) return { entries };
+  const legacy = inspectLegacyBook(parent);
+  if (legacy) return { entries, legacy };
   const owned = inspectBookOutput(parent, "book", standaloneManifestName);
   if (owned) {
     for (const [path, type] of owned) entries.set(join(parent, "book", path), type);
@@ -168,11 +198,11 @@ export function inspectStandaloneBook(root: string): Map<string, EntryType> {
     const manifest = join(parent, standaloneManifestName);
     if (lstatSync(manifest, { throwIfNoEntry: false })) entries.set(manifest, "file");
   }
-  return entries;
+  return { entries };
 }
 
 async function buildBook(root: string, dist: string, bookName: string, manifestName: string): Promise<void> {
-  inspectBookOutput(dist, bookName, manifestName);
+  if (bookName !== "book" || !inspectLegacyBook(dist)) inspectBookOutput(dist, bookName, manifestName);
   const { mdbook, path } = docsBuildTools();
   const staging = mkdtempSync(join(dist, ".docs-build-"));
   const book = join(staging, bookName);
@@ -194,10 +224,7 @@ async function buildBook(root: string, dist: string, bookName: string, manifestN
       writeFileSync(fallback, html.replace(/^\s*<base href="\/">\r?\n/m, ""));
     }
 
-    const recorded = Array.from(entries, ([path, type]) => ({ path, type }));
-    writeFileSync(manifest, JSON.stringify({ version: manifestVersion, entries: recorded }) + "\n", {
-      flag: "wx",
-    });
+    writeManifest(manifest, entries, "wx");
     publishDocs(dist, staging, bookName, manifestName);
   } finally {
     // Only discard the candidate generated by this call. Preserve any old book left after a failed switch.
@@ -207,7 +234,60 @@ async function buildBook(root: string, dist: string, bookName: string, manifestN
   }
 }
 
+/** Delegate non-default invocations to mdBook's own parser and return its precise exit status. */
+async function runStandaloneCommand(root: string, command: "build" | "serve", args: string[]): Promise<void> {
+  const { mdbook, path } = docsBuildTools(false);
+  const preview = command === "serve";
+  const output =
+    preview && !process.env.MDBOOK_BUILD__BUILD_DIR
+      ? mkdtempSync(join(tmpdir(), "forge-book-preview-"))
+      : undefined;
+  const docs = join(root, "docs");
+  // Native --open must use the final location so the opened file remains accessible.
+  const opensDefaultBook =
+    !preview &&
+    args.length === 1 &&
+    ["--open", "-o"].includes(args[0]) &&
+    !process.env.MDBOOK_BUILD__BUILD_DIR;
+  if (opensDefaultBook) {
+    const { legacy } = inspectStandaloneBook(root);
+    if (legacy) backupLegacyBook(legacy);
+  }
+  try {
+    const child = Bun.spawn([mdbook, command, docs, ...(preview ? ["--open"] : []), ...args], {
+      env: { ...process.env, PATH: path, ...(output ? { MDBOOK_BUILD__BUILD_DIR: output } : {}) },
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const interrupt = () => child.kill("SIGINT");
+    const terminate = () => child.kill("SIGTERM");
+    if (preview) {
+      process.on("SIGINT", interrupt);
+      process.on("SIGTERM", terminate);
+    }
+    try {
+      process.exitCode = await child.exited;
+      if (process.exitCode === 0 && opensDefaultBook) {
+        const entries = inspectTree(join(docs, "book"));
+        if (entries.get("index.html") !== "file") throw unexpectedOutput(join(docs, "book", "index.html"));
+        writeManifest(join(docs, standaloneManifestName), entries, "w");
+      }
+    } finally {
+      if (preview) {
+        process.off("SIGINT", interrupt);
+        process.off("SIGTERM", terminate);
+      }
+    }
+  } finally {
+    if (output) rmSync(output, { recursive: true, force: true });
+  }
+}
+
 if (import.meta.main) {
   const root = join(import.meta.dir, "..");
-  await buildBook(root, join(root, "docs"), "book", standaloneManifestName);
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "serve" || (command === "build" && (args.length || process.env.MDBOOK_BUILD__BUILD_DIR)))
+    await runStandaloneCommand(root, command, args);
+  else if (command && command !== "build") await runStandaloneCommand(root, "build", [command, ...args]);
+  else await buildBook(root, join(root, "docs"), "book", standaloneManifestName);
 }

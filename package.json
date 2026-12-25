@@ -55,8 +55,8 @@
     "format:check": "biome format .",
     "lint": "biome lint .",
     "prepare": "if [ -e .git ]; then git config --local core.hooksPath .githooks 2>/dev/null || true; fi",
-    "docs:build": "bun scripts/build-docs.ts",
-    "docs:serve": "mdbook serve docs --open"
+    "docs:build": "bun scripts/build-docs.ts build",
+    "docs:serve": "bun scripts/build-docs.ts serve"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
