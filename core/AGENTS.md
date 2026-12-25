@@ -27,7 +27,7 @@ grill 对齐可观察承诺，feature 负责实施到交付。默认完整模式
 
 完整模式写完 `ssot.md` 并清零 `OPEN:` 后暂停。展示承诺摘要及路径，请操作者在主会话聊天框单独发一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动流程、填写 `CONFIRMED:` 不算确认。新任务账本记下 `SPEC_CONFIRMED` 前禁派发技术与测试规格作者。首冻前改 SSOT 须重新展示并确认。
 
-Rex 状态显示 `ask_attemptable: true` 时优先 `forge ask --json`，只采用 `answered`；`ask_available: true` 表示客户端能力已证实，Guard 才会强制分流。无法使用原生问答时用 `request_user_input` / `request_user_input_async` 或单独简问后结束本轮。审批短语禁用上述问答，只接受主会话人工单行或 Rex 审批面板人工确认后提交的单行，核对 hook 见证与账本。禁把待决问题埋进进度长文，或用 `send_message_to_user_async` 提问后继续执行。
+Rex 状态 `ask_attemptable: true` 时优先 `forge ask --json`，只采用 `answered`；否则用 `request_user_input` / `request_user_input_async` 或单独简问后结束本轮。审批短语禁用上述问答，只接受主会话人工单行或 Rex 审批面板人工确认后提交的单行，核对 hook 见证与账本。禁把待决问题埋进进度长文，或用 `send_message_to_user_async` 提问后继续执行。
 
 冻结后实施与修复阶段，主控只编排账本和规格、派发独立评审和验证、简报进展。业务及生产代码、数据库迁移、契约测试一律交给 `implementer` 修改，主控禁直接改动。
 
