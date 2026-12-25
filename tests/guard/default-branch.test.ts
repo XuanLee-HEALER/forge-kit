@@ -370,27 +370,28 @@ test(
       const setDelay = (delay: number) =>
         git.replies({ [app.bare]: { delay, stdout: proof("trunk", app.base) } });
       const initial = gitState(f, app);
-      // Measure the proof from the observed Git probe through command exit.
-      // The CLI startup and independent ledger snapshots are recorded separately.
+      // Preserve the complete rejection transaction budget, including both
+      // snapshots; record probe timing separately for diagnosing CI contention.
       function rejectProof(diagnostic: RegExp, ...args: string[]) {
-        const outerStart = Date.now();
-        const before = snapshot(f.s.work);
         git.reset();
+        const outerStart = performance.now();
+        const before = snapshot(f.s.work);
         const started = Date.now();
         const result = f.call(childSession, ...args);
         const ended = Date.now();
         refusal(result, diagnostic);
         expect(snapshot(f.s.work)).toEqual(before);
+        const elapsed = performance.now() - outerStart;
         const probes = git.defaultStarted();
         expect(probes).toHaveLength(1);
         expect(git.defaultDestinations()).toEqual([app.bare]);
         const proofElapsed = ended - probes[0];
         console.info(
-          `T08 CLI end to end ${Date.now() - outerStart}ms, command ${ended - started}ms, proof to exit ${proofElapsed}ms`,
+          `T08 CLI end to end ${elapsed.toFixed(1)}ms, command ${ended - started}ms, proof to exit ${proofElapsed}ms`,
         );
-        expect(proofElapsed).toBeGreaterThan(9500);
-        expect(proofElapsed).toBeLessThan(11_000);
-        return proofElapsed;
+        expect(elapsed).toBeGreaterThan(9500);
+        expect(elapsed).toBeLessThan(11_000);
+        return elapsed;
       }
       setDelay(10_500);
       const rejected = rejectProof(
