@@ -11,28 +11,63 @@ permissions:
 jobs:
   check:
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tools
         with:
           book: 'false'
       - run: just --list
       - run: just setup
       - run: just check
-  test:
+  prepare-fixtures:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-tools
+        with:
+          book: 'false'
+      - uses: ./.github/actions/prepare-fixtures
+  test:
+    needs: prepare-fixtures
+    runs-on: macos-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    env:
+      FORGE_TEST_WORKERS: "2"
+    steps:
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-tools
       - uses: ./.github/actions/prepare-tests
       - run: just setup
-      - run: bun scripts/test-with-historical-fixtures.ts
+      - run: bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"
+  test-all:
+    needs: test
+    if: ${{ always() }}
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every full test shard to succeed
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo "Full test matrix did not succeed: $TEST_RESULT" >&2
+            exit 1
+          fi
   build-and-smoke:
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tools
       - run: just setup
       - run: just build

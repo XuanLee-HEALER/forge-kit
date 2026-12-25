@@ -1,0 +1,19 @@
+name: Prepare historical fixtures
+description: Prepare and verify all pinned historical fixtures before saving the shared cache
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/restore-fixtures
+      id: restore
+    - run: just setup
+      shell: bash
+    - run: just fixtures-json --online
+      shell: bash
+    - uses: actions/cache/save@v6
+      if: steps.restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      with:
+        path: |
+          ~/.bun/install/cache
+          .workbench/fixtures/historical
+        key: ${{ steps.restore.outputs.key }}

@@ -21,9 +21,4 @@ runs:
         fi
         echo "Preinstalled Chrome could not be located" >&2
         exit 1
-    - uses: actions/cache@v4
-      with:
-        path: |
-          ~/.bun/install/cache
-          .workbench/fixtures/historical
-        key: historical-${{ runner.os }}-${{ runner.arch }}-bun-1.4.4-${{ hashFiles('bun.lock', 'scripts/historical-fixture-*.ts', 'scripts/prepare-historical-fixtures.ts') }}
+    - uses: ./.github/actions/restore-fixtures

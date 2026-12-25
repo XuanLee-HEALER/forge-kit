@@ -13,19 +13,21 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  check:
     runs-on: macos-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.target.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify release tag
+        id: target
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -40,8 +42,10 @@ jobs:
             echo "Release tag does not match checked-out commit: $RELEASE_TAG" >&2
             exit 1
           fi
+          echo "sha=$head_commit" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/prepare-tests
+        with:
+          book: 'false'
       - run: just setup
       - name: Verify release version
         id: version
@@ -54,15 +58,100 @@ jobs:
             exit 1
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: just check
-      - run: bun scripts/test-with-historical-fixtures.ts
+  prepare-fixtures:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          book: 'false'
+      - uses: ./.github/actions/prepare-fixtures
+  test:
+    needs: [check, prepare-fixtures]
+    runs-on: macos-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    env:
+      FORGE_TEST_WORKERS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+      - uses: ./.github/actions/prepare-tests
+      - run: just setup
+      - run: bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"
+  release:
+    needs: [check, prepare-fixtures, test]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" || exit 1
+          head_commit="$(git rev-parse --verify HEAD)" || exit 1
+          if [[ "$tag_commit" != "$RELEASE_SHA" || "$head_commit" != "$RELEASE_SHA" ]]; then
+            echo "Release tag does not match checked-out commit: $RELEASE_TAG" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/setup-tools
+      - run: just setup
+      - name: Verify release version
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          version="$(bun scripts/check-version.ts)" || exit 1
+          if [[ "$RELEASE_TAG" != "v$version" || "$version" != "$RELEASE_VERSION" ]]; then
+            echo "Release tag $RELEASE_TAG does not match version $version" >&2
+            exit 1
+          fi
       - run: just build
       - run: just package
       - run: just smoke-portable
+      - name: Verify current remote release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          tag_refs="$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}")" || exit 1
+          tag_commit="$(awk -v ref="$tag_ref" '$2 == ref {sha=$1} $2 == ref "^{}" {peeled=$1} END {print peeled ? peeled : sha}' <<< "$tag_refs")"
+          if [[ "$tag_commit" != "$RELEASE_SHA" ]]; then
+            echo "Release tag does not match checked-out commit: $RELEASE_TAG" >&2
+            exit 1
+          fi
       - name: Verify and publish assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
           archive="forge-kit-${RELEASE_TAG}-darwin.tar.gz"
           cd dist-release || exit 1
