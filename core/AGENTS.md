@@ -12,7 +12,7 @@ Slice Commit：单主题，可编译、自测通过即提交。返工按问题�
 
 ## 高危操作与应急
 
-优先 `forge rt` 限制输出。绝不打印 Secret 明文，命令与日志只留必要脱敏结果。常态禁裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API、Kubernetes 端口转发、绕过账本保护及强推保护分支或生产标签。常规生产交付走已批准流程。
+优先用 `forge rt` 限制输出。绝不打印 Secret 明文，命令与日志只留必要脱敏结果。常态禁止裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API、Kubernetes 端口转发、绕过账本保护及强推保护分支或生产标签。常规生产交付走已批准流程。
 
 1. `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 备独立应急单，默认 15 分钟。
 2. 操作者在主会话单独发一行 `进入应急模式 <bg-id>`。待激活单可在主会话用 `撤销应急模式 <bg-id>` 撤销。
@@ -27,17 +27,17 @@ grill 对齐可观察承诺，feature 管实施至交付。默认完整模式。
 
 完整模式写完 `ssot.md`、清零 `OPEN:` 后暂停。展示承诺摘要、路径，请操作者在主会话聊天框单发一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动流程、填写 `CONFIRMED:` 不算确认。新任务入账 `SPEC_CONFIRMED` 前禁派发技术、测试规格作者。首冻前改 SSOT 须重展示、确认。
 
-Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否则用 `request_user_input` / `request_user_input_async` 或单独简问后结束本轮。审批短语禁用问答，仅收主会话人工单行或 Rex 审批面板人工确认后提交的单行，核对 hook 见证、账本。禁将待决问题埋进进度长文，或用 `send_message_to_user_async` 提问后继续执行。
+Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否则用 `request_user_input` / `request_user_input_async` 或单独简问后结束本轮。审批短语禁用问答，仅收主会话人工单行或 Rex 审批面板人工确认并提交单行，核对 hook 见证、账本。禁将待决问题埋进进度长文，或用 `send_message_to_user_async` 提问后继续执行。
 
 冻结后实施、修复时，主控只编排账本、规格，派发独立评审、验证，简报进展。业务及生产代码、数据库迁移、契约测试均交 `implementer` 修改，主控禁直接改。
 
 `forge ledger amend` 不另设人工审批门槛。每次用 `--reason` 如实写操作者对本次具体变更的明确批准，或说明无人值守的测试夹具或接线修复，保留原业务断言、阈值。禁虚构或沿用旧批准。交付报告逐项列全部修订、理由。
 
-缺陷、报警用 bugfix，据问题环境只读证据定性。需改权益、业务承诺或授权边界时，说明选项、损失及代价，请用户裁决。改已冻业务承诺须用户确认后 amend，按影响重冻、验证。冻结用例保留原断言。
+缺陷、报警用 bugfix，据问题环境只读证据定性。需改权益、业务承诺或授权边界时，说明选项、损失、代价，请用户裁决。改已冻业务承诺须用户确认后 amend，按影响重冻、验证。冻结用例保留原断言。
 
 鉴权、测试、验收辅助及环境边界先查实际代码控制点再评风险，禁未读代码拒绝。遵守操作者安全与交付边界，禁擅加白名单等限制。
 
-仅操作者显式要求开子任务或调用 `$subtask` 时启动。同需求 QA、缺陷修复、继续迭代默认沿用原任务原分支，禁擅自拆账、切分支。独立会话列活跃顶层父任务候选，Rex 原生能力可用时优先 Forge: Select Parent Task 面板，否则等操作者选编号。复核父任务、展示简报，再等操作者确认增量要求、范围。两次输入齐备才建独立短分支、子账。子会话开发、关账，父会话按 ship 接收或放弃。接续用 `forge ledger memory <task-id>` 恢复现场。
+仅操作者显式要求开子任务或调用 `$subtask` 时启动。同需求 QA、缺陷修复、继续迭代默认沿用原任务原分支，禁擅自拆账、切分支。独立会话列活跃顶层父任务候选，Rex 面板可用时优先 Forge: Select Parent Task，否则等操作者选编号。复核父任务、展示简报，再等操作者确认增量要求、范围。两次输入齐备才建独立短分支、子账。子会话开发、关账，父会话按 ship 接收或放弃。接续用 `forge ledger memory <task-id>` 恢复现场。
 
 按 feature 登记接力，另开主会话用 `$ready`。
 
@@ -55,9 +55,9 @@ review 派发前查 `forge ledger reviews <task-id>`、冻结规格和 `forge le
 
 Thin Orchestrator：约 40 行以上日志、diff、检索、排查须委派，只收最多 15 行结构化摘要及路径。压缩后勿读回整份长文件。
 
-首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理既有任务。
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
-ready 摘要现场。scanner 只读检索、整理日志，analyst 分析因果、影响。独立 implementer 分做实现、测试。executor 管常规多步事务、机械修复循环、完整验证（全套测试、构建、隔离检出），一次返正式回执、关键结果。主控管单条轻量命令、主会话审批及绑定执行，勿轮询日志。
+ready 摘要现场。scanner 只读检索、整理日志，analyst 分析因果和影响。独立 implementer 分做实现与测试。executor 负责常规多步事务、机械修复循环、完整验证（全套测试、构建、隔离检出），一次返回正式回执和关键结果。主控管单条轻量命令、主会话审批及绑定执行，勿轮询日志。
 
 长任务用 `wait_agent` 按量级设单次上限（如 600–1200 秒），原生消息提前唤醒，禁短轮询。候选作废即停旧轮，禁用旧证据。Silent-Until-Terminal/Blocked：仅完成、阻塞需裁决或异常止损时向 /root 结构化报结果、证据位置、所需决策，禁例行心跳。
 
