@@ -119,6 +119,18 @@ test("A02/P01 archive contains exactly the supported distribution and frozen lic
   );
   for (const path of ["dist/cli.js", "dist/ui-server.js", "dist/ui/index.html", "dist/docs/index.html"])
     expect(lstatSync(join(contents, path)).size).toBeGreaterThan(0);
+  const book = readFileSync(join(contents, "dist/docs/index.html"), "utf8");
+  const toc = join(contents, "dist/docs/toc.html");
+  const navigation = existsSync(toc) ? readFileSync(toc, "utf8") : book;
+  if (existsSync(toc)) expect(book).toContain('src="toc.html"');
+  for (const chapter of [
+    "00-start/installation.html",
+    "00-start/quick-start.html",
+    "03-workbench/living-map.html",
+  ]) {
+    expect(navigation.includes(chapter), chapter).toBe(true);
+    expect(lstatSync(join(contents, "dist/docs", chapter)).size).toBeGreaterThan(0);
+  }
   expect(lstatSync(join(contents, "bin/forge")).mode & 0o111).not.toBe(0);
   expect(sha256(join(contents, "LICENSE"))).toBe(licenseDigest);
 });
@@ -313,7 +325,16 @@ test("I02 local and online failures preserve a runnable previous release; valid 
       env.run(["/bin/bash", fixture.installer, ...options, "--local", fixture.archive]),
       /git.*required|install.*git/i,
     );
-    symlinkSync("/usr/bin/git", join(tools, "git"));
+    const gitProbe = join(tools, "git");
+    executable(gitProbe, '#!/bin/bash\n[[ "$1" == --version ]] && exit 1\nexit 2\n');
+    symlinkSync(join(env.bin, "bun"), join(tools, "bun"));
+    requireFailure(
+      env.run(["/bin/bash", fixture.installer, ...options, "--local", fixture.archive]),
+      /git.*required[\s\S]*xcode-select --install/i,
+    );
+    rmSync(gitProbe);
+    rmSync(join(tools, "bun"));
+    symlinkSync("/usr/bin/git", gitProbe);
     requireFailure(
       env.run(["/bin/bash", fixture.installer, ...options, "--local", fixture.archive]),
       /bun.*required|install.*bun/i,
