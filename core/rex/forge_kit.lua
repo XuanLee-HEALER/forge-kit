@@ -329,7 +329,8 @@ end
 
 local function open_target(fixed, target)
   if type(target) ~= "string" or target == "" then return result("unavailable", "Resource unavailable.") end
-  local opened = rex.exec({ "rex", "open", target }, { cwd = fixed.cwd, timeout = 10 })
+  if type(fixed.client_id) ~= "string" or fixed.client_id == "" then return result("no_client") end
+  local opened = rex.exec({ "rex", "open", "--client", fixed.client_id, target }, { cwd = fixed.cwd, timeout = 10 })
   return opened and opened.ok and result("opened") or result("failed", "Could not open the resource.")
 end
 
