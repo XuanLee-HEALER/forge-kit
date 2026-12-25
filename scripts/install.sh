@@ -46,6 +46,7 @@ done
 
 [[ "$(uname -s)" == Darwin ]] || die "Forge Kit supports macOS (Darwin) only."
 command -v git >/dev/null || die "Git is required. Install with xcode-select --install."
+git --version >/dev/null 2>&1 || die "Git is required and must be usable. Install with xcode-select --install."
 command -v bun >/dev/null || die "Bun >= 1.4.4 is required. See https://bun.sh/docs/installation."
 printf '%s\n' 'OpenAI Codex is required for the Forge Kit workbench workflow.'
 
@@ -260,6 +261,11 @@ function validateRelease(root, tag) {
     requireThat(typeof path === "string" && path.split("/").every(part => part && part !== "." && part !== "..") &&
       !path.includes("\\"), "Invalid managed manifest path");
     file(`core/${path}`);
+  }
+  // Mirror CORE_SKILLS in src/assets/skills.ts for the standalone installer.
+  for (const id of ["ready", "apply", "grill", "feature", "bugfix", "subtask",
+    "triage", "review", "verify", "pr-triage", "ship"]) {
+    file(`core/.agents/skills/${id}/SKILL.md`);
   }
   const manifest = JSON.parse(fs.readFileSync(file("dist/docs/.docs-output.json"), "utf8"));
   const actual = inventory(join(root, "dist/docs"));
