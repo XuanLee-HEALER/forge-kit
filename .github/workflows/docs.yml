@@ -27,18 +27,19 @@ concurrency:
 jobs:
   deploy:
     runs-on: macos-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: ./.github/actions/setup-tools
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - run: just docs-build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/book
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment
