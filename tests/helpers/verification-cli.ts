@@ -16,6 +16,9 @@ export function verificationEntry(existing?: () => string) {
     const executable = existing ? existing() : releaseCLI(release);
     const candidate = dirname(dirname(executable));
     expect(readdirSync(candidate).sort()).toEqual([
+      "LICENSE",
+      "README.md",
+      "README.zh-CN.md",
       "bin",
       "core",
       "dist",
