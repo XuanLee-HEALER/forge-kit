@@ -173,7 +173,7 @@ function runbooks(ledger: Ledger, result: PendingResult, session?: string) {
         exact: facts.exact,
         approved_session_id: record.approved_session_id,
       },
-      versions: { actions_hash: record.actions_hash },
+      versions: { actions_hash: record.actions_hash, tasks: facts.tasks },
       impact: "Authorize or revoke the registered runbook actions.",
       timing: { created_at: record.created_at, ttl_minutes: 30, expires_at: record.expires_at },
     };
@@ -210,6 +210,7 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
         base_shas: jsonFacts(record.base_shas_json),
         policy_hash: record.policy_hash,
         scope_hash: record.scope_hash,
+        tasks: facts.tasks,
       },
       impact: "Authorize or revoke delivery within the prepared scope.",
       timing: { ttl_minutes: record.ttl_minutes, expires_at: record.expires_at },
