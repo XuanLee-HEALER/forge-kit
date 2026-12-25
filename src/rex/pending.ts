@@ -11,6 +11,8 @@ import { ledgerDbPath, sha256String } from "../ledger/base/types";
 import { readBreakGlassFromDb } from "../ledger/break-glass";
 import { fastTrackStatus, envelope } from "../ledger/delivery/fast-track";
 import { getRunbook } from "../ledger/delivery/runbook";
+import { validateBaselineWaiverApproval } from "../ledger/review/baseline-waivers";
+import { validateRiskWaiverApproval } from "../ledger/review/risk-waivers";
 import { listWaivers, waiverIdPattern } from "../ledger/review-facts/baseline-waivers-read";
 import { listRiskWaivers, riskWaiverIdPattern } from "../ledger/review-facts/risk-waivers-read";
 import { assumptionsGateEnabled, readSpecAssumptions } from "../ledger/spec/spec-assumptions";
@@ -237,6 +239,11 @@ function waivers(ledger: Ledger, result: PendingResult) {
   if (!hasApprovalTable(ledger.db, "events")) return;
   for (const waiver of listRiskWaivers(ledger)) {
     if (waiver.status !== "PENDING" || !riskWaiverIdPattern.test(waiver.waiver_id)) continue;
+    try {
+      validateRiskWaiverApproval(ledger, waiver);
+    } catch {
+      continue;
+    }
     add(result, "approve", "review_waiver", waiver.waiver_id, [waiver.task_id], waiver.status, waiver, {
       target: { repo: waiver.repo, branch: waiver.branch, role: waiver.role, review_seq: waiver.review_seq },
       summary: { reason: waiver.reason, revisit: waiver.revisit, disposition: waiver.disposition },
@@ -248,6 +255,11 @@ function waivers(ledger: Ledger, result: PendingResult) {
   }
   for (const waiver of listWaivers(ledger)) {
     if (waiver.status !== "PENDING" || !waiverIdPattern.test(waiver.waiver_id)) continue;
+    try {
+      validateBaselineWaiverApproval(ledger, waiver);
+    } catch {
+      continue;
+    }
     add(result, "approve", "baseline_waiver", waiver.waiver_id, [waiver.task_id], waiver.status, waiver, {
       target: { repo: waiver.repo, branch: waiver.branch },
       summary: waiver.reason,
