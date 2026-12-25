@@ -207,7 +207,7 @@ function boundExcludes(scope: BoundRead, dir: string, path: string): string | un
   return excludes;
 }
 
-/** Read global configuration in descending Git precedence. */
+/** Only the service user's global configuration can select an excludes file outside the checkout. */
 function globalExcludes(scope: BoundRead, dir: string, home: string, xdgGit: string): string | undefined {
   const override = process.env.GIT_CONFIG_GLOBAL;
   const paths = override === undefined ? [join(home, ".gitconfig"), join(xdgGit, "config")] : [override];
@@ -223,7 +223,12 @@ function globalExcludes(scope: BoundRead, dir: string, home: string, xdgGit: str
  * The isolated Git process cannot discover its untrusted system config by opening it.
  * Without an explicit verified path, all possible host candidates must agree on the ignore input.
  */
-function systemExcludes(scope: BoundRead, dir: string, defaultPath: string): string | undefined {
+function systemExcludes(
+  scope: BoundRead,
+  dir: string,
+  common: string,
+  defaultPath: string,
+): string | undefined {
   const choices = new Set<string>();
   let configured: string | undefined;
   for (const path of enabledSystemConfigs()) {
@@ -233,6 +238,13 @@ function systemExcludes(scope: BoundRead, dir: string, defaultPath: string): str
     if (value?.split("/").includes(".."))
       return unavailable("Git ignore configuration could not be verified.");
     const excludes = value ? resolve(dir, value) : value;
+    if (
+      excludes &&
+      excludes !== "/dev/null" &&
+      !isPathWithin(dir, excludes) &&
+      !isPathWithin(common, excludes)
+    )
+      return unavailable("A Git excludes file is outside the verified checkout.");
     configured ??= excludes;
     choices.add(excludes ?? defaultPath);
     scope.trackSystem(path);
@@ -261,7 +273,7 @@ export function observeIgnoreInputs(scope: BoundRead, dir: string, stdin: Uint8A
     }
   }
   const excludes = configuredExcludes(scope, dir);
-  let globals: string | undefined;
+  let selectedExcludes: string | undefined;
   if (excludes !== undefined) {
     const path = resolve(dir, excludes);
     if (!isPathWithin(dir, path) && !isPathWithin(common, path))
@@ -270,14 +282,16 @@ export function observeIgnoreInputs(scope: BoundRead, dir: string, stdin: Uint8A
   } else {
     const home = process.env.HOME ?? homedir();
     const xdgGit = join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git");
-    globals = globalExcludes(scope, dir, home, xdgGit) ?? systemExcludes(scope, dir, join(xdgGit, "ignore"));
-    if (globals !== "" && globals !== "/dev/null") rules.add(globals ?? join(xdgGit, "ignore"));
+    selectedExcludes =
+      globalExcludes(scope, dir, home, xdgGit) ?? systemExcludes(scope, dir, common, join(xdgGit, "ignore"));
+    if (selectedExcludes !== "" && selectedExcludes !== "/dev/null")
+      rules.add(selectedExcludes ?? join(xdgGit, "ignore"));
   }
   for (const file of rules) {
     const stat = scope.track(file);
-    if (stat && file === globals && !stat.isFile())
+    if (stat && file === selectedExcludes && !stat.isFile())
       return unavailable("Git ignore configuration could not be verified.");
     if (stat?.isFile()) observePath(file, "content");
   }
-  return globals;
+  return selectedExcludes;
 }
