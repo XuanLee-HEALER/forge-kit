@@ -40,4 +40,5 @@ runs:
         echo "$tools" >> "$GITHUB_PATH"
     - name: Verify ripgrep discovery
       shell: bash
-      run: bun -e 'const rg = Bun.which("rg"); if (!rg) process.exit(1); process.exit(Bun.spawnSync([rg, "--version"], { stdout: "inherit" }).exitCode ?? 1);'
+      run: |
+        bun -e 'const rg = Bun.which("rg"); if (!rg) process.exit(1); process.exit(Bun.spawnSync([rg, "--version"], { stdout: "inherit" }).exitCode ?? 1);'
