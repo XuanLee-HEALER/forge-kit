@@ -170,6 +170,7 @@ test("W02 preparation validates and saves shared historical cache before shards 
   const restore = action("restore-fixtures");
   const restoreStep = uses(restore, "actions/cache/restore@")!;
   const save = uses(prepare, "actions/cache/save@")!;
+  expect(restoreStep.id).toBe("restore");
   expect(restoreStep.with?.path).toContain(".workbench/fixtures/historical");
   expect(restoreStep.with?.path).toContain("~/.bun/install/cache");
   for (const input of [
@@ -192,9 +193,10 @@ test("W02 preparation validates and saves shared historical cache before shards 
   expect(restoreStep["continue-on-error"]).toBe(true);
   expect(save["continue-on-error"]).toBe(true);
   const validate = prepare.find((step) => step.run?.includes("just fixtures-json --online"))!;
-  expect(prepare.indexOf(uses(prepare, "./.github/actions/restore-fixtures")!)).toBeLessThan(
-    prepare.indexOf(validate),
-  );
+  const prepareRestore = uses(prepare, "./.github/actions/restore-fixtures")!;
+  expect(prepareRestore).toBeDefined();
+  expect(prepareRestore.id).toBe("restore");
+  expect(prepare.indexOf(prepareRestore)).toBeLessThan(prepare.indexOf(validate));
   expect(prepare.indexOf(validate)).toBeLessThan(prepare.indexOf(save));
   expect(validate["continue-on-error"]).not.toBe(true);
   expect(validate.if ?? "").not.toMatch(/cache-hit|always\(|failure\(|cancelled\(/);
