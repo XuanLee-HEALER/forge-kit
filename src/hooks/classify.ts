@@ -5,6 +5,7 @@ import {
 } from "../ledger/break-glass";
 import { registerSession } from "../rex/sessions";
 import { notifyRex } from "../rex/notify";
+import { withNativePromptBinding } from "../rex/prompt-binding";
 import { refreshHookAudits, runHookAuditRefresh } from "./audit-refresh";
 import { verifiedPr } from "../ledger/delivery/pr";
 import { recordEvidence } from "../ledger/evidence";
@@ -242,8 +243,13 @@ function ledgerHook(
   const evName = input.hook_event_name ?? "";
   if (evName === "UserPromptSubmit") {
     notifyRex("working");
-    const userPromptContext =
-      handleBreakGlassPrompt(workbenchRoot, input) ?? handleUserPromptRunbookDirectives(workbenchRoot, input);
+    const userPromptContext = withNativePromptBinding(
+      workbenchRoot,
+      input,
+      (check) =>
+        handleBreakGlassPrompt(workbenchRoot, input, check) ??
+        handleUserPromptRunbookDirectives(workbenchRoot, input, check),
+    );
     return { userPromptContext, recorded: 0 };
   }
 

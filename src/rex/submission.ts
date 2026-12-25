@@ -1,0 +1,200 @@
+import { realpathSync } from "node:fs";
+import { canonicalJson, sha256String } from "../ledger/base/types";
+import { findWorkbenchRoot } from "../workbench/config";
+import { cancelBinding, prepareBinding, type BoundSession, sameTarget, validTarget } from "./binding-store";
+import { nativeDirective, type NativeDirective } from "./native-directive";
+import { readPending } from "./pending";
+import { parseRexObject, runRex } from "./process";
+import { liveCodex, processInTerminal } from "./process-identity";
+import { readSessions } from "./sessions";
+
+interface Identity extends BoundSession {
+  window_id: string;
+  rex_session_id: string;
+  observations_sha256: string;
+}
+
+type JsonObject = Record<string, unknown>;
+function object(value: unknown): JsonObject | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : null;
+}
+
+function safeId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_:-]{1,200}$/.test(value);
+}
+
+function requireObject(raw: string): JsonObject {
+  const result = object(JSON.parse(raw));
+  if (!result) throw new Error("Invalid Rex observations");
+  return result;
+}
+
+function requireIdentity(raw: string): Identity {
+  const result = JSON.parse(raw) as Identity;
+  if (
+    !validTarget(result) ||
+    !safeId(result.window_id) ||
+    !safeId(result.rex_session_id) ||
+    typeof result.observations_sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(result.observations_sha256)
+  )
+    throw new Error("Invalid native approval identity");
+  return result;
+}
+
+function terminalPid(process: JsonObject, which: "child" | "foreground"): number | null {
+  const direct = process[which + "_pid"];
+  const nested = object(process[which])?.pid;
+  if (direct !== undefined && nested !== undefined && direct !== nested) return null;
+  const value = direct ?? nested;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
+}
+
+function pwdPath(pwd: JsonObject): string {
+  const values = [pwd.cwd, pwd.pwd, pwd.path].filter((value) => value !== undefined);
+  if (!values.length || values.some((value) => typeof value !== "string" || value !== values[0]))
+    throw new Error("Unknown Rex terminal directory");
+  const path = values[0] as string;
+  if (!path.startsWith("/")) throw new Error("Unknown Rex terminal directory");
+  return realpathSync.native(path);
+}
+
+function blockWindow(block: string, rexSession: string): string {
+  const reply = parseRexObject(runRex(["-s", rexSession, "block", "list", "--json"], 700));
+  if (!Array.isArray(reply?.blocks)) throw new Error("Rex block list unavailable");
+  const targets = reply.blocks.map(object).filter((row) => row?.block_id === block);
+  const window = targets[0]?.window_id;
+  if (targets.length !== 1 || !safeId(window)) throw new Error("Rex block ownership unclear");
+  return window;
+}
+
+/** Independently match trusted Action observations to the live terminal and foreground Codex process. */
+export function identifySubmission(block: string, raw: string): Identity {
+  const observations = requireObject(raw);
+  const rexSession = observations.rex_session_id;
+  if (
+    !safeId(block) ||
+    !safeId(rexSession) ||
+    !["key", "palette", "api"].includes(String(observations.origin)) ||
+    (observations.server !== undefined && observations.server !== null && observations.server !== "")
+  )
+    throw new Error("Unknown or nonlocal Rex approval target");
+  if (process.env.REX_BLOCK && process.env.REX_BLOCK !== block)
+    throw new Error("Rex block identity differs from the current terminal");
+
+  const window = blockWindow(block, rexSession);
+  const methods = ["process", "pwd", "input_mode"] as const;
+  const verified: Record<string, JsonObject> = {};
+  for (const method of methods) {
+    const reply = parseRexObject(runRex(["block", "call", "-s", rexSession, "-b", block, method], 700));
+    if (
+      !reply ||
+      !object(observations[method]) ||
+      canonicalJson(reply) !== canonicalJson(observations[method])
+    )
+      throw new Error("Rex target observations changed or are unavailable");
+    verified[method] = reply;
+  }
+  const cwd = pwdPath(verified.pwd);
+  const root = findWorkbenchRoot(cwd, true);
+  if (findWorkbenchRoot(process.cwd(), true) !== root)
+    throw new Error("Rex terminal and CLI workbench differ");
+  const child = terminalPid(verified.process, "child");
+  const foreground = terminalPid(verified.process, "foreground");
+  if (!child || !foreground || !Object.keys(verified.input_mode).length)
+    throw new Error("Rex terminal process or input mode cannot be verified");
+
+  const candidates = readSessions().filter(
+    (record) =>
+      record.block_id === block &&
+      record.workbench_root === root &&
+      record.process &&
+      liveCodex(record.process),
+  );
+  const record = candidates[0];
+  const proc = record?.process;
+  if (
+    candidates.length !== 1 ||
+    !proc ||
+    proc.pid !== foreground ||
+    !processInTerminal(proc, child) ||
+    blockWindow(block, rexSession) !== window
+  )
+    throw new Error("No unique live root Codex session in the target Rex terminal");
+  return {
+    name: record.name,
+    session_id: record.session_id,
+    workbench_root: root,
+    block_id: block,
+    process: proc,
+    window_id: window,
+    rex_session_id: rexSession,
+    observations_sha256: sha256String(canonicalJson(observations)),
+  };
+}
+
+function revalidateIdentity(expected: Identity, observations: string): void {
+  const actual = identifySubmission(expected.block_id, observations);
+  if (
+    !sameTarget(expected, actual) ||
+    expected.window_id !== actual.window_id ||
+    expected.rex_session_id !== actual.rex_session_id ||
+    expected.observations_sha256 !== actual.observations_sha256
+  )
+    throw new Error("Rex approval target changed");
+}
+
+function requirePending(target: Identity, directive: NativeDirective, fingerprint: string): void {
+  const pending = readPending(target.workbench_root, target.session_id);
+  const items = directive.action === "approve" ? pending.pending : pending.revocable;
+  if (
+    pending.workbench_root !== target.workbench_root ||
+    !items.some(
+      (item) =>
+        item.kind === directive.kind &&
+        item.id === directive.id &&
+        item.actions.includes(directive.action) &&
+        item.fingerprint === fingerprint,
+    )
+  )
+    throw new Error("Approval content or qualification changed");
+}
+
+export interface PrepareOptions {
+  identity: string;
+  observations: string;
+  kind: string;
+  id: string;
+  action: string;
+  fingerprint: string;
+}
+
+/** Recheck the displayed object and fixed target before publishing a one-use submission. */
+export function prepareSubmission(options: PrepareOptions) {
+  const target = requireIdentity(options.identity);
+  const directive = nativeDirective(options.kind, options.id, options.action);
+  if (!/^[a-f0-9]{64}$/.test(options.fingerprint)) throw new Error("Invalid approval fingerprint");
+  revalidateIdentity(target, options.observations);
+  requirePending(target, directive, options.fingerprint);
+  const row = prepareBinding(target, directive, options.fingerprint);
+  try {
+    revalidateIdentity(target, options.observations);
+    requirePending(target, directive, options.fingerprint);
+    if (Date.now() >= row.deadline) throw new Error("Approval preparation expired");
+  } catch (error) {
+    cancelBinding(target, row.token);
+    throw error;
+  }
+  return {
+    status: "prepared",
+    line: row.line,
+    token: row.token,
+    expires_at: Math.floor(row.deadline / 1000),
+  };
+}
+
+/** Release an unsent preparation using its exact target and opaque token. */
+export function cancelSubmission(identity: string, token: string) {
+  cancelBinding(requireIdentity(identity), token);
+  return { status: "cancelled" };
+}
