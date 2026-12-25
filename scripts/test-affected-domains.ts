@@ -307,6 +307,8 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/ledger/cost/cost-report.ts"], ["ui", "upgrade"]],
 
   // Standalone shell, Git and configuration implementations have runtime consumers.
+  // Trace redaction lazily loads shell analysis, so static imports cannot select its audit witnesses.
+  [["src/command-analysis/shell-segments.ts", "src/command-analysis/shell-words.ts"], ["audit"]],
   [
     [
       "src/command-analysis/shell-ast.ts",
