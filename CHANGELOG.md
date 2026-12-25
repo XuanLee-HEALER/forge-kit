@@ -1,6 +1,13 @@
 # Changelog
 
-## v0.13.9 (Unreleased)
+## v0.13.10 (Unreleased)
+
+- Add optional native Rex question dialogs, actionable approval and task panels, and program-status notifications on macOS.
+- Preserve human prompt-hook approval witnesses and provide terminal fallbacks when Rex is unavailable.
+- Register root Codex sessions with stable names, rename Rex panes when available, and link local session searches to task and audit evidence.
+- Manage the Rex Lua integration through install, status, doctor and uninstall, and document the native workflow in the Book.
+
+## v0.13.9
 
 - Add a macOS portable distribution, checksum-verified installation, versioned upgrades and uninstall.
 - Unify development tasks through just, including reproducible packaging, an isolated portable smoke test and cold historical-fixture preparation.
