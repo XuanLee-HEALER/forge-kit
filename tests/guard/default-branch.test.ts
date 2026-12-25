@@ -389,8 +389,9 @@ test(
         console.info(
           `T08 CLI end to end ${elapsed.toFixed(1)}ms, command ${ended - started}ms, proof to exit ${proofElapsed}ms`,
         );
-        expect(elapsed).toBeGreaterThan(9500);
-        expect(elapsed).toBeLessThan(11_000);
+        expect(proofElapsed).toBeGreaterThan(9500);
+        expect(proofElapsed).toBeLessThan(10_500);
+        expect(elapsed).toBeLessThan(12_500);
         return elapsed;
       }
       setDelay(10_500);
