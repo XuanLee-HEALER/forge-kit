@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { selectAffectedTests } from "../../scripts/test-affected";
 import { kit, sandbox } from "../helpers/sandbox";
 import { summary, waitFor, withSuite } from "./test-suite-fixture";
 
@@ -263,6 +264,33 @@ test("S03 selects the exact transitive domain union alongside ordinary static co
   });
 });
 
+test("R01 affected domains include the independently split test files", () => {
+  for (const [source, files] of [
+    [
+      "src/apply/scan.ts",
+      [
+        "tests/apply/live-map.test.ts",
+        "tests/apply/live-map-probe.test.ts",
+        "tests/apply/live-map-doctor.test.ts",
+        "tests/apply/live-map-contract.test.ts",
+      ],
+    ],
+    [
+      "src/workbench/config.ts",
+      [
+        "tests/instance/installation.test.ts",
+        "tests/instance/portable-installation.test.ts",
+        "tests/instance/root-task-installation.test.ts",
+        "tests/instance/skill-release-installation.test.ts",
+      ],
+    ],
+  ] as const) {
+    const selected = selectAffectedTests(kit, { paths: [source] });
+    expect("files" in selected).toBe(true);
+    if ("files" in selected) for (const file of files) expect(selected.files).toContain(file);
+  }
+});
+
 test("S04 infrastructure changes force the full runner, even with a local hit", () => {
   withSelector((fixture) => {
     fixture.privateFile(first, "// local hit");
@@ -298,6 +326,7 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
       "LICENSE",
       "README.md",
       "README.zh-CN.md",
+      "tests/fixtures/readme-81a3f2e.md",
       ".github/workflows/ci.yml",
       "docs/src/SUMMARY.md",
     ])
