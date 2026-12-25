@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "../base/approval-facts";
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
@@ -201,50 +202,62 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
   });
 }
 
-export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, session: string) {
+/** Reuse the existing live eligibility checks for the read-only projection and prompt transaction. */
+export function validateBaselineWaiverApproval(
+  ledger: LedgerReader,
+  waiver: ReturnType<typeof listWaivers>[number],
+) {
+  const attachment = ledger
+    .getTaskRepos(waiver.task_id)
+    .find((row) => row.repo === waiver.repo && row.branch === waiver.branch);
+  if (!attachment) throw new Error("Baseline waiver attachment changed");
+  const checkout = resolveTaskCheckout(ledger.workbenchRoot, attachment);
+  const snap = executionSnapshot(ledger, { task: waiver.task_id, repo: waiver.repo, cwd: checkout.dir });
+  if (!matchesWaiverBinding(waiver, snap))
+    throw new Error("Baseline waiver HEAD or frozen specification changed");
+  const config = resolveInstance(ledger.workbenchRoot);
+  const selection = resolveVerificationForRepo(config, snap.repo);
+  if (waiver.evidence_kind !== undefined) {
+    if (!selection.required_evidence.includes(waiver.evidence_kind))
+      throw new Error("Evidence kind is no longer configured for " + snap.repo + ": " + waiver.evidence_kind);
+  } else {
+    const environment = waiver.environment;
+    if (environment !== "isolated" && environment !== selection.environment)
+      throw new Error(
+        `Baseline waiver environment mismatch: recorded=${environment} current=${selection.environment}`,
+      );
+    if (!selection.stages.includes(waiver.stage_id))
+      throw new Error(
+        `Baseline waiver stage no longer configured: stage_id=${waiver.stage_id} repo=${snap.repo}`,
+      );
+    const current = verificationPolicy(
+      ledger.workbenchRoot,
+      snap.repo,
+      snap.head,
+      config,
+      environment,
+      snap.dir,
+    );
+    if (current !== waiver.policy_sha256)
+      throw new Error(
+        `Baseline waiver verification policy changed: recorded=${waiver.policy_sha256} current=${current}`,
+      );
+  }
+}
+
+export function approveWaiverFromPrompt(
+  ledger: LedgerReader,
+  id: string,
+  session: string,
+  check?: ApprovalCheck,
+) {
   if (!session || /[\x00-\x1f\x7f]/.test(session))
     throw new Error("Baseline waiver approval requires a valid session");
   return withImmediateTx(ledger.db, () => {
     const waiver = listWaivers(ledger, { id })[0];
     if (!waiver || waiver.status !== "PENDING") throw new Error("Baseline waiver is not PENDING: " + id);
-    const attachment = ledger
-      .getTaskRepos(waiver.task_id)
-      .find((row) => row.repo === waiver.repo && row.branch === waiver.branch);
-    if (!attachment) throw new Error("Baseline waiver attachment changed");
-    const checkout = resolveTaskCheckout(ledger.workbenchRoot, attachment);
-    const snap = executionSnapshot(ledger, { task: waiver.task_id, repo: waiver.repo, cwd: checkout.dir });
-    if (!matchesWaiverBinding(waiver, snap))
-      throw new Error("Baseline waiver HEAD or frozen specification changed");
-    const config = resolveInstance(ledger.workbenchRoot);
-    const selection = resolveVerificationForRepo(config, snap.repo);
-    if (waiver.evidence_kind !== undefined) {
-      if (!selection.required_evidence.includes(waiver.evidence_kind))
-        throw new Error(
-          "Evidence kind is no longer configured for " + snap.repo + ": " + waiver.evidence_kind,
-        );
-    } else {
-      const environment = waiver.environment;
-      if (environment !== "isolated" && environment !== selection.environment)
-        throw new Error(
-          `Baseline waiver environment mismatch: recorded=${environment} current=${selection.environment}`,
-        );
-      if (!selection.stages.includes(waiver.stage_id))
-        throw new Error(
-          `Baseline waiver stage no longer configured: stage_id=${waiver.stage_id} repo=${snap.repo}`,
-        );
-      const current = verificationPolicy(
-        ledger.workbenchRoot,
-        snap.repo,
-        snap.head,
-        config,
-        environment,
-        snap.dir,
-      );
-      if (current !== waiver.policy_sha256)
-        throw new Error(
-          `Baseline waiver verification policy changed: recorded=${waiver.policy_sha256} current=${current}`,
-        );
-    }
+    validateBaselineWaiverApproval(ledger, waiver);
+    check?.("baseline_waiver", waiver, ledger.db);
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id,
       event_type: "BASELINE_WAIVER_APPROVED",

@@ -1,3 +1,4 @@
+import { notifyRex } from "../../rex/notify";
 import type { AfterMergeTagInput } from "../../ledger/delivery/runbook-ordinary";
 import type { Ledger } from "../../ledger/store";
 import type {
@@ -79,6 +80,7 @@ export function createRunbookCli(
       2,
     ),
   );
+  notifyRex("blocked", "permission");
 }
 
 export function showRunbookCli(ledger: Ledger, id: string | undefined) {

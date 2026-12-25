@@ -13,14 +13,21 @@ export interface GitRunResult {
   outputLimitExceeded?: true;
 }
 
-const verificationDeadline = new AsyncLocalStorage<number>();
-export function withinProcessDeadline<T>(deadline: number, operation: () => T): T {
-  return verificationDeadline.run(deadline, operation);
+const verificationDeadline = new AsyncLocalStorage<{ deadline: number; onInterrupted?: () => void }>();
+export function withinProcessDeadline<T>(
+  deadline: number,
+  operation: () => T,
+  onInterrupted?: () => void,
+): T {
+  return verificationDeadline.run(
+    { deadline, onInterrupted: onInterrupted ?? verificationDeadline.getStore()?.onInterrupted },
+    operation,
+  );
 }
 
 /** Time still available to subprocesses in the current supervised operation. */
 export function processTimeRemaining(): number {
-  return (verificationDeadline.getStore() ?? Infinity) - Date.now();
+  return (verificationDeadline.getStore()?.deadline ?? Infinity) - Date.now();
 }
 
 export function runProcess(
@@ -38,7 +45,10 @@ export function runProcess(
 ): GitRunResult {
   try {
     const remaining = processTimeRemaining();
-    if (remaining <= 0) throw new Error("Verification timed out");
+    if (remaining <= 0) {
+      verificationDeadline.getStore()?.onInterrupted?.();
+      throw new Error("Verification timed out");
+    }
     const requested = opts?.timeoutMs ?? 10000;
     const timeout = Number.isFinite(remaining) ? Math.min(requested || remaining, remaining) : requested;
     observeProgram(argv[0], { cwd: opts?.cwd, PATH: (opts?.env ?? process.env).PATH });
@@ -63,6 +73,7 @@ export function runProcess(
     opts?.onOutput?.(proc.stdout, proc.stderr);
     const stderr = proc.stderr.toString();
     if (proc.exitedDueToTimeout || proc.signalCode) {
+      verificationDeadline.getStore()?.onInterrupted?.();
       incompleteRead();
       const cause = proc.exitedDueToTimeout
         ? "Process timed out after " + timeout + " ms"

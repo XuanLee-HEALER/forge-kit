@@ -23,6 +23,7 @@ Turn a conversation into a traceable engineering delivery. forge-kit is a local 
 - **Guard physical fuse** — Check protected Git, ledger and frozen-file operations at the Codex tool boundary.
 - **Multi-repository workbenches and parent/child Absorb** — Integrate child tasks and their eligible evidence into a parent task.
 - **Observatory** — Follow local task progress and evidence gaps in a read-only, real-time browser view.
+- **Native Rex experience** — Use macOS dialogs for questions, notifications and pending-approval panels, navigate tasks, and identify Codex sessions by automatically assigned names. Terminal workflows remain available without Rex. See the [Rex guide](docs/src/00-start/rex.md). Further native integration with Codex and Rex is planned.
 
 ```mermaid
 flowchart TD
@@ -65,3 +66,7 @@ curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/
 Read the [online Book (Chinese)](https://xuanlee-healer.github.io/forge-kit/) or browse the [Book contents](docs/src/SUMMARY.md). The portable distribution includes the offline Book at `/docs/` in Observatory.
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
+
+## Acknowledgements
+
+Thanks to [OpenAI Codex](https://github.com/openai/codex) and [Rex](https://www.superlogical.com/rex) for the foundations of this workflow.

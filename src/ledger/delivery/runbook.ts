@@ -1,4 +1,13 @@
-import type { ExactPlan } from "../delivery-plan/ship-actions";
+import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
+import {
+  checkDeliveryDefinition,
+  pinCheckouts,
+  remoteBranch,
+  type ExactPlan,
+} from "../delivery-plan/ship-actions";
+import { inspectPr } from "../delivery-plan/pr";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import { checkStagePin } from "./stage-observation";
 import {
   checkedActions,
   requireActionReceipts,
@@ -7,7 +16,7 @@ import {
   observe,
   type ReleaseLedger,
 } from "../release-checks/release-inspection";
-import { withinProcessDeadline } from "../../git/git";
+import { checkoutEnvironment, runProcess, withinProcessDeadline } from "../../git/git";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { TaskReader } from "../task-queries/queries";
 import { hasProductionTag } from "./runbook-readiness";
@@ -15,7 +24,9 @@ import {
   checkActiveOrdinaryRunbookScope,
   checkApprovedOrdinaryRunbookPrs,
   checkOrdinaryRunbookScope,
-  finalizeOrdinaryActions,
+  checkPendingOrdinaryRunbook,
+  checkNativeOrdinaryRunbook,
+  checkNativeOrdinaryScope,
 } from "./runbook-ordinary";
 import { withImmediateTx } from "../base/transactions";
 import {
@@ -67,6 +78,84 @@ export function listRunbooks(ledger: LedgerReader, status?: RunbookStatus): Runb
     .map(readRunbook);
 }
 
+/** Verify registered SQL inputs without executing them or modifying the ledger. */
+export function checkRunbookSql(id: string, actions: RunbookActions) {
+  for (const sf of actions.sql_files ?? []) {
+    const diskHash = sha256File(sf.path);
+    if (!diskHash || diskHash !== sf.sha256)
+      throw new Error(
+        `Runbook ${id} SQL file changed on disk since creation (${sf.path}); recreate runbook before approving`,
+      );
+  }
+}
+
+/** Check only the hosted versions fixed by the exact operation, within the caller's deadline. */
+function checkExactRemoteTargets(ledger: LedgerReader, task: string, plan: ExactPlan) {
+  const rows = ledger.getTaskRepos(task);
+  for (const action of plan.actions) {
+    if (action.kind !== "push" && action.kind !== "pr") continue;
+    const row = rows.find(({ repo }) => repo === action.repo);
+    if (!row) throw new Error("Missing checkout for " + action.repo);
+    const { dir } = resolveTaskCheckout(ledger.workbenchRoot, row);
+    if (action.kind === "push") {
+      if (remoteBranch(dir, action.ref) !== action.baseOid)
+        throw new Error("Remote branch drifted: " + action.ref);
+      continue;
+    }
+    const gh = process.env.FORGE_GH_BIN || "gh";
+    const pr = inspectPr(dir, row.branch, String(action.number), process.env, undefined, {
+      bin: gh,
+      baseOid: true,
+    });
+    if (
+      pr.state !== "OPEN" ||
+      pr.url !== action.url ||
+      pr.headRefOid !== action.head ||
+      pr.baseRefName !== action.base ||
+      pr.baseRefOid !== action.baseOid
+    )
+      throw new Error("PR destination or version drifted");
+    const url = new URL(action.url);
+    const repo = url.pathname.split("/").slice(1, 3).join("/");
+    const target = runProcess(
+      [
+        gh,
+        "api",
+        "--hostname",
+        url.host,
+        "repos/" + repo + "/git/ref/heads/" + encodeURIComponent(action.base),
+        "--jq",
+        ".object.sha",
+      ],
+      { cwd: dir, env: checkoutEnvironment() },
+    );
+    if (target.code || target.stdout.trim() !== action.baseOid)
+      throw new Error("Cannot verify approved PR target ref");
+  }
+}
+
+/** Check the native approval inputs against live checkout pins, fixed remote versions, files and stage definitions. */
+export function checkNativeRunbookInputs(
+  ledger: LedgerReader,
+  record: Pick<RunbookRecord, "runbook_id" | "task_id">,
+  actions: RunbookActions & { exact?: ExactPlan },
+) {
+  const root = ledger.workbenchRoot;
+  checkRunbookSql(record.runbook_id, actions);
+  if (actions.exact) {
+    if (
+      !record.task_id ||
+      canonicalJson(pinCheckouts(ledger, record.task_id)) !== canonicalJson(actions.exact.pins)
+    )
+      throw new Error("Approved commit or remote changed");
+    checkDeliveryDefinition(root, actions.exact);
+    for (const action of actions.exact.actions) {
+      if (action.kind === "stage") checkStagePin(root, action);
+    }
+    checkExactRemoteTargets(ledger, record.task_id, actions.exact);
+  }
+}
+
 /** Bind the pending plan to the caller's human approval after checking its live evidence. */
 export function approveRunbookFromUserPrompt(
   ledger: ReleaseLedger,
@@ -76,6 +165,7 @@ export function approveRunbookFromUserPrompt(
     ttl_minutes?: number;
   },
   deadline = Date.now() + 4500,
+  check?: ApprovalCheck,
 ): { record: RunbookRecord; actions: RunbookActions; releaseId?: string } {
   return withinProcessDeadline(deadline, () => {
     const id = params.runbook_id.trim().toLowerCase();
@@ -95,12 +185,8 @@ export function approveRunbookFromUserPrompt(
     if (sha256String(pending.actions_json) !== pending.actions_hash)
       throw new Error(`Runbook ${id} integrity check failed (actions_hash mismatch)`);
     const pendingActions = JSON.parse(pending.actions_json) as RunbookActions;
-    const scoped = checkOrdinaryRunbookScope(ledger, pending.task_ids, pendingActions);
-    if (scoped) {
-      const checked = finalizeOrdinaryActions(pendingActions, pendingActions.after_merge_tags ?? [], scoped);
-      if (canonicalJson(checked) !== pending.actions_json)
-        throw new Error("Runbook PR or after-merge range changed; recreate runbook " + id);
-    }
+    if (check && !releaseId) checkNativeOrdinaryRunbook(ledger, pending, pendingActions);
+    else checkPendingOrdinaryRunbook(ledger, pending, pendingActions);
 
     return withImmediateTx(ledger.db, () => {
       const rb = ledger.getRunbook(id);
@@ -124,16 +210,12 @@ export function approveRunbookFromUserPrompt(
       const actions = JSON.parse(rb.actions_json) as RunbookActions;
       const taskIds = releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : rb.task_ids;
       requireRunbookDelivery(ledger, taskIds, actions, sessionId);
-      checkOrdinaryRunbookScope(ledger, taskIds, actions);
-      for (const sf of actions.sql_files ?? []) {
-        const diskHash = sha256File(sf.path);
-        if (!diskHash || diskHash !== sf.sha256) {
-          throw new Error(
-            `Runbook ${id} SQL file changed on disk since creation (${sf.path}); recreate runbook before approving`,
-          );
-        }
-      }
+      if (check && !releaseId) checkNativeOrdinaryScope(ledger, rb, actions);
+      else checkOrdinaryRunbookScope(ledger, taskIds, actions);
+      if (check) checkNativeRunbookInputs(ledger, rb, actions);
+      else checkRunbookSql(id, actions);
 
+      check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);
       const nowMs = Date.now();
       if (nowMs >= deadline) throw new Error("Runbook approval verification timed out");
       const approvedAt = new Date(nowMs).toISOString();
@@ -323,7 +405,12 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
   });
 }
 
-export function revokeRunbook(ledger: LedgerReader, runbook_id: string, session?: string): RunbookRecord {
+export function revokeRunbook(
+  ledger: LedgerReader,
+  runbook_id: string,
+  session?: string,
+  check?: ApprovalCheck,
+): RunbookRecord {
   const id = runbook_id.trim().toLowerCase();
   return withImmediateTx(ledger.db, () => {
     const rb = ledger.getRunbook(id);
@@ -335,6 +422,7 @@ export function revokeRunbook(ledger: LedgerReader, runbook_id: string, session?
       .get(id);
     if (active && session !== active.approved_session_id)
       throw new Error("Use the approving root session to revoke this active authorization");
+    check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);
     const ts = nowIso();
     ledger.db
       .query("UPDATE runbooks SET status = 'REVOKED', revoked_at = ? WHERE runbook_id = ?")

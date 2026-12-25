@@ -1,3 +1,4 @@
+import { notifyRex } from "../rex/notify";
 import type { Command } from "commander";
 import { currentWorkbench } from "../cli-base/cli-options";
 import type { BreakGlassRecord } from "../ledger/break-glass";
@@ -32,6 +33,7 @@ export function registerBreakGlassCommands(guard: Command): void {
       const record = prepareBreakGlass(root, reason, /^\d+$/.test(ttl) ? Number(ttl) : NaN);
       console.log(`${record.break_glass_id} · PREPARED · ${record.ttl_minutes} min`);
       console.log(`进入应急模式 ${record.break_glass_id}`);
+      notifyRex("blocked", "permission");
     });
 
   emergency

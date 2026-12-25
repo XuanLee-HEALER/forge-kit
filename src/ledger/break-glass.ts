@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "./base/approval-facts";
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
@@ -163,7 +164,11 @@ export function renderBreakGlassContext(root: string, input?: HookIdentity): str
 }
 
 /** Apply only complete human prompt directives from a root session. */
-export function handleBreakGlassPrompt(root: string, input: CodexHookInput): string | undefined {
+export function handleBreakGlassPrompt(
+  root: string,
+  input: CodexHookInput,
+  check?: ApprovalCheck,
+): string | undefined {
   const prompt = input.prompt;
   if (
     input.hook_event_name !== "UserPromptSubmit" ||
@@ -182,6 +187,7 @@ export function handleBreakGlassPrompt(root: string, input: CodexHookInput): str
   return writeMode(root, (db) => {
     const row = unsettled(db);
     if (row?.break_glass_id !== id || row.status !== "PREPARED") return `应急单 ${id} 不是待激活单。`;
+    check?.("break_glass", row, db);
     if (revoke) {
       db.query("UPDATE break_glass SET status='REVOKED' WHERE break_glass_id=? AND status='PREPARED'").run(
         id,

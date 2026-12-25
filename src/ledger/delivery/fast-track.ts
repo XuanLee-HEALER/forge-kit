@@ -1,3 +1,6 @@
+import { withinProcessDeadline } from "../../git/git";
+import { checkNativeRunbookInputs } from "./runbook";
+import { fastTrackApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import type { ExactPlan } from "../delivery-plan/ship-actions";
 import { requireChildShipPlan } from "../child-policy/child-delivery";
 import { randomBytes } from "node:crypto";
@@ -83,11 +86,20 @@ function revoke(ledger: ReleaseLedger, e: Envelope, reason: string, session?: st
   trackEvent(ledger, e, "FAST_TRACK_REVOKED", { reason, delivery, ...(notice && { notice }) }, session);
   return { ...envelope(ledger, e.envelope_id), delivery, notice };
 }
-export function humanFastTrack(ledger: ReleaseLedger, id: string, session: string, approve: boolean) {
+export function humanFastTrack(
+  ledger: ReleaseLedger,
+  id: string,
+  session: string,
+  approve: boolean,
+  check?: ApprovalCheck,
+) {
   return withImmediateTx(ledger.db, () => {
     const e = envelope(ledger, id);
     if (!session.trim()) throw new Error("Missing root session");
-    if (!approve) return revoke(ledger, e, "Human revocation", session);
+    if (!approve) {
+      check?.("fast_track", fastTrackApprovalFacts(ledger, e), ledger.db);
+      return revoke(ledger, e, "Human revocation", session);
+    }
     if (e.status !== "PENDING") throw new Error("Envelope is " + e.status);
     validateScope(ledger, e, session);
     const rb =
@@ -102,6 +114,11 @@ export function humanFastTrack(ledger: ReleaseLedger, id: string, session: strin
       )
     )
       throw new Error("Runbook is unavailable or belongs to another approval");
+    if (check && rb)
+      withinProcessDeadline(Date.now() + 4500, () =>
+        checkNativeRunbookInputs(ledger, rb, JSON.parse(rb.actions_json)),
+      );
+    check?.("fast_track", fastTrackApprovalFacts(ledger, e), ledger.db);
     const now = Date.now(),
       approved = new Date(now).toISOString(),
       expires = new Date(

@@ -38,6 +38,11 @@ runs:
           download "https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.0/mdbook-mermaid-v0.17.0-${target}.tar.gz" mdbook-mermaid
         fi
         echo "$tools" >> "$GITHUB_PATH"
+    - name: Install Lua for Rex action tests
+      shell: bash
+      run: |
+        brew list --versions lua >/dev/null || brew install lua
+        lua -v
     - name: Verify ripgrep discovery
       shell: bash
       run: |

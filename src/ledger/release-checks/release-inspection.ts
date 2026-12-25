@@ -167,7 +167,8 @@ export function observe(ledger: ReleaseLedger, release: ReturnType<typeof detail
   return results;
 }
 
-export function inspect(
+/** Evaluate a release against observed PRs and local handoff evidence without writing any state. */
+export function checkReleaseSnapshot(
   ledger: ReleaseLedger,
   id: string,
   observations: ReturnType<typeof observe>,
@@ -178,6 +179,7 @@ export function inspect(
   const errors: string[] = [],
     retry: string[] = [];
   const snapshots = new Map<string, ReturnType<typeof currentHandoff>>();
+  const updates: { item: Item; status: string; live: string | null }[] = [];
   for (const item of release.items) {
     if (Date.now() >= deadline) throw new PrUnavailable("Release approval verification timed out");
     let status = "PENDING",
@@ -269,11 +271,7 @@ export function inspect(
       }
       errors.push(item.pr_url + ": " + String(e));
     }
-    ledger.db
-      .query(
-        "UPDATE release_items SET status=?,verified_head_sha=? WHERE release_id=? AND task_id=? AND repo=? AND pr_number=?",
-      )
-      .run(status, live, id, item.task_id, item.repo, item.pr_number);
+    updates.push({ item, status, live });
   }
   const ordered = [...snapshots.values()].sort((a, b) =>
     a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0,
@@ -290,6 +288,22 @@ export function inspect(
   }
   for (const file of release.sql_files)
     if (sha256File(file.path) !== file.sha256) errors.push("SQL drift: " + file.path);
+  return { release, updates, errors, retry };
+}
+
+export function inspect(
+  ledger: ReleaseLedger,
+  id: string,
+  observations: ReturnType<typeof observe>,
+  deadline = Infinity,
+) {
+  const { release, updates, errors, retry } = checkReleaseSnapshot(ledger, id, observations, deadline);
+  for (const { item, status, live } of updates)
+    ledger.db
+      .query(
+        "UPDATE release_items SET status=?,verified_head_sha=? WHERE release_id=? AND task_id=? AND repo=? AND pr_number=?",
+      )
+      .run(status, live, id, item.task_id, item.repo, item.pr_number);
   if (errors.length) invalidate(ledger, release, "DRAFT");
   else if (!retry.length && release.status !== "APPROVED")
     ledger.db

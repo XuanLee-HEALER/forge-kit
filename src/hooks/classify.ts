@@ -3,6 +3,9 @@ import {
   handleBreakGlassPrompt,
   renderBreakGlassContext,
 } from "../ledger/break-glass";
+import { registerSession } from "../rex/sessions";
+import { notifyRex } from "../rex/notify";
+import { withNativePromptBinding } from "../rex/prompt-binding";
 import { refreshHookAudits, runHookAuditRefresh } from "./audit-refresh";
 import { verifiedPr } from "../ledger/delivery/pr";
 import { recordEvidence } from "../ledger/evidence";
@@ -239,11 +242,24 @@ function ledgerHook(
 } {
   const evName = input.hook_event_name ?? "";
   if (evName === "UserPromptSubmit") {
-    const userPromptContext =
-      handleBreakGlassPrompt(workbenchRoot, input) ?? handleUserPromptRunbookDirectives(workbenchRoot, input);
+    notifyRex("working");
+    const userPromptContext = withNativePromptBinding(
+      workbenchRoot,
+      input,
+      (check) =>
+        handleBreakGlassPrompt(workbenchRoot, input, check) ??
+        handleUserPromptRunbookDirectives(workbenchRoot, input, check),
+    );
     return { userPromptContext, recorded: 0 };
   }
 
+  if (evName === "SessionStart") {
+    try {
+      registerSession(workbenchRoot, input);
+    } catch {
+      logHookError(workbenchRoot, "SessionStart Rex session registration failed");
+    }
+  }
   const focus = { sessionId: input.session_id, cwd: input.cwd };
   if (evName === "PostCompact" || (evName === "SessionStart" && input.source === "compact")) {
     let ledgerEnabled = false;

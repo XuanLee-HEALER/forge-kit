@@ -1,3 +1,4 @@
+import { notifyRex } from "../../rex/notify";
 import { waiverUsage } from "./command-help";
 import {
   createWaiver,
@@ -53,6 +54,7 @@ export function createWaiverCli(
       session: lifecycleSession(),
     });
     console.log(JSON.stringify(waiver, null, 2));
+    notifyRex("blocked", "permission");
     return;
   }
   if (revisit !== undefined || disposition !== undefined) throw new Error(waiverUsage);
@@ -71,6 +73,7 @@ export function createWaiverCli(
   } else if (evidence && baselineLog === undefined)
     console.log(JSON.stringify(createWaiver(ledger, { ...common, evidence }), null, 2));
   else throw new Error(waiverUsage);
+  notifyRex("blocked", "permission");
 }
 
 export function listWaiversCli(ledger: LedgerReader, values: { task?: string }) {

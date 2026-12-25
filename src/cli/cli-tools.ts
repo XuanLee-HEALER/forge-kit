@@ -1,3 +1,4 @@
+import { notifyRex } from "../rex/notify";
 import { registerBreakGlassCommands } from "../guard/break-glass-cli";
 import { type Command, Option } from "commander";
 import {
@@ -191,6 +192,7 @@ async function runGuard(evaluate: boolean) {
     await currentWorkbench();
   } catch {
     emitPreToolUseDeny("工作台迁移未完成，请恢复 forge sync。");
+    if (!evaluate) notifyRex("blocked", "permission");
     return;
   }
   if (evaluate) {
@@ -206,6 +208,7 @@ async function runGuard(evaluate: boolean) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
     emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);
+    notifyRex("blocked", "permission");
     return;
   }
   const child = spawnSync(process.execPath, [process.argv[1], "guard", "--evaluate"], {
@@ -214,8 +217,18 @@ async function runGuard(evaluate: boolean) {
     timeout: remaining,
     killSignal: "SIGKILL",
   });
-  if (child.error || child.status !== 0) emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);
-  else process.stdout.write(child.stdout);
+  if (child.error || child.status !== 0) {
+    emitPreToolUseDeny(GUARD_TIMEOUT_MESSAGE);
+    notifyRex("blocked", "permission");
+  } else {
+    process.stdout.write(child.stdout);
+    try {
+      if (JSON.parse(child.stdout.toString()).hookSpecificOutput?.permissionDecision === "deny")
+        notifyRex("blocked", "permission");
+    } catch {
+      // Allow responses may have no stdout.
+    }
+  }
 }
 
 /**

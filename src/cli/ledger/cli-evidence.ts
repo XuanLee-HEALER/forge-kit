@@ -1,3 +1,4 @@
+import { notifyRex } from "../../rex/notify";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid } from "../../git/git";
 import { resolveVerificationForRepo } from "../../workbench/instance";
@@ -143,7 +144,9 @@ export const evidenceCommands = {
     if (!task) throw new Error("Expected a task ID");
     const { sessionId, ...review } = values;
     const options = sessionId === undefined ? review : { ...review, "session-id": sessionId };
-    console.log(JSON.stringify(recordReview(ledger, task, options), null, 2));
+    const result = recordReview(ledger, task, options);
+    console.log(JSON.stringify(result, null, 2));
+    if (result.circuit_breaker?.triggered || values.status === "blocked") notifyRex("blocked", "permission");
   },
 
   record(

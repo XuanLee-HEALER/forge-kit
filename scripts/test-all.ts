@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, sym
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
+import { isolateAccount, mockUnavailableRex, preserveTestDependencies } from "./test-environment";
 import { parseTestArgumentsOrExit, planTestJobs, type TestJob } from "./test-suite-plan";
 import { runTestPhases } from "./test-suite-scheduling";
 
@@ -132,12 +133,17 @@ const totals = { pass: 0, fail: 0, skip: 0 };
 const fileTimes = new Map<string, { start: number; end: number }>();
 let failed = false;
 try {
-  let path = process.env.PATH;
+  const home = join(temporary, "home");
+  mkdirSync(home);
+  mockUnavailableRex(temporary);
+  const testEnv = { ...process.env };
+  const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
+  preserveTestDependencies(testEnv, temporary, fixtureCache !== undefined);
+  isolateAccount(testEnv, home);
+  testEnv.PATH = [temporary, testEnv.PATH].filter(Boolean).join(":");
   if (developerGit && Bun.which("git") === "/usr/bin/git") {
     symlinkSync(developerGit, join(temporary, "git"));
-    path = temporary + ":" + path;
   }
-  const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
   let testCache: string | undefined;
   // The optional fixture supplies offline dependencies for installs under an isolated HOME.
   // Its PAX tar contains the sorted union of Bun cache packages installed from current and
@@ -155,7 +161,7 @@ try {
     if (!interruption) {
       testCache = join(temporary, "bun-cache");
       mkdirSync(testCache);
-      const [code, , stderr] = await run(["tar", "-xf", archive, "-C", testCache]);
+      const [code, , stderr] = await run(["tar", "-xf", archive, "-C", testCache], testEnv);
       if (!interruption && code !== 0) throw new Error("Cannot extract FORGE_FIXTURE_BUN_CACHE: " + stderr);
     }
   }
@@ -169,7 +175,7 @@ try {
     chmodSync(writableV6Archive, 0o600);
   }
   if (!interruption && hasJob(delivery)) {
-    const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist]);
+    const [code, , stderr] = await run([process.execPath, "scripts/build.ts", dist], testEnv);
     if (!interruption) {
       if (code !== 0) throw new Error(stderr);
       chmodSync(bundle, 0o444);
@@ -179,11 +185,10 @@ try {
     const start = performance.now();
     if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
     const [code, out, err] = await run([process.execPath, "test", "./" + file], {
-      ...process.env,
+      ...testEnv,
       ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
       ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
       ...(writableV6Archive && file === ledgerParent ? { FORGE_V6_TEST_ARCHIVE: writableV6Archive } : {}),
-      PATH: path,
       FORCE_COLOR: "0",
       FORGE_DELIVERY_SHARD: String(shard),
       FORGE_DELIVERY_SHARDS: String(shards),

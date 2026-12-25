@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "../ledger/base/approval-facts";
 import { breakGlassLockMessage, readBreakGlass } from "../ledger/break-glass";
 import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { approveWaiverFromPrompt, listWaivers, waiverIdPattern } from "../ledger/review/baseline-waivers";
@@ -119,6 +120,7 @@ function promptWriteLock(root: string): string | undefined {
 export function handleUserPromptRunbookDirectives(
   workbenchRoot: string,
   input: CodexHookInput,
+  check?: ApprovalCheck,
 ): string | undefined {
   // Only root-session human prompts may approve/revoke runbooks; ignore subagents.
   if (input.agent_id || input.agent_type) return undefined;
@@ -138,7 +140,7 @@ export function handleUserPromptRunbookDirectives(
     const ledger = new Ledger(workbenchRoot, { busyTimeoutMs: 500 });
     const id = spec[1];
     try {
-      const receipt = confirmSpecFromPrompt(ledger, id, sessionId);
+      const receipt = confirmSpecFromPrompt(ledger, id, sessionId, check);
       const { doc_sha256 } = JSON.parse(receipt.payload_json) as SpecConfirmedPayload;
       return `已确认规格 ${id}（SSOT ${doc_sha256.slice(0, 8)}）。可派生 tech-spec.md 与 test-spec.md，独立评审后冻结。`;
     } catch (error) {
@@ -164,10 +166,10 @@ export function handleUserPromptRunbookDirectives(
         const risk = riskWaiverIdPattern.test(id);
         try {
           if (risk) {
-            const record = approveRiskWaiverFromPrompt(ledger, id, sessionId);
+            const record = approveRiskWaiverFromPrompt(ledger, id, sessionId, check);
             notes.push(record.waiver_id + " " + record.status + "\n" + describeReviewDisposition(record));
           } else {
-            const record = approveWaiverFromPrompt(ledger, id, sessionId);
+            const record = approveWaiverFromPrompt(ledger, id, sessionId, check);
             notes.push(record.waiver_id + " " + record.status);
           }
         } catch (error) {
@@ -193,6 +195,7 @@ export function handleUserPromptRunbookDirectives(
         fast[2],
         sessionId,
         ["快轨批准", "fast-track approve"].includes(fast[1]),
+        check,
       );
       return (
         e.envelope_id +
@@ -250,7 +253,7 @@ export function handleUserPromptRunbookDirectives(
     }
     for (const id of revokeIds) {
       try {
-        revokeRunbook(ledger, id, sessionId);
+        revokeRunbook(ledger, id, sessionId, check);
         notes.push(`[Forge Runbook] 已撤销发版单 ${id}，相关放行立即失效。`);
       } catch (err) {
         notes.push(`[Forge Runbook] 撤销 ${id} 失败：${err instanceof Error ? err.message : String(err)}`);
@@ -265,6 +268,7 @@ export function handleUserPromptRunbookDirectives(
             session_id: sessionId,
           },
           deadline,
+          check,
         );
         const binding = ledger.db
           .query<{ envelope_id: string }, [string]>(

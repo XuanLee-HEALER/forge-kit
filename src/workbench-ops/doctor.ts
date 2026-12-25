@@ -9,6 +9,7 @@ import {
   statSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { rexStatus } from "../rex/status";
 import { loadApplyMap } from "../apply/cards";
 import { compactBudgetWarning } from "../hooks/compact-rules";
 import {
@@ -83,15 +84,18 @@ export function doctorWorkbench(targetDir?: string): {
   root: string;
   issues: DoctorIssue[];
   extension_hints: ExtensionHint[];
+  rex: ReturnType<typeof rexStatus>;
 } {
+  const rex = rexStatus();
   let root = resolve(targetDir ?? process.cwd());
   const issues: DoctorIssue[] = [];
   try {
     root = findWorkbenchRoot(targetDir, targetDir !== undefined);
-    return inspectWorkbench(root, issues);
+    return { ...inspectWorkbench(root, issues), rex };
   } catch (e) {
     return {
       root,
+      rex,
       ok: false,
       extension_hints: [],
       issues: [

@@ -19,7 +19,7 @@ forge --version
 ```sh
 curl -fsSLO https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh
 bash install.sh --help
-bash install.sh --version v0.13.9 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
+bash install.sh --version v0.13.10 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
 ```
 
 | 参数 | 环境变量 | 默认值 |
@@ -35,8 +35,8 @@ bash install.sh --version v0.13.9 --prefix "$HOME/.local/share/forge-kit" --bin-
 从相同的 [GitHub Release](https://github.com/XuanLee-HEALER/forge-kit/releases) 获取安装脚本、归档与同名摘要文件。在可离线访问这些文件的目录内运行：
 
 ```sh
-shasum -a 256 -c forge-kit-v0.13.9-darwin.tar.gz.sha256
-bash install.sh --local forge-kit-v0.13.9-darwin.tar.gz
+shasum -a 256 -c forge-kit-v0.13.10-darwin.tar.gz.sha256
+bash install.sh --local forge-kit-v0.13.10-darwin.tar.gz
 ```
 
 若摘要文件存放于其他位置，可附加 `--sha256 /path/to/checksum`。离线安装不会访问远端。

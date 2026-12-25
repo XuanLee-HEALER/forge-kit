@@ -40,7 +40,16 @@ const serialUi = [
   "session-sse",
   "sse-updates",
 ].map((name) => `tests/ui/${name}.test.ts`);
-const serial = ["tests/guard/default-branch.test.ts", "tests/ship/runbook-waves.test.ts", ...serialUi];
+const serial = [
+  "tests/guard/default-branch.test.ts",
+  "tests/rex/approval-binding.test.ts",
+  "tests/rex/ask.test.ts",
+  "tests/rex/capability-probe.test.ts",
+  "tests/rex/followup-probe.test.ts",
+  "tests/rex/installation.test.ts",
+  "tests/ship/runbook-waves.test.ts",
+  ...serialUi,
+];
 
 function discover() {
   return [

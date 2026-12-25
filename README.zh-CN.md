@@ -23,6 +23,7 @@
 - **Guard 物理保险丝** — 在 Codex 工具调用边界检查受保护的 Git、账本和冻结文件操作。
 - **多仓工作台与父子 Absorb** — 将子任务及其符合条件的证据集成到父任务。
 - **Observatory** — 在本机浏览器只读实时观测任务进度与证据缺口。
+- **Rex 原生体验** — 在 macOS 原生界面回答问题、接收通知、通过面板审批和导航任务，并以自动命名识别 Codex 会话。无 Rex 时仍可使用终端工作流。参见 [Rex 指南](docs/src/00-start/rex.md)，后续将进一步深化与 Codex 和 Rex 的原生集成。
 
 ```mermaid
 flowchart TD
@@ -65,3 +66,7 @@ curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/
 阅读[在线 Book](https://xuanlee-healer.github.io/forge-kit/)，或浏览[全书目录](docs/src/SUMMARY.md)。便携发行包内含离线 Book，可通过 Observatory 的 `/docs/` 阅读。
 
 [版本记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [许可协议](LICENSE)
+
+## 致谢
+
+感谢 [OpenAI Codex](https://github.com/openai/codex) 与 [Rex](https://www.superlogical.com/rex) 为本工作流提供基础。

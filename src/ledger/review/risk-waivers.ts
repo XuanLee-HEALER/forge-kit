@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "../base/approval-facts";
 import { randomBytes } from "node:crypto";
 import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
@@ -106,28 +107,42 @@ export function createRiskWaiver(
   });
 }
 
-export function approveRiskWaiverFromPrompt(ledger: LedgerReader, id: string, session: string) {
+/** Reuse the existing live eligibility checks for the read-only projection and prompt transaction. */
+export function validateRiskWaiverApproval(
+  ledger: LedgerReader,
+  waiver: ReturnType<typeof listRiskWaivers>[number],
+) {
+  const binding = currentReview(
+    ledger,
+    waiver.task_id,
+    canonicalRepoPath(ledger.workbenchRoot, waiver.repo),
+    waiver.review_seq,
+    waiver.disposition,
+  );
+  if (
+    waiver.branch !== binding.branch ||
+    waiver.head !== binding.head ||
+    waiver.freeze_seq !== binding.freeze_seq ||
+    waiver.risk !== binding.risk ||
+    waiver.role !== binding.role ||
+    waiver.report_sha256 !== binding.report_sha256
+  )
+    throw new Error("Risk waiver review binding changed");
+}
+
+export function approveRiskWaiverFromPrompt(
+  ledger: LedgerReader,
+  id: string,
+  session: string,
+  check?: ApprovalCheck,
+) {
   if (!session.trim() || /[\x00-\x1f\x7f]/.test(session))
     throw new Error("Risk waiver approval requires a valid session");
   return withImmediateTx(ledger.db, () => {
     const waiver = listRiskWaivers(ledger, { id })[0];
     if (!waiver || waiver.status !== "PENDING") throw new Error("Risk waiver is not PENDING: " + id);
-    const binding = currentReview(
-      ledger,
-      waiver.task_id,
-      canonicalRepoPath(ledger.workbenchRoot, waiver.repo),
-      waiver.review_seq,
-      waiver.disposition,
-    );
-    if (
-      waiver.branch !== binding.branch ||
-      waiver.head !== binding.head ||
-      waiver.freeze_seq !== binding.freeze_seq ||
-      waiver.risk !== binding.risk ||
-      waiver.role !== binding.role ||
-      waiver.report_sha256 !== binding.report_sha256
-    )
-      throw new Error("Risk waiver review binding changed");
+    validateRiskWaiverApproval(ledger, waiver);
+    check?.("review_waiver", waiver, ledger.db);
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id,
       event_type: "RISK_WAIVER_APPROVED",

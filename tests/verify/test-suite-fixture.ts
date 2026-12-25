@@ -6,6 +6,7 @@ import { kit, sandbox } from "../helpers/sandbox";
 const runnerScript = "scripts/test-all.ts";
 export const runnerScripts = [
   runnerScript,
+  "scripts/test-environment.ts",
   "scripts/test-suite-plan.ts",
   "scripts/test-suite-weights.ts",
   "scripts/test-suite-scheduling.ts",
