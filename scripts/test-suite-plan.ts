@@ -58,6 +58,12 @@ const longest = [
 // These files depend on real timer deadlines, filesystem events, SSE, or browser connection timing.
 const serialFiles = new Set([
   "tests/guard/default-branch.test.ts",
+  // Rex fixtures use short subprocess deadlines sensitive to parallel cold starts.
+  "tests/rex/approval-binding.test.ts",
+  "tests/rex/ask.test.ts",
+  "tests/rex/capability-probe.test.ts",
+  "tests/rex/followup-probe.test.ts",
+  "tests/rex/installation.test.ts",
   "tests/ship/runbook-waves.test.ts",
   "tests/ui/browser-changes-cost.test.ts",
   "tests/ui/browser-family.test.ts",
