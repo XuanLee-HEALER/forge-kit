@@ -1,6 +1,7 @@
 .DS_Store
 node_modules/
 dist/
+dist-release/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

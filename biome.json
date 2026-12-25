@@ -6,6 +6,7 @@
       "**/*.tsx",
       "**/*.json",
       "!!**/dist",
+      "!!**/dist-release",
       "!!**/node_modules",
       "!!.workbench",
       "!!.codex",
