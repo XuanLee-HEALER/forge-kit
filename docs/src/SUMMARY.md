@@ -6,6 +6,7 @@
 
 - [安装、升级与卸载](00-start/installation.md)
 - [三分钟上手](00-start/quick-start.md)
+- [Rex 原生问答、审批与会话](00-start/rex.md)
 
 # 一、全局架构与设计决策
 
