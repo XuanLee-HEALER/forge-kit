@@ -69,6 +69,21 @@ test("B01 Book navigation includes installation, quick start, and current develo
   const introduction = read("docs/src/README.md");
   for (const item of ["v0.13.9", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
   expect(introduction).not.toContain("v0.11.6");
+  const installation = read("docs/src/00-start/installation.md");
+  expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
+  expect(installation).toContain('"$workspace/.workbench/bin/forge" --version');
+  expect(installation).toContain('installed_forge="$HOME/.local/bin/forge"');
+  for (const item of ["FORGE_BIN_DIR", "FORGE_KIT_ROOT", "kit_version", "kit_root"])
+    expect(installation).toContain(item);
+  const quickStart = read("docs/src/00-start/quick-start.md");
+  for (const item of [
+    'forge init "$workspace"',
+    'forge add-repo "$workspace/repo-a" --workbench "$workspace"',
+    'forge add-repo "$workspace/repo-b" --workbench "$workspace"',
+    'forge ui serve --cwd "$workspace"',
+    "http://127.0.0.1:4318/docs/",
+  ])
+    expect(quickStart).toContain(item);
   const development = read("docs/src/04-operations/development-and-testing.md");
   for (const item of ["just check", "just build", "just package", "just smoke-portable", "GitHub", "main"])
     expect(development).toContain(item);

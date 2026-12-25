@@ -6,7 +6,9 @@ import {
   cpSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
+  renameSync,
   statSync,
   symlinkSync,
 } from "node:fs";
@@ -423,13 +425,39 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
     expect(forge("close", "single-layer", "--no-archive").task.status).toBe("CLOSED");
     expect(forge("verify", "--json").ok).toBe(true);
 
+    // Follow the Book's upgrade procedure with an installed old workspace first on PATH.
+    const workspace = join(f.root, "upgrade-workspace");
+    mkdirSync(workspace);
+    f.ok(["bun", oldCli, "init", workspace, "--no-ui-register"], old);
+    const oldVersion = JSON.parse(readFileSync(join(old, "package.json"), "utf8")).version;
+    const managed = join(workspace, ".workbench/bin/forge");
+    const lock = join(workspace, ".workbench/kit-lock.json");
+    expect(f.ok([managed, "--help"], workspace)).toContain("forge ledger");
+    expect(JSON.parse(readFileSync(lock, "utf8"))).toMatchObject({
+      kit_version: oldVersion,
+      kit_root: realpathSync(old),
+    });
+    f.env.PATH = `${dirname(managed)}:${f.env.PATH}`;
+    f.env.FORGE_KIT_ROOT = old;
+    renameSync(join(release, "src"), join(release, "source"));
+    const installed = join(release, "bin/forge");
+    expect(f.ok(["env", "-u", "FORGE_KIT_ROOT", installed, "--version"], workspace).trim()).toBe(version);
+    f.ok(["env", "-u", "FORGE_KIT_ROOT", installed, "sync", workspace, "--no-ui-register"], workspace);
+    expect(f.ok([managed, "--version"], workspace).trim()).toBe(version);
+    expect(JSON.parse(readFileSync(lock, "utf8"))).toMatchObject({
+      kit_version: version,
+      kit_root: realpathSync(release),
+    });
+
     // The README in the verified v6 fixture also matches the last revision before the docs rewrite.
     expect(digest(join(old, "README.md"))).toBe(
       "953aa248a9027475426031bc3efdb39a57ddf73d6c4a5ccdca652f55f4dbb5cb",
     );
 
     // Removing the approved additions must recover the README from 10921ac byte for byte.
-    let readme = readFileSync(join(kit, "README.md"), "utf8");
+    const preRewrite = join(kit, "tests/fixtures/readme-81a3f2e.md");
+    expect(digest(preRewrite)).toBe("eda42105c096141fee6bfb930a8d024e8af73c9ca3006a7310693f447360cbc5");
+    let readme = readFileSync(preRewrite, "utf8");
     const approvedAdditions = [
       [
         "首次初始化会安装 Codex 配置和工作约定，建议先用独立的示例仓体验。\n",
