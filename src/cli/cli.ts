@@ -12,6 +12,7 @@ import { registerToolCommands } from "./cli-tools";
 import { registerUiCommands } from "./cli-ui";
 import { registerWorkbenchCommands } from "./cli-workbench";
 import { registerLedgerCommands } from "./ledger/commands";
+import { registerRexCommands } from "../rex/cli";
 import { registerRuntimeCommands } from "../rt/commands";
 
 export { findKitRoot } from "../workbench/kit-root";
@@ -88,6 +89,7 @@ function createProgram() {
   registerToolCommands(program);
   registerLedgerCommands(program);
   registerUiCommands(program);
+  registerRexCommands(program);
   program
     .command(auditRefreshWorkerCommand, { hidden: true })
     .description("Refresh eligible audit archives for the supplied tasks")
