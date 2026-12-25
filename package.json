@@ -55,7 +55,7 @@
     "format:check": "biome format .",
     "lint": "biome lint .",
     "prepare": "if [ -e .git ]; then git config --local core.hooksPath .githooks 2>/dev/null || true; fi",
-    "docs:build": "mdbook build docs",
+    "docs:build": "bun scripts/build-docs.ts",
     "docs:serve": "mdbook serve docs --open"
   },
   "devDependencies": {

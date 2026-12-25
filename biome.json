@@ -14,7 +14,8 @@
       "!!**/.git",
       "!!**/local-docs",
       "!!**/one-off-scripts",
-      "!!**/docs/book"
+      "!!**/docs/book",
+      "!!**/docs/.book-output.json"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },

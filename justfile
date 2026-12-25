@@ -94,8 +94,7 @@ ci: setup check
 
 # Remove local build output, retaining workbench data and historical fixtures.
 clean:
-    bun -e 'import { inspectBuildOutput } from "./scripts/build-ui"; inspectBuildOutput("dist", false)'
-    rm -rf dist dist-release docs/book
+    bun scripts/clean.ts
 
 # Run the source CLI with the supplied arguments.
 forge *args:

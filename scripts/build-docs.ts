@@ -14,6 +14,7 @@ import { delimiter, join, resolve, win32 } from "node:path";
 import { withBoundRegularFile } from "../src/shared/fs-safe";
 
 export const docsManifestName = ".docs-output.json";
+const standaloneManifestName = ".book-output.json";
 const manifestVersion = 1;
 const maxDepth = 32;
 type EntryType = "file" | "directory";
@@ -91,13 +92,28 @@ function readManifest(path: string, status: { dev: number; ino: number }): Map<s
 
 /** Require a paired book and manifest. Missing owned entries may be rebuilt. */
 export function inspectDocsOutput(dist: string): Map<string, EntryType> | undefined {
-  if (!lstatSync(dist).isDirectory()) throw unexpectedOutput(dist);
-  const book = join(dist, "docs");
-  const manifest = join(dist, docsManifestName);
+  return inspectBookOutput(dist, "docs", docsManifestName);
+}
+
+/** Standalone and bundled books have distinct sibling manifests. */
+function inspectBookOutput(
+  parent: string,
+  bookName: string,
+  manifestName: string,
+): Map<string, EntryType> | undefined {
+  if (!lstatSync(parent).isDirectory()) throw unexpectedOutput(parent);
+  const book = join(parent, bookName);
+  const manifest = join(parent, manifestName);
   const rootStatus = lstatSync(book, { throwIfNoEntry: false });
   const manifestStatus = lstatSync(manifest, { throwIfNoEntry: false });
   if (!rootStatus && !manifestStatus) return undefined;
   if (!rootStatus?.isDirectory()) throw unexpectedOutput(book);
+  if (bookName === "book" && !manifestStatus) {
+    if (readdirSync(book).length === 0) return new Map();
+    throw new Error(
+      `Unexpected build output without ownership manifest: ${book}. Move the existing book to a backup outside docs before rebuilding or cleaning.`,
+    );
+  }
   if (!manifestStatus?.isFile()) throw unexpectedOutput(manifest);
   return inspectTree(book, readManifest(manifest, manifestStatus));
 }
@@ -118,13 +134,13 @@ function docsBuildTools(): { mdbook: string; path: string } {
 }
 
 /** Publish the validated book, then remove only known old entries from private staging. */
-function publishDocs(dist: string, staging: string): void {
-  const book = join(dist, "docs");
+function publishDocs(dist: string, staging: string, bookName: string, manifestName: string): void {
+  const book = join(dist, bookName);
   const previous = join(staging, "previous");
-  const owned = inspectDocsOutput(dist);
+  const owned = inspectBookOutput(dist, bookName, manifestName);
   if (owned) renameSync(book, previous);
-  renameSync(join(staging, "docs"), book);
-  renameSync(join(staging, docsManifestName), join(dist, docsManifestName));
+  renameSync(join(staging, bookName), book);
+  renameSync(join(staging, manifestName), join(dist, manifestName));
   if (owned) {
     for (const [relative, type] of inspectTree(previous, owned)) {
       const path = join(previous, relative);
@@ -137,10 +153,30 @@ function publishDocs(dist: string, staging: string): void {
 
 /** Build the book beside its destination so publication can use same-filesystem renames. */
 export async function buildDocs(root: string, dist: string): Promise<void> {
+  await buildBook(root, dist, "docs", docsManifestName);
+}
+
+/** Validate the standalone parent and book before building or cleaning. */
+export function inspectStandaloneBook(root: string): Map<string, EntryType> {
+  const parent = join(root, "docs");
+  const entries = new Map<string, EntryType>();
+  if (!lstatSync(parent, { throwIfNoEntry: false })) return entries;
+  const owned = inspectBookOutput(parent, "book", standaloneManifestName);
+  if (owned) {
+    for (const [path, type] of owned) entries.set(join(parent, "book", path), type);
+    entries.set(join(parent, "book"), "directory");
+    const manifest = join(parent, standaloneManifestName);
+    if (lstatSync(manifest, { throwIfNoEntry: false })) entries.set(manifest, "file");
+  }
+  return entries;
+}
+
+async function buildBook(root: string, dist: string, bookName: string, manifestName: string): Promise<void> {
+  inspectBookOutput(dist, bookName, manifestName);
   const { mdbook, path } = docsBuildTools();
   const staging = mkdtempSync(join(dist, ".docs-build-"));
-  const book = join(staging, "docs");
-  const manifest = join(staging, docsManifestName);
+  const book = join(staging, bookName);
+  const manifest = join(staging, manifestName);
   try {
     const child = Bun.spawn([mdbook, "build", join(root, "docs"), "--dest-dir", book], {
       env: { ...process.env, PATH: path },
@@ -152,7 +188,7 @@ export async function buildDocs(root: string, dist: string): Promise<void> {
     if (entries.get("index.html") !== "file") throw unexpectedOutput(join(book, "index.html"));
 
     // mdBook's 404 fallback sets a site-wide base URL. Here it is served as an ordinary page at /docs/404.html.
-    if (entries.get("404.html") === "file") {
+    if (bookName === "docs" && entries.get("404.html") === "file") {
       const fallback = join(book, "404.html");
       const html = readFileSync(fallback, "utf8");
       writeFileSync(fallback, html.replace(/^\s*<base href="\/">\r?\n/m, ""));
@@ -162,11 +198,16 @@ export async function buildDocs(root: string, dist: string): Promise<void> {
     writeFileSync(manifest, JSON.stringify({ version: manifestVersion, entries: recorded }) + "\n", {
       flag: "wx",
     });
-    publishDocs(dist, staging);
+    publishDocs(dist, staging, bookName, manifestName);
   } finally {
     // Only discard the candidate generated by this call. Preserve any old book left after a failed switch.
     rmSync(book, { recursive: true, force: true });
     rmSync(manifest, { force: true });
     if (!lstatSync(join(staging, "previous"), { throwIfNoEntry: false })) rmdirSync(staging);
   }
+}
+
+if (import.meta.main) {
+  const root = join(import.meta.dir, "..");
+  await buildBook(root, join(root, "docs"), "book", standaloneManifestName);
 }

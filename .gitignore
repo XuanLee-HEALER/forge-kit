@@ -17,3 +17,4 @@ dist-release/
 /one-off-scripts/
 /local-docs/
 docs/book/
+/docs/.book-output.json

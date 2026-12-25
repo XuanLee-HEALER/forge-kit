@@ -17,6 +17,7 @@ const fullSuitePaths = new Set([
   "scripts/test-affected.ts",
   "scripts/test-affected-domains.ts",
   "scripts/check-version.ts",
+  "scripts/clean.ts",
   "scripts/build-docs.ts",
   "scripts/build-shell-parser.ts",
   "scripts/build-ui.ts",
