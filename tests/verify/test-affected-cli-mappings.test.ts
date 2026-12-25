@@ -10,6 +10,7 @@ test("S03 includes implicit CLI and apply callers with directory boundaries and 
     s.privateFile("scripts/test-all.ts", "console.log(JSON.stringify(process.argv.slice(2)));");
     for (const path of [
       "scripts/test-affected.ts",
+      "scripts/test-affected-domains.ts",
       "src/git/changed-paths.ts",
       "src/git/git.ts",
       "src/shared/read-observer.ts",
