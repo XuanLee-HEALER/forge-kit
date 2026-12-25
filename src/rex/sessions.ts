@@ -110,6 +110,13 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       ...(block && { block_id: block }),
       ...(identity && { process: identity }),
     };
+    // A subsequent root SessionStart supersedes the block's previous delivery identity,
+    // even when the new hook could not read its process evidence.
+    if (block) {
+      for (const other of rows) {
+        if (other.session_id !== sessionId && other.block_id === block) delete other.process;
+      }
+    }
     if (previous) rows[rows.indexOf(previous)] = record;
     else rows.push(record);
     atomicWriteFile(path, rows.map((item) => JSON.stringify(item)).join("\n") + "\n", {
