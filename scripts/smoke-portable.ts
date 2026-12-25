@@ -105,12 +105,12 @@ async function checkService(command: Command, port: number): Promise<void> {
     await Bun.sleep(50);
   }
   if (command.done) throw new Error("Forge UI exited before becoming ready");
-  const health = await fetch(url + "/api/health", { signal: AbortSignal.timeout(3000) });
+  const health = await fetch(url + "/api/health", { redirect: "manual", signal: AbortSignal.timeout(3000) });
   if (health.status !== 200) throw new Error("/api/health returned HTTP " + health.status);
   const healthBody = (await health.json()) as { pid?: unknown };
   if (!serviceOwnsPid(command, healthBody.pid)) throw new Error("Unexpected Forge UI process");
   console.log("/api/health HTTP 200");
-  const docs = await fetch(url + "/docs/", { signal: AbortSignal.timeout(3000) });
+  const docs = await fetch(url + "/docs/", { redirect: "manual", signal: AbortSignal.timeout(3000) });
   if (docs.status !== 200) throw new Error("/docs/ returned HTTP " + docs.status);
   await docs.arrayBuffer();
   if (command.done) throw new Error("Forge UI exited during smoke");
