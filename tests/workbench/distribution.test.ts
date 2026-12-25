@@ -105,10 +105,11 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.13.8.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.13.9.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
+  for (const path of ["LICENSE", "README.md", "README.zh-CN.md"]) expect(listed).toContain("package/" + path);
   expect(listed).not.toContain("package/dist/.docs-output.json");
   expect(listed).not.toContain("package/docs/src/SUMMARY.md");
   s.ok(["tar", "-xzf", archive, "-C", packageDir]);
@@ -208,6 +209,9 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     mkdirSync(temp);
     for (const part of [
       "package.json",
+      "LICENSE",
+      "README.md",
+      "README.zh-CN.md",
       "kit.toml",
       "bun.lock",
       "bin",
@@ -225,7 +229,7 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.13.8");
+    expect(manifest.version).toBe("0.13.9");
     expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
     expect(Object.keys(manifest.devDependencies).sort()).toEqual([
       "@biomejs/biome",
@@ -371,7 +375,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.8");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.9");
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");

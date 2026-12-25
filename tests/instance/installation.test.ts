@@ -398,6 +398,7 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.ok(["bun", "pm", "pack", "--quiet", "--ignore-scripts", "--filename", archive], source);
   const files = s.ok(["tar", "-tzf", archive], s.root).trim().split("\n");
   expect(files).toContain("package/dist/cli.js");
+  for (const path of ["LICENSE", "README.md", "README.zh-CN.md"]) expect(files).toContain("package/" + path);
   expect(files).toContain("package/core/.codex/agents/executor.toml");
   expect(files.some((file) => /^package\/(review-agents|src)\//.test(file))).toBe(false);
   for (const path of files) {
