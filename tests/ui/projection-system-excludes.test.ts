@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GitRead } from "../../src/git/read-policy";
 import type { TaskDetail } from "../../ui/src/contracts";
 import { installSystemInputFixture } from "../git/system-input-fixture";
 import { isolateHome } from "../helpers/hermetic";
@@ -21,7 +23,6 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
   const home = realpathSync(process.env.HOME!);
   const xdg = join(home, ".config");
   const global = join(home, ".gitconfig");
-  const excludes = join(home, "system-excludes");
   const artifact = "generated.test";
   const systemConfig = (path: string) => writeFileSync(config, `[core]\n\texcludesFile = ${path}\n`);
   const probe = gitProbe();
@@ -38,10 +39,12 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
       GIT_CONFIG_NOSYSTEM: "0",
     });
     delete cliEnv.GIT_CONFIG_GLOBAL;
-    writeFixtureFile(excludes, `/${artifact}\n`);
     writeFixtureFile(join(xdg, "git/ignore"), "/different.test\n");
-    systemConfig(excludes);
     const w = projectionFixture(f);
+    // Keep the file outside the locked-test scan and its parent in the Git layout during removal.
+    const excludes = join(w.app.dir, ".git/system-fixture/excludes");
+    writeFixtureFile(excludes, `/${artifact}\n`);
+    systemConfig(excludes);
     const id = "system-excludes";
     writeFixtureFile(join(w.app.dir, artifact), "Generated output\n");
     expect(w.git(w.app.dir, "check-ignore", "--", artifact)).toBe(artifact);
@@ -147,9 +150,36 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     expect((await assertAgreement(unchanged)).git.length).toBeGreaterThan(0);
     expect((await read()).git).toHaveLength(0);
 
-    // A system-selected file replaced by a symlink must invalidate previously passing proof.
+    // An explicit system selection outside the checkout cannot enter the read dependencies.
     const outside = join(f.root, "PRIVATE_EXCLUDES_MARKER");
     writeFileSync(outside, `/${artifact}\n`);
+    const track = spyOn(GitRead.prototype, "track");
+    const open = spyOn(fs, "openSync");
+    const readFile = spyOn(fs, "readFileSync");
+    try {
+      systemConfig(outside);
+      open.mockClear();
+      const rejected = await read();
+      expect(rejected.git.length).toBeGreaterThan(0);
+      expect(rejected.body.stages.map((stage) => stage.state)).toContain("insufficient");
+      expect(rejected.body.readiness!.state).not.toBe("pass");
+      expect(JSON.stringify(rejected.body)).not.toContain("PRIVATE_EXCLUDES_MARKER");
+      expect(track.mock.calls.some(([path]) => path === outside)).toBe(false);
+      expect(open.mock.calls.some(([path]) => path === outside)).toBe(false);
+      expect(readFile.mock.calls.some(([path]) => path === outside)).toBe(false);
+      expect(rejected.git.flat().some((arg) => arg.includes(outside))).toBe(false);
+      systemConfig(excludes);
+      await assertAgreement(unchanged);
+      expect(track.mock.calls.some(([path]) => path === excludes)).toBe(true);
+      expect(open.mock.calls.some(([path]) => path === excludes)).toBe(true);
+      expect((await read()).git).toHaveLength(0);
+    } finally {
+      // The system fixture owns the outer openSync spy and restores it with the other filesystem hooks.
+      readFile.mockRestore();
+      track.mockRestore();
+    }
+
+    // A system-selected file replaced by a symlink must invalidate previously passing proof.
     rmSync(excludes);
     symlinkSync(outside, excludes);
     const unsafe = await read();
