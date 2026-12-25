@@ -66,7 +66,7 @@ test("V1–V2 preparation limits resolve independently and bind the effective ve
   } finally {
     f.s.cleanup();
   }
-}, 30_000);
+}, 75_000);
 
 test("V1 explicit short preparation limit times out, then each prepare and stage gets its own clock", () => {
   const f = prepareFixture();

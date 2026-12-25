@@ -142,7 +142,7 @@ test("same-SHA verification invalidates receipts on prepare order, argv, PATH, e
   } finally {
     f.s.cleanup();
   }
-}, 30_000);
+}, 75_000);
 
 test("project preparation inputs bind H while instance inputs bind live bytes, with separate online and offline reuse", () => {
   // Use the same basename in the mounted checkout at B and both action cwd

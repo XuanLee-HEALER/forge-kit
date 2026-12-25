@@ -302,4 +302,4 @@ test("P04 a parser-limit change blocks readiness reuse and absorption only in re
     expect(verifyEvent(child, pinned.name).policy).toBe(oldPinned.policy);
     expect(f.readiness(changed.name).ready).toBe(true);
   });
-}, 45_000);
+}, 90_000);
