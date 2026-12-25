@@ -31,8 +31,9 @@ function copySelector(work: string) {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(kit, path), target);
   }
-  mkdirSync(join(work, "node_modules"));
-  symlinkSync(join(kit, "node_modules/commander"), join(work, "node_modules/commander"));
+  mkdirSync(join(work, "node_modules"), { recursive: true });
+  if (!Bun.file(join(work, "node_modules/commander/package.json")).size)
+    symlinkSync(join(kit, "node_modules/commander"), join(work, "node_modules/commander"));
 }
 
 /** Keep the public selector and capture the exact file list it hands to the runner. */
@@ -67,8 +68,11 @@ process.exitCode = Number(process.env.AFFECTED_RUNNER_EXIT ?? 0);`,
       manifest,
       commit,
       runAffected(...args: string[]) {
+        return this.captureAffected([process.execPath, "run", "test:affected", ...args]);
+      },
+      captureAffected(command: string[]) {
         rmSync(trace, { force: true });
-        const result = s.run([process.execPath, "run", "test:affected", ...args]);
+        const result = s.run(command);
         const calls = Bun.file(trace).size
           ? readFileSync(trace, "utf8")
               .trimEnd()
@@ -302,6 +306,7 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
       "biome.json",
       "scripts/test-all.ts",
       "scripts/test-suite-plan.ts",
+      "scripts/test-suite-weights.ts",
       "scripts/test-suite-scheduling.ts",
       "scripts/test-affected.ts",
       "scripts/build.ts",
@@ -328,6 +333,11 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
       "README.zh-CN.md",
       "tests/fixtures/readme-81a3f2e.md",
       ".github/workflows/ci.yml",
+      ".github/workflows/release.yml",
+      ".github/actions/setup-tools/action.yml",
+      ".github/actions/prepare-fixtures/action.yml",
+      ".github/actions/restore-fixtures/action.yml",
+      ".github/actions/prepare-tests/action.yml",
       "docs/src/SUMMARY.md",
     ])
       expectSelected(fixture.runAffected(...changed(path, first)), []);
@@ -435,3 +445,28 @@ test("S05 uses real test:all phase and fixture rules, and returns its failure st
     expect(suite.temporaryEntries()).toEqual([suite.unrelated]);
   });
 }, 20_000);
+
+test("S01 public affected selection covers the system Git input projection consumers", () => {
+  withSelector((fixture) => {
+    const expected = [domainTest("git"), domainTest("ui")];
+    for (const file of [...expected, sentinel]) fixture.privateFile(file, "// probe");
+    const just = Bun.which("just");
+    if (!just) throw new Error("just must be installed");
+    symlinkSync(just, join(fixture.bin, "just"));
+    fixture.privateFile("justfile", readFileSync(join(kit, "justfile"), "utf8"));
+    fixture.commit();
+    for (const source of ["src/git/read-worktree-inputs.ts", "src/git/read-system-inputs.ts"])
+      expectSelected(fixture.captureAffected(["just", "test-affected", ...changed(source)]), expected);
+    for (const source of [
+      "scripts/test-suite-weights.ts",
+      "scripts/test-with-historical-fixtures.ts",
+      "scripts/prepare-historical-fixtures.ts",
+      ".github/actions/setup-tools/action.yml",
+      ".github/actions/prepare-fixtures/action.yml",
+      ".github/actions/restore-fixtures/action.yml",
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml",
+    ])
+      expectSelected(fixture.captureAffected(["just", "test-affected", ...changed(source)]), []);
+  });
+});
