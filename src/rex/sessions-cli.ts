@@ -13,9 +13,18 @@ export function registerSessions(rex: Command): void {
     .command("sessions [query...]")
     .description("Find registered Codex sessions and their Forge task and audit associations")
     .option("--days <N>", "Only sessions started in the past N days", positiveInt)
-    .option("--dir <filter>", "Filter by working directory")
-    .option("--limit <N>", "Limit results", positiveInt)
+    .option("--dir <filter>", "Case-insensitive working directory substring")
+    .option("--limit <N>", "Limit results after filtering and newest-first sorting", positiveInt)
     .option("--json", "Output JSON")
+    .addHelpText(
+      "after",
+      `
+All query terms must match display fields (case-insensitive).
+--days and --limit accept positive integers. No matches return [].
+JSON rows contain name, started_at, dir, session_id, forge_task, audit and tokens.
+forge_task and audit are arrays of IDs or null; tokens is a number or null if unknown.
+Example: forge rex sessions release workspace --days 7 --limit 20 --json`,
+    )
     .action(
       async (query: string[], opts: { days?: number; dir?: string; limit?: number; json?: boolean }) => {
         const { querySessions, renderSessions } = await import("./session-query");

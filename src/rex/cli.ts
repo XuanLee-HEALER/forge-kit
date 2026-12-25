@@ -12,7 +12,7 @@ export function registerRexCommands(program: Command) {
     rex
       .command(verb)
       .description(verb === "install" ? "Install Forge Rex Actions" : "Remove managed Forge Rex Actions")
-      .option("--config-dir <path>", "Select the Rex config directory")
+      .option("--config-dir <path>", "Select the config directory (default: ~/.config/rex)")
       .option("--no-reload", "Skip Rex config reload")
       .action(async (options: { configDir?: string; reload: boolean }) => {
         const { configDir, modifyInstallation } = await import("./installation");
@@ -24,7 +24,7 @@ export function registerRexCommands(program: Command) {
   }
   rex
     .command("status")
-    .description("Inspect Rex environment, API and managed Actions")
+    .description("Inspect Rex environment, API and managed Actions (default config directory only)")
     .option("--json", "Print JSON")
     .action(async ({ json }: { json?: boolean }) => {
       const { rexStatus } = await import("./status");
@@ -45,10 +45,27 @@ export function registerRexCommands(program: Command) {
     .option("--allow-other", "Allow custom text in a single-choice question")
     .option("--placeholder <text>", "Free text placeholder")
     .option("--value <text>", "Initial free text")
-    .option("--timeout <seconds>", "Finite per-question timeout")
+    .option("--timeout <seconds>", "Per-question timeout: positive, at most 3600 seconds (default: 120)")
     .addHelpText(
       "after",
-      '\nExamples:\n  forge ask --title "Choose" --options \'[{"label":"A"},{"label":"B"}]\' --json\n  forge ask --questions \'{"questions":[{"id":"name","question":"Name?"}]}\' --json',
+      `
+Examples:
+  forge ask --title "Choose" --options '[{"label":"A"},{"label":"B"}]' --json
+  forge ask --questions '{"questions":[{"id":"name","question":"Name?"}]}' --json
+
+Single-question answers use the key "question". Wizard answers use the supplied question IDs.
+Option IDs default to "1", "2", ...; explicit IDs must be unique strings within each question.
+--multiple and --allow-other are mutually exclusive and require options.
+
+JSON result (exit 0):
+  {"status":"answered","answers":{"question":{"kind":"option","option_id":"1","label":"A"}},"interrupted_question_id":null,"detail":null}
+  Other answer kinds: {"kind":"options","option_ids":["1"],"labels":["A"]},
+  {"kind":"other","text":"custom choice"}, {"kind":"text","text":"free text"}.
+JSON result after an interrupted wizard (exit 1):
+  {"status":"cancelled","answers":{"env":{"kind":"option","option_id":"1","label":"A"}},"interrupted_question_id":"name","detail":null}
+Other incomplete statuses: timeout, no_client, unsupported, busy, failed.
+Read stdout for partial answers even on exit 1; invalid input may exit 1 without JSON.
+Diagnostics go to stderr. Detail is a string or null. Only answered means all questions are complete.`,
     )
     .action(async (options: AskOptions) => {
       const { runAsk } = await import("./ask");
