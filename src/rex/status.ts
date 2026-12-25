@@ -1,8 +1,8 @@
 import { managedStatus } from "./installation";
-import { inRex, parseRexObject, runRex } from "./process";
+import { inRex, parseRexObject, rexActionArgs, runRex } from "./process";
 
 /** Verify the live API and loaded Action through bounded, read-only probes. */
-export function rexStatus(deadline = Date.now() + 2500) {
+export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
   const managed = managedStatus();
   const environment = inRex();
   const version = runRex(["--version"], Math.min(700, deadline - Date.now()));
@@ -21,7 +21,7 @@ export function rexStatus(deadline = Date.now() + 2500) {
   const probe =
     environment && identified && managed.complete && (revision === null || revision >= 17)
       ? parseRexObject(
-          runRex(["do", "forge_ask_pick", "--args", '{"probe":true}'], Math.min(700, deadline - Date.now())),
+          runRex(rexActionArgs("forge_ask_pick", { probe: true, cwd }), Math.min(700, deadline - Date.now())),
         )
       : null;
   if (typeof probe?.revision === "number") revision = probe.revision;
@@ -35,7 +35,7 @@ export function rexStatus(deadline = Date.now() + 2500) {
       : "cli_failed"
     : !environment
       ? "not_rex"
-      : !identified
+      : !identified || probe?.status === "no_client"
         ? "no_client"
         : (revision !== null && !custom_ui) || probe?.status === "unsupported"
           ? "unsupported"
@@ -48,7 +48,7 @@ export function rexStatus(deadline = Date.now() + 2500) {
 }
 
 /** A Guard probe is optional and must leave time to return its ordinary result. */
-export function rexAskAvailable(deadline: number): boolean {
+export function rexAskAvailable(deadline: number, cwd: string): boolean {
   if (!inRex() || !managedStatus().complete || deadline - Date.now() < 200) return false;
-  return rexStatus(deadline - 100).ask_available;
+  return rexStatus(deadline - 100, cwd).ask_available;
 }

@@ -2,6 +2,18 @@ import { spawnSync } from "node:child_process";
 
 export type RexResult = { status: "ok"; stdout: string } | { status: "no_cli" | "timeout" | "failed" };
 
+/** Use the caller's terminal when it is known; never substitute a focused block for a stale ID. */
+export function rexActionArgs(action: string, args: object): string[] {
+  return [
+    "do",
+    action,
+    "--args",
+    JSON.stringify(args),
+    "--json",
+    ...(process.env.REX_BLOCK ? ["--block", process.env.REX_BLOCK] : []),
+  ];
+}
+
 /** Run a bounded Rex CLI invocation using argv, keeping its diagnostic output private. */
 export function runRex(args: string[], timeout = 1000): RexResult {
   if (timeout <= 0) return { status: "timeout" };

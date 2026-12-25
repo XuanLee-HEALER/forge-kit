@@ -82,7 +82,8 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
   const tool = input.tool_name?.toLowerCase().split(/__|\./).at(-1);
   if (tool === "request_user_input" || tool === "request_user_input_async") {
     const { rexAskAvailable } = require("../rex/status") as typeof import("../rex/status");
-    if (rexAskAvailable(deadline)) return "当前 Rex 已启用原生问答，请使用 forge ask。";
+    if (rexAskAvailable(deadline, input.cwd ?? process.cwd()))
+      return "当前 Rex 已启用原生问答，请使用 forge ask。";
   }
   if (!cmd) return null;
   const privileged = active ? canUseBreakGlass(active, breakGlassSession(input)) : false;

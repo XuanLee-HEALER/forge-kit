@@ -1,7 +1,7 @@
 -- forge-kit managed Rex integration
 -- Runs in the loaded Rex configuration. No shell or focus-dependent terminal writes.
 local terminal = "com.superlogical.terminal"
-local busy = false
+local active = setmetatable({}, { __mode = "v" })
 local statuses = {
   cancelled = true, timeout = true, no_client = true, unsupported = true,
   busy = true, failed = true,
@@ -15,25 +15,63 @@ local function no_answer(why, detail)
   return result(statuses[why] and why or "failed", detail)
 end
 
+-- Rex can suspend prompts only on a direct, unprotected action stack.
+-- Build each prompt and process its result in protected non-UI phases.
+local function prompt(kind, options, continuation)
+  if type(options.title) ~= "string" or options.title == "" then
+    return result("failed", "Invalid prompt title.")
+  end
+  if kind == "pick" then
+    local seen = {}
+    for _, item in ipairs(options.items) do
+      if type(item.id) ~= "string" or item.id == "" or seen[item.id] or
+         type(item.title) ~= "string" or (item.subtitle ~= nil and type(item.subtitle) ~= "string") then
+        return result("failed", "Invalid prompt items.")
+      end
+      seen[item.id] = true
+    end
+  end
+  local encoded = rex.json.encode(options)
+  if type(encoded) ~= "string" or #encoded > 512 * 1024 then
+    return result("failed", "Invalid or oversized prompt.")
+  end
+  return { kind = kind, options = options, continuation = continuation }
+end
+
 local function run_modal(fn)
-  if busy then return result("busy") end
-  busy = true
+  -- The live action holds this token while it waits. If Rex aborts an action
+  -- with an unexpected UI exception, the token can be collected.
+  if active[1] then collectgarbage("collect") end
+  if active[1] then return result("busy") end
+  local token = {}
+  active[1] = token
   local ok, value = pcall(fn)
-  busy = false
-  if not ok then return result("failed", "Rex action failed. Check the terminal and retry manually.") end
+  while ok and type(value) == "table" and value.continuation do
+    local answer, why, detail
+    if value.kind == "pick" then
+      answer, why, detail = rex.ui.pick(value.options)
+    else
+      answer, why, detail = rex.ui.input(value.options)
+    end
+    ok, value = pcall(value.continuation, answer, why, detail)
+  end
+  if active[1] == token then active[1] = nil end
+  if not ok or type(value) ~= "table" then
+    return result("failed", "Rex action failed. Check the terminal and retry manually.")
+  end
   return value
 end
 
-local function command(cwd, argv)
-  local r = rex.exec(argv, { cwd = cwd, timeout = 15 })
+local function command(cwd, argv, timeout)
+  local r = rex.exec(argv, { cwd = cwd, timeout = timeout or 15 })
   if not r or not r.ok then return nil end
   local decoded = rex.json.decode(r.stdout)
   if type(decoded) ~= "table" then return nil end
   return decoded
 end
 
-local function root_for(cwd)
-  local data = command(cwd, { "forge", "rex", "navigation", "--json", "--root-only" })
+local function root_for(cwd, timeout)
+  local data = command(cwd, { "forge", "rex", "navigation", "--json", "--root-only" }, timeout)
   return data and data.workbench_root
 end
 
@@ -41,7 +79,7 @@ local function terminal_call(block, method)
   return rex.block.call(terminal, method, { block_id = block })
 end
 
-local function context(ctx, args)
+local function context(ctx, args, timeout)
   if type(ctx.block_id) ~= "string" or ctx.block_id == "" or
      type(ctx.session_id) ~= "string" or ctx.session_id == "" or ctx.server then
     return nil
@@ -49,11 +87,11 @@ local function context(ctx, args)
   local pwd = terminal_call(ctx.block_id, "pwd")
   local cwd = type(pwd) == "table" and (pwd.cwd or pwd.pwd or pwd.path)
   if type(cwd) ~= "string" or cwd:sub(1, 1) ~= "/" then return nil end
-  local root = root_for(cwd)
+  local root = root_for(cwd, timeout)
   if type(root) ~= "string" then return nil end
   -- An API caller may supply its own cwd for cross-checking only.
   if ctx.origin == "api" and type(args.cwd) ~= "string" then return nil end
-  if args.cwd and root_for(args.cwd) ~= root then return nil end
+  if args.cwd and args.cwd ~= cwd and root_for(args.cwd, timeout) ~= root then return nil end
   return { block = ctx.block_id, cwd = cwd, root = root, rex_session_id = ctx.session_id,
            origin = ctx.origin, server = ctx.server, client_id = ctx.client_id }
 end
@@ -71,7 +109,20 @@ end
 
 local function ask(ctx, args, pick)
   if args.probe == true then
-    return result(questions_available() and "available" or "unsupported")
+    if not questions_available() then return result("unsupported") end
+    local ok, fixed = pcall(context, ctx, args, 0.3)
+    if not ok or not fixed then return result("failed", "Cannot resolve the originating workbench.") end
+    local listed, clients = pcall(rex.call, "client.list", { kinds = { "app" } })
+    if not listed or type(clients) ~= "table" or type(clients.clients) ~= "table" then
+      return result("no_client")
+    end
+    for _, client in ipairs(clients.clients) do
+      -- client.list retains disconnected apps temporarily with state "lost".
+      if type(client) == "table" and (client.connection_state == nil or client.connection_state == "connected") then
+        return result("available")
+      end
+    end
+    return result("no_client")
   end
   if not questions_available() then return result("unsupported") end
   return run_modal(function()
@@ -85,59 +136,72 @@ local function ask(ctx, args, pick)
     local title = q.question
     if type(q.header) == "string" and q.header ~= "" then title = q.header .. ": " .. title end
     if not pick then
-      local answer, why, detail = rex.ui.input{
+      if (q.placeholder ~= nil and type(q.placeholder) ~= "string") or
+         (q.value ~= nil and type(q.value) ~= "string") then return result("failed", "Invalid question.") end
+      return prompt("input", {
         title = title, placeholder = q.placeholder, value = q.value, timeout = args.timeout,
-      }
-      if answer == nil then return no_answer(why, detail) end
-      if type(answer) ~= "string" then return result("failed", "Unexpected input result.") end
-      if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
-      return { status = "answered", answer = { kind = "text", text = answer } }
+      }, function(answer, why, detail)
+        if answer == nil then return no_answer(why, detail) end
+        if type(answer) ~= "string" then return result("failed", "Unexpected input result.") end
+        if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
+        return { status = "answered", answer = { kind = "text", text = answer } }
+      end)
     end
     if q.multiple and q.allow_other then return result("failed", "Incompatible selection modes.") end
-    if type(q.options) ~= "table" or #q.options == 0 then return result("failed", "Missing options.") end
+    if type(q.options) ~= "table" or #q.options == 0 or #q.options > 2000 then
+      return result("failed", "Invalid options.")
+    end
+    if (q.multiple ~= nil and type(q.multiple) ~= "boolean") or
+       (q.allow_other ~= nil and type(q.allow_other) ~= "boolean") then
+      return result("failed", "Invalid selection modes.")
+    end
     local items, labels = {}, {}
     for _, option in ipairs(q.options) do
-      if type(option.id) ~= "string" or type(option.label) ~= "string" or labels[option.id] then
+      if type(option.id) ~= "string" or option.id == "" or type(option.label) ~= "string" or labels[option.id] or
+         (option.description ~= nil and type(option.description) ~= "string") then
         return result("failed", "Invalid options.")
       end
       labels[option.id] = option.label
       items[#items + 1] = { id = option.id, title = option.label, subtitle = option.description }
     end
-    local answer, why, detail = rex.ui.pick{
+    return prompt("pick", {
       title = title, items = items, multiple = q.multiple, allow_other = q.allow_other,
       timeout = args.timeout,
-    }
-    if answer == nil then return no_answer(why, detail) end
-    if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
-    if q.multiple and type(answer) == "table" then
-      local ids, chosen, seen = {}, {}, {}
-      for _, id in ipairs(answer) do
-        if not labels[id] or seen[id] then return result("failed", "Unexpected selection.") end
-        seen[id] = true
-        ids[#ids + 1], chosen[#chosen + 1] = id, labels[id]
-      end
-      for key in pairs(answer) do
-        if type(key) ~= "number" or key < 1 or key > #ids or key % 1 ~= 0 then
-          return result("failed", "Unexpected selection.")
+    }, function(answer, why, detail)
+      if answer == nil then return no_answer(why, detail) end
+      if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
+      if q.multiple and type(answer) == "table" then
+        local ids, chosen, seen = {}, {}, {}
+        for _, id in ipairs(answer) do
+          if not labels[id] or seen[id] then return result("failed", "Unexpected selection.") end
+          seen[id] = true
+          ids[#ids + 1], chosen[#chosen + 1] = id, labels[id]
         end
+        for key in pairs(answer) do
+          if type(key) ~= "number" or key < 1 or key > #ids or key % 1 ~= 0 then
+            return result("failed", "Unexpected selection.")
+          end
+        end
+        return { status = "answered", answer = { kind = "options", option_ids = ids, labels = chosen } }
       end
-      return { status = "answered", answer = { kind = "options", option_ids = ids, labels = chosen } }
-    end
-    if q.allow_other and type(answer) == "table" and type(answer.text) == "string" then
-      return { status = "answered", answer = { kind = "other", text = answer.text } }
-    end
-    if not q.multiple and type(answer) == "string" and labels[answer] then
-      return { status = "answered", answer = { kind = "option", option_id = answer, label = labels[answer] } }
-    end
-    return result("failed", "Unexpected selection.")
+      if q.allow_other and type(answer) == "table" and type(answer.text) == "string" then
+        return { status = "answered", answer = { kind = "other", text = answer.text } }
+      end
+      if not q.multiple and type(answer) == "string" and labels[answer] then
+        return { status = "answered", answer = { kind = "option", option_id = answer, label = labels[answer] } }
+      end
+      return result("failed", "Unexpected selection.")
+    end)
   end)
 end
 
-local function pick_items(title, items)
-  local selected, why, detail = rex.ui.pick{ title = title, items = items, timeout = 300 }
-  if selected == nil then return nil, no_answer(why, detail) end
-  if type(selected) ~= "string" then return nil, result("failed", "Unexpected selection.") end
-  return selected
+local function pick_items(title, items, continuation)
+  if #items > 2000 then return result("failed", "Too many choices.") end
+  return prompt("pick", { title = title, items = items, timeout = 300 }, function(selected, why, detail)
+    if selected == nil then return no_answer(why, detail) end
+    if type(selected) ~= "string" then return result("failed", "Unexpected selection.") end
+    return continuation(selected)
+  end)
 end
 
 local function encode(value)
@@ -227,65 +291,65 @@ local function approval(ctx, args)
     end
   end
   if #rows == 0 then return result("no_candidates", "No pending or revocable approvals.") end
-  local chosen, failure = pick_items("Forge: Approve or revoke", options)
-  if not chosen then return failure end
-  local selection = rows[tonumber(chosen) or 0]
-  if not selection then return result("failed", "Unknown approval.") end
-  local item, action, line = selection.item, selection.action, selection.line
-  local detail = table.concat({
-    "Session: " .. target.name, "Workbench: " .. fixed.root,
-    "Task: " .. encode(item.task_ids), "Status: " .. item.status,
-    "Target: " .. encode(item.target), "Summary: " .. encode(item.summary),
-    "Scope: " .. encode(item.scope), "Versions: " .. encode(item.versions),
-    "Risk: " .. encode(item.risk), "Impact: " .. encode(item.impact),
-    "Timing: " .. encode(item.timing),
-    "Verify this is the intended Codex main session and its input is empty. Do not type until submission.",
-  }, "\n")
-  local confirmed, declined = pick_items(detail, {
-    { id = "confirm", title = "Confirm " .. line, subtitle = "Submit to " .. target.name },
-    { id = "cancel", title = "Cancel" },
-  })
-  if not confirmed then return declined end
-  if confirmed ~= "confirm" then return result("cancelled") end
-  if not same_context(ctx, args, fixed) then return result("failed", "Origin changed. Use manual confirmation.") end
-  local obs = observations(fixed)
-  local fresh = identity(fixed, obs)
-  if not same_identity(target, fresh) then
-    return result("failed", "Codex session changed. Use manual confirmation.")
-  end
-  local reread = pending(fixed, fresh)
-  local valid = false
-  if reread then
-    for _, other in ipairs(action == "approve" and reread.pending or reread.revocable) do
-      if other.id == item.id and other.kind == item.kind and other.fingerprint == item.fingerprint and
-         has_action(other, action) then valid = true end
-    end
-  end
-  if not valid then return result("failed", "Approval changed or expired. Confirm again.") end
-  local prepared = command(fixed.cwd, { "forge", "rex", "prepare-submit",
-    "--identity", encode(target), "--observations", encode(obs),
-    "--kind", item.kind, "--id", item.id, "--action", action, "--fingerprint", item.fingerprint })
-  if not prepared then return result("failed", "Cannot prepare approval. Check the terminal before retrying.") end
-  if prepared.status ~= "prepared" then return result(prepared.status or "failed") end
-  -- Do not attempt a terminal write until the exact validated line and same target are confirmed.
-  local final = same_context(ctx, args, fixed) and identity(fixed, observations(fixed))
-  if prepared.line ~= line or not same_identity(target, final) or
-     (type(prepared.expires_at) == "number" and prepared.expires_at <= os.time()) then
-    if type(prepared.token) == "string" then
-      command(fixed.cwd, { "forge", "rex", "cancel-submit", "--identity", encode(target),
-        "--token", prepared.token })
-    end
-    return result("failed", "Target or directive changed before submission.")
-  end
-  if type(prepared.token) ~= "string" or type(prepared.expires_at) ~= "number" then
-    return result("failed", "Missing submission binding or expiry.")
-  end
-  local ok, response, err = pcall(rex.block.call, terminal, "write", { block_id = fixed.block, data = line .. "\r" })
-  if not ok or response == nil or response == false or err or
-     (type(response) == "table" and response.ok == false) then
-    return result("failed", "Submission outcome is unknown. Check the terminal and ledger before any manual retry.")
-  end
-  return result("submitted", "Submitted to Codex. Await the human prompt hook's ledger witness.")
+  return pick_items("Forge: Approve or revoke", options, function(chosen)
+    local selection = rows[tonumber(chosen) or 0]
+    if not selection then return result("failed", "Unknown approval.") end
+    local item, action, line = selection.item, selection.action, selection.line
+    local detail = table.concat({
+      "Session: " .. target.name, "Workbench: " .. fixed.root,
+      "Task: " .. encode(item.task_ids), "Status: " .. item.status,
+      "Target: " .. encode(item.target), "Summary: " .. encode(item.summary),
+      "Scope: " .. encode(item.scope), "Versions: " .. encode(item.versions),
+      "Risk: " .. encode(item.risk), "Impact: " .. encode(item.impact),
+      "Timing: " .. encode(item.timing),
+      "Verify this is the intended Codex main session and its input is empty. Do not type until submission.",
+    }, "\n")
+    return pick_items(detail, {
+      { id = "confirm", title = "Confirm " .. line, subtitle = "Submit to " .. target.name },
+      { id = "cancel", title = "Cancel" },
+    }, function(confirmed)
+      if confirmed ~= "confirm" then return result("cancelled") end
+      if not same_context(ctx, args, fixed) then return result("failed", "Origin changed. Use manual confirmation.") end
+      local obs = observations(fixed)
+      local fresh = identity(fixed, obs)
+      if not same_identity(target, fresh) then
+        return result("failed", "Codex session changed. Use manual confirmation.")
+      end
+      local reread = pending(fixed, fresh)
+      local valid = false
+      if reread then
+        for _, other in ipairs(action == "approve" and reread.pending or reread.revocable) do
+          if other.id == item.id and other.kind == item.kind and other.fingerprint == item.fingerprint and
+             has_action(other, action) then valid = true end
+        end
+      end
+      if not valid then return result("failed", "Approval changed or expired. Confirm again.") end
+      local prepared = command(fixed.cwd, { "forge", "rex", "prepare-submit",
+        "--identity", encode(target), "--observations", encode(obs),
+        "--kind", item.kind, "--id", item.id, "--action", action, "--fingerprint", item.fingerprint })
+      if not prepared then return result("failed", "Cannot prepare approval. Check the terminal before retrying.") end
+      if prepared.status ~= "prepared" then return result(prepared.status or "failed") end
+      -- Do not attempt a terminal write until the exact validated line and same target are confirmed.
+      local final = same_context(ctx, args, fixed) and identity(fixed, observations(fixed))
+      if prepared.line ~= line or not same_identity(target, final) or
+         (type(prepared.expires_at) == "number" and prepared.expires_at <= os.time()) then
+        if type(prepared.token) == "string" then
+          command(fixed.cwd, { "forge", "rex", "cancel-submit", "--identity", encode(target),
+            "--token", prepared.token })
+        end
+        return result("failed", "Target or directive changed before submission.")
+      end
+      if type(prepared.token) ~= "string" or type(prepared.expires_at) ~= "number" then
+        return result("failed", "Missing submission binding or expiry.")
+      end
+      local ok, response, err = pcall(rex.block.call, terminal, "write", { block_id = fixed.block, data = line .. "\r" })
+      if not ok or response == nil or response == false or err or
+         (type(response) == "table" and response.ok == false) then
+        return result("failed", "Submission outcome is unknown. Check the terminal and ledger before any manual retry.")
+      end
+      return result("submitted", "Submitted to Codex. Await the human prompt hook's ledger witness.")
+    end)
+  end)
 end
 
 local function navigation(fixed)
@@ -293,9 +357,9 @@ local function navigation(fixed)
   if data and data.workbench_root == fixed.root then return data end
 end
 
-local function select_task(title, tasks)
+local function select_task(title, tasks, continuation)
   if type(tasks) ~= "table" or #tasks == 0 then
-    return nil, result("no_candidates", "No eligible tasks.")
+    return result("no_candidates", "No eligible tasks.")
   end
   local options = {}
   for _, task in ipairs(tasks) do
@@ -319,12 +383,12 @@ local function select_task(title, tasks)
     end
     options[#options + 1] = { id = task.task_id, title = task.task_id .. " · " .. task.title, subtitle = subtitle }
   end
-  local chosen, failure = pick_items(title, options)
-  if not chosen then return nil, failure end
-  for _, task in ipairs(tasks) do
-    if chosen == task.task_id then return task end
-  end
-  return nil, result("failed", "Unknown task.")
+  return pick_items(title, options, function(chosen)
+    for _, task in ipairs(tasks) do
+      if chosen == task.task_id then return continuation(task) end
+    end
+    return result("failed", "Unknown task.")
+  end)
 end
 
 local function open_target(fixed, target)
@@ -349,37 +413,37 @@ local function task_navigation(ctx, args, mode)
     end
     return result("unavailable", "Task Observatory unavailable.")
   end
-  local task, failure = select_task(mode == "parents" and "Forge: Select Parent Task" or "Forge: Task Status & Gaps",
-    mode == "parents" and data.parents or data.tasks)
-  if not task then return failure end
-  if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
-  local fresh = navigation(fixed)
-  local current
-  for _, candidate in ipairs(fresh and (mode == "parents" and fresh.parents or fresh.tasks) or {}) do
-    if candidate.task_id == task.task_id then current = candidate end
-  end
-  if not current then return result("unavailable", "Task is no longer eligible.") end
-  if mode == "parents" then return { status = "answered", task_id = current.task_id, task = current } end
-  local options = {}
-  for i, resource in ipairs(current.resources or {}) do
-    options[#options + 1] = { id = tostring(i), title = resource.label }
-  end
-  if #options == 0 then return result("unavailable", table.concat(current.gaps or {}, "; ")) end
-  local selected, declined = pick_items(current.task_id .. "\n" .. table.concat(current.gaps or {}, "\n"), options)
-  if not selected then return declined end
-  local resource = current.resources[tonumber(selected) or 0]
-  if not resource or not same_context(ctx, args, fixed) then return result("failed", "Origin or resource changed.") end
-  local latest = navigation(fixed)
-  for _, candidate in ipairs(latest and latest.tasks or {}) do
-    if candidate.task_id == current.task_id then
-      for _, verified in ipairs(candidate.resources or {}) do
-        if verified.target == resource.target and verified.label == resource.label then
-          return open_target(fixed, verified.target)
+  return select_task(mode == "parents" and "Forge: Select Parent Task" or "Forge: Task Status & Gaps",
+    mode == "parents" and data.parents or data.tasks, function(task)
+    if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
+    local fresh = navigation(fixed)
+    local current
+    for _, candidate in ipairs(fresh and (mode == "parents" and fresh.parents or fresh.tasks) or {}) do
+      if candidate.task_id == task.task_id then current = candidate end
+    end
+    if not current then return result("unavailable", "Task is no longer eligible.") end
+    if mode == "parents" then return { status = "answered", task_id = current.task_id, task = current } end
+    local options = {}
+    for i, resource in ipairs(current.resources or {}) do
+      options[#options + 1] = { id = tostring(i), title = resource.label }
+    end
+    if #options == 0 then return result("unavailable", table.concat(current.gaps or {}, "; ")) end
+    return pick_items(current.task_id .. "\n" .. table.concat(current.gaps or {}, "\n"), options, function(selected)
+      local resource = current.resources[tonumber(selected) or 0]
+      if not resource or not same_context(ctx, args, fixed) then return result("failed", "Origin or resource changed.") end
+      local latest = navigation(fixed)
+      for _, candidate in ipairs(latest and latest.tasks or {}) do
+        if candidate.task_id == current.task_id then
+          for _, verified in ipairs(candidate.resources or {}) do
+            if verified.target == resource.target and verified.label == resource.label then
+              return open_target(fixed, verified.target)
+            end
+          end
         end
       end
-    end
-  end
-  return result("unavailable", "Resource changed or is no longer available.")
+      return result("unavailable", "Resource changed or is no longer available.")
+    end)
+  end)
 end
 
 rex.action{ name = "forge_ask_pick", title = "Forge: Ask with Options",
