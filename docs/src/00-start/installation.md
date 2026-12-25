@@ -52,7 +52,27 @@ bash install.sh --local forge-kit-v0.13.9-darwin.tar.gz
 下载、摘要、归档检查或版本核验失败时，安装应非零退出并保留原可用安装。安装不会覆盖无关入口。
 成功时会报告安装路径与 PATH 提示，并核对实际入口的版本。
 
-升级发行包后，在每个需要更新的工作台执行 `forge sync /path/to/workspace`，同步其受管 CLI 和骨架。
+若环境变量 `FORGE_VERSION` 固定了旧版本，升级时应取消设置或显式指定目标版本。
+进入已初始化的工作台后，其 `.workbench/bin` 可能在 PATH 最前面。此时裸命令 `forge sync`
+会使用工作台自己的 CLI，并可能从 `.workbench/kit-lock.json` 定位旧发行包。
+
+升级发行包后，在每个需要更新的工作台中使用新安装入口的绝对路径进行同步。
+以下示例使用默认安装目录。若通过 `--bin-dir` 或 `FORGE_BIN_DIR` 指定了其他目录，
+将 `installed_forge` 换成安装器报告的实际绝对入口路径。
+
+```sh
+workspace=/path/to/workspace
+installed_forge="$HOME/.local/bin/forge"
+env -u FORGE_KIT_ROOT "$installed_forge" --version
+env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"
+"$workspace/.workbench/bin/forge" --version
+```
+
+有效的 `FORGE_KIT_ROOT` 环境覆写优先于发行包自身的位置，因此同步命令为本次调用取消该覆写。
+确认两次版本输出均为目标版本，并在工作台 `.workbench/kit-lock.json` 中核对 `kit_version`
+和 `kit_root` 分别指向目标版本号及 `<prefix>/releases/v<ver>/` 的实际目录。
+自定义 `--prefix` 或 `FORGE_HOME` 的安装应同样核对相应目录。
+
 卸载用保存的安装脚本及原安装参数（或环境变量）执行：
 
 ```sh
