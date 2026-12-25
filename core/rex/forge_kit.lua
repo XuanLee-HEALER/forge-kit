@@ -165,7 +165,9 @@ local function identity(fixed, obs)
   local data = command(fixed.cwd, { "forge", "rex", "identity", "--block", fixed.block,
     "--observations", encode(obs) })
   if not data or data.block_id ~= fixed.block or data.workbench_root ~= fixed.root or
-     type(data.session_id) ~= "string" or type(data.name) ~= "string" then return nil end
+     type(data.session_id) ~= "string" or type(data.name) ~= "string" or
+     type(data.process) ~= "table" or type(data.process.pid) ~= "number" or
+     type(data.process.tty) ~= "string" or type(data.process.started) ~= "string" then return nil end
   return data
 end
 
@@ -173,7 +175,9 @@ local function same_identity(first, second)
   return second and first.session_id == second.session_id and first.name == second.name and
     first.block_id == second.block_id and first.workbench_root == second.workbench_root and
     first.window_id == second.window_id and first.rex_session_id == second.rex_session_id and
-    first.observations_sha256 == second.observations_sha256
+    first.observations_sha256 == second.observations_sha256 and
+    first.process.pid == second.process.pid and first.process.started == second.process.started and
+    first.process.tty == second.process.tty
 end
 
 local function pending(fixed, target)
