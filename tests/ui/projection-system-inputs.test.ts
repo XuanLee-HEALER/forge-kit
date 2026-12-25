@@ -195,3 +195,56 @@ for (const configDisabled of [false, true]) {
     }, 45_000);
   }
 }
+
+test("G04 frozen locks use the current HOME rather than the initial global Git config", async () => {
+  const f = httpFixture();
+  try {
+    const w = projectionFixture(f);
+    const id = "runtime-home";
+    w.open(id);
+    w.evidence(id, w.freeze(id));
+    w.sync(id);
+    f.registry();
+    const initialHome = join(f.root, "initial-home");
+    const cleanHome = realpathSync(process.env.HOME!);
+    mkdirSync(initialHome);
+    writeFileSync(join(initialHome, ".gitconfig"), '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n');
+    const serverModule = join(import.meta.dir, "../../src/ui/http/server.ts");
+    const { GIT_CONFIG_GLOBAL, ...env } = f.env;
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `
+        import { homedir } from "node:os";
+        import { startUiServer } from ${JSON.stringify(serverModule)};
+        if (homedir() !== process.env.HOME) throw new Error("Wrong initial HOME");
+        process.env.HOME = ${JSON.stringify(cleanHome)};
+        process.env.XDG_CONFIG_HOME = ${JSON.stringify(join(cleanHome, ".config"))};
+        const server = startUiServer(${JSON.stringify(f.options)});
+        try {
+          const response = await fetch("http://127.0.0.1:" + server.port + ${JSON.stringify(cacheDetail(id))});
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          console.log(JSON.stringify(await response.json()));
+        } finally {
+          await server.stop(true);
+        }
+      `,
+      ],
+      {
+        env: {
+          ...env,
+          PATH: env.PATH.split(":").slice(1).join(":"),
+          HOME: initialHome,
+          GIT_ATTR_NOSYSTEM: "1",
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const body = JSON.parse(result.stdout.toString()) as TaskDetail;
+    expect(body.stages.map(({ state }) => state)).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(body.readiness!.state).toBe("pass");
+  } finally {
+    await f.close();
+  }
+}, 30_000);

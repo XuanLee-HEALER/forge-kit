@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { isolateHome } from "../helpers/hermetic";
 import type { GateSnapshot } from "../../src/ledger/readiness/gate-snapshot";
 import type { Overview } from "../../ui/src/contracts";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { type ClosedDetail, historicClose } from "./closed-gate-fixture";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 import { projectionFixture } from "./projection-fixture";
+
+isolateHome();
 
 const instance = "archives";
 const historic = "historic-force";

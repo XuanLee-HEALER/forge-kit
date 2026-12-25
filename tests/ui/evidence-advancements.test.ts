@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isolateHome } from "../helpers/hermetic";
 import { withAsyncReviewDelivery } from "../helpers/review-delivery";
 import { success } from "../helpers/v070-lifecycle";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { fixtureTime, httpFixture, taskPath } from "./http-fixture";
+
+isolateHome();
 
 test("A10 Observatory shows checked advancement provenance alongside actual verification", async () => {
   await withAsyncReviewDelivery(async (f) => {
