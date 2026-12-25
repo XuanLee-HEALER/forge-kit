@@ -33,6 +33,7 @@ const fullSuitePaths = new Set([
   "LICENSE",
   "README.md",
   "README.zh-CN.md",
+  "tests/fixtures/readme-81a3f2e.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
