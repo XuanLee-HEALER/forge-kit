@@ -1,5 +1,5 @@
 import { notifyRex } from "./notify";
-import { parseRexObject, runRex } from "./process";
+import { parseRexObject, rexActionArgs, runRex } from "./process";
 import { rexStatus } from "./status";
 
 type Option = { id: string; label: string; description?: string };
@@ -177,9 +177,15 @@ export function runAsk(args: AskOptions) {
       for (const question of list) {
         interrupted_question_id = question.id;
         const action = question.options ? "forge_ask_pick" : "forge_ask_input";
+        // Give the request time for the Action's bounded context checks as well as the prompt.
+        const requestTimeout = Math.ceil(timeout * 1000) + 60_000;
         const result = runRex(
-          ["do", action, "--args", JSON.stringify({ question, timeout, cwd: process.cwd() })],
-          Math.ceil(timeout * 1000) + 1000,
+          [
+            ...rexActionArgs(action, { question, timeout, cwd: process.cwd() }),
+            "--timeout",
+            `${requestTimeout}ms`,
+          ],
+          requestTimeout + 1000,
         );
         const parsed = parseRexObject(result);
         if (result.status === "timeout") {
