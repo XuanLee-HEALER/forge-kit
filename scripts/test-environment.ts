@@ -1,10 +1,24 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 
 /** Shadow any installed Rex CLI without starting or contacting the application. */
 export function mockUnavailableRex(bin: string) {
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+}
+
+/** Resolve offline dependencies and documentation tools before switching account homes. */
+export function preserveTestDependencies(env: NodeJS.ProcessEnv, bin: string, useArchive: boolean) {
+  const home = env.HOME || homedir();
+  if (!useArchive && !env.BUN_INSTALL_CACHE_DIR)
+    env.BUN_INSTALL_CACHE_DIR = join(home, ".bun", "install", "cache");
+
+  const search = [env.PATH, env.CARGO_HOME && join(env.CARGO_HOME, "bin"), join(home, ".cargo", "bin")];
+  for (const name of ["mdbook", "mdbook-mermaid"]) {
+    const tool = Bun.which(name, { PATH: search.filter(Boolean).join(delimiter) });
+    if (tool) symlinkSync(tool, join(bin, name));
+  }
 }
 
 /** All account paths and session variables changed when entering a test account. */

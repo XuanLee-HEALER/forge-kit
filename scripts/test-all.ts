@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, sym
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
-import { isolateAccount, mockUnavailableRex } from "./test-environment";
+import { isolateAccount, mockUnavailableRex, preserveTestDependencies } from "./test-environment";
 import { parseTestArgumentsOrExit, planTestJobs, type TestJob } from "./test-suite-plan";
 import { runTestPhases } from "./test-suite-scheduling";
 
@@ -137,12 +137,13 @@ try {
   mkdirSync(home);
   mockUnavailableRex(temporary);
   const testEnv = { ...process.env };
+  const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
+  preserveTestDependencies(testEnv, temporary, fixtureCache !== undefined);
   isolateAccount(testEnv, home);
   testEnv.PATH = [temporary, testEnv.PATH].filter(Boolean).join(":");
   if (developerGit && Bun.which("git") === "/usr/bin/git") {
     symlinkSync(developerGit, join(temporary, "git"));
   }
-  const fixtureCache = process.env.FORGE_FIXTURE_BUN_CACHE;
   let testCache: string | undefined;
   // The optional fixture supplies offline dependencies for installs under an isolated HOME.
   // Its PAX tar contains the sorted union of Bun cache packages installed from current and
