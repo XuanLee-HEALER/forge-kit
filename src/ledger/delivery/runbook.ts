@@ -1,5 +1,12 @@
 import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
-import { checkDeliveryDefinition, pinCheckouts, type ExactPlan } from "../delivery-plan/ship-actions";
+import {
+  checkDeliveryDefinition,
+  pinCheckouts,
+  remoteBranch,
+  type ExactPlan,
+} from "../delivery-plan/ship-actions";
+import { inspectPr } from "../delivery-plan/pr";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
 import { checkStagePin } from "./stage-observation";
 import {
   checkedActions,
@@ -9,7 +16,7 @@ import {
   observe,
   type ReleaseLedger,
 } from "../release-checks/release-inspection";
-import { withinProcessDeadline } from "../../git/git";
+import { checkoutEnvironment, runProcess, withinProcessDeadline } from "../../git/git";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { TaskReader } from "../task-queries/queries";
 import { hasProductionTag } from "./runbook-readiness";
@@ -82,7 +89,52 @@ export function checkRunbookSql(id: string, actions: RunbookActions) {
   }
 }
 
-/** Check the native approval inputs against live checkout pins, files and stage definitions. */
+/** Check only the hosted versions fixed by the exact operation, within the caller's deadline. */
+function checkExactRemoteTargets(ledger: LedgerReader, task: string, plan: ExactPlan) {
+  const rows = ledger.getTaskRepos(task);
+  for (const action of plan.actions) {
+    if (action.kind !== "push" && action.kind !== "pr") continue;
+    const row = rows.find(({ repo }) => repo === action.repo);
+    if (!row) throw new Error("Missing checkout for " + action.repo);
+    const { dir } = resolveTaskCheckout(ledger.workbenchRoot, row);
+    if (action.kind === "push") {
+      if (remoteBranch(dir, action.ref) !== action.baseOid)
+        throw new Error("Remote branch drifted: " + action.ref);
+      continue;
+    }
+    const gh = process.env.FORGE_GH_BIN || "gh";
+    const pr = inspectPr(dir, row.branch, String(action.number), process.env, undefined, {
+      bin: gh,
+      baseOid: true,
+    });
+    if (
+      pr.state !== "OPEN" ||
+      pr.url !== action.url ||
+      pr.headRefOid !== action.head ||
+      pr.baseRefName !== action.base ||
+      pr.baseRefOid !== action.baseOid
+    )
+      throw new Error("PR destination or version drifted");
+    const url = new URL(action.url);
+    const repo = url.pathname.split("/").slice(1, 3).join("/");
+    const target = runProcess(
+      [
+        gh,
+        "api",
+        "--hostname",
+        url.host,
+        "repos/" + repo + "/git/ref/heads/" + encodeURIComponent(action.base),
+        "--jq",
+        ".object.sha",
+      ],
+      { cwd: dir, env: checkoutEnvironment() },
+    );
+    if (target.code || target.stdout.trim() !== action.baseOid)
+      throw new Error("Cannot verify approved PR target ref");
+  }
+}
+
+/** Check the native approval inputs against live checkout pins, fixed remote versions, files and stage definitions. */
 export function checkNativeRunbookInputs(
   ledger: LedgerReader,
   record: Pick<RunbookRecord, "runbook_id" | "task_id">,
@@ -100,6 +152,7 @@ export function checkNativeRunbookInputs(
     for (const action of actions.exact.actions) {
       if (action.kind === "stage") checkStagePin(root, action);
     }
+    checkExactRemoteTargets(ledger, record.task_id, actions.exact);
   }
 }
 
