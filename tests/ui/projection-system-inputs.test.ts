@@ -1,0 +1,197 @@
+import { expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { installSystemInputFixture } from "../git/system-input-fixture";
+import { isolateHome } from "../helpers/hermetic";
+import { httpFixture } from "./http-fixture";
+import { cacheDetail, gitProbe, sample } from "./projection-cache-fixture";
+import { projectionFixture } from "./projection-fixture";
+import type { TaskDetail } from "../../ui/src/contracts";
+
+isolateHome();
+
+for (const configDisabled of [false, true]) {
+  for (const attrsDisabled of [false, true]) {
+    test(`G01 system config disabled=${configDisabled}, attributes disabled=${attrsDisabled}`, async () => {
+      const f = httpFixture();
+      const keys = [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_ATTR_NOSYSTEM",
+      ];
+      const saved = keys.map((key) => [key, process.env[key]] as const);
+      const root = join(f.root, "system");
+      const config = join(root, "private/etc/gitconfig");
+      const attrs = join(root, "private/etc/gitattributes");
+      const home = realpathSync(process.env.HOME!);
+      mkdirSync(join(root, "private/etc"), { recursive: true });
+      mkdirSync(join(root, "usr/local/etc"), { recursive: true });
+      mkdirSync(join(root, "opt/homebrew/etc"), { recursive: true });
+      symlinkSync("private/etc", join(root, "etc"));
+      writeFileSync(config, "[user]\n\tname = Fixture system\n");
+      writeFileSync(join(root, "opt/homebrew/etc/gitconfig"), "[user]\n\tname = Fixture brew\n");
+      const fixture = installSystemInputFixture(root);
+      const probe = gitProbe();
+      try {
+        Object.assign(process.env, {
+          HOME: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        });
+        delete process.env.GIT_CONFIG_SYSTEM;
+        process.env.GIT_CONFIG_NOSYSTEM = configDisabled ? "1" : "0";
+        process.env.GIT_ATTR_NOSYSTEM = attrsDisabled ? "1" : "0";
+        const w = projectionFixture(f);
+        const id = "system-inputs";
+        writeFileSync(w.testFile, "Fixture locked test\r\n");
+        w.git(w.app.dir, "add", "--", "contract.test");
+        w.git(w.app.dir, "commit", "-m", "Lock literal CRLF bytes");
+        w.app.head = w.git(w.app.dir, "rev-parse", "HEAD");
+        w.open(id);
+        w.evidence(id, w.freeze(id));
+        w.sync(id);
+        f.registry();
+        const server = f.start();
+        const path = cacheDetail(id);
+        const read = () => sample<TaskDetail>(f, server, path, probe);
+        const cli = (...args: string[]) =>
+          Bun.spawnSync(
+            [
+              process.execPath,
+              join(import.meta.dir, "../../src/bin/cli.ts"),
+              "ledger",
+              ...args,
+              id,
+              ...(args[0] === "readiness" ? ["--json"] : []),
+            ],
+            {
+              cwd: w.workspace.path,
+              env: {
+                ...process.env,
+                GIT_CONFIG_SYSTEM: config,
+                ...(!attrsDisabled && existsSync(attrs)
+                  ? {
+                      GIT_CONFIG_COUNT: "1",
+                      GIT_CONFIG_KEY_0: "core.attributesfile",
+                      GIT_CONFIG_VALUE_0: attrs,
+                    }
+                  : {}),
+              },
+            },
+          );
+        const passing = async () => {
+          const result = await read();
+          expect(result.body.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
+          const actual = cli("spec-status");
+          expect(actual.exitCode).toBe(0);
+          expect(JSON.parse(actual.stdout.toString())).toMatchObject({
+            drift_detected: false,
+            drifted_locked_tests: [],
+          });
+          const readiness = cli("readiness");
+          expect(readiness.exitCode).toBe(0);
+          expect(JSON.parse(readiness.stdout.toString()).ready).toBe(true);
+          expect(result.body.readiness!.state).toBe("pass");
+          return result;
+        };
+        const mutate = async (file: string, value: string, disabled: boolean) => {
+          fixture.accesses.length = 0;
+          writeFileSync(file, value);
+          const result = await read();
+          const leaf = file.split("/").at(-1)!;
+          if (disabled) {
+            expect(result.body.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
+            expect(result.git).toHaveLength(0);
+            expect(fixture.accesses.filter((input) => input.endsWith(`/${leaf}`))).toEqual([]);
+            expect(cli("readiness").exitCode).toBe(0);
+          } else {
+            expect(result.git.length).toBeGreaterThan(0);
+            expect(result.body.stages.map((stage) => stage.state)).toContain("insufficient");
+            const check = cli("readiness");
+            expect(check.exitCode).not.toBe(0);
+          }
+        };
+        fixture.accesses.length = 0;
+        await passing();
+        expect(fixture.accesses.includes("/etc/gitconfig")).toBe(!configDisabled);
+        expect(fixture.accesses.includes("/opt/homebrew/etc/gitconfig")).toBe(!configDisabled);
+        expect(fixture.accesses.includes("/etc/gitattributes")).toBe(!attrsDisabled);
+        expect((await read()).git).toHaveLength(0);
+        await mutate(config, "[malformed\n", configDisabled);
+        writeFileSync(config, "[user]\n\tname = Fixture restored\n");
+        await passing();
+        expect((await read()).git).toHaveLength(0);
+        await mutate(attrs, "*.test text\n", attrsDisabled);
+        rmSync(attrs);
+        await passing();
+        if (!configDisabled && !attrsDisabled) {
+          // G02: a passing hot witness must be discarded on an untrusted replacement.
+          const snapshot = () => [
+            ...["contract.test", ".git/config", ".git/index", ".git/HEAD", ".git/refs/heads/feature"].map(
+              (path) => readFileSync(join(w.app.dir, path)).toString("hex"),
+            ),
+            w.git(w.app.dir, "show-ref"),
+          ];
+          const before = snapshot();
+          const sentinel = join(f.root, "converter-started");
+          const unsafe = async () => {
+            const result = await read();
+            expect(result.git.length).toBeGreaterThan(0);
+            expect(result.body.stages.map((stage) => stage.state)).toContain("insufficient");
+            expect(JSON.stringify(result.body)).not.toContain("PRIVATE_SYSTEM_INPUT_MARKER");
+            expect(JSON.stringify(result.body.readiness)).not.toContain(root);
+            expect(JSON.stringify(result.body.readiness)).not.toContain(sentinel);
+            expect(existsSync(sentinel)).toBe(false);
+          };
+          writeFileSync(config, `[filter "fixture"]\n\tclean = touch ${sentinel}\n`);
+          writeFileSync(attrs, "*.test filter=fixture\n");
+          await unsafe();
+          rmSync(attrs);
+          writeFileSync(config, "[user]\n\tname = Restored\n");
+          await passing();
+          expect((await read()).git).toHaveLength(0);
+
+          const outside = join(f.root, "PRIVATE_SYSTEM_INPUT_MARKER");
+          writeFileSync(outside, "PRIVATE_SYSTEM_INPUT_MARKER\n");
+          rmSync(config);
+          symlinkSync(outside, config);
+          await unsafe();
+          rmSync(config);
+          await passing();
+          writeFileSync(config, "[user]\n\tname = Restored\n");
+          await passing();
+
+          const directory = join(root, "private/etc");
+          renameSync(directory, directory + ".saved");
+          symlinkSync(join(root, "opt/homebrew/etc"), directory);
+          await unsafe();
+          rmSync(directory);
+          renameSync(directory + ".saved", directory);
+          await passing();
+          expect(snapshot()).toEqual(before);
+        }
+      } finally {
+        probe.restore();
+        fixture.restore();
+        for (const [key, value] of saved) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+          expect(process.env[key]).toBe(value);
+        }
+        await f.close();
+      }
+    }, 45_000);
+  }
+}
