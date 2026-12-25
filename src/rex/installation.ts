@@ -115,8 +115,9 @@ export function modifyInstallation(install: boolean, dir: string, reload: boolea
         const before = state.lines.slice(0, state.starts[0]).join("");
         const after = state.lines.slice(state.ends[0] + 1).join("");
         const added = state.lines[state.starts[0]].trimEnd() === appendedBegin;
-        const separatorLength = state.lines[state.starts[0]].endsWith("\r\n") ? 2 : 1;
-        const content = (added && !after ? before.slice(0, -separatorLength) : before) + after;
+        const separatorLength = before.endsWith("\r\n") ? 2 : before.endsWith("\n") ? 1 : 0;
+        const content =
+          (added && !after && separatorLength ? before.slice(0, -separatorLength) : before) + after;
         replace(state.initPath, content, state.init);
         changes.push("init.lua");
       }
