@@ -27,6 +27,8 @@ function addAuditFacts(associations: Map<string, Association>, task: string, sum
   const archive = summary as {
     task_id?: string;
     archive_status?: string;
+    billing_usage_incomplete?: boolean;
+    usage_missing?: unknown;
     sessions?: {
       session_id: string;
       usage?: Record<string, unknown>;
@@ -51,7 +53,10 @@ function addAuditFacts(associations: Map<string, Association>, task: string, sum
       typeof total === "number" &&
       Number.isSafeInteger(total) &&
       total >= 0 &&
-      archive.archive_status !== "no_rollout"
+      archive.archive_status !== "no_rollout" &&
+      archive.billing_usage_incomplete !== true &&
+      (archive.usage_missing === undefined ||
+        (Array.isArray(archive.usage_missing) && !archive.usage_missing.includes("total_tokens")))
         ? total
         : null;
     association.usage.set(signature, association.usage.get(signature) === null ? null : value);
