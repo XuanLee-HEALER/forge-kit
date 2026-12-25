@@ -73,7 +73,11 @@ function taskApprovalVersions(db: Database, ids: string[]) {
 export function runbookApprovalFacts(ledger: { db: Database }, record: RunbookRecord) {
   const { db } = ledger;
   const releases = hasApprovalTable(db, "releases")
-    ? db.query("SELECT * FROM releases WHERE runbook_id=? ORDER BY release_id").all(record.runbook_id)
+    ? db
+        .query(
+          "SELECT release_id,title,status,runbook_id,sql_files_json,rollback_plan,created_at,completed_at FROM releases WHERE runbook_id=? ORDER BY release_id",
+        )
+        .all(record.runbook_id)
     : [];
   const releaseItems =
     releases.length && hasApprovalTable(db, "release_items")
