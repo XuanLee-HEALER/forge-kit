@@ -7,6 +7,10 @@ description: 收到 QA 缺陷、生产缺陷或报警时，先在对应环境只
 
 **输入**为报告、问题发生的环境和版本、实际与预期行为、适用的任务和规格。
 
+普通问题和裁决在 Rex 且 `forge rex status --json` 显示 `ask_available: true` 时优先使用同步 `forge ask --json`（参数见 `forge ask --help`），只采用 `answered` 的完整答案。非 Rex 或原生能力不可用时优先用 `request_user_input` 或 `request_user_input_async`，或单独简短提问并立即结束本轮。取消或超时须尊重操作者意图，禁止代选。
+
+Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 Rex 的 Forge: Approve Pending… 面板经操作者明确确认后提交该单行；均须核对既有 UserPromptSubmit 人工见证与账本结果。禁用 `forge ask`、`request_user_input` 或 `request_user_input_async` 收集这些短语。
+
 涉及鉴权、测试或验收辅助、环境边界时，先查实际代码控制点，再据证据判断风险。禁止未读代码直接拒绝；严格遵守操作者明确的安全与交付边界，禁止擅加白名单等未请求限制。
 
 多步常规 Git/PR 操作、lint 和格式修复循环、收尾清理以及实例声明的确定性运维或通知 SOP 打包派给 `executor`，首次派发显式使用 `fork_turns="none"`。广度只读检索和日志整理交给 `scanner`，单条轻量命令和主会话审批及绑定执行由主控负责。

@@ -5,7 +5,9 @@ description: 需要独立审查固定版本的变更或复核修复时，查看�
 
 # 独立评审
 
-请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。
+Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 Rex 的 Forge: Approve Pending… 面板经操作者明确确认后提交该单行；均须核对既有 UserPromptSubmit 人工见证与账本结果。禁用 `forge ask`、`request_user_input` 或 `request_user_input_async` 收集这些短语。
+
+普通问题和裁决在 Rex 且 `forge rex status --json` 显示 `ask_available: true` 时优先使用同步 `forge ask --json`（参数见 `forge ask --help`），只采用 `answered` 的完整答案。非 Rex 或原生能力不可用时优先用 `request_user_input` 或 `request_user_input_async`，或单独简短提问并立即结束本轮。取消或超时须尊重操作者意图，禁止代选。
 
 1. 派发前运行 `forge ledger reviews <task-id>` 和 `forge ledger review-plan <task-id> --repo <repo> --branch <branch> --json`。核对冻结规格、挂载、基线、固定候选 HEAD、完整路径、必需角色、已审范围和未决项。`pending_ranges` 列完整覆盖缺口；按 `dispatch_ranges` 的每段可登记 base/head、角色、tier 和 stats 派发，登记终点须为当前分支 HEAD 且树差异非空。`required_roles` 表示整体策略。未显式选择时，顶层范围与规模为首段派发范围，空清单时回退到基线至 HEAD；`dispatch_ranges: []` 表示无区间需派发，仍须独立检查 `blockers`。显式 `--base`/`--head` 只改变顶层范围与规模，保留其他缺口和未决项。子任务只审初始分叉点 P0 至 C_end 的自身差异，引入 P0 后父分支更新时停止派发并恢复合规分支，父任务独占集成及其评审验证。
 
