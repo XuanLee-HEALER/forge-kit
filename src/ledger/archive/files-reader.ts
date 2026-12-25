@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { ledgerDbPath } from "../base/types";
 import {
   auditChild,
@@ -109,4 +110,23 @@ export function listAuditTasks(root: string): string[] {
   } catch {
     throw new Error("Audit inventory is unsafe or unreadable");
   }
+}
+
+/** Read each visible session archive once, without staging lookups or opening a ledger. */
+export function readVisibleAuditSummaries(root: string): { task: string; summary: unknown }[] {
+  const dir = readAuditRoot(root);
+  if (!dir) return [];
+  const result: { task: string; summary: unknown }[] = [];
+  for (const task of readdirSync(dir)) {
+    if (!validAuditTask(task)) continue;
+    try {
+      // The task name comes directly from the single directory inventory above.
+      const batch = checkAuditDirectory(join(dir, task), "read");
+      const content = batch && readPrivateFile(auditChild(batch, "summary.json"));
+      if (content !== null) result.push({ task, summary: JSON.parse(content) });
+    } catch {
+      // Unreadable or malformed individual archives are missing associations.
+    }
+  }
+  return result;
 }
