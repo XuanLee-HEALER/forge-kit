@@ -170,7 +170,7 @@ sequenceDiagram
 
 ### 持久状态和即时判断
 
-实例共享 `.workbench/ledger/ledger.sqlite`。v0.11.6 的账本 Schema 版本为 7。
+实例共享 `.workbench/ledger/ledger.sqlite`。v0.13.9 的账本 Schema 版本为 8。
 任务表保留当前状态，挂载表保存 repo 与分支关系，事件按任务排序并链接前一条摘要。
 写入相关状态和事件时使用事务，便于并发会话在一致的记录上接续。
 

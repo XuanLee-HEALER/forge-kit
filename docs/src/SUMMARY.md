@@ -2,6 +2,11 @@
 
 [导读：定位、术语与阅读路线](README.md)
 
+# 安装与上手
+
+- [安装、升级与卸载](00-start/installation.md)
+- [三分钟上手](00-start/quick-start.md)
+
 # 一、全局架构与设计决策
 
 - [三层架构（L0 / L1 / L2）与职责边界](01-architecture/three-layers.md)

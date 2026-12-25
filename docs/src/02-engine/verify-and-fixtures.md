@@ -214,7 +214,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 解析器的裸命令仅在调用环境的绝对 PATH 项中查找，沙箱内的固定 PATH 供启动后的进程使用。
 通过别名才能识别的解释器脚本须在 `inputs` 中明确声明。外部解析程序缺失或来源不可信时，
 验证器不能复用或发布成功回执。阶段失败时仍保留实际失败结果。
-macOS 用 `sandbox-exec` 运行单进程解析器。Linux x64 和 arm64 用 bubblewrap、用户命名空间和 seccomp。
+当前发行平台 macOS 使用 `sandbox-exec` 运行单进程解析器。历史实现也包含面向 Linux x64 和 arm64 的 bubblewrap、用户命名空间和 seccomp 路径。
 沙箱不可用、解析超时、输出无效或解析器异常退出时，只保留阶段失败事实，指纹缺失。
 阶段超时、信号终止或输出边界不完整时，同样缺少可比较的指纹。
 
