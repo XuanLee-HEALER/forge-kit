@@ -18,3 +18,4 @@ dist-release/
 /local-docs/
 docs/book/
 /docs/.book-output.json
+/docs/.book-backup-*/
