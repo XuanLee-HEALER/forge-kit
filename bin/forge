@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "forge-kit only supports macOS (Darwin)." >&2
+  exit 1
+fi
 SCRIPT="${BASH_SOURCE[0]}"
 while [[ -L "$SCRIPT" ]]; do
   SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT")" && pwd -P)"
