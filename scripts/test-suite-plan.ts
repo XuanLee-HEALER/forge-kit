@@ -32,6 +32,18 @@ export function parseTestArguments(args: readonly string[]) {
   return { files: command.args, shard: command.opts<{ shard?: TestShard }>().shard };
 }
 
+/** Report invalid CLI arguments without echoing argument values or the parser stack. */
+export function parseTestArgumentsOrExit(args: readonly string[]) {
+  try {
+    return parseTestArguments(args);
+  } catch {
+    console.error(
+      "Invalid test arguments: expected at most one --shard k/n with 1 <= k <= n (positive safe integers)",
+    );
+    process.exit(1);
+  }
+}
+
 const delivery = "tests/ship/delivery.test.ts";
 // Measured with test:all. Give each long file one launch before additional delivery shards.
 const longest = [
@@ -79,14 +91,17 @@ function rank(job: TestJob) {
 
 /** Assign heavy jobs first to the least loaded shard with room. Account for work in the other phase. */
 function assignPhase(jobs: TestJob[], total: number, workers: number, priorSeconds: readonly number[] = []) {
-  const count = Math.min(total, jobs.length);
+  const count = Math.min(total, jobs.length + priorSeconds.length);
   const minimum = Math.floor(jobs.length / total);
   const extra = jobs.length % total;
   const buckets = Array.from({ length: count }, (_, i) => ({
-    remaining: minimum + Number(i < extra),
+    remaining: minimum,
     seconds: priorSeconds[i] ?? 0,
     jobs: new Set<TestJob>(),
   }));
+  // Reserve the remainder for the lightest shards from the preceding phase.
+  const lightest = buckets.toSorted((a, b) => a.seconds - b.seconds);
+  for (const bucket of lightest.slice(0, extra)) bucket.remaining++;
   const ordered = jobs.toSorted((a, b) => estimatedTestSeconds(b) - estimatedTestSeconds(a));
   for (const job of ordered) {
     const bucket = buckets.reduce((lightest, candidate) =>

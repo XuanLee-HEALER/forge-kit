@@ -1,7 +1,7 @@
-import { parseTestArguments } from "./test-suite-plan";
+import { parseTestArgumentsOrExit } from "./test-suite-plan";
 
 /** Prepare pinned historical fixtures, then pass their manifest to the full test runner. */
-parseTestArguments(process.argv.slice(2));
+parseTestArgumentsOrExit(process.argv.slice(2));
 const prep = Bun.spawn(["just", "fixtures-json", "--online"], {
   stdout: "pipe",
   stderr: "inherit",

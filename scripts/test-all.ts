@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, sym
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
-import { parseTestArguments, planTestJobs, type TestJob } from "./test-suite-plan";
+import { parseTestArgumentsOrExit, planTestJobs, type TestJob } from "./test-suite-plan";
 import { runTestPhases } from "./test-suite-scheduling";
 
 const root = resolve(import.meta.dir, "..");
@@ -15,7 +15,7 @@ const workers =
     : Math.min(8, availableParallelism());
 const delivery = "tests/ship/delivery.test.ts";
 const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
-const arguments_ = parseTestArguments(process.argv.slice(2));
+const arguments_ = parseTestArgumentsOrExit(process.argv.slice(2));
 const selected = arguments_.files.map((path) => relative(root, resolve(path)));
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(
   root,
