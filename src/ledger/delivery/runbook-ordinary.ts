@@ -336,6 +336,43 @@ export function finalizeOrdinaryActions(
   };
 }
 
+function verifyPendingOrdinaryActions(
+  record: RunbookRecord,
+  actions: RunbookActions,
+  snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>,
+) {
+  const checked = finalizeOrdinaryActions(actions, actions.after_merge_tags ?? [], snapshot);
+  if (canonicalJson(checked) !== record.actions_json)
+    throw new Error("Runbook PR or after-merge range changed; recreate runbook " + record.runbook_id);
+}
+
+/** Recheck the hosted PR and after-merge pins of the pending explicitly scoped ordinary approval. */
+export function checkPendingOrdinaryRunbook(
+  ledger: TaskReader,
+  record: RunbookRecord,
+  actions: RunbookActions,
+) {
+  const scoped = checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+  if (scoped) verifyPendingOrdinaryActions(record, actions, scoped);
+}
+
+/** Read the live local readiness of a native ordinary approval, including unscoped task-linked plans. */
+export function checkNativeOrdinaryScope(ledger: TaskReader, record: RunbookRecord, actions: RunbookActions) {
+  if (actions.ordinary_scope) return checkOrdinaryRunbookScope(ledger, record.task_ids, actions);
+  if (!record.task_ids.length || Object.hasOwn(actions, "exact")) return;
+  return checkOrdinaryRunbookReadiness(ledger, record.task_ids, actions, actions.after_merge_tags ?? []);
+}
+
+/** Native confirmation also rechecks the pinned PR revision and CI of unscoped task-linked plans. */
+export function checkNativeOrdinaryRunbook(
+  ledger: TaskReader,
+  record: RunbookRecord,
+  actions: RunbookActions,
+) {
+  const snapshot = checkNativeOrdinaryScope(ledger, record, actions);
+  if (snapshot) verifyPendingOrdinaryActions(record, actions, snapshot);
+}
+
 /** Revalidate hosted evidence only for an approved, explicitly scoped wave. */
 export function checkApprovedOrdinaryRunbookPrs(snapshot: ReturnType<typeof checkOrdinaryRunbookReadiness>) {
   const confirmPrs = checkOrdinaryRunbookPrs(snapshot, true);

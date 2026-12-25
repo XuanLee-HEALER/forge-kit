@@ -1,5 +1,5 @@
 import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
-import { checkDeliveryDefinition, type ExactPlan } from "../delivery-plan/ship-actions";
+import { checkDeliveryDefinition, pinCheckouts, type ExactPlan } from "../delivery-plan/ship-actions";
 import { checkStagePin } from "./stage-observation";
 import {
   checkedActions,
@@ -17,7 +17,9 @@ import {
   checkActiveOrdinaryRunbookScope,
   checkApprovedOrdinaryRunbookPrs,
   checkOrdinaryRunbookScope,
-  finalizeOrdinaryActions,
+  checkPendingOrdinaryRunbook,
+  checkNativeOrdinaryRunbook,
+  checkNativeOrdinaryScope,
 } from "./runbook-ordinary";
 import { withImmediateTx } from "../base/transactions";
 import {
@@ -80,14 +82,20 @@ export function checkRunbookSql(id: string, actions: RunbookActions) {
   }
 }
 
-/** Check the persisted native approval inputs against registered files and stage definitions. */
+/** Check the native approval inputs against live checkout pins, files and stage definitions. */
 export function checkNativeRunbookInputs(
-  root: string,
-  id: string,
+  ledger: LedgerReader,
+  record: Pick<RunbookRecord, "runbook_id" | "task_id">,
   actions: RunbookActions & { exact?: ExactPlan },
 ) {
-  checkRunbookSql(id, actions);
+  const root = ledger.workbenchRoot;
+  checkRunbookSql(record.runbook_id, actions);
   if (actions.exact) {
+    if (
+      !record.task_id ||
+      canonicalJson(pinCheckouts(ledger, record.task_id)) !== canonicalJson(actions.exact.pins)
+    )
+      throw new Error("Approved commit or remote changed");
     checkDeliveryDefinition(root, actions.exact);
     for (const action of actions.exact.actions) {
       if (action.kind === "stage") checkStagePin(root, action);
@@ -124,12 +132,8 @@ export function approveRunbookFromUserPrompt(
     if (sha256String(pending.actions_json) !== pending.actions_hash)
       throw new Error(`Runbook ${id} integrity check failed (actions_hash mismatch)`);
     const pendingActions = JSON.parse(pending.actions_json) as RunbookActions;
-    const scoped = checkOrdinaryRunbookScope(ledger, pending.task_ids, pendingActions);
-    if (scoped) {
-      const checked = finalizeOrdinaryActions(pendingActions, pendingActions.after_merge_tags ?? [], scoped);
-      if (canonicalJson(checked) !== pending.actions_json)
-        throw new Error("Runbook PR or after-merge range changed; recreate runbook " + id);
-    }
+    if (check && !releaseId) checkNativeOrdinaryRunbook(ledger, pending, pendingActions);
+    else checkPendingOrdinaryRunbook(ledger, pending, pendingActions);
 
     return withImmediateTx(ledger.db, () => {
       const rb = ledger.getRunbook(id);
@@ -153,8 +157,9 @@ export function approveRunbookFromUserPrompt(
       const actions = JSON.parse(rb.actions_json) as RunbookActions;
       const taskIds = releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : rb.task_ids;
       requireRunbookDelivery(ledger, taskIds, actions, sessionId);
-      checkOrdinaryRunbookScope(ledger, taskIds, actions);
-      if (check) checkNativeRunbookInputs(ledger.workbenchRoot, id, actions);
+      if (check && !releaseId) checkNativeOrdinaryScope(ledger, rb, actions);
+      else checkOrdinaryRunbookScope(ledger, taskIds, actions);
+      if (check) checkNativeRunbookInputs(ledger, rb, actions);
       else checkRunbookSql(id, actions);
 
       check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);

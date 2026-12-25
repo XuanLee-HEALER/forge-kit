@@ -11,9 +11,9 @@ import { ledgerDbPath, sha256String, type RunbookActions } from "../ledger/base/
 import { readBreakGlassFromDb } from "../ledger/break-glass";
 import { fastTrackStatus, envelope } from "../ledger/delivery/fast-track";
 import { checkNativeRunbookInputs, getRunbook } from "../ledger/delivery/runbook";
-import { validatedScope } from "../ledger/delivery/fast-track-scope";
+import { preparedScope, validatedScope } from "../ledger/delivery/fast-track-scope";
 import { requireRunbookDelivery } from "../ledger/delivery/runbook-create";
-import { checkOrdinaryRunbookScope } from "../ledger/delivery/runbook-ordinary";
+import { checkNativeOrdinaryRunbook } from "../ledger/delivery/runbook-ordinary";
 import { validateBaselineWaiverApproval } from "../ledger/review/baseline-waivers";
 import { validateRiskWaiverApproval } from "../ledger/review/risk-waivers";
 import { listWaivers, waiverIdPattern } from "../ledger/review-facts/baseline-waivers-read";
@@ -22,6 +22,13 @@ import { assumptionsGateEnabled, readSpecAssumptions } from "../ledger/spec/spec
 import { latestSpecConfirmation } from "../ledger/spec/spec-confirmation";
 import { readInitialSsot } from "../ledger/spec/spec-documents";
 import { Ledger } from "../ledger/store";
+import {
+  checkReleaseSnapshot,
+  checkedActions,
+  detail,
+  observe,
+} from "../ledger/release-checks/release-inspection";
+import { withinProcessDeadline } from "../git/git";
 import { sha256Hex } from "../shared/hash";
 import { redactArguments, redactAuditText, redactAuditOutputLabels, sensitiveKey } from "../shared/redact";
 
@@ -150,7 +157,7 @@ function specs(ledger: Ledger, result: PendingResult) {
   }
 }
 
-function runbooks(ledger: Ledger, result: PendingResult, session?: string) {
+function runbooks(ledger: Ledger, result: PendingResult, deadline: number, session?: string) {
   if (!hasApprovalTable(ledger.db, "runbooks")) return;
   const ids = ledger.db
     .query<{ runbook_id: string }, []>(
@@ -190,9 +197,27 @@ function runbooks(ledger: Ledger, result: PendingResult, session?: string) {
       try {
         if (facts.releases.some((release) => (release as { status: string }).status !== "VERIFIED"))
           throw new Error("Release is not VERIFIED");
-        checkNativeRunbookInputs(ledger.workbenchRoot, id, actions);
+        checkNativeRunbookInputs(ledger, record, actions);
         requireRunbookDelivery(ledger, taskIds, actions, session);
-        checkOrdinaryRunbookScope(ledger, taskIds, actions);
+        for (const { release_id } of facts.releases as { release_id: string }[]) {
+          const snapshot = detail(ledger, release_id);
+          const checked = checkReleaseSnapshot(
+            ledger,
+            release_id,
+            observe(ledger, snapshot, deadline),
+            deadline,
+          );
+          if (
+            checked.errors.length ||
+            checked.retry.length ||
+            checked.updates.some(
+              ({ item, status, live }) => item.status !== status || item.verified_head_sha !== live,
+            )
+          )
+            throw new Error("Release evidence changed");
+          checkedActions(snapshot, record);
+        }
+        if (!facts.releases.length) checkNativeOrdinaryRunbook(ledger, record, actions);
         add(result, "approve", "runbook", id, taskIds, record.status, facts, display);
       } catch {
         // A stale plan may still be revoked under the ordinary revocation rules.
@@ -213,6 +238,7 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
     const facts = fastTrackApprovalFacts(ledger, record);
     const linked = facts.runbook as {
       runbook_id: string;
+      task_id: string | null;
       actions_json: string;
       status: string;
       expires_at: string | null;
@@ -220,16 +246,17 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
     } | null;
     let definition: ReturnType<typeof validatedScope>["definition"] | null = null;
     let qualified = false;
+    let endpoint: string | null = null;
     try {
+      endpoint = preparedScope(ledger, record).anchor.endpoint;
       definition = validatedScope(ledger, record, session).definition;
-      if (linked)
-        checkNativeRunbookInputs(ledger.workbenchRoot, linked.runbook_id, JSON.parse(linked.actions_json));
+      if (linked) checkNativeRunbookInputs(ledger, linked, JSON.parse(linked.actions_json));
       qualified = true;
     } catch {
       // Scope drift prevents approval, but does not prohibit revocation.
     }
     const display = {
-      target: record.target_endpoint,
+      target: endpoint,
       summary: {
         preparation:
           facts.preparation && jsonFacts((facts.preparation as { payload_json: string }).payload_json),
@@ -238,6 +265,7 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
         commands: definition && "commands" in definition ? definition.commands : null,
       },
       scope: {
+        policy_tier: record.target_endpoint,
         repos: jsonFacts(record.allowed_repos_json),
         paths: jsonFacts(record.allowed_path_globs_json),
         approved_session_id: record.approved_session_id,
@@ -325,35 +353,38 @@ export function readPending(root: string, session?: string): PendingResult {
   if (!existsSync(ledgerDbPath(root))) return result;
   const ledger = new Ledger(root, { readonly: true, busyTimeoutMs: 500 });
   try {
-    return ledger.db.transaction(() => {
-      const emergency = readBreakGlassFromDb(ledger.db);
-      if (emergency?.status === "ACTIVE") return result;
-      specs(ledger, result);
-      runbooks(ledger, result, session);
-      fastTracks(ledger, result, session);
-      waivers(ledger, result);
-      if (emergency?.status === "PREPARED" && /^bg-\d{4}-[a-f0-9]{4}$/.test(emergency.break_glass_id)) {
-        const display = {
-          target: "Current workbench",
-          summary: emergency.reason,
-          scope: "Emergency mode",
-          impact: "Activate the emergency authorization and global development lock.",
-          timing: { prepared_at: emergency.prepared_at, ttl_minutes: emergency.ttl_minutes },
-        };
-        for (const action of ["approve", "revoke"] as const)
-          add(
-            result,
-            action,
-            "break_glass",
-            emergency.break_glass_id,
-            [],
-            emergency.status,
-            emergency,
-            display,
-          );
-      }
-      return result;
-    })();
+    const deadline = Date.now() + 5000;
+    return withinProcessDeadline(deadline, () =>
+      ledger.db.transaction(() => {
+        const emergency = readBreakGlassFromDb(ledger.db);
+        if (emergency?.status === "ACTIVE") return result;
+        specs(ledger, result);
+        runbooks(ledger, result, deadline, session);
+        fastTracks(ledger, result, session);
+        waivers(ledger, result);
+        if (emergency?.status === "PREPARED" && /^bg-\d{4}-[a-f0-9]{4}$/.test(emergency.break_glass_id)) {
+          const display = {
+            target: "Current workbench",
+            summary: emergency.reason,
+            scope: "Emergency mode",
+            impact: "Activate the emergency authorization and global development lock.",
+            timing: { prepared_at: emergency.prepared_at, ttl_minutes: emergency.ttl_minutes },
+          };
+          for (const action of ["approve", "revoke"] as const)
+            add(
+              result,
+              action,
+              "break_glass",
+              emergency.break_glass_id,
+              [],
+              emergency.status,
+              emergency,
+              display,
+            );
+        }
+        return result;
+      })(),
+    );
   } finally {
     ledger.closeDb();
   }

@@ -1,3 +1,4 @@
+import { withinProcessDeadline } from "../../git/git";
 import { checkNativeRunbookInputs } from "./runbook";
 import { fastTrackApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import type { ExactPlan } from "../delivery-plan/ship-actions";
@@ -114,7 +115,9 @@ export function humanFastTrack(
     )
       throw new Error("Runbook is unavailable or belongs to another approval");
     if (check && rb)
-      checkNativeRunbookInputs(ledger.workbenchRoot, rb.runbook_id, JSON.parse(rb.actions_json));
+      withinProcessDeadline(Date.now() + 4500, () =>
+        checkNativeRunbookInputs(ledger, rb, JSON.parse(rb.actions_json)),
+      );
     check?.("fast_track", fastTrackApprovalFacts(ledger, e), ledger.db);
     const now = Date.now(),
       approved = new Date(now).toISOString(),
