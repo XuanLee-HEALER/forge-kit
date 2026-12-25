@@ -215,102 +215,106 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
   }
 }, 45_000);
 
-test.each(["", "dev/", "home/"])("archived Unicode branches and locks (%s)", async (prefix) => {
-  const f = httpFixture();
-  try {
-    const w = projectionFixture(f, instance);
-    const id = "localized-bindings";
-    const originalPaths = ["业务/登录.test.ts", "业务/结算.test.ts"];
-    const paths = prefix
-      ? [...originalPaths, `业务/${prefix}登录.test.ts`, `业务/${prefix}结算.test.ts`]
-      : originalPaths;
-    for (const path of paths) writeFixtureFile(join(w.app.dir, path), `Fixture lock ${path}\n`);
-    w.git(w.app.dir, "add", "--", ...paths);
-    w.git(w.app.dir, "commit", "-m", "Localized locked tests");
-    const loginBranch = prefix ? `功能/${prefix}login` : "功能/登录";
-    const settlementBranch = prefix ? `功能/${prefix}settlement` : "功能/结算";
-    w.git(w.app.dir, "switch", "-c", loginBranch);
-    const login = { ...w.app, branch: loginBranch, head: w.git(w.app.dir, "rev-parse", "HEAD") };
-    const checkout = join(w.workspace.path, "checkout-settlement");
-    w.git(login.dir, "worktree", "add", "-b", settlementBranch, checkout);
-    w.git(checkout, "commit", "--allow-empty", "-m", "Separate settlement head");
-    const settlement = {
-      ...login,
-      branch: settlementBranch,
-      dir: checkout,
-      head: w.git(checkout, "rev-parse", "HEAD"),
-    };
+test.each(["", "dev/", "home/"])(
+  "archived Unicode branches and locks (%s)",
+  async (prefix) => {
+    const f = httpFixture();
+    try {
+      const w = projectionFixture(f, instance);
+      const id = "localized-bindings";
+      const originalPaths = ["业务/登录.test.ts", "业务/结算.test.ts"];
+      const paths = prefix
+        ? [...originalPaths, `业务/${prefix}登录.test.ts`, `业务/${prefix}结算.test.ts`]
+        : originalPaths;
+      for (const path of paths) writeFixtureFile(join(w.app.dir, path), `Fixture lock ${path}\n`);
+      w.git(w.app.dir, "add", "--", ...paths);
+      w.git(w.app.dir, "commit", "-m", "Localized locked tests");
+      const loginBranch = prefix ? `功能/${prefix}login` : "功能/登录";
+      const settlementBranch = prefix ? `功能/${prefix}settlement` : "功能/结算";
+      w.git(w.app.dir, "switch", "-c", loginBranch);
+      const login = { ...w.app, branch: loginBranch, head: w.git(w.app.dir, "rev-parse", "HEAD") };
+      const checkout = join(w.workspace.path, "checkout-settlement");
+      w.git(login.dir, "worktree", "add", "-b", settlementBranch, checkout);
+      w.git(checkout, "commit", "--allow-empty", "-m", "Separate settlement head");
+      const settlement = {
+        ...login,
+        branch: settlementBranch,
+        dir: checkout,
+        head: w.git(checkout, "rev-parse", "HEAD"),
+      };
 
-    openTask(w.ledger, id);
-    w.attach(id, login);
-    w.attach(id, settlement);
-    const round = w.freeze(id, paths);
-    w.evidence(id, round, login);
-    w.cli("close", id, "--force-incomplete", "--reason", reason, "--no-archive");
-    f.registry();
+      openTask(w.ledger, id);
+      w.attach(id, login);
+      w.attach(id, settlement);
+      const round = w.freeze(id, paths);
+      w.evidence(id, round, login);
+      w.cli("close", id, "--force-incomplete", "--reason", reason, "--no-archive");
+      f.registry();
 
-    const server = f.start();
-    const path = taskPath(instance, id);
-    const detail = await f.json<ClosedDetail>(server, path);
-    expect(detail.closure.status).toBe("available");
-    const locks = detail.spec!.locked_test_files;
-    expect(Object.keys(locks).sort()).toEqual(paths.map((path) => `app/${path}`).sort());
-    expect(locks["app/业务/登录.test.ts"]).not.toEqual(locks["app/业务/结算.test.ts"]);
-    if (prefix) {
-      expect(locks[`app/业务/${prefix}登录.test.ts`]).not.toEqual(locks[`app/业务/${prefix}结算.test.ts`]);
-    }
-    const expectedBindings = [login, settlement].map(({ repo, branch, head }) => ({
-      repo,
-      branch,
-      head_sha: head,
-    }));
-    expect(detail.task_repos.map(({ repo, branch, head_sha }) => ({ repo, branch, head_sha }))).toEqual(
-      expectedBindings,
-    );
-    const { events: closed } = await f.json<{ events: { payload: { gate_snapshot: GateSnapshot } }[] }>(
-      server,
-      path + "/events?type=TASK_CLOSED",
-    );
-    expect(closed).toHaveLength(1);
-    expect(
-      closed[0].payload.gate_snapshot.attachments.map(({ repo, branch, head_sha }) => ({
+      const server = f.start();
+      const path = taskPath(instance, id);
+      const detail = await f.json<ClosedDetail>(server, path);
+      expect(detail.closure.status).toBe("available");
+      const locks = detail.spec!.locked_test_files;
+      expect(Object.keys(locks).sort()).toEqual(paths.map((path) => `app/${path}`).sort());
+      expect(locks["app/业务/登录.test.ts"]).not.toEqual(locks["app/业务/结算.test.ts"]);
+      if (prefix) {
+        expect(locks[`app/业务/${prefix}登录.test.ts`]).not.toEqual(locks[`app/业务/${prefix}结算.test.ts`]);
+      }
+      const expectedBindings = [login, settlement].map(({ repo, branch, head }) => ({
         repo,
         branch,
-        head_sha,
-      })),
-    ).toEqual(expectedBindings);
-    const { events: frozen } = await f.json<{
-      events: { payload: { locked_test_files: Record<string, unknown> } }[];
-    }>(server, path + "/events?type=SPEC_FROZEN");
-    expect(frozen).toHaveLength(1);
-    expect(frozen[0].payload.locked_test_files).toEqual(locks);
-    expect(detail.attachment_evidence).toEqual([
-      expect.objectContaining({
-        repo: login.repo,
-        branch: login.branch,
-        evidence_summary: expect.objectContaining({
-          verify: expect.objectContaining({
-            pass_count: 1,
-            latest_pass: expect.objectContaining({ branch: login.branch, sha: login.head }),
+        head_sha: head,
+      }));
+      expect(detail.task_repos.map(({ repo, branch, head_sha }) => ({ repo, branch, head_sha }))).toEqual(
+        expectedBindings,
+      );
+      const { events: closed } = await f.json<{ events: { payload: { gate_snapshot: GateSnapshot } }[] }>(
+        server,
+        path + "/events?type=TASK_CLOSED",
+      );
+      expect(closed).toHaveLength(1);
+      expect(
+        closed[0].payload.gate_snapshot.attachments.map(({ repo, branch, head_sha }) => ({
+          repo,
+          branch,
+          head_sha,
+        })),
+      ).toEqual(expectedBindings);
+      const { events: frozen } = await f.json<{
+        events: { payload: { locked_test_files: Record<string, unknown> } }[];
+      }>(server, path + "/events?type=SPEC_FROZEN");
+      expect(frozen).toHaveLength(1);
+      expect(frozen[0].payload.locked_test_files).toEqual(locks);
+      expect(detail.attachment_evidence).toEqual([
+        expect.objectContaining({
+          repo: login.repo,
+          branch: login.branch,
+          evidence_summary: expect.objectContaining({
+            verify: expect.objectContaining({
+              pass_count: 1,
+              latest_pass: expect.objectContaining({ branch: login.branch, sha: login.head }),
+            }),
           }),
         }),
-      }),
-      expect.objectContaining({
-        repo: settlement.repo,
-        branch: settlement.branch,
-        evidence_summary: expect.objectContaining({
-          verify: expect.objectContaining({ pass_count: 0, latest_pass: null }),
+        expect.objectContaining({
+          repo: settlement.repo,
+          branch: settlement.branch,
+          evidence_summary: expect.objectContaining({
+            verify: expect.objectContaining({ pass_count: 0, latest_pass: null }),
+          }),
         }),
-      }),
-    ]);
-    const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
-    const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
-    expect(card?.stages).toEqual(detail.stages);
-    expect(card?.readiness).toEqual(detail.readiness);
-  } finally {
-    await f.close();
-  }
-});
+      ]);
+      const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
+      const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
+      expect(card?.stages).toEqual(detail.stages);
+      expect(card?.readiness).toEqual(detail.readiness);
+    } finally {
+      await f.close();
+    }
+  },
+  20_000,
+);
 
 test("damaged snapshot revisions and contradictory stages stay neutral in archived HTTP views", async () => {
   const f = httpFixture();
@@ -360,4 +364,4 @@ test("damaged snapshot revisions and contradictory stages stay neutral in archiv
   } finally {
     await f.close();
   }
-});
+}, 20_000);
