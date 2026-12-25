@@ -117,6 +117,24 @@ function directoryPath(input) {
   }
   return physical(path);
 }
+// The default installation and Rex session registry share a dedicated private prefix.
+function restrictPrivatePrefix(directory) {
+  const visible = status(directory);
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try {
+    const opened = fs.fstatSync(fd);
+    requireThat(visible?.dev === opened.dev && visible.ino === opened.ino &&
+      opened.isDirectory() && opened.uid === process.getuid() &&
+      (opened.mode & 0o7722) === 0o700,
+      "Unsafe Forge Kit data directory; inspect its ownership and permissions");
+    if ((opened.mode & 0o7777) !== 0o700) fs.fchmodSync(fd, 0o700);
+    const current = status(directory);
+    requireThat(current?.dev === opened.dev && current.ino === opened.ino &&
+      (current.mode & 0o7777) === 0o700, "Forge Kit data directory changed");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 function lock(directory) {
   const path = join(directory, ".forge-install-lock");
   fs.mkdirSync(path, { mode: 0o700 });
@@ -292,6 +310,8 @@ async function main() {
     (bunVersion[1] > 4 || (bunVersion[1] === 4 && bunVersion[2] >= 4))),
     "Bun >= 1.4.4 is required. See https://bun.sh/docs/installation.");
   const prefix = directoryPath(prefixArg);
+  const dataPrefix = join(process.env.XDG_DATA_HOME || join(process.env.HOME, ".local", "share"), "forge-kit");
+  const privatePrefix = resolve(prefixArg) === resolve(dataPrefix);
   const binDir = directoryPath(binArg);
   const releases = directoryPath(join(prefix, "releases"));
   const current = join(prefix, "current");
@@ -310,7 +330,8 @@ async function main() {
   requireThat(oldEntry === undefined || (oldEntry === expectedEntry && oldCurrent !== undefined), `Unmanaged forge entry: ${entry}`);
 
   if (!uninstall) {
-    fs.mkdirSync(prefix, { recursive: true });
+    fs.mkdirSync(prefix, { recursive: true, ...(privatePrefix && { mode: 0o700 }) });
+    if (privatePrefix) restrictPrivatePrefix(prefix);
     fs.mkdirSync(binDir, { recursive: true });
   }
   for (const directory of new Set([prefix, binDir])) if (status(directory)) lock(directory);
