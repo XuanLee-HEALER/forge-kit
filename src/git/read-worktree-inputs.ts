@@ -5,15 +5,45 @@ import { isPathWithin } from "../shared/fs-safe";
 import { observePath } from "../shared/read-observer";
 import type { GitRunResult } from "./git";
 import { type BoundRead, catalogLimit, changePath, resolveRelativeGitPath, unavailable } from "./read-inputs";
+import { systemInputPaths } from "./read-system-inputs";
+
+/** Parse only verified bytes from an enabled user or system configuration, without includes. */
+function checkConversionConfig(scope: BoundRead, dir: string, path: string) {
+  const diagnostic = "Global Git conversion configuration cannot be matched safely.";
+  const stat = scope.track(path);
+  if (!stat) return;
+  if (!stat.isFile() || !(stat.mode & 0o444n) || stat.size > BigInt(catalogLimit))
+    return unavailable(diagnostic);
+  const bytes = scope.read(path);
+  if (!bytes || bytes.byteLength > catalogLimit) return unavailable(diagnostic);
+  const read = scope.inspect(
+    dir,
+    [
+      "config",
+      "--file",
+      "-",
+      "--no-includes",
+      "--name-only",
+      "--get-regexp",
+      "^(include(if)?\\.|core\\.(attributesfile|autocrlf|eol|safecrlf|checkroundtripencoding)$|filter\\.)",
+    ],
+    { maxBuffer: catalogLimit, stdin: bytes },
+  );
+  if (read.code !== 1 || read.stdout || read.stderr || read.termination || read.outputLimitExceeded)
+    return unavailable(diagnostic);
+  scope.track(path);
+}
 
 /** Normalize with Git only when hash semantics can be proved without invoking a clean filter. */
 export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]): GitRunResult {
   const { common, privateDir } = scope.repo(dir);
+  const systemConfigEnabled =
+    process.env.GIT_CONFIG_NOSYSTEM !== "1" && process.env.GIT_CONFIG_SYSTEM !== "/dev/null";
+  const globalConfigEnabled = process.env.GIT_CONFIG_GLOBAL !== "/dev/null";
   if (
     Object.keys(process.env).some((key) => /^GIT_(?:CONFIG(?:_COUNT|_PARAMETERS)?|ATTR_SOURCE)$/.test(key)) ||
-    ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].some(
-      (key) => process.env[key] && process.env[key] !== "/dev/null",
-    )
+    (globalConfigEnabled && process.env.GIT_CONFIG_GLOBAL) ||
+    (systemConfigEnabled && process.env.GIT_CONFIG_SYSTEM)
   )
     return unavailable("Inherited Git conversion settings cannot be matched safely.");
   scope.track(join(common, "info", "attributes"));
@@ -28,35 +58,24 @@ export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]):
         return split < 0 ? [entry, "true"] : [entry.slice(0, split), entry.slice(split + 1)];
       }),
   );
-  const userConfig = [
-    join(homedir(), ".gitconfig"),
-    join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "config"),
-    "/etc/gitconfig",
-    "/usr/local/etc/gitconfig",
-    "/opt/homebrew/etc/gitconfig",
-  ];
-  for (const path of userConfig) {
-    if (!scope.track(path)) continue;
-    observePath(path, "content");
-    const read = scope.inspect(dir, [
-      "config",
-      "--file",
-      path,
-      "--no-includes",
-      "--name-only",
-      "--get-regexp",
-      "^(include(if)?\\.|core\\.(attributesfile|autocrlf|eol|safecrlf|checkroundtripencoding)$|filter\\.)",
-    ]);
-    if (read.code !== 1 || read.stderr)
-      return unavailable("Global Git conversion configuration cannot be matched safely.");
+  const userConfig = globalConfigEnabled
+    ? [
+        join(homedir(), ".gitconfig"),
+        join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "config"),
+      ]
+    : [];
+  for (const path of userConfig) checkConversionConfig(scope, dir, path);
+  if (systemConfigEnabled) {
+    for (const path of systemInputPaths("gitconfig")) {
+      const { physical } = scope.trackSystem(path);
+      checkConversionConfig(scope, dir, physical);
+      scope.trackSystem(path);
+    }
   }
-  const systemAttrs = [
-    "/etc/gitattributes",
-    "/usr/local/etc/gitattributes",
-    "/opt/homebrew/etc/gitattributes",
-  ];
-  for (const path of systemAttrs) {
-    if (scope.track(path)) return unavailable("System Git attributes cannot be matched safely.");
+  if (process.env.GIT_ATTR_NOSYSTEM !== "1") {
+    for (const path of systemInputPaths("gitattributes")) {
+      if (scope.trackSystem(path).stat) return unavailable("System Git attributes cannot be matched safely.");
+    }
   }
   const attr = configEntries.get("core.attributesfile");
   if (attr && attr !== "/dev/null") return unavailable("Custom Git attributes cannot be matched safely.");

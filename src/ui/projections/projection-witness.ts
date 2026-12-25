@@ -70,13 +70,15 @@ function fingerprint(path: string, kind: FileInput[1]): string {
     if (!missingPath(error)) throw error;
     return JSON.stringify([lexical && revision(lexical), absentParent(path)]);
   }
+  // A bound Git read never authorizes following a replacement symbolic link for its witness.
+  if (kind === "bound-content" && path !== real) throw new Error("Bound input changed during inspection");
   const stat = path === real ? lexical : lstatSync(real, { bigint: true });
   const version = kind === "entry" && stat.isDirectory() ? identity(stat) : revision(stat);
   let digest: string | undefined;
   if (kind === "git-tree") {
     if (path !== real || !stat.isDirectory()) throw new Error("Unsafe Git directory");
     digest = gitTree(path);
-  } else if (kind === "content" && !stat.isDirectory()) {
+  } else if (kind === "bound-content" || (kind === "content" && !stat.isDirectory())) {
     if (!stat.isFile() || stat.size > BigInt(maximumContent) || !(stat.mode & 0o444n))
       throw new Error("Input cannot be fingerprinted");
     digest = withBoundRegularFile(real, stat, (fd) => sha256Hex(readFileSync(fd)));

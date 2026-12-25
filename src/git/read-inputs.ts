@@ -34,5 +34,6 @@ export interface BoundRead {
   repo(dir: string): { common: string; privateDir: string };
   track(path: string): BigIntStats | null;
   read(path: string): Buffer | null;
-  inspect(dir: string, args: string[], options?: { maxBuffer?: number }): GitRunResult;
+  trackSystem(path: string): { physical: string; stat: BigIntStats | null };
+  inspect(dir: string, args: string[], options?: { maxBuffer?: number; stdin?: Uint8Array }): GitRunResult;
 }
