@@ -1,0 +1,167 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { rexFixture } from "./fixture";
+
+const userInit = '-- User bindings\nlocal user_binding = "cmd-shift-u"\n';
+
+function reloadCalls(calls: string[][]) {
+  return calls.filter((args) => args.join(" ") === "config reload");
+}
+
+test("T03-1 installation, repeated installation, uninstall and explicit reload", () => {
+  const f = rexFixture();
+  try {
+    const init = join(f.config, "init.lua");
+    const managed = join(f.config, "forge_kit.lua");
+    const install = ["rex", "install", "--config-dir", f.config];
+    const uninstall = ["rex", "uninstall", "--config-dir", f.config];
+    writeFileSync(init, userInit);
+    f.ok(...install);
+    const original = readFileSync(init, "utf8");
+    expect(original).toContain(userInit);
+    expect(original.match(/pcall\(require,\s*"forge_kit"\)/g)).toHaveLength(1);
+    expect(existsSync(managed)).toBe(true);
+    const asset = readFileSync(managed);
+    expect(reloadCalls(f.calls())).toHaveLength(1);
+    f.clearCalls();
+    f.ok(...install, "--no-reload");
+    expect(readFileSync(init, "utf8")).toBe(original);
+    expect(readFileSync(managed)).toEqual(asset);
+    expect(reloadCalls(f.calls())).toHaveLength(0);
+    f.ok(...uninstall);
+    expect(readFileSync(init, "utf8")).toBe(userInit);
+    expect(existsSync(managed)).toBe(false);
+    expect(reloadCalls(f.calls())).toHaveLength(1);
+    f.clearCalls();
+    f.ok(...uninstall, "--no-reload");
+    expect(readFileSync(init, "utf8")).toBe(userInit);
+    expect(reloadCalls(f.calls())).toHaveLength(0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("T03-1 default installation touches only private HOME configuration", () => {
+  const f = rexFixture();
+  try {
+    const side = join(f.env.XDG_CONFIG_HOME, "rex");
+    mkdirSync(side);
+    writeFileSync(join(side, "init.lua"), "-- bypass configuration\n");
+    writeFileSync(join(f.config, "init.lua"), userInit);
+    f.ok("rex", "install", "--no-reload");
+    expect(existsSync(join(f.config, "forge_kit.lua"))).toBe(true);
+    expect(readFileSync(join(side, "init.lua"), "utf8")).toBe("-- bypass configuration\n");
+    expect(existsSync(join(side, "forge_kit.lua"))).toBe(false);
+    f.ok("rex", "uninstall", "--no-reload");
+    expect(readFileSync(join(f.config, "init.lua"), "utf8")).toBe(userInit);
+    expect(existsSync(join(f.config, "forge_kit.lua"))).toBe(false);
+    expect(readFileSync(join(side, "init.lua"), "utf8")).toBe("-- bypass configuration\n");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("T03-2 conflicting asset and init ownership preserve original bytes", () => {
+  const f = rexFixture();
+  try {
+    const init = join(f.config, "init.lua");
+    const asset = join(f.config, "forge_kit.lua");
+    writeFileSync(init, userInit);
+    writeFileSync(asset, "-- unrelated user's module\n");
+    const result = f.call("rex", "install", "--config-dir", f.config, "--no-reload");
+    expect(result.code).not.toBe(0);
+    expect(result.err + result.out).toMatch(/conflict|ownership|unmanaged|non.managed|refus/i);
+    f.call("rex", "uninstall", "--config-dir", f.config, "--no-reload");
+    expect(readFileSync(init, "utf8")).toBe(userInit);
+    expect(readFileSync(asset, "utf8")).toBe("-- unrelated user's module\n");
+    rmSync(asset);
+    const conflict = userInit + 'local ok = pcall(require, "forge_kit")\n';
+    writeFileSync(init, conflict);
+    const rejected = f.call("rex", "install", "--config-dir", f.config, "--no-reload");
+    expect(rejected.code).not.toBe(0);
+    expect(rejected.err + rejected.out).toMatch(/conflict|ownership|unmanaged|non.managed|refus/i);
+    f.call("rex", "uninstall", "--config-dir", f.config, "--no-reload");
+    expect(readFileSync(init, "utf8")).toBe(conflict);
+    expect(existsSync(asset)).toBe(false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+function revision(f: ReturnType<typeof rexFixture>, rev: number, reloadFailure = false) {
+  f.setMock(`if (args[0] === '--version') console.log('Rex 1.0.1 rev ${rev}');
+    else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:${rev}}));
+    else if (args[0] === 'do') console.log(JSON.stringify({status:'available'}));
+    else if (args.join(' ') === 'config reload') process.exit(${reloadFailure ? 1 : 0});
+    else process.exit(1);`);
+}
+
+test("T03-2 reload failure is distinguished from successful file installation", () => {
+  const f = rexFixture();
+  try {
+    revision(f, 31, true);
+    const installed = f.call("rex", "install", "--config-dir", f.config);
+    expect(JSON.parse(installed.out)).toMatchObject({
+      changed: true,
+      reload: "failed",
+      managed: { complete: true },
+    });
+    expect(installed.out + installed.err).toMatch(/failed|retry/i);
+    f.env.REX_BLOCK = "fixture-pane";
+    expect(JSON.parse(f.ok("rex", "status", "--json")).managed.complete).toBe(true);
+    revision(f, 31);
+    const reloaded = f.run([f.mock, "config", "reload"]);
+    expect(reloaded.code).toBe(0);
+    expect(JSON.parse(f.ok("rex", "status", "--json")).ask_available).toBe(true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("T03-3 status and doctor distinguish environment, missing setup and API revisions", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    const status = () => JSON.parse(f.ok("rex", "status", "--json"));
+    const doctor = () => JSON.parse(f.ok("doctor", "--json"));
+    revision(f, 31);
+    expect(status()).toMatchObject({ in_rex: false, cli: { available: true }, ask_available: false });
+    expect(doctor()).toMatchObject({ ok: true, rex: { in_rex: false, ask_available: false } });
+    f.env.REX_BLOCK = "fixture-pane";
+    expect(status()).toMatchObject({
+      in_rex: true,
+      api: { revision: 31, custom_ui: true },
+      managed: { complete: false },
+      ask_available: false,
+    });
+    expect(doctor().rex.managed.complete).toBe(false);
+    expect(existsSync(join(f.config, "forge_kit.lua"))).toBe(false);
+    f.install();
+    const init = readFileSync(join(f.config, "init.lua"));
+    const asset = readFileSync(join(f.config, "forge_kit.lua"));
+    for (const rev of [16, 17, 31]) {
+      revision(f, rev);
+      f.clearCalls();
+      expect(status()).toMatchObject({
+        in_rex: true,
+        api: { revision: rev, custom_ui: rev >= 17 },
+        managed: { complete: true },
+        ask_available: rev >= 17,
+      });
+      expect(doctor()).toMatchObject({
+        ok: true,
+        rex: { api: { revision: rev, custom_ui: rev >= 17 }, ask_available: rev >= 17 },
+      });
+      expect(f.ok("rex", "status")).toContain(String(rev));
+      expect(reloadCalls(f.calls())).toEqual([]);
+    }
+    rmSync(f.mock);
+    expect(status()).toMatchObject({ cli: { available: false }, ask_available: false });
+    expect(doctor()).toMatchObject({ ok: true, rex: { cli: { available: false }, ask_available: false } });
+    expect(readFileSync(join(f.config, "init.lua"))).toEqual(init);
+    expect(readFileSync(join(f.config, "forge_kit.lua"))).toEqual(asset);
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
