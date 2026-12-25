@@ -221,7 +221,7 @@ test(
       expect(w.merges().map((args) => args[2])).toEqual(["81", "82"]);
       expect(success(w.task.close()).task.status).toBe("CLOSED");
     }),
-  timeout,
+  150_000,
 );
 
 test(
