@@ -428,9 +428,25 @@ test("S01/S02 smoke the real package with isolated runtime and clean up on succe
     const originalSums = readFileSync(sums);
     const portLog = join(smoke.root, "service-port");
     writeFileSync(portLog, "");
+    const signalLog = join(smoke.root, "group-signals");
+    const preload = join(smoke.root, "group-eperm.ts");
+    writeFileSync(
+      preload,
+      `
+      import { appendFileSync } from "node:fs";
+      const kill = process.kill.bind(process);
+      process.kill = (pid, signal) => {
+        if (pid < 0) {
+          appendFileSync(${JSON.stringify(signalLog)}, String(pid) + "\\n");
+          throw Object.assign(new Error("Fixture process group permission denied"), { code: "EPERM" });
+        }
+        return kill(pid, signal);
+      };
+    `,
+    );
     const non200 = `if [[ "$1" == ui && "$2" == serve ]]; then
       port="\${!#}"
-      printf '%s\n' "$port" > '${portLog}'
+      printf '%s\n%s\n' "$port" "$$" > '${portLog}'
       exec bun -e 'const port = Number(process.argv[1]); Bun.serve({port, hostname:"127.0.0.1",fetch(req) { return new URL(req.url).pathname === "/api/health" ? Response.json({pid:process.pid}) : new Response("unavailable",{status:503}); }}); console.log("Forge UI listening on http://127.0.0.1:"+port+" ");' "$port"
     fi`;
     // Retain the actual installed command for all steps except the deliberately failed one.
@@ -454,6 +470,11 @@ test("S01/S02 smoke the real package with isolated runtime and clean up on succe
           non200.replace("Response.json({pid:process.pid})", 'new Response("unavailable",{status:503})'),
           /\/api\/health returned HTTP 503/i,
         ],
+        [
+          "health-non200-group-eperm",
+          non200.replace("Response.json({pid:process.pid})", 'new Response("unavailable",{status:503})'),
+          /\/api\/health returned HTTP 503/i,
+        ],
         ["docs-non200", non200, /\/docs\/ returned HTTP 503/i],
       ] as const) {
         const variant = archiveVariant(smoke, fixture, name, (root) => {
@@ -467,12 +488,19 @@ test("S01/S02 smoke the real package with isolated runtime and clean up on succe
         writeFileSync(fixture.archive, readFileSync(variant));
         writeFileSync(checksum, readFileSync(variant + ".sha256"));
         writeFileSync(sums, readFileSync(variant + ".sha256"));
+        writeFileSync(signalLog, "");
         const snapshot = readdirSync(smoke.root).sort();
-        const failed = just(smoke, "smoke-portable", fixture.source);
+        const failed = name.endsWith("-eperm")
+          ? smoke.run(["bun", "--preload", preload, "scripts/smoke-portable.ts"], fixture.source)
+          : just(smoke, "smoke-portable", fixture.source);
         requireFailure(failed, reason);
         expect(readdirSync(smoke.root).sort()).toEqual(snapshot);
-        if (name.endsWith("-non200")) {
-          const port = Number(readFileSync(portLog, "utf8").trim());
+        if (name.includes("-non200")) {
+          const [port, pid] = readFileSync(portLog, "utf8").trim().split("\n").map(Number);
+          expect(pid).toBeGreaterThan(0);
+          if (name.endsWith("-eperm"))
+            expect(readFileSync(signalLog, "utf8").trim().split("\n")).toContain(String(-pid));
+          expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
           expect(port).toBeGreaterThan(0);
           const rebound = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("rebound") });
           rebound.stop(true);
