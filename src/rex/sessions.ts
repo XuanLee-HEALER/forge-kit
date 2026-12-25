@@ -21,6 +21,10 @@ function safeId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(id);
 }
 
+function safeBlockId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,199}$/.test(id);
+}
+
 function decodeSessions(raw: string | null): SessionRecord[] {
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -37,7 +41,7 @@ function decodeSessions(raw: string | null): SessionRecord[] {
         typeof row.workbench_root !== "string" ||
         typeof row.started_at !== "string" ||
         !Number.isFinite(Date.parse(row.started_at)) ||
-        (row.block_id !== undefined && !safeId(row.block_id)) ||
+        (row.block_id !== undefined && !safeBlockId(row.block_id)) ||
         (row.process !== undefined &&
           (!row.process ||
             !Number.isSafeInteger(row.process.pid) ||
@@ -74,7 +78,7 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
   const cwd = realpathSync.native(input.cwd || root);
   const dir = privateDataDir(true)!;
   const path = join(dir, "sessions.jsonl");
-  const block = safeId(process.env.REX_BLOCK) ? process.env.REX_BLOCK : undefined;
+  const block = safeBlockId(process.env.REX_BLOCK) ? process.env.REX_BLOCK : undefined;
   const identity = block ? rootCodexIdentity() : null;
   const date = new Date();
   const slug =
@@ -119,7 +123,7 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
 }
 
 function renameSessionBlock(block: string, name: string): void {
-  if (!safeId(block)) return;
+  if (!safeBlockId(block)) return;
   const list = () => {
     const object = parseRexObject(runRex(["-s", block, "block", "list", "--json"], 250));
     if (!Array.isArray(object?.blocks)) return null;
