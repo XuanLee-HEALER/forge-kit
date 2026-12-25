@@ -1046,6 +1046,7 @@ async function checkLateResponses(page: Page) {
   }
   const watch = () => page.evaluate(() => Reflect.get(globalThis, "browserWatchSelection")());
   const childPath = sessionUrl(childSession);
+  await watch();
   await delay(childPath);
   await card(page, childSession).click();
   await wait(childPath, "arrived");
@@ -1058,21 +1059,19 @@ async function checkLateResponses(page: Page) {
   );
   await expectStatus(mainRequest.response(), 200);
   await shown(inspector.getByText("Main transcript fixture", exact));
-  // Child content is stale once the destination is visible and the held responses resume.
-  await watch();
   await release(childPath);
   expect(await card(page, mainSession).getAttribute("aria-pressed")).toBe("true");
   await shown(inspector.getByText("Main transcript fixture", exact));
   expect(await inspector.getByText("Child question fixture", exact).count()).toBe(0);
   await assertCleanFrames();
 
+  await watch();
   await delay(childPath);
   await card(page, childSession).click();
   await wait(childPath, "arrived");
   await navigate(page, taskHref("bravo") + "?tab=sessions");
   const switched = await openSession(page, "bravo-main", "bravo");
   await shown(switched.getByText("Bravo transcript fixture", exact));
-  await watch();
   await release(childPath);
   expect(await card(page, "bravo-main").getAttribute("aria-pressed")).toBe("true");
   expect(await switched.getByText("Child question fixture", exact).count()).toBe(0);
