@@ -321,6 +321,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
       "src/git/git.ts",
       "src/git/read-policy.ts",
       "src/git/read-inputs.ts",
+      "src/git/read-system-inputs.ts",
       "src/git/read-worktree-inputs.ts",
       "src/git/read-changes.ts",
     ],

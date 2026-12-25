@@ -13,6 +13,7 @@ const fullSuitePaths = new Set([
   ".gitignore",
   "scripts/test-all.ts",
   "scripts/test-suite-plan.ts",
+  "scripts/test-suite-weights.ts",
   "scripts/test-suite-scheduling.ts",
   "scripts/test-affected.ts",
   "scripts/test-affected-domains.ts",
