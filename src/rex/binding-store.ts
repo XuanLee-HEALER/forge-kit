@@ -14,6 +14,8 @@ export interface BoundSession {
   process: ProcessIdentity;
 }
 
+export class BindingBusy extends Error {}
+
 interface Binding extends NativeDirective {
   target: BoundSession;
   fingerprint: string;
@@ -122,7 +124,7 @@ export function prepareBinding(
             (row.target.block_id === target.block_id && row.line === directive.line)),
       )
     ) {
-      throw new Error("Native approval busy; inspect the ledger and terminal before retrying");
+      throw new BindingBusy("Native approval busy; inspect the ledger and terminal before retrying");
     }
     const row: Binding = {
       ...directive,

@@ -1,7 +1,14 @@
 import { realpathSync } from "node:fs";
 import { canonicalJson, sha256String } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
-import { cancelBinding, prepareBinding, type BoundSession, sameTarget, validTarget } from "./binding-store";
+import {
+  BindingBusy,
+  cancelBinding,
+  prepareBinding,
+  type BoundSession,
+  sameTarget,
+  validTarget,
+} from "./binding-store";
 import { nativeDirective, type NativeDirective } from "./native-directive";
 import { readPending } from "./pending";
 import { parseRexObject, runRex } from "./process";
@@ -75,7 +82,8 @@ export function identifySubmission(block: string, raw: string): Identity {
   if (
     !safeId(block) ||
     !safeId(rexSession) ||
-    !["key", "palette", "api"].includes(String(observations.origin)) ||
+    typeof observations.origin !== "string" ||
+    !["key", "palette", "api"].includes(observations.origin) ||
     (observations.server !== undefined && observations.server !== null && observations.server !== "")
   )
     throw new Error("Unknown or nonlocal Rex approval target");
@@ -176,7 +184,13 @@ export function prepareSubmission(options: PrepareOptions) {
   if (!/^[a-f0-9]{64}$/.test(options.fingerprint)) throw new Error("Invalid approval fingerprint");
   revalidateIdentity(target, options.observations);
   requirePending(target, directive, options.fingerprint);
-  const row = prepareBinding(target, directive, options.fingerprint);
+  let row: ReturnType<typeof prepareBinding>;
+  try {
+    row = prepareBinding(target, directive, options.fingerprint);
+  } catch (error) {
+    if (error instanceof BindingBusy) return { status: "busy" };
+    throw error;
+  }
   try {
     revalidateIdentity(target, options.observations);
     requirePending(target, directive, options.fingerprint);
