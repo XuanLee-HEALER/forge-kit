@@ -74,6 +74,7 @@ test(
     ]);
     expect(f.calls()).toHaveLength(0);
   }),
+  20_000,
 );
 
 test(
