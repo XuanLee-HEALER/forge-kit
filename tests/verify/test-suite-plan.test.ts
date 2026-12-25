@@ -237,3 +237,15 @@ test("four independent plans cover the same phase-tagged internal jobs with bala
   expect(tinyShards.filter((plan) => units(plan).length === 0)).toHaveLength(2);
   expect(tinyShards.flatMap(units).sort()).toEqual(units(tiny));
 });
+
+test("a small mixed selection distributes both phase remainders across distinct shards", () => {
+  const selected = ["tests/ship/runbook-waves.test.ts", measuredLongest[0]];
+  const plans = Array.from({ length: 4 }, (_, offset) => {
+    const shard = { index: offset + 1, total: 4 };
+    const plan = planTestJobs(selected, selected, 2, shard);
+    expect(planTestJobs(selected.toReversed(), selected.toReversed(), 2, shard)).toEqual(plan);
+    return plan;
+  });
+  expect(plans.flatMap(units).sort()).toEqual(units(planTestJobs(selected, selected, 2)));
+  expect(plans.map((plan) => units(plan).length).sort()).toEqual([0, 0, 1, 1]);
+});
