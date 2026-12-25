@@ -2,14 +2,18 @@ import { expect, test } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   symlinkSync,
+  renameSync,
+  writeFileSync,
+  lstatSync,
   unlinkSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { testDocsTool } from "../helpers/docs-build";
+import { just, portableFixture, requireSuccess } from "../portable/fixture";
 import { kit, sandbox } from "../helpers/sandbox";
 
 const recipes = {
@@ -20,6 +24,7 @@ const recipes = {
   format: ["run", "format"],
   "format-check": ["run", "format:check"],
   "check-structure": ["scripts/check-structure.ts"],
+  "check-version": ["scripts/check-version.ts"],
   test: ["run", "test"],
   "test-all": ["run", "test:all"],
   "test-affected": ["run", "test:affected"],
@@ -120,19 +125,60 @@ if (args[0] === "scripts/prepare-historical-fixtures.ts" && args.includes("--jso
 });
 
 test("D02 just clean preserves workbench user data and persistent historical fixtures", () => {
-  const s = runnerFixture();
+  const s = sandbox();
   try {
-    for (const path of ["scripts", "src"]) cpSync(join(kit, path), join(s.work, path), { recursive: true });
-    symlinkSync(join(kit, "node_modules"), join(s.work, "node_modules"));
-    for (const path of ["dist", "dist-release", "docs/book"])
-      mkdirSync(join(s.work, path), { recursive: true });
+    const { source, archive } = portableFixture(s);
+    for (const name of ["mdbook", "mdbook-mermaid"] as const) {
+      s.env.PATH = `${dirname(testDocsTool(name))}:${s.env.PATH}`;
+    }
+    requireSuccess(just(s, "docs-build", source));
+    const generated = ["dist", "dist-release", "docs/book"];
     const sentinels = [".workbench/operator.txt", ".workbench/fixtures/historical/fixture.tar", "user.txt"];
-    for (const path of sentinels) s.privateFile(path, "preserve");
-    s.ok(["just", "clean"]);
-    for (const path of ["dist", "dist-release", "docs/book"])
-      expect(existsSync(join(s.work, path))).toBe(false);
-    for (const path of sentinels) expect(s.read(path)).toBe("preserve");
+    for (const path of sentinels) {
+      mkdirSync(dirname(join(source, path)), { recursive: true });
+      writeFileSync(join(source, path), "preserve");
+    }
+    const rejectClean = () => {
+      const result = just(s, "clean", source);
+      expect(result.code, result.out + result.err).not.toBe(0);
+      expect(result.out + result.err).toMatch(/output|unexpected|inspect|directory|symlink/i);
+      for (const path of generated) expect(existsSync(join(source, path))).toBe(true);
+      for (const path of sentinels) expect(readFileSync(join(source, path), "utf8")).toBe("preserve");
+    };
+    for (const directory of ["dist-release", "docs/book"]) {
+      const sentinel = join(source, directory, "operator.txt");
+      writeFileSync(sentinel, "preserve");
+      rejectClean();
+      expect(readFileSync(sentinel, "utf8")).toBe("preserve");
+      unlinkSync(sentinel);
+
+      // A same-name regular file is not a generated output directory.
+      const target = join(source, directory);
+      const original = target + "-saved";
+      renameSync(target, original);
+      writeFileSync(target, "ordinary file");
+      rejectClean();
+      expect(readFileSync(target, "utf8")).toBe("ordinary file");
+      unlinkSync(target);
+      renameSync(original, target);
+    }
+    const docs = join(source, "docs");
+    const outside = join(s.root, "outside-docs");
+    renameSync(docs, outside);
+    symlinkSync(outside, docs);
+    const outsideSentinel = join(outside, "book", "operator.txt");
+    writeFileSync(outsideSentinel, "outside");
+    rejectClean();
+    expect(lstatSync(docs).isSymbolicLink()).toBe(true);
+    expect(readFileSync(outsideSentinel, "utf8")).toBe("outside");
+    unlinkSync(outsideSentinel);
+    unlinkSync(docs);
+    renameSync(outside, docs);
+    expect(existsSync(archive)).toBe(true);
+    requireSuccess(just(s, "clean", source));
+    for (const path of generated) expect(existsSync(join(source, path))).toBe(false);
+    for (const path of sentinels) expect(readFileSync(join(source, path), "utf8")).toBe("preserve");
   } finally {
     s.cleanup();
   }
-});
+}, 120_000);

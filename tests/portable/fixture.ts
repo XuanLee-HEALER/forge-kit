@@ -54,7 +54,8 @@ export function portableFixture(s: Sandbox) {
   ]) {
     cpSync(join(kit, part), join(source, part), {
       recursive: true,
-      filter: (path) => !/(?:^|\/)(node_modules|dist|docs\/book)(?:\/|$)/.test(path),
+      filter: (path) =>
+        !/(?:^|\/)(node_modules|dist|docs\/book|docs\/\.book-output\.json)(?:\/|$)/.test(path),
     });
   }
   symlinkSync(join(kit, "node_modules"), join(source, "node_modules"));
