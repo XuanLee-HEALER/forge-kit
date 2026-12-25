@@ -1,3 +1,4 @@
+import { specApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import { realpathSync } from "node:fs";
 import { sha256Hex } from "../../shared/hash";
 import { matchesGlob } from "../../shared/path";
@@ -31,6 +32,7 @@ export function confirmSpecFromPrompt(
   ledger: LedgerReader,
   taskId: string,
   sessionId: string,
+  check?: ApprovalCheck,
 ): SpecConfirmedEvent {
   if (!sessionId.trim()) throw new Error("Spec confirmation requires a root session");
   return withImmediateTx(ledger.db, () => {
@@ -46,6 +48,17 @@ export function confirmSpecFromPrompt(
 
     const { relDir, docPath, bytes } = readInitialSsot(ledger, taskId);
     if (assumptionsGateEnabled(ledger, taskId)) readSpecAssumptions(bytes, docPath);
+    const docSha256 = sha256Hex(bytes);
+    if (check) {
+      const confirmation = latestSpecConfirmation(ledger, taskId)?.payload;
+      if (
+        confirmation?.doc_sha256 === docSha256 &&
+        confirmation.doc_path === docPath &&
+        confirmation.spec_dir === relDir
+      )
+        throw new Error("Native spec confirmation is no longer pending");
+      check("spec", specApprovalFacts(task, docPath, relDir, docSha256), ledger.db);
+    }
     const identity = {
       event_type: "SPEC_CONFIRMED",
       actor: "human",
@@ -58,7 +71,7 @@ export function confirmSpecFromPrompt(
         spec_dir: relDir,
         doc_key: "ssot",
         doc_path: docPath,
-        doc_sha256: sha256Hex(bytes),
+        doc_sha256: docSha256,
       } satisfies SpecConfirmedPayload,
     });
     return { ...event, ...identity };

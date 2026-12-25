@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "../base/approval-facts";
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
@@ -201,7 +202,12 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
   });
 }
 
-export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, session: string) {
+export function approveWaiverFromPrompt(
+  ledger: LedgerReader,
+  id: string,
+  session: string,
+  check?: ApprovalCheck,
+) {
   if (!session || /[\x00-\x1f\x7f]/.test(session))
     throw new Error("Baseline waiver approval requires a valid session");
   return withImmediateTx(ledger.db, () => {
@@ -245,6 +251,7 @@ export function approveWaiverFromPrompt(ledger: LedgerReader, id: string, sessio
           `Baseline waiver verification policy changed: recorded=${waiver.policy_sha256} current=${current}`,
         );
     }
+    check?.("baseline_waiver", waiver, ledger.db);
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id,
       event_type: "BASELINE_WAIVER_APPROVED",

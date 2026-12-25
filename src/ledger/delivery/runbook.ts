@@ -1,3 +1,4 @@
+import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import type { ExactPlan } from "../delivery-plan/ship-actions";
 import {
   checkedActions,
@@ -76,6 +77,7 @@ export function approveRunbookFromUserPrompt(
     ttl_minutes?: number;
   },
   deadline = Date.now() + 4500,
+  check?: ApprovalCheck,
 ): { record: RunbookRecord; actions: RunbookActions; releaseId?: string } {
   return withinProcessDeadline(deadline, () => {
     const id = params.runbook_id.trim().toLowerCase();
@@ -134,6 +136,7 @@ export function approveRunbookFromUserPrompt(
         }
       }
 
+      check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);
       const nowMs = Date.now();
       if (nowMs >= deadline) throw new Error("Runbook approval verification timed out");
       const approvedAt = new Date(nowMs).toISOString();
@@ -323,7 +326,12 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
   });
 }
 
-export function revokeRunbook(ledger: LedgerReader, runbook_id: string, session?: string): RunbookRecord {
+export function revokeRunbook(
+  ledger: LedgerReader,
+  runbook_id: string,
+  session?: string,
+  check?: ApprovalCheck,
+): RunbookRecord {
   const id = runbook_id.trim().toLowerCase();
   return withImmediateTx(ledger.db, () => {
     const rb = ledger.getRunbook(id);
@@ -335,6 +343,7 @@ export function revokeRunbook(ledger: LedgerReader, runbook_id: string, session?
       .get(id);
     if (active && session !== active.approved_session_id)
       throw new Error("Use the approving root session to revoke this active authorization");
+    check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);
     const ts = nowIso();
     ledger.db
       .query("UPDATE runbooks SET status = 'REVOKED', revoked_at = ? WHERE runbook_id = ?")

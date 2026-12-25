@@ -1,3 +1,4 @@
+import type { ApprovalCheck } from "../base/approval-facts";
 import { randomBytes } from "node:crypto";
 import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
@@ -106,7 +107,12 @@ export function createRiskWaiver(
   });
 }
 
-export function approveRiskWaiverFromPrompt(ledger: LedgerReader, id: string, session: string) {
+export function approveRiskWaiverFromPrompt(
+  ledger: LedgerReader,
+  id: string,
+  session: string,
+  check?: ApprovalCheck,
+) {
   if (!session.trim() || /[\x00-\x1f\x7f]/.test(session))
     throw new Error("Risk waiver approval requires a valid session");
   return withImmediateTx(ledger.db, () => {
@@ -128,6 +134,7 @@ export function approveRiskWaiverFromPrompt(ledger: LedgerReader, id: string, se
       waiver.report_sha256 !== binding.report_sha256
     )
       throw new Error("Risk waiver review binding changed");
+    check?.("review_waiver", waiver, ledger.db);
     appendEventInTx(ledger.db, {
       task_id: waiver.task_id,
       event_type: "RISK_WAIVER_APPROVED",
