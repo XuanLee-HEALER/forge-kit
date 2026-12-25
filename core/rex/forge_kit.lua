@@ -107,25 +107,42 @@ local function questions_available()
   return rex.ui and type(rex.ui.pick) == "function" and type(rex.ui.input) == "function"
 end
 
+-- App kind alone does not prove prompt support. Remember an actual
+-- unsupported result for the same connected roster until that roster changes.
+local unsupported_roster
+local function connected_roster()
+  local listed, clients = pcall(rex.call, "client.list", { kinds = { "app" } })
+  local connected = {}
+  if listed and type(clients) == "table" and type(clients.clients) == "table" then
+    for _, client in ipairs(clients.clients) do
+      -- client.list retains disconnected apps temporarily with state "lost".
+      if type(client) == "table" and (client.connection_state == nil or client.connection_state == "connected") then
+        connected[#connected + 1] = string.format("%q:%q", tostring(client.client_id or client.id or ""),
+          tostring(client.version or ""))
+      end
+    end
+  end
+  table.sort(connected)
+  local roster = #connected > 0 and table.concat(connected, ",") or nil
+  if unsupported_roster ~= roster then unsupported_roster = nil end
+  return roster
+end
+
 local function ask(ctx, args, pick)
   if args.probe == true then
     if not questions_available() then return result("unsupported") end
     local ok, fixed = pcall(context, ctx, args, 0.3)
     if not ok or not fixed then return result("failed", "Cannot resolve the originating workbench.") end
-    local listed, clients = pcall(rex.call, "client.list", { kinds = { "app" } })
-    if not listed or type(clients) ~= "table" or type(clients.clients) ~= "table" then
-      return result("no_client")
+    local roster = connected_roster()
+    if not roster then return result("no_client") end
+    if unsupported_roster == roster then
+      return { status = "unsupported", client_unsupported = true }
     end
-    for _, client in ipairs(clients.clients) do
-      -- client.list retains disconnected apps temporarily with state "lost".
-      if type(client) == "table" and (client.connection_state == nil or client.connection_state == "connected") then
-        return result("available")
-      end
-    end
-    return result("no_client")
+    return result("available")
   end
   if not questions_available() then return result("unsupported") end
-  return run_modal(function()
+  local roster = connected_roster()
+  local outcome = run_modal(function()
     local fixed = context(ctx, args)
     if not fixed then return result("failed", "Cannot resolve the originating workbench.") end
     local q = args.question
@@ -193,6 +210,12 @@ local function ask(ctx, args, pick)
       return result("failed", "Unexpected selection.")
     end)
   end)
+  if outcome.status == "unsupported" and roster and connected_roster() == roster then
+    unsupported_roster = roster
+  elseif outcome.status == "answered" then
+    unsupported_roster = nil
+  end
+  return outcome
 end
 
 local function pick_items(title, items, continuation)

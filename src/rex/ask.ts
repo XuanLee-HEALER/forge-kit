@@ -148,7 +148,7 @@ function answerFor(question: Question, value: unknown): Answer {
 }
 
 function failureStatus(reason: string): Status {
-  return reason === "cli_failed"
+  return reason === "cli_failed" || reason === "failed"
     ? "failed"
     : reason === "unsupported" || reason === "not_installed" || reason === "not_loaded"
       ? "unsupported"
@@ -170,7 +170,7 @@ export function runAsk(args: AskOptions) {
     const ready = rexStatus();
     if (!ready.ask_available) {
       status = failureStatus(ready.reason);
-      detail = ready.reason;
+      detail = ready.detail ?? ready.reason;
     } else {
       notifyRex("blocked", "question");
       waiting = true;
@@ -211,6 +211,7 @@ export function runAsk(args: AskOptions) {
           case "busy":
           case "failed":
             status = parsed.status;
+            if (typeof parsed.detail === "string") detail = parsed.detail;
             break;
         }
         break;

@@ -25,7 +25,10 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
         )
       : null;
   if (typeof probe?.revision === "number") revision = probe.revision;
-  const custom_ui = revision !== null && revision >= 17 && probe?.status !== "unsupported";
+  const custom_ui =
+    revision !== null &&
+    revision >= 17 &&
+    (probe?.status !== "unsupported" || probe.client_unsupported === true);
   const ask_available = Boolean(
     environment && identified && managed.complete && custom_ui && probe?.status === "available",
   );
@@ -37,14 +40,17 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
       ? "not_rex"
       : !identified || probe?.status === "no_client"
         ? "no_client"
-        : (revision !== null && !custom_ui) || probe?.status === "unsupported"
-          ? "unsupported"
-          : !managed.complete
-            ? "not_installed"
-            : !ask_available
-              ? "not_loaded"
-              : "available";
-  return { in_rex: environment, cli, api: { revision, custom_ui }, managed, ask_available, reason };
+        : probe?.status === "failed"
+          ? "failed"
+          : (revision !== null && !custom_ui) || probe?.status === "unsupported"
+            ? "unsupported"
+            : !managed.complete
+              ? "not_installed"
+              : !ask_available
+                ? "not_loaded"
+                : "available";
+  const detail = typeof probe?.detail === "string" ? probe.detail : null;
+  return { in_rex: environment, cli, api: { revision, custom_ui }, managed, ask_available, reason, detail };
 }
 
 /** A Guard probe is optional and must leave time to return its ordinary result. */

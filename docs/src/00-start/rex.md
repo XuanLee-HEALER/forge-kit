@@ -18,6 +18,8 @@ forge doctor --json
 
 卸载原生集成时执行 `forge rex uninstall`，同样支持 `--config-dir` 和 `--no-reload`。卸载仅移除受管 Lua 内容，用户键位、其他配置及 CLI 工作流继续可用。
 
+若状态报告的 `reason` 为 `failed`，按 `detail` 检查已加载 Action 的工作台解析等故障。例如 Rex 服务的 PATH 需要能找到 forge。当客户端首次连接时，连接状态只说明可以尝试问答；实际问答返回 `unsupported` 后，Guard 会对同一客户端集合放行原问答工具。客户端连接集合或版本变化后恢复探测。
+
 ## 面板与任务导航
 
 在 Rex 的 Action 面板中可以找到以下入口。操作作用域取自当前工作台和发起窗格。
