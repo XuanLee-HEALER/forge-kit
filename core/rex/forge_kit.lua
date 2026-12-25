@@ -294,8 +294,14 @@ local function same_identity(first, second)
     first.process.tty == second.process.tty
 end
 
-local function pending(fixed, target)
-  local data = command(fixed.cwd, { "forge", "rex", "pending", "--json", "--session", target.session_id })
+local function pending(fixed, target, item, action)
+  local argv = { "forge", "rex", "pending", "--json", "--session", target.session_id }
+  if item then
+    argv[#argv + 1] = "--kind"; argv[#argv + 1] = item.kind
+    argv[#argv + 1] = "--id"; argv[#argv + 1] = item.id
+    argv[#argv + 1] = "--action"; argv[#argv + 1] = action
+  end
+  local data = command(fixed.cwd, argv)
   if not data or data.workbench_root ~= fixed.root or type(data.pending) ~= "table" or
      type(data.revocable) ~= "table" then return nil end
   return data
@@ -340,8 +346,15 @@ local function approval(ctx, args)
       end
     end
   end
-  if #rows == 0 then return result("no_candidates", "No pending or revocable approvals.") end
-  return pick_items("Forge: Approve or revoke", options, function(chosen)
+  local incomplete = type(available.unverified) == "table" and #available.unverified > 0
+  local warning = "Some approvals could not be verified. Check the ledger and retry."
+  if #rows == 0 then
+    if incomplete then return result("failed", warning) end
+    return result("no_candidates", "No pending or revocable approvals.")
+  end
+  local title = "Forge: Approve or revoke"
+  if incomplete then title = title .. "\n" .. warning end
+  return pick_items(title, options, function(chosen)
     local selection = rows[tonumber(chosen) or 0]
     if not selection then return result("failed", "Unknown approval.") end
     local item, action, line = selection.item, selection.action, selection.line
@@ -365,7 +378,10 @@ local function approval(ctx, args)
       if not same_identity(target, fresh) then
         return result("failed", "Codex session changed. Use manual confirmation.")
       end
-      local reread = pending(fixed, fresh)
+      local reread = pending(fixed, fresh, item, action)
+      if reread and type(reread.unverified) == "table" and #reread.unverified > 0 then
+        return result("failed", warning)
+      end
       local valid = false
       if reread then
         for _, other in ipairs(action == "approve" and reread.pending or reread.revocable) do

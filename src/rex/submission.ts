@@ -159,7 +159,8 @@ function revalidateIdentity(expected: Identity, observations: string): void {
 }
 
 function requirePending(target: Identity, directive: NativeDirective, fingerprint: string): void {
-  const pending = readPending(target.workbench_root, target.session_id);
+  const pending = readPending(target.workbench_root, target.session_id, directive);
+  if (pending.unverified?.length) throw new Error("Approval verification unavailable");
   const items = directive.action === "approve" ? pending.pending : pending.revocable;
   if (
     pending.workbench_root !== target.workbench_root ||
