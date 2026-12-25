@@ -8,6 +8,7 @@ import { runRex } from "./process";
 const owner = "-- forge-kit managed Rex integration";
 const begin = "-- BEGIN forge-kit managed Rex integration";
 const appendedBegin = begin + " (added separator)";
+const appendedAfterCrBegin = begin + " (added separator after CR)";
 const end = "-- END forge-kit managed Rex integration";
 const requireLine = 'pcall(require, "forge_kit")';
 
@@ -37,7 +38,7 @@ function inspect(dir: string) {
   const content = init?.content ?? "";
   const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const starts = lines.flatMap((line, index) =>
-    [begin, appendedBegin].includes(line.trimEnd()) ? [index] : [],
+    [begin, appendedBegin, appendedAfterCrBegin].includes(line.trimEnd()) ? [index] : [],
   );
   const ends = lines.flatMap((line, index) => (line.trimEnd() === end ? [index] : []));
   const startCount = content.split(begin).length - 1;
@@ -102,10 +103,12 @@ export function modifyInstallation(install: boolean, dir: string, reload: boolea
       if (!state.managedBlock) {
         const original = state.init?.content ?? "";
         const newline = original.includes("\r\n") ? "\r\n" : "\n";
-        const separator = original && !original.endsWith("\n") ? newline : "";
+        const endsWithCr = original.endsWith("\r");
+        const separator = endsWithCr ? "\n" : original && !original.endsWith("\n") ? newline : "";
+        const start = endsWithCr ? appendedAfterCrBegin : separator ? appendedBegin : begin;
         replace(
           state.initPath,
-          original + separator + [separator ? appendedBegin : begin, requireLine, end, ""].join(newline),
+          original + separator + [start, requireLine, end, ""].join(newline),
           state.init,
         );
         changes.push("init.lua");
@@ -114,8 +117,11 @@ export function modifyInstallation(install: boolean, dir: string, reload: boolea
       if (state.managedBlock) {
         const before = state.lines.slice(0, state.starts[0]).join("");
         const after = state.lines.slice(state.ends[0] + 1).join("");
-        const added = state.lines[state.starts[0]].trimEnd() === appendedBegin;
-        const separatorLength = before.endsWith("\r\n") ? 2 : before.endsWith("\n") ? 1 : 0;
+        const startLine = state.lines[state.starts[0]];
+        const added = [appendedBegin, appendedAfterCrBegin].includes(startLine.trimEnd());
+        // A legacy LF marker may follow the user's own lone CR. Preserve that ambiguous byte.
+        const ownedCr = startLine.trimEnd() === appendedBegin && startLine.endsWith("\r\n");
+        const separatorLength = ownedCr && before.endsWith("\r\n") ? 2 : before.endsWith("\n") ? 1 : 0;
         const content =
           (added && !after && separatorLength ? before.slice(0, -separatorLength) : before) + after;
         replace(state.initPath, content, state.init);
