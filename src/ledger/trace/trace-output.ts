@@ -1,7 +1,5 @@
 import { extractGitSubcommand } from "../../git/git-cmd";
 import { splitLeadingEnv } from "../../command-analysis/shell-command";
-import { evidenceShellCalls } from "../../command-analysis/shell-segments";
-import { tokenizeSimpleShellCommand } from "../../command-analysis/shell-words";
 import { object, string } from "../../rollout/rollout-record";
 import {
   stripTerminal,
@@ -179,6 +177,8 @@ const packageRunners = new Set(["bun", "npm", "pnpm", "yarn"]);
 const checkPrograms = new Set(["eslint", "hurl", "mypy", "pytest", "tsc", "vitest"]);
 
 function diagnosticChain(command: string): boolean {
+  const { evidenceShellCalls } =
+    require("../../command-analysis/shell-segments") as typeof import("../../command-analysis/shell-segments");
   const calls = evidenceShellCalls(command);
   return (
     !!calls &&
@@ -212,6 +212,8 @@ function diagnosticChain(command: string): boolean {
 }
 
 function context(call: OutputCall) {
+  const { tokenizeSimpleShellCommand } =
+    require("../../command-analysis/shell-words") as typeof import("../../command-analysis/shell-words");
   const wrapper = isExecWrapper(call);
   const execution =
     wrapper || shellTools.test(call.name) || /^(?:shell|terminal)$/i.test(call.namespace ?? "");

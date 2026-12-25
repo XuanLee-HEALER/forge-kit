@@ -1,5 +1,4 @@
 import { basename } from "node:path";
-import { tokenizeSimpleShellCommand } from "../../command-analysis/shell-words";
 import type { Stage } from "../cost-facts/usage";
 import { redactAuditText, sensitiveKey } from "../../shared/redact";
 import { redactAuditArguments, redactAuditRuntimeCommand } from "./runtime-query";
@@ -103,6 +102,9 @@ function workflowCommand(
 ): WorkflowCommand | undefined {
   const command = wrapped ?? shellExecution(call)?.cmd;
   if (!ts || command === undefined) return;
+  // Archive eligibility and traces without shell calls do not need the WASM parser.
+  const { tokenizeSimpleShellCommand } =
+    require("../../command-analysis/shell-words") as typeof import("../../command-analysis/shell-words");
   const [executable, action, target] = tokenizeSimpleShellCommand(command) ?? [];
   if (!executable || basename(executable) !== "forge") return;
   if (action === "verify" || action === "ship") return { ts, stage: action };
