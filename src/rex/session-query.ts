@@ -92,6 +92,8 @@ function groupAssociations(root: string, rows: SessionRecord[]): Map<string, Ass
 
 function result(row: SessionRecord, association?: Association): SessionResult {
   const array = (items?: Set<string>) => (items?.size ? [...items].sort() : null);
+  // Every audit contributes its task ID. A ledger-only task leaves the session usage incomplete.
+  const completeUsage = association && association.audits.size === association.tasks.size;
   return {
     name: row.name,
     started_at: row.started_at,
@@ -99,7 +101,7 @@ function result(row: SessionRecord, association?: Association): SessionResult {
     session_id: row.session_id,
     forge_task: array(association?.tasks),
     audit: array(association?.audits),
-    tokens: association?.usage.size === 1 ? [...association.usage.values()][0] : null,
+    tokens: completeUsage && association.usage.size === 1 ? [...association.usage.values()][0] : null,
   };
 }
 
