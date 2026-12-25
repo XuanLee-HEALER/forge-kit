@@ -210,7 +210,7 @@ test("G04 frozen locks use the current HOME rather than the initial global Git c
     mkdirSync(initialHome);
     writeFileSync(join(initialHome, ".gitconfig"), '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n');
     const serverModule = join(import.meta.dir, "../../src/ui/http/server.ts");
-    const { GIT_CONFIG_GLOBAL, ...env } = f.env;
+    const { GIT_CONFIG_GLOBAL, ...env }: Record<string, string> = f.env;
     const result = Bun.spawnSync(
       [
         process.execPath,
