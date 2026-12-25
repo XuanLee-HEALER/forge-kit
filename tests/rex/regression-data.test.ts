@@ -1,0 +1,206 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { install, portableFixture, requireSuccess } from "../portable/fixture";
+import { mainSession, openSpec, prompt, setupWorkbench } from "./approval-fixture";
+import { cli, rexFixture, type RexFixture } from "./fixture";
+
+function start(f: RexFixture, session_id: string) {
+  const result = Bun.spawnSync([process.execPath, cli, "ledger-hook"], {
+    cwd: f.work,
+    env: f.env,
+    stdin: Buffer.from(
+      JSON.stringify({ hook_event_name: "SessionStart", cwd: f.work, source: "startup", session_id }),
+    ),
+  });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+}
+
+test("F1 / T06-1, T01-5: default portable install and upgrade permit private registry and exact manual confirmation", () => {
+  const f = rexFixture();
+  try {
+    delete f.env.XDG_DATA_HOME;
+    const portable = { ...f, ok: (args: string[], cwd?: string) => requireSuccess(f.run(args, cwd)) };
+    const release = portableFixture(portable);
+    const args = ["--local", release.archive];
+    const prefix = join(f.home, ".local", "share", "forge-kit");
+    requireSuccess(install(portable, release, args));
+    expect(statSync(prefix).mode & 0o777).toBe(0o700);
+    // A validated previous portable install used the default 0755 directory mode.
+    chmodSync(prefix, 0o755);
+    requireSuccess(install(portable, release, args));
+    expect(statSync(prefix).mode & 0o777).toBe(0o700);
+    setupWorkbench(f);
+    const task = "portable-spec";
+    openSpec(f, task);
+    f.env.REX_BLOCK = "fixture-block";
+    start(f, mainSession);
+    const registry = join(prefix, "sessions.jsonl");
+    expect(JSON.parse(readFileSync(registry, "utf8").trim())).toMatchObject({ session_id: mainSession });
+    expect(statSync(registry).mode & 0o777).toBe(0o600);
+    prompt(f, `确认规格 ${task}`);
+    expect(JSON.parse(f.ok("ledger", "status", "--task", task, "--json")).spec.ssot_confirmed).toBe(true);
+  } finally {
+    f.cleanup();
+  }
+}, 120_000);
+
+test("F8 / T03-1: uninstall preserves a user edit with mixed line endings byte for byte", () => {
+  const f = rexFixture();
+  try {
+    const path = join(f.config, "init.lua");
+    const original = "-- user configuration\r\nlocal value = 123";
+    writeFileSync(path, original);
+    f.install();
+    const installed = readFileSync(path, "utf8");
+    expect(installed.startsWith(original + "\r\n")).toBe(true);
+    const userEdit = "-- user configuration\r\nlocal value = 456";
+    writeFileSync(path, userEdit + "\n" + installed.slice(original.length + 2));
+    f.ok("rex", "uninstall", "--config-dir", f.config, "--no-reload");
+    expect(readFileSync(path)).toEqual(Buffer.from(userEdit));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("F10 / T06-3: incomplete usage and conflicting snapshots stay unknown while identical complete snapshots deduplicate", () => {
+  const f = rexFixture();
+  try {
+    setupWorkbench(f);
+    const root = realpathSync(f.work);
+    const sessions = ["partial", "same", "conflict", "mixed"];
+    const rows = sessions.map((session_id, i) => ({
+      name: `fixture-1226-0${i + 1}`,
+      session_id,
+      cwd: root,
+      workbench_root: root,
+      started_at: new Date().toISOString(),
+    }));
+    const path = join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
+    mkdirSync(dirname(path), { mode: 0o700 });
+    writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n", { mode: 0o600 });
+    function archive(task_id: string, session_id: string, total_tokens: number, incomplete: boolean) {
+      const path = f.privateFile(
+        `.workbench/audit/${task_id}/summary.json`,
+        JSON.stringify({
+          task_id,
+          archive_status: "partial",
+          billing_usage_incomplete: incomplete,
+          warnings: [
+            incomplete ? "Cumulative usage crosses the task boundary" : "Unrelated archival warning",
+          ],
+          sessions: [
+            {
+              session_id,
+              usage: { total_tokens, uncached_input_tokens: 2, cached_input_tokens: 1, output_tokens: 4 },
+            },
+          ],
+        }),
+      );
+      chmodSync(dirname(path), 0o700);
+      chmodSync(dirname(dirname(path)), 0o700);
+    }
+    archive("partial-task", "partial", 7, true);
+    archive("same-a", "same", 7, false);
+    archive("same-b", "same", 7, false);
+    archive("conflict-a", "conflict", 7, false);
+    archive("conflict-b", "conflict", 8, false);
+    archive("mixed-a", "mixed", 7, true);
+    archive("mixed-b", "mixed", 7, false);
+    const result = JSON.parse(f.ok("rex", "sessions", "--json"));
+    expect(result).toHaveLength(4);
+    for (const [id, tokens, tasks] of [
+      ["partial", null, ["partial-task"]],
+      ["same", 7, ["same-a", "same-b"]],
+      ["conflict", null, ["conflict-a", "conflict-b"]],
+      ["mixed", null, ["mixed-a", "mixed-b"]],
+    ] as const) {
+      expect(result.find((row: { session_id: string }) => row.session_id === id)).toMatchObject({
+        tokens,
+        forge_task: [...tasks],
+        audit: [...tasks],
+      });
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("F11 / T04-1: a targeted specification is navigable before and after freeze", () => {
+  const f = rexFixture();
+  try {
+    setupWorkbench(f);
+    const task = "targeted-navigation";
+    f.ok("ledger", "open", "--id", task, "--title", "Targeted", "--depth", "targeted", "--endpoint", "local");
+    const scope = f.privateFile(
+      `.workbench/specs/${task}/scope.md`,
+      "Fixture scope.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
+    function assertScope() {
+      const result = JSON.parse(f.ok("rex", "navigation", "--json"));
+      expect(
+        result.tasks.find((item: { task_id: string }) => item.task_id === task)?.resources,
+      ).toContainEqual(expect.objectContaining({ target: realpathSync(scope) }));
+    }
+    assertScope();
+    f.ok("ledger", "freeze", task);
+    assertScope();
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("F12 / T01-3: a newly registered root chat with unknown process cannot target the prior chat", () => {
+  const f = rexFixture();
+  try {
+    setupWorkbench(f);
+    const root = realpathSync(f.work);
+    const pid = process.pid;
+    const child = pid + 1_000_000;
+    const ps = join(f.bin, "ps");
+    writeFileSync(
+      ps,
+      `#!/bin/sh
+[ "\${PROCESS_UNAVAILABLE:-}" != 1 ] || exit 1
+case "$3" in
+  ${pid}) echo '${pid} ${child} ${pid} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex';;
+  ${child}) echo '${child} 1 ${child} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh';;
+  *) exit 1;;
+esac
+`,
+    );
+    chmodSync(ps, 0o755);
+    f.env.REX_BLOCK = "fixture-block";
+    const observations = {
+      process: { child_pid: child, foreground_pid: pid },
+      pwd: { cwd: root },
+      input_mode: { mode: "terminal" },
+      rex_session_id: "fixture-rex-session",
+      origin: "palette",
+    };
+    f.setMock(`
+      if (args.includes("list")) console.log(JSON.stringify({blocks:[{block_id:"fixture-block",window_id:"fixture-window"}]}));
+      else if (args.includes("rename")) console.log("{}");
+      else { const values=${JSON.stringify(observations)}; console.log(JSON.stringify(values[args.at(-1)])); }
+    `);
+    const locate = () =>
+      f.call("rex", "identity", "--block", "fixture-block", "--observations", JSON.stringify(observations));
+    const targets = () => JSON.parse(f.ok("rex", "sessions", "--json"));
+    start(f, "first-chat");
+    expect(JSON.parse(locate().out).session_id).toBe("first-chat");
+    const initialName = targets()[0].name;
+    f.env.PROCESS_UNAVAILABLE = "1";
+    start(f, "second-chat");
+    delete f.env.PROCESS_UNAVAILABLE;
+    expect(locate().code).not.toBe(0);
+    expect(targets()).toHaveLength(2);
+    expect(targets().find((row: { session_id: string }) => row.session_id === "first-chat").name).toBe(
+      initialName,
+    );
+    start(f, "second-chat");
+    expect(JSON.parse(locate().out).session_id).toBe("second-chat");
+    expect(targets()).toHaveLength(2);
+  } finally {
+    f.cleanup();
+  }
+});
