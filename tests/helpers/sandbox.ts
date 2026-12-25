@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { developerGit } from "./git-tool";
+import { mockUnavailableRex } from "../../scripts/test-environment";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -24,6 +25,7 @@ export function sandbox(bundle?: string) {
   const bin = join(root, "bin");
   for (const dir of [home, bin, work]) mkdirSync(dir);
   symlinkSync(process.execPath, join(bin, "bun"));
+  mockUnavailableRex(bin);
   const probeLog = join(root, "unexpected-js-runtime");
   for (const command of ["node", "npm", "npx"]) {
     const path = join(bin, command);
@@ -32,6 +34,10 @@ export function sandbox(bundle?: string) {
   }
   const env: Record<string, string> = {
     HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
     PATH: [bin, "/usr/bin", "/bin"].join(":"),
     TMPDIR: root,
     GIT_CONFIG_NOSYSTEM: "1",

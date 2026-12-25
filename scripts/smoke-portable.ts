@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkVersion } from "./check-version";
+import { mockUnavailableRex } from "./test-environment";
 
 const root = join(import.meta.dir, "..");
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -143,8 +144,9 @@ async function smokePortable(): Promise<void> {
   const prefix = join(temporary, "install");
   const binDir = join(temporary, "bin");
   const forge = join(binDir, "forge");
+  const mockBin = join(temporary, "mock-bin");
   const env = {
-    PATH: [dirname(process.execPath), systemPath].join(":"),
+    PATH: [mockBin, dirname(process.execPath), systemPath].join(":"),
     HOME: home,
     TMPDIR: join(temporary, "tmp"),
     XDG_CONFIG_HOME: join(temporary, "config"),
@@ -196,6 +198,7 @@ async function smokePortable(): Promise<void> {
   }
   try {
     for (const directory of [home, workbench, env.TMPDIR, env.CODEX_HOME]) mkdirSync(directory);
+    mockUnavailableRex(mockBin);
     await step("git init", ["/usr/bin/git", "init", "--quiet", workbench]);
     await step("install --local", [
       "/bin/bash",

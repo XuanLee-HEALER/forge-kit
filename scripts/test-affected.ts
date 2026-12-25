@@ -8,6 +8,9 @@ import { testDomains } from "./test-affected-domains";
 
 const fullSuitePaths = new Set([
   "bun.lock",
+  "bunfig.toml",
+  "tests/helpers/test-preload.ts",
+  "scripts/test-environment.ts",
   "tsconfig.json",
   "biome.json",
   ".gitignore",
