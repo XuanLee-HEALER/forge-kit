@@ -158,13 +158,22 @@ test("F12 / T01-3: a newly registered root chat with unknown process cannot targ
     const pid = process.pid;
     const child = pid + 1_000_000;
     const ps = join(f.bin, "ps");
+    f.env.PS_LOG = f.privateFile("../ps.log", "");
+    const snapshots = () => readFileSync(f.env.PS_LOG, "utf8").split("\n").filter(Boolean).length;
     writeFileSync(
       ps,
       `#!/bin/sh
 [ "\${PROCESS_UNAVAILABLE:-}" != 1 ] || exit 1
+codex_row='${pid} ${child} ${pid} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex'
+child_row='${child} 1 ${child} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh'
+case "$*" in
+  "-ww -axo pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm=")
+    echo snapshot >> "$PS_LOG"
+    printf '%s\\n' "$codex_row" "$child_row"; exit 0;;
+esac
 case "$3" in
-  ${pid}) echo '${pid} ${child} ${pid} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex';;
-  ${child}) echo '${child} 1 ${child} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh';;
+  ${pid}) echo "$codex_row";;
+  ${child}) echo "$child_row";;
   *) exit 1;;
 esac
 `,
@@ -187,7 +196,9 @@ esac
       f.call("rex", "identity", "--block", "fixture-block", "--observations", JSON.stringify(observations));
     const targets = () => JSON.parse(f.ok("rex", "sessions", "--json"));
     start(f, "first-chat");
+    expect(snapshots()).toBe(1);
     expect(JSON.parse(locate().out).session_id).toBe("first-chat");
+    expect(snapshots()).toBe(2);
     const initialName = targets()[0].name;
     f.env.PROCESS_UNAVAILABLE = "1";
     start(f, "second-chat");
@@ -203,4 +214,4 @@ esac
   } finally {
     f.cleanup();
   }
-});
+}, 90_000);

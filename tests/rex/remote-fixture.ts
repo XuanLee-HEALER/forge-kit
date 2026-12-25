@@ -141,10 +141,16 @@ export function terminalFixture(f: RexFixture) {
   const ps = f.privateFile(
     "../bin/ps",
     `#!/bin/sh
+codex_row='${pid} ${child} ${pid} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex'
+child_row='${child} 1 ${child} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh'
+case "$*" in
+  "-ww -axo pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm=")
+    printf '%s\\n' "$codex_row" "$child_row"; exit 0;;
+esac
 case "$3" in
-${pid}) echo '${pid} ${child} ${pid} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex';;
-${child}) echo '${child} 1 ${child} ${pid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh';;
-*) exit 1;;
+  ${pid}) echo "$codex_row";;
+  ${child}) echo "$child_row";;
+  *) exit 1;;
 esac
 `,
   );

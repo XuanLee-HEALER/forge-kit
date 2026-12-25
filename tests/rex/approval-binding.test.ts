@@ -14,9 +14,15 @@ function bindFakeTerminal(f: RexFixture) {
   writeFileSync(
     ps,
     `#!/bin/sh
+codex_row='${codexPid} ${childPid} ${codexPid} ${codexPid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex'
+child_row='${childPid} 1 ${childPid} ${codexPid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh'
+case "$*" in
+  "-ww -axo pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm=")
+    printf '%s\\n' "$codex_row" "$child_row"; exit 0;;
+esac
 case "$3" in
-  ${codexPid}) echo '${codexPid} ${childPid} ${codexPid} ${codexPid} ttys999 S Sat Dec 26 00:01:00 2026 /fixture/codex';;
-  ${childPid}) echo '${childPid} 1 ${childPid} ${codexPid} ttys999 S Sat Dec 26 00:01:00 2026 /bin/sh';;
+  ${codexPid}) echo "$codex_row";;
+  ${childPid}) echo "$child_row";;
   *) exit 1;;
 esac
 `,
