@@ -439,8 +439,7 @@ local function select_task(title, tasks, continuation)
           reviews[#reviews + 1] = tostring(review.role or "?") .. "=" .. tostring(review.status or "missing") ..
             "/" .. tostring(review.freshness or "unknown")
         end
-        subtitle = subtitle .. " · " .. repo.repo .. ":" .. repo.branch .. " FAT " ..
-          tostring(repo.fat.status or "missing") .. "/" .. tostring(repo.fat.freshness or "unknown") ..
+        subtitle = subtitle .. " · " .. repo.repo .. ":" .. repo.branch .. " " .. repo.delivery_label ..
           " Review " .. (#reviews > 0 and table.concat(reviews, ", ") or "missing")
       end
     end

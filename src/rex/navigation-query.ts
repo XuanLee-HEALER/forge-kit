@@ -27,7 +27,8 @@ async function observatory(root: string): Promise<string | null> {
     const instances = registry.instances.filter((entry) => entry.root === root);
     if (instances.length !== 1) return null;
     const [instance] = instances;
-    const response = await fetch(`http://${uiHost}:${registry.service.port}/api/instances`, {
+    const apiBase = new URL(`http://${uiHost}:${registry.service.port}/api/`);
+    const response = await fetch(new URL("instances", apiBase), {
       redirect: "error",
       signal: AbortSignal.timeout(800),
     });
@@ -98,6 +99,7 @@ function parentBrief(ledger: Ledger, task: TaskRecord) {
       repo,
       branch,
       fat: { status: fat.status, freshness: fat.freshness },
+      delivery_label: `FAT ${fat.status ?? "missing"}/${fat.freshness ?? "unknown"}`,
       reviews: reviews.map(({ role, status, freshness }) => ({ role, status, freshness })),
     }));
     return {
