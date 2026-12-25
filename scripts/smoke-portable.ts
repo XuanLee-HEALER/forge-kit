@@ -49,15 +49,30 @@ function launch(argv: string[], cwd: string, env: NodeJS.ProcessEnv): Command {
   return command;
 }
 
-/** Signal only the process group created for this smoke command, including its descendants. */
+function commandExited(command: Command): boolean {
+  return command.done || command.child.exitCode !== null || command.child.signalCode !== null;
+}
+
+/** Signal the smoke command's process group, falling back to its live child on a permission error. */
 function signalGroup(command: Command, signal: NodeJS.Signals | 0): boolean {
-  if (!command.child.pid) return false;
+  const pid = command.child.pid;
+  if (command.done || !pid) return false;
   try {
-    process.kill(-command.child.pid, signal);
+    process.kill(-pid, signal);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code !== "EPERM") throw error;
+    if (commandExited(command)) return false;
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch (fallbackError) {
+      const fallbackCode = (fallbackError as NodeJS.ErrnoException).code;
+      if (fallbackCode === "ESRCH" || (fallbackCode === "EPERM" && commandExited(command))) return false;
+      throw fallbackError;
+    }
   }
 }
 
@@ -65,7 +80,7 @@ async function stop(command: Command): Promise<void> {
   if (signalGroup(command, "SIGTERM")) {
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline && signalGroup(command, 0)) await Bun.sleep(50);
-    signalGroup(command, "SIGKILL");
+    if (Date.now() >= deadline) signalGroup(command, "SIGKILL");
   }
   await command.exited;
 }
@@ -171,6 +186,14 @@ async function smokePortable(): Promise<void> {
     }
   }
 
+  let failed = false;
+  function reportCleanupError(error: unknown): void {
+    if (!failed) {
+      failed = true;
+      throw error;
+    }
+    console.error("Portable smoke cleanup failed:", error instanceof Error ? error.message : String(error));
+  }
   try {
     for (const directory of [home, workbench, env.TMPDIR, env.CODEX_HOME]) mkdirSync(directory);
     await step("git init", ["/usr/bin/git", "init", "--quiet", workbench]);
@@ -202,15 +225,22 @@ async function smokePortable(): Promise<void> {
     await checkService(active, port);
     if (interruptSignal) throw new Error("Portable smoke interrupted");
   } catch (error) {
+    failed = true;
     if (active) console.error(active.stderr || active.stdout);
     throw error;
   } finally {
     try {
       if (active) await stop(active);
+    } catch (error) {
+      reportCleanupError(error);
     } finally {
       process.off("SIGINT", onInterrupt);
       process.off("SIGTERM", onTerminate);
-      rmSync(temporary, { recursive: true, force: true });
+      try {
+        rmSync(temporary, { recursive: true, force: true });
+      } catch (error) {
+        reportCleanupError(error);
+      }
     }
   }
   if (interruptSignal) throw new Error("Portable smoke interrupted");
