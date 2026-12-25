@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://xuanlee-healer.github.io/forge-kit/
+    about: Read the architecture and troubleshooting Book.
+  - name: Security reports
+    url: https://github.com/XuanLee-HEALER/forge-kit/blob/main/SECURITY.md
+    about: Follow the private vulnerability reporting guidance.
