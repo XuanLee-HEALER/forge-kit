@@ -1,0 +1,54 @@
+import { managedStatus } from "./installation";
+import { inRex, parseRexObject, runRex } from "./process";
+
+/** Verify the live API and loaded Action through bounded, read-only probes. */
+export function rexStatus(deadline = Date.now() + 2500) {
+  const managed = managedStatus();
+  const environment = inRex();
+  const version = runRex(["--version"], Math.min(700, deadline - Date.now()));
+  const cli = {
+    available: version.status === "ok",
+    version: version.status === "ok" ? version.stdout.trim() : null,
+  };
+  const identity =
+    cli.available && environment ? runRex(["whoami", "--json"], Math.min(700, deadline - Date.now())) : null;
+  const identified = identity && parseRexObject(identity);
+  const revisionFromVersion = cli.version?.match(/(?:rev(?:ision)?\.?\s*[:=]?\s*)(\d+)/i)?.[1];
+  let revision =
+    Number(
+      identified?.api_revision ?? identified?.apiRevision ?? identified?.revision ?? revisionFromVersion ?? 0,
+    ) || null;
+  const probe =
+    environment && identified && managed.complete && (revision === null || revision >= 17)
+      ? parseRexObject(
+          runRex(["do", "forge_ask_pick", "--args", '{"probe":true}'], Math.min(700, deadline - Date.now())),
+        )
+      : null;
+  if (typeof probe?.revision === "number") revision = probe.revision;
+  const custom_ui = revision !== null && revision >= 17 && probe?.status !== "unsupported";
+  const ask_available = Boolean(
+    environment && identified && managed.complete && custom_ui && probe?.status === "available",
+  );
+  const reason = !cli.available
+    ? version.status === "no_cli"
+      ? "missing_cli"
+      : "cli_failed"
+    : !environment
+      ? "not_rex"
+      : !identified
+        ? "no_client"
+        : (revision !== null && !custom_ui) || probe?.status === "unsupported"
+          ? "unsupported"
+          : !managed.complete
+            ? "not_installed"
+            : !ask_available
+              ? "not_loaded"
+              : "available";
+  return { in_rex: environment, cli, api: { revision, custom_ui }, managed, ask_available, reason };
+}
+
+/** A Guard probe is optional and must leave time to return its ordinary result. */
+export function rexAskAvailable(deadline: number): boolean {
+  if (!inRex() || !managedStatus().complete || deadline - Date.now() < 200) return false;
+  return rexStatus(deadline - 100).ask_available;
+}

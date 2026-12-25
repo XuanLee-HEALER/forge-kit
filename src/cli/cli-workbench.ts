@@ -223,6 +223,7 @@ export function registerWorkbenchCommands(program: Command) {
         if (res.issues.length === 0) console.log("  All checks passed.");
         for (const hint of res.extension_hints)
           console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
+        console.log(`  [INFO] (rex) ${res.rex.reason}`);
         const trust = checkCodexHooksTrust(res.root);
         if (trust.checked && trust.totalCount > 0 && trust.trustedCount < trust.totalCount) {
           console.log(
