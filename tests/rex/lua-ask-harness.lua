@@ -16,6 +16,11 @@ local function encode(v)
   return '{' .. table.concat(items, ',') .. '}'
 end
 local function ui(kind, opts)
+  for level = 2, 100 do
+    local frame = debug.getinfo(level, 'f')
+    if not frame then break end
+    if frame.func == pcall or frame.func == xpcall then return nil, 'failed' end
+  end
   local file = assert(io.open(events, 'a'))
   file:write(encode({kind=kind, options=opts}), '\n')
   file:close()
@@ -27,6 +32,10 @@ rex = {
   action = function(def)
     assert(actions[def.name] == nil, 'duplicate action ' .. def.name)
     actions[def.name] = def
+  end,
+  call = function(method)
+    assert(method == "client.list")
+    return {clients={{connection_state="connected",version="1.0.1",client_id="fixture-client",kind="app"}}}
   end,
   ui = { pick = function(opts) return ui('pick', opts) end,
          input = function(opts) return ui('input', opts) end },
@@ -43,5 +52,5 @@ if action_name == 'list' then
   print(encode(names))
 else
   assert(actions[action_name], 'missing action ' .. action_name)
-  print(encode(actions[action_name].run({block_id='fixture-pane', session_id='fixture-session', origin='api'}, input.args)))
+  print(encode(actions[action_name].run({block_id='fixture-pane', session_id='fixture-session', origin='api', client_id='fixture-client'}, input.args)))
 end

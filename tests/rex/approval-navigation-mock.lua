@@ -95,6 +95,11 @@ rex = {
     error("Unexpected command: " .. command)
   end,
   ui = { pick = function(options)
+    for level=2,100 do
+      local frame = debug.getinfo(level, 'f')
+      if not frame then break end
+      if frame.func == pcall or frame.func == xpcall then return nil, 'failed' end
+    end
     picks = picks + 1
     event("pick", options)
     assert(#writes == 0)
@@ -114,6 +119,12 @@ dofile(config .. "/init.lua")
 local names = {}
 for name in pairs(actions) do names[#names+1] = name end
 table.sort(names)
-local result = actions[scenario.action].run(context, scenario.args or {cwd=scenario.root})
+-- Model the Rex service boundary independently of the action coroutine stack.
+local thread = coroutine.create(actions[scenario.action].run)
+local ok, result = coroutine.resume(thread, context, scenario.args or {cwd=scenario.root})
+if not ok then
+  assert(scenario.failure == "ui-failed" and tostring(result):find("Synthetic UI failure", 1, true), tostring(result))
+  result = { status = "failed" }
+end
 local output = {result=result, names=names, trace=trace, writes=writes, opened=opened}
 print(encode(output))
