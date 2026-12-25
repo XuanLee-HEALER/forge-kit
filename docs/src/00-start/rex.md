@@ -103,7 +103,7 @@ forge rex pending --session example-session --json
 
 省略 `--session` 时列出工作台范围内的候选，不能据此认定当前会话有权执行每项动作。传入实际 Codex 主会话 ID 后按会话检查交付资格、会话相关的撤销资格及关联快轨的批准资格：例如带 ACTIVE 快轨的 Runbook 撤销与 ACTIVE 快轨自身撤销须符合批准会话；关联已批准 Runbook 的快轨批准须由同一批准会话发起且原单未过期。原单仍待批准时也可能列出关联快轨，批准会联动批准原单；若原单已获批准，快轨到期时间取新 TTL 与原单到期时间中的较早者。快轨条目的 `summary.stages` 展示有序阶段，`impact.linked_runbook` 提示联动批准，`timing.linked_runbook_expires_at` 和 `timing.expiry_rule` 展示关联期限和取早规则。所有条目仍须经过最终领域校验。
 
-核查超时或远端证据不可用时，JSON 额外返回 `unverified` 数组，列明未核实的批准项（`kind`、`id`、`action`）。已独立核实的其他候选仍可操作，文本输出与面板明确提示清单核查未完成。
+批准资格核查超时或显式报告远端证据不可用（`PrUnavailable`）时，JSON 额外返回 `unverified` 数组，列明未核实的批准项（`kind`、`id`、`action`），文本输出与面板提示清单核查未完成。精确远端读取快速失败时也可能排除批准候选而不追加 `unverified`。未见该标记不能据此认定全部远端核查已完成。已独立核实的其他候选仍可操作。预期候选缺失时，可用 `forge ledger show <task-id> --json` 核对任务账本，并在网络恢复后以原会话参数重新运行 `forge rex pending --json`（按原查询保留 `--session`）。
 
 核查完整且无匹配条目时的 JSON 为 `{"workbench_root":"/path/to/workspace","pending":[],"revocable":[]}`。`pending` 和 `revocable` 分别列出批准和撤销候选。条目示例：
 
