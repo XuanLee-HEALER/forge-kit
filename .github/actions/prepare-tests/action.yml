@@ -1,0 +1,29 @@
+name: Prepare full test dependencies
+description: Discover Chrome and restore locked historical dependencies and fixtures
+runs:
+  using: composite
+  steps:
+    - name: Discover Chrome
+      shell: bash
+      run: |
+        for browser in \
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+          "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
+          if [[ -x "$browser" ]]; then
+            echo "FORGE_BROWSER_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+            exit 0
+          fi
+        done
+        browser="$(command -v google-chrome || command -v chrome || command -v chromium || true)"
+        if [[ -n "$browser" && -x "$browser" ]]; then
+          echo "FORGE_BROWSER_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+          exit 0
+        fi
+        echo "Preinstalled Chrome could not be located" >&2
+        exit 1
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.bun/install/cache
+          .workbench/fixtures/historical
+        key: historical-${{ runner.os }}-${{ runner.arch }}-bun-1.4.4-${{ hashFiles('bun.lock', 'scripts/historical-fixture-*.ts', 'scripts/prepare-historical-fixtures.ts') }}

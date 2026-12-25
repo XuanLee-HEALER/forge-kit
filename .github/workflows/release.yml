@@ -1,0 +1,85 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
+      - uses: ./.github/actions/setup-tools
+      - uses: ./.github/actions/prepare-tests
+      - run: just setup
+      - name: Verify release version
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="$(bun scripts/check-version.ts)"
+          [[ "$RELEASE_TAG" == "v$version" ]]
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - run: just check
+      - run: bun scripts/test-with-historical-fixtures.ts
+      - run: just build
+      - run: just package
+      - run: just smoke-portable
+      - name: Verify and publish assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          archive="forge-kit-${RELEASE_TAG}-darwin.tar.gz"
+          cd dist-release
+          for asset in "$archive" "$archive.sha256" SHA256SUMS.txt install.sh; do
+            test -s "$asset"
+          done
+          shasum -a 256 -c "$archive.sha256"
+          shasum -a 256 -c SHA256SUMS.txt
+          cmp install.sh ../scripts/install.sh
+          notes="$(mktemp)"
+          cat > "$notes" <<'NOTES'
+          Install forge-kit on macOS:
+
+          ```sh
+          curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash
+          ```
+
+          To verify the downloaded archive, place it beside SHA256SUMS.txt and run
+          `shasum -a 256 -c SHA256SUMS.txt`.
+          NOTES
+          gh release create "$RELEASE_TAG" --verify-tag --notes-file "$notes" \
+            "$archive" "$archive.sha256" SHA256SUMS.txt install.sh
+  docs:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: refs/tags/${{ needs.release.outputs.tag }}

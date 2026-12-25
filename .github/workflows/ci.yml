@@ -1,0 +1,40 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tools
+        with:
+          book: 'false'
+      - run: just --list
+      - run: just setup
+      - run: just check
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-tools
+      - uses: ./.github/actions/prepare-tests
+      - run: just setup
+      - run: bun scripts/test-with-historical-fixtures.ts
+  build-and-smoke:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tools
+      - run: just setup
+      - run: just build
+      - run: just package
+      - run: just smoke-portable

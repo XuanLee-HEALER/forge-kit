@@ -1,0 +1,44 @@
+name: Docs
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref of the published release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: macos-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/setup-tools
+      - uses: actions/configure-pages@v5
+      - run: just docs-build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/book
+      - uses: actions/deploy-pages@v4
+        id: deployment
