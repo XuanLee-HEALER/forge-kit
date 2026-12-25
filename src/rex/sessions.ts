@@ -132,7 +132,7 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
 function renameSessionBlock(block: string, name: string): void {
   if (!safeBlockId(block)) return;
   const list = () => {
-    const object = parseRexObject(runRex(["-s", block, "block", "list", "--json"], 250));
+    const object = parseRexObject(runRex(["-s", block, "block", "list", "--json"], 1500));
     if (!Array.isArray(object?.blocks)) return null;
     const blocks = object.blocks as { block_id?: unknown; window_id?: unknown }[];
     const targets = blocks.filter((item) => item && item.block_id === block);
@@ -150,9 +150,9 @@ function renameSessionBlock(block: string, name: string): void {
     };
   };
   const before = list();
-  if (!before || runRex(["block", "rename", "-s", block, block, name], 250).status !== "ok") return;
+  if (!before || runRex(["block", "rename", "-s", block, block, name], 1500).status !== "ok") return;
   if (!before.singleton) return;
   const after = list();
   if (after?.singleton && after.windowId === before.windowId)
-    runRex(["window", "rename", "-s", block, name], 250);
+    runRex(["window", "rename", "-s", block, name], 1500);
 }

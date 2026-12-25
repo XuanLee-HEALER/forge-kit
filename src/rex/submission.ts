@@ -73,7 +73,7 @@ function pwdPath(pwd: JsonObject): string {
 }
 
 function blockWindow(block: string, rexSession: string): string {
-  const reply = parseRexObject(runRex(["-s", rexSession, "block", "list", "--json"], 700));
+  const reply = parseRexObject(runRex(["-s", rexSession, "block", "list", "--json"], 2000));
   if (!Array.isArray(reply?.blocks)) throw new Error("Rex block list unavailable");
   const targets = reply.blocks.map(object).filter((row) => row?.block_id === block);
   const window = targets[0]?.window_id;
@@ -100,7 +100,7 @@ export function identifySubmission(block: string, raw: string): Identity {
   const methods = ["process", "pwd", "input_mode"] as const;
   const verified: Record<string, JsonObject> = {};
   for (const method of methods) {
-    const reply = parseRexObject(runRex(["block", "call", "-s", rexSession, "-b", block, method], 700));
+    const reply = parseRexObject(runRex(["block", "call", "-s", rexSession, "-b", block, method], 2000));
     if (
       !reply ||
       !object(observations[method]) ||
