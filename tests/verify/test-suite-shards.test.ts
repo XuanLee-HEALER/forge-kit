@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { planTestJobs, type TestJob } from "../../scripts/test-suite-plan";
 import { kit } from "../helpers/sandbox";
@@ -156,6 +156,8 @@ console.log(JSON.stringify({manifest: [], built: 0, reused: 0}));
         const result = await suite.run(args, "2", entry).result();
         expect(result.code, result.output).not.toBe(0);
         expect(result.output).toMatch(/shard/i);
+        expect(result.output).not.toContain(suite.root);
+        expect(result.output).not.toContain(realpathSync(suite.root));
         expect(suite.starts()).toEqual([]);
         expect(existsSync(prepLog)).toBe(false);
       }
