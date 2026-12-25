@@ -1,6 +1,8 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ledgerDbPath, type TaskRecord } from "../ledger/base/types";
+import { taskMemory } from "../ledger/memory/memory";
+import { memoryText } from "../ledger/memory/memory-text";
 import { readinessCheckout } from "../ledger/readiness/readiness-checkout";
 import { inspectReadiness, requiresProductionCi } from "../ledger/readiness/readiness";
 import { Ledger } from "../ledger/store";
@@ -46,7 +48,8 @@ function resource(root: string, path: string): Resource | null {
     const rel = relative(root, target);
     if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep) || !statSync(target).isFile())
       return null;
-    return { label: basename(target), target };
+    if (findWorkbenchRoot(dirname(target), true) !== root) return null;
+    return { label: memoryText(basename(target), 160) ?? "", target };
   } catch {
     return null;
   }
@@ -81,6 +84,27 @@ function taskResources(ledger: Ledger, task: TaskRecord, url: string | null): Re
     if (item && !resources.some((other) => other.target === item.target)) resources.push(item);
   }
   return resources;
+}
+
+/** Preserve the subtask candidate brief from the existing memory projection. */
+function parentBrief(ledger: Ledger, task: TaskRecord) {
+  try {
+    const memory = taskMemory(ledger, task.task_id);
+    const repos = memory.repos.map(({ repo, branch, fat, reviews }) => ({
+      repo,
+      branch,
+      fat: { status: fat.status, freshness: fat.freshness },
+      reviews: reviews.map(({ role, status, freshness }) => ({ role, status, freshness })),
+    }));
+    return {
+      repos,
+      child_count: memory.children.length,
+      pending_absorb: memory.pending_absorb.length,
+      markdown: memory.markdown,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function readinessGaps(ledger: Ledger, task: TaskRecord): string[] {
@@ -142,7 +166,7 @@ export async function readNavigation(rootOnly: boolean) {
     const tasks = rows.map((row) => ({
       task_id: row.task_id,
       parent_task_id: row.parent_task_id ?? null,
-      title: redactUiText(row.title),
+      title: memoryText(row.title, 500) ?? "",
       status: row.status,
       endpoint: row.endpoint,
       verification_depth: row.verification_depth,
@@ -150,6 +174,7 @@ export async function readNavigation(rootOnly: boolean) {
       updated_at: row.updated_at,
       gaps: readinessGaps(ledger, row),
       resources: taskResources(ledger, row, url),
+      brief: row.parent_task_id ? null : parentBrief(ledger, row),
     }));
     return {
       workbench_root: root,

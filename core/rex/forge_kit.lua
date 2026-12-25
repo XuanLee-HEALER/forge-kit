@@ -296,6 +296,20 @@ local function select_task(title, tasks)
   local options = {}
   for _, task in ipairs(tasks) do
     local subtitle = task.status .. " · " .. task.endpoint
+    if type(task.brief) == "table" then
+      subtitle = subtitle .. " · Children: " .. tostring(task.brief.child_count) ..
+        " · Pending absorption: " .. tostring(task.brief.pending_absorb)
+      for _, repo in ipairs(task.brief.repos or {}) do
+        local reviews = {}
+        for _, review in ipairs(repo.reviews or {}) do
+          reviews[#reviews + 1] = tostring(review.role or "?") .. "=" .. tostring(review.status or "missing") ..
+            "/" .. tostring(review.freshness or "unknown")
+        end
+        subtitle = subtitle .. " · " .. repo.repo .. ":" .. repo.branch .. " FAT " ..
+          tostring(repo.fat.status or "missing") .. "/" .. tostring(repo.fat.freshness or "unknown") ..
+          " Review " .. (#reviews > 0 and table.concat(reviews, ", ") or "missing")
+      end
+    end
     if type(task.gaps) == "table" and #task.gaps > 0 then
       subtitle = subtitle .. " · " .. table.concat(task.gaps, "; ")
     end
