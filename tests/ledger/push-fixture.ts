@@ -43,6 +43,9 @@ function cliFor(s: Sandbox, packaged: boolean) {
   expect(readdirSync(dist).sort()).toEqual([".docs-output.json", "cli.js", "docs", "ui", "ui-server.js"]);
   expect(lstatSync(join(dist, "cli.js")).isFile()).toBe(true);
   expect(readdirSync(release).sort()).toEqual([
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
     "bin",
     "core",
     "dist",

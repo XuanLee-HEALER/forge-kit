@@ -1,6 +1,5 @@
-import { RedirOperator as Redir, type Redirect } from "sh-syntax/sync";
+import type { Redirect } from "sh-syntax/sync";
 import { redactArguments, redactAuditText } from "../../shared/redact";
-import { shellSource } from "../../command-analysis/shell-words";
 
 const runtimeQuery =
   /(?:^|[^\w.-])(?:forge|src\/bin\/cli\.ts|dist\/cli\.js|\.workbench\/bin\/cli\.js)(?:["']?\s+(?:--\s+)?["']?|["']\s*,\s*["'])rt(?:["']?\s+["']?|["']\s*,\s*["'])query\b/;
@@ -35,6 +34,7 @@ function inlineCodeEnd(line: string, position: number): number | undefined {
 function hasUnclosedHeredoc(node: unknown): boolean {
   if (!node || typeof node !== "object") return false;
   if ((node as { type?: string }).type === "Redirect") {
+    const { RedirOperator: Redir } = require("sh-syntax/sync") as typeof import("sh-syntax/sync");
     const redirect = node as Redirect;
     if ((redirect.op === Redir.Hdoc || redirect.op === Redir.DashHdoc) && !redirect.closePos.line)
       return true;
@@ -43,6 +43,9 @@ function hasUnclosedHeredoc(node: unknown): boolean {
 }
 
 function commandEnd(lines: string[], start: number, offset: number): number {
+  // Most audit text has no runtime query. Initialize the shell parser only for a query boundary.
+  const { shellSource } =
+    require("../../command-analysis/shell-words") as typeof import("../../command-analysis/shell-words");
   const limit = Math.min(lines.length, start + 256);
   // Parse complete display paragraphs so unrelated prose cannot invalidate the query AST.
   for (let end = start + 1; end <= limit; end++) {

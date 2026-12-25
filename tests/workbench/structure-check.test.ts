@@ -228,13 +228,15 @@ test("S1-01 bun run check rejects a type-correct formatted deprecated reference 
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     writeFileSync(
       join(cwd, "package.json"),
-      JSON.stringify({ type: "module", scripts: pkg.scripts }, null, 2) + "\n",
+      JSON.stringify({ type: "module", version: pkg.version, scripts: pkg.scripts }, null, 2) + "\n",
     );
     copyFileSync(join(root, "biome.json"), join(cwd, "biome.json"));
     symlinkSync(join(root, "node_modules"), join(cwd, "node_modules"), "dir");
     mkdirSync(join(cwd, "scripts"), { recursive: true });
     mkdirSync(join(cwd, "ui/src"), { recursive: true });
     copyFileSync(join(root, "scripts/check-structure.ts"), join(cwd, "scripts/check-structure.ts"));
+    copyFileSync(join(root, "scripts/check-version.ts"), join(cwd, "scripts/check-version.ts"));
+    copyFileSync(join(root, "kit.toml"), join(cwd, "kit.toml"));
     copyFileSync(join(root, "ui/tsconfig.json"), join(cwd, "ui/tsconfig.json"));
     writeFileSync(join(cwd, "ui/src/main.ts"), "export {};\n");
     writeFileSync(join(cwd, path), deprecatedCall);

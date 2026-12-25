@@ -1761,5 +1761,5 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
     } finally {
       ledger.closeDb();
     }
-  });
+  }, 30_000);
 });

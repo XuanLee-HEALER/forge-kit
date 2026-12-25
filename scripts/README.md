@@ -16,6 +16,10 @@ private. Do not commit the bundles.
 
 The reproducibility checks use Bun 1.4.4. The historical lockfiles and Bun's
 isolated linker keep dependency paths relative to the extracted source tree.
+Use `--online` to populate an empty Bun cache from the historical lockfiles.
+For a clean checkout, run `just setup` followed by
+`bun scripts/test-with-historical-fixtures.ts`, which prepares pinned fixtures
+and passes their manifest directly to `just test-all` as environment variables.
 Different Bun versions or dependency inputs can change bundle bytes. Every artifact
 must match its pinned SHA-256 before publication.
 

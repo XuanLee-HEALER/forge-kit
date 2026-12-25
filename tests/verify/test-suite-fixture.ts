@@ -1,10 +1,15 @@
 import { expect } from "bun:test";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { kit, sandbox } from "../helpers/sandbox";
 
 const runnerScript = "scripts/test-all.ts";
-export const runnerScripts = [runnerScript, "scripts/test-suite-plan.ts", "scripts/test-suite-scheduling.ts"];
+export const runnerScripts = [
+  runnerScript,
+  "scripts/test-suite-plan.ts",
+  "scripts/test-suite-weights.ts",
+  "scripts/test-suite-scheduling.ts",
+];
 const waitMs = 8_000;
 
 type TestOptions = {
@@ -72,11 +77,13 @@ function suiteFixture() {
   const temporary = join(s.root, "tmp");
   const unrelated = "forge-test-suite-unrelated";
   const eventLog = join(s.root, "started");
+  const completionLog = join(s.root, "completed");
   const release = join(s.root, "release-tests");
   const buildLog = join(s.root, "build-log");
   mkdirSync(temporary);
   mkdirSync(join(temporary, unrelated));
   writeFileSync(eventLog, "");
+  writeFileSync(completionLog, "");
   writeFileSync(buildLog, "");
   const manifest = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
   writeFileSync(
@@ -90,6 +97,8 @@ function suiteFixture() {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(kit, path), target);
   }
+  mkdirSync(join(s.work, "node_modules"));
+  symlinkSync(join(kit, "node_modules/commander"), join(s.work, "node_modules/commander"));
   // Keep the runner's build invocation and bundle contract while using a tiny delivery test.
   writeFileSync(
     join(s.work, "scripts/build.ts"),
@@ -136,12 +145,18 @@ test("suite scheduling fixture", async () => {
     historicalCache: process.env.FORGE_TEST_HISTORICAL_BUN_CACHE ?? null,
     installCache: process.env.BUN_INSTALL_CACHE_DIR ?? null,
   }) + "\\n");
+  appendFileSync(process.env.SUITE_COMPLETION_LOG, JSON.stringify({
+    event: "start", file: ${JSON.stringify(file)}, shard: Number(process.env.FORGE_DELIVERY_SHARD), shards: Number(process.env.FORGE_DELIVERY_SHARDS),
+  }) + "\\n");
   try {
     while (${options.blocked === true} && !existsSync(process.env.SUITE_RELEASE)) await Bun.sleep(20);
     ${options.inspect ?? ""}
     expect(${options.fail === true}).toBe(false);
   } finally {
     descendant?.kill();
+    appendFileSync(process.env.SUITE_COMPLETION_LOG, JSON.stringify({
+      event: "finish", file: ${JSON.stringify(file)}, shard: Number(process.env.FORGE_DELIVERY_SHARD), shards: Number(process.env.FORGE_DELIVERY_SHARDS),
+    }) + "\\n");
   }
 }, 15_000);
 ${options.extra ?? ""}
@@ -150,6 +165,7 @@ ${options.extra ?? ""}
     },
     work: s.work,
     root: s.root,
+    bin: s.bin,
     temporary,
     privateFile: s.privateFile,
     buildCount: () => readFileSync(buildLog, "utf8").split("\n").filter(Boolean).length,
@@ -165,13 +181,20 @@ ${options.extra ?? ""}
         ...s.env,
         TMPDIR: temporary,
         SUITE_EVENT_LOG: eventLog,
+        SUITE_COMPLETION_LOG: completionLog,
         SUITE_RELEASE: release,
         SUITE_BUILD_LOG: buildLog,
         FORGE_TEST_WORKERS: workers,
         ...overrides,
       };
-      const args = preload ? ["--preload", preload, runnerScript] : ["run", script];
-      const child = Bun.spawn([process.execPath, ...args, ...files], {
+      const command = preload
+        ? [process.execPath, "--preload", preload, runnerScript]
+        : script === "just"
+          ? ["just", "test-all"]
+          : script === "historical"
+            ? [process.execPath, "scripts/test-with-historical-fixtures.ts"]
+            : [process.execPath, "run", script];
+      const child = Bun.spawn([...command, ...files], {
         cwd: s.work,
         env,
         stdin: "ignore",
@@ -200,6 +223,15 @@ ${options.extra ?? ""}
       };
     },
     starts,
+    events: () =>
+      readFileSync(completionLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) =>
+            JSON.parse(line) as Pick<Start, "file" | "shard" | "shards"> & { event: "start" | "finish" },
+        ),
     release: () => writeFileSync(release, ""),
     temporaryEntries: () => readdirSync(temporary).sort(),
     unrelated,

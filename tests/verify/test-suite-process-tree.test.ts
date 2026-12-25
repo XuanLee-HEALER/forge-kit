@@ -35,6 +35,7 @@ test("interrupted suite kills a detached descendant that ignores SIGTERM", async
   try {
     cpSync(join(kit, "scripts"), join(s.work, "scripts"), { recursive: true });
     symlinkSync(join(kit, "src"), join(s.work, "src"));
+    symlinkSync(join(kit, "node_modules"), join(s.work, "node_modules"));
     mkdirSync(join(s.work, "tests/helpers"), { recursive: true });
     copyFileSync(join(kit, "tests/helpers/git-tool.ts"), join(s.work, "tests/helpers/git-tool.ts"));
     s.privateFile(

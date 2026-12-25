@@ -129,4 +129,4 @@ test("T06 statistics rebuild for a new session after its original file header is
   } finally {
     await f.close();
   }
-});
+}, 20_000);

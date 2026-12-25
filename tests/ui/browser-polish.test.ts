@@ -401,7 +401,27 @@ async function imageFailure(
   await activateByKeyboard(failed, evidence, "decode retry");
   await loadedImage(page, webp);
 
-  const failNetwork = (route: Route) => route.abort("failed");
+  // Metadata refreshes can request the media again while the keyboard is moving
+  // to Retry. Keep the network failure active until the actual Retry activation.
+  await page.evaluate(() => {
+    Object.assign(globalThis, { fixtureMediaRetry: false });
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest(".file-preview [role=alert] button")?.textContent?.trim() === "重试"
+        ) {
+          Object.assign(globalThis, { fixtureMediaRetry: true });
+        }
+      },
+      { capture: true },
+    );
+  });
+  const failNetwork = async (route: Route) => {
+    if (await page.evaluate(() => Reflect.get(globalThis, "fixtureMediaRetry"))) await route.continue();
+    else await route.abort("failed");
+  };
   await page.route(networkUrl, failNetwork);
   await button(fileTree(page), jpg.name).click();
   await alert.waitFor();
@@ -414,9 +434,9 @@ async function imageFailure(
   await artifactGone(page, webp);
   await button(fileTree(page), jpg.name).click();
   await failed.waitFor();
-  await page.unroute(networkUrl, failNetwork);
   await activateByKeyboard(failed, evidence, "media retry");
   await loadedImage(page, jpg);
+  await page.unroute(networkUrl, failNetwork);
 
   await status(page).waitFor();
   const delayed = await holdArtifact(page, fixture, "artifact", "alpha", primaryTask, jpg.name);

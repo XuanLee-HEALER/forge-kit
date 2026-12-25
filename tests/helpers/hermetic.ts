@@ -1,5 +1,5 @@
 import { beforeEach, afterEach } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ export function isolateHome() {
   let dir: string;
   let saved: Record<string, string | undefined>;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "forge-home-"));
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "forge-home-")));
     saved = {};
     for (const key of [
       "HOME",

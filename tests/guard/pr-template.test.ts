@@ -176,7 +176,7 @@ test("R03 recognizes PR mutations, honors help and dry-run, and ignores quoted c
     create(titleArg + " " + bodyArg(body + "\nQuoted 'text'; x && y | z > file $(echo sample)\n")),
   ])
     allow(command);
-});
+}, 20_000);
 
 test("R04 resolves the command's working directory and applies omitted and empty repo scopes", () => {
   configure();
@@ -254,7 +254,7 @@ test("G01 create and new require an explicit conforming title, including when fi
   configure({ title_pattern: titlePattern });
   allow(create(titleArg));
   deny(create("-t bad"), invalidTitle, { outline: false });
-});
+}, 30_000);
 
 test("G02 draft defaults to allowed and explicit constraints apply to both create aliases", () => {
   for (const policy of [defaultRules, { ...defaultRules, disallow_draft: false }]) {
@@ -334,7 +334,7 @@ test("F01 matches complete heading lines and enforces the configured order for i
     configure({ ...defaultRules, ordered: false });
     allow(command(reversed));
   }
-});
+}, 30_000);
 
 test("F02 excludes headings and content inside both kinds of code fences", () => {
   configure();

@@ -9,6 +9,7 @@ test("S01 distinguishes a missing value before another option from a file named 
     for (const path of [
       "package.json",
       "scripts/test-affected.ts",
+      "scripts/test-affected-domains.ts",
       "src/git/changed-paths.ts",
       "src/git/git.ts",
       "src/shared/read-observer.ts",

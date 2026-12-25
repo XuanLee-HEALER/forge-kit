@@ -1,0 +1,146 @@
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { kit } from "../helpers/sandbox";
+
+const read = (path: string) => readFileSync(join(kit, path), "utf8");
+
+test("G01/G02 project governance covers release history, contribution, security, and GitHub templates", () => {
+  const changelog = read("CHANGELOG.md");
+  for (let patch = 0; patch <= 9; patch++) {
+    expect(changelog).toMatch(new RegExp(`^## v0\\.13\\.${patch}(?:\\s|$)`, "m"));
+  }
+  expect(changelog).toMatch(/^## v0\.13\.9.*Unreleased/m);
+  const contributing = read("CONTRIBUTING.md");
+  for (const item of [
+    "macOS",
+    "Bun",
+    "just",
+    "mdBook",
+    "main",
+    "pull request",
+    "Conventional Commits",
+    "just check",
+    "just ci",
+    "MITNC-1.0",
+  ])
+    expect(contributing).toContain(item);
+  const security = read("SECURITY.md");
+  for (const item of [
+    "local-first",
+    "loopback",
+    "does not provide user authentication",
+    "Do not forward",
+    "physical fuse",
+    "tool-call boundary",
+    "/security/advisories/new",
+  ])
+    expect(security).toContain(item);
+
+  expect(read(".github/PULL_REQUEST_TEMPLATE.md").match(/^## .+$/gm)).toEqual([
+    "## Summary",
+    "## Changes",
+    "## Verification",
+  ]);
+  for (const name of ["bug_report", "feature_request"]) {
+    const issue = parse(read(`.github/ISSUE_TEMPLATE/${name}.yml`));
+    expect(issue.name).toBeTruthy();
+    expect(issue.body.length).toBeGreaterThan(0);
+  }
+  expect(parse(read(".github/ISSUE_TEMPLATE/config.yml"))).toHaveProperty("blank_issues_enabled");
+  expect(parse(read(".github/dependabot.yml"))).toMatchObject({
+    version: 2,
+    updates: expect.arrayContaining([expect.objectContaining({ "package-ecosystem": "github-actions" })]),
+  });
+});
+
+test("B01 Book navigation includes installation, quick start, and current development guidance", () => {
+  const summary = read("docs/src/SUMMARY.md");
+  for (const [, path] of summary.matchAll(/\]\(([^()]+\.md)\)/g)) {
+    expect(existsSync(join(kit, "docs/src", path)), path).toBe(true);
+  }
+  for (const chapter of [
+    "00-start/installation.md",
+    "00-start/quick-start.md",
+    "04-operations/development-and-testing.md",
+  ])
+    expect(summary).toContain(chapter);
+  const introduction = read("docs/src/README.md");
+  for (const item of ["v0.13.9", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  expect(introduction).not.toContain("v0.11.6");
+  const installation = read("docs/src/00-start/installation.md");
+  expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
+  expect(installation).toContain('"$workspace/.workbench/bin/forge" --version');
+  expect(installation).toContain('installed_forge="$HOME/.local/bin/forge"');
+  for (const item of ["FORGE_BIN_DIR", "FORGE_KIT_ROOT", "kit_version", "kit_root"])
+    expect(installation).toContain(item);
+  const quickStart = read("docs/src/00-start/quick-start.md");
+  for (const item of [
+    'forge init "$workspace"',
+    'forge add-repo "$workspace/repo-a" --workbench "$workspace"',
+    'forge add-repo "$workspace/repo-b" --workbench "$workspace"',
+    'forge ui serve --cwd "$workspace"',
+    "http://127.0.0.1:4318/docs/",
+  ])
+    expect(quickStart).toContain(item);
+  const development = read("docs/src/04-operations/development-and-testing.md");
+  for (const item of ["just check", "just build", "just package", "just smoke-portable", "GitHub", "main"])
+    expect(development).toContain(item);
+});
+
+test("B02 English and Chinese landing pages provide the same badges, install and navigation", () => {
+  const english = read("README.md");
+  const chinese = read("README.zh-CN.md");
+  expect(english.split("\n")[0]).toBe("**English** | [简体中文](README.zh-CN.md)");
+  expect(chinese.split("\n")[0]).toBe("[English](README.md) | **简体中文**");
+  expect(english).toContain("macOS only (Darwin)");
+  expect(english).toContain("Built specifically for Codex workflow orchestration");
+  expect(english).toContain("Book (Chinese)");
+  for (const page of [english, chinese]) {
+    for (const badge of ["CI", "Docs", "Release", "macOS only", "OpenAI Codex", "Bun >= 1.4.4", "MITNC-1.0"])
+      expect(page).toContain(`![${badge}]`);
+    expect(page).toContain(
+      "curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash",
+    );
+    expect(page).toContain("https://xuanlee-healer.github.io/forge-kit/");
+    expect(page).toContain("(docs/src/SUMMARY.md)");
+    for (const link of ["CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE"]) {
+      expect(page).toContain(`(${link})`);
+      expect(existsSync(join(kit, link))).toBe(true);
+    }
+    expect(page).toMatch(/```mermaid\n[\s\S]*L0[\s\S]*L1[\s\S]*L2[\s\S]*```/);
+    expect(page.match(/^\d+\.\s/gm)).toHaveLength(3);
+    expect(page).not.toMatch(/!\[[^\]]*\]\([^\n)]*\.(?:png|jpg|jpeg|webp|gif)(?:\?|\))/);
+  }
+  for (const item of [
+    "Evidence ledger",
+    "Specification freeze",
+    "amendments",
+    "independent reviews",
+    "wont_fix",
+    "Isolated verification",
+    "TIA",
+    "Guard physical fuse",
+    "Multi-repository",
+    "Absorb",
+    "Observatory",
+    "read-only",
+  ])
+    expect(english).toContain(item);
+  for (const item of [
+    "证据账本",
+    "规格冻结",
+    "增补",
+    "独立评审",
+    "wont_fix",
+    "隔离验证",
+    "TIA",
+    "物理保险丝",
+    "多仓",
+    "Absorb",
+    "Observatory",
+    "只读实时观测",
+  ])
+    expect(chinese).toContain(item);
+});

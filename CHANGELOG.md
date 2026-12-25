@@ -1,0 +1,62 @@
+# Changelog
+
+## v0.13.9 (Unreleased)
+
+- Add a macOS portable distribution, checksum-verified installation, versioned upgrades and uninstall.
+- Unify development tasks through just, including reproducible packaging, an isolated portable smoke test and cold historical-fixture preparation.
+- Prepare GitHub Actions CI, tagged releases and GitHub Pages documentation deployment.
+- Adopt MITNC-1.0 and add contribution, security and issue-reporting guidance.
+- Introduce bilingual project landing pages and installation and getting-started chapters in the Book.
+
+## v0.13.8 — 2026-12-25
+
+- Split ledger domains and enforce their dependency DAG. Centralize ledger reads and typed Observatory snapshot queries.
+- Separate CLI registration, Git reads, shell analysis, doctor diagnostics and session statistics.
+- Preserve affected-test coverage across relocated modules and implicit consumers.
+
+## v0.13.7 — 2026-12-25
+
+- Establish acyclic top-level domain dependencies and consolidate Darwin filesystem and process operations.
+- Replace deprecated APIs and check TypeScript suggestions.
+- Cover IME recovery and launcher contracts.
+
+## v0.13.6 — 2026-12-25
+
+- Introduce append-only specification addenda, independent review-role coverage and pending range planning.
+- Record human review dispositions and evidence summaries, retaining eligible historical review bindings and dispositions on same-branch reattachment.
+- Enforce independent child history and resolve launcher symlinks physically.
+
+## v0.13.5 — 2026-12-24
+
+- Select affected tests from committed Git changes and bind stage selection to candidate revisions.
+- Preserve verification inheritance bindings and document affected-test inputs.
+- Enforce event-driven verification orchestration and obsolete-run cancellation.
+
+## v0.13.4 — 2026-12-24
+
+- Add configurable, scoped Git commit-subject policies to Guard and preserve commit help behavior.
+
+## v0.13.3 — 2026-12-23
+
+- Preserve eligible evidence and locked tests across child absorption with exact repository and freeze bindings.
+- Bound configurable verification parser inputs and distribute isolated delegation rules.
+- Improve review advancement failure precedence and audit redaction.
+
+## v0.13.2 — 2026-12-23
+
+- Add evidence advancement against pinned task snapshots, including delivery and audit witnesses.
+- Introduce tiered review dispatch, native review controller installation and nested review-session cost attribution.
+- Reconcile live session billing and preserve cumulative usage identities across rollout copies.
+- Bind fixed Git ranges to Observatory's read policy.
+
+## v0.13.1 — 2026-12-23
+
+- Record Session Relay receipts and recover progress through task memory.
+- Track review convergence across technical refreezes and advise on large review and delivery diffs.
+- Cap compact session context at 4500 UTF-8 bytes.
+
+## v0.13.0 — 2026-12-22
+
+- Introduce scoped runbooks, audited emergency sessions and task cleanup.
+- Revalidate wave approvals, audit matching and sweep destinations.
+- Preserve the close event tip and scope frozen-test checks to selected runbook attachments.

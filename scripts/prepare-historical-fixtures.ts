@@ -85,7 +85,7 @@ async function run(argv: string[], cwd: string, signal: AbortSignal) {
 }
 
 /** Stage supplied files and build outstanding artifacts from the pinned Git archive. */
-const buildRelease: HistoricalFixtureBuilder = async (group, missing, stagingDir, signal) => {
+const buildRelease: HistoricalFixtureBuilderWithMode = async (group, missing, stagingDir, signal, online) => {
   const pending: HistoricalFixtureArtifact[] = [];
   for (const artifact of missing) {
     const supplied = process.env[artifact.name];
@@ -137,7 +137,13 @@ const buildRelease: HistoricalFixtureBuilder = async (group, missing, stagingDir
     await run(["tar", "-xf", tar, "-C", source], root, signal);
     // The non-minified historical bundles include dependency source paths from this layout.
     await run(
-      [process.execPath, "install", "--offline", "--frozen-lockfile", "--linker=isolated"],
+      [
+        process.execPath,
+        "install",
+        ...(online ? [] : ["--offline"]),
+        "--frozen-lockfile",
+        "--linker=isolated",
+      ],
       source,
       signal,
     );
@@ -152,10 +158,14 @@ const buildRelease: HistoricalFixtureBuilder = async (group, missing, stagingDir
   }
 };
 
+type HistoricalFixtureBuilderWithMode = (
+  ...args: [...Parameters<HistoricalFixtureBuilder>, online: boolean]
+) => Promise<void>;
+
 type CliOptions = {
   defaultOutDir: string;
   groups: readonly HistoricalFixtureGroup[];
-  build: HistoricalFixtureBuilder;
+  build: HistoricalFixtureBuilderWithMode;
 };
 
 /** Parse user arguments and prepare fixtures only when Commander runs the action. */
@@ -164,13 +174,14 @@ export async function runHistoricalFixtureCli(argv: readonly string[], options: 
     .name("prepare-historical-fixtures")
     .description("Prepare SHA-256-pinned archives and bundles for historical upgrade tests")
     .option("--out <dir>", "output directory", options.defaultOutDir)
+    .option("--online", "allow downloading locked historical dependencies from the registry")
     .addOption(new Option("--print-args", "print shell-quoted fixture arguments").conflicts("json"))
     .addOption(new Option("--json", "print the manifest, argument array and counts").conflicts("printArgs"))
     .addHelpText(
       "after",
       "\nThe output directory reserves fixture-env-args.txt. Preparation removes any file or symlink with that name.",
     )
-    .action(async ({ out, printArgs, json }) => {
+    .action(async ({ out, printArgs, json, online }) => {
       const controller = new AbortController();
       const interrupt = (signal: NodeJS.Signals) => {
         process.exitCode = signal === "SIGINT" ? 130 : 143;
@@ -182,7 +193,7 @@ export async function runHistoricalFixtureCli(argv: readonly string[], options: 
         const result = await prepareHistoricalFixtures({
           outDir: out,
           groups: options.groups,
-          build: options.build,
+          build: (...args) => options.build(...args, Boolean(online)),
           signal: controller.signal,
         });
         if (json) console.log(JSON.stringify(result));

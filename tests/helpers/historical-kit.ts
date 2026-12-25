@@ -69,7 +69,16 @@ export function historicalKit(s: Sandbox, version: HistoricalVersion) {
 
 export function releaseCLI(s: Sandbox) {
   const release = join(s.root, "candidate");
-  for (const path of ["kit.toml", "package.json", "bin", "core", "templates"]) {
+  for (const path of [
+    "kit.toml",
+    "package.json",
+    "bin",
+    "core",
+    "templates",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+  ]) {
     cpSync(join(kit, path), join(release, path), { recursive: true });
   }
   runDocsBuild(s, ["scripts/build.ts", join(release, "dist")], kit);

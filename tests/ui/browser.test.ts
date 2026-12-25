@@ -972,7 +972,10 @@ async function checkLateResponses(page: Page) {
       sample("frame");
       frame = requestAnimationFrame(onFrame);
     };
-    const gates = new Map<string, { arrived: boolean; released: boolean; release: () => void }>();
+    const gates = new Map<
+      string,
+      { arrived: boolean; released: boolean; pending: number; release: () => void }
+    >();
     Object.assign(globalThis, {
       browserWatchSelection() {
         samples.length = 0;
@@ -987,25 +990,36 @@ async function checkLateResponses(page: Page) {
       },
       browserDelay(path: string) {
         const { promise, resolve } = Promise.withResolvers<void>();
-        const gate = { arrived: false, released: false, release: resolve };
+        const gate = { arrived: false, released: false, pending: 0, release: resolve };
         gates.set(path, gate);
         const delayedFetch: typeof globalThis.fetch = Object.assign(
           async (input: RequestInfo | URL, init?: RequestInit) => {
             if (typeof input !== "string" || new URL(input, location.href).pathname !== path)
               return nativeFetch(input, init);
-            globalThis.fetch = nativeFetch;
-            const response = await nativeFetch(input, { ...init, signal: undefined });
-            gate.arrived = response.ok;
-            await promise;
-            gate.released = true;
-            return response;
+            // Include additional refresh requests for the selected child until the gate opens.
+            gate.pending++;
+            try {
+              const response = await nativeFetch(input, { ...init, signal: undefined });
+              gate.arrived ||= response.ok;
+              await promise;
+              gate.released = true;
+              return response;
+            } finally {
+              gate.pending--;
+            }
           },
           { preconnect: nativeFetch.preconnect },
         );
         globalThis.fetch = delayedFetch;
       },
-      browserDelayed: (path: string, stage: "arrived" | "released") => gates.get(path)?.[stage],
-      browserRelease: (path: string) => gates.get(path)?.release(),
+      browserDelayed(path: string, stage: "arrived" | "released") {
+        const gate = gates.get(path);
+        return stage === "released" ? gate?.released && gate.pending === 0 : gate?.arrived;
+      },
+      browserRelease(path: string) {
+        globalThis.fetch = nativeFetch;
+        gates.get(path)?.release();
+      },
     });
   });
   const delay = (path: string) => page.evaluate((url) => Reflect.get(globalThis, "browserDelay")(url), path);

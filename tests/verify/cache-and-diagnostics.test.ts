@@ -99,11 +99,12 @@ test("stage failures and timeouts retain redacted full logs and readable receipt
       const records: string[] = [];
       for (const timed of [false, true]) {
         const cwdPath = join(s.root, "checkout");
+        // Pipe arrival order is independent. Put the long output and tail marker on one stream.
         const code =
           "await Bun.write(" +
           JSON.stringify(cwdPath) +
           ",process.cwd());" +
-          'console.log("LOG_START");console.log("API_TOKEN=syntheticFixture"+"Only");console.log("detail".repeat(2000));console.error("LOG_TAIL");' +
+          'console.log("LOG_START");console.log("API_TOKEN=syntheticFixture"+"Only");console.error("detail".repeat(2000));console.error("LOG_TAIL");' +
           (timed ? "await Bun.sleep(30000);" : "process.exit(23);");
         f.configure(code, timed ? 500 : 4000);
         const result = f.run();
@@ -129,6 +130,8 @@ test("stage failures and timeouts retain redacted full logs and readable receipt
           (x: { log_path?: string }) => x.log_path && !records.includes(x.log_path),
         );
         expect(stage).toBeDefined();
+        expect(stage.exit_code).toBe(timed ? 1 : 23);
+        if (timed) expect(stage.termination).toContain("500 ms");
         expect(stage.output_excerpt).toContain("LOG_TAIL");
         expect(human).toContain(stage.log_path);
         expect(existsSync(readFileSync(cwdPath, "utf8"))).toBe(false);

@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 
-export type ReadKind = "entry" | "content" | "directory" | "executable";
+export type ReadKind = "entry" | "content" | "bound-content" | "directory" | "executable";
 type ProgramOptions = { cwd?: string; PATH?: string };
 type ReadObserver = {
   path: (path: string, kind: ReadKind) => void;

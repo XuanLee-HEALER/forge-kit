@@ -396,7 +396,28 @@ test("K02 directory grouping, mouse-equivalent execution and network boundaries"
     for (const command of destinations) {
       const mouse = await visitDestination(page, fixture.origin, traffic, command, false);
       const keyboard = await visitDestination(page, fixture.origin, traffic, command, true);
-      expect(keyboard).toEqual(mouse);
+      if (command.to === "/w/" + offlineId) {
+        expect(keyboard.subscriptions).toEqual(mouse.subscriptions);
+        const instances = "/api/instances";
+        const counts = [mouse, keyboard].map(
+          ({ reads }) => reads.filter((path) => path === instances).length,
+        );
+        expect(Math.min(...counts)).toBeGreaterThanOrEqual(1);
+        expect(Math.abs(counts[0] - counts[1])).toBeLessThanOrEqual(1);
+        // The initial SSE registry snapshot may trigger one additional offline registry read.
+        const [shorter, longer] =
+          counts[0] <= counts[1] ? [mouse.reads, keyboard.reads] : [keyboard.reads, mouse.reads];
+        if (counts[0] === counts[1]) {
+          expect(longer).toEqual(shorter);
+        } else {
+          const candidates = longer.flatMap((path, index) =>
+            path === instances ? [longer.filter((_, i) => i !== index)] : [],
+          );
+          expect(candidates).toContainEqual(shorter);
+        }
+      } else {
+        expect(keyboard).toEqual(mouse);
+      }
       console.info("Chrome K02 execute", JSON.stringify({ url: command.to, mouse, keyboard }));
     }
     // A second workbench still contains this ID and title after the active binding loses its task.

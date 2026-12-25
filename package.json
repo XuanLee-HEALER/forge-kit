@@ -1,8 +1,31 @@
 {
   "name": "forge-kit",
-  "version": "0.13.8",
+  "version": "0.13.9",
   "private": true,
   "type": "module",
+  "description": "A macOS, Codex-first workbench for specification-driven development and verified delivery.",
+  "keywords": [
+    "codex",
+    "workbench",
+    "development-workflow",
+    "verification",
+    "engineering"
+  ],
+  "bugs": {
+    "url": "https://github.com/XuanLee-HEALER/forge-kit/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XuanLee-HEALER/forge-kit.git"
+  },
+  "homepage": "https://xuanlee-healer.github.io/forge-kit/",
+  "license": "LicenseRef-MITNC-1.0",
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "bun": ">=1.4.4"
+  },
   "files": [
     "bin",
     "core",
@@ -11,7 +34,10 @@
     "dist/ui-server.js",
     "dist/ui",
     "kit.toml",
-    "templates"
+    "templates",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
   ],
   "bin": {
     "forge": "./bin/forge"
@@ -19,7 +45,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "typecheck": "bun --bun run tsc --noEmit && bun --bun run tsc --project ui/tsconfig.json",
-    "check": "bun run typecheck && biome check . && bun scripts/check-structure.ts",
+    "check": "bun run typecheck && biome check . && bun scripts/check-structure.ts && bun scripts/check-version.ts",
     "test": "bun test ./tests",
     "test:unit": "bun run test:all",
     "test:all": "bun scripts/test-all.ts",
@@ -29,8 +55,8 @@
     "format:check": "biome format .",
     "lint": "biome lint .",
     "prepare": "if [ -e .git ]; then git config --local core.hooksPath .githooks 2>/dev/null || true; fi",
-    "docs:build": "mdbook build docs",
-    "docs:serve": "mdbook serve docs --open"
+    "docs:build": "bun scripts/build-docs.ts build",
+    "docs:serve": "bun scripts/build-docs.ts serve"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",

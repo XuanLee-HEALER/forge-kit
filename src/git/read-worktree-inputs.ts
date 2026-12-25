@@ -5,15 +5,57 @@ import { isPathWithin } from "../shared/fs-safe";
 import { observePath } from "../shared/read-observer";
 import type { GitRunResult } from "./git";
 import { type BoundRead, catalogLimit, changePath, resolveRelativeGitPath, unavailable } from "./read-inputs";
+import { systemInputPaths } from "./read-system-inputs";
+
+/** Honor disabled system config and permit only explicitly verified host path candidates. */
+function enabledSystemConfigs(): string[] {
+  const override = process.env.GIT_CONFIG_SYSTEM;
+  const disabled = process.env.GIT_CONFIG_NOSYSTEM?.toLowerCase();
+  if (["1", "true", "yes", "on"].includes(disabled ?? "") || override === "/dev/null") return [];
+  if (disabled && !["0", "false", "no", "off"].includes(disabled))
+    return unavailable("Inherited Git conversion settings cannot be matched safely.");
+  const candidates = systemInputPaths("gitconfig");
+  if (override === undefined) return candidates;
+  if (!candidates.includes(override))
+    return unavailable("Inherited Git conversion settings cannot be matched safely.");
+  return [override];
+}
+
+/** Parse only verified bytes from an enabled user or system configuration, without includes. */
+function checkConversionConfig(scope: BoundRead, dir: string, path: string) {
+  const diagnostic = "Global Git conversion configuration cannot be matched safely.";
+  const stat = scope.track(path);
+  if (!stat) return;
+  if (!stat.isFile() || !(stat.mode & 0o444n) || stat.size > BigInt(catalogLimit))
+    return unavailable(diagnostic);
+  const bytes = scope.read(path);
+  if (!bytes || bytes.byteLength > catalogLimit) return unavailable(diagnostic);
+  const read = scope.inspect(
+    dir,
+    [
+      "config",
+      "--file",
+      "-",
+      "--no-includes",
+      "--name-only",
+      "--get-regexp",
+      "^(include(if)?\\.|core\\.(attributesfile|autocrlf|eol|safecrlf|checkroundtripencoding)$|filter\\.)",
+    ],
+    { maxBuffer: catalogLimit, stdin: bytes },
+  );
+  if (read.code !== 1 || read.stdout || read.stderr || read.termination || read.outputLimitExceeded)
+    return unavailable(diagnostic);
+  scope.track(path);
+}
 
 /** Normalize with Git only when hash semantics can be proved without invoking a clean filter. */
 export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]): GitRunResult {
   const { common, privateDir } = scope.repo(dir);
+  const home = process.env.HOME ?? homedir();
+  const globalConfigEnabled = process.env.GIT_CONFIG_GLOBAL !== "/dev/null";
   if (
     Object.keys(process.env).some((key) => /^GIT_(?:CONFIG(?:_COUNT|_PARAMETERS)?|ATTR_SOURCE)$/.test(key)) ||
-    ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].some(
-      (key) => process.env[key] && process.env[key] !== "/dev/null",
-    )
+    (globalConfigEnabled && process.env.GIT_CONFIG_GLOBAL)
   )
     return unavailable("Inherited Git conversion settings cannot be matched safely.");
   scope.track(join(common, "info", "attributes"));
@@ -28,42 +70,23 @@ export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]):
         return split < 0 ? [entry, "true"] : [entry.slice(0, split), entry.slice(split + 1)];
       }),
   );
-  const userConfig = [
-    join(homedir(), ".gitconfig"),
-    join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "config"),
-    "/etc/gitconfig",
-    "/usr/local/etc/gitconfig",
-    "/opt/homebrew/etc/gitconfig",
-  ];
-  for (const path of userConfig) {
-    if (!scope.track(path)) continue;
-    observePath(path, "content");
-    const read = scope.inspect(dir, [
-      "config",
-      "--file",
-      path,
-      "--no-includes",
-      "--name-only",
-      "--get-regexp",
-      "^(include(if)?\\.|core\\.(attributesfile|autocrlf|eol|safecrlf|checkroundtripencoding)$|filter\\.)",
-    ]);
-    if (read.code !== 1 || read.stderr)
-      return unavailable("Global Git conversion configuration cannot be matched safely.");
+  const userConfig = globalConfigEnabled
+    ? [join(home, ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git", "config")]
+    : [];
+  for (const path of userConfig) checkConversionConfig(scope, dir, path);
+  for (const path of enabledSystemConfigs()) {
+    const { physical } = scope.trackSystem(path);
+    checkConversionConfig(scope, dir, physical);
+    scope.trackSystem(path);
   }
-  const systemAttrs = [
-    "/etc/gitattributes",
-    "/usr/local/etc/gitattributes",
-    "/opt/homebrew/etc/gitattributes",
-  ];
-  for (const path of systemAttrs) {
-    if (scope.track(path)) return unavailable("System Git attributes cannot be matched safely.");
+  if (process.env.GIT_ATTR_NOSYSTEM !== "1") {
+    for (const path of systemInputPaths("gitattributes")) {
+      if (scope.trackSystem(path).stat) return unavailable("System Git attributes cannot be matched safely.");
+    }
   }
   const attr = configEntries.get("core.attributesfile");
   if (attr && attr !== "/dev/null") return unavailable("Custom Git attributes cannot be matched safely.");
-  if (
-    !attr &&
-    scope.track(join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "attributes"))
-  )
+  if (!attr && scope.track(join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git", "attributes")))
     return unavailable("Global Git attributes cannot be matched safely.");
   // Track the index and all worktree attribute inputs before Git evaluates them.
   scope.track(join(privateDir, "index"));
@@ -129,18 +152,10 @@ export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]):
 }
 
 /** Read one pathname without admitting any other configuration into the ignore command. */
-function configuredExcludes(scope: BoundRead, dir: string, path?: string): string | undefined {
+function configuredExcludes(scope: BoundRead, dir: string): string | undefined {
   const result = scope.inspect(
     dir,
-    [
-      "config",
-      ...(path ? ["--file", path] : []),
-      "--no-includes",
-      "--null",
-      "--path",
-      "--get",
-      "core.excludesFile",
-    ],
+    ["config", "--no-includes", "--null", "--path", "--get", "core.excludesFile"],
     { maxBuffer: catalogLimit },
   );
   if (result.stderr || result.code > 1 || result.termination || result.outputLimitExceeded)
@@ -150,6 +165,43 @@ function configuredExcludes(scope: BoundRead, dir: string, path?: string): strin
   return result.stdout.slice(0, -1);
 }
 
+/** Parse external config from verified bytes, without following includes or reopening its path. */
+function boundExcludes(scope: BoundRead, dir: string, path: string): string | undefined {
+  const diagnostic = "Git ignore configuration could not be verified.";
+  const stat = scope.track(path);
+  if (!stat) return undefined;
+  if (!stat.isFile() || !(stat.mode & 0o444n) || stat.size > BigInt(catalogLimit))
+    return unavailable(diagnostic);
+  const bytes = scope.read(path);
+  if (!bytes || bytes.byteLength > catalogLimit) return unavailable(diagnostic);
+  const result = scope.inspect(
+    dir,
+    [
+      "config",
+      "--file",
+      "-",
+      "--no-includes",
+      "--null",
+      "--path",
+      "--get-regexp",
+      "^(include(if)?\\.|core\\.excludesfile$)",
+    ],
+    { maxBuffer: catalogLimit, stdin: bytes },
+  );
+  if (result.stderr || result.code > 1 || result.termination || result.outputLimitExceeded)
+    return unavailable(diagnostic);
+  scope.track(path);
+  if (result.code === 1 && !result.stdout) return undefined;
+  const entries = result.stdout.split("\0");
+  if (result.code !== 0 || entries.pop() !== "" || !entries.length) return unavailable(diagnostic);
+  let excludes: string | undefined;
+  for (const entry of entries) {
+    if (!entry.startsWith("core.excludesfile\n")) return unavailable(diagnostic);
+    excludes = entry.slice("core.excludesfile\n".length);
+  }
+  return excludes;
+}
+
 /** Only the service user's global configuration can select an excludes file outside the checkout. */
 function globalExcludes(scope: BoundRead, dir: string, home: string, xdgGit: string): string | undefined {
   const override = process.env.GIT_CONFIG_GLOBAL;
@@ -157,18 +209,49 @@ function globalExcludes(scope: BoundRead, dir: string, home: string, xdgGit: str
   for (const path of paths) {
     if (path === "/dev/null") continue;
     if (!isAbsolute(path)) return unavailable("Git ignore configuration could not be verified.");
-    const file = resolve(path);
-    const stat = scope.track(file);
-    if (!stat) continue;
-    if (!stat.isFile()) return unavailable("Git ignore configuration could not be verified.");
-    observePath(file, "content");
-    const excludes = configuredExcludes(scope, dir, file);
+    const excludes = boundExcludes(scope, dir, resolve(path));
     if (excludes !== undefined) return excludes ? resolve(dir, excludes) : "";
   }
 }
 
+/**
+ * The isolated Git process cannot discover its untrusted system config by opening it.
+ * Without an explicit verified path, all possible host candidates must agree on the ignore input.
+ */
+function systemExcludes(
+  scope: BoundRead,
+  dir: string,
+  common: string,
+  defaultPath: string,
+): string | undefined {
+  const choices = new Set<string>();
+  let configured: string | undefined;
+  for (const path of enabledSystemConfigs()) {
+    const { physical } = scope.trackSystem(path);
+    const value = boundExcludes(scope, dir, physical);
+    // Do not erase a possible symlink traversal before the normal path binding checks it.
+    if (value?.split("/").includes(".."))
+      return unavailable("Git ignore configuration could not be verified.");
+    const excludes = value ? resolve(dir, value) : value;
+    if (
+      excludes &&
+      excludes !== "/dev/null" &&
+      !isPathWithin(dir, excludes) &&
+      !isPathWithin(common, excludes)
+    )
+      return unavailable("A Git excludes file is outside the verified checkout.");
+    configured ??= excludes;
+    choices.add(excludes ?? defaultPath);
+    scope.trackSystem(path);
+  }
+  if (choices.size > 1) return unavailable("Git ignore configuration could not be verified.");
+  return configured;
+}
+
 /** Bind ignore rules to the checkout and the request's existing offline Git policy. */
 export function observeIgnoreInputs(scope: BoundRead, dir: string, stdin: Uint8Array | undefined) {
+  if (process.env.GIT_CONFIG_COUNT !== undefined || process.env.GIT_CONFIG_PARAMETERS !== undefined)
+    return unavailable("Git ignore configuration could not be verified.");
   const { common } = scope.repo(dir);
   const paths = Buffer.from(stdin ?? [])
     .toString()
@@ -185,7 +268,7 @@ export function observeIgnoreInputs(scope: BoundRead, dir: string, stdin: Uint8A
     }
   }
   const excludes = configuredExcludes(scope, dir);
-  let globals: string | undefined;
+  let selectedExcludes: string | undefined;
   if (excludes !== undefined) {
     const path = resolve(dir, excludes);
     if (!isPathWithin(dir, path) && !isPathWithin(common, path))
@@ -194,14 +277,16 @@ export function observeIgnoreInputs(scope: BoundRead, dir: string, stdin: Uint8A
   } else {
     const home = process.env.HOME ?? homedir();
     const xdgGit = join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git");
-    globals = globalExcludes(scope, dir, home, xdgGit);
-    if (globals !== "" && globals !== "/dev/null") rules.add(globals ?? join(xdgGit, "ignore"));
+    selectedExcludes =
+      globalExcludes(scope, dir, home, xdgGit) ?? systemExcludes(scope, dir, common, join(xdgGit, "ignore"));
+    if (selectedExcludes !== "" && selectedExcludes !== "/dev/null")
+      rules.add(selectedExcludes ?? join(xdgGit, "ignore"));
   }
   for (const file of rules) {
     const stat = scope.track(file);
-    if (stat && file === globals && !stat.isFile())
+    if (stat && file === selectedExcludes && !stat.isFile())
       return unavailable("Git ignore configuration could not be verified.");
     if (stat?.isFile()) observePath(file, "content");
   }
-  return globals;
+  return selectedExcludes;
 }

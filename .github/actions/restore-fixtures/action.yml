@@ -1,0 +1,26 @@
+name: Restore historical fixtures
+description: Restore locked dependencies and historical fixtures for preparation or a test shard
+outputs:
+  key:
+    description: Exact historical fixture cache key
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: Whether the exact key was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Compute historical fixture cache key
+      id: key
+      shell: bash
+      env:
+        CACHE_KEY: historical-${{ runner.os }}-${{ runner.arch }}-bun-1.4.4-${{ hashFiles('bun.lock', 'package.json', 'justfile', 'scripts/historical-fixture-*.ts', 'scripts/prepare-historical-fixtures.ts', 'src/shared/hash.ts') }}
+      run: echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: restore
+      continue-on-error: true
+      with:
+        path: |
+          ~/.bun/install/cache
+          .workbench/fixtures/historical
+        key: ${{ steps.key.outputs.key }}

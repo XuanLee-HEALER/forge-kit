@@ -6,6 +6,7 @@
       "**/*.tsx",
       "**/*.json",
       "!!**/dist",
+      "!!**/dist-release",
       "!!**/node_modules",
       "!!.workbench",
       "!!.codex",
@@ -13,7 +14,9 @@
       "!!**/.git",
       "!!**/local-docs",
       "!!**/one-off-scripts",
-      "!!**/docs/book"
+      "!!**/docs/book",
+      "!!**/docs/.book-output.json",
+      "!!docs/.book-backup-*"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },

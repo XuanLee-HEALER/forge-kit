@@ -28,7 +28,8 @@ test("L1 the UI and CLI agree on drift for tests ignored by a custom global excl
     writeFixtureFile(join(app.dir, artifact), "Initial generated output\n");
     expect(git(app.dir, "check-ignore", "--", artifact)).toBe(artifact);
     projection.open(id);
-    projection.freeze(id, ["*.test"]);
+    projection.evidence(id, projection.freeze(id, ["*.test"]));
+    projection.sync(id);
     const status = () => JSON.parse(cli("spec-status", id));
     expect(Object.keys(status().locked_test_files)).toEqual(["app/contract.test"]);
     const ui = projection.start();
@@ -36,12 +37,28 @@ test("L1 the UI and CLI agree on drift for tests ignored by a custom global excl
     writeFixtureFile(join(app.dir, artifact), "Rebuilt generated output\n");
     const unchanged = { drift_detected: false, drifted_locked_tests: [] };
     expect(status()).toMatchObject(unchanged);
-    expect((await ui.detail(id)).spec).toMatchObject(unchanged);
+    const original = await ui.active(id);
+    expect(original.spec).toMatchObject(unchanged);
+    expect(original.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(JSON.parse(cli("readiness", id, "--json")).ready).toBe(true);
 
     git(app.dir, "config", "--global", "--unset", "core.excludesFile");
     const drift = { drift_detected: true, drifted_locked_tests: [`app/${artifact}`] };
     expect(status()).toMatchObject(drift);
-    expect((await ui.detail(id)).spec).toMatchObject(drift);
+    const changed = await ui.active(id);
+    expect(changed.spec).toMatchObject(drift);
+    expect(changed.readiness!.state).toBe("fail");
+    const denied = projection.call("ledger", "readiness", id, "--json");
+    expect(denied.exitCode).toBe(1);
+    expect(JSON.parse(denied.stdout.toString()).ready).toBe(false);
+
+    git(app.dir, "config", "--global", "core.excludesFile", excludes);
+    expect(status()).toMatchObject(unchanged);
+    const recovered = await ui.active(id);
+    expect(recovered.spec).toMatchObject(unchanged);
+    expect(recovered.stages).toEqual(original.stages);
+    expect(recovered.readiness).toEqual(original.readiness);
+    expect(JSON.parse(cli("readiness", id, "--json")).ready).toBe(true);
   } finally {
     await f.close();
   }

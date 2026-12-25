@@ -193,7 +193,7 @@ extensions:
 
 ### 安装计划如何判定覆盖权
 
-v0.11.6 的计划先解析配置和 Skill 及其 reference，再渲染骨架和角色。若从带源码的套件 checkout 安装，
+v0.13.9 的计划先解析配置和 Skill 及其 reference，再渲染骨架和角色。若从带源码的套件 checkout 安装，
 CLI 会在临时目录从当前源码构建，避免 checkout 中的旧构建产物混入。发行目录没有该入口源码时读取发行包。
 
 `.workbench/kit-lock.json` 保存套件名、版本、来源目录、可取得的来源提交和受管文件摘要。
@@ -248,7 +248,7 @@ extensions:
 | 字段 | 覆盖的字节 | 用途 |
 | --- | --- | --- |
 | `core_base_sha256` | 套件的完整核心 `SKILL.md` | 标记这次定制所对照的核心版本。完整覆写也保留该坐标 |
-| `supplement_body_sha256` | 前置补充提取后、修剪过的正文字节 | 定位前置补充漂移，v0.11.6 在 `prepend` 模式记录 |
+| `supplement_body_sha256` | 前置补充提取后、修剪过的正文字节 | 定位前置补充漂移，v0.13.9 在 `prepend` 模式记录 |
 | `rendered_sha256` | 最终安装文档的完整字节 | 与 `managed_files` 中的对应摘要互相核对 |
 
 同步后，通过 `instance show skill` 复查实际安装的描述、正文和来源，从文档本身沿相对路径读取资源。

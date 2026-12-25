@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { isPathWithin, relativePathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { incompleteRead, observePath, observeProgram } from "../shared/read-observer";
 import { offlineGitInvocation, runProcess, withGitReadScope, isolateReadEnvironment } from "./git";
-import { catalogLimit, resolveRelativeGitPath, unavailable } from "./read-inputs";
+import { catalogLimit, GitReadUnavailable, resolveRelativeGitPath, unavailable } from "./read-inputs";
+import { systemInputBinding } from "./read-system-inputs";
 import { hashLockedPaths, observeIgnoreInputs } from "./read-worktree-inputs";
 
 /** The checkout binding needs only an attached repository path. */
@@ -52,6 +53,7 @@ export class GitRead {
   private readonly commonDirs: Set<string>;
   private readonly repositories = new Map<string, Repository>();
   private readonly snapshots = new Map<string, BigIntStats | null>();
+  private readonly systemInputs = new Map<string, ReturnType<typeof systemInputBinding>>();
   private error: unknown;
 
   constructor(
@@ -77,12 +79,32 @@ export class GitRead {
     return stat;
   }
 
+  /** Bind the system-only lexical alias, physical target and each relevant directory identity. */
+  trackSystem(path: string) {
+    try {
+      const binding = systemInputBinding(path);
+      const prior = this.systemInputs.get(path);
+      if (prior && (prior.physical !== binding.physical || prior.version !== binding.version))
+        return unavailable("Git system inputs changed during the read.");
+      this.systemInputs.set(path, binding);
+      const stat = this.track(binding.physical);
+      const after = systemInputBinding(path);
+      if (after.physical !== binding.physical || after.version !== binding.version)
+        return unavailable("Git system inputs changed during the read.");
+      return { physical: binding.physical, stat };
+    } catch (error) {
+      incompleteRead();
+      if (error instanceof GitReadUnavailable) throw error;
+      return unavailable("A Git system input could not be safely resolved.");
+    }
+  }
+
   /** Read a regular file only through its tracked descriptor identity. */
   read(path: string): Buffer | null {
     const stat = this.track(path);
     if (!stat) return null;
     if (!stat.isFile()) return unavailable("A Git input is not a regular file.");
-    observePath(path, "content");
+    observePath(path, "bound-content");
     return withBoundRegularFile(path, stat, (fd) => readFileSync(fd));
   }
 
@@ -203,7 +225,7 @@ export class GitRead {
   inspect(
     dir: string,
     args: string[],
-    options: { maxBuffer?: number; env?: Invocation["env"]; config?: string[] } = {},
+    options: { maxBuffer?: number; env?: Invocation["env"]; config?: string[]; stdin?: Uint8Array } = {},
   ) {
     return withGitReadScope(
       {
@@ -217,12 +239,13 @@ export class GitRead {
         const repo = this.repositories.get(dir);
         if (repo) env.GIT_DIR = repo.privateDir;
         argv.splice(argv.length - args.length, 0, "--no-optional-locks", ...(options.config ?? []));
-        if (!options.maxBuffer) return runProcess(argv, { env, timeoutMs: 3000 });
+        if (!options.maxBuffer) return runProcess(argv, { env, timeoutMs: 3000, stdin: options.stdin });
         let output: string | undefined;
         let exceeded = false;
         const result = runProcess(argv, {
           env,
           timeoutMs: 3000,
+          stdin: options.stdin,
           maxBuffer: options.maxBuffer,
           onOutput(stdout) {
             if (stdout.byteLength > options.maxBuffer!) exceeded = true;
@@ -329,5 +352,6 @@ export class GitRead {
   finish() {
     if (this.error) throw this.error;
     for (const path of this.snapshots.keys()) this.track(path);
+    for (const path of this.systemInputs.keys()) this.trackSystem(path);
   }
 }

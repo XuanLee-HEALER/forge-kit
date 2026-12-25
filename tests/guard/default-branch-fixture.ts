@@ -13,16 +13,33 @@ export type Reply = {
   stderr?: string;
 };
 
-/** Record complete Git argv and substitute only explicitly configured default-branch queries. */
+/** Record complete argv for transport-related calls; pass other Git commands through directly. */
 export function recordGit(f: Fixture, replies: Record<string, Reply> = {}) {
   const { bin, root, env } = f.s;
   const executable = join(bin, "git");
   const realGit = Bun.which("git", { PATH: env.PATH });
+  if (!realGit) throw new Error("Fixture Git executable not found");
+  const probe = join(root, "git-probes.ts");
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   const log = join(root, "git-probes.jsonl");
   const config = join(root, "git-probes-config.json");
   writeFileSync(config, JSON.stringify(replies));
+  // Avoid a Bun startup for each local Git command, especially the local proof and
+  // ledger setup calls that precede the remote query in the timed transaction.
   writeFileSync(
     executable,
+    `#!/bin/sh
+for arg do
+  case "$arg" in
+    push|fetch|pull|ls-remote|set-head) exec bun ${quote(probe)} "$@" ;;
+  esac
+done
+exec ${quote(realGit)} "$@"
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    probe,
     `#!/usr/bin/env bun
 import { appendFileSync, readFileSync } from "node:fs";
 const argv = process.argv.slice(2);
@@ -34,7 +51,7 @@ const named = target && /^[a-zA-Z0-9._-]+$/.test(target)
   ? Bun.spawnSync([realGit, ...argv.slice(0, query), "remote", "get-url", target])
   : undefined;
 const destination = named?.exitCode === 0 ? named.stdout.toString().trim() : target;
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv, destination }) + "\\n");
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv, destination, started: Date.now() }) + "\\n");
 const replies = JSON.parse(readFileSync(${JSON.stringify(config)}, "utf8"));
 if (isDefault) {
   const reply = replies[destination] ?? replies["*"];
@@ -50,7 +67,7 @@ process.exit(result.exitCode ?? 1);
 `,
     { mode: 0o755 },
   );
-  const records = (): { argv: string[]; destination?: string }[] =>
+  const records = (): { argv: string[]; destination?: string; started: number }[] =>
     existsSync(log)
       ? readFileSync(log, "utf8")
           .trim()
@@ -66,6 +83,10 @@ process.exit(result.exitCode ?? 1);
     calls,
     remoteCalls,
     defaultCalls,
+    defaultStarted: () =>
+      records()
+        .filter(({ destination }) => destination)
+        .map(({ started }) => started),
     defaultDestinations: () => records().flatMap(({ destination }) => (destination ? [destination] : [])),
     reset: () => writeFileSync(log, ""),
     replies: (next: Record<string, Reply>) => writeFileSync(config, JSON.stringify(next)),

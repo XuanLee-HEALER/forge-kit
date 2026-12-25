@@ -1,0 +1,44 @@
+name: Set up macOS build tools
+description: Install the locked Bun and precompiled development tools
+inputs:
+  book:
+    description: Install mdBook and mdBook Mermaid
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.4.4'
+    - name: Install precompiled tools
+      shell: bash
+      env:
+        INSTALL_BOOK: ${{ inputs.book }}
+      run: |
+        case "$(uname -m)" in
+          arm64) target=aarch64-apple-darwin ;;
+          x86_64) target=x86_64-apple-darwin ;;
+          *) echo "Unsupported runner architecture" >&2; exit 1 ;;
+        esac
+        tools="$(mktemp -d "${RUNNER_TEMP}/forge-tools.XXXXXX")"
+        download() {
+          local url="$1" binary="$2" member="${3:-$2}" strip="${4:-0}"
+          local archive
+          archive="$(mktemp "${RUNNER_TEMP}/forge-tool.XXXXXX")"
+          curl --fail --silent --show-error --location --retry 3 "$url" --output "$archive"
+          tar -xzf "$archive" -C "$tools" --strip-components "$strip" "$member"
+          test -x "$tools/$binary"
+          rm "$archive"
+          "$tools/$binary" --version
+        }
+        download "https://github.com/casey/just/releases/download/1.53.0/just-1.53.0-${target}.tar.gz" just
+        download "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-${target}.tar.gz" rg "ripgrep-14.1.1-${target}/rg" 1
+        if [[ "$INSTALL_BOOK" == true ]]; then
+          download "https://github.com/rust-lang/mdBook/releases/download/v0.5.3/mdbook-v0.5.3-${target}.tar.gz" mdbook
+          download "https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.0/mdbook-mermaid-v0.17.0-${target}.tar.gz" mdbook-mermaid
+        fi
+        echo "$tools" >> "$GITHUB_PATH"
+    - name: Verify ripgrep discovery
+      shell: bash
+      run: |
+        bun -e 'const rg = Bun.which("rg"); if (!rg) process.exit(1); process.exit(Bun.spawnSync([rg, "--version"], { stdout: "inherit" }).exitCode ?? 1);'

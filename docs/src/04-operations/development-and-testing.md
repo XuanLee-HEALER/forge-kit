@@ -10,14 +10,14 @@ v0.12.0 将源码执行、构建产物、实例安装和候选验证分开。
 
 ## 源码入口、构建产物与安装副本
 
-准备 Git 和 Bun，在 forge-kit 源码 checkout 的根目录安装锁定依赖并查看公开入口。
+准备 macOS（Darwin）、Git、Bun >= 1.4.4、just 和 Codex，在 forge-kit 源码 checkout 的根目录安装锁定依赖并查看公开入口。
 完整构建需要 `mdbook` 和 `mdbook-mermaid`，按 PATH、`$CARGO_HOME/bin`、`~/.cargo/bin` 的顺序查找。
 
 ```sh
-bun install --frozen-lockfile
-bun run forge --help
-bun run check
-bun run build
+just setup
+just forge --help
+just check
+just build
 ```
 
 根包采用严格模式 TypeScript 和 ES modules，`bun.lock` 固定依赖解析。
@@ -50,13 +50,14 @@ flowchart TD
 `--cli-only` 重新打包 CLI，跳过 UI 和文档构建并清理临时目录。
 此时源码 checkout 的 `dist/` 保持原样。从已打包的发行目录同步时，安装计划读取发行目录内的 CLI 包。
 
-升级后先在新版本源码中安装依赖并完整重建，以刷新发行目录的 `dist/`，再用该版本的
+便携发行包的安装与升级见[安装、升级与卸载](../00-start/installation.md)。
+源码升级后先在新版本源码中安装依赖并完整重建，以刷新发行目录的 `dist/`，再用该版本的
 `./bin/forge sync` 同步指定工作台。单独重建只能刷新构建产物，工作台的 CLI 副本由同步更新。
 Observatory 服务、网页资产和书留在套件发行目录，工作台通过安装来源定位它们。
 因此 UI 开发要安排完整构建，确认启动时解析到的就是本次构建所在的发行目录。
 
 运行 `forge ui serve` 后，从顶栏「文档」或 `/docs/` 离线浏览，运行端无需安装构建工具。
-编辑书稿时将两项工具加入 PATH，可用 `bun run docs:serve` 单独预览，或用 `bun run docs:build` 输出到 `docs/book/`。
+编辑书稿时将两项工具加入 PATH，可用 `just docs-serve` 单独预览，或用 `just docs-build` 输出到 `docs/book/`。
 
 **代码路标**见 `scripts/build.ts`、`scripts/build-ui.ts`、`scripts/build-docs.ts`、`bin/forge`、`kit.toml`、
 `src/workbench/install-plan.ts` 和 `src/ui/resources.ts`。
@@ -116,7 +117,7 @@ Slice Commit 按单主题组织实现和测试。每个切片可编译、相关�
 
 Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor。主控只收最多 15 行结构化摘要与路径，压缩后按需读短段落。严格契约的长程任务须设检查点和停机条件。完成独立阶段或累计多次压缩时，按 [Session Relay](../02-engine/parent-child-and-memory.md#session-relay-记录-open-任务的接力点) 登记并接续。
 
-`bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查和源码结构检查。
+`just check` 通过 `bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查、源码结构检查和版本一致性检查。
 `biome.json` 约束纳入范围的 TypeScript、TSX 与 JSON，排除了生成物、依赖和实例目录。
 结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。
 规则和覆盖范围见[源码四域拓扑与分层依赖红线](../01-architecture/module-boundaries.md)。
@@ -137,8 +138,8 @@ Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与�
 全量回归由 CI/CD 承担。
 
 ```sh
-bun run test:affected --changed-file src/verify/wb-verify.ts
-bun run test:affected --base "$BASE" --head "$HEAD"
+just test-affected --changed-file src/verify/wb-verify.ts
+just test-affected --base "$BASE" --head "$HEAD"
 ```
 
 日常开发可重复传 `--changed-file`。重命名请传两端，删除请传旧路径。若路径与选项同名，
@@ -212,8 +213,9 @@ flowchart TD
 包括历史 Git 归档、CLI 包与部分版本的评审包。
 
 ```sh
-bun scripts/prepare-historical-fixtures.ts
-bun scripts/prepare-historical-fixtures.ts --json
+just fixtures
+just fixtures-json
+just fixtures-args
 ```
 
 默认目录为 `.workbench/fixtures/historical/`，可用 `--out <dir>` 指定其他缓存目录。
@@ -222,7 +224,7 @@ bun scripts/prepare-historical-fixtures.ts --json
 `--fixture-env` 参数。使用参数数组可以保留路径中的空格和特殊字符。
 
 准备器复核每个普通文件的完整字节。缓存未命中时，先把显式提供的文件复制到私有暂存区；
-未提供的文件从固定 Git 提交归档或构建。旧版构建依赖本地离线缓存、历史锁文件和
+未提供的文件从固定 Git 提交归档或构建。默认旧版构建依赖本地离线缓存、历史锁文件和
 Bun 的隔离链接布局。归档在解包之前先核对摘要，新产物也必须匹配清单后才逐件移入缓存。
 历史对象缺失、离线安装失败或摘要不一致会报告受影响的夹具。修复输入后重跑可以复用
 已经发布并通过复核的文件。固定对象与固定摘要一起决定测试消费的版本和字节。
@@ -234,3 +236,43 @@ Bun 的隔离链接布局。归档在解包之前先核对摘要，新产物也�
 
 **代码路标**见 `scripts/prepare-historical-fixtures.ts`、`scripts/historical-fixture-releases.ts`、
 `scripts/historical-fixture-cache.ts`、`scripts/README.md` 和 `tests/verify/historical-fixtures.test.ts`。
+
+## 从冷缓存到 CI
+
+新检出使用完整 Git 历史与 Bun 1.4.4。先运行 `just setup`，再通过 `just fixtures-json --online` 从公开 registry 准备缺失的历史依赖。
+历史锁文件、Git revision、归档与构建包摘要仍须一致。默认的 `just fixtures` 则保持离线准备语义。
+自动化将 JSON 中的 `manifest` 映射导出为同一作业的环境变量，再运行 `just test-all`。完整的 `just ci` 会执行这一准备步骤。
+
+本地开发可继续使用 `just fixtures-args`，将对应的 `--fixture-env` 参数传入 `forge verify --isolated`。
+浏览器测试需要 Chrome，通过 `FORGE_BROWSER_EXECUTABLE` 传入真实可执行文件路径（包括空格时须保留引用）。
+
+根级 `justfile` 集中列出开发入口，运行 `just` 可查看说明，原 `package.json` 脚本保留供底层调用。
+`just build-cli` 专用于 CLI，`just build` 构建完整 CLI、UI 和 Book。完整测试、格式和类型检查也有独立 recipe。
+`just clean` 清理生成物，保留持久化历史夹具和工作台数据。
+
+## Portable 打包与冒烟
+
+```sh
+just check
+just build
+just package
+just smoke-portable
+```
+
+`just package` 将完整构建结果、安装资产及许可和两份 README 打包到 `dist-release/`，同版本相同输入产生相同字节。
+目录内包含版本化 Darwin tar.gz、其同名 .sha256 文件、SHA256SUMS.txt 和可执行 install.sh。
+`just smoke-portable` 在临时隔离环境从本地归档安装，通过实际安装入口依次核对版本、初始化、同步、doctor，
+再启动 Observatory 检查 `/api/health` 和 `/docs/`，结束时清理临时服务与数据。
+
+## GitHub CI/CD 与贡献流程
+
+`just ci` 串联依赖准备、检查、全量测试、完整构建、Portable 打包和冒烟。任何失败都会阻断后续步骤。
+GitHub Actions 在 macOS Runner 上运行独立的 check、test 和 build-and-smoke 作业。测试与发版作业使用完整历史，
+准备和缓存固定历史依赖，发现预装 Chrome。需要完整构建的作业安装 mdBook 和 mdbook-mermaid 预编译工具。
+缓存命中不能代替实际验证。
+
+发布工作流只接收已有且匹配两处版本号的 Git tag，依次执行检查、全量测试、构建、打包、冒烟，全部通过才发布四件产物。
+Docs 工作流构建 Book 并发布 GitHub Pages，成功的发行工作流也会调用文档部署入口。
+
+main 采用 PR-only 流程。所有变更在特性分支按英文 Conventional Commits 提交，通过 PR、检查与评审后合入 main。
+禁止直接推送或强推 main、绕过合并门禁。PR 按 Summary、Changes、Verification 三节记录内容及真实验证结果。

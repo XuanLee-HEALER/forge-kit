@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -72,6 +73,8 @@ function fixture(mode?: VerificationMode) {
   const s = sandbox();
   try {
     s.fresh();
+    // The copied runner resolves Commander from the common ancestor of the test worktrees.
+    symlinkSync(join(kit, "node_modules"), join(s.root, "node_modules"));
   } catch (error) {
     s.cleanup();
     throw error;

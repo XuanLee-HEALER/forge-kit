@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, sym
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
-import { planTestJobs, type TestJob } from "./test-suite-plan";
+import { parseTestArgumentsOrExit, planTestJobs, type TestJob } from "./test-suite-plan";
 import { runTestPhases } from "./test-suite-scheduling";
 
 const root = resolve(import.meta.dir, "..");
@@ -15,11 +15,12 @@ const workers =
     : Math.min(8, availableParallelism());
 const delivery = "tests/ship/delivery.test.ts";
 const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
-const selected = process.argv.slice(2).map((path) => relative(root, resolve(path)));
+const arguments_ = parseTestArgumentsOrExit(process.argv.slice(2));
+const selected = arguments_.files.map((path) => relative(root, resolve(path)));
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(
   root,
 );
-const plan = planTestJobs(files, selected, workers);
+const plan = planTestJobs(files, selected, workers, arguments_.shard);
 
 /** Check fixture requirements across both stages before launching any test. */
 function hasJob(file: string) {
@@ -141,7 +142,7 @@ try {
   // The optional fixture supplies offline dependencies for installs under an isolated HOME.
   // Its PAX tar contains the sorted union of Bun cache packages installed from current and
   // historical locks, with sorted entries, zero timestamps and owners, and normalized modes.
-  if (fixtureCache !== undefined) {
+  if (fixtureCache !== undefined && (plan.parallel.length || plan.serial.length)) {
     if (!lstatSync(fixtureCache).isFile())
       throw new Error("FORGE_FIXTURE_BUN_CACHE must point to a regular file");
     const archive = join(temporary, "deps.tar");

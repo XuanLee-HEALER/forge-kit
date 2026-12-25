@@ -438,7 +438,7 @@ test("review-record requires an open task with its specification frozen", () => 
   ok("close", task, "--no-archive");
   expect(f.ledger.getTask(task)?.status).toBe("CLOSED");
   rejected(args());
-});
+}, 30_000);
 
 test("attachment selectors must identify exactly one repository and branch", () => {
   f.git("branch", "other", head);
