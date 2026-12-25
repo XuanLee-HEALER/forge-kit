@@ -1,3 +1,4 @@
+import { notifyRex } from "../../rex/notify";
 import type { Command } from "commander";
 import {
   collectOption,
@@ -269,7 +270,9 @@ export function registerReleaseCommands(ledger: Command) {
     .action((id, options) =>
       withLedger(async (db) => {
         const { releaseRunbook } = await import("../../ledger/delivery/release");
-        printReleaseResult(releaseRunbook(db, requireId(id), options));
+        const result = releaseRunbook(db, requireId(id), options);
+        printReleaseResult(result);
+        if ("status" in result && result.status === "PENDING") notifyRex("blocked", "permission");
       }),
     );
 
@@ -332,6 +335,7 @@ export function registerFastTrackCommands(ledger: Command) {
     withLedger(async (db) => {
       const { prepareFastTrack } = await import("../../ledger/delivery/fast-track");
       console.log(JSON.stringify(prepareFastTrack(db, id, options), null, 2));
+      notifyRex("blocked", "permission");
     }),
   );
   reportParseErrors(preserveOptionValueSyntax(status, true), async (error, command) => {
