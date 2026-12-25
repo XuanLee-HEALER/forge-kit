@@ -18,12 +18,12 @@
 
 - Establish acyclic top-level domain dependencies and consolidate Darwin filesystem and process operations.
 - Replace deprecated APIs and check TypeScript suggestions.
-- Retain review dispositions on same-branch reattachment and cover IME recovery and launcher contracts.
+- Cover IME recovery and launcher contracts.
 
 ## v0.13.6 — 2026-12-25
 
 - Introduce append-only specification addenda, independent review-role coverage and pending range planning.
-- Record human review dispositions and evidence summaries, retaining eligible historical review bindings.
+- Record human review dispositions and evidence summaries, retaining eligible historical review bindings and dispositions on same-branch reattachment.
 - Enforce independent child history and resolve launcher symlinks physically.
 
 ## v0.13.5 — 2026-12-24
@@ -40,12 +40,13 @@
 
 - Preserve eligible evidence and locked tests across child absorption with exact repository and freeze bindings.
 - Bound configurable verification parser inputs and distribute isolated delegation rules.
-- Improve review advancement failure precedence, audit redaction and session usage accounting.
+- Improve review advancement failure precedence and audit redaction.
 
 ## v0.13.2 — 2026-12-23
 
 - Add evidence advancement against pinned task snapshots, including delivery and audit witnesses.
 - Introduce tiered review dispatch, native review controller installation and nested review-session cost attribution.
+- Reconcile live session billing and preserve cumulative usage identities across rollout copies.
 - Bind fixed Git ranges to Observatory's read policy.
 
 ## v0.13.1 — 2026-12-23
