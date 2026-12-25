@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { snapshot } from "../helpers/ledger-snapshot";
+import { refusal } from "../helpers/v070-lifecycle";
 import { childSession, parentSession, withParentFixture } from "../ledger/parent-fixture";
 import {
   branchRef,
@@ -368,11 +370,31 @@ test(
       const setDelay = (delay: number) =>
         git.replies({ [app.bare]: { delay, stdout: proof("trunk", app.base) } });
       const initial = gitState(f, app);
-      const started = performance.now();
+      // Measure the proof from the observed Git probe through command exit.
+      // The CLI startup and independent ledger snapshots are recorded separately.
+      function rejectProof(diagnostic: RegExp, ...args: string[]) {
+        const outerStart = Date.now();
+        const before = snapshot(f.s.work);
+        git.reset();
+        const started = Date.now();
+        const result = f.call(childSession, ...args);
+        const ended = Date.now();
+        refusal(result, diagnostic);
+        expect(snapshot(f.s.work)).toEqual(before);
+        const probes = git.defaultStarted();
+        expect(probes).toHaveLength(1);
+        expect(git.defaultDestinations()).toEqual([app.bare]);
+        const proofElapsed = ended - probes[0];
+        console.info(
+          `T08 CLI end to end ${Date.now() - outerStart}ms, command ${ended - started}ms, proof to exit ${proofElapsed}ms`,
+        );
+        expect(proofElapsed).toBeGreaterThan(9500);
+        expect(proofElapsed).toBeLessThan(11_000);
+        return proofElapsed;
+      }
       setDelay(10_500);
-      f.reject(
+      const rejected = rejectProof(
         /default branch|timeout|默认分支|超时/i,
-        childSession,
         "open",
         "child",
         "--title",
@@ -383,9 +405,6 @@ test(
         "parent",
         ...mountArgs(app, "fat"),
       );
-      const rejected = performance.now() - started;
-      expect(rejected).toBeGreaterThan(9_500);
-      expect(rejected).toBeLessThan(11_000);
       expect(gitState(f, app)).toEqual(initial);
       setDelay(9000);
       const retry = performance.now();
@@ -406,13 +425,7 @@ test(
         "app:fat",
       ];
       setDelay(10_500);
-      git.reset();
-      const authorization = performance.now();
-      f.reject(/unresolved target branch refs\/heads\/fat/i, childSession, ...exact);
-      const exactRejected = performance.now() - authorization;
-      expect(exactRejected).toBeGreaterThan(9500);
-      expect(exactRejected).toBeLessThan(11_000);
-      expect(git.defaultDestinations()).toEqual([app.bare]);
+      const exactRejected = rejectProof(/unresolved target branch refs\/heads\/fat/i, ...exact);
       expect(gitState(f, app)).toEqual(initial);
       setDelay(0);
       expect(f.ledger(childSession, ...exact)).toMatchObject({ status: "PENDING" });

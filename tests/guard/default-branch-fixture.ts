@@ -34,7 +34,7 @@ const named = target && /^[a-zA-Z0-9._-]+$/.test(target)
   ? Bun.spawnSync([realGit, ...argv.slice(0, query), "remote", "get-url", target])
   : undefined;
 const destination = named?.exitCode === 0 ? named.stdout.toString().trim() : target;
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv, destination }) + "\\n");
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv, destination, started: Date.now() }) + "\\n");
 const replies = JSON.parse(readFileSync(${JSON.stringify(config)}, "utf8"));
 if (isDefault) {
   const reply = replies[destination] ?? replies["*"];
@@ -50,7 +50,7 @@ process.exit(result.exitCode ?? 1);
 `,
     { mode: 0o755 },
   );
-  const records = (): { argv: string[]; destination?: string }[] =>
+  const records = (): { argv: string[]; destination?: string; started: number }[] =>
     existsSync(log)
       ? readFileSync(log, "utf8")
           .trim()
@@ -66,6 +66,10 @@ process.exit(result.exitCode ?? 1);
     calls,
     remoteCalls,
     defaultCalls,
+    defaultStarted: () =>
+      records()
+        .filter(({ destination }) => destination)
+        .map(({ started }) => started),
     defaultDestinations: () => records().flatMap(({ destination }) => (destination ? [destination] : [])),
     reset: () => writeFileSync(log, ""),
     replies: (next: Record<string, Reply>) => writeFileSync(config, JSON.stringify(next)),
