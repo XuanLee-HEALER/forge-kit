@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ledgerDbPath, type TaskRecord } from "../ledger/base/types";
+import { ledgerDbPath, type TaskRecord, usesV05 } from "../ledger/base/types";
 import { taskMemory } from "../ledger/memory/memory";
 import { memoryText } from "../ledger/memory/memory-text";
 import { readinessCheckout } from "../ledger/readiness/readiness-checkout";
@@ -65,7 +65,11 @@ function taskResources(ledger: Ledger, task: TaskRecord, url: string | null): Re
     const spec = ledger.getSpecState(task.task_id);
     for (const path of Object.values(spec.files ?? {})) paths.add(path);
     const dir = spec.spec_dir ?? join(".workbench", "specs", task.task_id);
-    for (const name of ["ssot.md", "tech-spec.md", "test-spec.md"]) paths.add(join(dir, name));
+    const lightweight = spec.files
+      ? Object.hasOwn(spec.files, "scope")
+      : task.verification_depth === "targeted" && usesV05(ledger, task.task_id);
+    for (const name of lightweight ? ["scope.md"] : ["ssot.md", "tech-spec.md", "test-spec.md"])
+      paths.add(join(dir, name));
     for (const event of ledger.getTaskEvents(task.task_id)) {
       if (event.event_type !== "EVIDENCE_CAPTURED") continue;
       try {
