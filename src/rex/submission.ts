@@ -27,17 +27,23 @@ function object(value: unknown): JsonObject | null {
 }
 
 function safeId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_:-]{1,200}$/.test(value);
+  return (
+    typeof value === "string" && value.length >= 1 && value.length <= 200 && !/[^a-zA-Z0-9_:-]/.test(value)
+  );
 }
 
 function requireObject(raw: string): JsonObject {
-  const result = object(JSON.parse(raw));
-  if (!result) throw new Error("Invalid Rex observations");
-  return result;
+  try {
+    const result = object(JSON.parse(raw));
+    if (result) return result;
+  } catch {
+    // Malformed transport data may contain terminal command details.
+  }
+  throw new Error("Invalid Rex observations");
 }
 
 function requireIdentity(raw: string): Identity {
-  const result = JSON.parse(raw) as Identity;
+  const result = requireObject(raw) as unknown as Identity;
   if (
     !validTarget(result) ||
     !safeId(result.window_id) ||

@@ -27,7 +27,7 @@ export function nativeDirective(kind: unknown, id: unknown, action: unknown): Na
       candidate.kind === kind &&
       candidate.action === action &&
       typeof id === "string" &&
-      !/[\r\n]/.test(id) &&
+      !/[\r\n\v\f\u0085\u2028\u2029]/.test(id) &&
       candidate.id.test(id),
   );
   if (!form || typeof id !== "string") throw new Error("Invalid native approval action or identifier");
@@ -38,7 +38,7 @@ export function nativeDirective(kind: unknown, id: unknown, action: unknown): Na
 export function parseNativeDirective(line: string | undefined): NativeDirective | null {
   if (typeof line !== "string") return null;
   const parts = line.split(" ");
-  if (parts.length !== 2 || /[\r\n]/.test(line)) return null;
+  if (parts.length !== 2 || /[\r\n\v\f\u0085\u2028\u2029]/.test(line)) return null;
   const form = forms.find((candidate) => candidate.prefix === parts[0] && candidate.id.test(parts[1]));
   return form ? { kind: form.kind, id: parts[1], action: form.action, line } : null;
 }
