@@ -57,16 +57,18 @@ test("C01 independently built artifacts keep service, session indexing and brows
     expect(cliOutput).not.toContain(marker);
   }
   expect(applicationOutput).toContain("/api/instances");
-  expect(cliOutput).not.toContain("/api/instances");
+  // Rex navigation uses the read-only instance endpoint as a client.
+  expect(cliOutput).toContain("/api/instances");
+  expect(cli?.filter((path) => /^src\/ui\/(?:http|sessions)\//.test(path))).toEqual([]);
   expect(cliOutput).not.toMatch(/forge-kit 设计与架构档案|mdbook-mermaid|path_to_searchindex_js/);
   const manifest = Bun.TOML.parse(readFileSync(join(bundle.root, "kit.toml"), "utf8")) as {
     kit: { version: string };
     managed: { bin_bundles: string[] };
   };
   const packageJson = JSON.parse(readFileSync(join(bundle.root, "package.json"), "utf8"));
-  expect(manifest.kit.version).toBe("0.13.9");
+  expect(manifest.kit.version).toBe("0.13.10");
   expect(manifest.managed.bin_bundles).toEqual(["cli.js"]);
-  expect(packageJson.version).toBe("0.13.9");
+  expect(packageJson.version).toBe("0.13.10");
 });
 
 test("C01 packaged CLI cold start performs no UI reads, observations or service startup", () => {
