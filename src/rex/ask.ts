@@ -168,7 +168,7 @@ export function runAsk(args: AskOptions) {
   let waiting = false;
   try {
     const ready = rexStatus();
-    if (!ready.ask_available) {
+    if (!ready.ask_attemptable) {
       status = failureStatus(ready.reason);
       detail = ready.detail ?? ready.reason;
     } else {

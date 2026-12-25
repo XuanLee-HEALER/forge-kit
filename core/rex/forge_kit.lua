@@ -107,25 +107,44 @@ local function questions_available()
   return rex.ui and type(rex.ui.pick) == "function" and type(rex.ui.input) == "function"
 end
 
--- App kind alone does not prove prompt support. Remember an actual
--- unsupported result for the same connected roster until that roster changes.
-local unsupported_roster
+-- A successful question with one identifiable connected app proves that
+-- client's capability. A mixed roster cannot identify the responder.
+local unsupported_roster, supported_client
+local observed_roster, observation_epoch = nil, 0
 local function connected_roster()
   local listed, clients = pcall(rex.call, "client.list", { kinds = { "app" } })
-  local connected = {}
+  local connected, seen, count, identifiable = {}, {}, 0, true
   if listed and type(clients) == "table" and type(clients.clients) == "table" then
     for _, client in ipairs(clients.clients) do
       -- client.list retains disconnected apps temporarily with state "lost".
       if type(client) == "table" and (client.connection_state == nil or client.connection_state == "connected") then
-        connected[#connected + 1] = string.format("%q:%q", tostring(client.client_id or client.id or ""),
-          tostring(client.version or ""))
+        count = count + 1
+        local id, version = client.client_id, client.version
+        if client.connection_state ~= "connected" or type(id) ~= "string" or id == "" or
+           type(version) ~= "string" or version == "" then
+          identifiable = false
+        elseif seen[id] then
+          identifiable = false
+        else
+          seen[id] = true
+          connected[#connected + 1] = string.format("%q:%q", id, version)
+        end
       end
     end
   end
   table.sort(connected)
-  local roster = #connected > 0 and table.concat(connected, ",") or nil
+  local roster = identifiable and count > 0 and table.concat(connected, ",") or nil
+  if observed_roster ~= roster or roster == nil then
+    observation_epoch = observation_epoch + 1
+    observed_roster = roster
+  end
   if unsupported_roster ~= roster then unsupported_roster = nil end
-  return roster
+  local present = false
+  for _, key in ipairs(connected) do
+    if key == supported_client then present = true end
+  end
+  if not roster or not present then supported_client = nil end
+  return roster, count, observation_epoch
 end
 
 local function ask(ctx, args, pick)
@@ -133,15 +152,16 @@ local function ask(ctx, args, pick)
     if not questions_available() then return result("unsupported") end
     local ok, fixed = pcall(context, ctx, args, 0.3)
     if not ok or not fixed then return result("failed", "Cannot resolve the originating workbench.") end
-    local roster = connected_roster()
-    if not roster then return result("no_client") end
-    if unsupported_roster == roster then
+    local roster, count = connected_roster()
+    if count == 0 then return result("no_client") end
+    if roster and unsupported_roster == roster then
       return { status = "unsupported", client_unsupported = true }
     end
-    return result("available")
+    if supported_client then return { status = "available", client_verified = true } end
+    return result("unverified")
   end
   if not questions_available() then return result("unsupported") end
-  local roster = connected_roster()
+  local roster, count, epoch = connected_roster()
   local outcome = run_modal(function()
     local fixed = context(ctx, args)
     if not fixed then return result("failed", "Cannot resolve the originating workbench.") end
@@ -210,10 +230,17 @@ local function ask(ctx, args, pick)
       return result("failed", "Unexpected selection.")
     end)
   end)
-  if outcome.status == "unsupported" and roster and connected_roster() == roster then
-    unsupported_roster = roster
-  elseif outcome.status == "answered" then
-    unsupported_roster = nil
+  if outcome.status == "no_client" then
+    supported_client = nil
+  elseif outcome.status == "unsupported" or outcome.status == "answered" then
+    local after, _, after_epoch = connected_roster()
+    if outcome.status == "unsupported" then
+      supported_client = nil
+      if roster and after == roster and after_epoch == epoch then unsupported_roster = roster end
+    else
+      unsupported_roster = nil
+      if roster and count == 1 and after == roster and after_epoch == epoch then supported_client = roster end
+    end
   end
   return outcome
 end

@@ -29,9 +29,15 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
     revision !== null &&
     revision >= 17 &&
     (probe?.status !== "unsupported" || probe.client_unsupported === true);
-  const ask_available = Boolean(
-    environment && identified && managed.complete && custom_ui && probe?.status === "available",
+  const ask_attemptable = Boolean(
+    environment &&
+      identified &&
+      managed.complete &&
+      custom_ui &&
+      (probe?.status === "available" || probe?.status === "unverified"),
   );
+  // A previously loaded Action may still report "available" without a live client proof.
+  const ask_available = ask_attemptable && probe?.status === "available" && probe.client_verified === true;
   const reason = !cli.available
     ? version.status === "no_cli"
       ? "missing_cli"
@@ -46,11 +52,22 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
             ? "unsupported"
             : !managed.complete
               ? "not_installed"
-              : !ask_available
+              : !ask_attemptable
                 ? "not_loaded"
-                : "available";
+                : ask_available
+                  ? "available"
+                  : "unverified";
   const detail = typeof probe?.detail === "string" ? probe.detail : null;
-  return { in_rex: environment, cli, api: { revision, custom_ui }, managed, ask_available, reason, detail };
+  return {
+    in_rex: environment,
+    cli,
+    api: { revision, custom_ui },
+    managed,
+    ask_attemptable,
+    ask_available,
+    reason,
+    detail,
+  };
 }
 
 /** A Guard probe is optional and must leave time to return its ordinary result. */
