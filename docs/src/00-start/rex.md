@@ -14,11 +14,11 @@ forge doctor --json
 
 安装将 `forge_kit.lua` 放入 `~/.config/rex/`，并在 `init.lua` 追加一个受管 `pcall(require, "forge_kit")` 区块。重复安装不会重复注册。支持 `--config-dir <path>` 指定目录及 `--no-reload` 跳过重载。安装结果分别说明文件变更与重载结果；如果文件已经就位但重载失败，在 Rex 中执行 `rex config reload`，再检查状态。
 
-`forge rex status --json` 报告 Rex 环境、CLI、API revision、Custom UI 与受管配置的健康状态，并探测问答 Action 当前能否使用（`ask_available`）。`forge doctor --json` 包含同类 Rex 信息。Rex 缺失本身不会导致 doctor 失败。状态检查不修改配置；遇到归属冲突需检查现有 Lua 配置，保留用户原有内容。`status` 和 `doctor` 的磁盘探测固定使用 `~/.config/rex/`。若安装时指定了 `--config-dir`，以安装报告中的 `managed`（`file`、`wiring`、`current`、`complete`、`conflict`）和指定目录中的 `forge_kit.lua`、`init.lua` 受管区块核实文件。确保 Rex 实际加载该目录，再在客户端执行 `rex config reload` 并检查 Action 面板；默认目录的状态报告可能仍为 `not_installed`。
+`forge rex status --json` 报告 Rex 环境、CLI、API revision、Custom UI 与受管配置的健康状态，并探测问答 Action 当前是否可以尝试（`ask_attemptable`）及是否已证实有可用客户端（`ask_available`）。`forge doctor --json` 包含同类 Rex 信息。Rex 缺失本身不会导致 doctor 失败。状态检查不修改配置；遇到归属冲突需检查现有 Lua 配置，保留用户原有内容。`status` 和 `doctor` 的磁盘探测固定使用 `~/.config/rex/`。若安装时指定了 `--config-dir`，以安装报告中的 `managed`（`file`、`wiring`、`current`、`complete`、`conflict`）和指定目录中的 `forge_kit.lua`、`init.lua` 受管区块核实文件。确保 Rex 实际加载该目录，再在客户端执行 `rex config reload` 并检查 Action 面板；默认目录的状态报告可能仍为 `not_installed`。
 
 卸载原生集成时执行 `forge rex uninstall`，同样支持 `--config-dir` 和 `--no-reload`。卸载仅移除受管 Lua 内容，用户键位、其他配置及 CLI 工作流继续可用。
 
-若状态报告的 `reason` 为 `failed`，按 `detail` 检查已加载 Action 的工作台解析等故障。例如 Rex 服务的 PATH 需要能找到 forge。当客户端首次连接时，连接状态只说明可以尝试问答；实际问答返回 `unsupported` 后，Guard 会对同一客户端集合放行原问答工具。客户端连接集合或版本变化后恢复探测。
+若状态报告的 `reason` 为 `failed`，按 `detail` 检查已加载 Action 的工作台解析等故障。例如 Rex 服务的 PATH 需要能找到 forge。首次连接、重载配置或缺少可验证的客户端身份时，`ask_attemptable: true`、`ask_available: false` 和 `reason: "unverified"` 表示可尝试原生问答，原问答工具继续可用。实际问答成功且期间仅有一个身份与版本均明确的连接客户端时，才能确认该客户端支持问答。只要已证实的客户端仍处于同一连接身份、同一版本，其他客户端加入或离开不影响这一证据。多个未证实客户端同时连接时，单次回答无法确定由哪一个客户端作答，仍保留原工具。已证实的客户端断开、版本变化或客户端列表探测失败时取消此前证据。实际问答返回 `unsupported` 后，同一已识别客户端集合报告不支持问答，Guard 放行原工具；集合变化后可重新尝试。
 
 ## 面板与任务导航
 
@@ -90,7 +90,7 @@ forge ask --json --questions '{"questions":[{"id":"env","header":"环境","quest
 {"status":"cancelled","answers":{"env":{"kind":"option","option_id":"1","label":"本地"}},"interrupted_question_id":"note","detail":null}
 ```
 
-`detail` 为诊断字符串或 `null`。程序应分别读取 stdout 与 stderr：互动失败时仍解析 stdout 并保留已答题，若 JSON 参数或选项校验出错，命令也可能退出 1 且无 JSON，此时检查 stderr 后修正参数。只有 `status=answered` 表示全部问题回答完成。`cancelled`、`timeout`、`no_client`、`unsupported`、`busy`、`failed` 均为未完成状态，向导保留已回答题和 `interrupted_question_id`。取消或超时后先检查用户意图；没有客户端、API 不兼容或加载失败时可改回原问答工具或单独文本提问。并行弹窗占用时先结束已有互动。只在 Rex 上下文且已证实托管问答能力可用时，Guard 才引导 `request_user_input` 与 `request_user_input_async` 改用 `forge ask`。
+`detail` 为诊断字符串或 `null`。程序应分别读取 stdout 与 stderr：互动失败时仍解析 stdout 并保留已答题，若 JSON 参数或选项校验出错，命令也可能退出 1 且无 JSON，此时检查 stderr 后修正参数。只有 `status=answered` 表示全部问题回答完成。`cancelled`、`timeout`、`no_client`、`unsupported`、`busy`、`failed` 均为未完成状态，向导保留已回答题和 `interrupted_question_id`。取消或超时后先检查用户意图；没有客户端、API 不兼容或加载失败时可改回原问答工具或单独文本提问。并行弹窗占用时先结束已有互动。只在 Rex 上下文且 `ask_available: true` 时，Guard 才拒绝原工具调用并引导 `request_user_input` 与 `request_user_input_async` 改用 `forge ask`。
 
 ## 人工批准与恢复
 
