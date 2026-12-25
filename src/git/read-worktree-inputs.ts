@@ -51,6 +51,7 @@ function checkConversionConfig(scope: BoundRead, dir: string, path: string) {
 /** Normalize with Git only when hash semantics can be proved without invoking a clean filter. */
 export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]): GitRunResult {
   const { common, privateDir } = scope.repo(dir);
+  const home = process.env.HOME ?? homedir();
   const globalConfigEnabled = process.env.GIT_CONFIG_GLOBAL !== "/dev/null";
   if (
     Object.keys(process.env).some((key) => /^GIT_(?:CONFIG(?:_COUNT|_PARAMETERS)?|ATTR_SOURCE)$/.test(key)) ||
@@ -70,10 +71,7 @@ export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]):
       }),
   );
   const userConfig = globalConfigEnabled
-    ? [
-        join(homedir(), ".gitconfig"),
-        join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "config"),
-      ]
+    ? [join(home, ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git", "config")]
     : [];
   for (const path of userConfig) checkConversionConfig(scope, dir, path);
   for (const path of enabledSystemConfigs()) {
@@ -88,10 +86,7 @@ export function hashLockedPaths(scope: BoundRead, dir: string, paths: string[]):
   }
   const attr = configEntries.get("core.attributesfile");
   if (attr && attr !== "/dev/null") return unavailable("Custom Git attributes cannot be matched safely.");
-  if (
-    !attr &&
-    scope.track(join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git", "attributes"))
-  )
+  if (!attr && scope.track(join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "git", "attributes")))
     return unavailable("Global Git attributes cannot be matched safely.");
   // Track the index and all worktree attribute inputs before Git evaluates them.
   scope.track(join(privateDir, "index"));
