@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { planTestJobs } from "../../scripts/test-suite-plan";
+import { parseTestArguments, planTestJobs, type TestPlan } from "../../scripts/test-suite-plan";
 import { runTestPhases } from "../../scripts/test-suite-scheduling";
 import { kit, sandbox } from "../helpers/sandbox";
 import { summary, withSuite } from "./test-suite-fixture";
@@ -40,7 +40,7 @@ const serialUi = [
   "session-sse",
   "sse-updates",
 ].map((name) => `tests/ui/${name}.test.ts`);
-const serial = ["tests/guard/default-branch.test.ts", ...serialUi];
+const serial = ["tests/guard/default-branch.test.ts", "tests/ship/runbook-waves.test.ts", ...serialUi];
 
 function discover() {
   return [
@@ -155,4 +155,85 @@ test("planner selects ordinary, serial and mixed subsets with set semantics", ()
   ]);
   expect(() => inspect([a, "tests/missing.test.ts"])).toThrow("Unknown test file");
   expect(() => planTestJobs([], [], 1)).toThrow("Unknown test file");
+});
+
+const invalidShards = [
+  ["--shard"],
+  ["--shard", "1/4", "--shard", "2/4"],
+  ["--shard=1/4", "--shard=1/4"],
+  ...[
+    "1.0/4",
+    "1/2e1",
+    "0x1/4",
+    "+1/4",
+    "0/4",
+    "1/0",
+    "5/4",
+    "1/9007199254740993",
+    "9007199254740993/9007199254740993",
+    "1",
+    "1/4/5",
+  ].map((value) => ["--shard", value]),
+];
+
+test("shared shard argument contract rejects invalid values and preserves selection", () => {
+  for (const args of invalidShards) expect(() => parseTestArguments(args)).toThrow(/shard/i);
+  expect(parseTestArguments(ordinary)).toMatchObject({ files: ordinary });
+  expect(parseTestArguments(["--shard", "1/1", ...ordinary])).toEqual({
+    files: ordinary,
+    shard: { index: 1, total: 1 },
+  });
+  expect(parseTestArguments([ordinary[0], "--shard=4/4", ordinary[1]])).toEqual({
+    files: ordinary,
+    shard: { index: 4, total: 4 },
+  });
+});
+
+function units(plan: TestPlan) {
+  return (["parallel", "serial"] as const)
+    .flatMap((phase) => plan[phase].map((job) => JSON.stringify({ phase, ...job })))
+    .sort();
+}
+
+test("four independent plans cover the same phase-tagged internal jobs with balanced counts", () => {
+  const discovered = discover();
+  for (const selected of [
+    [],
+    [
+      ...measuredLongest,
+      ...discovered.filter((file) => !measuredLongest.includes(file) && !serial.includes(file)).slice(0, 5),
+      ...serial.slice(0, 6),
+    ],
+  ]) {
+    const baseline = planTestJobs(discovered, selected, 2);
+    expect(planTestJobs(discovered, selected, 2, { index: 1, total: 1 })).toEqual(baseline);
+    const plans = Array.from({ length: 4 }, (_, offset) => {
+      const shard = { index: offset + 1, total: 4 };
+      const plan = planTestJobs(discovered, selected, 2, shard);
+      expect(planTestJobs(discovered.toReversed(), selected.toReversed(), 2, shard)).toEqual(plan);
+      for (const phase of ["parallel", "serial"] as const) {
+        expect(
+          baseline[phase].filter((job) =>
+            plan[phase].some((candidate) => candidate.file === job.file && candidate.shard === job.shard),
+          ),
+        ).toEqual(plan[phase]);
+      }
+      return plan;
+    });
+    expect(plans.flatMap(units).sort()).toEqual(units(baseline));
+    for (const phase of ["parallel", "serial"] as const) {
+      const counts = plans.map((plan) => plan[phase].length);
+      expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    }
+    const longCounts = plans.map(
+      (plan) => plan.parallel.filter((job) => measuredLongest.includes(job.file)).length,
+    );
+    expect(longCounts.filter((count) => count > 0).length).toBeGreaterThanOrEqual(3);
+  }
+  const tiny = planTestJobs(ordinary, [], 2);
+  const tinyShards = Array.from({ length: 4 }, (_, offset) =>
+    planTestJobs(ordinary, [], 2, { index: offset + 1, total: 4 }),
+  );
+  expect(tinyShards.filter((plan) => units(plan).length === 0)).toHaveLength(2);
+  expect(tinyShards.flatMap(units).sort()).toEqual(units(tiny));
 });

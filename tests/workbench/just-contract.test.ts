@@ -100,6 +100,9 @@ if (args[0] === "scripts/prepare-historical-fixtures.ts" && args.includes("--jso
       join(kit, "scripts/test-with-historical-fixtures.ts"),
       join(s.work, "scripts/test-with-historical-fixtures.ts"),
     );
+    for (const file of ["test-suite-plan.ts", "test-suite-weights.ts"])
+      copyFileSync(join(kit, "scripts", file), join(s.work, "scripts", file));
+    symlinkSync(join(kit, "node_modules"), join(s.work, "node_modules"));
     const expected = [
       recipes.setup,
       recipes.check,
