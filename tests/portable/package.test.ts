@@ -298,13 +298,21 @@ test("I02 local and online failures preserve a runnable previous release; valid 
     delete env.env.DOWNLOAD_CHECKSUM;
     const outside = join(env.root, "outside-sentinel");
     writeFileSync(outside, "outside sentinel");
+    // From prefix/.forge-stage-*/<release>/dist/ui, this reaches the sentinel without exceeding ustar's link limit.
+    const outsideTarget = "../../../../../outside-sentinel";
     for (const [name, edit] of [
-      ["wrong-link", (root: string) => symlinkSync(outside, join(root, "dist/ui/linked.html"))],
+      ["wrong-link", (root: string) => symlinkSync(outsideTarget, join(root, "dist/ui/linked.html"))],
       ["missing-cli", (root: string) => rmSync(join(root, "dist/cli.js"))],
       ["extra-file", (root: string) => writeFileSync(join(root, "outside-allowlist.txt"), "fixture")],
       ["version-probe", (root: string) => executable(join(root, "bin/forge"), "#!/bin/bash\nexit 9\n")],
     ] as const) {
       const archive = archiveVariant(env, fixture, name, edit);
+      if (name === "wrong-link") {
+        const member = `${releaseRoot}/dist/ui/linked.html`;
+        const listing = env.ok(["tar", "-tvzf", archive, member]).trim();
+        expect(listing).toMatch(/^l/);
+        expect(listing.endsWith(`${member} -> ${outsideTarget}`)).toBe(true);
+      }
       reject(["--local", archive], /archive|package|missing|invalid|unexpected|unsafe|version|forge|member/i);
       expect(readFileSync(outside, "utf8")).toBe("outside sentinel");
     }
