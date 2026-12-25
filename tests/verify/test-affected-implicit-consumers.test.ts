@@ -7,6 +7,7 @@ import { selectAffectedTests } from "../../scripts/test-affected";
 // The CLI, installed kit, and hook subprocess tests exercise these implementations
 // without a static import edge. Include compatibility paths alongside new owners.
 const consumers = [
+  [["command-analysis/shell-segments", "command-analysis/shell-words"], ["audit/runtime-query-redaction"]],
   [
     ["cli/ledger/commands-task-queries", "cli/ledger/commands-tasks"],
     [
