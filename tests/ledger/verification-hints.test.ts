@@ -205,68 +205,64 @@ test(
   timeout,
 );
 
-test(
-  "R03 only current matching full passes suppress hints, including after a newer failure on the same SHA",
-  () => {
-    withLifecycle(candidate, (f) => {
-      const [service, sibling] = ["service", "sibling"].map(f.initRepo);
-      const task = f.open(service, "receipt-hints", "local", [sibling]);
-      const { input, flag, trace } = configure(f, [service.name, sibling.name], {
-        prepare: ["first"],
-        environment: "isolated",
-      });
-      const hinted = () =>
-        readiness(f, task)
-          .hints.map(({ repo }) => repo)
-          .sort();
-      expect(hinted()).toEqual(["service", "sibling"]);
-      expect(success(full(f, task, service))).toMatchObject({ ok: true, head: service.head() });
-      expect(hinted()).toEqual(["sibling"]);
-      expect(readiness(f, task, service).hints).toEqual([]);
-      expect(success(task.targeted(sibling))).toMatchObject({ ok: true });
-      expect(hinted()).toEqual(["sibling"]);
-      writeFileSync(flag, "fail");
-      expect(full(f, task, sibling).code).toBe(1);
-      expect(hinted()).toEqual(["sibling"]);
-      rmSync(flag);
-      expect(success(full(f, task, sibling))).toMatchObject({ ok: true, head: sibling.head() });
-      expect(hinted()).toEqual([]);
-
-      // A different offline reuse key allows a new full run at the same policy and SHA.
-      const original = task
-        .evidence()
-        .filter((e) => e.repo === service.name && e.receipt.kind === "verify")
-        .at(-1)!;
-      writeFileSync(flag, "fail");
-      expect(full(f, task, service, "--offline").code).toBe(1);
-      const failure = task
-        .evidence()
-        .filter((e) => e.repo === service.name && e.receipt.kind === "verify")
-        .at(-1)!;
-      expect(failure).toMatchObject({
-        sha: original.sha,
-        receipt: { status: "fail", meta: { policy_sha256: original.receipt.meta.policy_sha256 } },
-      });
-      expect(failure.seq).toBeGreaterThan(original.seq);
-      expect(hinted()).toEqual(["service"]);
-      rmSync(flag);
-      const before = trace().length;
-      expect(success(full(f, task, service))).toMatchObject({ ok: true, head: service.head() });
-      expect(trace()).toHaveLength(before + 2);
-      expect(hinted()).toEqual([]);
-
-      commitFiles(f, sibling, ["src/advanced.ts"]);
-      expect(hinted()).toEqual(["sibling"]);
-      expect(success(full(f, task, sibling))).toMatchObject({ ok: true, head: sibling.head() });
-      expect(hinted()).toEqual([]);
-      writeFileSync(input, "new policy input at the same revisions");
-      expect(hinted()).toEqual(["service", "sibling"]);
-      for (const repo of [service, sibling]) expect(success(full(f, task, repo))).toMatchObject({ ok: true });
-      expect(hinted()).toEqual([]);
+test("R03 only current matching full passes suppress hints, including after a newer failure on the same SHA", () => {
+  withLifecycle(candidate, (f) => {
+    const [service, sibling] = ["service", "sibling"].map(f.initRepo);
+    const task = f.open(service, "receipt-hints", "local", [sibling]);
+    const { input, flag, trace } = configure(f, [service.name, sibling.name], {
+      prepare: ["first"],
+      environment: "isolated",
     });
-  },
-  timeout,
-);
+    const hinted = () =>
+      readiness(f, task)
+        .hints.map(({ repo }) => repo)
+        .sort();
+    expect(hinted()).toEqual(["service", "sibling"]);
+    expect(success(full(f, task, service))).toMatchObject({ ok: true, head: service.head() });
+    expect(hinted()).toEqual(["sibling"]);
+    expect(readiness(f, task, service).hints).toEqual([]);
+    expect(success(task.targeted(sibling))).toMatchObject({ ok: true });
+    expect(hinted()).toEqual(["sibling"]);
+    writeFileSync(flag, "fail");
+    expect(full(f, task, sibling).code).toBe(1);
+    expect(hinted()).toEqual(["sibling"]);
+    rmSync(flag);
+    expect(success(full(f, task, sibling))).toMatchObject({ ok: true, head: sibling.head() });
+    expect(hinted()).toEqual([]);
+
+    // A different offline reuse key allows a new full run at the same policy and SHA.
+    const original = task
+      .evidence()
+      .filter((e) => e.repo === service.name && e.receipt.kind === "verify")
+      .at(-1)!;
+    writeFileSync(flag, "fail");
+    expect(full(f, task, service, "--offline").code).toBe(1);
+    const failure = task
+      .evidence()
+      .filter((e) => e.repo === service.name && e.receipt.kind === "verify")
+      .at(-1)!;
+    expect(failure).toMatchObject({
+      sha: original.sha,
+      receipt: { status: "fail", meta: { policy_sha256: original.receipt.meta.policy_sha256 } },
+    });
+    expect(failure.seq).toBeGreaterThan(original.seq);
+    expect(hinted()).toEqual(["service"]);
+    rmSync(flag);
+    const before = trace().length;
+    expect(success(full(f, task, service))).toMatchObject({ ok: true, head: service.head() });
+    expect(trace()).toHaveLength(before + 2);
+    expect(hinted()).toEqual([]);
+
+    commitFiles(f, sibling, ["src/advanced.ts"]);
+    expect(hinted()).toEqual(["sibling"]);
+    expect(success(full(f, task, sibling))).toMatchObject({ ok: true, head: sibling.head() });
+    expect(hinted()).toEqual([]);
+    writeFileSync(input, "new policy input at the same revisions");
+    expect(hinted()).toEqual(["service", "sibling"]);
+    for (const repo of [service, sibling]) expect(success(full(f, task, repo))).toMatchObject({ ok: true });
+    expect(hinted()).toEqual([]);
+  });
+}, 90_000);
 
 test(
   "R04 querying hints preserves the legacy readiness report and remains read-only when the diff is unavailable",

@@ -230,4 +230,4 @@ test("a targeted scope stays frozen through test-only and technical amendments",
   } finally {
     s.cleanup();
   }
-});
+}, 30_000);

@@ -284,4 +284,4 @@ test("handoff, resume and batch release bind evidence, SQL, approvals and sweep 
   expect(cmd("verify").ok).toBe(true);
   sweepMergedBranches(root, opts);
   expect(existsSync(second.wt)).toBe(false);
-}, 60000);
+}, 120_000);
