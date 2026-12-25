@@ -228,21 +228,20 @@ export function requireChildEnvelope(ledger: ReleaseLedger, e: Envelope, caller:
       pendingStages: true,
     });
 }
-export function validateScope(ledger: ReleaseLedger, e: Envelope, session?: string) {
+/** Check the live scope and return the same verified delivery definition for disclosure. */
+export function validatedScope(ledger: ReleaseLedger, e: Envelope, session?: string) {
   const { policy, hash } = loadShipPolicy(ledger.workbenchRoot);
   const { record, anchor } = preparedScope(ledger, e);
   const front = anchor.mode === "frozen-scope-v1";
   let binding: Binding;
+  let definition: ReturnType<typeof frontDefinition> | ExactPlan;
   if (front) {
     ceiling(policy, e.target_endpoint);
+    definition = frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization, session);
     binding = {
       endpoint: anchor.endpoint,
       runbook_id: "",
-      actions_hash: sha256String(
-        canonicalJson(
-          frontDefinition(ledger, e.task_id, anchor.endpoint, !anchor.node_authorization, session),
-        ),
-      ),
+      actions_hash: sha256String(canonicalJson(definition)),
     };
     const bound = ledger.db
       .query("SELECT 1 FROM exact_ship_envelopes WHERE envelope_id=?")
@@ -273,6 +272,7 @@ export function validateScope(ledger: ReleaseLedger, e: Envelope, session?: stri
     validateActionCeiling(policy, e.target_endpoint, exact.plan);
     requireChildShipPlan(ledger, e.task_id, exact.plan, { session });
     binding = exact.binding;
+    definition = exact.plan;
   }
   const snap = taskSnapshot(ledger, e.task_id);
   const events = ledger.getTaskEvents(e.task_id);
@@ -338,5 +338,9 @@ export function validateScope(ledger: ReleaseLedger, e: Envelope, session?: stri
       prior = next;
     }
   }
-  return policy;
+  return { policy, definition };
+}
+
+export function validateScope(ledger: ReleaseLedger, e: Envelope, session?: string) {
+  return validatedScope(ledger, e, session).policy;
 }

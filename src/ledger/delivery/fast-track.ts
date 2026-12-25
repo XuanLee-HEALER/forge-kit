@@ -1,3 +1,4 @@
+import { checkNativeRunbookInputs } from "./runbook";
 import { fastTrackApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import type { ExactPlan } from "../delivery-plan/ship-actions";
 import { requireChildShipPlan } from "../child-policy/child-delivery";
@@ -112,6 +113,8 @@ export function humanFastTrack(
       )
     )
       throw new Error("Runbook is unavailable or belongs to another approval");
+    if (check && rb)
+      checkNativeRunbookInputs(ledger.workbenchRoot, rb.runbook_id, JSON.parse(rb.actions_json));
     check?.("fast_track", fastTrackApprovalFacts(ledger, e), ledger.db);
     const now = Date.now(),
       approved = new Date(now).toISOString(),

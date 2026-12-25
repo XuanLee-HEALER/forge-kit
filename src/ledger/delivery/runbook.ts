@@ -1,5 +1,6 @@
 import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
-import type { ExactPlan } from "../delivery-plan/ship-actions";
+import { checkDeliveryDefinition, type ExactPlan } from "../delivery-plan/ship-actions";
+import { checkStagePin } from "./stage-observation";
 import {
   checkedActions,
   requireActionReceipts,
@@ -68,6 +69,32 @@ export function listRunbooks(ledger: LedgerReader, status?: RunbookStatus): Runb
     .map(readRunbook);
 }
 
+/** Verify registered SQL inputs without executing them or modifying the ledger. */
+export function checkRunbookSql(id: string, actions: RunbookActions) {
+  for (const sf of actions.sql_files ?? []) {
+    const diskHash = sha256File(sf.path);
+    if (!diskHash || diskHash !== sf.sha256)
+      throw new Error(
+        `Runbook ${id} SQL file changed on disk since creation (${sf.path}); recreate runbook before approving`,
+      );
+  }
+}
+
+/** Check the persisted native approval inputs against registered files and stage definitions. */
+export function checkNativeRunbookInputs(
+  root: string,
+  id: string,
+  actions: RunbookActions & { exact?: ExactPlan },
+) {
+  checkRunbookSql(id, actions);
+  if (actions.exact) {
+    checkDeliveryDefinition(root, actions.exact);
+    for (const action of actions.exact.actions) {
+      if (action.kind === "stage") checkStagePin(root, action);
+    }
+  }
+}
+
 /** Bind the pending plan to the caller's human approval after checking its live evidence. */
 export function approveRunbookFromUserPrompt(
   ledger: ReleaseLedger,
@@ -127,14 +154,8 @@ export function approveRunbookFromUserPrompt(
       const taskIds = releaseId ? detail(ledger, releaseId).items.map((item) => item.task_id) : rb.task_ids;
       requireRunbookDelivery(ledger, taskIds, actions, sessionId);
       checkOrdinaryRunbookScope(ledger, taskIds, actions);
-      for (const sf of actions.sql_files ?? []) {
-        const diskHash = sha256File(sf.path);
-        if (!diskHash || diskHash !== sf.sha256) {
-          throw new Error(
-            `Runbook ${id} SQL file changed on disk since creation (${sf.path}); recreate runbook before approving`,
-          );
-        }
-      }
+      if (check) checkNativeRunbookInputs(ledger.workbenchRoot, id, actions);
+      else checkRunbookSql(id, actions);
 
       check?.("runbook", runbookApprovalFacts(ledger, rb), ledger.db);
       const nowMs = Date.now();

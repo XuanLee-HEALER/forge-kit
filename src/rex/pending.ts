@@ -7,10 +7,13 @@ import {
   runbookApprovalFacts,
   specApprovalFacts,
 } from "../ledger/base/approval-facts";
-import { ledgerDbPath, sha256String } from "../ledger/base/types";
+import { ledgerDbPath, sha256String, type RunbookActions } from "../ledger/base/types";
 import { readBreakGlassFromDb } from "../ledger/break-glass";
 import { fastTrackStatus, envelope } from "../ledger/delivery/fast-track";
-import { getRunbook } from "../ledger/delivery/runbook";
+import { checkNativeRunbookInputs, getRunbook } from "../ledger/delivery/runbook";
+import { validatedScope } from "../ledger/delivery/fast-track-scope";
+import { requireRunbookDelivery } from "../ledger/delivery/runbook-create";
+import { checkOrdinaryRunbookScope } from "../ledger/delivery/runbook-ordinary";
 import { validateBaselineWaiverApproval } from "../ledger/review/baseline-waivers";
 import { validateRiskWaiverApproval } from "../ledger/review/risk-waivers";
 import { listWaivers, waiverIdPattern } from "../ledger/review-facts/baseline-waivers-read";
@@ -20,7 +23,7 @@ import { latestSpecConfirmation } from "../ledger/spec/spec-confirmation";
 import { readInitialSsot } from "../ledger/spec/spec-documents";
 import { Ledger } from "../ledger/store";
 import { sha256Hex } from "../shared/hash";
-import { redactAuditText, redactAuditOutputLabels, sensitiveKey } from "../shared/redact";
+import { redactArguments, redactAuditText, redactAuditOutputLabels, sensitiveKey } from "../shared/redact";
 
 export type PendingAction = "approve" | "revoke";
 
@@ -61,7 +64,10 @@ const emptyDisplay: Display = {
 function safeDisplay(value: unknown): unknown {
   if (typeof value === "string")
     return redactAuditOutputLabels(redactAuditText(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-  if (Array.isArray(value)) return value.map(safeDisplay);
+  if (Array.isArray(value)) {
+    const entries = value.every((entry) => typeof entry === "string") ? redactArguments(value) : value;
+    return entries.map(safeDisplay);
+  }
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
@@ -160,17 +166,18 @@ function runbooks(ledger: Ledger, result: PendingResult, session?: string) {
     )
       continue;
     const facts = runbookApprovalFacts(ledger, record);
-    let actions: unknown;
+    let actions: RunbookActions;
     try {
-      actions = jsonFacts(record.actions_json);
+      actions = JSON.parse(record.actions_json) as RunbookActions;
     } catch {
       continue;
     }
+    const taskIds = facts.tasks.map(({ task_id }) => task_id);
     const display = {
       target: record.title,
       summary: actions,
       scope: {
-        task_ids: record.task_ids,
+        task_ids: taskIds,
         release_items: facts.releaseItems,
         exact: facts.exact,
         approved_session_id: record.approved_session_id,
@@ -179,11 +186,21 @@ function runbooks(ledger: Ledger, result: PendingResult, session?: string) {
       impact: "Authorize or revoke the registered runbook actions.",
       timing: { created_at: record.created_at, ttl_minutes: 30, expires_at: record.expires_at },
     };
-    if (record.status === "PENDING")
-      add(result, "approve", "runbook", id, record.task_ids, record.status, facts, display);
+    if (record.status === "PENDING") {
+      try {
+        if (facts.releases.some((release) => (release as { status: string }).status !== "VERIFIED"))
+          throw new Error("Release is not VERIFIED");
+        checkNativeRunbookInputs(ledger.workbenchRoot, id, actions);
+        requireRunbookDelivery(ledger, taskIds, actions, session);
+        checkOrdinaryRunbookScope(ledger, taskIds, actions);
+        add(result, "approve", "runbook", id, taskIds, record.status, facts, display);
+      } catch {
+        // A stale plan may still be revoked under the ordinary revocation rules.
+      }
+    }
     const active = facts.envelope as { status?: string; approved_session_id?: string } | null;
     if (active?.status !== "ACTIVE" || session === undefined || active.approved_session_id === session)
-      add(result, "revoke", "runbook", id, record.task_ids, record.status, facts, display);
+      add(result, "revoke", "runbook", id, taskIds, record.status, facts, display);
   }
 }
 
@@ -194,12 +211,31 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
       continue;
     const record = envelope(ledger, status.envelope_id);
     const facts = fastTrackApprovalFacts(ledger, record);
+    const linked = facts.runbook as {
+      runbook_id: string;
+      actions_json: string;
+      status: string;
+      expires_at: string | null;
+      approved_session_id: string | null;
+    } | null;
+    let definition: ReturnType<typeof validatedScope>["definition"] | null = null;
+    let qualified = false;
+    try {
+      definition = validatedScope(ledger, record, session).definition;
+      if (linked)
+        checkNativeRunbookInputs(ledger.workbenchRoot, linked.runbook_id, JSON.parse(linked.actions_json));
+      qualified = true;
+    } catch {
+      // Scope drift prevents approval, but does not prohibit revocation.
+    }
     const display = {
       target: record.target_endpoint,
       summary: {
         preparation:
           facts.preparation && jsonFacts((facts.preparation as { payload_json: string }).payload_json),
-        runbook: facts.runbook && jsonFacts((facts.runbook as { actions_json: string }).actions_json),
+        runbook: linked && jsonFacts(linked.actions_json),
+        stages: definition?.stages ?? null,
+        commands: definition && "commands" in definition ? definition.commands : null,
       },
       scope: {
         repos: jsonFacts(record.allowed_repos_json),
@@ -214,22 +250,27 @@ function fastTracks(ledger: Ledger, result: PendingResult, session?: string) {
         scope_hash: record.scope_hash,
         tasks: facts.tasks,
       },
-      impact: "Authorize or revoke delivery within the prepared scope.",
-      timing: { ttl_minutes: record.ttl_minutes, expires_at: record.expires_at },
+      impact: {
+        delivery: "Authorize or revoke delivery within the prepared scope.",
+        linked_runbook: linked?.status === "PENDING" ? "Approval also approves the linked runbook." : null,
+      },
+      timing: {
+        ttl_minutes: record.ttl_minutes,
+        expires_at: record.expires_at,
+        linked_runbook_expires_at: linked?.expires_at ?? null,
+        expiry_rule: linked?.expires_at
+          ? "Earlier of approval time plus TTL and linked runbook expiry."
+          : null,
+      },
     };
     const args = ["fast_track", record.envelope_id, [record.task_id], record.status, facts, display] as const;
-    const linked = facts.runbook as {
-      status: string;
-      expires_at: string | null;
-      approved_session_id: string | null;
-    } | null;
     const usable =
       !linked ||
       linked.status === "PENDING" ||
       (linked.status === "APPROVED" &&
         Date.parse(linked.expires_at ?? "") > Date.now() &&
         (session === undefined || session === linked.approved_session_id));
-    if (record.status === "PENDING" && usable) add(result, "approve", ...args);
+    if (record.status === "PENDING" && usable && qualified) add(result, "approve", ...args);
     if (record.status === "PENDING" || session === undefined || session === record.approved_session_id)
       add(result, "revoke", ...args);
   }
