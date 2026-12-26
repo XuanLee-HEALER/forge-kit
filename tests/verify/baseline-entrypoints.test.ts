@@ -70,6 +70,7 @@ test(
   "ledger readiness distinguishes approved baseline continuation from complete verification",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "public-readiness");
       t.review();
       rawFailure(t);
@@ -105,6 +106,7 @@ test(
   "revoking a waiver while baseline executes prevents the integration stage from starting",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const configFile = join(f.s.work, ".workbench/workbench.yaml");
       const config = parse(readFileSync(configFile, "utf8"));
       const flag = join(f.s.root, "revoke-waiver-id");
