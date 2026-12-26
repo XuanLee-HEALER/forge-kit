@@ -15,10 +15,9 @@ import {
 import { runGit } from "../../git/git";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import { recordEvidence } from "../evidence/evidence";
-import { convergenceBlocked } from "./convergence";
+import { consecutiveBlocked, convergenceBlocked } from "./convergence";
 import { compareReviewTrees } from "../review-facts/review-range";
-import { readReviewReceipt } from "../review-facts/review-receipt";
-import { getSpecState, historicalReviewBindings, minimumReviewFloor } from "../spec/spec-state";
+import { getSpecState, historicalReviewBindings } from "../spec/spec-state";
 import type { ReleaseLedger } from "../release-checks/release-inspection";
 import { withImmediateTx } from "../base/transactions";
 import type { EventRecord, TaskSpecState } from "../base/types";
@@ -78,32 +77,6 @@ function readReport(file: string) {
   } finally {
     closeSync(fd);
   }
-}
-
-function consecutiveBlocked(ledger: ReleaseLedger, current: EventRecord, spec: TaskSpecState) {
-  const records = ledger.db
-    .query<EventRecord, [string, string | null, string | null, number]>(
-      `SELECT * FROM events
-       WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=? AND seq>=?
-         AND event_type='EVIDENCE_CAPTURED' AND actor='subagent'
-         AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.kind')='review'
-           AND json_extract(payload_json, '$.source')='subagent' END
-       ORDER BY seq DESC`,
-    )
-    .iterate(
-      current.task_id,
-      current.repo,
-      current.branch,
-      Math.max(minimumReviewFloor(spec), (spec.freeze_seq ?? 0) + 1),
-    );
-  let blocked = 0;
-  for (const event of records) {
-    const review = readReviewReceipt(event, spec, ledger);
-    if (!review?.native) continue;
-    if (review.status === "pass") break;
-    if (review.status === "blocked") blocked++;
-  }
-  return blocked;
 }
 
 /** Report the current convergence stop while retaining the independent L3 protection. */

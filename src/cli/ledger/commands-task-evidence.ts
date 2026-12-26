@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { collectOption, preserveLeadingOperands } from "../../cli-base/cli-options";
-import { commandHelp, reviewRecordUsage } from "./command-help";
+import { commandHelp, reviewRecordUsage, reviewResumeUsage } from "./command-help";
 
 import { withLedger, ledgerExists, leaf, taskLeaf, requireId } from "./command-context";
 
@@ -165,6 +165,7 @@ every changed path, including both sides of a rename.`,
         "Use forge ledger memory <task-id> for freshness and forge ledger readiness <task-id> for delivery.\n" +
         "On a blocked L3, two or more blocked reviews since the last pass in this task, repo, branch and freeze return circuit_breaker.triggered, consecutive_blocked, latest_risk and guidance. Stop auto-patching and ask the operator to choose a fix or an rw- waiver.\n" +
         "Three consecutive blocked reviews for the same task, repo, branch and role in a requirement cycle return convergence_stalled. Stop auto-patching and ask the operator to reassess the upstream abstraction or scope boundary.\n" +
+        "Both counts exclude contributions cleared by a matching review-resume. After a breaker triggers, only resume fixing once the operator explicitly approves another round. Record that authorization with forge ledger review-resume. Agents must never release the breaker on their own.\n" +
         "Large review diffs return advisory commit, file and changed-line counts.\n" +
         "To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.",
     )
@@ -172,6 +173,27 @@ every changed path, including both sides of a rename.`,
       withLedger(async (db) => {
         const { evidenceCommands } = await import("./cli-evidence");
         evidenceCommands["review-record"](db, taskId, options);
+      }),
+    );
+
+  taskLeaf(ledger, "review-resume", "Record operator-authorized review breaker recovery")
+    .usage(reviewResumeUsage)
+    .requiredOption("--reason <text>", "Record the operator's explicit authorization for this round.")
+    .option("--repo <repo>", "Select an attached repository.")
+    .option("--branch <branch>", "Select an attached branch.")
+    .option("--role <role>", "Limit recovery to business, quality, simplify or comments; omit for all roles.")
+    .option("--json", "Print the event receipt as JSON.")
+    .addHelpText("after", "\n" + commandHelp.reviewResume)
+    .action((taskId, options) =>
+      withLedger(async (db) => {
+        const task = requireId(taskId, "Expected a task ID for review-resume");
+        const { resumeReview } = await import("../../ledger/review/review-resume");
+        const event = resumeReview(db, task, options);
+        console.log(
+          options.json
+            ? JSON.stringify(event, null, 2)
+            : `Recorded review breaker recovery #${event.seq}. Check forge ledger reviews ${task} and forge ledger readiness ${task}.`,
+        );
       }),
     );
 
