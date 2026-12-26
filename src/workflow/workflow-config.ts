@@ -54,6 +54,7 @@ function calculateVerificationPolicy(
     prepare,
     prepare_timeout_ms,
     max_parser_input_mb,
+    fail_fast,
     stages,
   } = resolveVerificationForRepo(config, repo);
   const digests = new Map<string, string>();
@@ -106,6 +107,7 @@ function calculateVerificationPolicy(
       preparation,
       sequence,
       ...(max_parser_input_mb === defaultParserInputMb ? [] : [{ max_parser_input_mb }]),
+      ...(fail_fast ? [{ fail_fast }] : []),
     ]),
   );
 }

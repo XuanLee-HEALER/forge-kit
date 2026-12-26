@@ -7,6 +7,8 @@ import {
   decodeStage,
   resolveRuntimeBindings,
   validateStageRefs,
+  validateStageDependencies,
+  validateVerificationStageOrder,
   type Action,
   type Stage,
 } from "./instance-actions";
@@ -115,6 +117,7 @@ export function resolveInstanceSettings(root: string) {
   const stages = values<Stage>("stages", (v, id) => decodeStage(v, `${loc}.stages.${id}`, actions));
   if (!stages.has("ship"))
     stages.set("ship", { kind: "stage", id: "ship", source: "core", value: { action: "ship", options: [] } });
+  validateStageDependencies(stages, actions, loc + ".stages");
   const v = section("verification");
   const d = deliverySettings(section("delivery"));
   // Validate keys in both sections before validating their values.
@@ -127,7 +130,12 @@ export function resolveInstanceSettings(root: string) {
     loc + ".verification",
     ext.verification === undefined ? "core" : file,
     actions,
-    (refs, path) => validateStageRefs(stages, actions, refs, path, "verification"),
+    (refs, path) =>
+      validateVerificationStageOrder(
+        stages,
+        validateStageRefs(stages, actions, refs, path, "verification"),
+        path,
+      ),
   );
   const delivery = {
     kind: "delivery",

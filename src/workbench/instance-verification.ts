@@ -66,6 +66,7 @@ export function repositoryGlob(glob: unknown, entry: string): string {
 export type VerificationEnvironment = "worktree" | "isolated";
 interface VerificationSelection {
   prepare_timeout_ms: number;
+  fail_fast: boolean;
   environment: VerificationEnvironment;
   prepare: string[];
   stages: string[];
@@ -93,6 +94,7 @@ export function resolveVerificationForRepo(
   return {
     max_parser_input_mb: override?.max_parser_input_mb ?? global.max_parser_input_mb ?? defaultParserInputMb,
     prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
+    fail_fast: override?.fail_fast ?? global.fail_fast ?? false,
     environment: override?.environment ?? global.environment ?? "worktree",
     prepare: override?.prepare ?? global.prepare ?? [],
     stages: override?.stages ?? global.stages ?? [],
@@ -161,6 +163,7 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
     v,
     [
       "environment",
+      "fail_fast",
       "prepare",
       "stages",
       "required_evidence",
@@ -204,6 +207,11 @@ export function decodeVerificationSettings(
     if (value !== "worktree" && value !== "isolated") throw new Error(path + " must be worktree or isolated");
     return value;
   }
+  /** Require an explicitly declared failure strategy to be boolean. */
+  function failFast(value: unknown, path: string): boolean {
+    if (typeof value !== "boolean") throw new Error(path + ".fail_fast must be a boolean");
+    return value;
+  }
   /** Resolve preparation IDs in input order, with an empty array as an explicit override. */
   function prepareRefs(value: unknown, path: string): string[] {
     if (!Array.isArray(value)) throw new Error(path + " must be an array of prepare action IDs");
@@ -245,6 +253,7 @@ export function decodeVerificationSettings(
         "prepare_timeout_ms",
         "max_parser_input_mb",
         "environment",
+        "fail_fast",
         "prepare",
         "stages",
         "required_evidence",
@@ -257,6 +266,7 @@ export function decodeVerificationSettings(
         path + " must configure environment, prepare, stages, required_evidence or prepare_timeout_ms",
       );
     overridesByRepo[repo] = {
+      ...(Object.hasOwn(settings, "fail_fast") && { fail_fast: failFast(settings.fail_fast, path) }),
       ...(Object.hasOwn(settings, "max_parser_input_mb") && {
         max_parser_input_mb: parserInputMb(settings.max_parser_input_mb, path),
       }),
@@ -296,6 +306,7 @@ export function decodeVerificationSettings(
         max_parser_input_mb: parserInputMb(v.max_parser_input_mb, verificationPath),
       }),
       timeout_ms,
+      fail_fast: Object.hasOwn(v, "fail_fast") ? failFast(v.fail_fast, verificationPath) : false,
       prepare_timeout_ms: positiveInteger("prepare_timeout_ms", Math.max(300_000, timeout_ms), 2_147_483_647),
       failure_log_retention_days: positiveInteger("failure_log_retention_days", 7, Number.MAX_SAFE_INTEGER),
       environment: verificationEnvironment(
