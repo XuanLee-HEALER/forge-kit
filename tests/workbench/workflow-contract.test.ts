@@ -12,6 +12,7 @@ type Step = {
   with?: Record<string, unknown>;
   if?: string;
   env?: Record<string, string>;
+  "working-directory"?: string;
   "continue-on-error"?: boolean;
 };
 type Job = {
@@ -251,6 +252,21 @@ test("W03 release checks real tag and version before all gates and verifies four
   expect(check.if).toBeUndefined();
   expect(runs(check.steps!).slice(-2)).toEqual(["just check", "bash scripts/verify-release-ci.sh"]);
   expect(check.steps!.find((step) => step.run === "just check")?.if).toBeUndefined();
+  const gateCheckout = check.steps!.find((step) => step.with?.ref === "${{ github.workflow_sha }}")!;
+  const gate = check.steps!.find((step) => step.run === "bash scripts/verify-release-ci.sh")!;
+  expect(gateCheckout.uses).toBe("actions/checkout@v7");
+  expect(gateCheckout.with).toMatchObject({
+    repository: "${{ github.repository }}",
+    "fetch-depth": 0,
+    "persist-credentials": false,
+    path: ".release-ci-gate",
+  });
+  expect(gateCheckout.if).toBeUndefined();
+  expect(gate["working-directory"]).toBe(".release-ci-gate");
+  expect(check.steps!.indexOf(gateCheckout)).toBeGreaterThan(
+    check.steps!.findIndex((step) => step.run === "just check"),
+  );
+  expect(check.steps!.indexOf(gateCheckout)).toBeLessThan(check.steps!.indexOf(gate));
   expect(job.outputs?.tag).toBe("${{ needs.check.outputs.tag }}");
   expect(docs.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
   const steps = job.steps!;

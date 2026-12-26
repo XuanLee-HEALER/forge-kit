@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, copyFileSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -17,7 +17,7 @@ const run = (sha: string, status = "completed", conclusion: string | null = "suc
 const page = (...runs: unknown[]) => ({ total_count: runs.length, workflow_runs: runs });
 const laterPage = (candidate: unknown) => [{ ...page(), total_count: 1 }, page(candidate)];
 
-function fixture() {
+function fixture(workflowDispatch = false) {
   const s = sandbox();
   try {
     const remote = join(s.root, "remote.git");
@@ -52,11 +52,73 @@ function fixture() {
     const directPath = `${endpoint}?head_sha=${sha}`;
     const headPath = `${endpoint}?head_sha=${head}`;
     const prPath = `repos/${repo}/commits/${sha}/pulls`;
+    const checkSteps = parse(readFileSync(join(kit, ".github/workflows/release.yml"), "utf8")).jobs.check
+      .steps;
+    const checkStep = checkSteps.find((step: { run?: string }) =>
+      step.run?.includes("scripts/verify-release-ci.sh"),
+    );
     copyFileSync(
       join(kit, "scripts/verify-release-ci.sh"),
       s.privateFile("scripts/verify-release-ci.sh", ""),
     );
     s.env.RELEASE_SHA = sha;
+    let gateDirectory = s.work;
+    if (workflowDispatch) {
+      // Manual dispatch selects an old tag, using immutable gate code from the running workflow.
+      const tag = "v0.13.9";
+      s.git(s.work, "tag", tag);
+      s.git(s.work, "push", "origin", "refs/tags/" + tag);
+      s.git(s.work, "switch", "-c", "workflow");
+      copyFileSync(
+        join(kit, ".github/workflows/release.yml"),
+        s.privateFile(".github/workflows/release.yml", ""),
+      );
+      s.git(s.work, "add", "scripts/verify-release-ci.sh", ".github/workflows/release.yml");
+      s.git(s.work, "commit", "-m", "add release gate");
+      const workflowSha = s.git(s.work, "rev-parse", "HEAD").trim();
+      s.git(s.work, "push", "origin", "workflow");
+      expect(workflowSha).not.toBe(sha);
+      const targetCheckout = checkSteps[0];
+      expect(targetCheckout.with.ref).toBe("refs/tags/${{ inputs.tag || github.ref_name }}");
+      s.git(
+        s.work,
+        "checkout",
+        "--detach",
+        targetCheckout.with.ref.replace("${{ inputs.tag || github.ref_name }}", tag),
+      );
+      expect(existsSync(join(s.work, "scripts/verify-release-ci.sh"))).toBe(false);
+      const target = checkSteps.find((step: { id?: string }) => step.id === "target");
+      expect(target.env.RELEASE_TAG).toBe("${{ inputs.tag || github.ref_name }}");
+      s.env.RELEASE_TAG = tag;
+      s.env.GITHUB_OUTPUT = join(s.root, "outputs");
+      s.ok(["bash", "-euo", "pipefail", "-c", target.run]);
+      s.env.RELEASE_SHA = s.read("../outputs").trim().replace(/^sha=/, "");
+      expect(s.env.RELEASE_SHA).toBe(sha);
+
+      const gateCheckout = checkSteps.find(
+        (step: { with?: { ref?: string } }) => step.with?.ref === "${{ github.workflow_sha }}",
+      );
+      expect(gateCheckout.with.repository).toBe("${{ github.repository }}");
+      expect(gateCheckout.with["fetch-depth"]).toBe(0);
+      expect(gateCheckout.with.path).toBe(checkStep["working-directory"]);
+      gateDirectory = join(s.work, gateCheckout.with.path);
+      s.git(s.work, "clone", "--no-checkout", remote, gateDirectory);
+      s.git(
+        gateDirectory,
+        "config",
+        "url.file://" + remote + ".insteadOf",
+        "https://github.com/" + repo + ".git",
+      );
+      s.git(gateDirectory, "remote", "set-url", "origin", "https://github.com/" + repo + ".git");
+      s.git(
+        gateDirectory,
+        "checkout",
+        "--detach",
+        gateCheckout.with.ref.replace("${{ github.workflow_sha }}", workflowSha),
+      );
+      expect(s.git(gateDirectory, "rev-parse", "HEAD").trim()).toBe(workflowSha);
+      s.git(gateDirectory, "update-ref", "refs/remotes/origin/main", base);
+    }
     s.env.GITHUB_REPOSITORY = repo;
     s.env.GH_TOKEN = token;
     s.env.FIXTURE_ROOT = s.root;
@@ -94,13 +156,10 @@ if (typeof response === "string") console.log(response);
 else console.log(JSON.stringify(response));
 `,
     );
-    const checkStep = parse(
-      readFileSync(join(kit, ".github/workflows/release.yml"), "utf8"),
-    ).jobs.check.steps.find((step: { run?: string }) => step.run?.includes("scripts/verify-release-ci.sh"));
-    function execute(responses: Record<string, unknown>, fromWorkflow = false) {
+    function execute(responses: Record<string, unknown>) {
       s.privateFile("../responses", JSON.stringify(responses));
       s.privateFile("../log", "");
-      if (fromWorkflow) {
+      if (workflowDispatch) {
         expect(checkStep.run.trim()).toBe("bash scripts/verify-release-ci.sh");
         expect(checkStep.env).toMatchObject({
           RELEASE_SHA: "${{ steps.target.outputs.sha }}",
@@ -111,13 +170,16 @@ else console.log(JSON.stringify(response));
         expect(checkStep["continue-on-error"]).not.toBe(true);
       }
       const before = s.ok([git, "--git-dir", remote, "show-ref"]);
-      const result = s.run([
-        "bash",
-        "-euo",
-        "pipefail",
-        "-c",
-        fromWorkflow ? checkStep.run : "bash scripts/verify-release-ci.sh",
-      ]);
+      const result = s.run(
+        [
+          "bash",
+          "-euo",
+          "pipefail",
+          "-c",
+          workflowDispatch ? checkStep.run : "bash scripts/verify-release-ci.sh",
+        ],
+        gateDirectory,
+      );
       const log = s.read("../log");
       expect(result.out + result.err + log).not.toContain(token);
       expect(log).not.toMatch(/gh .*"release"|git .*push|just |docs-build/);
@@ -129,22 +191,27 @@ else console.log(JSON.stringify(response));
       }
       return { ...result, log };
     }
-    return { ...s, base, head, sha, pr, remote, directPath, headPath, prPath, execute };
+    return { ...s, base, head, sha, pr, remote, directPath, headPath, prPath, gateDirectory, execute };
   } catch (error) {
     s.cleanup();
     throw error;
   }
 }
 
-test("G01/W03 fresh main ancestry and direct exact-head CI from the actual YAML gate", () => {
-  const f = fixture();
+test("G01/W03 manual old-tag release, fresh main ancestry and direct exact-head CI from the actual YAML gate", () => {
+  const f = fixture(true);
   try {
-    const result = f.execute({ [f.directPath]: [page(run(f.sha))] }, true);
+    expect(f.git(f.gateDirectory, "rev-parse", "origin/main").trim()).toBe(f.base);
+    const result = f.execute({ [f.directPath]: [page(run(f.sha))] });
     expect(result.code, result.err).toBe(0);
     expect(result.log).toContain(f.directPath);
     expect(result.log).not.toContain(f.prPath);
-    expect(f.git(f.work, "rev-parse", "origin/main").trim()).toBe(f.sha);
-    expect(f.execute({ [f.directPath]: [page()], [f.prPath]: [[]] }, true).code).not.toBe(0);
+    expect(f.git(f.gateDirectory, "rev-parse", "origin/main").trim()).toBe(f.sha);
+    const paginated = f.execute({ [f.directPath]: laterPage(run(f.sha)) });
+    expect(paginated.code, paginated.err).toBe(0);
+    expect(paginated.log).toContain(f.directPath);
+    expect(paginated.log).not.toContain(f.prPath);
+    expect(f.execute({ [f.directPath]: [page()], [f.prPath]: [[]] }).code).not.toBe(0);
   } finally {
     f.cleanup();
   }
@@ -190,7 +257,10 @@ test("G03/G04/G05/G06/G07 equal-tree PR proof and fail-closed evidence predicate
       expect(result.log).toContain(f.prPath);
       expect(result.log).toContain(f.head);
     }
-    expect(f.execute(evidence(laterPage(run(f.sha)))).code).toBe(0);
+    const paginated = f.execute({ [f.directPath]: laterPage(run(f.sha)) });
+    expect(paginated.code, paginated.err).toBe(0);
+    expect(paginated.log).toContain(f.directPath);
+    expect(paginated.log).not.toContain(f.prPath);
     const noPRs = [[]];
     for (const direct of [
       [page(run(f.base))],
