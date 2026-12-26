@@ -144,10 +144,16 @@ test(
       expect(m.query("ordered-a")).toMatchObject({ parent_task_id: id, parent_title: id });
       expect(existsSync(file)).toBe(false);
 
-      app.commit("topic/app", "unregistered-head");
+      const liveHead = app.commit("topic/app", "unregistered-head");
+      const advanced = m.query(id);
+      expect(advanced.repos[0]).toMatchObject({
+        head_sha: initial.repos[0].head_sha,
+        live_head_sha: liveHead,
+      });
+      expect(advanced.markdown).toContain(liveHead);
       for (const contents of ["# Forged memory", "not a valid projection\u0000"]) {
         writeFileSync(file, contents);
-        expect(m.query(id)).toEqual(initial);
+        expect(m.query(id)).toEqual(advanced);
         expect(readFileSync(file, "utf8")).toBe(contents);
       }
       const unknown = f.call(parentSession, "memory", `missing-${fixtureSecret}`, "--json", "--refresh");

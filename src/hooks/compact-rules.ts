@@ -9,7 +9,9 @@ export const CORE_RULES = `[Workbench Post-Compact Rules]
 - 先查 ledger reviews、冻结规格和 review-plan。standard 直派 forge ledger readiness 的必需角色，按需派 reviewer-simplify。partitioned 只派 review-controller。用 followup_task 或 send_message 优先沿原会话复核 H1..H2。
 - 登记 blocked 评审遇到收敛熔断（reason: convergence_stalled）时，立即停止自动续修，请操作者审视上游抽象或范围边界。
 - 登记 blocked 评审仅触发 L3 熔断（circuit_breaker.triggered: true）时，立即停止自动续修，由操作者裁决续修或走 rw- 批准。
+- 仅获操作者本轮明确续修批准后，调用 forge ledger review-resume <task-id> --reason <真实授权>，按获准目标选择 repo/branch/role；禁代理自放行，阻断仍须处理。
 - 发现需求矛盾或输入缺失时先停下向操作者取证，禁止自行折中。修改代码前核对目标仓卡和 tech_stack。
+- 核对应急状态，ACTIVE 时全局锁、禁委派，按应急规则结账。
 - 不可逆动作须获主会话整句人工批准。共享工作树禁止 git add -A、git add .、git stash、git reset、git checkout --、git restore、git commit --amend。`;
 
 export const COMPACT_CONTEXT_MAX_BYTES = 4500;
@@ -19,7 +21,7 @@ export const LOCAL_RULES_REREAD = "\n按需重读 AGENTS.local.md 全文";
 
 const startMarker = "<!-- forge:compact-start -->";
 const endMarker = "<!-- forge:compact-end -->";
-const memoryReserveBytes = 1024;
+export const MEMORY_RESERVE_BYTES = 1024;
 const warningBytes = 4050;
 const unmarkedFileWarningBytes = 2000;
 
@@ -78,7 +80,7 @@ export function compactBudgetWarning(workbenchRoot: string): string | undefined 
   if (!rules) return;
 
   const { body, marked } = selectLocalRules(rules.body);
-  let estimatedBytes = Buffer.byteLength(CORE_RULES + SECTION_SEPARATOR) + memoryReserveBytes;
+  let estimatedBytes = Buffer.byteLength(CORE_RULES + SECTION_SEPARATOR) + MEMORY_RESERVE_BYTES;
   if (body) {
     const reread = marked ? "" : LOCAL_RULES_REREAD;
     estimatedBytes += Buffer.byteLength(SECTION_SEPARATOR + LOCAL_RULES_HEADER + body + reread);

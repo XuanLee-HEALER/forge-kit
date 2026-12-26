@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "../../shared/read-observer";
 import { join } from "node:path";
 import { isOid, runGit } from "../../git/git";
 import type { TaskRepoRecord } from "../base/types";
+import { projectedTaskCheckout } from "./checkout-projection";
 
 function verifyRoot(dir: string) {
   if (!existsSync(join(dir, ".git")) || getGitTopLevel(dir) !== realpathSync(dir))
@@ -60,10 +61,13 @@ export function resolveTaskCheckout(
   return { dir, registered: found, missingWorktree: !found && existsSync(join(registry, ".git")) };
 }
 
+/** Resolve the current checkout; projection mode supplies display-only metadata without Git. */
 export function currentTaskCheckout(
   root: string,
   attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">,
+  mode?: "projection",
 ) {
+  if (mode === "projection") return projectedTaskCheckout(root, attachment);
   const { repo, branch } = attachment;
   const { dir, registered } = resolveTaskCheckout(root, attachment);
   const missingCheckout = "Missing or changed attached checkout for " + repo + ":" + branch;

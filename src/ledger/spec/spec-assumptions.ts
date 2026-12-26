@@ -42,7 +42,11 @@ function uncomment(text: string, continued: boolean) {
   return { text: visible + text.slice(offset), continued: false };
 }
 
-function findSection(bytes: Buffer, fail: (number: number, explanation: string) => never) {
+function findSection(
+  bytes: Buffer,
+  fail: (number: number, explanation: string) => never,
+  optionalSection: boolean,
+) {
   let section: Line | undefined;
   let collecting = false;
   let continuedComment = false;
@@ -131,7 +135,10 @@ function findSection(bytes: Buffer, fail: (number: number, explanation: string) 
       previous = listIndent === 0 && /^[^\s#|>+*-]/.test(visible) ? current : undefined;
     }
   }
-  if (!section) fail(1, "missing assumptions section");
+  if (!section) {
+    if (optionalSection) return null;
+    fail(1, "missing assumptions section");
+  }
   if (!body.length) fail(section.number, "empty assumptions section");
   return body;
 }
@@ -199,12 +206,24 @@ function readEntries(body: Line[], fail: (number: number, explanation: string) =
 export function readSpecAssumptions(
   bytes: Buffer,
   document: string,
-): NonNullable<SpecFrozenPayload["assumptions"]> {
+): NonNullable<SpecFrozenPayload["assumptions"]>;
+/** A legacy requirement reconfirmation checks a declared assumptions section even without the opening gate. */
+export function readSpecAssumptions(
+  bytes: Buffer,
+  document: string,
+  optionalSection: true,
+): NonNullable<SpecFrozenPayload["assumptions"]> | null;
+export function readSpecAssumptions(
+  bytes: Buffer,
+  document: string,
+  optionalSection = false,
+): NonNullable<SpecFrozenPayload["assumptions"]> | null {
   function fail(number: number, explanation: string): never {
     throw new Error(document + ":" + number + ": " + explanation + ".\n" + example);
   }
 
-  const body = findSection(bytes, fail);
+  const body = findSection(bytes, fail, optionalSection);
+  if (!body) return null;
   const none = /^(?:-[ \t]+)?(?:NONE|无)(?:(?:\s*([:：—–-])\s*|\s+)(.*))?$/i.exec(body[0].text);
   if (none) {
     if (body.length !== 1) fail(body[1].number, "NONE must be the only statement in the assumptions section");

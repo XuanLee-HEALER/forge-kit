@@ -132,18 +132,35 @@ test(
       app.git("commit", "--allow-empty", "-m", "Advance the live checkout");
       const liveHead = app.git("rev-parse", "HEAD");
       const firstJson = f.ledger(parentSession, "memory", id, "--json");
-      expect(firstJson.relay).toMatchObject({ seq: event.seq, repos: checkouts });
+      expect(firstJson.relay).toMatchObject({ seq: event.seq, repos: checkouts, stale: true });
       expect(firstJson.repos).toContainEqual(
         expect.objectContaining({ repo: "app", head_sha: app.snapshot.head, live_head_sha: liveHead }),
       );
       const rendered = memory(f, id, app.cwd);
       expect(rendered.code).toBe(0);
-      for (const view of [JSON.stringify(firstJson), rendered.out, hook(f, "startup"), hook(f, "compact")]) {
-        expectRelay(view, "first", app.snapshot.head);
+      expectRelay(JSON.stringify(firstJson), "first", app.snapshot.head);
+      for (const view of [rendered.out, hook(f, "startup"), hook(f, "compact")]) {
+        expect(view).toContain("[STALE]");
+        for (const field of Object.values(items("first")).flat()) expect(view).not.toContain(field);
         expect(view).toContain(liveHead.slice(0, 8));
         expect(view).toMatch(/live HEAD/i);
       }
 
+      f.ledger(
+        parentSession,
+        "attach",
+        id,
+        "--repo",
+        "app",
+        "--branch",
+        branch,
+        "--base",
+        f.status(id).repos.find((repo: { repo: string }) => repo.repo === "app").base_sha,
+        "--head",
+        liveHead,
+        "--worktree",
+        app.cwd,
+      );
       const freeze = f.freeze(parentSession, id);
       const latest = f.ledger(parentSession, "relay", id, ...relayArgs("second"));
       expect(latest.seq).toBeGreaterThan(receipt.seq);
@@ -158,7 +175,12 @@ test(
       expect(latest.repos).toEqual(JSON.parse(events[1].payload_json).repos);
 
       const newMemory = f.ledger(parentSession, "memory", id, "--json");
-      expect(newMemory.relay).toMatchObject({ seq: latest.seq, freeze_seq: freeze });
+      expect(newMemory.relay).toMatchObject({
+        seq: latest.seq,
+        freeze_seq: freeze,
+        stale: false,
+        stale_reasons: [],
+      });
       for (const view of [
         JSON.stringify(newMemory),
         memory(f, id).out,

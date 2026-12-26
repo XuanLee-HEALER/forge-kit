@@ -4,10 +4,16 @@ Use - NONE, or list - CONFIRMED: <boundary> and - OPEN: <missing input>.
 Resolve every OPEN with the operator before freezing. See the grill skill for table examples.
 For new full tasks, present ssot.md and wait for the operator to send a single line
 "confirm spec <task_id>" in the root chat before deriving the other documents.
-The first freeze checks the confirmed path and digest. Reconfirm any edits before that freeze.`;
+The first freeze checks the confirmed path and digest. Reconfirm any edits before that freeze.
+After a requirement amendment to a previously frozen full task, the operator may use
+the same standalone confirmation to confirm the updated SSOT before refreezing or
+to supply a missing confirmation for the current SSOT after refreezing.`;
 
 export const reviewRecordUsage =
   "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
+
+export const reviewResumeUsage =
+  "<task_id> --reason <text> [--repo <repo>] [--branch <branch>] [--role <role>] [--json]";
 
 export const costHelp = `
 Run inside a workbench with local read access. No task session or network
@@ -93,7 +99,15 @@ entries. Absent values are null.
   decisions[] lists active locked decisions with seq, key and summary.
   blockers[] lists OPEN blockers with seq, blocker_id and summary.
   An OPEN task with a Session Relay has relay with seq, summary, next,
-  completed[], remaining[], risk[], freeze_seq and repos[] (repo, branch, head).
+  completed[], remaining[], risk[], freeze_seq, repos[] (repo, branch, head),
+  stale and stale_reasons[]. A stale Relay is abbreviated in Markdown; JSON retains
+  the original recorded fields.
+  stale_reasons[] is empty when stale is false. Reasons include freeze_changed,
+  event:SPEC_AMENDED#42 (event type and sequence), attachment_missing:app:topic,
+  bound_head_changed:app:topic and live_head_changed:app:topic (repo and branch).
+  Reasons are ordered by freeze change, event sequence, then repo and branch;
+  bound HEAD precedes live HEAD for each attachment. An unreadable live HEAD
+  cannot produce a live_head_changed reason, even when the Relay is fresh.
   These are the recorded HEADs. Top-level repos[].live_head_sha is the current
   Git HEAD when readable. repos[].head_sha is the recorded evidence binding.
   repos[] is ordered by name and branch. Each row has repo, branch, base_sha,
@@ -133,6 +147,40 @@ JSON excerpt for a closed child awaiting absorption and a repo with no FAT recei
       "seq":null,"sha":null,"status":null,"source":null,"freshness":"missing",
       "summary":null,"reason":null}}],
     "memory_path":".workbench/runs/task-example/memory.md"}`,
+  reviewResume: `Stop automatic fixing when a review breaker triggers. Only call this command
+after the operator explicitly authorizes continuing this round. Record that
+authorization truthfully in --reason; agents must never authorize themselves.
+
+Select exactly one attachment of an OPEN task. Omit --role to reset all roles
+on that attachment. At least one effective blocked review contribution must remain.
+Recovery resets the selected breaker counts. Review history, unresolved findings
+and readiness remain intact. Risk acceptance requires the existing rw- approval.
+
+Success exits 0. Text output gives the recovery event sequence; --json gives one
+ledger event object. task_id, repo and branch identify the selected attachment.
+event_type is REVIEW_BREAKER_RESUMED, seq is its task event sequence (the new
+counting boundary), and session_id identifies the writing session or is null.
+actor is agent. payload_json is a JSON string; parse it a second time to read
+repo, branch, role (null for all roles) and reason (the recorded trimmed text).
+resumed_after_seq is the latest effective blocked event in the selected scope.
+previous_consecutive_blocked is the larger of the maximum per-role convergence
+count and the selected roles' combined contributions to the shared L3 count.
+
+After explicit operator approval, for example:
+  forge ledger review-resume task-example --repo app --branch topic --role quality --reason "Operator approved another repair round" --json
+JSON receipt excerpt:
+  {"task_id":"task-example","seq":8,"event_type":"REVIEW_BREAKER_RESUMED",
+    "repo":"app","branch":"topic","actor":"agent","session_id":null,
+    "payload_json":"{\\"branch\\":\\"topic\\",\\"previous_consecutive_blocked\\":3,\\"reason\\":\\"Operator approved another repair round\\",\\"repo\\":\\"app\\",\\"resumed_after_seq\\":7,\\"role\\":\\"quality\\"}"}
+Check the selected scope and event sequence, then use ledger reviews and
+ledger readiness to inspect outstanding findings and the delivery result.
+Invalid input, an ambiguous target, a non-OPEN task or no effective blocked
+records produce a diagnostic on stderr and a nonzero exit without a recovery
+event. Correct the input or target before retrying within operator authorization.
+A repeat after successful recovery is rejected until new effective blocked
+contributions exist in the selected scope. Check history before retrying if
+the original result was lost; any further recovery requires explicit approval.
+`,
   pushSync: `Push with Git first. This command reads origin and records evidence in the local ledger.
 Select one attached repository and branch on an OPEN task. Use --branch when the
 repository has multiple attached branches on that task.
@@ -229,13 +277,13 @@ Commands:
   set-endpoint <task_id> --endpoint <ep> [--reason <text>]
   retarget     <task_id> --endpoint <local|push|pr|fat|prod> [--depth <targeted|full>] --reason <text>
               Child endpoints: local, push, fat only. Top-level retarget excludes push.
-  freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]...
+  freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]... (alias: spec-freeze)
   amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text>
               addendum permits new Markdown entries and derived spec updates in full mode.
               Preserve the original SSOT and earlier entries; independently review compatibility.
               Conflicting changes require requirement/invariant amendment and full review.
   spec-status <task_id>
-  decide      <task_id> --key <k> --summary <text> [--supersedes <seq>]
+  decide      <task_id> --key <k> --summary <text> [--supersedes <seq>] (alias: decision)
   blocker   <task_id> <open|close> --id <bid> --summary <text>
   record    <task_id> --kind <prod|verify|deploy|smoke|manual|note> [--status <pass|fail|fallback|info>] --summary <text> [--repo <r> --branch <b> --sha <sha> --meta <json>]
   record    <task_id> --repo <r> --branch <b> --sha <full-head> --kind <configured-evidence> --status <pass|fail> --summary <text>
@@ -247,7 +295,11 @@ Commands:
   review-plan <task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]
   review-record ${reviewRecordUsage}
                 --risk is required for blocked and forbidden for pass/incomplete.
+                Stop automatic fixing on breaker activation until the operator explicitly approves continuing.
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
+  review-resume ${reviewResumeUsage}
+                Record explicit operator authorization for this round and reset the selected breaker counts.
+                Record the authorization truthfully in --reason. Agents must never authorize themselves.
   exempt    --repo <r> --branch <b> --reason <text> [--sha <sha> --ttl-hours <n>]
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
   readiness <task_id> [--repo <repo>] [--json]

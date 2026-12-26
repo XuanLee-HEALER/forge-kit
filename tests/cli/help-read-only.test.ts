@@ -34,14 +34,17 @@ const ledger = [
   "set-endpoint",
   "retarget",
   "freeze",
+  "spec-freeze",
   "amend",
   "spec-status",
   "decide",
+  "decision",
   "blocker",
   "record",
   "reviews",
   "pr-sync",
   "review-record",
+  "review-resume",
   "exempt",
   "status",
   "readiness",
@@ -86,6 +89,9 @@ const critical = [
   ["instance", "contract"],
   ["ledger"],
   ["ledger", "runbook", "create"],
+  ["ledger", "review-resume"],
+  ["ledger", "decision"],
+  ["ledger", "spec-freeze"],
   ["verify"],
   ["guard"],
   ["ledger-hook"],
@@ -104,12 +110,15 @@ function help(s: Sandbox, entry: string, command: string[], flag = "--help") {
   const name =
     displayed === "git git" || displayed === "git status"
       ? String.raw`git (?:status(?:\|git)?|git)`
-      : displayed;
+      : displayed
+          .replace(/^ledger (?:freeze|spec-freeze)$/, "ledger (?:freeze(?:\\|spec-freeze)?|spec-freeze)")
+          .replace(/^ledger (?:decide|decision)$/, "ledger (?:decide(?:\\|decision)?|decision)");
   expect(usage ?? "", context).toMatch(new RegExp(`^forge ${name}(?:\\s|$)`));
   expect(result.out, context).toContain("--help");
   const fields: Record<string, string[]> = {
     "ledger freeze": ["ssot.md", "scope.md", "Assumptions & Missing Inputs", "OPEN"],
     "ledger review-record": ["--risk", "L1|L2|L3", "blocked", "circuit_breaker"],
+    "ledger review-resume": ["--reason", "--repo", "--branch", "--role", "--json"],
     "ledger waiver create": ["--review", "--stage", "--evidence", "--revisit", "rw-"],
     "ledger waiver revoke": ["--reason"],
     "ledger readiness": ["rw-", "HEAD"],

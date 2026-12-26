@@ -55,12 +55,13 @@ function readSpecDocument(realDir: string, relDir: string, name: string) {
   return readFileSync(realFile);
 }
 
-/** Read the standalone SSOT before its derived documents are available. */
-export function readInitialSsot(ledger: TaskReadAccess, taskId: string) {
+/** Read the standalone SSOT from the initial or recorded frozen specification directory. */
+export function readInitialSsot(ledger: TaskReadAccess, taskId: string, specDir?: string) {
   const { realDir, relDir } = resolveSpecDirectory(
     realpathSync(ledger.workbenchRoot),
-    join(".workbench", "specs", taskId),
+    specDir ?? join(".workbench", "specs", taskId),
   );
+  if (specDir && relDir !== specDir) throw new Error("Frozen specification directory changed: " + specDir);
   const docPath = relDir + "/ssot.md";
   const bytes = readSpecDocument(realDir, relDir, "ssot.md");
   if (!bytes.toString("utf8").trim()) throw new Error(`Spec document is empty: ${docPath}`);

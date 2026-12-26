@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../ledger/session";
 import { latestShipWitness, hasFrozenScopePreparation } from "../ledger/domain-queries/ship-history";
 import { isBoundReviewWaiver } from "../ledger/review/risk-waivers-read";
 import { advancementWitness, isAdvancementWitness } from "../ledger/advance/history";
@@ -295,6 +296,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               status: "pass",
               source: "tool",
               actor: "tool",
+              session_id: lifecycleSession(),
               summary: "Verified remote fast-forward",
               meta: {
                 runbook_id: rb.runbook_id,
@@ -334,6 +336,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               status: "pass",
               source: "tool",
               actor: "tool",
+              session_id: lifecycleSession(),
               summary: "Verified remote PR merge",
               meta,
             });
@@ -353,6 +356,7 @@ export function shipCli(cmd: "run" | "evaluate", values: { envelope?: string; dr
               status: "pass",
               source: "tool",
               actor: "tool",
+              session_id: lifecycleSession(),
               summary: "Confirmed exact delivery steps",
               meta: { ...meta, stage_receipts: stageReceipts },
             });

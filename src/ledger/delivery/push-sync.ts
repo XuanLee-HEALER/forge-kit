@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../base/session";
 import { realpathSync } from "../../shared/read-observer";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { TaskRepoRecord } from "../base/types";
@@ -130,6 +131,7 @@ export function syncPush(
       kind: "push",
       source: "tool",
       actor: "tool",
+      session_id: lifecycleSession(),
       status: "pass",
       summary: "Verified push to origin " + remote.ref,
       meta: {

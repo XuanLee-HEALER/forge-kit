@@ -188,6 +188,7 @@ export const taskCommands = {
       task_id,
       spec_dir: values.specDir,
       locked_test_globs: values.lockTests,
+      session_id: lifecycleSession(),
       actor: values.actor,
     });
     console.log(JSON.stringify(res, null, 2));
@@ -206,6 +207,7 @@ export const taskCommands = {
     const res = ledger.amendSpec({
       task_id,
       scope: values.scope as SpecAmendScope,
+      session_id: lifecycleSession(),
       reason: values.reason,
       actor: values.actor,
     });
