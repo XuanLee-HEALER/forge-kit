@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
+import {
+  fullVerificationStatus,
+  type FullVerificationMeta,
+  recordedVerificationSelection,
+} from "../../src/verification-contracts/verification-receipt";
 import { resolveInstance } from "../../src/workbench/instance";
 import { changeSelectionFixture, selectionTask, skipped } from "./change-selection-fixture";
 
@@ -344,6 +349,21 @@ test("V09 a passing DAG receipt cannot claim a selected stage was blocked and un
     const restore = f.saveLedger();
     f.checkPass(f.verify(r));
     const authentic = f.evidence().at(-1)!;
+    const selection = recordedVerificationSelection(authentic.meta as FullVerificationMeta)!;
+    const expectation = {
+      selection,
+      dependencies: new Map(dag.map(({ id, dependsOn }) => [id, dependsOn ?? []])),
+    };
+    expect(
+      fullVerificationStatus(
+        authentic.status,
+        authentic.meta as FullVerificationMeta,
+        ids,
+        authentic.meta.policy_sha256,
+        undefined,
+        expectation,
+      ),
+    ).toBe("pass");
     expect(f.readiness(r.name)).toMatchObject({ ready: true });
     restore();
     const contradictory = structuredClone(authentic);
@@ -351,6 +371,16 @@ test("V09 a passing DAG receipt cannot claim a selected stage was blocked and un
     contradictory.meta.stages = contradictory.meta.stages.filter(
       ({ stage }) => stage !== "test" && stage !== "package",
     );
+    expect(
+      fullVerificationStatus(
+        contradictory.status,
+        contradictory.meta as FullVerificationMeta,
+        ids,
+        authentic.meta.policy_sha256,
+        undefined,
+        expectation,
+      ),
+    ).toBe("fail");
     f.appendReceipt(r, contradictory);
     expect(f.readiness(r.name)).toMatchObject({ ready: false });
     const count = f.events().length;
