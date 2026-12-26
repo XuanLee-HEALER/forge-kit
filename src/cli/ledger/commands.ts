@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { currentWorkbench } from "../../cli-base/cli-options";
 import { ledgerUsage } from "./command-help";
 
+import { registerPhaseCommands } from "./commands-phase";
 import { parserErrors } from "./command-context";
 import {
   registerTaskCommands,
@@ -38,6 +39,7 @@ export function registerLedgerCommands(program: Command) {
 
   registerTaskCommands(ledger);
   registerEvidenceCommands(ledger);
+  registerPhaseCommands(ledger);
   registerAdvanceCommands(ledger);
   registerQueryCommands(ledger);
   registerInspectionCommands(ledger);

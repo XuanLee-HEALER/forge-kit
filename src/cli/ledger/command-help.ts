@@ -10,7 +10,7 @@ the same standalone confirmation to confirm the updated SSOT before refreezing o
 to supply a missing confirmation for the current SSOT after refreezing.`;
 
 export const reviewRecordUsage =
-  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> --base <sha> --head <sha> --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
+  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> [--base <sha>] [--head <sha>] --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
 
 export const reviewResumeUsage =
   "<task_id> --reason <text> [--repo <repo>] [--branch <branch>] [--role <role>] [--json]";
@@ -282,6 +282,8 @@ Commands:
               addendum permits new Markdown entries and derived spec updates in full mode.
               Preserve the original SSOT and earlier entries; independently review compatibility.
               Conflicting changes require requirement/invariant amendment and full review.
+  phase     <start|checkpoint|pivot|status|list> <task_id> [options] [--json]
+            Explicit phase checkpoints preserve validated review prefixes. Final full verification is required.
   spec-status <task_id>
   decide      <task_id> --key <k> --summary <text> [--supersedes <seq>] (alias: decision)
   blocker   <task_id> <open|close> --id <bid> --summary <text>

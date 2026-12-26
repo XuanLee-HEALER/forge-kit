@@ -160,6 +160,7 @@ every changed path, including both sides of a rename.`,
     .addHelpText(
       "after",
       "\n" +
+        "For phase-enabled tasks, omitted base and head use the validated phase review base and live branch HEAD. Other tasks require explicit base and head.\n" +
         "Only a new pass in the current freeze can initialize or advance the unique repository/branch head.\n" +
         "If Git cannot prove forward progress from the baseline and recorded head on that branch, the report can remain recorded without changing the head. Check the attachment and local history.\n" +
         "Use forge ledger memory <task-id> for freshness and forge ledger readiness <task-id> for delivery.\n" +
