@@ -135,7 +135,7 @@ Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与�
 `src/bin/` 和 `src/cli/` 的变更都选中 `tests/cli/`，`src/apply/` 的变更选中 `tests/apply/`。
 映射递归覆盖各目录，跨目录变更取并集。
 有命中时把稳定去重的现存测试文件交给 `test:all` 调度。可信的零命中输出 `0 affected test files` 并退出 0。
-全量回归通过本地完整验证或手动 Full Tests 工作流执行。
+全量回归通过本地 `just ci` 或手动 Full Tests 工作流执行。隔离的完整 `forge verify` 按实例配置执行所有验证阶段，本仓的测试阶段依据变更清单选择受影响测试，可能只执行部分测试或零命中。
 
 ```sh
 just test-affected --changed-file src/verify/wb-verify.ts
@@ -276,7 +276,7 @@ GitHub Actions CI（`ci.yml`）在 main 推送、PR 和手动触发时运行 mac
 发布工作流由 tag 推送或手动指定已有 tag 触发。tag 必须是 `vX.Y.Z` 正式版本，匹配两处版本号，且指向当前远端 main 可达的提交。
 检查作业执行 `just check` 并核验 CI 证据。发布提交必须已有成功完成的 CI，或该提交是唯一符合条件的已合并到 main 的 PR 的合并提交，
 且 PR head 已有成功完成的 CI、其 Git tree 与发布提交完全一致。证据缺失、歧义或查询失败时，发布停止，待 CI 证据可用后可手动重试。
-此处 CI 证据对应 `ci.yml` 的快速检查与构建冒烟。Full Tests 提供独立的全量回归验证，本地 `just ci` 与隔离完整验证仍执行全量测试。
+此处 CI 证据对应 `ci.yml` 的快速检查与构建冒烟。Full Tests 提供独立的全量回归验证，本地 `just ci` 仍执行全量测试。隔离完整验证按实例配置和变更清单选择测试。
 检查通过后，发行作业检出已核验的提交，执行构建、打包和冒烟，发布前重新核验 tag、版本关联及四件产物的完整性。
 Docs 工作流构建 Book 并发布 GitHub Pages，成功的发行工作流会以此次发行的 tag 调用文档部署入口。
 
