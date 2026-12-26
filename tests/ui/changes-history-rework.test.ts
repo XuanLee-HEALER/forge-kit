@@ -5,7 +5,7 @@ import type { Summary } from "../../src/ledger/archive/summary";
 import { sandbox } from "../helpers/sandbox";
 import { auditCommand } from "./audit-http-fixture";
 import { archiveTask } from "./browser-content";
-import { browserBuild, browserFixture, requestAfter, taskHref } from "./browser-fixture";
+import { browserBuild, browserFixture, taskHref } from "./browser-fixture";
 import { type Changes, changesFixture, type Diff, file, gitGraph } from "./changes-fixture";
 import { taskPath, writeFixtureFile } from "./http-fixture";
 
@@ -108,10 +108,15 @@ test("Chrome cost tab presents all nine archived rework metrics and an unknown r
         writeFixtureFile(path, JSON.stringify({ ...summary, rework: counters }));
         await page.goto(fixture.origin + taskHref("alpha", archiveTask));
         const open = page.getByRole("tab", { name: "成本", exact: true });
-        const request = await requestAfter(page, cost, () => open.click());
-        const response = await request.response();
-        expect(response?.status()).toBe(200);
-        expect(await response?.json()).toMatchObject({ rework: counters });
+        await open.waitFor({ state: "visible" });
+        // The initial live connection revalidates resources and can cancel an in-flight read.
+        await page.getByRole("status", { name: "实时连接", exact: true }).waitFor({ state: "visible" });
+        const [response] = await Promise.all([
+          page.waitForResponse((response) => new URL(response.url()).pathname === cost),
+          open.click(),
+        ]);
+        expect(response.status()).toBe(200);
+        expect(await response.json()).toMatchObject({ rework: counters });
 
         const panel = page.getByRole("tabpanel", { name: "成本", exact: true });
         const details = panel.getByLabel("返工明细");
