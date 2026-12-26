@@ -282,6 +282,16 @@ export function recordEndpoint(
   }
 }
 
+/** Only a verification execution can mark its receipt as phase-scoped. */
+export function isPhaseVerificationReceipt(
+  p: Pick<Payload, "kind"> & { source?: unknown; meta?: { verification_scope?: unknown } },
+  actor: string,
+) {
+  return (
+    p.kind === "verify" && actor === "tool" && p.source === "tool" && p.meta?.verification_scope === "phase"
+  );
+}
+
 /** Interpret an exact receipt after the caller establishes its task, repo, branch and version. */
 export function requiredEvidenceStatus(
   {
@@ -295,7 +305,7 @@ export function requiredEvidenceStatus(
   p: Pick<Payload, "kind" | "status"> & { source?: unknown; meta?: { verification_scope?: unknown } },
 ): EvidenceResult["status"] | undefined {
   if (
-    p.meta?.verification_scope !== "phase" &&
+    !isPhaseVerificationReceipt(p, ev.actor) &&
     p.kind &&
     requiredKinds.has(p.kind) &&
     (p.kind === "fat"
@@ -351,7 +361,7 @@ export function collectEvidence(ctx: Context) {
     }
     try {
       const p = JSON.parse(ev.payload_json) as Payload;
-      if (!p.kind || !p.status || p.meta?.verification_scope === "phase") continue;
+      if (!p.kind || !p.status || isPhaseVerificationReceipt(p, ev.actor)) continue;
       const source = evidenceSource(p, ev.actor);
       // A legacy repo alias can point to a different checkout by the time readiness reads it.
       const matchesRecordedRepo = ev.repo && resolve(ledger.workbenchRoot, ev.repo) === requiredRepoPath;
