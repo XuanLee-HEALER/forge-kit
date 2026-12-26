@@ -19,7 +19,7 @@ import type { ReadinessParams } from "../readiness/readiness-context";
 import { checkBlockers, type Gaps, type RequiredEvidenceResult } from "../readiness/readiness-gaps";
 import type { WaiverReceipt } from "../review-facts/baseline-waivers-read";
 import { phaseEnabled } from "../phase/phase-enabled";
-import { missingFinalVerification } from "../phase/final-verification";
+import { investigationFinalVerificationGap, missingFinalVerification } from "../phase/final-verification";
 import { getSpecState } from "../spec/spec-state";
 import { isRolloutEndpoint, usesV05, type TaskRecord, type TaskRepoRecord } from "../base/types";
 import { deploymentStages } from "../release-checks/release-inspection";
@@ -198,8 +198,14 @@ export function checkCloseReadiness(ledger: TaskReader, task: TaskRecord, force:
     const checked: CloseInspection = investigation
       ? { head: null, inspection: null, missing: [], reason: "" }
       : inspectAttachment(ledger, task, row, force);
-    if (phased && (!checked.inspection || checked.inspection.finalFullGap))
-      throw new Error(checked.inspection?.finalFullGap ?? missingFinalVerification(task.task_id, row));
+    if (phased) {
+      const gap = investigation
+        ? investigationFinalVerificationGap(ledger, task.task_id, row)
+        : checked.inspection
+          ? checked.inspection.finalFullGap
+          : missingFinalVerification(task.task_id, row);
+      if (gap) throw new Error(gap);
+    }
     const historyGap = childHistoryGap(ledger, task, row, checked.head);
     if (historyGap) throw new Error(historyGap);
     if (checked.inspection) {

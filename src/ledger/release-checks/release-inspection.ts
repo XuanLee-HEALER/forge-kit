@@ -7,6 +7,8 @@ export { deploymentStages } from "../delivery-plan/delivery-stages";
 import { inspectPr, PrUnavailable } from "../delivery-plan/pr";
 import { checkReviewReadiness } from "../review-evaluation/review-readiness";
 import { requireChildDelivery } from "../child-policy/child-delivery";
+import { phaseEnabled } from "../phase/phase-enabled";
+import { finalVerificationGap } from "../phase/final-verification";
 import { getSpecState } from "../spec/spec-state";
 import {
   nowIso,
@@ -253,6 +255,10 @@ export function checkReleaseSnapshot(
         }
       } else if (exists.code !== 1 || pr.state !== "MERGED")
         throw new Error("Cannot verify local branch " + branch);
+      if (phaseEnabled(ledger, task_id)) {
+        const gap = finalVerificationGap(ledger, task_id, [row], expected_head_sha, spec);
+        if (gap) throw new Error(gap);
+      }
       requireReleaseBase(ledger, task_id, repo, item.base_branch);
       if (pr.base !== item.base_branch)
         throw new Error("PR base branch changed: expected " + item.base_branch + ", live " + pr.base);
