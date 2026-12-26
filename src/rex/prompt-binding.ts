@@ -4,7 +4,7 @@ import { approvalFingerprint, type ApprovalCheck } from "../ledger/base/approval
 import { readBreakGlassFromDb } from "../ledger/break-glass";
 import { claimBinding, completeBinding } from "./binding-store";
 import { parseNativeDirective } from "./native-directive";
-import { rootCodexIdentity } from "./process-identity";
+import { codexAncestry } from "./process-identity";
 
 /** Consume a matching native submission once; leave all other human prompt paths unchanged. */
 export function withNativePromptBinding(
@@ -15,13 +15,13 @@ export function withNativePromptBinding(
   const directive = parseNativeDirective(input.prompt);
   const block = process.env.REX_BLOCK;
   const session = input.session_id;
-  if (!directive || !block || !session || input.agent_id || input.agent_type) return handle();
+  if (!directive || !session || input.agent_id || input.agent_type) return handle();
 
   const refusal =
     "Native approval could not be verified. Inspect the ledger and terminal for pending input before manually confirming again.";
   let binding: ReturnType<typeof claimBinding>;
   try {
-    binding = claimBinding(directive.line, realpathSync.native(root), session, block, rootCodexIdentity);
+    binding = claimBinding(directive.line, realpathSync.native(root), session, block, codexAncestry);
   } catch {
     return refusal;
   }

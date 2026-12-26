@@ -8,7 +8,7 @@ function mockRex(f: RexFixture, history: string) {
   if (!lua) throw new Error("Lua is required to test installed Rex Actions");
   f.env.REX_BLOCK = "fixture-block";
   f.setMock(`
-    if (args[0] === '--version') console.log('Rex 1.0.1 rev 31');
+    if (args[0] === 'version') console.log('Rex 1.0.1 rev 31');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:31,block_id:'fixture-block'}));
     else if (args[0] === 'do') {
       const payload = JSON.parse(args[args.indexOf('--args')+1]);
@@ -52,6 +52,16 @@ test("R4 / T02-4: only confirmed client capability blocks fallback tools", () =>
       ["answer,mixed", "available", true, true],
       ["answer,unsupported", "unsupported", false, false],
       ["mixed,answer", "unverified", false, true],
+      ["nested,answer", "available", true, true],
+      ["nested,answer,nested-change", "unverified", false, true],
+      ["nested,answer,nested-change,answer", "available", true, true],
+      ["conflict,answer,nested-change", "available", true, true],
+      ["conflict,answer,nested-change,version", "unverified", false, true],
+      ["conflict,answer,nested-change,version,answer", "available", true, true],
+      ["invalid,answer", "unverified", false, true],
+      ["missing-id,answer", "unverified", false, true],
+      ["duplicate,answer", "unverified", false, true],
+      ["answer,lost", "no_client", false, false],
     ] as const) {
       mockRex(f, history);
       const expected = { reason, ask_available: available, ask_attemptable: attemptable };
@@ -76,4 +86,4 @@ test("R4 / T02-4: only confirmed client capability blocks fallback tools", () =>
   } finally {
     f.cleanup();
   }
-}, 30_000);
+}, 90_000);

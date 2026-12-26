@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { canonicalJson, sha256String } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
 import {
@@ -10,6 +9,7 @@ import {
   validTarget,
 } from "./binding-store";
 import { nativeDirective, type NativeDirective } from "./native-directive";
+import { pwdPath } from "./paths";
 import { readPending } from "./pending";
 import { parseRexObject, runRex } from "./process";
 import { liveCodex, processInTerminal } from "./process-identity";
@@ -59,17 +59,20 @@ function terminalPid(process: JsonObject, which: "child" | "foreground"): number
   const direct = process[which + "_pid"];
   const nested = object(process[which])?.pid;
   if (direct !== undefined && nested !== undefined && direct !== nested) return null;
-  const value = direct ?? nested;
+  const value = direct !== undefined ? direct : nested;
   return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
-function pwdPath(pwd: JsonObject): string {
-  const values = [pwd.cwd, pwd.pwd, pwd.path].filter((value) => value !== undefined);
-  if (!values.length || values.some((value) => typeof value !== "string" || value !== values[0]))
-    throw new Error("Unknown Rex terminal directory");
-  const path = values[0] as string;
-  if (!path.startsWith("/")) throw new Error("Unknown Rex terminal directory");
-  return realpathSync.native(path);
+/** Ignore transport-only null object fields without changing array positions. */
+function normalizeObservation(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeObservation);
+  const record = object(value);
+  if (!record) return value;
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([, field]) => field !== null)
+      .map(([key, field]) => [key, normalizeObservation(field)]),
+  );
 }
 
 function blockWindow(block: string, rexSession: string): string {
@@ -104,18 +107,26 @@ export function identifySubmission(block: string, raw: string): Identity {
     if (
       !reply ||
       !object(observations[method]) ||
-      canonicalJson(reply) !== canonicalJson(observations[method])
+      canonicalJson(normalizeObservation(reply)) !== canonicalJson(normalizeObservation(observations[method]))
     )
       throw new Error("Rex target observations changed or are unavailable");
     verified[method] = reply;
   }
-  const cwd = pwdPath(verified.pwd);
+  const cwd = pwdPath(verified.pwd, verified.process);
+  if (pwdPath(object(observations.pwd)!, object(observations.process)!) !== cwd)
+    throw new Error("Unknown Rex terminal directory");
   const root = findWorkbenchRoot(cwd, true);
   if (findWorkbenchRoot(process.cwd(), true) !== root)
     throw new Error("Rex terminal and CLI workbench differ");
   const child = terminalPid(verified.process, "child");
   const foreground = terminalPid(verified.process, "foreground");
-  if (!child || !foreground || !Object.keys(verified.input_mode).length)
+  if (
+    !child ||
+    !foreground ||
+    terminalPid(object(observations.process)!, "child") !== child ||
+    terminalPid(object(observations.process)!, "foreground") !== foreground ||
+    !Object.keys(object(normalizeObservation(verified.input_mode)) ?? {}).length
+  )
     throw new Error("Rex terminal process or input mode cannot be verified");
 
   const candidates = readSessions().filter(
@@ -143,7 +154,7 @@ export function identifySubmission(block: string, raw: string): Identity {
     process: proc,
     window_id: window,
     rex_session_id: rexSession,
-    observations_sha256: sha256String(canonicalJson(observations)),
+    observations_sha256: sha256String(canonicalJson(normalizeObservation(observations))),
   };
 }
 

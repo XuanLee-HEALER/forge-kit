@@ -8,10 +8,10 @@ const read = (path: string) => readFileSync(join(kit, path), "utf8");
 
 test("G01/G02 project governance covers release history, contribution, security, and GitHub templates", () => {
   const changelog = read("CHANGELOG.md");
-  for (let patch = 0; patch <= 10; patch++) {
+  for (let patch = 0; patch <= 11; patch++) {
     expect(changelog).toMatch(new RegExp(`^## v0\\.13\\.${patch}(?:\\s|$)`, "m"));
   }
-  expect(changelog).toMatch(/^## v0\.13\.10.*Unreleased/m);
+  expect(changelog).toMatch(/^## v0\.13\.11.*Unreleased/m);
   const contributing = read("CONTRIBUTING.md");
   for (const item of [
     "macOS",
@@ -67,7 +67,7 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.10", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  for (const item of ["v0.13.11", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');

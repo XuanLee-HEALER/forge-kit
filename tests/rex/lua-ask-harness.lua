@@ -39,8 +39,8 @@ rex = {
   end,
   ui = { pick = function(opts) return ui('pick', opts) end,
          input = function(opts) return ui('input', opts) end },
-  block = { call = function() return {cwd=input.args.cwd} end },
-  exec = function() return {ok=true, stdout=encode({workbench_root=input.args.cwd})} end,
+  block = { call = function(_,method) if method=="pwd" then return {cwd=input.args.cwd} end; assert(method=="process"); return {} end },
+  exec = function(argv,opts) if argv[1]=="/bin/pwd" then return {ok=true,stdout=opts.cwd.."\n"} end; return {ok=true, stdout=encode({workbench_root=input.args.cwd})} end,
   json = { encode=encode, decode=function() return {workbench_root=input.args.cwd} end },
 }
 package.path = config .. '/?.lua;' .. package.path
@@ -52,7 +52,8 @@ if action_name == 'list' then
   print(encode(names))
 else
   assert(actions[action_name], 'missing action ' .. action_name)
-  local ctx={block_id='fixture-pane', session_id='fixture-session', origin='api', client_id='fixture-client'}
+  local ctx={block_id=input.block or 'fixture-pane', session_id=input.session or 'fixture-session', origin='api', client_id='fixture-client'}
+  if input.cli then ctx.origin='cli'; ctx.block_id=input.block end
   if input.verified and input.args.probe then
     input.reply={value='fixture answer'}
     assert(actions.forge_ask_input.run(ctx,{cwd=input.args.cwd,timeout=1,question={question='Establish client capability'}}).status=='answered')

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { rexFixture } from "./fixture";
+import { install, portableFixture, requireSuccess } from "../portable/fixture";
+import { cli, rexFixture } from "./fixture";
 
 const userInit = '-- User bindings\nlocal user_binding = "cmd-shift-u"\n';
 
@@ -90,7 +91,7 @@ test("T03-2 conflicting asset and init ownership preserve original bytes", () =>
 });
 
 function revision(f: ReturnType<typeof rexFixture>, rev: number, reloadFailure = false) {
-  f.setMock(`if (args[0] === '--version') console.log('Rex 1.0.1 rev ${rev}');
+  f.setMock(`if (args[0] === 'version') console.log('Rex 1.0.1 rev ${rev}');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:${rev}}));
     else if (args[0] === 'do') console.log(JSON.stringify({status:'available',client_verified:true}));
     else if (args.join(' ') === 'config reload') process.exit(${reloadFailure ? 1 : 0});
@@ -165,3 +166,191 @@ test("T03-3 status and doctor distinguish environment, missing setup and API rev
     f.cleanup();
   }
 }, 30_000);
+
+test("runtime T01: version stdout supplies API revision and preserves previous revision sources", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    f.install();
+    f.env.REX_BLOCK = "fixture-pane";
+    const version = "Rex 1.0.1\nAPI revision: 31";
+    const cases = [
+      [version, {}, { status: "unverified" }, 31, false, true],
+      [version, {}, { status: "available", client_verified: true }, 31, true, true],
+      ["Rex 1.0.1", { api_revision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", { apiRevision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", { revision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", {}, { status: "unverified", revision: 31 }, 31, false, true],
+      [version, { api_revision: 16 }, { status: "available", client_verified: true }, 16, false, false],
+      [version, {}, { status: "failed" }, 31, false, false],
+      [version, {}, { status: "unsupported" }, 31, false, false],
+      [version, {}, { status: "unverified" }, 31, false, true],
+    ] as const;
+    for (const [text, identity, probe, revision, available, attemptable] of cases) {
+      f.setMock(`
+        if (args.join(" ") === "version") console.log(${JSON.stringify(text)});
+        else if (args.join(" ") === "whoami --json") console.log(JSON.stringify(${JSON.stringify(identity)}));
+        else if (args[0] === "block" && args[1] === "call") console.log(JSON.stringify({cwd:${JSON.stringify(f.work)}}));
+        else if (args[0] === "do" && args[1] === "forge_ask_pick" && JSON.parse(args[3]).probe === true) console.log(JSON.stringify(${JSON.stringify(probe)}));
+        else process.exit(1);
+      `);
+      f.clearCalls();
+      expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+        cli: { available: true, version: text },
+        api: { revision, custom_ui: revision >= 17 && probe.status !== "unsupported" },
+        managed: { complete: true },
+        ask_attemptable: attemptable,
+        ask_available: available,
+      });
+      expect(f.calls()[0]).toEqual(["version"]);
+      expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+    }
+    f.setMock("process.exit(1)");
+    expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+      cli: { available: false },
+      ask_attemptable: false,
+      ask_available: false,
+    });
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
+test("runtime wiring: installed Action executes the trusted launcher without a PATH forge", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    const cwd = realpathSync(f.work);
+    const bin = join(f.root, "trusted path", ".workbench", "bin");
+    mkdirSync(bin, { recursive: true });
+    const bundle = join(bin, "cli.js");
+    // The entrypoint runs the real CLI with the same Bun.main layout as a managed installation.
+    writeFileSync(bundle, `import ${JSON.stringify(cli)};\n`);
+    const launcher = join(bin, "forge");
+    const log = join(f.root, "launcher-log");
+    writeFileSync(
+      launcher,
+      '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" >> "$LAUNCHER_LOG"\nexec bun "$(dirname "$0")/cli.js" "$@"\n',
+      { mode: 0o755 },
+    );
+    f.env.LAUNCHER_LOG = log;
+    const untrusted = join(cwd, "forge");
+    writeFileSync(untrusted, '#!/bin/sh\nprintf "unexpected\\n" >> "$LAUNCHER_LOG"\nexit 1\n', {
+      mode: 0o755,
+    });
+    const run = (argv: string[]) => {
+      const result = f.run(argv);
+      expect(result.code, result.err + result.out).toBe(0);
+      return result.out;
+    };
+    const invoke = (...args: string[]) => run([process.execPath, bundle, ...args]);
+    const installed = JSON.parse(invoke("rex", "install", "--no-reload"));
+    expect(installed.managed).toMatchObject({ current: true, complete: true });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    expect(JSON.parse(f.ok("rex", "status", "--json")).managed).toMatchObject({
+      current: true,
+      complete: true,
+    });
+    const lua = Bun.which("lua");
+    if (!lua) throw new Error("Rex Action tests require Lua");
+    const probe = [lua, join(import.meta.dir, "launcher-probe.lua"), f.config, cwd, realpathSync(launcher)];
+    expect(run(probe).trim()).toBe("unverified");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+    ]);
+    // A PATH containing the working directory must still invoke only the trusted executable.
+    f.env.PATH = `${cwd}:${f.env.PATH}`;
+    expect(run(probe).trim()).toBe("unverified");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+    ]);
+    const asset = join(f.config, "forge_kit.lua");
+    const original = readFileSync(asset, "utf8");
+    writeFileSync(asset, original + "\n-- tampered\n");
+    expect(JSON.parse(f.ok("rex", "status", "--json")).managed).toMatchObject({
+      current: false,
+      complete: false,
+    });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({
+      changed: true,
+      managed: { current: true, complete: true },
+    });
+    expect(readFileSync(asset, "utf8")).toBe(original);
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
+test("runtime wiring: the official portable installation supplies a trusted launcher with no PATH forge", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    const portable = { ...f, ok: (argv: string[], cwd?: string) => requireSuccess(f.run(argv, cwd)) };
+    const fixture = portableFixture(portable);
+    requireSuccess(install(portable, fixture, ["--local", fixture.archive]));
+    const cwd = realpathSync(f.work);
+    const entry = join(f.home, ".local", "bin", "forge");
+    const launcher = realpathSync(entry);
+    expect(launcher).toMatch(/\/releases\/v\d+\.\d+\.\d+\/bin\/forge$/);
+    expect(Bun.which("forge", { PATH: f.env.PATH })).toBeNull();
+    const invoke = (...args: string[]) => requireSuccess(f.run([entry, ...args]));
+    const installed = JSON.parse(invoke("rex", "install", "--no-reload"));
+    expect(installed).toMatchObject({ changed: true, managed: { current: true, complete: true } });
+    const asset = join(f.config, "forge_kit.lua");
+    const original = readFileSync(asset, "utf8");
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    const status = () => JSON.parse(f.ok("rex", "status", "--json")).managed;
+    expect(status()).toMatchObject({ current: true, complete: true });
+    expect(JSON.parse(requireSuccess(f.run([f.forge, "rex", "status", "--json"]))).managed).toMatchObject({
+      current: true,
+      complete: true,
+    });
+    expect(JSON.parse(f.ok("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    expect(readFileSync(asset, "utf8")).toBe(original);
+    const lua = Bun.which("lua");
+    if (!lua) throw new Error("Rex Action tests require Lua");
+    const probe = [lua, join(import.meta.dir, "launcher-probe.lua"), f.config, cwd, launcher];
+    expect(requireSuccess(f.run(probe)).trim()).toBe("unverified");
+    const untrusted = join(cwd, "forge");
+    const log = join(f.root, "unexpected-forge");
+    f.env.UNTRUSTED_LOG = log;
+    writeFileSync(untrusted, '#!/bin/sh\nprintf unexpected >> "$UNTRUSTED_LOG"\nexit 1\n', { mode: 0o755 });
+    f.env.PATH = `${cwd}:${f.env.PATH}`;
+    expect(requireSuccess(f.run(probe)).trim()).toBe("unverified");
+    expect(existsSync(log)).toBe(false);
+    const marker = join(launcher, "../../.forge-install.json");
+    const markerBytes = readFileSync(marker);
+    rmSync(marker);
+    expect(status()).toMatchObject({ current: false, complete: false });
+    writeFileSync(marker, markerBytes, { mode: 0o600 });
+    expect(status()).toMatchObject({ current: true, complete: true });
+    const manifest = join(launcher, "../../kit.toml");
+    const manifestBytes = readFileSync(manifest);
+    writeFileSync(manifest, Buffer.concat([manifestBytes, Buffer.from("\n# unexpected edit\n")]));
+    expect(status()).toMatchObject({ current: false, complete: false });
+    writeFileSync(manifest, manifestBytes);
+    expect(status()).toMatchObject({ current: true, complete: true });
+    writeFileSync(asset, original + "\n-- tampered\n");
+    expect(status()).toMatchObject({ current: false, complete: false });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({
+      changed: true,
+      managed: { current: true, complete: true },
+    });
+    expect(readFileSync(asset, "utf8")).toBe(original);
+  } finally {
+    f.cleanup();
+  }
+}, 120_000);

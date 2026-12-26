@@ -1,6 +1,12 @@
 # Changelog
 
-## v0.13.10 (Unreleased)
+## v0.13.11 (Unreleased)
+
+- Support Rex 1.0.1 API revisions, OSC 7 local directory URIs, nested client versions and terminal observations with nullable fields.
+- Resolve direct-launch panes through the foreground process directory and keep local question dialogs available under Codex 0.180.0's shared daemon.
+- Verify the live root Codex process before binding or renaming panes, and preserve one-use native approvals across shared-daemon prompt hooks.
+
+## v0.13.10
 
 - Add optional native Rex question dialogs, actionable approval and task panels, and program-status notifications on macOS.
 - Preserve human prompt-hook approval witnesses and provide terminal fallbacks when Rex is unavailable.

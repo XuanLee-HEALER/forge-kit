@@ -1,5 +1,6 @@
 -- forge-kit managed Rex integration
 -- Runs in the loaded Rex configuration. No shell or focus-dependent terminal writes.
+local forge = "forge"
 local terminal = "com.superlogical.terminal"
 local active = setmetatable({}, { __mode = "v" })
 local statuses = {
@@ -71,12 +72,69 @@ local function command(cwd, argv, timeout)
 end
 
 local function root_for(cwd, timeout)
-  local data = command(cwd, { "forge", "rex", "navigation", "--json", "--root-only" }, timeout)
-  return data and data.workbench_root
+  local data = command(cwd, { forge, "rex", "navigation", "--json", "--root-only" }, timeout)
+  local root = data and data.workbench_root
+  if type(root) == "string" and root:sub(1, 1) == "/" and not root:find("%z") then return root end
 end
 
 local function terminal_call(block, method)
   return rex.block.call(terminal, method, { block_id = block })
+end
+
+-- Resolve local POSIX paths without normalizing away invalid URI input.
+local function directory(cwd, allow_uri, timeout)
+  if type(cwd) ~= "string" or cwd:find("%z") then return nil end
+  if allow_uri and cwd:sub(1, 7) == "file://" then
+    if cwd:find("[?#]") then return nil end
+    local host, path = cwd:match("^file://([^/]*)(/.*)$")
+    if not host then return nil end
+    host = host:lower()
+    if host ~= "" and host ~= "localhost" then
+      local r = rex.exec({ "/bin/hostname" }, { timeout = timeout or 15 })
+      if not r or not r.ok or type(r.stdout) ~= "string" or
+         r.stdout:gsub("\n$", ""):lower() ~= host then return nil end
+    end
+    local position = 1
+    while true do
+      local percent = path:find("%", position, true)
+      if not percent then break end
+      if not path:sub(percent + 1, percent + 2):match("^%x%x$") then return nil end
+      position = percent + 3
+    end
+    cwd = path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
+  end
+  if cwd:sub(1, 1) ~= "/" or cwd:find("%z") then return nil end
+  local r = rex.exec({ "/bin/pwd", "-P" }, { cwd = cwd, timeout = timeout or 15 })
+  if not r or not r.ok or type(r.stdout) ~= "string" then return nil end
+  local real = r.stdout:gsub("\n$", "")
+  if real:sub(1, 1) ~= "/" or real:find("%z") then return nil end
+  return real
+end
+
+local function terminal_directory(block, timeout)
+  local pwd = terminal_call(block, "pwd")
+  local process = terminal_call(block, "process")
+  if type(pwd) ~= "table" or type(process) ~= "table" then return nil end
+  local cwd
+  for _, key in ipairs({ "cwd", "pwd", "path" }) do
+    if pwd[key] ~= nil then
+      local real = directory(pwd[key], true, timeout)
+      if not real or (cwd and cwd ~= real) then return nil end
+      cwd = real
+    end
+  end
+  local foreground = process.foreground
+  if type(foreground) == "table" and foreground.cwd ~= nil then
+    local real = directory(foreground.cwd, false, timeout)
+    if not real or (cwd and cwd ~= real) then return nil end
+    cwd = real
+  end
+  return cwd
+end
+
+local function fixed_context(ctx, cwd, root)
+  return { block = ctx.block_id, cwd = cwd, root = root, rex_session_id = ctx.session_id,
+           origin = ctx.origin, server = ctx.server, client_id = ctx.client_id }
 end
 
 local function context(ctx, args, timeout)
@@ -84,20 +142,31 @@ local function context(ctx, args, timeout)
      type(ctx.session_id) ~= "string" or ctx.session_id == "" or ctx.server then
     return nil
   end
-  local pwd = terminal_call(ctx.block_id, "pwd")
-  local cwd = type(pwd) == "table" and (pwd.cwd or pwd.pwd or pwd.path)
-  if type(cwd) ~= "string" or cwd:sub(1, 1) ~= "/" then return nil end
+  local cwd = terminal_directory(ctx.block_id, timeout)
+  if not cwd then return nil end
   local root = root_for(cwd, timeout)
   if type(root) ~= "string" then return nil end
   -- An API caller may supply its own cwd for cross-checking only.
   if ctx.origin == "api" and type(args.cwd) ~= "string" then return nil end
-  if args.cwd and args.cwd ~= cwd and root_for(args.cwd, timeout) ~= root then return nil end
-  return { block = ctx.block_id, cwd = cwd, root = root, rex_session_id = ctx.session_id,
-           origin = ctx.origin, server = ctx.server, client_id = ctx.client_id }
+  if args.cwd ~= nil then
+    local supplied = directory(args.cwd, false, timeout)
+    if not supplied or (supplied ~= cwd and root_for(supplied, timeout) ~= root) then return nil end
+  end
+  return fixed_context(ctx, cwd, root)
 end
 
-local function same_context(ctx, args, fixed)
-  local current = context(ctx, args)
+-- CLI questions are read-only UI actions and can resolve their own workbench.
+local function ask_context(ctx, args, timeout)
+  if ctx.origin ~= "cli" or ctx.server or args.cwd == nil then return context(ctx, args, timeout) end
+  local cwd = directory(args.cwd, false, timeout)
+  if not cwd then return nil end
+  local root = root_for(cwd, timeout)
+  if type(root) ~= "string" then return nil end
+  return fixed_context(ctx, cwd, root)
+end
+
+local function same_context(ctx, args, fixed, resolver)
+  local current = (resolver or context)(ctx, args)
   return current and current.block == fixed.block and current.cwd == fixed.cwd and
     current.root == fixed.root and current.rex_session_id == fixed.rex_session_id and
     current.origin == fixed.origin and current.server == fixed.server and current.client_id == fixed.client_id
@@ -120,6 +189,7 @@ local function connected_roster()
       if type(client) == "table" and (client.connection_state == nil or client.connection_state == "connected") then
         count = count + 1
         local id, version = client.client_id, client.version
+        if version == nil and type(client.info) == "table" then version = client.info.version end
         if client.connection_state ~= "connected" or type(id) ~= "string" or id == "" or
            type(version) ~= "string" or version == "" then
           identifiable = false
@@ -150,7 +220,7 @@ end
 local function ask(ctx, args, pick)
   if args.probe == true then
     if not questions_available() then return result("unsupported") end
-    local ok, fixed = pcall(context, ctx, args, 0.3)
+    local ok, fixed = pcall(ask_context, ctx, args, 0.3)
     if not ok or not fixed then return result("failed", "Cannot resolve the originating workbench.") end
     local roster, count = connected_roster()
     if count == 0 then return result("no_client") end
@@ -163,7 +233,7 @@ local function ask(ctx, args, pick)
   if not questions_available() then return result("unsupported") end
   local roster, count, epoch = connected_roster()
   local outcome = run_modal(function()
-    local fixed = context(ctx, args)
+    local fixed = ask_context(ctx, args)
     if not fixed then return result("failed", "Cannot resolve the originating workbench.") end
     local q = args.question
     if type(q) ~= "table" or type(q.question) ~= "string" or q.question == "" or
@@ -180,7 +250,7 @@ local function ask(ctx, args, pick)
       }, function(answer, why, detail)
         if answer == nil then return no_answer(why, detail) end
         if type(answer) ~= "string" then return result("failed", "Unexpected input result.") end
-        if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
+        if not same_context(ctx, args, fixed, ask_context) then return result("failed", "Origin changed.") end
         return { status = "answered", answer = { kind = "text", text = answer } }
       end)
     end
@@ -206,7 +276,7 @@ local function ask(ctx, args, pick)
       timeout = args.timeout,
     }, function(answer, why, detail)
       if answer == nil then return no_answer(why, detail) end
-      if not same_context(ctx, args, fixed) then return result("failed", "Origin changed.") end
+      if not same_context(ctx, args, fixed, ask_context) then return result("failed", "Origin changed.") end
       if q.multiple and type(answer) == "table" then
         local ids, chosen, seen = {}, {}, {}
         for _, id in ipairs(answer) do
@@ -276,7 +346,7 @@ end
 
 local function identity(fixed, obs)
   if not obs then return nil end
-  local data = command(fixed.cwd, { "forge", "rex", "identity", "--block", fixed.block,
+  local data = command(fixed.cwd, { forge, "rex", "identity", "--block", fixed.block,
     "--observations", encode(obs) })
   if not data or data.block_id ~= fixed.block or data.workbench_root ~= fixed.root or
      type(data.session_id) ~= "string" or type(data.name) ~= "string" or
@@ -295,7 +365,7 @@ local function same_identity(first, second)
 end
 
 local function pending(fixed, target, item, action)
-  local argv = { "forge", "rex", "pending", "--json", "--session", target.session_id }
+  local argv = { forge, "rex", "pending", "--json", "--session", target.session_id }
   if item then
     argv[#argv + 1] = "--kind"; argv[#argv + 1] = item.kind
     argv[#argv + 1] = "--id"; argv[#argv + 1] = item.id
@@ -390,7 +460,7 @@ local function approval(ctx, args)
         end
       end
       if not valid then return result("failed", "Approval changed or expired. Confirm again.") end
-      local prepared = command(fixed.cwd, { "forge", "rex", "prepare-submit",
+      local prepared = command(fixed.cwd, { forge, "rex", "prepare-submit",
         "--identity", encode(target), "--observations", encode(obs),
         "--kind", item.kind, "--id", item.id, "--action", action, "--fingerprint", item.fingerprint })
       if not prepared then return result("failed", "Cannot prepare approval. Check the terminal before retrying.") end
@@ -400,7 +470,7 @@ local function approval(ctx, args)
       if prepared.line ~= line or not same_identity(target, final) or
          (type(prepared.expires_at) == "number" and prepared.expires_at <= os.time()) then
         if type(prepared.token) == "string" then
-          command(fixed.cwd, { "forge", "rex", "cancel-submit", "--identity", encode(target),
+          command(fixed.cwd, { forge, "rex", "cancel-submit", "--identity", encode(target),
             "--token", prepared.token })
         end
         return result("failed", "Target or directive changed before submission.")
@@ -419,7 +489,7 @@ local function approval(ctx, args)
 end
 
 local function navigation(fixed)
-  local data = command(fixed.cwd, { "forge", "rex", "navigation", "--json" })
+  local data = command(fixed.cwd, { forge, "rex", "navigation", "--json" })
   if data and data.workbench_root == fixed.root then return data end
 end
 

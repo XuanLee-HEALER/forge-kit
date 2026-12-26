@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kit } from "../helpers/sandbox";
 import { cli, rexFixture, type RexFixture } from "./fixture";
+import { setupWorkbench } from "./approval-fixture";
+import { daemonPs, directPs, panePid, row, stamp, terminal } from "./runtime-fixture";
 
 const options = [
   { id: "a", label: "Alpha", description: "First option" },
@@ -15,7 +17,7 @@ const questions = [
   { id: "text", question: "Describe the answer", placeholder: "Type here" },
 ];
 
-function useLua(f: RexFixture, replies: Record<string, unknown>, verified = false) {
+function useLua(f: RexFixture, replies: Record<string, unknown>, verified = false, otherRoot?: string) {
   const lua = Bun.which("lua");
   if (!lua) throw new Error("Rex Action tests require Lua");
   const events = join(f.root, "ui.jsonl");
@@ -31,13 +33,18 @@ function useLua(f: RexFixture, replies: Record<string, unknown>, verified = fals
       if (typeof v !== 'object') return String(v);
       return '{' + (Array.isArray(v) ? v.map(serialize) : Object.entries(v).map(([k,val]) => '['+serialize(k)+']='+serialize(val))).join(',') + '}';
     };
-    if (args[0] === '--version') console.log('Rex 1.0.1 rev 31');
+    if (args[0] === 'version') console.log('Rex 1.0.1 rev 31');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:31,block_id:'fixture-pane'}));
+    else if (args[0] === 'block' && args[1] === 'call' && args[2] === '-b') {
+      if (args[4] === 'pwd') console.log(JSON.stringify({cwd:${JSON.stringify(otherRoot ?? f.work)}}));
+      else if (args[4] === 'process') console.log("{}");
+      else process.exit(1);
+    }
     else if (args[0] === 'do') {
       const action = args[1];
       const payload = JSON.parse(args[args.indexOf('--args') + 1]);
       const reply = (${JSON.stringify(replies)})[payload.question?.id] ?? {};
-      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,verified:${verified}}));
+      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,verified:${verified}, cli:${Boolean(otherRoot)}, block:args.includes("--block")?args[args.indexOf("--block")+1]:null}));
       const result = Bun.spawnSync([${JSON.stringify(lua)}, ${JSON.stringify(harness)}, ${JSON.stringify(f.config)}, ${JSON.stringify(events)}, action, ${JSON.stringify(input)}]);
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
@@ -184,7 +191,7 @@ test("T02-4 Guard tool choice follows available native UI without changing basel
     expect(tools.map((tool) => guard(tool, { questions }))).toEqual([null, null]);
     f.env.REX_BLOCK = "fixture-pane";
     f.setMock(
-      `if (args[0] === "--version") console.log("Rex rev 16"); else if (args[0] === "whoami") console.log('{"api_revision":16}'); else process.exit(1);`,
+      `if (args[0] === "version") console.log("Rex rev 16"); else if (args[0] === "whoami") console.log('{"api_revision":16}'); else process.exit(1);`,
     );
     expect(tools.map((tool) => guard(tool, { questions }))).toEqual([null, null]);
     const protectedCall = guard("Bash", { command: "git push --force origin main" });
@@ -349,3 +356,165 @@ test("T05-2 simulated TTY write failure preserves answer JSON and allows retry",
     f.cleanup();
   }
 });
+
+test("runtime T07: local questions in a daemon or wrong pane omit inherited block and never write terminal", () => {
+  const f = rexFixture();
+  const other = rexFixture();
+  try {
+    setupWorkbench(f);
+    setupWorkbench(other);
+    f.install();
+    for (const mode of ["wrong-root", "outside-workbench", "daemon", "daemon-missing"]) {
+      const events = useLua(
+        f,
+        { single: { value: "a" }, text: { value: "local answer" } },
+        false,
+        mode === "outside-workbench" ? f.home : other.work,
+      );
+      f.env.REX_BLOCK = "fixture-pane";
+      if (mode.includes("daemon")) daemonPs(f);
+      else directPs(f);
+      if (mode === "daemon-missing") delete f.env.REX_BLOCK;
+      f.clearCalls();
+      const count = events().length;
+      expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+        ask_attemptable: true,
+        ask_available: false,
+      });
+      expect(events()).toHaveLength(count);
+      const result = ask(f, [questions[0], questions[3]]);
+      expect(result.json).toMatchObject({
+        status: "answered",
+        answers: {
+          single: { kind: "option", option_id: "a" },
+          text: { kind: "text", text: "local answer" },
+        },
+      });
+      expect(
+        events()
+          .slice(count)
+          .map((event) => event.kind),
+      ).toEqual(["pick", "input"]);
+      const calls = f.calls().filter((args) => args[0] === "do");
+      expect(calls.map((args) => args[1])).toContain("forge_ask_pick");
+      expect(calls.map((args) => args[1])).toContain("forge_ask_input");
+      expect(calls.every((args) => !args.includes("--block"))).toBe(true);
+      expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+    }
+  } finally {
+    f.cleanup();
+    other.cleanup();
+  }
+}, 30_000);
+
+test("runtime wiring: daemon questions explicitly target the unique live pane across sessions", () => {
+  const f = rexFixture();
+  const other = rexFixture();
+  try {
+    setupWorkbench(f);
+    setupWorkbench(other);
+    f.install();
+    const root = realpathSync(f.work);
+    const candidate = panePid + 10;
+    const second = panePid + 11;
+    daemonPs(f, [
+      row(candidate, 1, "ttys111", "/fixture/codex"),
+      row(second, 1, "ttys222", "/fixture/codex"),
+    ]);
+    const registryDir = join(f.env.XDG_DATA_HOME, "forge-kit");
+    mkdirSync(registryDir, { mode: 0o700 });
+    const registry = join(registryDir, "sessions.jsonl");
+    const registered =
+      JSON.stringify({
+        session_id: "registered-codex-session",
+        name: "fixture-desk-0001-01",
+        started_at: "2026-12-26T00:01:00Z",
+        cwd: root,
+        workbench_root: root,
+        block_id: "actual-pane",
+        process: { pid: candidate, tty: "ttys111", started: stamp },
+      }) + "\n";
+    writeFileSync(registry, registered, { mode: 0o600 });
+    f.env.REX_BLOCK = "stale-pane";
+    f.env.REX_SESSION = "stale-session";
+    const lua = Bun.which("lua");
+    if (!lua) throw new Error("Rex Action tests require Lua");
+    const harness = join(import.meta.dir, "lua-ask-harness.lua");
+    const events = join(f.root, "wiring-ui.jsonl");
+    const input = join(f.root, "wiring-input.lua");
+    for (const mode of ["unique", "zero", "multiple", "enumeration-failure", "unique"]) {
+      writeFileSync(events, "");
+      f.setMock(`
+        import { writeFileSync } from "node:fs";
+        const serialize = (v: any): string => {
+          if (v === null || v === undefined) return 'nil';
+          if (typeof v === 'string') return JSON.stringify(v);
+          if (typeof v !== 'object') return String(v);
+          return '{' + (Array.isArray(v) ? v.map(serialize) : Object.entries(v).map(([k,val]) => '['+serialize(k)+']='+serialize(val))).join(',') + '}';
+        };
+        const mode = ${JSON.stringify(mode)};
+        if (args.join(" ") === "version") console.log("Rex 1.0.1\\nAPI revision: 31");
+        else if (args.join(" ") === "whoami --json") console.log(JSON.stringify({api_revision:31,block_id:"stale-pane"}));
+        else if (args.join(" ") === "session list --json") console.log(JSON.stringify({sessions:[{session_id:"stale-session"},{session_id:"actual-session"}]}));
+        else if (args.join(" ") === "-s stale-session block list --json") console.log(JSON.stringify({blocks:[{block_id:"stale-pane",window_id:"old-window"}]}));
+        else if (args.join(" ") === "-s actual-session block list --json") {
+          if(mode === "enumeration-failure") process.exit(1);
+          console.log(JSON.stringify({blocks:[{block_id:"actual-pane",window_id:"actual-window"}]}));
+        } else if (args.join(" ") === "block call -s stale-session -b stale-pane process") {
+          console.log(JSON.stringify(mode === "multiple" ? ${JSON.stringify(terminal(f, second))} : ${JSON.stringify(terminal(other, second))}));
+        } else if (args.join(" ") === "block call -s actual-session -b actual-pane process") {
+          console.log(JSON.stringify(mode === "zero" ? ${JSON.stringify(terminal(other, candidate))} : ${JSON.stringify(terminal(f, candidate))}));
+        } else if (args[0] === "do" && args[2] === "--args" && args[4] === "--json") {
+          const expected = mode === "unique" ? ["-s", "actual-session", "-b", "actual-pane"] : [];
+          const payload = JSON.parse(args[3]);
+          if(!payload.probe) expected.push("--timeout", "61000ms");
+          if(JSON.stringify(args.slice(5)) !== JSON.stringify(expected)) process.exit(2);
+          if(payload.cwd !== ${JSON.stringify(root)}) process.exit(3);
+          if(args[1] !== "forge_ask_pick" && args[1] !== "forge_ask_input") process.exit(4);
+          const reply = {value: args[1] === "forge_ask_pick" ? "a" : "local answer"};
+          writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,cli:mode!=="unique",block:mode==="unique"?"actual-pane":null, session:mode==="unique"?"actual-session":"stale-session"}));
+          const result = Bun.spawnSync([${JSON.stringify(lua)}, ${JSON.stringify(harness)}, ${JSON.stringify(f.config)}, ${JSON.stringify(events)}, args[1], ${JSON.stringify(input)}]);
+          process.stdout.write(result.stdout);
+          process.stderr.write(result.stderr);
+          process.exit(result.exitCode);
+        } else process.exit(1);
+      `);
+      f.clearCalls();
+      expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+        ask_attemptable: true,
+        ask_available: false,
+      });
+      expect(readFileSync(events, "utf8")).toBe("");
+      expect(ask(f, [questions[0], questions[3]]).json).toMatchObject({
+        status: "answered",
+        answers: {
+          single: { kind: "option", option_id: "a" },
+          text: { kind: "text", text: "local answer" },
+        },
+      });
+      expect(
+        readFileSync(events, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line).kind),
+      ).toEqual(["pick", "input"]);
+      const calls = f.calls();
+      expect(calls).toContainEqual(["-s", "stale-session", "block", "list", "--json"]);
+      expect(calls).toContainEqual(["-s", "actual-session", "block", "list", "--json"]);
+      const actions = calls.filter((args) => args[0] === "do");
+      expect(actions.map((args) => args[1])).toContain("forge_ask_pick");
+      expect(actions.map((args) => args[1])).toContain("forge_ask_input");
+      expect(actions.every((args) => !args.includes("--block"))).toBe(true);
+      for (const args of actions) {
+        const selectors = mode === "unique" ? ["-s", "actual-session", "-b", "actual-pane"] : [];
+        if (!JSON.parse(args[3]).probe) selectors.push("--timeout", "61000ms");
+        expect(args.slice(5)).toEqual(selectors);
+      }
+      expect(calls.some((args) => args.includes("write") || args.includes("rename"))).toBe(false);
+      expect(readFileSync(registry, "utf8")).toBe(registered);
+    }
+  } finally {
+    f.cleanup();
+    other.cleanup();
+  }
+}, 30_000);

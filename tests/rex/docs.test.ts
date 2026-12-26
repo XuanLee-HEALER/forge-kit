@@ -6,9 +6,9 @@ import { kit } from "../helpers/sandbox";
 const read = (path: string) => readFileSync(join(kit, path), "utf8");
 
 test("T07-1 release, bilingual landing pages and discoverable Rex guide", () => {
-  expect(JSON.parse(read("package.json")).version).toBe("0.13.10");
-  expect(Bun.TOML.parse(read("kit.toml"))).toMatchObject({ kit: { version: "0.13.10" } });
-  expect(read("CHANGELOG.md")).toMatch(/^## v0\.13\.10.*Unreleased/m);
+  expect(JSON.parse(read("package.json")).version).toBe("0.13.11");
+  expect(Bun.TOML.parse(read("kit.toml"))).toMatchObject({ kit: { version: "0.13.11" } });
+  expect(read("CHANGELOG.md")).toMatch(/^## v0\.13\.11.*Unreleased/m);
   const english = read("README.md");
   const chinese = read("README.zh-CN.md");
   for (const [body, pattern] of [

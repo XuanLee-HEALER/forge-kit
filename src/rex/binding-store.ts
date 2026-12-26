@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { atomicWriteFile } from "../shared/fs-safe";
 import { parseNativeDirective, type NativeDirective } from "./native-directive";
 import { privateDataDir, readPrivateFile, withPrivateLock } from "./private-data";
-import { sameProcess, type ProcessIdentity } from "./process-identity";
+import { inRex } from "./process";
+import { liveCodex, sameProcess, type ProcessIdentity } from "./process-identity";
 
 export interface BoundSession {
   workbench_root: string;
@@ -82,8 +83,11 @@ function readRows(path: string): Binding[] {
   return rows;
 }
 
-function withBindings<T>(create: boolean, absent: () => T, op: (rows: Binding[], save: () => void) => T): T {
-  const dir = privateDataDir(create);
+function withBindings<T>(
+  dir: string | null,
+  absent: () => T,
+  op: (rows: Binding[], save: () => void) => T,
+): T {
   if (!dir) return absent();
   const path = join(dir, "approval-bindings.json");
   return withPrivateLock(join(dir, "approval-bindings.lock"), () => {
@@ -105,7 +109,7 @@ function missingBindingStore(): never {
   throw new Error("Native approval binding store is unavailable");
 }
 
-function related(row: Binding, session: string, block: string): boolean {
+function related(row: Binding, session: string, block: string | undefined): boolean {
   return row.target.session_id === session || row.target.block_id === block;
 }
 
@@ -115,7 +119,7 @@ export function prepareBinding(
   directive: NativeDirective,
   fingerprint: string,
 ): Binding {
-  return withBindings(true, missingBindingStore, (rows, save) => {
+  return withBindings(privateDataDir(true), missingBindingStore, (rows, save) => {
     if (
       rows.some(
         (row) =>
@@ -142,7 +146,7 @@ export function prepareBinding(
 
 /** Remove only the exact preparation whose caller knows write was never attempted. */
 export function cancelBinding(target: BoundSession, token: string): void {
-  withBindings(false, missingBindingStore, (rows, save) => {
+  withBindings(privateDataDir(false), missingBindingStore, (rows, save) => {
     const index = rows.findIndex((row) => row.token === token && sameTarget(row.target, target));
     if (index < 0 || rows[index].state !== "prepared") throw new Error("Native submission is unavailable");
     rows.splice(index, 1);
@@ -158,26 +162,46 @@ export function claimBinding(
   line: string,
   root: string,
   session: string,
-  block: string,
-  processIdentity: () => ProcessIdentity | null,
+  block: string | undefined,
+  ancestry: () => { root: ProcessIdentity | null; daemon: boolean },
 ): Binding | null {
+  let dir: string | null;
+  try {
+    dir = privateDataDir(false);
+  } catch (error) {
+    // A non-directory ancestor proves that no binding store can exist at this path.
+    // Preserve the non-Rex manual path, while native contexts still fail closed.
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR" && !block && !inRex() && !ancestry().daemon)
+      return null;
+    throw error;
+  }
   return withBindings(
-    false,
+    dir,
     () => null,
     (rows, save) => {
-      const matches = rows.filter((row) => row.line === line && related(row, session, block));
-      if (!matches.length) return null;
+      const lineMatches = rows.filter((row) => row.line === line);
+      if (!lineMatches.length) return null;
+      const actual = ancestry();
+      const daemon = actual.daemon && actual.root === null;
+      const relatedMatches = lineMatches.filter(
+        (row) => related(row, session, block) || ((daemon || !block) && row.target.workbench_root === root),
+      );
+      if (!relatedMatches.length) return null;
+      const matches = daemon
+        ? relatedMatches.filter(
+            (row) => row.target.session_id === session && row.target.workbench_root === root,
+          )
+        : relatedMatches;
       const pending = matches.filter((row) => row.state !== "completed");
       if (pending.length !== 1) throw new Error(uncertain);
       const row = pending[0];
-      const actual = processIdentity();
       if (
         row.state !== "prepared" ||
-        !actual ||
         row.target.workbench_root !== root ||
         row.target.session_id !== session ||
-        row.target.block_id !== block ||
-        !sameProcess(row.target.process, actual)
+        (daemon
+          ? !liveCodex(row.target.process)
+          : !actual.root || row.target.block_id !== block || !sameProcess(row.target.process, actual.root))
       )
         throw new Error(uncertain);
       if (row.deadline <= Date.now()) {
@@ -194,7 +218,7 @@ export function claimBinding(
 
 /** Mark the synchronous hook as returned. Claimed records survive a crash as uncertain. */
 export function completeBinding(token: string): void {
-  withBindings(false, missingBindingStore, (rows, save) => {
+  withBindings(privateDataDir(false), missingBindingStore, (rows, save) => {
     const row = rows.find((item) => item.token === token);
     if (!row || row.state !== "claimed") throw new Error(uncertain);
     row.state = "completed";

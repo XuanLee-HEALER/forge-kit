@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { SessionRecord } from "../../src/rex/sessions";
 import { install, portableFixture, requireSuccess } from "../portable/fixture";
 import { mainSession, openSpec, prompt, setupWorkbench } from "./approval-fixture";
 import { cli, rexFixture, type RexFixture } from "./fixture";
+import { psTable, row, stamp } from "./runtime-fixture";
 
 function start(f: RexFixture, session_id: string) {
   const result = Bun.spawnSync([process.execPath, cli, "ledger-hook"], {
@@ -150,6 +152,17 @@ test("F11 / T04-1: a targeted specification is navigable before and after freeze
   }
 });
 
+function f12Registry(f: RexFixture) {
+  return join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
+}
+
+function f12Records(f: RexFixture): SessionRecord[] {
+  return readFileSync(f12Registry(f), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
 test("F12 / T01-3: a newly registered root chat with unknown process cannot target the prior chat", () => {
   const f = rexFixture();
   try {
@@ -196,13 +209,37 @@ esac
       f.call("rex", "identity", "--block", "fixture-block", "--observations", JSON.stringify(observations));
     const targets = () => JSON.parse(f.ok("rex", "sessions", "--json"));
     start(f, "first-chat");
-    expect(snapshots()).toBe(1);
+    expect(snapshots()).toBe(4);
     expect(JSON.parse(locate().out).session_id).toBe("first-chat");
-    expect(snapshots()).toBe(2);
+    expect(snapshots()).toBe(5);
     const initialName = targets()[0].name;
+    const [initial] = f12Records(f);
+    expect(initial).toMatchObject({
+      session_id: "first-chat",
+      block_id: "fixture-block",
+      workbench_root: root,
+      process: { pid, started: stamp, tty: "ttys999" },
+    });
+    f.clearCalls();
     f.env.PROCESS_UNAVAILABLE = "1";
     start(f, "second-chat");
     delete f.env.PROCESS_UNAVAILABLE;
+    const [revoked, unbound] = f12Records(f);
+    const { process: _, ...retained } = initial;
+    expect(revoked).toEqual(retained);
+    expect(unbound.session_id).toBe("second-chat");
+    expect(unbound).not.toHaveProperty("block_id");
+    expect(unbound).not.toHaveProperty("process");
+    expect(f.calls()).toContainEqual([
+      "block",
+      "call",
+      "-s",
+      "fixture-block",
+      "-b",
+      "fixture-block",
+      "process",
+    ]);
+    expect(f.calls().filter((args) => args.includes("rename"))).toEqual([]);
     expect(locate().code).not.toBe(0);
     expect(targets()).toHaveLength(2);
     expect(targets().find((row: { session_id: string }) => row.session_id === "first-chat").name).toBe(
@@ -215,3 +252,70 @@ esac
     f.cleanup();
   }
 }, 90_000);
+
+const f12RejectionCases = [
+  "kernel parent differs",
+  "registered PID differs",
+  "Rex foreground differs",
+  "block differs",
+  "workbench differs",
+  "environment block missing",
+  "Rex query fails",
+  "Rex foreground missing",
+  "Rex foreground conflicting",
+  "root identity available",
+  "daemon ancestry",
+] as const;
+
+for (const scenario of f12RejectionCases) {
+  test(`F12: unknown root leaves old process intact when ${scenario}`, () => {
+    const f = rexFixture();
+    try {
+      setupWorkbench(f);
+      const root = realpathSync(f.work);
+      const pid = process.pid;
+      const otherPid = pid + 1_000_000;
+      const oldPid = ["kernel parent differs", "registered PID differs"].includes(scenario) ? otherPid : pid;
+      const foregroundPid = ["kernel parent differs", "Rex foreground differs"].includes(scenario)
+        ? otherPid
+        : pid;
+      const previous: SessionRecord = {
+        session_id: "first-chat",
+        name: "fixture-1226-01",
+        started_at: "2026-12-26T00:01:00.000Z",
+        cwd: root,
+        workbench_root: scenario === "workbench differs" ? realpathSync(f.home) : root,
+        block_id: scenario === "block differs" ? "other-block" : "fixture-block",
+        process: { pid: oldPid, started: stamp, tty: "ttys999" },
+      };
+      const path = f12Registry(f);
+      mkdirSync(dirname(path), { mode: 0o700 });
+      writeFileSync(path, JSON.stringify(previous) + "\n", { mode: 0o600 });
+      if (scenario !== "environment block missing") f.env.REX_BLOCK = "fixture-block";
+      if (scenario === "root identity available") psTable(f, [row(pid, 1, "ttys999", "/fixture/codex")]);
+      if (scenario === "daemon ancestry") psTable(f, [row(pid, 1, "??", "/fixture/app-server-daemon/codex")]);
+      // The default fixture ps fails, so the kernel parent is known but root identity is unavailable.
+      f.setMock(`
+        if (args.includes("session") && args.includes("list")) console.log(JSON.stringify({sessions:[]}));
+        else if (args.includes("process")) {
+          if (${scenario === "Rex query fails"}) process.exit(1);
+          console.log(JSON.stringify(${JSON.stringify({
+            foreground_pid: scenario === "Rex foreground missing" ? null : foregroundPid,
+            child_pid: scenario === "root identity available" ? otherPid : foregroundPid,
+            ...(scenario === "Rex foreground conflicting" && { foreground: { pid: otherPid } }),
+          })}));
+        } else if (args.includes("rename")) console.log("{}");
+        else process.exit(1);
+      `);
+      start(f, "second-chat");
+      const [retained, unbound] = f12Records(f);
+      expect(retained).toEqual(previous);
+      expect(unbound.session_id).toBe("second-chat");
+      expect(unbound).not.toHaveProperty("block_id");
+      expect(unbound).not.toHaveProperty("process");
+      expect(f.calls().filter((args) => args.includes("rename"))).toEqual([]);
+    } finally {
+      f.cleanup();
+    }
+  });
+}

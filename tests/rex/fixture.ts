@@ -17,6 +17,8 @@ export function rexFixture() {
   mkdirSync(config, { recursive: true });
   mkdirSync(s.env.XDG_CONFIG_HOME);
   mkdirSync(s.env.XDG_DATA_HOME);
+  const ps = join(s.bin, "ps");
+  writeFileSync(ps, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const mock = join(s.bin, "rex");
   const script = join(s.root, "mock-rex.ts");
   writeFileSync(mock, '#!/bin/sh\nexec bun "$REX_MOCK_SCRIPT" "$@"\n');

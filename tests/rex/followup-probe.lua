@@ -10,11 +10,12 @@ rex = {
     return {clients=clients}
   end,
   json = {encode=function() return "{}" end, decode=function(v) return v end},
-  exec = function()
+  exec = function(argv,opts)
+    if argv[1]=="/bin/pwd" then return {ok=true,stdout=opts.cwd.."\n"} end
     if mode == "no-forge" then return {ok=false} end
     return {ok=true, stdout={workbench_root=root}}
   end,
-  block = {call=function() return {cwd=root} end},
+  block = {call=function(_,method) if method=="pwd" then return {cwd=root} end; assert(method=="process"); return {} end},
   ui = {
     pick=function()
       prompts = prompts + 1

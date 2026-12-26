@@ -5,7 +5,15 @@ import { atomicWriteFile } from "../shared/fs-safe";
 import { loadWorkbenchConfig } from "../workbench/config";
 import { privateDataDir, readPrivateFile, withPrivateLock } from "./private-data";
 import { parseRexObject, runRex } from "./process";
-import { type ProcessIdentity, rootCodexIdentity } from "./process-identity";
+import { codexAncestry, type ProcessIdentity } from "./process-identity";
+import {
+  availableTarget,
+  confirmsForegroundPid,
+  confirmTarget,
+  daemonTargets,
+  safeBlockId,
+  type SessionTarget,
+} from "./session-target";
 
 export interface SessionRecord {
   name: string;
@@ -19,10 +27,6 @@ export interface SessionRecord {
 
 function safeId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(id);
-}
-
-function safeBlockId(id: unknown): id is string {
-  return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,199}$/.test(id);
 }
 
 function decodeSessions(raw: string | null): SessionRecord[] {
@@ -79,7 +83,11 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
   const dir = privateDataDir(true)!;
   const path = join(dir, "sessions.jsonl");
   const block = safeBlockId(process.env.REX_BLOCK) ? process.env.REX_BLOCK : undefined;
-  const identity = block ? rootCodexIdentity() : null;
+  const ancestry = codexAncestry();
+  const discoveryDeadline = Date.now() + 2500;
+  const direct = block && ancestry.root ? { block, selector: block, identity: ancestry.root } : null;
+  const candidates = ancestry.daemon ? daemonTargets(root, discoveryDeadline) : null;
+  const directTarget = direct && confirmTarget(direct, null, discoveryDeadline) ? direct : null;
   const date = new Date();
   const slug =
     loadWorkbenchConfig(root)
@@ -90,7 +98,9 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       .replace(/-+$/g, "") || "workbench";
   const day = String(date.getMonth() + 1).padStart(2, "0") + String(date.getDate()).padStart(2, "0");
   const prefix = slug + "-" + day + "-";
-  const row = withPrivateLock(join(dir, "sessions.lock"), () => {
+  return withPrivateLock(join(dir, "sessions.lock"), () => {
+    // Leave time for atomic registry publication within the existing one-second lock budget.
+    const deadline = Date.now() + 950;
     const rows = decodeSessions(readPrivateFile(path));
     const previous = rows.find((record) => record.session_id === sessionId);
     let max = 0;
@@ -101,20 +111,35 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       }
     }
     if (!previous && !Number.isSafeInteger(max + 1)) throw new Error("Rex session numbering exhausted");
+    let target: SessionTarget | null = ancestry.daemon
+      ? candidates && availableTarget(candidates, rows, sessionId, deadline)
+      : directTarget;
+    const targetRoot = ancestry.daemon ? root : null;
+    if (target && !confirmTarget(target, targetRoot, deadline)) target = null;
     const record: SessionRecord = {
       name: previous?.name ?? prefix + String(max + 1).padStart(2, "0"),
       session_id: sessionId,
       started_at: previous?.started_at ?? date.toISOString(),
       cwd,
       workbench_root: root,
-      ...(block && { block_id: block }),
-      ...(identity && { process: identity }),
+      ...(target && { block_id: target.block, process: target.identity }),
     };
-    // A subsequent root SessionStart supersedes the block's previous delivery identity,
-    // even when the new hook could not read its process evidence.
-    if (block) {
+    // A verified direct root SessionStart supersedes the block's previous delivery identity.
+    if (target && !ancestry.daemon) {
       for (const other of rows) {
-        if (other.session_id !== sessionId && other.block_id === block) delete other.process;
+        if (other.session_id !== sessionId && other.block_id === target.block) delete other.process;
+      }
+    } else if (!ancestry.daemon && !ancestry.root && block) {
+      const parentPid = process.ppid;
+      const prior = rows.filter(
+        (other) =>
+          other.session_id !== sessionId &&
+          other.block_id === block &&
+          other.workbench_root === root &&
+          other.process?.pid === parentPid,
+      );
+      if (prior.length && confirmsForegroundPid(block, parentPid, deadline) && process.ppid === parentPid) {
+        for (const other of prior) delete other.process;
       }
     }
     if (previous) rows[rows.indexOf(previous)] = record;
@@ -123,16 +148,16 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       mode: 0o600,
       fsync: true,
     });
+    if (target && confirmTarget(target, targetRoot, deadline))
+      renameSessionBlock(target.block, record.name, deadline);
     return record;
   });
-  if (block) renameSessionBlock(block, row.name);
-  return row;
 }
 
-function renameSessionBlock(block: string, name: string): void {
+function renameSessionBlock(block: string, name: string, deadline: number): void {
   if (!safeBlockId(block)) return;
   const list = () => {
-    const object = parseRexObject(runRex(["-s", block, "block", "list", "--json"], 1500));
+    const object = parseRexObject(runRex(["-s", block, "block", "list", "--json"], deadline - Date.now()));
     if (!Array.isArray(object?.blocks)) return null;
     const blocks = object.blocks as { block_id?: unknown; window_id?: unknown }[];
     const targets = blocks.filter((item) => item && item.block_id === block);
@@ -141,8 +166,7 @@ function renameSessionBlock(block: string, name: string): void {
     return {
       windowId,
       singleton:
-        typeof windowId === "string" &&
-        windowId.length > 0 &&
+        safeBlockId(windowId) &&
         blocks.every(
           (item) => item && typeof item.window_id === "string" && typeof item.block_id === "string",
         ) &&
@@ -150,9 +174,10 @@ function renameSessionBlock(block: string, name: string): void {
     };
   };
   const before = list();
-  if (!before || runRex(["block", "rename", "-s", block, block, name], 1500).status !== "ok") return;
+  if (!before || runRex(["block", "rename", "-s", block, block, name], deadline - Date.now()).status !== "ok")
+    return;
   if (!before.singleton) return;
   const after = list();
   if (after?.singleton && after.windowId === before.windowId)
-    runRex(["window", "rename", "-s", block, name], 1500);
+    runRex(["window", "rename", "-s", block, String(before.windowId), name], deadline - Date.now());
 }
