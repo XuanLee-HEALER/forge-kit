@@ -1,5 +1,5 @@
 import type { PhaseProjection } from "../phase/phase-types";
-import { memoryText } from "./memory-text";
+import { memoryText, trimUtf8 } from "./memory-text";
 
 type PhaseRepoEvidence = {
   repo: string;
@@ -35,24 +35,46 @@ export function phaseMemoryRows(phase: PhaseProjection, repos: PhaseRepoEvidence
       `${memoryText(repo.repo + ":" + repo.branch, 80)} · Phase verification ${verify?.status ?? "missing"}${verify?.status ? " " + verify.freshness + (verify.sha ? "@" + verify.sha.slice(0, 8) : "") + (verify.reason ? " " + verify.reason : "") : ""} · Final full verification ${repo.final_full_verification?.status ?? "required"}`,
     );
   }
-  const latest = targets[0]?.chain.findLast(({ valid }) => valid);
-  const tight = [
-    `${current.phase_id} · ${current.status}`,
-    `Checkpoint ${latest?.checkpoint_sha ?? "none"}`,
-    ...(pivot
-      ? [
-          `Pivot ${memoryText(pivot.reason, 96)} · Superseded decisions ${pivot.superseded_decision_seqs.length}`,
-        ]
-      : []),
-    ...(targets.some(({ chain }) => chain.some(({ valid }) => !valid))
-      ? ["Invalidated checkpoint history"]
-      : []),
-    ...(repos.length
-      ? [
-          `Final full verification ${repos.every((repo) => repo.final_full_verification?.status === "pass") ? "pass" : "required"}`,
-        ]
-      : []),
-  ].join(" · ");
+  const checkpoints = targets.flatMap((target) => {
+    const latest = target.chain.findLast(({ valid }) => valid);
+    return latest
+      ? [`Checkpoint ${memoryText(target.repo + ":" + target.branch, 48)} ${latest.checkpoint_sha}`]
+      : [];
+  });
+  const phaseVerification = [...new Set(repos.map((repo) => repo.phase_verification?.status ?? "missing"))];
+  const tight = (budget: number) => {
+    const identity = `${current.phase_id} · ${current.status}`;
+    const followup = [
+      ...(repos.length
+        ? [
+            `Phase verification ${phaseVerification.join(", ")}`,
+            `Final full verification ${repos.every((repo) => repo.final_full_verification?.status === "pass") ? "pass" : "required"}`,
+          ]
+        : []),
+      ...(pivot
+        ? [
+            `Pivot ${memoryText(pivot.reason, 96)} · Superseded decisions ${pivot.superseded_decision_seqs.length}`,
+          ]
+        : []),
+      ...(targets.some(({ chain }) => chain.some(({ valid }) => !valid))
+        ? ["Invalidated checkpoint history"]
+        : []),
+    ];
+    const render = (count: number, details: string[]) =>
+      [
+        identity,
+        ...(checkpoints.length ? checkpoints.slice(0, count) : ["Checkpoint none"]),
+        ...(count < checkpoints.length ? [`${checkpoints.length - count} checkpoint target(s) omitted`] : []),
+        ...details,
+      ].join(" · ");
+    let count = Math.min(checkpoints.length, 1);
+    const details: string[] = [];
+    for (const detail of followup) {
+      if (Buffer.byteLength(render(count, [...details, detail])) <= budget) details.push(detail);
+    }
+    while (count < checkpoints.length && Buffer.byteLength(render(count + 1, details)) <= budget) count++;
+    return trimUtf8(render(count, details), budget);
+  };
   return {
     essential,
     tight,

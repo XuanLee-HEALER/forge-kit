@@ -113,7 +113,7 @@ type MemorySection = {
   rows: string[];
   minimum?: string[];
   essential?: string[];
-  tight?: string;
+  tight?: string | ((budget: number) => string);
 };
 
 type MemoryRepo = MemoryProjection["repos"][number];
@@ -310,7 +310,11 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
           ? Math.max(Math.floor(remaining / (core.length - i)), remaining - (core.length - i - 1) * 72)
           : Math.floor(remaining / (core.length - i));
       const prefixBytes = size(section, [""]);
-      const summary = shorten(section.tight ?? essential[i].join(" · "), Math.max(0, share - prefixBytes));
+      const rowBudget = Math.max(0, share - prefixBytes);
+      const summary =
+        typeof section.tight === "function"
+          ? section.tight(rowBudget)
+          : shorten(section.tight ?? essential[i].join(" · "), rowBudget);
       if (summary) replace(section, [summary]);
     }
   }
