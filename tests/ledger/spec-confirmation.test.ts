@@ -247,3 +247,163 @@ test("new targeted and historical full tasks can first freeze without confirmati
   expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
   expect(confirmEvents()).toEqual([]);
 });
+
+function promptCli(prompt: string, agent: { agent_id?: string; agent_type?: string } = {}) {
+  const result = Bun.spawnSync(
+    [process.execPath, join(import.meta.dir, "../../src/bin/cli.ts"), "ledger-hook"],
+    {
+      cwd: f.root,
+      env: { ...process.env, FORGE_WORKBENCH_ROOT: f.root },
+      stdin: Buffer.from(
+        JSON.stringify({
+          hook_event_name: "UserPromptSubmit",
+          session_id: session,
+          cwd: f.root,
+          prompt,
+          ...agent,
+        }),
+      ),
+    },
+  );
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  return result.stdout.toString();
+}
+
+function freezeConfirmed() {
+  open();
+  put(id, "ssot.md", ssot);
+  promptCli(phrase);
+  expect(confirmEvents()).toHaveLength(1);
+  writeDerived(id);
+  return f.ledger.freezeSpec({ task_id: id }).event;
+}
+
+function amendRequirement() {
+  f.ledger.amendSpec({ task_id: id, scope: "requirement", reason: "Operator approved revised requirements" });
+  const revised = ssot.replace("Keep the supported behavior.", "Revised supported behavior.");
+  put(id, "ssot.md", revised);
+  return revised;
+}
+
+function assertLatestConfirmation(bytes: string) {
+  const latest = confirmEvents().at(-1)!;
+  expect(latest).toMatchObject({ actor: "human", session_id: session });
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  expect(JSON.parse(latest.payload_json)).toMatchObject({
+    doc_path: `.workbench/specs/${id}/ssot.md`,
+    doc_sha256: hash,
+  });
+  const expected = { ssot_confirmed_seq: latest.seq, ssot_confirmed_sha256: hash };
+  expect(f.ledger.getSpecState(id)).toMatchObject(expected);
+  const memory = f.cli("ledger", ["memory", id, "--json"]);
+  expect(memory.exitCode, memory.stderr.toString()).toBe(0);
+  expect(JSON.parse(memory.stdout.toString()).spec).toMatchObject(expected);
+  return latest;
+}
+
+test("English supplemental confirmation after an authorized requirement refreeze", () => {
+  const originalFreeze = freezeConfirmed();
+  const initial = confirmEvents()[0];
+  const revised = amendRequirement();
+  const refreeze = f.ledger.freezeSpec({ task_id: id }).event;
+  expect(confirmEvents()).toEqual([initial]);
+
+  promptCli("confirm spec " + id);
+  expect(confirmEvents()).toHaveLength(2);
+  const supplemental = assertLatestConfirmation(revised);
+  expect(supplemental.seq).toBeGreaterThan(refreeze.seq);
+  expect(confirmEvents()).toEqual([initial, supplemental]);
+  expect(f.ledger.getTaskEvents(id).filter((e) => e.event_type === "SPEC_FROZEN")).toEqual([
+    originalFreeze,
+    refreeze,
+  ]);
+  expect(promptCli("confirm spec " + id)).toContain("未生效");
+  expect(confirmEvents()).toEqual([initial, supplemental]);
+});
+
+test("pending requirement refreeze permits repeated confirmation of newly edited SSOT bytes", () => {
+  freezeConfirmed();
+  const initial = confirmEvents()[0];
+  const revised = amendRequirement();
+  put(id, "ssot.md", revised.replace("- NONE", "- OPEN: Review the revised scope"));
+  expect(promptCli(phrase)).toContain("Review the revised scope");
+  expect(confirmEvents()).toEqual([initial]);
+  put(id, "ssot.md", revised);
+  promptCli(phrase);
+  expect(confirmEvents()).toHaveLength(2);
+  const second = assertLatestConfirmation(revised);
+  const changed = revised.replace("Revised supported behavior.", "Further revised supported behavior.");
+  put(id, "ssot.md", changed);
+  promptCli("confirm spec " + id);
+  expect(confirmEvents()).toHaveLength(3);
+  const third = assertLatestConfirmation(changed);
+  expect(third.seq).toBeGreaterThan(second.seq);
+  expect(confirmEvents()).toEqual([initial, second, third]);
+  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+});
+
+test.each(["none", "tech_spec", "test_spec", "invariant", "addendum"] as const)(
+  "a frozen full task with %s instead of a requirement amendment cannot be confirmed again",
+  (scope) => {
+    freezeConfirmed();
+    if (scope !== "none") f.ledger.amendSpec({ task_id: id, scope, reason: "Operator approved amendment" });
+    put(id, "ssot.md", ssot.replace("Keep the supported behavior.", "Further changes."));
+    const before = confirmEvents();
+    expect(promptCli(phrase)).toContain("未生效");
+    expect(confirmEvents()).toEqual(before);
+  },
+);
+
+test.each(["HANDED_OFF", "CLOSED"] as const)(
+  "a %s task with a requirement amendment cannot be confirmed again",
+  (status) => {
+    freezeConfirmed();
+    amendRequirement();
+    // Model a terminal task projection in the isolated database; approval must reject it
+    // independently of the still-pending requirement amendment.
+    f.ledger.db.query("UPDATE tasks SET status = ? WHERE task_id = ?").run(status, id);
+    const before = confirmEvents();
+    expect(promptCli(phrase)).toContain("未生效");
+    expect(confirmEvents()).toEqual(before);
+  },
+);
+
+test("a targeted task cannot acquire a full SSOT confirmation", () => {
+  put("task", "scope.md", ssot);
+  f.ledger.freezeSpec({ task_id: "task" });
+  f.ledger.amendSpec({ task_id: "task", scope: "requirement", reason: "Operator approved targeted changes" });
+  put("task", "ssot.md", ssot);
+  const before = f.ledger.getTaskEvents("task");
+  expect(promptCli("confirm spec task")).toContain("未生效");
+  expect(f.ledger.getTaskEvents("task")).toEqual(before);
+});
+
+test("the stdin hook validates initial SSOT, single-line prompts and main-session identity", () => {
+  open();
+  expect(promptCli(phrase)).toContain("未生效");
+  expect(confirmEvents()).toEqual([]);
+  put(id, "ssot.md", ssot.replace("- NONE", "- OPEN: Missing scope"));
+  expect(promptCli(phrase)).toContain("Missing scope");
+  expect(confirmEvents()).toEqual([]);
+  put(id, "ssot.md", ssot);
+  for (const prompt of [`Please ${phrase}`, `${phrase}\nContinue`]) {
+    expect(promptCli(prompt)).toContain(phrase);
+    expect(confirmEvents()).toEqual([]);
+  }
+  for (const agent of [{ agent_id: "fixture-child" }, { agent_type: "implementer" }]) {
+    promptCli(phrase, agent);
+    expect(confirmEvents()).toEqual([]);
+  }
+  promptCli("confirm spec " + id);
+  expect(confirmEvents()).toHaveLength(1);
+  const initial = assertLatestConfirmation(ssot);
+  writeDerived(id);
+  const changed = ssot.replace("Keep the supported behavior.", "Revised before first freeze.");
+  put(id, "ssot.md", changed);
+  rejectedFreeze();
+  expect(confirmEvents()).toEqual([initial]);
+  promptCli(phrase);
+  expect(confirmEvents()).toHaveLength(2);
+  assertLatestConfirmation(changed);
+  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+});
