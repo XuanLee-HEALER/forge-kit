@@ -67,10 +67,7 @@ export function relayRows(
   display: (value: string, bytes: number) => string | null = (value) => value,
 ): string[] {
   if (relay.stale) {
-    return [
-      `[STALE] Relay #${relay.seq} · ${relay.stale_reasons?.join(", ")}`,
-      "Read current task state before continuing.",
-    ];
+    return [`[STALE] Relay #${relay.seq} · Read current task state.`];
   }
   return [
     `Relay #${relay.seq} · ${relay.freeze_seq === null ? "No freeze" : "freeze #" + relay.freeze_seq}`,

@@ -97,25 +97,50 @@ function showReceipt(
     .join(" ");
 }
 
-type MemorySection = { heading: string; rows: string[]; minimum?: string[] };
+type MemorySection = {
+  heading: string;
+  rows: string[];
+  minimum?: string[];
+  essential?: string[];
+  tight?: string;
+};
+
+type MemoryRepo = MemoryProjection["repos"][number];
+
+/** Keep live version and both evidence conclusions intact even when receipt details cannot fit. */
+function compactRepo(repo: MemoryRepo, essential = false): string {
+  const reviews = repo.reviews.map(
+    (review) => `${review.role} ${review.status ?? "unknown"} ${review.freshness}`,
+  );
+  const review =
+    essential && reviews.length > 1
+      ? [...new Set(repo.reviews.map(({ status, freshness }) => `${status ?? "unknown"} ${freshness}`))].join(
+          ", ",
+        )
+      : reviews.join(", ");
+  const verify =
+    repo.verification.freshness === "missing"
+      ? "missing"
+      : `${repo.verification.status ?? "unknown"} ${repo.verification.freshness}`;
+  return `${shorten(repo.repo + ":" + repo.branch, essential ? 24 : 48)} | Live HEAD ${repo.live_head_sha?.slice(0, 8) ?? "unavailable"} | Review ${review || "missing"} | Verify ${verify}`;
+}
 
 /** Build summary sections in priority order. Receipt details follow the per-repo conclusions. */
 function memorySections(memory: MemoryProjection): MemorySection[] {
   const { relay, blockers, pending_absorb, repos, children, decisions, spec, review_waivers } = memory;
+  const specStatus = [
+    spec.state,
+    spec.freeze_seq !== null ? "freeze #" + spec.freeze_seq : null,
+    spec.reason,
+    spec.ssot_confirmed ? "SSOT confirmed #" + spec.ssot_confirmed_seq : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return [
     {
       heading: "Specification",
-      minimum: [
-        [
-          spec.state,
-          spec.freeze_seq !== null ? "freeze #" + spec.freeze_seq : null,
-          spec.reason,
-          spec.ssot_confirmed ? "SSOT confirmed #" + spec.ssot_confirmed_seq : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        ...spec.invariants.slice(0, 1).map((row) => shorten(row, 80)),
-      ],
+      essential: [specStatus],
+      minimum: [specStatus, ...spec.invariants.slice(0, 1).map((row) => shorten(row, 64))],
       rows: [
         [spec.state, spec.freeze_seq !== null ? "freeze #" + spec.freeze_seq : null, spec.reason, spec.title]
           .filter(Boolean)
@@ -129,12 +154,16 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
     },
     {
       heading: "Repositories",
-      minimum: repos.slice(0, 1).map((repo) => {
-        const reviews = repo.reviews
-          .map((review) => `${review.role} ${review.status ?? "unknown"} ${review.freshness}`)
-          .join(", ");
-        return `${shorten(repo.repo + ":" + repo.branch, 48)} | Live HEAD ${repo.live_head_sha?.slice(0, 8) ?? "unavailable"} | Review ${shorten(reviews || "missing", 60)} | Verify ${showReceipt(repo.verification)}`;
-      }),
+      essential: repos.slice(0, 1).map((repo) => compactRepo(repo, true)),
+      minimum: repos.map((repo) => compactRepo(repo, true)),
+      tight:
+        repos[0] &&
+        [
+          "Review " +
+            ([...new Set(repos[0].reviews.map(({ status }) => status ?? "unknown"))].join(", ") || "missing"),
+          "Verify " + (repos[0].verification.status ?? "missing"),
+          "Live HEAD " + (repos[0].live_head_sha?.slice(0, 8) ?? "unavailable"),
+        ].join(" | "),
       rows: repos.map((repo) => {
         const range = `${repo.base_sha?.slice(0, 8) ?? "?"}..${repo.head_sha?.slice(0, 8) ?? "?"}`;
         const reviews =
@@ -219,6 +248,7 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
   const { task, parent_task_id, parent_title, repos } = memory;
   const limit = Math.min(budget, markdownLimit);
   const suffix = `\n\nEntries omitted or shortened. Run forge ledger list --json or forge ledger memory ${task.task_id} --json.\n`;
+  const shortSuffix = `\n\nEntries omitted. Run forge ledger memory ${task.task_id} --json.\n`;
   const guidance = repos.length ? "\n\nRun forge ledger readiness for the delivery decision." : "";
   const sections = memorySections(memory).filter(({ rows }) => rows.length);
   const core = sections.filter(
@@ -230,115 +260,123 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
   const details =
     `\n\n${task.title} · ${task.endpoint ?? "?"}/${task.verification_depth}` +
     (parent_task_id ? `\nParent ${parent_task_id} · ${parent_title ?? ""}` : "");
-  const minimum = core.map(
-    (section) =>
-      section.minimum ?? [shorten(section.rows[0], section.heading === "Session Relay" ? 100 : 96)],
-  );
-  const size = (heading: string, rows: string[]) => Buffer.byteLength(sectionText(heading, rows));
-  const minimumSize = minimum.reduce((bytes, rows, i) => bytes + size(core[i].heading, rows), 0);
-  const full = core.map((section) => section.rows.map((row) => shorten(row, 600)));
-  const fullSize = full.reduce((bytes, rows, i) => bytes + size(core[i].heading, rows), 0);
-  const baseBudget = limit - Buffer.byteLength(suffix + guidance);
-  if (baseBudget < 0) return shorten(taskHeading + suffix, limit);
-  const heading = shorten(
-    taskHeading + details,
-    Math.min(baseBudget, Math.max(Buffer.byteLength(taskHeading), baseBudget - minimumSize)),
-  );
-  let remaining = baseBudget - Buffer.byteLength(heading);
-  let omitted = heading !== taskHeading + details;
+  const size = (section: MemorySection, rows: string[]) =>
+    Buffer.byteLength(sectionText(section.heading, rows));
   const selected = new Map<MemorySection, string[]>();
-  let expandOlderDecisions = () => {};
+  let heading = taskHeading;
+  let remaining = limit - Buffer.byteLength(heading + shortSuffix);
+  if (remaining <= 0) return shorten(heading + shortSuffix, limit);
 
-  // Reduced budgets still share space between sections instead of dropping later core facts.
-  if (fullSize <= remaining) {
-    for (const [i, section] of core.entries()) selected.set(section, full[i]);
-    remaining -= fullSize;
-  } else if (minimumSize > remaining) {
-    for (const [i, section] of core.entries()) {
-      const budget = Math.floor(remaining / (core.length - i));
-      const prefixBytes = size(section.heading, [""]);
-      const summary = shorten(minimum[i].join(" · "), budget - prefixBytes);
-      if (!summary) continue;
-      selected.set(section, [summary]);
-      remaining -= size(section.heading, [summary]);
-    }
-    omitted = true;
+  // Keep a small usable summary of every core section, independent of later expansion.
+  const essential = core.map(
+    (section) => section.essential ?? section.minimum ?? [shorten(section.rows[0], 48)],
+  );
+  const essentialSize = core.reduce((bytes, section, i) => bytes + size(section, essential[i]), 0);
+  const replace = (section: MemorySection, rows: string[]) => {
+    const delta = size(section, rows) - size(section, selected.get(section) ?? []);
+    if (delta > remaining) return false;
+    selected.set(section, rows);
+    remaining -= delta;
+    return true;
+  };
+  if (essentialSize <= remaining) {
+    for (const [i, section] of core.entries()) replace(section, essential[i]);
   } else {
-    for (const [i, section] of core.entries()) selected.set(section, minimum[i]);
-    remaining -= minimumSize;
+    for (const [i, section] of core.entries()) {
+      const share = Math.floor(remaining / (core.length - i));
+      const prefixBytes = size(section, [""]);
+      const summary = shorten(section.tight ?? essential[i].join(" · "), Math.max(0, share - prefixBytes));
+      if (summary) replace(section, [summary]);
+    }
+  }
 
-    // Expand each core section's leading facts before using spare space on additional rows.
-    const counts = new Map<MemorySection, number>();
-    for (const section of core) {
-      const leading =
-        section.heading === "Specification"
-          ? 1 +
-            Number(memory.spec.ssot_confirmed) +
-            Number(!!memory.spec.addendum) +
-            Number(memory.spec.invariants.length > 0)
-          : 1;
-      const rows = section.rows.slice(0, leading).map((row, index) => {
-        if (section.heading === "Repositories" && Buffer.byteLength(row) > 600)
-          return section.minimum?.[index] ?? shorten(row, 600);
-        return shorten(row, 600);
-      });
-      const delta = size(section.heading, rows) - size(section.heading, selected.get(section)!);
-      if (delta <= remaining) {
-        remaining -= delta;
-        selected.set(section, rows);
-        counts.set(section, leading);
+  const append = (section: MemorySection, row: string) =>
+    replace(section, [...(selected.get(section) ?? []), row]);
+  const spec = core.find(({ heading }) => heading === "Specification");
+  const repositories = core.find(({ heading }) => heading === "Repositories");
+  const blockers = core.find(({ heading }) => heading === "Blockers");
+  const decisions = core.find(({ heading }) => heading === "Decisions");
+
+  // Preserve compact core facts first, including the first invariant and repo conclusions.
+  if (spec?.minimum) replace(spec, spec.minimum);
+  // Keep the newest complete decisions ahead of additional attachments and their details.
+  let decisionCount = 0;
+  const expandDecisions = (count: number) => {
+    if (!decisions) return;
+    if (!decisionCount) {
+      replace(decisions, [decisions.rows[0]]);
+      decisionCount = 1;
+    }
+    while (decisionCount < Math.min(count, decisions.rows.length)) {
+      if (!append(decisions, decisions.rows[decisionCount])) break;
+      decisionCount++;
+    }
+  };
+  expandDecisions(4);
+  if (repositories?.minimum) {
+    for (const [index, row] of repositories.minimum.entries()) {
+      if (index === 0) replace(repositories, [row]);
+      else if (!append(repositories, row)) break;
+    }
+  }
+  if (blockers) replace(blockers, [shorten(blockers.rows[0], 96)]);
+  // Remaining complete decisions still outrank Relay content and supplementary receipt details.
+  expandDecisions(Infinity);
+
+  if (Buffer.byteLength(details) <= remaining) {
+    heading += details;
+    remaining -= Buffer.byteLength(details);
+  }
+  // Upgrade compact status rows and add further core details only after decisions fit.
+  for (const section of [spec, repositories, blockers]) {
+    if (!section) continue;
+    const rows = section.rows.map((row) => shorten(row, 600));
+    if (section === spec) {
+      const leading = 1 + Number(memory.spec.ssot_confirmed) + Number(!!memory.spec.addendum);
+      const withInvariant = leading + Number(memory.spec.invariants.length > 0);
+      if (replace(section, rows.slice(0, withInvariant))) {
+        for (const row of rows.slice(withInvariant)) if (!append(section, row)) break;
+      }
+    } else {
+      if (section === repositories) {
+        for (const [index, repo] of repos.entries()) {
+          const current = [...(selected.get(section) ?? [])];
+          current[index] = compactRepo(repo);
+          if (!replace(section, current)) break;
+        }
+      }
+      for (const [index, row] of rows.entries()) {
+        const current = [...(selected.get(section) ?? [])];
+        current[index] = row;
+        if (!replace(section, current)) break;
       }
     }
-    // Prefer several complete recent decisions when the invariant list or receipt list is large.
-    const expand = (section: MemorySection) => {
-      const count = counts.get(section);
-      if (count === undefined || count >= section.rows.length) return false;
-      const row = shorten(section.rows[count], 600);
-      const bytes = Buffer.byteLength("\n- " + row);
-      if (bytes > remaining) return false;
-      selected.get(section)!.push(row);
-      remaining -= bytes;
-      counts.set(section, count + 1);
-      return true;
-    };
-    const decisions = core.find(({ heading }) => heading === "Decisions");
-    if (decisions) for (let i = 0; i < 3 && expand(decisions); i++) {}
-    let progress = true;
-    while (progress) {
-      progress = false;
-      for (const section of core) if (section !== decisions && expand(section)) progress = true;
-    }
-    expandOlderDecisions = () => {
-      if (decisions) while (expand(decisions)) {}
-    };
   }
 
   for (const section of sections) {
     if (core.includes(section)) continue;
-    if (section.heading === "Evidence details") expandOlderDecisions();
-    const rows: string[] = [];
     for (const row of section.rows) {
-      const overhead =
-        Buffer.byteLength("\n- ") + (rows.length ? 0 : Buffer.byteLength("\n\n## " + section.heading));
+      const rows = selected.get(section) ?? [];
+      const overhead = size(section, [...rows, ""]) - size(section, rows);
       const rowBudget = Math.min(600, remaining - overhead);
       if (rowBudget < 12) break;
       const fitted =
         section.heading === "Session Relay" ? fitRelayRow(row, rowBudget) : shorten(row, rowBudget);
-      const bytes = overhead + Buffer.byteLength(fitted);
-      if (bytes > remaining) break;
-      rows.push(fitted);
-      remaining -= bytes;
+      if (!append(section, fitted)) break;
     }
-    selected.set(section, rows);
   }
-  expandOlderDecisions();
-  const body = sections
-    .map((section) => {
+  const body = sections.map((section) => sectionText(section.heading, selected.get(section) ?? [])).join("");
+  const omitted =
+    heading !== taskHeading + details ||
+    sections.some((section) => {
       const rows = selected.get(section) ?? [];
-      if (rows.length !== section.rows.length || rows.some((row, i) => row !== section.rows[i]))
-        omitted = true;
-      return sectionText(section.heading, rows);
-    })
-    .join("");
-  return heading + body + guidance + (omitted ? suffix : "\n");
+      return rows.length !== section.rows.length || rows.some((row, i) => row !== section.rows[i]);
+    });
+  const footer = omitted
+    ? Buffer.byteLength(suffix) - Buffer.byteLength(shortSuffix) <= remaining
+      ? suffix
+      : shortSuffix
+    : "\n";
+  remaining += Buffer.byteLength(shortSuffix) - Buffer.byteLength(footer);
+  return heading + body + (Buffer.byteLength(guidance) <= remaining ? guidance : "") + footer;
 }
