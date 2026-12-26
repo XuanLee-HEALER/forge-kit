@@ -67,7 +67,11 @@ const owner = spawn(process.execPath, ["-e", verificationGroupSource()], {
 let outcome: { reason: string } | undefined;
 let reason = "";
 owner.on("message", (message) => {
-  outcome = message as { reason: string };
+  const event = message as { started: true } | { reason: string };
+  // Only the group leader can witness a successful command spawn. Report it
+  // immediately so a subsequent timeout still has an execution witness.
+  if ("started" in event) process.stdout.write("forge-verification-started-v1\n");
+  else outcome = event;
 });
 owner.send({ argv, cwd, env, inputPath, launch }, (error) => {
   if (error) stop(error.message);

@@ -53,6 +53,7 @@ export function executeVerificationStages(
       run.phase = "stage " + id;
       const action = config.actions.get(stage.value.action)!;
       let termination: string | undefined;
+      let started = false;
       const code = runInstanceStage(root, id, {
         checkout: dir,
         head: snap.head,
@@ -66,9 +67,11 @@ export function executeVerificationStages(
         launch: execution!.stages.get(id)!.launch,
         onResult: (result) => {
           termination = result.termination;
+          started = result.started;
         },
       });
       schedule?.checkpoint();
+      if (!started) throw new Error(termination || "Verification command did not start");
       const result: StageResult = {
         kind: "verify",
         stage: id,

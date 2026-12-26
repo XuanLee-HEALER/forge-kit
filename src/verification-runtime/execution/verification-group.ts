@@ -172,6 +172,9 @@ process.on("message", (message: Job | { cancel: true }) => {
   }
   command.stdout!.pipe(process.stdout);
   command.stderr!.pipe(process.stderr);
+  command.on("spawn", () => {
+    if (process.connected) process.send?.({ started: true });
+  });
   command.on("error", (error) => {
     if (process.connected) process.send?.({ reason: error.message });
   });
