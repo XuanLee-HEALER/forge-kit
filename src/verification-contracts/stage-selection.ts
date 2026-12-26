@@ -17,12 +17,32 @@ export function hasConditionalVerificationStages(
   return stages.some((id) => config.stages.get(id)!.value.when_globs !== undefined);
 }
 
+/** Resolve requested stages and their transitive dependencies in configured execution order. */
+export function phaseStageClosure(
+  config: ReturnType<typeof resolveInstance>,
+  stages: string[],
+  requested: readonly string[],
+) {
+  const configured = new Set(stages);
+  const selected = new Set<string>();
+  function visit(id: string) {
+    if (!configured.has(id) || !id) throw new Error("Unknown verification stage: " + id);
+    if (selected.has(id)) return;
+    selected.add(id);
+    for (const dependency of config.stages.get(id)!.value.depends_on ?? []) visit(dependency);
+  }
+  if (!requested.length) throw new Error("Select at least one verification stage");
+  for (const id of requested) visit(id);
+  return [...configured].filter((id) => selected.has(id));
+}
+
 /** Build canonical manifest bytes and policy-ordered stage selection from an immutable changed path set. */
 export function selectVerificationStages(
   paths: readonly string[],
   base: string,
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
+  requested?: readonly string[],
 ) {
   const bytes = Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8");
   const receipt: VerificationSelection = {
@@ -31,6 +51,10 @@ export function selectVerificationStages(
     selected_stages: [],
     skipped_stages: [],
   };
+  if (requested) {
+    receipt.selected_stages = phaseStageClosure(config, stages, requested);
+    return { bytes, receipt };
+  }
   for (const id of new Set(stages)) {
     const condition = config.stages.get(id)!.value.when_globs;
     if (
