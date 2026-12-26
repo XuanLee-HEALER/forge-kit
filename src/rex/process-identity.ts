@@ -112,6 +112,39 @@ export function sameProcess(a: ProcessIdentity, b: ProcessIdentity): boolean {
   return a.pid === b.pid && a.started === b.started && a.tty === b.tty;
 }
 
+/** Parse Darwin's LC_ALL=C local lstart timestamp, rejecting invalid or ambiguous civil times. */
+export function processStartSecond(stamp: string): number | null {
+  const match =
+    /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4})$/.exec(
+      stamp,
+    );
+  if (!match) return null;
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(match[1]);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].indexOf(
+    match[2],
+  );
+  const [day, hour, minute, second, year] = match.slice(3).map(Number);
+  const date = new Date(0);
+  date.setFullYear(year, month, day);
+  date.setHours(hour, minute, second, 0);
+  const matches = (value: Date) =>
+    value.getFullYear() === year &&
+    value.getMonth() === month &&
+    value.getDate() === day &&
+    value.getDay() === weekday &&
+    value.getHours() === hour &&
+    value.getMinutes() === minute &&
+    value.getSeconds() === second;
+  if (!matches(date)) return null;
+  const time = date.getTime();
+  // A clock rollback can give another epoch the same local timestamp. Compare both nearby zone offsets.
+  for (const delta of [-86_400_000, 86_400_000]) {
+    const offset = new Date(time + delta).getTimezoneOffset() - date.getTimezoneOffset();
+    if (offset && matches(new Date(time + offset * 60_000))) return null;
+  }
+  return time / 1000;
+}
+
 function daemonPath(row: ProcessRow): boolean {
   return row.command.includes("app-server-daemon");
 }

@@ -1,7 +1,13 @@
 import { realpathSync, statSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { localWorkbenchDirectory } from "./paths";
 import { parseRexObject, runRex } from "./process-cli";
-import { type ProcessIdentity, sameProcess, terminalProcessSnapshot } from "./process-identity";
+import {
+  type ProcessIdentity,
+  processStartSecond,
+  sameProcess,
+  terminalProcessSnapshot,
+} from "./process-identity";
 
 export interface SessionTarget {
   block: string;
@@ -66,6 +72,113 @@ export function confirmTarget(target: SessionTarget, root: string | null, deadli
   );
 }
 
+type BlockRow = Record<string, unknown> & { block_id: string };
+
+function blockList(selector: string, deadline: number): BlockRow[] | null {
+  const listing = parseRexObject(runRex(["-s", selector, "block", "list", "--json"], deadline - Date.now()));
+  if (!Array.isArray(listing?.blocks)) return null;
+  const ids = new Set<string>();
+  const rows: BlockRow[] = [];
+  for (const row of listing.blocks) {
+    const block = object(row);
+    if (!block || !safeBlockId(block.block_id) || ids.has(block.block_id)) return null;
+    ids.add(block.block_id);
+    rows.push({ ...block, block_id: block.block_id });
+  }
+  return rows;
+}
+
+function validProcessDetails(process: Record<string, unknown>): boolean {
+  return (
+    (!("user_id" in process) || Number.isSafeInteger(process.user_id)) &&
+    ["user", "name", "path", "invoked_path", "argv0", "script", "cwd"].every(
+      (key) => !(key in process) || typeof process[key] === "string",
+    )
+  );
+}
+
+function validAncestor(value: unknown): boolean {
+  const process = object(value);
+  return Boolean(
+    process &&
+      typeof process.pid === "number" &&
+      Number.isSafeInteger(process.pid) &&
+      process.pid > 0 &&
+      Number.isSafeInteger(process.user_id) &&
+      typeof process.name === "string" &&
+      validProcessDetails(process),
+  );
+}
+
+/** A terminal observation must have coherent known fields, even when no foreground exists. */
+function validTerminalObservation(reply: Record<string, unknown>): boolean {
+  for (const which of ["child", "foreground"] as const) {
+    const direct = reply[which + "_pid"];
+    const nested = reply[which];
+    if (direct != null && !(typeof direct === "number" && Number.isSafeInteger(direct) && direct > 1))
+      return false;
+    if (nested != null) {
+      const process = object(nested);
+      if (!process || !terminalPid(reply, which) || !validProcessDetails(process)) return false;
+    }
+  }
+  if ("home" in reply && typeof reply.home !== "string") return false;
+  if (reply.ancestors != null && (!Array.isArray(reply.ancestors) || !reply.ancestors.every(validAncestor)))
+    return false;
+  if (reply.last_exit != null) {
+    const exit = object(reply.last_exit);
+    if (!exit || !Number.isSafeInteger(exit.exit_code) || ("error" in exit && typeof exit.error !== "string"))
+      return false;
+  }
+  return (
+    ["child", "child_pid", "foreground", "foreground_pid"].some((key) => key in reply) || "last_exit" in reply
+  );
+}
+
+/** An inspect response can exclude a block only when its matching API has no terminal process method. */
+function nonTerminalBlock(selector: string, row: BlockRow, inspected: Record<string, unknown>): boolean {
+  const block = object(inspected.block);
+  const methods = object(object(inspected.api)?.methods);
+  if (inspected.session_id !== selector || block?.block_id !== row.block_id || !methods) return false;
+  if (
+    row.flavor === "com.superlogical.terminal.shell" ||
+    block.flavor === "com.superlogical.terminal.shell" ||
+    (row.flavor !== undefined && typeof row.flavor !== "string") ||
+    (block.flavor !== undefined && typeof block.flavor !== "string") ||
+    (row.flavor !== undefined && block.flavor !== undefined && row.flavor !== block.flavor)
+  )
+    return false;
+  const entries = Object.entries(methods);
+  return (
+    entries.length > 0 &&
+    !("process" in methods) &&
+    entries.every(([name, definition]) => {
+      const method = object(definition);
+      return Boolean(
+        name &&
+          typeof method?.description === "string" &&
+          object(method.input_schema) &&
+          object(method.output_schema),
+      );
+    })
+  );
+}
+
+/** Only the failing block may disappear from a complete repeated list of the same session. */
+function disappearedBlock(before: BlockRow[], after: BlockRow[], block: string): boolean {
+  return (
+    after.length === before.length - 1 &&
+    after.every(
+      (row) =>
+        row.block_id !== block &&
+        isDeepStrictEqual(
+          row,
+          before.find((prior) => prior.block_id === row.block_id),
+        ),
+    )
+  );
+}
+
 /** Enumerate each explicit local Rex session/block before the registry writer lock is acquired. */
 export function daemonTargets(root: string, deadline: number): SessionTarget[] | null {
   const sessions = parseRexObject(runRex(["session", "list", "--json"], deadline - Date.now()));
@@ -77,16 +190,30 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
     const selector = object(session)?.session_id;
     if (!safeBlockId(selector) || seenSessions.has(selector)) return null;
     seenSessions.add(selector);
-    const listing = parseRexObject(
-      runRex(["-s", selector, "block", "list", "--json"], deadline - Date.now()),
-    );
-    if (!Array.isArray(listing?.blocks)) return null;
-    for (const row of listing.blocks) {
-      const block = object(row)?.block_id;
-      if (!safeBlockId(block) || seenBlocks.has(block)) return null;
-      seenBlocks.add(block);
-      const reply = terminalProcess(selector, block, deadline);
-      if (!reply) return null;
+    let listing = blockList(selector, deadline);
+    if (!listing) return null;
+    for (const row of listing) {
+      if (seenBlocks.has(row.block_id)) return null;
+      seenBlocks.add(row.block_id);
+    }
+    for (const row of listing) {
+      const block = row.block_id;
+      const result = runRex(["block", "call", "-s", selector, "-b", block, "process"], deadline - Date.now());
+      if (result.status === "failed") {
+        const inspection = runRex(
+          ["block", "inspect", "-s", selector, block, "--json"],
+          deadline - Date.now(),
+        );
+        const inspected = parseRexObject(inspection);
+        if (inspected && nonTerminalBlock(selector, row, inspected)) continue;
+        if (inspection.status === "no_cli" || inspection.status === "timeout") return null;
+        const repeated = blockList(selector, deadline);
+        if (!repeated || !disappearedBlock(listing, repeated, block)) return null;
+        listing = repeated;
+        continue;
+      }
+      const reply = parseRexObject(result);
+      if (!reply || !validTerminalObservation(reply)) return null;
       observations.push({ block, selector, reply });
     }
   }
@@ -96,7 +223,7 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
   for (const { block, selector, reply } of observations) {
     const foreground = terminalPid(reply, "foreground");
     if (!foreground) {
-      if (reply.foreground === null && reply.foreground_pid == null) continue;
+      if (reply.foreground == null && reply.foreground_pid == null) continue;
       return null;
     }
     const identity = snapshot.foregroundIdentity(foreground);
@@ -111,15 +238,16 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
   return Date.now() < deadline ? candidates : null;
 }
 
-/** Exclude blocks occupied by another still-live registry session using a fresh bounded snapshot. */
+/** Exclude live registry occupants; only a SessionStart clock can resolve multiple remaining panes. */
 export function availableTarget(
   targets: SessionTarget[],
   rows: { session_id: string; block_id?: string; process?: ProcessIdentity }[],
   sessionId: string,
   deadline: number,
+  sessionStartMs?: number,
 ): SessionTarget | null {
   const snapshot = terminalProcessSnapshot(deadline - Date.now());
-  if (!snapshot) return null;
+  if (!snapshot || Date.now() >= deadline) return null;
   const available = targets.filter(
     (target) =>
       sameLiveProcess(snapshot, target.identity) &&
@@ -131,7 +259,18 @@ export function availableTarget(
           sameLiveProcess(snapshot, row.process),
       ),
   );
-  return available.length === 1 ? available[0] : null;
+  if (available.length === 1) return available[0];
+  if (available.length === 0 || sessionStartMs === undefined) return null;
+  const startSec = Math.floor(sessionStartMs / 1000);
+  let selected: SessionTarget | null = null;
+  for (const target of available) {
+    const processSec = processStartSecond(target.identity.started);
+    if (processSec === null) return null;
+    if (processSec < startSec - 120 || processSec > startSec) continue;
+    if (selected) return null;
+    selected = target;
+  }
+  return selected;
 }
 
 function sameLiveProcess(snapshot: Snapshot, identity: ProcessIdentity): boolean {

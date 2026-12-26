@@ -70,6 +70,7 @@ export function readSessions(): SessionRecord[] {
 
 /** Register or refresh a root Codex session. Existing names and timestamps are immutable. */
 export function registerSession(workbenchRoot: string, input: CodexHookInput): SessionRecord | null {
+  const sessionStartMs = Date.now();
   if (
     input.hook_event_name !== "SessionStart" ||
     !safeId(input.session_id) ||
@@ -112,7 +113,14 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
     }
     if (!previous && !Number.isSafeInteger(max + 1)) throw new Error("Rex session numbering exhausted");
     let target: SessionTarget | null = ancestry.daemon
-      ? candidates && availableTarget(candidates, rows, sessionId, deadline)
+      ? candidates &&
+        availableTarget(
+          candidates,
+          rows,
+          sessionId,
+          deadline,
+          input.source === "compact" ? undefined : sessionStartMs,
+        )
       : directTarget;
     const targetRoot = ancestry.daemon ? root : null;
     if (target && !confirmTarget(target, targetRoot, deadline)) target = null;

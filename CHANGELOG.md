@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.15]
+
+- Preserve core rules, specification and repository state, delivery readiness guidance, and the latest complete decisions within compact session memory budgets, with local-rule reread reminders when needed.
+- Read active checkout HEAD metadata directly without invoking Git, including linked worktrees and gitfile checkouts, and expose live HEAD in task memory.
+- Mark stale Session Relay records with specific reasons, deprioritize their summaries, retain the full recorded evidence in JSON, and recover task focus from current-session ledger events.
+- Attribute task commands, verification and delivery evidence to the current session.
+- Support renewed `SPEC_CONFIRMED` approval after material requirement amendments, including native Rex approval panels and confirmation bound to the amended requirement snapshot.
+- Add `forge ledger review-resume` to reset scoped review circuit-breaker counts with explicit operator authorization while retaining historical review evidence.
+- Discover active Codex panes under the shared Rex app-server daemon even when exited terminal observations omit foreground fields.
+- Bind and rename the unique eligible newly started Rex pane for new or resumed sessions when several unoccupied candidates exist, using a 120-second startup window and preserving ambiguity and identity safeguards.
+- Keep routine GitHub CI focused on checks and build-and-smoke. Move the complete four-shard test matrix and historical fixture preparation to the manual Full Tests workflow. Releases continue to use CI success evidence for the existing commit or identical-tree gate, and local full validation retains all tests.
+
 ## v0.13.14 — 2026-12-26
 
 - Continue independent verification stages after a failure by default, with explicit dependencies and per-repository fail-fast overrides.
