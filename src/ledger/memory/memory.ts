@@ -297,6 +297,11 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
   const blockers = core.find(({ heading }) => heading === "Blockers");
   const decisions = core.find(({ heading }) => heading === "Decisions");
 
+  // Reserve the delivery decision guidance before expanding core facts or optional details.
+  const guidanceBytes = Buffer.byteLength(guidance);
+  const reservedGuidance = guidanceBytes <= remaining ? guidanceBytes : 0;
+  remaining -= reservedGuidance;
+
   // Preserve compact core facts first, including the first invariant and repo conclusions.
   if (spec?.minimum) replace(spec, spec.minimum);
   // Keep the newest complete decisions ahead of additional attachments and their details.
@@ -312,7 +317,7 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
       decisionCount++;
     }
   };
-  expandDecisions(4);
+  expandDecisions(3);
   if (repositories?.minimum) {
     for (const [index, row] of repositories.minimum.entries()) {
       if (index === 0) replace(repositories, [row]);
@@ -320,10 +325,6 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
     }
   }
   if (blockers) replace(blockers, [shorten(blockers.rows[0], 96)]);
-  // Reserve the delivery decision guidance after core facts and recent decisions fit.
-  const guidanceBytes = Buffer.byteLength(guidance);
-  const reservedGuidance = guidanceBytes <= remaining ? guidanceBytes : 0;
-  remaining -= reservedGuidance;
 
   // Keep the pending absorption handoff visible before filling the budget with older decisions.
   const pendingAbsorption = sections.find(({ heading }) => heading === "Pending absorption");
