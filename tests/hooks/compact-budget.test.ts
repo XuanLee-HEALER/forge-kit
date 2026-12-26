@@ -131,7 +131,11 @@ test(
       );
       expect(long).toContain(task);
       expect(long).toMatch(/forge ledger memory|ledger memory/);
-      expect(long).not.toContain(localHeader);
+      expect(long).toContain(localHeader);
+      expect(long).toContain(reread);
+      expect(long).toContain("[STALE]");
+      expect(long).not.toContain("Progress sentinel");
+      expect(long).not.toContain("Run the focused check");
       expect(Buffer.byteLength(long) - Buffer.byteLength(fullHighPriority)).toBeGreaterThan(1_000);
     }),
   60_000,
