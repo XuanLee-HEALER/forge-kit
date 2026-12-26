@@ -11,8 +11,8 @@ test("S03 installed child workflow selects verification depth before opening the
     const command = body.match(/`forge ledger open [^`]+`/);
     expect(command?.[0]).toContain("--depth <targeted|full>");
     const beforeOpen = body.slice(0, command?.index);
-    expect(beforeOpen).toMatch(/轻量模式[^。]*`--depth targeted`[^。]*`scope\.md`/);
-    expect(beforeOpen).toMatch(/完整模式[^。]*`--depth full`[^。]*`ssot\.md`/);
+    expect(beforeOpen).toMatch(/三项同时满足[^\n]*默认 `--depth targeted`，`scope\.md`/);
+    expect(beforeOpen).toMatch(/操作者明确要求完整模式[^\n]*`--depth full`，`ssot\.md`/);
   } finally {
     s.cleanup();
   }
