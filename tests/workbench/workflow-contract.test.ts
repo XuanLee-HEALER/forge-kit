@@ -71,51 +71,107 @@ function assertMatrix(job: Job) {
   );
 }
 
-test("W01 CI checks, four test shards, stable successful full-test gate, and macOS build", () => {
+test("W01 regular CI keeps only checks and macOS build-and-smoke", () => {
   const ci = workflow("ci");
   expect(ci.on).toEqual({ push: { branches: ["main"] }, pull_request: null, workflow_dispatch: null });
-  expect(Object.keys(ci.jobs).sort()).toEqual([
-    "build-and-smoke",
-    "check",
-    "prepare-fixtures",
-    "test",
-    "test-all",
-  ]);
+  expect(ci.permissions).toEqual({ contents: "read" });
+  expect(Object.keys(ci.jobs).sort()).toEqual(["build-and-smoke", "check"]);
   assertJob(ci.jobs.check, 15);
   assertJob(ci.jobs["build-and-smoke"], 15);
-  assertJob(ci.jobs["prepare-fixtures"]);
-  expect(runs(ci.jobs.check.steps!)).toEqual(["just --list", "just setup", "just check"]);
-  assertMatrix(ci.jobs.test);
-  expect(ci.jobs.test.needs).toEqual("prepare-fixtures");
-  expect(runs(ci.jobs.test.steps!)).toEqual([
-    "just setup",
-    'bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"',
-  ]);
-  const gate = ci.jobs["test-all"];
-  assertJob(gate);
+  expect(ci.jobs.check).toEqual({
+    "runs-on": "macos-latest",
+    "timeout-minutes": 15,
+    steps: [
+      { uses: "actions/checkout@v7" },
+      { uses: "./.github/actions/setup-tools", with: { book: "false" } },
+      { run: "just --list" },
+      { run: "just setup" },
+      { run: "just check" },
+    ],
+  });
+  expect(ci.jobs["build-and-smoke"]).toEqual({
+    "runs-on": "macos-latest",
+    "timeout-minutes": 15,
+    steps: [
+      { uses: "actions/checkout@v7" },
+      { uses: "./.github/actions/setup-tools" },
+      { run: "just setup" },
+      { run: "just build" },
+      { run: "just package" },
+      { run: "just smoke-portable" },
+    ],
+  });
+});
+
+test("W01 manual full tests retain the preparation, four shards and failure gate", () => {
+  const full = workflow("full-tests");
+  expect(full.on).toEqual({ workflow_dispatch: null });
+  expect(full.permissions).toEqual({ contents: "read" });
+  expect(Object.keys(full.jobs).sort()).toEqual(["prepare-fixtures", "test", "test-all"]);
+  assertJob(full.jobs["prepare-fixtures"], 20);
+  expect(full.jobs["prepare-fixtures"]).toEqual({
+    "runs-on": "macos-latest",
+    "timeout-minutes": 20,
+    steps: [
+      { uses: "actions/checkout@v7", with: { "fetch-depth": 0 } },
+      { uses: "./.github/actions/setup-tools", with: { book: "false" } },
+      { uses: "./.github/actions/prepare-fixtures" },
+    ],
+  });
+  assertMatrix(full.jobs.test);
+  expect(full.jobs.test).toEqual({
+    needs: "prepare-fixtures",
+    "runs-on": "macos-latest",
+    "timeout-minutes": 35,
+    strategy: { "fail-fast": false, matrix: { shard: ["1/4", "2/4", "3/4", "4/4"] } },
+    env: { FORGE_TEST_WORKERS: "2" },
+    steps: [
+      { uses: "actions/checkout@v7", with: { "fetch-depth": 0 } },
+      { uses: "./.github/actions/setup-tools" },
+      { uses: "./.github/actions/prepare-tests" },
+      { run: "just setup" },
+      { run: 'bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"' },
+    ],
+  });
+  const gate = full.jobs["test-all"];
+  assertJob(gate, 5);
   expect(gate.name ?? "test-all").toBe("test-all");
   expect(gate.needs).toBe("test");
-  expect(gate.if).toMatch(/always\(\)/);
+  expect(gate.if).toBe("${{ always() }}");
   const gateStep = gate.steps!.find((step) => step.run)!;
   expect({ ...gate.env, ...gateStep.env }.TEST_RESULT).toBe("${{ needs.test.result }}");
+  expect(gate).toEqual({
+    needs: "test",
+    if: "${{ always() }}",
+    "runs-on": "macos-latest",
+    "timeout-minutes": 5,
+    steps: [
+      {
+        name: "Require every full test shard to succeed",
+        env: { TEST_RESULT: "${{ needs.test.result }}" },
+        run: [
+          'if [[ "$TEST_RESULT" != success ]]; then',
+          '  echo "Full test matrix did not succeed: $TEST_RESULT" >&2',
+          "  exit 1",
+          "fi",
+          "",
+        ].join("\n"),
+      },
+    ],
+  });
   const s = sandbox();
   try {
     // Actions aggregates the matrix into needs.test.result. Missing input
     // simulates an unavailable required result; timeout is reported as failure.
-    for (const result of ["success", "failure", "cancelled", "skipped", "timed-out", ""]) {
-      s.env.TEST_RESULT = result;
+    for (const result of ["success", "failure", "cancelled", "skipped", "timed-out", "", undefined]) {
+      if (result === undefined) delete s.env.TEST_RESULT;
+      else s.env.TEST_RESULT = result;
       const check = s.run(["bash", "-euo", "pipefail", "-c", gateStep.run!]);
-      expect(check.code === 0, result).toBe(result === "success");
+      expect(check.code === 0, result ?? "missing").toBe(result === "success");
     }
   } finally {
     s.cleanup();
   }
-  expect(runs(ci.jobs["build-and-smoke"].steps!)).toEqual([
-    "just setup",
-    "just build",
-    "just package",
-    "just smoke-portable",
-  ]);
 });
 
 test("T01 all actual workflow and composite action references use locked major versions", () => {
@@ -143,7 +199,15 @@ test("T01 all actual workflow and composite action references use locked major v
     const steps: Step[] =
       yaml.runs?.steps ?? Object.values(yaml.jobs as Record<string, Job>).flatMap((job) => job.steps ?? []);
     for (const step of steps) {
-      if (!step.uses || step.uses.startsWith("./")) continue;
+      if (!step.uses) continue;
+      if (step.uses.startsWith("./")) {
+        const definition = join(kit, step.uses, "action.yml");
+        expect(existsSync(definition), step.uses).toBe(true);
+        const metadata = parse(readFileSync(definition, "utf8"));
+        expect(metadata.runs.using, step.uses).toBe("composite");
+        expect(metadata.runs.steps.length, step.uses).toBeGreaterThan(0);
+        continue;
+      }
       const [resource, version] = step.uses.split("@");
       const key = resource.startsWith("actions/cache/") ? "actions/cache" : resource;
       if (key in expected) {
@@ -163,7 +227,7 @@ test("T01 all actual workflow and composite action references use locked major v
 });
 
 test("W01 preparation validates and saves shared historical cache before shards consume it", () => {
-  for (const name of ["ci"]) {
+  for (const name of ["full-tests"]) {
     const jobs = workflow(name).jobs;
     const prepare = jobs["prepare-fixtures"];
     expect(uses(prepare.steps!, "actions/checkout@")?.with?.["fetch-depth"]).toBe(0);
