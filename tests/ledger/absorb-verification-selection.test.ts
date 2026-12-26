@@ -17,6 +17,8 @@ type SelectedReceipt = {
     policy_sha256: string;
     base_sha?: string;
     changed_files_sha256?: string;
+    blocked_stages?: { id: string; reason: string; blocked_by: string[] }[];
+    stages?: unknown[];
   };
 };
 
@@ -83,7 +85,14 @@ test("C09 inherits a new public verify receipt when the attached bases and chang
   });
 }, 45_000);
 
-for (const defect of ["different base", "different digest", "missing digest", "missing base"] as const) {
+for (const defect of [
+  "different base",
+  "different digest",
+  "missing digest",
+  "missing base",
+  "blocked stage",
+  "missing stage",
+] as const) {
   test(`C09 rejects a new child receipt with ${defect} during absorption and readiness reread`, async () => {
     await withAbsorbFixture((f) => {
       const differentBase = defect === "different base";
@@ -101,6 +110,10 @@ for (const defect of ["different base", "different digest", "missing digest", "m
             meta.changed_files_sha256 = (changedFilesDigest[0] === "0" ? "1" : "0").repeat(64);
           } else if (defect === "missing digest") {
             delete meta.changed_files_sha256;
+          } else if (defect === "blocked stage") {
+            meta.blocked_stages = [{ id: "check", reason: "dependency_failed", blocked_by: ["check"] }];
+          } else if (defect === "missing stage") {
+            meta.stages = [];
           } else {
             delete meta.base_sha;
           }
