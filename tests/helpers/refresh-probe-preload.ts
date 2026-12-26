@@ -23,6 +23,8 @@ Bun.plugin({
           );
         if (path.endsWith("/src/ui/audit-refresh.ts"))
           contents += `\nimport { uiRefreshClock as Date } from ${fsProbe};\n`;
+        if (path.endsWith("/src/rollout/refresh-budget.ts"))
+          contents += `\nimport { refreshBudgetClock as Date } from ${fsProbe};\n`;
         return { loader: "ts", contents };
       },
     );
@@ -31,9 +33,12 @@ Bun.plugin({
 
 const launch = Bun.spawn;
 const launchSync = Bun.spawnSync;
+let launches = 0;
 Bun.spawn = ((argv, options) => {
   if (!Array.isArray(argv) || !argv.includes("internal-audit-refresh")) return launch(argv, options);
+  const launchId = process.pid + ":" + ++launches;
   observe("launch", {
+    launchId,
     argv,
     now: Date.now(),
     detached: options?.detached,
@@ -44,11 +49,12 @@ Bun.spawn = ((argv, options) => {
     ...options,
     env: { ...process.env, ...options?.env, FORGE_FIXTURE_REFRESH_KIND: "background" },
   });
-  observe("child", { child: child.pid });
+  observe("child", { launchId, child: child.pid });
   const unref = child.unref.bind(child);
   child.unref = () => {
-    observe("unref", { child: child.pid });
-    return unref();
+    const result = unref();
+    observe("unref", { launchId, child: child.pid });
+    return result;
   };
   return child;
 }) as typeof launch;
@@ -56,8 +62,10 @@ Bun.spawn = ((argv, options) => {
 Bun.spawnSync = ((argv, options) => {
   if (!Array.isArray(argv) || !argv.includes("internal-audit-refresh")) return launchSync(argv, options);
   observe("sync-launch", { argv, timeout: options?.timeout });
-  return launchSync(argv, {
+  const result = launchSync(argv, {
     ...options,
     env: { ...process.env, ...options?.env, FORGE_FIXTURE_REFRESH_KIND: "sync" },
   });
+  observe("sync-result", { signal: result.signalCode, exitCode: result.exitCode });
+  return result;
 }) as typeof launchSync;

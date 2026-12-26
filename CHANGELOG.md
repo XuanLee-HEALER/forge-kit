@@ -1,6 +1,12 @@
 # Changelog
 
-## v0.13.11 (Unreleased)
+## v0.13.12 — 2026-12-26
+
+- Gate tagged portable releases on verified CI success for the release commit or the head of a merged pull request with an identical Git tree.
+- Cancel superseded CI runs for the same pull request and rebalance macOS test shards.
+- Stabilize audit refresh and browser pagination tests under CPU contention.
+
+## v0.13.11 — 2026-12-26
 
 - Support Rex 1.0.1 API revisions, OSC 7 local directory URIs, nested client versions and terminal observations with nullable fields.
 - Resolve direct-launch panes through the foreground process directory and keep local question dialogs available under Codex 0.180.0's shared daemon.

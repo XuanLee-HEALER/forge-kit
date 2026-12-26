@@ -267,12 +267,15 @@ just smoke-portable
 ## GitHub CI/CD 与贡献流程
 
 `just ci` 串联依赖准备、检查、全量测试、完整构建、Portable 打包和冒烟。任何失败都会阻断后续步骤。
-GitHub Actions 在 macOS Runner 上运行独立的 check、test 和 build-and-smoke 作业。测试与发版作业使用完整历史，
-准备和缓存固定历史依赖，发现预装 Chrome。需要完整构建的作业安装 mdBook 和 mdbook-mermaid 预编译工具。
-缓存命中不能代替实际验证。
+GitHub Actions CI 在 macOS Runner 上运行 check、四个 test 分片、test-all 汇总和 build-and-smoke 作业。
+测试与发版作业使用完整历史，CI 准备和缓存固定历史依赖，测试作业发现预装 Chrome。需要完整构建的作业安装 mdBook 和 mdbook-mermaid 预编译工具。
+同一 PR 的新 CI 运行会取消旧运行，其他 PR、main 推送和手动 CI 各自独立。缓存命中不能代替实际验证。
 
-发布工作流只接收已有且匹配两处版本号的 Git tag，依次执行检查、全量测试、构建、打包、冒烟，全部通过才发布四件产物。
-Docs 工作流构建 Book 并发布 GitHub Pages，成功的发行工作流也会调用文档部署入口。
+发布工作流由 tag 推送或手动指定已有 tag 触发。tag 必须是 `vX.Y.Z` 正式版本，匹配两处版本号，且指向当前远端 main 可达的提交。
+检查作业执行 `just check` 并核验 CI 证据。发布提交必须已有成功完成的 CI，或该提交是唯一符合条件的已合并到 main 的 PR 的合并提交，
+且 PR head 已有成功完成的 CI、其 Git tree 与发布提交完全一致。证据缺失、歧义或查询失败时，发布停止，待 CI 证据可用后可手动重试。
+检查通过后，发行作业检出已核验的提交，执行构建、打包和冒烟，发布前重新核验 tag、版本关联及四件产物的完整性。
+Docs 工作流构建 Book 并发布 GitHub Pages，成功的发行工作流会以此次发行的 tag 调用文档部署入口。
 
 main 采用 PR-only 流程。所有变更在特性分支按英文 Conventional Commits 提交，通过 PR、检查与评审后合入 main。
 禁止直接推送或强推 main、绕过合并门禁。PR 按 Summary、Changes、Verification 三节记录内容及真实验证结果。
