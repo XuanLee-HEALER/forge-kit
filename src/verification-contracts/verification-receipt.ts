@@ -166,6 +166,7 @@ export function recordedBlockedStages(
       position === undefined ||
       position <= previous ||
       entry.reason !== "dependency_failed" ||
+      Object.keys(entry).length !== 3 ||
       !Array.isArray(entry.blocked_by) ||
       !entry.blocked_by.length ||
       new Set(entry.blocked_by).size !== entry.blocked_by.length ||
@@ -270,6 +271,17 @@ export function fullVerificationStatus(
   if (!matchesPolicy)
     return status === "fail" && meta.startup_failure && !meta.policy_sha256 ? "fail" : undefined;
   if (status !== "pass" && status !== "fail") return;
+  // A well-formed receipt for another immutable input is inapplicable; malformed
+  // evidence bound to this input remains a failed witness.
+  if (status === "pass" && expectation?.selection) {
+    const recorded = recordedVerificationSelection(meta);
+    if (
+      recorded &&
+      (recorded.base_sha !== expectation.selection.base_sha ||
+        recorded.changed_files_sha256 !== expectation.selection.changed_files_sha256)
+    )
+      return;
+  }
   const stages = verificationReceiptStages(meta, configuredStages, expectation);
   if (!stages || !configuredStages.length || meta.startup_failure || meta.failed_phase) return "fail";
   const results = verificationStageResults(meta, stages, expectation);
