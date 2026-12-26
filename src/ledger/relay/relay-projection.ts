@@ -31,7 +31,10 @@ export function relayBindings(ledger: TaskReadAccess, taskId: string): RelayBind
     )
     .map((attachment) => {
       try {
-        return { attachment, liveHead: currentTaskCheckout(ledger.workbenchRoot, attachment).head };
+        return {
+          attachment,
+          liveHead: currentTaskCheckout(ledger.workbenchRoot, attachment, "projection").head,
+        };
       } catch {
         return { attachment, liveHead: null };
       }
