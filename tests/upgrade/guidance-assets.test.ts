@@ -26,7 +26,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     expect(oldLock.kit_version).toBe("0.7.6");
     expect(existsSync(join(s.work, skillPath("pr-triage")))).toBe(true);
     expect(existsSync(join(s.work, playbookPath))).toBe(false);
-    expect(oldLock.managed_files).not.toHaveProperty(playbookPath);
+    expect(Object.hasOwn(oldLock.managed_files, playbookPath)).toBe(false);
     const before = paths.map(s.read);
     const priorDelegation = delegationPaths.map(s.read);
 
