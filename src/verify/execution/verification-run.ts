@@ -244,12 +244,15 @@ export class VerificationRun {
         // Preserve each waiver's independent targeted witness even when a different stage failed.
         for (const result of results) {
           if (!result.waiver_id) continue;
-          result.targeted_seq = waiverReferenceValid(waivers, snap, result, Infinity, {
-            policy_sha256: policyDigest,
-            environment,
-          })
-            ? targeted
-            : undefined;
+          if (
+            targeted !== undefined &&
+            waiverReferenceValid(waivers, snap, result, Infinity, {
+              policy_sha256: policyDigest,
+              environment,
+            })
+          )
+            result.targeted_seq = targeted;
+          else delete result.targeted_seq;
         }
         ok =
           fullVerificationStatus(
