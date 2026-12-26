@@ -193,6 +193,36 @@ flowchart TD
 
 两种熔断触发后均须等待操作者针对本轮明确批准继续。批准后，按实际授权选择唯一挂载及角色，如实记录授权原因，参数见 `forge ledger review-resume --help`。仅 OPEN 任务存在匹配且未重置的有效 blocked 记录时才能登记。无匹配、目标歧义或重复空转均拒绝。省略角色覆盖该挂载的全部角色，指定角色仅清该角色的两种熔断计数贡献。成功追加 `REVIEW_BREAKER_RESUMED`，后续评审从匹配恢复事件之后重新计数。代理不得自行放行。恢复保留全部历史评审及熔断回执，仍需解决未修阻断，接受风险走 `rw-` 审批。
 
+例如，操作者明确批准当前 `app` 仓的 `topic` 分支由 `quality` 继续一轮修复后，据实填写授权原因。
+
+```sh
+forge ledger review-resume task-example --repo app --branch topic --role quality \
+  --reason "Operator approved another repair round" --json
+```
+
+成功退出 0，stdout 返回完整账本事件；以下为 JSON 回执节选。
+
+```json
+{
+  "task_id": "task-example",
+  "seq": 8,
+  "event_type": "REVIEW_BREAKER_RESUMED",
+  "actor": "agent",
+  "session_id": "13167761-d2bf-44e8-a44a-77f78fe07dd2",
+  "repo": "app",
+  "branch": "topic",
+  "payload_json": "{\"branch\":\"topic\",\"previous_consecutive_blocked\":3,\"reason\":\"Operator approved another repair round\",\"repo\":\"app\",\"resumed_after_seq\":7,\"role\":\"quality\"}"
+}
+```
+
+- `task_id`、`repo`、`branch` 确认本次恢复的挂载范围，`event_type` 标识恢复事件。`seq` 是新事件在任务中的序号，也是后续计数的重置边界。
+- `session_id` 为本次写入会话，无可用会话时为 `null`。`actor` 为 `agent`，记录真实的写入者，操作者授权事实记在原因中。
+- `payload_json` 是 JSON 字符串，读取外层 JSON 后需要二次解析（例如 `JSON.parse(event.payload_json)`）。其中 `repo`、`branch` 对应挂载，`role` 为选定角色（`null` 代表该挂载全部角色），`reason` 为去除首尾空白后的授权文本。
+- `resumed_after_seq` 为选定范围内本次判定所依据的最新有效 `blocked` 事件序号。`previous_consecutive_blocked` 为恢复前该范围内各角色的收敛计数最大值与所选角色在共享 L3 计数中贡献之和，两者取大值。
+
+普通文本模式返回新事件序号。两种模式均可通过 `forge ledger reviews task-example` 和 `forge ledger readiness task-example` 回查评审历史、未修阻断和当前交付就绪结果。
+非法参数、任务非 OPEN、目标无匹配或歧义、无有效失败记录时，命令向 stderr 输出诊断并非零退出，不追加恢复事件。纠正输入或目标后，在实际授权范围内重试。如果丢失成功回执，先查账本历史。成功恢复后在同一范围尚无新增有效阻断时，重复调用会被拒绝；再次恢复仍须操作者明确授权。
+
 `review-record` 以实际评审区间统计体积，`readiness --json` 以实际交付区间统计。
 区间提交数、端点差异文件数和增删行总和分别在 `advisories` 的 `commit_count`、`file_count`、`changed_lines` 中按 repo 返回。
 文件数超过 80、增删超过 8,000 行、或只有一笔提交且增删超过 3,000 行，满足任一条件即建议按逻辑切片。Git 统计失败会略过该项。建议独立于评审登记和交付门禁。

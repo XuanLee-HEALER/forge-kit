@@ -102,6 +102,12 @@ entries. Absent values are null.
   completed[], remaining[], risk[], freeze_seq, repos[] (repo, branch, head),
   stale and stale_reasons[]. A stale Relay is abbreviated in Markdown; JSON retains
   the original recorded fields.
+  stale_reasons[] is empty when stale is false. Reasons include freeze_changed,
+  event:SPEC_AMENDED#42 (event type and sequence), attachment_missing:app:topic,
+  bound_head_changed:app:topic and live_head_changed:app:topic (repo and branch).
+  Reasons are ordered by freeze change, event sequence, then repo and branch;
+  bound HEAD precedes live HEAD for each attachment. An unreadable live HEAD
+  cannot produce a live_head_changed reason, even when the Relay is fresh.
   These are the recorded HEADs. Top-level repos[].live_head_sha is the current
   Git HEAD when readable. repos[].head_sha is the recorded evidence binding.
   repos[] is ordered by name and branch. Each row has repo, branch, base_sha,
@@ -149,6 +155,31 @@ Select exactly one attachment of an OPEN task. Omit --role to reset all roles
 on that attachment. At least one effective blocked review contribution must remain.
 Recovery resets the selected breaker counts. Review history, unresolved findings
 and readiness remain intact. Risk acceptance requires the existing rw- approval.
+
+Success exits 0. Text output gives the recovery event sequence; --json gives one
+ledger event object. task_id, repo and branch identify the selected attachment.
+event_type is REVIEW_BREAKER_RESUMED, seq is its task event sequence (the new
+counting boundary), and session_id identifies the writing session or is null.
+actor is agent. payload_json is a JSON string; parse it a second time to read
+repo, branch, role (null for all roles) and reason (the recorded trimmed text).
+resumed_after_seq is the latest effective blocked event in the selected scope.
+previous_consecutive_blocked is the larger of the maximum per-role convergence
+count and the selected roles' combined contributions to the shared L3 count.
+
+After explicit operator approval, for example:
+  forge ledger review-resume task-example --repo app --branch topic --role quality --reason "Operator approved another repair round" --json
+JSON receipt excerpt:
+  {"task_id":"task-example","seq":8,"event_type":"REVIEW_BREAKER_RESUMED",
+    "repo":"app","branch":"topic","actor":"agent","session_id":null,
+    "payload_json":"{\\"branch\\":\\"topic\\",\\"previous_consecutive_blocked\\":3,\\"reason\\":\\"Operator approved another repair round\\",\\"repo\\":\\"app\\",\\"resumed_after_seq\\":7,\\"role\\":\\"quality\\"}"}
+Check the selected scope and event sequence, then use ledger reviews and
+ledger readiness to inspect outstanding findings and the delivery result.
+Invalid input, an ambiguous target, a non-OPEN task or no effective blocked
+records produce a diagnostic on stderr and a nonzero exit without a recovery
+event. Correct the input or target before retrying within operator authorization.
+A repeat after successful recovery is rejected until new effective blocked
+contributions exist in the selected scope. Check history before retrying if
+the original result was lost; any further recovery requires explicit approval.
 `,
   pushSync: `Push with Git first. This command reads origin and records evidence in the local ledger.
 Select one attached repository and branch on an OPEN task. Use --branch when the
@@ -268,6 +299,7 @@ Commands:
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
   review-resume ${reviewResumeUsage}
                 Record explicit operator authorization for this round and reset the selected breaker counts.
+                Record the authorization truthfully in --reason. Agents must never authorize themselves.
   exempt    --repo <r> --branch <b> --reason <text> [--sha <sha> --ttl-hours <n>]
   status    [--task <id>] [--repo <r> --branch <b>] [--json]
   readiness <task_id> [--repo <repo>] [--json]

@@ -240,6 +240,27 @@ Forge 核对任务为 OPEN，并从每个挂载 repo 的任务 checkout 采集�
 - **持久化失败。** 检查账本和卡片目录的写入权限，确认已有的 `relay.md` 是只有一个硬链接的常规文件。如果报错提示无法恢复卡片，先用 `forge ledger memory "$TASK" --json` 核对已提交的接力，修复卡片路径或权限问题后重新登记，由成功的登记重建卡片。
 
 Memory、会话启动和压缩恢复在原有任务范围内显示 OPEN 任务的最新接力，账本保留历史。JSON 中 `relay.repos[].head` 是记录时的快照，`repos[].live_head_sha` 是当前 checkout 的实时 HEAD，`repos[].head_sha` 仍用于证据绑定。摘要过长时用 `forge ledger memory "$TASK" --json` 查完整接力。读取投影的 `relay.stale` 与 `relay.stale_reasons` 表示快照是否已过期及原因。冻结序号变化、Relay 后规格修订、冻结、确认、决定或取代决定事件，或记录的仓库绑定、可得实时 HEAD 变化，均标记过期。新鲜时为 false 和空数组。过期 Relay 在 Markdown 及压缩恢复中只显示一至两行 `[STALE]` 提示，保留 JSON 原始记录；新鲜 Relay 使用核心状态后的余量。同一主会话从工作台根登记决定、修订、冻结等写账事件后可由 session_match 聚焦任务，无需先写 Relay。
+
+`stale_reasons` 的原因按以下顺序输出。
+
+- `freeze_changed` 表示当前非空冻结序号与记录时不同。
+- `event:<event_type>#<seq>` 表示 Relay 后同任务发生的 `SPEC_AMENDED`、`SPEC_FROZEN`、`SPEC_CONFIRMED`、`DECISION_LOCKED` 或 `DECISION_SUPERSEDED` 事件，按事件序号升序排列。
+- 按 repo、branch 排序检查记录的挂载。`attachment_missing:<repo>:<branch>` 表示原挂载不存在。若挂载仍存在，`bound_head_changed:<repo>:<branch>` 表示已登记的绑定 HEAD 不同，`live_head_changed:<repo>:<branch>` 表示可读取的实时 HEAD 不同，两者依次输出。
+
+示例（JSON 节选）
+
+```json
+{
+  "relay": {
+    "seq": 42,
+    "stale": true,
+    "stale_reasons": ["freeze_changed", "event:SPEC_FROZEN#44", "live_head_changed:app:topic"]
+  }
+}
+```
+
+实时 HEAD 不可得时不会生成 `live_head_changed` 原因。即使原因数组为空，也应检查 `repos[].live_head_sha` 是否可得，才能确认实时 HEAD 是否一致。
+
 任务进入 HANDED_OFF、CLOSED 或 CANCELLED 后，活跃投影即隐藏接力。Relay 保留任务状态、thread 权限、审批和证据效力，发版队列继续由 `handoff` 管理。
 
 ### 三个 Hook 衔接写入和接续

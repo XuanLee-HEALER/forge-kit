@@ -113,6 +113,7 @@ forge ledger memory "$TASK" --json
 最后重新检查整项任务；预交付就绪后，还需以远端回执（如 `push-sync` 或 PR 合并结果）确认目标端已接收。
 
 若 `review-record` 回执触发 `circuit_breaker.triggered: true`，立即停止自动续修，向操作者说明触发原因和代价。只有本轮明确续修授权后，才可按 `forge ledger review-resume --help` 的用法登记恢复，如实填写 `--reason` 并限定授权目标。代理不得自行放行。未修的评审阻断仍须处理，风险接受继续走 `rw-` 人工审批。
+如用 `--json` 登记恢复，二次解析回执中的 `payload_json` 字符串，核对挂载、角色、恢复前序号和计数。见 [恢复回执与重试](../02-engine/review-model.md#连续阻断与体积提示)。
 
 ### 2. Guard 拒绝看似安全的命令，或报告 fail-closed
 
@@ -173,7 +174,7 @@ forge ui status --json
 若单工作台预览正常，核对服务和终端使用的注册表路径，确认后再补登记。
 若报告套件资源缺失，检查服务包和静态目录。保持回环监听，禁止向公网转发。
 
-压缩后出现 `[STALE]` 接力提示时，先用 `forge ledger memory <task-id> --json` 核对最新冻结、决定、实时 HEAD 及 `relay.stale_reasons`，再确定后续动作。压缩后缺少本地约定时，用 `forge doctor . --json` 查估算字节数，并核对 `AGENTS.local.md` 的完整标记对。见 [Hook 的压缩预算](../02-engine/guard-and-hooks.md#压缩恢复预算)。
+压缩后出现 `[STALE]` 接力提示时，先用 `forge ledger memory <task-id> --json` 核对最新冻结、决定、实时 HEAD 及 `relay.stale_reasons`，再确定后续动作。见 [任务记忆与 Relay](../02-engine/parent-child-and-memory.md) 中的原因格式及实时 HEAD 不可得时的判定边界。压缩后缺少本地约定时，用 `forge doctor . --json` 查估算字节数，并核对 `AGENTS.local.md` 的完整标记对。见 [Hook 的压缩预算](../02-engine/guard-and-hooks.md#压缩恢复预算)。
 
 ### 5. 页面能打开，任务却停在旧版本或 doctor 告警
 
