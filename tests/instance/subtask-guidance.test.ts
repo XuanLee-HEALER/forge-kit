@@ -53,6 +53,47 @@ test("T09 S01 sync installs and discovers the child workflow twice with stable m
     const ready = s.read(skill("ready"));
     const ship = s.read(skill("ship"));
     const childBody: string = shown.value.body;
+    // S01: read the managed decision table top to bottom, checking its explicit precedence and conditions.
+    const step3 = childBody.match(/^3\. [\s\S]*?(?=^4\. )/m)?.[0] ?? "";
+    expect(step3).toMatch(/从上到下.*强制完整模式优先/);
+    const rows = step3
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("|") && line.includes("--depth"));
+    expect(rows).toHaveLength(3);
+    const [forced, light, fallback] = rows;
+    for (const risk of [
+      "计费",
+      "积分",
+      "权益",
+      "认证",
+      "授权模型",
+      "并发锁",
+      "跨存储事务",
+      "破坏性 API",
+      "数据库迁移",
+      "核心状态机",
+      "跨仓协调",
+    ])
+      expect(forced, risk).toContain(risk);
+    // 201 lines in one file must go full, while 200 lines in six files can still be targeted.
+    expect(forced).toMatch(/超过 200 行手写生产代码.*即便不超过 5 个文件/);
+    expect(forced).toContain("操作者明确要求完整模式");
+    expect(light).toMatch(/无上述强制项.*三项同时满足/);
+    expect(light).toMatch(/单仓局部小增量.*不超过 200 行手写生产代码或不超过 5 个手写生产文件/);
+    expect(light).toMatch(/范围局部或纯增量且不涉高风险/);
+    expect(light).toMatch(/单份 `scope.md` 可明确正反验收/);
+    expect(light).toMatch(/默认 `--depth targeted`.*scope.md.*light.*触发角色/);
+    for (const example of ["接口加字段或统计", "单开关", "查询扩展", "文案文档", "单点修复"])
+      expect(light, example).toContain(example);
+    expect(fallback).toContain("不满足轻量准入");
+    for (const full of [forced, fallback])
+      expect(full).toMatch(
+        /--depth full.*ssot.md.*独立派生.*tech-spec.md.*test-spec.md.*规格评审.*full 角色/,
+      );
+    expect(step3).toMatch(/建立分支及开子账前.*推荐深度和一句理由.*单行确认.*准入范围内调整/);
+    expect(step3).toMatch(/不增加 CLI 规模门禁/);
+    expect(step3.indexOf("推荐深度和一句理由")).toBeLessThan(step3.indexOf("forge ledger open <child-id>"));
     for (const [label, text] of [
       ["AGENTS.md", guidance],
       ["subtask body", childBody],
@@ -238,6 +279,27 @@ test(
       expect(brief).toContain("quality");
       expect(commands.at(-1)).toEqual(["ledger", "memory", selected]);
       expect({ ledger: snapshot(s.work), refs: refs() }).toEqual(afterDrift);
+
+      // Both depth values remain valid through the installed CLI; sizing is guidance.
+      for (const depth of ["targeted", "full"]) {
+        const id = "depth-" + depth;
+        f.s.ok([
+          f.s.forge,
+          "ledger",
+          "open",
+          id,
+          "--title",
+          id,
+          "--parent",
+          selected,
+          "--endpoint",
+          "local",
+          "--depth",
+          depth,
+        ]);
+        const status = JSON.parse(f.s.ok([f.s.forge, "ledger", "status", "--task", id, "--json"]));
+        expect(status.task).toMatchObject({ parent_task_id: selected, verification_depth: depth });
+      }
     }),
   30_000,
 );
@@ -249,7 +311,7 @@ test(
       f.s.ok([candidate, "init", f.s.work, "--no-ui-register"]);
       f.configure();
       const body = f.s.read(skillPath);
-      expect(body).toMatch(/\$grill.*\$feature.*规格深度.*受影响仓.*独立短分支/);
+      expect(body).toMatch(/\$grill.*\$feature.*规格深度[\s\S]*受影响仓.*独立短分支/);
       expect(body).toMatch(/父分支、main 和默认分支/);
       expect(body).toMatch(
         /forge ledger open <child-id> --parent <parent-id>.*--endpoint <local\|push\|fat>/,
