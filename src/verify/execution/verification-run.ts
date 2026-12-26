@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../../ledger/session";
 import { rmSync } from "node:fs";
 import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../../ledger/review/baseline-waivers";
 import { recordEvidence } from "../../ledger/evidence";
@@ -132,6 +133,7 @@ export class VerificationRun {
         kind: "verify",
         source: "tool",
         actor: "tool",
+        session_id: lifecycleSession(),
         status: passed ? "pass" : "fail",
         summary: failure ? "Verification failed during " + phase : "Configured verification stages",
         meta: {
@@ -209,6 +211,7 @@ export class VerificationRun {
             kind,
             source: "tool",
             actor: "tool",
+            session_id: lifecycleSession(),
             status: "fail",
             summary: "Verification failed during " + phase,
             meta: {
@@ -284,6 +287,7 @@ export class VerificationRun {
           kind,
           source: "tool",
           actor: "tool",
+          session_id: lifecycleSession(),
           status: ok ? "pass" : "fail",
           summary: kind + " verification",
           meta: {

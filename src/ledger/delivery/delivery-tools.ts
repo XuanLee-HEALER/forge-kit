@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../base/session";
 import { readCommitRevision } from "../../git/commit-revision";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid, checkoutEnvironment, runGit, runProcess } from "../../git/git";
@@ -104,6 +105,7 @@ export function syncPr(
       kind: "pr",
       source: "tool",
       actor: "tool",
+      session_id: lifecycleSession(),
       status: "pass",
       summary: data.url,
       meta: {

@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../base/session";
 import { canonicalJson, isRolloutEndpoint, sha256String, usesV05, type ReleaseObserver } from "../base/types";
 import { stagePin } from "../delivery-plan/ship-actions";
 import { observeStage } from "./stage-observation";
@@ -141,6 +142,7 @@ export function observeRelease(ledger: ReleaseWriter, id: string) {
         kind: "prod",
         source: "tool",
         actor: "tool",
+        session_id: lifecycleSession(),
         status,
         summary:
           status === "pass" ? "Target confirmed release delivery" : "Target did not confirm release delivery",
