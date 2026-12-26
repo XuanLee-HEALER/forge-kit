@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { digest } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
-const version = "0.13.12";
+const version = "0.13.13";
 const manifest = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
 
 test("P01/P02/P03 license, synchronized manifests, and package metadata", () => {

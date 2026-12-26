@@ -105,7 +105,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.13.12.tgz"]);
+  expect(archives).toEqual(["forge-kit-0.13.13.tgz"]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -229,7 +229,7 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.13.12");
+    expect(manifest.version).toBe("0.13.13");
     expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
     expect(Object.keys(manifest.devDependencies).sort()).toEqual([
       "@biomejs/biome",
@@ -375,7 +375,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.12");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.13");
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");
@@ -442,7 +442,7 @@ test("D1 effective review skill and read-only roles can load the installed rubri
       /blocked/i,
     ])
       expect(rubric, concept.source).toMatch(concept);
-    for (const id of ["grill", "feature", "pr-triage"]) expect(skill(id).value.body).toContain(installed);
+    for (const id of ["grill", "feature"]) expect(skill(id).value.body).toContain(installed);
     for (const role of ["business", "quality", "simplify", "comments"]) {
       const values = Bun.TOML.parse(s.read(`.codex/agents/reviewer-${role}.toml`)) as {
         developer_instructions: string;
@@ -482,3 +482,229 @@ test("D1 effective review skill and read-only roles can load the installed rubri
     expect(existsSync(s.root)).toBe(false);
   }
 }, 30_000);
+
+const triageRoot = join(kit, "core/.agents/skills/pr-triage");
+const triage = () => readFileSync(join(triageRoot, "SKILL.md"), "utf8");
+const playbook = () => readFileSync(join(triageRoot, "references/triage-playbook.md"), "utf8");
+
+/** Match a set of concepts within a bounded rule, case or section. */
+function containsConcepts(body: string, concepts: RegExp[]) {
+  for (const concept of concepts) expect(body, concept.source).toMatch(concept);
+}
+
+test("T01 external PR decision rules precede collection and directly link the playbook", () => {
+  const body = triage();
+  const lines = body.trimEnd().split("\n");
+  expect(lines.length).toBeGreaterThanOrEqual(45);
+  expect(lines.length).toBeLessThanOrEqual(60);
+  const screen = lines.slice(0, 25).join("\n");
+  const rules = [...screen.matchAll(/^([1-5])\. (.+(?:\n +.+)*)$/gm)];
+  expect(rules.map((rule) => rule[1])).toEqual(["1", "2", "3", "4", "5"]);
+  const concepts = [
+    [/严重度|标签/, /渲染|措辞/, /触发/, /后果/, /独立/],
+    [/80\/20/, /L3/, /Won't-Fix/, /四关/, /Must-Fix/, /Cheap-Fix/],
+    [/尽力而为/, /近似/, /缓存/, /放行/, /软/, /保证|承诺/, /硬/],
+    [/窗口/, /转嫁|重试/, /跨存储/, /基线/, /Won't-Fix/, /治理/, /补丁/],
+    [/自愈/, /Doc-Only/, /轻/, /Must-Fix/, /模拟/, /故障注入/, /委派/],
+  ];
+  for (const [index, rule] of rules.entries()) containsConcepts(rule[2]!, concepts[index]!);
+  expect(body).toContain("[references/triage-playbook.md](references/triage-playbook.md)");
+  expect(body).toMatch(/读[^。\n]*(?:相关章节)[^。\n]*(?:整[^。\n]*表|完整[^。\n]*表)/);
+  expect(body).not.toContain("references/risk-rubric.md");
+  expect(playbook().length).toBeGreaterThan(0);
+});
+
+test("T07 internal risk rubric retains four redlines, disposition and review/waiver controls", () => {
+  const rubric = readFileSync(join(kit, "core/.agents/skills/review/references/risk-rubric.md"), "utf8");
+  const [definitions, redlines, dispositions] = rubric.split(/^## (?:实质红线|处置)$/m);
+  containsConcepts(definitions!, [/L1.*预期操作或常见失败/, /L2.*自然误操作/, /L3.*刻意构造或罕见条件重合/]);
+  const redlineRules = [...redlines!.matchAll(/^([1-4])\. (.+)$/gm)];
+  expect(redlineRules.map((rule) => rule[1])).toEqual(["1", "2", "3", "4"]);
+  containsConcepts(redlineRules[0]![2]!, [/资金、计费、配额或权益错误/]);
+  const softException = redlines!.split(/^2\. /m)[0]!;
+  containsConcepts(softException, [/尽力而为/, /近似/, /缓存/, /放行/, /软/, /硬损失|实质损失/, /承诺/]);
+  expect(redlineRules[1]![2]).toContain("权限越界或泄密");
+  expect(redlineRules[2]![2]).toContain("持久化脏写或静默丢失");
+  expect(redlineRules[3]![2]).toContain("核心流程不可自愈或大量工作成果丢失");
+  containsConcepts(dispositions!, [
+    /Must-Fix.*实质红线.*L3.*L1 真实缺陷.*L1、L2.*功能不变量/,
+    /Cheap-Fix.*损失轻微.*局部低成本.*无需新状态或耦合/,
+    /可接受风险.*L3.*一次重试.*保住用户成果.*轻微 L2/,
+    /证据缺口.*incomplete/,
+    /Must-Fix 列为阻断.*Cheap-Fix 与可接受风险列为建议/,
+    /停止叠加/,
+    /闭环|转嫁/,
+    /至少两条有效 blocked.*最新一条为 L3.*circuit_breaker\.triggered: true/,
+    /forge ledger waiver create.*--disposition wont_fix/,
+    /批准 rw-.*approve rw-.*actor=human/,
+    /readiness.*review_seq.*report_sha256.*精确阻断/,
+    /显式撤销.*角色水位.*失效/,
+    /有效处置清单.*不得重复阻断.*更严重回归.*新问题阻断/,
+    /连续 blocked 至少三轮.*reason=convergence_stalled/,
+    /同组 pass.*规格确认.*requirement.*invariant.*重置计数/,
+    /test_spec.*tech_spec.*延续计数/,
+  ]);
+});
+
+function playbookSection(title: string) {
+  const section = playbook()
+    .split(/^## /m)
+    .find((part) => part.startsWith(title + "\n"));
+  expect(section, title).toBeDefined();
+  return section!;
+}
+
+test("T02 four decision gates and D01–D06 scenarios bind facts to outcomes", () => {
+  const section = playbookSection("四关判断");
+  const gates = [...section.matchAll(/^([1-4])\. (.+)$/gm)];
+  expect(gates.map((gate) => gate[1])).toEqual(["1", "2", "3", "4"]);
+  const concepts = [
+    [/真实入口/, /频次/, /调用方|样本/, /L[123]/],
+    [/实际最坏损失/, /自愈/, /承诺/, /恢复/, /硬损失/],
+    [/根治/, /问题转移/, /窗口/, /重试/],
+    [/架构归属/, /成本/, /副作用/, /统一治理层/],
+  ];
+  for (const [index, gate] of gates.entries()) containsConcepts(gate[2]!, concepts[index]!);
+  expect(section).toMatch(/Must-Fix.*Cheap-Fix.*四关/);
+  const cases: [string, string, RegExp[]][] = [
+    [
+      "D01",
+      "Won't-Fix",
+      [/低频/, /数据库提交确认丢失/, /尽力而为/, /独立持久化/, /无法判明/, /重试/, /治理层/],
+    ],
+    ["D02", "Won't-Fix", [/罕见/, /跨存储/, /基线共有/, /无实质硬损失/, /遗留.*窗口/, /转移故障/, /治理层/]],
+    ["D03", "Doc-Only", [/正常重试/, /API 注释/, /更严/, /成果/, /闭环/, /实际|准确.*语义/]],
+    ["D04", "Cheap-Fix", [/真实入口/, /成果保留/, /彻底闭合/, /低成本/, /无问题转移/, /副作用/]],
+    [
+      "D05",
+      "Must-Fix",
+      [
+        /常见公开.*操作/,
+        /L1/,
+        /低频/,
+        /越权/,
+        /错扣费/,
+        /持久化静默丢失/,
+        /重试不足/,
+        /根治/,
+        /仅掩盖|仅禁用.*遗留/,
+        /裁决/,
+      ],
+    ],
+    ["D06", "Invalid", [/目标 HEAD/, /保护|修复/, /原触发不成立/]],
+  ];
+  const table = playbookSection("公开对照表");
+  for (const [id, outcome, expectations] of cases) {
+    const row = table.split("\n").find((line) => line.startsWith(`| ${id} `));
+    expect(row, id).toBeDefined();
+    const cells = row!
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    expect(cells, id).toHaveLength(5);
+    expect(cells[4], id).toBe(outcome);
+    containsConcepts(cells.slice(1, 4).join(" "), expectations);
+  }
+  containsConcepts(table, [
+    /最高或最低优先级.*相同结论/,
+    /D01.*错扣费.*D05/,
+    /D04.*缩窗口.*重试.*D02/,
+    /低频.*外部低标签.*无效补丁.*不能消除.*D05/,
+    /D06.*旧行号.*缺少证据.*核验/,
+  ]);
+});
+
+test("T03 and T05 first-round table, disposition, replies and separately authorized execution", () => {
+  const body = triage();
+  const header = body.split("\n").find((line) => line.startsWith("| # |"));
+  expect(header).toBeDefined();
+  const columns = header!
+    .split("|")
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  expect(columns).toHaveLength(8);
+  for (const [index, concept] of [
+    /#/,
+    /位置.*来源/,
+    /触发.*频次.*依据/,
+    /实际最坏损失.*自愈/,
+    /根治.*归属/,
+    /成本.*副作用/,
+    /建议/,
+    /事实依据/,
+  ].entries()) {
+    expect(columns[index]).toMatch(concept);
+  }
+  expect(header).not.toMatch(/严重度|优先级|标签/);
+  const suggestions = playbookSection("四关判断").match(/^[-] \*\*[^*]+\*\*/gm);
+  expect(suggestions?.map((line) => line.replace(/^- \*\*|\*\*$/g, ""))).toEqual([
+    "Must-Fix",
+    "Cheap-Fix",
+    "Doc-Only",
+    "Won't-Fix",
+    "Invalid",
+  ]);
+  const first = playbookSection("第一轮输出与回复");
+  containsConcepts(first, [
+    /逐项编号/,
+    /不转述外部严重度.*渲染措辞.*不继承外部优先级/,
+    /五类建议之外.*事实不足.*待核实.*缺口/,
+    /两类修复.*不修.*最坏损失.*闭环.*转移.*副作用/,
+    /Won't-Fix.*Invalid.*同轮.*可直接发布/,
+    /频次升高.*兜底失效.*硬损失.*承诺变化.*重议/,
+    /第一轮只读.*不写代码.*不外发.*全部为 Cheap-Fix.*暂停.*裁决/,
+  ]);
+  for (const category of ["Won't-Fix", "Doc-Only", "Invalid"]) {
+    const template = first.split("\n").find((line) => line.startsWith(`- **${category}**`));
+    expect(template, category).toBeDefined();
+    containsConcepts(template!, [
+      /感谢/,
+      /<[^>]*前提[^>]*>/,
+      /<[^>]*(?:事实|结果|保护|修复位置)[^>]*>/,
+      /若.*<[^>]*(?:条件|证据)[^>]*>/,
+      /重新|再评估/,
+    ]);
+  }
+  const second = playbookSection("第二轮执行");
+  containsConcepts(second, [
+    /只执行已裁决的修改项.*外发回复单独取得授权/,
+    /最多再核验一轮/,
+    /仅未决高风险.*独立盲审/,
+    /fork_turns="none"/,
+  ]);
+});
+
+test("T04 collection uses complete review pagination and the fixed remote target", () => {
+  const collection = playbookSection("采集与核验");
+  containsConcepts(collection, [
+    /固定仓.*PR.*目标分支.*远端 HEAD/,
+    /gh pr view/,
+    /gh api graphql/,
+    /reviews.*reviewThreads.*comments.*pageInfo.*hasNextPage.*endCursor.*after.*直到.*false/,
+    /未解决线程.*正文.*独立意见/,
+    /人工或自动来源/,
+    /合并重复项/,
+    /覆盖范围.*终止游标/,
+    /gh pr diff.*固定 HEAD.*冻结规格/,
+    /本地 HEAD 不同时以 PR HEAD 为准/,
+    /过时位置.*复查当前实现.*缺少规格仍可独立分诊/,
+    /采集不全.*缺页.*覆盖范围.*事实不足.*待核实/,
+    /缺证不能判 Invalid.*不能宣称采集完整/,
+  ]);
+});
+
+test("T06 triage preserves functional and release thread responsibilities", () => {
+  const body = triage();
+  const second = body.split("## 第二轮")[1]!;
+  containsConcepts(second, [
+    /确需改实现.*功能线程.*forge ledger resume/,
+    /按原风险深度.*独立评审与验证.*新远端 HEAD/,
+    /未经核实.*不计为通过/,
+    /forge ledger pr-sync.*ship.*重新 handoff.*见证/,
+    /OPEN 任务.*forge ledger decide.*Won't-Fix/,
+    /只有跳过项.*保持已有移交状态/,
+    /发布线程暂停受影响批次.*交回功能线程/,
+    /移交后.*实现问题或 HEAD 漂移/,
+    /确认发送后才将回复贴回 PR/,
+  ]);
+});

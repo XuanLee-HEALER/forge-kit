@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -15,7 +16,8 @@ import {
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { runInstanceStage } from "../../src/verify/execution/instance-stage-runner";
-import { sandbox, type Sandbox } from "../helpers/sandbox";
+import { assertInstalledTriage, playbookPath } from "../helpers/pr-triage-installation";
+import { bootstrap, kit, sandbox, type Sandbox } from "../helpers/sandbox";
 
 let s: Sandbox;
 beforeEach(() => {
@@ -334,3 +336,42 @@ for (const error of ["yaml", "reference", "permissions"]) {
     s.ok([s.forge, "doctor", s.work, "--json"]);
   }, 60_000);
 }
+
+test("T09/T10 fresh pr-triage installation, repeat sync and resource drift recovery", () => {
+  s.fresh();
+  const sync = [bootstrap, "sync", s.work];
+  const doctor = [bootstrap, "doctor", s.work, "--json"];
+  const initial = assertInstalledTriage(s, kit, bootstrap);
+  s.ok(sync);
+  expect(assertInstalledTriage(s, kit, bootstrap)).toEqual(initial);
+  s.ok(sync);
+  expect(assertInstalledTriage(s, kit, bootstrap)).toEqual(initial);
+
+  const edited = "Locally edited triage guidance.\n";
+  s.privateFile(playbookPath, edited);
+  const drift = s.run(doctor);
+  expect(drift.code).not.toBe(0);
+  expect(JSON.parse(drift.out)).toMatchObject({
+    ok: false,
+    issues: expect.arrayContaining([
+      expect.objectContaining({
+        level: "error",
+        check: "projection",
+        message: expect.stringContaining(playbookPath),
+      }),
+    ]),
+  });
+  expect(drift.out).toMatch(/move the edited file aside.*forge sync/i);
+  const conflict = s.run(sync);
+  expect(conflict.code).not.toBe(0);
+  expect(conflict.out + conflict.err).toContain("Ownership conflict");
+  expect(conflict.out + conflict.err).toContain(playbookPath);
+  expect(s.read(playbookPath)).toBe(edited);
+  expect(JSON.parse(s.read(".workbench/kit-lock.json")).managed_files).toEqual(initial);
+
+  const backup = join(s.work, ".workbench/edited-triage-playbook.md");
+  renameSync(join(s.work, playbookPath), backup);
+  s.ok(sync);
+  expect(readFileSync(backup, "utf8")).toBe(edited);
+  expect(assertInstalledTriage(s, kit, bootstrap)).toEqual(initial);
+}, 60_000);
