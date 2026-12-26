@@ -163,7 +163,10 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
     if (!reference || !waiverReferenceValid([reference], binding, result, event.seq, meta)) return false;
     const targeted = state.targeted.get(key);
     return (
-      !!targeted?.passed && (!("failure_fingerprint" in reference) || targeted.seq === result.targeted_seq)
+      !!targeted?.passed &&
+      (result.targeted_seq === undefined
+        ? !("failure_fingerprint" in reference)
+        : targeted.seq === result.targeted_seq)
     );
   };
   if (state.waivedStages && (selection || !hasVerificationSelection(meta))) {

@@ -76,7 +76,8 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
         results[index]?.stage === stage &&
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
-        !hasWaiverWitness(results[index]),
+        !hasWaiverWitness(results[index]) &&
+        !hasFailureWitness(results[index]),
     )
   );
 }
@@ -150,6 +151,12 @@ function hasWaiverWitness(result: VerificationStageResult) {
   return ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(result, key));
 }
 
+function hasFailureWitness(result: VerificationStageResult) {
+  return ["output_boundary", "failure_fingerprint", "failure_parser_input_over_limit"].some((key) =>
+    Object.hasOwn(result, key),
+  );
+}
+
 /** Parse ordered dependency-blocked entries; omitted metadata is the historical empty list. */
 export function recordedBlockedStages(
   meta: FullVerificationMeta,
@@ -199,6 +206,7 @@ export function verificationStageResults(
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
       (result.termination !== undefined && typeof result.termination !== "string") ||
+      (result.exit_code === 0 && normalTermination(result) && hasFailureWitness(result)) ||
       (hasWaiverWitness(result) &&
         (result.exit_code === 0 ||
           !normalTermination(result) ||
