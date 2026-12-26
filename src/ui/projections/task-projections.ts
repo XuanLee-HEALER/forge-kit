@@ -26,6 +26,7 @@ import { redactClosedTask } from "./archive-redaction";
 import { type Attention, attentionRows } from "./task-attention";
 import { childCounts, taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
+import { projectPhase } from "../../ledger/phase/phase-projection";
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
@@ -322,10 +323,12 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
     gates.readiness?.attachments.flatMap(({ result }) => result.evidence_advancements ?? []),
     "close",
   );
+  const phase = projectPhase(ledger, taskId);
   return redactClosedTask(
     ledger.workbenchRoot,
     {
       task: taskFields(row),
+      ...(phase && { phase }),
       ...taskFamily(ledger, row),
       ...gates,
       ...(evidence_advancements.length && { evidence_advancements }),
@@ -380,8 +383,10 @@ export function task(ledger: ReadLedger, taskId: string) {
         event.freeze_seq === freeze_seq,
     ),
   }));
+  const phase = projectPhase(ledger, taskId);
   return {
     task: taskFields(row),
+    ...(phase && { phase }),
     ...taskFamily(ledger, row),
     task_repos,
     evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history?.overall),

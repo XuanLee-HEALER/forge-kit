@@ -15,6 +15,7 @@ import { childSummaries } from "../../ledger/absorb/children";
 import { evidenceSource, type TaskRecord } from "../../ledger/types";
 import type { absorb } from "../../ledger/absorb/absorb";
 import { specStatus } from "./command-context";
+import { projectPhase } from "../../ledger/phase/phase-projection";
 
 /** Report exactly the accepted scope. The parent can still have unrelated readiness gaps. */
 export function printAbsorption(receipt: ReturnType<typeof absorb>) {
@@ -48,6 +49,12 @@ function printArchiveResult(result: unknown) {
 /** Include only direct children, including closed children awaiting a decision. */
 function related(ledger: Ledger, task: TaskRecord) {
   return { ...task, children: childSummaries(ledger, task.task_id) };
+}
+
+/** Attach phase data only to explicitly enabled tasks in status queries. */
+function statusTask(ledger: Ledger, task: TaskRecord) {
+  const phase = projectPhase(ledger, task.task_id);
+  return { ...related(ledger, task), ...(phase && { phase }) };
 }
 
 /** Keep closed but unresolved children visible alongside active work. */
@@ -91,8 +98,10 @@ export const queryCommands = {
         task.status === "CLOSED" && events.findLast((event) => event.event_type === "TASK_CLOSED");
       const baselineWaivers = closed && JSON.parse(closed.payload_json).baseline_waivers;
       const review_waivers = closed ? archivedReviewWaivers(events) : [];
+      const phase = projectPhase(ledger, task.task_id);
       const data = {
         task: related(ledger, task),
+        ...(phase && { phase }),
         spec: specStatus(ledger.getSpecState(values.task)),
         repos: ledger.getTaskRepos(values.task),
         blockers: ledger.getTaskBlockers(values.task),
@@ -108,6 +117,7 @@ export const queryCommands = {
       };
       if (summary) {
         printRelations(data.task);
+        if (phase) console.log("  Phase " + JSON.stringify(phase));
         for (const row of data.repos)
           console.log(`  ${row.repo}:${row.branch} @ ${row.head_sha ?? "unknown"}`);
         for (const waiver of review_waivers) console.log("  " + JSON.stringify(waiver));
@@ -118,14 +128,14 @@ export const queryCommands = {
       const owner = handedOffOwner(ledger, values.repo, values.branch);
       if (owner) tasks.push(owner);
       const exemption = ledger.findActiveExemption(values.repo, values.branch);
-      console.log(JSON.stringify({ tasks: tasks.map((t) => related(ledger, t)), exemption }, null, 2));
+      console.log(JSON.stringify({ tasks: tasks.map((t) => statusTask(ledger, t)), exemption }, null, 2));
     } else {
       const open = ledger.listOpenTasks();
       if (values.json) {
         console.log(
           JSON.stringify(
             open.map((t) => ({
-              ...related(ledger, t),
+              ...statusTask(ledger, t),
               repos: ledger.getTaskRepos(t.task_id),
               blockers: ledger.getTaskBlockers(t.task_id),
             })),
@@ -140,6 +150,8 @@ export const queryCommands = {
         for (const t of open) {
           const task = related(ledger, t);
           if (task.parent_task_id || task.children.length) printRelations(task);
+          const phase = projectPhase(ledger, t.task_id);
+          if (phase) console.log(`  ${t.task_id} · Phase ${JSON.stringify(phase)}`);
         }
       }
     }

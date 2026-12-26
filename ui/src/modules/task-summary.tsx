@@ -12,7 +12,7 @@ import {
   State,
   timestamp,
 } from "../components";
-import type { ChildTask, Evidence, TaskDetail } from "../contracts";
+import type { ChildTask, Evidence, PhaseProjection, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
 import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
 
@@ -90,6 +90,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
     return (
       <Section title="历史记录">
         <ClosureNote closure={closure} />
+        {detail.phase && <PhaseHistory phase={detail.phase} />}
         <div class="gate-extras">
           <details>
             <summary>评审记录</summary>
@@ -117,6 +118,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
   return (
     <Section title="门禁矩阵">
       {closure && <ClosureNote closure={closure} />}
+      {detail.phase && <PhaseHistory phase={detail.phase} />}
       <div class="gate-list">
         {detail.stages.map((stage) => {
           const kind = gateEvidence(stage.id);
@@ -210,6 +212,58 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
         <ApprovalHistory approvals={detail.approvals} />
       </div>
     </Section>
+  );
+}
+
+/** Render only the ledger's resolved phase history and checkpoint validity. */
+function PhaseHistory({ phase }: { phase: PhaseProjection }) {
+  return (
+    <details open class="gate-binding">
+      <summary>
+        Phase · 阶段 {phase.current.phase_id} · {phase.current.status}
+      </summary>
+      <ul class="plain-list">
+        {phase.history.map((record) => (
+          <li key={record.phase_id}>
+            <strong>
+              {record.phase_id} · {record.title}
+            </strong>{" "}
+            <code>{record.status}</code>
+            {record.scope && <p>{record.scope}</p>}
+            {record.exit_criteria.length > 0 && (
+              <ul>
+                {record.exit_criteria.map((criterion, index) => (
+                  <li key={index}>{criterion}</li>
+                ))}
+              </ul>
+            )}
+            {record.summary && <p>{record.summary}</p>}
+            {record.next && <p>{record.next}</p>}
+          </li>
+        ))}
+      </ul>
+      {phase.targets.map((target) => (
+        <div key={bindingKey(target.repo, target.branch)} class="gate-binding">
+          <BindingLine repo={target.repo} branch={target.branch} sha={target.effective_base_sha} />
+          <p>
+            有效评审起点 <code>{target.effective_base_sha}</code>
+          </p>
+          {target.chain.map((checkpoint) => (
+            <p key={checkpoint.seq}>
+              {checkpoint.phase_id} · <code>{checkpoint.checkpoint_sha}</code> ·{" "}
+              {checkpoint.valid ? "有效签收" : "签收已失效"} {checkpoint.reason}
+            </p>
+          ))}
+        </div>
+      ))}
+      {phase.pivots.map((pivot) => (
+        <p key={pivot.seq}>
+          {pivot.from_phase_id} → {pivot.to_phase_id} · {pivot.reason} · 作废决策{" "}
+          {pivot.superseded_decision_seqs.length}
+          {pivot.invalidate_checkpoints && " · 作废签收链"}
+        </p>
+      ))}
+    </details>
   );
 }
 
