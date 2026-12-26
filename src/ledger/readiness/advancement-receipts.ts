@@ -8,6 +8,7 @@ import { verificationSelection } from "../../verification-runtime/execution/veri
 import {
   completedVerificationStages,
   currentVerificationMeta,
+  fullVerificationStatus,
   hasVerificationSelection,
   verificationReceiptStages,
   type FullVerificationMeta,
@@ -15,6 +16,12 @@ import {
 import { manualEvidenceStatus, requiredEvidenceStatus } from "./readiness-evidence";
 import type { Context } from "./readiness-context";
 import { evidenceSource, EXECUTABLE_EVIDENCE, type EventRecord } from "../base/types";
+import {
+  listWaivers,
+  targetedTestReceipt,
+  waivedStageTargetedReceipt,
+  waiverReferenceValid,
+} from "../review-facts/baseline-waivers-read";
 import type { AdvancePolicy } from "../advancement-facts/projection";
 
 type ReceiptPayload = {
@@ -62,7 +69,7 @@ export type ReceiptRuleContext = Pick<
   Context,
   "instance" | "verification" | "floors" | "params" | "requiredKinds"
 > & {
-  ledger: Pick<Context["ledger"], "workbenchRoot">;
+  ledger: Pick<Context["ledger"], "workbenchRoot" | "db">;
   specState: Pick<
     Context["specState"],
     "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq" | "review_floor_seq"
@@ -203,7 +210,7 @@ export function receiptRules(
     if (
       meta.failed_phase ||
       executedStages?.length !== verification.stages.length ||
-      !completedVerificationStages(meta.stages, verification.stages) ||
+      !completedVerificationStages(meta.stages, verification.stages, meta) ||
       (meta.stages as Record<string, unknown>[]).some((stage) =>
         ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(stage, key)),
       )
@@ -220,7 +227,65 @@ export function receiptRules(
 
   /** Exact failures take precedence even if their metadata bars carrying a positive receipt. */
   function isFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string) {
-    if (event.seq < evidenceFloor(kind) || payload.status !== "fail") return false;
+    if (event.seq < evidenceFloor(kind)) return false;
+    if (kind === "verify" && payload.status === "pass") {
+      const meta = definition(event, payload, kind)?.meta;
+      const environment = meta?.environment;
+      if (
+        !meta ||
+        !instance ||
+        !verification ||
+        !event.sha ||
+        !event.branch ||
+        (environment !== "isolated" && environment !== verification.environment)
+      )
+        return false;
+      let policy: string;
+      try {
+        policy = policyAt(event.sha, environment);
+      } catch {
+        return false;
+      }
+      const binding = {
+        task_id: params.task_id,
+        repo: params.repo,
+        head: event.sha,
+        branch: event.branch,
+        freeze_seq: freeze,
+      };
+      let waivers: ReturnType<typeof listWaivers> | undefined;
+      return (
+        fullVerificationStatus(
+          "pass",
+          meta,
+          verification.stages,
+          policy,
+          (result) => {
+            const waiver = waiverReferenceValid(
+              (waivers ??= listWaivers(ledger, { task: params.task_id })),
+              binding,
+              result,
+              event.seq,
+              meta,
+            );
+            return (
+              !!waiver &&
+              waivedStageTargetedReceipt(
+                ledger,
+                waiver,
+                binding,
+                result,
+                event.seq,
+                floors.test,
+                targetedTestReceipt(ledger, binding, floors.test),
+              ) !== undefined
+            );
+          },
+          { conditional, selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined },
+        ) === "fail"
+      );
+    }
+    if (payload.status !== "fail") return false;
     return (
       manualEvidenceStatus(specState.freeze_seq, event, payload) === "fail" ||
       requiredEvidenceStatus(ctx, event, payload) === "fail" ||
