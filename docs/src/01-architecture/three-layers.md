@@ -120,9 +120,10 @@ forge add-repo ./service
 
 L1 在 `.workbench/workbench.yaml` 的 `extensions.verification` 下给出默认值。
 L2 按 repo 从 `repos.<repo>` 逐字段解析 `environment`（环境）、`prepare`（准备动作）、
-`stages`（验证阶段）和 `required_evidence`（额外验收项）。省略的字段继承全局值，显式列表整组替换。
+`stages`（验证阶段）、`required_evidence`（额外验收项）和 `fail_fast`（遇到未豁免失败时早停）。省略的字段继承全局值，显式列表整组替换。
 例如 `prepare: []` 清空共享准备步骤，保留共享阶段。`required_evidence` 也可清空，repo 级 `stages` 一旦指定就须非空。
 
+- 默认 `fail_fast: false` 继续独立阶段，`true` 在首次未豁免失败停止；仓级显式 `false` 可覆盖全局 `true`。
 - 默认 `worktree` 在干净的任务工作树原地执行，复用本地依赖并跳过 `prepare`。
 - `isolated` 用固定 SHA 重建临时干净 checkout，隔离 `HOME`，依次执行 L1 声明的 `prepare`，再运行 `stages`。
 

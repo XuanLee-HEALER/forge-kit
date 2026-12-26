@@ -13,7 +13,15 @@ import {
   failureParserScript,
 } from "../command-analysis/failure-parser-command";
 import { localPath, relativePath } from "../shared/local-files";
-import { known, readInstanceConfig, record, str, strings, type Effective } from "./instance-config";
+import {
+  instanceId,
+  known,
+  readInstanceConfig,
+  record,
+  str,
+  strings,
+  type Effective,
+} from "./instance-config";
 import { isProjectVerification, projectDirectory, repositoryGlob } from "./instance-verification";
 import { isPathWithin } from "../shared/fs-safe";
 
@@ -29,6 +37,7 @@ export interface Stage {
   observe?: string;
   failure_parser?: string;
   when_globs?: string[];
+  depends_on?: string[];
 }
 export const deliveryPurposes = new Set([
   "deliver",
@@ -240,7 +249,7 @@ export function resolveRuntimeInstance(root: string, diagnose = false) {
 /** Link a stage to admitted actions and validate parser and observer purposes in field order. */
 export function decodeStage(v: unknown, path: string, actions: Map<string, Effective<Action>>): Stage {
   const s = record(v, path);
-  known(s, ["action", "options", "observe", "failure_parser", "when_globs"], path);
+  known(s, ["action", "options", "observe", "failure_parser", "when_globs", "depends_on"], path);
   const action = str(s.action, path + ".action");
   const write = actions.get(action)?.value;
   if (!write) throw new Error(`${path}.action references unknown action ${action}; define it under actions`);
@@ -275,6 +284,21 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
       throw new Error(conditionField + " must be a nonempty array of repository-relative globs");
     stage.when_globs = s.when_globs.map((glob, index) => repositoryGlob(glob, `${conditionField}[${index}]`));
   }
+  if (Object.hasOwn(s, "depends_on")) {
+    const field = path + ".depends_on";
+    if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
+    if (!Array.isArray(s.depends_on)) throw new Error(field + " must be an array of stage IDs");
+    const seen = new Set<string>();
+    const dependencies = s.depends_on.map((dependency: unknown, index) => {
+      const entry = `${field}[${index}]`;
+      if (typeof dependency !== "string" || !instanceId.test(dependency))
+        throw new Error(entry + " must be a valid stage ID");
+      if (seen.has(dependency)) throw new Error(`${entry}: duplicate stage ID ${dependency}`);
+      seen.add(dependency);
+      return dependency;
+    });
+    if (dependencies.length) stage.depends_on = dependencies;
+  }
   if (s.observe === undefined) return stage;
   const observe = str(s.observe, path + ".observe");
   const observer = actions.get(observe)?.value;
@@ -304,6 +328,67 @@ export function validateStageRefs(
     const purpose = stage.source === "core" ? id : actions.get(stage.value.action)!.value.purpose;
     const compatible = name === "verification" ? purpose === "verify" : deliveryPurposes.has(purpose);
     if (!compatible) throw new Error(`${path}: stage ${id} has purpose ${purpose}; select a ${name} stage`);
+  }
+  return refs;
+}
+
+/** Reject invalid references and cycles throughout the declared stage graph, before validating selections. */
+export function validateStageDependencies(
+  stages: Map<string, Effective<Stage>>,
+  actions: Map<string, Effective<Action>>,
+  path: string,
+) {
+  for (const { id, value } of stages.values()) {
+    for (const [index, dependency] of (value.depends_on ?? []).entries()) {
+      const field = `${path}.${id}.depends_on[${index}]`;
+      const target = stages.get(dependency);
+      if (!target) throw new Error(`${field} references unknown stage ${dependency}; define it under stages`);
+      const purpose = target.source === "core" ? dependency : actions.get(target.value.action)!.value.purpose;
+      if (purpose !== "verify")
+        throw new Error(
+          `${field}: stage ${dependency} has purpose ${purpose}; expected a verification stage`,
+        );
+      if (id === dependency)
+        throw new Error(`${field}: stage ${id} cannot depend on itself (self-dependency)`);
+    }
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(id: string) {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) {
+      const active = [...visiting];
+      const cycle = active.slice(active.indexOf(id)).concat(id);
+      throw new Error(`${path}.${id}.depends_on contains a dependency cycle: ${cycle.join(" -> ")}`);
+    }
+    visiting.add(id);
+    for (const dependency of stages.get(id)!.value.depends_on ?? []) visit(dependency);
+    visiting.delete(id);
+    visited.add(id);
+  }
+  for (const id of stages.keys()) visit(id);
+}
+
+/** Require directly referenced dependencies to be present earlier in the configured verification list. */
+export function validateVerificationStageOrder(
+  stages: Map<string, Effective<Stage>>,
+  refs: string[],
+  path: string,
+) {
+  const positions = new Map<string, number>();
+  for (const [index, id] of refs.entries()) if (!positions.has(id)) positions.set(id, index);
+  for (const [id, index] of positions) {
+    for (const dependency of stages.get(id)!.value.depends_on ?? []) {
+      const position = positions.get(dependency);
+      if (position === undefined)
+        throw new Error(
+          `${path}: stage ${id} depends_on ${dependency}, which is missing from the verification list`,
+        );
+      if (position >= index)
+        throw new Error(
+          `${path}: stage ${id} depends_on ${dependency}, which must appear earlier in verification stage order`,
+        );
+    }
   }
   return refs;
 }

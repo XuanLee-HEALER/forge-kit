@@ -80,16 +80,28 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.13", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  for (const item of ["v0.13.14", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
-  expect(installation).toContain("--version v0.13.13");
-  expect(installation).toContain("forge-kit-v0.13.13-darwin.tar.gz");
+  expect(installation).toContain("--version v0.13.14");
+  expect(installation).toContain("forge-kit-v0.13.14-darwin.tar.gz");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
   expect(installation).toContain('"$workspace/.workbench/bin/forge" --version');
   expect(installation).toContain('installed_forge="$HOME/.local/bin/forge"');
   for (const item of ["FORGE_BIN_DIR", "FORGE_KIT_ROOT", "kit_version", "kit_root"])
     expect(installation).toContain(item);
+  const verifyGuide = read("docs/src/02-engine/verify-and-fixtures.md");
+  expect(verifyGuide).toContain("extensions.stages.<id>.depends_on");
+  expect(verifyGuide).toMatch(/默认继续串行执行.*未豁免失败.*整轮失败/);
+  expect(verifyGuide).toMatch(/显式 `false` 可覆盖全局 `true`/);
+  expect(verifyGuide).toContain("meta.blocked_stages");
+  const instanceGuide = read("docs/src/03-workbench/instance-and-sync.md");
+  expect(instanceGuide).toContain("depends_on: [staticCheck]");
+  expect(instanceGuide).toContain("fail_fast: false");
+  const childGuide = read("docs/src/02-engine/parent-child-and-memory.md");
+  expect(childGuide).toMatch(/强制完整模式优先/);
+  expect(childGuide).toMatch(/超过 200 行手写生产代码.*即便不超过 5 个文件/);
+  expect(childGuide).toMatch(/三项同时满足.*scope.md.*正反验收/);
   const quickStart = read("docs/src/00-start/quick-start.md");
   for (const item of [
     'forge init "$workspace"',

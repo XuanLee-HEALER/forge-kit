@@ -226,7 +226,7 @@ export function waiverReferenceValid(
   );
 }
 
-/** Validate the retained targeted pass and reject any later failure. */
+/** Validate any recorded targeted witness at execution time and retain each waiver's current test rule. */
 export function waivedStageTargetedReceipt(
   ledger: Pick<LedgerReader, "db">,
   waiver: Waiver,
@@ -236,9 +236,16 @@ export function waivedStageTargetedReceipt(
   floor: number,
   currentTargeted: number | undefined,
 ) {
-  if (currentTargeted === undefined || !("failure_fingerprint" in waiver)) return currentTargeted;
-  if (result.targeted_seq === undefined) return;
-  const seq = priorTargetedTestReceipt(ledger, binding, receiptSeq, floor);
+  if (currentTargeted === undefined) return;
+  const fingerprint = "failure_fingerprint" in waiver;
+  if (result.targeted_seq === undefined) return fingerprint ? undefined : currentTargeted;
+  const seq = priorTargetedTestReceipt(
+    ledger,
+    binding,
+    receiptSeq,
+    floor,
+    fingerprint ? Infinity : receiptSeq,
+  );
   if (seq === result.targeted_seq) return seq;
 }
 

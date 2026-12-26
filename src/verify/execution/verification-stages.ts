@@ -12,7 +12,7 @@ import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { StageResult, VerificationRun } from "./verification-run";
 import { executableFor } from "./verification-runner";
 
-/** Execute the targeted command or configured stages in order, stopping after the first unwaived failure. */
+/** Execute the targeted command or configured stages in order, honoring dependencies and failure policy. */
 export function executeVerificationStages(
   run: VerificationRun,
   config: ReturnType<typeof resolveInstance> | undefined,
@@ -38,13 +38,22 @@ export function executeVerificationStages(
     return;
   }
   if (config) {
-    const maxInputBytes = parserInputBytes(resolveVerificationForRepo(config, snap.repo).max_parser_input_mb);
+    const settings = resolveVerificationForRepo(config, snap.repo);
+    const maxInputBytes = parserInputBytes(settings.max_parser_input_mb);
+    const unsatisfied = new Set<string>();
     for (const id of stages) {
       schedule?.checkpoint();
-      run.phase = "stage " + id;
       const stage = config.stages.get(id)!;
+      const blockedBy = (stage.value.depends_on ?? []).filter((dependency) => unsatisfied.has(dependency));
+      if (blockedBy.length) {
+        run.blockedStages.push({ id, reason: "dependency_failed", blocked_by: blockedBy });
+        unsatisfied.add(id);
+        continue;
+      }
+      run.phase = "stage " + id;
       const action = config.actions.get(stage.value.action)!;
       let termination: string | undefined;
+      let started = false;
       const code = runInstanceStage(root, id, {
         checkout: dir,
         head: snap.head,
@@ -58,9 +67,11 @@ export function executeVerificationStages(
         launch: execution!.stages.get(id)!.launch,
         onResult: (result) => {
           termination = result.termination;
+          started = result.started;
         },
       });
       schedule?.checkpoint();
+      if (!started) throw new Error(termination || "Verification command did not start");
       const result: StageResult = {
         kind: "verify",
         stage: id,
@@ -69,12 +80,14 @@ export function executeVerificationStages(
         options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
         exit_code: code,
         termination,
-        ...run.finishLog(run.phase, code !== 0, false, {
+        ...run.finishLog(run.phase, code !== 0 || !!termination, false, {
           checkout: dir,
           maxInputBytes,
           bindParser: () => execution!.parser(id),
         }),
       };
+      const targeted =
+        code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =
         code !== 0 &&
         termination === "" &&
@@ -83,12 +96,19 @@ export function executeVerificationStages(
           snap,
           result,
           { policy_sha256: policyDigest, environment },
-          targetedTestReceipt(ledger, snap, snap.floors.test),
+          targeted,
         );
       if (waiver)
-        Object.assign(result, { waiver_id: waiver.waiver_id, waiver_approval_seq: waiver.approval_seq });
+        Object.assign(result, {
+          waiver_id: waiver.waiver_id,
+          waiver_approval_seq: waiver.approval_seq,
+          ...(targeted !== undefined && { targeted_seq: targeted }),
+        });
       results.push(result);
-      if (code !== 0 && !waiver) break;
+      if ((code !== 0 || termination) && !waiver) {
+        unsatisfied.add(id);
+        if (settings.fail_fast) break;
+      }
     }
   }
 }

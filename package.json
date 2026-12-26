@@ -1,6 +1,6 @@
 {
   "name": "forge-kit",
-  "version": "0.13.13",
+  "version": "0.13.14",
   "private": true,
   "type": "module",
   "description": "A macOS, Codex-first workbench for specification-driven development and verified delivery.",

@@ -258,6 +258,7 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
         prepare: [],
         prepare_timeout_ms: 300_000,
         max_parser_input_mb: 4,
+        fail_fast: false,
         required_evidence: [],
       });
     const root = f.open(".", "root");
@@ -593,7 +594,7 @@ test("T06 rejects retired commands and modes and retains failed stage order unti
     f.configure({
       actions: f.actions,
       stages: f.stages,
-      verification: { stages: ["first", "second", "third"] },
+      verification: { stages: ["first", "second", "third"], fail_fast: true },
     });
     for (const mode of ["static", "dynamic", "wrong"]) {
       failed(f.verify(task, "--mode", mode), /--mode all[\s\S]*--kind.*-- </);

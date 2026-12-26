@@ -256,12 +256,13 @@ test("C06 supplies actual read-only inputs and cleans up successful, failed and 
           stages: [
             { stage: "zAlways", exit_code: 0 },
             { stage: "middle", ...(behavior.exit && { exit_code: 23 }) },
+            { stage: "aAfter", exit_code: 0 },
           ],
         },
       });
       if (behavior.sleep) expect(JSON.stringify(receipt.meta.stages[1])).toMatch(/timeout|timed.out/i);
       const actual = f.events().slice(start);
-      expect(actual.map(({ id }) => id)).toEqual(["zAlways", "middle"]);
+      expect(actual.map(({ id }) => id)).toEqual(["zAlways", "middle", "aAfter"]);
       for (const row of actual) assertManifest(row, r, "src/one.ts\nsrc/two.ts\n");
       expect(f.evidence().filter(({ status }) => status === "pass")).toEqual(priorPasses);
     }

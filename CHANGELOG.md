@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.13.14 — 2026-12-26
+
+- Continue independent verification stages after a failure by default, with explicit dependencies and per-repository fail-fast overrides.
+- Record actual stage results, dependency blocks and independent stage waivers in one verification receipt, and keep evidence consumers and Observatory aligned.
+- Define lightweight and full subtask criteria, and explain how to split checkout creation from merge or pull commands when Guard cannot determine the target.
+
 ## v0.13.13 — 2026-12-26
 
 - Put five decision rules up front in the independent external PR triage skill, with a dedicated playbook for complete comment collection, decisions and replies.

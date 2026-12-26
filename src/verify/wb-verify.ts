@@ -162,7 +162,13 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     executeVerificationStages(run, config, selectedStages, checkout, actualEnvironment, timeoutMs);
     checkVerificationCheckout(run, checkout, checkoutGitlinks, actualEnvironment);
     const ok = run.publish(stages);
-    return { ok, task_id: snap.task_id, head: snap.head, results: run.results };
+    return {
+      ok,
+      task_id: snap.task_id,
+      head: snap.head,
+      results: run.results,
+      ...(run.blockedStages.length && { blocked_stages: run.blockedStages }),
+    };
   } catch (error) {
     if (error instanceof VerificationSchedulingError) throw error;
     run?.schedule?.checkpoint();

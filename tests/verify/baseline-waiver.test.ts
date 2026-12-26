@@ -135,6 +135,7 @@ test(
   "V01 real process exit codes govern stages and pending waivers bind the failure",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const repo = f.initRepo("service");
       const sibling = f.initRepo("sibling");
       const t = f.open(repo, "exit-contract");
@@ -183,6 +184,7 @@ test(
   "V02 only an isolated main-session approval directive is accepted and revocation blocks closing",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "approve-contract");
       t.review();
       baseline(f, t);
@@ -206,6 +208,7 @@ test(
   "V03 approved baseline failure is re-executed, linked and archived with a current targeted receipt",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "waived-close");
       t.review();
       const original = baseline(f, t);
@@ -234,9 +237,10 @@ for (const variant of [
     "V04 current closure rejects " + variant,
     () =>
       withLifecycle(candidate, (f) => {
+        f.configure({ failFast: true });
         const repo = f.initRepo("service");
         const sibling = variant === "another repo" ? f.siblingClone(repo) : undefined;
-        if (sibling) f.configure({ siblingPasses: true });
+        if (sibling) f.configure({ siblingPasses: true, failFast: true });
         const t = f.open(repo, "binding-" + variant.replaceAll(" ", "-"), "local", sibling ? [sibling] : []);
         t.review();
         const original = baseline(f, t);
@@ -281,7 +285,7 @@ for (const variant of [
             baseline(f, t);
             break;
           case "policy drift":
-            f.configure({ policyChange: true });
+            f.configure({ policyChange: true, failFast: true });
             targeted(t);
             baseline(f, t);
             expect(aggregate(t).at(-1)!.receipt.meta.policy_sha256).not.toBe(
@@ -306,6 +310,7 @@ for (const condition of ["integration", "review", "blocker", "production receipt
     "V05 waiver preserves the independent requirement for " + condition,
     () =>
       withLifecycle(candidate, (f) => {
+        f.configure({ failFast: true });
         const endpoint = condition === "production receipt" ? "prod" : "local";
         const repo = f.initRepo("service");
         const t = f.open(repo, "independent-condition", endpoint);
@@ -380,6 +385,7 @@ test(
   "V06 approval alone permits later stages to execute while readiness still requires targeted verification",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "approved-without-targeted");
       t.review();
       const fail = baseline(f, t);
@@ -398,6 +404,7 @@ test(
   "V07 successful targeted verification cannot cover the required stage that has not yet executed",
   () =>
     withLifecycle(candidate, (f) => {
+      f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "targeted-without-later-stage");
       t.review();
       const fail = baseline(f, t);

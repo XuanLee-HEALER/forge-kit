@@ -216,6 +216,9 @@ export interface TaskDetail {
 export interface Evidence extends Binding {
   stage: string;
   status: string;
+  blocked_by?: string[];
+  waiver_id?: string;
+  exit_code?: number | null;
   seq: number;
   ts: string;
   summary: string | null;

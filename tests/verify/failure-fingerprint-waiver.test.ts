@@ -978,6 +978,10 @@ test(
       const fallback = f.s.env.PATH;
       const pathFor = (file: string) => [join(file, ".."), fallback].join(":");
       control.configure({ serviceOnly: true, parser: { argv: [program], cwd: repo.name } });
+      const path = ".workbench/workbench.yaml";
+      const config = parse(f.s.read(path));
+      config.extensions.verification.fail_fast = true;
+      f.s.privateFile(path, stringify(config));
       control.output("diagnostic\n");
 
       f.s.env.PATH = pathFor(trusted);
@@ -1091,6 +1095,10 @@ test(
         ],
         parser: { argv: [parser] },
       });
+      const path = ".workbench/workbench.yaml";
+      const config = parse(f.s.read(path));
+      config.extensions.verification.fail_fast = true;
+      f.s.privateFile(path, stringify(config));
       const task = f.open(f.initRepo("service"), "stage-parser-drift", "push");
       const valid = full(task);
       expect(valid.failure_fingerprint).toEqual(expectedFingerprint("bound parser"));

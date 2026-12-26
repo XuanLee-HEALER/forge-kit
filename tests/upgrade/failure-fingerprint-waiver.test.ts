@@ -44,11 +44,25 @@ for (const mode of ["pass", "launch", "signal"] as const) {
           targeted(task);
           control.output(mode === "signal" ? protocol(["alpha"]) : "fixture passed\n", 0, mode === "signal");
           const result = task.verify();
-          const summary = JSON.parse(result.out);
           const recorded = task.evidence().at(-1)!.receipt;
           const failure = recorded.meta.stages.find((stage: { stage: string }) => stage.stage === "baseline");
           expect(recorded.status).toBe(mode === "pass" ? "pass" : "fail");
-          if (mode === "launch") expect(failure.output_excerpt).toMatch(/ENOENT|spawn|启动/i);
+          const startupFailure = mode === "launch" && cli === candidate;
+          if (startupFailure) {
+            expect(result.code).toBe(1);
+            expect(result.out).toBe("");
+            expect(result.err).toMatch(/stage baseline.*exit 1/s);
+            expect(result.err).toMatch(/ENOENT|spawn|启动/i);
+            expect(recorded.meta).toMatchObject({
+              mode: "all",
+              startup_failure: true,
+              failed_phase: "stage baseline",
+              selected_stages: ["compile", "baseline", "integration"],
+            });
+            expect(recorded.meta.output_excerpt).toMatch(/ENOENT|spawn|启动/i);
+            expect(typeof recorded.meta.log_path).toBe("string");
+            expect(recorded.meta.blocked_stages ?? []).toEqual([]);
+          } else if (mode === "launch") expect(failure.output_excerpt).toMatch(/ENOENT|spawn|启动/i);
           if (mode === "signal") expect(failure.output_excerpt).toMatch(/SIGTERM/);
           const creation = create(f, task);
           expect(creation.code).toBe(1);
@@ -62,7 +76,7 @@ for (const mode of ["pass", "launch", "signal"] as const) {
             verifyExit: result.code,
             retryExit: retried.code,
             creationExit: creation.code,
-            results: summary.results.map(
+            results: (startupFailure ? recorded.meta.stages : JSON.parse(result.out).results).map(
               ({
                 stage,
                 exit_code,
@@ -73,14 +87,46 @@ for (const mode of ["pass", "launch", "signal"] as const) {
                 waiver_id?: string;
               }) => ({ stage, exit_code, waiver_id }),
             ),
-            excerpt: normalize(failure.output_excerpt ?? ""),
+            excerpt: normalize(
+              (startupFailure ? recorded.meta.output_excerpt : failure.output_excerpt) ?? "",
+            ),
             status: recorded.status,
             ready: readinessResult.ready,
           };
         });
         return outcome;
       }
-      expect(observe(candidate)).toEqual(observe(v073));
+      const historical = observe(v073);
+      const current = observe(candidate);
+      const compile = { stage: "compile", exit_code: 0, waiver_id: undefined };
+      const baseline = { stage: "baseline", exit_code: 1, waiver_id: undefined };
+      if (mode === "launch") {
+        const failed = {
+          verifyExit: 1,
+          retryExit: 1,
+          creationExit: 1,
+          status: "fail",
+          ready: false,
+          excerpt: expect.stringMatching(/ENOENT|spawn|启动/i),
+        };
+        expect(historical).toEqual({ ...failed, results: [compile, baseline] });
+        expect(current).toEqual({ ...failed, results: [compile] });
+      } else if (mode === "signal") {
+        expect(historical).toEqual({
+          verifyExit: 1,
+          retryExit: 1,
+          creationExit: 1,
+          status: "fail",
+          ready: false,
+          excerpt: expect.stringMatching(/SIGTERM/),
+          results: [compile, baseline],
+        });
+        // Default verification now continues to independent stages after a recorded signal failure.
+        expect(current).toEqual({
+          ...(historical as object),
+          results: [compile, baseline, { stage: "integration", exit_code: 0, waiver_id: undefined }],
+        });
+      } else expect(current).toEqual(historical);
     },
     timeout,
   );

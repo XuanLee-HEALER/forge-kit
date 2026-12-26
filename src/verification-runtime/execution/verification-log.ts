@@ -124,10 +124,13 @@ export class VerificationLog {
                   : ""),
           );
     if (termination) this.note(termination);
-    const output = /^forge-verification-output-v1 (\d+) ([01])\n$/.exec(proc.stdout ?? "");
+    const started = (proc.stdout ?? "").startsWith("forge-verification-started-v1\n");
+    const output = /^(?:forge-verification-started-v1\n)?forge-verification-output-v1 (\d+) ([01])\n$/.exec(
+      proc.stdout ?? "",
+    );
     if (output) this.inputBytes += Number(output[1]);
     this.witnessedFailure = !termination && proc.status !== 0 && output?.[2] === "1";
-    return { code: proc.status ?? 1, termination };
+    return { code: proc.status ?? 1, termination, started };
   }
 
   read(offset: number, consume: (chunk: Buffer) => void) {

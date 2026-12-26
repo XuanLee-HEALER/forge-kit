@@ -5,7 +5,11 @@ import {
   readEventPayload,
 } from "../../ledger/ui-queries/history";
 export { milestoneTypes } from "../../ledger/ui-queries/history";
-import { recordedVerificationSelection } from "../../verification-contracts/verification-receipt";
+import {
+  recordedBlockedStages,
+  recordedVerificationSelection,
+  verificationStageResults,
+} from "../../verification-contracts/verification-receipt";
 import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
@@ -166,7 +170,7 @@ function payload(raw: string): Record<string, unknown> {
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
-function evidenceHistory(ledger: ReadLedger, task: TaskRecord) {
+function evidenceHistory(ledger: ReadLedger, task: TaskRecord, waivedStages?: Map<number, Set<string>>) {
   const rows = readMilestones(ledger.db, task.task_id);
   const verification = [];
   const delivery = [];
@@ -210,12 +214,25 @@ function evidenceHistory(ledger: ReadLedger, task: TaskRecord) {
         for (const result of meta.stages) {
           if (typeof result?.stage !== "string") continue;
           const stageStatus = result.termination || result.exit_code !== 0 ? "fail" : "pass";
-          verification.push({ ...entry, stage: result.stage, status: stageStatus });
+          const waiverId = stageStatus === "fail" ? string(result.waiver_id) : null;
+          const waived = waiverId && waivedStages?.get(seq)?.has(result.stage);
+          verification.push({
+            ...entry,
+            stage: result.stage,
+            status: waived ? "waived" : stageStatus,
+            ...(waiverId && { waiver_id: waiverId, exit_code: number(result.exit_code) }),
+          });
         }
       } else verification.push(entry);
       if (kind === "verify") {
-        for (const { id, reason } of recordedVerificationSelection(meta)?.skipped_stages ?? [])
+        const selection = recordedVerificationSelection(meta);
+        for (const { id, reason } of selection?.skipped_stages ?? [])
           verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
+        if (selection && verificationStageResults(meta, selection.selected_stages)) {
+          for (const { id, reason, blocked_by } of recordedBlockedStages(meta, selection.selected_stages) ??
+            [])
+            verification.push({ ...entry, stage: id, status: "blocked", summary: reason, blocked_by });
+        }
       }
     }
     if (["pr", "fat", "prod", "push"].includes(kind) || kind === task.endpoint) {
@@ -295,7 +312,11 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
   const close = latestCloseEvents(ledger, taskId).get(taskId);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
   const { reviewBindings, ...gates } = closedTaskDetail(ledger, row, close, history);
-  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(
+    ledger,
+    row,
+    history?.waivedStages,
+  );
   const evidence_advancements = advancementHistory(
     advancementEvents(ledger, taskId),
     gates.readiness?.attachments.flatMap(({ result }) => result.evidence_advancements ?? []),
@@ -334,8 +355,12 @@ export function task(ledger: ReadLedger, taskId: string) {
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen = spec.freeze_seq === null ? null : readEventPayload(ledger.db, taskId, spec.freeze_seq);
   const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
-  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(
+    ledger,
+    row,
+    history?.waivedStages,
+  );
   const evidence_advancements = advancementHistory(
     advancementEvents(ledger, taskId),
     readiness.attachments.flatMap(({ result }) => result?.evidence_advancements ?? []),

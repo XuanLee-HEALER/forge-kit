@@ -66,9 +66,10 @@ extensions:
       inputs: ["package.json", "bun.lock", "scripts/test-affected.ts", "scripts/test-all.ts", "scripts/test-suite-plan.ts", "scripts/test-suite-scheduling.ts"]
   stages:
     staticCheck: {action: check}
-    affectedTests: {action: affectedTests}
+    affectedTests: {action: affectedTests, depends_on: [staticCheck]}
   verification:
     stages: [staticCheck, affectedTests]
+    fail_fast: false
     max_parser_input_mb: 8
     repos:
       ".":
@@ -79,13 +80,20 @@ extensions:
 
 `cwd: "."` 映射到目标 checkout 根，`inputs` 相对于动作目录。
 `extensions.verification.repos.<repo>.prepare` 省略时继承全局准备列表，显式列表整组替换，`[]` 清空。
-`environment`、`stages`、`required_evidence` 独立继承。默认 `worktree` 跳过准备，
+`environment`、`stages`、`required_evidence`、`fail_fast` 独立继承。默认 `worktree` 跳过准备，
 `isolated` 顺序运行准备动作后再执行阶段。多语言项目可按[地图草案](living-map.md)分别配置。
 
 如需按路径筛选阶段，在 `extensions.stages.<id>.when_globs` 声明非空字符串数组，例如
 `when_globs: ["services/**", "rules.json"]`。字段只允许用于绑定 `purpose: verify` 的阶段。
 规则与 `non_advanceable_globs` 的 repo 相对路径语法相同，支持 `*`、`**`、`?`，裸文件名匹配 repo 根。
 配置报错会指出该字段及不合法的数组项。省略时该阶段总会被选中，示例中的测试选择器因此也会收到可信空集。
+
+`depends_on` 是可选的验证阶段 ID 数组，默认无依赖，仅适用于 `purpose: verify` 阶段。
+元素不得重复，且须引用有效的其他验证阶段。每个有效列表中的直接依赖都必须已列入且位于依赖者之前。
+配置存在非法引用、环或顺序错误时，`forge doctor` 与 `forge verify` 均在执行前报错。
+验证阶段未被条件选中、成功或失败已有效豁免时，满足直接依赖；未豁免失败或依赖受阻则阻塞下游选中阶段。
+`fail_fast` 仅接受布尔值，默认 `false` 继续独立阶段；设为 `true` 在首次未豁免失败后立即停止。
+仓级 `fail_fast` 可显式设为 `false` 覆盖全局 `true`。
 
 完整验证比较当前挂载 repo 的基线与候选，并把只读变更清单交给选中的动作。
 变更输入、选择回执和有效跳过的判定见[阶段执行、回执与失效](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)。

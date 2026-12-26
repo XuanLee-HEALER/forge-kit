@@ -17,6 +17,7 @@ import {
   currentVerificationMeta,
   hasVerificationSelection,
   verificationReceiptStages,
+  verificationStageResults,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { lockedFailureParser, verificationPolicy } from "../../workflow/workflow-config";
@@ -114,6 +115,7 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       if (
         !meta ||
         meta.startup_failure ||
+        meta.failed_phase ||
         (environment !== "isolated" && environment !== selection.environment)
       )
         continue;
@@ -124,7 +126,9 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         );
       const policy = policies.get(environment)!;
       if (meta.policy_sha256 !== policy || !Array.isArray(meta.stages)) continue;
-      const executedStages = verificationReceiptStages(meta, selection.stages, {
+      const expectation = {
+        dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+        failFast: selection.fail_fast,
         conditional,
         selection: hasVerificationSelection(meta)
           ? (expectedSelection ??= verificationSelection(
@@ -135,16 +139,13 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
               selection.stages,
             ).receipt)
           : undefined,
-      });
-      if (!executedStages?.includes(stageId)) continue;
-      const stage = meta.stages.find((stage) => stage?.stage === stageId);
-      if (
-        payload.status !== "fail" ||
-        stage?.termination !== "" ||
-        !Number.isInteger(stage?.exit_code) ||
-        stage.exit_code === 0
-      )
-        continue;
+      };
+      const executedStages = verificationReceiptStages(meta, selection.stages, expectation);
+      if (!executedStages?.includes(stageId) || payload.status !== "fail") continue;
+      const stage = verificationStageResults(meta, executedStages, expectation)?.find(
+        (stage) => stage?.stage === stageId,
+      );
+      if (stage?.termination !== "" || !Number.isInteger(stage?.exit_code) || stage.exit_code === 0) break;
       const parserFailure =
         "Cannot reproduce the failure fingerprint for stage " +
         stageId +

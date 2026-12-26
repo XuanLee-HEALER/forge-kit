@@ -11,7 +11,7 @@ export const playbookPath = join(dirname(skillPath), playbookResource);
 /** Assert the actual projected bytes, their lock entries, discoverability and health through the CLI. */
 export function assertInstalledTriage(s: Sandbox, source: string, cli: string) {
   const lock = JSON.parse(s.read(".workbench/kit-lock.json"));
-  expect(lock.kit_version).toBe("0.13.13");
+  expect(lock.kit_version).toBe("0.13.14");
   for (const path of [skillPath, playbookPath]) {
     const released = join(source, "core", path);
     const installed = join(s.work, path);

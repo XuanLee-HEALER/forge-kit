@@ -15,7 +15,12 @@ import { appendEventInTx } from "../../src/ledger/transactions";
 import { Ledger } from "../../src/ledger/ledger";
 import { kit, sandbox } from "../helpers/sandbox";
 
-type Stage = { id: string; globs?: unknown; purpose?: "verify" | "delivery" | "observe" };
+type Stage = {
+  id: string;
+  globs?: unknown;
+  dependsOn?: unknown;
+  purpose?: "verify" | "delivery" | "observe";
+};
 type Binding = { name: string; dir: string; branch: string; base: string; head: string };
 type Probe = {
   id: string;
@@ -76,7 +81,8 @@ export function changeSelectionFixture(repos = ["app"]) {
       bytes: available ? readFileSync(manifest).toString("base64") : undefined
     }) + "\\n");
     const control = ${JSON.stringify(control)};
-    const behavior = existsSync(control) && JSON.parse(readFileSync(control, "utf8"));
+    const settings = existsSync(control) && JSON.parse(readFileSync(control, "utf8"));
+    const behavior = settings?.[id] ? { id, ...settings[id] } : settings;
     if (id === behavior?.id) {
       if (behavior.sleep) await Bun.sleep(10000);
       if (behavior.exit) process.exit(behavior.exit);
@@ -113,9 +119,13 @@ export function changeSelectionFixture(repos = ["app"]) {
             ...stages.map(({ id, purpose = "verify" }) => [id, { purpose, argv: ["bun", "-e", step, id] }]),
           ]),
           stages: Object.fromEntries(
-            stages.map(({ id, globs }) => [
+            stages.map(({ id, globs, dependsOn }) => [
               id,
-              { action: id, ...(globs !== undefined && { when_globs: globs }) },
+              {
+                action: id,
+                ...(globs !== undefined && { when_globs: globs }),
+                ...(dependsOn !== undefined && { depends_on: dependsOn }),
+              },
             ]),
           ),
           verification: { stages: stages.map(({ id }) => id), ...verification },

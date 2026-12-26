@@ -229,6 +229,9 @@ export function childTaskDenial(
       }
       if (git && ["merge", "pull"].includes(git.subcmd) && !git.subArgs.includes("-h")) {
         const unknown = "子任务无法确定 Git 合并的目标分支。";
+        const changedOrMissingTarget =
+          unknown +
+          "目标可能尚未创建或已被同一命令链前序操作改变。请先单独完成检出或 worktree 创建，再单独执行合并或拉取。";
         if (
           changedTarget ||
           !cwd ||
@@ -238,9 +241,9 @@ export function childTaskDenial(
             (word) => word.hasExpansion || /^(?:GIT_[A-Z0-9_]+|HOME|XDG_CONFIG_HOME)=/.test(word.value),
           )
         )
-          return unknown;
+          return changedTarget || !cwd ? changedOrMissingTarget : unknown;
         const current = runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], 1000);
-        if (current.code !== 1 && !current.stdout) return unknown;
+        if (current.code !== 1 && !current.stdout) return changedOrMissingTarget;
         const branch = current.stdout.replace(/\n$/, "");
         if (branch) {
           const protectedTarget = "子任务不能合并到主分支：" + displayBranch(branch);

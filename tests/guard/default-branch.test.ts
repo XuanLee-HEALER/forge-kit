@@ -438,3 +438,41 @@ test(
     }),
   50_000,
 );
+
+test(
+  "S02 child merge and pull diagnostics preserve checked-target and protected-branch decisions",
+  () =>
+    withParentFixture((f) => {
+      const app = prepareChild(f);
+      f.config.guard.protected_branches = ["release/locked"];
+      f.configure();
+      for (const branch of ["main", "release/locked"]) app.git("branch", branch, app.base);
+      const before = gitState(f, app);
+      const missing = app.dir + "/missing-checkout";
+      f.s.privateFile("uninitialized/fixture.txt", "No Git checkout here.\n");
+      const noHead = f.s.work + "/uninitialized";
+      for (const operation of ["merge trunk", "pull origin trunk"]) {
+        expect(guard(f, app, "git " + operation).decision).toBeUndefined();
+        for (const command of [
+          "git switch trunk && git " + operation,
+          "git -C '" + missing + "' " + operation,
+          "git -C '" + noHead + "' " + operation,
+          "git worktree add --detach '" + missing + "' HEAD && git -C '" + missing + "' " + operation,
+        ]) {
+          const reason = deny(guard(f, app, command), /目标.*尚未创建.*同一命令链.*前序.*改变/);
+          expect(reason).toMatch(/先单独.*检出.*worktree.*再单独.*合并.*拉取/);
+        }
+        const reason = deny(guard(f, app, "git " + operation, missing), /目标.*尚未创建/);
+        expect(reason).toMatch(/先单独.*检出.*worktree.*再单独.*合并.*拉取/);
+      }
+      expect(gitState(f, app)).toEqual(before);
+      for (const branch of ["main", "trunk", "release/locked"]) {
+        app.git("switch", branch);
+        for (const operation of ["merge fat", "pull origin fat"])
+          deny(guard(f, app, "git " + operation), protectedTarget(branch));
+      }
+      app.git("switch", "fat");
+      expect(gitState(f, app)).toEqual(before);
+    }),
+  30_000,
+);
