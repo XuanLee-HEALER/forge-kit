@@ -89,6 +89,8 @@ export function executeVerificationStages(
       const targeted =
         code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =
+        !run.phaseBinding &&
+        !run.fullScope &&
         code !== 0 &&
         termination === "" &&
         waiverForStage(

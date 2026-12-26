@@ -22,6 +22,8 @@ import {
 } from "../../verification-contracts/verification-receipt";
 import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
 
+import { bindPhaseVerification, type PhaseVerificationBinding } from "./verification-phase";
+import { resolveVerificationForRepo } from "../../workbench/instance";
 import type { verificationCommandPlan } from "./verification-command-plan";
 
 export type VerificationKind = "lint" | "test" | "build" | "hurl";
@@ -46,6 +48,8 @@ export class VerificationRun {
   policyDigest?: string;
   reuseKey?: string;
   selection?: VerificationSelection;
+  phaseBinding?: PhaseVerificationBinding;
+  fullScope?: { verification_scope: "full" };
   stageInputs?: VerificationStageInputs;
   execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
@@ -141,6 +145,8 @@ export class VerificationRun {
           ...(reuseKey && { reuse_key: reuseKey }),
           ...this.fixtureMetadata(),
           ...this.selection,
+          ...this.fullScope,
+          ...this.phaseBinding,
           ...(environment && { environment }),
           ...(policyDigest && { policy_sha256: policyDigest }),
           stages: results,
@@ -152,7 +158,7 @@ export class VerificationRun {
           ...(failure && { ...failure, startup_failure: true, failed_phase: phase }),
         },
       },
-      passed ? { kind: "verify", freezeSeq: snap.freeze_seq } : undefined,
+      passed && !this.phaseBinding ? { kind: "verify", freezeSeq: snap.freeze_seq } : undefined,
     );
   }
 
@@ -239,6 +245,18 @@ export class VerificationRun {
     this.saveReceipt(() => {
       recheckExecution(ledger, snap);
       this.recheckPolicy();
+      if (this.phaseBinding) {
+        const config = resolveInstance(this.root);
+        const binding = bindPhaseVerification(
+          ledger,
+          snap,
+          config,
+          resolveVerificationForRepo(config, snap.repo).stages,
+          this.phaseBinding.requested_stages,
+        );
+        if (JSON.stringify(binding) !== JSON.stringify(this.phaseBinding))
+          throw new Error("Active phase changed during verification");
+      }
       if (!kind) {
         const waivers = results.some((result) => result.waiver_id)
           ? listWaivers(ledger, { task: snap.task_id })
@@ -262,6 +280,8 @@ export class VerificationRun {
             "pass",
             {
               ...this.selection,
+              ...this.fullScope,
+              ...this.phaseBinding,
               stages: results,
               blocked_stages: this.blockedStages,
               policy_sha256: policyDigest,
@@ -269,7 +289,7 @@ export class VerificationRun {
             },
             stages,
             policyDigest,
-            (result) => result.targeted_seq !== undefined,
+            (result) => !this.phaseBinding && result.targeted_seq !== undefined,
             { conditional: true, selection: this.selection },
           ) === "pass";
         if (ok) this.execution?.recheck();

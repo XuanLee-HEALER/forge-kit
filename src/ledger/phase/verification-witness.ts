@@ -1,0 +1,236 @@
+import { join } from "node:path";
+import { readChangedCommitPaths } from "../../git/changed-paths";
+import { runGit } from "../../git/git";
+import { sha256Hex } from "../../shared/hash";
+import {
+  currentVerificationMeta,
+  fullVerificationStatus,
+  recordedVerificationSelection,
+  type FullVerificationMeta,
+} from "../../verification-contracts/verification-receipt";
+import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
+import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
+import { verificationPolicy } from "../../workflow/workflow-config";
+import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
+import { resolveTaskCheckout } from "../task-checkout/checkout";
+import type { CheckpointTarget, PhaseTarget } from "./phase-types";
+
+type WitnessPhase = { id: string; base: string; start: number };
+type Payload = { status: string; meta?: FullVerificationMeta };
+
+/** Read actual tool receipts for one immutable candidate, newest first. */
+function candidates(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  head: string,
+  floor: number,
+) {
+  return ledger.db
+    .query<{ seq: number; payload_json: string }, [string, string, string, string, number]>(
+      `SELECT seq,payload_json FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=? AND sha=?
+      AND seq>? AND event_type='EVIDENCE_CAPTURED' AND actor='tool'
+      AND json_extract(payload_json,'$.kind')='verify' AND json_extract(payload_json,'$.source')='tool' ORDER BY seq DESC`,
+    )
+    .all(task, attachment.repo, attachment.branch, head, floor);
+}
+
+function attachmentFloor(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  before = Number.MAX_SAFE_INTEGER,
+) {
+  return (
+    ledger.db
+      .query<{ seq: number }, [string, string, string, number]>(
+        `SELECT MAX(seq) AS seq FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?) AND branch=?
+     AND event_type IN ('REPO_ATTACHED','REPO_DETACHED') AND seq < ?`,
+      )
+      .get(task, attachment.repo, attachment.branch, before)?.seq ?? 0
+  );
+}
+
+function phaseBound(meta: FullVerificationMeta, phase: WitnessPhase, seq: number) {
+  return (
+    meta.phase_id === phase.id &&
+    meta.phase_start_seq === phase.start &&
+    meta.base_sha === phase.base &&
+    seq > phase.start &&
+    Array.isArray(meta.requested_stages) &&
+    meta.requested_stages.length > 0 &&
+    new Set(meta.requested_stages).size === meta.requested_stages.length &&
+    meta.requested_stages.every((id) => typeof id === "string" && !!id)
+  );
+}
+
+function fullBound(meta: FullVerificationMeta) {
+  return (
+    (meta.verification_scope === undefined || meta.verification_scope === "full") &&
+    !["phase_id", "phase_start_seq", "requested_stages"].some((key) => Object.hasOwn(meta, key))
+  );
+}
+
+/** Independently re-resolve policy and stage closure for the latest relevant execution. */
+function currentWitness(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  dir: string,
+  head: string,
+  freeze: number,
+  phase?: WitnessPhase,
+) {
+  const config = resolveInstance(ledger.workbenchRoot);
+  const settings = resolveVerificationForRepo(config, attachment.repo);
+  const branchHead = runGit(dir, ["rev-parse", "refs/heads/" + attachment.branch]);
+  if (branchHead.code || branchHead.stdout.trim() !== head) return;
+  for (const row of candidates(
+    ledger,
+    task,
+    attachment,
+    head,
+    Math.max(freeze, attachmentFloor(ledger, task, attachment)),
+  )) {
+    const payload = JSON.parse(row.payload_json) as Payload;
+    const directed = payload.meta?.verification_scope === "phase";
+    if (directed && (!phase || payload.meta?.phase_id !== phase.id || row.seq <= phase.start)) continue;
+    const meta = currentVerificationMeta(payload.meta, task, freeze, true);
+    if (!meta) return;
+    if (directed && !phaseBound(meta, phase!, row.seq)) return;
+    if (!directed && !fullBound(meta)) return;
+    if (meta.environment !== "isolated" && meta.environment !== settings.environment) return;
+    const policy = verificationPolicy(
+      ledger.workbenchRoot,
+      attachment.repo,
+      head,
+      config,
+      meta.environment,
+      dir,
+    );
+    const expected = verificationSelection(
+      dir,
+      directed ? phase!.base : attachment.base_sha,
+      head,
+      config,
+      settings.stages,
+      directed ? meta.requested_stages : undefined,
+    ).receipt;
+    if (
+      payload.status !== "pass" ||
+      fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
+        conditional: true,
+        selection: expected,
+        failFast: settings.fail_fast,
+        dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+      }) !== "pass"
+    )
+      return;
+    return row.seq;
+  }
+}
+
+/** Require current final full evidence. Any evidence or input error is non-passing. */
+export function finalVerificationWitness(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  dir: string,
+  head: string,
+  freezeSeq: number | null,
+): number | undefined {
+  if (freezeSeq === null) return;
+  try {
+    return currentWitness(ledger, task, attachment, dir, head, freezeSeq);
+  } catch {
+    return;
+  }
+}
+
+/** A checkpoint must reference the latest relevant passing tool receipt at live HEAD. */
+export function collectPhaseVerification(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  target: PhaseTarget,
+  phaseId: string,
+  head: string,
+  freezeSeq: number,
+  startSeq: number,
+): number {
+  const { dir } = resolveTaskCheckout(ledger.workbenchRoot, attachment);
+  const seq = currentWitness(ledger, task, attachment, dir, head, freezeSeq, {
+    id: phaseId,
+    base: target.base_sha,
+    start: startSeq,
+  });
+  if (seq === undefined)
+    throw new Error(
+      "Missing current passing phase or full verification for " + attachment.repo + ":" + attachment.branch,
+    );
+  return seq;
+}
+
+/** Recheck a historical witness against its recorded selection and immutable Git manifest. */
+export function validateHistoricalVerification(
+  ledger: TaskReadAccess,
+  task: string,
+  attachment: TaskRepoRecord,
+  target: CheckpointTarget,
+  phaseId: string,
+  freezeSeq: number,
+  checkpointSeq: number,
+  startSeq: number,
+): boolean {
+  try {
+    const row = candidates(
+      ledger,
+      task,
+      attachment,
+      target.checkpoint_sha,
+      Math.max(freezeSeq, attachmentFloor(ledger, task, attachment, checkpointSeq)),
+    ).find((entry) => {
+      if (entry.seq >= checkpointSeq) return false;
+      const { meta } = JSON.parse(entry.payload_json) as Payload;
+      return meta?.verification_scope !== "phase" || (meta.phase_id === phaseId && entry.seq > startSeq);
+    });
+    if (!row || row.seq !== target.verification_seq) return false;
+    const payload = JSON.parse(row.payload_json) as Payload;
+    const meta = currentVerificationMeta(payload.meta, task, freezeSeq, true);
+    if (
+      !meta ||
+      payload.status !== "pass" ||
+      !/^[a-f0-9]{64}$/.test(meta.policy_sha256 ?? "") ||
+      (meta.environment !== "isolated" && meta.environment !== "worktree")
+    )
+      return false;
+    const directed = meta.verification_scope === "phase";
+    if (directed && !phaseBound(meta, { id: phaseId, base: target.base_sha, start: startSeq }, row.seq))
+      return false;
+    if (!directed && !fullBound(meta)) return false;
+    const base = directed ? target.base_sha : attachment.base_sha;
+    const selection = recordedVerificationSelection(meta);
+    if (!selection || selection.base_sha !== base) return false;
+    const paths = readChangedCommitPaths(
+      join(ledger.workbenchRoot, attachment.repo),
+      base,
+      target.checkpoint_sha,
+    );
+    const digest = sha256Hex(Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8"));
+    if (digest !== selection.changed_files_sha256) return false;
+    if (
+      directed &&
+      (selection.skipped_stages.length ||
+        !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
+    )
+      return false;
+    return (
+      fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
+        conditional: true,
+        selection,
+      }) === "pass"
+    );
+  } catch {
+    return false;
+  }
+}
