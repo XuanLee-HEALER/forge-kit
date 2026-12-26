@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import bundledLua from "../../core/rex/forge_kit.lua" with { type: "text" };
 import { atomicWriteFile } from "../shared/fs-safe";
+import { sha256Hex } from "../shared/hash";
 import { runRex } from "./process";
 
 const owner = "-- forge-kit managed Rex integration";
@@ -22,14 +23,56 @@ const end = "-- END forge-kit managed Rex integration";
 const requireLine = 'pcall(require, "forge_kit")';
 const defaultLauncher = 'local forge = "forge"';
 
-/** Resolve only the launcher adjacent to an actual managed CLI bundle. */
-function managedLauncher(entry: string): string | undefined {
+/** Verify the portable installer's ownership record for the executable and its release manifest. */
+function portableLauncher(cli: string): string | undefined {
+  const root = dirname(dirname(cli));
+  const tag = basename(root);
+  if (!/^v\d+\.\d+\.\d+$/.test(tag) || basename(dirname(cli)) !== "dist") return;
+  const marker = join(root, ".forge-install.json");
+  const markerStat = lstatSync(marker);
+  if (!markerStat.isFile() || markerStat.nlink !== 1) return;
+  const record = JSON.parse(readFileSync(marker, "utf8"));
+  if (
+    record?.format !== 1 ||
+    record.tag !== tag ||
+    typeof record.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(record.sha256) ||
+    !record.files ||
+    typeof record.files !== "object" ||
+    Array.isArray(record.files)
+  )
+    return;
+  for (const directory of ["bin", "dist"]) {
+    if (record.files[directory] !== "directory" || !lstatSync(join(root, directory)).isDirectory()) return;
+  }
+  for (const relative of ["bin/forge", "dist/cli.js", "kit.toml"]) {
+    const file = join(root, relative);
+    const stat = lstatSync(file);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size === 0 ||
+      record.files[relative] !== `file:${stat.mode & 0o777}:${sha256Hex(readFileSync(file))}`
+    )
+      return;
+  }
+  const manifest = Bun.TOML.parse(readFileSync(join(root, "kit.toml"), "utf8")) as {
+    kit?: { name?: unknown; version?: unknown };
+  };
+  if (manifest.kit?.name !== "forge-kit" || manifest.kit.version !== tag.slice(1)) return;
+  const launcher = join(root, "bin/forge");
+  accessSync(launcher, constants.X_OK);
+  return launcher;
+}
+
+/** Resolve the launcher belonging to the real CLI entry, independent of Action directories. */
+function installationLauncher(entry: string): string | undefined {
   try {
     if (!isAbsolute(entry)) return;
     const cli = realpathSync.native(entry);
     const bin = dirname(cli);
-    if (basename(cli) !== "cli.js" || basename(bin) !== "bin" || basename(dirname(bin)) !== ".workbench")
-      return;
+    if (basename(cli) !== "cli.js") return;
+    if (basename(bin) !== "bin" || basename(dirname(bin)) !== ".workbench") return portableLauncher(cli);
     const launcher = join(bin, "forge");
     if (!lstatSync(cli).isFile() || !lstatSync(launcher).isFile()) return;
     accessSync(launcher, constants.X_OK);
@@ -55,7 +98,11 @@ function installedLauncher(content: string): string | undefined {
   const buffer = Buffer.from(bytes);
   const launcher = buffer.toString("utf8");
   if (!Buffer.from(launcher).equals(buffer) || !isAbsolute(launcher)) return;
-  if (managedLauncher(join(dirname(launcher), "cli.js")) === launcher && renderLua(launcher) === content)
+  if (
+    (installationLauncher(join(dirname(launcher), "cli.js")) === launcher ||
+      installationLauncher(join(dirname(dirname(launcher)), "dist/cli.js")) === launcher) &&
+    renderLua(launcher) === content
+  )
     return launcher;
 }
 
@@ -145,7 +192,7 @@ export function modifyInstallation(install: boolean, dir: string, reload: boolea
     if (install) {
       if (!bundledLua.startsWith(owner + "\n")) throw new Error("Invalid embedded Rex asset");
       const launcher =
-        managedLauncher(Bun.main) ?? (state.lua ? installedLauncher(state.lua.content) : undefined);
+        installationLauncher(Bun.main) ?? (state.lua ? installedLauncher(state.lua.content) : undefined);
       const asset = renderLua(launcher);
       mkdirSync(dir, { recursive: true });
       if (state.lua?.content !== asset) {

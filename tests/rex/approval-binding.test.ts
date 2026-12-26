@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
-import { parentPid, psTable, stamp } from "./runtime-fixture";
+import { parentPid, psTable, row, stamp } from "./runtime-fixture";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { cli, rexFixture, type RexFixture } from "./fixture";
 import { mainSession, openSpec, prompt, setupWorkbench } from "./approval-fixture";
@@ -145,30 +145,80 @@ exec bun "$REX_MOCK_SCRIPT" "$@"
 
 test("T01-5 a bound native directive needs the original human prompt witness and original displayed SSOT", () => {
   const f = rexFixture();
+  const other = rexFixture();
   try {
     setupWorkbench(f);
+    setupWorkbench(other);
     const first = "bound-spec";
     openSpec(f, first);
+    openSpec(other, first);
     const terminal = bindFakeTerminal(f);
     const before = snapshot(f.work);
+    const otherBefore = snapshot(other.work);
+    const registry = join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
+    const registered = readFileSync(registry, "utf8");
+    const status = (id: string) => JSON.parse(f.ok("ledger", "status", "--task", id, "--json"));
+    const witnesses = (id: string) =>
+      status(id).events.filter((event: { event_type: string }) => event.event_type === "SPEC_CONFIRMED");
     expect(terminal.prepare(first, ["--id", `${first}\nextra`]).code).not.toBe(0);
     expect(terminal.prepare(first, ["--fingerprint", "a".repeat(64)]).code).not.toBe(0);
     const prepared = terminal.prepare(first);
     expect(prepared.code, prepared.err + prepared.out).toBe(0);
     const submission = JSON.parse(prepared.out);
     expect(submission).toMatchObject({ status: "prepared", line: `确认规格 ${first}` });
+    const initial = bindingRow(f, submission.token);
+    expect(initial).toMatchObject({ state: "prepared", line: submission.line, target: terminal.identity });
+    const assertRejected = () => {
+      expect(bindingRow(f, submission.token)).toEqual(initial);
+      expect(snapshot(f.work)).toEqual(before);
+      expect(witnesses(first)).toEqual([]);
+      expect(readFileSync(registry, "utf8")).toBe(registered);
+    };
     expect(snapshot(f.work)).toEqual(before);
     const duplicate = terminal.prepare(first);
     if (duplicate.code === 0) expect(JSON.parse(duplicate.out).status).not.toBe("prepared");
     else expect(duplicate.code).not.toBe(0);
+    assertRejected();
     prompt(f, submission.line, { agent_id: "fixture-child", agent_type: "scanner" });
+    assertRejected();
     prompt(f, submission.line, { session_id: "different-session" });
+    assertRejected();
     f.env.REX_BLOCK = "different-pane";
     prompt(f, submission.line);
+    assertRejected();
     f.env.REX_BLOCK = "fixture-block";
+    prompt(f, submission.line + "-wrong");
+    assertRejected();
+    const ps = join(f.bin, "ps");
+    const originalPs = readFileSync(ps, "utf8");
+    for (const rows of [
+      [row(parentPid, 1, "ttys999", "/fixture/sh")],
+      [row(parentPid, 1, "ttys999", "/fixture/codex", parentPid, parentPid, "S", "Sat Dec 26 00:02:00 2026")],
+    ]) {
+      psTable(f, rows);
+      prompt(f, submission.line);
+      assertRejected();
+    }
+    writeFileSync(ps, originalPs);
+    const crossRoot = Bun.spawnSync([process.execPath, cli, "ledger-hook"], {
+      cwd: other.work,
+      env: f.env,
+      stdin: Buffer.from(
+        JSON.stringify({
+          hook_event_name: "UserPromptSubmit",
+          session_id: mainSession,
+          cwd: other.work,
+          prompt: submission.line,
+        }),
+      ),
+    });
+    expect(crossRoot.exitCode, crossRoot.stderr.toString()).toBe(0);
+    expect(snapshot(other.work)).toEqual(otherBefore);
+    assertRejected();
     expect(snapshot(f.work)).toEqual(before);
     prompt(f, submission.line);
-    const status = (id: string) => JSON.parse(f.ok("ledger", "status", "--task", id, "--json"));
+    const consumed = bindingRow(f, submission.token);
+    expect(consumed).toEqual({ ...initial, state: "completed" });
     expect(status(first).spec.ssot_confirmed).toBe(true);
     expect(
       status(first).events.filter((event: { event_type: string }) => event.event_type === "SPEC_CONFIRMED"),
@@ -176,36 +226,64 @@ test("T01-5 a bound native directive needs the original human prompt witness and
     const confirmed = snapshot(f.work);
     prompt(f, submission.line);
     expect(snapshot(f.work)).toEqual(confirmed);
+    expect(bindingRow(f, submission.token)).toEqual(consumed);
+    expect(witnesses(first)).toEqual([expect.objectContaining({ actor: "human", session_id: mainSession })]);
+    expect(readFileSync(registry, "utf8")).toBe(registered);
     const second = "changing-spec";
     const ssot = openSpec(f, second);
     const beforeDrift = snapshot(f.work);
     const next = terminal.prepare(second);
     expect(next.code, next.err + next.out).toBe(0);
+    const drift = JSON.parse(next.out);
+    const driftInitial = bindingRow(f, drift.token);
+    expect(driftInitial).toMatchObject({ state: "prepared", line: drift.line, target: terminal.identity });
+    expect(witnesses(second)).toEqual([]);
     expect(snapshot(f.work)).toEqual(beforeDrift);
     writeFileSync(
       ssot,
       "Changed requirements after native confirmation.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
-    prompt(f, JSON.parse(next.out).line);
+    prompt(f, drift.line);
     expect(status(second).spec.ssot_confirmed).toBe(false);
     expect(snapshot(f.work)).toEqual(beforeDrift);
+    const driftConsumed = bindingRow(f, drift.token);
+    expect(driftConsumed).toEqual({ ...driftInitial, state: "completed" });
+    prompt(f, drift.line);
+    expect(snapshot(f.work)).toEqual(beforeDrift);
+    expect(bindingRow(f, drift.token)).toEqual(driftConsumed);
+    expect(witnesses(second)).toEqual([]);
     // The existing manual alias remains a valid recovery path after deliberate review of the new bytes.
     prompt(f, `confirm spec ${second}`);
     expect(status(second).spec.ssot_confirmed).toBe(true);
+    expect(witnesses(second)).toEqual([expect.objectContaining({ actor: "human", session_id: mainSession })]);
+    expect(bindingRow(f, drift.token)).toEqual(driftConsumed);
     const third = "expired-native";
     openSpec(f, third);
+    const expiredBefore = snapshot(f.work);
     const expiry = terminal.prepare(third);
     expect(expiry.code, expiry.err + expiry.out).toBe(0);
+    const expired = JSON.parse(expiry.out);
+    const expiryInitial = bindingRow(f, expired.token);
+    expect(expiryInitial).toMatchObject({ state: "prepared", line: expired.line, target: terminal.identity });
+    expect(snapshot(f.work)).toEqual(expiredBefore);
+    expect(witnesses(third)).toEqual([]);
     const clock = f.privateFile("../fake-clock.ts", "const now=Date.now(); Date.now=()=>now+120_000;");
     f.env.BUN_OPTIONS = `--preload=${clock}`;
-    const expiredBefore = snapshot(f.work);
-    prompt(f, JSON.parse(expiry.out).line);
+    prompt(f, expired.line);
     expect(status(third).spec.ssot_confirmed).toBe(false);
     expect(snapshot(f.work)).toEqual(expiredBefore);
+    const expiryConsumed = bindingRow(f, expired.token);
+    expect(expiryConsumed).toEqual({ ...expiryInitial, state: "completed" });
     delete f.env.BUN_OPTIONS;
+    prompt(f, expired.line);
+    expect(snapshot(f.work)).toEqual(expiredBefore);
+    expect(bindingRow(f, expired.token)).toEqual(expiryConsumed);
+    expect(witnesses(third)).toEqual([]);
+    expect(readFileSync(registry, "utf8")).toBe(registered);
     expect(f.calls().every((args) => !args.includes("write"))).toBe(true);
   } finally {
     f.cleanup();
+    other.cleanup();
   }
 }, 90_000);
 
@@ -216,20 +294,98 @@ test("T01-5 an emergency lock acquired after native confirmation prevents ordina
     const id = "blocked-native";
     openSpec(f, id);
     const terminal = bindFakeTerminal(f);
+    const beforePreparation = snapshot(f.work);
     const prepared = terminal.prepare(id);
     expect(prepared.code, prepared.err + prepared.out).toBe(0);
+    const { line, token } = JSON.parse(prepared.out);
+    const initial = bindingRow(f, token);
+    expect(initial).toMatchObject({ state: "prepared", line, target: terminal.identity });
+    expect(snapshot(f.work)).toEqual(beforePreparation);
     f.ok("guard", "break-glass", "prepare", "--reason", "Synthetic fixture emergency");
     const bg = JSON.parse(f.ok("guard", "break-glass", "status", "--json")).current.break_glass_id;
     prompt(f, `进入应急模式 ${bg}`);
     expect(JSON.parse(f.ok("guard", "break-glass", "status", "--json")).current.status).toBe("ACTIVE");
     const before = snapshot(f.work);
-    prompt(f, JSON.parse(prepared.out).line);
+    prompt(f, line);
     expect(JSON.parse(f.ok("ledger", "status", "--task", id, "--json")).spec.ssot_confirmed).toBe(false);
     expect(snapshot(f.work)).toEqual(before);
+    const consumed = bindingRow(f, token);
+    expect(consumed).toEqual({ ...initial, state: "completed" });
+    prompt(f, line);
+    expect(snapshot(f.work)).toEqual(before);
+    expect(bindingRow(f, token)).toEqual(consumed);
+    const status = JSON.parse(f.ok("ledger", "status", "--task", id, "--json"));
+    expect(
+      status.events.filter((event: { event_type: string }) => event.event_type === "SPEC_CONFIRMED"),
+    ).toEqual([]);
   } finally {
     f.cleanup();
   }
 }, 90_000);
+
+test("runtime T08: direct concurrent claims permit exactly one approval witness", async () => {
+  const f = rexFixture();
+  try {
+    setupWorkbench(f);
+    const id = "direct-concurrent";
+    openSpec(f, id);
+    const terminal = bindFakeTerminal(f);
+    const before = snapshot(f.work);
+    const prepared = terminal.prepare(id);
+    expect(prepared.code, prepared.err).toBe(0);
+    const { line, token } = JSON.parse(prepared.out);
+    const initial = bindingRow(f, token);
+    expect(initial).toMatchObject({ state: "prepared", line, target: terminal.identity });
+    expect(snapshot(f.work)).toEqual(before);
+    const registry = join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
+    const registered = readFileSync(registry, "utf8");
+    const payload = Buffer.from(
+      JSON.stringify({
+        hook_event_name: "UserPromptSubmit",
+        session_id: mainSession,
+        cwd: f.work,
+        prompt: line,
+      }),
+    );
+    // Both hook processes have the exact direct ancestor represented by bindFakeTerminal's ps double.
+    const hooks = Array.from({ length: 2 }, () =>
+      Bun.spawn([process.execPath, cli, "ledger-hook"], {
+        cwd: f.work,
+        env: f.env,
+        stdin: payload,
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const results = await Promise.all(
+      hooks.map(async (hook) => ({
+        code: await hook.exited,
+        out: await new Response(hook.stdout).text(),
+        err: await new Response(hook.stderr).text(),
+      })),
+    );
+    for (const result of results) expect(result.code, result.err).toBe(0);
+    expect(
+      results.filter((result) => result.out.includes("Native approval could not be verified")),
+    ).toHaveLength(1);
+    const consumed = bindingRow(f, token);
+    expect(consumed).toEqual({ ...initial, state: "completed" });
+    const status = JSON.parse(f.ok("ledger", "status", "--task", id, "--json"));
+    expect(status.spec.ssot_confirmed).toBe(true);
+    expect(
+      status.events.filter((event: { event_type: string }) => event.event_type === "SPEC_CONFIRMED"),
+    ).toEqual([expect.objectContaining({ actor: "human", session_id: mainSession })]);
+    const after = snapshot(f.work);
+    expect(after).not.toEqual(before);
+    prompt(f, line);
+    expect(snapshot(f.work)).toEqual(after);
+    expect(bindingRow(f, token)).toEqual(consumed);
+    expect(readFileSync(registry, "utf8")).toBe(registered);
+    expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+  } finally {
+    f.cleanup();
+  }
+}, 60_000);
 
 test("runtime T02/T04/T05: live CLI identity preserves path and observation structure across real transport", () => {
   const f = rexFixture();

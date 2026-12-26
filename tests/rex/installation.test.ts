@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { install, portableFixture, requireSuccess } from "../portable/fixture";
 import { cli, rexFixture } from "./fixture";
 
 const userInit = '-- User bindings\nlocal user_binding = "cmd-shift-u"\n';
@@ -292,3 +293,64 @@ test("runtime wiring: installed Action executes the trusted launcher without a P
     f.cleanup();
   }
 }, 30_000);
+
+test("runtime wiring: the official portable installation supplies a trusted launcher with no PATH forge", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    const portable = { ...f, ok: (argv: string[], cwd?: string) => requireSuccess(f.run(argv, cwd)) };
+    const fixture = portableFixture(portable);
+    requireSuccess(install(portable, fixture, ["--local", fixture.archive]));
+    const cwd = realpathSync(f.work);
+    const entry = join(f.home, ".local", "bin", "forge");
+    const launcher = realpathSync(entry);
+    expect(launcher).toMatch(/\/releases\/v\d+\.\d+\.\d+\/bin\/forge$/);
+    expect(Bun.which("forge", { PATH: f.env.PATH })).toBeNull();
+    const invoke = (...args: string[]) => requireSuccess(f.run([entry, ...args]));
+    const installed = JSON.parse(invoke("rex", "install", "--no-reload"));
+    expect(installed).toMatchObject({ changed: true, managed: { current: true, complete: true } });
+    const asset = join(f.config, "forge_kit.lua");
+    const original = readFileSync(asset, "utf8");
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    const status = () => JSON.parse(f.ok("rex", "status", "--json")).managed;
+    expect(status()).toMatchObject({ current: true, complete: true });
+    expect(JSON.parse(requireSuccess(f.run([f.forge, "rex", "status", "--json"]))).managed).toMatchObject({
+      current: true,
+      complete: true,
+    });
+    expect(JSON.parse(f.ok("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    expect(readFileSync(asset, "utf8")).toBe(original);
+    const lua = Bun.which("lua");
+    if (!lua) throw new Error("Rex Action tests require Lua");
+    const probe = [lua, join(import.meta.dir, "launcher-probe.lua"), f.config, cwd, launcher];
+    expect(requireSuccess(f.run(probe)).trim()).toBe("unverified");
+    const untrusted = join(cwd, "forge");
+    const log = join(f.root, "unexpected-forge");
+    f.env.UNTRUSTED_LOG = log;
+    writeFileSync(untrusted, '#!/bin/sh\nprintf unexpected >> "$UNTRUSTED_LOG"\nexit 1\n', { mode: 0o755 });
+    f.env.PATH = `${cwd}:${f.env.PATH}`;
+    expect(requireSuccess(f.run(probe)).trim()).toBe("unverified");
+    expect(existsSync(log)).toBe(false);
+    const marker = join(launcher, "../../.forge-install.json");
+    const markerBytes = readFileSync(marker);
+    rmSync(marker);
+    expect(status()).toMatchObject({ current: false, complete: false });
+    writeFileSync(marker, markerBytes, { mode: 0o600 });
+    expect(status()).toMatchObject({ current: true, complete: true });
+    const manifest = join(launcher, "../../kit.toml");
+    const manifestBytes = readFileSync(manifest);
+    writeFileSync(manifest, Buffer.concat([manifestBytes, Buffer.from("\n# unexpected edit\n")]));
+    expect(status()).toMatchObject({ current: false, complete: false });
+    writeFileSync(manifest, manifestBytes);
+    expect(status()).toMatchObject({ current: true, complete: true });
+    writeFileSync(asset, original + "\n-- tampered\n");
+    expect(status()).toMatchObject({ current: false, complete: false });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({
+      changed: true,
+      managed: { current: true, complete: true },
+    });
+    expect(readFileSync(asset, "utf8")).toBe(original);
+  } finally {
+    f.cleanup();
+  }
+}, 120_000);
