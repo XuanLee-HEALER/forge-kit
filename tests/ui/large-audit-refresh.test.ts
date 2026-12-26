@@ -32,7 +32,8 @@ type Observation = {
   child?: number;
   launchId?: string;
   error?: string;
-  signal?: string;
+  signal?: string | null;
+  status?: number | null;
   argv?: string[];
   detached?: boolean;
   streams?: string[];
@@ -363,14 +364,23 @@ for (const surface of ["SessionStart", "UserPromptSubmit", "HTTP"] as const) {
       });
       expect(allowance).toBeLessThanOrEqual(15_000);
       expect(allowance).toBeGreaterThanOrEqual(14_950);
-      expect(evidence.get("unref")).toMatchObject([{ child: worker.pid, launchId: launch?.launchId }]);
+      expect(evidence.get("unref")).toMatchObject([
+        { pid: launch?.pid, child: worker.pid, launchId: launch?.launchId },
+      ]);
       if (surface === "HTTP") {
         expect(evidence.get("sync-launch")[0]?.timeout).toBeGreaterThan(0);
         expect(evidence.get("sync-launch")[0]?.timeout).toBeLessThanOrEqual(250);
-        expect(evidence.get("sync-result")).toMatchObject([{ signal: "SIGTERM" }]);
+        expect(evidence.get("sync-result")).toMatchObject([{ pid: launch?.pid, signal: "SIGTERM" }]);
       } else {
         expect(evidence.get("hook-launch")[0]?.timeout).toBe(450);
-        expect(evidence.get("hook-result")).toMatchObject([{ error: "ETIMEDOUT", signal: "SIGKILL" }]);
+        expect(evidence.get("hook-result")).toMatchObject([
+          {
+            pid: launch?.pid,
+            child: evidence.get("metadata", "hook")[0]?.pid,
+            error: "ETIMEDOUT",
+            signal: "SIGKILL",
+          },
+        ]);
       }
       evidence.release("hold-background");
       evidence.release(surface === "HTTP" ? "timeout-sync" : "expire-hook");
@@ -413,14 +423,22 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
     evidence.clear();
     first.finish();
     second.finish();
-    evidence.flag("expire-hook");
+    evidence.flag("expire-hook-inner");
     evidence.flag("timeout-sync");
     evidence.flag("hold-background");
     expect(first.hook("UserPromptSubmit")).toEqual(hookBaseline);
     const worker = await until("Hook handoff", () => evidence.get("read", "background")[0]);
     expect(await f.json(server, first.route)).toMatchObject(report("partial"));
     expect(evidence.get("sync-result")).toMatchObject([{ signal: "SIGTERM" }]);
-    expect(evidence.get("hook-result")).toMatchObject([{ error: "ETIMEDOUT", signal: "SIGKILL" }]);
+    const hookResult = evidence.get("hook-result");
+    expect(hookResult).toMatchObject([{ status: 0, signal: null }]);
+    expect(evidence.get("hook-launch")).toMatchObject([{ pid: hookResult[0]?.pid, timeout: 450 }]);
+    expect(hookResult[0]?.error).toBeUndefined();
+    const metadata = evidence.get("metadata", "hook");
+    expect(metadata).toHaveLength(1);
+    const hookPid = hookResult[0]?.child;
+    expect(hookPid).toBe(metadata[0]?.pid);
+    expect(evidence.get("exit", "hook")).toMatchObject([{ pid: hookPid, bytes: {} }]);
     expect(evidence.get("metadata", "sync")).toHaveLength(1);
     evidence.flag("expire-ui-before-launch");
     expect(await f.json(server, second.route)).toMatchObject(report("partial"));
@@ -448,12 +466,22 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
     const duplicate = childFor(first.work.path, 1);
     const secondWorker = childFor(second.work.path, 0);
     expect(childFor(first.work.path, 0)).toBe(worker.pid);
+    const hookLaunch = evidence.get("launch", "hook");
+    expect(hookLaunch).toMatchObject([
+      { pid: hookPid, detached: true, streams: ["ignore", "ignore", "ignore"] },
+    ]);
+    expect(evidence.get("child", "hook")).toMatchObject([
+      { pid: hookPid, child: worker.pid, launchId: hookLaunch[0]?.launchId },
+    ]);
+    expect(evidence.get("unref")).toMatchObject(
+      children.map(({ pid, child, launchId }) => ({ pid, child, launchId })),
+    );
     expect(evidence.get("exit", "background").find((entry) => entry.pid === duplicate)?.bytes).toEqual({});
     expect(readers.map((entry) => entry.pid)).toEqual([worker.pid, secondWorker]);
     expect(first.generation()).toEqual(first.before);
     expect(second.generation()).toEqual(second.before);
     evidence.release("hold-background");
-    evidence.release("expire-hook");
+    evidence.release("expire-hook-inner");
     evidence.release("timeout-sync");
     const firstExit = await until("first workbench publication", () =>
       evidence.get("exit", "background").find((entry) => entry.pid === worker.pid),

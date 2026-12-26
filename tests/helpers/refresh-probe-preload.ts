@@ -23,6 +23,8 @@ Bun.plugin({
           );
         if (path.endsWith("/src/ui/audit-refresh.ts"))
           contents += `\nimport { uiRefreshClock as Date } from ${fsProbe};\n`;
+        if (path.endsWith("/src/rollout/refresh-budget.ts"))
+          contents += `\nimport { refreshBudgetClock as Date } from ${fsProbe};\n`;
         return { loader: "ts", contents };
       },
     );

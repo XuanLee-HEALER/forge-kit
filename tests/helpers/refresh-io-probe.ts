@@ -19,6 +19,7 @@ const bytes = new Map<string, number>();
 const clock = Date.now;
 let observedRead = false;
 let observedStat = false;
+let expireHookBudget = false;
 
 export function observe(event: string, data: object = {}) {
   appendFileSync(
@@ -42,6 +43,7 @@ export const lstatSync: typeof nativeStat = ((path, ...args) => {
   if (rollout(path) && stat && !observedStat) {
     observedStat = true;
     observe("metadata");
+    expireHookBudget = kind === "hook" && enabled("expire-hook-inner");
     // Let the actual parent timeout interrupt a child after a real metadata read.
     if ((kind === "hook" && enabled("expire-hook")) || (kind === "sync" && enabled("timeout-sync"))) {
       Bun.sleepSync(1000);
@@ -96,9 +98,13 @@ export const spawnHook: typeof spawnSync = ((command, args, options) => {
     child: result.pid,
     error: result.error && "code" in result.error ? result.error.code : undefined,
     signal: result.signal,
+    status: result.status,
   });
   return result;
 }) as typeof spawnSync;
+
+// Advance only the inner budget clock after a real metadata read.
+export const refreshBudgetClock = { now: () => Date.now() + (expireHookBudget ? 225 : 0) };
 
 // Only the UI launch decision uses this clock. Report collection can still select candidates.
 export const uiRefreshClock = { now: () => clock() + (enabled("expire-ui-before-launch") ? 300 : 0) };
