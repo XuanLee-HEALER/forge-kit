@@ -1,5 +1,5 @@
 import { readSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import { isPathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { lstatSync, observePath, readdirSync, realpathSync } from "../../shared/read-observer";
@@ -36,12 +36,33 @@ function physicalDirectory(path: string): boolean {
   );
 }
 
-function attachedWorktree(common: string, dir: string): string {
+/** Resolve a physical gitfile target without collapsing away symlink traversal. */
+function gitfileDirectory(dir: string): string {
   const marker = join(dir, ".git");
   const pointer = line(marker);
-  if (!pointer?.startsWith("gitdir: ")) throw new Error("Invalid worktree metadata");
-  const privateDir = resolve(dir, pointer.slice(8));
-  if (dirname(privateDir) !== join(common, "worktrees") || !physicalDirectory(privateDir))
+  if (!pointer?.startsWith("gitdir: ") || pointer.length === 8) throw new Error("Invalid worktree metadata");
+  const target = pointer.slice(8);
+  const raw = isAbsolute(target) ? target : dir + "/" + target;
+  const physical = resolve(dir, target);
+  if (!physicalDirectory(physical) || realpathSync.native(raw) !== physical)
+    throw new Error("Invalid worktree metadata");
+  return physical;
+}
+
+/** The primary gitfile itself binds submodule and separate Git directory metadata. */
+function primaryCommon(dir: string): string {
+  const marker = join(dir, ".git");
+  const common = physicalDirectory(marker) ? marker : gitfileDirectory(dir);
+  // A linked checkout has private metadata that must be reached through a common registry.
+  if (lstatSync(join(common, "commondir"), { throwIfNoEntry: false }))
+    throw new Error("Invalid primary checkout metadata");
+  return common;
+}
+
+function attachedWorktree(common: string, dir: string): string {
+  const marker = join(dir, ".git");
+  const privateDir = gitfileDirectory(dir);
+  if (dirname(privateDir) !== join(common, "worktrees"))
     throw new Error("Worktree belongs to a different repository");
   const commonLink = line(join(privateDir, "commondir"));
   const gitLink = line(join(privateDir, "gitdir"));
@@ -69,7 +90,7 @@ function branchHead(common: string, ref: string): string {
   return head;
 }
 
-/** Read ordinary and registered linked checkout HEADs for memory, without invoking Git. */
+/** Read primary and registered linked checkout HEADs for memory, without invoking Git. */
 export function projectedTaskCheckout(
   root: string,
   attachment: Pick<TaskRepoRecord, "repo" | "branch" | "worktree">,
@@ -88,9 +109,8 @@ export function projectedTaskCheckout(
   const physicalRoot = realpathSync.native(root);
   const primary = resolve(physicalRoot, repo);
   if (!isPathWithin(physicalRoot, primary) || !physicalDirectory(primary)) throw new Error(unavailable);
-  const common = join(primary, ".git");
+  const common = primaryCommon(primary);
   if (
-    !physicalDirectory(common) ||
     !physicalDirectory(join(common, "objects")) ||
     lstatSync(join(common, "reftable"), { throwIfNoEntry: false })
   )
