@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renameSync } from "node:fs";
-import type { Browser, Locator, Page, Route } from "playwright-core";
+import type { Browser, Locator, Page, Request, Route } from "playwright-core";
 import { childSession, cipherSecret, mainSession, primaryTask } from "./browser-content";
 import {
   browserBuild,
@@ -38,7 +38,7 @@ import {
   textContrast,
 } from "./browser-visual-measure";
 import { taskPath, writeFixtureFile } from "./http-fixture";
-import { noMarkers, rolloutBody } from "./session-fixture";
+import { message, noMarkers, rolloutBody } from "./session-fixture";
 
 const build = browserBuild();
 let browser: Browser;
@@ -177,36 +177,60 @@ async function sessionChecks(
 
   // S05 reuses the inode replacement scenario at the structured view's cursor controls.
   await button(inspector, "结构化视图").click();
-  const firstPage = (url: URL) =>
+  const allStructured = (url: URL) =>
     url.pathname === transcript &&
     url.searchParams.get("view") === "structured" &&
-    !url.searchParams.has("cursor") &&
     !url.searchParams.has("kind");
+  const firstPage = (url: URL) => allStructured(url) && !url.searchParams.has("cursor");
   const firstReply = page.waitForResponse((response) => firstPage(new URL(response.url())));
   await button(inspector, "全部").click();
   expect((await firstReply).status()).toBe(200);
   await badge(marks[0], 2);
+  await text(inspector, "第 1 页").waitFor();
   await settled(page);
   // Replace the file only after Chrome issues the next-page request with its selected snapshot's cursor.
   const replacement = fixture.child + ".next";
+  const replacementMarker = "Fixture replacement first-page question";
   writeFixtureFile(
     replacement,
-    rolloutBody(childSession, layoutRecords, { parent: mainSession, role: "implementer" }),
+    rolloutBody(
+      childSession,
+      [layoutRecords[0], message(2, "user", replacementMarker), ...layoutRecords.slice(2)],
+      {
+        parent: mainSession,
+        role: "implementer",
+      },
+    ),
   );
-  const cursorPage = (url: URL) => url.pathname === transcript && url.searchParams.has("cursor");
+  const cursorPage = (url: URL) => allStructured(url) && url.searchParams.has("cursor");
+  const staleReply = Promise.withResolvers<{ request: Request; status: number }>();
   await page.route(
     cursorPage,
     async (route) => {
-      renameSync(replacement, fixture.child);
-      await route.continue();
+      try {
+        renameSync(replacement, fixture.child);
+        // A live notice can abort Chrome's in-flight request. Capture the actual upstream
+        // response for this intercepted request, then deliver that same response to Chrome.
+        const response = await route.fetch({ timeout: 7000, maxRedirects: 0 });
+        await route.fulfill({ response });
+        staleReply.resolve({ request: route.request(), status: response.status() });
+      } catch (error) {
+        staleReply.reject(error);
+      }
     },
     { times: 1 },
   );
-  const stale = await nextRequest();
-  expect((await stale.response())?.status()).toBe(400);
+  const [stale, reply] = await Promise.all([nextRequest(), staleReply.promise]);
+  expect(reply.request).toBe(stale);
+  expect(reply.status).toBe(400);
   await text(inspector, "转录分页已失效，请从首页重新加载。").waitFor();
+  const reloadReply = page.waitForResponse((response) => firstPage(new URL(response.url())));
   await activateByKeyboard(button(inspector, "从首页重新加载"), evidence, "transcript retry");
+  expect((await reloadReply).status()).toBe(200);
+  await text(inspector, replacementMarker).waitFor();
+  await text(inspector, "第 1 页").waitFor();
   await badge(marks[0], 2);
+  await badge(marks[1], 1);
   await nextRequest();
   await text(inspector, "Fixture paged answer 34").waitFor();
 }
