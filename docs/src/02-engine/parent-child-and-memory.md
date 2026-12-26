@@ -196,7 +196,7 @@ forge ledger memory <task-id> --json --refresh
 缓存也会在相关事务成功提交后自动更新。父子生命周期变化会影响父任务的投影，
 接收或放弃还会刷新关联的子任务。写入失败不撤销已经提交的账本事件。
 
-Markdown 最多 4096 个 UTF-8 字节，优先显示 blocker、待接收范围和 repo 结论。
+Markdown 最多 4096 个 UTF-8 字节，按 Specification（当前冻结、确认及核心不变量）、Repositories（实时 HEAD、评审及验证）、Blockers、Decisions（最近的活跃决定优先）、Session Relay、Evidence details 的次序安排。段落过长时缩减细节，留空间给其他核心段。
 JSON 保留全部 repo 和子任务。证据应同时读取证据状态与新鲜度。
 `fresh` 说明绑定成立，结果仍可能是 `fail`。`stale` 表示绑定或证据当前不足，`missing` 表示缺少回执。
 `pending_absorb` 只列已经关闭而仍待处置的子任务，活跃的子任务可在 `children` 查到。
@@ -239,7 +239,7 @@ Forge 核对任务为 OPEN，并从每个挂载 repo 的任务 checkout 采集�
 - **checkout 采集失败。** 检查错误涉及的挂载 repo，确认任务 checkout 可读取、检出挂载分支且能解析完整 HEAD。
 - **持久化失败。** 检查账本和卡片目录的写入权限，确认已有的 `relay.md` 是只有一个硬链接的常规文件。如果报错提示无法恢复卡片，先用 `forge ledger memory "$TASK" --json` 核对已提交的接力，修复卡片路径或权限问题后重新登记，由成功的登记重建卡片。
 
-Memory、会话启动和压缩恢复在原有任务范围内显示 OPEN 任务的最新接力，账本保留历史。JSON 中 `relay.repos[].head` 是记录时的快照，`repos[].live_head_sha` 是当前 checkout 的实时 HEAD，`repos[].head_sha` 仍用于证据绑定。摘要过长时用 `forge ledger memory "$TASK" --json` 查完整接力。没有接力的任务仍可按原方式恢复。
+Memory、会话启动和压缩恢复在原有任务范围内显示 OPEN 任务的最新接力，账本保留历史。JSON 中 `relay.repos[].head` 是记录时的快照，`repos[].live_head_sha` 是当前 checkout 的实时 HEAD，`repos[].head_sha` 仍用于证据绑定。摘要过长时用 `forge ledger memory "$TASK" --json` 查完整接力。读取投影的 `relay.stale` 与 `relay.stale_reasons` 表示快照是否已过期及原因。冻结序号变化、Relay 后规格修订、冻结、确认、决定或取代决定事件，或记录的仓库绑定、可得实时 HEAD 变化，均标记过期。新鲜时为 false 和空数组。过期 Relay 在 Markdown 及压缩恢复中只显示一至两行 `[STALE]` 提示，保留 JSON 原始记录；新鲜 Relay 使用核心状态后的余量。同一主会话从工作台根登记决定、修订、冻结等写账事件后可由 session_match 聚焦任务，无需先写 Relay。
 任务进入 HANDED_OFF、CLOSED 或 CANCELLED 后，活跃投影即隐藏接力。Relay 保留任务状态、thread 权限、审批和证据效力，发版队列继续由 `handoff` 管理。
 
 ### 三个 Hook 衔接写入和接续
@@ -263,7 +263,7 @@ flowchart TD
   先展开会话事件关联的活跃任务，再补充当前目录所在的最具体 checkout 对应的活跃任务。
   其余 OPEN 或 HANDED_OFF 任务各用一行显示任务号、状态、标题和挂载分支。
   摘要最多八项、4096 字节，有待发布移交时可一并提示。超出预算可用 `forge ledger memory <task-id> --json` 查阅。
-- **压缩恢复**在 `source=compact` 的 `SessionStart` 通过 `hookSpecificOutput.additionalContext` 依次补入应急态、核心规则、聚焦任务记忆和本地规则，总量最多 4,500 字节。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
+- **压缩恢复**在 `source=compact` 的 `SessionStart` 通过 `hookSpecificOutput.additionalContext` 补入应急态、核心规则、聚焦任务记忆和本地规则，总量最多 4,500 UTF-8 字节。为核心状态、最近决定、本地规则或重读提示留空间，过长细节标示省略。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
 
 **代码路标。** `src/ledger/memory/memory.ts` 与 `src/ledger/memory/memory-evidence.ts` 生成投影，
 `src/ledger/memory/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，

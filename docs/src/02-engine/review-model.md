@@ -191,6 +191,8 @@ flowchart TD
 第三轮起回执返回 `circuit_breaker`，其中 `triggered` 为 `true`，`reason` 为 `convergence_stalled`，`consecutive_blocked` 为实际轮数，`latest_risk` 为本轮风险。
 立即停止自动修补，交操作者审视上游抽象或范围边界。现有 L3 熔断独立判断。两者同时触发时，顶层显示通用原因，`l3` 保留独立触发及其轮数。历史评审的验收效力仍按原冻结边界判断。
 
+两种熔断触发后均须等待操作者针对本轮明确批准继续。批准后，按实际授权选择唯一挂载及角色，如实记录授权原因，参数见 `forge ledger review-resume --help`。仅 OPEN 任务存在匹配且未重置的有效 blocked 记录时才能登记。无匹配、目标歧义或重复空转均拒绝。省略角色覆盖该挂载的全部角色，指定角色仅清该角色的两种熔断计数贡献。成功追加 `REVIEW_BREAKER_RESUMED`，后续评审从匹配恢复事件之后重新计数。代理不得自行放行。恢复保留全部历史评审及熔断回执，仍需解决未修阻断，接受风险走 `rw-` 审批。
+
 `review-record` 以实际评审区间统计体积，`readiness --json` 以实际交付区间统计。
 区间提交数、端点差异文件数和增删行总和分别在 `advisories` 的 `commit_count`、`file_count`、`changed_lines` 中按 repo 返回。
 文件数超过 80、增删超过 8,000 行、或只有一笔提交且增删超过 3,000 行，满足任一条件即建议按逻辑切片。Git 统计失败会略过该项。建议独立于评审登记和交付门禁。

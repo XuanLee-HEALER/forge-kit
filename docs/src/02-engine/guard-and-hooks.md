@@ -52,7 +52,7 @@ Hook 提示在聊天框单独发送一行 `批准 <id>` 或 `快轨批准 <id>`�
 
 ## 压缩恢复预算
 
-`SessionStart` 在 `source=compact` 时，`hookSpecificOutput.additionalContext` 最多 4,500 个 UTF-8 字节，计入标题、分隔符和重读提示。依次分配给 Break-Glass 应急提示、`[Workbench Post-Compact Rules]`、聚焦记忆（含活跃接力）、`AGENTS.local.md`。各段在 UTF-8 字符边界裁剪，余量不足时可省略低优先级段。普通启动沿用 4,096 字节聚焦记忆预算。独立 `PostCompact` 沿用 16,384 字节的本地规则预算。
+`SessionStart` 在 `source=compact` 时，`hookSpecificOutput.additionalContext` 最多 4,500 个 UTF-8 字节，计入标题、分隔符和重读提示。优先安排 Break-Glass 应急提示、`[Workbench Post-Compact Rules]`，为聚焦记忆的核心状态、最近决定、过期接力短提示和可读的 `AGENTS.local.md` 规则或重读提示留空间。各段在 UTF-8 字符边界裁剪，标示省略的细节。普通启动沿用 4,096 字节聚焦记忆预算。独立 `PostCompact` 沿用 16,384 字节的本地规则预算。
 
 本地规则经文件身份与路径检查后安全读取，先脱敏，再取首个顺序正确的完整标记对之间的正文。
 
