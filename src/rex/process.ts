@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { localWorkbenchDirectory, pwdPath } from "./paths";
+import { localWorkbenchDirectory, terminalDirectoryPath } from "./paths";
 import { isCodexDaemonAncestry } from "./process-identity";
 
 export type RexResult = { status: "ok"; stdout: string } | { status: "no_cli" | "timeout" | "failed" };
@@ -42,8 +42,8 @@ export function rexActionArgs(action: string, args: object, deadline = Date.now(
         );
         if (pwd && foreground) {
           try {
-            const observed = localWorkbenchDirectory(pwdPath(pwd, foreground));
-            omitBlock = Boolean(observed && observed.root !== local.root);
+            const observed = localWorkbenchDirectory(terminalDirectoryPath(pwd, foreground));
+            omitBlock = observed?.root !== local.root;
           } catch {
             // Unavailable terminal observations cannot prove a different workbench.
           }

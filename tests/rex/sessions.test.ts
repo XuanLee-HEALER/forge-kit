@@ -191,10 +191,14 @@ test("T06-2 exact block targets and singleton window detection are best effort",
     expect(f.calls().some((args) => args.includes("rename"))).toBe(false);
     directPs(f);
     f.env.REX_BLOCK = "target-pane";
-    f.setMock('if (args.includes("list")) { Bun.sleepSync(9000); } else process.exit(1);');
+    f.setMock(
+      `if (args.at(-1) === "process") console.log(JSON.stringify(${JSON.stringify(terminal(f))})); else if (args.includes("list")) { Bun.sleepSync(9000); } else process.exit(1);`,
+    );
+    f.clearCalls();
     const time = performance.now();
     await start(f, { session_id: "slow-rex" });
     expect(performance.now() - time).toBeLessThan(4000);
+    expect(f.calls()).toContainEqual(["-s", "target-pane", "block", "list", "--json"]);
     expect(records(f).some((item) => item.session_id === "slow-rex")).toBe(true);
   } finally {
     f.cleanup();

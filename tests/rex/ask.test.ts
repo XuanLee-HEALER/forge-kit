@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { kit } from "../helpers/sandbox";
 import { cli, rexFixture, type RexFixture } from "./fixture";
 import { setupWorkbench } from "./approval-fixture";
-import { daemonPs } from "./runtime-fixture";
+import { daemonPs, directPs } from "./runtime-fixture";
 
 const options = [
   { id: "a", label: "Alpha", description: "First option" },
@@ -364,10 +364,16 @@ test("runtime T07: local questions in a daemon or wrong pane omit inherited bloc
     setupWorkbench(f);
     setupWorkbench(other);
     f.install();
-    const events = useLua(f, { single: { value: "a" }, text: { value: "local answer" } }, false, other.work);
-    for (const mode of ["wrong-root", "daemon", "daemon-missing"]) {
+    for (const mode of ["wrong-root", "outside-workbench", "daemon", "daemon-missing"]) {
+      const events = useLua(
+        f,
+        { single: { value: "a" }, text: { value: "local answer" } },
+        false,
+        mode === "outside-workbench" ? f.home : other.work,
+      );
       f.env.REX_BLOCK = "fixture-pane";
       if (mode.includes("daemon")) daemonPs(f);
+      else directPs(f);
       if (mode === "daemon-missing") delete f.env.REX_BLOCK;
       f.clearCalls();
       const count = events().length;

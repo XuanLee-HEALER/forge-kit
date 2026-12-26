@@ -49,18 +49,25 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Require all provided terminal directories to agree; only a missing pwd may use foreground.cwd. */
-export function pwdPath(pwd: Record<string, unknown>, process: Record<string, unknown>): string {
+/** Resolve consistent terminal observations even when the directory is outside a workbench. */
+export function terminalDirectoryPath(
+  pwd: Record<string, unknown>,
+  process: Record<string, unknown>,
+): string {
   const directories = [pwd.cwd, pwd.pwd, pwd.path]
     .filter((value) => value !== undefined)
-    .map((value) => localWorkbenchDirectory(value, true));
+    .map((value) => directoryPath(value, true));
   const foreground = object(process.foreground);
-  if (foreground?.cwd !== undefined) directories.push(localWorkbenchDirectory(foreground.cwd));
+  if (foreground?.cwd !== undefined) directories.push(directoryPath(foreground.cwd, false));
   const first = directories[0];
-  if (
-    !first ||
-    directories.some((directory) => directory?.cwd !== first.cwd || directory.root !== first.root)
-  )
+  if (!first || directories.some((directory) => directory !== first))
     throw new Error("Unknown Rex terminal directory");
-  return first.cwd;
+  return first;
+}
+
+/** Require the agreed terminal directory to belong to an explicit local workbench. */
+export function pwdPath(pwd: Record<string, unknown>, process: Record<string, unknown>): string {
+  const cwd = terminalDirectoryPath(pwd, process);
+  if (!localWorkbenchDirectory(cwd)) throw new Error("Unknown Rex terminal directory");
+  return cwd;
 }
