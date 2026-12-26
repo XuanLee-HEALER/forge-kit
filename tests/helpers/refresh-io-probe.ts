@@ -38,18 +38,16 @@ const rollout = (path: unknown): path is string =>
   basename(path).startsWith("rollout-");
 
 export const lstatSync: typeof nativeStat = ((path, ...args) => {
-  if (rollout(path) && !observedStat) {
+  const stat = Reflect.apply(nativeStat, null, [path, ...args]);
+  if (rollout(path) && stat && !observedStat) {
     observedStat = true;
     observe("metadata");
-    if (kind === "hook" && enabled("expire-hook")) {
-      Date.now = () => {
-        Date.now = clock;
-        return clock() + 500;
-      };
+    // Let the actual parent timeout interrupt a child after a real metadata read.
+    if ((kind === "hook" && enabled("expire-hook")) || (kind === "sync" && enabled("timeout-sync"))) {
+      Bun.sleepSync(1000);
     }
-    if (kind === "sync" && enabled("timeout-sync")) Bun.sleepSync(1000);
   }
-  return Reflect.apply(nativeStat, null, [path, ...args]);
+  return stat;
 }) as typeof nativeStat;
 
 export const openSync: typeof nativeOpen = (path, ...args) => {
@@ -90,10 +88,16 @@ process.on("exit", () => observe("exit", { bytes: Object.fromEntries(bytes) }));
 export const spawnHook: typeof spawnSync = ((command, args, options) => {
   if (!Array.isArray(args) || !args.includes("--refresh-audits")) return spawnSync(command, args, options);
   observe("hook-launch", { timeout: options?.timeout });
-  return spawnSync(command, args, {
+  const result = spawnSync(command, args, {
     ...options,
     env: { ...process.env, ...options?.env, FORGE_FIXTURE_REFRESH_KIND: "hook" },
   });
+  observe("hook-result", {
+    child: result.pid,
+    error: result.error && "code" in result.error ? result.error.code : undefined,
+    signal: result.signal,
+  });
+  return result;
 }) as typeof spawnSync;
 
 // Only the UI launch decision uses this clock. Report collection can still select candidates.

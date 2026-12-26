@@ -30,6 +30,9 @@ type Observation = {
   pid: number;
   now?: number;
   child?: number;
+  launchId?: string;
+  error?: string;
+  signal?: string;
   argv?: string[];
   detached?: boolean;
   streams?: string[];
@@ -43,16 +46,25 @@ function observe(f: Fixture) {
   const preload = join(f.root, "refresh-preload.ts");
   writeFileSync(preload, "import " + JSON.stringify(probe));
   Object.assign(f.env, { BUN_OPTIONS: "--preload=" + preload, FORGE_FIXTURE_REFRESH_PROBE: f.root });
+  let offset = 0;
+  const entries = () =>
+    existsSync(log)
+      ? (readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)) as Observation[])
+      : [];
+  const pending = () => {
+    const all = entries();
+    const exited = new Set(all.filter((entry) => entry.event === "exit").map((entry) => entry.pid));
+    return all.filter((entry) => entry.event === "child" && !exited.has(entry.child!));
+  };
   return {
     get(event?: string, kind?: string) {
-      const entries = existsSync(log)
-        ? (readFileSync(log, "utf8")
-            .trim()
-            .split("\n")
-            .filter(Boolean)
-            .map((line) => JSON.parse(line)) as Observation[])
-        : [];
-      return entries.filter((entry) => (!event || entry.event === event) && (!kind || entry.kind === kind));
+      return entries()
+        .slice(offset)
+        .filter((entry) => (!event || entry.event === event) && (!kind || entry.kind === kind));
     },
     flag(name: string) {
       writeFileSync(join(f.root, name), "");
@@ -61,7 +73,27 @@ function observe(f: Fixture) {
       rmSync(join(f.root, name), { force: true });
     },
     clear() {
-      rmSync(log, { force: true });
+      expect(pending()).toEqual([]);
+      offset = entries().length;
+    },
+    async drain() {
+      // A returned request may have unref'ed a worker which can still touch the archive.
+      await until("all detached workers to exit", () => pending().length === 0 || undefined);
+    },
+    async close() {
+      rmSync(join(f.root, "hold-background"), { force: true });
+      try {
+        await this.drain();
+      } finally {
+        for (const entry of pending()) {
+          try {
+            process.kill(entry.child!);
+          } catch {
+            // The worker may have exited while cleanup was running.
+          }
+        }
+        await f.close();
+      }
     },
   };
 }
@@ -292,10 +324,13 @@ for (const surface of ["SessionStart", "UserPromptSubmit", "HTTP"] as const) {
       const server = surface === "HTTP" ? await f.start() : null;
       const read = () => (server ? f.json(server, task.route) : task.hook(surface as Hook));
       const original = await read();
+      await evidence.drain();
+      expect(task.generation()).toEqual(task.before);
       task.finish();
       assertArchiveSize(task.files);
       evidence.clear();
       evidence.flag("hold-background");
+      evidence.flag(surface === "HTTP" ? "timeout-sync" : "expire-hook");
       expect(await read()).toEqual(original);
       expect(task.generation()).toEqual(task.before);
       const worker = await until(
@@ -305,7 +340,12 @@ for (const surface of ["SessionStart", "UserPromptSubmit", "HTTP"] as const) {
       expect(evidence.get("read")).toEqual([worker]);
       expect(evidence.get("metadata", surface === "HTTP" ? "sync" : "hook")).toHaveLength(1);
       expect(task.generation()).toEqual(task.before);
-      const launch = evidence.get("launch")[0];
+      const child = evidence.get("child");
+      expect(child).toHaveLength(1);
+      expect(child[0]?.child).toBe(worker.pid);
+      const launches = evidence.get("launch");
+      expect(launches).toHaveLength(1);
+      const launch = launches.find((entry) => entry.launchId === child[0]?.launchId);
       const allowance = Number(launch?.argv?.[4]) - Number(launch?.now);
       expect(launch).toMatchObject({
         argv: [
@@ -323,14 +363,17 @@ for (const surface of ["SessionStart", "UserPromptSubmit", "HTTP"] as const) {
       });
       expect(allowance).toBeLessThanOrEqual(15_000);
       expect(allowance).toBeGreaterThanOrEqual(14_950);
-      expect(evidence.get("unref")[0]?.child).toBe(worker.pid);
+      expect(evidence.get("unref")).toMatchObject([{ child: worker.pid, launchId: launch?.launchId }]);
       if (surface === "HTTP") {
         expect(evidence.get("sync-launch")[0]?.timeout).toBeGreaterThan(0);
         expect(evidence.get("sync-launch")[0]?.timeout).toBeLessThanOrEqual(250);
+        expect(evidence.get("sync-result")).toMatchObject([{ signal: "SIGTERM" }]);
       } else {
         expect(evidence.get("hook-launch")[0]?.timeout).toBe(450);
+        expect(evidence.get("hook-result")).toMatchObject([{ error: "ETIMEDOUT", signal: "SIGKILL" }]);
       }
       evidence.release("hold-background");
+      evidence.release(surface === "HTTP" ? "timeout-sync" : "expire-hook");
       expectSinglePass(
         task.files,
         await until("worker exit", () =>
@@ -348,8 +391,7 @@ for (const surface of ["SessionStart", "UserPromptSubmit", "HTTP"] as const) {
         expect(current).toEqual(original);
       }
     } finally {
-      evidence.release("hold-background");
-      await f.close();
+      await evidence.close();
     }
   }, 30_000);
 }
@@ -363,6 +405,12 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
     f.registry();
     const server = await f.start();
     const hookBaseline = first.hook("UserPromptSubmit");
+    expect(await f.json(server, first.route)).toMatchObject(report("partial"));
+    expect(await f.json(server, second.route)).toMatchObject(report("partial"));
+    await evidence.drain();
+    expect(first.generation()).toEqual(first.before);
+    expect(second.generation()).toEqual(second.before);
+    evidence.clear();
     first.finish();
     second.finish();
     evidence.flag("expire-hook");
@@ -371,6 +419,9 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
     expect(first.hook("UserPromptSubmit")).toEqual(hookBaseline);
     const worker = await until("Hook handoff", () => evidence.get("read", "background")[0]);
     expect(await f.json(server, first.route)).toMatchObject(report("partial"));
+    expect(evidence.get("sync-result")).toMatchObject([{ signal: "SIGTERM" }]);
+    expect(evidence.get("hook-result")).toMatchObject([{ error: "ETIMEDOUT", signal: "SIGKILL" }]);
+    expect(evidence.get("metadata", "sync")).toHaveLength(1);
     evidence.flag("expire-ui-before-launch");
     expect(await f.json(server, second.route)).toMatchObject(report("partial"));
     expect(evidence.get("sync-launch")).toHaveLength(1);
@@ -382,10 +433,28 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
         ? true
         : undefined,
     );
-    expect(evidence.get("read", "background")).toHaveLength(2);
+    const readers = evidence.get("read", "background");
+    expect(readers).toHaveLength(2);
+    expect(evidence.get("read")).toEqual(readers);
+    const children = evidence.get("child");
+    expect(children).toHaveLength(3);
+    const childFor = (instance: string, index: number) => {
+      const launch = evidence.get("launch").filter((entry) => entry.argv?.[3] === instance)[index];
+      expect(launch).toBeDefined();
+      const pid = children.find((child) => child.launchId === launch?.launchId)?.child;
+      expect(pid).toBeDefined();
+      return pid!;
+    };
+    const duplicate = childFor(first.work.path, 1);
+    const secondWorker = childFor(second.work.path, 0);
+    expect(childFor(first.work.path, 0)).toBe(worker.pid);
+    expect(evidence.get("exit", "background").find((entry) => entry.pid === duplicate)?.bytes).toEqual({});
+    expect(readers.map((entry) => entry.pid)).toEqual([worker.pid, secondWorker]);
     expect(first.generation()).toEqual(first.before);
     expect(second.generation()).toEqual(second.before);
     evidence.release("hold-background");
+    evidence.release("expire-hook");
+    evidence.release("timeout-sync");
     const firstExit = await until("first workbench publication", () =>
       evidence.get("exit", "background").find((entry) => entry.pid === worker.pid),
     );
@@ -395,7 +464,7 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
       await until("second workbench publication", () =>
         evidence
           .get("exit", "background")
-          .find((entry) => entry.pid !== worker.pid && Object.keys(entry.bytes ?? {}).length > 0),
+          .find((entry) => entry.pid === secondWorker && Object.keys(entry.bytes ?? {}).length > 0),
       ),
     );
     expect(await f.json(server, first.route)).toMatchObject(report("complete", first.usage));
@@ -405,8 +474,7 @@ test("A04 short-budget Hook and HTTP hand off to one worker per task and workben
     first.sealed();
     second.sealed();
   } finally {
-    evidence.release("hold-background");
-    await f.close();
+    await evidence.close();
   }
 }, 30_000);
 
@@ -481,6 +549,6 @@ test("A05 failed startup, exhausted worker and locked publication preserve the a
     expect(await get()).toMatchObject(report("complete", task.usage));
     task.sealed();
   } finally {
-    await f.close();
+    await evidence.close();
   }
 }, 30_000);
