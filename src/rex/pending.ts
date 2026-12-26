@@ -5,7 +5,6 @@ import {
   hasApprovalTable,
   type PendingKind,
   runbookApprovalFacts,
-  specApprovalFacts,
 } from "../ledger/base/approval-facts";
 import { ledgerDbPath, sha256String, type RunbookActions } from "../ledger/base/types";
 import { readBreakGlassFromDb } from "../ledger/break-glass";
@@ -18,9 +17,7 @@ import { validateBaselineWaiverApproval } from "../ledger/review/baseline-waiver
 import { validateRiskWaiverApproval } from "../ledger/review/risk-waivers";
 import { listWaivers, waiverIdPattern } from "../ledger/review-facts/baseline-waivers-read";
 import { listRiskWaivers, riskWaiverIdPattern } from "../ledger/review-facts/risk-waivers-read";
-import { assumptionsGateEnabled, readSpecAssumptions } from "../ledger/spec/spec-assumptions";
-import { latestSpecConfirmation } from "../ledger/spec/spec-confirmation";
-import { readInitialSsot } from "../ledger/spec/spec-documents";
+import { specConfirmationCandidate } from "../ledger/spec/spec-confirmation-candidate";
 import { Ledger } from "../ledger/store";
 import {
   checkReleaseSnapshot,
@@ -30,7 +27,6 @@ import {
 } from "../ledger/release-checks/release-inspection";
 import { PrUnavailable } from "../ledger/delivery-plan/pr";
 import { withinProcessDeadline } from "../git/git";
-import { sha256Hex } from "../shared/hash";
 import { redactArguments, redactAuditText, redactAuditOutputLabels, sensitiveKey } from "../shared/redact";
 
 export type PendingAction = "approve" | "revoke";
@@ -162,38 +158,20 @@ function specs(ledger: Ledger, result: PendingResult, selection?: PendingSelecti
     )
       continue;
     const id = task.task_id;
-    if (ledger.getSpecState(id).freeze_seq !== null) continue;
-    let doc: ReturnType<typeof readInitialSsot>;
+    let doc: ReturnType<typeof specConfirmationCandidate>;
     try {
-      doc = readInitialSsot(ledger, id);
-      if (assumptionsGateEnabled(ledger, id)) readSpecAssumptions(doc.bytes, doc.docPath);
+      doc = specConfirmationCandidate(ledger, id);
     } catch {
       continue;
     }
-    const hash = sha256Hex(doc.bytes);
-    const confirmation = latestSpecConfirmation(ledger, id)?.payload;
-    if (
-      confirmation?.doc_sha256 === hash &&
-      confirmation.doc_path === doc.docPath &&
-      confirmation.spec_dir === doc.relDir
-    )
-      continue;
-    add(
-      result,
-      "approve",
-      "spec",
-      id,
-      [id],
-      "PENDING",
-      specApprovalFacts(task, doc.docPath, doc.relDir, hash),
-      {
-        target: task.title,
-        summary: doc.bytes.toString("utf8"),
-        scope: doc.docPath,
-        versions: { doc_sha256: hash },
-        impact: "Confirm SSOT for independent technical and test specification derivation.",
-      },
-    );
+    if (!doc.pending) continue;
+    add(result, "approve", "spec", id, [id], "PENDING", doc.facts, {
+      target: task.title,
+      summary: doc.bytes.toString("utf8"),
+      scope: doc.docPath,
+      versions: { doc_sha256: doc.docSha256 },
+      impact: "Confirm SSOT for independent technical and test specification derivation.",
+    });
   }
 }
 

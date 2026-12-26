@@ -1,14 +1,14 @@
-import { specApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
+import type { ApprovalCheck } from "../base/approval-facts";
+import { specConfirmationCandidate } from "./spec-confirmation-candidate";
 import { realpathSync } from "node:fs";
-import { sha256Hex } from "../../shared/hash";
 import { matchesGlob } from "../../shared/path";
 import { loadTaskTechStack } from "../../workbench/instance";
 import { postFreezeTests } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
-import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
+import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
 import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
-import { readFreezeDocuments, readInitialSsot } from "./spec-documents";
+import { readFreezeDocuments } from "./spec-documents";
 import {
   effectiveTestBaseline,
   lockedTestCoverage,
@@ -27,7 +27,7 @@ import type {
   TaskSpecState,
 } from "../base/types";
 
-/** Record the exact SSOT approved by an operator's root-session prompt before first freeze. */
+/** Record the exact SSOT approved by an operator's root-session prompt or reconfirm it following a requirement amendment. */
 export function confirmSpecFromPrompt(
   ledger: LedgerReader,
   taskId: string,
@@ -36,28 +36,10 @@ export function confirmSpecFromPrompt(
 ): SpecConfirmedEvent {
   if (!sessionId.trim()) throw new Error("Spec confirmation requires a root session");
   return withImmediateTx(ledger.db, () => {
-    const task = ledger.getTask(taskId);
-    if (!task) throw new Error(`Task not found: ${taskId}`);
-    if (
-      task.status !== "OPEN" ||
-      task.verification_depth === "targeted" ||
-      ledger.getSpecState(taskId).freeze_seq !== null
-    ) {
-      throw new Error(`Spec confirmation requires an OPEN, unfrozen full task: ${taskId}`);
-    }
-
-    const { relDir, docPath, bytes } = readInitialSsot(ledger, taskId);
-    if (assumptionsGateEnabled(ledger, taskId)) readSpecAssumptions(bytes, docPath);
-    const docSha256 = sha256Hex(bytes);
+    const { docPath, relDir, docSha256, facts, pending } = specConfirmationCandidate(ledger, taskId);
     if (check) {
-      const confirmation = latestSpecConfirmation(ledger, taskId)?.payload;
-      if (
-        confirmation?.doc_sha256 === docSha256 &&
-        confirmation.doc_path === docPath &&
-        confirmation.spec_dir === relDir
-      )
-        throw new Error("Native spec confirmation is no longer pending");
-      check("spec", specApprovalFacts(task, docPath, relDir, docSha256), ledger.db);
+      if (!pending) throw new Error("Native spec confirmation is no longer pending");
+      check("spec", facts, ledger.db);
     }
     const identity = {
       event_type: "SPEC_CONFIRMED",
