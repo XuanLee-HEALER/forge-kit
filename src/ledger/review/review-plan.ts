@@ -23,6 +23,7 @@ import {
   reviewAncestry,
   type ReviewRange,
 } from "../review-facts/review-range";
+import { phaseReviewWindow } from "../phase/review-window";
 import { reviewRolesForPaths } from "../review-facts/review-policy";
 
 const thresholds = { handwritten_files: 30, handwritten_lines: 1500 };
@@ -189,37 +190,57 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
   const childGap = childHistoryGap(ledger, task, attachment, liveHead);
   if (childGap) throw new Error(childGap);
   if (!base_sha) throw new Error("Missing task baseline for " + repo + ":" + branch);
-  const baseline = resolveGitCommit(dir, base_sha);
+  const original = resolveGitCommit(dir, base_sha);
+  const phaseWindow = phaseReviewWindow(ledger, attachment);
+  const phaseBase = phaseWindow?.effective_base_sha;
+  const phaseFloor = phaseWindow?.review_floor_seq;
+  const baseline = phaseBase ?? original;
   const base = options.base === undefined ? baseline : resolveGitCommit(dir, options.base);
   const head = options.head === undefined ? liveHead : resolveGitCommit(dir, options.head);
-  if (!isGitAncestor(dir, baseline, liveHead))
+  if (!isGitAncestor(dir, original, liveHead) || !isGitAncestor(dir, baseline, liveHead))
     throw new Error("Task baseline is not an ancestor of the live branch HEAD");
-  if (!isGitAncestor(dir, baseline, base))
+  if (!isGitAncestor(dir, original, base))
     throw new Error("Review base is outside the task baseline ancestry");
-  if (base === head) throw new Error("Empty review range: base and head are the same commit");
+  const signedTip = phaseBase !== undefined && baseline !== original && baseline === liveHead;
+  const explicit = options.base !== undefined || options.head !== undefined;
+  if (base === head && !(signedTip && !explicit))
+    throw new Error("Empty review range: base and head are the same commit");
   if (!isGitAncestor(dir, base, head)) throw new Error("Review base must be an ancestor of head");
   if (!isGitAncestor(dir, head, liveHead)) throw new Error("Review head is outside the live branch ancestry");
 
-  const explicit = options.base !== undefined || options.head !== undefined;
   const entries = readGitRangeChanges(dir, base, head);
-  if (!entries.length) throw new Error("Empty review range: no Git tree changes");
+  if (!entries.length && !(signedTip && !explicit))
+    throw new Error("Empty review range: no Git tree changes");
   const allPaths = gitRangePaths(
     base === baseline && head === liveHead ? entries : readGitRangeChanges(dir, baseline, liveHead),
   );
   const settings = installedInstance(ledger.workbenchRoot)?.review?.value;
-  const required_roles = [
-    ...reviewRolesForPaths(settings, task.verification_depth, repo, allPaths).keys(),
-  ].sort();
+  const required_roles = signedTip
+    ? []
+    : [...reviewRolesForPaths(settings, task.verification_depth, repo, allPaths).keys()].sort();
   const spec = ledger.getSpecState(taskId);
   const ancestor = reviewAncestry(dir);
   const ranges = new Map<string, RoleRange>();
   const blockers: string[] = [];
   const add = (range: ReviewRange, role?: string) => addRoleRange(ranges, range, role);
   if (spec.state === "FROZEN") {
-    const facts = parentReviewFacts(ledger, attachment, liveHead, spec, dir, ancestor);
+    const facts = parentReviewFacts(
+      ledger,
+      attachment,
+      liveHead,
+      spec,
+      dir,
+      ancestor,
+      undefined,
+      undefined,
+      undefined,
+      phaseFloor,
+    );
     for (const [seq, issue] of facts.issues)
       blockers.push(issue.role + " " + issue.status + " review #" + seq);
-    const absorbed = boundAbsorptions(ledger, attachment, spec, "review");
+    const absorbed = boundAbsorptions(ledger, attachment, spec, "review").filter(
+      (binding) => phaseFloor === undefined || binding.seq >= phaseFloor,
+    );
     const composed =
       absorbed.length &&
       absorbedReviewCoverage(
@@ -232,8 +253,11 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
           ...binding.proof,
           sources: readAbsorbedReviewSources(ledger, binding),
         })),
+        original,
       );
-    if (composed) {
+    if (signedTip) {
+      // The checkpoint itself already contains valid coverage at the live tip.
+    } else if (composed) {
       for (const review of composed.reviews) {
         if (review.prefix) add({ base: baseline, head: liveHead }, review.role);
         else for (const gap of review.gaps) add({ base: gap.base, head: gap.head }, review.role);
@@ -255,9 +279,11 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
       if (selected) for (const range of selected.ranges) add(range, selected.role);
       else add({ base: baseline, head: liveHead });
     }
-  } else if (required_roles.length) {
-    for (const role of required_roles) add({ base: baseline, head: liveHead }, role);
-  } else add({ base: baseline, head: liveHead });
+  } else if (!signedTip) {
+    if (required_roles.length) {
+      for (const role of required_roles) add({ base: baseline, head: liveHead }, role);
+    } else add({ base: baseline, head: liveHead });
+  }
   const statsByRange = new Map<string, Awaited<ReturnType<typeof rangeStats>>>();
   async function sizeRanges(ranges: Iterable<RoleRange>) {
     const sized = [];

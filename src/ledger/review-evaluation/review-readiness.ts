@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { checkpointReviewRoles, phaseReviewWindow } from "../phase/review-window";
 import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
 import { absorbedReviewCoverage, absorbedReviewGaps } from "../absorb-facts/absorb-review-graph";
 import { readAbsorbedReviewSources } from "../absorb-facts/absorb-review-sources";
@@ -66,7 +67,9 @@ export function checkReviewReadiness(
   let requiredRoles: ReviewRole[] | undefined;
   try {
     const ancestor = reviewAncestry(dir);
-    const { base, byRole } = parentReviewFacts(
+    const phaseWindow = phaseReviewWindow(ledger, attachment);
+    const phaseFloor = phaseWindow?.review_floor_seq;
+    const facts = parentReviewFacts(
       ledger,
       attachment,
       head,
@@ -76,9 +79,13 @@ export function checkReviewReadiness(
       unresolvedIssues,
       recordedRoles,
       waivers,
+      phaseFloor,
     );
+    const { byRole } = facts;
+    const phaseBase = phaseWindow?.effective_base_sha;
+    const base = phaseBase ?? facts.base;
 
-    if (!ancestor(base, head)) {
+    if (!ancestor(facts.base, head) || !ancestor(base, head)) {
       coverageMissing = required + ". The task baseline is not an ancestor of delivery HEAD";
     } else {
       const trees = compareReviewTrees(dir, base, head);
@@ -86,7 +93,11 @@ export function checkReviewReadiness(
         throw new ReviewGitError("Cannot inspect task baseline or delivery HEAD tree");
       const policy = requiredReviewRoles(settings, depth, repo, dir, base, head, trees === "changed");
       requiredRoles = [...policy.keys()];
-      const absorbed = trees === "changed" && boundAbsorptions(ledger, attachment, spec, "review");
+      const absorbed =
+        trees === "changed" &&
+        boundAbsorptions(ledger, attachment, spec, "review").filter(
+          (binding) => phaseFloor === undefined || binding.seq >= phaseFloor,
+        );
       const composed =
         absorbed &&
         absorbed.length &&
@@ -100,6 +111,7 @@ export function checkReviewReadiness(
             ...binding.proof,
             sources: readAbsorbedReviewSources(ledger, binding),
           })),
+          facts.base,
         );
       if (composed) {
         requiredRoles = composed.requiredRoles;
@@ -109,6 +121,9 @@ export function checkReviewReadiness(
           return gaps;
         });
         if (gaps.length) coverageMissing = [required, ...gaps].join(". ");
+      } else if (base === head && phaseWindow && base !== facts.base) {
+        requiredRoles = [];
+        for (const role of checkpointReviewRoles(ledger, attachment, phaseWindow)) recordedRoles.add(role);
       } else if (trees === "equal") {
         coverageMissing = required + ". The task baseline and delivery HEAD trees are identical";
       } else if (policy.size) {
@@ -171,6 +186,7 @@ export function parentReviewFacts(
   unresolvedIssues = new Map<number, ReviewReceipt & { attachedBase: string | null }>(),
   roles = new Set<string>(),
   waivers?: AppliedReviewWaiver[],
+  phaseFloor?: number,
 ) {
   const { task_id, repo, branch, base_sha } = attachment;
   const floor = minimumReviewFloor(spec);
@@ -202,9 +218,19 @@ export function parentReviewFacts(
   for (const ev of events) {
     if (ev.event_type === "REPO_DETACHED") {
       attachedBase = undefined;
+      if (phaseFloor !== undefined) {
+        passes.length = 0;
+        issues.clear();
+        byRole.clear();
+      }
       continue;
     }
     if (ev.event_type === "REPO_ATTACHED") {
+      if (phaseFloor !== undefined) {
+        passes.length = 0;
+        issues.clear();
+        byRole.clear();
+      }
       attachedBase = (JSON.parse(ev.payload_json) as { base_sha?: string }).base_sha ?? null;
       continue;
     }
@@ -212,8 +238,9 @@ export function parentReviewFacts(
     const review = readReviewReceipt(ev, spec, ledger);
     if (!review) continue;
     const range = { role: review.role, base: review.base, head: review.head, attachedBase };
-    if (review.status === "pass") passes.push({ ...range, seq: ev.seq, summary: review.summary });
-    else issues.set(ev.seq, { ...review, attachedBase });
+    if (review.status === "pass") {
+      passes.push({ ...range, seq: ev.seq, summary: review.summary });
+    } else issues.set(ev.seq, { ...review, attachedBase });
     if (!byRole.has(range.role)) byRole.set(range.role, []);
   }
 
@@ -235,9 +262,10 @@ export function parentReviewFacts(
 
   for (const pass of passes) {
     if (!applies(pass)) continue;
-    if (pass.head === head) roles.add(pass.role);
+    const contributes = phaseFloor === undefined || pass.seq >= phaseFloor;
+    if (contributes && pass.head === head) roles.add(pass.role);
     const ranges = byRole.get(pass.role)!;
-    ranges.push(pass);
+    if (contributes) ranges.push(pass);
     for (const [, reference] of pass.summary.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi)) {
       const seq = Number(reference);
       const issue = issues.get(seq);
@@ -247,7 +275,13 @@ export function parentReviewFacts(
         !(issue.status === "blocked" && ancestor(issue.head, pass.base))
       )
         continue;
-      if (issue.status === "blocked" && applies(issue)) ranges.push(issue);
+      if (
+        contributes &&
+        issue.status === "blocked" &&
+        (phaseFloor === undefined || seq >= phaseFloor) &&
+        applies(issue)
+      )
+        ranges.push(issue);
       issues.delete(seq);
     }
   }
@@ -255,7 +289,7 @@ export function parentReviewFacts(
   waivers?.push(...readEffectiveReviewWaivers(ledger, attachment, spec));
   for (const [seq] of applicableReviewWaivers(ledger, attachment, spec, head, issues)) {
     const issue = issues.get(seq)!;
-    if (applies(issue)) {
+    if ((phaseFloor === undefined || seq >= phaseFloor) && applies(issue)) {
       byRole.get(issue.role)!.push(issue);
       if (issue.head === head) roles.add(issue.role);
     }
