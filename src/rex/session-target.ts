@@ -88,6 +88,28 @@ function blockList(selector: string, deadline: number): BlockRow[] | null {
   return rows;
 }
 
+function validProcessDetails(process: Record<string, unknown>): boolean {
+  return (
+    (!("user_id" in process) || Number.isSafeInteger(process.user_id)) &&
+    ["user", "name", "path", "invoked_path", "argv0", "script", "cwd"].every(
+      (key) => !(key in process) || typeof process[key] === "string",
+    )
+  );
+}
+
+function validAncestor(value: unknown): boolean {
+  const process = object(value);
+  return Boolean(
+    process &&
+      typeof process.pid === "number" &&
+      Number.isSafeInteger(process.pid) &&
+      process.pid > 0 &&
+      Number.isSafeInteger(process.user_id) &&
+      typeof process.name === "string" &&
+      validProcessDetails(process),
+  );
+}
+
 /** A terminal observation must have coherent known fields, even when no foreground exists. */
 function validTerminalObservation(reply: Record<string, unknown>): boolean {
   for (const which of ["child", "foreground"] as const) {
@@ -95,15 +117,21 @@ function validTerminalObservation(reply: Record<string, unknown>): boolean {
     const nested = reply[which];
     if (direct != null && !(typeof direct === "number" && Number.isSafeInteger(direct) && direct > 1))
       return false;
-    if (nested != null && (!object(nested) || !terminalPid(reply, which))) return false;
+    if (nested != null) {
+      const process = object(nested);
+      if (!process || !terminalPid(reply, which) || !validProcessDetails(process)) return false;
+    }
   }
   if ("home" in reply && typeof reply.home !== "string") return false;
-  if ("ancestors" in reply && !Array.isArray(reply.ancestors)) return false;
-  if (reply.last_exit != null && typeof object(reply.last_exit)?.exit_code !== "number") return false;
+  if (reply.ancestors != null && (!Array.isArray(reply.ancestors) || !reply.ancestors.every(validAncestor)))
+    return false;
+  if (reply.last_exit != null) {
+    const exit = object(reply.last_exit);
+    if (!exit || !Number.isSafeInteger(exit.exit_code) || ("error" in exit && typeof exit.error !== "string"))
+      return false;
+  }
   return (
-    ["child", "child_pid", "foreground", "foreground_pid"].some((key) => key in reply) ||
-    reply.last_exit != null ||
-    ("last_exit" in reply && "home" in reply)
+    ["child", "child_pid", "foreground", "foreground_pid"].some((key) => key in reply) || "last_exit" in reply
   );
 }
 
