@@ -195,7 +195,14 @@ test("configured stages execute in declaration order against one isolated revisi
   expect(f.evidence().at(-1)).toMatchObject({
     kind: "verify",
     status: "fail",
-    meta: { stages: [{ stage: "before", exit_code: 9 }] },
+    meta: {
+      stages: [
+        { stage: "before", exit_code: 9 },
+        { stage: "compile", exit_code: 0 },
+        { stage: "suite", exit_code: 0 },
+        { stage: "after", exit_code: 0 },
+      ],
+    },
   });
 }, 30_000);
 
