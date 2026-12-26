@@ -240,6 +240,8 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 
 `src/ledger/cli/cli-readiness.ts` 按回执筛选候选，`src/ledger/readiness/verification-hint.ts` 读取 diff 并生成建议。
 
+阶段签收、转向与决定作废也由同一账本记录。显式启用后才产生阶段事件及读模型，详见 [阶段签收](phase-checkpoint.md)。
+
 ## 代码路标
 
 - **表与连接。** `src/ledger/store.ts` 配置连接，`schema.ts` 管迁移和链校验，`types.ts` 定义摘要输入。

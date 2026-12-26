@@ -41,6 +41,8 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 
 按 feature 登记接力，新主会话用 `$ready`。
 
+可选 `ledger phase start/checkpoint/pivot`，有效签收后增量评审，`verify --stage` 定向验证；关账须任务级 `verify --mode all`（无 `--stage`）。
+
 ## 评审、验证与交付
 
 review 派发前查 `forge ledger reviews <task-id>`、冻结规格和 `forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片和综合。主线程留原稿，`forge ledger review-record` 记角色、范围、会话。verify 干净检出目标 SHA，跑选中阶段，从公开入口验收。报告列实测输出、退出状态或持久化结果，区分执行通过、仅编译、失败、未验证。ship 按实例终点、本次授权执行，默认 PR 合入 main 并核远端回执。移交、批次按任务记版本、见证。外部 PR 意见用 pr-triage。

@@ -27,13 +27,15 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
 `forge ledger amend` 不另设人工审批门槛。每次 `--reason` 须如实写明操作者对本次具体变更的明确批准，或说明属于无人值守的测试夹具或接线修复，并保留原业务断言和阈值。禁止虚构或沿用旧批准。交付报告逐项列出所有修订及理由。
 
-完整模式的 `ssot.md` 只承载初始核心不变量与稳定业务契约，夹具、验收登录和环境接线写入 `test-spec.md`。首冻仅有三份规格。首冻后兼容新增承诺通过 `forge ledger amend --scope addendum` 首次创建或追加 `addendum.md`，另起 Markdown 条目写明承诺和适用边界。只解锁增补及两份派生规格，保留 SSOT 哈希、旧增补条目和已锁测试。独立评审增补、派生规格和新增代码时，对照 SSOT 和前序条目核查语义一致性；哈希一致不能代替语义审查。冲突列为 blocked，经操作者确认后用 `requirement` 或 `invariant` 修订 SSOT 并全量重审。
+完整模式的 `ssot.md` 只承载初始核心不变量与稳定业务契约，夹具、验收登录和环境接线写入 `test-spec.md`。首冻仅有三份规格。首冻后兼容新增承诺通过 `forge ledger amend --scope addendum` 首次创建或追加 `addendum.md`，另起 Markdown 条目写明承诺和适用边界。只解锁增补及两份派生规格，保留 SSOT 哈希、旧增补条目和已锁测试。独立评审增补、派生规格和新增代码时，对照 SSOT 和前序条目核查语义一致性；哈希一致不能代替语义审查。冲突列为 blocked，经操作者确认后用 `requirement` 或 `invariant` 修订 SSOT 并重审受水位影响的完整范围；已启用 Phase Checkpoint 的任务按合法签收前缀之后的范围重审。
 
 重冻按角色水位保留有效评审覆盖。requirement/invariant 推进全部角色，tech_spec 只推进 quality/simplify，addendum/test_spec 不推进。按 review-plan 的 dispatch_ranges 分派实际可登记范围，并核对 pending_ranges 覆盖缺口和 blockers；评审覆盖复用不豁免验证。子任务只开发、评审和验证从初始分叉点 P0 到 C_end 的自身差异，独立关账，不引入 P0 后父分支更新、不合回父分支；父任务独占集成、冲突解决、语义适配、合并边复核、集成验证及 absorb。
 
 Thin Orchestrator：预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor，只收最多 15 行结构化摘要与产物路径。压缩后按需读短段落。
 
 严格契约的长程任务先按独立阶段安排检查点，明示停机条件，避免无停机条件地持续自治。
+
+需要账本签收时，可在同一 OPEN 任务显式启用 Phase Checkpoint，执行 [阶段签收与转向](references/phase-checkpoint.md)。普通任务继续原流程。已启用任务可用合法签收链复用增量评审，活动阶段用 `forge verify --stage <id>` 定向验证；最终交付仍须任务级全量验证，使用 `forge verify --mode all` 并省略 `--stage`。
 
 独立阶段完成或主会话累计多次压缩（例如至少三次）时，在旧主会话登记接力。
 
