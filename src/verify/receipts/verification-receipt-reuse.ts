@@ -58,12 +58,6 @@ function findReusableReceipt(
     const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq);
     if (!meta) continue;
     const sameExecution = meta.environment === environment && meta.reuse_key === reuseKey;
-    if (
-      receipt.status === "pass" &&
-      !sameExecution &&
-      !(Array.isArray(meta.stages) && meta.stages.some((result) => result?.waiver_id))
-    )
-      continue;
     let fingerprintsUsed = false;
     const status = fullVerificationStatus(
       receipt.status,
