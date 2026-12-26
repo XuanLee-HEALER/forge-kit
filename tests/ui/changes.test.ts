@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, renameSync, symlinkSync, watch } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, symlinkSync, watch } from "node:fs";
 import { join } from "node:path";
 import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
 import {
@@ -209,9 +209,25 @@ test("G02 rejects unauthorized inputs before work and keeps Git, ledger, archive
     writeFixtureFile(join(f.a.path, ".workbench/audit/authorized/summary.json"), "{}");
     const probe = gitProbes(f, g.app);
     const protectedState = () => fingerprints(f.a.path, f.b.path, f.http.registryPath, privatePath);
+    const gitDir = join(g.app, ".git");
+    const gitDirectoryState = () => {
+      const { ino, mtimeNs, ctimeNs } = statSync(gitDir, { bigint: true });
+      return { ino, mtimeNs, ctimeNs };
+    };
+    const gitDirectoryBefore = gitDirectoryState();
     let touchedLock = false;
-    const watcher = watch(join(g.app, ".git"), (_, path) => {
-      if (path?.toString() === "index.lock") touchedLock = true;
+    const watcher = watch(gitDir, (_, path) => {
+      // macOS may deliver queued events from fixture initialization after watch starts.
+      if (path?.toString() === "index.lock") {
+        const { ino, mtimeNs, ctimeNs } = gitDirectoryState();
+        if (
+          ino !== gitDirectoryBefore.ino ||
+          mtimeNs !== gitDirectoryBefore.mtimeNs ||
+          ctimeNs !== gitDirectoryBefore.ctimeNs
+        ) {
+          touchedLock = true;
+        }
+      }
     });
     try {
       const server = f.start();
@@ -295,6 +311,8 @@ test("G02 rejects unauthorized inputs before work and keeps Git, ledger, archive
       expect(protectedState()).toEqual(protectedBefore);
       f.ledger.db.query("DELETE FROM task_repos WHERE task_id = ? AND repo = ?").run("authorized", "app");
       await denied(f.request("authorized", "diff", { path: "shared.txt", repo: "app" }), [400, 404]);
+      // Creating and removing an ephemeral lock changes directory metadata even if no event arrives.
+      expect(gitDirectoryState()).toEqual(gitDirectoryBefore);
     } finally {
       watcher.close();
     }
