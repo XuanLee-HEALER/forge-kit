@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { localWorkbenchDirectory } from "./paths";
-import { parseRexObject, runRex } from "./process";
+import { parseRexObject, runRex } from "./process-cli";
 import { type ProcessIdentity, sameProcess, terminalProcessSnapshot } from "./process-identity";
 
 export interface SessionTarget {

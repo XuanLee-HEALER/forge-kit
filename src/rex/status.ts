@@ -24,7 +24,7 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
     cli.available && environment && localContext && managed.complete && (revision === null || revision >= 17)
       ? parseRexObject(
           runRex(
-            rexActionArgs("forge_ask_pick", { probe: true, cwd }, Math.min(deadline, Date.now() + 500)),
+            rexActionArgs("forge_ask_pick", { probe: true, cwd }, Math.min(deadline, Date.now() + 1200)),
             Math.min(700, deadline - Date.now()),
           ),
         )

@@ -1,5 +1,6 @@
 -- forge-kit managed Rex integration
 -- Runs in the loaded Rex configuration. No shell or focus-dependent terminal writes.
+local forge = "forge"
 local terminal = "com.superlogical.terminal"
 local active = setmetatable({}, { __mode = "v" })
 local statuses = {
@@ -71,7 +72,7 @@ local function command(cwd, argv, timeout)
 end
 
 local function root_for(cwd, timeout)
-  local data = command(cwd, { "forge", "rex", "navigation", "--json", "--root-only" }, timeout)
+  local data = command(cwd, { forge, "rex", "navigation", "--json", "--root-only" }, timeout)
   local root = data and data.workbench_root
   if type(root) == "string" and root:sub(1, 1) == "/" and not root:find("%z") then return root end
 end
@@ -345,7 +346,7 @@ end
 
 local function identity(fixed, obs)
   if not obs then return nil end
-  local data = command(fixed.cwd, { "forge", "rex", "identity", "--block", fixed.block,
+  local data = command(fixed.cwd, { forge, "rex", "identity", "--block", fixed.block,
     "--observations", encode(obs) })
   if not data or data.block_id ~= fixed.block or data.workbench_root ~= fixed.root or
      type(data.session_id) ~= "string" or type(data.name) ~= "string" or
@@ -364,7 +365,7 @@ local function same_identity(first, second)
 end
 
 local function pending(fixed, target, item, action)
-  local argv = { "forge", "rex", "pending", "--json", "--session", target.session_id }
+  local argv = { forge, "rex", "pending", "--json", "--session", target.session_id }
   if item then
     argv[#argv + 1] = "--kind"; argv[#argv + 1] = item.kind
     argv[#argv + 1] = "--id"; argv[#argv + 1] = item.id
@@ -459,7 +460,7 @@ local function approval(ctx, args)
         end
       end
       if not valid then return result("failed", "Approval changed or expired. Confirm again.") end
-      local prepared = command(fixed.cwd, { "forge", "rex", "prepare-submit",
+      local prepared = command(fixed.cwd, { forge, "rex", "prepare-submit",
         "--identity", encode(target), "--observations", encode(obs),
         "--kind", item.kind, "--id", item.id, "--action", action, "--fingerprint", item.fingerprint })
       if not prepared then return result("failed", "Cannot prepare approval. Check the terminal before retrying.") end
@@ -469,7 +470,7 @@ local function approval(ctx, args)
       if prepared.line ~= line or not same_identity(target, final) or
          (type(prepared.expires_at) == "number" and prepared.expires_at <= os.time()) then
         if type(prepared.token) == "string" then
-          command(fixed.cwd, { "forge", "rex", "cancel-submit", "--identity", encode(target),
+          command(fixed.cwd, { forge, "rex", "cancel-submit", "--identity", encode(target),
             "--token", prepared.token })
         end
         return result("failed", "Target or directive changed before submission.")
@@ -488,7 +489,7 @@ local function approval(ctx, args)
 end
 
 local function navigation(fixed)
-  local data = command(fixed.cwd, { "forge", "rex", "navigation", "--json" })
+  local data = command(fixed.cwd, { forge, "rex", "navigation", "--json" })
   if data and data.workbench_root == fixed.root then return data end
 end
 

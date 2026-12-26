@@ -1,6 +1,15 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import bundledLua from "../../core/rex/forge_kit.lua" with { type: "text" };
 import { atomicWriteFile } from "../shared/fs-safe";
 import { runRex } from "./process";
@@ -11,6 +20,44 @@ const appendedBegin = begin + " (added separator)";
 const appendedAfterCrBegin = begin + " (added separator after CR)";
 const end = "-- END forge-kit managed Rex integration";
 const requireLine = 'pcall(require, "forge_kit")';
+const defaultLauncher = 'local forge = "forge"';
+
+/** Resolve only the launcher adjacent to an actual managed CLI bundle. */
+function managedLauncher(entry: string): string | undefined {
+  try {
+    if (!isAbsolute(entry)) return;
+    const cli = realpathSync.native(entry);
+    const bin = dirname(cli);
+    if (basename(cli) !== "cli.js" || basename(bin) !== "bin" || basename(dirname(bin)) !== ".workbench")
+      return;
+    const launcher = join(bin, "forge");
+    if (!lstatSync(cli).isFile() || !lstatSync(launcher).isFile()) return;
+    accessSync(launcher, constants.X_OK);
+    return launcher;
+  } catch {
+    return;
+  }
+}
+
+function renderLua(launcher?: string): string {
+  if (!launcher) return bundledLua;
+  // Lua decimal byte escapes encode every path byte without injecting syntax or shell text.
+  const literal = Array.from(Buffer.from(launcher), (byte) => `\\${String(byte).padStart(3, "0")}`).join("");
+  return bundledLua.replace(defaultLauncher, `local forge = "${literal}"`);
+}
+
+/** Recognize a rendered asset across CLI entry points, validating its installed launcher. */
+function installedLauncher(content: string): string | undefined {
+  const encoded = /^local forge = "((?:\\\d{3})+)"$/m.exec(content)?.[1];
+  if (!encoded) return;
+  const bytes = encoded.slice(1).split("\\").map(Number);
+  if (bytes.some((byte) => byte > 255 || byte === 0)) return;
+  const buffer = Buffer.from(bytes);
+  const launcher = buffer.toString("utf8");
+  if (!Buffer.from(launcher).equals(buffer) || !isAbsolute(launcher)) return;
+  if (managedLauncher(join(dirname(launcher), "cli.js")) === launcher && renderLua(launcher) === content)
+    return launcher;
+}
 
 export function configDir(path?: string): string {
   return resolve(path ?? join(homedir(), ".config", "rex"));
@@ -69,11 +116,13 @@ function inspect(dir: string) {
 export function managedStatus(dir = configDir()) {
   try {
     const { lua, managedBlock, managedLua, conflict } = inspect(dir);
+    const current =
+      !!lua && managedLua && (lua.content === bundledLua || installedLauncher(lua.content) !== undefined);
     return {
       file: lua ? (managedLua ? "managed" : "unmanaged") : "missing",
       wiring: managedBlock ? "managed" : "missing",
-      current: managedLua && lua?.content === bundledLua,
-      complete: managedBlock && managedLua && lua?.content === bundledLua && !conflict,
+      current,
+      complete: managedBlock && current && !conflict,
       conflict,
     };
   } catch {
@@ -95,9 +144,12 @@ export function modifyInstallation(install: boolean, dir: string, reload: boolea
   try {
     if (install) {
       if (!bundledLua.startsWith(owner + "\n")) throw new Error("Invalid embedded Rex asset");
+      const launcher =
+        managedLauncher(Bun.main) ?? (state.lua ? installedLauncher(state.lua.content) : undefined);
+      const asset = renderLua(launcher);
       mkdirSync(dir, { recursive: true });
-      if (state.lua?.content !== bundledLua) {
-        replace(state.luaPath, bundledLua, state.lua);
+      if (state.lua?.content !== asset) {
+        replace(state.luaPath, asset, state.lua);
         changes.push("forge_kit.lua");
       }
       if (!state.managedBlock) {

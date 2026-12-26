@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { rexFixture } from "./fixture";
+import { cli, rexFixture } from "./fixture";
 
 const userInit = '-- User bindings\nlocal user_binding = "cmd-shift-u"\n';
 
@@ -210,6 +210,84 @@ test("runtime T01: version stdout supplies API revision and preserves previous r
       ask_attemptable: false,
       ask_available: false,
     });
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
+test("runtime wiring: installed Action executes the trusted launcher without a PATH forge", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    const cwd = realpathSync(f.work);
+    const bin = join(f.root, "trusted path", ".workbench", "bin");
+    mkdirSync(bin, { recursive: true });
+    const bundle = join(bin, "cli.js");
+    // The entrypoint runs the real CLI with the same Bun.main layout as a managed installation.
+    writeFileSync(bundle, `import ${JSON.stringify(cli)};\n`);
+    const launcher = join(bin, "forge");
+    const log = join(f.root, "launcher-log");
+    writeFileSync(
+      launcher,
+      '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" >> "$LAUNCHER_LOG"\nexec bun "$(dirname "$0")/cli.js" "$@"\n',
+      { mode: 0o755 },
+    );
+    f.env.LAUNCHER_LOG = log;
+    const untrusted = join(cwd, "forge");
+    writeFileSync(untrusted, '#!/bin/sh\nprintf "unexpected\\n" >> "$LAUNCHER_LOG"\nexit 1\n', {
+      mode: 0o755,
+    });
+    const run = (argv: string[]) => {
+      const result = f.run(argv);
+      expect(result.code, result.err + result.out).toBe(0);
+      return result.out;
+    };
+    const invoke = (...args: string[]) => run([process.execPath, bundle, ...args]);
+    const installed = JSON.parse(invoke("rex", "install", "--no-reload"));
+    expect(installed.managed).toMatchObject({ current: true, complete: true });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({ changed: false });
+    expect(JSON.parse(f.ok("rex", "status", "--json")).managed).toMatchObject({
+      current: true,
+      complete: true,
+    });
+    const lua = Bun.which("lua");
+    if (!lua) throw new Error("Rex Action tests require Lua");
+    const probe = [lua, join(import.meta.dir, "launcher-probe.lua"), f.config, cwd, realpathSync(launcher)];
+    expect(run(probe).trim()).toBe("unverified");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+    ]);
+    // A PATH containing the working directory must still invoke only the trusted executable.
+    f.env.PATH = `${cwd}:${f.env.PATH}`;
+    expect(run(probe).trim()).toBe("unverified");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+      cwd,
+      "rex",
+      "navigation",
+      "--json",
+      "--root-only",
+    ]);
+    const asset = join(f.config, "forge_kit.lua");
+    const original = readFileSync(asset, "utf8");
+    writeFileSync(asset, original + "\n-- tampered\n");
+    expect(JSON.parse(f.ok("rex", "status", "--json")).managed).toMatchObject({
+      current: false,
+      complete: false,
+    });
+    expect(JSON.parse(invoke("rex", "install", "--no-reload"))).toMatchObject({
+      changed: true,
+      managed: { current: true, complete: true },
+    });
+    expect(readFileSync(asset, "utf8")).toBe(original);
   } finally {
     f.cleanup();
   }
