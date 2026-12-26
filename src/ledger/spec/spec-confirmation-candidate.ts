@@ -4,7 +4,7 @@ import type { TaskReadAccess } from "../base/types";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
 import { latestSpecConfirmation } from "./spec-confirmation";
 import { readInitialSsot } from "./spec-documents";
-import { getSpecState } from "./spec-state";
+import { getSpecState, readFrozenPayload } from "./spec-state";
 
 /** Resolve a confirmation target and its native approval facts from the current task snapshot. */
 export function specConfirmationCandidate(ledger: TaskReadAccess, taskId: string) {
@@ -33,6 +33,7 @@ export function specConfirmationCandidate(ledger: TaskReadAccess, taskId: string
   }
   const doc = readInitialSsot(ledger, taskId, spec.spec_dir ?? undefined);
   if (assumptionsGateEnabled(ledger, taskId)) readSpecAssumptions(doc.bytes, doc.docPath);
+  else if (requirementSeq !== undefined) readSpecAssumptions(doc.bytes, doc.docPath, true);
   const docSha256 = sha256Hex(doc.bytes);
   const confirmation = latestSpecConfirmation(ledger, taskId);
   const confirmed =
@@ -45,6 +46,22 @@ export function specConfirmationCandidate(ledger: TaskReadAccess, taskId: string
     if (confirmed)
       throw new Error("Current SSOT has already been confirmed for this requirement amendment: " + taskId);
     if (spec.hashes?.ssot !== docSha256 || spec.files?.ssot !== doc.docPath)
+      throw new Error("Current SSOT differs from the refrozen requirement: " + taskId);
+    // The first freeze after this requirement binds its supplemental approval to that SSOT.
+    // Later lock-only or same-content freezes retain the opportunity to confirm it.
+    const firstRefreeze = ledger.db
+      .query<{ payload_json: string }, [string, number]>(
+        "SELECT payload_json FROM events WHERE task_id=? AND event_type='SPEC_FROZEN' AND seq>? ORDER BY seq LIMIT 1",
+      )
+      .get(taskId, requirementSeq);
+    const requirementSnapshot = firstRefreeze
+      ? readFrozenPayload(ledger.workbenchRoot, firstRefreeze.payload_json)
+      : null;
+    if (
+      requirementSnapshot?.spec_dir !== doc.relDir ||
+      requirementSnapshot.files?.ssot !== doc.docPath ||
+      requirementSnapshot.hashes?.ssot !== docSha256
+    )
       throw new Error("Current SSOT differs from the refrozen requirement: " + taskId);
   }
   return {
