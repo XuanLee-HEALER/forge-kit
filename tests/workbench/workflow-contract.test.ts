@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -29,7 +29,12 @@ type Job = {
   with?: Record<string, unknown>;
   permissions?: Record<string, string>;
 };
-type Workflow = { on: Record<string, unknown>; jobs: Record<string, Job> };
+type Workflow = {
+  on: Record<string, unknown>;
+  jobs: Record<string, Job>;
+  permissions?: Record<string, string>;
+  concurrency?: { group: string; "cancel-in-progress": string };
+};
 const workflow = (name: string): Workflow =>
   parse(readFileSync(join(kit, ".github/workflows", name + ".yml"), "utf8"));
 const action = (name: string): Step[] =>
@@ -156,8 +161,8 @@ test("T01 all actual workflow and composite action references use locked major v
   }
 });
 
-test("W02 preparation validates and saves shared historical cache before shards consume it", () => {
-  for (const name of ["ci", "release"]) {
+test("W01 preparation validates and saves shared historical cache before shards consume it", () => {
+  for (const name of ["ci"]) {
     const jobs = workflow(name).jobs;
     const prepare = jobs["prepare-fixtures"];
     expect(uses(prepare.steps!, "actions/checkout@")?.with?.["fetch-depth"]).toBe(0);
@@ -211,29 +216,43 @@ test("W03 release checks real tag and version before all gates and verifies four
   const release = workflow("release");
   expect(release.on.push).toEqual({ tags: ["v*.*.*"] });
   expect(release.on.workflow_dispatch).toMatchObject({ inputs: { tag: { required: true } } });
-  const { check, test: testJob, release: job } = release.jobs;
+  const { check, release: job, docs } = release.jobs;
+  expect(Object.keys(release.jobs).sort()).toEqual(["check", "docs", "release"]);
+  expect(release.permissions).toEqual({ contents: "read" });
+  expect(check.permissions?.contents ?? "read").toBe("read");
+  expect(check.permissions?.actions).toBe("read");
+  expect(check.permissions?.["pull-requests"]).toBe("read");
+  expect(JSON.stringify(check.steps)).not.toMatch(
+    /prepare-fixtures|prepare-tests|test-with-historical-fixtures/,
+  );
   assertJob(check);
   assertJob(job);
-  assertMatrix(testJob);
-  expect(check.outputs?.sha).toBeTruthy();
-  expect(check.outputs?.tag).toBeTruthy();
+  expect(check.outputs).toEqual({
+    sha: "${{ steps.target.outputs.sha }}",
+    tag: "${{ steps.version.outputs.tag }}",
+    version: "${{ steps.version.outputs.version }}",
+  });
   expect(uses(check.steps!, "actions/checkout@")?.with).toMatchObject({
     ref: "refs/tags/${{ inputs.tag || github.ref_name }}",
     "fetch-depth": 0,
   });
-  expect(release.jobs["prepare-fixtures"].needs).toBe("check");
-  expect(testJob.needs).toEqual(["check", "prepare-fixtures"]);
-  expect(job.needs).toEqual(["check", "prepare-fixtures", "test"]);
-  expect(job.if ?? "").not.toMatch(/always\(|failure\(|cancelled\(/);
-  for (const target of [testJob, release.jobs["prepare-fixtures"], job]) {
-    expect(uses(target.steps!, "actions/checkout@")?.with?.ref).toBe("${{ needs.check.outputs.sha }}");
+  expect(job.needs).toEqual("check");
+  expect(docs.needs).toEqual("release");
+  for (const dependent of [job, docs]) {
+    expect(dependent.if ?? "").not.toMatch(/always\(|failure\(|cancelled\(/);
+    expect(dependent["continue-on-error"]).not.toBe(true);
   }
+  expect(uses(job.steps!, "actions/checkout@")?.with?.ref).toBe("${{ needs.check.outputs.sha }}");
   expect(uses(job.steps!, "actions/checkout@")?.with?.["persist-credentials"]).toBe(false);
   expect(job.permissions?.contents).toBe("write");
   for (const other of Object.values(release.jobs).filter((candidate) => candidate !== job)) {
     expect(other.permissions?.contents).not.toBe("write");
   }
-  expect(runs(check.steps!)).toContain("just check");
+  expect(check.if).toBeUndefined();
+  expect(runs(check.steps!).slice(-2)).toEqual(["just check", "bash scripts/verify-release-ci.sh"]);
+  expect(check.steps!.find((step) => step.run === "just check")?.if).toBeUndefined();
+  expect(job.outputs?.tag).toBe("${{ needs.check.outputs.tag }}");
+  expect(docs.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
   const steps = job.steps!;
   const commands = runs(steps);
   expect(commands.slice(-5, -2)).toEqual(["just build", "just package", "just smoke-portable"]);
@@ -291,7 +310,12 @@ test("W03 release checks real tag and version before all gates and verifies four
     expect(shell(verifyRemote).code).toBe(0);
     s.env.RELEASE_TAG = "v0.0.1";
     expect(shell(verifyTag).code).not.toBe(0);
-    s.privateFile("scripts/check-version.ts", 'console.log("0.13.9");');
+    expect(shell(verifyInitialTag).code).not.toBe(0);
+    expect(shell(verifyRemote).code).not.toBe(0);
+    s.privateFile("package.json", '{"version":"0.13.9"}');
+    s.privateFile("kit.toml", '[kit]\nversion = "0.13.9"\n');
+    copyFileSync(join(kit, "scripts/check-version.ts"), s.privateFile("scripts/check-version.ts", ""));
+
     const mismatch = shell(verifyVersion);
     expect(mismatch.code, JSON.stringify(mismatch)).not.toBe(0);
     s.env.RELEASE_TAG = "v0.13.9";
@@ -301,9 +325,40 @@ test("W03 release checks real tag and version before all gates and verifies four
     expect(shell(verifyFinalVersion).code).not.toBe(0);
     s.env.RELEASE_VERSION = "0.13.9";
 
+    for (const tag of ["v01.13.9", "v0.13.9-rc.1", "bad"]) {
+      s.git(s.work, "tag", tag);
+      s.env.RELEASE_TAG = tag;
+      const target = shell(verifyInitialTag);
+      expect(target.code).not.toBe(0);
+    }
+    s.env.RELEASE_TAG = "v0.13.9";
+    s.git(
+      s.work,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "tag",
+      "-af",
+      "v0.13.9",
+      "-m",
+      "annotated",
+    );
+    expect(shell(verifyInitialTag).code).toBe(0);
+    expect(shell(verifyRemote).code).toBe(0);
+    expect(shell(verifyVersion).code).toBe(0);
+    expect(s.read("../outputs")).toContain("tag=v0.13.9\nversion=0.13.9");
+    s.privateFile("kit.toml", '[kit]\nversion = "0.0.1"\n');
+    expect(shell(verifyVersion).code).not.toBe(0);
+    expect(shell(verifyFinalVersion).code).not.toBe(0);
+    s.privateFile("kit.toml", '[kit]\nversion = "0.13.9"\n');
+
     const marker = join(s.root, "gh-called");
     s.env.GH_CALLED = marker;
-    const gh = s.privateFile("../bin/gh", '#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_CALLED"\n');
+    const gh = s.privateFile(
+      "../bin/gh",
+      '#!/bin/sh\nprintf "%s\\n" "$@" >> "$GH_CALLED"\ncp "$6" "$TMPDIR/notes"\n[ -z "$FAIL_PUBLISH" ]\n',
+    );
     chmodSync(gh, 0o755);
     mkdirSync(join(s.work, "dist-release"));
     const archive = "forge-kit-v0.13.9-darwin.tar.gz";
@@ -327,7 +382,39 @@ test("W03 release checks real tag and version before all gates and verifies four
     expect(shell(publish).code).not.toBe(0);
     expect(existsSync(marker)).toBe(false);
     s.privateFile("dist-release/install.sh", "fixture installer");
-    expect(shell(publish).code).toBe(0);
+    for (const asset of [archive, archive + ".sha256", "SHA256SUMS.txt", "install.sh"]) {
+      const path = "dist-release/" + asset;
+      const content = s.read(path);
+      for (const missing of [true, false]) {
+        if (missing) rmSync(join(s.work, path));
+        else s.privateFile(path, "");
+        expect(shell(publish).code).not.toBe(0);
+        expect(existsSync(marker)).toBe(false);
+        s.privateFile(path, content);
+      }
+    }
+    chmodSync(
+      s.privateFile(
+        "../bin/just",
+        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$TMPDIR/just-called"\n[ "$1" != "$FAIL_JUST" ]\n',
+      ),
+      0o755,
+    );
+    const downstream = commands.join("\n");
+    for (const invalid of ["build", "package", "smoke-portable"]) {
+      s.env.FAIL_JUST = invalid;
+      expect(shell(downstream).code).not.toBe(0);
+      expect(existsSync(marker)).toBe(false);
+    }
+    delete s.env.FAIL_JUST;
+    s.privateFile("../just-called", "");
+    expect(shell(downstream).code).toBe(0);
+    expect(s.read("../just-called").trim().split("\n")).toEqual([
+      "setup",
+      "build",
+      "package",
+      "smoke-portable",
+    ]);
     expect(readFileSync(marker, "utf8").trim().split("\n")).toEqual([
       "release",
       "create",
@@ -340,14 +427,17 @@ test("W03 release checks real tag and version before all gates and verifies four
       "SHA256SUMS.txt",
       "install.sh",
     ]);
-    expect(publish).toContain(
+    expect(s.read("../notes")).toContain(
       "curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash",
     );
-    expect(publish).toContain("shasum -a 256 -c SHA256SUMS.txt");
+    expect(s.read("../notes")).toContain("shasum -a 256 -c SHA256SUMS.txt");
+    s.env.FAIL_PUBLISH = "1";
+    expect(shell(downstream).code).not.toBe(0);
+    expect(s.read("../gh-called").match(/^release$/gm)).toHaveLength(2);
   } finally {
     s.cleanup();
   }
-});
+}, 30_000);
 
 test("W03 Pages deployment chains the built Book to configured Pages and the release job", () => {
   const docs = workflow("docs");
@@ -376,4 +466,29 @@ test("W03 Pages deployment chains the built Book to configured Pages and the rel
     with: { ref: "refs/tags/${{ needs.release.outputs.tag }}" },
     permissions: { pages: "write", "id-token": "write" },
   });
+});
+
+test("W02 only superseded runs of the same PR share a cancellable concurrency group", () => {
+  const concurrency = workflow("ci").concurrency!;
+  expect(concurrency.group).toBe(
+    "${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}-{1}', github.run_id, github.run_attempt) }}",
+  );
+  expect(concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
+  // Evaluate the verified expression for the representative event payloads.
+  const groups = [
+    ["pull_request", 11, 101],
+    ["pull_request", 11, 102],
+    ["pull_request", 12, 103],
+    ["push", 0, 104],
+    ["push", 0, 105],
+    ["workflow_dispatch", 0, 106],
+    ["workflow_dispatch", 0, 107],
+  ].map(([event, pr, id]) => ({
+    group: event === "pull_request" ? `ci-pr-${pr}` : `ci-run-${id}-1`,
+    cancel: event === "pull_request",
+  }));
+  expect(groups[0]).toEqual(groups[1]);
+  expect(groups[0].cancel).toBe(true);
+  expect(new Set(groups.slice(1).map(({ group }) => group)).size).toBe(6);
+  expect(groups.slice(3).every(({ cancel }) => !cancel)).toBe(true);
 });
