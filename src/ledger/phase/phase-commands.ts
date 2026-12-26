@@ -86,7 +86,8 @@ function description(
 }
 function uniqueId(phase: PhaseProjection | undefined, candidate: unknown) {
   const id = phaseId(candidate);
-  if (phase?.history.some((row) => row.phase_id === id)) throw new Error(`Phase ID already exists: ${id}`);
+  if (phase?.history.some((row) => row.phase_id === id))
+    throw new Error(`Phase ID already exists: ${id}; choose an unused ID in this task history`);
   return id;
 }
 /** Start a phase from the current attachment's validated checkpoint prefix. */
@@ -165,7 +166,9 @@ export function checkpointPhase(ledger: TaskReadAccess, taskId: string, options:
     if (!phase || phase.current.status !== "ACTIVE")
       throw new Error("Phase checkpoint requires an ACTIVE phase");
     if (options.id !== undefined && phaseId(options.id) !== phase.current.phase_id)
-      throw new Error("Phase ID does not match current ACTIVE phase");
+      throw new Error(
+        `Phase ID does not match current ACTIVE phase: use --id ${phase.current.phase_id} or omit --id`,
+      );
     const summary = phaseText(options.summary, "summary");
     const next = options.next === undefined ? undefined : phaseText(options.next, "next");
     const spec = frozenState(ledger, taskId);

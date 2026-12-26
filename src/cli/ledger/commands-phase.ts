@@ -48,7 +48,7 @@ export function registerPhaseCommands(ledger: Command) {
       .description("Start, checkpoint, pivot and inspect explicitly enabled task phases"),
   );
   descriptionOptions(targetOptions(taskLeaf(phase, "start", "Start a new active phase")))
-    .requiredOption("--id <phase-id>")
+    .requiredOption("--id <phase-id>", "Historically unique task phase ID: ASCII [A-Za-z0-9][A-Za-z0-9_-]*")
     .action((taskId, options) =>
       withLedger(async (db) => {
         const { startPhase } = await import("../../ledger/phase/phase-commands");
@@ -58,7 +58,10 @@ export function registerPhaseCommands(ledger: Command) {
   targetOptions(
     taskLeaf(phase, "checkpoint", "Sign the active phase with passing review and verification witnesses"),
   )
-    .option("--id <phase-id>")
+    .option(
+      "--id <phase-id>",
+      "Current ACTIVE phase ID: ASCII [A-Za-z0-9][A-Za-z0-9_-]* (default: current phase)",
+    )
     .requiredOption("--summary <text>")
     .option("--next <text>")
     .action((taskId, options) =>
@@ -68,7 +71,7 @@ export function registerPhaseCommands(ledger: Command) {
       }),
     );
   descriptionOptions(targetOptions(taskLeaf(phase, "pivot", "Pivot to a new active phase")))
-    .requiredOption("--to <phase-id>")
+    .requiredOption("--to <phase-id>", "Historically unique task phase ID: ASCII [A-Za-z0-9][A-Za-z0-9_-]*")
     .requiredOption("--reason <text>")
     .option("--supersede-decision <seq>", "Invalidate an active decision; repeat for each", collectOption, [])
     .option("--invalidate-checkpoints", "Invalidate selected target checkpoint chains")

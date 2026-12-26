@@ -1,6 +1,6 @@
 # 阶段签收与转向
 
-在同一 OPEN 任务中需要独立阶段验收时，显式执行 start。未执行阶段命令的任务沿用既有流程。阶段 ID 在任务历史中唯一，最多一个 ACTIVE 阶段；标题和签收摘要必须非空。所有阶段子命令支持 `--json`。写命令省略目标参数时覆盖全部挂接，也可用成对的 `--repo <repo> --branch <branch>` 选择单个合法挂接。
+在同一 OPEN 任务中需要独立阶段验收时，显式执行 start。未执行阶段命令的任务沿用既有流程。阶段 ID 格式为 `[A-Za-z0-9][A-Za-z0-9_-]*`（如 `p1`、`stage-2`）；start 的 `--id` 和 pivot 的 `--to` 须在任务历史中唯一。最多一个 ACTIVE 阶段；标题和签收摘要必须非空。所有阶段子命令支持 `--json`。写命令省略目标参数时覆盖全部挂接，也可用成对的 `--repo <repo> --branch <branch>` 选择单个合法挂接。
 
 ```sh
 forge ledger phase start "$TASK" --id p1 --title "第一阶段" \
@@ -18,7 +18,7 @@ forge verify --task "$TASK" --stage build --stage unit
 forge ledger phase checkpoint "$TASK" --id p1 --summary "已验收结果" --next "后续范围"
 ```
 
-checkpoint 仅接受 ACTIVE 阶段，要求规格与锁测无漂移且 FROZEN、各目标实时 HEAD 对应本阶段评审完整通过和阶段或全量验证通过。目标全部通过后原子签收。签收后可 start 下一阶段，也可从 ACTIVE 或 CHECKPOINTED 转向。
+checkpoint 仅接受 ACTIVE 阶段，若指定 `--id` 须匹配当前 ID（可省略），要求规格与锁测无漂移且 FROZEN、各目标实时 HEAD 对应本阶段评审完整通过和阶段或全量验证通过。目标全部通过后原子签收。签收后可 start 下一阶段，也可从 ACTIVE 或 CHECKPOINTED 转向。
 
 ```sh
 forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二阶段"

@@ -13,6 +13,8 @@ forge ledger phase list "$TASK" --json
 
 所有阶段子命令支持 `--json`。写操作默认选全部合法挂接，或以成对的 `--repo <repo> --branch <branch>` 选单个挂接。
 start 用历史唯一的 ID 和非空标题创建 ACTIVE 阶段，支持 `--scope` 和重复 `--exit-criteria`。
+所有阶段 ID 格式为 `[A-Za-z0-9][A-Za-z0-9_-]*`：首字符是 ASCII 字母或数字，其余可含 ASCII 字母、数字、下划线和连字符。例如 `p1`、`phase_2`、`stage-3`。
+start 的 `--id` 与 pivot 的 `--to` 均须使用本任务历史中未曾使用的 ID。遇到格式错误或重名时，按上述规则选新 ID 后重试。
 各目标的起点为原任务基线或合法签收链末端。最多一个 ACTIVE 阶段。
 
 在活动阶段完成提交和评审后，运行配置中的验证阶段及其依赖。例如实例配置含 build、unit 时可以执行：
@@ -22,7 +24,7 @@ forge verify --task "$TASK" --stage build --stage unit
 forge ledger phase checkpoint "$TASK" --id p1 --summary "验收摘要" --next "下一阶段"
 ```
 
-checkpoint 仅签收当前 ACTIVE 阶段（`--id` 可省略），要求规格和锁测无漂移且 FROZEN、
+checkpoint 仅签收当前 ACTIVE 阶段（`--id` 可省略，指定时必须匹配当前 ID；匹配失败可查 phase status 后改正或省略），要求规格和锁测无漂移且 FROZEN、
 各选中目标从阶段起点到实时 HEAD 的必需角色完整通过且无未解决 blocked/incomplete，以及当前阶段、冻结、策略、HEAD 匹配的真实验证通过见证。
 所有目标通过后一次记录签收，状态为 CHECKPOINTED，保存 base、checkpoint SHA、评审及验证见证序号、冻结、摘要及下一步。
 任一检查失败都会拒绝操作。
@@ -39,7 +41,7 @@ forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二
 
 ## 双轨证据
 
-- `review-plan` 和 `review-record` 默认采用逐仓最新有效签收点作为增量起点，显式 SHA 仍须满足 Git 祖先、任务边界和范围约束。
+- `review-plan` 和 `review-record` 默认采用逐仓最新有效签收点作为增量覆盖基线，显式 SHA 仍须满足 Git 祖先、任务边界和范围约束。实际评审逐段派发以 `review-plan` 的 `dispatch_ranges` 为准。
 - 签收前缀必须从任务基线连续、必需角色完整通过、回执有效且处于候选祖先链。重冻后保留合法前缀，剩余范围按最新冻结完整评审。签收至 HEAD 时无需进行空差异评审，未决项仍须核对。
 - `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。
 

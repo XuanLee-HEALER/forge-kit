@@ -21,7 +21,7 @@ export function phaseIdentity(value: unknown, label: string): string {
 }
 export function phaseId(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value))
-    throw new Error("Invalid phase ID");
+    throw new Error("Invalid phase ID: use ASCII [A-Za-z0-9][A-Za-z0-9_-]*, e.g. p1 or phase_2");
   return value;
 }
 export function phaseTexts(value: unknown, label: string): string[] {
