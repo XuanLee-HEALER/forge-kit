@@ -45,7 +45,8 @@ export function phaseReviewFacts(
   const issues = new Map<number, BoundReceipt>();
   for (const event of events) {
     if (event.event_type === "REPO_ATTACHED" || event.event_type === "REPO_DETACHED") {
-      // An attachment change cuts off positive coverage through the floor, but keeps issue history.
+      // An attachment change cuts off positive coverage, but keeps issue disposition history.
+      passes.length = 0;
       attachedBase =
         event.event_type === "REPO_ATTACHED"
           ? (JSON.parse(event.payload_json) as { base_sha?: string }).base_sha
