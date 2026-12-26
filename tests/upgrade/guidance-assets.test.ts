@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
+import { assertInstalledTriage, playbookPath } from "../helpers/pr-triage-installation";
 import { sandbox } from "../helpers/sandbox";
 
 test("sync upgrades the six v0.7.7 guidance assets and installs long verification delegation", () => {
@@ -21,7 +22,11 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
   try {
     const previous = join(historicalKit(s, "0.7.6"), "bin/forge");
     s.ok([previous, "init", s.work]);
-    expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.6");
+    const oldLock = JSON.parse(s.read(lockPath));
+    expect(oldLock.kit_version).toBe("0.7.6");
+    expect(existsSync(join(s.work, skillPath("pr-triage")))).toBe(true);
+    expect(existsSync(join(s.work, playbookPath))).toBe(false);
+    expect(oldLock.managed_files).not.toHaveProperty(playbookPath);
     const before = paths.map(s.read);
     const priorDelegation = delegationPaths.map(s.read);
 
@@ -29,7 +34,10 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     const release = dirname(dirname(candidate));
     const sync = [candidate, "sync", s.work];
     const result = JSON.parse(s.ok(sync));
-    const hashes = Object.fromEntries(paths.map((path) => [path, digest(join(s.work, path))]));
+    const managed = assertInstalledTriage(s, release, candidate);
+    const hashes = Object.fromEntries(
+      [...paths, playbookPath].map((path) => [path, digest(join(s.work, path))]),
+    );
     const expectedLock = { kit_version: "0.13.12", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
@@ -85,6 +93,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     expect(help).not.toMatch(/executor|fork_turns|轮询/);
 
     expect(JSON.parse(s.ok(sync)).lock).toMatchObject(expectedLock);
+    expect(assertInstalledTriage(s, release, candidate)).toEqual(managed);
     expect(JSON.parse(s.ok([s.forge, "doctor", s.work, "--json"]))).toMatchObject({ ok: true, issues: [] });
   } finally {
     s.cleanup();
