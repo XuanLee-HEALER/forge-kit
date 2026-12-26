@@ -320,6 +320,15 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
     }
   }
   if (blockers) replace(blockers, [shorten(blockers.rows[0], 96)]);
+  // Reserve the delivery decision guidance after core facts and recent decisions fit.
+  const guidanceBytes = Buffer.byteLength(guidance);
+  const reservedGuidance = guidanceBytes <= remaining ? guidanceBytes : 0;
+  remaining -= reservedGuidance;
+
+  // Keep the pending absorption handoff visible before filling the budget with older decisions.
+  const pendingAbsorption = sections.find(({ heading }) => heading === "Pending absorption");
+  if (pendingAbsorption) replace(pendingAbsorption, [shorten(pendingAbsorption.rows[0], 600)]);
+
   // Remaining complete decisions still outrank Relay content and supplementary receipt details.
   expandDecisions(Infinity);
 
@@ -355,7 +364,7 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
 
   for (const section of sections) {
     if (core.includes(section)) continue;
-    for (const row of section.rows) {
+    for (const row of section.rows.slice(selected.get(section)?.length ?? 0)) {
       const rows = selected.get(section) ?? [];
       const overhead = size(section, [...rows, ""]) - size(section, rows);
       const rowBudget = Math.min(600, remaining - overhead);
@@ -377,6 +386,6 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
       ? suffix
       : shortSuffix
     : "\n";
-  remaining += Buffer.byteLength(shortSuffix) - Buffer.byteLength(footer);
-  return heading + body + (Buffer.byteLength(guidance) <= remaining ? guidance : "") + footer;
+  remaining += reservedGuidance + Buffer.byteLength(shortSuffix) - Buffer.byteLength(footer);
+  return heading + body + (guidanceBytes <= remaining ? guidance : "") + footer;
 }
