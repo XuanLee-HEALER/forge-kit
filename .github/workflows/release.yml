@@ -16,6 +16,10 @@ jobs:
   check:
     runs-on: macos-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -32,7 +36,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "Invalid release tag: $RELEASE_TAG" >&2
             exit 1
           fi
@@ -60,42 +64,15 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: just check
-  prepare-fixtures:
-    needs: check
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          book: 'false'
-      - uses: ./.github/actions/prepare-fixtures
-  test:
-    needs: [check, prepare-fixtures]
-    runs-on: macos-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
-    env:
-      FORGE_TEST_WORKERS: "2"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/prepare-tests
-      - run: just setup
-      - run: bun scripts/test-with-historical-fixtures.ts --shard "${{ matrix.shard }}"
+      - name: Verify release CI evidence
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-release-ci.sh
   release:
-    needs: [check, prepare-fixtures, test]
+    needs: check
     runs-on: macos-latest
     timeout-minutes: 20
     permissions:
