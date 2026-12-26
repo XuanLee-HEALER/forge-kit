@@ -8,11 +8,23 @@ const read = (path: string) => readFileSync(join(kit, path), "utf8");
 
 test("G01/G02 project governance covers release history, contribution, security, and GitHub templates", () => {
   const changelog = read("CHANGELOG.md");
-  for (let patch = 0; patch <= 12; patch++) {
+  for (let patch = 0; patch <= 13; patch++) {
     expect(changelog).toMatch(new RegExp(`^## v0\\.13\\.${patch}(?:\\s|$)`, "m"));
   }
   expect(changelog).toMatch(/^## v0\.13\.11.*2026-12-26$/m);
   expect(changelog).toMatch(/^## v0\.13\.12.*2026-12-26$/m);
+  const releaseTitle = /^## v0\.13\.13 — 2026-12-26$/m;
+  expect(changelog.match(/^## v0\.13\.13(?:\s|$).*$/gm)).toHaveLength(1);
+  expect(changelog).toMatch(releaseTitle);
+  const release = changelog.split(releaseTitle)[1]!.split(/^## /m)[0]!;
+  for (const concept of [
+    /pr-triage|external PR triage skill/i,
+    /首屏|五条规则|entry|front.load|five (?:decision )?rules/i,
+    /triage-playbook\.md|手册|playbook/i,
+    /软保护|软熔断|软计数|soft (?:guard|protection|counter|budget)/i,
+  ]) {
+    expect(release).toMatch(concept);
+  }
   const contributing = read("CONTRIBUTING.md");
   for (const item of [
     "macOS",
@@ -68,9 +80,11 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.12", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  for (const item of ["v0.13.13", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
+  expect(installation).toContain("--version v0.13.13");
+  expect(installation).toContain("forge-kit-v0.13.13-darwin.tar.gz");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
   expect(installation).toContain('"$workspace/.workbench/bin/forge" --version');
   expect(installation).toContain('installed_forge="$HOME/.local/bin/forge"');
@@ -144,4 +158,45 @@ test("B02 English and Chinese landing pages provide the same badges, install and
     "只读实时观测",
   ])
     expect(chinese).toContain(item);
+});
+
+test("T08 Book describes independent external PR triage and its installed playbook", () => {
+  const review = read("docs/src/02-engine/review-model.md");
+  const section = review.split(/^### 外部 PR 评审分诊$/m)[1]?.split(/^## /m)[0];
+  expect(section).toBeDefined();
+  for (const concept of [
+    /v0\.13\.13/,
+    /pr-triage/,
+    /五条规则/,
+    /references\/triage-playbook\.md/,
+    /独立完成外部分诊/,
+    /外部严重度标签.*渲染措辞/,
+    /真实入口与频次.*最坏损失与自愈.*根治.*架构归属.*成本副作用.*四关/,
+    /理论 L3.*Won't-Fix.*L1.*硬红线.*Must-Fix/,
+    /Cheap-Fix/,
+    /Doc-Only/,
+    /Invalid/,
+    /首轮只读.*暂停/,
+    /修改与外发分别获准/,
+    /内部 `review-plan`.*固定 Git 范围.*独立评审角色/,
+  ])
+    expect(section, concept.source).toMatch(concept);
+  expect(section).not.toContain("references/risk-rubric.md");
+  expect(review).toMatch(/尽力而为.*近似.*缓存出错即放行.*软熔断.*不构成硬计费/);
+  expect(review).toMatch(/实际硬损失.*受损承诺.*停止叠加/);
+  const sync = read("docs/src/03-workbench/instance-and-sync.md");
+  for (const concept of [
+    /v0\.13\.13.*pr-triage.*references\/triage-playbook\.md.*SKILL\.md/,
+    /旧版同步.*新增/,
+    /managed_files.*SHA-256/,
+    /重复同步.*文件内容和摘要/,
+    /forge instance show skill pr-triage --json/,
+    /描述、正文、路径和来源.*相对路径读取资源/,
+  ])
+    expect(sync, concept.source).toMatch(concept);
+  const summary = read("docs/src/SUMMARY.md");
+  for (const chapter of ["02-engine/review-model.md", "03-workbench/instance-and-sync.md"]) {
+    expect(summary).toContain(`(${chapter})`);
+    expect(existsSync(join(kit, "docs/src", chapter))).toBe(true);
+  }
 });

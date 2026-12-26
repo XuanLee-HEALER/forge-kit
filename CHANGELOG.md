@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.13.13 — 2026-12-26
+
+- Put five decision rules up front in the independent external PR triage skill, with a dedicated playbook for complete comment collection, decisions and replies.
+- Assess soft protection by its promised guarantees, require effective fixes, and stop accumulating partial patches that transfer failures.
+- Distribute the triage playbook as a managed relative skill resource through normal installation and upgrades.
+
 ## v0.13.12 — 2026-12-26
 
 - Gate tagged portable releases on verified CI success for the release commit or the head of a merged pull request with an identical Git tree.
