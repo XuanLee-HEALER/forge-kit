@@ -45,6 +45,8 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 
 review 派发前查 `forge ledger reviews <task-id>`、冻结规格和 `forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片和综合。主线程留原稿，`forge ledger review-record` 记角色、范围、会话。verify 在目标 SHA 干净检出跑选中阶段，从公开入口验收。报告列实测输出、退出状态或持久化结果，区分执行通过、仅编译、失败、未验证。ship 按实例终点及本次授权执行，默认 PR 合入 main 并核验远端回执。移交、批次各按任务记版本、见证。外部 PR 意见用 pr-triage。
 
+熔断即停。操作者本轮明确批准续修方可按授权调用 `review-resume --reason` 据实记授权。禁代理自放行，风险接受走 rw-。
+
 不可逆动作前核对精确资源、版本、动作、内容摘要。快轨可在规格冻结时批准范围与终点。runbook 与快轨均需主会话整句人工批准，受授权会话、时效及外部状态约束。漂移即停并保留已确认回执。凭据限适用环境，日志仅留脱敏结果。最小权限、分支保护及所需 CI 检查由部署方实施。
 
 建议在任务 checkout 单独执行 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
