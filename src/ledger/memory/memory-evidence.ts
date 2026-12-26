@@ -181,7 +181,7 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
                 undefined,
                 { selection },
               ) !== "pass"
-            : !completedVerificationStages(current.stages, recordedStages)))
+            : !completedVerificationStages(current.stages, recordedStages, current)))
       )
         gap ??= "incomplete_stages";
       note = "policy_requires_readiness";

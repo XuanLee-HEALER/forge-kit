@@ -132,7 +132,6 @@ function passingWaivers(
 ) {
   if (
     meta.startup_failure ||
-    verificationReceiptStages(meta, stages, expectation)?.length !== stages.length ||
     !Array.isArray(meta.stages) ||
     meta.stages.some(
       (stage) =>
@@ -297,6 +296,13 @@ export function planAbsorbedVerification(
       diagnostic ??= "child verification execution depth is below the parent requirement";
       continue;
     }
+    const parentExpectation = {
+      conditional,
+      selection: hasVerificationSelection(meta) ? boundSelection(meta) : undefined,
+    };
+    if (hasVerificationSelection(meta) && childChoice === undefined)
+      childChoice = childBase ? selectionAt(childBase, childHead) : null;
+    const childExpectation = { conditional, selection: childChoice ?? undefined };
     const references = passingWaivers(
       ledger,
       child,
@@ -307,10 +313,18 @@ export function planAbsorbedVerification(
       configured.stages,
       policy,
       getWaivers,
-      { conditional, selection: hasVerificationSelection(meta) ? boundSelection(meta) : undefined },
+      childExpectation,
     );
-    if (!references) {
-      diagnostic ??= `child ${isolated}forge verify witness lacks successful execution of all stages`;
+    if (!references || verificationReceiptStages(meta, stages, parentExpectation)?.length !== stages.length) {
+      const reason = `child ${isolated}forge verify witness lacks successful execution of all stages`;
+      // A valid child witness may still be ineligible for inheritance.
+      if (
+        !newerPass &&
+        !references &&
+        fullVerificationStatus("pass", meta, stages, policy, undefined, childExpectation) === "fail"
+      )
+        return missing(reason);
+      diagnostic ??= reason;
       continue;
     }
     if (
