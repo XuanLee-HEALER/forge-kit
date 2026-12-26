@@ -85,16 +85,21 @@ function frozenAt(ledger: Pick<TaskReadAccess, "db">, task: string, seq: number)
 /** Replay append-only dispositions, retaining only authentic human approvals and legacy binding facts. */
 export function listRiskWaivers(
   ledger: Pick<TaskReadAccess, "db">,
-  filter: { task?: string; id?: string } = {},
+  filter: { task?: string; id?: string; before?: number } = {},
 ) {
   const rows = ledger.db
-    .query<EventRecord, string[]>(
+    .query<EventRecord, (string | number)[]>(
       `SELECT * FROM events WHERE event_type IN (${eventTypes}) AND json_valid(payload_json)
        ${filter.task !== undefined ? "AND task_id=?" : ""}
        ${filter.id !== undefined ? "AND json_extract(payload_json,'$.waiver_id')=?" : ""}
+       ${filter.before !== undefined ? "AND seq<?" : ""}
        ORDER BY id ASC`,
     )
-    .iterate(...[filter.task, filter.id].filter((value): value is string => value !== undefined));
+    .iterate(
+      ...[filter.task, filter.id, filter.before].filter(
+        (value): value is string | number => value !== undefined,
+      ),
+    );
   const waivers = new Map<string, RiskWaiver>();
   for (const row of rows) {
     const payload = JSON.parse(row.payload_json) as RiskWaiver;
@@ -197,6 +202,22 @@ export function boundRiskReview(
   if (review) return { review, freeze_seq: JSON.parse(event.payload_json).meta.freeze_seq as number };
 }
 
+/** Confirm that an approved waiver names this exact native report. */
+export function matchesRiskReview(
+  waiver: RiskBinding,
+  binding: { review: ReviewReceipt; freeze_seq: number } | undefined,
+) {
+  return (
+    binding !== undefined &&
+    isDisposableReview(binding.review, waiver.disposition) &&
+    binding.freeze_seq === waiver.freeze_seq &&
+    binding.review.head === waiver.head &&
+    binding.review.role === waiver.role &&
+    binding.review.report_sha256 === waiver.report_sha256 &&
+    binding.review.risk === waiver.risk
+  );
+}
+
 /** Project effective approvals independently of coverage and other issue resolutions. */
 export function readEffectiveReviewWaivers(
   ledger: TaskReadAccess,
@@ -213,16 +234,7 @@ export function readEffectiveReviewWaivers(
     )
       continue;
     const binding = boundRiskReview(ledger, attachment, spec, waiver.review_seq);
-    if (
-      !binding ||
-      !isDisposableReview(binding.review, waiver.disposition) ||
-      binding.freeze_seq !== waiver.freeze_seq ||
-      binding.review.head !== waiver.head ||
-      binding.review.role !== waiver.role ||
-      binding.review.report_sha256 !== waiver.report_sha256 ||
-      binding.review.risk !== waiver.risk
-    )
-      continue;
+    if (!matchesRiskReview(waiver, binding)) continue;
     result.push({
       waiver_id: waiver.waiver_id,
       review_seq: waiver.review_seq,

@@ -215,22 +215,13 @@ export function parentReviewFacts(
   const passes: (AttachedReview & { seq: number; summary: string })[] = [];
   const byRole = new Map<string, ReviewRange[]>();
   let attachedBase: string | null | undefined;
+  // Keep issue and disposition history across reattachment; phaseFloor isolates positive coverage.
   for (const ev of events) {
     if (ev.event_type === "REPO_DETACHED") {
       attachedBase = undefined;
-      if (phaseFloor !== undefined) {
-        passes.length = 0;
-        issues.clear();
-        byRole.clear();
-      }
       continue;
     }
     if (ev.event_type === "REPO_ATTACHED") {
-      if (phaseFloor !== undefined) {
-        passes.length = 0;
-        issues.clear();
-        byRole.clear();
-      }
       attachedBase = (JSON.parse(ev.payload_json) as { base_sha?: string }).base_sha ?? null;
       continue;
     }

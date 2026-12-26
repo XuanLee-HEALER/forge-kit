@@ -24,6 +24,8 @@ import {
   type ReviewRange,
 } from "../review-facts/review-range";
 import { phaseReviewWindow } from "../phase/review-window";
+import { activePhaseTarget } from "../phase/phase-projection";
+import { phaseReviewFacts } from "../phase/review-witness";
 import { reviewRolesForPaths } from "../review-facts/review-policy";
 
 const thresholds = { handwritten_files: 30, handwritten_lines: 1500 };
@@ -223,6 +225,25 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
   const ranges = new Map<string, RoleRange>();
   const blockers: string[] = [];
   const add = (range: ReviewRange, role?: string) => addRoleRange(ranges, range, role);
+  function addCoverageGaps(byRole: Map<string, ReviewRange[]>) {
+    if (required_roles.length) {
+      for (const role of required_roles)
+        for (const range of pendingReviewRanges(byRole.get(role) ?? [], baseline, liveHead, ancestor))
+          add(range, role);
+      return;
+    }
+    const optional = [...byRole].map(([role, evidence]) => ({
+      role,
+      ranges: pendingReviewRanges(evidence, baseline, liveHead, ancestor),
+    }));
+    // Prefer a continuous review prefix from one role; never combine roles.
+    const selected =
+      optional.find((item) => !item.ranges.length) ??
+      optional.find((item) => item.ranges[0]?.base !== baseline) ??
+      optional[0];
+    if (selected) for (const range of selected.ranges) add(range, selected.role);
+    else add({ base: baseline, head: liveHead });
+  }
   if (spec.state === "FROZEN") {
     const facts = parentReviewFacts(
       ledger,
@@ -262,22 +283,36 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
         if (review.prefix) add({ base: baseline, head: liveHead }, review.role);
         else for (const gap of review.gaps) add({ base: gap.base, head: gap.head }, review.role);
       }
-    } else if (required_roles.length) {
-      for (const role of required_roles)
-        for (const range of pendingReviewRanges(facts.byRole.get(role) ?? [], baseline, liveHead, ancestor))
-          add(range, role);
-    } else {
-      const optional = [...facts.byRole].map(([role, evidence]) => ({
-        role,
-        ranges: pendingReviewRanges(evidence, baseline, liveHead, ancestor),
-      }));
-      // Prefer a continuous review prefix from one role; never combine roles.
-      const selected =
-        optional.find((item) => !item.ranges.length) ??
-        optional.find((item) => item.ranges[0]?.base !== baseline) ??
-        optional[0];
-      if (selected) for (const range of selected.ranges) add(range, selected.role);
-      else add({ base: baseline, head: liveHead });
+    }
+    // Active checkpoint targets also need continuous actual native pass coverage.
+    if (
+      !signedTip &&
+      phaseFloor !== undefined &&
+      spec.freeze_seq !== null &&
+      activePhaseTarget(ledger, taskId, attachment)
+    ) {
+      const { passes, issues } = phaseReviewFacts(
+        ledger,
+        attachment,
+        liveHead,
+        dir,
+        spec.freeze_seq,
+        Infinity,
+        phaseFloor,
+      );
+      for (const [seq, issue] of issues) {
+        const blocker = issue.role + " " + issue.status + " review #" + seq;
+        if (!blockers.includes(blocker)) blockers.push(blocker);
+      }
+      const byRole = new Map<string, ReviewRange[]>();
+      for (const pass of passes) {
+        const ranges = byRole.get(pass.role) ?? [];
+        ranges.push(pass);
+        byRole.set(pass.role, ranges);
+      }
+      addCoverageGaps(byRole);
+    } else if (!signedTip && !composed) {
+      addCoverageGaps(facts.byRole);
     }
   } else if (!signedTip) {
     if (required_roles.length) {
