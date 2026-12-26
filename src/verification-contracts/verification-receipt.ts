@@ -12,7 +12,16 @@ export interface FullVerificationMeta extends Partial<VerificationSelection> {
   startup_failure?: boolean;
   failed_phase?: string;
   stages?: unknown;
+  blocked_stages?: BlockedStage[];
 }
+
+export interface BlockedStage {
+  id: string;
+  reason: "dependency_failed";
+  blocked_by: string[];
+}
+
+export type VerificationBlockedStage = BlockedStage;
 
 export interface VerificationStageResult {
   stage: string;
@@ -44,8 +53,18 @@ export function currentVerificationMeta(
 }
 
 /** Check that actual successful results cover all required stages in order. */
-export function completedVerificationStages(results: unknown, stages: string[]): boolean {
-  return stages.length > 0 && successfulStageResults(results, stages);
+export function completedVerificationStages(
+  results: unknown,
+  stages: string[],
+  meta?: FullVerificationMeta,
+): boolean {
+  return (
+    stages.length > 0 &&
+    new Set(stages).size === stages.length &&
+    (!meta ||
+      (!meta.startup_failure && !meta.failed_phase && recordedBlockedStages(meta, stages)?.length === 0)) &&
+    successfulStageResults(results, stages)
+  );
 }
 
 function successfulStageResults(results: unknown, stages: string[]): boolean {
@@ -54,7 +73,10 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
     results.length === stages.length &&
     stages.every(
       (stage, index) =>
-        results[index]?.stage === stage && results[index]?.exit_code === 0 && !results[index]?.termination,
+        results[index]?.stage === stage &&
+        results[index]?.exit_code === 0 &&
+        normalTermination(results[index]) &&
+        !hasWaiverWitness(results[index]),
     )
   );
 }
@@ -116,7 +138,110 @@ export function recordedVerificationSelection(meta: FullVerificationMeta) {
 export type VerificationExpectation = {
   conditional?: boolean;
   selection?: VerificationSelection;
+  dependencies?: ReadonlyMap<string, readonly string[]>;
+  failFast?: boolean;
 };
+
+function normalTermination(result: VerificationStageResult) {
+  return result.termination === undefined || result.termination === "";
+}
+
+function hasWaiverWitness(result: VerificationStageResult) {
+  return ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(result, key));
+}
+
+/** Parse ordered dependency-blocked entries; omitted metadata is the historical empty list. */
+export function recordedBlockedStages(
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+): BlockedStage[] | undefined {
+  if (!Object.hasOwn(meta, "blocked_stages")) return [];
+  const blocked = meta.blocked_stages;
+  if (!Array.isArray(blocked)) return;
+  const positions = new Map(selectedStages.map((id, index) => [id, index]));
+  let previous = -1;
+  for (const entry of blocked) {
+    const position = positions.get(entry?.id);
+    if (
+      position === undefined ||
+      position <= previous ||
+      entry.reason !== "dependency_failed" ||
+      !Array.isArray(entry.blocked_by) ||
+      !entry.blocked_by.length ||
+      new Set(entry.blocked_by).size !== entry.blocked_by.length ||
+      entry.blocked_by.some((id) => (positions.get(id) ?? Infinity) >= position)
+    )
+      return;
+    previous = position;
+  }
+  return blocked;
+}
+
+/** Validate ordered actual stage results and dependency skips before trusting any stage evidence. */
+export function verificationStageResults(
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+  expectation?: VerificationExpectation,
+): VerificationStageResult[] | undefined {
+  const blocked = recordedBlockedStages(meta, selectedStages);
+  if (!blocked || !Array.isArray(meta.stages) || new Set(selectedStages).size !== selectedStages.length)
+    return;
+  const positions = new Map(selectedStages.map((id, index) => [id, index]));
+  const blockedByStage = new Map(blocked.map((entry) => [entry.id, entry]));
+  const actual = new Map<string, VerificationStageResult>();
+  let previous = -1;
+  for (const result of meta.stages) {
+    const position = positions.get(result?.stage);
+    if (
+      position === undefined ||
+      position <= previous ||
+      blockedByStage.has(result.stage) ||
+      !Number.isInteger(result.exit_code) ||
+      (result.termination !== undefined && typeof result.termination !== "string") ||
+      (hasWaiverWitness(result) &&
+        (result.exit_code === 0 ||
+          !normalTermination(result) ||
+          typeof result.waiver_id !== "string" ||
+          !result.waiver_id ||
+          !Number.isSafeInteger(result.waiver_approval_seq) ||
+          (result.targeted_seq !== undefined && !Number.isSafeInteger(result.targeted_seq))))
+    )
+      return;
+    actual.set(result.stage, result);
+    previous = position;
+  }
+  const failed = new Set<string>();
+  let unvisited = false;
+  for (const id of selectedStages) {
+    const result = actual.get(id);
+    const entry = blockedByStage.get(id);
+    if (!result && !entry) unvisited = true;
+    else if (unvisited) return;
+    if (entry && entry.blocked_by.some((upstream) => !failed.has(upstream))) return;
+    if (expectation?.dependencies) {
+      const blockers = (expectation.dependencies.get(id) ?? []).filter((upstream) => failed.has(upstream));
+      if (result && blockers.length) return;
+      if (
+        entry &&
+        (blockers.length !== entry.blocked_by.length ||
+          blockers.some((upstream, index) => upstream !== entry.blocked_by[index]))
+      )
+        return;
+    }
+    if (entry || (result && (result.exit_code !== 0 || !normalTermination(result)) && !result.waiver_id))
+      failed.add(id);
+    if (expectation?.failFast && failed.has(id)) {
+      if (
+        selectedStages
+          .slice(positions.get(id)! + 1)
+          .some((later) => actual.has(later) || blockedByStage.has(later))
+      )
+        return;
+      break;
+    }
+  }
+  return meta.stages;
+}
 
 /** Resolve the stages that a new receipt must cover, or admit an eligible historical shape. */
 export function verificationReceiptStages(
@@ -142,41 +267,22 @@ export function fullVerificationStatus(
   expectation?: VerificationExpectation,
 ) {
   const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
+  if (!matchesPolicy)
+    return status === "fail" && meta.startup_failure && !meta.policy_sha256 ? "fail" : undefined;
+  if (status !== "pass" && status !== "fail") return;
   const stages = verificationReceiptStages(meta, configuredStages, expectation);
-  const results = meta.stages;
-  if (
-    matchesPolicy &&
-    configuredStages.length > 0 &&
-    stages &&
-    !meta.startup_failure &&
-    !meta.failed_phase &&
-    (status === "pass" || status === "fail") &&
-    Array.isArray(results) &&
-    results.some((result) => result?.waiver_id)
-  ) {
-    return results.length === stages.length &&
-      stages.length > 0 &&
-      stages.every((stage, index) => {
-        const result = results[index] as VerificationStageResult | undefined;
-        return (
-          result?.stage === stage &&
-          (result.exit_code === 0
-            ? !result.termination
-            : Number.isInteger(result.exit_code) && result.waiver_id && acceptsWaiver?.(result))
-        );
-      })
-      ? "pass"
-      : "fail";
+  if (!stages || !configuredStages.length || meta.startup_failure || meta.failed_phase) return "fail";
+  const results = verificationStageResults(meta, stages, expectation);
+  if (!results || results.length !== stages.length || recordedBlockedStages(meta, stages)?.length !== 0)
+    return "fail";
+  let usedWaiver = false;
+  let successful = true;
+  for (const result of results) {
+    if (!normalTermination(result)) successful = false;
+    else if (result.exit_code !== 0) {
+      usedWaiver ||= !!result.waiver_id;
+      if (!result.waiver_id || !acceptsWaiver?.(result)) successful = false;
+    }
   }
-  if (status === "fail" && (matchesPolicy || (meta.startup_failure && !meta.policy_sha256))) return "fail";
-  if (
-    status === "pass" &&
-    matchesPolicy &&
-    configuredStages.length > 0 &&
-    stages &&
-    !meta.startup_failure &&
-    !meta.failed_phase &&
-    successfulStageResults(results, stages)
-  )
-    return "pass";
+  return successful && (status === "pass" || usedWaiver) ? "pass" : "fail";
 }
