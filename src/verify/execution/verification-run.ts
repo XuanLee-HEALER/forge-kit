@@ -16,6 +16,7 @@ import {
 } from "../../verification-runtime/execution/verification-log";
 import {
   fullVerificationStatus,
+  type BlockedStage,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
 import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
@@ -35,6 +36,7 @@ export type StageResult = ReturnType<VerificationLog["finish"]> &
 /** Own the run’s journal, temporary directory, lease and publication metadata. */
 export class VerificationRun {
   readonly results: StageResult[] = [];
+  readonly blockedStages: BlockedStage[] = [];
   private readonly logs = new Map<string, VerificationLog>();
   phase = "instance configuration";
   canRecordAborted = true;
@@ -118,7 +120,7 @@ export class VerificationRun {
   }
 
   /** Record a configured verification receipt, including any stage results collected before abort. */
-  private recordRun(passed: boolean, aborted = false) {
+  private recordRun(passed: boolean, failure?: ReturnType<VerificationLog["finish"]>) {
     const { ledger, snap, started, phase, reuseKey, environment, policyDigest, results } = this;
     recordEvidence(
       ledger,
@@ -131,7 +133,7 @@ export class VerificationRun {
         source: "tool",
         actor: "tool",
         status: passed ? "pass" : "fail",
-        summary: aborted ? "Verification failed during " + phase : "Configured verification stages",
+        summary: failure ? "Verification failed during " + phase : "Configured verification stages",
         meta: {
           mode: "all",
           ...(reuseKey && { reuse_key: reuseKey }),
@@ -140,11 +142,12 @@ export class VerificationRun {
           ...(environment && { environment }),
           ...(policyDigest && { policy_sha256: policyDigest }),
           stages: results,
+          ...(this.blockedStages.length && { blocked_stages: this.blockedStages }),
           review_task_id: snap.task_id,
           freeze_seq: snap.freeze_seq,
           started_at: new Date(started).toISOString(),
           duration_ms: Date.now() - started,
-          ...(aborted && { startup_failure: true, failed_phase: phase }),
+          ...(failure && { ...failure, startup_failure: true, failed_phase: phase }),
         },
       },
       passed ? { kind: "verify", freezeSeq: snap.freeze_seq } : undefined,
@@ -192,11 +195,11 @@ export class VerificationRun {
     const failure = this.finishLog(key, true);
     const command = kind ? redactArguments(argv) : ["forge", "verify"];
     const executed = kind && results.find((result) => result.kind === kind);
-    results.push({ kind: kind ?? "verify", stage: phase, command, exit_code: 1, ...failure });
+    if (kind) results.push({ kind, stage: phase, command, exit_code: 1, ...failure });
     if (snap.freeze_seq)
       this.saveReceipt(() => {
         recheckExecution(ledger, snap);
-        if (!kind) this.recordRun(false, true);
+        if (!kind) this.recordRun(false, failure);
         else
           ledger.recordEvidence({
             task_id: snap.task_id,
@@ -238,24 +241,29 @@ export class VerificationRun {
           ? listWaivers(ledger, { task: snap.task_id })
           : [];
         const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
+        // Preserve each waiver's independent targeted witness even when a different stage failed.
+        for (const result of results) {
+          if (!result.waiver_id) continue;
+          result.targeted_seq = waiverReferenceValid(waivers, snap, result, Infinity, {
+            policy_sha256: policyDigest,
+            environment,
+          })
+            ? targeted
+            : undefined;
+        }
         ok =
           fullVerificationStatus(
             "pass",
-            { ...this.selection, stages: results, policy_sha256: policyDigest, environment },
+            {
+              ...this.selection,
+              stages: results,
+              blocked_stages: this.blockedStages,
+              policy_sha256: policyDigest,
+              environment,
+            },
             stages,
             policyDigest,
-            (result) => {
-              if (
-                targeted === undefined ||
-                !waiverReferenceValid(waivers, snap, result, Infinity, {
-                  policy_sha256: policyDigest,
-                  environment,
-                })
-              )
-                return false;
-              result.targeted_seq = targeted;
-              return true;
-            },
+            (result) => result.targeted_seq !== undefined,
             { conditional: true, selection: this.selection },
           ) === "pass";
         if (ok) this.execution?.recheck();
