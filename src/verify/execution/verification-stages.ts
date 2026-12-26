@@ -99,7 +99,7 @@ export function executeVerificationStages(
         Object.assign(result, {
           waiver_id: waiver.waiver_id,
           waiver_approval_seq: waiver.approval_seq,
-          targeted_seq: targeted,
+          ...(targeted !== undefined && { targeted_seq: targeted }),
         });
       results.push(result);
       if ((code !== 0 || termination) && !waiver) {
