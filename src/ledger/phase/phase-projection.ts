@@ -1,7 +1,6 @@
 import { isGitAncestor, readGitBranchHead, resolveGitCommit } from "../../git/range-changes";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
-import { decodeGateSnapshot } from "../readiness/gate-snapshot";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import { decodePhaseEvent, targetKey } from "./phase-payload";
 import {
@@ -107,10 +106,23 @@ function edgeError(
   }
 }
 
-/** Replay chronological phases and independently validate each current target's checkpoint prefix. */
-export function projectPhase(ledger: TaskReadAccess, taskId: string): PhaseProjection | undefined {
+type ClosingHead = { repo: string; branch: string; head_sha: string | null };
+
+/** Replay open phases against Git, or read the immutable projection captured at closure. */
+export function projectPhase(
+  ledger: TaskReadAccess,
+  taskId: string,
+  closingHeads: readonly ClosingHead[] = [],
+): PhaseProjection | undefined {
   if (!phaseEnabled(ledger, taskId)) return;
   const events = ledger.getTaskEvents(taskId);
+  const closed = ledger.getTask(taskId)?.status === "CLOSED";
+  if (closed) {
+    const close = events.findLast((event) => event.event_type === "TASK_CLOSED");
+    const snapshot =
+      close && (JSON.parse(close.payload_json) as { phase_snapshot?: PhaseProjection }).phase_snapshot;
+    if (snapshot) return snapshot;
+  }
   const generations = new Map<string, number>();
   for (const event of events) {
     if (
@@ -125,10 +137,6 @@ export function projectPhase(ledger: TaskReadAccess, taskId: string): PhaseProje
     }
   }
   const states = new Map<string, TargetState>();
-  const closed = ledger.getTask(taskId)?.status === "CLOSED";
-  const close = closed ? events.findLast((event) => event.event_type === "TASK_CLOSED") : undefined;
-  const snapshot = close ? decodeGateSnapshot(close.payload_json, close.ts) : undefined;
-  const closedHeads = snapshot?.snapshot?.attachments ?? [];
   for (const attachment of ledger.getTaskRepos(taskId)) {
     const key = targetKey(attachment);
     const generation = generations.get(key) ?? 0;
@@ -143,7 +151,8 @@ export function projectPhase(ledger: TaskReadAccess, taskId: string): PhaseProje
     };
     const state: TargetState = { view, attachment, generation, floor: generation, broken: false };
     try {
-      const historicalHead = closedHeads.find((row) => targetKey(row) === key)?.head_sha;
+      if (closed) throw new Error("Checkpoint validity was not captured at closure");
+      const historicalHead = closingHeads.find((row) => targetKey(row) === key)?.head_sha;
       state.git = phaseGitTarget(ledger, attachment, historicalHead ?? undefined);
       view.base_sha = state.git.base;
       view.effective_base_sha = state.git.base;
@@ -246,6 +255,12 @@ export function projectPhase(ledger: TaskReadAccess, taskId: string): PhaseProje
   }
   if (!current) throw new Error("Invalid phase history");
   return { current, history, pivots, targets: [...states.values()].map((state) => state.view), latest_seq };
+}
+
+/** Capture the accepted historical projection in TASK_CLOSED, before changing the task status. */
+export function phaseCloseSnapshot(ledger: TaskReadAccess, taskId: string, heads: readonly ClosingHead[]) {
+  const phase = projectPhase(ledger, taskId, heads);
+  return phase ? { phase_snapshot: phase } : {};
 }
 
 /** The effective review base of this attachment, based only on the validated prefix. */

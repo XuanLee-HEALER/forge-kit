@@ -5,6 +5,7 @@ import { canonicalJson, isRolloutEndpoint } from "../base/types";
 import { canonicalRepoPath } from "../../workbench/config";
 import { randomBytes } from "node:crypto";
 import { childCloseSnapshot } from "../absorb/child-closure";
+import { phaseCloseSnapshot } from "../phase/phase-projection";
 import { requireResolvedChildren } from "../child-facts/children";
 import {
   currentHandoff,
@@ -341,6 +342,17 @@ export function completeRelease(ledger: ReleaseWriter, id: string, summary?: str
           runbook_id: release.runbook_id,
           summary: summary ?? null,
           ...childSnapshots.get(task_id),
+          ...phaseCloseSnapshot(
+            ledger,
+            task_id,
+            checked.items
+              .filter((item) => item.task_id === task_id)
+              .map((item) => ({
+                repo: item.repo,
+                branch: item.branch,
+                head_sha: item.expected_head_sha,
+              })),
+          ),
         },
       });
       ledger.db.query("UPDATE tasks SET status='CLOSED',closed_at=? WHERE task_id=?").run(ts, task_id);
