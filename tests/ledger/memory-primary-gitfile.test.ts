@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { memoryFixture } from "./memory-fixture";
 import { parentSession, type parentFixture, withParentFixture } from "./parent-fixture";
@@ -99,10 +108,22 @@ for (const kind of ["initialized submodule", "separate Git directory"] as const)
         const missing = marker + ".missing";
         renameSync(marker, missing);
         try {
-          const unavailable = queryWithoutGit(f);
-          expect(unavailable.repos).toMatchObject([{ head_sha: head, live_head_sha: null }]);
-          expect(unavailable.relay).toEqual(initial.relay);
+          const assertUnavailable = () => {
+            const unavailable = queryWithoutGit(f);
+            expect(unavailable.repos).toMatchObject([{ head_sha: head, live_head_sha: null }]);
+            expect(unavailable.relay).toEqual(initial.relay);
+          };
+          assertUnavailable();
+          writeFileSync(marker, "invalid gitfile\n");
+          assertUnavailable();
+          rmSync(marker);
+          const directory = resolve(app, readFileSync(missing, "utf8").trimEnd().slice("gitdir: ".length));
+          const alias = join(realpathSync(s.root), "metadata alias");
+          symlinkSync(realpathSync(directory), alias);
+          writeFileSync(marker, `gitdir: ${alias}\n`);
+          assertUnavailable();
         } finally {
+          rmSync(marker, { force: true });
           renameSync(missing, marker);
         }
         expect(queryWithoutGit(f)).toEqual(advanced);
@@ -110,3 +131,52 @@ for (const kind of ["initialized submodule", "separate Git directory"] as const)
     45_000,
   );
 }
+
+test(
+  "memory follows a registered linked checkout with a separate common Git directory",
+  () =>
+    withParentFixture((f) => {
+      const app = f.repo("app");
+      app.git("init", "--separate-git-dir", join(f.s.root, "separate metadata"));
+      const checkout = join(f.s.root, "linked checkout");
+      const moved = join(f.s.root, "moved checkout");
+      app.git("worktree", "add", "-b", branch, checkout, "main");
+      f.s.git(checkout, "commit", "--allow-empty", "-m", "Bound linked head");
+      const head = app.branchHead(branch);
+      f.open(parentSession, id);
+      f.ledger(
+        parentSession,
+        "attach",
+        id,
+        "--repo",
+        "app",
+        "--branch",
+        branch,
+        "--base",
+        app.base,
+        "--head",
+        head,
+        "--worktree",
+        checkout,
+      );
+      f.ledger(parentSession, "relay", id, "--summary", summary, "--next", next);
+      const initial = queryWithoutGit(f);
+      expect(initial.repos).toMatchObject([{ head_sha: head, live_head_sha: head }]);
+      expect(initial.relay).toMatchObject({ stale: false, stale_reasons: [] });
+
+      app.git("worktree", "move", checkout, moved);
+      f.s.git(moved, "commit", "--allow-empty", "-m", "Advanced linked head");
+      const advancedHead = app.branchHead(branch);
+      const advanced = queryWithoutGit(f);
+      expect(advanced.repos).toMatchObject([{ head_sha: head, live_head_sha: advancedHead }]);
+      expect(advanced.relay.stale).toBe(true);
+      expect(advanced.markdown).toContain("[STALE]");
+      expect(advanced.markdown).not.toContain(next);
+
+      app.git("worktree", "remove", moved);
+      const unavailable = queryWithoutGit(f);
+      expect(unavailable.repos).toMatchObject([{ head_sha: head, live_head_sha: null }]);
+      expect(unavailable.relay).toEqual(initial.relay);
+    }),
+  45_000,
+);
