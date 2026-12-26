@@ -449,11 +449,14 @@ test(
       for (const branch of ["main", "release/locked"]) app.git("branch", branch, app.base);
       const before = gitState(f, app);
       const missing = app.dir + "/missing-checkout";
+      f.s.privateFile("uninitialized/fixture.txt", "No Git checkout here.\n");
+      const noHead = f.s.work + "/uninitialized";
       for (const operation of ["merge trunk", "pull origin trunk"]) {
         expect(guard(f, app, "git " + operation).decision).toBeUndefined();
         for (const command of [
           "git switch trunk && git " + operation,
           "git -C '" + missing + "' " + operation,
+          "git -C '" + noHead + "' " + operation,
           "git worktree add --detach '" + missing + "' HEAD && git -C '" + missing + "' " + operation,
         ]) {
           const reason = deny(guard(f, app, command), /目标.*尚未创建.*同一命令链.*前序.*改变/);
