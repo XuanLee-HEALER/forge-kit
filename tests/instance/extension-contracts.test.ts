@@ -128,6 +128,25 @@ test(
         expect(one).toContain(step);
       }
     }
+    const verification = json.verification;
+    const verifyExample = parse(verification.yaml_example).extensions;
+    expect(verifyExample.stages.check.depends_on).toEqual([]);
+    expect(verifyExample.verification).toMatchObject({
+      fail_fast: false,
+      repos: { ".": { stages: ["check"], fail_fast: false } },
+    });
+    for (const definition of [
+      /depends_on.*array of distinct verification stage IDs.*default empty/,
+      /Each direct dependency must appear earlier in every effective verification list/,
+      /Unknown or non-verification references, self-dependencies and cycles are rejected/,
+      /Unselected, successful and effectively waived dependencies are satisfied/,
+      /meta.blocked_stages.*dependency_failed.*blocked_by/,
+      /Independent stages continue by default/,
+      /fail_fast.*only a boolean.*defaults to false.*repos.<repo>.fail_fast.*explicit false/,
+      /first unwaived failure stops execution.*unvisited stages have no result or blocked record/,
+      /Any unwaived failure or dependency block prevents a successful verification/,
+    ])
+      expect(verification.invariants).toMatch(definition);
     expect(parse(json.tech_stack.yaml_example).extensions.tech_stack.repos).toBeObject();
     expect(json.tech_stack.verify_steps.join("\n")).toMatch(
       /forge ledger freeze|forge instance show tech_stack/,
@@ -338,18 +357,18 @@ test(
 );
 
 test(
-  "R01 the candidate declares v0.13.13 and the installed ship Skill gates forced close",
+  "R01 the candidate declares v0.13.14 and the installed ship Skill gates forced close",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.13");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.14");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.13.13" },
+        kit: { version: "0.13.14" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.13");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.13");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.14");
+      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.14");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;
