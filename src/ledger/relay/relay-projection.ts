@@ -107,7 +107,7 @@ export function latestRelay(
   const changes = ledger.db
     .query<{ seq: number; event_type: string }, [string, number]>(
       `SELECT seq, event_type FROM events WHERE task_id=? AND seq>? AND event_type IN
-    ('SPEC_AMENDED','SPEC_FROZEN','SPEC_CONFIRMED','DECISION_LOCKED','DECISION_SUPERSEDED') ORDER BY seq`,
+    ('SPEC_AMENDED','SPEC_FROZEN','SPEC_CONFIRMED','DECISION_LOCKED','DECISION_SUPERSEDED','PHASE_STARTED','PHASE_CHECKPOINTED','PHASE_PIVOTED') ORDER BY seq`,
     )
     .all(taskId, row.seq);
   reasons.push(...changes.map(({ seq, event_type }) => `event:${event_type}#${seq}`));

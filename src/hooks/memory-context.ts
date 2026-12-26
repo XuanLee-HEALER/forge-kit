@@ -2,6 +2,9 @@ import { activeMemoryTasks } from "../ledger/domain-queries/hook-tasks";
 import { lstatSync, realpathSync } from "node:fs";
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
+import { projectPhase } from "../ledger/phase/phase-projection";
+import { phaseEnabled } from "../ledger/phase/phase-enabled";
+import { phaseMemoryRows } from "../ledger/memory/memory-phase";
 import { renderMemory, taskMemory } from "../ledger/memory/memory";
 import { memoryText, trimUtf8 } from "../ledger/memory/memory-text";
 import { fitRelayRow, latestRelay, relayRows } from "../ledger/relay/relay-projection";
@@ -54,6 +57,24 @@ function directoryTask(ledger: Ledger, tasks: TaskRecord[], cwd?: string): strin
   return best?.id;
 }
 
+/** Choose the bounded compact envelope for focused phase tasks, keeping ordinary PostCompact behavior. */
+export function hasFocusedPhaseMemory(root: string, focus: MemoryFocus): boolean {
+  if (!lstatSync(ledgerDbPath(root), { throwIfNoEntry: false })) return false;
+  const ledger = new Ledger(root, { readonly: true });
+  try {
+    return ledger.db
+      .transaction(() => {
+        const tasks = activeMemoryTasks(ledger.db, focus.sessionId?.trim() || null);
+        const directory = directoryTask(ledger, tasks, focus.cwd);
+        const focused = tasks.filter((task) => task.session_match || task.task_id === directory);
+        return (focused.length ? focused : tasks).some((task) => phaseEnabled(ledger, task.task_id));
+      })
+      .deferred();
+  } finally {
+    ledger.closeDb();
+  }
+}
+
 /** Prioritize the hook session, followed by checkout focus, then fit whole entries into the byte budget. */
 function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
   const budget = Math.min(maximumBytes, focus.byteBudget ?? maximumBytes);
@@ -94,6 +115,16 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
     if (Buffer.byteLength(line) > available) {
       if (focused.has(id) || available < 100) break;
       line = trimUtf8(line, available - 3) + "…";
+    }
+    if (!focused.has(id)) {
+      const phase = projectPhase(ledger, id);
+      if (phase) {
+        for (const row of phaseMemoryRows(phase).essential) {
+          const detail = "\n  Phase · " + row;
+          if (Buffer.byteLength(line + detail) > available) break;
+          line += detail;
+        }
+      }
     }
     const relay = !focused.has(id) && task.status === "OPEN" ? latestRelay(ledger, id) : undefined;
     if (relay) {

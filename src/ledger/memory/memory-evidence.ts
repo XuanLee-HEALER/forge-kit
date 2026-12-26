@@ -1,3 +1,6 @@
+import type { PhaseProjection } from "../phase/phase-types";
+import { collectPhaseVerification, finalVerificationWitness } from "../phase/verification-witness";
+import { currentTaskCheckout } from "../task-checkout/checkout";
 import type { RelayBinding } from "../relay/relay-projection";
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
@@ -138,7 +141,7 @@ function stageResults(meta: EvidencePayload["meta"]) {
 }
 
 /** Check executable source and recorded execution depth before using a verification receipt. */
-function verificationReceipt(binding: Binding, fact: Fact | undefined) {
+function verificationReceipt(binding: Binding, fact: Fact | undefined, phase?: PhaseProjection) {
   const meta = fact?.payload.meta;
   const stages = stageResults(meta);
   const kind = fact?.payload.kind ?? "verify";
@@ -158,10 +161,17 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
     if (source !== "tool" || event.actor !== "tool")
       gap ??= source === "hook" ? "observation_only" : "unconfirmed_execution";
     else if (kind === "verify") {
-      const current = currentVerificationMeta(meta, spec.task_id, spec.freeze_seq);
+      const phaseScope = meta?.verification_scope === "phase";
+      const current = currentVerificationMeta(meta, spec.task_id, spec.freeze_seq, phaseScope);
+      if (
+        phaseScope &&
+        (phase?.current.phase_id !== meta.phase_id || event.seq <= (phase?.current.start_seq ?? 0))
+      )
+        gap ??= "different_phase";
       if (!current || spec.state !== "FROZEN" || event.seq <= (spec.freeze_seq ?? 0))
         gap ??= "different_freeze";
-      if (meta?.mode === "all" && (stages.length || meta.startup_failure || selection)) depth = "full";
+      if (meta?.mode === "all" && (stages.length || meta.startup_failure || selection))
+        depth = phaseScope ? "targeted" : "full";
       const recordedStages = Array.isArray(current?.stages)
         ? current.stages.flatMap((stage) =>
             typeof stage?.stage === "string" && stage.stage ? [stage.stage] : [],
@@ -184,7 +194,7 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
             : !completedVerificationStages(current.stages, recordedStages, current)))
       )
         gap ??= "incomplete_stages";
-      note = "policy_requires_readiness";
+      note = phaseScope ? "phase_verification" : "policy_requires_readiness";
     } else {
       if (kind === "test" || kind === "hurl") {
         if (meta?.mode === "targeted") depth = "targeted";
@@ -206,6 +216,13 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined) {
     ...receipt(fact, kind, gap, note),
     depth,
     stages,
+    ...(meta?.verification_scope === "phase" && {
+      verification_scope: "phase" as const,
+      phase_id: memoryText(meta.phase_id, 160),
+      requested_stages: Array.isArray(meta.requested_stages)
+        ? meta.requested_stages.map((id) => memoryText(id, 96))
+        : [],
+    }),
     ...(selection && {
       skipped_stages: selection.skipped_stages.map(({ id, reason }) => ({
         id: memoryText(id, 96) ?? "",
@@ -301,7 +318,9 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
           : kind === "deploy" || kind === "prod"
             ? "deployment"
             : verificationKinds.has(kind)
-              ? "verification"
+              ? kind === "verify" && payload.meta?.verification_scope === "phase"
+                ? "phase_verification"
+                : "verification"
               : null;
     if (!category) continue;
     const target = key(matches[0].repo, matches[0].branch);
@@ -318,6 +337,7 @@ export function memoryRepos(
   task: TaskRecord,
   spec: TaskSpecState,
   bindings: RelayBinding[],
+  phase?: PhaseProjection,
 ) {
   const facts = latestFacts(
     ledger,
@@ -341,6 +361,16 @@ export function memoryRepos(
       live_head_sha: liveHead,
       reviews,
       verification: verificationReceipt(binding, latest?.get("verification")),
+      ...(phase && {
+        phase_verification: phaseVerification(
+          ledger,
+          binding,
+          latest?.get("phase_verification"),
+          phase,
+          liveHead,
+        ),
+        final_full_verification: finalFullVerification(ledger, binding, liveHead),
+      }),
       fat: deliveryReceipt(binding, latest?.get("fat"), "fat"),
       deployment: deliveryReceipt(binding, latest?.get("deployment"), "deployment"),
       inherited: {
@@ -362,4 +392,56 @@ export function memoryRepos(
       },
     };
   });
+}
+
+/** Evaluate the same full verification gate as readiness without treating phase receipts as full coverage. */
+function finalFullVerification(ledger: LedgerReader, { repo, task, spec }: Binding, liveHead: string | null) {
+  if (liveHead && spec.state === "FROZEN") {
+    try {
+      const { dir, head } = currentTaskCheckout(ledger.workbenchRoot, repo, "projection");
+      if (head === liveHead) {
+        const seq = finalVerificationWitness(ledger, task.task_id, repo, dir, head, spec.freeze_seq);
+        if (seq !== undefined) return { status: "pass" as const, seq };
+      }
+    } catch {
+      // Unavailable live inputs cannot establish the final gate.
+    }
+  }
+  return { status: "required" as const, seq: null };
+}
+
+/** Resolve current phase freshness separately from the task's full verification evidence. */
+function phaseVerification(
+  ledger: LedgerReader,
+  binding: Binding,
+  fact: Fact | undefined,
+  phase: PhaseProjection,
+  liveHead: string | null,
+) {
+  const result = verificationReceipt(binding, fact, phase);
+  if (result.freshness !== "fresh" || !fact) return result;
+  const { repo, task, spec } = binding;
+  const target = phase.current.targets.find(
+    (target) => target.repo === repo.repo && target.branch === repo.branch,
+  );
+  let reason: string | undefined;
+  if (!target || fact.event.sha !== liveHead) reason = "different_live_binding";
+  else if (result.status === "pass" && spec.freeze_seq !== null && liveHead) {
+    try {
+      const latest = collectPhaseVerification(
+        ledger,
+        task.task_id,
+        repo,
+        target,
+        phase.current.phase_id,
+        liveHead,
+        spec.freeze_seq,
+        phase.current.start_seq,
+      );
+      if (latest !== fact.event.seq) reason = "later_verification";
+    } catch {
+      reason = "phase_verification_requires_readiness";
+    }
+  }
+  return reason ? { ...result, freshness: "stale" as const, reason } : result;
 }

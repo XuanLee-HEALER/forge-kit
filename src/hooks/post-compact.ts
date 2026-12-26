@@ -10,7 +10,7 @@ import {
   selectLocalRules,
 } from "./compact-rules";
 import { logHookError } from "./diagnostics";
-import { readHookMemory } from "./memory-context";
+import { hasFocusedPhaseMemory, readHookMemory } from "./memory-context";
 
 type CompactOptions = { sessionId?: string; cwd?: string; emergencyContext?: string };
 
@@ -49,6 +49,14 @@ export function formatPostCompactMessage(
   ledgerEnabled: boolean,
   options: CompactOptions = {},
 ): string {
+  if (ledgerEnabled) {
+    try {
+      if (hasFocusedPhaseMemory(workbenchRoot, options))
+        return formatCompactSessionContext(workbenchRoot, true, options);
+    } catch {
+      logHookError(workbenchRoot, "PostCompact phase lookup failed");
+    }
+  }
   const sections = [CORE_RULES];
   const localRules = legacyLocalRules(workbenchRoot);
   if (localRules) sections.push(localRules);
