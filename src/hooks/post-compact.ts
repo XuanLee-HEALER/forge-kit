@@ -4,6 +4,7 @@ import {
   CORE_RULES,
   LOCAL_RULES_HEADER,
   LOCAL_RULES_REREAD,
+  MEMORY_RESERVE_BYTES,
   readLocalRules,
   SECTION_SEPARATOR,
   selectLocalRules,
@@ -66,23 +67,25 @@ export function formatPostCompactMessage(
   return sections.join("\n\n");
 }
 
-/** Keep the local heading and reread instruction intact when only a UTF-8 prefix fits. */
-function budgetLocalRules(workbenchRoot: string, byteBudget: number): string {
-  const bodyBudget = byteBudget - Buffer.byteLength(LOCAL_RULES_HEADER);
-  if (bodyBudget <= 0) return "";
+/** Read selected local rules once, still allowing a reminder when only a prefix fits. */
+function compactLocalRules(workbenchRoot: string) {
   try {
     const rules = readLocalRules(workbenchRoot);
-    if (!rules) return "";
-    const { body, marked } = selectLocalRules(rules.body);
-    if (!body) return "";
-    if (marked && Buffer.byteLength(body) <= bodyBudget) return LOCAL_RULES_HEADER + body;
-
-    const prefix = trimUtf8(body, bodyBudget - Buffer.byteLength(LOCAL_RULES_REREAD)).trimEnd();
-    return prefix ? LOCAL_RULES_HEADER + prefix + LOCAL_RULES_REREAD : "";
+    return rules ? selectLocalRules(rules.body) : undefined;
   } catch {
     logHookError(workbenchRoot, "PostCompact local rules read failed");
-    return "";
+    return undefined;
   }
+}
+
+function budgetLocalRules(rules: ReturnType<typeof compactLocalRules>, byteBudget: number): string {
+  if (!rules?.body) return "";
+  const { body, marked } = rules;
+  const bodyBudget = byteBudget - Buffer.byteLength(LOCAL_RULES_HEADER);
+  if (marked && Buffer.byteLength(body) <= bodyBudget) return LOCAL_RULES_HEADER + body;
+  if (bodyBudget < Buffer.byteLength(LOCAL_RULES_REREAD)) return "";
+  const prefix = trimUtf8(body, bodyBudget - Buffer.byteLength(LOCAL_RULES_REREAD)).trimEnd();
+  return LOCAL_RULES_HEADER + prefix + LOCAL_RULES_REREAD;
 }
 
 /** Build compact SessionStart context in priority order, counting every output byte. */
@@ -102,17 +105,34 @@ export function formatCompactSessionContext(
     sections.push(section);
   };
 
-  append(trimUtf8(options.emergencyContext ?? "", available()));
-  append(trimUtf8(CORE_RULES, available()));
+  const local = compactLocalRules(workbenchRoot);
+  const minimumLocalBytes = local?.body
+    ? Buffer.byteLength(SECTION_SEPARATOR + LOCAL_RULES_HEADER + LOCAL_RULES_REREAD)
+    : 0;
+  const reserve = ledgerEnabled ? MEMORY_RESERVE_BYTES : 0;
+  const emergency = options.emergencyContext ?? "";
+  const emergencyBudget =
+    available() - Buffer.byteLength(SECTION_SEPARATOR + CORE_RULES) - minimumLocalBytes - reserve;
+  if (emergency && Buffer.byteLength(emergency) > emergencyBudget) {
+    const reminder = "… 应急状态详情请重查 forge guard break-glass status。";
+    append(trimUtf8(emergency, emergencyBudget - Buffer.byteLength(reminder)) + reminder);
+  } else append(emergency);
+  append(CORE_RULES);
 
-  if (ledgerEnabled && available() > 0) {
+  const fullLocal = local?.marked && local.body ? LOCAL_RULES_HEADER + local.body : "";
+  const localReserve =
+    fullLocal && Buffer.byteLength(fullLocal + SECTION_SEPARATOR) <= available() - reserve
+      ? Buffer.byteLength(fullLocal + SECTION_SEPARATOR)
+      : minimumLocalBytes;
+
+  if (ledgerEnabled && available() > localReserve) {
     try {
-      append(readHookMemory(workbenchRoot, { ...options, byteBudget: available() }));
+      append(readHookMemory(workbenchRoot, { ...options, byteBudget: available() - localReserve }));
     } catch {
       logHookError(workbenchRoot, "PostCompact memory projection failed");
     }
   }
 
-  append(budgetLocalRules(workbenchRoot, available()));
+  append(budgetLocalRules(local, available()));
   return sections.join(SECTION_SEPARATOR);
 }

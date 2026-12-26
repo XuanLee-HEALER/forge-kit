@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { resolveTaskCheckout } from "../ledger/checkout";
 import { availableHandoffs } from "../ledger/delivery/release-inspection";
 import { renderMemory, taskMemory } from "../ledger/memory/memory";
-import { memoryText } from "../ledger/memory/memory-text";
+import { memoryText, trimUtf8 } from "../ledger/memory/memory-text";
 import { fitRelayRow, latestRelay, relayRows } from "../ledger/relay/relay-projection";
 import { Ledger } from "../ledger/store";
 import { ledgerDbPath, type TaskRecord } from "../ledger/types";
@@ -90,14 +90,19 @@ function formatHookMemory(ledger: Ledger, focus: MemoryFocus): string {
     let line = focused.has(id)
       ? renderMemory(taskMemory(ledger, id), Math.floor(available / (expanded - lines.length))).trimEnd()
       : `- ${memoryText(id, 80)} (${task.status}): ${memoryText(task.title, 100)}${branches.length ? ` [${branches.join(", ")}]` : ""}`;
-    if (!line || Buffer.byteLength(line) > available) break;
+    if (!line) break;
+    if (Buffer.byteLength(line) > available) {
+      if (focused.has(id) || available < 100) break;
+      line = trimUtf8(line, available - 3) + "…";
+    }
     const relay = !focused.has(id) && task.status === "OPEN" ? latestRelay(ledger, id) : undefined;
     if (relay) {
       let remainingBytes = available - Buffer.byteLength(line);
       for (const row of relayRows(relay, memoryText)) {
-        const detail = "\n  " + fitRelayRow(row, 300);
+        if (remainingBytes < 24) break;
+        const detail = "\n  " + fitRelayRow(row, Math.min(300, remainingBytes - 3));
         const length = Buffer.byteLength(detail);
-        if (length > remainingBytes) continue;
+        if (length > remainingBytes) break;
         line += detail;
         remainingBytes -= length;
       }

@@ -1,4 +1,4 @@
-import { currentTaskCheckout } from "../task-checkout/checkout";
+import type { RelayBinding } from "../relay/relay-projection";
 import { relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import {
@@ -312,29 +312,19 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
   return facts;
 }
 
-/** Read current Git independently from the ledger's evidence binding. */
-function liveHead(ledger: LedgerReader, repo: TaskRepoRecord): string | null {
-  try {
-    return currentTaskCheckout(ledger.workbenchRoot, repo).head;
-  } catch {
-    return null;
-  }
-}
-
 /** Read each attachment's latest evidence and retain bound child evidence as a separate fact. */
 export function memoryRepos(
   ledger: LedgerReader,
   task: TaskRecord,
   spec: TaskSpecState,
-  includeLiveHeads = false,
+  bindings: RelayBinding[],
 ) {
-  const repos = ledger
-    .getTaskRepos(task.task_id)
-    .sort((a, b) =>
-      a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.branch < b.branch ? -1 : a.branch > b.branch ? 1 : 0,
-    );
-  const facts = latestFacts(ledger, task.task_id, repos);
-  return repos.map((repo) => {
+  const facts = latestFacts(
+    ledger,
+    task.task_id,
+    bindings.map(({ attachment }) => attachment),
+  );
+  return bindings.map(({ attachment: repo, liveHead }) => {
     const binding = { repo, task, spec, generation: attachmentGeneration(ledger, repo) };
     const latest = facts.get(key(repo.repo, repo.branch));
     const reviews = [...(latest?.entries() ?? [])]
@@ -348,7 +338,7 @@ export function memoryRepos(
       branch: memoryText(repo.branch, 256) ?? "",
       base_sha: recordedOid(repo.base_sha),
       head_sha: recordedOid(repo.head_sha),
-      ...(includeLiveHeads ? { live_head_sha: liveHead(ledger, repo) } : {}),
+      live_head_sha: liveHead,
       reviews,
       verification: verificationReceipt(binding, latest?.get("verification")),
       fat: deliveryReceipt(binding, latest?.get("fat"), "fat"),

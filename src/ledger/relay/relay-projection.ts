@@ -1,6 +1,8 @@
 import { redactSecrets } from "../../shared/redact";
 import { trimUtf8 } from "../base/text";
-import type { TaskReadAccess } from "../base/types";
+import { getSpecState } from "../spec/spec-state";
+import { currentTaskCheckout } from "../task-checkout/checkout";
+import type { TaskRepoRecord, TaskReadAccess } from "../base/types";
 
 import { relayEventType } from "../base/memory-events";
 export { relayEventType } from "../base/memory-events";
@@ -15,7 +17,26 @@ export type RelaySnapshot = {
   repos: { repo: string; branch: string; head: string }[];
 };
 
-type Relay = RelaySnapshot & { seq: number };
+type RecordedRelay = RelaySnapshot & { seq: number };
+type Relay = RecordedRelay & { stale: boolean; stale_reasons: string[] };
+
+export type RelayBinding = { attachment: TaskRepoRecord; liveHead: string | null };
+
+/** Inspect the raw attachment identity and live checkout once for all memory projections. */
+export function relayBindings(ledger: TaskReadAccess, taskId: string): RelayBinding[] {
+  return ledger
+    .getTaskRepos(taskId)
+    .sort((a, b) =>
+      a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.branch < b.branch ? -1 : a.branch > b.branch ? 1 : 0,
+    )
+    .map((attachment) => {
+      try {
+        return { attachment, liveHead: currentTaskCheckout(ledger.workbenchRoot, attachment).head };
+      } catch {
+        return { attachment, liveHead: null };
+      }
+    });
+}
 
 /** Keep command whitespace visible in Markdown and escape controls that could alter the display. */
 function nextRow(value: string): string {
@@ -42,9 +63,15 @@ export function fitRelayRow(row: string, bytes: number): string {
 
 /** Present the recorded facts in order of recovery priority, preserving every recorded SHA. */
 export function relayRows(
-  relay: Relay,
+  relay: RecordedRelay & Partial<Pick<Relay, "stale" | "stale_reasons">>,
   display: (value: string, bytes: number) => string | null = (value) => value,
 ): string[] {
+  if (relay.stale) {
+    return [
+      `[STALE] Relay #${relay.seq} · ${relay.stale_reasons?.join(", ")}`,
+      "Read current task state before continuing.",
+    ];
+  }
   return [
     `Relay #${relay.seq} · ${relay.freeze_seq === null ? "No freeze" : "freeze #" + relay.freeze_seq}`,
     "Summary: " + display(relay.summary, Infinity),
@@ -60,12 +87,46 @@ export function relayRows(
 }
 
 /** Return the latest relay within the caller's OPEN-task read snapshot. */
-export function latestRelay(ledger: TaskReadAccess, taskId: string): Relay | undefined {
+export function latestRelay(
+  ledger: TaskReadAccess,
+  taskId: string,
+  freezeSeq?: number | null,
+  bindings?: RelayBinding[],
+): Relay | undefined {
   const row = ledger.db
     .query<{ seq: number; payload_json: string }, [string, string]>(
       "SELECT seq, payload_json FROM events WHERE task_id=? AND event_type=? ORDER BY seq DESC LIMIT 1",
     )
     .get(taskId, relayEventType);
   if (!row) return;
-  return { ...(JSON.parse(row.payload_json) as RelaySnapshot), seq: row.seq };
+  const relay = JSON.parse(row.payload_json) as RelaySnapshot;
+  const currentFreeze =
+    freezeSeq === undefined ? getSpecState(ledger, taskId, { metadataOnly: true }).freeze_seq : freezeSeq;
+  const reasons: string[] = [];
+  if (currentFreeze !== null && currentFreeze !== relay.freeze_seq) reasons.push("freeze_changed");
+  const changes = ledger.db
+    .query<{ seq: number; event_type: string }, [string, number]>(
+      `SELECT seq, event_type FROM events WHERE task_id=? AND seq>? AND event_type IN
+    ('SPEC_AMENDED','SPEC_FROZEN','SPEC_CONFIRMED','DECISION_LOCKED','DECISION_SUPERSEDED') ORDER BY seq`,
+    )
+    .all(taskId, row.seq);
+  reasons.push(...changes.map(({ seq, event_type }) => `event:${event_type}#${seq}`));
+  const current = bindings ?? relayBindings(ledger, taskId);
+  for (const { repo, branch, head } of [...relay.repos].sort((a, b) =>
+    a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.branch < b.branch ? -1 : a.branch > b.branch ? 1 : 0,
+  )) {
+    const binding = current.find(
+      ({ attachment }) =>
+        redactSecrets(attachment.repo) === repo && redactSecrets(attachment.branch) === branch,
+    );
+    const target = `${repo}:${branch}`;
+    if (!binding) {
+      reasons.push("attachment_missing:" + target);
+      continue;
+    }
+    if (binding.attachment.head_sha && binding.attachment.head_sha !== head)
+      reasons.push("bound_head_changed:" + target);
+    if (binding.liveHead && binding.liveHead !== head) reasons.push("live_head_changed:" + target);
+  }
+  return { ...relay, seq: row.seq, stale: reasons.length > 0, stale_reasons: reasons };
 }
