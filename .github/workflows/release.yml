@@ -64,7 +64,16 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: just check
+      - name: Checkout release CI gate
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          path: .release-ci-gate
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify release CI evidence
+        working-directory: .release-ci-gate
         shell: bash
         env:
           RELEASE_SHA: ${{ steps.target.outputs.sha }}
