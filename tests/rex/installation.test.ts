@@ -90,7 +90,7 @@ test("T03-2 conflicting asset and init ownership preserve original bytes", () =>
 });
 
 function revision(f: ReturnType<typeof rexFixture>, rev: number, reloadFailure = false) {
-  f.setMock(`if (args[0] === '--version') console.log('Rex 1.0.1 rev ${rev}');
+  f.setMock(`if (args[0] === 'version') console.log('Rex 1.0.1 rev ${rev}');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:${rev}}));
     else if (args[0] === 'do') console.log(JSON.stringify({status:'available',client_verified:true}));
     else if (args.join(' ') === 'config reload') process.exit(${reloadFailure ? 1 : 0});
@@ -161,6 +161,55 @@ test("T03-3 status and doctor distinguish environment, missing setup and API rev
     expect(doctor()).toMatchObject({ ok: true, rex: { cli: { available: false }, ask_available: false } });
     expect(readFileSync(join(f.config, "init.lua"))).toEqual(init);
     expect(readFileSync(join(f.config, "forge_kit.lua"))).toEqual(asset);
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
+test("runtime T01: version stdout supplies API revision and preserves previous revision sources", () => {
+  const f = rexFixture();
+  try {
+    f.ok("init", f.work);
+    f.install();
+    f.env.REX_BLOCK = "fixture-pane";
+    const version = "Rex 1.0.1\nAPI revision: 31";
+    const cases = [
+      [version, {}, { status: "unverified" }, 31, false, true],
+      [version, {}, { status: "available", client_verified: true }, 31, true, true],
+      ["Rex 1.0.1", { api_revision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", { apiRevision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", { revision: 31 }, { status: "unverified" }, 31, false, true],
+      ["Rex 1.0.1", {}, { status: "unverified", revision: 31 }, 31, false, true],
+      [version, { api_revision: 16 }, { status: "available", client_verified: true }, 16, false, false],
+      [version, {}, { status: "failed" }, 31, false, false],
+      [version, {}, { status: "unsupported" }, 31, false, false],
+      [version, {}, { status: "unverified" }, 31, false, true],
+    ] as const;
+    for (const [text, identity, probe, revision, available, attemptable] of cases) {
+      f.setMock(`
+        if (args.join(" ") === "version") console.log(${JSON.stringify(text)});
+        else if (args.join(" ") === "whoami --json") console.log(JSON.stringify(${JSON.stringify(identity)}));
+        else if (args[0] === "block" && args[1] === "call") console.log(JSON.stringify({cwd:${JSON.stringify(f.work)}}));
+        else if (args[0] === "do" && args[1] === "forge_ask_pick" && JSON.parse(args[3]).probe === true) console.log(JSON.stringify(${JSON.stringify(probe)}));
+        else process.exit(1);
+      `);
+      f.clearCalls();
+      expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+        cli: { available: true, version: text },
+        api: { revision, custom_ui: revision >= 17 && probe.status !== "unsupported" },
+        managed: { complete: true },
+        ask_attemptable: attemptable,
+        ask_available: available,
+      });
+      expect(f.calls()[0]).toEqual(["version"]);
+      expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+    }
+    f.setMock("process.exit(1)");
+    expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+      cli: { available: false },
+      ask_attemptable: false,
+      ask_available: false,
+    });
   } finally {
     f.cleanup();
   }

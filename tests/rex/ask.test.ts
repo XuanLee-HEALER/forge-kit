@@ -3,6 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kit } from "../helpers/sandbox";
 import { cli, rexFixture, type RexFixture } from "./fixture";
+import { setupWorkbench } from "./approval-fixture";
+import { daemonPs } from "./runtime-fixture";
 
 const options = [
   { id: "a", label: "Alpha", description: "First option" },
@@ -15,7 +17,7 @@ const questions = [
   { id: "text", question: "Describe the answer", placeholder: "Type here" },
 ];
 
-function useLua(f: RexFixture, replies: Record<string, unknown>, verified = false) {
+function useLua(f: RexFixture, replies: Record<string, unknown>, verified = false, otherRoot?: string) {
   const lua = Bun.which("lua");
   if (!lua) throw new Error("Rex Action tests require Lua");
   const events = join(f.root, "ui.jsonl");
@@ -31,13 +33,18 @@ function useLua(f: RexFixture, replies: Record<string, unknown>, verified = fals
       if (typeof v !== 'object') return String(v);
       return '{' + (Array.isArray(v) ? v.map(serialize) : Object.entries(v).map(([k,val]) => '['+serialize(k)+']='+serialize(val))).join(',') + '}';
     };
-    if (args[0] === '--version') console.log('Rex 1.0.1 rev 31');
+    if (args[0] === 'version') console.log('Rex 1.0.1 rev 31');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:31,block_id:'fixture-pane'}));
+    else if (args[0] === 'block' && args[1] === 'call' && args[2] === '-b') {
+      if (args[4] === 'pwd') console.log(JSON.stringify({cwd:${JSON.stringify(otherRoot ?? f.work)}}));
+      else if (args[4] === 'process') console.log("{}");
+      else process.exit(1);
+    }
     else if (args[0] === 'do') {
       const action = args[1];
       const payload = JSON.parse(args[args.indexOf('--args') + 1]);
       const reply = (${JSON.stringify(replies)})[payload.question?.id] ?? {};
-      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,verified:${verified}}));
+      writeFileSync(${JSON.stringify(input)}, 'return ' + serialize({args:payload,reply,verified:${verified}, cli:${Boolean(otherRoot)}, block:args.includes("--block")?args[args.indexOf("--block")+1]:null}));
       const result = Bun.spawnSync([${JSON.stringify(lua)}, ${JSON.stringify(harness)}, ${JSON.stringify(f.config)}, ${JSON.stringify(events)}, action, ${JSON.stringify(input)}]);
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
@@ -184,7 +191,7 @@ test("T02-4 Guard tool choice follows available native UI without changing basel
     expect(tools.map((tool) => guard(tool, { questions }))).toEqual([null, null]);
     f.env.REX_BLOCK = "fixture-pane";
     f.setMock(
-      `if (args[0] === "--version") console.log("Rex rev 16"); else if (args[0] === "whoami") console.log('{"api_revision":16}'); else process.exit(1);`,
+      `if (args[0] === "version") console.log("Rex rev 16"); else if (args[0] === "whoami") console.log('{"api_revision":16}'); else process.exit(1);`,
     );
     expect(tools.map((tool) => guard(tool, { questions }))).toEqual([null, null]);
     const protectedCall = guard("Bash", { command: "git push --force origin main" });
@@ -349,3 +356,47 @@ test("T05-2 simulated TTY write failure preserves answer JSON and allows retry",
     f.cleanup();
   }
 });
+
+test("runtime T07: local questions in a daemon or wrong pane omit inherited block and never write terminal", () => {
+  const f = rexFixture();
+  const other = rexFixture();
+  try {
+    setupWorkbench(f);
+    setupWorkbench(other);
+    f.install();
+    const events = useLua(f, { single: { value: "a" }, text: { value: "local answer" } }, false, other.work);
+    for (const mode of ["wrong-root", "daemon", "daemon-missing"]) {
+      f.env.REX_BLOCK = "fixture-pane";
+      if (mode.includes("daemon")) daemonPs(f);
+      if (mode === "daemon-missing") delete f.env.REX_BLOCK;
+      f.clearCalls();
+      const count = events().length;
+      expect(JSON.parse(f.ok("rex", "status", "--json"))).toMatchObject({
+        ask_attemptable: true,
+        ask_available: false,
+      });
+      expect(events()).toHaveLength(count);
+      const result = ask(f, [questions[0], questions[3]]);
+      expect(result.json).toMatchObject({
+        status: "answered",
+        answers: {
+          single: { kind: "option", option_id: "a" },
+          text: { kind: "text", text: "local answer" },
+        },
+      });
+      expect(
+        events()
+          .slice(count)
+          .map((event) => event.kind),
+      ).toEqual(["pick", "input"]);
+      const calls = f.calls().filter((args) => args[0] === "do");
+      expect(calls.map((args) => args[1])).toContain("forge_ask_pick");
+      expect(calls.map((args) => args[1])).toContain("forge_ask_input");
+      expect(calls.every((args) => !args.includes("--block"))).toBe(true);
+      expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+    }
+  } finally {
+    f.cleanup();
+    other.cleanup();
+  }
+}, 30_000);

@@ -27,7 +27,7 @@ test("F0 / T01-2, T02-1, T04-1: every interactive Action can ask outside protect
 function mockRex(f: RexFixture, mode: string) {
   f.env.REX_BLOCK = "fixture-block";
   f.setMock(`
-    if (args[0] === '--version') console.log('Rex 1.0.1 rev 31');
+    if (args[0] === 'version') console.log('Rex 1.0.1 rev 31');
     else if (args[0] === 'whoami') console.log(JSON.stringify({api_revision:31,block_id:'fixture-block'}));
     else if (args[0] === 'do') {
       const payload = JSON.parse(args[args.indexOf('--args')+1]);

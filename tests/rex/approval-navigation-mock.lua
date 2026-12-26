@@ -4,7 +4,7 @@ local scenario = dofile(scenarioPath)
 package.path = config .. "/?.lua;" .. package.path
 local actions, trace, writes, opened = {}, {}, {}, {}
 local picks, pendingReads, navigationReads = 0, 0, 0
-local context = { block_id = "block-one", session_id = "rex-session", origin = "api", client_id = "fixture-client" }
+local context = scenario.ctx or { block_id = "block-one", session_id = "rex-session", origin = "api", client_id = "fixture-client" }
 local function encode(v)
   local t = type(v)
   if t == "nil" then return "null" end
@@ -42,6 +42,7 @@ end
 rex = {
   action = function(def) assert(actions[def.name] == nil); actions[def.name] = def end,
   json = { encode = encode, decode = function(v) return v end },
+  call = function(method) assert(method=="client.list"); return {clients={{client_id="fixture-client",version="1",connection_state="connected"}}} end,
   session = { list_blocks = function(params)
     assert(params.session_id == "rex-session")
     if scenario.failure == "unknown-pane" then return {blocks = {}} end
@@ -54,13 +55,21 @@ rex = {
       if scenario.failure == "unknown-write" then return nil, "unknown delivery" end
       return {ok=true}
     end
+    if method == "pwd" and scenario.pwd then return scenario.pwd end
+    if method == "process" and scenario.process then return scenario.process end
     if method == "pwd" then return {cwd = (changed("wrong-workbench") or scenario.failure == "wrong-cwd") and "/different-workbench" or scenario.root} end
     if method == "process" then return {child_pid = 123, foreground_pid = 124} end
     if method == "input_mode" then return {mode = "terminal"} end
     error("Unexpected terminal method: " .. method)
   end },
   exec = function(argv, options)
+    if argv[1]=="/bin/hostname" then return {ok=true,stdout=scenario.hostname.."\n"} end
+    if argv[1]=="/bin/pwd" then
+      if scenario.directories and not scenario.directories[options.cwd] then return {ok=false} end
+      return {ok=true,stdout=options.cwd.."\n"}
+    end
     event("exec", argv)
+    if scenario.directories then event("cwd", options.cwd) end
     if argv[1] == "rex" then
       assert(argv[2] == "open" and argv[3] == "--client" and argv[4] == "fixture-client" and #argv == 5)
       opened[#opened+1] = argv[5]
@@ -69,7 +78,7 @@ rex = {
     assert(argv[1] == "forge" and argv[2] == "rex")
     local command = argv[3]
     if command == "navigation" and argv[5] == "--root-only" then
-      return {ok=true, stdout={workbench_root=options.cwd}}
+      return {ok=true, stdout={workbench_root=scenario.directories and scenario.directories[options.cwd] or options.cwd}}
     end
     if command == "identity" then
       if scenario.failure == "unknown-session" or changed("new-session") then return {ok=false} end
@@ -113,7 +122,7 @@ rex = {
     end
     if scenario.failure == "forged-choice" then return "not-a-listed-id" end
     return selected(options.items, scenario.choices[picks])
-  end, input = function() error("Unexpected text input") end }
+  end, input = function(options) if scenario.input then event("input",options); return scenario.input end; error("Unexpected text input") end }
 }
 dofile(config .. "/init.lua")
 local names = {}

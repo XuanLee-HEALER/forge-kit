@@ -1,16 +1,63 @@
 import { spawnSync } from "node:child_process";
+import { localWorkbenchDirectory, pwdPath } from "./paths";
+import { isCodexDaemonAncestry } from "./process-identity";
 
 export type RexResult = { status: "ok"; stdout: string } | { status: "no_cli" | "timeout" | "failed" };
 
-/** Use the caller's terminal when it is known; never substitute a focused block for a stale ID. */
-export function rexActionArgs(action: string, args: object): string[] {
+function localRexServer(): boolean {
+  const server = process.env.REX_SERVER;
+  // The local Rex CLI exports a Unix socket endpoint in its terminal environment.
+  return !server || server === "local" || /^unix:(?:\/\/)?\/(?!\/)/.test(server);
+}
+
+/** An identified daemon may ask from a verified local cwd even without an inherited Rex block. */
+export function daemonAskContext(cwd: unknown, deadline: number): boolean {
+  return Boolean(
+    localRexServer() &&
+      localWorkbenchDirectory(cwd) &&
+      Date.now() < deadline &&
+      isCodexDaemonAncestry(Math.min(250, deadline - Date.now())),
+  );
+}
+
+/** Only local questions may omit a proven stale inherited terminal selector. */
+export function rexActionArgs(action: string, args: object, deadline = Date.now() + 700): string[] {
+  const block = process.env.REX_BLOCK;
+  let omitBlock = false;
+  if (
+    block &&
+    localRexServer() &&
+    (action === "forge_ask_pick" || action === "forge_ask_input") &&
+    "cwd" in args
+  ) {
+    const local = localWorkbenchDirectory(args.cwd);
+    if (local) {
+      omitBlock = daemonAskContext(local.cwd, deadline);
+      if (!omitBlock && /^[a-zA-Z0-9_:-]{1,200}$/.test(block)) {
+        const pwd = parseRexObject(
+          runRex(["block", "call", "-b", block, "pwd"], Math.min(250, deadline - Date.now())),
+        );
+        const foreground = parseRexObject(
+          runRex(["block", "call", "-b", block, "process"], Math.min(250, deadline - Date.now())),
+        );
+        if (pwd && foreground) {
+          try {
+            const observed = localWorkbenchDirectory(pwdPath(pwd, foreground));
+            omitBlock = Boolean(observed && observed.root !== local.root);
+          } catch {
+            // Unavailable terminal observations cannot prove a different workbench.
+          }
+        }
+      }
+    }
+  }
   return [
     "do",
     action,
     "--args",
     JSON.stringify(args),
     "--json",
-    ...(process.env.REX_BLOCK ? ["--block", process.env.REX_BLOCK] : []),
+    ...(block && !omitBlock ? ["--block", block] : []),
   ];
 }
 

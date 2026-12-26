@@ -97,7 +97,7 @@ test("C02 init and sync preserve installation results and registry bytes on regi
     for (const args of commands) {
       const result = JSON.parse(f.ok(args));
       expect(realpathSync(result.root)).toBe(realpathSync(f.work));
-      expect(result.lock.kit_version).toBe("0.13.10");
+      expect(result.lock.kit_version).toBe("0.13.11");
       expect(f.read().instances).toEqual([expect.objectContaining({ root: realpathSync(f.work) })]);
       rmSync(f.registry);
     }

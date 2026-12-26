@@ -22,6 +22,7 @@ rex = {
   end,
   json={encode=function() return "{}" end,decode=function(value) return value end},
   exec=function(argv,opts)
+    if argv[1]=="/bin/pwd" then return {ok=true,stdout=opts.cwd.."\n"} end
     if argv[1]=="rex" then return {ok=true} end
     if mode=="no-forge" then return {ok=false} end
     local command=argv[3]

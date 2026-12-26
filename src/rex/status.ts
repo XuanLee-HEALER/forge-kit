@@ -1,27 +1,32 @@
 import { managedStatus } from "./installation";
-import { inRex, parseRexObject, rexActionArgs, runRex } from "./process";
+import { daemonAskContext, inRex, parseRexObject, rexActionArgs, runRex } from "./process";
 
 /** Verify the live API and loaded Action through bounded, read-only probes. */
 export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
   const managed = managedStatus();
-  const environment = inRex();
-  const version = runRex(["--version"], Math.min(700, deadline - Date.now()));
+  const daemon = daemonAskContext(cwd, deadline);
+  const environment = inRex() || daemon;
+  const version = runRex(["version"], Math.min(700, deadline - Date.now()));
   const cli = {
-    available: version.status === "ok",
-    version: version.status === "ok" ? version.stdout.trim() : null,
+    available: version.status === "ok" && Boolean(version.stdout.trim()),
+    version: version.status === "ok" ? version.stdout.trim() || null : null,
   };
   const identity =
     cli.available && environment ? runRex(["whoami", "--json"], Math.min(700, deadline - Date.now())) : null;
   const identified = identity && parseRexObject(identity);
+  const localContext = Boolean(identified || daemon);
   const revisionFromVersion = cli.version?.match(/(?:rev(?:ision)?\.?\s*[:=]?\s*)(\d+)/i)?.[1];
   let revision =
     Number(
       identified?.api_revision ?? identified?.apiRevision ?? identified?.revision ?? revisionFromVersion ?? 0,
     ) || null;
   const probe =
-    environment && identified && managed.complete && (revision === null || revision >= 17)
+    cli.available && environment && localContext && managed.complete && (revision === null || revision >= 17)
       ? parseRexObject(
-          runRex(rexActionArgs("forge_ask_pick", { probe: true, cwd }), Math.min(700, deadline - Date.now())),
+          runRex(
+            rexActionArgs("forge_ask_pick", { probe: true, cwd }, Math.min(deadline, Date.now() + 500)),
+            Math.min(700, deadline - Date.now()),
+          ),
         )
       : null;
   if (typeof probe?.revision === "number") revision = probe.revision;
@@ -30,8 +35,9 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
     revision >= 17 &&
     (probe?.status !== "unsupported" || probe.client_unsupported === true);
   const ask_attemptable = Boolean(
-    environment &&
-      identified &&
+    cli.available &&
+      environment &&
+      localContext &&
       managed.complete &&
       custom_ui &&
       (probe?.status === "available" || probe?.status === "unverified"),
@@ -44,7 +50,7 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
       : "cli_failed"
     : !environment
       ? "not_rex"
-      : !identified || probe?.status === "no_client"
+      : !localContext || probe?.status === "no_client"
         ? "no_client"
         : probe?.status === "failed"
           ? "failed"
@@ -72,6 +78,7 @@ export function rexStatus(deadline = Date.now() + 2500, cwd = process.cwd()) {
 
 /** A Guard probe is optional and must leave time to return its ordinary result. */
 export function rexAskAvailable(deadline: number, cwd: string): boolean {
-  if (!inRex() || !managedStatus().complete || deadline - Date.now() < 200) return false;
+  if (!managedStatus().complete || deadline - Date.now() < 200) return false;
+  if (!inRex() && !daemonAskContext(cwd, deadline - 100)) return false;
   return rexStatus(deadline - 100, cwd).ask_available;
 }

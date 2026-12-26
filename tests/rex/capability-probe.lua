@@ -12,8 +12,8 @@ rex = {
     return {clients=clients}
   end,
   json={encode=function() return "{}" end,decode=function(value) return value end},
-  exec=function() return {ok=true,stdout={workbench_root=root}} end,
-  block={call=function() return {cwd=root} end},
+  exec=function(argv,opts) if argv[1]=="/bin/pwd" then return {ok=true,stdout=opts.cwd.."\n"} end; return {ok=true,stdout={workbench_root=root}} end,
+  block={call=function(_,method) if method=="pwd" then return {cwd=root} end; assert(method=="process"); return {} end},
   ui={
     pick=function() error("probe opened a prompt") end,
     input=function()
@@ -39,6 +39,29 @@ for step in history:gmatch("[^,]+") do
   if step=="answer" or step=="unsupported" then
     reply=step=="answer" and "answered" or step
     assert(ask().status==reply)
+  elseif step=="nested" then
+    clients[1].info={version="1"}
+    clients[1].version=nil
+    assert(probe().status=="unverified")
+  elseif step=="conflict" then
+    clients[1].info={version="nested"}
+    assert(probe().status=="unverified")
+  elseif step=="nested-change" then
+    clients[1].info.version="2"
+    probe()
+  elseif step=="invalid" then
+    clients[1].version=false
+    clients[1].info={version="1"}
+    probe()
+  elseif step=="missing-id" then
+    clients[1].client_id=nil
+    probe()
+  elseif step=="duplicate" then
+    clients[2]={client_id=clients[1].client_id,version="1",kind="app",connection_state="connected"}
+    probe()
+  elseif step=="lost" then
+    clients[1].connection_state="lost"
+    probe()
   elseif step=="version" then
     clients[1].version="2"
     probe()

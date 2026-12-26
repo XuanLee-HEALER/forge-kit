@@ -16,10 +16,11 @@ interface ProcessRow extends ProcessIdentity {
 }
 
 /** Read bounded ps output without logging process details on failure. */
-function readProcessTable(args: string[]): string | null {
+function readProcessTable(args: string[], timeout = 1500): string | null {
+  if (timeout <= 0) return null;
   const result = spawnSync("ps", args, {
     encoding: "utf8",
-    timeout: 1500,
+    timeout,
     killSignal: "SIGKILL",
     env: { ...process.env, LC_ALL: "C" },
     stdio: ["ignore", "pipe", "ignore"],
@@ -76,8 +77,11 @@ function processRow(pid: number): ProcessRow | null {
 }
 
 /** Capture ancestry in one ps invocation, failing closed if the snapshot cannot be parsed. */
-function processSnapshot(): Map<number, ProcessRow> | null {
-  const output = readProcessTable(["-ww", "-axo", "pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm="]);
+function processSnapshot(timeout = 1500): Map<number, ProcessRow> | null {
+  const output = readProcessTable(
+    ["-ww", "-axo", "pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm="],
+    timeout,
+  );
   if (!output) return null;
   const rows = new Map<number, ProcessRow>();
   for (const line of output.split("\n")) {
@@ -91,6 +95,7 @@ function processSnapshot(): Map<number, ProcessRow> | null {
 function foregroundCodex(row: ProcessRow): boolean {
   return (
     /^codex(?:-(?:aarch64|x86_64)-apple-darwin)?$/.test(basename(row.command)) &&
+    !daemonPath(row) &&
     row.tty !== "??" &&
     row.tty !== "?" &&
     row.group > 0 &&
@@ -107,20 +112,45 @@ export function sameProcess(a: ProcessIdentity, b: ProcessIdentity): boolean {
   return a.pid === b.pid && a.started === b.started && a.tty === b.tty;
 }
 
-/** Locate the actual root Codex process in a hook's ancestry, with foreground TTY evidence. */
-export function rootCodexIdentity(): ProcessIdentity | null {
-  const rows = processSnapshot();
-  if (!rows) return null;
+function daemonPath(row: ProcessRow): boolean {
+  return row.command.includes("app-server-daemon");
+}
+
+function codexDaemon(row: ProcessRow): boolean {
+  return daemonPath(row) && /^codex(?:-(?:aarch64|x86_64)-apple-darwin)?$/.test(basename(row.command));
+}
+
+/** Distinguish verified daemon ancestry from missing or unsafe foreground identity in one snapshot. */
+export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; daemon: boolean } {
+  const unknown = { root: null, daemon: false };
+  const rows = processSnapshot(timeout);
+  if (!rows) return unknown;
   let found: ProcessIdentity | null = null;
+  let tty: string | undefined;
+  let blocked = false;
   let pid = process.ppid;
+  const seen = new Set<number>();
   for (let depth = 0; depth < 24 && pid > 1; depth++) {
     const row = rows.get(pid);
-    if (!row) return null;
-    if (foregroundCodex(row)) found = identity(row);
-    if (row.ppid === pid) return null;
+    if (!row || seen.has(pid) || row.ppid === pid || seen.has(row.ppid)) return unknown;
+    seen.add(pid);
+    if (codexDaemon(row)) return { root: null, daemon: true };
+    if (daemonPath(row) || row.tty === "??" || row.tty === "?" || (tty && tty !== row.tty)) blocked = true;
+    tty ??= row.tty;
+    if (!blocked && foregroundCodex(row)) found = identity(row);
     pid = row.ppid;
   }
-  return pid <= 1 ? found : null;
+  return pid <= 1 && !blocked ? { root: found, daemon: false } : unknown;
+}
+
+/** Locate the actual root Codex process without crossing daemon or TTY boundaries. */
+export function rootCodexIdentity(): ProcessIdentity | null {
+  return codexAncestry().root;
+}
+
+/** A missing foreground identity alone does not prove a Codex daemon ancestor. */
+export function isCodexDaemonAncestry(timeout = 1500): boolean {
+  return codexAncestry(timeout).daemon;
 }
 
 /** Check that a previously registered PID is still the same foreground Codex process. */
@@ -129,19 +159,32 @@ export function liveCodex(identity: ProcessIdentity): boolean {
   return Boolean(row && foregroundCodex(row) && sameProcess(identity, row));
 }
 
+/** Take a bounded snapshot for multiple related terminal and registered-process checks. */
+export function terminalProcessSnapshot(timeout = 1500) {
+  const rows = processSnapshot(timeout);
+  if (!rows) return null;
+  return {
+    foregroundIdentity(pid: number): ProcessIdentity | null {
+      const row = rows.get(pid);
+      return row && foregroundCodex(row) ? identity(row) : null;
+    },
+    contains(codex: ProcessIdentity, terminalPid: number): boolean {
+      const root = rows.get(codex.pid);
+      if (!root || !foregroundCodex(root) || !sameProcess(codex, root)) return false;
+      let pid = codex.pid;
+      for (let depth = 0; depth < 24 && pid > 1; depth++) {
+        const row = rows.get(pid);
+        if (!row || row.tty !== codex.tty) return false;
+        if (pid === terminalPid) return true;
+        if (row.ppid === pid) return false;
+        pid = row.ppid;
+      }
+      return false;
+    },
+  };
+}
+
 /** Prove a terminal process PID is the same process or its ancestor on the same TTY. */
 export function processInTerminal(codex: ProcessIdentity, terminalPid: number): boolean {
-  const rows = processSnapshot();
-  if (!rows) return false;
-  const root = rows.get(codex.pid);
-  if (!root || !foregroundCodex(root) || !sameProcess(codex, root)) return false;
-  let pid = codex.pid;
-  for (let depth = 0; depth < 24 && pid > 1; depth++) {
-    const row = rows.get(pid);
-    if (!row || row.tty !== codex.tty) return false;
-    if (pid === terminalPid) return true;
-    if (row.ppid === pid) return false;
-    pid = row.ppid;
-  }
-  return false;
+  return terminalProcessSnapshot()?.contains(codex, terminalPid) ?? false;
 }
