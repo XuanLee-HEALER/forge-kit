@@ -7,6 +7,7 @@ import { kit, sandbox } from "../helpers/sandbox";
 import { summary, withSuite } from "./test-suite-fixture";
 
 const delivery = "tests/ship/delivery.test.ts";
+const auditRefresh = "tests/ui/large-audit-refresh.test.ts";
 const ordinary = ["tests/aaa/first.test.ts", "tests/aaa/second.test.ts"];
 const measuredLongest = [
   "tests/verify/failure-fingerprint-waiver.test.ts",
@@ -33,6 +34,7 @@ const serialUi = [
   "changes-recovery",
   "changes",
   "history-http",
+  "large-audit-refresh",
   "observatory-boundaries",
   "observatory-limits",
   "relationships-http",
@@ -212,6 +214,7 @@ test("four independent plans cover the same phase-tagged internal jobs with bala
       ...measuredLongest,
       ...discovered.filter((file) => !measuredLongest.includes(file) && !serial.includes(file)).slice(0, 5),
       ...serial.slice(0, 6),
+      auditRefresh,
     ],
   ]) {
     const baseline = planTestJobs(discovered, selected, 2);
@@ -230,6 +233,10 @@ test("four independent plans cover the same phase-tagged internal jobs with bala
       return plan;
     });
     expect(plans.flatMap(units).sort()).toEqual(units(baseline));
+    expect(plans.flatMap((plan) => plan.serial).filter(({ file }) => file === auditRefresh)).toEqual([
+      { file: auditRefresh, shard: 0, shards: 1 },
+    ]);
+    expect(plans.flatMap((plan) => plan.parallel).map(({ file }) => file)).not.toContain(auditRefresh);
     for (const phase of ["parallel", "serial"] as const) {
       const counts = plans.map((plan) => plan[phase].length);
       expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
