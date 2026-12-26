@@ -7,6 +7,7 @@ import { withLedger, ledgerExists, leaf, taskLeaf, requireId } from "./command-c
 /** Bind evidence and decision options to their lazily loaded transactional handlers. */
 export function registerEvidenceCommands(ledger: Command) {
   taskLeaf(ledger, "decide", "Record a decision")
+    .alias("decision")
     .usage("<task_id> --key <key> --summary <text> [--supersedes <seq>] [--actor <name>]")
     .option("--key <key>")
     .option("--summary <text>")

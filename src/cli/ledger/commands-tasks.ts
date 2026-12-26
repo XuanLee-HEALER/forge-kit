@@ -207,6 +207,7 @@ ${childDefaultBranchHelp}`,
     );
 
   taskLeaf(ledger, "freeze", "Freeze a task specification")
+    .alias("spec-freeze")
     .usage("<task_id> [--spec-dir <dir>] [--lock-tests <glob>]... [--actor <name>]")
     .addHelpText("after", "\n" + assumptionsHelp)
     .option("--spec-dir <dir>")

@@ -1,3 +1,4 @@
+import { lifecycleSession } from "../../ledger/session";
 import { notifyRex } from "../../rex/notify";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid } from "../../git/git";
@@ -30,6 +31,7 @@ export const evidenceCommands = {
       summary: values.summary,
       supersedes_seq: values.supersedes ? Number(values.supersedes) : undefined,
       actor: values.actor,
+      session_id: lifecycleSession(),
     });
     console.log(JSON.stringify(ev, null, 2));
   },
@@ -53,6 +55,7 @@ export const evidenceCommands = {
       blocker_id: values.id,
       summary: values.summary,
       actor: values.actor,
+      session_id: lifecycleSession(),
     });
     console.log(JSON.stringify(ev, null, 2));
   },
@@ -172,6 +175,7 @@ export const evidenceCommands = {
       task_id,
       kind,
       source: "manual" as const,
+      session_id: lifecycleSession(),
       status: values.status as "pass" | "fail" | "fallback" | "info",
       summary,
       repo: values.repo,
