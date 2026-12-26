@@ -1,18 +1,18 @@
 # {{WORKBENCH_NAME}} 工作台
 
-接单先读 `AGENTS.local.md`（如有）、目标仓约定、 `.workbench/repos/<repo>.md`（根仓 `.workbench/root-repo.md`）。根目录加 `$PWD/.workbench/bin` 至 PATH 用 `forge`。
+接单先读 `AGENTS.local.md`（如有）、目标仓约定、`.workbench/repos/<repo>.md`（根仓 `.workbench/root-repo.md`）。根目录加 `$PWD/.workbench/bin` 至 PATH 用 `forge`。
 
 ## 定位与授权
 
-`forge instance list --json` 查验证环境、交付终点、阶段及技能来源。用技能先读 `forge instance show skill <id> --json`（描述、正文、相对资源有效）。实例扩展说明、技能仅指引。Forge 记节点批准、目标回执；Codex/平台管节点命令权限，实例用自身 Guard。
+`forge instance list --json` 查验证环境/交付终点/阶段/技能来源。用技能先读 `forge instance show skill <id> --json`（描述/正文/相对资源有效）。实例扩展说明/技能仅指引。Forge 记节点批准、目标回执；Codex/平台管节点命令权限，实例用自身 Guard。
 
-用 `git -C <仓>` 或指定工作树；沿指定分支，保留改动。共享工作树禁 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。查 status 后逐文件暂存、带 pathspec 提交。清理前核实分支已合及工作树归属。
+用 `git -C <仓>` 或指定工作树；沿指定分支，保留改动。共享工作树禁 stash、checkout --、restore、reset、commit --amend、add -A 和 add .。查 status 后逐文件暂存、带 pathspec 提交。清理前核实分支已合、工作树归属。
 
-Slice Commit：单主题，编译、自测通过即提交；返工按问题域分组。
+Slice Commit：单主题，编译/自测通过即提交；返工按问题域分组。
 
 ## 高危操作与应急
 
-优先 `forge rt` 限输出。禁打印 Secret 明文，命令、日志仅留必要脱敏结果。常态禁裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API 或端口转发、绕过账本保护、强推保护分支或生产标签。常规生产交付走已批准流程。
+优先 `forge rt` 限输出。绝不打印 Secret 明文，命令、日志仅留必要脱敏结果。常态禁止裸写生产数据库、直接读写 Secret、访问 Kubernetes 原始 API 或端口转发、绕过账本保护、强推保护分支或生产标签。常规生产交付走已批准流程。
 
 1. `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 备独立应急单（默认 15 分钟）。
 2. 操作者主会话单发一行 `进入应急模式 <bg-id>`。待激活单用主会话 `撤销应急模式 <bg-id>`。
@@ -23,17 +23,17 @@ Slice Commit：单主题，编译、自测通过即提交；返工按问题域�
 
 正式需求/缺陷各绑账本及工作 thread。`forge ledger status` 查既有任务，跨仓 attach；临时查数/日志/沟通直接办。冻结规格存 `.workbench/specs/<task-id>/`，附件/临时脚本/日志/补丁/夹具存 `.workbench/runs/<task-id>/`。实例配置单独明确更新，测试用独立实例夹具。
 
-grill 对齐可观察承诺，feature 管实施至交付。默认完整：操作者确认 SSOT、授权开工后独立派生技术/测试规格，独立评审通过且符合 SSOT 承诺及风险边界即自动冻结。轻量限主干测试已覆盖且避开核心不变量/关键契约的局部单纯改动；规格列范围/已有覆盖/补充用例，操作者确认冻结。两档均独立实现、测试、评审、完整验证及交付。
+grill 对齐可观察承诺，feature 管实施至交付。默认完整：操作者确认 SSOT、授权开工后独立派生技术/测试规格，独立评审通过且符合 SSOT 承诺/风险边界即自动冻结。轻量限主干测试已覆盖且避开核心不变量/关键契约的局部单纯改动；规格列范围/已有覆盖/补充用例，操作者确认冻结。两档均独立实现/测试/评审/完整验证/交付。
 
-完整模式写完 `ssot.md`、清零 `OPEN:` 即停，展示承诺摘要及路径，请操作者主会话聊天框单发一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动流程、填 `CONFIRMED:` 均非确认。新任务入账 `SPEC_CONFIRMED` 前禁派技术、测试规格作者。首冻前改 SSOT 须重展示确认。
+完整模式写完 `ssot.md`、清零 `OPEN:` 即停，展示承诺摘要/路径，请操作者主会话聊天框单发一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动流程/填 `CONFIRMED:` 均非确认。新任务入账 `SPEC_CONFIRMED` 前禁派技术、测试规格作者。首冻前改 SSOT 须重展示确认。
 
 Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否则用 `request_user_input` / `request_user_input_async` 或单独简问即结束本轮。审批短语禁问答，仅收主会话人工单行或 Rex 审批面板人工确认提交单行；查 hook 见证、账本。禁进度长文埋待决问题或用 `send_message_to_user_async` 提问后继续执行。
 
 冻结后实施、修复，主控仅编排账本/规格、派独立评审/验证、简报进展；业务及生产代码、数据库迁移、契约测试交 `implementer`，主控禁直接改。
 
-`forge ledger amend` 不另设人工审批门槛。每次 `--reason` 如实记操作者明确批准的本次具体变更，或说明无人值守测试夹具/接线修复；保留原业务断言、阈值，禁虚构或沿用旧批准。交付报告逐项列全修订及理由。
+`forge ledger amend` 不另设人工审批门槛。每次 `--reason` 如实记操作者明确批准的本次具体变更，或说明无人值守测试夹具/接线修复；保留原业务断言/阈值，禁虚构或沿用旧批准。交付报告逐项列全修订/理由。
 
-缺陷、报警用 bugfix，凭问题环境只读证据定性。改权益、业务承诺或授权边界须列选项、损失、代价请用户裁决。已冻业务承诺变更须用户确认后 amend，按影响重冻/验证，冻结用例保留原断言。
+缺陷、报警用 bugfix，凭问题环境只读证据定性。改权益、业务承诺或授权边界须列选项/损失/代价请用户裁决。已冻业务承诺变更须用户确认后 amend，按影响重冻/验证，冻结用例保留原断言。
 
 鉴权、测试、验收辅助及环境边界先查实际代码控制点再评风险，禁未读代码拒绝。遵守操作者安全及交付边界，禁擅加白名单等限制。
 
@@ -59,7 +59,7 @@ review 派发前查冻结规格、`forge ledger reviews <task-id>`、`forge ledg
 
 Thin Orchestrator：约 40 行以上日志/diff/检索/排查须委派，只收≤15 行结构化摘要及路径。压缩后勿重读长文件全文。
 
-首次或重派 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 显式设 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续同代理既有任务。
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
 ready 摘要现场。scanner 只读检索、整理日志，analyst 分析因果、影响。独立 implementer 分做实现、测试。executor 管常规多步事务/机械修复循环/完整验证（全套测试/构建/隔离检出），一次返回正式回执及关键结果。主控管单条轻量命令、主会话审批及绑定执行，勿轮询日志。
 
