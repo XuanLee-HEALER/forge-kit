@@ -70,6 +70,30 @@ test("C04 records a complete ordered partition on default all, explicit all, and
 
 const falseClaims: [string, (meta: SelectionMetadata) => void][] = [
   [
+    "a contradictory blocked stage",
+    (meta) => {
+      meta.blocked_stages = [{ id: "bMatch", reason: "dependency_failed", blocked_by: ["zAlways"] }];
+    },
+  ],
+  [
+    "a stage termination reported as pass",
+    (meta) => {
+      Object.assign(meta.stages[1], { termination: "Verification timed out after 1000 ms" });
+    },
+  ],
+  [
+    "a fabricated waiver on a failed stage",
+    (meta) => {
+      Object.assign(meta.stages[1], {
+        exit_code: 17,
+        waiver_id: "bw-9999-abcd",
+        waiver_approval_seq: 9999,
+        targeted_seq: 9998,
+      });
+    },
+  ],
+
+  [
     "actual match reported as skipped",
     (meta) => {
       meta.selected_stages.splice(1, 1);

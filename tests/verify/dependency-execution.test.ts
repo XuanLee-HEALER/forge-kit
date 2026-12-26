@@ -333,3 +333,37 @@ test("V08 effective dependency and fail_fast changes invalidate only affected re
     f.s.cleanup();
   }
 }, 30_000);
+
+test("V09 a passing DAG receipt cannot claim a selected stage was blocked and unexecuted", () => {
+  const f = changeSelectionFixture();
+  try {
+    f.configure(dag);
+    const r = f.changedRepo();
+    f.open([r]);
+    f.review(r);
+    const restore = f.saveLedger();
+    f.checkPass(f.verify(r));
+    const authentic = f.evidence().at(-1)!;
+    expect(f.readiness(r.name)).toMatchObject({ ready: true });
+    restore();
+    const contradictory = structuredClone(authentic);
+    contradictory.meta.blocked_stages = [blocked("test", "build"), blocked("package", "test")];
+    contradictory.meta.stages = contradictory.meta.stages.filter(
+      ({ stage }) => stage !== "test" && stage !== "package",
+    );
+    f.appendReceipt(r, contradictory);
+    expect(f.readiness(r.name)).toMatchObject({ ready: false });
+    const count = f.events().length;
+    expect(f.checkPass(f.verify(r)).reused).not.toBe(true);
+    expect(
+      f
+        .events()
+        .slice(count)
+        .map(({ id }) => id),
+    ).toEqual(ids);
+    expect(f.readiness(r.name)).toMatchObject({ ready: true });
+    expect(f.checkPass(f.verify(r))).toMatchObject({ reused: true });
+  } finally {
+    f.s.cleanup();
+  }
+}, 20_000);
