@@ -14,6 +14,11 @@ export function phaseText(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(`Phase ${label} must be nonempty`);
   return value.trim();
 }
+/** Preserve the exact repository and branch identity while rejecting absent identifiers. */
+export function phaseIdentity(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.length) throw new Error(`Phase ${label} must be nonempty`);
+  return value;
+}
 export function phaseId(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value))
     throw new Error("Invalid phase ID");
@@ -49,8 +54,8 @@ export function targetKey(target: Pick<PhaseTarget, "repo" | "branch">): string 
 function target(value: unknown): PhaseTarget {
   const row = object(value);
   return {
-    repo: phaseText(row.repo, "repo"),
-    branch: phaseText(row.branch, "branch"),
+    repo: phaseIdentity(row.repo, "repo"),
+    branch: phaseIdentity(row.branch, "branch"),
     base_sha: sha(row.base_sha),
   };
 }

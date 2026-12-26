@@ -5,7 +5,15 @@ import { appendEventInTx, withImmediateTx } from "../base/transactions";
 import { canonicalJson, type TaskReadAccess, type TaskRepoRecord } from "../base/types";
 import { getActiveDecisions } from "../spec/decision-queries";
 import { getSpecState } from "../spec/spec-state";
-import { phaseId, phaseSeq, phaseSeqs, phaseText, phaseTexts, targetKey } from "./phase-payload";
+import {
+  phaseId,
+  phaseIdentity,
+  phaseSeq,
+  phaseSeqs,
+  phaseText,
+  phaseTexts,
+  targetKey,
+} from "./phase-payload";
 import { phaseGitTarget, projectPhase } from "./phase-projection";
 import type {
   CheckpointTarget,
@@ -44,8 +52,8 @@ function selectAttachments(ledger: TaskReadAccess, taskId: string, options: Targ
       ? attachments
       : attachments.filter(
           (row) =>
-            row.repo === canonicalRepoPath(ledger.workbenchRoot, phaseText(options.repo, "repo")) &&
-            row.branch === phaseText(options.branch, "branch"),
+            row.repo === canonicalRepoPath(ledger.workbenchRoot, phaseIdentity(options.repo, "repo")) &&
+            row.branch === phaseIdentity(options.branch, "branch"),
         );
   if (!selected.length) throw new Error("No matching attached phase targets");
   return selected;

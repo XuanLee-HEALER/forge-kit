@@ -64,7 +64,8 @@ stats describe the first dispatch range, or the baseline..tip range when empty.
 An explicit selection changes only the top-level range and stats. An empty
 dispatch_ranges array means there is no range to dispatch. Always check blockers
 separately for unresolved issues, even when the coverage gaps are empty.
-required_roles describes the overall role policy.
+required_roles describes the overall role policy. Phase-enabled tasks use the
+latest valid checkpoint as the default base and evaluate the remaining range.
 
 Examples: a gap H1..H2 with tip H3 dispatches H1..H3. When H3 has the same
 tree as H1, the dispatch widens to the task baseline. If one role needs a full
