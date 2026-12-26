@@ -132,6 +132,7 @@ export function receiptRules(
   function definition(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string) {
     if (
       event.seq < evidenceFloor(kind) ||
+      payload.meta?.verification_scope === "phase" ||
       (payload.meta?.freeze_seq !== undefined && payload.meta.freeze_seq !== freeze) ||
       (payload.meta?.review_task_id !== undefined && payload.meta.review_task_id !== params.task_id)
     )
@@ -227,7 +228,7 @@ export function receiptRules(
 
   /** Exact failures take precedence even if their metadata bars carrying a positive receipt. */
   function isFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string) {
-    if (event.seq < evidenceFloor(kind)) return false;
+    if (event.seq < evidenceFloor(kind) || payload.meta?.verification_scope === "phase") return false;
     if (kind === "verify" && payload.status === "pass") {
       const meta = definition(event, payload, kind)?.meta;
       const environment = meta?.environment;

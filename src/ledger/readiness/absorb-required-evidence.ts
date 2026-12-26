@@ -68,7 +68,7 @@ export function closedRequiredEvidence(
       kind: string;
       status: string;
       source: unknown;
-      meta: { freeze_seq?: number; review_task_id?: string };
+      meta: { freeze_seq?: number; review_task_id?: string; verification_scope?: unknown };
     }>(event);
     if (!receipt.kind || decided.has(receipt.kind)) continue;
     const status = requiredEvidenceStatus(ctx, event, receipt);

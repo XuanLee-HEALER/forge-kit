@@ -22,6 +22,8 @@ import type { EvidenceAdvancement, EvidenceMeasurement } from "../advancement-fa
 import { applyAdvancements } from "./advancements";
 import { checkReviewReadiness } from "../review-evaluation/review-readiness";
 import type { EvidenceSourceRecord } from "./evidence-sources";
+import { finalVerificationGap } from "../phase/final-verification";
+import { phaseEnabled } from "../phase/phase-enabled";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */
 export function requiresProductionCi(root: string, endpoint: string) {
@@ -99,6 +101,10 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   const summary = summarizeBranches(byBranch, attachments);
   const verification: Gaps = { missing: [], hasExplicitFailure: false };
   checkVerification(ctx, byBranch, summary, verification);
+  const finalFullGap = phaseEnabled(ledger, params.task_id)
+    ? finalVerificationGap(ledger, params.task_id, attachments, params.head_sha, specState)
+    : undefined;
+  if (finalFullGap) verification.missing.push(finalFullGap);
   checkDeploymentCi(ctx, summary, verification);
   if (manualFailure) {
     verification.missing.push(manualFailure);
@@ -143,7 +149,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
     context: ctx,
     endpoint,
     baselineWaivers,
-    hasFullReceipt: summary.hasFullReceipt,
+    hasFullReceipt: summary.hasFullReceipt && !finalFullGap,
+    finalFullGap,
     hasWaivableVerificationFailure:
       !!waiverBinding && !!byBranch.get(waiverBinding.branch)?.hasWaivableVerificationFailure,
     specification,

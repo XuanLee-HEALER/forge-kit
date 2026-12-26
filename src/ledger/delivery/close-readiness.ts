@@ -18,6 +18,8 @@ import { inspectReadiness } from "../readiness/readiness";
 import type { ReadinessParams } from "../readiness/readiness-context";
 import { checkBlockers, type Gaps, type RequiredEvidenceResult } from "../readiness/readiness-gaps";
 import type { WaiverReceipt } from "../review-facts/baseline-waivers-read";
+import { phaseEnabled } from "../phase/phase-enabled";
+import { missingFinalVerification } from "../phase/final-verification";
 import { getSpecState } from "../spec/spec-state";
 import { isRolloutEndpoint, usesV05, type TaskRecord, type TaskRepoRecord } from "../base/types";
 import { deploymentStages } from "../release-checks/release-inspection";
@@ -165,6 +167,7 @@ function requiresFat(ledger: TaskReader, row: TaskRepoRecord) {
 /** Reuse the close authorization decision for regular closes and collect best-effort observations for forced ones. */
 export function checkCloseReadiness(ledger: TaskReader, task: TaskRecord, force: boolean) {
   const investigation = task.endpoint === "investigation";
+  const phased = phaseEnabled(ledger, task.task_id);
   const baselineWaivers: WaiverReceipt[] = [];
   const evidenceWaivers: RequiredEvidenceResult[] = [];
   const verified: TaskRepoRecord[] = [];
@@ -188,12 +191,15 @@ export function checkCloseReadiness(ledger: TaskReader, task: TaskRecord, force:
       `development task (${task.endpoint}) has no attached repository; attach a repo or use --force-incomplete --reason "..."`,
     );
   }
+  if (phased && !rows.length) throw new Error(missingFinalVerification(task.task_id));
   let inspected = false;
   let scopedLocks = false;
   for (const row of rows) {
     const checked: CloseInspection = investigation
       ? { head: null, inspection: null, missing: [], reason: "" }
       : inspectAttachment(ledger, task, row, force);
+    if (phased && (!checked.inspection || checked.inspection.finalFullGap))
+      throw new Error(checked.inspection?.finalFullGap ?? missingFinalVerification(task.task_id, row));
     const historyGap = childHistoryGap(ledger, task, row, checked.head);
     if (historyGap) throw new Error(historyGap);
     if (checked.inspection) {
