@@ -7,6 +7,7 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   verificationReceiptStages,
+  verificationStageResults,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
@@ -112,6 +113,10 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       const policy = expectedPolicy(meta.environment);
       const expectation = {
         conditional: ctx.conditional,
+        dependencies:
+          ctx.instance &&
+          new Map([...ctx.instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+        failFast: verification?.fail_fast,
         selection:
           policy !== undefined && policy === meta.policy_sha256 && hasVerificationSelection(meta)
             ? ctx.expectedVerificationSelection()
@@ -158,12 +163,16 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
         const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
+        const executedResults = eligibleStages && verificationStageResults(meta, eligibleStages, expectation);
         evidence.hasWaivableVerificationFailure =
           p.status === "fail" &&
           !meta.startup_failure &&
+          !meta.failed_phase &&
+          policy !== undefined &&
+          policy === meta.policy_sha256 &&
           (meta.environment === "isolated" || meta.environment === verification?.environment) &&
-          Array.isArray(meta.stages) &&
-          meta.stages.some(
+          !!executedResults &&
+          executedResults.some(
             (stage) =>
               eligibleStages?.includes(stage?.stage) &&
               stage.termination === "" &&
@@ -172,9 +181,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
           );
         evidence.baselineWaivers = undefined;
         evidence.needsTargetedTest = needsTargetedTest;
-        const executed = new Set(
-          Array.isArray(meta.stages) ? meta.stages.map((result) => result?.stage) : [],
-        );
+        const executed = new Set(executedResults ? executedResults.map((result) => result.stage) : []);
         evidence.unexecutedStages = (eligibleStages ?? verification?.stages)?.filter(
           (stage) => !executed.has(stage),
         );
