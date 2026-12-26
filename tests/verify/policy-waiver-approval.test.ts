@@ -114,6 +114,9 @@ test(
   () =>
     withLifecycle(bootstrap, (f) => {
       const control = fixture(f);
+      const config = parse(f.s.read(configPath));
+      config.extensions.verification.fail_fast = true;
+      f.s.privateFile(configPath, stringify(config));
       const task = f.open(f.initRepo("service"), "explicit-isolation", "push");
       control.output("Baseline failure\n");
       const verify = f.call("verify", "--task", task.id, "--repo", task.repo.name, "--isolated");

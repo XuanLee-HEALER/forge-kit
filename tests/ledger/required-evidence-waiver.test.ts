@@ -247,7 +247,7 @@ test(
   "W03 required evidence and automated-stage waivers hold independent prerequisites",
   () =>
     withEvidence(candidate, (f) => {
-      f.configure({ endpoint: "push" });
+      f.configure({ endpoint: "push", failFast: true });
       configure(f, ["staging"]);
       const t = f.open(f.initRepo("service"), "independent-waivers", "push");
       t.review();
