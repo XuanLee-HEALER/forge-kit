@@ -79,6 +79,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
   );
   function configure({
     policyChange = false,
+    failFast = false,
     endpoint = "local",
     passes = false,
     siblingPasses = false,
@@ -115,6 +116,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
           stages,
           verification: {
             stages: names,
+            ...(failFast && { fail_fast: true }),
             ...(siblingPasses ? { repos: { sibling: { stages: ["compile"] } } } : {}),
           },
           delivery: { endpoint },
