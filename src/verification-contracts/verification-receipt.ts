@@ -285,10 +285,9 @@ export function fullVerificationStatus(
   const stages = verificationReceiptStages(meta, configuredStages, expectation);
   if (!stages || !configuredStages.length || meta.startup_failure || meta.failed_phase) return "fail";
   const results = verificationStageResults(meta, stages, expectation);
-  if (!results || results.length !== stages.length || recordedBlockedStages(meta, stages)?.length !== 0)
-    return "fail";
+  if (!results) return "fail";
   let usedWaiver = false;
-  let successful = true;
+  let successful = results.length === stages.length && recordedBlockedStages(meta, stages)?.length === 0;
   for (const result of results) {
     if (!normalTermination(result)) successful = false;
     else if (result.exit_code !== 0) {
