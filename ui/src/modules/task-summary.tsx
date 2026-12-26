@@ -420,9 +420,19 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
               <td>
                 <code>{row.stage}</code>
                 {row.summary && <div class="muted">{row.summary}</div>}
+                {row.blocked_by && (
+                  <div class="muted">
+                    依赖 <code>{row.blocked_by.join(", ")}</code>
+                  </div>
+                )}
+                {row.waiver_id && (
+                  <div class="muted">
+                    豁免 <code>{row.waiver_id}</code> · 退出码 <code>{row.exit_code ?? "—"}</code>
+                  </div>
+                )}
               </td>
               <td>
-                <State state={row.status} />
+                <State state={row.status} label={row.status === "waived" ? "失败已豁免" : undefined} />
               </td>
               <td>
                 <time>{timestamp(row.ts)}</time>

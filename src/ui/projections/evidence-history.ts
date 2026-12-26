@@ -15,6 +15,7 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   recordedVerificationSelection,
+  verificationStageResults,
   type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
@@ -68,6 +69,7 @@ type State = {
   endpoint?: string;
   waivers: Map<string, Waiver>;
   targeted: Map<string, { seq: number; passed: boolean }>;
+  waivedStages?: Map<number, Set<string>>;
 };
 
 const floorKinds = ["lint", "test", "review", "fat"] as const;
@@ -83,7 +85,7 @@ function normalizeRepo(root: string, repo: string) {
   return relative(resolve(root), resolve(root, repo)) || ".";
 }
 
-function newState(taskId: string): State {
+function newState(taskId: string, includeStages: boolean): State {
   return {
     spec: {
       task_id: taskId,
@@ -98,6 +100,7 @@ function newState(taskId: string): State {
     modern: false,
     waivers: new Map(),
     targeted: new Map(),
+    waivedStages: includeStages ? new Map() : undefined,
   };
 }
 
@@ -137,13 +140,12 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
       ? meta.policy_sha256
       : undefined;
   if (!policy && !(data.status === "fail" && meta.startup_failure === true && !meta.policy_sha256)) return;
-  if (meta.startup_failure) return data.status === "fail" ? "fail" : undefined;
 
   const stages: string[] = [];
   const names = new Set<string>();
   if (Array.isArray(meta.stages)) {
     for (const result of meta.stages) {
-      if (typeof result?.stage !== "string" || !result.stage || names.has(result.stage)) return;
+      if (typeof result?.stage !== "string" || !result.stage || names.has(result.stage)) return "fail";
       names.add(result.stage);
       stages.push(result.stage);
     }
@@ -164,11 +166,24 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
       !!targeted?.passed && (!("failure_fingerprint" in reference) || targeted.seq === result.targeted_seq)
     );
   };
+  if (state.waivedStages && (selection || !hasVerificationSelection(meta))) {
+    const waived = new Set<string>();
+    for (const result of verificationStageResults(meta, selection?.selected_stages ?? stages) ?? []) {
+      if (
+        Number.isInteger(result.exit_code) &&
+        result.exit_code !== 0 &&
+        !result.termination &&
+        acceptsWaiver(result)
+      )
+        waived.add(result.stage);
+    }
+    if (waived.size) state.waivedStages.set(event.seq, waived);
+  }
   const status = fullVerificationStatus(data.status, meta, selection?.ids ?? stages, policy, acceptsWaiver, {
     selection,
   });
   if (data.status === "fail" && status) return "fail";
-  if (status === "pass") return "pass";
+  if (status) return status;
 }
 
 function record(histories: EvidenceHistories, category: EvidenceGroup, status: "pass" | "fail", fact: Fact) {
@@ -320,12 +335,16 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
 /** Fold ordered ledger history once for an overview or one detail, without looking up Git state. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = readEvidenceHistoryEvents(ledger.db, taskId);
-  const histories = new Map<string, Pick<State, "overall" | "attachments">>();
+  const histories = new Map<string, Pick<State, "overall" | "attachments" | "waivedStages">>();
   let state: State | undefined;
   for (const event of rows) {
     if (state?.spec.task_id !== event.task_id) {
-      state = newState(event.task_id);
-      histories.set(event.task_id, { overall: state.overall, attachments: state.attachments });
+      state = newState(event.task_id, taskId !== undefined);
+      histories.set(event.task_id, {
+        overall: state.overall,
+        attachments: state.attachments,
+        waivedStages: state.waivedStages,
+      });
     }
     try {
       applyEvent(ledger.workbenchRoot, state, event);
