@@ -17,7 +17,7 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
 1. 先用 `$ready` 核对工作台，再运行 `forge ledger list --json`，保留 `parent_task_id` 为 `null` 且状态为 `OPEN` 或 `HANDED_OFF` 的全部任务。逐项用 `forge ledger memory <parent-id> --json` 补查，连续编号展示任务 ID、标题、挂载仓、逐仓最新 FAT 和评审状态、子任务总数与 `pending_absorb` 待处置数。保留本轮编号和 ID 的对应关系。Rex 原生能力可用时，从当前工作台优先调用 `rex do forge_select_parent --args <json> --timeout 360000ms`（JSON 的 `cwd` 为当前工作目录），由操作者在 Forge: Select Parent Task 面板选择；核对 `answered` 返回的 task_id 与实际候选映射。取消时暂停，无客户端或原生能力不可用时沿用编号选择流程。无候选时提示使用 `$feature` 或 `$bugfix`，结束本次流程。
 2. 等操作者选择编号，再按原编号对应的 ID 重查任务状态及父子关系；原生面板选择则按返回的 task_id 同样重查。编号无效或父任务已失去资格时重新列出候选。执行 `forge ledger memory <parent-id>`，展示父任务简报，再等待操作者确认增量要求与范围。收到这两次输入后才建独立短分支并开子账。
-3. 用 `$grill` 对齐范围，按下表从上到下选择规格深度，强制完整模式优先。
+3. 用 `$grill` 对齐范围，按 `$feature` 的准入条件及下表从上到下选择规格深度，强制完整模式优先。
 
    | 准入判断 | 推荐深度与规格、评审 |
    | --- | --- |
