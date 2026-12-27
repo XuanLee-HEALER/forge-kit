@@ -11,8 +11,9 @@ export function verificationSelection(
   head: string,
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
+  requested?: readonly string[],
 ) {
-  return selectVerificationStages(readChangedCommitPaths(dir, base, head), base!, config, stages);
+  return selectVerificationStages(readChangedCommitPaths(dir, base, head), base!, config, stages, requested);
 }
 
 /** Create a read-only manifest in the caller's private temporary directory. */

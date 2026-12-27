@@ -22,6 +22,11 @@ function registerVerifyCommand(program: Command) {
     .option("--repo <repo>", "Select a repository")
     .option("--cwd <checkout>", "Select a checkout")
     .option("--mode <mode>", "Run configured stages with all")
+    .option(
+      "--stage <stage-id>",
+      "Run an active phase stage and its dependencies (repeatable)",
+      collectOption,
+    )
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
     .option("--isolated", "Run in a temporary checkout, with declared prepare actions before verification")
     .option("--offline", "Set FORGE_VERIFY_OFFLINE=1 for prepare actions")
@@ -37,11 +42,13 @@ function registerVerifyCommand(program: Command) {
     directly, regardless of lockfiles. Each prepare action implements its tool's offline behavior.
     A preparation failure, timeout, changed HEAD or tracked edit stops the run before stages.
     Fix the action or its inputs and retry. A matching full receipt skips preparation and stages.
+    In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
+    Phase verification requires a separate final full run before task delivery.
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
     Only a new full pass in the current freeze can initialize or advance the unique repository/branch
-    head. Failed, targeted and reused results leave it unchanged. A receipt can remain recorded if Git
+    head. Failed, targeted, phase and reused results leave it unchanged. A receipt can remain recorded if Git
     cannot prove forward progress from the baseline and recorded head on that branch. Check the
     attachment and local history, then use forge ledger memory <task-id> for freshness and
     forge ledger readiness <task-id> for delivery.`,

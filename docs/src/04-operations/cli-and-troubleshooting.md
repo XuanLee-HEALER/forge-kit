@@ -115,6 +115,10 @@ forge ledger memory "$TASK" --json
 若 `review-record` 回执触发 `circuit_breaker.triggered: true`，立即停止自动续修，向操作者说明触发原因和代价。只有本轮明确续修授权后，才可按 `forge ledger review-resume --help` 的用法登记恢复，如实填写 `--reason` 并限定授权目标。代理不得自行放行。未修的评审阻断仍须处理，风险接受继续走 `rw-` 人工审批。
 如用 `--json` 登记恢复，二次解析回执中的 `payload_json` 字符串，核对挂载、角色、恢复前序号和计数。见 [恢复回执与重试](../02-engine/review-model.md#连续阻断与体积提示)。
 
+已启用阶段的任务也检查 `forge ledger phase status "$TASK" --json` 和 `forge ledger phase list "$TASK" --json`。
+签收点可用于增量评审，若 readiness 提示缺少最终全量验证，使用 `forge verify --task "$TASK" --mode all` 并省略 `--stage`，然后重新查询 readiness。
+阶段操作完整流程见 [阶段签收](../02-engine/phase-checkpoint.md)，参数见 `forge ledger phase --help` 和各阶段子命令帮助。
+
 ### 2. Guard 拒绝看似安全的命令，或报告 fail-closed
 
 ```sh

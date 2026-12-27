@@ -10,6 +10,7 @@ import { appendEventInTx, withImmediateTx } from "../base/transactions";
 import { nowIso, type LedgerReader, type TaskRecord } from "../base/types";
 import { captureGateSnapshot } from "../readiness/gate-snapshot-capture";
 import { checkCloseReadiness } from "./close-readiness";
+import { phaseCloseSnapshot } from "../phase/phase-projection";
 
 export interface CloseTaskParams {
   task_id: string;
@@ -61,6 +62,7 @@ export function closeTask(
       payload: {
         summary: params.summary ?? "",
         gate_snapshot,
+        ...phaseCloseSnapshot(ledger, params.task_id, checked.attachments),
         ...(baselineWaivers.length && { baseline_waivers: baselineWaivers }),
         ...(evidenceWaivers.length && { evidence_waivers: evidenceWaivers }),
         ...(params.forceIncomplete ? { force_incomplete: true, force_reason: params.forceReason } : {}),

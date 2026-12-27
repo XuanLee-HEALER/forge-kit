@@ -4,6 +4,10 @@ import type { FailureFingerprint } from "./verification-fingerprint";
 
 export interface FullVerificationMeta extends Partial<VerificationSelection> {
   mode?: string;
+  verification_scope?: "phase" | "full";
+  phase_id?: string;
+  phase_start_seq?: number;
+  requested_stages?: string[];
   review_task_id?: string;
   freeze_seq?: number;
   environment?: string;
@@ -42,10 +46,12 @@ export function currentVerificationMeta(
   meta: FullVerificationMeta | undefined,
   task: string,
   freezeSeq: number | null,
+  allowPhase = false,
 ) {
   return meta &&
     freezeSeq !== null &&
     meta.mode === "all" &&
+    (allowPhase || meta.verification_scope !== "phase") &&
     meta.review_task_id === task &&
     meta.freeze_seq === freezeSeq
     ? meta

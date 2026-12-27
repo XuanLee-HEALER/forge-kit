@@ -8,6 +8,9 @@ import { fitRelayRow, latestRelay, relayBindings, relayRows } from "../relay/rel
 import { readTaskReviewWaivers } from "../review-facts/risk-waivers-read";
 import { getSpecState } from "../spec/spec-state";
 import type { LedgerReader } from "../base/types";
+import { projectPhase } from "../phase/phase-projection";
+import type { PhaseProjection } from "../phase/phase-types";
+import { phaseMemoryRows } from "./memory-phase";
 
 const markdownLimit = 4096;
 
@@ -47,7 +50,15 @@ function readMemory(ledger: LedgerReader, id: string) {
   const spec = getSpecState(ledger, id, { metadataOnly: true });
   const bindings = relayBindings(ledger, id);
   const relay = task.status === "OPEN" ? latestRelay(ledger, id, spec.freeze_seq, bindings) : undefined;
+  const phase = projectPhase(ledger, id);
   return {
+    ...(phase && {
+      phase: JSON.parse(
+        JSON.stringify(phase, (_key, value) =>
+          typeof value === "string" ? memoryText(value, Infinity) : value,
+        ),
+      ) as PhaseProjection,
+    }),
     task: {
       task_id: memoryText(id, 160) ?? "",
       title: memoryText(task.title) ?? "",
@@ -68,7 +79,7 @@ function readMemory(ledger: LedgerReader, id: string) {
       .map(({ seq, key, summary }) => ({ seq, key: memoryText(key, 160), summary: memoryText(summary) })),
     blockers: openBlockers(ledger.db, id),
     review_waivers: readTaskReviewWaivers(ledger, id),
-    repos: memoryRepos(ledger, task, spec, bindings),
+    repos: memoryRepos(ledger, task, spec, bindings, phase),
     memory_path: ".workbench/runs/" + (memoryText(id, 160) ?? "") + "/memory.md",
   };
 }
@@ -102,7 +113,7 @@ type MemorySection = {
   rows: string[];
   minimum?: string[];
   essential?: string[];
-  tight?: string;
+  tight?: string | ((budget: number) => string);
 };
 
 type MemoryRepo = MemoryProjection["repos"][number];
@@ -136,7 +147,18 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
   ]
     .filter(Boolean)
     .join(" · ");
+  const phaseRows = memory.phase && phaseMemoryRows(memory.phase, repos);
   return [
+    ...(phaseRows
+      ? [
+          {
+            heading: "Phase",
+            essential: phaseRows.essential,
+            tight: phaseRows.tight,
+            rows: phaseRows.rows,
+          },
+        ]
+      : []),
     {
       heading: "Specification",
       essential: [specStatus],
@@ -253,7 +275,7 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
   const sections = memorySections(memory).filter(({ rows }) => rows.length);
   const core = sections.filter(
     ({ heading }) =>
-      ["Specification", "Repositories", "Blockers", "Decisions"].includes(heading) ||
+      ["Phase", "Specification", "Repositories", "Blockers", "Decisions"].includes(heading) ||
       (heading === "Session Relay" && memory.relay?.stale),
   );
   const taskHeading = `# Task ${task.task_id} · ${task.status}`;
@@ -283,15 +305,23 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
     for (const [i, section] of core.entries()) replace(section, essential[i]);
   } else {
     for (const [i, section] of core.entries()) {
-      const share = Math.floor(remaining / (core.length - i));
+      const share =
+        section.heading === "Phase"
+          ? Math.max(Math.floor(remaining / (core.length - i)), remaining - (core.length - i - 1) * 72)
+          : Math.floor(remaining / (core.length - i));
       const prefixBytes = size(section, [""]);
-      const summary = shorten(section.tight ?? essential[i].join(" · "), Math.max(0, share - prefixBytes));
+      const rowBudget = Math.max(0, share - prefixBytes);
+      const summary =
+        typeof section.tight === "function"
+          ? section.tight(rowBudget)
+          : shorten(section.tight ?? essential[i].join(" · "), rowBudget);
       if (summary) replace(section, [summary]);
     }
   }
 
   const append = (section: MemorySection, row: string) =>
     replace(section, [...(selected.get(section) ?? []), row]);
+  const phase = core.find(({ heading }) => heading === "Phase");
   const spec = core.find(({ heading }) => heading === "Specification");
   const repositories = core.find(({ heading }) => heading === "Repositories");
   const blockers = core.find(({ heading }) => heading === "Blockers");
@@ -304,6 +334,9 @@ export function renderMemory(memory: MemoryProjection, budget = markdownLimit): 
 
   // Preserve compact core facts first, including the first invariant and repo conclusions.
   if (spec?.minimum) replace(spec, spec.minimum);
+  if (phase?.essential && selected.get(phase)?.length === phase.essential.length) {
+    for (const row of phase.rows.slice(phase.essential.length)) if (!append(phase, shorten(row, 600))) break;
+  }
   // Keep the newest complete decisions ahead of additional attachments and their details.
   let decisionCount = 0;
   const expandDecisions = (count: number) => {

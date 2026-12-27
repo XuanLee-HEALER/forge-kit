@@ -88,7 +88,7 @@ L1 的 `prepare` 按顺序引用 `purpose: prepare` 动作。空列表直接进�
 
 阶段可声明 `extensions.stages.<id>.depends_on`，引用当前阶段之前的其他验证阶段 ID。
 默认无依赖。Forge 校验每份有效验证列表的引用和顺序，拒绝重复、非法或未知依赖 ID、非验证引用、自引用与环，
-也拒绝缺失或位于当前阶段之后的依赖。声明清单就是执行顺序，Forge 不自动补选或重排。
+也拒绝缺失或位于当前阶段之后的依赖。完整验证的声明清单就是执行顺序，Forge 不自动补选或重排。显式启用的任务活动阶段可通过 `--stage` 选择闭包，详见下文。
 
 仅直接依赖决定能否启动阶段。条件未选中、执行成功或有效豁免的依赖满足条件。
 若任一直接依赖未豁免失败或因其依赖受阻，当前选中阶段不启动，阻塞沿选中的依赖逐层传递。
@@ -133,6 +133,18 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 阶段达到 `timeout_ms` 且日志显示 0 项业务失败时立即止损，禁止记为通过或以相同条件和上限重试。
 报告已跑文件数、耗时分布、实际耗时、超时配置和脱敏证据。缺数据标为未知。
 主控请操作者裁决调大实例 `timeout_ms` 或排查环境、拆分测试，主控和执行者均不得自行调参或改实例。
+
+### 活动阶段定向验证
+
+仅在已显式启用 [Phase Checkpoint](phase-checkpoint.md) 且目标处于 ACTIVE 阶段时，使用可重复的 `forge verify --stage <id>` 请求配置验证阶段。
+显式阶段及全部上游依赖去重，按有效配置顺序执行，`when_globs` 不跳过它们。未知 ID 和自定义验证命令混用时报错。
+变更清单来自本阶段起点至候选。仍使用现有执行环境、租约、快照校验和监督进程。
+
+真实工具回执的 `kind` 为 verify，`meta` 记录 `verification_scope: phase`、`phase_id`、
+`requested_stages`、`selected_stages`、策略摘要、冻结序号及实际结果。失败、漂移或绑定不匹配时不能签收。
+
+阶段回执用于阶段签收。readiness 和 close 另需当前冻结、策略、实时 HEAD 对应的任务级全量工具回执，
+使用 `forge verify --mode all` 并省略 `--stage`。即使显式选择覆盖全部配置阶段，也仍属于 phase scope，不能充当最终全量回执。
 
 ### 两种摘要各自回答什么
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.16]
+
+- Add opt-in phase checkpoints and pivots within an open task, with atomic per-repository evidence, explicit decision supersession and checkpoint invalidation.
+- Reuse valid signed-off review prefixes across specification refreezes and review the remaining range against the current specification.
+- Support targeted verification stages and their dependencies, and require a separate current full verification before final readiness and close.
+- Show phase state, checkpoints and pivot history in ledger status, Task Memory, compact hooks and Observatory, and mark older Session Relay records stale.
+
 ## [0.13.15]
 
 - Preserve core rules, specification and repository state, delivery readiness guidance, and the latest complete decisions within compact session memory budgets, with local-rule reread reminders when needed.

@@ -171,7 +171,52 @@ export type AdvancementObservation = Omit<EvidenceAdvancement, "valid" | "accept
   accepted: boolean | null;
 };
 
+interface PhaseTarget {
+  repo: string;
+  branch: string;
+  base_sha: string;
+}
+
+interface PhaseRecord {
+  phase_id: string;
+  title: string;
+  status: "ACTIVE" | "CHECKPOINTED" | "PIVOTED";
+  scope?: string;
+  exit_criteria: string[];
+  targets: PhaseTarget[];
+  summary?: string;
+  next?: string;
+}
+
+export interface PhaseProjection {
+  current: PhaseRecord;
+  history: PhaseRecord[];
+  targets: Array<
+    PhaseTarget & {
+      effective_base_sha: string;
+      chain: Array<
+        PhaseTarget & {
+          phase_id: string;
+          seq: number;
+          checkpoint_sha: string;
+          valid: boolean;
+          reason?: string;
+        }
+      >;
+    }
+  >;
+  pivots: Array<{
+    from_phase_id: string;
+    to_phase_id: string;
+    reason: string;
+    superseded_decision_seqs: number[];
+    invalidate_checkpoints: boolean;
+    seq: number;
+  }>;
+}
+
 export interface TaskDetail {
+  phase?: PhaseProjection;
   task: Task;
   parent: TaskIdentity | null;
   children: ChildTask[];

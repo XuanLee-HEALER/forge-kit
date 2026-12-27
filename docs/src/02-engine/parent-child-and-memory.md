@@ -202,6 +202,11 @@ JSON 保留全部 repo 和子任务。证据应同时读取证据状态与新鲜
 `pending_absorb` 只列已经关闭而仍待处置的子任务，活跃的子任务可在 `children` 查到。
 做正式交付决定时使用 readiness。
 
+已启用 [Phase Checkpoint](phase-checkpoint.md) 的任务还会优先展示 Phase，包含当前阶段 ID、状态、
+逐仓最新有效签收 SHA、最近转向原因及作废决定数，区分失效历史。
+活动阶段验证与最终任务全量要求分别呈现。三个阶段事件使事件之前登记的 Relay 立即标为 `[STALE]` 并降权。
+PostCompact 与 SessionStart(compact) 恢复内容优先保留 Phase 关键字段，各自不超过 4500 UTF-8 字节。
+
 ### Session Relay 记录 OPEN 任务的接力点
 
 独立阶段结束或主会话已多次压缩（例如至少三次）时，在旧主会话登记进度。

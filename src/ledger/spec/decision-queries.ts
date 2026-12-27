@@ -21,8 +21,10 @@ export function getActiveDecisions(db: Database, task_id: string) {
         key?: unknown;
         summary?: unknown;
         supersedes_seq?: unknown;
+        phase_invalidation_only?: unknown;
       };
       if (typeof payload.supersedes_seq === "number") superseded.add(payload.supersedes_seq);
+      if (event_type === "DECISION_SUPERSEDED" && payload.phase_invalidation_only === true) continue;
       decisions.push({ seq, event_type, key: payload.key, summary: payload.summary });
     } catch {
       // Ignore malformed payloads.

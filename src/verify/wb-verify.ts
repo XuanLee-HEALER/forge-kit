@@ -28,6 +28,8 @@ import {
   writeVerificationManifest,
 } from "../verification-runtime/execution/verification-selection";
 
+import { bindPhaseVerification, fullScope } from "./execution/verification-phase";
+
 export interface VerifyOptions {
   task?: string;
   repo?: string;
@@ -38,12 +40,15 @@ export interface VerifyOptions {
   isolated?: boolean;
   fixtureEnv?: string[];
   kind?: string;
+  stage?: string[];
 }
 
 /** Validate CLI options and run a version-bound verification, retaining evidence and releasing owned resources. */
 export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined) {
   const argv = forwarded ?? [];
   const kind = values.kind as VerificationKind | undefined;
+  if (values.stage && (values.kind !== undefined || forwarded !== undefined || values.replace))
+    throw new Error("--stage cannot be combined with --kind, a custom command or --replace");
   if (values.replace && values.kind !== undefined)
     throw new Error("--replace is only available for full verification");
   if (
@@ -65,10 +70,16 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const snap = executionSnapshot(ledger, values);
     const modern = usesV05(ledger, snap.task_id);
     const started = Date.now();
-    run = new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
+    if (!values.stage) run = new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
     const config = kind ? installedInstance(root) : resolveInstance(root);
     const selection = config && resolveVerificationForRepo(config, snap.repo);
     const stages = selection?.stages ?? [];
+    const phaseBinding =
+      values.stage && config ? bindPhaseVerification(ledger, snap, config, stages, values.stage) : undefined;
+    run ??= new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
+    run.phaseBinding = phaseBinding;
+    if (!kind && !phaseBinding) run.fullScope = fullScope(ledger, snap);
+
     const actualEnvironment = values.isolated ? "isolated" : (selection?.environment ?? "worktree");
     run.environment = actualEnvironment;
     const timeoutMs = config?.verification.value.timeout_ms ?? defaultVerificationTimeout;
@@ -99,7 +110,14 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       run.schedule.acquire(Boolean(values.replace), config.verification.value.max_concurrent);
       recheckExecution(ledger, snap);
       run.phase = "verification changed paths";
-      const { bytes, receipt } = verificationSelection(snap.dir, snap.base, snap.head, config, stages);
+      const { bytes, receipt } = verificationSelection(
+        snap.dir,
+        phaseBinding?.base_sha ?? snap.base,
+        snap.head,
+        config,
+        stages,
+        phaseBinding?.requested_stages,
+      );
       run.schedule.checkpoint();
       run.selection = receipt;
       run.phase = "verification changed-file manifest";
@@ -131,7 +149,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         selectedStages,
         offline,
       );
-    if (run.policyDigest && config && selection && run.execution?.keys) {
+    if (!phaseBinding && run.policyDigest && config && selection && run.execution?.keys) {
       const reused = reuseVerification(
         run,
         config,

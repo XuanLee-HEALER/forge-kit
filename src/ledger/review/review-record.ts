@@ -19,6 +19,7 @@ import { consecutiveBlocked, convergenceBlocked } from "./convergence";
 import { compareReviewTrees } from "../review-facts/review-range";
 import { getSpecState, historicalReviewBindings } from "../spec/spec-state";
 import type { ReleaseLedger } from "../release-checks/release-inspection";
+import { activePhaseTarget, phaseEnabled, phaseReviewBase } from "../phase/phase-projection";
 import { withImmediateTx } from "../base/transactions";
 import type { EventRecord, TaskSpecState } from "../base/types";
 
@@ -125,16 +126,22 @@ export function recordReview(
 ): ReviewRecord {
   const role = reviewRoles.find((role) => role === options.role);
   const { base, head, status, report, summary } = options;
+  const phaseDefaults = (!base || !head) && phaseEnabled(ledger, task);
   if (
     !role ||
-    !base ||
-    !head ||
+    base === "" ||
+    head === "" ||
+    ((!base || !head) && !phaseDefaults) ||
     !status ||
     !["pass", "blocked", "incomplete"].includes(status) ||
     !report ||
     !summary?.trim()
   )
-    throw new Error("Expected --role, --base, --head, --status, --report and a nonempty --summary");
+    throw new Error(
+      phaseDefaults
+        ? "Expected --role, --status, --report and a nonempty --summary; supplied --base and --head must be nonempty"
+        : "Expected --role, --base, --head, --status, --report and a nonempty --summary",
+    );
   const risk = suppliedRisk?.toUpperCase();
   if (status === "blocked") {
     if (risk !== "L1" && risk !== "L2" && risk !== "L3")
@@ -173,8 +180,12 @@ export function recordReview(
     if (!attachment.base_sha) throw new Error("Missing review baseline");
     const { dir } = resolveTaskCheckout(root, attachment);
     const start = commit(dir, attachment.base_sha);
-    const from = pinnedCommit(dir, base);
-    const to = pinnedCommit(dir, head);
+    const phaseBase = phaseReviewBase(ledger, task, attachment);
+    if ((!base || !head) && phaseBase === undefined)
+      throw new Error("Expected --role, --base, --head, --status, --report and a nonempty --summary");
+    const active = activePhaseTarget(ledger, task, attachment);
+    const from = pinnedCommit(dir, base ?? phaseBase!);
+    const to = head ? pinnedCommit(dir, head) : commit(dir, "refs/heads/" + attachment.branch);
     for (const [older, newer] of [
       [start, from],
       [from, to],
@@ -202,6 +213,7 @@ export function recordReview(
         summary,
         meta: {
           role,
+          ...(active && { phase_id: active.phase_id, phase_base_sha: active.base_sha }),
           base: from,
           head: to,
           report_status: status,

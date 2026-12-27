@@ -1,3 +1,4 @@
+import { finalVerificationWitness } from "../../ledger/phase/verification-witness";
 import { verificationReuseEvents } from "../../ledger/domain-queries/verification-reuse";
 import {
   listWaivers,
@@ -130,6 +131,17 @@ export function reuseVerification(
         selection,
       );
       if (!candidate) return;
+      if (run.fullScope) {
+        const attachment = ledger
+          .getTaskRepos(snap.task_id)
+          .find((row) => row.repo === snap.repo && row.branch === snap.branch);
+        if (
+          !attachment ||
+          finalVerificationWitness(ledger, snap.task_id, attachment, snap.dir, snap.head, snap.freeze_seq) !==
+            candidate.seq
+        )
+          return;
+      }
       fixtures?.verify();
       recheckExecution(ledger, snap);
       run.recheckPolicy();

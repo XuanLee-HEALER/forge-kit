@@ -23,6 +23,12 @@ const gates = {
 const detail = {
   ...gates,
   ...capturedProofs,
+  phase: {
+    current: { targets: [binding] },
+    history: [{ targets: [binding] }],
+    targets: [{ ...binding, chain: [binding] }],
+    pivots: [{ targets: [binding] }],
+  },
   task_repos: [binding],
   attachment_evidence: [{ ...binding, evidence_summary: evidence }],
   spec: { ...drift, locked_test_files: identifierKeys },
@@ -66,6 +72,9 @@ const eventPayloads: Readonly<Record<string, ArchiveIdentifiers>> = {
     locked_test_revisions: identifierKeys,
     tracked_locked_tests: identifierKeys,
   },
+  PHASE_STARTED: { targets: [binding] },
+  PHASE_CHECKPOINTED: { targets: [binding] },
+  PHASE_PIVOTED: { targets: [binding] },
   CHILD_ABSORBED: disposition,
   CHILD_DISCARDED: disposition,
   HANDOFF_RECORDED: { items: [{ ...binding, base_branch: identifier }] },
