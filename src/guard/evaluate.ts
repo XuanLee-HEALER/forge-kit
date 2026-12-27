@@ -35,6 +35,7 @@ import {
 } from "../ledger/break-glass";
 import { checkBreakGlassLock } from "./break-glass-lock";
 import { isSensitiveKubectl } from "./kubectl";
+import { checkRunsCheckout } from "./runs-checkout";
 
 /** Evaluate the hook within the public deadline, reserving time to return a denial. */
 export function evaluatePreToolUse(
@@ -86,6 +87,8 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
       return "当前 Rex 已启用原生问答，请使用 forge ask。";
   }
   if (!cmd) return null;
+  const checkout = checkRunsCheckout(workbenchRoot, commands);
+  if (checkout) return checkout;
   const privileged = active ? canUseBreakGlass(active, breakGlassSession(input)) : false;
   const refusal = privileged
     ? emergencyShellDenial(workbenchRoot, input, cfg, commands, toolWorkdir, deadline)
