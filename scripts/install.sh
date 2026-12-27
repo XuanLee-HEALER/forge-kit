@@ -337,7 +337,8 @@ async function wantsSkill() {
     let fd;
     let terminal;
     try {
-      fd = fs.openSync("/dev/tty", fs.constants.O_RDWR | fs.constants.O_NOCTTY);
+      // Nonblocking reads yield to the installer's signal handlers while waiting for input.
+      fd = fs.openSync("/dev/tty", fs.constants.O_RDWR | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK);
       const { dlopen } = await import("bun:ffi");
       terminal = dlopen("/usr/lib/libSystem.B.dylib", {
         isatty: { args: ["i32"], returns: "i32" },
@@ -346,21 +347,32 @@ async function wantsSkill() {
       });
       const { isatty, tcgetpgrp, getpgrp } = terminal.symbols;
       if (isatty(fd) && tcgetpgrp(fd) === getpgrp()) {
+        checkSignal();
         fs.writeSync(fd, "Install the global Codex $forge-kit Skill? [y/N] ");
         let answer = "";
         const byte = Buffer.alloc(1);
-        while (fs.readSync(fd, byte, 0, 1, null) === 1) {
+        while (tcgetpgrp(fd) === getpgrp()) {
+          checkSignal();
+          try {
+            if (fs.readSync(fd, byte, 0, 1, null) !== 1) break;
+          } catch (error) {
+            if (error.code !== "EAGAIN" && error.code !== "EWOULDBLOCK") throw error;
+            await Bun.sleep(50);
+            continue;
+          }
           if (byte[0] === 10) return /^y(es)?$/i.test(answer.trim());
           answer += String.fromCharCode(byte[0]);
         }
       }
     } catch {
+      checkSignal();
       // An unavailable or unreadable terminal is a safe skip.
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
       terminal?.close();
     }
   }
+  checkSignal();
   console.log("Skipping optional Codex Skill. Use --install-codex-skill to install it explicitly.");
   return false;
 }
