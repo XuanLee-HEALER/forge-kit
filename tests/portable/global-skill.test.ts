@@ -243,7 +243,7 @@ test("T04 usable Codex version required; repair and retry", () => {
 }, 120_000);
 
 function updatedArchive(env: Sandbox) {
-  const updated = "0.13.18";
+  const updated = "0.13.19";
   const content = Buffer.concat([bytes(), Buffer.from("\nNew release.\n")]);
   const archive = archiveVariant(
     env,
