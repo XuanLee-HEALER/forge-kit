@@ -12,7 +12,6 @@ import {
   type WordPart,
 } from "sh-syntax/sync";
 import { decodeAnsiC } from "./shell-ansi";
-import { homedir } from "node:os";
 
 export function shellSource(text: string) {
   if (text.includes("\0")) throw new Error("shell 命令包含 NUL");
@@ -47,8 +46,8 @@ export interface ShellWord extends ShellToken {
 }
 
 /** Expand only a statically identified, unquoted shell home prefix. */
-export function expandStaticHomePath(word: ShellWord): string {
-  return word.staticHomePath ? homedir() + word.value.slice(1) : word.value;
+export function expandStaticHomePath(word: ShellWord, home: string): string {
+  return word.staticHomePath ? home + word.value.slice(1) : word.value;
 }
 
 /** Locate a legal bracket expression in a pattern whose quoted metacharacters are masked. */

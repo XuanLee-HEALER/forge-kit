@@ -1,10 +1,13 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import type { ShellInvocation } from "../command-analysis/shell-ast";
+import { inspectShell, type ShellInvocation } from "../command-analysis/shell-ast";
 import { unwrapShellPrefix } from "../command-analysis/shell-command";
 import { expandStaticHomePath } from "../command-analysis/shell-words";
 import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import { isPathWithin } from "../shared/fs-safe";
 import { canonicalizeOsPath } from "../shared/path";
+
+// NUL cannot appear in a parsed shell word; keep unresolved home paths distinct from literals.
+const unknownHome = "\0";
 
 const denial =
   "运行目录保护：禁止在 .workbench/runs/ 内创建 Git 检出或工作树，请使用 /tmp 或 forge verify --isolated，仅将日志、报告拷回任务运行目录。";
@@ -84,6 +87,7 @@ function defaultCloneDestination(source: string, bare: boolean): string {
   // For URLs with no path, a numeric final colon component is a port.
   if (!name.includes("/")) name = name.replace(/:\d+$/, "");
   name = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf(":")) + 1);
+  if (name.includes(unknownHome)) return "";
   name = name
     .replace(/(?:\.git|\.bundle)$/, "")
     .replace(/[\x00-\x20]+/g, " ")
@@ -153,24 +157,48 @@ function physicalDestination(cwd: string, rawPath: string): string {
 
 /** A preceding shell command may create a directory before Git changes into it. */
 function creationDirectory(cwd: string | null, flags: string[]): string | null {
-  const physical = resolveGitDirFlags(cwd, flags, true);
+  const physical = flags.some((flag) => flag.includes(unknownHome))
+    ? null
+    : resolveGitDirFlags(cwd, flags, true);
   if (physical !== null) return physical;
   let dir = cwd;
   for (const flag of flags) {
-    if (flag && (dir !== null || isAbsolute(flag))) dir = physicalDestination(dir ?? "/", flag);
+    if (flag.includes(unknownHome)) dir = null;
+    else if (flag && (dir !== null || isAbsolute(flag))) dir = physicalDestination(dir ?? "/", flag);
   }
   return dir;
 }
 
 /** Deny direct Git creation targets inside the workbench's runs directory in every Guard mode. */
-export function checkRunsCheckout(workbenchRoot: string, calls: ShellInvocation[]): string | null {
+export function checkRunsCheckout(
+  workbenchRoot: string,
+  calls: ShellInvocation[],
+  text: string,
+  cwd: string,
+): string | null {
+  // Keep the ordinary Guard's unknown directory semantics for all other policies.
+  if (
+    calls.some((call) => {
+      if (call.prefix.bin !== "git") return false;
+      const git = extractGitSubcommand(["git", ...call.prefix.args]);
+      return git?.subcmd === "clone" || (git?.subcmd === "worktree" && git.subArgs[0] === "add");
+    }) &&
+    calls.some((call) => call.words.some((word) => word.staticHomePath))
+  ) {
+    try {
+      calls = inspectShell(text, cwd, true);
+    } catch {
+      return "安全守卫（fail-closed）：shell 语法或命令解析失败，请检查引号并使用明确的静态命令和字面路径。";
+    }
+  }
   const runs = physicalDestination(workbenchRoot, ".workbench/runs");
   for (const call of calls) {
     if (call.prefix.bin !== "git") continue;
-    const { words, cwds } = call;
+    const { words, cwds, staticHomeDirectory } = call;
     // Only expand words marked by the shell parser, retaining quoted and escaped literal tildes.
-    const prefix = words.some((word) => word.staticHomePath)
-      ? unwrapShellPrefix(words.map(expandStaticHomePath))
+    const hasHomePath = words.some((word) => word.staticHomePath);
+    const prefix = hasHomePath
+      ? unwrapShellPrefix(words.map((word) => expandStaticHomePath(word, staticHomeDirectory ?? unknownHome)))
       : call.prefix;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git || git.globalHelpIndex !== undefined) continue;
@@ -180,7 +208,11 @@ export function checkRunsCheckout(workbenchRoot: string, calls: ShellInvocation[
     for (const cwd of cwds) {
       const dir = creationDirectory(cwd, [...prefix.dirs, ...git.gitDirFlags]);
       for (const path of paths) {
-        if ((dir || isAbsolute(path)) && isPathWithin(runs, physicalDestination(dir ?? "/", path)))
+        if (
+          !path.includes(unknownHome) &&
+          (dir || isAbsolute(path)) &&
+          isPathWithin(runs, physicalDestination(dir ?? "/", path))
+        )
           return denial;
       }
     }

@@ -61,7 +61,7 @@ export function merge(a: Scope, b: Scope) {
   if (a.cwd !== b.cwd) a.cwd = null;
   if (a.previous !== b.previous) a.previous = null;
   a.lastpipe ||= b.lastpipe;
-  for (const key of keys) a.db.set(key, possible(setting(a, key), setting(b, key)));
+  for (const key of a.db.keys()) a.db.set(key, possible(setting(a, key), setting(b, key)));
   for (const name of new Set([...a.funcs.keys(), ...b.funcs.keys()]))
     a.funcs.set(name, new Set([...(a.funcs.get(name) ?? [null]), ...(b.funcs.get(name) ?? [null])]));
   if (a.local && b.local)
@@ -81,12 +81,12 @@ export function subshell(node: BaseNode): boolean {
 }
 
 /** Project possible values of a tracked loop variable when its iterable is statically bounded. */
-export function loopSetting(cmd: Command, file: ShellSource): [string, string[]] | undefined {
+export function loopSetting(cmd: Command, file: ShellSource, state: Scope): [string, string[]] | undefined {
   if (
     cmd.type !== "ForClause" ||
     cmd.loop?.type !== "WordIter" ||
     !cmd.loop.name ||
-    !keys.includes(cmd.loop.name.value)
+    !state.db.has(cmd.loop.name.value)
   )
     return;
   const items =
@@ -104,10 +104,10 @@ export function indirect(node: BaseNode, file: ShellSource, state: Scope) {
     const { param, exp } = node as ParamExp;
     if (
       param &&
-      keys.includes(param.value) &&
+      state.db.has(param.value) &&
       (exp?.op === Param.AssignUnset || exp?.op === Param.AssignUnsetOrNull)
     )
       setDb(state, param.value, [unknown]);
   } else if (["ArithmExp", "ArithmCmd", "LetClause", "CStyleLoop"].includes(node.type))
-    for (const key of keys) if (file.source(node).includes(key)) setDb(state, key, [unknown]);
+    for (const key of state.db.keys()) if (file.source(node).includes(key)) setDb(state, key, [unknown]);
 }

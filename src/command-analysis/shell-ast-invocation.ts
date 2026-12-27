@@ -24,6 +24,8 @@ export type ShellInvocation = {
   words: ShellWord[];
   prefix: ReturnType<typeof unwrapShellPrefix>;
   cwds: Directory[];
+  // Present only in the opt-in home projection; null represents an indeterminate shell HOME.
+  staticHomeDirectory?: Directory;
   redirs: ShellRedirection[];
   stdin: Input;
   inheritedDbSettings: string[];
@@ -88,13 +90,13 @@ function invocationWords(words: ShellWord[]) {
 }
 
 /** Decode the call and its wrapper environment; an indeterminate executable is an error. */
-export function projectCall(cmd: CallExpr, file: ShellSource) {
+export function projectCall(cmd: CallExpr, file: ShellSource, trackedKeys = keys) {
   const original = callWords(cmd, file);
   const { words, prefix } = invocationWords(original);
   const executable = words.length - prefix.args.length - 1;
   if (prefix.bin && words[executable]?.hasExpansion) throw new Error("无法确定 shell 命令名");
   const overrides = new Map<string, string[]>();
-  for (const key of keys) {
+  for (const key of trackedKeys) {
     const value = prefix.environmentOverride(key);
     if (value === undefined) continue;
     const assignment = words.slice(0, executable).findLast((word) => word.value.startsWith(key + "="));

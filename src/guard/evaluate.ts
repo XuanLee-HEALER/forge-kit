@@ -87,7 +87,7 @@ function evaluatePolicies(workbenchRoot: string, input: CodexHookInput, deadline
       return "当前 Rex 已启用原生问答，请使用 forge ask。";
   }
   if (!cmd) return null;
-  const checkout = checkRunsCheckout(workbenchRoot, commands);
+  const checkout = checkRunsCheckout(workbenchRoot, commands, cmd, toolWorkdir);
   if (checkout) return checkout;
   const privileged = active ? canUseBreakGlass(active, breakGlassSession(input)) : false;
   const refusal = privileged
