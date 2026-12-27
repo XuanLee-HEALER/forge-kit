@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.19]
+
+- Define seven engineering invariants and six implementation preferences in the managed default engineering standards, with one shared source for documentation and built-in rules.
+- Add optional global and per-repository engineering configuration, effective instance queries and complete validation, protecting invariants while allowing preferences to be extended, replaced, disabled and restored.
+- Align implementer and quality-review guidance with effective rules, risk-based invariant assessment and non-blocking implementation preferences.
+
 ## [0.13.18]
 
 - Assess review findings using declared trust boundaries and actual losses, dispatch repair reviews by the current review plan, and focus controller synthesis on worker evidence.

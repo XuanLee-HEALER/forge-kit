@@ -18,14 +18,15 @@ test("sync installs the default engineering reference and gives target repositor
     expect(manifest.managed.copied_files).toContain(reference);
     s.ok([source, "init", s.work]);
     const sync = () => JSON.parse(s.ok([source, "sync", s.work]));
+    const initialLock = JSON.parse(s.read(".workbench/kit-lock.json"));
     const defaults = sync();
     const projectedPath = join(s.work, reference);
     const baseline = s.read(reference);
     const sourceReference = readFileSync(join(kit, "core", reference), "utf8");
     expect(defaults.lock.managed_files[reference]).toBe(digest(projectedPath));
     expect(baseline).toBe(sourceReference);
-    const count = baseline.trimEnd().split("\n").length;
-    expect(count).toBeGreaterThanOrEqual(35);
+    const count = baseline.split("## Baseline Conventions")[1].trim().split("\n").length;
+    expect(count).toBeGreaterThanOrEqual(30);
     expect(count).toBeLessThanOrEqual(50);
     const preface = baseline.split(/^## /m, 1)[0];
     for (const authority of [/formatter/i, /linter/i, /仓卡|repo(?:sitory)? card/i, /AGENTS\.local\.md/]) {
@@ -53,23 +54,63 @@ test("sync installs the default engineering reference and gives target repositor
 
     const feature = s.read(".agents/skills/feature/SKILL.md");
     expect(feature).toContain("references/default-engineering-standards.md");
-    const linkedGuidance = [
-      ".codex/agents/implementer.toml",
-      ".codex/agents/reviewer-quality.toml",
-      ".agents/skills/apply/SKILL.md",
-    ];
-    for (const path of linkedGuidance) {
-      const pointers = s
-        .read(path)
-        .split("\n")
-        .filter((line) => line.includes(reference));
-      expect(pointers).toHaveLength(1);
-      expect(pointers[0]).toMatch(/未规定|absent|when .*no/i);
+    const rolePaths = [".codex/agents/implementer.toml", ".codex/agents/reviewer-quality.toml"];
+    for (const path of rolePaths) {
+      const role = s.read(path);
+      const instructions = (Bun.TOML.parse(role) as { developer_instructions: string })
+        .developer_instructions;
+      const pointer = instructions.split("\n").find((line) => line.includes(reference));
+      expect(pointer).toBeDefined();
+      expect(pointer).toMatch(/forge instance show engineering <repo> --json.*default/);
+      expect(pointer).toMatch(/无命令环境/);
+      expect(pointer).toMatch(/不变量.*必须|必须.*不变量/);
+      expect(pointer).toMatch(/直接偏离.*无需 decide 或 amend/);
       if (path.includes("reviewer-quality")) {
-        expect(pointers[0]).toMatch(/L2.*建议|L2.*suggestion/i);
-        expect(pointers[0]).not.toContain("L1");
+        expect(pointer).toMatch(/risk-rubric\.md.*损失.*Must-Fix/);
+        expect(pointer).toMatch(/非阻断建议或 Cheap-Fix.*不登记 blocked.*不触发熔断/);
       }
     }
+    expect(feature).toMatch(/forge instance show engineering <repo> --json.*default/);
+    expect(feature).toMatch(/无命令环境.*default-engineering-standards/);
+    expect(feature).toMatch(/不变量必须满足.*实际损失.*Must-Fix/);
+    expect(feature).toMatch(
+      /直接偏离.*无需 decide 或 amend.*非阻断建议或 Cheap-Fix.*不登记 blocked.*不触发熔断/,
+    );
+    expect(s.read("AGENTS.md")).toMatch(/forge instance show engineering <repo> --json/);
+    expect(s.read("AGENTS.md")).toMatch(/不变量必守.*偏好.*不单独阻断/);
+    expect(s.read(".agents/skills/apply/SKILL.md")).toMatch(/未规定.*default-engineering-standards/);
+
+    const managedPaths = ["AGENTS.md", ".agents/skills/feature/SKILL.md", reference, ...rolePaths];
+    const stableLock = (lock: { kit_version: string; managed_files: Record<string, string> }) => ({
+      kit_version: lock.kit_version,
+      managed_files: lock.managed_files,
+    });
+    for (const path of managedPaths) {
+      expect(defaults.lock.managed_files[path]).toBe(digest(join(s.work, path)));
+      if (path.endsWith(".toml")) {
+        const installed = Bun.TOML.parse(s.read(path)) as {
+          developer_instructions: string;
+          model: string;
+          model_reasoning_effort: string;
+        };
+        const source = Bun.TOML.parse(readFileSync(join(kit, "core", path), "utf8")) as {
+          developer_instructions: string;
+        };
+        expect(installed.developer_instructions).toBe(source.developer_instructions);
+        expect(installed.model).toMatch(/^[a-z0-9.-]+$/);
+        expect(installed.model_reasoning_effort).toMatch(/^(low|medium|high|xhigh)$/);
+      } else if (path !== "AGENTS.md")
+        expect(s.read(path)).toBe(readFileSync(join(kit, "core", path), "utf8"));
+      else
+        expect(s.read(path).split("\n").slice(1).join("\n")).toBe(
+          readFileSync(join(kit, "core", path), "utf8")
+            .split("\n")
+            .slice(1)
+            .join("\n"),
+        );
+    }
+    expect(stableLock(initialLock)).toEqual(stableLock(defaults.lock));
+    expect(stableLock(sync().lock)).toEqual(stableLock(defaults.lock));
 
     const config = parse(s.read(configPath));
     config.repos = ["application"];
@@ -89,9 +130,42 @@ test("sync installs the default engineering reference and gives target repositor
       expect(s.read(path)).toBe(text);
       expect(configured.lock.managed_files).not.toHaveProperty(path);
     }
-    expect(sync().lock.managed_files).toEqual(configured.lock.managed_files);
+    expect(stableLock(sync().lock)).toEqual(stableLock(configured.lock));
     expect(JSON.parse(s.ok([s.forge, "doctor", ".", "--json"])).ok).toBe(true);
   } finally {
     s.cleanup();
   }
 }, 60_000);
+
+test("C10 instance template and review documentation describe the same rule contract", () => {
+  const template = readFileSync(join(kit, "templates/workbench.yaml"), "utf8");
+  expect(template).toMatch(
+    /engineering:[\s\S]*invariants:[\s\S]*preferences:[\s\S]*disabled: true[\s\S]*repos:[\s\S]*disabled: false/,
+  );
+  const instance = readFileSync(join(kit, "docs/src/03-workbench/instance-and-sync.md"), "utf8");
+  const engineering = instance.split("## 工程规范与实例偏好")[1].split(/^## /m)[0];
+  for (const rule of [
+    /Engineering Invariants.*Implementation Preferences.*Baseline Conventions/,
+    /先应用内置清单，再应用全局设置，最后分别叠加各仓设置/,
+    /不变量仅接受.*追加.*禁止.*disabled.*内置 ID 重用.*仓级覆盖全局/,
+    /disabled: true.*关闭.*保留原文/,
+    /disabled: false.*恢复原文/,
+    /默认范围.*验证整个扩展/,
+    /不变量与冻结规格.*优先.*可依实际语境或语言惯例直接偏离/,
+    /Tech Stack Check.*偏离审批继续按原流程/,
+  ])
+    expect(engineering).toMatch(rule);
+  const review = readFileSync(join(kit, "docs/src/02-engine/review-model.md"), "utf8");
+  const guidance = review.split("### 工程约束在评审中的适用")[1].split(/^### /m)[0];
+  for (const rule of [
+    /implementer.*实施前.*reviewer-quality.*评审时/,
+    /forge instance show engineering <repo> --json.*default/,
+    /无命令环境[\s\S]*default-engineering-standards/,
+    /不变量必须满足.*risk-rubric.*信任边界.*损失/,
+    /Must-Fix.*阻断/,
+    /直接偏离.*无需 decide 或 amend/,
+    /非阻断建议或 Cheap-Fix.*不登记 blocked.*不计入熔断/,
+    /关闭偏好不作为审查规则/,
+  ])
+    expect(guidance).toMatch(rule);
+});

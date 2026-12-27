@@ -44,6 +44,21 @@ forge ledger review-plan "$TASK" --repo "$REPO" --branch "$BRANCH" --base "$BASE
 blob 开头 8192 字节内的前导注释可提供 `@generated`，或同时含 `DO NOT EDIT` 和明确生成来源的标记。新增检查新端，删除检查旧端，修改和重命名两端都须符合；其余计作手写。
 角色策略以完整差异路径计算。锁文件、生成内容以及重命名两端均可触发。
 
+### 工程约束在评审中的适用
+
+受管 `implementer` 在实施前、`reviewer-quality` 在评审时，均在任务书指定的工作台根执行
+`forge instance show engineering <repo> --json`，默认范围用 `default`，名为 `default` 的仓用 `./default`。
+若列表中有两个同名 engineering 项 `default`，首条为全局，后续为仓。
+仅无命令环境时读取工作台中的受管默认工程规范
+`.agents/skills/feature/references/default-engineering-standards.md`。
+若查询失败（包括其他仓的配置非法），须报告并等待更正。
+[配置和查询契约](../03-workbench/instance-and-sync.md#工程规范与实例偏好)说明全局与仓级规则的叠加。
+
+工程不变量必须满足。质量评审依据 `risk-rubric.md`，结合真实入口、频次、信任边界和可观察损失评估违反不变量的影响，
+符合 Must-Fix 标尺即阻断。启用的实现偏好用于初版实现，可因上下文或语言惯例直接偏离，无需 decide 或 amend。
+单纯偏好偏离（包括实例改写偏好）最多提出非阻断建议或 Cheap-Fix，不登记 blocked、不计入熔断。
+关闭偏好不作为审查规则。基线约定、冻结规格及 Tech Stack Check 的既有裁决和 avoid 约束继续适用。
+
 ### 原生派发与复核
 
 按本轮各 `dispatch_ranges` 的 tier 和待审角色派发，核对 `pending_ranges` 与独立 `blockers`。`standard` 由 Root 直接并行派发；`partitioned` 只派 `review-controller`，需分片全审、大增量或有新跨片风险的范围由其统筹。controller 动态划分 2–4 个 Lane，按语义记录覆盖、交界和排除。

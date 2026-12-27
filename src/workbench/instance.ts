@@ -23,6 +23,7 @@ import {
   type Effective,
 } from "./instance-config";
 import { decodeReviewSettings, decodeTechStack, type ReviewSettings } from "./instance-policy";
+import { decodeEngineering } from "./instance-engineering";
 import { resolveCommitPolicy } from "./instance-commit-policy";
 import { resolvePrTemplate } from "./instance-pr-template";
 import { resolveRunsCleanup } from "./instance-runs-cleanup";
@@ -93,6 +94,7 @@ export function resolveInstanceSettings(root: string) {
     }
   });
   const techStack = decodeTechStack(root, file, ext.tech_stack, repos);
+  const engineering = decodeEngineering(file, ext, repos);
   const prTemplate = resolvePrTemplate(root, snapshot)?.item;
   const commitPolicy = resolveCommitPolicy(root, snapshot)?.item;
   const runsCleanup = resolveRunsCleanup(root, snapshot);
@@ -188,6 +190,7 @@ export function resolveInstanceSettings(root: string) {
     repos,
     runtime,
     techStack,
+    engineering,
     runsCleanup,
     ...(review && { review }),
     ...(prTemplate && { prTemplate }),

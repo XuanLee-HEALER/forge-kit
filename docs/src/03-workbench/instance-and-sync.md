@@ -121,6 +121,74 @@ forge instance contract verification --json
 `contract` 给出可配置字段与验收方式，也能在工作台之外查询。
 `instance run <stage-id>` 会实际运行阶段，排查配置和来源时先用查询入口。
 
+## 工程规范与实例偏好
+
+默认工程规范的受管来源是 `.agents/skills/feature/references/default-engineering-standards.md`。
+它依次定义工程不变量（Engineering Invariants）、实现偏好（Implementation Preferences）和基线约定（Baseline Conventions）。
+硬约束涉及权威状态、所有权、依赖方向、失败语义、外部契约、信任边界和资源生命周期；
+实现偏好用于选择合适的初版结构，基线约定继续遵循目标仓的工具、命名、测试和命令契约。
+CLI 内置规则从同一发布文档派生，即使实例未配置扩展也能查询七条不变量及六条启用偏好。
+实现与评审通过同一入口读取当前仓规则，[角色判定详见评审模型](../02-engine/review-model.md#工程约束在评审中的适用)。
+
+在 `.workbench/workbench.yaml` 的可选 `extensions.engineering` 下声明全局规则与仓级规则。
+以下示例假定已登记根仓 `.`，可将内容合并到已有的 `extensions` 映射：
+
+```yaml
+extensions:
+  engineering:
+    invariants:
+      - id: audit-context
+        rule: Every audit entry identifies its actor.
+    preferences:
+      - id: named-results
+        rule: Prefer named fields for complex results.
+      - id: IP-03
+        disabled: true
+    repos:
+      ".":
+        invariants:
+          - id: transaction-scope
+            rule: All writes in one request share its transaction.
+        preferences:
+          - id: IP-03
+            disabled: false
+```
+
+先应用内置清单，再应用全局设置，最后分别叠加各仓设置。仓级键必须是已登记 repo 的规范路径
+（根仓用 `.`，不可写 `./service` 等别名）。全局允许 `invariants`、`preferences` 和 `repos`，
+仓级只允许前两项，两类规则数组均可省略或为空。各仓的合并互相独立。
+
+- 不变量仅接受 `{id, rule}` 追加，禁止任何 `disabled` 字段（含 false）、内置 ID 重用和仓级覆盖全局不变量。
+- 偏好可用 `{id, rule}` 新增或替换并启用。已知 ID 可用布尔 `disabled: true` 关闭，保留原文且不能同时给 `rule`。
+  `disabled: false` 恢复原文，也可携带新的非空规则；未知 ID 仅给开关非法。仓级可恢复全局关闭项。
+  偏好不能引用或冒充硬约束 ID。
+- ID 须以 ASCII 字母或数字开头，后续仅接受 ASCII 字母、数字、下划线及短横线。
+  同数组 ID 不得重复，比较时不区分大小写。空白规则、错误类型、缺必要字段、未知键和未登记仓均非法。
+
+在工作台根执行以下公开查询：
+
+```sh
+forge instance contract engineering --json
+forge instance show engineering --json
+forge instance show engineering default --json
+forge instance show engineering . --json
+forge instance list --json
+forge doctor --json
+```
+
+省略 ID 或使用 `default` 取得全局有效规则；查询任意已登记仓，即使没有仓级配置，也可取得该仓有效规则。
+根仓用 `.`，名为 `default` 的仓用 `./default`。
+JSON 沿用实例条目格式，`kind` 为 `engineering`，`id` 为查询范围。
+`value.invariants` 每项包含 `id`、`rule`、`source`，`value.preferences` 每项还包含布尔 `enabled`。
+记录的 `source` 为 `default` 或 `workbench`，后者包括全局或仓级写入、关闭及恢复。
+显式关闭项仍包含在结果中。只有配置此扩展时 `list` 才新增 engineering 项，首条为全局默认范围，后续为显式配置的仓。
+若显式配置了名为 `default` 的仓，列表中两个 engineering 项的 `id`（`default`）及 `source` 相同。
+首条全局规则用 `default` 回查，后续同名仓用 `./default` 回查。未知仓查询失败。即使查询默认范围，也会验证整个扩展；任一仓配置错误时查询非零退出且无部分结果，
+`doctor` 报告错误。修正或删除错误配置后重新查询即可恢复。无配置时 list 与 doctor 的既有行为保持不变。
+
+工程不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离，无需逐条决定或冻结。
+既有 Tech Stack Check 的冻结选型、avoid 及偏离审批继续按原流程处理。
+
 ## 配置提交主题策略
 
 在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `commit_policy`。本例适用于已登记根 repo `.` 的工作台。

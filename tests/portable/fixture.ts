@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";
 
-export const version = "0.13.18";
+export const version = "0.13.19";
 export const globalSkillAsset = "global-skills/forge-kit/SKILL.md";
 export const releaseRoot = `forge-kit-v${version}`;
 export const archiveName = `${releaseRoot}-darwin.tar.gz`;
