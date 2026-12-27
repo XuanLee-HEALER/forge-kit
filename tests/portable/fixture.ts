@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";
 
-export const version = "0.13.16";
+export const version = "0.13.17";
+export const globalSkillAsset = "global-skills/forge-kit/SKILL.md";
 export const releaseRoot = `forge-kit-v${version}`;
 export const archiveName = `${releaseRoot}-darwin.tar.gz`;
 export const licenseDigest = "b1f4919a312d4f33f129edc3f68794550bf1a4b2df12da3b1fdc842d1c441728";
@@ -40,6 +41,7 @@ export function portableFixture(s: Sandbox) {
     "bun.lock",
     "bin",
     "core",
+    "global-skills",
     "docs",
     "src",
     "scripts",
@@ -61,7 +63,19 @@ export function portableFixture(s: Sandbox) {
   symlinkSync(join(kit, "node_modules"), join(source, "node_modules"));
   s.ok(["git", "init", "-q"], source);
   s.ok(
-    ["git", "add", "--", "bin", "core", "templates", "kit.toml", "LICENSE", "README.md", "README.zh-CN.md"],
+    [
+      "git",
+      "add",
+      "--",
+      "bin",
+      "core",
+      "global-skills",
+      "templates",
+      "kit.toml",
+      "LICENSE",
+      "README.md",
+      "README.zh-CN.md",
+    ],
     source,
   );
   runDocsBuild(s, ["scripts/build.ts"], source);
