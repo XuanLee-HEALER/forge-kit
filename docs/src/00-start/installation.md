@@ -107,6 +107,7 @@ bash install.sh --uninstall
 如需继续使用 Observatory，应重新安装并同步工作台。
 卸载同时检查当前有效 Codex 根，仅清除有完整管理记录且未经修改的全局技能。
 如果无法确认归属，安装器会保留内容并提示。卸载不要求 Codex 可用，保留相邻用户技能和其他发现根。
+如需卸载便携版并保留已安装的受管全局技能，执行 `bash install.sh --uninstall --skip-codex-skill`。
 
 ## 从源码安装
 
