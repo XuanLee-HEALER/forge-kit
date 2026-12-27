@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { digest } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
-const version = "0.13.18";
+const version = "0.13.19";
 const manifest = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
 
 test("P01/P02/P03 license, synchronized manifests, and package metadata", () => {
@@ -22,11 +22,21 @@ test("P01/P02/P03 license, synchronized manifests, and package metadata", () => 
     engines: { bun: ">=1.4.4" },
     bin: { forge: "./bin/forge" },
   });
+  expect(readFileSync(join(kit, "CHANGELOG.md"), "utf8")).toMatch(/^## \[0\.13\.19\]$/m);
   expect(manifest.description.trim().length).toBeGreaterThan(0);
   expect(manifest.keywords.length).toBeGreaterThan(0);
   expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
     kit: { version },
   });
+});
+
+test("C12 source files fit the engineering line budget", () => {
+  const files = [...new Bun.Glob("src/**/*").scanSync({ cwd: kit, onlyFiles: true })];
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const lines = readFileSync(join(kit, file), "utf8").trimEnd().split("\n").length;
+    expect(lines, file).toBeLessThanOrEqual(500);
+  }
 });
 
 test("P02 check rejects missing, malformed, or inconsistent release versions", () => {
