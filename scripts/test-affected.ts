@@ -276,6 +276,10 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
     if (fullSuite) return { fullSuite };
 
     const directories = new Set<string>();
+    // Python fixtures are launched by portable tests without a static import edge.
+    if ([...changed].some((path) => inDirectory(path, "tests/portable") && path.endsWith(".py"))) {
+      directories.add("tests/portable");
+    }
     for (const [sources, domains] of testDomains) {
       if ([...changed].some((path) => sources.some((source) => inDirectory(path, source)))) {
         for (const domain of domains) directories.add("tests/" + domain);

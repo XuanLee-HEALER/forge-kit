@@ -34,6 +34,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/git"], ["git"]],
   [["src/rt"], ["rt"]],
   [["core"], ["upgrade", "workbench"]],
+  [["global-skills"], ["portable"]],
 
   // These query contracts cross domain boundaries. Map both ends of the migration
   // so a caller edit, removed source, or standalone query change selects the same witnesses.
