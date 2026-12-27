@@ -66,9 +66,10 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
 - `checked: false` 表示信任状态未知（如配置缺失、不可读或解析失败），两个计数均为 `0`。
 - `checked: true` 时，`trustedCount` 与 `totalCount` 分别为信任记录数与待检查的 handler 总数。
   前者小于后者表示仍有未信任的 handler，可选字段 `hint` 提供处理指引。两项均为 `0` 表示没有待检查的 handler。
+  计数未逐项核对当前 handler 或其内容，即使相等也不能据此确认每个 handler 的有效信任。
 - `hooksPath` 是本次检查的 hooks 配置路径。信任诊断独立于 `ok` 和进程退出状态，两者成功时仍可能存在未知或未信任的 hooks。
 
-进入本工作台的 Codex 会话，通过 `/hooks` 或 Codex Desktop Settings → Hooks 核实未知信任状态或审批合适的未信任 hooks，
+交接前始终进入本工作台的 Codex 会话，通过 `/hooks` 或 Codex Desktop Settings → Hooks 实际核实当前 hooks 的信任状态，并审批合适的未信任 hooks，
 重新运行 `forge doctor --json` 检查信任状态并解决其他问题，确认后再交接。可选运行 `forge rex install` 和 `forge ui start`，然后进入实例目录重启或新开 Codex 会话，
 即可加载该实例受管的 `AGENTS.md` 与完整工作流技能。
 
