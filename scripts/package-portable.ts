@@ -22,6 +22,7 @@ type Entries = Map<string, EntryType>;
 
 const forbidden = new Set(["src", "tests", "node_modules", ".git", ".workbench"]);
 const fixedTime = new Date("2000-01-01T00:00:00Z");
+const globalSkill = "global-skills/forge-kit/SKILL.md";
 const uiFiles = ["index.html", "app.js", "app.css"];
 const templates = [
   "AGENTS.local.md",
@@ -64,9 +65,29 @@ function assertRequiredAssets(root: string, entries: Entries): void {
     ...kit.managed.agent_files.map((file) => "core/.codex/agents/" + file),
     ...CORE_SKILLS.map((id) => "core/" + skillDocument(id)),
     ...templates.map((file) => "templates/" + file),
+    globalSkill,
   ]) {
     if (entries.get(path) !== "file" || !lstatSync(join(root, path)).size) fail(path);
   }
+}
+
+/** The standalone installer validates this same restricted frontmatter and nonempty body. */
+function assertGlobalSkill(root: string): void {
+  const path = join(root, globalSkill);
+  if (lstatSync(path).nlink !== 1) fail(globalSkill);
+  try {
+    const content = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
+    const match = /^---\r?\nname: forge-kit\r?\ndescription: ("[^\r\n]+")\r?\n---\r?\n([\s\S]+)$/.exec(
+      content,
+    );
+    if (match) {
+      const description: unknown = JSON.parse(match[1]);
+      if (typeof description === "string" && description.trim() && match[2].trim()) return;
+    }
+  } catch {
+    fail(globalSkill);
+  }
+  fail(globalSkill);
 }
 
 function assertTree(root: string, relative: string, expected: Entries): void {
@@ -97,10 +118,16 @@ function run(argv: string[], cwd: string): string {
 /** Validate the tracked release assets and exact complete build tree before creating any archive. */
 function inputEntries(root: string): Entries {
   const entries: Entries = new Map();
-  const tracked = run(["git", "ls-files", "-z", "--", "core", "templates"], root).split("\0").filter(Boolean);
-  for (const path of tracked) add(entries, path, "file");
-  for (const directory of ["core", "templates"]) assertTree(root, directory, entries);
+  const tracked = run(["git", "ls-files", "-z", "--", "core", "templates", "global-skills"], root)
+    .split("\0")
+    .filter(Boolean);
+  for (const path of tracked) {
+    if ((path === "global-skills" || path.startsWith("global-skills/")) && path !== globalSkill) fail(path);
+    add(entries, path, "file");
+  }
+  for (const directory of ["core", "templates", "global-skills"]) assertTree(root, directory, entries);
   assertRequiredAssets(root, entries);
+  assertGlobalSkill(root);
 
   const dist = join(root, "dist");
   const book = inspectDocsOutput(dist);

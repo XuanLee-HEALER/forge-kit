@@ -8,15 +8,15 @@ export function checkCodexHooksTrust(
   codexHome?: string,
 ): { checked: boolean; trustedCount: number; totalCount: number; hooksPath: string } {
   const hooksPath = join(workbenchRoot, ".codex", "hooks.json");
-  const resolvedHooksPath = existsSync(hooksPath) ? realpathSync(hooksPath) : hooksPath;
-  const homeDir = codexHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  let resolvedHooksPath = hooksPath;
+  const homeDir = (codexHome ?? process.env.CODEX_HOME) || join(homedir(), ".codex");
   const configPath = join(homeDir, "config.toml");
 
-  if (!existsSync(resolvedHooksPath) || !existsSync(configPath)) {
-    return { checked: false, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
-  }
-
   try {
+    resolvedHooksPath = realpathSync(hooksPath);
+    if (!existsSync(configPath)) {
+      return { checked: false, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
+    }
     const hooksJson = JSON.parse(readFileSync(resolvedHooksPath, "utf8")) as {
       hooks?: Record<string, Array<{ hooks?: unknown[] }>>;
     };
@@ -27,15 +27,14 @@ export function checkCodexHooksTrust(
         if (Array.isArray(g?.hooks)) totalCount += g.hooks.length;
       }
     }
-    if (totalCount === 0) {
-      return { checked: true, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
-    }
-
     const parsedConfig = Bun.TOML.parse(readFileSync(configPath, "utf8")) as {
       hooks?: {
         state?: Record<string, { enabled?: boolean; trusted_hash?: string }>;
       };
     };
+    if (totalCount === 0) {
+      return { checked: true, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
+    }
     const stateMap = parsedConfig.hooks?.state ?? {};
     let trustedCount = 0;
     for (const [key, state] of Object.entries(stateMap)) {

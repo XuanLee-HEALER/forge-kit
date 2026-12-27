@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -188,6 +188,20 @@ async function smokePortable(): Promise<void> {
     }
   }
 
+  function checkGlobalSkillAbsent(): void {
+    for (const directory of [
+      join(env.CODEX_HOME, "skills/forge-kit"),
+      join(home, ".codex/skills/forge-kit"),
+      join(home, ".agents/skills/forge-kit"),
+      join(workbench, ".agents/skills/forge-kit"),
+      join(workbench, ".codex/skills/forge-kit"),
+      join(workbench, "global-skills"),
+    ]) {
+      if (lstatSync(directory, { throwIfNoEntry: false }))
+        throw new Error("Unexpected global Skill projection: " + directory);
+    }
+  }
+
   let failed = false;
   function reportCleanupError(error: unknown): void {
     if (!failed) {
@@ -213,11 +227,15 @@ async function smokePortable(): Promise<void> {
       prefix,
       "--bin-dir",
       binDir,
+      "--skip-codex-skill",
     ]);
+    checkGlobalSkillAbsent();
     const installed = await step("forge --version", [forge, "--version"]);
     if (installed.trim() !== version) throw new Error("Installed version mismatch: " + installed.trim());
     await step("forge init --no-ui-register", [forge, "init", workbench, "--no-ui-register"]);
+    checkGlobalSkillAbsent();
     await step("forge sync --no-ui-register", [forge, "sync", workbench, "--no-ui-register"]);
+    checkGlobalSkillAbsent();
     const doctor = await step("forge doctor --json", [forge, "doctor", workbench, "--json"]);
     if (JSON.parse(doctor).ok !== true) throw new Error("Forge doctor did not report ok=true: " + doctor);
     console.log("Doctor ok=true");

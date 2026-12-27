@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** Embed the locked parser and its license once per bundle; initialize WASM only on use. */
 export function embeddedShellParser() {
@@ -8,6 +9,10 @@ export function embeddedShellParser() {
   const plugin: Bun.BunPlugin = {
     name: "embedded-shell-parser",
     setup(builder) {
+      // Resolve lazy CommonJS callers to the same portable entry as ESM imports.
+      builder.onResolve({ filter: /^sh-syntax\/sync$/ }, ({ kind }) => {
+        if (kind === "require-call") return { path: fileURLToPath(parserEntry) };
+      });
       builder.onLoad({ filter: /[/\\]sh-syntax[/\\]lib[/\\]sync[/\\]index\.js$/ }, ({ path }) => {
         if (Bun.pathToFileURL(path).href !== parserEntry || ++parserLoads !== 1)
           throw new Error("Unexpected sh-syntax/sync entry");

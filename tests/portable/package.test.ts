@@ -15,12 +15,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { sandbox } from "../helpers/sandbox";
+import { sandbox, type Sandbox } from "../helpers/sandbox";
 import {
   archiveName,
   archiveVariant,
   executable,
-  install,
+  globalSkillAsset,
+  install as runInstall,
   mockDownloads,
   traceArchiveCommands,
   version,
@@ -34,6 +35,13 @@ import {
   requireSuccess,
   sha256,
 } from "./fixture";
+
+function install(env: Sandbox, fixture: PortableFixture, args: string[]) {
+  return runInstall(env, fixture, [
+    ...args,
+    ...(args.includes("--uninstall") || args.includes("--help") ? [] : ["--skip-codex-skill"]),
+  ]);
+}
 
 const s = sandbox();
 let fixture: PortableFixture;
@@ -95,7 +103,7 @@ test("A02/P01 archive contains exactly the supported distribution and frozen lic
   expect(listed.sort()).toEqual(
     [releaseRoot, ...entries(contents).map((name) => `${releaseRoot}/${name}`)].sort(),
   );
-  const assets = ["bin", "core", "templates"];
+  const assets = ["bin", "core", "templates", "global-skills"];
   const expected = assets.flatMap((asset) => [
     asset,
     ...entries(join(source, asset)).map((path) => `${asset}/${path}`),
@@ -142,6 +150,7 @@ test("A02 incomplete build and undeclared assets cannot produce a new qualified 
   try {
     for (const required of [
       "bin/forge",
+      globalSkillAsset,
       "kit.toml",
       "LICENSE",
       "README.md",
@@ -166,6 +175,21 @@ test("A02 incomplete build and undeclared assets cannot produce a new qualified 
       } finally {
         renameSync(backup, path);
       }
+    }
+    const skill = join(source, globalSkillAsset);
+    const original = readFileSync(skill);
+    try {
+      for (const broken of [
+        "",
+        '---\nname: other\ndescription: "Cold start"\n---\nBody\n',
+        '---\nname: forge-kit\ndescription: ""\n---\nBody\n',
+      ]) {
+        writeFileSync(skill, broken);
+        requireFailure(just(s, "package", source), /skill|metadata|invalid|missing|unexpected/i);
+        expect(existsSync(join(output, archiveName))).toBe(false);
+      }
+    } finally {
+      writeFileSync(skill, original);
     }
     const undeclared = join(source, "dist/ui/private.txt");
     writeFileSync(undeclared, "fixture");
@@ -197,7 +221,7 @@ test("I01 public install options, default stdin entry, environment values and ar
       "-o",
       "pipefail",
       "-c",
-      "curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash",
+      "curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash -s -- --skip-codex-skill",
     ]);
     expect(output).toMatch(/PATH/i);
     expect(output).toMatch(/Codex/i);
@@ -253,6 +277,7 @@ test("I02 local and online failures preserve a runnable previous release; valid 
       fixture,
       "old",
       (root) => {
+        rmSync(join(root, "global-skills"), { recursive: true });
         const manifest = join(root, "kit.toml");
         writeFileSync(manifest, readFileSync(manifest, "utf8").replace(version, oldVersion));
         executable(join(root, "bin/forge"), `#!/bin/bash\nprintf '%s\\n' '${oldVersion}'\n`);
@@ -260,14 +285,40 @@ test("I02 local and online failures preserve a runnable previous release; valid 
       oldVersion,
     );
     requireSuccess(install(env, fixture, [...options, "--local", oldArchive]));
+    const oldOnly = sandbox();
+    try {
+      const userSkill = join(oldOnly.home, ".codex/skills/forge-kit/SKILL.md");
+      mkdirSync(join(userSkill, ".."), { recursive: true });
+      writeFileSync(userSkill, "user skill");
+      requireSuccess(install(oldOnly, fixture, ["--local", oldArchive]));
+      requireSuccess(install(oldOnly, fixture, ["--uninstall"]));
+      expect(existsSync(join(oldOnly.home, ".local/bin/forge"))).toBe(false);
+      expect(existsSync(join(oldOnly.home, ".local/share/forge-kit/current"))).toBe(false);
+      expect(existsSync(join(oldOnly.home, ".local/share/forge-kit/releases", "v" + oldVersion))).toBe(false);
+      expect(entries(join(oldOnly.home, ".codex"))).toEqual([
+        "skills",
+        "skills/forge-kit",
+        "skills/forge-kit/SKILL.md",
+      ]);
+      expect(readFileSync(userSkill, "utf8")).toBe("user skill");
+    } finally {
+      oldOnly.cleanup();
+    }
     const current = join(prefix, "current");
     const entry = join(binDir, "forge");
     const previous = [readlinkSync(current), readlinkSync(entry)];
     const previousEntries = entries(prefix);
+    const oldRelease = join(prefix, "releases", "v" + oldVersion);
+    const releaseHashes = () =>
+      entries(oldRelease)
+        .filter((path) => lstatSync(join(oldRelease, path)).isFile())
+        .map((path) => [path, sha256(join(oldRelease, path))]);
+    const previousHashes = releaseHashes();
     const preserve = () => {
       expect([readlinkSync(current), readlinkSync(entry)]).toEqual(previous);
       expect(env.ok([entry, "--version"]).trim()).toContain(oldVersion);
       expect(entries(prefix)).toEqual(previousEntries);
+      expect(releaseHashes()).toEqual(previousHashes);
     };
     const trace = traceArchiveCommands(env);
     const badSum = join(env.root, "bad.sha256");
@@ -302,6 +353,25 @@ test("I02 local and online failures preserve a runnable previous release; valid 
     const outsideTarget = "../../../../../outside-sentinel";
     for (const [name, edit] of [
       ["wrong-link", (root: string) => symlinkSync(outsideTarget, join(root, "dist/ui/linked.html"))],
+      ["missing-global-skill", (root: string) => rmSync(join(root, globalSkillAsset))],
+      ["empty-global-skill", (root: string) => writeFileSync(join(root, globalSkillAsset), "")],
+      [
+        "invalid-global-name",
+        (root: string) =>
+          writeFileSync(
+            join(root, globalSkillAsset),
+            '---\nname: wrong\ndescription: "Cold start"\n---\nBody\n',
+          ),
+      ],
+      [
+        "invalid-global-description",
+        (root: string) =>
+          writeFileSync(join(root, globalSkillAsset), '---\nname: forge-kit\ndescription: ""\n---\nBody\n'),
+      ],
+      [
+        "extra-global-file",
+        (root: string) => writeFileSync(join(root, "global-skills/forge-kit/user.txt"), "extra"),
+      ],
       ["missing-cli", (root: string) => rmSync(join(root, "dist/cli.js"))],
       ["extra-file", (root: string) => writeFileSync(join(root, "outside-allowlist.txt"), "fixture")],
       ["version-probe", (root: string) => executable(join(root, "bin/forge"), "#!/bin/bash\nexit 9\n")],
@@ -409,8 +479,36 @@ test("I03 uninstall and conflicts preserve user-owned files and replaced entrypo
 test("S01/S02 smoke the real package with isolated runtime and clean up on success and failure", () => {
   const smoke = sandbox();
   try {
+    const installer = fixture.installer;
+    const originalInstaller = readFileSync(installer, "utf8");
+    const installerLog = join(smoke.root, "smoke-install-options");
+    const actualInstaller = join(smoke.root, "real-install.sh");
+    writeFileSync(actualInstaller, originalInstaller);
     const before = readdirSync(smoke.root).sort();
-    const result = just(smoke, "smoke-portable", fixture.source);
+    let result: ReturnType<typeof just>;
+    try {
+      // Observe runtime state before smoke removes the isolated root.
+      writeFileSync(
+        installer,
+        `#!/bin/bash
+set -eu
+printf '%s\\n' "$@" > '${installerLog}'
+/bin/bash '${actualInstaller}' "$@"
+for path in "$CODEX_HOME/skills/forge-kit" "$HOME/.codex/skills/forge-kit" "$HOME/.agents/skills/forge-kit"; do
+  [[ ! -e "$path" && ! -L "$path" ]] || exit 91
+done
+printf 'global targets absent\\n' >> '${installerLog}'
+`,
+      );
+      result = just(smoke, "smoke-portable", fixture.source);
+      requireSuccess(result);
+      const observed = readFileSync(installerLog, "utf8").split("\n");
+      expect(observed).toContain("--skip-codex-skill");
+      expect(observed).toContain("global targets absent");
+    } finally {
+      writeFileSync(installer, originalInstaller);
+      rmSync(installerLog, { force: true });
+    }
     requireSuccess(result);
     const output = result.out + result.err;
     expect(output).toContain(version);
