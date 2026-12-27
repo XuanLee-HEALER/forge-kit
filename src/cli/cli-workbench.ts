@@ -215,8 +215,14 @@ export function registerWorkbenchCommands(program: Command) {
     .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
       const { doctorWorkbench, checkCodexHooksTrust } = await import("../workbench-ops/doctor");
       const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
-      if (options.json) console.log(JSON.stringify(res, null, 2));
-      else {
+      if (options.json) {
+        const trust = checkCodexHooksTrust(res.root);
+        const hint =
+          trust.checked && trust.trustedCount < trust.totalCount
+            ? "Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks."
+            : undefined;
+        console.log(JSON.stringify({ ...res, hooks_trust: { ...trust, hint } }, null, 2));
+      } else {
         console.log(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`);
         for (const issue of res.issues)
           console.log(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`);
