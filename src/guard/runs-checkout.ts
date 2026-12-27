@@ -1,5 +1,7 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
 import type { ShellInvocation } from "../command-analysis/shell-ast";
+import { unwrapShellPrefix } from "../command-analysis/shell-command";
 import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import { isPathWithin } from "../shared/fs-safe";
 import { canonicalizeOsPath } from "../shared/path";
@@ -149,18 +151,36 @@ function physicalDestination(cwd: string, rawPath: string): string {
   }
 }
 
+/** A preceding shell command may create a directory before Git changes into it. */
+function creationDirectory(cwd: string | null, flags: string[]): string | null {
+  const physical = resolveGitDirFlags(cwd, flags, true);
+  if (physical !== null) return physical;
+  let dir = cwd;
+  for (const flag of flags) {
+    if (flag && (dir !== null || isAbsolute(flag))) dir = physicalDestination(dir ?? "/", flag);
+  }
+  return dir;
+}
+
 /** Deny direct Git creation targets inside the workbench's runs directory in every Guard mode. */
 export function checkRunsCheckout(workbenchRoot: string, calls: ShellInvocation[]): string | null {
   const runs = physicalDestination(workbenchRoot, ".workbench/runs");
-  for (const { prefix, cwds } of calls) {
-    if (prefix.bin !== "git") continue;
+  for (const call of calls) {
+    if (call.prefix.bin !== "git") continue;
+    const { words, cwds } = call;
+    // Only expand words marked by the shell parser, retaining quoted and escaped literal tildes.
+    const prefix = words.some((word) => word.staticHomePath)
+      ? unwrapShellPrefix(
+          words.map((word) => (word.staticHomePath ? homedir() + word.value.slice(1) : word.value)),
+        )
+      : call.prefix;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git || git.globalHelpIndex !== undefined) continue;
     const clone = git.subcmd === "clone";
     if (!clone && (git.subcmd !== "worktree" || git.subArgs[0] !== "add")) continue;
     const paths = creationPaths(clone ? git.subArgs : git.subArgs.slice(1), clone);
     for (const cwd of cwds) {
-      const dir = resolveGitDirFlags(cwd, [...prefix.dirs, ...git.gitDirFlags], true);
+      const dir = creationDirectory(cwd, [...prefix.dirs, ...git.gitDirFlags]);
       for (const path of paths) {
         if ((dir || isAbsolute(path)) && isPathWithin(runs, physicalDestination(dir ?? "/", path)))
           return denial;
