@@ -81,6 +81,9 @@ export function releaseCLI(s: Sandbox) {
   ]) {
     cpSync(join(kit, path), join(release, path), { recursive: true });
   }
-  runDocsBuild(s, ["scripts/build.ts", join(release, "dist")], kit);
+  // Explicit final-candidate gates consume the already built bundle.
+  if (process.env.FORGE_TEST_PREBUILT_CLI === "1")
+    cpSync(join(kit, "dist"), join(release, "dist"), { recursive: true });
+  else runDocsBuild(s, ["scripts/build.ts", join(release, "dist")], kit);
   return join(release, "bin/forge");
 }

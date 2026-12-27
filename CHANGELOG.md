@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.18]
+
+- Assess review findings using declared trust boundaries and actual losses, dispatch repair reviews by the current review plan, and focus controller synthesis on worker evidence.
+- Group related implementation work, preserve independent testing, and use deterministic screening and batch coordination for large reviews and delegations.
+- Keep task run directories for lightweight evidence, deny direct Git checkout creation inside runs, and diagnose the largest open and closed task directories plus heavy directory examples.
+
 ## [0.13.17]
 
 - Offer an optional global Codex `$forge-kit` skill for cold-start workbench setup, with explicit install and skip flags and ownership-checked updates and removal.

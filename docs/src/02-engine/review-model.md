@@ -46,14 +46,14 @@ blob 开头 8192 字节内的前导注释可提供 `@generated`，或同时含 `
 
 ### 原生派发与复核
 
-`standard` 由 Root 直接并行派发；`partitioned` 只派 `review-controller`。controller 动态划分 2–4 个 Lane，按语义记录覆盖、交界和排除。
+按本轮各 `dispatch_ranges` 的 tier 和待审角色派发，核对 `pending_ranges` 与独立 `blockers`。`standard` 由 Root 直接并行派发；`partitioned` 只派 `review-controller`，需分片全审、大增量或有新跨片风险的范围由其统筹。controller 动态划分 2–4 个 Lane，按语义记录覆盖、交界和排除。
 每片通常为 15–25 个手写文件。少量大文件可按符号或职责分片，超大范围分批覆盖。controller 同时派发全局 business、适用 comments、其他必需全局角色和各片 quality。
-片区质量意见限定本片与一跳，跨片问题由 controller 反查。controller 独立完成 Verification & Synthesis Pass，并按角色返回证据、影响、可达条件、风险、取舍和覆盖缺口。没有足够证据的角色标为 `incomplete`。
+片区质量意见限定本片与一跳，跨片问题由 controller 沿 worker 的定位证据、调用链及交界线索定向反证，不重扫全片或自行编写批量扫描脚本替代 worker。证据不足时要求 worker 补齐。controller 独立完成 Verification & Synthesis Pass，并按角色返回证据、影响、可达条件、风险、取舍和覆盖缺口。没有足够证据的角色标为 `incomplete`。
 
 Root 将原稿、唯一综合报告、角色分节及清单保存到 `.workbench/runs/<task-id>/review-lanes/<head>/<controller-uuid>/<round>/`。
 清单记录 task、repo、branch、freeze_seq、base/head、角色、片区、父子 UUID、实际模型和 effort。各分节引用综合报告。
 quality 分节列出所有质量 worker UUID，并以 controller UUID 作为登记会话。其他全局角色登记自身 UUID。覆盖默认模型或 effort 时按实际生效值登记。
-复核沿原会话处理增量、历史未决和跨片影响，按实际范围登记。必要会话无法恢复或规格修订后，全审受影响角色的完整范围。
+复核沿原会话处理增量、历史未决和跨片影响，按实际范围登记。首轮分片不绑定复核轮，本轮 standard 小增量无新跨片交互、无须重审基线时，Root 可直接唤回或派发对应待审角色逐一补齐实际缺口。
 
 托管 Codex 配置启用 `agents.max_threads = 8` 和 `agents.max_depth = 2`。会话观察按 `parent_thread_id` 连接，
 先索引 UUID 再还原多层边，重复记录按会话和原计费用量标识归并。历史树保留更深的层级，孤儿、歧义和环不会成为可跨任务的关系。
@@ -64,9 +64,8 @@ quality 分节列出所有质量 worker UUID，并以 controller UUID 作为登�
 显式 `FORGE_CODEX_SESSIONS_DIR` 优先，否则依次使用 `FORGE_CODEX_HOME`、`CODEX_HOME` 或 `~/.codex`。
 从 `sessions` 及同级 `archived_sessions` 查找对应 rollout。同一会话复核时只取最近一轮派发。可靠的起止事件可写入评审
 `meta.started_at`、`meta.completed_at` 和 `meta.duration_ms`。离线缺少记录仍可登记，缺失时间不推算。
-每轮修复前查历史，在同一冻结轮优先唤回必需角色以及受影响角色的原会话，交付上次实际审到的 SHA、问题序号和修复差异。
-原会话不可接续或角色门槛已因规格修订推进时，新开隔离会话全审任务基线至候选。
-使用 `forge ledger review-plan <task-id>` 查看每个角色的待审范围。
+每轮修复后重新查 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按本轮实际范围优先唤回待审角色的原会话，交付上次实际审到的 SHA、问题序号和修复差异。
+原会话不可接续时新开隔离会话补审实际缺口；规格修订推进角色水位时，该角色全审任务基线至候选（已启用阶段签收时可从合法前缀末端起审）。
 已审历史经操作者改写后，按修订和重冻流程从基线重新评审。
 
 ### 登记回执
@@ -87,7 +86,8 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 `incomplete` 表示关键证据缺失。`pass` 和 `incomplete` 须省略 `--risk`。
 L1 是预期操作或常见失败，L2 是自然误操作，L3 是刻意构造或罕见条件重合。
 风险等级描述触发频次。资金、权益、权限、持久化数据及核心流程的实质红线仍按实际损失和恢复代价判定。
-按冻结规格承诺的保证级别评审。尽力而为、近似或缓存出错即放行的软熔断计数偏差本身不构成硬计费、配额或权益错误。
+跨网络、协议线缆、持久存储或未授权外部主体的输入必须防御任意构造与畸形内容。同一信任边界内的调用方违约、元编程绕过普通对象语义或外围参考及示例宿主自身缺陷，除冻结规格明确承担该防御外，仅建议澄清契约或文档，不作被审模块的红线 Must-Fix。
+按系统声明的信任边界和冻结规格承诺的保证级别评审。尽力而为、近似或缓存出错即放行的软熔断计数偏差本身不构成硬计费、配额或权益错误。
 另有实际硬损失时按受损承诺判断。仅缩短竞态或网络窗口、遗留其他窗口或转嫁用户重试的补丁未形成修复闭环，应停止叠加、注明统一治理层，并按实际损失交操作者裁决。
 
 ### 外部 PR 评审分诊

@@ -1,14 +1,15 @@
 import { truncateSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/ledger";
-import { sandbox } from "../helpers/sandbox";
+import { join } from "node:path";
+import { kit, sandbox } from "../helpers/sandbox";
 
 export const mib = 1024 ** 2;
 export const runs = ".workbench/runs";
 export const configPath = ".workbench/workbench.yaml";
 
 export function withCleanupFixture(use: (f: ReturnType<typeof fixture>) => void) {
-  const s = sandbox();
+  const s = sandbox(process.env.FORGE_TEST_PREBUILT_CLI === "1" ? join(kit, "dist/cli.js") : undefined);
   try {
     s.fresh();
     use(fixture(s));

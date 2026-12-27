@@ -38,7 +38,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     const hashes = Object.fromEntries(
       [...paths, playbookPath].map((path) => [path, digest(join(s.work, path))]),
     );
-    const expectedLock = { kit_version: "0.13.17", managed_files: hashes };
+    const expectedLock = { kit_version: "0.13.18", managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(
@@ -72,7 +72,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
       const installed = s.read(path);
       const guidance = installed
         .split("\n")
-        .find((line) => line.includes("executor") && line.includes("全套测试"));
+        .find((line) => line.includes("executor") && /全套测试|全测/.test(line));
       expect(guidance, path).toBeDefined();
       expect(priorDelegation[index], path).not.toContain(guidance!);
       expect(readFileSync(join(release, "core", path), "utf8"), path).toContain(guidance!);

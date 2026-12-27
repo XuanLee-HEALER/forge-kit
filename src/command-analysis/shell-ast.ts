@@ -9,9 +9,16 @@ import {
   type Stmt,
 } from "sh-syntax/sync";
 import { resolveCdTarget, unwrapShellPrefix } from "./shell-command";
-import { shellAssignment, shellSource, statementSource, type ShellSource } from "./shell-words";
+import {
+  expandStaticHomePath,
+  shellAssignment,
+  shellSource,
+  statementSource,
+  type ShellSource,
+} from "./shell-words";
 import { canonicalizeOsPath } from "../shared/path";
 import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
 
 import {
   nestedShellLimit,
@@ -41,8 +48,9 @@ export { type ShellInvocation, type ShellRedirection, sqlClients, staticStdin } 
 const originals = new WeakMap<ShellInvocation, { node: Stmt; source: ShellSource }>();
 export const originalShellCall = (call: ShellInvocation) => originals.get(call);
 
-/** Inspect shell calls without guessing a directory when the initial location is unknown. */
-export function inspectShell(text: string, cwd: string | null): ShellInvocation[] {
+/** Inspect shell calls without guessing an unknown cwd. Static home projection is opt-in for runs checkout inspection. */
+export function inspectShell(text: string, cwd: string | null, trackHomePaths = false): ShellInvocation[] {
+  const trackedKeys = trackHomePaths ? [...keys, "HOME"] : keys;
   const commands: ShellInvocation[] = [];
   const scripts = new Map<string, ShellSource>();
   const calls = new WeakMap<CallExpr, ReturnType<typeof projectCall>>();
@@ -54,7 +62,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
     staticCheck = false;
 
   function callData(cmd: CallExpr, file: ShellSource) {
-    if (!calls.has(cmd)) calls.set(cmd, projectCall(cmd, file));
+    if (!calls.has(cmd)) calls.set(cmd, projectCall(cmd, file, trackedKeys));
     return calls.get(cmd)!;
   }
 
@@ -94,7 +102,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
     const writes =
       ["read", "readarray", "mapfile", "getopts"].includes(bin ?? "") ||
       (bin === "printf" && args[0] === "-v");
-    for (const key of keys)
+    for (const key of trackedKeys)
       if (sourced || ((unset || writes) && (dynamic || args.includes(key))))
         setDb(state, key, [unset && !dynamic ? "" : unknown], widen);
     if (bin === "unset" && !args.includes("-v")) {
@@ -238,6 +246,8 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
         return;
       }
       const db = new Map([...state.db, ...overrides]);
+      const homes = setting(state, "HOME");
+      const home = trackHomePaths && homes.length === 1 && isAbsolute(homes[0]) ? homes[0] : undefined;
       const invocation: ShellInvocation = {
         words,
         prefix,
@@ -246,8 +256,11 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
         redirs,
         stdin,
         inheritedDbSettings: [...db].flatMap(([key, values]) =>
-          values.length === 1 && !values[0] ? [] : values.map((value) => key + "=" + value),
+          key === "HOME" || (values.length === 1 && !values[0])
+            ? []
+            : values.map((value) => key + "=" + value),
         ),
+        ...(trackHomePaths ? { staticHomeDirectory: home ?? null } : {}),
       };
       commands.push(invocation);
       originals.set(invocation, { node: stmt, source: file });
@@ -312,20 +325,24 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
       }
       if (!name) assignments(cmd.assigns, file, state);
       if (builtin === "cd") {
+        const cdArgs = home
+          ? words.slice(words.length - args.length).map((word) => expandStaticHomePath(word, home))
+          : args;
+        const cdDynamic = home ? words.some((word) => word.hasExpansion && !word.staticHomePath) : dynamic;
         const tokens = [
           ...words.filter((word) => word.isEnvAssign),
-          ...["cd", ...args].map((value) => ({ value, isEnvAssign: false })),
+          ...["cd", ...cdArgs].map((value) => ({ value, isEnvAssign: false })),
         ];
-        const cwd = dynamic ? null : resolveCdTarget(state.cwd, state.previous, tokens);
+        const cwd = cdDynamic ? null : resolveCdTarget(state.cwd, state.previous, tokens);
         const literal =
           successful &&
           !stmt.negated &&
-          !dynamic &&
-          args.length === 1 &&
-          !args[0].startsWith("-") &&
+          !cdDynamic &&
+          cdArgs.length === 1 &&
+          !cdArgs[0].startsWith("-") &&
           !prefix.effective("CDPATH") &&
-          (state.cwd || isAbsolute(args[0]));
-        const next = cwd ?? (literal ? resolve(state.cwd ?? "/", args[0]) : null);
+          (state.cwd || isAbsolute(cdArgs[0]));
+        const next = cwd ?? (literal ? resolve(state.cwd ?? "/", cdArgs[0]) : null);
         const leaving = transferring(state);
         state.previous = leaving && state.previous !== state.cwd ? null : state.cwd;
         state.cwd = leaving && state.cwd !== next ? null : next;
@@ -353,7 +370,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
       visit(cmd.args, file, state, stdin, false, undefined, effects);
       declarations(cmd, file, state, !!effects);
     } else if (effects) {
-      const binding = cmd && loopSetting(cmd, file);
+      const binding = cmd && loopSetting(cmd, file, state);
       if (binding) setDb(state, ...binding, true);
       visit(cmd, file, state, inherited, false, undefined, effects);
     } else if (cmd?.type === "CaseClause") {
@@ -373,7 +390,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
       visit(cmd, file, frame, stdin, false, undefined, summary);
       if (frame.lastpipe) for (const tail of summary.tails) tail();
       visit(cmd.type === "ForClause" ? cmd.loop : cmd.cond, file, frame, stdin);
-      const binding = loopSetting(cmd, file);
+      const binding = loopSetting(cmd, file, state);
       if (binding) setDb(frame, ...binding);
       visit(cmd.do, file, frame, stdin);
       frame.loopExit = Math.max(0, (frame.loopExit ?? 0) - 1);
@@ -390,7 +407,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
     const words = [...cmd.args, ...cmd.assigns];
     const flags = words.filter((word) => !word.name).map((word) => shellAssignment(word, file).value);
     if (flags.some((flag) => /^-[A-Za-z]*n/.test(flag))) {
-      for (const key of keys) setDb(state, key, [unknown], widen);
+      for (const key of trackedKeys) setDb(state, key, [unknown], widen);
       return;
     }
     const typed = ["declare", "typeset"].includes(cmd.variant?.value ?? "");
@@ -408,7 +425,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
   ) {
     for (const node of items) {
       const key = node.name?.value;
-      if (!key || !keys.includes(key) || (node.naked && !local)) continue;
+      if (!key || !trackedKeys.includes(key) || (node.naked && !local)) continue;
       const word = shellAssignment(node, file);
       const values = [word.hasExpansion ? unknown : word.value.slice(key.length + 1)];
       const shadowed = global && state.local?.has(key);
@@ -423,7 +440,7 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
     cwd,
     previous: null,
     funcs: new Map(),
-    db: new Map(keys.map((key) => [key, [process.env[key] ?? ""]])),
+    db: new Map(trackedKeys.map((key) => [key, [process.env[key] ?? (key === "HOME" ? homedir() : "")]])),
   };
   run(file, () => visit(file.ast.stmts, file, state, {}));
   staticCheck = true;

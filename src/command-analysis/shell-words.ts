@@ -45,6 +45,11 @@ export interface ShellWord extends ShellToken {
   quotedScalarExpansion?: true;
 }
 
+/** Expand only a statically identified, unquoted shell home prefix. */
+export function expandStaticHomePath(word: ShellWord, home: string): string {
+  return word.staticHomePath ? home + word.value.slice(1) : word.value;
+}
+
 /** Locate a legal bracket expression in a pattern whose quoted metacharacters are masked. */
 function hasPathnameExpansion(pattern: string): boolean {
   if (/[*?]/.test(pattern)) return true;
