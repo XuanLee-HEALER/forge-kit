@@ -12,7 +12,7 @@ Usage: install.sh [options]
   --local <tarball>    Install a local portable archive without downloads
   --sha256 <file>      Checksum file (default: <tarball>.sha256 for --local)
   --install-codex-skill  Install the global $forge-kit Skill without asking
-  --skip-codex-skill     Skip the global Skill without asking
+  --skip-codex-skill     Skip the global Skill without asking; preserve it during uninstall
   --uninstall          Remove this installation's managed files and unmodified global Skill
   --help               Show this help
 
@@ -788,7 +788,9 @@ async function main() {
     if (oldCurrent !== undefined) fs.unlinkSync(current);
     for (const path of managed) fs.rmSync(path, { recursive: true });
     console.log("Forge Kit uninstalled.");
-    await globalSkill([releases, current, entry], undefined);
+    if (skillChoice !== "--skip-codex-skill") {
+      await globalSkill([releases, current, entry], undefined);
+    }
     return;
   }
 
