@@ -214,7 +214,7 @@ test("P3 a failed heavy-runs candidate is reported and remains retryable", () =>
   }
 }, 30_000);
 
-test("P4 doctor warns above 1 GiB and identifies only the five largest CLOSED runs", () => {
+test("P4 doctor warns above 1 GiB and separates OPEN from the five largest CLOSED runs", () => {
   const { s, add, sized } = fixture();
   try {
     for (let rank = 1; rank <= 6; rank++) {
@@ -249,7 +249,8 @@ test("P4 doctor warns above 1 GiB and identifies only the five largest CLOSED ru
       "terminal-3",
       "terminal-2",
     ]);
-    expect(issue.message).not.toContain("largest-open");
+    expect(issue.message.split("Largest CLOSED tasks:")[1].split(".")[0]).not.toContain("largest-open");
+    expect(issue.message.split("Largest OPEN tasks:")[1]).toContain("largest-open");
     expect(sizes(join(s.work, runs))).toEqual(above);
   } finally {
     s.cleanup();

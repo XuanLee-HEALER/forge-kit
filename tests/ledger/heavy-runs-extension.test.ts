@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, symlinkSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { Ledger } from "../../src/ledger/ledger";
@@ -434,11 +434,82 @@ test(
           );
         }
         expect(warning.message.match(/rank-\d/g)).toEqual(["rank-6", "rank-5", "rank-4", "rank-3", "rank-2"]);
-        expect(warning.message).not.toContain("largest-open");
+        const closed = warning.message.split("Largest CLOSED tasks:")[1].split(".")[0];
+        expect(closed).not.toContain("largest-open");
+        expect(warning.message.split("Largest OPEN tasks:")[1]).toContain("largest-open");
         expect(warning.message).toContain("(" + (threshold + 1) + " bytes)");
         expect(warning.message).toContain("forge ledger prune --heavy-runs");
         if (threshold === 1024 * mib) expect(warning.message).toContain("exceeds 1 GiB");
+        if (process.env.FORGE_TEST_PREBUILT_CLI === "1")
+          console.log(JSON.stringify({ gate: "D02", threshold, code: 0, warning }));
       }
+    });
+  },
+  timeout,
+);
+
+test(
+  "D01/D02 doctor locates open and closed runs and ignores external symlinks",
+  () => {
+    withCleanupFixture(({ s, configure, open, close, sized, call, prune, snapshot }) => {
+      configure({ runs_cleanup: { warn_total_mb: 2 } });
+      const doctor = () => {
+        const result = call("doctor", ".", "--json");
+        expect(result.code).toBe(0);
+        const report = JSON.parse(result.out);
+        expect(report.ok).toBe(true);
+        return report;
+      };
+      const runIssue = () => doctor().issues.find((issue: { check: string }) => issue.check === "runs");
+      const size = (dir: string): number => {
+        const stat = lstatSync(join(s.work, dir));
+        if (stat.isFile()) return stat.size;
+        if (!stat.isDirectory()) return 0;
+        return readdirSync(join(s.work, dir)).reduce((sum, name) => sum + size(join(dir, name)), 0);
+      };
+      const baseline = doctor().issues;
+      open("largest-open");
+      open("small-open");
+      sized("external/.git/file", 3 * mib);
+      s.privateFile(runs + "/largest-open/report.md", "report");
+      symlinkSync(join(s.work, "external/.git"), join(s.work, runs, "largest-open/link-dir"));
+      symlinkSync(join(s.work, "external/.git/file"), join(s.work, runs, "largest-open/link-file"));
+      expect(runIssue()).toBeUndefined();
+
+      sized(runs + "/largest-open/.git/payload", mib);
+      sized(runs + "/largest-open/nested/target/payload", 2 * mib);
+      sized(runs + "/small-open/node_modules/payload", 1);
+      const before = snapshot();
+      const total = size(runs);
+      const issue = runIssue();
+      expect(issue.level).toBe("warn");
+      expect(issue.message).toContain("exceeds 2 MiB (" + total + " bytes)");
+      expect(issue.message).toContain("Largest CLOSED tasks: none");
+      expect(issue.message).toContain("largest-open (" + size(runs + "/largest-open") + " bytes)");
+      expect(issue.message).toContain("largest-open/.git");
+      expect(issue.message).toContain("largest-open/nested/target");
+      expect(issue.message).not.toContain("link-dir");
+      expect(issue.message).not.toContain("link-file");
+      expect(issue.message).toContain("forge ledger prune --heavy-runs");
+      expect(prune().candidates).toEqual([]);
+      expect(call("ledger", "prune", "--heavy-runs", "--task", "largest-open").code).not.toBe(0);
+      expect(snapshot()).toEqual(before);
+      expect(size(runs)).toBe(total);
+      expect(s.read(runs + "/largest-open/report.md")).toBe("report");
+      expect(lstatSync(join(s.work, "external/.git/file")).size).toBe(3 * mib);
+
+      close("largest-open");
+      close("small-open");
+      const closed = runIssue();
+      expect(closed.message).toMatch(/Largest CLOSED tasks: largest-open .*small-open/);
+      expect(closed.message).toContain("Largest OPEN tasks: none");
+      if (process.env.FORGE_TEST_PREBUILT_CLI === "1") {
+        console.log(JSON.stringify({ gate: "D01/D02", code: 0, open: issue, closed }));
+      }
+      for (const path of [".git", "nested", "link-dir", "link-file"])
+        rmSync(join(s.work, runs, "largest-open", path), { recursive: true, force: true });
+      expect(doctor().issues).toEqual(baseline);
+      expect(lstatSync(join(s.work, "external/.git/file")).size).toBe(3 * mib);
     });
   },
   timeout,
