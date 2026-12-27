@@ -179,7 +179,11 @@ test("A02 incomplete build and undeclared assets cannot produce a new qualified 
     const skill = join(source, globalSkillAsset);
     const original = readFileSync(skill);
     try {
-      for (const broken of ["", '---\nname: other\ndescription: "Cold start"\n---\nBody\n']) {
+      for (const broken of [
+        "",
+        '---\nname: other\ndescription: "Cold start"\n---\nBody\n',
+        '---\nname: forge-kit\ndescription: ""\n---\nBody\n',
+      ]) {
         writeFileSync(skill, broken);
         requireFailure(just(s, "package", source), /skill|metadata|invalid|missing|unexpected/i);
         expect(existsSync(join(output, archiveName))).toBe(false);
@@ -289,6 +293,7 @@ test("I02 local and online failures preserve a runnable previous release; valid 
       requireSuccess(install(oldOnly, fixture, ["--local", oldArchive]));
       requireSuccess(install(oldOnly, fixture, ["--uninstall"]));
       expect(existsSync(join(oldOnly.home, ".local/bin/forge"))).toBe(false);
+      expect(existsSync(join(oldOnly.home, ".local/share/forge-kit/current"))).toBe(false);
       expect(existsSync(join(oldOnly.home, ".local/share/forge-kit/releases", "v" + oldVersion))).toBe(false);
       expect(entries(join(oldOnly.home, ".codex"))).toEqual([
         "skills",
@@ -303,10 +308,17 @@ test("I02 local and online failures preserve a runnable previous release; valid 
     const entry = join(binDir, "forge");
     const previous = [readlinkSync(current), readlinkSync(entry)];
     const previousEntries = entries(prefix);
+    const oldRelease = join(prefix, "releases", "v" + oldVersion);
+    const releaseHashes = () =>
+      entries(oldRelease)
+        .filter((path) => lstatSync(join(oldRelease, path)).isFile())
+        .map((path) => [path, sha256(join(oldRelease, path))]);
+    const previousHashes = releaseHashes();
     const preserve = () => {
       expect([readlinkSync(current), readlinkSync(entry)]).toEqual(previous);
       expect(env.ok([entry, "--version"]).trim()).toContain(oldVersion);
       expect(entries(prefix)).toEqual(previousEntries);
+      expect(releaseHashes()).toEqual(previousHashes);
     };
     const trace = traceArchiveCommands(env);
     const badSum = join(env.root, "bad.sha256");
