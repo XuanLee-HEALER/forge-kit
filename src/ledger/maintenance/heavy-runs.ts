@@ -147,17 +147,27 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
   };
 }
 
-/** Measure logical bytes without using selection rules or following links. */
-function measureTree(path: string, identity: Stats, device: number, failed: string[]): number {
+/** Measure logical bytes and collect bounded heavy-directory examples without following links. */
+function measureTree(
+  path: string,
+  identity: Stats,
+  device: number,
+  failed: string[],
+  sample: (path: string) => void,
+): number {
   if (identity.dev !== device) throw new Error("Cross-device entry");
-  if (identity.isFile()) return identity.size;
+  if (identity.isFile()) {
+    if (basename(path) === ".git") sample(path);
+    return identity.size;
+  }
   if (identity.isSymbolicLink()) return 0;
   if (!identity.isDirectory()) throw new Error("Special file");
+  if ([".git", "target", "node_modules"].includes(basename(path))) sample(path);
   let bytes = 0;
   for (const name of readdirSync(path)) {
     const child = join(path, name);
     try {
-      bytes += measureTree(child, lstatSync(child), device, failed);
+      bytes += measureTree(child, lstatSync(child), device, failed, sample);
     } catch {
       failed.push(child);
     }
@@ -173,25 +183,36 @@ export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
     const device = lstatSync(dir).dev;
     let total = 0;
     const closed: { task: string; bytes: number }[] = [];
+    const open: typeof closed = [];
+    const samples: string[] = [];
+    const sample = (path: string) => {
+      if (samples.length < 5) samples.push(JSON.stringify(relative(dir, path)));
+    };
     const failed: string[] = [];
     for (const task of readdirSync(dir)) {
       const path = join(dir, task);
       try {
         const stat = lstatSync(path);
-        const bytes = measureTree(path, stat, device, failed);
+        const bytes = measureTree(path, stat, device, failed, sample);
         total += bytes;
-        if (stat.isDirectory() && ledger.getTask(task)?.status === "CLOSED") closed.push({ task, bytes });
+        if (stat.isDirectory()) {
+          const status = ledger.getTask(task)?.status;
+          if (status === "CLOSED") closed.push({ task, bytes });
+          if (status === "OPEN") open.push({ task, bytes });
+        }
       } catch {
         failed.push(path);
       }
     }
     if (total > warnTotalMb * MiB) {
-      const top = closed
-        .sort((a, b) => b.bytes - a.bytes)
-        .slice(0, 5)
-        .map(({ task, bytes }) => task + " (" + bytes + " bytes)");
+      const top = (tasks: typeof closed) =>
+        tasks
+          .sort((a, b) => b.bytes - a.bytes)
+          .slice(0, 5)
+          .map(({ task, bytes }) => task + " (" + bytes + " bytes)")
+          .join(", ") || "none";
       const threshold = warnTotalMb === 1024 ? "1 GiB" : `${warnTotalMb} MiB`;
-      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest CLOSED tasks: ${top.join(", ") || "none"}. Preview: forge ledger prune --heavy-runs`;
+      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest CLOSED tasks: ${top(closed)}. Preview: forge ledger prune --heavy-runs. Largest OPEN tasks: ${top(open)}. Heavy directory examples: ${samples.join(", ") || "none"}.`;
     }
     if (failed.length) return "Incomplete .workbench/runs size scan";
   } catch {
