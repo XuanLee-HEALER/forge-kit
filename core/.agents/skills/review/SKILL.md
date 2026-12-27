@@ -15,8 +15,8 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
    例如，H1..H2 缺口后已有 H2..H3 覆盖，派发 H1..H3，保留原缺口供核对；H1 与 H3 树相同时扩大至任务基线。quality 需从基线全审、business 只需小增量时，分别按各 `dispatch_ranges` 区间的 standard 或 partitioned 分诊派发。
 2. `standard` 默认仅派发 `forge ledger readiness` 算出的必需角色中该区间待审角色，即 `required_roles` 和命中的 `role_triggers` 所需补齐的评审。 不默认附带 `reviewer-simplify`，仅在大型重构、性能专项或操作者要求时额外追加，策略要求时照常派发。Root 任务书注明工作台根、repo、分支、固定 base/head、冻结轮和规格、计划中的完整范围及必需角色、角色水位、历史摘要、有效人工处置清单及报告路径。自举评审给候选检出的标尺路径。用 Codex 原生 `spawn_agent` 按角色名派发，首轮用 `fork_turns="none"`。规格与用例使用 `reviewer`。
-3. `standard` 由 Root 直接并行派发必需角色。无必需角色时选择一个适用角色。业务、实现和接口文档分别由 `reviewer-business`、`reviewer-quality` 和 `reviewer-comments` 评审。接口文档使用[接口文档标尺](references/api-doc-rubric.md)。审稿人返回完整 Markdown 原稿。
-4. `partitioned` 由 Root 只派一个只读 `review-controller`。按下文完成分片与综合，Root 收稿后回答未决项并逐角色登记。各角色均遵守[风险标尺](references/risk-rubric.md)和下文的阻断、熔断规则。
+3. `standard` 由 Root 直接并行派发该段待审必需角色。小增量且无新跨片交互、无须重审基线时，可直接逐角色复核实际缺口，首轮曾分片不构成继续派 controller 的理由。无必需角色时选择一个适用角色。业务、实现和接口文档分别由 `reviewer-business`、`reviewer-quality` 和 `reviewer-comments` 评审。接口文档使用[接口文档标尺](references/api-doc-rubric.md)。审稿人返回完整 Markdown 原稿。
+4. `partitioned` 由 Root 只派一个只读 `review-controller`，需分片全审、大增量或有新跨片风险的范围由其统筹。按下文完成分片与综合，Root 收稿后回答未决项并逐角色登记。各角色均遵守[风险标尺](references/risk-rubric.md)和下文的阻断、熔断规则。
 
 增量报告分列本次区间引入或暴露的问题与先前已审区间内的存量发现，只有前者及历史未决项参与本轮阻断，Root 修复新发现的存量问题须取得操作者授权。审查 addendum.md、派生规格和新增代码时对照 SSOT 核查增补条目及前序承诺，语义冲突列为 blocked，要求通过 requirement/invariant 修订 SSOT 并全量重审受影响范围；已启用阶段时从合法签收前缀末端起审。哈希一致不能代替语义审查。按任务书有效处置清单核对精确报告身份，不重复阻断已接受的问题；后续代码导致更严重回归可作为新问题阻断。
 
@@ -24,7 +24,7 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
 controller 按语义依赖和冻结承诺划分 2–4 个 Lane。每片通常含 15–25 个手写文件，少量大文件按符号或职责划分。列出全部路径的片区归属、界面、覆盖及排除依据。超大范围或槽位不足时分批覆盖。规模排除项仍纳入完整范围和角色触发核对。
 
-controller 按批并行派发全局待审的 `reviewer-business`、适用的 `reviewer-comments`、其他必需全局角色及待审 quality 的各 Lane `reviewer-quality`。各 worker 使用独立上下文和固定范围。片区质量 worker 仅读本片及其一跳邻域，跨片线索交 controller。controller 独立执行 Verification & Synthesis Pass，按固定代码、调用链和冻结契约逐项反证，核对跨片影响，合并同因意见，从增量阻断结论中剔除误报、纯风格及已有问题中仅属存量的新发现，单列这些存量发现，保留历史未决以及本次区间引入或暴露的问题。唯一综合报告按角色列结论、证据位置、影响、可达条件、风险、候选取舍、覆盖缺口。缺失原生会话、片区或关键材料，或无法裁定时，相关角色标为 `incomplete`。
+controller 按批并行派发全局待审的 `reviewer-business`、适用的 `reviewer-comments`、其他必需全局角色及待审 quality 的各 Lane `reviewer-quality`。各 worker 使用独立上下文和固定范围。片区质量 worker 仅读本片及其一跳邻域，跨片线索交 controller。controller 独立执行 Verification & Synthesis Pass，仅沿 worker 定位证据、调用链及交界线索，按固定代码和冻结契约定向反证、核对跨片影响；禁止全片重扫或自行编写批量扫描脚本替代 worker。证据不足时请对应 worker 补齐。随后合并同因意见，从增量阻断结论中剔除误报、纯风格及已有问题中仅属存量的新发现，单列这些存量发现，保留历史未决以及本次区间引入或暴露的问题。唯一综合报告按角色列结论、证据位置、影响、可达条件、风险、候选取舍、覆盖缺口。缺失原生会话、片区或关键材料，或无法裁定时，相关角色标为 `incomplete`。
 
 Root 保存原生会话返回的 `lane-<n>.md`、各全局角色原稿、`synthesis.md`、清单及逐角色分节 `<role>.md` 到 `.workbench/runs/<task-id>/review-lanes/<head>/<controller-uuid>/<round>/`，每轮使用新目录。清单绑定 task、repo、branch、freeze_seq、base/head、角色、Lane、父子 UUID、派发和收稿时间、实际模型及 effort。每份分节引用综合报告及对应原生会话。全局角色登记各自 UUID，quality 登记作出最终质量裁定的 controller UUID，并在分节和清单列出全部质量 worker UUID。各 Lane 原稿只作为候选证据。覆盖默认模型或 effort 时按实际生效值登记。
 
@@ -47,7 +47,7 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 登记角色为 business、quality、simplify 或 comments。`review-record --status blocked --risk L1|L2|L3` 必须选择一个等级；pass 和 incomplete 须省略 `--risk`。用 `ledger reviews` 查看序号和风险等级。
 
-修复后先查历史。同一冻结轮或跨冻结轮仍保留该角色有效覆盖，且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2 及实际缺口。用 `followup_task` 在原会话唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。standard 由 Root 唤回待审角色和受影响角色。partitioned 由 Root 按原 UUID 唤回 controller，再由其唤回相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。重冻后 requirement/invariant 推进全部角色水位，tech_spec 推进 quality/simplify，addendum/test_spec 不推进。水位推进的角色从任务基线全审（已启用阶段的任务可从合法签收前缀末端起审），保留有效覆盖的角色按 review-plan 的 dispatch_ranges 补审（例如 H1..H2），同时核对实际缺口。partitioned 中必要会话无法恢复或规格 amend 后角色水位已推进时，以独立上下文重新派发相关角色，按 review-plan 的实际缺口评审，只有该角色需要全范围评审时才全审任务基线至候选。原会话不可续聊或规格 amend 后角色水位已推进时，用 `fork_turns="none"` 新开会话，任务书固定实际可登记范围并核查历史未决，只有该角色需要全范围评审时才全审任务基线至 HEAD。操作者改写已审历史时按 amend 和重冻流程从基线重审。
+修复后先查历史，重新读取 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按本轮各 `dispatch_ranges` 的 tier 和角色分诊，核对 `pending_ranges` 与独立 `blockers`。同一冻结轮或跨冻结轮仍保留该角色有效覆盖，且原会话可续聊时，必须优先唤回首轮审稿人复核 H1..H2 及实际缺口。用 `followup_task` 在原会话唤回已完成的审稿人，或用 `send_message` 联系仍在审查的审稿人，禁止逐轮用 `spawn_agent` 做全量评审。本轮 standard 小增量无新跨片交互及基线重审要求时，Root 直接唤回或重新派发待审角色，逐一补齐实际缺口，首轮分片不绑定复核轮。大增量、跨片风险或水位重置需分片全审时由 Root 唤回或派发 controller，再由其唤回或派发相关全局会话和 Lane。提供上次实际审到的 H1、候选 H2、问题序号和修复范围。复核增量、历史未决和跨片影响，重新综合，按本轮实际区间和原生 UUID 登记。重冻后 requirement/invariant 推进全部角色水位，tech_spec 推进 quality/simplify，addendum/test_spec 不推进。水位推进的角色从任务基线全审（已启用阶段的任务可从合法签收前缀末端起审），保留有效覆盖的角色按 review-plan 的 dispatch_ranges 补审（例如 H1..H2），同时核对实际缺口。partitioned 中必要会话无法恢复或规格 amend 后角色水位已推进时，以独立上下文重新派发相关角色，按 review-plan 的实际缺口评审，只有该角色需要全范围评审时才全审任务基线至候选。原会话不可续聊或规格 amend 后角色水位已推进时，用 `fork_turns="none"` 新开会话，任务书固定实际可登记范围并核查历史未决，只有该角色需要全范围评审时才全审任务基线至 HEAD。操作者改写已审历史时按 amend 和重冻流程从基线重审。
 
 解除失败时，在 `--summary` 中逐项引用同角色原失败序号（如 `#12`），在报告中给出复核证据。`blocked` 可在核验修复的增量中解除，若起点晚于原失败 HEAD，说明跳过区间及核验依据。`incomplete` 须在原会话扩大范围，复核原失败报告的完整区间并补齐缺证区间的证据，再登记通过报告。
 
