@@ -90,6 +90,18 @@ guard:
 #   tech_stack:
 #     repos:
 #       ".": [{ id: dates, when: "Select a date", prefer: "Shared date picker" }]
+#   engineering:
+#     invariants:
+#       - { id: audit-context, rule: "Every audit entry identifies its actor." }
+#     preferences:
+#       - { id: IP-03, disabled: true }
+#       - { id: named-results, rule: "Prefer named fields for complex results." }
+#     repos:
+#       ".":  # Must be a registered repo. Invariants can only be added.
+#         invariants:
+#           - { id: transaction-scope, rule: "All writes in one request share its transaction." }
+#         preferences:
+#           - { id: IP-03, disabled: false }
 #   delivery:
 #     endpoint: pr
 #     stages: [ship]

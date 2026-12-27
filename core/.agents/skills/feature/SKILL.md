@@ -7,7 +7,7 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
-目标仓未规定的工程细节遵循[默认工程规范](references/default-engineering-standards.md)。
+implementer 实施前、reviewer-quality 评审时在任务书指定工作台根运行 `forge instance show engineering <repo> --json`（默认范围用 `default`）。仅无命令环境读[受管默认工程规范](references/default-engineering-standards.md)，查询失败须报告并等待更正。全部工程不变量必须满足，违反时按风险标尺结合信任边界与实际损失定级，可判 Must-Fix。启用的实现偏好用于初版设计，可因语言惯例或上下文直接偏离，无需 decide 或 amend；仅偏好偏离最多给非阻断建议或 Cheap-Fix，不登记 blocked、不触发熔断。关闭的偏好不作评审依据。冻结规格与工程不变量优先于偏好，既有 Tech Stack Check、avoid 及偏离审批契约不变。
 
 涉及鉴权、测试或验收辅助、环境边界时，先查实际代码控制点，再据证据判断风险。禁止未读代码直接拒绝；严格遵守操作者明确的安全与交付边界，禁止擅加白名单等未请求限制。
 
