@@ -1,7 +1,7 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { homedir } from "node:os";
 import type { ShellInvocation } from "../command-analysis/shell-ast";
 import { unwrapShellPrefix } from "../command-analysis/shell-command";
+import { expandStaticHomePath } from "../command-analysis/shell-words";
 import { extractGitSubcommand, resolveGitDirFlags } from "../git/git-cmd";
 import { isPathWithin } from "../shared/fs-safe";
 import { canonicalizeOsPath } from "../shared/path";
@@ -170,9 +170,7 @@ export function checkRunsCheckout(workbenchRoot: string, calls: ShellInvocation[
     const { words, cwds } = call;
     // Only expand words marked by the shell parser, retaining quoted and escaped literal tildes.
     const prefix = words.some((word) => word.staticHomePath)
-      ? unwrapShellPrefix(
-          words.map((word) => (word.staticHomePath ? homedir() + word.value.slice(1) : word.value)),
-        )
+      ? unwrapShellPrefix(words.map(expandStaticHomePath))
       : call.prefix;
     const git = extractGitSubcommand(["git", ...prefix.args]);
     if (!git || git.globalHelpIndex !== undefined) continue;

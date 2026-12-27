@@ -9,7 +9,13 @@ import {
   type Stmt,
 } from "sh-syntax/sync";
 import { resolveCdTarget, unwrapShellPrefix } from "./shell-command";
-import { shellAssignment, shellSource, statementSource, type ShellSource } from "./shell-words";
+import {
+  expandStaticHomePath,
+  shellAssignment,
+  shellSource,
+  statementSource,
+  type ShellSource,
+} from "./shell-words";
 import { canonicalizeOsPath } from "../shared/path";
 import { isAbsolute, resolve } from "node:path";
 
@@ -312,20 +318,22 @@ export function inspectShell(text: string, cwd: string | null): ShellInvocation[
       }
       if (!name) assignments(cmd.assigns, file, state);
       if (builtin === "cd") {
+        const cdArgs = words.slice(words.length - args.length).map(expandStaticHomePath);
+        const cdDynamic = words.some((word) => word.hasExpansion && !word.staticHomePath);
         const tokens = [
           ...words.filter((word) => word.isEnvAssign),
-          ...["cd", ...args].map((value) => ({ value, isEnvAssign: false })),
+          ...["cd", ...cdArgs].map((value) => ({ value, isEnvAssign: false })),
         ];
-        const cwd = dynamic ? null : resolveCdTarget(state.cwd, state.previous, tokens);
+        const cwd = cdDynamic ? null : resolveCdTarget(state.cwd, state.previous, tokens);
         const literal =
           successful &&
           !stmt.negated &&
-          !dynamic &&
-          args.length === 1 &&
-          !args[0].startsWith("-") &&
+          !cdDynamic &&
+          cdArgs.length === 1 &&
+          !cdArgs[0].startsWith("-") &&
           !prefix.effective("CDPATH") &&
-          (state.cwd || isAbsolute(args[0]));
-        const next = cwd ?? (literal ? resolve(state.cwd ?? "/", args[0]) : null);
+          (state.cwd || isAbsolute(cdArgs[0]));
+        const next = cwd ?? (literal ? resolve(state.cwd ?? "/", cdArgs[0]) : null);
         const leaving = transferring(state);
         state.previous = leaving && state.previous !== state.cwd ? null : state.cwd;
         state.cwd = leaving && state.cwd !== next ? null : next;
