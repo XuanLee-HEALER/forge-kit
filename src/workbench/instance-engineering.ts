@@ -8,6 +8,13 @@ interface EngineeringSettings {
   repos: Map<string, Effective<EngineeringRules>>;
 }
 
+/** Require a plain mapping; tagged YAML collections and scalars may decode to objects. */
+function engineeringRecord(value: unknown, path: string): Record<string, unknown> {
+  const mapping = record(value, path);
+  if (Object.getPrototypeOf(mapping) !== Object.prototype) throw new Error(path + " must be a mapping");
+  return mapping;
+}
+
 /** Decode one rule operation array, validating IDs and retaining declared order. */
 function entries(layer: Record<string, unknown>, key: "invariants" | "preferences", path: string) {
   if (!Object.hasOwn(layer, key)) return [];
@@ -17,7 +24,7 @@ function entries(layer: Record<string, unknown>, key: "invariants" | "preference
   const seen = new Set<string>();
   return values.map((value, index) => {
     const loc = field + "[" + index + "]";
-    const entry = record(value, loc);
+    const entry = engineeringRecord(value, loc);
     known(entry, key === "invariants" ? ["id", "rule"] : ["id", "rule", "disabled"], loc);
     const id = str(entry.id, loc + ".id");
     if (!instanceId.test(id)) throw new Error(loc + ".id is invalid: " + id);
@@ -65,7 +72,7 @@ export function decodeEngineering(
 ): EngineeringSettings {
   const configured = Object.hasOwn(extensions, "engineering");
   const path = file + " extensions.engineering";
-  const global = configured ? record(extensions.engineering, path) : {};
+  const global = configured ? engineeringRecord(extensions.engineering, path) : {};
   known(global, ["invariants", "preferences", "repos"], path);
   const effective = mergeRules(defaultEngineeringRules(), global, path);
   const item = (id: string, value: EngineeringRules): Effective<EngineeringRules> => ({
@@ -75,11 +82,11 @@ export function decodeEngineering(
     value,
   });
   const repos = new Map<string, Effective<EngineeringRules>>();
-  const scoped = Object.hasOwn(global, "repos") ? record(global.repos, path + ".repos") : {};
+  const scoped = Object.hasOwn(global, "repos") ? engineeringRecord(global.repos, path + ".repos") : {};
   for (const [repo, value] of Object.entries(scoped)) {
     const loc = path + ".repos[" + repo + "]";
     if (!registeredRepos.includes(repo)) throw new Error(loc + " is not a registered repository");
-    const layer = record(value, loc);
+    const layer = engineeringRecord(value, loc);
     known(layer, ["invariants", "preferences"], loc);
     repos.set(repo, item(repo, mergeRules(effective, layer, loc)));
   }
