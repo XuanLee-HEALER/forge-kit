@@ -53,7 +53,7 @@ review 派前查冻结规格、`forge ledger reviews <task-id>`、`forge ledger 
 
 宜在任务 checkout 单跑 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 
-关账后并行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支/工作树/保留项/删除范围后确认后加 `--apply`。禁移出 `.workbench/runs/` 规避重型产物清理。`extensions.runs_cleanup.protect_globs` 声明保留项。
+关账后并行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支/工作树/保留项/删除范围，确认后加 `--apply`。禁移出 `.workbench/runs/` 规避重型产物清理。`extensions.runs_cleanup.protect_globs` 声明保留项。
 
 ## 委派
 
@@ -63,6 +63,6 @@ Thin Orchestrator：约 40 行以上日志/diff/检索/排查须委派，只收�
 
 ready 摘要现场。scanner 只读检索/日志整理；大矩阵/逐行日志表/符号映射先用确定性脚本或 scanner 筛缺口/争议，analyst 只析少数因果/语义问题，禁多路深度模型扫大表。独立 implementer 分做实现/测试，同模块/同轮关联小改动合为中等粒度工作。executor 管多步事务/机械修复/完整验证（全测/构建/隔离检出），一次返回正式回执/关键结果。主控管轻量单命令、主会话审批/绑定执行，勿轮询日志。
 
-并行优先整批等候、汇总，阻塞/异常及时处理。长任务 `wait_agent` 按量级设上限（如 600–1200 秒），消息提前唤醒，禁短轮询。候选作废即停旧轮、禁用旧证据。Silent-Until-Terminal/Blocked：仅完成/阻塞待裁决/异常止损才向 /root 结构化报结果/证据位置/所需决策；禁例行心跳。
+并行优先整批等候、汇总，阻塞/异常及时处理。长任务 `wait_agent` 按量级设单次上限（如 600–1200 秒），消息提前唤醒，禁短轮询。候选作废即停旧轮、禁用旧证据。Silent-Until-Terminal/Blocked：仅完成/阻塞待裁决/异常止损才向 /root 结构化报结果/证据位置/所需决策；禁例行心跳。
 
 reviewer 审规格/用例，提交评审用 review 角色。任务书列输入/权限/输出/完成条件；档位见 `.workbench/models.toml`。
