@@ -59,7 +59,7 @@ forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 两种环境均可用 `--fixture-env NAME=/absolute/file` 提供普通文件，可以重复指定不同名称。名称以 `FORGE_FIXTURE_` 开头，或带有 `_TEST_FILE`、`_TEST_ARCHIVE`、`_FIXTURE_FILE`、`_FIXTURE_ARCHIVE` 后缀。验证程序从环境变量读取仓外私有临时目录中的只读副本。账本记录名称与 SHA-256；涉及版本的夹具由测试核对预期摘要。
 
-任务校验脚本、归档夹具、日志和报告副本统一放在 `.workbench/runs/<task-id>/`。运行 `forge ledger prune --runs-only` 预览超过实例保留期的终态任务目录，携带 `--apply` 清除这些运行产物。规格和正式回执保留。
+`.workbench/runs/<task-id>/` 只存日志、报告、回执和轻量校验数据（含轻量脚本和夹具）。禁止在 runs 内创建完整 Git 检出、工作树或 target、node_modules 等重型构建目录；在 /tmp 或 forge verify --isolated 管理的临时检出中准备并运行，用后即清。运行 `forge ledger prune --runs-only` 预览超过实例保留期的终态任务目录，携带 `--apply` 清除这些运行产物。规格和正式回执保留。
 
 ## 运行产物与收尾
 

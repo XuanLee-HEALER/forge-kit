@@ -38,6 +38,8 @@ flowchart TD
 策略检查抛出异常或耗尽预算时，Guard 返回拒绝。对被动 Hook，解析或记账异常写诊断，
 原本的工具结果和会话仍可继续使用。
 
+PreToolUse 对直接向本工作台 `.workbench/runs/` 内创建检出或工作树的 `git clone`、`git worktree add` 返回拒绝，根据实际创建路径识别相对、绝对路径、Git `-C` 和物理目录边界。仅来源或相似目录名包含 runs 不触发此规则。改用 /tmp 或 `forge verify --isolated`，仅将日志、报告拷回任务运行目录。普通报告写入、外部创建目标沿用既有权限检查。
+
 `UserPromptSubmit` 和 `SessionStart` 还会用主会话的 `session_id` 选择关联终态任务，
 在候选数量、16 MiB 同步上限和 450 ms 外层时限内尝试封口已有且带回合边界告警的 `partial` 审计归档。
 预计超出读取预算或短时限耗尽时，Hook 将候选交给同一发行包的后台 CLI。

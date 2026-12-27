@@ -297,7 +297,8 @@ Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支�
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
 已关闭任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。其他 prune 模式不接受 `--task`。
 关账不会自动执行清理。OPEN、HANDED_OFF、CANCELLED 和未知任务均跳过。
-`forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，列出最大的五个已关闭任务。
+`forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，分别列出最大的五个 CLOSED 和 OPEN 任务（如有），以及实际发现的重型目录样例（如 .git、target、node_modules）。诊断只读，不跟随符号链接，不改变清理资格。仅有 OPEN 任务时也可据此定位占用。
+任务运行目录只存日志、报告、回执和轻量校验数据。完整 Git 检出、工作树及重型构建目录放在 /tmp 或 `forge verify --isolated` 管理的临时目录，用后清理。PreToolUse Guard 会拒绝直接以 runs 内路径为创建目标的 `git clone` 和 `git worktree add`。
 
 默认规则下，先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据、远端配置和初始克隆 reflog 记录的克隆和 `node_modules` 整体删除，
 内部链接只移除链接本身。包含账本已登记评审报告的候选会被保留。普通目录只将 `.bin`、`.raw`、`.dat`、`.tmp`、`.ndarray`、`.npy`、`.parquet` 和 `.arrow` 视为临时数据，未知格式保留。普通临时数据目录至少 256 MiB 且不含报告或回执才会被选中。

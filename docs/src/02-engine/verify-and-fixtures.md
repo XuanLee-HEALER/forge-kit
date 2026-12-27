@@ -26,6 +26,7 @@
 checkout 文件来自指定 SHA 的树，子模块对象来自本地子模块 repo。
 
 隔离运行设置临时 `HOME`、`TMPDIR` 和 `GIT_CONFIG_NOSYSTEM=1`，沿用调用方的 `PATH` 与 `LANG`。
+任务运行目录 `.workbench/runs/<task-id>/` 仅保存日志、报告、回执及轻量校验数据。完整 Git 检出、工作树、target、node_modules 等重型构建目录应放在 /tmp 或 `forge verify --isolated` 管理的临时检出，用后清理。Guard 会拒绝直接向 runs 内创建 Git clone 或 worktree 的操作。
 动作仍以调用者权限访问宿主文件和网络。Git 重建完成后，完整验证先查找可复用回执。
 
 ```mermaid
