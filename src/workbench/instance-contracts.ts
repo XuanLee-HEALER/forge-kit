@@ -227,6 +227,33 @@ Cleanup resolves symbolic links in registered evidence paths to protect the link
       "In a disposable fixture, inspect the preview and run forge ledger prune --heavy-runs --apply.",
     ],
   },
+  engineering: {
+    yaml_example: `extensions:
+  engineering:
+    invariants:
+      - {id: EI-local, rule: "Validate imports at the boundary."}
+    preferences:
+      - {id: IP-local, rule: "Use existing helpers."}
+      - {id: IP-01, disabled: true}
+    repos:
+      ".":
+        invariants:
+          - {id: EI-root, rule: "Keep release inputs reproducible."}
+        preferences:
+          - {id: IP-01, disabled: false}
+          - {id: IP-local, rule: "Use shared release helpers."}`,
+    io_protocol: `Query with forge instance show engineering [default|<repo>] --json. Omitting the ID or selecting default returns built-in and global rules. A registered repo (use . for root or ./default for a repo named default) additionally applies its repository layer.
+Each item has kind engineering, id, source (core or workbench.yaml), and value {invariants, preferences}. Rules have id, rule and source (default or workbench). Preferences also have enabled, including explicitly disabled records. List includes the default and explicitly configured repository entries only when extensions.engineering is configured.`,
+    invariants: `Built-in rules come from the default engineering standards. Invariants can only be appended with {id, rule}; no existing ID may be reused, no disabled field is allowed, and preference operations cannot use invariant IDs.
+Preferences can add or replace a rule, or toggle a known ID with boolean disabled. disabled: true cannot include rule. disabled: false restores the existing text unless rule supplies new text. A toggle without rule requires a known ID. Rule IDs begin with an ASCII letter or digit and then contain only letters, digits, underscores or hyphens. IDs compare case-insensitively; duplicates in an array are invalid. Rules must be nonblank.
+Only invariants, preferences and repos are permitted globally. Each repo key must be a registered canonical path and accepts only invariants and preferences. All configured repositories are validated before any result is returned. Invalid configuration fails instance queries and doctor; correct or remove the invalid fields and retry. No configuration is required. Invariants and frozen specifications take priority; preferences alone never block review.`,
+    verify_steps: [
+      "Load the example in a fixture with the root repository registered, then run forge doctor .",
+      "forge instance show engineering --json",
+      "forge instance show engineering . --json",
+      "forge instance list --json",
+    ],
+  },
 };
 
 export type ExtensionKind = keyof typeof contracts;

@@ -23,9 +23,7 @@ const instanceUsage =
  * Return resolved instance items in CLI listing order, omitting absent optional settings.
  * Configuration errors propagate to the command action.
  */
-async function instanceItems(root: string) {
-  const { resolveInstance } = await import("../workbench/instance");
-  const c = resolveInstance(root);
+function instanceItems(c: ReturnType<typeof import("../workbench/instance").resolveInstance>) {
   return [
     c.verification,
     c.delivery,
@@ -34,6 +32,7 @@ async function instanceItems(root: string) {
     ...(c.commitPolicy ? [c.commitPolicy] : []),
     c.runsCleanup,
     ...c.techStack.values(),
+    ...(c.engineering.configured ? [c.engineering.default, ...c.engineering.repos.values()] : []),
     ...c.actions.values(),
     ...c.stages.values(),
     ...c.skills.values(),
@@ -41,7 +40,8 @@ async function instanceItems(root: string) {
 }
 
 async function rejectInstanceOperation() {
-  await instanceItems(await currentWorkbench());
+  const { resolveInstance } = await import("../workbench/instance");
+  resolveInstance(await currentWorkbench());
   throw new Error(instanceUsage);
 }
 
@@ -57,6 +57,10 @@ function registerInstanceCommands(program: Command) {
     .usage("[options] [command]")
     .option("--json", "Print JSON")
     .argument("[command]")
+    .addHelpText(
+      "after",
+      "\n  forge instance show engineering [default|<repo>] --json\n    Only engineering allows omission of the show ID.",
+    )
     .action(rejectInstanceOperation);
 
   const contract = instance
@@ -65,7 +69,7 @@ function registerInstanceCommands(program: Command) {
     .option("--json", "Print JSON")
     .addHelpText(
       "after",
-      "\n  forge instance contract tech_stack --json\n  forge instance contract runs_cleanup --json",
+      "\n  forge instance contract tech_stack --json\n  forge instance contract runs_cleanup --json\n  forge instance contract engineering --json",
     )
     .action(async (kind: string | undefined, options: { json?: boolean }) => {
       const { printInstanceContracts } = await import("../workbench/instance-contracts");
@@ -82,12 +86,17 @@ function registerInstanceCommands(program: Command) {
     .action(async () => {
       const root = await currentWorkbench();
       const { listInstanceInstalledSkills } = await import("../assets/skills");
+      const { resolveInstance } = await import("../workbench/instance");
       console.log(
-        JSON.stringify([...(await instanceItems(root)), ...listInstanceInstalledSkills(root)], null, 2),
+        JSON.stringify(
+          [...instanceItems(resolveInstance(root)), ...listInstanceInstalledSkills(root)],
+          null,
+          2,
+        ),
       );
     });
   const show = instance
-    .command("show <kind> <id>")
+    .command("show <kind> [id]")
     .description("Show an effective setting and its source")
     .option("--json", "Print JSON")
     .addHelpText(
@@ -101,11 +110,24 @@ function registerInstanceCommands(program: Command) {
     Shows the effective technology stack rules for a repository. Use . for the root repository.
 
   forge instance show runs_cleanup default --json
-    Shows the effective runs cleanup thresholds, glob rules, and repository overrides.`,
+    Shows the effective runs cleanup thresholds, glob rules, and repository overrides.
+
+  forge instance show engineering [default|<repo>] --json
+    Shows effective engineering invariants and preferences, including disabled preferences.
+    Only engineering allows omission of the ID (defaults to default).
+    Use . for the root repository and ./default for a repository named default.`,
     )
-    .action(async (kind: string, id: string) => {
+    .action(async (kind: string, id: string | undefined) => {
       const root = await currentWorkbench();
-      const items = await instanceItems(root);
+      const { resolveInstance } = await import("../workbench/instance");
+      const c = resolveInstance(root);
+      if (kind === "engineering") {
+        const { selectEngineering } = await import("../workbench/instance-engineering");
+        console.log(JSON.stringify(selectEngineering(root, c.engineering, c.repos, id), null, 2));
+        return;
+      }
+      if (id === undefined) throw new Error(instanceUsage);
+      const items = instanceItems(c);
       const { instanceInstalledSkill } = await import("../assets/skills");
       if (kind === "tech_stack") {
         const { canonicalRepoPath } = await import("../workbench/config");

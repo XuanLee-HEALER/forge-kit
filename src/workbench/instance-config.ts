@@ -86,6 +86,7 @@ export function readInstanceConfig(root: string) {
       "skills",
       "runtime",
       "tech_stack",
+      "engineering",
       "optional_skips",
       "pr_template",
       "commit_policy",
