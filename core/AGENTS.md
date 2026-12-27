@@ -15,7 +15,7 @@ Slice Commit：单主题、编译/自测通过即提交；返工按问题域分�
 优先 `forge rt` 限输出。禁打印 Secret 明文，命令/日志仅留必要脱敏结果。常态禁裸写生产数据库、直读写 Secret、Kubernetes 原始 API/端口转发、绕过账本保护、强推保护分支/生产标签。生产交付走已批准流程。
 
 1. `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 备独立应急单（默认 15 分钟）。
-2. 主会话操作者单发一行 `进入应急模式 <bg-id>`。待激活单用主会话 `撤销应急模式 <bg-id>`。
+2. 操作者主会话单发一行 `进入应急模式 <bg-id>`。待激活单用主会话 `撤销应急模式 <bg-id>`。
 3. `forge guard break-glass status` 核单号/时效。获权主会话单轨处置，禁委派、全局锁常规研发；到期失豁免，锁至结账。
 4. 核际结果，`forge guard break-glass exit <bg-id> --summary <结果>` 结账。
 
@@ -23,7 +23,7 @@ Slice Commit：单主题、编译/自测通过即提交；返工按问题域分�
 
 需求/缺陷绑账本及 thread。`forge ledger status` 查既有任务，跨仓 attach；临时查数/日志/沟通直接办。冻结规格存 `.workbench/specs/<task-id>/`，`.workbench/runs/<task-id>/` 仅存日志/报告/回执/轻量校验数据，禁完整 Git 检出、工作树、target/node_modules 等重型构建目录；临时检出用 /tmp 或 forge verify --isolated，用后清理。实例配置单独明确更新，独立实例夹具测试。
 
-grill 对齐可观察承诺，feature 管实施至交付。默认完整：操作者确认 SSOT、授权后独立派生技术/测试规格，独立评审通过并符合 SSOT 承诺/风险边界即自动冻结。轻量限主干测试已覆盖、避开核心不变量/关键契约的局部单纯改动；规格列范围/覆盖/补充用例，操作者确认冻结。均独立实现/测试/评审/完整验证/交付。
+grill 对齐可观察承诺，feature 管实施至交付。默认完整：操作者确认 SSOT、授权后独立派生技术/测试规格，独立评审通过并符合 SSOT 承诺/风险边界即自动冻结。轻量限主干测试已覆盖、避开核心不变量/关键契约的局部单纯改动；列范围/覆盖/补充用例，操作者确认冻结。均独立实现/测试/评审/完整验证/交付。
 
 完整模式写完 `ssot.md`、清零 `OPEN:` 即停，展示承诺摘要/路径，操作者主会话单发一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动流程/填 `CONFIRMED:` 非确认。入账 `SPEC_CONFIRMED` 前禁派技术/测试规格作者。首冻前改 SSOT 须重展示确认。
 
@@ -35,9 +35,9 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 
 缺陷/报警用 bugfix，凭问题环境只读证据定性。改权益/业务承诺/授权边界须列选项/损失/代价请用户裁决。已冻承诺变更须用户确认后 amend、按影响重冻/验证，冻结用例保留原断言。
 
-鉴权/测试/验收辅助/环境边界先查实际代码控制点再评风险，禁未读代码拒绝。遵操作者安全/交付边界，禁擅加白名单等限制。
+鉴权/测试/验收辅助/环境边界先查实际代码控制点再评风险，禁未读代码拒绝。遵守操作者安全/交付边界，禁擅加白名单等限制。
 
-仅操作者显式要求或用 `$subtask` 才开子任务。同需求 QA/修复/迭代默认沿原任务分支，禁擅拆账/切分支。独立会话列活跃顶层父任务候选，优先 Rex 面板 Forge: Select Parent Task，否则等人工选编号。复核父任务并简报，等操作者确认增量要求/范围。两次输入齐备才建独立短分支/子账。子会话开发关账，父会话按 ship 接收/放弃。续接用 `forge ledger memory <task-id>`。
+仅操作者显式要求或用 `$subtask` 才开子任务。同需求 QA、缺陷修复、继续迭代默认沿原任务原分支，禁擅拆账/切分支。独立会话列活跃顶层父任务候选，优先 Rex 面板 Forge: Select Parent Task，否则等人工选号。复核父任务、简报，待操作者确认增量要求/范围。两次输入齐备才建独立短分支/子账。子会话开发关账，父会话按 ship 接收/放弃。续接用 `forge ledger memory <task-id>`。
 
 按 feature 登记接力，新主会话用 `$ready`。
 
@@ -47,13 +47,13 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 
 review 派前查冻结规格、`forge ledger reviews <task-id>`、`forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片/综合。主线程留原稿，`forge ledger review-record` 记角色/范围/会话。verify 干净检出目标 SHA，跑选中阶段、公开入口验收。报告列实测输出/退出码或持久化结果，区分执行通过/仅编译/失败/未验证。ship 按实例终点/本次授权执行，默认 PR 合入 main 核远端回执。移交/批次按任务记版本/见证。外部 PR 意见用 pr-triage。
 
-熔断即停。本轮操作者明确批准才可按授权续修，调用 `review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
+熔断即停。本轮操作者明确批准才可按授权续修，用 `review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
 
 不可逆动作前核精确资源/版本/动作/内容摘要。快轨可随冻结批准范围/终点。runbook 与快轨须主会话整句人工批准，受授权会话/时效/外部状态约束。漂移即停并留已确认回执。凭据限适用环境，日志仅留脱敏结果。部署方实施最小权限/分支保护/必要 CI 检查。
 
 宜在任务 checkout 单跑 `forge ledger close <task-id>`，避免拼接 heredoc 或切分支。
 
-关账后并行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核对分支/工作树/保留项/删除范围，确认后加 `--apply`。禁移出 `.workbench/runs/` 规避重型产物清理。`extensions.runs_cleanup.protect_globs` 声明保留项。
+关账后并行 `forge git sweep --task <task-id>` 和 `forge ledger prune --heavy-runs --task <task-id>` 预览。核分支/工作树/保留项/删除范围，确认后加 `--apply`。禁移出 `.workbench/runs/` 规避重型产物清理。`extensions.runs_cleanup.protect_globs` 声明保留项。
 
 ## 委派
 
@@ -63,6 +63,6 @@ Thin Orchestrator：约 40 行以上日志/diff/检索/排查须委派，只收�
 
 ready 摘要现场。scanner 只读检索/日志整理；大矩阵/逐行日志表/符号映射先用确定性脚本或 scanner 筛缺口/争议，analyst 只析少数因果/语义问题，禁多路深度模型扫大表。独立 implementer 分做实现/测试，同模块/同轮关联小改动合为中等粒度工作。executor 管多步事务/机械修复/完整验证（全测/构建/隔离检出），一次返回正式回执/关键结果。主控管轻量单命令、主会话审批/绑定执行，勿轮询日志。
 
-并行优先整批等候、汇总，阻塞/异常及时处理。长任务 `wait_agent` 按量级设单次上限（如 600–1200 秒），消息提前唤醒，禁短轮询。候选作废即停旧轮、禁用旧证据。Silent-Until-Terminal/Blocked：仅完成/阻塞待裁决/异常止损才向 /root 结构化报结果/证据位置/所需决策；禁例行心跳。
+并行优先整批等候、汇总，阻塞/异常及时处理。长任务 `wait_agent` 按量级定单次上限（如 600–1200 秒），消息提前唤醒，禁短轮询。候选作废即停旧轮、禁用旧证据。Silent-Until-Terminal/Blocked：仅完成/阻塞待裁决/异常止损时向 /root 结构化报结果/证据位置/决策；禁例行心跳。
 
 reviewer 审规格/用例，提交评审用 review 角色。任务书列输入/权限/输出/完成条件；档位见 `.workbench/models.toml`。
