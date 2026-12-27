@@ -1,6 +1,6 @@
 import { confirmFixtureSpec } from "../helpers/spec-confirmation";
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/ledger";
@@ -617,6 +617,132 @@ test(
       s.git(s.work, "commit", "-m", "Add amended coverage", "--", addedTest);
       s.ok([s.forge, "ledger", "freeze", task, "--lock-tests", frozenGlob]);
       deny(s, write, /冻结.*测试/);
+    } finally {
+      s.cleanup();
+    }
+  },
+  fixtureTimeout,
+);
+
+test(
+  "B01/B02 installed Guard rejects Git creation destinations in runs and permits safe recovery",
+  () => {
+    const s = sandbox();
+    try {
+      const release = releaseCLI(s);
+      s.ok([release, "init", s.work]);
+      s.git(s.work, "init", "-b", "fixture");
+      s.git(
+        s.work,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+      );
+      const source = join(s.root, "source");
+      s.ok(["git", "init", "-b", "fixture", source]);
+      s.git(
+        source,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+      );
+      const runs = ".workbench/runs/git-fixture";
+      s.privateFile(runs + "/report.md", "before");
+      s.privateFile("subdir/marker", "");
+      const abs = join(s.work, runs);
+      const outside = join(s.root, "external");
+      const probe = (command: string, workdir?: string) => {
+        const result = Bun.spawnSync([s.forge, "guard"], {
+          cwd: s.work,
+          env: s.env,
+          stdin: Buffer.from(
+            JSON.stringify({
+              hook_event_name: "PreToolUse",
+              cwd: s.work,
+              tool_name: "exec_command",
+              session_id: "git-fixture",
+              tool_input: { command, ...(workdir ? { workdir } : {}) },
+            }),
+          ),
+        });
+        expect(result.exitCode).toBe(0);
+        const stdout = result.stdout.toString().trim();
+        const hook = stdout ? JSON.parse(stdout).hookSpecificOutput : undefined;
+        if (process.env.FORGE_TEST_PREBUILT_CLI === "1")
+          console.log(
+            JSON.stringify({
+              gate: "B01/B02",
+              command,
+              workdir,
+              code: result.exitCode,
+              hook: hook ?? {},
+            }).replaceAll(s.root, "<fixture>"),
+          );
+        return hook;
+      };
+      const rejected: [string, string, string?][] = [
+        [`git clone "${source}" "${runs}/relative"`, "relative"],
+        [`git clone "${source}" "${abs}/absolute"`, "absolute"],
+        [`git -C "${source}" worktree add --detach "${abs}/worktree-absolute"`, "worktree-absolute"],
+        [`git worktree add --detach "${runs}/worktree-relative"`, "worktree-relative"],
+        [`git -C "${source}" clone "${source}" "../instance/${runs}/clone-c"`, "clone-c"],
+        [`git -C "${source}" worktree add --detach "../instance/${runs}/worktree-c"`, "worktree-c"],
+        [`git clone "${source}" "../${runs}/workdir"`, "workdir", join(s.work, "subdir")],
+        [`git clone --branch fixture "${source}" "${runs}/branch-clone"`, "branch-clone"],
+        [`git -C "${source}" worktree add -b created "${abs}/branch-tree"`, "branch-tree"],
+        [`git -C "${abs}" clone "${source}"`, "source"],
+      ];
+      for (const [command, target, workdir] of rejected) {
+        const hook = probe(command, workdir);
+        expect(hook?.permissionDecision, command).toBe("deny");
+        expect(hook.permissionDecisionReason).toMatch(/\/tmp|forge verify --isolated/);
+        expect(hook.permissionDecisionReason).toMatch(/日志.*报告|报告.*日志/);
+        expect(existsSync(join(abs, target))).toBe(false);
+      }
+      // The run directory name may appear in a source repository or a sibling destination.
+      const similar = join(s.work, ".workbench/runs-similar");
+      mkdirSync(similar, { recursive: true });
+      const runSource = join(abs, "valid-source");
+      s.ok(["git", "init", "-b", "fixture", runSource]);
+      s.git(
+        runSource,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+      );
+      const safe = [
+        `git clone "${source}" "${outside}-clone"`,
+        `git -C "${source}" worktree add --detach "${outside}-tree"`,
+        `git clone "${source}" "${similar}/clone"`,
+        `git clone "${runSource}" "${outside}-source"`,
+        `git clone --branch fixture "${source}" "${outside}-branch"`,
+        `git -C "${source}" worktree add -b created "${outside}-branch-tree"`,
+        `printf after > "${runs}/report.md"`,
+        `cat "${runs}/report.md"`,
+        `mkdir -p "${runs}/target"`,
+      ];
+      for (const command of safe) expect(probe(command)?.permissionDecision, command).not.toBe("deny");
+      s.ok(["bash", "-c", safe[1]]);
+      expect(existsSync(outside + "-tree/.git")).toBe(true);
+      s.ok(["bash", "-c", safe[6]]);
+      expect(s.read(runs + "/report.md")).toBe("after");
+      s.git(source, "worktree", "remove", outside + "-tree");
+      expect(existsSync(outside + "-tree")).toBe(false);
     } finally {
       s.cleanup();
     }
