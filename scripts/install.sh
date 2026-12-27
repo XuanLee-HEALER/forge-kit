@@ -443,10 +443,11 @@ function owned(condition, path) {
 }
 
 // Use held Darwin directory descriptors for entry creation, exclusive moves and swaps.
-async function withSkillDirectories(root, create, action) {
+async function withSkillDirectories(root, create, protectedPaths, action) {
   const { dlopen, read } = await import("bun:ffi");
   const library = dlopen("/usr/lib/libSystem.B.dylib", {
     __error: { args: [], returns: "ptr" },
+    pathconf: { args: ["ptr", "i32"], returns: "i64" },
     openat: { args: ["i32", "ptr", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], returns: "i32" },
     mkdirat: { args: ["i32", "ptr", "i32"], returns: "i32" },
     unlinkat: { args: ["i32", "ptr", "i32"], returns: "i32" },
@@ -457,10 +458,14 @@ async function withSkillDirectories(root, create, action) {
   const errno = () => read.i32(errorAddress);
   const component = name => Buffer.from(name + "\0");
   const pinned = [];
+  let protectedDirectories;
   const fail = (verb, path) => { throw new Error(`Cannot ${verb} ${path} (errno ${errno()})`); };
   const check = () => {
     for (const dir of pinned) {
-      requireThat(sameNode(skillStat(dir.path), fdStat(dir.fd)), `Codex directory changed: ${dir.path}`);
+      const node = fdStat(dir.fd);
+      requireThat(sameNode(skillStat(dir.path), node), `Codex directory changed: ${dir.path}`);
+      requireThat(!protectedDirectories.some(protectedNode => sameNode(node, protectedNode)),
+        `Codex Skill path overlaps protected directory: ${dir.path}`);
     }
   };
   const at = (parent, name, flags, mode = 0) => {
@@ -508,6 +513,13 @@ async function withSkillDirectories(root, create, action) {
       fail("publish or move Codex Skill", join(to.path, name));
   };
   try {
+    protectedDirectories = checkSkillOverlap(root, protectedPaths, path => {
+      // Darwin _PC_CASE_SENSITIVE, queried without creating probe entries.
+      const value = ops.pathconf(component(path), 11);
+      requireThat(value === 0n || value === 1n, `Cannot determine directory case sensitivity: ${path}`);
+      return value === 1n;
+    });
+    if (!protectedDirectories) return;
     pinned.push({ path: "/", fd: fs.openSync("/", noFollowDirectory) });
     for (const name of root.split("/").filter(Boolean)) {
       const dir = openDirectory(pinned.at(-1), name, create);
@@ -518,6 +530,7 @@ async function withSkillDirectories(root, create, action) {
     const skills = openDirectory(codex, "skills", create);
     if (!skills) return;
     pinned.push(skills);
+    check();
     action({ codex, skills, check, at, openDirectory, mkdir, remove, move });
   } finally {
     for (const dir of pinned.reverse()) fs.closeSync(dir.fd);
@@ -690,6 +703,61 @@ function manageSkill(ops, bytes, tag) {
   }
 }
 
+// Canonicalize existing components and normalize absent tails using the enclosing volume.
+function physicalSkillPath(path, caseSensitive, links = 0) {
+  try {
+    const physical = fs.realpathSync(path);
+    return { path: physical, existing: physical };
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    // A dangling discovery-root link may become valid when Codex ancestors are created.
+    if (error.code === "ENOENT" && skillStat(path)?.isSymbolicLink()) {
+      requireThat(links < 40, `Too many directory symlinks: ${path}`);
+      return physicalSkillPath(resolve(dirname(path), fs.readlinkSync(path)), caseSensitive, links + 1);
+    }
+    const parent = physicalSkillPath(dirname(path), caseSensitive, links);
+    const name = caseSensitive(parent.existing) ? basename(path) : basename(path).toLowerCase();
+    return { path: join(parent.path, name), existing: parent.existing };
+  }
+}
+
+// Reject conflicts before opening or creating any Codex ancestor, then pin existing protected identities.
+function checkSkillOverlap(root, { paths, uninstall }, caseSensitive) {
+  const target = join(root, "skills", skillName);
+  const contains = (parent, child) => child === parent || child.startsWith(parent + "/");
+  const overlaps = (protectedPath, codex, skill) => contains(protectedPath, codex) ||
+    contains(protectedPath, skill) || contains(skill, protectedPath);
+  const physical = path => physicalSkillPath(path, caseSensitive).path;
+  const physicalRoot = physical(root);
+  const physicalSkills = physical(join(root, "skills"));
+  // Never resolve a user-supplied link at the target itself.
+  const physicalTarget = skillStat(target)?.isDirectory()
+    ? physical(target) : join(physicalSkills, skillName);
+  const discovery = join(process.env.HOME, ".agents", "skills");
+  const protectedPaths = [...paths, discovery];
+  const physicalPaths = protectedPaths.map(physical);
+  const conflict = protectedPaths.findIndex((path, index) => overlaps(path, root, target) ||
+    overlaps(physicalPaths[index], physicalRoot, physicalTarget));
+  if (conflict !== -1) {
+    const scope = conflict === paths.length ? "the other Codex discovery root" : "portable installation";
+    const message = `Codex Skill path overlaps ${scope}: ${target}`;
+    if (uninstall) {
+      console.log(`Keeping Codex Skill: ${message}`);
+      return;
+    }
+    throw new Error(message);
+  }
+  return physicalPaths.flatMap(path => {
+    try {
+      const node = skillStat(path);
+      return node?.isDirectory() ? [node] : [];
+    } catch (error) {
+      if (error.code !== "ENOTDIR") throw error;
+      return [];
+    }
+  });
+}
+
 async function globalSkill(paths, bytes, tag) {
   const rootArg = process.env.CODEX_HOME || join(process.env.HOME, ".codex");
   let root;
@@ -704,17 +772,8 @@ async function globalSkill(paths, bytes, tag) {
     throw error;
   }
   const target = join(root, "skills", skillName);
-  const overlap = (a, b) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
-  if (paths.some(path => overlap(target, path)) ||
-      paths.some(path => root === path || root.startsWith(path + "/"))) {
-    const message = `Codex Skill path overlaps portable installation: ${target}`;
-    if (bytes === undefined) {
-      console.log(`Keeping Codex Skill: ${message}`);
-      return;
-    }
-    throw new Error(message);
-  }
-  await withSkillDirectories(root, bytes !== undefined, ops => manageSkill(ops, bytes, tag));
+  await withSkillDirectories(root, bytes !== undefined, { paths, uninstall: bytes === undefined },
+    ops => manageSkill(ops, bytes, tag));
   if (bytes !== undefined) console.log(`Installed Codex Skill at ${join(target, "SKILL.md")}. Invoke $forge-kit in Codex.`);
 }
 
