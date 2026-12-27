@@ -1,6 +1,9 @@
 # 三分钟上手
 
-先[安装 forge-kit](installation.md)。下例使用已安装的便携 CLI，将 `/path/to/workspace` 换成已有 Git 主检出根目录。
+先[安装 forge-kit](installation.md)。如果已选择安装全局 Codex 技能，可在普通仓或未初始化的工作台
+打开新 Codex 会话并调用 `$forge-kit`，让 Codex 根据真实检出、项目配置和你的确认辅助初始化与交接。
+
+下例使用已安装的便携 CLI，将 `/path/to/workspace` 换成已有 Git 主检出根目录。
 初始化会安装 Codex 配置和工作约定，建议先用独立示例仓体验。
 
 ```sh
@@ -44,6 +47,13 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
 
 `init` 默认尝试登记工作台。省略 `ui serve` 的 `--cwd` 可查看注册表中的多个实例。
 开始正式验证前，在 `.workbench/workbench.yaml` 中声明共享或仓级验证阶段。
+在工作台运行 `forge apply --json`，根据实际目录、项目清单、脚本、CI 和仓库约定校对命令与工作目录。
+和 Codex 一起核对根仓或子仓卡、`.workbench/workbench.yaml` 的准备与验证阶段、`review`、`tech_stack`
+及最小 `AGENTS.local.md`。用 `forge doctor --json` 检查结果，其中 `hooks_trust` 独立提供 Codex hooks 信任诊断。
+进入本工作台的 Codex 会话，通过 `/hooks` 或 Codex Desktop Settings → Hooks 核实未知信任状态或审批合适的未信任 hooks，
+重新检查并解决问题。可选运行 `forge rex install` 和 `forge ui start`，然后进入实例目录重启或新开 Codex 会话，
+即可加载该实例受管的 `AGENTS.md` 与完整工作流技能。
+
 更多配置见[实例与同步](../03-workbench/instance-and-sync.md)，更多 CLI 命令与排障入口见
 [CLI 命令树](../04-operations/cli-and-troubleshooting.md)。
 

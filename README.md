@@ -43,6 +43,9 @@ Requires macOS, Git, Bun >= 1.4.4 and Codex.
 curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash
 ```
 
+After installation, the optional global Codex skill `$forge-kit` is offered in an interactive terminal.
+Use `--install-codex-skill` or `--skip-codex-skill` after `bash -s --` to choose explicitly.
+
 ## Three-minute start
 
 1. Add the installed CLI to PATH.

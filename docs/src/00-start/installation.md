@@ -30,6 +30,30 @@ bash install.sh --version v0.13.14 --prefix "$HOME/.local/share/forge-kit" --bin
 
 显式参数优先于环境变量。
 
+### 可选的 Codex 全局技能
+
+便携安装完成后，安装器会在可交互的终端询问是否安装全局冷启动技能。
+回答 `y` 或 `yes` 即安装，其他回答或直接回车则跳过。CI 或无可用终端时默认跳过。
+也可用以下参数显式选择，无需询问，两参数不可同时使用。
+
+```sh
+bash install.sh --install-codex-skill
+bash install.sh --skip-codex-skill
+curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash -s -- --install-codex-skill
+```
+
+选择安装时需要 PATH 上可正常运行的 `codex --version`。全局技能安装于
+`${CODEX_HOME:-$HOME/.codex}/skills/forge-kit/SKILL.md`，可在新的 Codex 会话中调用 `$forge-kit`。
+安装器会报告实际安装路径。跳过时不需要可用的 Codex，也会保留原有全局技能。
+
+若可选步骤失败，安装器会报告便携 CLI 已安装完成及技能失败的具体原因，并非零退出。
+解决原因后，用原安装参数加 `--install-codex-skill` 重试即可。
+同名用户文件、目录、符号链接或已被修改的受管技能不会被覆盖。完整的受管技能可重复安装或随版本更新。
+Codex 也会发现 `~/.agents/skills/` 中已有的技能，若存在同名项，调用时请核对 Codex 实际发现和选择的技能。
+
+旧版本如无全局技能资产，默认跳过全局步骤，显式要求安装则报告失败。便携版升级或回退仍可完成，
+已安装的全局技能会保留，直至用户选择安装含有效资产的版本来更新它。
+
 ### 离线安装和校验
 
 从相同的 [GitHub Release](https://github.com/XuanLee-HEALER/forge-kit/releases) 获取安装脚本、归档与同名摘要文件。在可离线访问这些文件的目录内运行：
@@ -81,6 +105,8 @@ bash install.sh --uninstall
 
 卸载只移除该安装所管理的内容和入口，保留无关文件。工作台可以仍引用已卸载的发行包，
 如需继续使用 Observatory，应重新安装并同步工作台。
+卸载同时检查当前有效 Codex 根，仅清除有完整管理记录且未经修改的全局技能。
+如果无法确认归属，安装器会保留内容并提示。卸载不要求 Codex 可用，保留相邻用户技能和其他发现根。
 
 ## 从源码安装
 

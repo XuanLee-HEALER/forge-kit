@@ -43,6 +43,9 @@ flowchart TD
 curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash
 ```
 
+安装完成后，交互终端会询问是否安装可选的 Codex 全局技能 `$forge-kit`。
+可在 `bash -s --` 后使用 `--install-codex-skill` 或 `--skip-codex-skill` 显式选择。
+
 ## 三分钟上手
 
 1. 将已安装的 CLI 加入 PATH。

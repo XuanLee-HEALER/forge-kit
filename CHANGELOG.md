@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.17]
+
+- Offer an optional global Codex `$forge-kit` skill for cold-start workbench setup, with explicit install and skip flags and ownership-checked updates and removal.
+- Validate the independent skill asset in portable packaging and installation, preserving compatibility with older releases.
+- Include Codex hook trust diagnostics in `forge doctor --json`.
+
 ## [0.13.16]
 
 - Add opt-in phase checkpoints and pivots within an open task, with atomic per-repository evidence, explicit decision supersession and checkpoint invalidation.
