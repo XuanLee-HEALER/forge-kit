@@ -29,11 +29,11 @@ grill 对齐可观察承诺，feature 管实施至交付。默认完整：操作
 
 Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否则用 `request_user_input`/`request_user_input_async` 或单独简问即结束本轮。审批短语禁问答，仅收主会话人工单行或 Rex 审批面板人工确认提交单行；查 hook 见证/账本。禁进度文埋待决问题或 `send_message_to_user_async` 提问后继续执行。
 
-冻结后主控仅编排账本/规格、派独立评审/验证、简报；业务/生产代码、数据库迁移、契约测试只交 `implementer`。实现/质量评审查 `forge instance show engineering <repo> --json`，不变量必守，偏好不单独阻断。
+冻后主控仅编排账本/规格、派独立评审/验证、简报；业务/生产代码、数据库迁移、契约测试只交 `implementer`。实现/质量评审查 `forge instance show engineering <repo> --json`，不变量必守，偏好不单独阻断。
 
-`forge ledger amend` 不另设人工审批门槛。`--reason` 如实记操作者本次明确批准变更，或无人值守测试夹具/接线修复；保留原业务断言/阈值，禁虚构/沿用旧批准。交付报告列全修订/理由。
+`forge ledger amend` 无额外人工审批。`--reason` 如实记操作者本次明确批准变更，或无人值守测试夹具/接线修复；保留原业务断言/阈值，禁虚构/沿用旧批准。交付报告列全修订/理由。
 
-缺陷/报警用 bugfix，凭问题环境只读证据定性。改权益/业务承诺/授权边界须列选项/损失/代价请用户裁决。已冻承诺变更须用户确认后 amend、按影响重冻/验证，冻结用例保留原断言。
+缺陷/报警用 bugfix，凭问题环境只读证据定性。改权益/业务承诺/授权边界须列选项/损失/代价请用户裁决。已冻承诺变更须用户确认后 amend、按影响重冻/验证，冻结用例留原断言。
 
 鉴权/测试/验收辅助/环境边界先查实际代码控制点再评风险，禁未读代码拒绝。遵守操作者安全/交付边界，禁擅加白名单等限制。
 
@@ -45,9 +45,9 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 
 ## 评审、验证与交付
 
-review 派前查冻规、`forge ledger reviews <task-id>`、`forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片/综合。主线程留原稿，`forge ledger review-record` 记角色/范围/会话。verify 干净检出目标 SHA，跑选中阶段/公开入口验收。报告列实测输出/退出码或持久化结果，区分执行通过/仅编译/失败/未验证。ship 按实例终点/本次授权执行，默认 PR 合入 main 核远端回执。移交/批次按任务记版本/见证。外部 PR 意见用 pr-triage。
+review 派前查冻规、`forge ledger reviews <task-id>`、`forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片/综合。主线程留原稿，`forge ledger review-record` 记角色/范围/会话。verify 干净检出目标 SHA，验收选中阶段/公开入口。报告列实测输出/退出码或持久化结果，区分执行通过/仅编译/失败/未验证。ship 按实例终点/本次授权执行，默认 PR 合入 main 核远端回执。移交/批次按任务记版本/见证。外部 PR 意见用 pr-triage。
 
-熔断即停。本轮操作者明确批准才按授权续修，用 `review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
+熔断即停。本轮操作者明确批准才按授权续修，`review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
 
 不可逆动作前核精确资源/版本/动作/内容摘要。快轨可随冻结批准范围/终点。runbook 与快轨须主会话整句人工批准，受授权会话/时效/外部状态约束。漂移即停，留已确认回执。凭据限适用环境，日志仅留脱敏结果。部署方落实最小权限/分支保护/必要 CI 检查。
 
