@@ -59,7 +59,7 @@ function registerInstanceCommands(program: Command) {
     .argument("[command]")
     .addHelpText(
       "after",
-      "\n  forge instance show engineering [default|<repo>] --json\n    Only engineering allows omission of the show ID.",
+      "\n  forge instance show engineering [default|<repo>] --json\n    Only engineering allows omission of the show ID. Use ./default for a repo named default.",
     )
     .action(rejectInstanceOperation);
 
@@ -83,6 +83,14 @@ function registerInstanceCommands(program: Command) {
     .command("list")
     .description("List effective instance settings")
     .option("--json", "Print JSON")
+    .addHelpText(
+      "after",
+      `
+Engineering entries (when configured): the global default entry first, then explicitly configured repositories.
+If a configured repository is named default, both entries share id and source.
+Query the first with forge instance show engineering default --json
+and the later repository entry with forge instance show engineering ./default --json.`,
+    )
     .action(async () => {
       const root = await currentWorkbench();
       const { listInstanceInstalledSkills } = await import("../assets/skills");
@@ -115,7 +123,8 @@ function registerInstanceCommands(program: Command) {
   forge instance show engineering [default|<repo>] --json
     Shows effective engineering invariants and preferences, including disabled preferences.
     Only engineering allows omission of the ID (defaults to default).
-    Use . for the root repository and ./default for a repository named default.`,
+    Use . for the root repository and ./default for a repository named default.
+    In list, the global default entry comes first and the same-ID repository entry later; both share source.`,
     )
     .action(async (kind: string, id: string | undefined) => {
       const root = await currentWorkbench();

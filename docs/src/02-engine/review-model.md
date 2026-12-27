@@ -47,7 +47,8 @@ blob 开头 8192 字节内的前导注释可提供 `@generated`，或同时含 `
 ### 工程约束在评审中的适用
 
 受管 `implementer` 在实施前、`reviewer-quality` 在评审时，均在任务书指定的工作台根执行
-`forge instance show engineering <repo> --json`，默认范围用 `default`。
+`forge instance show engineering <repo> --json`，默认范围用 `default`，名为 `default` 的仓用 `./default`。
+若列表中有两个同名 engineering 项 `default`，首条为全局，后续为仓。
 仅无命令环境时读取工作台中的受管默认工程规范
 `.agents/skills/feature/references/default-engineering-standards.md`。
 若查询失败（包括其他仓的配置非法），须报告并等待更正。

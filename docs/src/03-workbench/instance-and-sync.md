@@ -177,11 +177,13 @@ forge doctor --json
 ```
 
 省略 ID 或使用 `default` 取得全局有效规则；查询任意已登记仓，即使没有仓级配置，也可取得该仓有效规则。
+根仓用 `.`，名为 `default` 的仓用 `./default`。
 JSON 沿用实例条目格式，`kind` 为 `engineering`，`id` 为查询范围。
 `value.invariants` 每项包含 `id`、`rule`、`source`，`value.preferences` 每项还包含布尔 `enabled`。
 记录的 `source` 为 `default` 或 `workbench`，后者包括全局或仓级写入、关闭及恢复。
-显式关闭项仍包含在结果中。只有配置此扩展时 `list` 才新增 engineering 项（默认范围及显式配置的仓），
-未知仓查询失败。即使查询默认范围，也会验证整个扩展；任一仓配置错误时查询非零退出且无部分结果，
+显式关闭项仍包含在结果中。只有配置此扩展时 `list` 才新增 engineering 项，首条为全局默认范围，后续为显式配置的仓。
+若显式配置了名为 `default` 的仓，列表中两个 engineering 项的 `id`（`default`）及 `source` 相同。
+首条全局规则用 `default` 回查，后续同名仓用 `./default` 回查。未知仓查询失败。即使查询默认范围，也会验证整个扩展；任一仓配置错误时查询非零退出且无部分结果，
 `doctor` 报告错误。修正或删除错误配置后重新查询即可恢复。无配置时 list 与 doctor 的既有行为保持不变。
 
 工程不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离，无需逐条决定或冻结。
