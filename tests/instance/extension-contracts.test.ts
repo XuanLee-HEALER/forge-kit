@@ -20,6 +20,7 @@ const kinds = [
   "commit_policy",
   "tech_stack",
   "runs_cleanup",
+  "engineering",
 ] as const;
 const primitives = ["status", "logs", "metrics", "query"] as const;
 let candidate: string;
@@ -46,6 +47,7 @@ test(
       commit_policy: /commit_policy:.*repos:.*subject_pattern:.*max_subject_length:.*guidance:/s,
       tech_stack: /tech_stack:.*repos:/s,
       runs_cleanup: /runs_cleanup:.*warn_total_mb:.*min_dir_mb:.*extra_globs:.*protect_globs:.*repos:/s,
+      engineering: /engineering:.*invariants:.*preferences:.*repos:/s,
     };
     const io = {
       verification: [/FORGE_VERIFY_CHECKOUT/, /FORGE_ACTIVE_STAGE/, /exit 0/i, /timeout/i],
@@ -76,6 +78,7 @@ test(
         /stack:<repo>:<id>/,
       ],
       runs_cleanup: [/yaml/i, /--apply/, /POSIX/],
+      engineering: [/forge instance show engineering/, /source/, /enabled/],
     };
     const invariants = {
       verification: [/inputs/, /executable/, /relative to cwd/],
@@ -102,6 +105,7 @@ test(
       ],
       tech_stack: [/\bid\b/i, /\bfile\b/i, /(?:\bfreeze\b|冻结)/i],
       runs_cleanup: [/CLOSED/, /memory\.md/, /report_path/],
+      engineering: [/invariants/i, /disabled/i, /preferences/i],
     };
     for (const kind of kinds) {
       const entry = json[kind];
@@ -357,18 +361,18 @@ test(
 );
 
 test(
-  "R01 the candidate declares v0.13.18 and the installed ship Skill gates forced close",
+  "R01 the candidate declares v0.13.19 and the installed ship Skill gates forced close",
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.18");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.19");
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.13.18" },
+        kit: { version: "0.13.19" },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.18");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.18");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.19");
+      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.19");
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;

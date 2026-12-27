@@ -94,10 +94,16 @@ function createFixture(s: ReturnType<typeof sandbox>) {
     revisions.set(name, s.git(dir, "rev-parse", "HEAD").trim());
   }
 
-  function configure(rules?: Record<string, unknown>) {
+  function configure(rules?: Record<string, unknown>, engineering?: unknown) {
     s.privateFile(
       configPath,
-      stringify({ ...config, repos, ...(rules && { extensions: { tech_stack: { repos: rules } } }) }),
+      stringify({
+        ...config,
+        repos,
+        ...(rules && {
+          extensions: { tech_stack: { repos: rules }, ...(engineering === undefined ? {} : { engineering }) },
+        }),
+      }),
     );
   }
   configure();
@@ -426,3 +432,37 @@ for (const mode of ["full", "targeted"] as const) {
     timeout,
   );
 }
+
+test(
+  "C13 configured engineering does not introduce freeze gates or remove stack approvals",
+  () => {
+    withInstance(({ configure, open }) => {
+      configure(
+        { web: [date] },
+        {
+          invariants: [{ id: "Fixture-invariant", rule: "Preserve local records." }],
+          preferences: [{ id: "IP-05", disabled: true }],
+        },
+      );
+      const complete = open("engineering-complete");
+      const incomplete = open("engineering-missing-stack");
+      const row = "- web/dates: USE — Use the shared fixture component.";
+      complete.spec(section(row));
+      const frozen = complete.freeze();
+      stackChecks(frozen.event, [
+        {
+          repo: "web",
+          id: "dates",
+          status: "USE",
+          reason: "Use the shared fixture component.",
+          decision_seq: null,
+        },
+      ]);
+      expect(complete.status().events.filter((event) => /DECISION|AMEND/.test(event.event_type))).toEqual([]);
+      missingRule(incomplete, date);
+      incomplete.spec(section(row));
+      incomplete.freeze();
+    });
+  },
+  timeout,
+);
