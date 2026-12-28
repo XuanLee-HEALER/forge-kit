@@ -33,11 +33,18 @@ function prepare(f: Fixture) {
 }
 
 function hook(f: Fixture, payload: Record<string, unknown>) {
-  const p = Bun.spawnSync([process.execPath, candidateCli, "guard"], {
-    cwd: f.s.work,
-    env: f.s.env,
-    stdin: Buffer.from(JSON.stringify({ cwd: f.s.work, session_id: parentSession, ...payload })),
-  });
+  const p = Bun.spawnSync(
+    [
+      process.execPath,
+      candidateCli,
+      payload.hook_event_name === "UserPromptSubmit" ? "ledger-hook" : "guard",
+    ],
+    {
+      cwd: f.s.work,
+      env: f.s.env,
+      stdin: Buffer.from(JSON.stringify({ cwd: f.s.work, session_id: parentSession, ...payload })),
+    },
+  );
   expect(p.exitCode, p.stderr.toString()).toBe(0);
   return p.stdout.toString().trim() ? JSON.parse(p.stdout.toString()).hookSpecificOutput : undefined;
 }
@@ -212,6 +219,83 @@ test(
       } finally {
         db.close();
       }
+    }),
+  30_000,
+);
+
+test(
+  "A1 the existing emergency lock rejects abandonment until the emergency exits",
+  () =>
+    withParentFixture((f) => {
+      prepare(f);
+      const cli = (...args: string[]) =>
+        f.invoke(candidateCli, parentSession, ["guard", "break-glass", ...args]);
+      expect(cli("prepare", "--reason", "Synthetic emergency").code).toBe(0);
+      const emergency = JSON.parse(cli("status", "--json").out).current.break_glass_id;
+      hook(f, { hook_event_name: "UserPromptSubmit", prompt: "进入应急模式 " + emergency });
+      expect(JSON.parse(cli("status", "--json").out).current.status).toBe("ACTIVE");
+      const before = snapshot(f.s.work);
+      expect(guard(f, "forge ledger abandon " + id + " --reason superseded")).toMatchObject({
+        permissionDecision: "deny",
+        permissionDecisionReason: expect.stringMatching(/应急|break.glass/i),
+      });
+      expect(snapshot(f.s.work)).toEqual(before);
+      expect(cli("exit", emergency, "--summary", "Synthetic emergency resolved").code).toBe(0);
+      expect(guard(f, "forge ledger abandon " + id + " --reason superseded")).toBeUndefined();
+      f.ledger(parentSession, "abandon", id, "--reason", reason, "--json");
+      expect(f.status(id).task.status).toBe("ABANDONED");
+    }),
+  30_000,
+);
+
+test(
+  "A3 an abandoned child is resolved without absorption while closed pending work still blocks its parent",
+  () =>
+    withParentFixture((f) => {
+      f.open(parentSession, "parent");
+      f.open("child-session", "child-open", "local", "--parent", "parent");
+      f.reject(/unresolved child/i, parentSession, "abandon", "parent", "--reason", reason);
+      const parentBefore = f.status("parent");
+      const childBefore = f.status("child-open");
+      f.ledger("child-session", "abandon", "child-open", "--reason", reason, "--json");
+      expect(f.status("child-open").events.slice(0, -1)).toEqual(childBefore.events);
+      expect(f.status("parent").events).toEqual(parentBefore.events);
+      expect(f.status("parent").task.children).toContainEqual({
+        task_id: "child-open",
+        status: "ABANDONED",
+        absorbed: [],
+        discarded: [],
+        pending: [],
+      });
+      f.reject(/ABANDONED|closed/i, parentSession, "absorb", "parent", "--child", "child-open", "--json");
+      f.open("closed-session", "child-closed", "local", "--parent", "parent");
+      f.ledger(
+        "closed-session",
+        "close",
+        "child-closed",
+        "--force-incomplete",
+        "--reason",
+        reason,
+        "--no-archive",
+      );
+      f.reject(/unresolved child/i, parentSession, "abandon", "parent", "--reason", reason);
+      const before = f.ledger(parentSession, "stats", "--json");
+      f.ledger(
+        parentSession,
+        "absorb",
+        "parent",
+        "--child",
+        "child-closed",
+        "--discard",
+        "--reason",
+        reason,
+        "--json",
+      );
+      f.ledger(parentSession, "abandon", "parent", "--reason", reason, "--json");
+      const after = f.ledger(parentSession, "stats", "--json");
+      expect(after.tasks.by_status).toMatchObject({ CLOSED: before.tasks.by_status.CLOSED, ABANDONED: 2 });
+      expect(after.durations_ms).toEqual(before.durations_ms);
+      expect(f.status("parent").task.status).toBe("ABANDONED");
     }),
   30_000,
 );
