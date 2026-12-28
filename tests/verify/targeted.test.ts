@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
+import { writeVerificationReport } from "../../src/verify/verification-output";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { success, withLifecycle } from "../helpers/v070-lifecycle";
@@ -23,13 +24,7 @@ function verification(f: Lifecycle, repo: ReturnType<Lifecycle["initRepo"]>, id:
   const freezeSeq = f.ledger("spec-status", id).freeze_seq;
   const receipts = () =>
     task.evidence().filter((event) => ["lint", "test", "build", "hurl"].includes(event.receipt.kind));
-  function checkResult(
-    result: ReturnType<typeof call>,
-    kind: string,
-    command: string[],
-    exitCode: number,
-    publicCommand = command,
-  ) {
+  function checkResult(result: ReturnType<typeof call>, kind: string, command: string[], exitCode: number) {
     const passed = exitCode === 0;
     expect(result.code, result.out + result.err).toBe(passed ? 0 : 1);
     const summary = JSON.parse(result.out);
@@ -38,7 +33,7 @@ function verification(f: Lifecycle, repo: ReturnType<Lifecycle["initRepo"]>, id:
     const observed = summary.results[0];
     expect(observed).toMatchObject({
       kind,
-      command: publicCommand,
+      command,
       exit_code: exitCode,
     });
     expect(typeof observed.output_excerpt, result.out).toBe("string");
@@ -56,14 +51,18 @@ function verification(f: Lifecycle, repo: ReturnType<Lifecycle["initRepo"]>, id:
           freeze_seq: freezeSeq,
           mode: "targeted",
           output_excerpt: observed.output_excerpt,
-          log_path: join(realpathSync(f.s.work), observed.log_path),
+          log_path: observed.log_path,
         },
       },
     });
-    expect(observed.log_path).toMatch(/^\.workbench\//);
-    expect(result.out + result.err).not.toContain(f.s.root);
+    const reportPath = join(f.s.root, "verification-report.json");
+    writeVerificationReport(reportPath, summary, { cwd: f.s.work, repo: repo.name });
+    const report = readFileSync(reportPath, "utf8");
+    for (const path of [f.s.root, realpathSync(f.s.root)]) expect(report).not.toContain(path);
+    expect(JSON.parse(report).results[0].log_path).toMatch(/^\.workbench\//);
+    expect(JSON.parse(report)).toMatchObject({ ok: passed, results: [{ exit_code: exitCode }] });
     expect(task.status().task.status).toBe("OPEN");
-    return { summary, latest, log: readFileSync(join(realpathSync(f.s.work), observed.log_path), "utf8") };
+    return { summary, latest, report, log: readFileSync(observed.log_path, "utf8") };
   }
   return { call, receipts, checkResult };
 }
@@ -98,8 +97,10 @@ console.log("fixture runner executed");
       ] as const;
       for (const [kind, ...prefix] of expected) {
         const command = [...prefix, ...args];
-        const publicCommand = command.map((arg) => arg.replace(unintended, "[redacted path]"));
-        const { log } = checkResult(call(kind, ...command), kind, command, 0, publicCommand);
+        const { log, report } = checkResult(call(kind, ...command), kind, command, 0);
+        expect(JSON.parse(report).results[0].command).toEqual(
+          command.map((arg) => arg.replace(unintended, "[redacted path]")),
+        );
         expect(log).toContain("fixture runner executed");
       }
       expect(
@@ -130,7 +131,7 @@ test(
       writeFileSync(
         runner,
         `#!/usr/bin/env bun
-import { readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
+import { readFileSync, writeFileSync, writeSync } from "node:fs";
 const [mode, secret] = process.argv.slice(2);
 const expected = readFileSync(${JSON.stringify(secretFile)}, "utf8");
 if (mode === "silent") process.exit(0);
@@ -167,9 +168,9 @@ process.exit(mode === "fail" ? 19 : 0);
         const command = JSON.parse(raw.out).results[0].command;
         expect(command.slice(0, 2)).toEqual(["exit-runner", mode]);
         expect(command).toHaveLength(3);
-        const { latest, log } = checkResult(raw, "test", command, code);
+        const { latest, log, report } = checkResult(raw, "test", command, code);
         logPaths.add(latest.receipt.meta.log_path);
-        for (const output of [raw.out + raw.err, latest.payload_json, log]) {
+        for (const output of [raw.out + raw.err, latest.payload_json, log, report]) {
           for (const secret of [...redactionFragments, ...pem, "fixtureAssignmentPartTest"]) {
             expect(output).not.toContain(secret);
           }
@@ -271,10 +272,22 @@ test(
             results: [
               {
                 exit_code: failed.meta.exit_code,
-                log_path: relative(realpathSync(f.s.work), failed.meta.log_path),
+                log_path: failed.meta.log_path,
                 output_excerpt: failed.meta.output_excerpt,
               },
             ],
+          });
+        }
+        if (failure !== "launch") {
+          const reportPath = join(f.s.root, "failure-report.json");
+          writeVerificationReport(reportPath, JSON.parse(result.out), { cwd: f.s.work, repo: repo.name });
+          const report = readFileSync(reportPath, "utf8");
+          expect(report).toMatch(message);
+          expect(report).not.toContain(f.s.root);
+          expect(report).not.toContain(realpathSync(f.s.root));
+          expect(JSON.parse(report).results[0]).toMatchObject({
+            exit_code: failed.meta.exit_code,
+            log_path: expect.stringMatching(/^\.workbench\//),
           });
         }
         if (failure === "timeout") {

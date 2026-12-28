@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { writeVerificationReport } from "../../src/verify/verification-output";
 import { prepareFixture, type PrepareFixture, verifyFail, verifyPass } from "./prepare-fixture";
 
 function targetedReceipts(f: PrepareFixture) {
@@ -61,15 +62,18 @@ for (const [environment, unavailable] of [
         ok: true,
         task_id: f.id,
         head,
-        results: [
-          {
-            kind: "test",
-            command: ["[redacted path]", "-e", command[2].replace(ranIn, "[redacted path]")],
-            exit_code: 0,
-          },
-        ],
+        results: [{ kind: "test", command, exit_code: 0 }],
       });
       expect(result.results).toHaveLength(1);
+      const reportPath = join(f.s.root, "prepare-report.json");
+      writeVerificationReport(reportPath, result, { cwd: f.s.work, repo: "service" });
+      const report = readFileSync(reportPath, "utf8");
+      for (const path of [f.s.root, realpathSync(f.s.root)]) expect(report).not.toContain(path);
+      expect(JSON.parse(report).results[0]).toMatchObject({
+        kind: "test",
+        command: ["[redacted path]", "-e", command[2].replace(ranIn, "[redacted path]")],
+        exit_code: 0,
+      });
       const checkout = readFileSync(ranIn, "utf8");
       expect(checkout).not.toBe(f.dir);
       expect(f.steps()).toEqual([
