@@ -3,6 +3,9 @@ import { createSha256 } from "../../shared/hash";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+/** Legacy fixture argument errors contain a safe usage hint or validated fixture name only. */
+export class FixtureArgumentError extends Error {}
+
 /** Validate fixture declarations without touching the underlying file paths. */
 function fixtureEntries(entries: readonly string[]) {
   const parsed = new Map<string, string>();
@@ -12,10 +15,10 @@ function fixtureEntries(entries: readonly string[]) {
     const source = entry.slice(separator + 1);
     // A fixture may name its file, but must never override Git, Bun or other runtime settings.
     if (separator < 1 || !validFixtureName(name) || !isAbsolute(source))
-      throw new Error(
+      throw new FixtureArgumentError(
         "Expected --fixture-env NAME=/absolute/file with a FORGE_FIXTURE_ prefix or _TEST_FILE, _TEST_ARCHIVE, _FIXTURE_FILE or _FIXTURE_ARCHIVE suffix",
       );
-    if (parsed.has(name)) throw new Error("Duplicate fixture name: " + name);
+    if (parsed.has(name)) throw new FixtureArgumentError("Duplicate fixture name: " + name);
     parsed.set(name, source);
   }
   return parsed;

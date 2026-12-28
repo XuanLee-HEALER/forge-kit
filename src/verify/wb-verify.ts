@@ -25,6 +25,7 @@ import { executeVerificationPreparation } from "./execution/verification-prepare
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
 import { verificationOutput } from "./verification-output";
+import { FixtureArgumentError } from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -235,7 +236,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     if (error instanceof VerificationSchedulingError) throw error;
     run?.schedule?.checkpoint();
     const failure = run?.canRecordAborted ? run.abort(error) : error;
-    if (run?.phase === "verification static preflight")
+    if (run?.phase === "verification static preflight" && !(error instanceof FixtureArgumentError))
       throw verificationOutput({ cwd: root, repo: run.snap.repo }).error(failure);
     throw failure;
   } finally {
