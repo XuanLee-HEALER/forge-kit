@@ -12,7 +12,9 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   recordedVerificationSelection,
+  recordedBlockedStages,
   type FullVerificationMeta,
+  type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
 import {
   attachmentGeneration,
@@ -125,35 +127,24 @@ function reviewReceipt(ledger: LedgerReader, binding: Binding, fact: Fact, role:
 /** Publish only stage names and execution results; a recorded pass cannot prove current policy coverage. */
 function stageResults(meta: EvidencePayload["meta"]) {
   if (!Array.isArray(meta?.stages)) return [];
-  return meta.stages.flatMap(
-    (
-      stage: {
-        stage?: unknown;
-        exit_code?: unknown;
-        termination?: unknown;
-        reused?: unknown;
-        reused_from_sha?: unknown;
-        reused_from_seq?: unknown;
-      } | null,
-    ) => {
-      const name = memoryText(stage?.stage, 96);
-      if (!name) return [];
-      const code =
-        typeof stage?.exit_code === "number" && Number.isInteger(stage.exit_code) ? stage.exit_code : null;
-      return [
-        {
-          stage: name,
-          exit_code: code,
-          ...(stage?.reused === true && {
-            reused: true,
-            reused_from_sha: recordedOid(stage.reused_from_sha),
-            reused_from_seq: Number.isSafeInteger(stage.reused_from_seq) ? stage.reused_from_seq : null,
-          }),
-          status: code === null ? "unknown" : code !== 0 || stage?.termination ? "fail" : "pass",
-        },
-      ];
-    },
-  );
+  return meta.stages.flatMap((stage: VerificationStageResult | null) => {
+    const name = memoryText(stage?.stage, 96);
+    if (!name) return [];
+    const code =
+      typeof stage?.exit_code === "number" && Number.isInteger(stage.exit_code) ? stage.exit_code : null;
+    return [
+      {
+        stage: name,
+        exit_code: code,
+        ...(stage?.reused === true && {
+          reused: true,
+          reused_from_sha: recordedOid(stage.reused_from_sha),
+          reused_from_seq: Number.isSafeInteger(stage.reused_from_seq) ? stage.reused_from_seq : null,
+        }),
+        status: code === null ? "unknown" : code !== 0 || stage?.termination ? "fail" : "pass",
+      },
+    ];
+  });
 }
 
 /** Check executable source and recorded execution depth before using a verification receipt. */
@@ -198,6 +189,7 @@ function verificationReceipt(
             typeof stage?.stage === "string" && stage.stage ? [stage.stage] : [],
           )
         : [];
+      let acceptsReuse: ReturnType<typeof incrementalReceiptVerifier> | undefined;
       if (
         payload.status === "pass" &&
         (!current?.policy_sha256 ||
@@ -215,7 +207,7 @@ function verificationReceipt(
                   acceptsReuse: (result) => {
                     if (!event.sha || phaseScope) return false;
                     try {
-                      return incrementalReceiptVerifier(
+                      acceptsReuse ??= incrementalReceiptVerifier(
                         ledger,
                         {
                           task: task.task_id,
@@ -230,7 +222,8 @@ function verificationReceipt(
                           config: resolveInstance(ledger.workbenchRoot),
                         },
                         current,
-                      )(result);
+                      );
+                      return acceptsReuse(result);
                     } catch {
                       return false;
                     }
@@ -270,6 +263,15 @@ function verificationReceipt(
         : [],
     }),
     ...(selection && {
+      ...(meta?.blocked_stages?.length && {
+        blocked_stages: (recordedBlockedStages(meta, selection.selected_stages) ?? []).map(
+          ({ id, reason, blocked_by }) => ({
+            id: memoryText(id, 96) ?? "",
+            reason,
+            blocked_by: blocked_by.map((upstream) => memoryText(upstream, 96) ?? ""),
+          }),
+        ),
+      }),
       skipped_stages: selection.skipped_stages.map(({ id, reason }) => ({
         id: memoryText(id, 96) ?? "",
         reason,

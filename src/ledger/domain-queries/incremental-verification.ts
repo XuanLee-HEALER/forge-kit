@@ -76,6 +76,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const policies = new Map<string, ReturnType<typeof verificationPolicyProofs>>();
   const selections = new Map<string, ReturnType<typeof verificationSelection>["receipt"]>();
   const differences = new Map<string, string[]>();
+  const origins = new Map<string, StageReceipt | undefined>();
   let chain: boolean | undefined;
   let rows: ReturnType<typeof incrementalVerificationEvents> | undefined;
   function policy(receipt: Receipt) {
@@ -185,8 +186,29 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     );
   }
 
-  /** Find the latest real execution without crossing a failed or unverifiable attempt. */
+  /** Memoize origin checks within this snapshot, including negative evidence. */
   function find(target: StageReceipt): StageReceipt | undefined {
+    const { seq, sha, meta, result } = target;
+    const key = JSON.stringify([
+      seq,
+      sha,
+      result.stage,
+      result.incremental_policy_sha256,
+      result.incremental_execution_sha256,
+      meta.environment,
+      meta.policy_sha256,
+      meta.verification_scope,
+      meta.offline,
+      meta.fixture_sha256,
+    ]);
+    if (origins.has(key)) return origins.get(key);
+    const origin = scanOrigin(target);
+    origins.set(key, origin);
+    return origin;
+  }
+
+  /** Find the latest real execution without crossing a failed or unverifiable attempt. */
+  function scanOrigin(target: StageReceipt): StageReceipt | undefined {
     if (
       freeze === null ||
       target.seq < floor ||

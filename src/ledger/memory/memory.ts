@@ -244,7 +244,14 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
           ...[repo.verification, repo.fat, repo.deployment].flatMap((fact) =>
             fact.summary ? [fact.kind + " " + fact.summary] : [],
           ),
-          ...repo.verification.stages.map((stage) => `${stage.stage} ${stage.status}`),
+          ...repo.verification.stages.map((stage) =>
+            stage.reused
+              ? `${stage.stage} reused (#${stage.reused_from_seq ?? "?"} @${stage.reused_from_sha?.slice(0, 8) ?? "?"})`
+              : `${stage.stage} ${stage.status}`,
+          ),
+          ...(repo.verification.blocked_stages ?? []).map(
+            ({ id, reason, blocked_by }) => `${id} blocked (${reason}: ${blocked_by.join(", ")})`,
+          ),
           ...(repo.verification.skipped_stages ?? []).map(({ id, reason }) => `${id} skipped (${reason})`),
           ...Object.entries(repo.inherited).flatMap(([kind, proof]) =>
             proof ? [`inherited ${kind} @${proof.sha?.slice(0, 8) ?? "?"} ${proof.reason}`] : [],
