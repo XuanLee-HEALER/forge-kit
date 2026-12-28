@@ -86,11 +86,11 @@ test("T14 selected action and dependency stage requirements aggregate before che
     const stages = {
       base: { action: "base", required_fixture_env: [names[2], names[3]] },
       check: { action: "check", depends_on: ["base"] },
-      extra: { action: "extra", required_fixture_env: ["FORGE_FIXTURE_UNUSED"] },
+      extra: { action: "extra", when_globs: ["never/**"], required_fixture_env: ["FORGE_FIXTURE_UNUSED"] },
     };
     f.configure(
       { warm, base, check, extra },
-      { environment: "isolated", prepare: ["warm"], stages: ["base", "check"] },
+      { environment: "isolated", prepare: ["warm"], stages: ["base", "check", "extra"] },
       stages,
     );
     f.open();
@@ -104,6 +104,8 @@ test("T14 selected action and dependency stage requirements aggregate before che
       expect(checkout()).toBe("");
     };
     fail([], ...names);
+    const dependencyOmitted = [0, 1, 3].flatMap((index) => ["--fixture-env", `${names[index]}=${fixture}`]);
+    fail(dependencyOmitted, names[2]);
     fail(args([fixture, absent, absent, fixture]), names[1], names[2]);
     fail(args([fixture, link, fixture, fixture]), names[1]);
     fail(args([fixture, f.s.root, fixture, fixture]), names[1]);
@@ -130,7 +132,7 @@ test("T14 selected action and dependency stage requirements aggregate before che
     };
     f.configure(
       { warm, base, check: tamper, extra },
-      { environment: "isolated", prepare: ["warm"], stages: ["base", "check"] },
+      { environment: "isolated", prepare: ["warm"], stages: ["base", "check", "extra"] },
       stages,
     );
     const modified = f.verify("--isolated", ...args([fixture, fixture, fixture, fixture]));

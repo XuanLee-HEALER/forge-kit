@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { realpathSync } from "node:fs";
 import { stringify, parse } from "yaml";
 import { kit, sandbox } from "../helpers/sandbox";
 
@@ -61,6 +62,15 @@ test("T15 doctor independently rejects malformed stage and action fields and acc
       expect(result.code, result.err + result.out).toBe(0);
       expect(JSON.parse(result.out).ok).toBe(true);
     }
+    const diagnostics = (result: ReturnType<typeof doctor>, field: string) => {
+      expect(result.code).not.toBe(0);
+      expect(result.out + result.err).toContain(field);
+      const issues = JSON.stringify(JSON.parse(result.out).issues);
+      expect(issues).toContain(field);
+      expect(issues).not.toContain(s.root);
+      expect(issues).not.toContain(realpathSync(s.root));
+      expect(result.out + result.err).not.toContain(inputPath);
+    };
     const malformed = ["FORGE_FIXTURE_INPUT", [], ["invalid-name"], [42], [inputPath]];
     for (const location of ["action", "stage"] as const) {
       for (const value of malformed) {
@@ -68,9 +78,7 @@ test("T15 doctor independently rejects malformed stage and action fields and acc
         const target = location === "action" ? extensions.actions.check : extensions.stages.check;
         Object.assign(target, { required_fixture_env: value });
         const result = doctor(extensions);
-        expect(result.code).not.toBe(0);
-        expect(result.out + result.err).toContain("required_fixture_env");
-        expect(result.out + result.err).not.toContain(inputPath);
+        diagnostics(result, "required_fixture_env");
       }
     }
     for (const [field, value] of [
@@ -81,8 +89,11 @@ test("T15 doctor independently rejects malformed stage and action fields and acc
       const extensions = make();
       Object.assign(extensions.stages.check, { [field as string]: value });
       const result = doctor(extensions);
-      expect(result.code).not.toBe(0);
-      expect(result.out + result.err).toContain(field as string);
+      if (field === "always") diagnostics(result, field);
+      else {
+        expect(result.code).not.toBe(0);
+        expect(result.out + result.err).toContain(field as string);
+      }
     }
   } finally {
     s.cleanup();
