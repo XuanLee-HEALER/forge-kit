@@ -108,6 +108,13 @@ function checkParserScript(dir: string, project: boolean, script: string | undef
   accessSync(file, constants.R_OK);
 }
 
+/** Retain the new field's configuration location without exposing the local workbench root. */
+function verificationField(path: string, name: string) {
+  const config = path.lastIndexOf("/.workbench/workbench.yaml extensions.");
+  const location = config < 0 ? path : path.slice(config + 1);
+  return location + "." + name;
+}
+
 /** Reject empty, duplicate or inadmissible fixture names without exposing their values. */
 function requiredFixtureEnv(value: unknown, path: string): string[] {
   if (!Array.isArray(value) || !value.length)
@@ -166,7 +173,10 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
       throw new Error(path + ".inputs repeats a file");
   }
   if (Object.hasOwn(a, "required_fixture_env"))
-    action.required_fixture_env = requiredFixtureEnv(a.required_fixture_env, path + ".required_fixture_env");
+    action.required_fixture_env = requiredFixtureEnv(
+      a.required_fixture_env,
+      verificationField(path, "required_fixture_env"),
+    );
   if (parser) {
     const issue = failureParserCommandIssue(argv, action.inputs);
     if (issue) throw new Error(path + ".argv " + issue + "; see forge instance contract failure_parser");
@@ -334,13 +344,16 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
     if (dependencies.length) stage.depends_on = dependencies;
   }
   if (Object.hasOwn(s, "always")) {
-    const field = path + ".always";
+    const field = verificationField(path, "always");
     if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
     if (typeof s.always !== "boolean") throw new Error(field + " must be a boolean");
     if (s.always) stage.always = true;
   }
   if (Object.hasOwn(s, "required_fixture_env"))
-    stage.required_fixture_env = requiredFixtureEnv(s.required_fixture_env, path + ".required_fixture_env");
+    stage.required_fixture_env = requiredFixtureEnv(
+      s.required_fixture_env,
+      verificationField(path, "required_fixture_env"),
+    );
   if (s.observe === undefined) return stage;
   const observe = str(s.observe, path + ".observe");
   const observer = actions.get(observe)?.value;
