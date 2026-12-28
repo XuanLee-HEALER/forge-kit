@@ -61,7 +61,13 @@ for (const [environment, unavailable] of [
         ok: true,
         task_id: f.id,
         head,
-        results: [{ kind: "test", command, exit_code: 0 }],
+        results: [
+          {
+            kind: "test",
+            command: ["[redacted path]", "-e", command[2].replace(ranIn, "[redacted path]")],
+            exit_code: 0,
+          },
+        ],
       });
       expect(result.results).toHaveLength(1);
       const checkout = readFileSync(ranIn, "utf8");
