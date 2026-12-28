@@ -1,5 +1,5 @@
 import type { TaskReadAccess } from "../base/types";
-import { readFrozenPayload, replaySpecEvents } from "./spec-state";
+import { hasLockDocuments, readFrozenPayload, replaySpecEvents } from "./spec-state";
 
 type FreezeProjection = {
   spec_dir: string;
@@ -48,6 +48,7 @@ export function latestLockProjection(
         EXISTS(SELECT 1 FROM events later WHERE later.task_id=events.task_id
           AND later.seq>events.seq AND later.event_type='CHILD_ABSORBED') AS absorbed
        FROM events WHERE task_id=? AND seq=? AND json_valid(payload_json)
+         AND json_type(payload_json)='object'
          AND NOT EXISTS (SELECT 1 FROM json_each(payload_json)
            GROUP BY key HAVING count(*) > 1)
          AND NOT EXISTS (SELECT 1 FROM json_each(payload_json)
@@ -77,10 +78,7 @@ export function latestLockProjection(
       return { seq, projection: null };
     const files = JSON.parse(row.files);
     const globs = JSON.parse(row.globs);
-    if (
-      !Object.values(files).every((file) => typeof file === "string" && file.length > 0) ||
-      !globs.every((glob: unknown) => typeof glob === "string")
-    )
+    if (!hasLockDocuments({ spec_dir: row.spec_dir, files, locked_test_globs: globs }))
       return { seq, projection: null };
     const keyMap = (json: string) =>
       Object.fromEntries(

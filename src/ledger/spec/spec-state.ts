@@ -95,6 +95,41 @@ function decodeFrozenPayload(root: string, json: string) {
   return payload;
 }
 
+/** Check that a freeze can recover the specification paths required by physical locks.
+ * Older snapshots may omit fields inherited from an earlier valid freeze.
+ */
+export function hasLockDocuments(
+  payload: Partial<SpecFrozenPayload>,
+  previousDir: string | null = null,
+  previousFiles: Record<string, string> | null = null,
+): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  if (
+    !["spec_dir", "files", "hashes", "locked_test_globs", "locked_test_files"].some((key) =>
+      Object.hasOwn(payload, key),
+    )
+  )
+    return false;
+  const dir = payload.spec_dir ?? previousDir;
+  const files = payload.files ?? previousFiles;
+  if (
+    typeof dir !== "string" ||
+    !dir ||
+    !files ||
+    typeof files !== "object" ||
+    Array.isArray(files) ||
+    !Object.values(files).every((file) => typeof file === "string" && file.length > 0)
+  )
+    return false;
+  if (
+    payload.locked_test_globs != null &&
+    (!Array.isArray(payload.locked_test_globs) ||
+      !payload.locked_test_globs.every((glob) => typeof glob === "string"))
+  )
+    return false;
+  return Boolean(files.scope || (files.ssot && files.tech_spec && files.test_spec));
+}
+
 /** Read the frozen coverage of this task, including its subsequently absorbed mounts. */
 export function lockedTestCoverage(ledger: TaskReadAccess, task_id: string) {
   return readSpecEvents(ledger, task_id).coverage;
@@ -178,6 +213,7 @@ export function replaySpecEvents(
     try {
       if (row.event_type === "SPEC_FROZEN") {
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
+        if (lockOnly && !hasLockDocuments(p, specDir, files)) continue;
         const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
