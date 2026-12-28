@@ -49,7 +49,7 @@ try:
         if not answered and re.search(rb"(?i)(?:\[[yn]/[yn]\]|\([yn]/[yn]\)|\[yes/no\])", output):
             if answer != "none":
                 version = subprocess.check_output([forge, "--version"], timeout=10).strip()
-                if version != b"0.13.20":
+                if version != b"0.13.21":
                     raise RuntimeError("Portable version is unavailable before the prompt")
                 os.write(terminal, b"\x04" if answer == "EOF" else answer.encode() + b"\n")
                 answered = True
