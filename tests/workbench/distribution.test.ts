@@ -518,19 +518,23 @@ test("T01 external PR decision rules precede collection and directly link the pl
 test("T07 internal risk rubric retains four redlines, disposition and review/waiver controls", () => {
   const rubric = readFileSync(join(kit, "core/.agents/skills/review/references/risk-rubric.md"), "utf8");
   const [definitions, redlines, dispositions] = rubric.split(/^## (?:实质红线|处置)$/m);
-  containsConcepts(definitions!, [/L1.*预期操作或常见失败/, /L2.*自然误操作/, /L3.*刻意构造或罕见条件重合/]);
+  containsConcepts(definitions!, [
+    /L1.*预期操作或常见失败/,
+    /L2.*自然误操作/,
+    /L3.*真实业务路径.*不可逆.*核心不变量/,
+  ]);
   const redlineRules = [...redlines!.matchAll(/^([1-4])\. (.+)$/gm)];
   expect(redlineRules.map((rule) => rule[1])).toEqual(["1", "2", "3", "4"]);
   containsConcepts(redlineRules[0]![2]!, [/资金、计费、配额或权益错误/]);
   const softException = redlines!.split(/^2\. /m)[0]!;
   containsConcepts(softException, [/尽力而为/, /近似/, /缓存/, /放行/, /软/, /硬损失|实质损失/, /承诺/]);
-  expect(redlineRules[1]![2]).toContain("权限越界或泄密");
+  expect(redlineRules[1]![2]).toMatch(/真实业务路径.*冻结权限.*机密隔离核心不变量/);
   expect(redlineRules[2]![2]).toContain("持久化脏写或静默丢失");
   expect(redlineRules[3]![2]).toContain("核心流程不可自愈或大量工作成果丢失");
   containsConcepts(dispositions!, [
     /Must-Fix.*实质红线.*L3.*L1 真实缺陷.*L1、L2.*功能不变量/,
     /Cheap-Fix.*损失轻微.*局部低成本.*无需新状态或耦合/,
-    /可接受风险.*L3.*一次重试.*保住用户成果.*轻微 L2/,
+    /可接受风险.*罕见条件.*一次重试.*保住用户成果.*轻微 L2/,
     /证据缺口.*incomplete/,
     /Must-Fix 列为阻断.*Cheap-Fix 与可接受风险列为建议/,
     /停止叠加/,
@@ -541,7 +545,8 @@ test("T07 internal risk rubric retains four redlines, disposition and review/wai
     /readiness.*review_seq.*report_sha256.*精确阻断/,
     /显式撤销.*角色水位.*失效/,
     /有效处置清单.*不得重复阻断.*更严重回归.*新问题阻断/,
-    /连续 blocked 至少三轮.*reason=convergence_stalled/,
+    /共同 ID 非空.*reason=convergence_stalled.*stalled_issues/,
+    /省略 ID.*连续至少三轮有效 blocked/,
     /同组 pass.*规格确认.*requirement.*invariant.*重置计数/,
     /test_spec.*tech_spec.*延续计数/,
   ]);

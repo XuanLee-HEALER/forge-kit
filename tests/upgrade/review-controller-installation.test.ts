@@ -7,6 +7,8 @@ import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
 
 const controller = ".codex/agents/review-controller.toml";
+const securityRole = ".codex/agents/reviewer-security.toml";
+const securityRubric = ".agents/skills/review/references/security-rubric.md";
 const config = ".codex/config.toml";
 const lockPath = ".workbench/kit-lock.json";
 const modelsPath = ".workbench/models.toml";
@@ -22,10 +24,17 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
     model_reasoning_effort: effort,
     sandbox_mode: "read-only",
   });
+  expect(Bun.TOML.parse(s.read(securityRole))).toMatchObject({
+    name: "reviewer-security",
+    model,
+    model_reasoning_effort: effort,
+    sandbox_mode: "read-only",
+  });
   const managed = Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8")) as {
     managed: { agent_files: string[] };
   };
   expect(managed.managed.agent_files).toContain("review-controller.toml");
+  expect(managed.managed.agent_files).toContain("reviewer-security.toml");
   expect(JSON.parse(s.read(lockPath))).toMatchObject({
     kit_version: currentVersion,
     managed_files: { [controller]: digest(join(s.work, controller)) },
@@ -38,6 +47,8 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
   const assets = [
     "AGENTS.md",
     controller,
+    securityRole,
+    securityRubric,
     ".agents/skills/feature/SKILL.md",
     ".agents/skills/review/SKILL.md",
     ".agents/skills/review/references/risk-rubric.md",
@@ -47,7 +58,9 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
     const expected = source(path)
       .replaceAll("{{WORKBENCH_NAME}}", parse(s.read(".workbench/workbench.yaml")).name)
       .replaceAll("{{DEEP_MODEL}}", model)
-      .replaceAll("{{DEEP_EFFORT}}", effort);
+      .replaceAll("{{DEEP_EFFORT}}", effort)
+      .replaceAll("{{REVIEW_SECURITY_MODEL}}", model)
+      .replaceAll("{{REVIEW_SECURITY_EFFORT}}", effort);
     expect(s.read(path), path).toBe(expected);
     expect(lock.managed_files[path], path).toBe(digest(join(s.work, path)));
   }
@@ -74,7 +87,6 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
     "元编程",
     "示例宿主",
     "冻结规格",
-    "文档",
     "Must-Fix",
     "软熔断",
     "实际损失",
@@ -82,9 +94,9 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
     "操作者裁决",
   ])
     expect(rubric).toContain(term);
-  expect(rubric).toMatch(/跨网络[^。]*未授权外部[^。]*必须防御[^。]*畸形/);
+  expect(rubric).toMatch(/跨网络[^。]*未授权外部[^。]*声明防护契约[^。]*畸形输入须验证拒绝/);
   expect(rubric).toMatch(
-    /同一信任边界[^。]*调用方违约[^。]*元编程[^。]*示例宿主[^。]*除冻结规格[^。]*澄清契约或文档[^。]*红线 Must-Fix/,
+    /同一信任边界[^。]*调用方违约[^。]*元编程[^。]*示例宿主[^。]*冻结规格明确承担责任[^。]*真实入口及可观察损失/,
   );
   expect(rubric).toMatch(/按系统声明的信任边界[^。]*保证级别/);
   expect(rubric).toMatch(/L1、L2[^。]*功能不变量/);
@@ -158,6 +170,7 @@ test("R09 a clean install renders the review controller, quotas, and compact gui
     const { tiers } = Bun.TOML.parse(s.read(modelsPath)) as {
       tiers: { deep: { model: string; effort: string } };
     };
+    expect(Bun.TOML.parse(s.read(modelsPath))).toMatchObject({ review: { roles: { security: "deep" } } });
     checkInstall(s, tiers.deep.model, tiers.deep.effort);
   } finally {
     s.cleanup();
@@ -171,6 +184,8 @@ test("R09 sync upgrades an older installation, preserves private settings, and r
     s.ok([previous, "init", s.work]);
     expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.7.6");
     expect(existsSync(join(s.work, controller))).toBe(false);
+    expect(existsSync(join(s.work, securityRole))).toBe(false);
+    expect(existsSync(join(s.work, securityRubric))).toBe(false);
 
     const privateFiles = {
       [modelsPath]: '[tiers.deep]\nmodel = "fixture-deep"\neffort = "high"\n',
