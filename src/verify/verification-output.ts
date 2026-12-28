@@ -9,6 +9,11 @@ import { canonicalRepoPath, findWorkbenchRoot, parseYamlFile } from "../workbenc
 
 type VerificationReportOptions = { cwd?: string; repo?: string; doctorProjection?: boolean };
 
+const reportTerminalControls = new RegExp(
+  String.raw`(?:\u001b\][\s\S]*?(?:\u0007|\u001b\u005c|\u009c))|[\u001b\u009b][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]`,
+  "g",
+);
+
 // These are structural fields of the verify and doctor reports. An incidental
 // name overlap with a repository must not change the JSON contract.
 const reportFields = new Set([
@@ -135,6 +140,23 @@ export function verificationOutput(options: VerificationReportOptions) {
       )
     : undefined;
 
+  /** Mask names at terminal-control boundaries before joining the plain text for secret and path cleanup. */
+  function reportControlSeparators(value: string): string {
+    if (!reportNames) return stripVTControlCharacters(value);
+    const spans = value.split(reportTerminalControls);
+    if (spans.length === 1) return stripVTControlCharacters(value);
+    const plain = spans
+      .map((span, index) =>
+        span.replace(reportNames, (match, offset) =>
+          (index > 0 && offset === 0) || (index < spans.length - 1 && offset + match.length === span.length)
+            ? (reportLabels.get(match) ?? match)
+            : match,
+        ),
+      )
+      .join("");
+    return stripVTControlCharacters(plain);
+  }
+
   const logPattern = root
     ? new RegExp(
         escapePattern(root) + '/(\\.workbench/(?:runs|logs)/[^\\r\\n"\x27<>]*?verify-[a-f0-9-]{36}\\.log)',
@@ -195,7 +217,7 @@ export function verificationOutput(options: VerificationReportOptions) {
   }
 
   function clean(value: string, relativeInputs: readonly string[] = [], localDiagnostic = false) {
-    let text = redactSecrets(localDiagnostic ? value : stripVTControlCharacters(value));
+    let text = redactSecrets(localDiagnostic ? value : reportControlSeparators(value));
     const paths: string[] = [];
     const protect = (path: string) => {
       paths.push(path);
@@ -233,12 +255,12 @@ export function verificationOutput(options: VerificationReportOptions) {
   function redactReportKey(name: string) {
     const value = redactSecrets(stripVTControlCharacters(name));
     if (reportFields.has(value)) return value;
-    return redactRepositoryNames(value, false);
+    return redactRepositoryNames(redactSecrets(reportControlSeparators(name)), false);
   }
 
   /** Decode JSON strings in log records before masking their contents, including nested records. */
   function cleanReportText(value: string): string {
-    const text = redactSecrets(stripVTControlCharacters(value));
+    const text = redactSecrets(reportControlSeparators(value));
     const strings = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/g;
     const cleanSpan = (span: string) => clean(span.replace(/\\+(?:u001b|x1b|033)(?=[\[\]])/gi, "\x1b"));
     let start = 0;
