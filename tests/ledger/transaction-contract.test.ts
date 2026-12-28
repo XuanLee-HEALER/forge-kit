@@ -89,7 +89,7 @@ test("T07 attach rolls back repository, event, tip and memory publication after 
   }
 });
 
-test("T07 fresh and historical ledger schema definitions retain the v0.13.7 fingerprints", () => {
+test("T07 fresh and historical ledger schema definitions retain the v9 and historical v0.7.6 fingerprints", () => {
   const s = sandbox();
   const history = sandbox();
   try {
@@ -107,7 +107,7 @@ test("T07 fresh and historical ledger schema definitions retain the v0.13.7 fing
       "targeted",
     ]);
     expect(schemaFingerprint(s.work)).toBe(
-      "4c906bba8275f8a5b17f2e3d89c37123b31ce6e8173e8f0de5d4a041d9cf9e76",
+      "79f61069f81bed243b439804cb7291d04539911d87354a9336443916ab6690be",
     );
     const previous = join(historicalKit(history, "0.7.6"), "bin/forge");
     history.ok([previous, "init", history.work]);
@@ -140,7 +140,7 @@ test("T07 fresh and historical ledger schema definitions retain the v0.13.7 fing
     );
     expect(status.task.task_id).toBe("historical-schema");
     expect(schemaFingerprint(history.work)).toBe(
-      "4c906bba8275f8a5b17f2e3d89c37123b31ce6e8173e8f0de5d4a041d9cf9e76",
+      "79f61069f81bed243b439804cb7291d04539911d87354a9336443916ab6690be",
     );
   } finally {
     s.cleanup();

@@ -217,7 +217,7 @@ function oldLedger() {
 
 function checkMigration(f: ReturnType<typeof oldLedger>) {
   expect(f.ledger(parentSession, "verify", "--json")).toEqual(f.verified);
-  expect(version(f.path)).toEqual([{ user_version: 8 }]);
+  expect(version(f.path)).toEqual([{ user_version: 9 }]);
   expect(
     sql(f.path, "SELECT name,type,\"notnull\" FROM pragma_table_info('tasks') WHERE name='parent_task_id'"),
   ).toEqual([{ name: "parent_task_id", type: "TEXT", notnull: 0 }]);
@@ -330,7 +330,25 @@ test("T15 Observatory reads v6, v7 and v8 files without changing bytes, mtime or
     sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
     writeFixtureFile(v7.dbPath, readFileSync(f.path));
     writeFixtureFile(v8.dbPath, readFileSync(f.path));
-    // The candidate produced the version 8 copy. Strip only the additive emergency schema from version 7.
+    // The copied data came from real transactions. Restore the original v8 task constraint
+    // before projecting the older additive v7 schema.
+    const original = new Database(":memory:");
+    original.run(readFileSync(join(import.meta.dir, "../fixtures/ledger-v8.sql"), "utf8"));
+    const oldTasks = original
+      .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name='tasks'")
+      .get()!.sql;
+    original.close();
+    for (const copy of [v7, v8]) {
+      sql(
+        copy.dbPath,
+        "PRAGMA foreign_keys=OFF; BEGIN; " +
+          oldTasks.replace("CREATE TABLE tasks", "CREATE TABLE tasks_v8") +
+          "; " +
+          "INSERT INTO tasks_v8 SELECT * FROM tasks; DROP TABLE tasks; ALTER TABLE tasks_v8 RENAME TO tasks; " +
+          "CREATE INDEX idx_tasks_parent ON tasks(parent_task_id); PRAGMA user_version=8; COMMIT",
+        false,
+      );
+    }
     sql(v7.dbPath, "DROP TABLE break_glass_commands; DROP TABLE break_glass; PRAGMA user_version=7", false);
     const corrupt = http.workspace("corrupt", { missing: true });
     const unknown = http.workspace("unknown", { missing: true });
