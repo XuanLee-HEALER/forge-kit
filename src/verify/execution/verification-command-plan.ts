@@ -125,6 +125,11 @@ export function verificationCommandPlan(
     keys: [...parsers.values()].some((parser) => parser instanceof Error) ? undefined : keys,
     preparations,
     stages: stageBindings,
+    /** Report the original parser binding error without re-running the parser or changing its evidence. */
+    parserBindingError(id: string) {
+      const parser = parsers.get(id);
+      return parser instanceof Error ? parser.message : undefined;
+    },
     /** Resolve a configured parser only if its original execution witnesses still match. */
     parser(id: string) {
       const parser = parsers.get(id);

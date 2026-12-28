@@ -285,10 +285,44 @@ export function verificationStageResults(
   selectedStages: string[],
   expectation?: VerificationExpectation,
 ): VerificationStageResult[] | undefined {
+  return parseVerificationStages(
+    meta,
+    selectedStages,
+    expectation,
+    requiresIncrementalProof(meta, meta.stages),
+  );
+}
+
+/** Read failed execution facts without admitting a missing parser binding as passing evidence. */
+export function verificationStageFacts(
+  status: string,
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+  expectation?: VerificationExpectation,
+): VerificationStageResult[] | undefined {
+  const unboundFailure =
+    status === "fail" &&
+    typeof meta.offline === "boolean" &&
+    !Object.hasOwn(meta, "reuse_key") &&
+    Array.isArray(meta.stages) &&
+    !meta.stages.some((result) => result && (hasReuseReference(result) || hasIncrementalProof(result)));
+  return parseVerificationStages(
+    meta,
+    selectedStages,
+    expectation,
+    !unboundFailure && requiresIncrementalProof(meta, meta.stages),
+  );
+}
+
+function parseVerificationStages(
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+  expectation: VerificationExpectation | undefined,
+  incremental: boolean,
+): VerificationStageResult[] | undefined {
   const blocked = recordedBlockedStages(meta, selectedStages);
   if (!blocked || !Array.isArray(meta.stages) || new Set(selectedStages).size !== selectedStages.length)
     return;
-  const incremental = requiresIncrementalProof(meta, meta.stages);
   const positions = new Map(selectedStages.map((id, index) => [id, index]));
   const blockedByStage = new Map(blocked.map((entry) => [entry.id, entry]));
   const actual = new Map<string, VerificationStageResult>();

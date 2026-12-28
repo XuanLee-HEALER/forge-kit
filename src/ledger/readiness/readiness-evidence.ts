@@ -8,7 +8,7 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   verificationReceiptStages,
-  verificationStageResults,
+  verificationStageFacts,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
@@ -183,7 +183,8 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
         const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
-        const executedResults = eligibleStages && verificationStageResults(meta, eligibleStages, expectation);
+        const executedResults =
+          eligibleStages && verificationStageFacts(p.status, meta, eligibleStages, expectation);
         evidence.hasWaivableVerificationFailure =
           p.status === "fail" &&
           !meta.startup_failure &&

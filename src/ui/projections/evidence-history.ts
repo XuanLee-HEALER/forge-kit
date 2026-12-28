@@ -17,7 +17,7 @@ import {
   hasReuseReference,
   hasVerificationSelection,
   recordedVerificationSelection,
-  verificationStageResults,
+  verificationStageFacts,
   type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
@@ -178,7 +178,8 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
   };
   if (state.waivedStages && (selection || !hasVerificationSelection(meta))) {
     const waived = new Set<string>();
-    for (const result of verificationStageResults(meta, selection?.selected_stages ?? stages) ?? []) {
+    for (const result of verificationStageFacts(data.status, meta, selection?.selected_stages ?? stages) ??
+      []) {
       if (
         Number.isInteger(result.exit_code) &&
         result.exit_code !== 0 &&

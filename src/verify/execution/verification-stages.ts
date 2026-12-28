@@ -1,7 +1,7 @@
 import { runInstanceStage } from "./instance-stage-runner";
 import { listWaivers, targetedTestReceipt, waiverForStage } from "../../ledger/review/baseline-waivers";
 import { sha256Hex } from "../../shared/hash";
-import { redactArguments } from "../../shared/redact";
+import { redactArguments, redactSecrets } from "../../shared/redact";
 import {
   resolveVerificationForRepo,
   type VerificationEnvironment,
@@ -92,6 +92,11 @@ export function executeVerificationStages(
           bindParser: () => execution!.parser(id),
         }),
       };
+      const parserError = execution?.parserBindingError(id);
+      if (parserError)
+        result.output_excerpt = [result.output_excerpt, redactSecrets(parserError)]
+          .filter(Boolean)
+          .join("\n");
       const targeted =
         code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =

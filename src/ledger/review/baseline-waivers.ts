@@ -17,7 +17,7 @@ import {
   currentVerificationMeta,
   hasVerificationSelection,
   verificationReceiptStages,
-  verificationStageResults,
+  verificationStageFacts,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { lockedFailureParser, verificationPolicy } from "../../workflow/workflow-config";
@@ -142,7 +142,7 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       };
       const executedStages = verificationReceiptStages(meta, selection.stages, expectation);
       if (!executedStages?.includes(stageId) || payload.status !== "fail") continue;
-      const stage = verificationStageResults(meta, executedStages, expectation)?.find(
+      const stage = verificationStageFacts(payload.status, meta, executedStages, expectation)?.find(
         (stage) => stage?.stage === stageId,
       );
       if (stage?.termination !== "" || !Number.isInteger(stage?.exit_code) || stage.exit_code === 0) break;

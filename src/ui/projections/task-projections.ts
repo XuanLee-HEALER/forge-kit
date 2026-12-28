@@ -9,7 +9,7 @@ import {
   hasReuseReference,
   recordedBlockedStages,
   recordedVerificationSelection,
-  verificationStageResults,
+  verificationStageFacts,
 } from "../../verification-contracts/verification-receipt";
 import { isOid } from "../../git/git";
 import { advancementHistory } from "../../ledger/advance/history";
@@ -256,7 +256,7 @@ function evidenceHistory(
         const selection = recordedVerificationSelection(meta);
         for (const { id, reason } of selection?.skipped_stages ?? [])
           verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
-        if (selection && verificationStageResults(meta, selection.selected_stages)) {
+        if (selection && verificationStageFacts(status, meta, selection.selected_stages)) {
           for (const { id, reason, blocked_by } of recordedBlockedStages(meta, selection.selected_stages) ??
             [])
             verification.push({ ...entry, stage: id, status: "blocked", summary: reason, blocked_by });
