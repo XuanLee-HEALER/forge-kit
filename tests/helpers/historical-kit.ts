@@ -67,6 +67,22 @@ export function historicalKit(s: Sandbox, version: HistoricalVersion) {
   return old;
 }
 
+/** Use the model catalog shipped with the historical CLI during fixture-only calls. */
+export function withHistoricalModels<T>(
+  env: Record<string, string>,
+  historicalRoot: string,
+  run: () => T,
+): T {
+  const previous = env.FORGE_MODELS_TOML;
+  env.FORGE_MODELS_TOML = join(historicalRoot, "templates/models.toml");
+  try {
+    return run();
+  } finally {
+    if (previous === undefined) delete env.FORGE_MODELS_TOML;
+    else env.FORGE_MODELS_TOML = previous;
+  }
+}
+
 export function releaseCLI(s: Sandbox) {
   const release = join(s.root, "candidate");
   for (const path of [

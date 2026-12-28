@@ -14,7 +14,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { digest } from "../helpers/historical-kit";
+import { digest, withHistoricalModels } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
@@ -145,8 +145,10 @@ function oldLedger() {
     const parentBranch = "feature/parent";
     a.git("branch", parentBranch, a.base);
     const head = a.commit(parentBranch, "parent-progress");
-    const old = (...args: string[]) => success(f.invoke(oldCli, parentSession, ["ledger", ...args], a.dir));
-    old(
+    const invokeOld = (...args: string[]) =>
+      withHistoricalModels(f.s.env, old, () => success(f.invoke(oldCli, parentSession, args, a.dir)));
+    const oldLedger = (...args: string[]) => invokeOld("ledger", ...args);
+    oldLedger(
       "open",
       "--id",
       "parent",
@@ -165,14 +167,14 @@ function oldLedger() {
       "--head",
       head,
     );
-    old("open", "--id", "other-root", "--title", "Second historic root", "--endpoint", "local");
+    oldLedger("open", "--id", "other-root", "--title", "Second historic root", "--endpoint", "local");
     f.s.privateFile(
       ".workbench/specs/parent/scope.md",
       "Migration keeps this frozen contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
-    old("freeze", "parent", "--lock-tests", "contract.ts");
+    oldLedger("freeze", "parent", "--lock-tests", "contract.ts");
     const report = f.s.privateFile(".workbench/runs/parent/quality.md", "Reviewed the old ledger fixture.\n");
-    old(
+    oldLedger(
       "review-record",
       "parent",
       "--repo",
@@ -194,21 +196,16 @@ function oldLedger() {
       "--session-id",
       "fixture-v6-reviewer",
     );
-    expect(
-      success(
-        f.invoke(
-          oldCli,
-          parentSession,
-          ["verify", "--task", "parent", "--repo", "app", "--mode", "all"],
-          a.dir,
-        ),
-      ),
-    ).toMatchObject({ ok: true, head, results: [{ exit_code: 0 }] });
-    const verified = old("verify", "--json");
+    expect(invokeOld("verify", "--task", "parent", "--repo", "app", "--mode", "all")).toMatchObject({
+      ok: true,
+      head,
+      results: [{ exit_code: 0 }],
+    });
+    const verified = oldLedger("verify", "--json");
     expect(verified).toMatchObject({ ok: true, checked_tasks: 2, errors: [] });
     const path = join(f.s.work, ledgerFile);
     expect(version(path)).toEqual([{ user_version: 6 }]);
-    return { ...f, old, path, verified, before: snapshot(f.s.work) };
+    return { ...f, old: oldLedger, path, verified, before: snapshot(f.s.work) };
   } catch (error) {
     f.s.cleanup();
     throw error;

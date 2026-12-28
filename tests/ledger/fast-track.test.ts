@@ -425,7 +425,11 @@ function previouslyRegisteredPush(task: string, title: string): { runbook_id: st
       ],
       {
         cwd: root,
-        env: { ...process.env, FORGE_WORKBENCH_ROOT: root },
+        env: {
+          ...process.env,
+          FORGE_WORKBENCH_ROOT: root,
+          FORGE_MODELS_TOML: join(old, "templates/models.toml"),
+        },
       },
     );
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
