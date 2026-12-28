@@ -6,7 +6,7 @@ import {
   loadWorkbenchConfig,
   parseTomlFile,
   reviewRoleModel,
-  reviewRoles,
+  reviewModelRoles,
 } from "../workbench/config";
 import { ensurePrivateIgnored } from "../shared/audit-ignore";
 import { runGit } from "../git/git";
@@ -107,7 +107,8 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
     vars[prefix + "_EFFORT"] = tier.effort;
   }
   for (const [key, tier] of Object.entries(models.tiers)) modelVars(key.toUpperCase(), tier);
-  for (const role of reviewRoles) modelVars("REVIEW_" + role.toUpperCase(), reviewRoleModel(models, role));
+  for (const role of reviewModelRoles)
+    modelVars("REVIEW_" + role.toUpperCase(), reviewRoleModel(models, role));
   const assets = new Map<string, Asset>();
   function put(path: string, bytes: string | Buffer, mode = 0o644) {
     assets.set(path, { bytes: Buffer.from(bytes), mode });

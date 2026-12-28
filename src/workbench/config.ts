@@ -6,6 +6,7 @@ import { parseYamlText } from "../shared/yaml";
 export {
   efforts,
   reviewRoles,
+  reviewModelRoles,
   type ReviewRole,
   type ModelPrice,
   type ModelsConfig,
