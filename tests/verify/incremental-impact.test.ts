@@ -285,3 +285,26 @@ test("T08 same HEAD changes to always, fixture requirement, glob and dependencie
     f.s.cleanup();
   }
 }, 30_000);
+
+test("T08 prepare command and input declarations separately invalidate stage proofs", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial(chain, { prepare: ["prepare"], environment: "isolated" }, ["prepare.txt"]);
+    f.makeCandidate(r, "c/one.txt", "candidate c");
+    const original = f.run(r, ["prepare", ...ids]).receipt;
+    const restore = f.saveLedger();
+    for (const field of ["argv", "inputs"]) {
+      restore();
+      f.configure(chain, { prepare: ["prepare"], environment: "isolated" }, ["prepare.txt"]);
+      f.edit(({ extensions }) => {
+        if (field === "argv") extensions.actions.prepare.argv[2] += '\nconsole.log("different prepare");';
+        else extensions.actions.prepare.inputs = ["prepare.txt", "outside.txt"];
+      });
+      f.makeCandidate(r, "unrelated.txt", field);
+      const fresh = f.run(r, ["prepare", ...ids]).receipt;
+      expect(fresh.meta.policy_sha256).not.toBe(original.meta.policy_sha256);
+    }
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
