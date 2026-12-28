@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { openReadonlySqlite } from "../../shared/sqlite-readonly";
 import { ledgerDbPath } from "../base/types";
 import {
   auditChild,
@@ -35,8 +36,7 @@ export function readAuditDatabase(root: string): Database | null {
   const dir = workbench && checkAuditDirectory(auditChild(workbench, "ledger"), false);
   if (!dir || !auditFile(auditChild(dir, "ledger.sqlite"), false)) return null;
   for (const name of ["ledger.sqlite-wal", "ledger.sqlite-shm"]) auditFile(auditChild(dir, name), false);
-  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
-  return new Database(path, { readonly: true });
+  return openReadonlySqlite(path);
 }
 
 /** Read a summary, returning undefined for an absent archive and throwing on read failure. */

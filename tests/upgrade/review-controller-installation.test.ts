@@ -26,7 +26,7 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
   };
   expect(managed.managed.agent_files).toContain("review-controller.toml");
   expect(JSON.parse(s.read(lockPath))).toMatchObject({
-    kit_version: "0.13.20",
+    kit_version: "0.13.21",
     managed_files: { [controller]: digest(join(s.work, controller)) },
   });
   const agents = s.read("AGENTS.md");
@@ -152,7 +152,7 @@ test("R09 a clean install renders the review controller, quotas, and compact gui
   const s = sandbox();
   try {
     const built = releaseCLI(s);
-    expect(s.ok([built, "--version"]).trim()).toBe("0.13.20");
+    expect(s.ok([built, "--version"]).trim()).toBe("0.13.21");
     s.ok([built, "init", s.work]);
     const { tiers } = Bun.TOML.parse(s.read(modelsPath)) as {
       tiers: { deep: { model: string; effort: string } };

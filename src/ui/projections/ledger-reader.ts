@@ -2,13 +2,14 @@ import { matchesUiSchema } from "../../ledger/ui-queries/schema";
 import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/schema-version";
 import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { verify } from "../../ledger/chain-check";
 import * as queries from "../../ledger/read-queries";
 import type { TaskQueryReader } from "../../ledger/read-queries";
 import { getSpecState } from "../../ledger/spec/spec-state";
 import { canonicalRepoPath } from "../../workbench/config";
 import { ledgerDbPath } from "../../ledger/types";
+import { openReadonlySqlite } from "../../shared/sqlite-readonly";
 import { realpathWithin } from "../../shared/fs-safe";
 import { UiError } from "../http/http-error";
 
@@ -146,12 +147,11 @@ function checkSchema(ledger: ReadLedger): void {
 export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, database: string) => T): T {
   try {
     const checked = checkLedger(root);
-    const db = new Database(checked.path, { readonly: true });
+    const db = openReadonlySqlite(checked.path, 2000);
     try {
       db.function("canonical_repo", (repo) =>
         typeof repo === "string" ? canonicalRepoPath(root, repo) : null,
       );
-      db.run("PRAGMA busy_timeout = 2000;");
       db.run("PRAGMA foreign_keys = ON;");
       const ledger = readLedger(db, root);
       const result = db.transaction(() => {

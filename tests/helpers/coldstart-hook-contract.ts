@@ -63,7 +63,7 @@ export function checkColdstartHooks(s: Sandbox, cli: string[]) {
 
   const first = JSON.parse(s.ok(init(target), s.root));
   expect(first.root).toBe(realpathSync(target));
-  expect(first.lock).toMatchObject({ kit_version: "0.13.20" });
+  expect(first.lock).toMatchObject({ kit_version: "0.13.21" });
   expect(Array.isArray(first.preserved)).toBe(true);
   const path = realpathSync(join(target, ".codex/hooks.json"));
   const original = readFileSync(path);
