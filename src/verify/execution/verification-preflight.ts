@@ -5,6 +5,16 @@ import { statSync } from "node:fs";
 import { verificationDirectory, type resolveInstance } from "../../workbench/instance";
 import { preflightVerificationFixtures } from "../isolation/verification-fixtures";
 
+/** Structured input diagnostics retain the declared relative file names for the CLI projection. */
+export class VerificationInputError extends Error {
+  constructor(
+    message: string,
+    readonly relativeInputs: readonly string[],
+  ) {
+    super(message);
+  }
+}
+
 /** Check selected inputs against the immutable commit and fixture requirements before acquiring a lease. */
 export function preflightVerification(
   root: string,
@@ -24,17 +34,20 @@ export function preflightVerification(
 
   const projectInputs = new Map<string, string[]>();
   const invalid: string[] = [];
+  const relativeInputs = new Set<string>();
   for (const id of actionIds) {
     const action = config!.actions.get(id)!.value;
     for (const name of action.required_fixture_env ?? []) required.add(name);
     if (!action.inputs?.length) continue;
+    for (const input of action.inputs) relativeInputs.add(input);
     const directory = (() => {
       try {
         return verificationDirectory(root, snap.repo, action.cwd, config!.repos);
       } catch (error) {
-        throw new Error(
+        throw new VerificationInputError(
           `Cannot resolve verification inputs for action "${id}": ${action.inputs!.join(", ")}\n` +
             (error instanceof Error ? error.message : String(error)),
+          action.inputs!,
         );
       }
     })();
@@ -59,11 +72,12 @@ export function preflightVerification(
     try {
       return pinnedTreeFiles(snap.dir, snap.head, [...projectInputs.keys()]);
     } catch (error) {
-      throw new Error(
+      throw new VerificationInputError(
         "Cannot inspect verification inputs at selected commit: " +
           [...projectInputs.values()].flat().join("; ") +
           "\n" +
           (error instanceof Error ? error.message : String(error)),
+        [...relativeInputs],
       );
     }
   })();
@@ -72,8 +86,9 @@ export function preflightVerification(
     if (!entry || !["100644", "100755"].includes(entry.mode)) invalid.push(...labels);
   }
   if (invalid.length)
-    throw new Error(
+    throw new VerificationInputError(
       "Missing verification file at selected commit or unreadable input: " + invalid.join("; "),
+      [...relativeInputs],
     );
   preflightVerificationFixtures(fixtureEnv, required);
 }

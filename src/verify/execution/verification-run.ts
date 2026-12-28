@@ -243,7 +243,7 @@ export class VerificationRun {
             },
           });
       });
-    return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path);
+    return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path, { cause: error });
   }
 
   /** Recheck the snapshot, revalidate waivers and publish the final configured or targeted receipt. */

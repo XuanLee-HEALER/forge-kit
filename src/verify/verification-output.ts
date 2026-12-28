@@ -2,6 +2,7 @@ import { basename, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { redactArguments, redactSecrets } from "../shared/redact";
+import { VerificationInputError } from "./execution/verification-preflight";
 import { findWorkbenchRoot, parseYamlFile } from "../workbench/config";
 
 /** New verification declarations opt the doctor report into the sanitized public projection. */
@@ -79,14 +80,21 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
       )
     : [];
 
-  function clean(value: string) {
+  function clean(value: string, relativeInputs: readonly string[] = []) {
     let text = redactSecrets(value);
-    const logs: string[] = [];
-    if (logPattern)
-      text = text.replace(logPattern, (_match, path: string) => {
-        logs.push(path);
-        return "\u0001" + (logs.length - 1) + "\u0002";
-      });
+    const paths: string[] = [];
+    const protect = (path: string) => {
+      paths.push(path);
+      return "\u0001" + (paths.length - 1) + "\u0002";
+    };
+    for (const input of relativeInputs) {
+      // Protect only complete, structured relative input operands in diagnostics.
+      if (/^(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\)|[\r\n]/.test(input)) continue;
+      const path = redactSecrets(input);
+      const operand = new RegExp(`(?<=: |, )${escapePattern(path)}(?=$|[,;\\r\\n])`, "g");
+      text = text.replace(operand, protect);
+    }
+    if (logPattern) text = text.replace(logPattern, (_match, path: string) => protect(path));
     for (const path of doctorRoots) text = text.replaceAll(path + "/", "./").replaceAll(path, "<workbench>");
     for (const path of privateRoots) text = text.replaceAll(path, "[redacted path]");
     // Paths in quoted diagnostics can contain spaces; ordinary stack traces and
@@ -106,7 +114,7 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
           ? match
           : repositoryLabels.get(match)!,
       );
-    return text.replace(/\u0001(\d+)\u0002/g, (match, index) => logs[Number(index)] ?? match);
+    return text.replace(/\u0001(\d+)\u0002/g, (match, index) => paths[Number(index)] ?? match);
   }
 
   function project(value: unknown, key?: string): unknown {
@@ -142,7 +150,14 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
       return project(value) as T;
     },
     error(error: unknown) {
-      return new Error(clean(error instanceof Error ? error.message : String(error)));
+      const cause = error instanceof Error ? error.cause : undefined;
+      const inputError = error instanceof VerificationInputError ? error : cause;
+      return new Error(
+        clean(
+          error instanceof Error ? error.message : String(error),
+          inputError instanceof VerificationInputError ? inputError.relativeInputs : undefined,
+        ),
+      );
     },
   };
 }
