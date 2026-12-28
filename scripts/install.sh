@@ -64,7 +64,13 @@ exec bun - "$version" "$prefix" "$bin_dir" "$archive" "$checksum" "$uninstall" "
 import * as fs from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { createHash, randomUUID } from "node:crypto";
+// BEGIN GENERATED GLOBAL SKILL
+const skillHelpers = (() => { const module = { exports: {} }; const exports = module.exports;
+// @bun @bun-cjs
+(function(exports, require, module, __filename, __dirname) {var Ae=Object.create;var{getPrototypeOf:Ke,defineProperty:Z,getOwnPropertyNames:xe,getOwnPropertyDescriptor:Me}=Object,ue=Object.prototype.hasOwnProperty;function ke(e){return this[e]}var We,ze,G=(e,t,r)=>{var n=e!=null&&typeof e==="object";if(n){var s=t?We??=new WeakMap:ze??=new WeakMap,o=s.get(e);if(o)return o}r=e!=null?Ae(Ke(e)):{};let i=t||!e||!e.__esModule||!ue.call(e,"default")?Z(r,"default",{value:e,enumerable:!0}):r;if(e&&typeof e==="object"||typeof e==="function"){for(let a of xe(e))if(!ue.call(i,a))Z(i,a,{get:ke.bind(e,a),enumerable:!0})}if(n)s.set(e,i);return i},Ue=(e)=>{var t=(ve??=new WeakMap).get(e),r;if(t)return t;if(t=Z({},"__esModule",{value:!0}),e&&typeof e==="object"||typeof e==="function"){for(var n of xe(e))if(!ue.call(t,n))Z(t,n,{get:ke.bind(e,n),enumerable:!(r=Me(e,n))||r.enumerable})}return ve.set(e,t),t},ve;var je=(e)=>e;function Je(e,t){this[e]=je.bind(null,t)}var Ye=(e,t)=>{for(var r in t)Z(e,r,{get:t[r],enumerable:!0,configurable:!0,set:Je.bind(t,r)})};var et={};Ye(et,{directoryPath:()=>U,globalSkill:()=>Re,hash:()=>H,probeCodex:()=>Le,readReleaseFile:()=>$e,validateSkillMetadata:()=>Q});module.exports=Ue(et);var ie=G(require("fs"),1),W=require("path");var be=require("crypto");var T=G(require("fs"),1),He;function qe(e,t="entry"){He?.path(e,t)}function we(e){return(t,r)=>{if(typeof t==="string")qe(t);return Reflect.apply(e,T,[t,r])}}var nt=Object.assign(we(T.realpathSync),{native:we(T.realpathSync.native)});function Xe(){return be.createHash("sha256")}function H(e){return Xe().update(e).digest("hex")}function h(e,t){if(!e)throw Error(t)}var pe=/^v\d+\.\d+\.\d+$/;function U(e){let t=W.resolve(e);function r(n){if(n==="/")return n;let s=r(W.dirname(n)),o=W.join(s,W.basename(n)),i=ie.lstatSync(o,{throwIfNoEntry:!1});if(i?.isSymbolicLink())return h(["/var","/tmp","/etc"].includes(o),`Unexpected directory symlink: ${o}`),ie.realpathSync(o);return h(!i||i.isDirectory(),`Expected a directory: ${o}`),o}return r(t)}function Q(e){let t=new TextDecoder("utf-8",{fatal:!0}).decode(e),r=/^---\r?\nname: forge-kit\r?\ndescription: ("[^\r\n]+")\r?\n---\r?\n([\s\S]+)$/.exec(t);h(r&&JSON.parse(r[1]).trim()&&r[2].trim(),"Invalid global Skill metadata or body")}var w=G(require("fs"),1),B=require("path"),Ee=require("crypto"),De=require("os");var O=G(require("fs"),1),E=require("path"),Oe=require("os");var C="forge-kit",ye=O.constants.O_RDONLY|O.constants.O_DIRECTORY|O.constants.O_NOFOLLOW,V=O.constants.O_RDONLY|O.constants.O_NOFOLLOW|O.constants.O_NONBLOCK;function I(e,t){return!!e&&!!t&&e.dev===t.dev&&e.ino===t.ino}function D(e){return O.lstatSync(e,{bigint:!0,throwIfNoEntry:!1})}function N(e){return O.fstatSync(e,{bigint:!0})}function q(e){return Number(e.mode&0o7777n)}class ee extends Error{}function P(e,t){if(!e)throw new ee(`Unmanaged or modified Codex Skill: ${t}`)}async function Fe(e,t,r,n){let{dlopen:s,read:o}=await import("bun:ffi"),i=s("/usr/lib/libSystem.B.dylib",{__error:{args:[],returns:"ptr"},pathconf:{args:["ptr","i32"],returns:"i64"},openat:{args:["i32","ptr","i32","i32","i32","i32","i32","i32","i32"],returns:"i32"},mkdirat:{args:["i32","ptr","i32"],returns:"i32"},unlinkat:{args:["i32","ptr","i32"],returns:"i32"},renameatx_np:{args:["i32","ptr","i32","ptr","u32"],returns:"i32"}}),a=i.symbols,c=a.__error(),d=()=>o.i32(c),l=(p)=>Buffer.from(p+"\x00"),u=[],S,f=(p,m)=>{throw Error(`Cannot ${p} ${m} (errno ${d()})`)},g=()=>{for(let p of u){let m=N(p.fd);h(I(D(p.path),m),`Codex directory changed: ${p.path}`),h(!S.some((v)=>I(m,v)),`Codex Skill path overlaps protected directory: ${p.path}`)}},R=(p,m,v,b=0)=>{let k=a.openat(p.fd,l(m),v,b,0,0,0,0,b);if(k>=0)return k;if(d()===2)return;f("open",E.join(p.path,m))},y=(p,m,v=!1)=>{g();let b=E.join(p.path,m),k=R(p,m,ye);if(k===void 0&&v){if(a.mkdirat(p.fd,l(m),448)!==0&&d()!==17)f("create",b);k=R(p,m,ye),h(k!==void 0,`Codex directory disappeared: ${b}`)}if(k===void 0)return;let L={path:b,fd:k};if(!I(D(b),N(k)))throw O.closeSync(k),Error(`Codex directory changed: ${b}`);return L},F=(p,m)=>{if(g(),a.mkdirat(p.fd,l(m),448)!==0)f("create",E.join(p.path,m));let v=y(p,m);return h(v,`Codex directory disappeared: ${m}`),v},A=(p,m,v,b=!1,k=!1)=>{g();let L=E.join(p.path,m),M=D(L);if(h(I(D(p.path),N(p.fd))&&M&&I(M,v)&&(!k||M.ctimeNs===v.ctimeNs&&M.mtimeNs===v.mtimeNs&&M.mode===v.mode&&M.uid===v.uid&&M.nlink===v.nlink&&M.size===v.size),`Codex entry changed: ${L}`),a.unlinkat(p.fd,l(m),b?128:0)!==0)f("remove",L)},K=(p,m,v,b)=>{if(g(),h(I(D(p.path),N(p.fd))&&I(D(m.path),N(m.fd)),"Codex publication directory changed"),a.renameatx_np(p.fd,l(v),m.fd,l(v),b)!==0)f("publish or move Codex Skill",E.join(m.path,v))};try{let p=Ze(e,r,(b)=>{let k=a.pathconf(l(b),11);return h(k===0n||k===1n,`Cannot determine directory case sensitivity: ${b}`),k===1n});if(!p)return;S=p,u.push({path:"/",fd:O.openSync("/",ye)});for(let b of e.split("/").filter(Boolean)){let k=y(u[u.length-1],b,t);if(!k)return;u.push(k)}let m=u[u.length-1],v=y(m,"skills",t);if(!v)return;return u.push(v),g(),n({codex:m,skills:v,check:g,at:R,openDirectory:y,mkdir:F,remove:A,move:K})}finally{for(let p of u.reverse())O.closeSync(p.fd);i.close()}}function me(e,t,r=0){try{let n=O.realpathSync(e);return{path:n,existing:n}}catch(n){if(n.code!=="ENOENT"&&n.code!=="ENOTDIR")throw n;if(n.code==="ENOENT"&&D(e)?.isSymbolicLink())return h(r<40,`Too many directory symlinks: ${e}`),me(E.resolve(E.dirname(e),O.readlinkSync(e)),t,r+1);let s=me(E.dirname(e),t,r),o=t(s.existing)?E.basename(e):E.basename(e).toLowerCase();return{path:E.join(s.path,o),existing:s.existing}}}function Ze(e,{paths:t,uninstall:r,log:n},s){let o=E.join(e,"skills",C),i=(y,F)=>F===y||F.startsWith(y+"/"),a=(y,F,A)=>i(y,F)||i(y,A)||i(A,y),c=(y)=>me(y,s).path,d=c(e),l=c(E.join(e,"skills")),u=D(o)?.isDirectory()?c(o):E.join(l,C),S=E.join(process.env.HOME||Oe.homedir(),".agents","skills"),f=[...t,S],g=f.map(c),R=f.findIndex((y,F)=>a(y,e,o)||a(g[F],d,u));if(R!==-1){let F=`Codex Skill path overlaps ${R===t.length?"the other Codex discovery root":"portable installation"}: ${o}`;if(r){n(`Keeping Codex Skill: ${F}`);return}throw Error(F)}return g.flatMap((y)=>{try{let F=D(y);return F?.isDirectory()?[F]:[]}catch(F){if(F.code!=="ENOTDIR")throw F;return[]}})}var J=".forge-skill-install.json",Ne="forge-kit/global-codex-skill",se=420,Ie=384,ge=process.getuid();function j(e,t){e.check();let r=B.join(t.path,C),n=D(r);if(!n)return;P(n.isDirectory()&&n.uid===BigInt(ge)&&(q(n)&3602)===0,r);let s=e.openDirectory(t,C);P(s,r);try{P(I(n,N(s.fd))&&w.readdirSync(r).sort().join("\x00")===[J,"SKILL.md"].join("\x00"),r);let o={};for(let[a,c]of[["SKILL.md",se],[J,Ie]]){let d=B.join(r,a),l=D(d);P(l&&l.isFile()&&l.nlink===1n&&l.uid===BigInt(ge)&&q(l)===c,r);let u=e.at(s,a,V);P(u!==void 0,r);try{let S=N(u);P(I(l,S),r);let f=w.readFileSync(u),g=N(u);P(I(g,D(d))&&g.nlink===1n&&g.uid===BigInt(ge)&&q(g)===c&&S.mtimeNs===g.mtimeNs&&S.ctimeNs===g.ctimeNs&&S.size===g.size,r),o[a]={node:g,bytes:f}}finally{w.closeSync(u)}}let i;try{i=JSON.parse(o[J].bytes.toString("utf8")),Q(o["SKILL.md"].bytes)}catch{throw new ee(`Invalid Codex Skill ownership record: ${r}`)}return P(i&&Object.keys(i).sort().join(",")==="format,mode,product,sha256,tag"&&i.format===1&&i.product===Ne&&typeof i.tag==="string"&&pe.test(i.tag)&&i.mode===se&&i.sha256===H(o["SKILL.md"].bytes),r),P(I(D(r),n)&&w.readdirSync(r).sort().join("\x00")===[J,"SKILL.md"].join("\x00"),r),{node:n,files:o,record:i}}finally{w.closeSync(s.fd)}}function te(e,t){return!!e&&!!t&&I(e.node,t.node)&&["SKILL.md",J].every((r)=>I(e.files[r].node,t.files[r].node)&&e.files[r].bytes.equals(t.files[r].bytes)&&e.files[r].node.mtimeNs===t.files[r].node.mtimeNs&&e.files[r].node.ctimeNs===t.files[r].node.ctimeNs)}function Ce(e,t,r){let n=j(e,t);h(te(n,r),`Detached Codex Skill changed: ${B.join(t.path,C)}`);let s=e.openDirectory(t,C);h(s,"Detached Codex Skill disappeared");try{h(I(N(s.fd),r.node),`Detached Codex Skill changed: ${s.path}`);for(let o of["SKILL.md",J])e.remove(s,o,r.files[o].node,!1,!0);e.remove(t,C,r.node,!0)}finally{w.closeSync(s.fd)}}function Ge(e,t,r,n,s,o){try{if(D(B.join(r.path,C))){let a=j(e,r);if(o&&te(a,o))Ce(e,r,o);else throw Error("Unexpected detached contents")}e.remove(t,n,s,!0)}catch(i){throw Error(`Codex Skill staging retained at ${r.path}: ${i.message}`)}finally{w.closeSync(r.fd)}}function Qe(e,t,r,n,s,o){s();let{codex:i,skills:a}=e,c=B.join(a.path,C),d=t===void 0,l=".forge-skill-install-lock",u=e.mkdir(a,l),S=N(u.fd);try{let f;try{f=j(e,a)}catch(K){if(d&&K instanceof ee){o(`Keeping ${c}: ${K.message}`);return}throw K}if(d&&!f)return;let g=d?void 0:{format:1,product:Ne,tag:r,sha256:H(t),mode:se};if(f&&g&&f.record.tag===r&&f.record.sha256===g.sha256&&!n)return"unchanged";let R=`.forge-skill-stage-${Ee.randomUUID()}`,y=e.mkdir(i,R),F=N(y.fd),A;try{if(!d){let p=e.mkdir(y,C),m=[];try{for(let[v,b,k]of[["SKILL.md",t,se],[J,JSON.stringify(g),Ie]]){let L=e.at(p,v,w.constants.O_WRONLY|w.constants.O_CREAT|w.constants.O_EXCL|w.constants.O_NOFOLLOW,k);h(L!==void 0,"Codex staging file disappeared");try{m.push([v,N(L)]),w.writeFileSync(L,b),w.fchmodSync(L,k)}finally{w.closeSync(L)}}A=j(e,y)}catch(v){for(let[b,k]of m.reverse())e.remove(p,b,k);throw e.remove(y,C,N(p.fd),!0),v}finally{w.closeSync(p.fd)}}s();let K=j(e,a);if(h(f?te(f,K):!K,`Codex Skill changed: ${c}`),d)e.move(a,y,C,4);else e.move(y,a,C,f?2:4);if(f){try{h(te(j(e,y),f),"Detached Codex Skill changed")}catch(p){let m=j(e,a);throw h(d?!m:te(m,A),`Cannot restore changed Codex Skill; retained at ${B.join(y.path,C)}`),e.move(y,a,C,d?4:2),p}Ce(e,y,f)}if(d)o(`Removed managed Codex Skill at ${c}`);return s(),f?"updated":"installed"}finally{Ge(e,i,y,R,F,A)}}finally{try{e.remove(a,l,S,!0)}finally{w.closeSync(u.fd)}}}async function Re(e,t,r,n={}){let{root:s=process.env.CODEX_HOME||B.join(process.env.HOME||De.homedir(),".codex"),force:o=!1,checkSignal:i=()=>{},log:a=()=>{}}=n,c;try{c=U(s),U(B.join(c,"skills"))}catch(d){if(t===void 0&&!d.code){a(`Keeping Codex Skill: ${d.message}`);return}throw d}if(t!==void 0)h(pe.test(r),"Invalid global Skill release tag"),Q(t);return Fe(c,t!==void 0,{paths:e,uninstall:t===void 0,log:a},(d)=>Qe(d,t,r,o,i,a))}async function Le(e=()=>{},t=()=>{}){let r=Bun.which("codex");h(r,"Codex executable not found on PATH"),e();let n,s,o;try{o=Bun.spawn([r,"--version"],{stdout:"pipe",stderr:"ignore"}),t(o),s=o.stdout.getReader();let i=async()=>{let l="",u=new TextDecoder;for(;;){let{done:S,value:f}=await s.read();if(S)return l+u.decode();l+=u.decode(f,{stream:!0}),h(l.length<=8192,"Codex --version returned excessive output")}},a=new Promise((l,u)=>{n=setTimeout(()=>{o?.kill("SIGKILL"),u(Error("Codex --version timed out"))},1e4)}),[c,d]=await Promise.race([Promise.all([i(),o.exited]),a]);e(),h(d===0,`Codex --version failed (exit ${d})`),h(/^(?:(?:codex(?:-cli)?)\s+)?v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(c.trim()),"Codex --version returned no valid version")}finally{if(clearTimeout(n),o&&o.exitCode===null)o?.kill("SIGKILL");if(s)await s.cancel().catch(()=>{});t(void 0)}}var oe=G(require("fs"),1),X=require("path");var _=require("bun:ffi");var ae=require("bun:ffi");function he(e){if(process.platform!=="darwin")throw Error("Darwin system calls are unavailable on this platform");return ae.dlopen("/usr/lib/libSystem.B.dylib",e).symbols}function Te(){let{__error:e}=he({__error:{returns:"ptr",args:[]}}),t=e();if(!t)throw Error("Cannot obtain filesystem error state");return()=>ae.read.i32(t)}var x=require("fs"),Se=require("os"),Y=require("path");function le(e,t){return e.dev===t.dev&&e.ino===t.ino&&e.size===t.size&&e.mtimeMs===t.mtimeMs}var ce=x.constants.O_RDONLY|x.constants.O_DIRECTORY|x.constants.O_NOFOLLOW;function Pe(){return{...he({openat:{args:["i32","ptr","i32","i32","i32","i32","i32","i32","i32"],returns:"i32"},mkdirat:{args:["i32","ptr","i32"],returns:"i32"},renameat:{args:["i32","ptr","i32","ptr"],returns:"i32"},unlinkat:{args:["i32","ptr","i32"],returns:"i32"}}),errno:Te()}}var de;function z(e){if(!e||e==="."||e===".."||e.includes("/")||e.includes("\x00"))throw Error("Invalid directory entry name");return Buffer.from(e+"\x00")}function re(e,t,r,n){let s=de??=Pe(),o=s.openat(e,_.ptr(t),r,n,0,0,0,0,n);if(o>=0)return o;if(s.errno()===Se.constants.errno.ENOENT)return;throw Error("Cannot open directory entry safely (unsupported identity or denied access)")}function ne(e,t){let r=x.lstatSync(e,{bigint:!0}),n=x.fstatSync(t,{bigint:!0});return r.isDirectory()&&n.isDirectory()&&r.dev===n.dev&&r.ino===n.ino}function Be(e,t,r,n=!0){let s=t.map(z);if(process.platform!=="darwin")throw Error("Descriptor-relative filesystem operations are unavailable on this platform");let o=de??=Pe(),i=Y.resolve(e),a=x.realpathSync.native(i),c=[{path:a,fd:x.openSync(a,ce)}],d=()=>{if(!ne(i,c[0].fd)||x.realpathSync.native(i)!==a||c.some(({path:l,fd:u})=>!ne(l,u)))throw Error("Directory changed while publishing a file")};try{for(let[u,S]of s.entries()){d();let f=c[c.length-1],g=re(f.fd,S,ce,0);if(g===void 0){if(!n)throw Error("Missing directory");if(o.mkdirat(f.fd,_.ptr(S),448)!==0&&o.errno()!==Se.constants.errno.EEXIST)throw Error("Cannot create directory safely");if(g=re(f.fd,S,ce,0),g===void 0)throw Error("Directory disappeared during creation")}c.push({path:Y.join(f.path,t[u]),fd:g})}let{fd:l}=c[c.length-1];return r({open(u,S,f=0){return d(),re(l,z(u),S|x.constants.O_NOFOLLOW,f)},rename(u,S){d();let f=z(u),g=z(S);if(o.renameat(l,_.ptr(f),l,_.ptr(g))!==0)throw Error("Cannot replace file atomically")},removeFile(u,S,f){d(),Ve(l,c[c.length-1].path,u,S,f)},removeTree(u,S,f){d(),_e(l,c[c.length-1].path,u,S,f)},remove(u){let S=z(u);o.unlinkat(l,_.ptr(S),0)}})}finally{for(let{fd:l}of c.reverse())x.closeSync(l)}}function Ve(e,t,r,n,s){let o=z(r),i=Y.join(t,r),a=de;if(!x.lstatSync(i).isFile())throw Error("Cleanup file changed");let c=re(e,o,x.constants.O_RDONLY|x.constants.O_NOFOLLOW|x.constants.O_NONBLOCK,0);if(c===void 0)throw Error("Missing cleanup file");try{let d=x.fstatSync(c),l=x.lstatSync(i);if(!d.isFile()||!l.isFile()||!le(d,n)||!le(l,n)||a.unlinkat(e,_.ptr(o),0)!==0)throw Error("Cannot remove cleanup file safely");s(d.size)}finally{x.closeSync(c)}}function _e(e,t,r,n,s){let o=z(r),i=Y.join(t,r),a=n.get(i);if(!a)throw Error("Unplanned directory");let c=re(e,o,ce,0);if(c===void 0)throw Error("Missing cleanup directory");let d=de;try{let l=x.fstatSync(c);if(!le(l,a)||!ne(i,c))throw Error("Cleanup directory changed");let u=x.readdirSync(i);if(!ne(i,c))throw Error("Cleanup directory moved");for(let f of u){let g=Y.join(i,f),R=n.get(g),y=x.lstatSync(g);if(!R||y.dev!==l.dev||!le(y,R))throw Error("Cleanup entry changed");if(y.isDirectory()){_e(c,i,f,n,s);continue}if(!y.isFile()&&!y.isSymbolicLink()||d.unlinkat(c,_.ptr(z(f)),0)!==0)throw Error("Cannot remove cleanup entry");if(y.isFile())s(y.size)}let S=128;if(!ne(i,c)||d.unlinkat(e,_.ptr(o),S)!==0)throw Error("Cannot remove cleanup directory")}finally{x.closeSync(c)}}function fe(e,t){return t&&I(e,t)&&t.isFile()&&t.nlink===1n&&e.mode===t.mode&&e.uid===t.uid&&e.size===t.size&&e.mtimeNs===t.mtimeNs&&e.ctimeNs===t.ctimeNs}function $e(e){let t=U(X.dirname(e)),r=X.basename(e),n=X.join(t,r);return Be("/",t.split("/").filter(Boolean),(s)=>{let o=D(n);h(o&&o.isFile()&&o.nlink===1n,`Invalid release file: ${n}`);let i=s.open(r,V);h(i!==void 0,`Missing release file: ${n}`);try{let a=N(i);h(fe(o,a),`Release file changed: ${n}`);let c=oe.readFileSync(i),d=N(i),l=s.open(r,V);h(l!==void 0,`Missing release file: ${n}`);try{h(fe(a,d)&&fe(d,N(l))&&fe(d,D(n)),`Release file changed: ${n}`)}finally{oe.closeSync(l)}return{bytes:c,mode:q(d)}}finally{oe.closeSync(i)}},!1)}})(exports, require, module, "", "");
+return module.exports; })();
+// END GENERATED GLOBAL SKILL
+const { hash, directoryPath, validateSkillMetadata, globalSkill, probeCodex, readReleaseFile } = skillHelpers;
 
 const [requested, prefixArg, binArg, localArchive, checksumArg, uninstallArg, skillChoice] = process.argv.slice(2);
 const releasePattern = /^v\d+\.\d+\.\d+$/;
@@ -105,27 +111,6 @@ async function command(args, options = {}) {
   checkSignal();
   requireThat(code === 0, `${args[0]} failed (exit ${code})`);
   return output.trim();
-}
-function hash(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-// Resolve macOS's system aliases while refusing user-controlled directory symlinks.
-function directoryPath(input) {
-  const path = resolve(input);
-  function physical(directory) {
-    if (directory === "/") return directory;
-    const parent = physical(dirname(directory));
-    const target = join(parent, basename(directory));
-    const node = status(target);
-    if (node?.isSymbolicLink()) {
-      requireThat(["/var", "/tmp", "/etc"].includes(target), `Unexpected directory symlink: ${target}`);
-      return fs.realpathSync(target);
-    }
-    requireThat(!node || node.isDirectory(), `Expected a directory: ${target}`);
-    return target;
-  }
-  return physical(path);
 }
 // The default installation and Rex session registry share a dedicated private prefix.
 function restrictPrivatePrefix(directory) {
@@ -270,11 +255,6 @@ function inspectTar(bytes, tag) {
   return Object.fromEntries(members);
 }
 
-function validateSkillMetadata(bytes) {
-  const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  const match = /^---\r?\nname: forge-kit\r?\ndescription: ("[^\r\n]+")\r?\n---\r?\n([\s\S]+)$/.exec(content);
-  requireThat(match && JSON.parse(match[1]).trim() && match[2].trim(), "Invalid global Skill metadata or body");
-}
 function requiresSkill(tag) {
   const [major, minor, patch] = tag.slice(1).split(".").map(BigInt);
   return major > 0n || minor > 13n || (minor === 13n && patch >= 17n);
@@ -377,406 +357,6 @@ async function wantsSkill() {
   return false;
 }
 
-async function probeCodex() {
-  const codex = Bun.which("codex");
-  requireThat(codex, "Codex executable not found on PATH");
-  checkSignal();
-  let timer;
-  let reader;
-  try {
-    child = Bun.spawn([codex, "--version"], { stdout: "pipe", stderr: "ignore" });
-    reader = child.stdout.getReader();
-    const versionOutput = async () => {
-      let output = "";
-      const decoder = new TextDecoder();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return output + decoder.decode();
-        output += decoder.decode(value, { stream: true });
-        requireThat(output.length <= 8192, "Codex --version returned excessive output");
-      }
-    };
-    const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error("Codex --version timed out"));
-      }, 10000);
-    });
-    const [output, code] = await Promise.race([
-      Promise.all([versionOutput(), child.exited]), deadline,
-    ]);
-    checkSignal();
-    requireThat(code === 0, `Codex --version failed (exit ${code})`);
-    requireThat(/^(?:(?:codex(?:-cli)?)\s+)?v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(output.trim()),
-      "Codex --version returned no valid version");
-  } finally {
-    clearTimeout(timer);
-    if (child && child.exitCode === null) child.kill("SIGKILL");
-    if (reader) await reader.cancel().catch(() => {});
-    child = undefined;
-  }
-}
-
-const skillName = "forge-kit";
-const skillRecord = ".forge-skill-install.json";
-const skillProduct = "forge-kit/global-codex-skill";
-const skillMode = 0o644;
-const recordMode = 0o600;
-const noFollowDirectory = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
-const noFollowFile = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
-const uid = process.getuid();
-function sameNode(a, b) {
-  return !!a && !!b && a.dev === b.dev && a.ino === b.ino;
-}
-function skillStat(path) {
-  return fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
-}
-function fdStat(fd) {
-  return fs.fstatSync(fd, { bigint: true });
-}
-function fileMode(node) {
-  return Number(node.mode & 0o7777n);
-}
-class UnmanagedSkill extends Error {}
-function owned(condition, path) {
-  if (!condition) throw new UnmanagedSkill(`Unmanaged or modified Codex Skill: ${path}`);
-}
-
-// Use held Darwin directory descriptors for entry creation, exclusive moves and swaps.
-async function withSkillDirectories(root, create, protectedPaths, action) {
-  const { dlopen, read } = await import("bun:ffi");
-  const library = dlopen("/usr/lib/libSystem.B.dylib", {
-    __error: { args: [], returns: "ptr" },
-    pathconf: { args: ["ptr", "i32"], returns: "i64" },
-    openat: { args: ["i32", "ptr", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], returns: "i32" },
-    mkdirat: { args: ["i32", "ptr", "i32"], returns: "i32" },
-    unlinkat: { args: ["i32", "ptr", "i32"], returns: "i32" },
-    renameatx_np: { args: ["i32", "ptr", "i32", "ptr", "u32"], returns: "i32" },
-  });
-  const ops = library.symbols;
-  const errorAddress = ops.__error();
-  const errno = () => read.i32(errorAddress);
-  const component = name => Buffer.from(name + "\0");
-  const pinned = [];
-  let protectedDirectories;
-  const fail = (verb, path) => { throw new Error(`Cannot ${verb} ${path} (errno ${errno()})`); };
-  const check = () => {
-    for (const dir of pinned) {
-      const node = fdStat(dir.fd);
-      requireThat(sameNode(skillStat(dir.path), node), `Codex directory changed: ${dir.path}`);
-      requireThat(!protectedDirectories.some(protectedNode => sameNode(node, protectedNode)),
-        `Codex Skill path overlaps protected directory: ${dir.path}`);
-    }
-  };
-  const at = (parent, name, flags, mode = 0) => {
-    const fd = ops.openat(parent.fd, component(name), flags, mode, 0, 0, 0, 0, mode);
-    if (fd >= 0) return fd;
-    if (errno() === 2) return undefined;
-    fail("open", join(parent.path, name));
-  };
-  const openDirectory = (parent, name, missing = false) => {
-    check();
-    const path = join(parent.path, name);
-    let fd = at(parent, name, noFollowDirectory);
-    if (fd === undefined && missing) {
-      if (ops.mkdirat(parent.fd, component(name), 0o700) !== 0 && errno() !== 17) fail("create", path);
-      fd = at(parent, name, noFollowDirectory);
-    }
-    if (fd === undefined) return undefined;
-    const dir = { path, fd };
-    if (!sameNode(skillStat(path), fdStat(fd))) {
-      fs.closeSync(fd);
-      throw new Error(`Codex directory changed: ${path}`);
-    }
-    return dir;
-  };
-  const mkdir = (parent, name) => {
-    check();
-    if (ops.mkdirat(parent.fd, component(name), 0o700) !== 0) fail("create", join(parent.path, name));
-    return openDirectory(parent, name);
-  };
-  const remove = (parent, name, node, directory = false, complete = false) => {
-    check();
-    const path = join(parent.path, name);
-    const actual = skillStat(path);
-    requireThat(sameNode(skillStat(parent.path), fdStat(parent.fd)) && sameNode(actual, node) &&
-      (!complete || (actual.ctimeNs === node.ctimeNs && actual.mtimeNs === node.mtimeNs &&
-        actual.mode === node.mode && actual.uid === node.uid && actual.nlink === node.nlink && actual.size === node.size)),
-      `Codex entry changed: ${path}`);
-    if (ops.unlinkat(parent.fd, component(name), directory ? 0x80 : 0) !== 0) fail("remove", path);
-  };
-  const move = (from, to, name, flag) => {
-    check();
-    requireThat(sameNode(skillStat(from.path), fdStat(from.fd)) && sameNode(skillStat(to.path), fdStat(to.fd)),
-      "Codex publication directory changed");
-    if (ops.renameatx_np(from.fd, component(name), to.fd, component(name), flag) !== 0)
-      fail("publish or move Codex Skill", join(to.path, name));
-  };
-  try {
-    protectedDirectories = checkSkillOverlap(root, protectedPaths, path => {
-      // Darwin _PC_CASE_SENSITIVE, queried without creating probe entries.
-      const value = ops.pathconf(component(path), 11);
-      requireThat(value === 0n || value === 1n, `Cannot determine directory case sensitivity: ${path}`);
-      return value === 1n;
-    });
-    if (!protectedDirectories) return;
-    pinned.push({ path: "/", fd: fs.openSync("/", noFollowDirectory) });
-    for (const name of root.split("/").filter(Boolean)) {
-      const dir = openDirectory(pinned.at(-1), name, create);
-      if (!dir) return;
-      pinned.push(dir);
-    }
-    const codex = pinned.at(-1);
-    const skills = openDirectory(codex, "skills", create);
-    if (!skills) return;
-    pinned.push(skills);
-    check();
-    action({ codex, skills, check, at, openDirectory, mkdir, remove, move });
-  } finally {
-    for (const dir of pinned.reverse()) fs.closeSync(dir.fd);
-    library.close();
-  }
-}
-
-// Bind the complete two-file record to its directory and file identities before trusting it.
-function ownedSkill(ops, parent) {
-  ops.check();
-  const path = join(parent.path, skillName);
-  const node = skillStat(path);
-  if (!node) return;
-  owned(node.isDirectory() && node.uid === BigInt(uid), path);
-  const dir = ops.openDirectory(parent, skillName);
-  owned(dir, path);
-  try {
-    owned(sameNode(node, fdStat(dir.fd)) &&
-      fs.readdirSync(path).sort().join("\0") === [skillRecord, "SKILL.md"].join("\0"), path);
-    const files = {};
-    for (const [name, mode] of [["SKILL.md", skillMode], [skillRecord, recordMode]]) {
-      const file = join(path, name);
-      const named = skillStat(file);
-      owned(named?.isFile() && named.nlink === 1n && named.uid === BigInt(uid) && fileMode(named) === mode, path);
-      const fd = ops.at(dir, name, noFollowFile);
-      owned(fd !== undefined, path);
-      try {
-        const opened = fdStat(fd);
-        owned(sameNode(named, opened), path);
-        const bytes = fs.readFileSync(fd);
-        const after = fdStat(fd);
-        owned(sameNode(after, skillStat(file)) && after.nlink === 1n && after.uid === BigInt(uid) &&
-          fileMode(after) === mode && opened.mtimeNs === after.mtimeNs &&
-          opened.ctimeNs === after.ctimeNs && opened.size === after.size, path);
-        files[name] = { node: after, bytes };
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-    let record;
-    try {
-      record = JSON.parse(files[skillRecord].bytes.toString("utf8"));
-      validateSkillMetadata(files["SKILL.md"].bytes);
-    } catch {
-      throw new UnmanagedSkill(`Invalid Codex Skill ownership record: ${path}`);
-    }
-    owned(record && Object.keys(record).sort().join(",") === "format,mode,product,sha256,tag" &&
-      record.format === 1 && record.product === skillProduct && releasePattern.test(record.tag) &&
-      typeof record.tag === "string" && record.mode === skillMode &&
-      record.sha256 === hash(files["SKILL.md"].bytes), path);
-    owned(sameNode(skillStat(path), node) &&
-      fs.readdirSync(path).sort().join("\0") === [skillRecord, "SKILL.md"].join("\0"), path);
-    return { node, files, record };
-  } finally {
-    fs.closeSync(dir.fd);
-  }
-}
-
-function sameSkill(a, b) {
-  return !!a && !!b && sameNode(a.node, b.node) &&
-    ["SKILL.md", skillRecord].every(name => sameNode(a.files[name].node, b.files[name].node) &&
-      a.files[name].bytes.equals(b.files[name].bytes) &&
-      a.files[name].node.mtimeNs === b.files[name].node.mtimeNs &&
-      a.files[name].node.ctimeNs === b.files[name].node.ctimeNs);
-}
-
-function removeSkill(ops, parent, expected) {
-  const actual = ownedSkill(ops, parent);
-  requireThat(sameSkill(actual, expected), `Detached Codex Skill changed: ${join(parent.path, skillName)}`);
-  const dir = ops.openDirectory(parent, skillName);
-  try {
-    requireThat(sameNode(fdStat(dir.fd), expected.node), `Detached Codex Skill changed: ${dir.path}`);
-    for (const name of ["SKILL.md", skillRecord]) ops.remove(dir, name, expected.files[name].node, false, true);
-    ops.remove(parent, skillName, expected.node, true);
-  } finally {
-    fs.closeSync(dir.fd);
-  }
-}
-
-// Stage outside discovery, move whole directories, and preserve any unexpected detached contents.
-function manageSkill(ops, bytes, tag) {
-  const { codex, skills } = ops;
-  const target = join(skills.path, skillName);
-  const uninstall = bytes === undefined;
-  const lockName = ".forge-skill-install-lock";
-  const lock = ops.mkdir(skills, lockName);
-  const lockNode = fdStat(lock.fd);
-  try {
-    let previous;
-    try {
-      previous = ownedSkill(ops, skills);
-    } catch (error) {
-      if (uninstall && error instanceof UnmanagedSkill) {
-        console.log(`Keeping ${target}: ${error.message}`);
-        return;
-      }
-      throw error;
-    }
-    if (uninstall && !previous) return;
-    const record = uninstall ? undefined : {
-      format: 1, product: skillProduct, tag, sha256: hash(bytes), mode: skillMode,
-    };
-    if (previous && record && previous.record.tag === tag && previous.record.sha256 === record.sha256) return;
-    const stageName = `.forge-skill-stage-${randomUUID()}`;
-    const stage = ops.mkdir(codex, stageName);
-    const stageNode = fdStat(stage.fd);
-    let candidate;
-    try {
-      if (!uninstall) {
-        const dir = ops.mkdir(stage, skillName);
-        const created = [];
-        try {
-          for (const [name, value, mode] of [["SKILL.md", bytes, skillMode], [skillRecord, JSON.stringify(record), recordMode]]) {
-            const fd = ops.at(dir, name, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode);
-            try {
-              created.push([name, fdStat(fd)]);
-              fs.writeFileSync(fd, value);
-              fs.fchmodSync(fd, mode);
-            } finally {
-              fs.closeSync(fd);
-            }
-          }
-          candidate = ownedSkill(ops, stage);
-        } catch (error) {
-          for (const [name, node] of created.reverse()) ops.remove(dir, name, node);
-          ops.remove(stage, skillName, fdStat(dir.fd), true);
-          throw error;
-        } finally {
-          fs.closeSync(dir.fd);
-        }
-      }
-      checkSignal();
-      const current = ownedSkill(ops, skills);
-      requireThat(previous ? sameSkill(previous, current) : !current, `Codex Skill changed: ${target}`);
-      if (uninstall) ops.move(skills, stage, skillName, 0x4);
-      else ops.move(stage, skills, skillName, previous ? 0x2 : 0x4);
-      if (previous) {
-        try {
-          requireThat(sameSkill(ownedSkill(ops, stage), previous), "Detached Codex Skill changed");
-        } catch (error) {
-          // Restore only if the public name is still the expected new tree (or absent after uninstall).
-          const actual = ownedSkill(ops, skills);
-          requireThat(uninstall ? !actual : sameSkill(actual, candidate),
-            `Cannot restore changed Codex Skill; retained at ${join(stage.path, skillName)}`);
-          ops.move(stage, skills, skillName, uninstall ? 0x4 : 0x2);
-          throw error;
-        }
-        removeSkill(ops, stage, previous);
-      }
-      if (uninstall) console.log(`Removed managed Codex Skill at ${target}`);
-      checkSignal();
-    } finally {
-      try {
-        const remaining = skillStat(join(stage.path, skillName));
-        if (remaining) {
-          const actual = ownedSkill(ops, stage);
-          if (candidate && sameSkill(actual, candidate)) removeSkill(ops, stage, candidate);
-          else throw new Error("Unexpected detached contents");
-        }
-        ops.remove(codex, stageName, stageNode, true);
-      } catch (error) {
-        throw new Error(`Codex Skill staging retained at ${stage.path}: ${error.message}`);
-      } finally {
-        fs.closeSync(stage.fd);
-      }
-    }
-  } finally {
-    try { ops.remove(skills, lockName, lockNode, true); }
-    finally { fs.closeSync(lock.fd); }
-  }
-}
-
-// Canonicalize existing components and normalize absent tails using the enclosing volume.
-function physicalSkillPath(path, caseSensitive, links = 0) {
-  try {
-    const physical = fs.realpathSync(path);
-    return { path: physical, existing: physical };
-  } catch (error) {
-    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-    // A dangling discovery-root link may become valid when Codex ancestors are created.
-    if (error.code === "ENOENT" && skillStat(path)?.isSymbolicLink()) {
-      requireThat(links < 40, `Too many directory symlinks: ${path}`);
-      return physicalSkillPath(resolve(dirname(path), fs.readlinkSync(path)), caseSensitive, links + 1);
-    }
-    const parent = physicalSkillPath(dirname(path), caseSensitive, links);
-    const name = caseSensitive(parent.existing) ? basename(path) : basename(path).toLowerCase();
-    return { path: join(parent.path, name), existing: parent.existing };
-  }
-}
-
-// Reject conflicts before opening or creating any Codex ancestor, then pin existing protected identities.
-function checkSkillOverlap(root, { paths, uninstall }, caseSensitive) {
-  const target = join(root, "skills", skillName);
-  const contains = (parent, child) => child === parent || child.startsWith(parent + "/");
-  const overlaps = (protectedPath, codex, skill) => contains(protectedPath, codex) ||
-    contains(protectedPath, skill) || contains(skill, protectedPath);
-  const physical = path => physicalSkillPath(path, caseSensitive).path;
-  const physicalRoot = physical(root);
-  const physicalSkills = physical(join(root, "skills"));
-  // Never resolve a user-supplied link at the target itself.
-  const physicalTarget = skillStat(target)?.isDirectory()
-    ? physical(target) : join(physicalSkills, skillName);
-  const discovery = join(process.env.HOME, ".agents", "skills");
-  const protectedPaths = [...paths, discovery];
-  const physicalPaths = protectedPaths.map(physical);
-  const conflict = protectedPaths.findIndex((path, index) => overlaps(path, root, target) ||
-    overlaps(physicalPaths[index], physicalRoot, physicalTarget));
-  if (conflict !== -1) {
-    const scope = conflict === paths.length ? "the other Codex discovery root" : "portable installation";
-    const message = `Codex Skill path overlaps ${scope}: ${target}`;
-    if (uninstall) {
-      console.log(`Keeping Codex Skill: ${message}`);
-      return;
-    }
-    throw new Error(message);
-  }
-  return physicalPaths.flatMap(path => {
-    try {
-      const node = skillStat(path);
-      return node?.isDirectory() ? [node] : [];
-    } catch (error) {
-      if (error.code !== "ENOTDIR") throw error;
-      return [];
-    }
-  });
-}
-
-async function globalSkill(paths, bytes, tag) {
-  const rootArg = process.env.CODEX_HOME || join(process.env.HOME, ".codex");
-  let root;
-  try {
-    root = directoryPath(rootArg);
-    directoryPath(join(root, "skills"));
-  } catch (error) {
-    if (bytes === undefined && !error.code) {
-      console.log(`Keeping Codex Skill: ${error.message}`);
-      return;
-    }
-    throw error;
-  }
-  const target = join(root, "skills", skillName);
-  await withSkillDirectories(root, bytes !== undefined, { paths, uninstall: bytes === undefined },
-    ops => manageSkill(ops, bytes, tag));
-  if (bytes !== undefined) console.log(`Installed Codex Skill at ${join(target, "SKILL.md")}. Invoke $forge-kit in Codex.`);
-}
-
 async function optionalSkill(target, tag, members, paths) {
   if (skillChoice === "--skip-codex-skill") return;
   try {
@@ -786,14 +366,13 @@ async function optionalSkill(target, tag, members, paths) {
       return;
     }
     if (!await wantsSkill()) return;
-    await probeCodex();
+    await probeCodex(checkSignal, value => { child = value; });
     const path = join(target, skillAsset);
-    const node = status(path);
-    requireThat(node?.isFile() && node.nlink === 1, "Verified Codex Skill asset changed");
-    const bytes = fs.readFileSync(path);
-    requireThat(members[skillAsset] === `file:${node.mode & 0o777}:${hash(bytes)}`, "Verified Codex Skill asset changed");
+    const { bytes, mode } = readReleaseFile(path);
+    requireThat(members[skillAsset] === `file:${mode}:${hash(bytes)}`, "Verified Codex Skill asset changed");
     validateSkillMetadata(bytes);
-    await globalSkill(paths, bytes, tag);
+    await globalSkill(paths, bytes, tag, { checkSignal, log: console.log });
+    console.log(`Installed Codex Skill at ${join(directoryPath(process.env.CODEX_HOME || join(process.env.HOME, ".codex")), "skills", "forge-kit", "SKILL.md")}. Invoke $forge-kit in Codex.`);
   } catch (error) {
     throw new Error(`Portable installation completed; Codex Skill installation failed: ${error.message}. Retry with --install-codex-skill`);
   }
@@ -848,7 +427,7 @@ async function main() {
     for (const path of managed) fs.rmSync(path, { recursive: true });
     console.log("Forge Kit uninstalled.");
     if (skillChoice !== "--skip-codex-skill") {
-      await globalSkill([releases, current, entry], undefined);
+      await globalSkill([releases, current, entry], undefined, "", { checkSignal, log: console.log });
     }
     return;
   }

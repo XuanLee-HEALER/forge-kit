@@ -86,6 +86,19 @@ function createProgram() {
   forge ledger readiness <task-id> [--repo <repo>] [--json]`,
     );
 
+  const skill = program.command("skill").description("Manage the global Codex Skill");
+  skill
+    .command("status")
+    .description("Inspect global Codex Skill ownership and version")
+    .option("--json", "Output JSON")
+    .action(async (options) => (await import("../skill/cli")).skillCommand("status", options));
+  skill
+    .command("install")
+    .description("Install or update the global Codex Skill")
+    .option("--force", "Rewrite a managed global Codex Skill")
+    .option("--json", "Output JSON")
+    .action(async (options) => (await import("../skill/cli")).skillCommand("install", options));
+
   registerWorkbenchCommands(program);
   registerApplyCommands(program);
   registerRuntimeCommands(program);
