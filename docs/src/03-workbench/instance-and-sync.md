@@ -278,7 +278,7 @@ extensions:
 用 `forge instance contract runs_cleanup` 查看协议，使用 `forge instance list` 或
 `forge instance show runs_cleanup default --json` 核对配置。未知字段、未登记仓或非法值会使 `forge doctor` 报错，并阻止清理预览与执行。
 `extensions.optional_skips` 可包含 `runs_cleanup`，不会跳过配置校验。
-执行前请核对[预览与保护范围](../04-operations/cli-and-troubleshooting.md#清理已关闭任务的临时目录)。
+执行前请核对[预览与保护范围](../04-operations/cli-and-troubleshooting.md#清理已关闭任务的分支工作树与运行目录)。
 
 ## 初始化与同步的发布边界
 
