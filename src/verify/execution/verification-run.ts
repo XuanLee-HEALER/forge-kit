@@ -321,6 +321,7 @@ export class VerificationRun {
               ...this.phaseBinding,
               stages: results,
               blocked_stages: this.blockedStages,
+              offline: this.offline,
               policy_sha256: policyDigest,
               environment,
             },

@@ -80,11 +80,12 @@ export function completedVerificationStages(
     new Set(stages).size === stages.length &&
     (!meta ||
       (!meta.startup_failure && !meta.failed_phase && recordedBlockedStages(meta, stages)?.length === 0)) &&
-    successfulStageResults(results, stages)
+    successfulStageResults(results, stages, meta)
   );
 }
 
-function successfulStageResults(results: unknown, stages: string[]): boolean {
+function successfulStageResults(results: unknown, stages: string[], meta?: FullVerificationMeta): boolean {
+  const incremental = requiresIncrementalProof(meta, results);
   return (
     Array.isArray(results) &&
     results.length === stages.length &&
@@ -94,7 +95,7 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
         !hasReuseReference(results[index]) &&
-        validExecutionProof(results[index]) &&
+        validExecutionProof(results[index], incremental, meta) &&
         !hasWaiverWitness(results[index]) &&
         !hasFailureWitness(results[index]),
     )
@@ -174,14 +175,30 @@ export function validIncrementalProof(result: VerificationStageResult) {
   );
 }
 
-/** Incremental executions carry the actual runner and output witnesses; historical receipts need neither. */
-function validExecutionProof(result: VerificationStageResult) {
-  if (
-    !["incremental_policy_sha256", "incremental_execution_sha256"].some((key) => Object.hasOwn(result, key))
-  )
-    return true;
+/** Detect the receipt format before validating individual entries, including incomplete references. */
+function requiresIncrementalProof(meta: FullVerificationMeta | undefined, results: unknown) {
   return (
-    validIncrementalProof(result) &&
+    (meta !== undefined && meta.verification_scope !== "phase" && Object.hasOwn(meta, "offline")) ||
+    (Array.isArray(results) &&
+      results.some((result) => result && (hasReuseReference(result) || hasIncrementalProof(result))))
+  );
+}
+
+function hasIncrementalProof(result: VerificationStageResult) {
+  return ["incremental_policy_sha256", "incremental_execution_sha256"].some((key) =>
+    Object.hasOwn(result, key),
+  );
+}
+
+/** Incremental executions carry runner and output witnesses. Directed phase runs carry runner witnesses only. */
+function validExecutionProof(
+  result: VerificationStageResult,
+  incremental: boolean,
+  meta?: FullVerificationMeta,
+) {
+  if (!incremental && !(meta && Object.hasOwn(meta, "offline"))) return true;
+  return (
+    (!incremental || validIncrementalProof(result)) &&
     result.kind === "verify" &&
     typeof result.action === "string" &&
     !!result.action &&
@@ -271,6 +288,7 @@ export function verificationStageResults(
   const blocked = recordedBlockedStages(meta, selectedStages);
   if (!blocked || !Array.isArray(meta.stages) || new Set(selectedStages).size !== selectedStages.length)
     return;
+  const incremental = requiresIncrementalProof(meta, meta.stages);
   const positions = new Map(selectedStages.map((id, index) => [id, index]));
   const blockedByStage = new Map(blocked.map((entry) => [entry.id, entry]));
   const actual = new Map<string, VerificationStageResult>();
@@ -282,7 +300,9 @@ export function verificationStageResults(
       position <= previous ||
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
-      (hasReuseReference(result) ? !validReuseReference(result) : !validExecutionProof(result)) ||
+      (hasReuseReference(result)
+        ? !validReuseReference(result)
+        : !validExecutionProof(result, incremental, meta)) ||
       (result.termination !== undefined && typeof result.termination !== "string") ||
       (result.exit_code === 0 && normalTermination(result) && hasFailureWitness(result)) ||
       (hasWaiverWitness(result) &&
