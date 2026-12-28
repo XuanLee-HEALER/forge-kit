@@ -37,8 +37,9 @@ export function verificationPolicy(
 
 /**
  * Hash the ordered preparation and stages and bind their declared verification inputs.
- * Pin project files to the selected commit and hash instance files from disk. Reject missing or
- * out-of-bound inputs. Derive stage-closure hashes from the same ordered entries.
+ * Pin project files to the selected commit and hash instance files from disk. Bind missing
+ * declared inputs explicitly so unselected actions do not prevent verification. The selected
+ * execution plan independently requires every input. Derive stage-closure hashes from the same ordered entries.
  */
 export function verificationPolicyProofs(
   root: string,
@@ -88,7 +89,7 @@ function calculateVerificationPolicy(
     const action = config.actions.get(stage.value.action)!.value;
     const directory = verificationDirectory(root, repo, action.cwd, config.repos);
     const argv = [...action.argv, ...stage.value.options];
-    const binding = verificationActionBindings(root, head, action, argv, directory, checkout, digests);
+    const binding = verificationActionBindings(root, head, action, argv, directory, checkout, digests, true);
     const entry = [id, stage.value, action, binding.policy];
     if (stage.value.failure_parser) {
       const parser = failureParserPolicy(
@@ -117,6 +118,7 @@ function calculateVerificationPolicy(
         directory,
         checkout,
         digests,
+        true,
       );
       return [id, action, binding.policy];
     } catch (error) {
