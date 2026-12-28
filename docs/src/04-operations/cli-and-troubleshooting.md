@@ -53,6 +53,9 @@ flowchart TD
 解析错误可以通过 `CliParseFailure` 延迟到根入口按命令自己的协议报告。
 未在内部处理的异常由进程入口写到 stderr，退出码置为 1。
 自动化应分别保存退出状态、stdout 和已脱敏的 stderr，按各命令支持的格式读取结果。
+例如，`forge skill status --json` 成功完成查询时退出码为 0，其中 `status: "conflict"`
+表示需要处理冲突，自动化应检查该字段后再决定是否安装。`forge skill install` 遇到冲突则报错并非零退出。
+查询和安装的 JSON 字段、冲突原因及恢复步骤见[全局技能安装](../00-start/installation.md#可选的-codex-全局技能)。
 
 ## 顶层命令地图
 
