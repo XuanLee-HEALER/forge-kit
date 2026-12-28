@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renameSync } from "node:fs";
 import type { Browser, Locator, Page, Request, Route } from "playwright-core";
@@ -58,7 +59,7 @@ const paths = (traffic: ReturnType<typeof observeBrowser>, suffix: string) =>
 beforeAll(async () => {
   await build.prepare();
   browser = await build.launch();
-  console.info("Forge Observatory 0.11.5 Google Chrome " + browser.version());
+  console.info(`Forge Observatory ${currentVersion} Google Chrome ` + browser.version());
 }, 30_000);
 afterAll(async () => {
   try {
@@ -603,7 +604,7 @@ async function imageIsolation(
 for (const theme of ["light", "dark"] as const) {
   for (const width of [1440, 375]) {
     for (const suite of ["B01–B02, S05", "B03–B05"] as const) {
-      test(`Chrome v0.11.5 ${suite} · ${theme} ${width}px`, async () => {
+      test(`Chrome v${currentVersion} ${suite} · ${theme} ${width}px`, async () => {
         const fixture = browserFixture(build.dist, { localGit: suite === "B01–B02, S05" });
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme });
         const page = await context.newPage();
@@ -645,7 +646,7 @@ for (const theme of ["light", "dark"] as const) {
           }
           expect(traffic.errors).toEqual([]);
           expect([...traffic.methods]).toEqual(["GET"]);
-          console.info("Chrome v0.11.5 " + JSON.stringify({ suite, theme, width, evidence }));
+          console.info(`Chrome v${currentVersion} ` + JSON.stringify({ suite, theme, width, evidence }));
         } finally {
           await context.close();
           await fixture.close();

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect } from "bun:test";
 import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -99,7 +100,7 @@ export async function launchFixture() {
     }
     writeFixtureFile(
       join(path, ".workbench/kit-lock.json"),
-      JSON.stringify({ kit_version: "0.10.3", managed_files: installedSkills }),
+      JSON.stringify({ kit_version: currentVersion, managed_files: installedSkills }),
     );
     const repo = join(path, "app");
     mkdirSync(repo);

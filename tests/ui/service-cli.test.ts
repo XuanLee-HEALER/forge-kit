@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   cpSync,
@@ -265,14 +266,14 @@ test("C04 managed sync copies only the CLI and resolves the service in the packa
     expect(readFileSync(join(dir, "cli.js"))).toEqual(readFileSync(entry));
     expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
       kit_root: packageRoot,
-      kit_version: "0.13.21",
+      kit_version: currentVersion,
     });
     const service = await serve(f, join(dir, "cli.js"), loopbackPort());
     try {
       const response = await fetch(service.url + "/api/instances");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.13.21" })],
+        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: currentVersion })],
       });
     } finally {
       service.child.kill();
@@ -318,7 +319,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     f.ok(install, { ...options, env: { ...f.env, FORGE_KIT_ROOT: kitAlias } });
     expect(f.read().service).toMatchObject({
       kit_root: alternative,
-      kit_version: "0.13.21",
+      kit_version: currentVersion,
       port,
     });
     const first = readFileSync(plist, "utf8");

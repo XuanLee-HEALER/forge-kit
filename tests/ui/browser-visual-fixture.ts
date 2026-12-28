@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import type { Page } from "playwright-core";
 import type {
   ChangedFile,
@@ -35,7 +36,7 @@ export const stageTitles = ["Grill / Spec", "Review", "Verify", "Ship"];
 export const stageLabels = ["通过", "失败", "进行中", "证据不足"];
 
 function safeInstance(instance: Instance): Instance {
-  return { ...instance, root: "/fixtures/workbenches/" + instance.id, kit_version: "0.10.7" };
+  return { ...instance, root: "/fixtures/workbenches/" + instance.id, kit_version: currentVersion };
 }
 
 const stages: Stage[] = [
