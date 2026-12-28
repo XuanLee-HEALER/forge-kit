@@ -184,7 +184,6 @@ function checkLockSnapshot(
       if (!possible) continue;
     }
     const st = readPhysicalLock(reader, task.task_id, latest);
-    if (!st) continue;
     const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
     const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
     const unlockedAddendum = scopes.has("addendum");

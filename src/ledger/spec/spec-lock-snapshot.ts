@@ -118,7 +118,7 @@ export function latestLockProjection(
   }
 }
 
-/** Read the effective physical lock and its coverage from the latest complete snapshot and subsequent events. */
+/** Read a recorded physical lock and its coverage; fail if even historical replay cannot recover it. */
 export function readPhysicalLock(
   ledger: TaskReadAccess,
   taskId: string,
@@ -128,7 +128,7 @@ export function readPhysicalLock(
   let state = replaySpecEvents(ledger, taskId, Infinity, first, true);
   // The latest row can still be rejected by the historical decoder. Recover prior locks when that happens.
   if (first && state.freezeSeq === null) state = replaySpecEvents(ledger, taskId, Infinity, 0, true);
-  if (state.freezeSeq === null) return null;
+  if (state.freezeSeq === null) throw new Error("Unable to recover recorded specification freeze");
   const amended = state.amendSeq !== null && state.amendSeq > state.freezeSeq;
   return {
     task_id: taskId,
