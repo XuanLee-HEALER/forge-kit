@@ -17,6 +17,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 并行批次优先整批等候并统一汇总，阻塞需裁决或异常止损及时处理。主控对已知长任务按量级给 `wait_agent` 单次充足上限（如 600–1200 秒），由原生消息事件提前唤醒，避免 60–120 秒短轮询。新决策或评审打回使验收或压测作废时，停止旧轮。旧证据禁用于新候选，新提交后重新核对评审范围。
 
+在索取 `确认规格 <task-id>` 或 `confirm spec <task-id>` 前，先在实际工作台根运行 `forge doctor --json`，检查 `hooks_trust`。若 `checked: true` 且 `trustedCount < totalCount`，先停在确认门槛并说明恢复步骤：若在已打开的 Codex 会话内刚初始化，当前会话无法发现新建的 `.codex/hooks.json`，须退出并运行 `codex resume -C <dir> <session_id>`，或在实际工作台目录新开会话，再通过 `/hooks` 或 Codex Desktop Settings → Hooks 审查并信任。待信任后复查 doctor JSON，再索取确认。未检查或诊断失败不能宣称已授信，诊断结果不能替代人工单行见证及账本确认。
+
 完整模式写完 `ssot.md` 并清零 `OPEN:` 后暂停，展示承诺摘要与文件路径，请操作者在主会话聊天框单独发送一行 `确认规格 <task-id>` 或 `confirm spec <task-id>`。启动完整流程或填写 `CONFIRMED:` 均不代表确认。新任务在账本记录 `SPEC_CONFIRMED` 前禁止派发技术规格和测试规格作者。首次冻结前改动 SSOT 须重新展示并确认。
 
 Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 Rex 的 Forge: Approve Pending… 面板经操作者明确确认后提交该单行；均须核对既有 UserPromptSubmit 人工见证与账本结果。禁用 `forge ask`、`request_user_input` 或 `request_user_input_async` 收集这些短语。
