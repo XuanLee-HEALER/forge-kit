@@ -1,6 +1,25 @@
+import { validFixtureName } from "../../shared/fixture-name";
 import { createSha256 } from "../../shared/hash";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+
+/** Validate fixture declarations without touching the underlying file paths. */
+function fixtureEntries(entries: readonly string[]) {
+  const parsed = new Map<string, string>();
+  for (const entry of entries) {
+    const separator = entry.indexOf("=");
+    const name = entry.slice(0, separator);
+    const source = entry.slice(separator + 1);
+    // A fixture may name its file, but must never override Git, Bun or other runtime settings.
+    if (separator < 1 || !validFixtureName(name) || !isAbsolute(source))
+      throw new Error(
+        "Expected --fixture-env NAME=/absolute/file with a FORGE_FIXTURE_ prefix or _TEST_FILE, _TEST_ARCHIVE, _FIXTURE_FILE or _FIXTURE_ARCHIVE suffix",
+      );
+    if (parsed.has(name)) throw new Error("Duplicate fixture name: " + name);
+    parsed.set(name, source);
+  }
+  return parsed;
+}
 
 const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
@@ -11,7 +30,7 @@ const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLO
 function digestFile(path: string, destination?: number) {
   const source = openSync(path, fileFlags);
   try {
-    if (!fstatSync(source).isFile()) throw new Error("Expected a regular file");
+    checkRegularFixture(source);
     const hash = createSha256();
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let bytes: number;
@@ -26,25 +45,47 @@ function digestFile(path: string, destination?: number) {
   }
 }
 
+/** Use the same descriptor checks for preflight and copying, without reading fixture bytes. */
+function checkRegularFixture(fd: number) {
+  const stat = fstatSync(fd);
+  if (!stat.isFile() || !(stat.mode & 0o444)) throw new Error("Expected a readable regular file");
+}
+
+/** Verify explicitly supplied required fixture names and file types before checkout. */
+export function preflightVerificationFixtures(entries: readonly string[], required: ReadonlySet<string>) {
+  const parsed = fixtureEntries(entries);
+  const missing: string[] = [];
+  for (const name of required) {
+    const path = parsed.get(name);
+    if (!path) {
+      missing.push(name);
+      continue;
+    }
+    try {
+      const fd = openSync(path, fileFlags);
+      try {
+        checkRegularFixture(fd);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      missing.push(name);
+    }
+  }
+  if (missing.length)
+    throw new Error(
+      "Missing required fixtures: " +
+        missing.join(", ") +
+        "; supply --fixture-env NAME=/absolute/file with a readable regular file and no final symlink",
+    );
+}
+
 export function copyVerificationFixtures(temporary: string, entries: string[]) {
   const env: Record<string, string> = {};
   const digests: Record<string, string> = {};
   const dir = join(temporary, "fixtures");
   mkdirSync(dir, { mode: 0o700 });
-  for (const entry of entries) {
-    const separator = entry.indexOf("=");
-    const name = entry.slice(0, separator),
-      source = entry.slice(separator + 1);
-    // A fixture may name its file, but must never override Git, Bun or other runtime settings.
-    if (
-      separator < 1 ||
-      !/^(?:FORGE_FIXTURE_[A-Z0-9_]+|[A-Z][A-Z0-9_]*_(?:TEST|FIXTURE)_(?:FILE|ARCHIVE))$/.test(name) ||
-      !isAbsolute(source)
-    )
-      throw new Error(
-        "Expected --fixture-env NAME=/absolute/file with a FORGE_FIXTURE_ prefix or _TEST_FILE, _TEST_ARCHIVE, _FIXTURE_FILE or _FIXTURE_ARCHIVE suffix",
-      );
-    if (Object.hasOwn(env, name)) throw new Error("Duplicate fixture name: " + name);
+  for (const [name, source] of fixtureEntries(entries)) {
     const path = join(dir, name);
     const destination = openSync(path, "wx", 0o400);
     try {

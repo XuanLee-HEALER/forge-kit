@@ -1,0 +1,70 @@
+import { join } from "node:path";
+import { pinnedTreeFiles } from "../../git/pinned-tree";
+import { localPath, relativePath } from "../../shared/local-files";
+import { statSync } from "node:fs";
+import { verificationDirectory, type resolveInstance } from "../../workbench/instance";
+import { preflightVerificationFixtures } from "../isolation/verification-fixtures";
+
+/** Check selected inputs against the immutable commit and fixture requirements before acquiring a lease. */
+export function preflightVerification(
+  root: string,
+  snap: { repo: string; dir: string; head: string },
+  config: ReturnType<typeof resolveInstance> | undefined,
+  stages: string[],
+  prepare: string[],
+  fixtureEnv: string[] = [],
+) {
+  const required = new Set<string>();
+  const actionIds = new Set(prepare);
+  for (const id of stages) {
+    const stage = config!.stages.get(id)!.value;
+    actionIds.add(stage.action);
+    for (const name of stage.required_fixture_env ?? []) required.add(name);
+  }
+
+  const projectInputs = new Map<string, string[]>();
+  const invalid: string[] = [];
+  for (const id of actionIds) {
+    const action = config!.actions.get(id)!.value;
+    for (const name of action.required_fixture_env ?? []) required.add(name);
+    if (!action.inputs?.length) continue;
+    const directory = verificationDirectory(root, snap.repo, action.cwd, config!.repos);
+    for (const input of action.inputs) {
+      const label = `action "${id}": ${input}`;
+      if (directory.target === "checkout") {
+        const path = join(directory.path, relativePath(input));
+        const labels = projectInputs.get(path) ?? [];
+        labels.push(label);
+        projectInputs.set(path, labels);
+      } else {
+        try {
+          const file = statSync(localPath(directory.path, input), { throwIfNoEntry: false });
+          if (!file?.isFile() || !(file.mode & 0o444)) invalid.push(label);
+        } catch {
+          invalid.push(label);
+        }
+      }
+    }
+  }
+  const entries = (() => {
+    try {
+      return pinnedTreeFiles(snap.dir, snap.head, [...projectInputs.keys()]);
+    } catch (error) {
+      throw new Error(
+        "Cannot inspect verification inputs at selected commit: " +
+          [...projectInputs.values()].flat().join("; ") +
+          "\n" +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+  })();
+  for (const [path, labels] of projectInputs) {
+    const entry = entries.get(path);
+    if (!entry || !["100644", "100755"].includes(entry.mode)) invalid.push(...labels);
+  }
+  if (invalid.length)
+    throw new Error(
+      "Missing verification file at selected commit or unreadable input: " + invalid.join("; "),
+    );
+  preflightVerificationFixtures(fixtureEnv, required);
+}
