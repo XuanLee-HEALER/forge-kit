@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -80,7 +80,7 @@ test("T17 report masks ANSI-delimited repository names adjacent to diagnostic wo
     expect(projected.exit_code).toBe(23);
     expect(projected.stderr).toContain("check exit 23");
     expect(projected.log_path).toMatch(/^\.workbench\//);
-    expect(projected.log_path).toEndWith(logPath.split("/").at(-1));
+    expect(projected.log_path).toEndWith(basename(logPath));
     for (const value of [projected.stderr, projected.log]) {
       for (const text of [
         "B3_NESTED_BEFORE",
