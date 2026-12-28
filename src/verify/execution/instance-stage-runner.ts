@@ -1,3 +1,4 @@
+import { verificationOutput } from "../verification-output";
 import { realpathSync, writeSync } from "node:fs";
 import { localPath } from "../../shared/local-files";
 import { locateRepo } from "../../workbench/locate-repo";
@@ -109,7 +110,10 @@ export function runInstanceStage(
     if (!verification) {
       if (!result.code && !onOutput) log.read(0, (chunk) => writeSync(1, chunk));
       const meta = log.finish(result.code !== 0);
-      if (result.code) console.error(id, "exit", result.code, meta.output_excerpt, meta.log_path);
+      if (result.code) {
+        const output = verificationOutput({ cwd: root, repo: selected?.repo }).project(meta);
+        console.error(id, "exit", result.code, output.output_excerpt, output.log_path);
+      }
     }
     return result.code;
   } finally {
