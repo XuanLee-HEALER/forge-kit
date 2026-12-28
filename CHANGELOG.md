@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.13.21]
+
+- Open existing quiet WAL ledgers for readonly queries without schema changes, preserving committed WAL data and refusing unsafe immutable fallback when the WAL is nonempty.
+
 ## [0.13.20]
 
 - Report Codex hook trust after initialization and guide users through session reload and trust verification before specification confirmation.
