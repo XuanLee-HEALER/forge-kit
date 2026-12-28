@@ -150,7 +150,8 @@ function checkLockSnapshot(
           (r.worktreesDir !== null && relativePathWithin(r.worktreesDir, path) !== null),
       );
     });
-    const latest = latestLockProjection(reader, task.task_id, task.freezeSeq);
+    const attachedRepos = task.repos.map((repo) => repo.repo);
+    const latest = latestLockProjection(reader, task.task_id, task.freezeSeq, attachedRepos);
     const projection = latest.projection;
     if (projection && !projection.absorbed && !directoryRemovals.size) {
       const specFiles = ["ssot", "tech_spec", "test_spec", "scope", "addendum"].flatMap((kind) => {
@@ -183,7 +184,7 @@ function checkLockSnapshot(
       });
       if (!possible) continue;
     }
-    const st = readPhysicalLock(reader, task.task_id, latest);
+    const st = readPhysicalLock(reader, task.task_id, latest, attachedRepos);
     const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
     const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
     const unlockedAddendum = scopes.has("addendum");

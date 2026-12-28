@@ -145,12 +145,13 @@ export function replaySpecEvents(
   task_id: string,
   before: number,
   first = 0,
-  lockOnly = false,
+  attachedRepos?: string[],
 ) {
+  const lockOnly = attachedRepos !== undefined;
   const rows = ledger.db
     .query(
       `SELECT id, seq, event_type, payload_json,
-         CASE WHEN event_type='SPEC_FROZEN' THEN ${frozenLockShapeSql} ELSE 1 END AS valid FROM events
+         ${lockOnly ? `CASE WHEN event_type='SPEC_FROZEN' THEN ${frozenLockShapeSql} ELSE 1 END` : "1"} AS valid FROM events
          WHERE task_id = ? AND seq < ? AND seq >= ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
@@ -184,19 +185,21 @@ export function replaySpecEvents(
   for (const row of rows) {
     try {
       if (row.event_type === "SPEC_FROZEN") {
-        requireFrozenLockShape(row.valid);
+        if (lockOnly) requireFrozenLockShape(row.valid);
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
-        const documents = resolveLockDocuments(p, {
-          spec_dir: specDir,
-          files,
-          locked_test_globs: lockedTestGlobs,
-        });
+        if (lockOnly) {
+          resolveLockDocuments(
+            p,
+            { spec_dir: specDir, files, locked_test_globs: lockedTestGlobs },
+            attachedRepos,
+          );
+        }
         const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
-        specDir = documents.spec_dir;
+        specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
-        files = documents.files;
+        if (p.files) files = p.files;
         lockedFiles = p.locked_test_files;
         coverage = lockedFiles ? (p.locked_test_coverage ?? []) : [];
         gitlinks = p.locked_gitlinks ?? {};
@@ -205,7 +208,7 @@ export function replaySpecEvents(
         frozenOids = p.locked_test_blobs ?? {};
         trackedFiles = p.tracked_locked_tests ?? {};
         if (p.hashes) hashes = p.hashes;
-        lockedTestGlobs = documents.locked_test_globs;
+        if (Array.isArray(p.locked_test_globs)) lockedTestGlobs = p.locked_test_globs.map(String);
         if (!lockOnly) {
           if (!firstFreezeSeen) {
             firstFreezeSeen = true;
@@ -277,8 +280,8 @@ export function replaySpecEvents(
         }
       }
     } catch (error) {
-      if (row.event_type === "SPEC_FROZEN" || lockOnly) throw error;
-      // Preserve the existing handling of malformed non-freeze events for evidence consumers.
+      if (lockOnly) throw error;
+      // Historical evidence consumers retain the existing best-effort replay.
     }
   }
 

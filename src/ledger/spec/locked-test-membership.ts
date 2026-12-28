@@ -11,6 +11,15 @@ export const excludedTestDirectories = new Set([".git", "node_modules", ".venv"]
 
 const literalGlobs = (globs: string[]) => globs.filter((glob) => !/[*?]/.test(glob));
 
+/** A member key may have several repository prefixes after attachment changes. */
+export function lockedMemberOwners(key: string, repos: Iterable<string>) {
+  const owners = [...repos].filter((repo) => key.startsWith(repo + "/") && key.length > repo.length + 1);
+  if (owners.length) return owners;
+  // Old snapshots without repository metadata used the first path component.
+  const slash = key.indexOf("/");
+  return slash > 0 && slash < key.length - 1 ? [key.slice(0, slash)] : [];
+}
+
 /** Locate the freeze proof for this repository, branch and canonical checkout. */
 export function coverageAtCheckout(
   scopes: LockedTestCoverage[] | undefined,

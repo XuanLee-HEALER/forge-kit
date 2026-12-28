@@ -25,6 +25,7 @@ export function latestLockProjection(
   ledger: TaskReadAccess,
   taskId: string,
   seq: number,
+  attachedRepos: string[],
 ): {
   seq: number;
   projection: FreezeProjection | null;
@@ -80,7 +81,7 @@ export function latestLockProjection(
       })),
     }),
   );
-  const documents = resolveLockDocuments(projected);
+  const documents = resolveLockDocuments(projected, undefined, attachedRepos);
   return {
     seq,
     projection: {
@@ -98,9 +99,10 @@ export function readPhysicalLock(
   ledger: TaskReadAccess,
   taskId: string,
   latest: ReturnType<typeof latestLockProjection>,
+  attachedRepos: string[],
 ) {
   const first = latest.projection ? latest.seq : 0;
-  const state = replaySpecEvents(ledger, taskId, Infinity, first, true);
+  const state = replaySpecEvents(ledger, taskId, Infinity, first, attachedRepos);
   if (state.freezeSeq !== latest.seq) throw new Error("Unable to recover recorded specification freeze");
   const amended = state.amendSeq !== null && state.amendSeq > state.freezeSeq;
   return {

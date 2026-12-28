@@ -1,5 +1,6 @@
 import { matchesGlob } from "../../shared/path";
 import type { SpecFrozenPayload } from "../base/types";
+import { lockedMemberOwners } from "./locked-test-membership";
 
 // Validate the stored JSON before projection or normalization can erase its types.
 // Missing legacy fields are resolved separately against the preceding freeze.
@@ -62,6 +63,7 @@ type LockDocuments = {
 export function resolveLockDocuments(
   payload: Partial<SpecFrozenPayload>,
   previous?: LockDocuments,
+  attachedRepos: string[] = [],
 ): LockDocuments & { spec_dir: string; files: Record<string, string> } {
   const spec_dir = payload.spec_dir ?? previous?.spec_dir ?? null;
   const files = payload.files ?? previous?.files ?? null;
@@ -75,13 +77,16 @@ export function resolveLockDocuments(
       (payload.locked_test_coverage?.length ?? 0) > 0)
   )
     throw new Error("Invalid recorded specification freeze");
-  const repos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
+  const repos = new Set([
+    ...Object.keys(payload.locked_test_revisions ?? {}),
+    ...(payload.locked_test_coverage ?? []).map((scope) => scope.repo),
+    ...attachedRepos,
+  ]);
   for (const member of Object.keys(payload.locked_test_files ?? {})) {
-    const owner = repos.find((repo) => member.startsWith(repo + "/"));
-    const slash = owner?.length ?? member.indexOf("/");
-    const path = member.slice(slash + 1);
-    if (slash < 0 || !path || !locked_test_globs.some((glob) => matchesGlob(path, glob)))
-      throw new Error("Invalid recorded specification freeze");
+    const valid = lockedMemberOwners(member, repos).some((repo) =>
+      locked_test_globs.some((glob) => matchesGlob(member.slice(repo.length + 1), glob)),
+    );
+    if (!valid) throw new Error("Invalid recorded specification freeze");
   }
   return { spec_dir, files, locked_test_globs };
 }

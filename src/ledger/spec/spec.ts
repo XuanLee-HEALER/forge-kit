@@ -3,7 +3,7 @@ import { specConfirmationCandidate } from "./spec-confirmation-candidate";
 import { realpathSync } from "node:fs";
 import { matchesGlob } from "../../shared/path";
 import { loadTaskTechStack } from "../../workbench/instance";
-import { postFreezeTests } from "./locked-test-membership";
+import { lockedMemberOwners, postFreezeTests } from "./locked-test-membership";
 import { scanLockedTests } from "./locked-tests";
 import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
@@ -139,15 +139,19 @@ export function freezeSpec(
       priorLock: { globs: prevSpec.locked_test_globs, files: prevSpec.locked_test_files },
     });
     if (priorFrozen) {
-      const priorRepos = Object.keys(priorFrozen.locked_test_revisions ?? {}).sort(
-        (a, b) => b.length - a.length,
-      );
+      const priorRepos = new Set([
+        ...Object.keys(priorFrozen.locked_test_revisions ?? {}),
+        ...(priorFrozen.locked_test_coverage ?? []).map((scope) => scope.repo),
+        ...activeRepos,
+      ]);
       for (const [key, hash] of Object.entries(priorFrozen.locked_test_files ?? {})) {
-        const owner = priorRepos.find((repo) => key.startsWith(repo + "/"));
-        const slash = owner?.length ?? key.indexOf("/");
+        const owners = lockedMemberOwners(key, priorRepos).filter((repo) =>
+          lockedGlobs.some((g) => matchesGlob(key.slice(repo.length + 1), g)),
+        );
         if (
-          activeRepos.has(key.slice(0, slash)) ||
-          !lockedGlobs.some((g) => matchesGlob(key.slice(slash + 1), g))
+          Object.hasOwn(snapshot.files, key) ||
+          !owners.length ||
+          owners.some((repo) => activeRepos.has(repo))
         )
           continue;
         snapshot.files[key] = hash;
@@ -170,11 +174,18 @@ export function freezeSpec(
     }
     const reposByPrefix = [...activeRepos].sort((a, b) => b.length - a.length);
     const ownerOf = (key: string) => reposByPrefix.find((repo) => key.startsWith(repo + "/"));
+    const recordedRepos = new Set([
+      ...Object.keys(snapshot.revisions),
+      ...snapshot.coverage.map((scope) => scope.repo),
+      ...activeRepos,
+    ]);
     for (const glob of lockedGlobs) {
       if (
         !/[*?]/.test(glob) &&
         !Object.keys(snapshot.files).some((key) =>
-          matchesGlob(key.slice((ownerOf(key)?.length ?? key.indexOf("/")) + 1), glob),
+          lockedMemberOwners(key, recordedRepos).some((repo) =>
+            matchesGlob(key.slice(repo.length + 1), glob),
+          ),
         )
       ) {
         throw new Error("Cannot freeze requested test path: " + glob);
