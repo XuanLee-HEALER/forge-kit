@@ -122,7 +122,7 @@ export function abandonTask(ledger: LedgerReader, params: CancelTaskParams): Tas
     appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "TASK_ABANDONED",
-      actor: params.actor ?? "agent",
+      actor: params.actor?.trim() ? params.actor : "agent",
       session_id: params.session_id,
       ts,
       payload: { reason: params.reason },
