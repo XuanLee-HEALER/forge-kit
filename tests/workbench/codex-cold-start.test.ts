@@ -51,7 +51,7 @@ function init(root: string, repos: string[]) {
 }
 
 test("C01 installed CLI initializes and registers primary Git checkouts from a plain directory", () => {
-  expect(s.ok([forge, "--version"], s.root).trim()).toMatch(/0\.13\.19\b/);
+  expect(s.ok([forge, "--version"], s.root).trim()).toMatch(/0\.13\.20\b/);
   const help = s.ok([forge, "--help"], s.root);
   for (const cmd of ["init", "add-repo", "doctor", "apply", "ui"]) expect(help).toContain(cmd);
 

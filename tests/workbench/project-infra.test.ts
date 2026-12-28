@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { digest } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
-const version = "0.13.19";
+const version = "0.13.20";
 const manifest = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
 
 test("P01/P02/P03 license, synchronized manifests, and package metadata", () => {
@@ -22,7 +22,7 @@ test("P01/P02/P03 license, synchronized manifests, and package metadata", () => 
     engines: { bun: ">=1.4.4" },
     bin: { forge: "./bin/forge" },
   });
-  expect(readFileSync(join(kit, "CHANGELOG.md"), "utf8")).toMatch(/^## \[0\.13\.19\]$/m);
+  expect(readFileSync(join(kit, "CHANGELOG.md"), "utf8")).toMatch(/^## \[0\.13\.20\]$/m);
   expect(manifest.description.trim().length).toBeGreaterThan(0);
   expect(manifest.keywords.length).toBeGreaterThan(0);
   expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
