@@ -163,6 +163,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
   function compatible(source: StageReceipt, target: StageReceipt) {
     const { result, meta } = source;
+    const closure = phaseStageClosure(config, settings.stages, [result.stage]);
     return (
       source.seq < target.seq &&
       source.sha !== target.sha &&
@@ -176,6 +177,9 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       requiredFixtures(target) &&
       validIncrementalProof(result) &&
       validIncrementalProof(target.result) &&
+      // Only a selected dependency closure can supply complete runtime command bindings.
+      closure.every((id) => selection(source.sha).selected_stages.includes(id)) &&
+      closure.every((id) => selection(target.sha).selected_stages.includes(id)) &&
       result.incremental_execution_sha256 === target.result.incremental_execution_sha256 &&
       result.incremental_policy_sha256 === target.result.incremental_policy_sha256 &&
       policy(source).policy_sha256 === meta.policy_sha256 &&

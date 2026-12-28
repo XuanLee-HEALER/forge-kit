@@ -81,19 +81,20 @@ export function prepareIncrementalVerification(
       const evidence = incrementalEvidence(run.ledger, context(run, config));
       for (const id of stages) {
         const closure = phaseStageClosure(config, settings.stages, [id]);
-        if (closure.some((stage) => !run.execution!.stages.has(stage))) continue;
+        // Unselected dependencies are satisfied for execution, but their commands have no runtime binding.
+        const closureBound = closure.every((stage) => run.execution!.stages.has(stage));
         const policy = proofs.incrementalPolicies.get(id);
         if (!policy) continue;
         const execution = sha256Hex(
           JSON.stringify([
-            "forge.incremental-execution.v1",
+            closureBound ? "forge.incremental-execution.v1" : "forge.partial-execution.v1",
             stable,
             keys.filter(([type, stage]) => type === "prepare" || closure.includes(stage)),
           ]),
         );
         const proof = { incremental_policy_sha256: policy, incremental_execution_sha256: execution };
         run.incrementalProofs.set(id, proof);
-        if (!config.stages.get(id)?.value.always) {
+        if (closureBound && !config.stages.get(id)?.value.always) {
           const candidate = evidence.candidate(id, proof, meta);
           if (candidate) run.incrementalCandidates.set(id, candidate);
         }
