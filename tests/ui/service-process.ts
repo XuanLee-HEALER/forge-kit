@@ -4,19 +4,61 @@ export function serviceProcess(argv: string[], options: { cwd: string; env: Node
   const stdout = new Response(child.stdout).text();
   const stderr = new Response(child.stderr).text();
 
+  // During a synchronous exit callback Bun cannot reap its child. Darwin reports
+  // zombie-only groups as EPERM; inspect the owned group's process states to
+  // distinguish completed termination from a genuinely live process.
+  function groupRunning() {
+    const result = Bun.spawnSync(["/bin/ps", "-axo", "pgid=,stat="]);
+    if (result.exitCode !== 0) throw new Error("Could not inspect fixture service process group");
+    return result.stdout
+      .toString()
+      .split("\n")
+      .some((line) => {
+        const [group, state] = line.trim().split(/\s+/);
+        return Number(group) === child.pid && state !== undefined && !state.startsWith("Z");
+      });
+  }
+
   function signalGroup(signal: NodeJS.Signals | 0) {
     try {
       process.kill(-child.pid, signal);
       return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      return false;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ESRCH" || (code === "EPERM" && !groupRunning())) return false;
+      throw error;
     }
   }
 
-  // Explicit process.exit skips async finally blocks. Signal only this fixture's private group.
-  const onExit = () => signalGroup("SIGKILL");
+  // process.exit bypasses asynchronous finally blocks. Keep the owner alive
+  // until all members of its private group have terminated.
+  function onExit() {
+    child.kill();
+    const deadline = performance.now() + 1000;
+    while (groupRunning() && performance.now() < deadline) Bun.spawnSync(["/bin/sleep", "0.02"]);
+    if (groupRunning()) {
+      signalGroup("SIGKILL");
+      const forcedDeadline = performance.now() + 5000;
+      while (groupRunning() && performance.now() < forcedDeadline) Bun.spawnSync(["/bin/sleep", "0.02"]);
+    }
+    if (groupRunning()) throw new Error("Fixture service process group did not exit");
+  }
+
+  const onInterrupt = () => interrupt(130);
+  const onTerminate = () => interrupt(143);
+  function interrupt(code: number) {
+    void stop().then(
+      () => process.exit(code),
+      (error) => {
+        console.error(error);
+        process.exit(1);
+      },
+    );
+  }
+
   process.on("exit", onExit);
+  process.on("SIGINT", onInterrupt);
+  process.on("SIGTERM", onTerminate);
 
   const outcome = child.exited.then(async (code) => {
     // A launcher may exit before the server, especially when interrupted during startup.
@@ -27,6 +69,8 @@ export function serviceProcess(argv: string[], options: { cwd: string; env: Node
       if (signalGroup(0)) throw new Error("Fixture service process group did not exit");
     }
     process.off("exit", onExit);
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onTerminate);
     return [code, await stdout, await stderr] as const;
   });
   async function stop() {

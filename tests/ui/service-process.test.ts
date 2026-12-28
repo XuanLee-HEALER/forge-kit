@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildUi } from "../../scripts/build-ui";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -22,6 +22,15 @@ function alive(pid: number) {
   }
 }
 
+function reclaimProbeGroup(pid: number) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid probe service PID");
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
 async function health(url: string) {
   return fetch(url + "/api/health", { signal: AbortSignal.timeout(200), proxy: "" })
     .then((result) => result.json() as Promise<{ pid: number }>)
@@ -37,7 +46,7 @@ async function until(check: () => Promise<boolean>) {
   throw new Error("Fixture service lifecycle did not converge");
 }
 
-test("U1 owned direct and CLI service processes exit normally, after assertion, before readiness, and on process exit", async () => {
+test("U1 owned direct and CLI service processes exit normally, after assertion, before readiness, on process exit, and on interruption", async () => {
   const f = sandbox();
   const dist = join(f.root, "dist");
   const env = { ...f.env, FORGE_KIT_ROOT: f.root, FORGE_UI_REGISTRY: join(f.root, "registry.json") };
@@ -58,7 +67,15 @@ test("U1 owned direct and CLI service processes exit normally, after assertion, 
     unrelated = serviceProcess(direct(unrelatedUrl), { cwd: f.root, env });
     await until(async () => (await health(unrelatedUrl))?.pid === unrelated!.child.pid);
     for (const argv of [direct, cli]) {
-      for (const mode of ["normal", "assertion", "before-ready", "startup-failure", "early-exit"]) {
+      for (const mode of [
+        "normal",
+        "assertion",
+        "before-ready",
+        "startup-failure",
+        "early-exit",
+        "interrupt",
+        "terminate",
+      ]) {
         const url = origin();
         // The real server fails during startup when its required assets are missing.
         const broken = join(f.root, "broken");
@@ -70,40 +87,62 @@ test("U1 owned direct and CLI service processes exit normally, after assertion, 
         const command = argv(url).map((arg) =>
           mode === "startup-failure" ? arg.replace(dist, join(broken, "dist")) : arg,
         );
-        const probe = Bun.spawn(
-          [process.execPath, join(import.meta.dir, "service-process-probe.ts"), mode, url, ...command],
-          {
-            cwd: f.root,
-            env: { ...env, ...(mode === "startup-failure" ? { FORGE_KIT_ROOT: broken } : {}) },
-            stdout: "pipe",
-            stderr: "pipe",
-          },
-        );
+        const probeEntry = join(import.meta.dir, "service-process-probe.ts");
+        let probeArgs = [probeEntry, mode, url, ...command];
+        if (mode === "interrupt" || mode === "terminate") {
+          // Exercise the direct bun test runner, outside the suite wrapper.
+          const testEntry = join(f.root, "service-interrupt.test.ts");
+          writeFileSync(
+            testEntry,
+            `import { test } from "bun:test";
+import { runServiceProbe } from ${JSON.stringify(probeEntry)};
+test("U1 interruption", () => runServiceProbe(${JSON.stringify(mode)}, ${JSON.stringify(url)}, ${JSON.stringify(command)}));
+`,
+          );
+          probeArgs = ["test", testEntry, "--timeout", "12000"];
+        }
+        const probe = Bun.spawn([process.execPath, ...probeArgs], {
+          cwd: f.root,
+          env: { ...env, ...(mode === "startup-failure" ? { FORGE_KIT_ROOT: broken } : {}) },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
         const [code, stdout, stderr] = await Promise.all([
           probe.exited,
           new Response(probe.stdout).text(),
           new Response(probe.stderr).text(),
         ]);
-        const injected = mode === "assertion" || mode === "before-ready";
-        expect(code).toBe(mode === "early-exit" ? 23 : injected ? 1 : 0);
-        if (injected) expect(stderr).toContain("U1 injected");
         const [launch, ready] = stdout
           .trim()
           .split("\n")
+          .filter((line) => line.startsWith("{"))
           .map((line) => JSON.parse(line));
-        expect(launch.launched).toBeGreaterThan(0);
-        if (mode === "startup-failure" || mode === "before-ready") {
-          expect(ready).toBeUndefined();
-        } else {
-          expect(ready.healthy).toBeGreaterThan(0);
-          if (argv === direct) expect(ready.healthy).toBe(launch.launched);
-          else expect(ready.healthy).not.toBe(launch.launched);
+        try {
+          const injected = mode === "assertion" || mode === "before-ready";
+          const exitCodes: Record<string, number> = { "early-exit": 23, interrupt: 130, terminate: 143 };
+          const expectedCode = exitCodes[mode];
+          expect(code).toBe(expectedCode ?? (injected ? 1 : 0));
+          if (injected) expect(stderr).toContain("U1 injected");
+          expect(launch.launched).toBeGreaterThan(0);
+          if (mode === "startup-failure" || mode === "before-ready") {
+            expect(ready).toBeUndefined();
+          } else {
+            expect(ready.healthy).toBeGreaterThan(0);
+            if (argv === direct) expect(ready.healthy).toBe(launch.launched);
+            else expect(ready.healthy).not.toBe(launch.launched);
+          }
+          expect(alive(launch.launched)).toBe(false);
+          if (ready) expect(alive(ready.healthy)).toBe(false);
+          expect(await health(url)).toBeNull();
+          expect((await health(unrelatedUrl))?.pid).toBe(unrelated.child.pid);
+        } finally {
+          // A failing regression must still reclaim the service owned by this probe.
+          // These checks run only after the assertions have captured the exit state.
+          if (launch && (alive(launch.launched) || (ready && alive(ready.healthy)))) {
+            reclaimProbeGroup(launch.launched);
+            await until(async () => !alive(launch.launched) && (!ready || !alive(ready.healthy)));
+          }
         }
-        await until(
-          async () =>
-            !alive(launch.launched) && (!ready || !alive(ready.healthy)) && (await health(url)) === null,
-        );
-        expect((await health(unrelatedUrl))?.pid).toBe(unrelated.child.pid);
       }
     }
   } finally {
