@@ -104,7 +104,8 @@ L1 的 `prepare` 按顺序引用 `purpose: prepare` 动作。空列表直接进�
 每项形如 `{id, reason: "no_matching_changes"}`。因依赖受阻的选中阶段按顺序写入可选的
 `meta.blocked_stages`，每项形如 `{id, reason: "dependency_failed", blocked_by: ["build"]}`，
 其中 `blocked_by` 列出全部直接阻塞阶段。快速停止之后未访问的阶段没有执行或阻塞记录。
-`meta.stages` 只按顺序记录实际执行结果，包含各阶段的退出码、终止状态、适用日志及豁免见证。
+`meta.stages` 按顺序记录实际执行和跨提交继承的阶段结果。实际执行结果包含各阶段的退出码、终止状态、适用日志及豁免见证。
+继承结果通过 `reused: true` 区分，并以 `reused_from_sha` 和 `reused_from_seq` 追溯原始实跑的提交 SHA 和回执序号。
 完整验证每轮只写入一条完整回执，未执行阶段不能申请阶段豁免。
 回执用 `meta.base_sha` 和 `meta.changed_files_sha256` 绑定基线和规范清单内容。
 若有效配置中的阶段全部未命中，准备及发布前检查成功后可记录通过，此时选中列表和执行结果均为空。
