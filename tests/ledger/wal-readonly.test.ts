@@ -177,6 +177,8 @@ test("T03 missing ledger cannot be created; old schema is not migrated", () => {
   expect(() => new Ledger(dir, { readonly: true })).toThrow();
   expect(existsSync(dirname(path))).toBe(false);
   mkdirSync(dirname(path), { recursive: true });
+  expect(() => new Ledger(dir, { readonly: true })).toThrow();
+  expect(readdirSync(dirname(path))).toEqual([]);
   writeFileSync(path, "");
   const empty = fileState(path);
   readers.ledger(dir, (db) => expect(schema(db)).toEqual([]));
@@ -250,23 +252,26 @@ test("T05 fallback encodes punctuation and Unicode in the exact path", () => {
   });
 });
 
+// Copy only the checkpointed main database to prove the new record lives in WAL.
+function assertCheckpointContainsOnlyInitial(path: string) {
+  expect(statSync(path + "-wal").size).toBeGreaterThan(0);
+  const checkpoint = join(dir, "checkpoint.sqlite");
+  copyFileSync(path, checkpoint);
+  try {
+    using db = new Database(checkpoint);
+    expect(taskIds(db)).toEqual([initial]);
+  } finally {
+    rmSync(checkpoint);
+  }
+}
+
 function active(root: string) {
   quiet(root);
   const writer = new Ledger(root);
   try {
     writer.db.run("PRAGMA wal_autocheckpoint=0");
     addTask(writer, newer);
-    const path = ledgerDbPath(root);
-    expect(statSync(path + "-wal").size).toBeGreaterThan(0);
-    // Copy only the checkpointed main database to prove the new record lives in WAL.
-    const checkpoint = join(dir, "checkpoint.sqlite");
-    copyFileSync(path, checkpoint);
-    try {
-      using db = new Database(checkpoint);
-      expect(taskIds(db)).toEqual([initial]);
-    } finally {
-      rmSync(checkpoint);
-    }
+    assertCheckpointContainsOnlyInitial(writer.dbPath);
     return writer;
   } catch (error) {
     writer.closeDb();
@@ -313,22 +318,24 @@ test.each(entries)("T06/T10 %s sees active committed WAL and maintains its snaps
 test("T06 first quiet read remains live across subsequent WAL commits", () => {
   const path = quiet();
   readers.ledger(dir, (db) => {
-    db.run("BEGIN");
+    let writer: Ledger | undefined;
     try {
-      expect(taskIds(db)).toEqual([initial]);
-      const writer = new Ledger(dir);
+      db.run("BEGIN");
       try {
+        expect(taskIds(db)).toEqual([initial]);
+        writer = new Ledger(dir);
         writer.db.run("PRAGMA wal_autocheckpoint=0");
         addTask(writer, later);
-        expect(statSync(path + "-wal").size).toBeGreaterThan(0);
+        assertCheckpointContainsOnlyInitial(path);
         expect(taskIds(db)).toEqual([initial]);
       } finally {
-        writer.closeDb();
+        db.run("COMMIT");
       }
+      expect(taskIds(db)).toEqual([initial, later]);
+      assertCheckpointContainsOnlyInitial(path);
     } finally {
-      db.run("COMMIT");
+      writer?.closeDb();
     }
-    expect(taskIds(db)).toEqual([initial, later]);
   });
 });
 
