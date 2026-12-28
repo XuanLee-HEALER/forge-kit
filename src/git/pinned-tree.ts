@@ -24,15 +24,20 @@ export function* treeEntries(
         .map((path) => path.slice(prefix.length).split("/")[0]),
     ),
   ];
-  const tree = runGit(dir, [
-    "--no-replace-objects",
-    "--literal-pathspecs",
-    "ls-tree",
-    "-rz",
-    "--full-tree",
-    rev,
-    ...(roots ? ["--", ...roots] : []),
-  ]);
+  const tree = runGit(
+    dir,
+    [
+      "--no-replace-objects",
+      "--literal-pathspecs",
+      "ls-tree",
+      "-rz",
+      "--full-tree",
+      rev,
+      ...(roots ? ["--", ...roots] : []),
+    ],
+    10_000,
+    true,
+  );
   if (tree.code) throw new Error("Cannot inspect locked tests at " + rev);
   for (const row of tree.stdout.split("\0")) {
     if (!row) continue;
@@ -64,7 +69,12 @@ export function* treeEntries(
       }
       let objects = child;
       if (!existsSync(join(child, ".git"))) {
-        const stored = runGit(dir, ["rev-parse", "--path-format=absolute", "--git-path", "modules/" + rel]);
+        const stored = runGit(
+          dir,
+          ["rev-parse", "--path-format=absolute", "--git-path", "modules/" + rel],
+          10_000,
+          true,
+        );
         if (!archivedCache || stored.code || !existsSync(stored.stdout.replace(/\n$/, ""))) {
           throw new Error("Initialize submodule to verify locked tests: " + path);
         }
