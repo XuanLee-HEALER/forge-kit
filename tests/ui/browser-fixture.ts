@@ -18,6 +18,7 @@ import {
   unknownSession,
 } from "./browser-content";
 import { writeFixtureFile } from "./http-fixture";
+import { serviceProcess } from "./service-process";
 import {
   message,
   row,
@@ -175,31 +176,31 @@ export function browserFixture(dist: string, { localGit = false } = {}) {
   };
   // Only gate tests need real Git. Preserve the sentinel for the other browser fixtures.
   if (localGit) env.PATH = env.PATH.split(delimiter).slice(1).join(delimiter);
-  let service: ReturnType<typeof spawn>;
-  function spawn() {
-    return Bun.spawn([process.execPath, join(dist, "ui-server.js"), "--port", new URL(origin).port], {
+  let service: ReturnType<typeof serviceProcess> | undefined;
+  async function start() {
+    service = serviceProcess([process.execPath, join(dist, "ui-server.js"), "--port", new URL(origin).port], {
       cwd: f.root,
       env,
-      stdout: "ignore",
-      stderr: "ignore",
     });
-  }
-  async function start() {
-    service = spawn();
-    const deadline = performance.now() + 5000;
-    while (service.exitCode === null && performance.now() < deadline) {
-      const health = await fetch(origin + "/api/health", { signal: AbortSignal.timeout(350), proxy: "" })
-        .then((response) => response.json())
-        .catch(() => null);
-      if (health?.pid === service.pid) return;
-      await Bun.sleep(30);
+    const { child } = service;
+    try {
+      const deadline = performance.now() + 5000;
+      while (child.exitCode === null && performance.now() < deadline) {
+        const health = await fetch(origin + "/api/health", { signal: AbortSignal.timeout(350), proxy: "" })
+          .then((response) => response.json())
+          .catch(() => null);
+        if (health?.pid === child.pid) return;
+        await Bun.sleep(30);
+      }
+      throw new Error("Isolated browser UI service did not start, status " + child.exitCode);
+    } catch (error) {
+      await stop();
+      throw error;
     }
-    throw new Error("Isolated browser UI service did not start, status " + service.exitCode);
   }
   async function stop() {
-    if (!service) return;
-    service.kill();
-    await service.exited;
+    await service?.stop();
+    service = undefined;
   }
   return {
     start,
