@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { redactSecrets } from "../shared/redact";
 import {
   currentWorkbench,
   legacyParseError,
@@ -33,6 +34,7 @@ function instanceItems(c: ReturnType<typeof import("../workbench/instance").reso
     c.runsCleanup,
     ...c.techStack.values(),
     ...(c.engineering.configured ? [c.engineering.default, ...c.engineering.repos.values()] : []),
+    ...(c.security.configured ? [c.security.default, ...c.security.repos.values()] : []),
     ...c.actions.values(),
     ...c.stages.values(),
     ...c.skills.values(),
@@ -59,7 +61,7 @@ function registerInstanceCommands(program: Command) {
     .argument("[command]")
     .addHelpText(
       "after",
-      "\n  forge instance show engineering [default|<repo>] --json\n    Only engineering allows omission of the show ID. Use ./default for a repo named default.",
+      "\n  forge instance show engineering [default|<repo>] --json\n    Engineering and security allow omission of the show ID. Use ./default for a repo named default.\n  forge instance show security [default|<repo>] --json",
     )
     .action(rejectInstanceOperation);
 
@@ -69,7 +71,7 @@ function registerInstanceCommands(program: Command) {
     .option("--json", "Print JSON")
     .addHelpText(
       "after",
-      "\n  forge instance contract tech_stack --json\n  forge instance contract runs_cleanup --json\n  forge instance contract engineering --json",
+      "\n  forge instance contract tech_stack --json\n  forge instance contract runs_cleanup --json\n  forge instance contract engineering --json\n  forge instance contract security --json",
     )
     .action(async (kind: string | undefined, options: { json?: boolean }) => {
       const { printInstanceContracts } = await import("../workbench/instance-contracts");
@@ -89,7 +91,10 @@ function registerInstanceCommands(program: Command) {
 Engineering entries (when configured): the global default entry first, then explicitly configured repositories.
 If a configured repository is named default, both entries share id and source.
 Query the first with forge instance show engineering default --json
-and the later repository entry with forge instance show engineering ./default --json.`,
+and the later repository entry with forge instance show engineering ./default --json.
+Security entries follow the same order and selectors when configured.
+Query the global entry with forge instance show security default --json
+and a repository named default with forge instance show security ./default --json.`,
     )
     .action(async () => {
       const root = await currentWorkbench();
@@ -122,9 +127,12 @@ and the later repository entry with forge instance show engineering ./default --
 
   forge instance show engineering [default|<repo>] --json
     Shows effective engineering invariants and preferences, including disabled preferences.
-    Only engineering allows omission of the ID (defaults to default).
+    Engineering and security allow omission of the ID (defaults to default).
     Use . for the root repository and ./default for a repository named default.
-    In list, the global default entry comes first and the same-ID repository entry later; both share source.`,
+    In list, the global default entry comes first and the same-ID repository entry later; both share source.
+
+  forge instance show security [default|<repo>] --json
+    Shows the effective security boundary and mode with repository field overrides.`,
     )
     .action(async (kind: string, id: string | undefined) => {
       const root = await currentWorkbench();
@@ -133,6 +141,11 @@ and the later repository entry with forge instance show engineering ./default --
       if (kind === "engineering") {
         const { selectEngineering } = await import("../workbench/instance-engineering");
         console.log(JSON.stringify(selectEngineering(root, c.engineering, c.repos, id), null, 2));
+        return;
+      }
+      if (kind === "security") {
+        const { selectSecurity } = await import("../workbench/instance-security");
+        console.log(JSON.stringify(selectSecurity(root, c.security, c.repos, id), null, 2));
         return;
       }
       if (id === undefined) throw new Error(instanceUsage);
@@ -249,18 +262,28 @@ export function registerWorkbenchCommands(program: Command) {
       const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
       const trust = diagnoseCodexHooksTrust(res.root);
       if (options.json) {
-        console.log(JSON.stringify({ ...res, hooks_trust: trust }, null, 2));
+        console.log(
+          JSON.stringify(
+            { ...res, hooks_trust: trust },
+            (_key, value) => (typeof value === "string" ? redactSecrets(value) : value),
+            2,
+          ),
+        );
       } else {
-        console.log(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`);
+        console.log(redactSecrets(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`));
         for (const issue of res.issues)
-          console.log(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`);
+          console.log(redactSecrets(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`));
         if (res.issues.length === 0) console.log("  All checks passed.");
         for (const hint of res.extension_hints)
-          console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
-        console.log(`  [INFO] (rex) ${res.rex.reason}`);
+          console.log(
+            redactSecrets(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`),
+          );
+        console.log(redactSecrets(`  [INFO] (rex) ${res.rex.reason}`));
         if (trust.hint) {
           console.log(
-            `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. ${trust.hint}`,
+            redactSecrets(
+              `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. ${trust.hint}`,
+            ),
           );
         }
       }

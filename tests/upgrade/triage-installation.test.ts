@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -98,7 +99,7 @@ for (const version of ["0.5.7", "0.6.2"] as const)
 
       for (let i = 0; i < 2; i++) {
         sync();
-        expect(lock()).toBe("0.13.21");
+        expect(lock()).toBe(currentVersion);
         expect(s.read(config)).toBe(originalConfig);
         for (const [path, bytes] of saved) expect(s.read(path)).toBe(bytes);
         expect(f.status("existing")).toEqual(originalStatus);

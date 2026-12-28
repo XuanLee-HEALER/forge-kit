@@ -33,13 +33,15 @@ export function verificationActionBindings(
   directory: ReturnType<typeof verificationDirectory>,
   selectedDir: string,
   digests = new Map<string, string>(),
+  recordMissingInputs = false,
 ) {
   const parser = action.purpose === "parse";
   const label = parser ? "Failure parser" : "Verification";
   const projectFiles = new Map<string, boolean>();
   const hostFiles = new Map<string, boolean>();
   const instanceDir = join(root, ".workbench");
-  const bind = (path: string, executable = false) => {
+  const missingAllowed = new Set<string>();
+  const bind = (path: string, executable = false, declaredInput = false) => {
     if (isAbsolute(path)) {
       if (executable && !isPathWithin(instanceDir, path)) return;
       const managed = isPathWithin(root, path);
@@ -53,19 +55,22 @@ export function verificationActionBindings(
     if (directory.target === "checkout") {
       const file = join(directory.path, rel);
       projectFiles.set(file, executable || projectFiles.get(file) === true);
+      if (declaredInput && recordMissingInputs) missingAllowed.add(file);
     } else {
       const file = localPath(directory.path, rel);
       hostFiles.set(file, executable || hostFiles.get(file) === true);
+      if (declaredInput && recordMissingInputs) missingAllowed.add(file);
     }
   };
   if (argv[0].includes("/")) bind(argv[0], true);
   const script = interpreterScript(argv);
   if (script) bind(script);
-  for (const input of action.inputs ?? []) bind(input);
+  for (const input of action.inputs ?? []) bind(input, false, true);
 
   const entries = pinnedTreeFiles(selectedDir, head, [...projectFiles.keys()]);
   const pinned = [...projectFiles].map(([path, executable]) => {
     const entry = entries.get(path);
+    if (!entry && missingAllowed.has(path)) return { path, mode: "missing", oid: null };
     if (!entry || !["100644", "100755"].includes(entry.mode))
       throw new Error(
         (parser ? "Missing regular failure parser file" : "Missing verification file") +
@@ -77,6 +82,8 @@ export function verificationActionBindings(
     return entry;
   });
   const files = [...hostFiles.keys()].sort().map((path) => {
+    if (missingAllowed.has(path) && !statSync(path, { throwIfNoEntry: false }))
+      return { path, target: path, digest: null };
     if (hostFiles.get(path)) accessSync(path, constants.X_OK);
     const target = realpathSync(path);
     if (isPathWithin(root, path) && target !== path)
@@ -100,6 +107,7 @@ export function verificationActionBindings(
     check(executionDir: string, observe: VerificationInputObserver = (_file, verify) => verify()) {
       const paths: string[] = [];
       for (const { path, mode, oid } of pinned) {
+        if (oid === null) throw new Error("Missing verification file at selected commit: " + path);
         const file = localPath(executionDir, path);
         observe(file, () => {
           const actualMode = statSync(file).mode & 0o100 ? "100755" : "100644";
@@ -110,6 +118,7 @@ export function verificationActionBindings(
         paths.push(file);
       }
       for (const { path, target, digest } of files) {
+        if (digest === null) throw new Error("Missing verification file: " + path);
         observe(path, () => {
           if (realpathSync(path) !== target || sha256Hex(readRequired(path)) !== digest)
             throw new Error(label + " instance file has changed: " + path);

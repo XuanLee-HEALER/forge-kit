@@ -17,6 +17,8 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
 合并主干、最终交付或关账前核验 readiness，只在这些阶段申请 `bw-`。FAT 中间部署验收和仅提未合并 PR 阶段按实例授权继续采集 required_evidence 等实际结果。
 
+交付前按 review 的独立防护核对门控，先核对各目标仓生效 `forge instance show security <repo> --json` 和 SSOT 实质防护声明。仅 pre_delivery 或实质 `## Security Boundary` 声明启用，无具体目标先对齐。在常规评审及验证收敛后仅运行一次（如 feature 已完成该门控，直接核对原回执和裁决）。核对报告绑定的实际候选、SEC-01 起编号清单或无事项记录，各项操作者裁决均由 `forge ledger decide <task-id> --key security:<编号> --summary "<选择、理由、报告指向>"` 如实登记。尚未明确选择的项待决；修复后的候选需有新的有效常规评审和验证证据。独立核对不登记常规 blocked、不参与开发熔断、无需逐项 rw-，不能替代常规评审或解其阻断。缺裁决或失效常规证据时停止交付。
+
 ## 子任务与父会话接收
 
 子任务按 `$subtask` 在独立短分支交付到获准的子任务终点，独立关账后移交父会话。

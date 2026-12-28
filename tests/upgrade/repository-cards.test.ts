@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ test("A12/C02 actual v0.6.1 installation keeps existing cards, private files and
     for (let pass = 1; pass <= 2; pass++) {
       const sync = s.run([candidate, "sync", s.work]);
       expect(sync.code, `sync ${pass}: ${sync.out}\n${sync.err}`).toBe(0);
-      expect(kitVersion()).toBe("0.13.21");
+      expect(kitVersion()).toBe(currentVersion);
       const skill = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "apply", "--json"]));
       expect(skill.source).toBe("core");
       expect(skill.value.description).toBe(coreSkill.description);

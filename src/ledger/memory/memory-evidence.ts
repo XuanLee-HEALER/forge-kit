@@ -1,3 +1,5 @@
+import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
+import { resolveInstance } from "../../workbench/instance";
 import type { PhaseProjection } from "../phase/phase-types";
 import { collectPhaseVerification, finalVerificationWitness } from "../phase/verification-witness";
 import { currentTaskCheckout } from "../task-checkout/checkout";
@@ -10,7 +12,9 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   recordedVerificationSelection,
+  recordedBlockedStages,
   type FullVerificationMeta,
+  type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
 import {
   attachmentGeneration,
@@ -123,25 +127,33 @@ function reviewReceipt(ledger: LedgerReader, binding: Binding, fact: Fact, role:
 /** Publish only stage names and execution results; a recorded pass cannot prove current policy coverage. */
 function stageResults(meta: EvidencePayload["meta"]) {
   if (!Array.isArray(meta?.stages)) return [];
-  return meta.stages.flatMap(
-    (stage: { stage?: unknown; exit_code?: unknown; termination?: unknown } | null) => {
-      const name = memoryText(stage?.stage, 96);
-      if (!name) return [];
-      const code =
-        typeof stage?.exit_code === "number" && Number.isInteger(stage.exit_code) ? stage.exit_code : null;
-      return [
-        {
-          stage: name,
-          exit_code: code,
-          status: code === null ? "unknown" : code !== 0 || stage?.termination ? "fail" : "pass",
-        },
-      ];
-    },
-  );
+  return meta.stages.flatMap((stage: VerificationStageResult | null) => {
+    const name = memoryText(stage?.stage, 96);
+    if (!name) return [];
+    const code =
+      typeof stage?.exit_code === "number" && Number.isInteger(stage.exit_code) ? stage.exit_code : null;
+    return [
+      {
+        stage: name,
+        exit_code: code,
+        ...(stage?.reused === true && {
+          reused: true,
+          reused_from_sha: recordedOid(stage.reused_from_sha),
+          reused_from_seq: Number.isSafeInteger(stage.reused_from_seq) ? stage.reused_from_seq : null,
+        }),
+        status: code === null ? "unknown" : code !== 0 || stage?.termination ? "fail" : "pass",
+      },
+    ];
+  });
 }
 
 /** Check executable source and recorded execution depth before using a verification receipt. */
-function verificationReceipt(binding: Binding, fact: Fact | undefined, phase?: PhaseProjection) {
+function verificationReceipt(
+  ledger: LedgerReader,
+  binding: Binding,
+  fact: Fact | undefined,
+  phase?: PhaseProjection,
+) {
   const meta = fact?.payload.meta;
   const stages = stageResults(meta);
   const kind = fact?.payload.kind ?? "verify";
@@ -177,6 +189,7 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined, phase?: P
             typeof stage?.stage === "string" && stage.stage ? [stage.stage] : [],
           )
         : [];
+      let acceptsReuse: ReturnType<typeof incrementalReceiptVerifier> | undefined;
       if (
         payload.status === "pass" &&
         (!current?.policy_sha256 ||
@@ -189,7 +202,33 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined, phase?: P
                 selection?.ids ?? [],
                 current.policy_sha256,
                 undefined,
-                { selection },
+                {
+                  selection,
+                  acceptsReuse: (result) => {
+                    if (!event.sha || phaseScope) return false;
+                    try {
+                      acceptsReuse ??= incrementalReceiptVerifier(
+                        ledger,
+                        {
+                          task: task.task_id,
+                          repo: binding.repo.repo,
+                          branch: binding.repo.branch,
+                          base: binding.repo.base_sha,
+                          head: event.sha,
+                          dir: resolve(ledger.workbenchRoot, binding.repo.repo),
+                          freeze: spec.freeze_seq,
+                          floors: spec.evidence_floor_seq,
+                          before: event.seq,
+                          config: resolveInstance(ledger.workbenchRoot),
+                        },
+                        current,
+                      );
+                      return acceptsReuse(result);
+                    } catch {
+                      return false;
+                    }
+                  },
+                },
               ) !== "pass"
             : !completedVerificationStages(current.stages, recordedStages, current)))
       )
@@ -224,6 +263,15 @@ function verificationReceipt(binding: Binding, fact: Fact | undefined, phase?: P
         : [],
     }),
     ...(selection && {
+      ...(meta?.blocked_stages?.length && {
+        blocked_stages: (recordedBlockedStages(meta, selection.selected_stages) ?? []).map(
+          ({ id, reason, blocked_by }) => ({
+            id: memoryText(id, 96) ?? "",
+            reason,
+            blocked_by: blocked_by.map((upstream) => memoryText(upstream, 96) ?? ""),
+          }),
+        ),
+      }),
       skipped_stages: selection.skipped_stages.map(({ id, reason }) => ({
         id: memoryText(id, 96) ?? "",
         reason,
@@ -360,7 +408,7 @@ export function memoryRepos(
       head_sha: recordedOid(repo.head_sha),
       live_head_sha: liveHead,
       reviews,
-      verification: verificationReceipt(binding, latest?.get("verification")),
+      verification: verificationReceipt(ledger, binding, latest?.get("verification")),
       ...(phase && {
         phase_verification: phaseVerification(
           ledger,
@@ -418,7 +466,7 @@ function phaseVerification(
   phase: PhaseProjection,
   liveHead: string | null,
 ) {
-  const result = verificationReceipt(binding, fact, phase);
+  const result = verificationReceipt(ledger, binding, fact, phase);
   if (result.freshness !== "fresh" || !fact) return result;
   const { repo, task, spec } = binding;
   const target = phase.current.targets.find(

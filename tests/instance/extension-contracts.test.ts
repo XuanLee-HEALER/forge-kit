@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,6 +22,7 @@ const kinds = [
   "tech_stack",
   "runs_cleanup",
   "engineering",
+  "security",
 ] as const;
 const primitives = ["status", "logs", "metrics", "query"] as const;
 let candidate: string;
@@ -48,6 +50,7 @@ test(
       tech_stack: /tech_stack:.*repos:/s,
       runs_cleanup: /runs_cleanup:.*warn_total_mb:.*min_dir_mb:.*extra_globs:.*protect_globs:.*repos:/s,
       engineering: /engineering:.*invariants:.*preferences:.*repos:/s,
+      security: /security:.*mode:.*repos:/s,
     };
     const io = {
       verification: [/FORGE_VERIFY_CHECKOUT/, /FORGE_ACTIVE_STAGE/, /exit 0/i, /timeout/i],
@@ -79,6 +82,7 @@ test(
       ],
       runs_cleanup: [/yaml/i, /--apply/, /POSIX/],
       engineering: [/forge instance show engineering/, /source/, /enabled/],
+      security: [/forge instance show security/],
     };
     const invariants = {
       verification: [/inputs/, /executable/, /relative to cwd/],
@@ -106,6 +110,7 @@ test(
       tech_stack: [/\bid\b/i, /\bfile\b/i, /(?:\bfreeze\b|冻结)/i],
       runs_cleanup: [/CLOSED/, /memory\.md/, /report_path/],
       engineering: [/invariants/i, /disabled/i, /preferences/i],
+      security: [/none/, /pre_delivery/, /repo/i],
     };
     for (const kind of kinds) {
       const entry = json[kind];
@@ -361,18 +366,18 @@ test(
 );
 
 test(
-  "R01 the candidate declares v0.13.21 and the installed ship Skill gates forced close",
+  `R01 the candidate declares v${currentVersion} and the installed ship Skill gates forced close`,
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.21");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe(currentVersion);
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.13.21" },
+        kit: { version: currentVersion },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.21");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.21");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe(currentVersion);
+      expect(s.ok([candidate, "--version"]).trim()).toBe(currentVersion);
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;

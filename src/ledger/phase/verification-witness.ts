@@ -1,3 +1,5 @@
+import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
+import { replaySpecEvents } from "../spec/spec-state";
 import { join } from "node:path";
 import { readChangedCommitPaths } from "../../git/changed-paths";
 import { runGit } from "../../git/git";
@@ -5,6 +7,7 @@ import { sha256Hex } from "../../shared/hash";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
+  hasReuseReference,
   recordedVerificationSelection,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
@@ -85,12 +88,13 @@ function currentWitness(
   const settings = resolveVerificationForRepo(config, attachment.repo);
   const branchHead = runGit(dir, ["rev-parse", "refs/heads/" + attachment.branch]);
   if (branchHead.code || branchHead.stdout.trim() !== head) return;
+  const { floors } = replaySpecEvents(ledger, task, Infinity);
   for (const row of candidates(
     ledger,
     task,
     attachment,
     head,
-    Math.max(freeze, attachmentFloor(ledger, task, attachment)),
+    Math.max(freeze, attachmentFloor(ledger, task, attachment), floors.test - 1, floors.lint - 1),
   )) {
     const payload = JSON.parse(row.payload_json) as Payload;
     const directed = payload.meta?.verification_scope === "phase";
@@ -122,6 +126,24 @@ function currentWitness(
         conditional: true,
         selection: expected,
         failFast: settings.fail_fast,
+        acceptsReuse: directed
+          ? undefined
+          : incrementalReceiptVerifier(
+              ledger,
+              {
+                task,
+                repo: attachment.repo,
+                branch: attachment.branch,
+                base: attachment.base_sha,
+                head,
+                dir,
+                freeze,
+                floors,
+                before: row.seq,
+                config,
+              },
+              meta,
+            ),
         dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
       }) !== "pass"
     )
@@ -224,6 +246,52 @@ export function validateHistoricalVerification(
         !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
     )
       return false;
+    if (Array.isArray(meta.stages) && meta.stages.some(hasReuseReference)) {
+      if (directed) return false;
+      const config = resolveInstance(ledger.workbenchRoot);
+      const dir = join(ledger.workbenchRoot, attachment.repo);
+      const settings = resolveVerificationForRepo(config, attachment.repo);
+      const floors = replaySpecEvents(ledger, task, checkpointSeq).floors;
+      const expected = verificationSelection(
+        dir,
+        base,
+        target.checkpoint_sha,
+        config,
+        settings.stages,
+      ).receipt;
+      const policy = verificationPolicy(
+        ledger.workbenchRoot,
+        attachment.repo,
+        target.checkpoint_sha,
+        config,
+        meta.environment,
+        dir,
+      );
+      return (
+        fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
+          conditional: true,
+          selection: expected,
+          dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+          failFast: settings.fail_fast,
+          acceptsReuse: incrementalReceiptVerifier(
+            ledger,
+            {
+              task,
+              repo: attachment.repo,
+              branch: attachment.branch,
+              base: attachment.base_sha,
+              head: target.checkpoint_sha,
+              dir,
+              freeze: freezeSeq,
+              floors,
+              before: row.seq,
+              config,
+            },
+            meta,
+          ),
+        }) === "pass"
+      );
+    }
     return (
       fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
         conditional: true,

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
@@ -13,7 +14,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { digest } from "../helpers/historical-kit";
+import { digest, withHistoricalModels } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
 import { refusal, success } from "../helpers/v070-lifecycle";
@@ -144,8 +145,10 @@ function oldLedger() {
     const parentBranch = "feature/parent";
     a.git("branch", parentBranch, a.base);
     const head = a.commit(parentBranch, "parent-progress");
-    const old = (...args: string[]) => success(f.invoke(oldCli, parentSession, ["ledger", ...args], a.dir));
-    old(
+    const invokeOld = (...args: string[]) =>
+      withHistoricalModels(f.s.env, old, () => success(f.invoke(oldCli, parentSession, args, a.dir)));
+    const oldLedger = (...args: string[]) => invokeOld("ledger", ...args);
+    oldLedger(
       "open",
       "--id",
       "parent",
@@ -164,14 +167,14 @@ function oldLedger() {
       "--head",
       head,
     );
-    old("open", "--id", "other-root", "--title", "Second historic root", "--endpoint", "local");
+    oldLedger("open", "--id", "other-root", "--title", "Second historic root", "--endpoint", "local");
     f.s.privateFile(
       ".workbench/specs/parent/scope.md",
       "Migration keeps this frozen contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
     );
-    old("freeze", "parent", "--lock-tests", "contract.ts");
+    oldLedger("freeze", "parent", "--lock-tests", "contract.ts");
     const report = f.s.privateFile(".workbench/runs/parent/quality.md", "Reviewed the old ledger fixture.\n");
-    old(
+    oldLedger(
       "review-record",
       "parent",
       "--repo",
@@ -193,21 +196,16 @@ function oldLedger() {
       "--session-id",
       "fixture-v6-reviewer",
     );
-    expect(
-      success(
-        f.invoke(
-          oldCli,
-          parentSession,
-          ["verify", "--task", "parent", "--repo", "app", "--mode", "all"],
-          a.dir,
-        ),
-      ),
-    ).toMatchObject({ ok: true, head, results: [{ exit_code: 0 }] });
-    const verified = old("verify", "--json");
+    expect(invokeOld("verify", "--task", "parent", "--repo", "app", "--mode", "all")).toMatchObject({
+      ok: true,
+      head,
+      results: [{ exit_code: 0 }],
+    });
+    const verified = oldLedger("verify", "--json");
     expect(verified).toMatchObject({ ok: true, checked_tasks: 2, errors: [] });
     const path = join(f.s.work, ledgerFile);
     expect(version(path)).toEqual([{ user_version: 6 }]);
-    return { ...f, old, path, verified, before: snapshot(f.s.work) };
+    return { ...f, old: oldLedger, path, verified, before: snapshot(f.s.work) };
   } catch (error) {
     f.s.cleanup();
     throw error;
@@ -216,7 +214,7 @@ function oldLedger() {
 
 function checkMigration(f: ReturnType<typeof oldLedger>) {
   expect(f.ledger(parentSession, "verify", "--json")).toEqual(f.verified);
-  expect(version(f.path)).toEqual([{ user_version: 8 }]);
+  expect(version(f.path)).toEqual([{ user_version: 9 }]);
   expect(
     sql(f.path, "SELECT name,type,\"notnull\" FROM pragma_table_info('tasks') WHERE name='parent_task_id'"),
   ).toEqual([{ name: "parent_task_id", type: "TEXT", notnull: 0 }]);
@@ -329,7 +327,25 @@ test("T15 Observatory reads v6, v7 and v8 files without changing bytes, mtime or
     sql(f.path, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE", false);
     writeFixtureFile(v7.dbPath, readFileSync(f.path));
     writeFixtureFile(v8.dbPath, readFileSync(f.path));
-    // The candidate produced the version 8 copy. Strip only the additive emergency schema from version 7.
+    // The copied data came from real transactions. Restore the original v8 task constraint
+    // before projecting the older additive v7 schema.
+    const original = new Database(":memory:");
+    original.run(readFileSync(join(import.meta.dir, "../fixtures/ledger-v8.sql"), "utf8"));
+    const oldTasks = original
+      .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name='tasks'")
+      .get()!.sql;
+    original.close();
+    for (const copy of [v7, v8]) {
+      sql(
+        copy.dbPath,
+        "PRAGMA foreign_keys=OFF; BEGIN; " +
+          oldTasks.replace("CREATE TABLE tasks", "CREATE TABLE tasks_v8") +
+          "; " +
+          "INSERT INTO tasks_v8 SELECT * FROM tasks; DROP TABLE tasks; ALTER TABLE tasks_v8 RENAME TO tasks; " +
+          "CREATE INDEX idx_tasks_parent ON tasks(parent_task_id); PRAGMA user_version=8; COMMIT",
+        false,
+      );
+    }
     sql(v7.dbPath, "DROP TABLE break_glass_commands; DROP TABLE break_glass; PRAGMA user_version=7", false);
     const corrupt = http.workspace("corrupt", { missing: true });
     const unknown = http.workspace("unknown", { missing: true });
@@ -397,7 +413,7 @@ test("T16 an isolated lockfile install builds only the managed CLI and stamps th
       process.env.BUN_INSTALL_CACHE_DIR || join(process.env.HOME!, ".bun/install/cache");
     f.ok(["bun", "install", "--offline", "--frozen-lockfile"], release);
     const { version } = JSON.parse(readFileSync(join(release, "package.json"), "utf8"));
-    expect(version).toBe("0.13.21");
+    expect(version).toBe(currentVersion);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
       kit: { version },
       managed: { bin_bundles: ["cli.js"] },

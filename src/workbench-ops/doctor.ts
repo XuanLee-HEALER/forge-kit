@@ -21,7 +21,7 @@ import {
   productionHosts,
   repoCardPath,
   reviewRoleModel,
-  reviewRoles,
+  reviewModelRoles,
 } from "../workbench/config";
 import {
   localPath,
@@ -317,15 +317,17 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     "reviewer.toml": models.tiers.deep,
     "review-controller.toml": models.tiers.deep,
   };
-  for (const role of reviewRoles) expectedAgentModel[`reviewer-${role}.toml`] = reviewRoleModel(models, role);
+  for (const role of reviewModelRoles)
+    expectedAgentModel[`reviewer-${role}.toml`] = reviewRoleModel(models, role);
   const agentsDir = join(root, ".codex", "agents");
-  const controllerFile = "review-controller.toml";
-  if (!existsSync(join(agentsDir, controllerFile)))
-    issues.push({
-      level: "warn",
-      check: "agents",
-      message: `Missing .codex/agents/${controllerFile}; run 'forge sync'`,
-    });
+  const readOnlyReviewAgents = ["review-controller.toml", "reviewer-security.toml"];
+  for (const file of readOnlyReviewAgents)
+    if (!existsSync(join(agentsDir, file)))
+      issues.push({
+        level: "warn",
+        check: "agents",
+        message: `Missing .codex/agents/${file}; run 'forge sync'`,
+      });
   if (existsSync(agentsDir)) {
     for (const f of readdirSync(agentsDir)) {
       if (!f.endsWith(".toml")) continue;
@@ -338,14 +340,15 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
             message: `.codex/agents/${f} missing required fields (name/description/developer_instructions)`,
           });
         }
+        const agentName = f.slice(0, -".toml".length);
         if (
-          f === controllerFile &&
-          (parsed.name !== "review-controller" || parsed.sandbox_mode !== "read-only")
+          readOnlyReviewAgents.includes(f) &&
+          (parsed.name !== agentName || parsed.sandbox_mode !== "read-only")
         )
           issues.push({
             level: "warn",
             check: "agents",
-            message: `.codex/agents/${f} requires name review-controller and read-only sandbox; run 'forge sync'`,
+            message: `.codex/agents/${f} requires name ${agentName} and read-only sandbox; run 'forge sync'`,
           });
         const exp = expectedAgentModel[f];
         if (exp && (parsed.model !== exp.model || parsed.model_reasoning_effort !== exp.effort)) {

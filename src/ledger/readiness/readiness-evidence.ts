@@ -1,3 +1,4 @@
+import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
 import { resolve } from "node:path";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { EvidenceSourceRecord } from "./evidence-sources";
@@ -7,7 +8,7 @@ import {
   fullVerificationStatus,
   hasVerificationSelection,
   verificationReceiptStages,
-  verificationStageResults,
+  verificationStageFacts,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
@@ -117,6 +118,25 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
           ctx.instance &&
           new Map([...ctx.instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         failFast: verification?.fail_fast,
+        acceptsReuse:
+          ctx.instance && ctx.attachments.length === 1 && ev.branch === ctx.attachments[0].branch
+            ? incrementalReceiptVerifier(
+                ledger,
+                {
+                  task: params.task_id,
+                  repo: params.repo,
+                  branch: ev.branch,
+                  base: ctx.attachments[0].base_sha,
+                  head: params.head_sha,
+                  dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
+                  freeze: specState.freeze_seq,
+                  floors,
+                  before: ev.seq,
+                  config: ctx.instance,
+                },
+                meta,
+              )
+            : undefined,
         selection:
           policy !== undefined && policy === meta.policy_sha256 && hasVerificationSelection(meta)
             ? ctx.expectedVerificationSelection()
@@ -163,7 +183,8 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
         const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
-        const executedResults = eligibleStages && verificationStageResults(meta, eligibleStages, expectation);
+        const executedResults =
+          eligibleStages && verificationStageFacts(p.status, meta, eligibleStages, expectation);
         evidence.hasWaivableVerificationFailure =
           p.status === "fail" &&
           !meta.startup_failure &&

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -131,7 +132,7 @@ test("historic project suite", () => { appendFileSync(${JSON.stringify(trace)}, 
 
       const candidate = releaseCLI(s);
       s.ok([candidate, "sync", s.work]);
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.21");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe(currentVersion);
       expect(readFileSync(configPath)).toEqual(configured);
       expect(readFileSync(scopePath)).toEqual(scope);
       expect(status()).toMatchObject({ repos: bindings, spec: frozenSpec });

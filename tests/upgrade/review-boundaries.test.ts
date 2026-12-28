@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -135,7 +136,7 @@ test("sync installs the released delegation and review guidance and preserves hi
     const release = dirname(dirname(candidate));
     const sync = () => JSON.parse(s.ok([candidate, "sync", s.work])).lock;
     const lock = sync();
-    expect(lock.kit_version).toBe("0.13.21");
+    expect(lock.kit_version).toBe(currentVersion);
     expect(JSON.parse(s.read(".workbench/kit-lock.json"))).toEqual(lock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(lock.kit_version);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({

@@ -6,10 +6,12 @@ import {
 } from "../../ledger/ui-queries/history";
 export { milestoneTypes } from "../../ledger/ui-queries/history";
 import {
+  hasReuseReference,
   recordedBlockedStages,
   recordedVerificationSelection,
-  verificationStageResults,
+  verificationStageFacts,
 } from "../../verification-contracts/verification-receipt";
+import { isOid } from "../../git/git";
 import { advancementHistory } from "../../ledger/advance/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
@@ -18,7 +20,11 @@ import { loadWorkbenchConfig } from "../../workbench/config";
 import { resolveInstanceSettings } from "../../workbench/instance";
 import { diagnoseInstanceActionPrograms } from "../../workbench/instance-actions";
 import { closedGates, closedTaskDetail, latestCloseEvents } from "./closed-task";
-import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
+import {
+  evidenceBinding,
+  evidenceHistory as readEvidenceHistory,
+  type HistoricalEvidence,
+} from "./evidence-history";
 import { evidenceSummary } from "./evidence-summary";
 import { notFound } from "../http/http-error";
 import type { InstanceSummary } from "../instances";
@@ -131,7 +137,7 @@ export function overview(ledger: ReadLedger, instance: InstanceSummary) {
       );
       continue;
     }
-    if (row.status === "CANCELLED") {
+    if (row.status === "CANCELLED" || row.status === "ABANDONED") {
       archived_tasks.push({
         ...fields,
         evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
@@ -171,7 +177,11 @@ function payload(raw: string): Record<string, unknown> {
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
-function evidenceHistory(ledger: ReadLedger, task: TaskRecord, waivedStages?: Map<number, Set<string>>) {
+function evidenceHistory(
+  ledger: ReadLedger,
+  task: TaskRecord,
+  history?: Pick<HistoricalEvidence, "waivedStages" | "reusedStages">,
+) {
   const rows = readMilestones(ledger.db, task.task_id);
   const verification = [];
   const delivery = [];
@@ -214,9 +224,26 @@ function evidenceHistory(ledger: ReadLedger, task: TaskRecord, waivedStages?: Ma
       if (kind === "verify" && Array.isArray(meta.stages) && meta.stages.length) {
         for (const result of meta.stages) {
           if (typeof result?.stage !== "string") continue;
+          if (hasReuseReference(result)) {
+            verification.push({
+              ...entry,
+              stage: result.stage,
+              status: history?.reusedStages?.get(seq)?.has(result.stage) ? "reused" : "unverifiable",
+              reused: true,
+              ...(typeof result.reused_from_sha === "string" &&
+                isOid(result.reused_from_sha) && {
+                  reused_from_sha: result.reused_from_sha,
+                }),
+              ...(Number.isSafeInteger(result.reused_from_seq) &&
+                result.reused_from_seq > 0 && {
+                  reused_from_seq: result.reused_from_seq,
+                }),
+            });
+            continue;
+          }
           const stageStatus = result.termination || result.exit_code !== 0 ? "fail" : "pass";
           const waiverId = stageStatus === "fail" ? string(result.waiver_id) : null;
-          const waived = waiverId && waivedStages?.get(seq)?.has(result.stage);
+          const waived = waiverId && history?.waivedStages?.get(seq)?.has(result.stage);
           verification.push({
             ...entry,
             stage: result.stage,
@@ -229,7 +256,7 @@ function evidenceHistory(ledger: ReadLedger, task: TaskRecord, waivedStages?: Ma
         const selection = recordedVerificationSelection(meta);
         for (const { id, reason } of selection?.skipped_stages ?? [])
           verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
-        if (selection && verificationStageResults(meta, selection.selected_stages)) {
+        if (selection && verificationStageFacts(status, meta, selection.selected_stages)) {
           for (const { id, reason, blocked_by } of recordedBlockedStages(meta, selection.selected_stages) ??
             [])
             verification.push({ ...entry, stage: id, status: "blocked", summary: reason, blocked_by });
@@ -313,11 +340,7 @@ function archivedTask(ledger: ReadLedger, row: TaskRecord) {
   const close = latestCloseEvents(ledger, taskId).get(taskId);
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
   const { reviewBindings, ...gates } = closedTaskDetail(ledger, row, close, history);
-  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(
-    ledger,
-    row,
-    history?.waivedStages,
-  );
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row, history);
   const evidence_advancements = advancementHistory(
     advancementEvents(ledger, taskId),
     gates.readiness?.attachments.flatMap(({ result }) => result.evidence_advancements ?? []),
@@ -354,16 +377,48 @@ export function task(ledger: ReadLedger, taskId: string) {
   const row = ledger.getTask(taskId);
   if (!row) throw notFound();
   if (row.status === "CLOSED") return archivedTask(ledger, row);
+  if (row.status === "ABANDONED") {
+    const history = readEvidenceHistory(ledger, taskId).get(taskId);
+    const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row, {
+      reusedStages: history?.reusedStages,
+    });
+    const task_repos = ledger.getTaskRepos(taskId);
+    return redactClosedTask(
+      ledger.workbenchRoot,
+      {
+        task: taskFields(row),
+        ...taskFamily(ledger, row),
+        task_repos,
+        attachment_evidence: task_repos.map(({ repo, branch }) => ({
+          repo,
+          branch,
+          evidence_summary: evidenceSummary(
+            ledger.workbenchRoot,
+            [],
+            history?.attachments.get(evidenceBinding(ledger.workbenchRoot, repo, branch)),
+          ),
+        })),
+        spec: null,
+        assumptions: null,
+        tech_stack: null,
+        evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history?.overall),
+        readiness: null,
+        stages: [],
+        reviews: archivedReviews(ledger.workbenchRoot, [], reviewEvents),
+        verification,
+        approvals: attentionRows(ledger, taskId),
+        delivery,
+        milestones,
+      },
+      "detail",
+    );
+  }
   const task_repos = ledger.getTaskRepos(row.task_id);
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen = spec.freeze_seq === null ? null : readEventPayload(ledger.db, taskId, spec.freeze_seq);
   const witness = frozen ? readFrozenPayload(ledger.workbenchRoot, frozen.payload_json) : null;
   const history = readEvidenceHistory(ledger, taskId).get(taskId);
-  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(
-    ledger,
-    row,
-    history?.waivedStages,
-  );
+  const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row, history);
   const evidence_advancements = advancementHistory(
     advancementEvents(ledger, taskId),
     readiness.attachments.flatMap(({ result }) => result?.evidence_advancements ?? []),

@@ -606,10 +606,21 @@ test(
         }
       }
       const migrated = readSchema();
-      expect(migrated.version).toEqual({ user_version: 8 });
+      expect(migrated.version).toEqual({ user_version: 9 });
       const oldNames = new Set(schema.definitions.map((definition) => (definition as { name: string }).name));
       const definitions = migrated.definitions as { name: string; type: string; tbl_name: string }[];
-      expect(definitions.filter(({ name }) => oldNames.has(name))).toEqual(schema.definitions);
+      expect(definitions.filter(({ name }) => oldNames.has(name) && name !== "tasks")).toEqual(
+        schema.definitions.filter(({ name }) => name !== "tasks"),
+      );
+      expect(
+        migrated.definitions
+          .find(({ name }) => name === "tasks")!
+          .sql!.replace('CREATE TABLE "tasks"', "CREATE TABLE tasks"),
+      ).toEqual(
+        schema.definitions
+          .find(({ name }) => name === "tasks")!
+          .sql!.replace("'CANCELLED'", "'CANCELLED','ABANDONED'"),
+      );
       expect(
         definitions
           .filter(({ name, type }) => !oldNames.has(name) && type === "table")

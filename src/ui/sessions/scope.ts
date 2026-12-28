@@ -15,6 +15,7 @@ const lifecycle = new Set([
   "TASK_RESUMED",
   "HANDOFF_RECORDED",
   "TASK_CLOSED",
+  "TASK_ABANDONED",
 ]);
 const canonicalRoles = new Set<string>(accountingRoles);
 
@@ -59,9 +60,9 @@ export function sessionEvidence(instance: Instance, taskId: string): SessionEvid
   return withReadLedger(instance.root, (ledger) => readEvidence(ledger, taskId));
 }
 
-/** Recognize the two terminal states whose lists are served entirely from summaries. */
+/** Recognize terminal states whose lists are served entirely from summaries. */
 export function terminalTask(task: Pick<TaskRecord, "status">): boolean {
-  return task.status === "CLOSED" || task.status === "CANCELLED";
+  return task.status === "CLOSED" || task.status === "CANCELLED" || task.status === "ABANDONED";
 }
 
 /** Clamp both open and closed windows to the same pagination snapshot instant. */

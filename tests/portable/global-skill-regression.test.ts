@@ -105,7 +105,15 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
       // Retry the original command and accept its prompt normally.
       requireSuccess(
-        env.run(["/usr/bin/python3", join(import.meta.dir, "terminal.py"), "tty", "y", forge, ...install]),
+        env.run([
+          "/usr/bin/python3",
+          join(import.meta.dir, "terminal.py"),
+          "tty",
+          "y",
+          forge,
+          version,
+          ...install,
+        ]),
       );
       expect(existsSync(join(skill, "SKILL.md"))).toBe(true);
       expect(existsSync(calls)).toBe(true);

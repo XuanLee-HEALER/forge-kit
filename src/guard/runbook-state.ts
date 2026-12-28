@@ -138,6 +138,12 @@ export function readTagRegistrations(
       // One deferred wave may register multiple tags. Recheck its binding at most once.
       let scopeReady: boolean | undefined;
       const waveReady = () => {
+        if (
+          ledger!
+            .getRunbook(row.runbook_id)
+            ?.task_ids.some((id) => ledger!.getTask(id)?.status === "ABANDONED")
+        )
+          return false;
         if (!Object.hasOwn(actions, "ordinary_scope")) return true;
         if (scopeReady !== undefined) return scopeReady;
         try {

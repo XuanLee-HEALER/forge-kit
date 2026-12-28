@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +52,9 @@ function init(root: string, repos: string[]) {
 }
 
 test("C01 installed CLI initializes and registers primary Git checkouts from a plain directory", () => {
-  expect(s.ok([forge, "--version"], s.root).trim()).toMatch(/0\.13\.21\b/);
+  expect(s.ok([forge, "--version"], s.root).trim()).toMatch(
+    new RegExp(`${currentVersion.replaceAll(".", "\\.")}\\b`),
+  );
   const help = s.ok([forge, "--help"], s.root);
   for (const cmd of ["init", "add-repo", "doctor", "apply", "ui"]) expect(help).toContain(cmd);
 

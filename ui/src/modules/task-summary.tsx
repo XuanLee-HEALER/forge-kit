@@ -86,10 +86,10 @@ const bindingKey = (repo: string, branch: string) => JSON.stringify([repo, branc
 export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
   if (!detail) return null;
   const { closure, readiness } = detail;
-  if (closure && closure.status !== "available")
+  if (detail.task.status === "ABANDONED" || (closure && closure.status !== "available"))
     return (
       <Section title="历史记录">
-        <ClosureNote closure={closure} />
+        {closure && <ClosureNote closure={closure} />}
         {detail.phase && <PhaseHistory phase={detail.phase} />}
         <div class="gate-extras">
           <details>
@@ -477,6 +477,12 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                 {row.blocked_by && (
                   <div class="muted">
                     依赖 <code>{row.blocked_by.join(", ")}</code>
+                  </div>
+                )}
+                {row.reused && (row.reused_from_seq || row.reused_from_sha) && (
+                  <div class="muted">
+                    来源 <code>#{row.reused_from_seq ?? "—"}</code> ·{" "}
+                    <code>{row.reused_from_sha ?? "—"}</code>
                   </div>
                 )}
                 {row.waiver_id && (

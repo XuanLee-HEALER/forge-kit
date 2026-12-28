@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   cpSync,
@@ -18,6 +19,7 @@ import { adminFixture } from "./admin-fixture";
 import { checkBrowserDocs } from "./browser-docs-fixture";
 import { bookChapter, expectBookChapter } from "./docs-fixture";
 import { httpFixture, openTask } from "./http-fixture";
+import { serviceProcess } from "./service-process";
 
 let release: ReturnType<typeof sandbox>;
 let packagedEntry: string;
@@ -44,18 +46,7 @@ function cliChild(
   cwd = f.work,
   env: NodeJS.ProcessEnv = f.env,
 ) {
-  const child = Bun.spawn([process.execPath, "--preload", f.hostGuard, entry, ...args], {
-    cwd,
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const outcome = Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { child, outcome };
+  return serviceProcess([process.execPath, "--preload", f.hostGuard, entry, ...args], { cwd, env });
 }
 
 async function serve(
@@ -83,8 +74,7 @@ async function waitForHealth(subprocess: ReturnType<typeof cliChild>, port: numb
     }
     throw new Error("No health response from fixture service");
   } catch (error) {
-    subprocess.child.kill();
-    const [code, stdout, stderr] = await subprocess.outcome;
+    const [code, stdout, stderr] = await subprocess.stop();
     throw new Error(`${String(error)}: ${code} ${stdout} ${stderr}`);
   }
 }
@@ -129,18 +119,12 @@ test("docs B06 and A01 run the actual package without build tools and recover a 
     async function checkPackage(root: string, hasBook: boolean, workspace?: string) {
       const dist = join(root, "dist");
       const port = loopbackPort();
-      const child = Bun.spawn([join(root, "bin/forge"), "ui", "serve", "--port", String(port)], {
+      const subprocess = serviceProcess([join(root, "bin/forge"), "ui", "serve", "--port", String(port)], {
         cwd: f.work,
         env: f.env,
-        stdout: "pipe",
-        stderr: "pipe",
       });
-      const outcome = Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      const running = await waitForHealth({ child, outcome }, port);
+      const { child } = subprocess;
+      const running = await waitForHealth(subprocess, port);
       try {
         expect(running.health).toMatchObject({
           host: "127.0.0.1",
@@ -166,8 +150,7 @@ test("docs B06 and A01 run the actual package without build tools and recover a 
           }
         }
       } finally {
-        child.kill();
-        await running.outcome;
+        await running.stop();
       }
     }
 
@@ -265,18 +248,17 @@ test("C04 managed sync copies only the CLI and resolves the service in the packa
     expect(readFileSync(join(dir, "cli.js"))).toEqual(readFileSync(entry));
     expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
       kit_root: packageRoot,
-      kit_version: "0.13.21",
+      kit_version: currentVersion,
     });
     const service = await serve(f, join(dir, "cli.js"), loopbackPort());
     try {
       const response = await fetch(service.url + "/api/instances");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: "0.13.21" })],
+        instances: [expect.objectContaining({ root: realpathSync(f.work), kit_version: currentVersion })],
       });
     } finally {
-      service.child.kill();
-      await service.outcome;
+      await service.stop();
     }
     expect(f.calls()).toEqual([]);
   } finally {
@@ -318,7 +300,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     f.ok(install, { ...options, env: { ...f.env, FORGE_KIT_ROOT: kitAlias } });
     expect(f.read().service).toMatchObject({
       kit_root: alternative,
-      kit_version: "0.13.21",
+      kit_version: currentVersion,
       port,
     });
     const first = readFileSync(plist, "utf8");
@@ -364,8 +346,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
       active_sse_clients: 0,
       rss_bytes: expect.any(Number),
     });
-    observed.child.kill();
-    await observed.outcome;
+    await observed.stop();
     observed = undefined;
     expect(JSON.parse(f.ok(["ui", "status", "--json"], { ...options, env: statusEnv }))).toMatchObject({
       installed: true,
@@ -402,8 +383,7 @@ test("C05 installed service uses one LaunchAgent, respects kit priority and obse
     expect(f.calls().slice(beforeUnsupported)).toEqual([]);
   } finally {
     if (observed) {
-      observed.child.kill();
-      await observed.outcome;
+      await observed.stop();
     }
     f.cleanup();
   }
@@ -438,12 +418,10 @@ test("C05 frontend service startup is scoped, single-process and reports port co
         expect(diagnostic).toMatch(/in use|occupied|EADDRINUSE|端口/i);
       } finally {
         clearTimeout(deadline);
-        if (collision.child.exitCode === null) collision.child.kill();
-        await collision.outcome;
+        await collision.stop();
       }
     } finally {
-      service.child.kill();
-      const [, output] = await service.outcome;
+      const [, output] = await service.stop();
       expect(output).toContain(String(port));
     }
     const preview = await serve(f, packagedEntry, loopbackPort(), ["--cwd", first]);
@@ -453,8 +431,7 @@ test("C05 frontend service startup is scoped, single-process and reports port co
       expect((await fetch(preview.url + "/api/instances/second/overview")).status).toBe(404);
       await expectBookChapter(preview.url, join(packageRoot, "dist"));
     } finally {
-      preview.child.kill();
-      await preview.outcome;
+      await preview.stop();
     }
     expect(readFileSync(f.registry)).toEqual(before);
     expect(f.calls()).toEqual([]);

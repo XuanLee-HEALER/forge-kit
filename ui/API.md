@@ -29,9 +29,9 @@ curl -fsS "$task/verify-chain"
 
 - `/api/health` 提供进程号、监听地址、常驻内存字节数、客户端及实例计数。登记表不可读时实例数未知。
 - `/api/instances` 每次读取当前登记，返回 `instances` 数组。预览进程只返回选中的根。每项包括 id、name、root、online、active_task_count、kit_version、unavailable_reason。缺根仍保留登记，未知值用 null 表示。ID 仅在当前登记绑定内有效，注销后不得继续复用该实例缓存。
-- `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性实际检查的范围和时间。命中缓存时保留该次检查的时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档仅含库中保留的 CLOSED、CANCELLED。待办中会隐藏唯一归属归档任务的未解决阻断、待批准快轨及待处理 runbook 和 release。共享或归属不明的待办继续显示。
-- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。approvals 保留关联历史，包括强关遗留、已解决、已撤销和共享记录。历史里程碑仅作追溯。
-- 概览 `active_tasks[].stages` 和详情 `stages` 均按 `spec`、`review`、`verify`、`ship` 顺序返回四道门禁。每项包含 `id`、`state`、`missing` 和 `attachments`。`state` 可为 `unfrozen`、`in_progress`、`pass`、`fail` 或 `insufficient`。交付须有对应终点的有效回执。
+- `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性实际检查的范围和时间。命中缓存时保留该次检查的时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档含库中保留的 CLOSED、CANCELLED、ABANDONED。ABANDONED 为非交付终态。待办中会隐藏唯一归属归档任务的未解决阻断、待批准快轨及待处理 runbook 和 release。共享或归属不明的待办继续显示。
+- `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。approvals 保留关联历史，包括强关遗留、已解决、已撤销和共享记录。历史里程碑仅作追溯。`verification` 中跨提交继承阶段返回 `reused: true`、`reused_from_sha` 和 `reused_from_seq`，状态为 `reused`；历史来源无法核验时为 `unverifiable`，来源 SHA 或序号字段若无有效值则分别省略。实跑通过、跳过及依赖阻断保留各自状态。
+- 概览 `active_tasks[].stages` 和除 ABANDONED 以外的详情 `stages` 均按 `spec`、`review`、`verify`、`ship` 顺序返回四道门禁。每项包含 `id`、`state`、`missing` 和 `attachments`。`state` 可为 `unfrozen`、`in_progress`、`pass`、`fail` 或 `insufficient`。交付须有对应终点的有效回执。ABANDONED 详情返回 `stages: []` 和 `readiness: null`，省略 closure，保留历史评审、验证、交付、审批和里程碑记录（含 TASK_ABANDONED）。这些记录仅供追溯，废弃任务不产生关账就绪或交付结果。
 
 实例列表的 `X-Forge-Binding` 响应头按 `instances` 的顺序提供逗号分隔的不透明绑定标识。实例资源的成功响应头提供该资源所属实例的单个标识。客户端应将标识与当前实例登记比对。登记失效或标识变化时丢弃旧快照并重查登记。HTTP 响应使用 `Cache-Control: no-store`。服务端仅在当前账本事务和相关外部输入可确认等价时，才从有界进程缓存复用总览或任务详情。
 
@@ -41,11 +41,11 @@ curl -fsS "$task/verify-chain"
 
 | 字段 | 计数对象 |
 |---|---|
-| child_count | 所有直接子任务，含已取消任务。 |
+| child_count | 所有直接子任务，含已取消和已废弃任务。 |
 | open_child_count | OPEN 或 HANDED_OFF 的直接子任务。 |
 | pending_absorb_count | CLOSED 且有待处置仓或无仓待处置的直接子任务。每项最多计一次。 |
 
-`GET /api/instances/{id}/tasks/{taskId}` 的根字段 `parent` 为含 task_id、title、status 的对象。没有父项或父项已不可见时为 null，后者仍保留已知父 ID。根字段 `children` 为直接子项数组，按创建时间和 ID 升序，无子项返回空数组。每项含 task_id、title、status、endpoint 字符串，created_at 和可空 closed_at 为账本 ISO 8601 时间。status 取 OPEN、HANDED_OFF、CLOSED、CANCELLED。absorbed、discarded、pending 为已吸收、已丢弃、尚未处置的仓名字符串数组。处置匹配当前关闭序号和哈希，活动项的 pending 只表示在做范围。布尔 pending_without_repos 为 true 表示无仓关闭后仍待任务级处置。合法 v6 无父列，以上请求仍返回 200，父引用均为 null、子数组为空、计数为零，读取不升级账本。
+`GET /api/instances/{id}/tasks/{taskId}` 的根字段 `parent` 为含 task_id、title、status 的对象。没有父项或父项已不可见时为 null，后者仍保留已知父 ID。根字段 `children` 为直接子项数组，按创建时间和 ID 升序，无子项返回空数组。每项含 task_id、title、status、endpoint 字符串，created_at 和可空 closed_at 为账本 ISO 8601 时间。status 取 OPEN、HANDED_OFF、CLOSED、CANCELLED、ABANDONED。absorbed、discarded、pending 为已吸收、已丢弃、尚未处置的仓名字符串数组。处置匹配当前关闭序号和哈希，活动项的 pending 只表示在做范围。已废弃子任务无需成果处置。布尔 pending_without_repos 为 true 表示无仓关闭后仍待任务级处置。合法 v6 无父列，以上请求仍返回 200，父引用均为 null、子数组为空、计数为零，读取不升级账本。
 
 两组总览行及详情根的 `evidence_summary` 含 review、verify、fat、overall 四个对象。详情根的 `attachment_evidence` 数组按 task_repos 返回每个挂载的 repo、branch 和同形的 evidence_summary。以仓和完整分支联合匹配，未挂载时数组为空。
 
@@ -165,7 +165,7 @@ curl -fsS "$task/cost"
 
 v7 顶层任务的成本响应另含 `rollup`，即使没有直接子任务也返回 children 空数组。v6 和子任务省略该对象。无须额外请求或日期参数。
 
-- parent 为父自身，children 按关系顺序列出全部直接子任务，含已取消、丢弃和仍在进行的任务。每行含 task_id、title、status、audit_status、usage、estimated_cost_usd、billing_usage_incomplete 和 rework。父项提示并入 rollup.warnings，子行各有 warnings。audit_status 取 complete、partial、no_rollout（无会话记录）、live（活动且无摘要）、missing（非活动且缺摘要）或 damaged。子行另有 absorption_status，内含与详情相同的 absorbed、discarded、pending 和对应 pending_without_repos 的布尔 pending_close。
+- parent 为父自身，children 按关系顺序列出全部直接子任务，含已取消、已废弃、丢弃和仍在进行的任务。每行含 task_id、title、status、audit_status、usage、estimated_cost_usd、billing_usage_incomplete 和 rework。父项提示并入 rollup.warnings，子行各有 warnings。audit_status 取 complete、partial、no_rollout（无会话记录）、live（活动且无摘要）、missing（非活动且缺摘要）或 damaged。子行另有 absorption_status，内含与详情相同的 absorbed、discarded、pending 和对应 pending_without_repos 的布尔 pending_close。
 - total.child_count 是直接子项总数，covered_child_count 是其中可读审计摘要数，均为非负整数。可读不保证计费完整。total 的 usage、estimated_cost_usd 和 by_role、by_stage、by_model 按 CLI 对共享会话可识别增量去重。禁止将父子行直接相加。分桶为标签到用量的映射，无法归属的分组或脱敏碰撞的桶可为 null。total.rework 逐任务合计可读摘要的返工分项。
 - usage 为 Token 计数及 cache_hit_rate（0 到 1 的比率），estimated_cost_usd 为非负美元数。布尔 billing_usage_incomplete 标明计费用量不完整。usage、估价、rework 或其分项缺失时保留 null，真实零值保留 0。查看 rollup.warnings 及逐行 warnings 脱敏字符串数组定位缺价、覆盖缺口、重叠或无法去重。所有文本和标签均沿用响应脱敏。
 - 例如 `GET /api/instances/demo/tasks/build/cost` 返回的 total 若含 `{"child_count":2,"covered_child_count":1,"billing_usage_incomplete":true,"estimated_cost_usd":null}`，应展示覆盖 1 / 2、估价未知，并保留可用明细。
@@ -183,7 +183,7 @@ curl -fsSG "$transcript" --data-urlencode view=raw --data-urlencode q=build
 
 ### GET /sessions
 
-返回 `{ task_id, source, sessions, warnings }`。来源 live 表示活动索引，archive 表示归档摘要，mixed 表示两者共同提供数据。列表缺失或不完整时检查 warnings。已关闭或取消的任务只读静态摘要，打开指定会话后才查找转录。新建或重建的 v1 摘要逐会话记录 parent_session_id、turns 和 encrypted_count。明确为 null 的父 ID 表示没有可证父边，重叠时统计仍可能被遮蔽。历史摘要缺少父关系时按未知层级展示，不能按角色猜测父会话。
+返回 `{ task_id, source, sessions, warnings }`。来源 live 表示活动索引，archive 表示归档摘要，mixed 表示两者共同提供数据。列表缺失或不完整时检查 warnings。已关闭、取消或废弃的任务只读静态摘要，打开指定会话后才查找转录。新建或重建的 v1 摘要逐会话记录 parent_session_id、turns 和 encrypted_count。明确为 null 的父 ID 表示没有可证父边，重叠时统计仍可能被遮蔽。历史摘要缺少父关系时按未知层级展示，不能按角色猜测父会话。
 
 | 节点字段 | 解释 |
 |---|---|

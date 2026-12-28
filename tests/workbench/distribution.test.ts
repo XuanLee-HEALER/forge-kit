@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -105,7 +106,7 @@ function checkPackedBook(
   mkdirSync(packageDir);
   s.ok(["bun", "pm", "pack", "--ignore-scripts", "--destination", packageDir], source);
   const archives = readdirSync(packageDir);
-  expect(archives).toEqual(["forge-kit-0.13.21.tgz"]);
+  expect(archives).toEqual([`forge-kit-${currentVersion}.tgz`]);
   const archive = join(packageDir, archives[0]);
   const listed = s.ok(["tar", "-tzf", archive]).trim().split("\n");
   for (const path of uiOutput) expect(listed).toContain("package/dist/" + path);
@@ -229,7 +230,7 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     }
     symlinkSync(join(kit, "node_modules"), join(temp, "node_modules"));
     const manifest = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.13.21");
+    expect(manifest.version).toBe(currentVersion);
     expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
     expect(Object.keys(manifest.devDependencies).sort()).toEqual([
       "@biomejs/biome",
@@ -375,7 +376,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     s.fresh();
     const release = join(s.root, "release");
     expect(readdirSync(join(release, "dist"))).toEqual(["cli.js"]);
-    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.21");
+    expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe(currentVersion);
     expect(digest(join(s.work, ".workbench/bin/cli.js"))).toBe(digest(bundlePath));
     rmSync(release, { recursive: true });
     expect(s.ok([s.forge, "verify", "--help"])).toContain("--isolated");
@@ -517,19 +518,23 @@ test("T01 external PR decision rules precede collection and directly link the pl
 test("T07 internal risk rubric retains four redlines, disposition and review/waiver controls", () => {
   const rubric = readFileSync(join(kit, "core/.agents/skills/review/references/risk-rubric.md"), "utf8");
   const [definitions, redlines, dispositions] = rubric.split(/^## (?:实质红线|处置)$/m);
-  containsConcepts(definitions!, [/L1.*预期操作或常见失败/, /L2.*自然误操作/, /L3.*刻意构造或罕见条件重合/]);
+  containsConcepts(definitions!, [
+    /L1.*预期操作或常见失败/,
+    /L2.*自然误操作/,
+    /L3.*真实业务路径.*不可逆.*核心不变量/,
+  ]);
   const redlineRules = [...redlines!.matchAll(/^([1-4])\. (.+)$/gm)];
   expect(redlineRules.map((rule) => rule[1])).toEqual(["1", "2", "3", "4"]);
   containsConcepts(redlineRules[0]![2]!, [/资金、计费、配额或权益错误/]);
   const softException = redlines!.split(/^2\. /m)[0]!;
   containsConcepts(softException, [/尽力而为/, /近似/, /缓存/, /放行/, /软/, /硬损失|实质损失/, /承诺/]);
-  expect(redlineRules[1]![2]).toContain("权限越界或泄密");
+  expect(redlineRules[1]![2]).toMatch(/真实业务路径.*冻结权限.*机密隔离核心不变量/);
   expect(redlineRules[2]![2]).toContain("持久化脏写或静默丢失");
   expect(redlineRules[3]![2]).toContain("核心流程不可自愈或大量工作成果丢失");
   containsConcepts(dispositions!, [
     /Must-Fix.*实质红线.*L3.*L1 真实缺陷.*L1、L2.*功能不变量/,
     /Cheap-Fix.*损失轻微.*局部低成本.*无需新状态或耦合/,
-    /可接受风险.*L3.*一次重试.*保住用户成果.*轻微 L2/,
+    /可接受风险.*罕见条件.*一次重试.*保住用户成果.*轻微 L2/,
     /证据缺口.*incomplete/,
     /Must-Fix 列为阻断.*Cheap-Fix 与可接受风险列为建议/,
     /停止叠加/,
@@ -540,7 +545,8 @@ test("T07 internal risk rubric retains four redlines, disposition and review/wai
     /readiness.*review_seq.*report_sha256.*精确阻断/,
     /显式撤销.*角色水位.*失效/,
     /有效处置清单.*不得重复阻断.*更严重回归.*新问题阻断/,
-    /连续 blocked 至少三轮.*reason=convergence_stalled/,
+    /共同 ID 非空.*reason=convergence_stalled.*stalled_issues/,
+    /省略 ID.*连续至少三轮有效 blocked/,
     /同组 pass.*规格确认.*requirement.*invariant.*重置计数/,
     /test_spec.*tech_spec.*延续计数/,
   ]);

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";
 
-export const version = "0.13.21";
+export const version = currentVersion;
 export const globalSkillAsset = "global-skills/forge-kit/SKILL.md";
 export const releaseRoot = `forge-kit-v${version}`;
 export const archiveName = `${releaseRoot}-darwin.tar.gz`;

@@ -117,6 +117,8 @@ Slice Commit 按单主题组织实现和测试。每个切片可编译、相关�
 
 Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交给 scanner、analyst 或 executor。主控只收最多 15 行结构化摘要与路径，压缩后按需读短段落。严格契约的长程任务须设检查点和停机条件。完成独立阶段或累计多次压缩时，按 [Session Relay](../02-engine/parent-child-and-memory.md#session-relay-记录-open-任务的接力点) 登记并接续。
 
+开发及返工期按影响范围运行 `just test-affected` 或定向单测，并运行 `just check`。评审收敛且候选稳定后执行一次任务级完整验证；同一候选不另跑重复全量单测。版本一致性由 `scripts/check-version.ts` 核对 `package.json` 与 `kit.toml`，当前发布断言通过 `tests/helpers/current-version.ts` 读取动态版本，旧版历史夹具的固定版本继续保持。
+
 `just check` 通过 `bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查、源码结构检查和版本一致性检查。
 `biome.json` 约束纳入范围的 TypeScript、TSX 与 JSON，排除了生成物、依赖和实例目录。
 结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。
@@ -200,6 +202,8 @@ flowchart TD
 跨进程写入也有独立的 8 秒超时，失败时将子进程的 stderr 带入诊断。用例外层时间预算
 还需覆盖多个等待、启动和清理。浏览器相关用例通过 `FORGE_BROWSER_EXECUTABLE` 指定可执行文件，
 应先确保文件可执行并检查服务是否启动，再沿连接、写入和帧的顺序定位卡点。
+
+UI 测试临时服务在成功、失败和测试进程退出时回收子进程，避免遗漏服务干扰后续用例。
 
 **代码路标**见 `scripts/test-all.ts`、`scripts/test-suite-plan.ts`、`scripts/test-suite-scheduling.ts`、
 `tests/verify/test-suite-phases.test.ts`、`tests/ui/sse-fixture.ts` 和 `tests/ui/browser-fixture.ts`。

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,7 +75,7 @@ test("H05 projects the true attention queue, instance health, activity, retained
         id: "alpha",
         online: true,
         active_task_count: 2,
-        kit_version: "0.10.1-fixture",
+        kit_version: `${currentVersion}-fixture`,
         unavailable_reason: null,
       },
       { id: "unreadable", online: true, active_task_count: null, unavailable_reason: expect.any(String) },

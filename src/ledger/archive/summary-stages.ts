@@ -11,7 +11,7 @@ import { accountingRoles, stages, type Role, type Stage } from "../cost-facts/us
 
 type Session = { session_id: string; role: string | null };
 const resets = new Set(["TASK_OPENED", "TASK_REOPENED", "TASK_RESUMED", "SPEC_AMENDED"]);
-const endings = new Set(["TASK_CLOSED", "TASK_CANCELLED"]);
+const endings = new Set(["TASK_CLOSED", "TASK_CANCELLED", "TASK_ABANDONED"]);
 const reviewerRoles = new Set<string>(
   accountingRoles.filter(
     (role) => role === "review-controller" || role === "reviewer" || role.startsWith("reviewer-"),

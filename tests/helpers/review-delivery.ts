@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { sandbox } from "./sandbox";
-import { historicalKit } from "./historical-kit";
+import { historicalKit, withHistoricalModels } from "./historical-kit";
 import { reviewSession } from "./review-session";
 
 interface ReviewOptions {
@@ -209,11 +209,13 @@ function reviewDelivery(
     "--title",
     title,
   ];
-  let historicalBundle: string | undefined;
+  let historicalRoot: string | undefined;
   function previouslyRegisteredRunbook(title = "Fixture push") {
-    historicalBundle ??= join(historicalKit(s, "0.6.4"), "dist/cli.js");
-    const cli = historicalBundle;
-    return withLegacyLedger(s.work, () => JSON.parse(s.ok(["bun", cli, "ledger", ...runbookArgs(title)])));
+    const old = (historicalRoot ??= historicalKit(s, "0.6.4"));
+    const cli = join(old, "dist/cli.js");
+    return withLegacyLedger(s.work, () =>
+      withHistoricalModels(s.env, old, () => JSON.parse(s.ok(["bun", cli, "ledger", ...runbookArgs(title)]))),
+    );
   }
   function authorize(book = ledger(...runbookArgs("Fixture push"))) {
     const envelope = ledger(

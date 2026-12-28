@@ -87,6 +87,7 @@ export function readInstanceConfig(root: string) {
       "runtime",
       "tech_stack",
       "engineering",
+      "security",
       "optional_skips",
       "pr_template",
       "commit_policy",

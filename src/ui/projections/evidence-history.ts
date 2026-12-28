@@ -4,18 +4,20 @@ import {
   type HistoricalEvent,
 } from "../../ledger/ui-queries/history";
 export { evidenceHistoryEventTypes } from "../../ledger/ui-queries/history";
-import { relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
 import { waiverReferenceValid } from "../../ledger/review/baseline-waivers-read";
 import { readReviewReceipt } from "../../ledger/review/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
+import { historicalReuse } from "./historical-verification-reuse";
 import { evidenceSource, reviewFactKind } from "../../ledger/types";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
+  hasReuseReference,
   hasVerificationSelection,
   recordedVerificationSelection,
-  verificationStageResults,
+  verificationStageFacts,
   type VerificationStageResult,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
@@ -33,6 +35,7 @@ type Payload = {
   endpoint?: string;
   workflow_version?: string;
   stale_stages?: unknown;
+  base_sha?: unknown;
   review_floor_seq?: import("../../ledger/types").ReviewFloors;
   meta?: FullVerificationMeta & {
     report_status?: string;
@@ -62,7 +65,7 @@ export type EvidenceHistories = Partial<Record<EvidenceGroup, History>>;
 type State = {
   spec: ReviewSpec;
   stale: Set<string>;
-  mounts: Map<string, Set<string>>;
+  mounts: Map<string, Map<string, string | null>>;
   overall: EvidenceHistories;
   attachments: Map<string, EvidenceHistories>;
   modern: boolean;
@@ -70,7 +73,10 @@ type State = {
   waivers: Map<string, Waiver>;
   targeted: Map<string, { seq: number; passed: boolean }>;
   waivedStages?: Map<number, Set<string>>;
+  reusedStages?: Map<number, Set<string>>;
 };
+
+export type HistoricalEvidence = Pick<State, "overall" | "attachments" | "waivedStages" | "reusedStages">;
 
 const floorKinds = ["lint", "test", "review", "fat"] as const;
 const executionKinds = new Set(["lint", "test", "build", "hurl"]);
@@ -101,6 +107,7 @@ function newState(taskId: string, includeStages: boolean): State {
     waivers: new Map(),
     targeted: new Map(),
     waivedStages: includeStages ? new Map() : undefined,
+    reusedStages: includeStages ? new Map() : undefined,
   };
 }
 
@@ -125,7 +132,7 @@ function applyWaiver(state: State, event: HistoricalEvent, data: Waiver) {
 }
 
 /** Validate original execution against the recorded policy and waiver state at that event. */
-function fullVerification(state: State, event: BoundEvent, data: Payload, key: string) {
+function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, data: Payload, key: string) {
   const { spec } = state;
   if (
     spec.state !== "FROZEN" ||
@@ -171,7 +178,8 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
   };
   if (state.waivedStages && (selection || !hasVerificationSelection(meta))) {
     const waived = new Set<string>();
-    for (const result of verificationStageResults(meta, selection?.selected_stages ?? stages) ?? []) {
+    for (const result of verificationStageFacts(data.status, meta, selection?.selected_stages ?? stages) ??
+      []) {
       if (
         Number.isInteger(result.exit_code) &&
         result.exit_code !== 0 &&
@@ -182,9 +190,37 @@ function fullVerification(state: State, event: BoundEvent, data: Payload, key: s
     }
     if (waived.size) state.waivedStages.set(event.seq, waived);
   }
-  const status = fullVerificationStatus(data.status, meta, selection?.ids ?? stages, policy, acceptsWaiver, {
-    selection,
-  });
+  const mixed = Array.isArray(meta.stages) && meta.stages.some(hasReuseReference);
+  if (mixed && data.source !== "tool") return;
+  let status: "pass" | "fail" | undefined;
+  if (mixed) {
+    const base = state.mounts.get(event.repo)?.get(event.branch);
+    if (!base || spec.freeze_seq === null) return;
+    const historical = historicalReuse(
+      ledger,
+      {
+        task: event.task_id,
+        repo: event.repo,
+        branch: event.branch,
+        base,
+        head: event.sha,
+        dir: join(ledger.workbenchRoot, event.repo),
+        before: event.seq,
+        freeze: spec.freeze_seq,
+        floors: spec.evidence_floor_seq,
+      },
+      meta,
+      data.status,
+      acceptsWaiver,
+    );
+    if (!historical || (data.status === "pass" && historical.status !== "pass")) return;
+    status = historical.status === "pass" || historical.status === "fail" ? historical.status : undefined;
+    if (status && historical.reused.size) state.reusedStages?.set(event.seq, historical.reused);
+  } else {
+    status = fullVerificationStatus(data.status, meta, selection?.ids ?? stages, policy, acceptsWaiver, {
+      selection,
+    });
+  }
   if (data.status === "fail" && status) return "fail";
   if (status) return status;
 }
@@ -199,7 +235,13 @@ function record(histories: EvidenceHistories, category: EvidenceGroup, status: "
 }
 
 /** Store only accepted facts, keyed by their event-time branch and spec binding. */
-function applyEvidence(state: State, original: HistoricalEvent, data: Payload, repo: string) {
+function applyEvidence(
+  ledger: ReadLedger,
+  state: State,
+  original: HistoricalEvent,
+  data: Payload,
+  repo: string,
+) {
   if (!original.sha || !isOid(original.sha) || !data.kind || state.spec.state === "AMENDED") return;
   const branches = state.mounts.get(repo);
   const branch = original.branch ?? (branches?.size === 1 ? branches.keys().next().value : undefined);
@@ -261,7 +303,7 @@ function applyEvidence(state: State, original: HistoricalEvent, data: Payload, r
   }
 
   if (data.kind === "verify" && original.branch && tool) {
-    const status = fullVerification(state, event, data, verifyKey);
+    const status = fullVerification(ledger, state, event, data, verifyKey);
     if (status) add("verify", status);
   } else if (
     // A targeted failure still blocks a modern checkout. Only full verification earns a pass.
@@ -290,7 +332,8 @@ function applyEvidence(state: State, original: HistoricalEvent, data: Payload, r
 }
 
 /** Advance event-time eligibility before recording facts, preserving prior rounds in the summary. */
-function applyEvent(root: string, state: State, event: HistoricalEvent) {
+function applyEvent(ledger: ReadLedger, state: State, event: HistoricalEvent) {
+  const root = ledger.workbenchRoot;
   const data = JSON.parse(event.payload_json) as Payload | null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
   switch (event.event_type) {
@@ -307,8 +350,12 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
     case "REPO_DETACHED": {
       if (!event.repo || !event.branch) break;
       const repo = normalizeRepo(root, event.repo);
-      const branches = state.mounts.get(repo) ?? new Set<string>();
-      if (event.event_type === "REPO_ATTACHED") branches.add(event.branch);
+      const branches = state.mounts.get(repo) ?? new Map<string, string | null>();
+      if (event.event_type === "REPO_ATTACHED")
+        branches.set(
+          event.branch,
+          typeof data.base_sha === "string" && isOid(data.base_sha) ? data.base_sha : null,
+        );
       else branches.delete(event.branch);
       state.mounts.set(repo, branches);
       break;
@@ -328,17 +375,17 @@ function applyEvent(root: string, state: State, event: HistoricalEvent) {
         for (const kind of data.stale_stages) if (typeof kind === "string") state.stale.add(kind);
       break;
     case "EVIDENCE_CAPTURED":
-      if (event.repo) applyEvidence(state, event, data, normalizeRepo(root, event.repo));
+      if (event.repo) applyEvidence(ledger, state, event, data, normalizeRepo(root, event.repo));
       break;
     default:
       if (waiverTypes.has(event.event_type)) applyWaiver(state, event, data as unknown as Waiver);
   }
 }
 
-/** Fold ordered ledger history once for an overview or one detail, without looking up Git state. */
+/** Fold ordered ledger history once for an overview or one detail, rechecking historical Git evidence only for mixed receipts. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = readEvidenceHistoryEvents(ledger.db, taskId);
-  const histories = new Map<string, Pick<State, "overall" | "attachments" | "waivedStages">>();
+  const histories = new Map<string, HistoricalEvidence>();
   let state: State | undefined;
   for (const event of rows) {
     if (state?.spec.task_id !== event.task_id) {
@@ -347,10 +394,11 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
         overall: state.overall,
         attachments: state.attachments,
         waivedStages: state.waivedStages,
+        reusedStages: state.reusedStages,
       });
     }
     try {
-      applyEvent(ledger.workbenchRoot, state, event);
+      applyEvent(ledger, state, event);
     } catch {
       // A malformed event cannot attest historical evidence.
     }

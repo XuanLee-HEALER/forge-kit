@@ -56,8 +56,10 @@ export function selectVerificationStages(
     return { bytes, receipt };
   }
   for (const id of new Set(stages)) {
-    const condition = config.stages.get(id)!.value.when_globs;
+    const stage = config.stages.get(id)!.value;
+    const condition = stage.when_globs;
     if (
+      stage.always === true ||
       !condition ||
       condition.some((glob) =>
         paths.some((path) => matchesGlob(path, glob, true, { posixPath: true, matchNewlines: true })),

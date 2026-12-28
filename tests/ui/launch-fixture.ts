@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect } from "bun:test";
 import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,6 +11,7 @@ import { runDocsBuild } from "../helpers/docs-build";
 import { kit, type Sandbox } from "../helpers/sandbox";
 import { adminFixture } from "./admin-fixture";
 import { expectBookChapter } from "./docs-fixture";
+import { serviceProcess } from "./service-process";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 
 /** Run the production build with a passive source-loading probe for each entry point. */
@@ -99,7 +101,7 @@ export async function launchFixture() {
     }
     writeFixtureFile(
       join(path, ".workbench/kit-lock.json"),
-      JSON.stringify({ kit_version: "0.10.3", managed_files: installedSkills }),
+      JSON.stringify({ kit_version: currentVersion, managed_files: installedSkills }),
     );
     const repo = join(path, "app");
     mkdirSync(repo);
@@ -184,14 +186,7 @@ export async function launchReceipts(
   argv: string[],
   env: NodeJS.ProcessEnv,
 ) {
-  const child = Bun.spawn(argv, {
-    cwd: fixture.path,
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const stdout = new Response(child.stdout).text();
-  const stderr = new Response(child.stderr).text();
+  const { child, stop } = serviceProcess(argv, { cwd: fixture.path, env });
   const base = `http://127.0.0.1:${fixture.port}`;
   try {
     const deadline = performance.now() + 8000;
@@ -217,10 +212,9 @@ export async function launchReceipts(
       }
       await Bun.sleep(30);
     }
-    child.kill();
-    throw new Error(`No fixture health response: ${await stdout}${await stderr}`);
+    const [, stdout, stderr] = await stop();
+    throw new Error(`No fixture health response: ${stdout}${stderr}`);
   } finally {
-    if (child.exitCode === null) child.kill();
-    await Promise.all([child.exited, stdout, stderr]);
+    await stop();
   }
 }

@@ -4,6 +4,9 @@ import { join } from "node:path";
 export const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export const reviewRoles = ["business", "quality", "simplify", "comments"] as const;
 export type ReviewRole = (typeof reviewRoles)[number];
+// Model projection includes the delivery-only role; regular review policies use reviewRoles.
+export const reviewModelRoles = [...reviewRoles, "security"] as const;
+type ReviewModelRole = (typeof reviewModelRoles)[number];
 
 export interface ModelPrice {
   input_per_1m: number;
@@ -13,7 +16,7 @@ export interface ModelPrice {
 
 export interface ModelsConfig {
   tiers: Record<string, { model: string; effort: (typeof efforts)[number] }>;
-  review: { roles: Record<ReviewRole | "performance", string> };
+  review: { roles: Record<ReviewModelRole | "performance", string> };
   pricing?: Record<string, ModelPrice>;
 }
 export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
@@ -47,6 +50,7 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
     quality: "deep",
     simplify: "standard",
     comments: "mechanical",
+    security: "deep",
     performance: "deep",
   };
   if ("review" in parsed) {
@@ -62,9 +66,13 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
       if (!review.roles || typeof review.roles !== "object" || Array.isArray(review.roles))
         throw new Error(file + ": Invalid review.roles");
       for (const [role, tier] of Object.entries(review.roles)) {
-        if (!reviewRoles.some((r) => r === role) || typeof tier !== "string" || !Object.hasOwn(tiers, tier))
+        if (
+          !reviewModelRoles.some((r) => r === role) ||
+          typeof tier !== "string" ||
+          !Object.hasOwn(tiers, tier)
+        )
           throw new Error(file + ": Invalid review.roles." + role);
-        mapping[role as ReviewRole] = tier;
+        mapping[role as ReviewModelRole] = tier;
       }
     }
   }
@@ -100,7 +108,7 @@ export function decodeModelsConfig(parsed: object, file: string): ModelsConfig {
   return result;
 }
 
-export function reviewRoleModel(models: ModelsConfig, role: ReviewRole) {
+export function reviewRoleModel(models: ModelsConfig, role: ReviewModelRole) {
   return models.tiers[models.review.roles[role]];
 }
 

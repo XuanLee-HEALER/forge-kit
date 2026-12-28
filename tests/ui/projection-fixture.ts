@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
@@ -57,7 +58,7 @@ export function installProjectionSkills(root: string) {
   writeFixtureFile(
     join(root, ".workbench/kit-lock.json"),
     JSON.stringify({
-      kit_version: "0.10.1-fixture",
+      kit_version: `${currentVersion}-fixture`,
       managed_files: managedFiles,
     }),
   );

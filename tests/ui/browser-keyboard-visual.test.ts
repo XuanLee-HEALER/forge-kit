@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ import { writeFixtureFile } from "./http-fixture";
 const withPage = keyboardBrowser();
 const refreshName = "刷新变更";
 const hint = "1–5 切标签 · / 聚焦搜索 · Esc 关闭";
-const kitVersion = "0.11.7";
+const kitVersion = currentVersion;
 
 type Box = Awaited<ReturnType<typeof boxes>>[number];
 const centerY = (box: Box) => box.y + box.height / 2;

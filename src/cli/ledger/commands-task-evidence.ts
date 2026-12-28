@@ -153,6 +153,10 @@ every changed path, including both sides of a rename.`,
     .option("--head <sha>")
     .option("--status <status>", "Required. One of pass, blocked or incomplete.")
     .option("--risk <L1|L2|L3>", "Required for blocked; omit for pass or incomplete. Case-insensitive.")
+    .option(
+      "--open-issues <ids>",
+      "Comma-separated stable IDs for all open issues in a blocked review. Omit for pass or incomplete.",
+    )
     .option("--report <file>")
     .option("--summary <text>", "Required. Must not be empty.")
     .option("--session-id <uuid>", "Codex session UUID in 8-4-4-4-12 hexadecimal format.")
@@ -166,7 +170,8 @@ every changed path, including both sides of a rename.`,
         "If Git cannot prove forward progress from the baseline and recorded head on that branch, the report can remain recorded without changing the head. Check the attachment and local history.\n" +
         "Use forge ledger memory <task-id> for freshness and forge ledger readiness <task-id> for delivery.\n" +
         "On a blocked L3, two or more blocked reviews since the last pass in this task, repo, branch and freeze return circuit_breaker.triggered, consecutive_blocked, latest_risk and guidance. Stop auto-patching and ask the operator to choose a fix or an rw- waiver.\n" +
-        "Three consecutive blocked reviews for the same task, repo, branch and role in a requirement cycle return convergence_stalled. Stop auto-patching and ask the operator to reassess the upstream abstraction or scope boundary.\n" +
+        "For blocked reviews, list all open issue IDs in --open-issues, keeping IDs across rounds and removing closed issues. Surrounding whitespace is trimmed, repeated IDs are deduplicated in order, and case is preserved. Empty IDs, internal whitespace and control characters are rejected.\n" +
+        "Common IDs in the two latest valid blocked reviews for the same task, repo, branch and role in a requirement cycle return convergence_stalled and stalled_issues. If the current blocked review omits --open-issues, the legacy three-consecutive-blocked rule applies. Stop auto-patching and ask the operator to reassess the upstream abstraction or scope boundary.\n" +
         "Both counts exclude contributions cleared by a matching review-resume. After a breaker triggers, only resume fixing once the operator explicitly approves another round. Record that authorization with forge ledger review-resume. Agents must never release the breaker on their own.\n" +
         "Large review diffs return advisory commit, file and changed-line counts.\n" +
         "To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.",

@@ -1,6 +1,6 @@
 [kit]
 name = "forge-kit"
-version = "0.13.21"
+version = "0.13.24"
 runtime = "codex"
 
 [managed]
@@ -12,12 +12,13 @@ rendered_files = [
 
 agent_files = [
   "scanner.toml", "executor.toml", "analyst.toml", "implementer.toml", "reviewer.toml",
-  "review-controller.toml", "reviewer-business.toml", "reviewer-quality.toml", "reviewer-simplify.toml", "reviewer-comments.toml",
+  "review-controller.toml", "reviewer-business.toml", "reviewer-quality.toml", "reviewer-simplify.toml", "reviewer-comments.toml", "reviewer-security.toml",
 ]
 copied_files = [
   ".codex/config.toml",
   ".agents/skills/feature/references/default-engineering-standards.md",
   ".agents/skills/review/references/risk-rubric.md",
+  ".agents/skills/review/references/security-rubric.md",
   ".agents/skills/review/references/api-doc-rubric.md",
 ]
 bin_bundles = ["cli.js"]

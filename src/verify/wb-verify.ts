@@ -20,8 +20,12 @@ import { VerificationRun, type VerificationKind } from "./execution/verification
 import { VerificationSchedule, VerificationSchedulingError } from "./execution/verification-scheduling";
 import { enterVerificationScope } from "./isolation/verification-scope";
 import { createTemporaryDirectory } from "./isolation/verification-temp";
+import { prepareIncrementalVerification } from "./execution/incremental-verification";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
+import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
+import { verificationOutput } from "./verification-output";
+import { FixtureArgumentError } from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -91,6 +95,36 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     if (!kind && !stages.length) throw new Error(missingVerificationStages(snap.repo));
     if ((!kind || modern) && !snap.freeze_seq)
       throw new Error("Freeze the confirmed specification before verification");
+    run.offline = Boolean(values.offline);
+    run.phase = "verification changed paths";
+    const manifest =
+      !kind && config
+        ? verificationSelection(
+            snap.dir,
+            phaseBinding?.base_sha ?? snap.base,
+            snap.head,
+            config,
+            stages,
+            phaseBinding?.requested_stages,
+          )
+        : undefined;
+    run.selection = manifest?.receipt;
+    const selectedStages = manifest?.receipt.selected_stages ?? [];
+    const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
+    run.phase = "verification static preflight";
+    try {
+      preflightVerification(root, snap, config, selectedStages, prepare, values.fixtureEnv);
+    } catch (error) {
+      // Static input diagnostics can contain paths from Git and filesystem errors.
+      // Sanitize the diagnostic before abort records it and appends its readable local log path.
+      if (error instanceof VerificationInputError)
+        throw new VerificationInputError(
+          verificationOutput({ cwd: root, repo: snap.repo }).error(error).message,
+          error.relativeInputs,
+        );
+      throw error;
+    }
+    run.phase = "instance configuration";
     if (!kind && config)
       run.policyDigest = verificationPolicy(root, snap.repo, snap.head, config, actualEnvironment, snap.dir);
     const commonEnv = {
@@ -109,26 +143,28 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       );
       run.schedule.acquire(Boolean(values.replace), config.verification.value.max_concurrent);
       recheckExecution(ledger, snap);
-      run.phase = "verification changed paths";
-      const { bytes, receipt } = verificationSelection(
-        snap.dir,
-        phaseBinding?.base_sha ?? snap.base,
-        snap.head,
-        config,
-        stages,
-        phaseBinding?.requested_stages,
-      );
+      run.recheckPolicy();
+      if (phaseBinding) {
+        const current = resolveInstance(root);
+        const binding = bindPhaseVerification(
+          ledger,
+          snap,
+          current,
+          resolveVerificationForRepo(current, snap.repo).stages,
+          values.stage!,
+        );
+        if (JSON.stringify(binding) !== JSON.stringify(phaseBinding))
+          throw new Error("Active phase changed during verification");
+      }
       run.schedule.checkpoint();
-      run.selection = receipt;
       run.phase = "verification changed-file manifest";
       run.temporary ??= createTemporaryDirectory(snap.dir);
       run.stageInputs = {
-        baseSha: receipt.base_sha,
-        changedFilesFile: writeVerificationManifest(run.temporary, bytes),
+        baseSha: manifest!.receipt.base_sha,
+        changedFilesFile: writeVerificationManifest(run.temporary, manifest!.bytes),
       };
     }
-    const selectedStages = run.selection?.selected_stages ?? [];
-    const offline = Boolean(values.offline);
+    const offline = run.offline;
     const checkout = prepareVerificationCheckout(
       run,
       commonEnv,
@@ -138,7 +174,6 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       selectedStages,
     );
     Object.assign(checkout.baseEnv, run.fixtures?.env);
-    const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
     if (config && (!kind || prepare.length))
       run.execution = verificationCommandPlan(
         run,
@@ -160,13 +195,20 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         checkout,
         offline,
       );
-      if (reused) return reused;
+      if (reused)
+        return {
+          ...reused,
+          executed_count: 0,
+          reused_count: 0,
+          skipped_count: manifest?.receipt.skipped_stages.length ?? 0,
+        };
     }
 
     const { dir, checkGit, worktreeGitlinks } = checkout;
     run.phase = "checkout preflight";
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
+    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
     if (actualEnvironment === "isolated" && config && selection && prepare.length)
       executeVerificationPreparation(
         run,
@@ -185,12 +227,18 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       task_id: snap.task_id,
       head: snap.head,
       results: run.results,
+      executed_count: run.results.filter((result) => !("reused" in result && result.reused)).length,
+      reused_count: run.results.filter((result) => "reused" in result && result.reused).length,
+      skipped_count: manifest?.receipt.skipped_stages.length ?? 0,
       ...(run.blockedStages.length && { blocked_stages: run.blockedStages }),
     };
   } catch (error) {
     if (error instanceof VerificationSchedulingError) throw error;
     run?.schedule?.checkpoint();
-    throw run?.canRecordAborted ? run.abort(error) : error;
+    const failure = run?.canRecordAborted ? run.abort(error) : error;
+    if (run?.phase === "verification static preflight" && !(error instanceof FixtureArgumentError))
+      throw verificationOutput({ cwd: root, repo: run.snap.repo }).error(failure);
+    throw failure;
   } finally {
     try {
       run?.dispose();

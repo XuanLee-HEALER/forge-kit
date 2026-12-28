@@ -94,11 +94,14 @@ function TaskHeader({
 }) {
   const attachments = detail?.readiness?.attachments;
   const bindings = attachments?.length ? attachments : detail?.task_repos;
-  const bindingLabel = closure
-    ? closure.status === "available"
-      ? "关账仓库版本"
-      : "历史仓库挂载"
-    : "当前仓库版本";
+  const bindingLabel =
+    detail?.task.status === "ABANDONED"
+      ? "历史仓库挂载"
+      : closure
+        ? closure.status === "available"
+          ? "关账仓库版本"
+          : "历史仓库挂载"
+        : "当前仓库版本";
   return (
     <header class="task-heading">
       <TaskBreadcrumb {...{ instanceId, parentId, parent, current: title }} />
@@ -107,7 +110,13 @@ function TaskHeader({
           <code>{taskId}</code>
           {detail && <h1>{detail.task.title}</h1>}
         </div>
-        {detail?.readiness ? <State state={detail.readiness.state} /> : closure && <State state="CLOSED" />}
+        {detail?.readiness ? (
+          <State state={detail.readiness.state} />
+        ) : detail?.task.status === "ABANDONED" ? (
+          <State state="ABANDONED" />
+        ) : (
+          closure && <State state="CLOSED" />
+        )}
       </div>
       {closure && <ClosureNote closure={closure} />}
       {bindings && (
@@ -126,7 +135,7 @@ function TaskHeader({
           ))}
         </div>
       )}
-      {(!closure || closure.status === "available") && (
+      {detail?.task.status !== "ABANDONED" && (!closure || closure.status === "available") && (
         <nav class="task-stage-links" aria-label="四阶段门禁进度">
           {stages.map((id) => {
             const stage = detail?.stages.find((entry) => entry.id === id);

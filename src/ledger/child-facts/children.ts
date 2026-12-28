@@ -95,7 +95,8 @@ export function summarizeChildren(
       discarded: [],
       pending: [],
     };
-    if (task.status === "CANCELLED") return { task, summary, pendingClose: false };
+    if (task.status === "CANCELLED" || task.status === "ABANDONED")
+      return { task, summary, pendingClose: false };
     const close = task.status === "CLOSED" ? childClosure(ledger, task.task_id) : null;
     const scope = readScope?.(task, close) ?? canonicalChildScope(ledger, task, close);
     const canonicalRepos = (repos: string[]) => [...new Set(repos.map(scope.normalizeRepo))].sort();

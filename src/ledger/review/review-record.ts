@@ -15,7 +15,8 @@ import {
 import { runGit } from "../../git/git";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import { recordEvidence } from "../evidence/evidence";
-import { consecutiveBlocked, convergenceBlocked } from "./convergence";
+import { consecutiveBlocked, convergenceStall } from "./convergence";
+import { parseOpenIssues } from "../review-facts/open-issues";
 import { compareReviewTrees } from "../review-facts/review-range";
 import { getSpecState, historicalReviewBindings } from "../spec/spec-state";
 import type { ReleaseLedger } from "../release-checks/release-inspection";
@@ -31,6 +32,7 @@ interface ReviewOptions {
   head?: string;
   status?: string;
   risk?: string;
+  openIssues?: string;
   report?: string;
   summary?: string;
   "session-id"?: string;
@@ -45,6 +47,7 @@ type ReviewRecord = EventRecord & {
     consecutive_blocked: number;
     latest_risk: "L1" | "L2" | "L3";
     reason?: "convergence_stalled";
+    stalled_issues?: string[];
     l3?: { triggered: true; consecutive_blocked: number };
     guidance: string;
   };
@@ -90,14 +93,15 @@ function reviewCircuitBreaker(
 ): ReviewRecord {
   if (risk === undefined) return event;
   const l3Blocked = risk === "L3" ? consecutiveBlocked(ledger, event, spec) : 0;
-  const stalled = convergenceBlocked(ledger, event, role);
-  if (stalled >= 3) {
+  const stalled = convergenceStall(ledger, event, role);
+  if (stalled.triggered) {
     return {
       ...event,
       circuit_breaker: {
         triggered: true,
         reason: "convergence_stalled",
-        consecutive_blocked: stalled,
+        consecutive_blocked: stalled.count,
+        ...(stalled.stalledIssues && { stalled_issues: stalled.stalledIssues }),
         latest_risk: risk,
         guidance:
           "Stop auto-patching immediately and ask the operator to reassess the upstream abstraction or scope boundary.",
@@ -122,7 +126,7 @@ function reviewCircuitBreaker(
 export function recordReview(
   ledger: ReleaseLedger,
   task: string,
-  { risk: suppliedRisk, ...options }: ReviewOptions,
+  { risk: suppliedRisk, openIssues: suppliedIssues, ...options }: ReviewOptions,
 ): ReviewRecord {
   const role = reviewRoles.find((role) => role === options.role);
   const { base, head, status, report, summary } = options;
@@ -149,6 +153,10 @@ export function recordReview(
   } else if (risk !== undefined) {
     throw new Error("--risk is only allowed for a blocked review");
   }
+  if (suppliedIssues !== undefined && status !== "blocked") {
+    throw new Error("--open-issues is only allowed for a blocked review");
+  }
+  const openIssues = suppliedIssues === undefined ? undefined : parseOpenIssues(suppliedIssues);
   const session = options["session-id"] ?? null;
   if (session !== null && !isSessionUuid(session))
     throw new Error("--session-id must be a UUID in 8-4-4-4-12 hexadecimal format");
@@ -218,6 +226,7 @@ export function recordReview(
           head: to,
           report_status: status,
           ...(risk !== undefined ? { risk } : {}),
+          ...(openIssues !== undefined ? { open_issues: openIssues } : {}),
           report_path: reportPath,
           report_sha256: digest,
           session_id: session,

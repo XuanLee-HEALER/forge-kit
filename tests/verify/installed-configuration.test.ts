@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,9 +23,9 @@ test("T08 candidate package and installed skills carry the public verification c
     expect(verify).toMatch(/\$apply|extensions\.verification/);
     const template = readFileSync(join(release, "templates/workbench.yaml"), "utf8");
     for (const text of ["verification:", "worktree", "isolated", "stages:"]) expect(template).toContain(text);
-    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe("0.13.21");
+    expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(currentVersion);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
-      kit: { version: "0.13.21" },
+      kit: { version: currentVersion },
     });
 
     const sentinel = "PRIVATE_VERIFICATION_FIXTURE_SENTINEL";

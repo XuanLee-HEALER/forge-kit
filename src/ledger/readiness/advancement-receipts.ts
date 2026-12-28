@@ -1,3 +1,4 @@
+import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
 import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import {
@@ -73,7 +74,7 @@ export type ReceiptRuleContext = Pick<
   Context,
   "instance" | "verification" | "floors" | "params" | "requiredKinds"
 > & {
-  ledger: Pick<Context["ledger"], "workbenchRoot" | "db">;
+  ledger: import("../base/types").TaskReadAccess;
   specState: Pick<
     Context["specState"],
     "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq" | "review_floor_seq"
@@ -200,6 +201,7 @@ export function receiptRules(
       meta.startup_failure
     )
       return;
+    if (event.sha !== head && verification.stages.some((id) => instance.stages.get(id)?.value.always)) return;
     if (environment !== "isolated" && environment !== verification.environment)
       throw new Error("verification policy environment changed; rerun forge verify");
     const fromPolicy = policyAt(event.sha, environment);
@@ -286,7 +288,26 @@ export function receiptRules(
               ) !== undefined
             );
           },
-          { conditional, selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined },
+          {
+            conditional,
+            selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
+            acceptsReuse: incrementalReceiptVerifier(
+              ledger,
+              {
+                task: params.task_id,
+                repo: params.repo,
+                branch: event.branch,
+                base,
+                head: event.sha,
+                dir,
+                freeze,
+                floors,
+                before: event.seq,
+                config: instance,
+              },
+              meta,
+            ),
+          },
         ) === "fail"
       );
     }

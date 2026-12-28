@@ -62,6 +62,10 @@ export function requireRunbookDelivery(
   actions: RunbookActions & { exact?: ExactPlan },
   session?: string,
 ) {
+  for (const id of ids) {
+    if (ledger.getTask(id)?.status === "ABANDONED")
+      throw new Error("Runbook cannot advance abandoned task: " + id);
+  }
   if (actions.exact && ids.length === 1) requireChildShipPlan(ledger, ids[0], actions.exact, { session });
   const branches = actions.prs.map(({ repo, pin }) => ({ repo, branch: pin?.base }));
   const production = !!(

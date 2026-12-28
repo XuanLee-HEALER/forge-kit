@@ -9,6 +9,7 @@ import {
   reportParseErrors,
 } from "../cli-base/cli-options";
 import type { VerifyOptions } from "../verify/wb-verify";
+import { redactSecrets } from "../shared/redact";
 
 /**
  * Register verification options and preserve the explicit command after the first separator verbatim.
@@ -42,16 +43,24 @@ function registerVerifyCommand(program: Command) {
     directly, regardless of lockfiles. Each prepare action implements its tool's offline behavior.
     A preparation failure, timeout, changed HEAD or tracked edit stops the run before stages.
     Fix the action or its inputs and retry. A matching full receipt skips preparation and stages.
+    JSON counts describe the current invocation: executed_count counts stages actually run,
+    reused_count counts stages inherited across commits, and skipped_count counts stages skipped
+    by selection conditions. Top-level reused: true indicates whole-receipt reuse. Its results are
+    from the original receipt identified by receipt_seq, with no new executions or inheritances.
+    Example JSON fields for a mixed run:
+      {"executed_count":2,"reused_count":1,"skipped_count":1}
+    Example JSON fields for whole-receipt reuse on the same HEAD:
+      {"reused":true,"receipt_seq":42,"executed_count":0,"reused_count":0,"skipped_count":1}
     In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
     Phase verification requires a separate final full run before task delivery.
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
     Only a new full pass in the current freeze can initialize or advance the unique repository/branch
-    head. Failed, targeted, phase and reused results leave it unchanged. A receipt can remain recorded if Git
-    cannot prove forward progress from the baseline and recorded head on that branch. Check the
-    attachment and local history, then use forge ledger memory <task-id> for freshness and
-    forge ledger readiness <task-id> for delivery.`,
+    head. Failed, targeted, phase and whole-receipt reused results leave it unchanged. A receipt
+    can remain recorded if Git cannot prove forward progress from the baseline and recorded head
+    on that branch. Check the attachment and local history, then use forge ledger memory <task-id>
+    for freshness and forge ledger readiness <task-id> for delivery.`,
     );
 
   let forwarded: string[] | undefined;
@@ -66,7 +75,11 @@ function registerVerifyCommand(program: Command) {
   preserveOptionValueSyntax(verify);
   verify.action(async (options: VerifyOptions) => {
     const { verifyCli } = await import("../verify/wb-verify");
-    printResult(verifyCli(options, forwarded));
+    try {
+      printResult(verifyCli(options, forwarded));
+    } catch (error) {
+      throw new Error(redactSecrets(error instanceof Error ? error.message : String(error)));
+    }
   });
 }
 

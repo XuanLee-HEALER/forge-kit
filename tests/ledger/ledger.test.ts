@@ -671,7 +671,7 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         "idx_tasks_parent",
       ]);
       expect(names("trigger")).toEqual(["trg_events_ad", "trg_events_ai", "trg_events_no_update"]);
-      expect(ledger.db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+      expect(ledger.db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
       expect(ledger.db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
       expect(ledger.db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
       expect(ledger.db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 2500 });

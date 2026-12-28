@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeVerificationReport } from "../../src/verify/verification-output";
 import { releaseCLI } from "../helpers/historical-kit";
 import { commandSummary } from "../helpers/v071-redaction";
 import { success, withLifecycle } from "../helpers/v070-lifecycle";
@@ -59,12 +60,18 @@ test(
       const receipt = task.evidence().at(-1)!.receipt;
       expect(receipt.meta.output_excerpt).toBe(output_excerpt);
       expect(receipt.meta.log_path).toBe(log_path);
+      const reportPath = join(f.s.root, "shell-secret-report.json");
+      writeVerificationReport(reportPath, result, { cwd: f.s.work, repo: repo.name });
+      const report = readFileSync(reportPath, "utf8");
+      expect(JSON.parse(report).results[0].log_path).toMatch(/^\.workbench\//);
+      for (const path of [f.s.root, realpathSync(f.s.root)]) expect(report).not.toContain(path);
       for (const text of [
         summary,
         commandSummary(f.s, command, true),
         raw.out + raw.err,
         output_excerpt,
         readFileSync(log_path, "utf8"),
+        report,
         JSON.stringify(receipt),
       ]) {
         expect(text).toContain("safe-before");

@@ -16,6 +16,8 @@ export interface FullVerificationMeta extends Partial<VerificationSelection> {
   startup_failure?: boolean;
   failed_phase?: string;
   stages?: unknown;
+  offline?: boolean;
+  fixture_sha256?: Record<string, string>;
   blocked_stages?: BlockedStage[];
 }
 
@@ -29,6 +31,15 @@ export type VerificationBlockedStage = BlockedStage;
 
 export interface VerificationStageResult {
   stage: string;
+  kind?: "verify" | "lint" | "test" | "build" | "hurl";
+  action?: string;
+  command?: string[];
+  options_sha256?: string;
+  reused?: true;
+  reused_from_sha?: string;
+  reused_from_seq?: number;
+  incremental_policy_sha256?: string;
+  incremental_execution_sha256?: string;
   exit_code: number;
   termination?: string;
   output_sha256?: string;
@@ -69,11 +80,12 @@ export function completedVerificationStages(
     new Set(stages).size === stages.length &&
     (!meta ||
       (!meta.startup_failure && !meta.failed_phase && recordedBlockedStages(meta, stages)?.length === 0)) &&
-    successfulStageResults(results, stages)
+    successfulStageResults(results, stages, meta)
   );
 }
 
-function successfulStageResults(results: unknown, stages: string[]): boolean {
+function successfulStageResults(results: unknown, stages: string[], meta?: FullVerificationMeta): boolean {
+  const incremental = requiresIncrementalProof(meta, results);
   return (
     Array.isArray(results) &&
     results.length === stages.length &&
@@ -82,6 +94,8 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
         results[index]?.stage === stage &&
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
+        !hasReuseReference(results[index]) &&
+        validExecutionProof(results[index], incremental, meta) &&
         !hasWaiverWitness(results[index]) &&
         !hasFailureWitness(results[index]),
     )
@@ -147,7 +161,81 @@ export type VerificationExpectation = {
   selection?: VerificationSelection;
   dependencies?: ReadonlyMap<string, readonly string[]>;
   failFast?: boolean;
+  acceptsReuse?: (result: VerificationStageResult) => boolean;
 };
+
+/** Partial references are never interpreted as real execution. */
+export function hasReuseReference(result: VerificationStageResult) {
+  return ["reused", "reused_from_sha", "reused_from_seq"].some((key) => Object.hasOwn(result, key));
+}
+
+export function validIncrementalProof(result: VerificationStageResult) {
+  return [result.incremental_policy_sha256, result.incremental_execution_sha256].every(
+    (digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest),
+  );
+}
+
+/** Detect the receipt format before validating individual entries, including incomplete references. */
+function requiresIncrementalProof(meta: FullVerificationMeta | undefined, results: unknown) {
+  return (
+    (meta !== undefined && meta.verification_scope !== "phase" && Object.hasOwn(meta, "offline")) ||
+    (Array.isArray(results) &&
+      results.some((result) => result && (hasReuseReference(result) || hasIncrementalProof(result))))
+  );
+}
+
+function hasIncrementalProof(result: VerificationStageResult) {
+  return ["incremental_policy_sha256", "incremental_execution_sha256"].some((key) =>
+    Object.hasOwn(result, key),
+  );
+}
+
+/** Incremental executions carry runner and output witnesses. Directed phase runs carry runner witnesses only. */
+function validExecutionProof(
+  result: VerificationStageResult,
+  incremental: boolean,
+  meta?: FullVerificationMeta,
+) {
+  if (!incremental && !(meta && Object.hasOwn(meta, "offline"))) return true;
+  return (
+    (!incremental || validIncrementalProof(result)) &&
+    result.kind === "verify" &&
+    typeof result.action === "string" &&
+    !!result.action &&
+    Array.isArray(result.command) &&
+    result.command.length === 4 &&
+    result.command[0] === "forge" &&
+    result.command[1] === "instance" &&
+    result.command[2] === "run" &&
+    result.command[3] === result.stage &&
+    [result.options_sha256, result.output_sha256].every(
+      (digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest),
+    )
+  );
+}
+
+function validReuseReference(result: VerificationStageResult) {
+  return (
+    result.reused === true &&
+    typeof result.reused_from_sha === "string" &&
+    isOid(result.reused_from_sha) &&
+    Number.isSafeInteger(result.reused_from_seq) &&
+    result.reused_from_seq! > 0 &&
+    result.exit_code === 0 &&
+    validIncrementalProof(result) &&
+    Object.keys(result).every((key) =>
+      [
+        "stage",
+        "exit_code",
+        "reused",
+        "reused_from_sha",
+        "reused_from_seq",
+        "incremental_policy_sha256",
+        "incremental_execution_sha256",
+      ].includes(key),
+    )
+  );
+}
 
 function normalTermination(result: VerificationStageResult) {
   return result.termination === undefined || result.termination === "";
@@ -197,6 +285,41 @@ export function verificationStageResults(
   selectedStages: string[],
   expectation?: VerificationExpectation,
 ): VerificationStageResult[] | undefined {
+  return parseVerificationStages(
+    meta,
+    selectedStages,
+    expectation,
+    requiresIncrementalProof(meta, meta.stages),
+  );
+}
+
+/** Read failed execution facts without admitting a missing parser binding as passing evidence. */
+export function verificationStageFacts(
+  status: string,
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+  expectation?: VerificationExpectation,
+): VerificationStageResult[] | undefined {
+  const unboundFailure =
+    status === "fail" &&
+    typeof meta.offline === "boolean" &&
+    !Object.hasOwn(meta, "reuse_key") &&
+    Array.isArray(meta.stages) &&
+    !meta.stages.some((result) => result && (hasReuseReference(result) || hasIncrementalProof(result)));
+  return parseVerificationStages(
+    meta,
+    selectedStages,
+    expectation,
+    !unboundFailure && requiresIncrementalProof(meta, meta.stages),
+  );
+}
+
+function parseVerificationStages(
+  meta: FullVerificationMeta,
+  selectedStages: string[],
+  expectation: VerificationExpectation | undefined,
+  incremental: boolean,
+): VerificationStageResult[] | undefined {
   const blocked = recordedBlockedStages(meta, selectedStages);
   if (!blocked || !Array.isArray(meta.stages) || new Set(selectedStages).size !== selectedStages.length)
     return;
@@ -211,6 +334,9 @@ export function verificationStageResults(
       position <= previous ||
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
+      (hasReuseReference(result)
+        ? !validReuseReference(result)
+        : !validExecutionProof(result, incremental, meta)) ||
       (result.termination !== undefined && typeof result.termination !== "string") ||
       (result.exit_code === 0 && normalTermination(result) && hasFailureWitness(result)) ||
       (hasWaiverWitness(result) &&
@@ -280,7 +406,7 @@ export function fullVerificationStatus(
   policy: string | undefined,
   acceptsWaiver?: (result: VerificationStageResult) => boolean,
   expectation?: VerificationExpectation,
-) {
+): "pass" | "fail" | undefined {
   const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
   if (!matchesPolicy)
     return status === "fail" && meta.startup_failure && !meta.policy_sha256 ? "fail" : undefined;
@@ -303,7 +429,8 @@ export function fullVerificationStatus(
   let usedWaiver = false;
   let successful = results.length === stages.length && recordedBlockedStages(meta, stages)?.length === 0;
   for (const result of results) {
-    if (!normalTermination(result)) successful = false;
+    if (hasReuseReference(result) && !expectation?.acceptsReuse?.(result)) successful = false;
+    else if (!normalTermination(result)) successful = false;
     else if (result.exit_code !== 0) {
       usedWaiver ||= !!result.waiver_id;
       if (!result.waiver_id || !acceptsWaiver?.(result)) successful = false;

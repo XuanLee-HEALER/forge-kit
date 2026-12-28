@@ -31,7 +31,9 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
    | 候选关注域 | 域名、一句话边界、锚定路径、建议先建卡的 1~3 个热区域 |
    | 实例配置草案 | workbench.yaml 的准备与验证动作、各仓环境和执行顺序，ship-policy.yaml 的 forbidden_paths |
 
-   实例配置草案还需列出可选扩展点供操作者勾选：`failure_parser`（存量失败的精准匹配）、`review`（评审角色）、`runtime`（运行时只读查询）、`skill_addenda`（项目流程补充）。用 `forge instance contract <kind>` 查看字段和验收方式。
+   实例配置草案还需列出可选扩展点供操作者勾选：`failure_parser`（存量失败的精准匹配）、`review`（评审角色）、`runtime`（运行时只读查询）、`skill_addenda`（项目流程补充）、`security`（可选交付前防护核对）。用 `forge instance contract <kind>` 查看字段和验收方式。
+
+   防护配置草案先读 `forge instance contract security`。已登记的目标仓查 `forge instance show security <repo> --json` 生效值；测绘新发现而尚未登记的仓先查 `forge instance show security default --json` 全局生效值，获准登记后再核对该仓生效值。从仓内已有 HTTP、RPC、鉴权、数据库、文件、CLI、LLM 工具入口归纳职责。按仓实际情况合并 2–4 道白话选择题请操作者确认或微调暴露与权限、资产与不可信输入、多租户/Agent 及排除前提，代拟 mode、exposure、auth_boundary、multi_tenant、agentic、untrusted_inputs、assets、out_of_scope，不要求手写。按既有问答和授权路由，未获授权不写实例；启用但无具体核对目标先对齐。
 
    可选的 `tech_stack` 按仓列出已有技术栈与组件选型惯例，交由操作者确认。
    用 `forge instance contract tech_stack` 核对规则字段、外部文件形式与规格冻结要求。

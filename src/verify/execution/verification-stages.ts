@@ -1,7 +1,7 @@
 import { runInstanceStage } from "./instance-stage-runner";
 import { listWaivers, targetedTestReceipt, waiverForStage } from "../../ledger/review/baseline-waivers";
 import { sha256Hex } from "../../shared/hash";
-import { redactArguments } from "../../shared/redact";
+import { redactArguments, redactSecrets } from "../../shared/redact";
 import {
   resolveVerificationForRepo,
   type VerificationEnvironment,
@@ -50,6 +50,11 @@ export function executeVerificationStages(
         unsatisfied.add(id);
         continue;
       }
+      const inherited = run.incrementalCandidates.get(id);
+      if (inherited) {
+        results.push(inherited);
+        continue;
+      }
       run.phase = "stage " + id;
       const action = config.actions.get(stage.value.action)!;
       let termination: string | undefined;
@@ -79,6 +84,7 @@ export function executeVerificationStages(
         command: ["forge", "instance", "run", id],
         options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
         exit_code: code,
+        ...run.incrementalProofs.get(id),
         termination,
         ...run.finishLog(run.phase, code !== 0 || !!termination, false, {
           checkout: dir,
@@ -86,6 +92,11 @@ export function executeVerificationStages(
           bindParser: () => execution!.parser(id),
         }),
       };
+      const parserError = execution?.parserBindingError(id);
+      if (parserError)
+        result.output_excerpt = [result.output_excerpt, redactSecrets(parserError)]
+          .filter(Boolean)
+          .join("\n");
       const targeted =
         code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =

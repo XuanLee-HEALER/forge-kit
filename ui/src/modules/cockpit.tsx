@@ -422,6 +422,7 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
             <option value="">全部状态</option>
             <option value="CLOSED">{taskStatus.CLOSED}</option>
             <option value="CANCELLED">{taskStatus.CANCELLED}</option>
+            <option value="ABANDONED">{taskStatus.ABANDONED}</option>
           </select>
         </div>
       }

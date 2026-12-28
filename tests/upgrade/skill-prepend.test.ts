@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -82,7 +83,7 @@ test(
           expect(resourceBytes).toBe("override resource\n");
         }
         runSync(s);
-        expect(JSON.parse(s.read(lockPath)).kit_version).toBe("0.13.21");
+        expect(JSON.parse(s.read(lockPath)).kit_version).toBe(currentVersion);
         expect(s.read(skillPath)).toBe(expectedBytes);
         const upgraded = show(s);
         const isOverride = typeof entry === "string" || (!!entry && "override" in entry);

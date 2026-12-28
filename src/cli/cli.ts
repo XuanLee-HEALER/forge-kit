@@ -66,12 +66,14 @@ function createProgram() {
   forge apply status [--repo <r>] [--json]
   forge instance list [--json]
   forge instance contract [kind] [--json]
-  forge instance show <kind> [id] [--json]  (ID optional only for engineering)
+  forge instance show <kind> [id] [--json]  (ID optional only for engineering or security)
   forge instance contract tech_stack --json
   forge instance contract runs_cleanup --json
   forge instance contract engineering --json
   forge instance show engineering [default|<repo>] --json
     Use default for global rules or ./default for the repository named default.
+  forge instance contract security --json
+  forge instance show security [default|<repo>] --json
   forge instance show runs_cleanup default --json
   forge instance show tech_stack <repo> --json
   forge instance show review default --json

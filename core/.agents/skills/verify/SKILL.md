@@ -19,7 +19,8 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 1. 用 `forge instance list --json` 查阶段、环境和准备动作，用 `forge doctor . --json` 定位配置问题。已有全局设置可由各仓逐字段继承。依赖旧隐式阶段、旧隔离自动安装或新登记的仓，用 `$apply` 整理项目命令。在 `.workbench/workbench.yaml` 定义准备动作、验证动作和阶段，再设置全局或仓级 `extensions.verification` 的 `prepare` 和 `stages`。仓级 `prepare` 列表整组替换，`[]` 清空。
 2. 默认 `worktree` 在干净的任务检出中执行，沿用本机 HOME、工具链和现成依赖，跳过准备动作。全局或仓级可配置 `environment: isolated`，也可在本次命令加 `--isolated`，以固定 SHA 重建临时检出并使用独立 HOME。隔离检出按顺序执行 `purpose: prepare` 的动作，各类锁文件对应的准备命令都由项目声明，列表为空时直接验证。
-3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修补期只做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。交付前在最终候选 SHA 直接执行一次 `forge verify --task "$TASK" --repo "$REPO"`，按仓级基线与候选差异选择阶段并生成正式回执，避免先手动跑同一 SHA 的全量套件。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对按序选中及跳过的阶段和实际退出状态。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
+3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修补期按最小影响范围做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。交付前在最终候选 SHA 直接执行一次任务级 `forge verify --task "$TASK" --repo "$REPO" --mode all`（省略 `--stage`），按仓级基线与候选差异选择阶段并生成正式回执，禁止在其外对同一稳定 SHA 重复全量单测。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对本轮按序实跑、跨提交继承和跳过的阶段及各自数量、实际退出状态和阻断原因。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
+   用 `when_globs` 按最小影响范围拆分验证阶段，并用 `depends_on` 声明真实上下游依赖。缺少有效 glob 的阶段视为全局依赖。任务级验证选择仍覆盖整个任务基线至候选的差异，`always: true` 阶段在每个新候选实跑，定向 `--stage` 只选择请求阶段及其传递依赖。非必跑阶段可跨提交继承同任务、同冻结轮次的最新合法实跑通过回执，前提是自身及全部传递上游 glob、动作与准备动作 `inputs`、策略、运行输入及夹具证据均证明不受影响。核对 `reused_from_sha` 和 `reused_from_seq` 指向原始实跑；失败或证明不足时重新执行。
 4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 
@@ -53,11 +54,11 @@ forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 复用键 `reuse_key` 还绑定 repo、基线、候选和变更清单摘要，另含 PATH、执行工具的实际路径与文件版本、离线选项和夹具等条件。仅替换外部工具时，既有证据的策略资格保持不变，再跑完整验证会重新执行。worktree 下请用可信的绝对 PATH 目录。不要通过 PATH 从检出目录或 `.workbench/runs/` 加载裸命令。isolated 下经相对 PATH 选中的项目程序须由目标提交锁定。
 
-项目动作的相对程序和 `inputs` 按选定提交校验。doctor 在实例层检查路径格式，forge verify 在指定 SHA 检查实际文件及程序的可执行位。私有适配器的文件在实例目录检查。
+项目动作的相对程序和 `inputs` 按选定提交校验。doctor 在实例层检查路径格式，forge verify 在指定 SHA 检查实际文件及程序的可执行位。私有适配器的文件在实例目录检查。选中动作及有效准备动作的 `inputs` 在隔离检出、安装或准备前按目标提交树预检，缺件立即拒绝。
 
 若目标提交包含 Git 子模块，先在所选本机工作树准备各层子模块。验证器从这些本地仓库按 gitlink 固定的提交重建隔离检出；缺少工作树或对象时报告准备失败。
 
-两种环境均可用 `--fixture-env NAME=/absolute/file` 提供普通文件，可以重复指定不同名称。名称以 `FORGE_FIXTURE_` 开头，或带有 `_TEST_FILE`、`_TEST_ARCHIVE`、`_FIXTURE_FILE`、`_FIXTURE_ARCHIVE` 后缀。验证程序从环境变量读取仓外私有临时目录中的只读副本。账本记录名称与 SHA-256；涉及版本的夹具由测试核对预期摘要。
+两种环境均可用 `--fixture-env NAME=/absolute/file` 提供普通文件，可以重复指定不同名称。名称以 `FORGE_FIXTURE_` 开头，或带有 `_TEST_FILE`、`_TEST_ARCHIVE`、`_FIXTURE_FILE`、`_FIXTURE_ARCHIVE` 后缀。验证程序从环境变量读取仓外私有临时目录中的只读副本。账本记录名称与 SHA-256；涉及版本的夹具由测试核对预期摘要。action 与 stage 可声明 `required_fixture_env`，选中范围内的必需名称必须由显式 `--fixture-env` 提供，缺少变量或普通文件时在检出和准备前拒绝。
 
 `.workbench/runs/<task-id>/` 只存日志、报告、回执和轻量校验数据（含轻量脚本和夹具）。禁止在 runs 内创建完整 Git 检出、工作树或 target、node_modules 等重型构建目录；在 /tmp 或 forge verify --isolated 管理的临时检出中准备并运行，用后即清。运行 `forge ledger prune --runs-only` 预览超过实例保留期的终态任务目录，携带 `--apply` 清除这些运行产物。规格和正式回执保留。
 

@@ -56,6 +56,7 @@ test("T04/T05/T12 clean installation discovers exactly the core catalog under Bu
       "reviewer",
       "reviewer-business",
       "reviewer-quality",
+      "reviewer-security",
       "reviewer-simplify",
       "reviewer-comments",
       "scanner",

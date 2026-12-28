@@ -6,9 +6,9 @@ export { verify } from "./chain-check";
 export function ensureInitialized(db: Database): void {
   const version = readLedgerSchemaVersion(db);
   if (version === SCHEMA_VERSION) return;
-  // v7 already selected its journal mode. Reconfiguring it can race with another
+  // v7 and v8 already selected its journal mode. Reconfiguring it can race with another
   // initializer's immediate transaction before SQLite can wait for that writer.
-  if (version !== 7) db.run("PRAGMA journal_mode = WAL;");
+  if (version !== 7 && version !== 8) db.run("PRAGMA journal_mode = WAL;");
   db.run("PRAGMA synchronous = NORMAL;");
   db.run("PRAGMA foreign_keys = OFF");
   try {
@@ -26,12 +26,19 @@ export function ensureInitialized(db: Database): void {
         db.run(`INSERT INTO tasks_v4(rowid,${columns}) SELECT rowid,${columns} FROM tasks;
                  DROP TABLE tasks; ALTER TABLE tasks_v4 RENAME TO tasks`);
       } else if (user_version < 4) createTasks(db, "tasks");
-      initSchema(db);
+      if (user_version < 8) initSchema(db);
       if (user_version < 7) {
         db.run("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
         db.run("CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)");
       }
-      initBreakGlassSchema(db);
+      if (user_version < 8) initBreakGlassSchema(db);
+      createTasks(db, "tasks_v9");
+      db.run("ALTER TABLE tasks_v9 ADD COLUMN parent_task_id TEXT REFERENCES tasks(task_id)");
+      const columns =
+        "task_id,title,status,endpoint,verification_depth,open_blockers,last_verified_sha,tip_hash,created_at,updated_at,closed_at,parent_task_id";
+      db.run(`INSERT INTO tasks_v9(rowid,${columns}) SELECT rowid,${columns} FROM tasks;
+               DROP TABLE tasks; ALTER TABLE tasks_v9 RENAME TO tasks;
+               CREATE INDEX idx_tasks_parent ON tasks(parent_task_id)`);
       if (db.query("PRAGMA foreign_key_check").get())
         throw new Error("Ledger migration failed foreign_key_check");
       db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -41,11 +48,11 @@ export function ensureInitialized(db: Database): void {
   }
 }
 
-function createTasks(db: Database, name: "tasks" | "tasks_v4") {
+function createTasks(db: Database, name: "tasks" | "tasks_v4" | "tasks_v9") {
   db.run(`CREATE TABLE ${name} (
         task_id            TEXT PRIMARY KEY,
         title              TEXT NOT NULL,
-        status             TEXT NOT NULL CHECK (status IN ('OPEN','HANDED_OFF','CLOSED','CANCELLED')),
+        status             TEXT NOT NULL CHECK (status IN ('OPEN','HANDED_OFF','CLOSED','CANCELLED','ABANDONED')),
         endpoint           TEXT NOT NULL,
         verification_depth TEXT NOT NULL,
         open_blockers      INTEGER NOT NULL DEFAULT 0,

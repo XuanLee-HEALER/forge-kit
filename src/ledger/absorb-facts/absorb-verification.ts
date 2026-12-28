@@ -109,6 +109,8 @@ export function matchingAbsorptionPolicy(
   const configured = resolveVerificationForRepo(instance, child.repo);
   if (!configured.stages.length || (environment !== "isolated" && environment !== configured.environment))
     return;
+  if (child.head_sha !== newHead && configured.stages.some((id) => instance.stages.get(id)?.value.always))
+    return;
   const childPolicy = verificationPolicy(root, child.repo, child.head_sha, instance, environment, dir);
   const parentPolicy =
     child.head_sha === newHead
@@ -211,6 +213,8 @@ export function planAbsorbedVerification(
 
   const { head_sha: childHead, base_sha: childBase } = child;
   const { stages } = configured;
+  if (childHead !== newHead && stages.some((id) => instance.stages.get(id)?.value.always))
+    return missing("always verification stages require execution at the parent candidate");
   const conditional = hasConditionalVerificationStages(instance, stages);
   let childChoice: VerificationSelection | null | undefined;
   let parentChoice: VerificationSelection | null | undefined;

@@ -220,6 +220,10 @@ export class Ledger {
     return archive.cancelTask(this, params);
   }
 
+  abandonTask(params: archive.CancelTaskParams): TaskRecord {
+    return archive.abandonTask(this, params);
+  }
+
   verify(task_id?: string): {
     ok: boolean;
     checked_tasks: number;

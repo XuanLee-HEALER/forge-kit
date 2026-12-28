@@ -117,6 +117,13 @@ export const queryCommands = {
       };
       if (summary) {
         printRelations(data.task);
+        if (task.status === "ABANDONED") {
+          const abandoned = events.findLast((event) => event.event_type === "TASK_ABANDONED");
+          if (abandoned)
+            console.log(
+              `  Abandoned: ${JSON.parse(abandoned.payload_json).reason} (${abandoned.actor}, ${abandoned.ts})`,
+            );
+        }
         if (phase) console.log("  Phase " + JSON.stringify(phase));
         for (const row of data.repos)
           console.log(`  ${row.repo}:${row.branch} @ ${row.head_sha ?? "unknown"}`);
@@ -230,6 +237,22 @@ export const queryCommands = {
       actor: values.actor,
     });
     console.log(JSON.stringify(res, null, 2));
+  },
+
+  abandon(
+    ledger: Ledger,
+    task_id: string | undefined,
+    values: { reason?: string; actor: string; json?: boolean },
+  ) {
+    if (!task_id || !values.reason?.trim())
+      throw new Error("Usage: forge ledger abandon <task_id> --reason <text> [--json]");
+    const task = ledger.abandonTask({
+      task_id,
+      reason: values.reason,
+      actor: values.actor,
+      session_id: lifecycleSession(),
+    });
+    console.log(values.json ? JSON.stringify(task, null, 2) : `Task ${task.task_id}: ABANDONED`);
   },
 
   prune(

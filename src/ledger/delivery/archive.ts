@@ -110,6 +110,33 @@ export function cancelTask(ledger: LedgerReader, params: CancelTaskParams): Task
   return ledger.getTask(params.task_id)!;
 }
 
+/** End an OPEN task without recording delivery, preserving its event history. */
+export function abandonTask(ledger: LedgerReader, params: CancelTaskParams): TaskRecord {
+  if (!params.reason?.trim()) throw new Error("Abandon requires a nonblank reason");
+  return withImmediateTx(ledger.db, () => {
+    const task = ledger.getTask(params.task_id);
+    if (!task) throw new Error(`Task not found: ${params.task_id}`);
+    if (task.status !== "OPEN") throw new Error(`Task ${params.task_id} is already ${task.status}`);
+    requireResolvedChildren(ledger, params.task_id);
+    const ts = nowIso();
+    appendEventInTx(ledger.db, {
+      task_id: params.task_id,
+      event_type: "TASK_ABANDONED",
+      actor: params.actor?.trim() ? params.actor : "agent",
+      session_id: params.session_id,
+      ts,
+      payload: { reason: params.reason },
+    });
+    const update = ledger.db
+      .query(
+        "UPDATE tasks SET status = 'ABANDONED', closed_at = ?, updated_at = ? WHERE task_id = ? AND status = 'OPEN'",
+      )
+      .run(ts, ts, params.task_id);
+    if (update.changes !== 1) throw new Error(`Task ${params.task_id} is no longer OPEN`);
+    return ledger.getTask(params.task_id)!;
+  });
+}
+
 export interface PruneParams {
   beforeDays: number;
   apply: boolean;

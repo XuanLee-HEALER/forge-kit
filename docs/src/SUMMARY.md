@@ -19,7 +19,7 @@
 - [任务账本、Schema 演进与证据模型](02-engine/ledger-and-evidence.md)
 - [阶段签收、转向与增量评审](02-engine/phase-checkpoint.md)
 - [规格冻结、独立派生与修订机制](02-engine/spec-and-freeze.md)
-- [固定版本评审与覆盖区间模型](02-engine/review-model.md)
+- [固定版本评审、问题收敛与独立防护核对](02-engine/review-model.md)
 - [隔离验证、失败解析与历史夹具](02-engine/verify-and-fixtures.md)
 - [交付终点、Runbook 与快轨审批](02-engine/delivery-and-ship.md)
 - [父子任务、Absorb 与 Task Memory](02-engine/parent-child-and-memory.md)

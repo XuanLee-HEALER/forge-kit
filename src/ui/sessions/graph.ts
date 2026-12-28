@@ -242,5 +242,9 @@ export function authorizeSessions(
 }
 
 function terminalEvidence(evidence: SessionEvidence) {
-  return evidence.task.status === "CLOSED" || evidence.task.status === "CANCELLED";
+  return (
+    evidence.task.status === "CLOSED" ||
+    evidence.task.status === "CANCELLED" ||
+    evidence.task.status === "ABANDONED"
+  );
 }
