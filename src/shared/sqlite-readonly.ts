@@ -54,18 +54,29 @@ function probe(path: string, busyMs: number, immutable = false): Database {
   }
 }
 
+/** Preserve SQLite's native missing-database diagnostic without probing a replacement file. */
+function inspectMain(path: string) {
+  try {
+    const physical = realpathSync.native(path);
+    const directory = dirname(physical);
+    const main = statSync(physical, { bigint: true });
+    const parent = statSync(directory, { bigint: true });
+    return { physical, directory, main, parent };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const db = new Database(path, { readonly: true });
+    db.close();
+    throw new Error("SQLite database changed during readonly open");
+  }
+}
+
 function inspect(path: string) {
-  const physical = realpathSync.native(path);
-  const directory = dirname(physical);
-  const main = statSync(physical, { bigint: true });
-  const parent = statSync(directory, { bigint: true });
+  const mainState = inspectMain(path);
   return {
-    physical,
-    directory,
-    main,
-    parent,
-    wal: missingSidecar(physical + "-wal"),
-    shm: missingSidecar(physical + "-shm"),
+    ...mainState,
+    wal: missingSidecar(mainState.physical + "-wal"),
+    shm: missingSidecar(mainState.physical + "-shm"),
   };
 }
 
