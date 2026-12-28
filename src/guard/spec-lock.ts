@@ -150,7 +150,7 @@ function checkLockSnapshot(
           (r.worktreesDir !== null && relativePathWithin(r.worktreesDir, path) !== null),
       );
     });
-    const latest = latestLockProjection(reader, task.task_id, task.freezeSeq, taskRepos.length > 0);
+    const latest = latestLockProjection(reader, task.task_id, task.freezeSeq);
     const projection = latest.projection;
     if (projection && !projection.absorbed && !directoryRemovals.size) {
       const specFiles = ["ssot", "tech_spec", "test_spec", "scope", "addendum"].flatMap((kind) => {

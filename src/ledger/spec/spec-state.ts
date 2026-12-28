@@ -6,6 +6,7 @@ import { scanLockedTests } from "./locked-tests";
 import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
+import { frozenLockShapeSql, requireFrozenLockShape, resolveLockDocuments } from "./frozen-lock-validation";
 import type {
   ReviewFloors,
   EventRecord,
@@ -73,7 +74,10 @@ function decodeFrozenPayload(root: string, json: string) {
     for (const key of Object.keys(map)) {
       let normalized: string;
       if (field === "locked_gitlinks") {
-        const [repo, path, oid] = JSON.parse(key);
+        const tuple: unknown = JSON.parse(key);
+        if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every((part) => typeof part === "string"))
+          throw new Error("Invalid recorded specification freeze");
+        const [repo, path, oid] = tuple;
         normalized = JSON.stringify([canonicalRepo(repo), path, oid]);
       } else if (field === "locked_test_revisions") normalized = canonicalRepo(key);
       else {
@@ -93,41 +97,6 @@ function decodeFrozenPayload(root: string, json: string) {
     }
   }
   return payload;
-}
-
-/** Check that a freeze can recover the specification paths required by physical locks.
- * Older snapshots may omit fields inherited from an earlier valid freeze.
- */
-export function hasLockDocuments(
-  payload: Partial<SpecFrozenPayload>,
-  previousDir: string | null = null,
-  previousFiles: Record<string, string> | null = null,
-): boolean {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
-  if (
-    !["spec_dir", "files", "hashes", "locked_test_globs", "locked_test_files"].some((key) =>
-      Object.hasOwn(payload, key),
-    )
-  )
-    return false;
-  const dir = payload.spec_dir ?? previousDir;
-  const files = payload.files ?? previousFiles;
-  if (
-    typeof dir !== "string" ||
-    !dir ||
-    !files ||
-    typeof files !== "object" ||
-    Array.isArray(files) ||
-    !Object.values(files).every((file) => typeof file === "string" && file.length > 0)
-  )
-    return false;
-  if (
-    payload.locked_test_globs != null &&
-    (!Array.isArray(payload.locked_test_globs) ||
-      !payload.locked_test_globs.every((glob) => typeof glob === "string"))
-  )
-    return false;
-  return Boolean(files.scope || (files.ssot && files.tech_spec && files.test_spec));
 }
 
 /** Read the frozen coverage of this task, including its subsequently absorbed mounts. */
@@ -180,11 +149,14 @@ export function replaySpecEvents(
 ) {
   const rows = ledger.db
     .query(
-      `SELECT id, seq, event_type, payload_json FROM events
+      `SELECT id, seq, event_type, payload_json,
+         CASE WHEN event_type='SPEC_FROZEN' THEN ${frozenLockShapeSql} ELSE 1 END AS valid FROM events
          WHERE task_id = ? AND seq < ? AND seq >= ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
-    .all(task_id, before, first) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
+    .all(task_id, before, first) as (Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json"> & {
+    valid: number;
+  })[];
 
   const reviewBindings = new Map<number, ReviewBinding>();
   let freezeSeq: number | null = null;
@@ -212,14 +184,19 @@ export function replaySpecEvents(
   for (const row of rows) {
     try {
       if (row.event_type === "SPEC_FROZEN") {
+        requireFrozenLockShape(row.valid);
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
-        if (lockOnly && !hasLockDocuments(p, specDir, files)) continue;
+        const documents = resolveLockDocuments(p, {
+          spec_dir: specDir,
+          files,
+          locked_test_globs: lockedTestGlobs,
+        });
         const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
         if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
-        specDir = p.spec_dir ?? specDir;
+        specDir = documents.spec_dir;
         specsOnly = p.specs_only === true;
-        if (p.files) files = p.files;
+        files = documents.files;
         lockedFiles = p.locked_test_files;
         coverage = lockedFiles ? (p.locked_test_coverage ?? []) : [];
         gitlinks = p.locked_gitlinks ?? {};
@@ -228,9 +205,7 @@ export function replaySpecEvents(
         frozenOids = p.locked_test_blobs ?? {};
         trackedFiles = p.tracked_locked_tests ?? {};
         if (p.hashes) hashes = p.hashes;
-        if (Array.isArray(p.locked_test_globs)) {
-          lockedTestGlobs = p.locked_test_globs.map(String);
-        }
+        lockedTestGlobs = documents.locked_test_globs;
         if (!lockOnly) {
           if (!firstFreezeSeen) {
             firstFreezeSeen = true;
@@ -301,8 +276,9 @@ export function replaySpecEvents(
           pendingStaleStages.add(String(st));
         }
       }
-    } catch {
-      // Ignore malformed payload
+    } catch (error) {
+      if (row.event_type === "SPEC_FROZEN" || lockOnly) throw error;
+      // Preserve the existing handling of malformed non-freeze events for evidence consumers.
     }
   }
 
