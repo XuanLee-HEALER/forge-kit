@@ -184,7 +184,7 @@ test("T08 Book describes independent external PR triage and its installed playbo
     /独立完成外部分诊/,
     /外部严重度标签.*渲染措辞/,
     /真实入口与频次.*最坏损失与自愈.*根治.*架构归属.*成本副作用.*四关/,
-    /理论 L3.*Won't-Fix.*L1.*硬红线.*Must-Fix/,
+    /理论问题.*Won't-Fix.*真实 L1.*硬红线.*Must-Fix/,
     /Cheap-Fix/,
     /Doc-Only/,
     /Invalid/,
