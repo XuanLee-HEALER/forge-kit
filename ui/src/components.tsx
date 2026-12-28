@@ -43,6 +43,8 @@ export function State({ state, label }: { state: string; label?: string }) {
     ready: "就绪",
     pending: "待处理",
     blocked: "受阻",
+    reused: "已继承",
+    unverifiable: "不可核验",
     unknown: "未知",
     healthy: "健康",
     warning: "有警告",

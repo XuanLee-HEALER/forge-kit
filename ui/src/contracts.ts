@@ -262,6 +262,9 @@ export interface Evidence extends Binding {
   stage: string;
   status: string;
   blocked_by?: string[];
+  reused?: true;
+  reused_from_sha?: string;
+  reused_from_seq?: number;
   waiver_id?: string;
   exit_code?: number | null;
   seq: number;

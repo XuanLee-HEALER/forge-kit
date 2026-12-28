@@ -1,6 +1,6 @@
 import { withGitReadScope, withinProcessDeadline } from "../../git/git";
 import { ChangeGit } from "../../git/read-changes";
-import { GitRead } from "../../git/read-policy";
+import { GitRead, type GitAttachment } from "../../git/read-policy";
 import type { TaskRepoRecord } from "../../ledger/types";
 import { observeGitLayout, observeGitTree } from "../projections/projection-witness";
 
@@ -10,7 +10,7 @@ export { changePath, GitReadUnavailable, patchLimit } from "../../git/read-input
 const observer = { observeGitTree, observeGitLayout };
 
 /** Run synchronous projection reads with the shared offline Git isolation and a bound checkout policy. */
-export function withTaskGit<T>(root: string, rows: TaskRepoRecord[], read: () => T): T {
+export function withTaskGit<T>(root: string, rows: readonly GitAttachment[], read: () => T): T {
   const scope = new GitRead(root, rows, observer);
   return withGitReadScope(scope, () => {
     const result = read();

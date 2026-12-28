@@ -479,6 +479,12 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                     依赖 <code>{row.blocked_by.join(", ")}</code>
                   </div>
                 )}
+                {row.reused && (row.reused_from_seq || row.reused_from_sha) && (
+                  <div class="muted">
+                    来源 <code>#{row.reused_from_seq ?? "—"}</code> ·{" "}
+                    <code>{row.reused_from_sha ?? "—"}</code>
+                  </div>
+                )}
                 {row.waiver_id && (
                   <div class="muted">
                     豁免 <code>{row.waiver_id}</code> · 退出码 <code>{row.exit_code ?? "—"}</code>
