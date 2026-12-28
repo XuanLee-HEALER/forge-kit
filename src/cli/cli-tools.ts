@@ -66,7 +66,13 @@ function registerVerifyCommand(program: Command) {
   preserveOptionValueSyntax(verify);
   verify.action(async (options: VerifyOptions) => {
     const { verifyCli } = await import("../verify/wb-verify");
-    printResult(verifyCli(options, forwarded));
+    const { verificationOutput } = await import("../verify/verification-output");
+    const output = verificationOutput(options);
+    try {
+      printResult(output.project(verifyCli(options, forwarded)));
+    } catch (error) {
+      throw output.error(error);
+    }
   });
 }
 
