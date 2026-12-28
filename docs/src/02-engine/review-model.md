@@ -63,25 +63,30 @@ blob 开头 8192 字节内的前导注释可提供 `@generated`，或同时含 `
 
 按本轮各 `dispatch_ranges` 的 tier 和待审角色派发，核对 `pending_ranges` 与独立 `blockers`。`standard` 由 Root 直接并行派发；`partitioned` 只派 `review-controller`，需分片全审、大增量或有新跨片风险的范围由其统筹。controller 动态划分 2–4 个 Lane，按语义记录覆盖、交界和排除。
 每片通常为 15–25 个手写文件。少量大文件可按符号或职责分片，超大范围分批覆盖。controller 同时派发全局 business、适用 comments、其他必需全局角色和各片 quality。
-片区质量意见限定本片与一跳，跨片问题由 controller 沿 worker 的定位证据、调用链及交界线索定向反证，不重扫全片或自行编写批量扫描脚本替代 worker。证据不足时要求 worker 补齐。controller 独立完成 Verification & Synthesis Pass，并按角色返回证据、影响、可达条件、风险、取舍和覆盖缺口。没有足够证据的角色标为 `incomplete`。
+片区质量意见限定本片与一跳。controller 独立完成 Verification & Synthesis Pass，限于汇总证据、核对范围和身份、处理分片争议、交界和最终裁决，只为这些事项做极少量定点反证。禁止重做广度源码阅读、全片重扫、编写批量扫描脚本或直接接收原始媒体与大二进制载荷。证据不足时要求对应 worker 补齐。按角色返回证据、影响、可达条件、风险、取舍和覆盖缺口，没有足够证据的角色标为 `incomplete`。
 
 Root 将原稿、唯一综合报告、角色分节及清单保存到 `.workbench/runs/<task-id>/review-lanes/<head>/<controller-uuid>/<round>/`。
 清单记录 task、repo、branch、freeze_seq、base/head、角色、片区、父子 UUID、实际模型和 effort。各分节引用综合报告。
 quality 分节列出所有质量 worker UUID，并以 controller UUID 作为登记会话。其他全局角色登记自身 UUID。覆盖默认模型或 effort 时按实际生效值登记。
-复核沿原会话处理增量、历史未决和跨片影响，按实际范围登记。首轮分片不绑定复核轮，本轮 standard 小增量无新跨片交互、无须重审基线时，Root 可直接唤回或派发对应待审角色逐一补齐实际缺口。
+同阶段复核按问题归属和实际差异选择会话处理增量、历史未决和跨片影响，按实际范围登记。首轮分片不绑定复核轮，本轮 standard 小增量无新跨片交互、无须重审基线时，Root 可直接唤回或派发对应待审角色逐一补齐实际缺口。
 
 托管 Codex 配置启用 `agents.max_threads = 8` 和 `agents.max_depth = 2`。会话观察按 `parent_thread_id` 连接，
 先索引 UUID 再还原多层边，重复记录按会话和原计费用量标识归并。历史树保留更深的层级，孤儿、歧义和环不会成为可跨任务的关系。
 
-首次或重新派发时，用原生角色调用 `spawn_agent` 并显式指定 `fork_turns="none"`。审查在独立上下文中按任务书的固定输入只读进行。用 `followup_task` 或 `send_message` 续接同一审稿人的既有任务。
+首次或重新派发时，用原生角色调用 `spawn_agent` 并显式指定 `fork_turns="none"`。审查在独立上下文中按任务书的固定输入只读进行。以最近一次有效 `PHASE_CHECKPOINTED` 为评审会话窗口边界，失败 checkpoint 不构成边界；无阶段模式保留普通评审窗口。同阶段 R1→R2 优先用 `followup_task` 续接已完成的对应会话，运行中用 `send_message`。有效签收后保存原稿和有效账本记录，关闭或退役旧 controller 及全部子评审、standard 直派会话。下一阶段按最新 review-plan 以 `fork_turns="none"` 新派 controller 或 reviewer，controller 同样新派子评审；只传递冻结规格、合法签收与处置摘要、证据位置及实际可登记范围，不复用旧 UUID、聊天历史及大载荷。保留合法签收前缀与历史未决。
 多个角色通常并行，存在材料依赖时可串行。主会话保留实际可核验的原生会话 ID、派发和收稿时间及耗时，原样保存报告。
 `review-record --session-id` 接受会话 UUID，拒绝角色路径。
 显式 `FORGE_CODEX_SESSIONS_DIR` 优先，否则依次使用 `FORGE_CODEX_HOME`、`CODEX_HOME` 或 `~/.codex`。
 从 `sessions` 及同级 `archived_sessions` 查找对应 rollout。同一会话复核时只取最近一轮派发。可靠的起止事件可写入评审
 `meta.started_at`、`meta.completed_at` 和 `meta.duration_ms`。离线缺少记录仍可登记，缺失时间不推算。
-每轮修复后重新查 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按本轮实际范围优先唤回待审角色的原会话，交付上次实际审到的 SHA、问题序号和修复差异。
+每轮修复后重新查 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按本轮各区间 tier、角色、覆盖缺口及独立 blockers 核对实际 H1..H2 差异，交付上次实际审到的 SHA、问题序号和修复差异。同阶段 partitioned 小修按未闭环 blocker 来源及 Lane 文件或符号归属只续接对应 reviewer-quality 分片和提出问题的全局角色；仅当修复触及其他分片文件或交界契约时增派受影响分片。已通过且未受影响的角色无需全量唤醒。依然须补齐实际未审增量、新增角色触发、水位重置和覆盖缺口，证据不足时补审或标 incomplete，禁止把未审范围登记为通过。
 原会话不可接续时新开隔离会话补审实际缺口；规格修订推进角色水位时，该角色全审任务基线至候选（已启用阶段签收时可从合法前缀末端起审）。
 已审历史经操作者改写后，按修订和重冻流程从基线重新评审。
+
+### 大载荷材料
+
+音频、图像、视频、大型生成语料及同类大载荷先由实现/测试或构建完成确定性脚本检查，包括适用的批量 manifest、完整性、哈希/一致性、损坏检测、音文、OCR 和脚本核对，留下结论与证据定位。评审消费结论和证据位置，禁止在单会话中批量输入原始或 base64 载荷。
+直接抽检由对应 reviewer 子会话按关键、变更、边界分层选取小样本，记录样本选择及证据。多批次或跨阶段每批以 `fork_turns="none"` 新开独立短寿会话，批次结束退役，此特例优先于一般续接规则。抽检不能替代完整性检查，确定性检查缺口或原稿缺失标为 `incomplete`，原生角色、冻结验收和账本覆盖要求继续适用。
 
 ### 登记回执
 

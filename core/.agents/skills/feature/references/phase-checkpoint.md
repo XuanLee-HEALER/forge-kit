@@ -20,6 +20,8 @@ forge ledger phase checkpoint "$TASK" --id p1 --summary "已验收结果" --next
 
 checkpoint 仅接受 ACTIVE 阶段，若指定 `--id` 须匹配当前 ID（可省略），要求规格与锁测无漂移且 FROZEN、各目标实时 HEAD 对应本阶段评审完整通过和阶段或全量验证通过。目标全部通过后原子签收。签收后可 start 下一阶段，也可从 ACTIVE 或 CHECKPOINTED 转向。
 
+最近一次有效 `PHASE_CHECKPOINTED` 是评审会话窗口边界，失败的 checkpoint 不构成边界。同阶段 R1→R2 按实际覆盖和 blocker 来源优先 `followup_task` 续接相关会话，运行中的会话用 `send_message`。有效签收后先保全原稿、合法签收和账本证据，关闭或退役旧 controller 及全部子评审（含 standard 直派会话），下一阶段按最新 review-plan 以 `fork_turns="none"` 新派 controller 或直接 reviewer，controller 同样新派子评审。交接仅提供冻结规格、有效签收与处置摘要、证据位置、实际可登记范围，不继承旧 UUID、聊天历史或大载荷。未决阻断和覆盖要求仍有效。媒体等大载荷分批抽检按 review 的独立短寿会话特例执行。
+
 ```sh
 forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二阶段"
 ```

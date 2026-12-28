@@ -7,6 +7,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
+评审会话以最近一次有效 `PHASE_CHECKPOINTED` 为窗口边界，同阶段 R1→R2 优先续接负责未闭环 blocker 或受影响范围的原会话，跨签收边界按阶段签收参考退役旧会话并隔离重新派发。媒体等大载荷分批抽检遵循 review 的新会话特例。
+
 双层工程规则可通过 `extensions.engineering` 配置。implementer 实施前、reviewer-quality 评审时在任务书指定工作台根运行 `forge instance show engineering <repo> --json`（默认范围用 `default`，名为 `default` 的仓用 `./default`；list 同名项首条为全局、后续为仓）。仅无命令环境读[受管默认工程规范](references/default-engineering-standards.md)，查询失败须报告并等待更正。全部工程不变量必须满足，违反时按风险标尺结合信任边界与实际损失定级，可判 Must-Fix。启用的实现偏好用于初版设计，可因语言惯例或上下文直接偏离，无需 decide 或 amend；仅偏好偏离最多给非阻断建议或 Cheap-Fix，不登记 blocked、不触发熔断。关闭的偏好不作评审依据。冻结规格与工程不变量优先于偏好，既有 Tech Stack Check、avoid 及偏离审批契约不变。
 
 涉及鉴权、测试或验收辅助、环境边界时，先查实际代码控制点，再据证据判断风险。禁止未读代码直接拒绝；严格遵守操作者明确的安全与交付边界，禁止擅加白名单等未请求限制。
@@ -58,7 +60,7 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
 3. **双轨实施。** 规格冻结后用命名角色 `implementer` 同时派发两个独立上下文，分别负责实现和用例，并约定文件归属，同模块或同轮关联小改动合为中等粒度工作，仍保持实现、测试独立。首次派发每位 `implementer` 时均显式使用 `fork_turns="none"`。完整模式给实现作者 SSOT 与技术规格，给测试作者同一 SSOT 与测试规格。轻量模式给两位作者同一份 scope。两位作者各自依据冻结输入开工，均可在另一方尚未产出文件时推进。选 B 隔离特例时，核对规格和 `forge ledger decide` 均已记录适用范围、下线条件与重议触发。实现限定于外围模块及单一接线，核心实体、表、签名零侵入，避免特殊开关和单例抽象，允许少量边缘重复。确认移除模块与接线后核心测试可原样通过。再次叠加同类特例或达到下线条件时请操作者重议。夹具需能清理，契约用例落盘后用 freeze 的 `--lock-tests` 绑定路径。改动冻结承诺须经操作者裁决后 amend 并重验受影响下游。
    Slice Commit：实现和测试作者各自按单主题切片，可编译、自测通过即提交。返工按问题域分组，禁止整任务攒一笔。
    每个 `implementer` 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话，禁止用 `followup_task` 长期续用同一会话。
-4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看 `forge ledger reviews <task-id>`，由工作 agent 选择本轮角色。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发和修补期只做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。最终候选按 verify 指引验证，同版本同条件的成功回执可供其他线程复用。主会话（Root）用 `forge ledger readiness <task-id> --json` 查询 `verification_hints`，结合项目实际情况决定验证档位、具体命令、环境和夹具。默认 `worktree` 复用本地依赖，`isolated` 先运行项目声明的准备动作，`--offline` 给这些动作传递离线意图。耗时完整验证由 executor 按已指定步骤运行，首次派发显式使用 `fork_turns="none"`，执行结束后一次返回正式回执和关键结果。失败按实际阶段、退出状态和脱敏日志交给主会话。安装依赖、切换环境、变更档位、改配置或放宽检查由主会话裁决。
+4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看最新 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按计划 tier、实际覆盖缺口、修复差异及 blocker 来源选择本轮角色；同阶段小修只续接对应问题分片、提出问题的全局角色以及实际受影响分片，保留必需覆盖、水位、阻断和熔断。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发和修补期只做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。最终候选按 verify 指引验证，同版本同条件的成功回执可供其他线程复用。主会话（Root）用 `forge ledger readiness <task-id> --json` 查询 `verification_hints`，结合项目实际情况决定验证档位、具体命令、环境和夹具。默认 `worktree` 复用本地依赖，`isolated` 先运行项目声明的准备动作，`--offline` 给这些动作传递离线意图。耗时完整验证由 executor 按已指定步骤运行，首次派发显式使用 `fork_turns="none"`，执行结束后一次返回正式回执和关键结果。失败按实际阶段、退出状态和脱敏日志交给主会话。安装依赖、切换环境、变更档位、改配置或放宽检查由主会话裁决。
 
 预计十分钟以上的压测、全量端到端等长任务在后台运行，stdout 和 stderr 重定向到任务运行目录的日志。执行者等待命令结束后核对实际退出码，按完成、阻塞需裁决或异常止损一次回报。
 
