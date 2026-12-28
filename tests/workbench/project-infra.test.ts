@@ -2,7 +2,7 @@ import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest } from "../helpers/historical-kit";
+import { digest, historicalKit } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
 const version = currentVersion;
@@ -90,6 +90,10 @@ test("V1 expected release follows a changed source manifest and rejects a stale 
       join(s.work, "tests/helpers/current-version.ts"),
     );
     copyFileSync(join(kit, "kit.toml"), join(s.work, "kit.toml"));
+    const historical = historicalKit(s, "0.5.0");
+    const historicalVersion = () =>
+      JSON.parse(readFileSync(join(historical, "package.json"), "utf8")).version;
+    expect(historicalVersion()).toBe("0.5.0");
     const probe = s.privateFile(
       "tests/version.test.ts",
       `import { expect, test } from "bun:test";
@@ -108,6 +112,7 @@ test("installed manifest matches candidate", () => {
     const [major, minor, patch] = version.split(".").map(Number);
     const next = `${major}.${minor}.${patch + 1}`;
     writePackage(next);
+    expect(historicalVersion()).toBe("0.5.0");
     const mismatch = runProbe();
     expect(mismatch.code).not.toBe(0);
     expect(mismatch.err).toContain(`Expected: "${next}"`);
