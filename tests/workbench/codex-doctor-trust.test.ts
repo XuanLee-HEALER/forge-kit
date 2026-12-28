@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectTrustRecovery } from "../helpers/coldstart-hook-contract";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 
@@ -31,8 +32,10 @@ test("C02 regression: doctor JSON reports all trusted hooks and preserves text d
     const untrusted = s.ok([forge, "doctor"], s.work);
     expect(untrusted).toContain("All checks passed.");
     expect(untrusted).toContain(
-      `  [HINT] (hooks-trust) Codex hooks in ${hooksPath} have 0/${keys.length} trusted handler(s) in ~/.codex/config.toml. Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks.`,
+      `  [HINT] (hooks-trust) Codex hooks in ${hooksPath} have 0/${keys.length} trusted handler(s) in ~/.codex/config.toml.`,
     );
+
+    expectTrustRecovery(untrusted);
 
     const trustedConfig =
       config +
