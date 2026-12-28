@@ -57,12 +57,16 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
    实现中途需要偏离时，同样先取得同意并执行 `decide`，再执行 `amend --scope tech_spec`、更新选型核对并重冻。轻量模式只改 `scope.md` 的核对章节，保留章节外原文。
    完整模式在 `ssot.md`、轻量模式在 `scope.md` 写唯一的二级章节 `## Assumptions & Missing Inputs` 或 `## 假设与缺失输入`。无未确认假设可写 `- NONE`；已确认边界逐条写 `- CONFIRMED: ...`；缺失输入写 `- OPEN: ...`。存在 OPEN 时先向操作者取证，将结论写入正式正文或转为 CONFIRMED，清零后请操作者确认规格，再按所选模式完成冻结。
 
+   防护边界在规格阶段按 grill 处理：读取目标仓 `forge instance show security <repo> --json` 生效值，归纳已有 HTTP、RPC、鉴权、数据库、文件、CLI、LLM 工具入口的职责，以 2–4 道白话选择题确认暴露、权限、资产、输入、多租户/Agent 及排除前提，代拟实例配置或 SSOT 的 `## Security Boundary` 实质声明。具体变更须操作者授权，遵守既有 SSOT 确认规则，不擅改实例。仅 pre_delivery 或实质声明启用；none/未配置且无声明跳过，无具体核对目标先对齐。计划内分阶段先确认架构，使用 Phase Checkpoint 签收；非预期整体重写用 `forge ledger abandon <task-id> --reason ...` 留痕终止旧任务并另开新任务，禁止手改评审基线 SHA。
+
 3. **双轨实施。** 规格冻结后用命名角色 `implementer` 同时派发两个独立上下文，分别负责实现和用例，并约定文件归属，同模块或同轮关联小改动合为中等粒度工作，仍保持实现、测试独立。首次派发每位 `implementer` 时均显式使用 `fork_turns="none"`。完整模式给实现作者 SSOT 与技术规格，给测试作者同一 SSOT 与测试规格。轻量模式给两位作者同一份 scope。两位作者各自依据冻结输入开工，均可在另一方尚未产出文件时推进。选 B 隔离特例时，核对规格和 `forge ledger decide` 均已记录适用范围、下线条件与重议触发。实现限定于外围模块及单一接线，核心实体、表、签名零侵入，避免特殊开关和单例抽象，允许少量边缘重复。确认移除模块与接线后核心测试可原样通过。再次叠加同类特例或达到下线条件时请操作者重议。夹具需能清理，契约用例落盘后用 freeze 的 `--lock-tests` 绑定路径。改动冻结承诺须经操作者裁决后 amend 并重验受影响下游。
    Slice Commit：实现和测试作者各自按单主题切片，可编译、自测通过即提交。返工按问题域分组，禁止整任务攒一笔。
    每个 `implementer` 限单阶段或单轮修复。跨阶段、跨天或复修超过 1 轮时，须以 `fork_turns="none"` 新开干净的 `implementer` 会话，禁止用 `followup_task` 长期续用同一会话。
 4. **独立审查及验证。** 使用 review。每次派发原生评审角色前先看最新 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按计划 tier、实际覆盖缺口、修复差异及 blocker 来源选择本轮角色；同阶段小修只续接对应问题分片、提出问题的全局角色以及实际受影响分片，保留必需覆盖、水位、阻断和熔断。处理意见时从工作台根读取 `.agents/skills/review/references/risk-rubric.md`。开发和修补期按最小影响范围做定向或受影响自测。按职责拆分验证阶段的 `when_globs`，用 `depends_on` 声明传递依赖，声明准备动作的 `inputs`、每候选必跑阶段的 `always: true` 及必需夹具 `required_fixture_env`。选中输入与必需夹具在检出和准备前预检。新候选仅在影响范围、配置、执行输入和夹具均有证据时继承原始实跑通过阶段；回执核对原始提交和序号，证明不足时实跑。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。最终稳定候选按 verify 指引一次完成任务级 `forge verify --mode all`（省略 `--stage`），禁止在其外对同一 SHA 重复全量单测；同版本同条件的成功回执可供其他线程复用。主会话（Root）用 `forge ledger readiness <task-id> --json` 查询 `verification_hints`，结合项目实际情况决定验证档位、具体命令、环境和夹具。默认 `worktree` 复用本地依赖，`isolated` 先运行项目声明的准备动作，`--offline` 给这些动作传递离线意图。耗时完整验证由 executor 按已指定步骤运行，首次派发显式使用 `fork_turns="none"`，执行结束后一次返回正式回执和关键结果。失败按实际阶段、退出状态和脱敏日志交给主会话。安装依赖、切换环境、变更档位、改配置或放宽检查由主会话裁决。
 
 预计十分钟以上的压测、全量端到端等长任务在后台运行，stdout 和 stderr 重定向到任务运行目录的日志。执行者等待命令结束后核对实际退出码，按完成、阻塞需裁决或异常止损一次回报。
+
+常规评审及验证收敛后、交付前，按 review 的独立防护核对门控一次，开发循环不得派发 `reviewer-security`。Root 保存候选绑定原稿，展示 SEC-01 起编号清单（无事项明确记），等待操作者一次回复选择各项修复、忽略或延期，逐项 `forge ledger decide <task-id> --key security:<编号>` 记录裁决。修复后须重新取得有效常规评审及验证证据；独立核对不重派，不登记常规 blocked、不参与熔断或逐项 rw-，不能替代常规评审或解阻。缺裁决或有效证据停在交付门。
 
 5. **交付。** 使用 ship 到达实例及用户指定的终点。默认取得 PR 合入 main 的远端回执。外部 PR 意见按 pr-triage 裁决并验证新版本。
 
@@ -73,7 +77,7 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
 - 逐条 `INV-*` 核对至少一个正例和一个关键反例。覆盖公开主路径、L1 失败与恢复、适用红线和已承诺的兼容基线。
 - 逐用例指出所依据的承诺，核对断言是否能区分正确与错误行为。一个用例可覆盖多项承诺。剪除罕见条件的笛卡尔积、与公开入口重复的内部用例、未承诺的历史混跑和框架自带行为。技能与角色指引可用实际任务书、评审报告或对照场景核验。
 
-登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3`。回执出现 `circuit_breaker.triggered` 时立即停止自动修补。`reason=convergence_stalled` 时请操作者审视上游抽象或范围边界。触发独立 L3 熔断时仍按 review 说明风险和修复代价。仅在操作者针对本轮明确批准继续后，才可按获准的任务、仓、分支和角色执行 `forge ledger review-resume <task-id> --reason <原因>`（目标参数见 `--help`），原因须如实记录本轮授权。禁止代理自行放行。恢复只重置匹配的熔断计数，未解决的评审阻断仍按原规则处理。操作者可通过 `rw-` 流程人工接受 L1/L2/L3 的不修复处置或原 L3 风险豁免；审批提示保留原等级和影响，批准前不解阻。
+登记 blocked 评审时按 review 标尺填写 `--risk L1|L2|L3` 和 `--open-issues Q-1,Q-2`，列全本角色当前未闭合的稳定 ID，闭合后移除，同一问题跨轮不改 ID。回执出现 `circuit_breaker.triggered` 时立即停止自动修补。`reason=convergence_stalled` 时请操作者审视上游抽象或范围边界。触发独立 L3 熔断时仍按 review 说明风险和修复代价。仅在操作者针对本轮明确批准继续后，才可按获准的任务、仓、分支和角色执行 `forge ledger review-resume <task-id> --reason <原因>`（目标参数见 `--help`），原因须如实记录本轮授权。禁止代理自行放行。恢复只重置匹配的熔断计数，未解决的评审阻断仍按原规则处理。操作者可通过 `rw-` 流程人工接受 L1/L2/L3 的不修复处置或原 L3 风险豁免；审批提示保留原等级和影响，批准前不解阻。
 
 **输出与完成条件**为冻结规格、绑定实际 SHA 的评审和验证证据、交付回执及账本状态。正式移交时报告接收方和见证，外部条件未满足时说明实际停在哪一步。
 

@@ -29,8 +29,8 @@ Rex `ask_attemptable: true` 优先 `forge ask --json`，仅收 `answered`；否�
 可选 `ledger phase start/checkpoint/pivot`，有效签收后增量评审，`verify --stage` 定向验证；关账须任务级 `verify --mode all`（无 `--stage`）。
 ## 评审、验证与交付
 
-review 派前查冻规、`forge ledger reviews <task-id>`、`forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片/综合。主线程存原稿，`forge ledger review-record` 记角色/范围/会话。verify 干净检出目标 SHA，验收选中阶段/公开入口。报告列实测输出/退出码或持久化结果，区分实测通过/仅编译/失败/未验证。ship 按实例终点/本次授权执行，默认 PR 合入 main 核远端回执。移交/批次按任务记版本/见证。外部 PR 意见用 pr-triage。
-熔断即停。本轮操作者明确批准才按授权续修，`review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
+review 派前查冻规、`forge ledger reviews <task-id>`、`forge ledger review-plan <task-id>`。standard 直派只读角色，partitioned 只派 review-controller 分片/综合。主线程存原稿，`forge ledger review-record` 记角色/范围/会话，blocked 带 `--open-issues` 稳定 ID。verify 干净检出目标 SHA，验收选中阶段/公开入口。报告列实测输出/退出码或持久化结果，区分实测通过/仅编译/失败/未验证。ship 按实例终点/本次授权执行，默认 PR 合入 main 核远端回执。移交/批次按任务记版本/见证。外部 PR 意见用 pr-triage。
+交付前按 review 门控独立防护核对。熔断即停。本轮操作者明确批准才按授权续修，`review-resume --reason` 如实记授权。禁自行放行，风险接受走 rw-。
 不可逆动作前核精确资源/版本/动作/内容摘要。快轨可随冻结批准范围/终点。runbook 与快轨须主会话整句人工批准，受授权会话/时效/外部状态约束。漂移即停，留已确认回执。凭据限适用环境，日志仅留脱敏结果。部署方落实最小权限/分支保护/必要 CI 检查。
 任务 checkout 宜单跑 `forge ledger close <task-id>`，勿拼接 heredoc/切分支。
 关账后并行预览 `forge git sweep --task <task-id>`、`forge ledger prune --heavy-runs --task <task-id>`。核分支/工作树/保留项/删除范围，确认后加 `--apply`。禁移出 `.workbench/runs/` 规避重型产物清理。`extensions.runs_cleanup.protect_globs` 声明保留项。
