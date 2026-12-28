@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,7 +24,7 @@ test("D2 sync installs the API documentation rubric, reports drift and restores 
     const upgraded = s.run(sync);
     expect(upgraded.code, upgraded.out + upgraded.err).toBe(0);
     expect(JSON.parse(upgraded.out)).toMatchObject({
-      lock: { kit_version: "0.13.21", managed_files: { [relative]: sha256 } },
+      lock: { kit_version: currentVersion, managed_files: { [relative]: sha256 } },
     });
     expect(readFileSync(installed)).toEqual(expected);
     expect(JSON.parse(s.ok(doctor)).ok).toBe(true);
@@ -54,7 +55,7 @@ test("D2 sync installs the API documentation rubric, reports drift and restores 
     const repaired = s.run(sync);
     expect(repaired.code, repaired.out + repaired.err).toBe(0);
     expect(JSON.parse(repaired.out)).toMatchObject({
-      lock: { kit_version: "0.13.21", managed_files: { [relative]: sha256 } },
+      lock: { kit_version: currentVersion, managed_files: { [relative]: sha256 } },
     });
     expect(readFileSync(backup, "utf8")).toBe(changed);
     expect(readFileSync(installed)).toEqual(expected);

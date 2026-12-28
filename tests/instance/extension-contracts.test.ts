@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -361,18 +362,18 @@ test(
 );
 
 test(
-  "R01 the candidate declares v0.13.21 and the installed ship Skill gates forced close",
+  `R01 the candidate declares v${currentVersion} and the installed ship Skill gates forced close`,
   () => {
     const s = sandbox();
     try {
       s.ok([candidate, "init", s.work]);
       const kit = dirname(dirname(candidate));
-      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe("0.13.21");
+      expect(JSON.parse(readFileSync(join(kit, "package.json"), "utf8")).version).toBe(currentVersion);
       expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
-        kit: { version: "0.13.21" },
+        kit: { version: currentVersion },
       });
-      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe("0.13.21");
-      expect(s.ok([candidate, "--version"]).trim()).toBe("0.13.21");
+      expect(JSON.parse(s.read(".workbench/kit-lock.json")).kit_version).toBe(currentVersion);
+      expect(s.ok([candidate, "--version"]).trim()).toBe(currentVersion);
 
       const body = JSON.parse(s.ok([s.forge, "instance", "show", "skill", "ship", "--json"])).value
         .body as string;

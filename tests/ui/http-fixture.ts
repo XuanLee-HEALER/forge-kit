@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -76,7 +77,7 @@ exit 93
       }
       writeFixtureFile(
         join(path, ".workbench/kit-lock.json"),
-        JSON.stringify({ kit_version: "0.10.1-fixture", managed_files: {} }),
+        JSON.stringify({ kit_version: `${currentVersion}-fixture`, managed_files: {} }),
       );
     }
     if (offline || missing) return { path, dbPath: ledgerDbPath(path), ledger: undefined };

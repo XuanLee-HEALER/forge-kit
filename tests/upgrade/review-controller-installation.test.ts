@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +27,7 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
   };
   expect(managed.managed.agent_files).toContain("review-controller.toml");
   expect(JSON.parse(s.read(lockPath))).toMatchObject({
-    kit_version: "0.13.21",
+    kit_version: currentVersion,
     managed_files: { [controller]: digest(join(s.work, controller)) },
   });
   const agents = s.read("AGENTS.md");
@@ -152,7 +153,7 @@ test("R09 a clean install renders the review controller, quotas, and compact gui
   const s = sandbox();
   try {
     const built = releaseCLI(s);
-    expect(s.ok([built, "--version"]).trim()).toBe("0.13.21");
+    expect(s.ok([built, "--version"]).trim()).toBe(currentVersion);
     s.ok([built, "init", s.work]);
     const { tiers } = Bun.TOML.parse(s.read(modelsPath)) as {
       tiers: { deep: { model: string; effort: string } };

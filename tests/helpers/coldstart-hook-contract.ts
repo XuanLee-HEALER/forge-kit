@@ -1,3 +1,4 @@
+import { currentVersion } from "./current-version";
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,7 +64,7 @@ export function checkColdstartHooks(s: Sandbox, cli: string[]) {
 
   const first = JSON.parse(s.ok(init(target), s.root));
   expect(first.root).toBe(realpathSync(target));
-  expect(first.lock).toMatchObject({ kit_version: "0.13.21" });
+  expect(first.lock).toMatchObject({ kit_version: currentVersion });
   expect(Array.isArray(first.preserved)).toBe(true);
   const path = realpathSync(join(target, ".codex/hooks.json"));
   const original = readFileSync(path);

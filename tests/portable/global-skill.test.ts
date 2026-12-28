@@ -102,6 +102,7 @@ function invoke(
     mode,
     answer,
     forge(env),
+    version,
     ...command,
   ]);
 }

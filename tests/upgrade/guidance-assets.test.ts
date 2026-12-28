@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,7 +39,7 @@ test("sync upgrades the six v0.7.7 guidance assets and installs long verificatio
     const hashes = Object.fromEntries(
       [...paths, playbookPath].map((path) => [path, digest(join(s.work, path))]),
     );
-    const expectedLock = { kit_version: "0.13.21", managed_files: hashes };
+    const expectedLock = { kit_version: currentVersion, managed_files: hashes };
     expect(result.lock).toMatchObject(expectedLock);
     expect(JSON.parse(s.read(lockPath))).toMatchObject(expectedLock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(

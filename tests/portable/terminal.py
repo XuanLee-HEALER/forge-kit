@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-mode, answer, forge, *argv = sys.argv[1:]
+mode, answer, forge, expected_version, *argv = sys.argv[1:]
 if mode == "pipe":
     child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, start_new_session=True)
@@ -49,7 +49,7 @@ try:
         if not answered and re.search(rb"(?i)(?:\[[yn]/[yn]\]|\([yn]/[yn]\)|\[yes/no\])", output):
             if answer != "none":
                 version = subprocess.check_output([forge, "--version"], timeout=10).strip()
-                if version != b"0.13.21":
+                if version != expected_version.encode():
                     raise RuntimeError("Portable version is unavailable before the prompt")
                 os.write(terminal, b"\x04" if answer == "EOF" else answer.encode() + b"\n")
                 answered = True

@@ -1,3 +1,4 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -256,7 +257,7 @@ for (const version of [
       for (let i = 0; i < 3; i++) {
         if (i === 1) writeFileSync(models, renderModels(true));
         s.ok([bootstrap, "sync", s.work]);
-        expect(lockVersion()).toBe("0.13.21");
+        expect(lockVersion()).toBe(currentVersion);
         expect(readFileSync(models, "utf8")).toBe(renderModels(i > 0));
         const roles = Object.entries(roleTiers).map(([role, tier]) => {
           const path = join(s.work, ".codex/agents/reviewer-" + role + ".toml");

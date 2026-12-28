@@ -1,10 +1,11 @@
+import { currentVersion } from "../helpers/current-version";
 import { expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { digest } from "../helpers/historical-kit";
 import { kit, sandbox } from "../helpers/sandbox";
 
-const version = "0.13.21";
+const version = currentVersion;
 const manifest = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
 
 test("P01/P02/P03 license, synchronized manifests, and package metadata", () => {
@@ -22,7 +23,9 @@ test("P01/P02/P03 license, synchronized manifests, and package metadata", () => 
     engines: { bun: ">=1.4.4" },
     bin: { forge: "./bin/forge" },
   });
-  expect(readFileSync(join(kit, "CHANGELOG.md"), "utf8")).toMatch(/^## \[0\.13\.21\]$/m);
+  expect(readFileSync(join(kit, "CHANGELOG.md"), "utf8")).toMatch(
+    new RegExp(`^## \\[${version.replaceAll(".", "\\.")}\\]$`, "m"),
+  );
   expect(manifest.description.trim().length).toBeGreaterThan(0);
   expect(manifest.keywords.length).toBeGreaterThan(0);
   expect(Bun.TOML.parse(readFileSync(join(kit, "kit.toml"), "utf8"))).toMatchObject({
@@ -73,6 +76,45 @@ test("P02 check rejects missing, malformed, or inconsistent release versions", (
         expect(result.err).toMatch(/version.*(?:check|missing|mismatch|release)/i);
       }
     }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V1 expected release follows a changed source manifest and rejects a stale artifact", () => {
+  const s = sandbox();
+  try {
+    mkdirSync(join(s.work, "tests/helpers"), { recursive: true });
+    copyFileSync(
+      join(kit, "tests/helpers/current-version.ts"),
+      join(s.work, "tests/helpers/current-version.ts"),
+    );
+    copyFileSync(join(kit, "kit.toml"), join(s.work, "kit.toml"));
+    const probe = s.privateFile(
+      "tests/version.test.ts",
+      `import { expect, test } from "bun:test";
+import { currentVersion } from "./helpers/current-version";
+test("installed manifest matches candidate", () => {
+  const actual = Bun.TOML.parse(require("node:fs").readFileSync(new URL("../kit.toml", import.meta.url), "utf8"));
+  expect(actual.kit.version).toBe(currentVersion);
+});`,
+    );
+    const writePackage = (version: string) =>
+      s.privateFile("package.json", JSON.stringify({ ...manifest, version }));
+    writePackage(version);
+    const runProbe = () => s.run([process.execPath, "test", probe], s.work);
+    expect(runProbe().code).toBe(0);
+
+    const [major, minor, patch] = version.split(".").map(Number);
+    const next = `${major}.${minor}.${patch + 1}`;
+    writePackage(next);
+    const mismatch = runProbe();
+    expect(mismatch.code).not.toBe(0);
+    expect(mismatch.err).toContain(`Expected: "${next}"`);
+    expect(mismatch.err).toContain(`Received: "${version}"`);
+
+    s.privateFile("kit.toml", `[kit]\nversion = "${next}"\n`);
+    expect(runProbe().code).toBe(0);
   } finally {
     s.cleanup();
   }
