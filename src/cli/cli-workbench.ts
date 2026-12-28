@@ -246,8 +246,16 @@ export function registerWorkbenchCommands(program: Command) {
     .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
       const { doctorWorkbench } = await import("../workbench-ops/doctor");
       const { diagnoseCodexHooksTrust } = await import("../workbench-ops/doctor-hooks-trust");
-      const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
-      const trust = diagnoseCodexHooksTrust(res.root);
+      const { hasIncrementalVerificationDeclarations, verificationOutput } = await import(
+        "../verify/verification-output"
+      );
+      const report = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
+      const rawTrust = diagnoseCodexHooksTrust(report.root);
+      const redact = hasIncrementalVerificationDeclarations(report.root);
+      const res = redact
+        ? { ...verificationOutput({ cwd: report.root, doctorProjection: true }).project(report), root: "." }
+        : report;
+      const trust = redact ? { ...rawTrust, hooksPath: ".codex/hooks.json" } : rawTrust;
       if (options.json) {
         console.log(JSON.stringify({ ...res, hooks_trust: trust }, null, 2));
       } else {
