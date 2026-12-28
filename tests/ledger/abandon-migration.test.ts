@@ -97,8 +97,15 @@ test(
       };
       const childFiles = [".workbench/specs/child/scope.md", "app/contract.ts"];
       const otherFiles = [".workbench/specs/other-task/scope.md", "other/contract.ts"];
-      for (const file of [...childFiles, ...otherFiles])
-        expect(check(file)).toMatchObject({ permissionDecision: "deny" });
+      for (const [owner, files] of [
+        ["child", childFiles],
+        ["other-task", otherFiles],
+      ] as const)
+        for (const file of files)
+          expect(check(file)).toMatchObject({
+            permissionDecision: "deny",
+            permissionDecisionReason: expect.stringContaining(owner),
+          });
       const ids = ["parent", "child", "other-task", "closed-task"];
       const before = ids.map((id) => f.status(id));
       const reader = new Database(path, { readonly: true });
@@ -128,12 +135,20 @@ test(
         pending: [],
       });
       expect(after[0].events).toEqual(before[0].events);
-      expect(after[0].task.tip_hash).toEqual(before[0].task.tip_hash);
+      const { children: previousChildren, ...oldParent } = before[0].task;
+      expect(previousChildren).toContainEqual(expect.objectContaining({ task_id: "child", status: "OPEN" }));
+      const { children: currentChildren, ...newParent } = after[0].task;
+      expect(currentChildren).toHaveLength(previousChildren.length);
+      expect(newParent).toEqual(oldParent);
       expect(after.map((entry) => entry.repos)).toEqual(before.map((entry) => entry.repos));
       expect(after.slice(2)).toEqual(before.slice(2));
       expect(f.ledger(parentSession, "verify", "--json").ok).toBe(true);
       for (const file of childFiles) expect(check(file)).toBeUndefined();
-      for (const file of otherFiles) expect(check(file)).toMatchObject({ permissionDecision: "deny" });
+      for (const file of otherFiles)
+        expect(check(file)).toMatchObject({
+          permissionDecision: "deny",
+          permissionDecisionReason: expect.stringContaining("other-task"),
+        });
       expect(f.ledger(parentSession, "abandon", "parent", "--reason", "Superseded", "--json").status).toBe(
         "ABANDONED",
       );

@@ -101,6 +101,7 @@ test(
       expect(help.code).toBe(0);
       expect(help.out).toContain("--reason");
       expect(help.out).toMatch(/lock|锁/i);
+      expect(help.out).toMatch(/permanently abandon|ABANDONED/i);
       assertLocks(f, true);
       const before = f.status(id);
       const done = f.call(parentSession, "abandon", id, "--reason", reason);
@@ -268,15 +269,28 @@ test(
         pending: [],
       });
       f.reject(/ABANDONED|closed/i, parentSession, "absorb", "parent", "--child", "child-open", "--json");
-      f.open("closed-session", "child-closed", "local", "--parent", "parent");
-      f.ledger(
+      const repo = f.repo("app");
+      repo.git("branch", "feature/closed", repo.base);
+      const head = repo.commit("feature/closed", "child-result");
+      f.open(
         "closed-session",
-        "close",
         "child-closed",
-        "--force-incomplete",
-        "--reason",
-        reason,
-        "--no-archive",
+        "local",
+        "--parent",
+        "parent",
+        "--repo",
+        "app",
+        "--branch",
+        "feature/closed",
+        "--base",
+        repo.base,
+        "--head",
+        head,
+      );
+      f.completeEvidence("closed-session", "child-closed", repo, "feature/closed");
+      f.ledger("closed-session", "close", "child-closed", "--no-archive");
+      expect(f.status("parent").task.children).toContainEqual(
+        expect.objectContaining({ task_id: "child-closed", status: "CLOSED", pending: ["app"] }),
       );
       f.reject(/unresolved child/i, parentSession, "abandon", "parent", "--reason", reason);
       const before = f.ledger(parentSession, "stats", "--json");

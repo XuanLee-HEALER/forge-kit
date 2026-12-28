@@ -97,6 +97,9 @@ test("A3 real browser distinguishes abandoned and closed in archive list and tas
         await abandoned.click();
         await page.getByRole("heading", { name: "Abandoned fixture", exact: true }).waitFor();
         expect(await page.locator('.task-heading [data-state="ABANDONED"]').innerText()).toBe("已废弃");
+        await page.getByRole("tab", { name: "文件与事件" }).click();
+        await page.getByRole("button", { name: "账本事件" }).click();
+        await page.getByText("TASK_ABANDONED", { exact: true }).waitFor();
       } finally {
         await f.close();
       }
