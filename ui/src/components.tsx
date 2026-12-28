@@ -29,7 +29,13 @@ export const stateNames: Record<StageState, string> = {
   insufficient: "证据不足",
   not_applicable: "不适用",
 };
-export const taskStatus = { OPEN: "进行中", HANDED_OFF: "已移交", CLOSED: "已关闭", CANCELLED: "已取消" };
+export const taskStatus = {
+  OPEN: "进行中",
+  HANDED_OFF: "已移交",
+  CLOSED: "已关闭",
+  CANCELLED: "已取消",
+  ABANDONED: "已废弃",
+};
 
 export function State({ state, label }: { state: string; label?: string }) {
   const labels: Record<string, string> = {

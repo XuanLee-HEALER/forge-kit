@@ -40,7 +40,7 @@ export function evidenceSource(payload: { source?: unknown; kind?: string }, act
 
 export const EXECUTABLE_EVIDENCE = new Set(["lint", "test", "build", "hurl", "review", "pr"]);
 
-export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED";
+export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED" | "ABANDONED";
 
 export type DeliveryEndpoint = string;
 

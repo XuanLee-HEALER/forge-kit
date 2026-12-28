@@ -88,7 +88,7 @@ export function registerQueryCommands(ledger: Command) {
 
   leaf(ledger, "query", "Search task ledgers")
     .usage(
-      "[--q <fts>] [--repo <repo>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED>] [--since <iso>] [--limit <count>] [--json]",
+      "[--q <fts>] [--repo <repo>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED|ABANDONED>] [--since <iso>] [--limit <count>] [--json]",
     )
     .option("--q <fts>")
     .option("--repo <repo>")
@@ -163,6 +163,22 @@ export function registerQueryCommands(ledger: Command) {
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
         queryCommands.cancel(db, taskId, options);
+      }),
+    );
+
+  taskLeaf(ledger, "abandon", "Abandon an OPEN task")
+    .addHelpText(
+      "after",
+      "Permanently abandon a task without delivery verification. Immediately releases its specification and test locks. Resolve all child tasks before abandoning a parent. An abandoned child no longer blocks the parent. Cannot be reopened.",
+    )
+    .usage("<task_id> --reason <text> [--json] [--actor <name>]")
+    .option("--reason <text>")
+    .option("--json")
+    .option("--actor <name>", undefined, "agent")
+    .action((taskId, options) =>
+      withLedger(async (db) => {
+        const { queryCommands } = await import("./cli-queries");
+        queryCommands.abandon(db, taskId, options);
       }),
     );
 

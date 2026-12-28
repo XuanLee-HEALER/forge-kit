@@ -64,7 +64,7 @@ export function readAttentionRows(db: Database, taskId?: string) {
     taskId === undefined
       ? `SELECT attention.* FROM (${candidates}) AS attention WHERE NOT EXISTS (
           SELECT 1 FROM tasks WHERE tasks.task_id=attention.task_id
-          AND tasks.status IN ('CLOSED','CANCELLED'))`
+          AND tasks.status IN ('CLOSED','CANCELLED','ABANDONED'))`
       : candidates;
   return db.query<Attention, SQLQueryBindings[]>(selected + " ORDER BY ts DESC, kind, id").all(...values);
 }

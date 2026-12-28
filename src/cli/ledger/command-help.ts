@@ -83,7 +83,7 @@ With --json, stdout contains one object. Arrays are empty when there are no
 entries. Absent values are null.
 
   task has task_id, title, status, endpoint and verification_depth (targeted or full).
-  Task and child status is OPEN, HANDED_OFF, CLOSED or CANCELLED.
+  Task and child status is OPEN, HANDED_OFF, CLOSED, CANCELLED or ABANDONED.
   parent_task_id and parent_title are null for a top-level task.
   children[] and pending_absorb[] each use task_id, title, status and the repo
   lists absorbed (accepted), discarded (declined) and pending (unresolved).
@@ -309,7 +309,7 @@ Commands:
              JSON bindings show required_review_roles when the review policy can be evaluated.
              Runbook creation checks CI for the proposed actions.
   waiver     <create|list|revoke> [options] (see forge ledger waiver --help)
-  query     [--q <fts>] [--repo <r>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED>] [--since <iso>] [--json]
+  query     [--q <fts>] [--repo <r>] [--status <OPEN|HANDED_OFF|CLOSED|CANCELLED|ABANDONED>] [--since <iso>] [--json]
   fast-track prepare <task_id> [--to <endpoint>] --paths <globs> [--runbook <rb-id>] [--repos <repos>] [--ttl <minutes>]
   fast-track status [<id>] [--task <task_id>]
   fast-track revoke <id> [--reason <reason>] (PENDING)
@@ -333,6 +333,7 @@ Commands:
               --no-trace replaces the archive with summaries only and removes its existing trace.
   cost      [<task_id> | --task <id>] [--days N] [--json]
   cancel    <task_id> --reason <text>
+  abandon   <task_id> --reason <text> [--json]
   prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--task <task_id>...] [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 

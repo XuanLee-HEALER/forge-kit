@@ -248,3 +248,9 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 - **写入。** `src/ledger/tasks.ts` 管挂载归属，`transactions.ts` 负责追加与发布边界，`evidence.ts` 联动更新，`readiness/head-progress.ts` 证明进度。
 - **读取。** `src/ledger/queries.ts` 反查任务，`checkout.ts` 定位 checkout，`memory/memory-evidence.ts` 投影新鲜度，`task-runs.ts` 管临时产物。
 - **判定。** 从 `src/ledger/readiness/readiness.ts` 进入，沿同目录的 `readiness-context.ts`、`readiness-evidence.ts`、`readiness-gaps.ts` 分别查策略、事实和缺口。
+
+## 废弃任务
+
+使用 `forge ledger abandon <task-id> --reason "<原因>" [--json]` 永久废弃一个 OPEN 任务，无需交付验证。成功后状态为 ABANDONED，规格与测试物理锁立即解除，任务不可重开或继续交付。父任务必须先处置未完成的子任务和未吸收或丢弃的子任务成果。废弃子任务不阻塞父任务。
+
+账本保留原始历史及 TASK_ABANDONED 事件中的原因、操作者和时间。默认活跃查询排除废弃任务，可用 `forge ledger show <task-id> --json` 或 `forge ledger query --status ABANDONED --json` 查阅历史。Observatory 历史视图显示已废弃，交付统计不计入废弃任务。

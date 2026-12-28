@@ -45,7 +45,7 @@ curl -fsS "$task/verify-chain"
 | open_child_count | OPEN 或 HANDED_OFF 的直接子任务。 |
 | pending_absorb_count | CLOSED 且有待处置仓或无仓待处置的直接子任务。每项最多计一次。 |
 
-`GET /api/instances/{id}/tasks/{taskId}` 的根字段 `parent` 为含 task_id、title、status 的对象。没有父项或父项已不可见时为 null，后者仍保留已知父 ID。根字段 `children` 为直接子项数组，按创建时间和 ID 升序，无子项返回空数组。每项含 task_id、title、status、endpoint 字符串，created_at 和可空 closed_at 为账本 ISO 8601 时间。status 取 OPEN、HANDED_OFF、CLOSED、CANCELLED。absorbed、discarded、pending 为已吸收、已丢弃、尚未处置的仓名字符串数组。处置匹配当前关闭序号和哈希，活动项的 pending 只表示在做范围。布尔 pending_without_repos 为 true 表示无仓关闭后仍待任务级处置。合法 v6 无父列，以上请求仍返回 200，父引用均为 null、子数组为空、计数为零，读取不升级账本。
+`GET /api/instances/{id}/tasks/{taskId}` 的根字段 `parent` 为含 task_id、title、status 的对象。没有父项或父项已不可见时为 null，后者仍保留已知父 ID。根字段 `children` 为直接子项数组，按创建时间和 ID 升序，无子项返回空数组。每项含 task_id、title、status、endpoint 字符串，created_at 和可空 closed_at 为账本 ISO 8601 时间。status 取 OPEN、HANDED_OFF、CLOSED、CANCELLED、ABANDONED。absorbed、discarded、pending 为已吸收、已丢弃、尚未处置的仓名字符串数组。处置匹配当前关闭序号和哈希，活动项的 pending 只表示在做范围。布尔 pending_without_repos 为 true 表示无仓关闭后仍待任务级处置。合法 v6 无父列，以上请求仍返回 200，父引用均为 null、子数组为空、计数为零，读取不升级账本。
 
 两组总览行及详情根的 `evidence_summary` 含 review、verify、fat、overall 四个对象。详情根的 `attachment_evidence` 数组按 task_repos 返回每个挂载的 repo、branch 和同形的 evidence_summary。以仓和完整分支联合匹配，未挂载时数组为空。
 

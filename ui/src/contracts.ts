@@ -4,7 +4,7 @@ import type { MarkdownNode } from "../../src/ui/markdown/nodes";
 export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";
 export type StageState = "unfrozen" | "in_progress" | "pass" | "fail" | "insufficient" | "not_applicable";
 export type StageId = "spec" | "review" | "verify" | "ship";
-export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED";
+export type TaskStatus = "OPEN" | "HANDED_OFF" | "CLOSED" | "CANCELLED" | "ABANDONED";
 
 export interface Instance {
   id: string;

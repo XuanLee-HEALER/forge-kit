@@ -297,6 +297,7 @@ export function validatedScope(ledger: ReleaseLedger, e: Envelope, session?: str
       return [
         "TASK_CLOSED",
         "TASK_CANCELLED",
+        "TASK_ABANDONED",
         "HANDOFF_RECORDED",
         "TASK_RESUMED",
         "SPEC_AMENDED",

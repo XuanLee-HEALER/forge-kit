@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** Read the ledger schema marker without initializing or migrating the connection. */
 export function readLedgerSchemaVersion(db: Database): number | undefined {

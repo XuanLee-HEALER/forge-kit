@@ -23,7 +23,8 @@ export function events(
     throw error;
   }
   const next_cursor = rows.length > limit ? rows[limit - 1].seq : null;
-  const closed = ledger.getTask(taskId)?.status === "CLOSED";
+  const status = ledger.getTask(taskId)?.status;
+  const closed = status === "CLOSED" || status === "ABANDONED";
   const events = rows.slice(0, limit).map(({ payload_json, ...row }) => {
     const event = { ...row, payload: decode(payload_json) };
     return closed ? redactClosedEvent(ledger.workbenchRoot, event) : event;

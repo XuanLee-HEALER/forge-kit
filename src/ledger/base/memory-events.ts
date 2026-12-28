@@ -6,6 +6,7 @@ const parentChanges = new Set([
   "TASK_RESUMED",
   "TASK_CLOSED",
   "TASK_CANCELLED",
+  "TASK_ABANDONED",
   "HANDOFF_RECORDED",
   "REPO_ATTACHED",
   "REPO_DETACHED",

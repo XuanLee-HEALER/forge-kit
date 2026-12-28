@@ -131,7 +131,7 @@ export function overview(ledger: ReadLedger, instance: InstanceSummary) {
       );
       continue;
     }
-    if (row.status === "CANCELLED") {
+    if (row.status === "CANCELLED" || row.status === "ABANDONED") {
       archived_tasks.push({
         ...fields,
         evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
@@ -354,6 +354,40 @@ export function task(ledger: ReadLedger, taskId: string) {
   const row = ledger.getTask(taskId);
   if (!row) throw notFound();
   if (row.status === "CLOSED") return archivedTask(ledger, row);
+  if (row.status === "ABANDONED") {
+    const history = readEvidenceHistory(ledger, taskId).get(taskId);
+    const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row);
+    const task_repos = ledger.getTaskRepos(taskId);
+    return redactClosedTask(
+      ledger.workbenchRoot,
+      {
+        task: taskFields(row),
+        ...taskFamily(ledger, row),
+        task_repos,
+        attachment_evidence: task_repos.map(({ repo, branch }) => ({
+          repo,
+          branch,
+          evidence_summary: evidenceSummary(
+            ledger.workbenchRoot,
+            [],
+            history?.attachments.get(evidenceBinding(ledger.workbenchRoot, repo, branch)),
+          ),
+        })),
+        spec: null,
+        assumptions: null,
+        tech_stack: null,
+        evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history?.overall),
+        readiness: null,
+        stages: [],
+        reviews: archivedReviews(ledger.workbenchRoot, [], reviewEvents),
+        verification,
+        approvals: attentionRows(ledger, taskId),
+        delivery,
+        milestones,
+      },
+      "detail",
+    );
+  }
   const task_repos = ledger.getTaskRepos(row.task_id);
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen = spec.freeze_seq === null ? null : readEventPayload(ledger.db, taskId, spec.freeze_seq);

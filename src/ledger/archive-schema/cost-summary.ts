@@ -21,7 +21,7 @@ const reworkFields = [
   "build_failures",
   "spec_amendments",
 ] as const;
-const statuses = ["OPEN", "HANDED_OFF", "CLOSED", "CANCELLED"];
+const statuses = ["OPEN", "HANDED_OFF", "CLOSED", "CANCELLED", "ABANDONED"];
 const archiveStatuses = ["complete", "partial", "no_rollout"];
 const rolesBeforeReviewer = rolesBeforeExecutor.filter((role) => role !== "reviewer");
 type ReadEntry = Omit<Summary["usage_entries"][number], "session_id"> & { session_id?: string };
