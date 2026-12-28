@@ -126,11 +126,11 @@ export function verificationOutput(options: VerificationReportOptions) {
     }
   }
   const reportIdentifiers = [...reportLabels.keys()].sort((a, b) => b.length - a.length);
-  // Chinese prose and task identifiers commonly adjoin repository names. Word
-  // boundaries preserve ordinary ASCII words containing a short repository name.
+  // Chinese prose, task identifiers and literal JSON control escapes commonly
+  // adjoin names. Preserve ordinary ASCII words containing a short repository name.
   const reportNames = reportIdentifiers.length
     ? new RegExp(
-        `\\u0001\\d+\\u0002|\\[redacted path\\]|<workbench>|(?<![A-Za-z0-9])(?:${reportIdentifiers.map(escapePattern).join("|")})(?![A-Za-z0-9])`,
+        `\\u0001\\d+\\u0002|\\[redacted path\\]|<workbench>|(?:(?<![A-Za-z0-9])|(?<=\\\\(?:[bfnrt]|u000[89ab-f])))(?:${reportIdentifiers.map(escapePattern).join("|")})(?![A-Za-z0-9])`,
         "gu",
       )
     : undefined;
@@ -236,6 +236,23 @@ export function verificationOutput(options: VerificationReportOptions) {
     return redactRepositoryNames(value, false);
   }
 
+  /** Decode JSON strings in log records before masking their contents, including nested records. */
+  function cleanReportText(value: string): string {
+    const text = redactSecrets(stripVTControlCharacters(value));
+    const strings = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/g;
+    const cleanSpan = (span: string) => clean(span.replace(/\\+(?:u001b|x1b|033)(?=[\[\]])/gi, "\x1b"));
+    let start = 0;
+    let result = "";
+    for (const match of text.matchAll(strings)) {
+      const token = match[0];
+      const decoded = JSON.parse(token) as string;
+      result += cleanSpan(text.slice(start, match.index));
+      result += decoded === token.slice(1, -1) ? clean(token) : JSON.stringify(cleanReportText(decoded));
+      start = match.index + token.length;
+    }
+    return result + cleanSpan(text.slice(start));
+  }
+
   function project(value: unknown, key?: string): unknown {
     if (key && sensitiveKey(key)) return "***";
     if (typeof value === "string") {
@@ -247,7 +264,7 @@ export function verificationOutput(options: VerificationReportOptions) {
       }
       if (key === undefined && /^(?:file:\/\/\/|\/(?!\/)|~\/|[A-Z]:[\\/]|\\\\)/i.test(value))
         return "[redacted path]";
-      return clean(value);
+      return cleanReportText(value);
     }
     if (Array.isArray(value)) {
       const items =
