@@ -54,7 +54,7 @@ function probe(path: string, busyMs: number, immutable = false): Database {
   }
 }
 
-/** Preserve SQLite's native missing-database diagnostic without probing a replacement file. */
+/** Preserve SQLite's native diagnostic for a missing or unreachable database without probing a replacement file. */
 function inspectMain(path: string) {
   try {
     const physical = realpathSync.native(path);
@@ -63,7 +63,8 @@ function inspectMain(path: string) {
     const parent = statSync(directory, { bigint: true });
     return { physical, directory, main, parent };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
     const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
     const db = new Database(path, { readonly: true });
     db.close();
