@@ -137,6 +137,7 @@ export const evidenceCommands = {
       head?: string;
       status?: string;
       risk?: string;
+      openIssues?: string;
       report?: string;
       summary?: string;
       sessionId?: string;

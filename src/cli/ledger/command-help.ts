@@ -10,7 +10,7 @@ the same standalone confirmation to confirm the updated SSOT before refreezing o
 to supply a missing confirmation for the current SSOT after refreezing.`;
 
 export const reviewRecordUsage =
-  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> [--base <sha>] [--head <sha>] --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
+  "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> [--base <sha>] [--head <sha>] --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] [--open-issues <ids>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
 
 export const reviewResumeUsage =
   "<task_id> --reason <text> [--repo <repo>] [--branch <branch>] [--role <role>] [--json]";
@@ -297,6 +297,8 @@ Commands:
   review-plan <task_id> [--repo <repo>] [--branch <branch>] [--base <sha>] [--head <sha>] [--json]
   review-record ${reviewRecordUsage}
                 --risk is required for blocked and forbidden for pass/incomplete.
+                --open-issues lists all unresolved stable IDs, comma-separated, for blocked only.
+                Repeated IDs in adjacent valid blocked rounds trigger convergence_stalled; omission retains the legacy three-round rule.
                 Stop automatic fixing on breaker activation until the operator explicitly approves continuing.
                 To resolve a failed review, cite its #N or seq N in --summary and explain each fix and its verification in the report.
   review-resume ${reviewResumeUsage}

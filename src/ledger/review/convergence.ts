@@ -1,9 +1,14 @@
 import type { EventRecord, LedgerReader, TaskSpecState } from "../base/types";
 import { historicalReviewBindings, minimumReviewFloor } from "../spec/spec-state";
 import { readHistoricalReviewReceipt, readReviewReceipt } from "../review-facts/review-receipt";
+import { validOpenIssues } from "../review-facts/open-issues";
 
 type ReviewTarget = Pick<EventRecord, "task_id" | "repo" | "branch" | "seq">;
 type ResumeBoundaries = Map<string | null, number>;
+interface RoleWindow {
+  seqs: number[];
+  recentIssues: (string[] | undefined)[];
+}
 
 /** Read each role's most recent reset and the shared reset for this target. */
 function resumeBoundaries(ledger: LedgerReader, current: ReviewTarget): ResumeBoundaries {
@@ -36,8 +41,8 @@ function nativeReviewEvents(ledger: LedgerReader, current: ReviewTarget, floor: 
     .iterate(current.task_id, current.repo, current.branch, floor, current.seq);
 }
 
-/** Read native blocked contributions since each role's last pass or requirement/reset boundary. */
-export function convergenceContributions(ledger: LedgerReader, current: ReviewTarget) {
+/** Read native blocked contributions and their two latest issue lists within each role's window. */
+function convergenceWindows(ledger: LedgerReader, current: ReviewTarget) {
   const boundary = ledger.db
     .query<{ seq: number }, [string, number]>(
       `SELECT seq FROM events
@@ -52,7 +57,7 @@ export function convergenceContributions(ledger: LedgerReader, current: ReviewTa
   const resumes = resumeBoundaries(ledger, current);
   const bindings = historicalReviewBindings(ledger, current.task_id);
   const passed = new Set<string>();
-  const blocked = new Map<string, number[]>();
+  const blocked = new Map<string, RoleWindow>();
   for (const event of nativeReviewEvents(
     ledger,
     current,
@@ -60,19 +65,33 @@ export function convergenceContributions(ledger: LedgerReader, current: ReviewTa
   )) {
     const review = readHistoricalReviewReceipt(event, bindings);
     if (!review || passed.has(review.role) || event.seq <= resumeFloor(resumes, review.role)) continue;
+    const issues = review.open_issues;
+    if (issues !== undefined && (review.status !== "blocked" || !validOpenIssues(issues))) continue;
     if (review.status === "pass") passed.add(review.role);
     if (review.status === "blocked") {
-      const seqs = blocked.get(review.role) ?? [];
-      seqs.push(event.seq);
-      blocked.set(review.role, seqs);
+      const window = blocked.get(review.role) ?? { seqs: [], recentIssues: [] };
+      window.seqs.push(event.seq);
+      if (window.recentIssues.length < 2) window.recentIssues.push(issues);
+      blocked.set(review.role, window);
     }
   }
   return blocked;
 }
 
-/** Count native blocked reviews for the exact review group. */
-export function convergenceBlocked(ledger: LedgerReader, current: ReviewTarget, role: string) {
-  return convergenceContributions(ledger, current).get(role)?.length ?? 0;
+/** Preserve the blocked sequence lists used by scoped breaker recovery. */
+export function convergenceContributions(ledger: LedgerReader, current: ReviewTarget) {
+  return new Map([...convergenceWindows(ledger, current)].map(([role, window]) => [role, window.seqs]));
+}
+
+/** Compare adjacent issue lists, retaining the legacy three-round rule when IDs are omitted. */
+export function convergenceStall(ledger: LedgerReader, current: ReviewTarget, role: string) {
+  const window = convergenceWindows(ledger, current).get(role);
+  const count = window?.seqs.length ?? 0;
+  const [latest, previous] = window?.recentIssues ?? [];
+  if (latest === undefined) return { count, triggered: count >= 3 };
+  const previousIds = new Set(previous);
+  const stalledIssues = latest.filter((id) => previousIds.has(id));
+  return { count, triggered: stalledIssues.length > 0, stalledIssues };
 }
 
 /** Read current-freeze L3 contributions, retaining the shared pass boundary across role resets. */

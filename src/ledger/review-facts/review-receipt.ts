@@ -21,6 +21,7 @@ interface ReviewPayload {
     review_task_id?: string;
     review_floor_seq?: number;
     risk?: string;
+    open_issues?: unknown;
   };
 }
 
@@ -87,7 +88,7 @@ export function readBoundReviewReceipt(
 export function readHistoricalReviewReceipt(
   event: EventRecord,
   bindings: ReadonlyMap<number, ReviewBinding>,
-): ReviewReceipt | undefined {
+): (ReviewReceipt & { open_issues?: unknown }) | undefined {
   if (
     event.event_type !== "EVIDENCE_CAPTURED" ||
     event.actor !== "subagent" ||
@@ -109,7 +110,8 @@ export function readHistoricalReviewReceipt(
     if (receipt.status !== "blocked") return;
     if (receipt.risk !== "L1" && receipt.risk !== "L2" && receipt.risk !== "L3") return;
   }
-  return receipt;
+  const issues = payload?.meta?.open_issues;
+  return issues === undefined ? receipt : { ...receipt, open_issues: issues };
 }
 
 function parseReceipt(
