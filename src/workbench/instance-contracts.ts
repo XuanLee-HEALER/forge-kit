@@ -254,6 +254,34 @@ Only invariants, preferences and repos are permitted globally. Each repo key mus
       "forge instance list --json",
     ],
   },
+  security: {
+    yaml_example: `extensions:
+  security:
+    mode: pre_delivery
+    exposure: "Public HTTP API"
+    auth_boundary: "Service authorizes access to each account."
+    multi_tenant: true
+    agentic: false
+    untrusted_inputs: ["HTTP request data"]
+    assets: ["Account records"]
+    out_of_scope: ["Trusted deployment infrastructure"]
+    repos:
+      ".":
+        mode: none
+        multi_tenant: false
+        untrusted_inputs: []`,
+    io_protocol: `Query with forge instance show security [default|<repo>] --json. Omit the ID or use default for the global boundary. Use . for the root repository and ./default for a repository named default.
+Each item has kind security, id, source (core or workbench.yaml) and value {mode, exposure, auth_boundary, multi_tenant, agentic, untrusted_inputs, assets, out_of_scope}. List includes the global default first and explicitly configured repository entries afterward, only when extensions.security is configured. A configured repo named default shares the global entry's id and source; use ./default to query the repository entry.`,
+    invariants: `All fields are optional. mode accepts none (default) or pre_delivery. exposure and auth_boundary are nonempty strings when provided; both default to empty strings. multi_tenant and agentic are booleans, default false. untrusted_inputs, assets and out_of_scope are arrays of nonempty strings, default [].
+Only the global layer accepts repos, whose keys must be registered canonical repository paths. Each repository replaces individual declared fields and inherits omitted fields. Explicit false, none and [] replace inherited values; arrays are replaced as a whole. Null, unknown fields, invalid types and non-mapping layers are rejected. Instance queries and doctor validate every configured repository, including when mode is none.
+Enable the independent pre-delivery security review for an effective mode of pre_delivery or a substantive task declaration under ## Security Boundary in the SSOT. An empty heading, example or explanatory text alone does not enable it. With none and no substantive declaration, skip it. Align concrete review targets with the operator before dispatch.`,
+    verify_steps: [
+      "Load the example in a fixture with the root repository registered, then run forge doctor .",
+      "forge instance show security --json",
+      "forge instance show security . --json",
+      "forge instance list --json",
+    ],
+  },
 };
 
 export type ExtensionKind = keyof typeof contracts;
