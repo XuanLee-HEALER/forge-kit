@@ -32,7 +32,7 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
   const repositories = new Set<string>();
   if (options.repo && options.repo !== ".") repositories.add(options.repo);
   try {
-    root = findWorkbenchRoot(options.cwd);
+    root = options.doctorProjection && options.cwd ? options.cwd : findWorkbenchRoot(options.cwd);
     const repos = parseYamlFile<{ repos?: unknown }>(join(root, ".workbench", "workbench.yaml"))?.repos;
     if (Array.isArray(repos))
       for (const repo of repos) if (typeof repo === "string" && repo !== ".") repositories.add(repo);
