@@ -338,7 +338,13 @@ export class VerificationRun {
               ),
             },
           ) === "pass";
-        if (ok) this.execution?.recheck();
+        // A missing parser binding prevents incremental proof creation. Report the binding
+        // error when the selected commands otherwise succeeded, while preserving real failures.
+        const commandsPassed =
+          results.length === this.selection?.selected_stages.length &&
+          this.blockedStages.length === 0 &&
+          results.every((result) => !result.termination && result.exit_code === 0);
+        if (ok || (!this.execution?.keys && commandsPassed)) this.execution?.recheck();
         this.canRecordAborted = false;
         this.recordRun(ok);
       } else {
