@@ -28,7 +28,16 @@ export function preflightVerification(
     const action = config!.actions.get(id)!.value;
     for (const name of action.required_fixture_env ?? []) required.add(name);
     if (!action.inputs?.length) continue;
-    const directory = verificationDirectory(root, snap.repo, action.cwd, config!.repos);
+    const directory = (() => {
+      try {
+        return verificationDirectory(root, snap.repo, action.cwd, config!.repos);
+      } catch (error) {
+        throw new Error(
+          `Cannot resolve verification inputs for action "${id}": ${action.inputs!.join(", ")}\n` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    })();
     for (const input of action.inputs) {
       const label = `action "${id}": ${input}`;
       if (directory.target === "checkout") {
