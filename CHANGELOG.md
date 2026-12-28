@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.20]
+
+- Report Codex hook trust after initialization and guide users through session reload and trust verification before specification confirmation.
+- Expose standalone global Codex skill status and ownership-checked installation for source and portable distributions.
+- Bound review session reuse by effective phase checkpoints, target repair reviews to affected roles, and delegate large-material sampling with deterministic evidence.
+
 ## [0.13.19]
 
 - Define seven engineering invariants and six implementation preferences in the managed default engineering standards, with one shared source for documentation and built-in rules.

@@ -48,11 +48,16 @@ function expectReviewDispatchGuidance(review: string) {
     );
   }
 
-  const recheck = review.split("\n\n").find((paragraph) => paragraph.startsWith("修复后先查历史")) ?? "";
-  expect(recheck).toMatch(/同一冻结轮[^。]*原会话可续聊[^。]*必须优先[^。]*唤回首轮审稿人[^。]*H1\.\.H2/);
-  expect(recheck).toMatch(/`followup_task`[^。]*已完成的审稿人[^。]*`send_message`[^。]*仍在审查的审稿人/);
-  expect(recheck).toMatch(/禁止逐轮[^。]*`spawn_agent`[^。]*全量评审/);
-  expect(recheck).toMatch(/原会话不可续聊或规格 amend 后[^。]*fork_turns="none"[^。]*全审任务基线至 HEAD/);
+  const recheck = review.slice(review.indexOf("修复后先查历史"), review.indexOf("解除失败时"));
+  expect(recheck).toContain("PHASE_CHECKPOINTED");
+  expect(recheck).toMatch(/同阶段[^。]*`followup_task`[^。]*已完成[^。]*`send_message`/);
+  expect(recheck).toMatch(/有效签收后[^。]*关闭或退役[^。]*全部子评审/);
+  expect(recheck).toMatch(/下一阶段[^。]*重新派发[^。]*fork_turns="none"/);
+  expect(recheck).toMatch(
+    /未闭环 blocker[^。]*H1\.\.H2[^。]*只续接相关 reviewer-quality 分片和提出问题的全局角色/,
+  );
+  expect(recheck).toMatch(/差异触及其他分片文件或交界契约时才增派受影响片/);
+  expect(recheck).toMatch(/原会话不可续聊或规格 amend 后[^。]*fork_turns="none"[^。]*全审任务基线至候选/);
 }
 
 function recordHistoricalReview(s: Sandbox) {
@@ -130,7 +135,7 @@ test("sync installs the released delegation and review guidance and preserves hi
     const release = dirname(dirname(candidate));
     const sync = () => JSON.parse(s.ok([candidate, "sync", s.work])).lock;
     const lock = sync();
-    expect(lock.kit_version).toBe("0.13.19");
+    expect(lock.kit_version).toBe("0.13.20");
     expect(JSON.parse(s.read(".workbench/kit-lock.json"))).toEqual(lock);
     expect(JSON.parse(readFileSync(join(release, "package.json"), "utf8")).version).toBe(lock.kit_version);
     expect(Bun.TOML.parse(readFileSync(join(release, "kit.toml"), "utf8"))).toMatchObject({
@@ -208,7 +213,7 @@ test("sync installs the released delegation and review guidance and preserves hi
     ])
       expect(unblock).toMatch(rule);
     expect(review).toMatch(/--status blocked --risk L1\|L2\|L3.*pass 和 incomplete.*省略/);
-    expect(review).toMatch(/规格 amend 后.*新(?:开)?会话.*全审任务基线至 HEAD/);
+    expect(review).toMatch(/规格 amend 后角色水位已推进时.*新开相关独立会话.*全审任务基线至候选/);
 
     const repeatedLock = sync();
     expect(repeatedLock.kit_version).toBe(lock.kit_version);

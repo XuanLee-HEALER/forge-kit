@@ -53,15 +53,19 @@ flowchart TD
 解析错误可以通过 `CliParseFailure` 延迟到根入口按命令自己的协议报告。
 未在内部处理的异常由进程入口写到 stderr，退出码置为 1。
 自动化应分别保存退出状态、stdout 和已脱敏的 stderr，按各命令支持的格式读取结果。
+例如，`forge skill status --json` 成功完成查询时退出码为 0，其中 `status: "conflict"`
+表示需要处理冲突，自动化应检查该字段后再决定是否安装。`forge skill install` 遇到冲突则报错并非零退出。
+查询和安装的 JSON 字段、冲突原因及恢复步骤见[全局技能安装](../00-start/installation.md#可选的-codex-全局技能)。
 
-## v0.12.0 的顶层命令地图
+## 顶层命令地图
 
-根帮助末尾只列部分用法。下表列出全部 17 个顶层命令，具体参数以相应层级的 `--help` 为准。
+根帮助末尾只列部分用法。下表列出常用顶层命令，具体参数以相应层级的 `--help` 为准。
 
 | 职责 | 顶层命令 | 典型用途与边界 | 设计章节 |
 | --- | --- | --- | --- |
 | 安装 | `init` | 为指定目录安装工作台，先检查已有文件冲突 | [安装计划](../03-workbench/instance-and-sync.md) |
 | 安装 | `add-repo` | 登记已有 repo，`--workbench` 指定所属工作台 | [repo card](../03-workbench/living-map.md) |
+| 安装 | `skill` | 独立查询、安装全局 `$forge-kit` 技能，无需工作台 | [全局技能](../00-start/installation.md#可选的-codex-全局技能) |
 | 安装 | `sync` | 更新受管资产，可用 `--no-ui-register` 跳过自动注册 | [同步边界](../03-workbench/instance-and-sync.md) |
 | 开发接力 | `ledger relay <task-id>` | 记录 OPEN 任务进度和各 repo 的 HEAD，供新主会话用 `$ready` 接续 | [Session Relay](../02-engine/parent-child-and-memory.md#session-relay-记录-open-任务的接力点) |
 | 诊断 | `doctor` | 检查安装、配置及账本，`--json` 保留结构化问题 | [健康检查](../03-workbench/instance-and-sync.md) |

@@ -55,3 +55,14 @@ export function checkCodexHooksTrust(
     return { checked: false, trustedCount: 0, totalCount: 0, hooksPath: resolvedHooksPath };
   }
 }
+
+const hooksTrustHint =
+  "If you just initialized this workbench in an existing Codex session, that session cannot discover the new .codex/hooks.json. Exit and run codex resume -C <dir> <session_id>, or open a new Codex session in the workbench directory. Then review and trust the hooks via /hooks (or Codex Desktop Settings → Hooks) to activate guard & ledger hooks.";
+
+/** Add the recovery hint only when the trust check reports untrusted handlers. */
+export function diagnoseCodexHooksTrust(workbenchRoot: string) {
+  const trust = checkCodexHooksTrust(workbenchRoot);
+  return trust.checked && trust.trustedCount < trust.totalCount
+    ? { ...trust, hint: hooksTrustHint }
+    : { ...trust, hint: undefined };
+}

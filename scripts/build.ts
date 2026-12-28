@@ -5,6 +5,7 @@ import {
   embeddedVerificationPlugin,
 } from "../src/verification-runtime/execution/embedded-script-build";
 
+import { checkInstallSkill } from "./generate-install-skill";
 import { buildDocs } from "./build-docs";
 import { embeddedShellParser } from "./build-shell-parser";
 import { buildUi, inspectBuildOutput } from "./build-ui";
@@ -17,6 +18,7 @@ const manifest = Bun.TOML.parse(readFileSync(join(root, "kit.toml"), "utf8")) as
 };
 if (manifest.managed.bin_bundles.join(",") !== "cli.js")
   throw new Error("Expected a single managed CLI bundle");
+await checkInstallSkill();
 const oldJavaScript = inspectBuildOutput(dist, cliOnly);
 mkdirSync(dist, { recursive: true });
 

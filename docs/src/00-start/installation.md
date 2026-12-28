@@ -47,9 +47,65 @@ curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/
 安装器会报告实际安装路径。跳过时不需要可用的 Codex，也会保留原有全局技能。
 
 若可选步骤失败，安装器会报告便携 CLI 已安装完成及技能失败的具体原因，并非零退出。
-解决原因后，用原安装参数加 `--install-codex-skill` 重试即可。
+解决原因后，可用原安装参数加 `--install-codex-skill` 重试。
 同名用户文件、目录、符号链接或已被修改的受管技能不会被覆盖。完整的受管技能可重复安装或随版本更新。
 Codex 也会发现 `~/.agents/skills/` 中已有的技能，若存在同名项，调用时请核对 Codex 实际发现和选择的技能。
+
+从 v0.13.20 起，已构建的源码版和便携版均可独立查询及安装当前发行的全局技能，无需先初始化工作台：
+
+```sh
+forge skill status --json
+forge skill install
+forge skill install --force --json
+```
+
+独立命令要求 PATH 上可用的 Codex CLI，或显式设置非空 `CODEX_HOME`。
+`status` 只读，返回 `missing`（未安装）、`current`（当前）、`update_available`（可更新）或 `conflict`（冲突），以及实际目标路径。
+`install` 返回 `installed`（首次安装）、`unchanged`（内容未变）或 `updated`（已更新）。
+`--force` 可重新写入安全的受管副本，路径冲突、本地修改或无有效归属记录时仍会拒绝安装。
+可在两条命令后加 `--json` 获取机器可读结果，或加 `--help` 查看用法。
+
+两条命令成功返回时，JSON 均包含以下字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `status` | 上述查询分类或安装结果 |
+| `path` | 实际目标 `SKILL.md` 的绝对路径 |
+| `tag` | 当前 CLI 所在发行版的标签，例如 `v0.13.20` |
+| `installedTag` | 仅在查询结果为 `current` 或 `update_available` 时出现，表示已有受管副本的发行标签 |
+| `reason` | 仅在查询结果为 `conflict` 时出现，说明检测到的冲突 |
+
+`status` 完成检查并返回 `conflict` 时退出码仍为 0。自动化必须读取 `status` 字段，
+确认没有冲突才进入安装步骤。安装遇到冲突时会保留原内容，向 stderr 报错并非零退出，
+即使指定 `--json` 或 `--force` 也是如此。无法定位环境、发行资产无效等查询失败也会非零退出。
+安装会重新验证目标，查询结果不能保证后续安装成功。
+
+例如，独立的 `CODEX_HOME` 中已有用户创建的同名技能时，查询可能返回（路径为示例）：
+
+```sh
+forge skill status --json
+```
+
+```json
+{"status":"conflict","reason":"Unmanaged or modified Codex Skill: /path/to/codex/skills/forge-kit","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.20"}
+```
+
+先根据 `path`、`reason` 检查目标及其祖先目录。若与便携安装目录或其他技能发现根重叠，
+或存在不安全的链接、非目录祖先，先更正 `CODEX_HOME` 或路径配置，勿移动发行目录或盲目跟随链接。
+若冲突来自确认属于自己的独立同名技能或本地修改的副本，备份完整目录（含现有管理记录），
+再将该冲突目录移到技能发现根之外的安全位置。不要删除不明文件、伪造归属记录或摘要。
+处理后重新查询，确认分类为 `missing`、`current` 或 `update_available`，再重试：
+
+```sh
+forge skill status --json
+forge skill install --json
+```
+
+首次安装成功的示例：
+
+```json
+{"status":"installed","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.20"}
+```
 
 旧版本如无全局技能资产，默认跳过全局步骤，显式要求安装则报告失败。便携版升级或回退仍可完成，
 已安装的全局技能会保留，直至用户选择安装含有效资产的版本来更新它。

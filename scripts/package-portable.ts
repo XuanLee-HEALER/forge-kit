@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { CORE_SKILLS, skillDocument } from "../src/assets/skills";
+import { validateSkillMetadata } from "../src/skill/metadata";
 import { docsManifestName, inspectDocsOutput } from "./build-docs";
 import { checkVersion } from "./check-version";
 
@@ -76,18 +77,11 @@ function assertGlobalSkill(root: string): void {
   const path = join(root, globalSkill);
   if (lstatSync(path).nlink !== 1) fail(globalSkill);
   try {
-    const content = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
-    const match = /^---\r?\nname: forge-kit\r?\ndescription: ("[^\r\n]+")\r?\n---\r?\n([\s\S]+)$/.exec(
-      content,
-    );
-    if (match) {
-      const description: unknown = JSON.parse(match[1]);
-      if (typeof description === "string" && description.trim() && match[2].trim()) return;
-    }
+    validateSkillMetadata(readFileSync(path));
+    return;
   } catch {
     fail(globalSkill);
   }
-  fail(globalSkill);
 }
 
 function assertTree(root: string, relative: string, expected: Entries): void {

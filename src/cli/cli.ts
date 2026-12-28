@@ -86,6 +86,27 @@ function createProgram() {
   forge ledger readiness <task-id> [--repo <repo>] [--json]`,
     );
 
+  const skill = program.command("skill").description("Manage the global Codex Skill");
+  skill
+    .command("status")
+    .description("Inspect global Codex Skill ownership and version")
+    .option("--json", "Output JSON")
+    .addHelpText(
+      "after",
+      "\nA completed inspection exits 0 even for status=conflict. Check status before installing.\nJSON includes status, path, tag, installedTag for a managed copy, and reason for a conflict.",
+    )
+    .action(async (options) => (await import("../skill/cli")).skillCommand("status", options));
+  skill
+    .command("install")
+    .description("Install or update the global Codex Skill")
+    .option("--force", "Rewrite a managed global Codex Skill")
+    .option("--json", "Output JSON")
+    .addHelpText(
+      "after",
+      "\nSuccessful JSON includes status (installed, unchanged, or updated), path, and tag.\nConflicts fail with a nonzero exit and preserve existing content, including with --force.",
+    )
+    .action(async (options) => (await import("../skill/cli")).skillCommand("install", options));
+
   registerWorkbenchCommands(program);
   registerApplyCommands(program);
   registerRuntimeCommands(program);
