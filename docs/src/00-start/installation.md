@@ -47,9 +47,23 @@ curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/
 安装器会报告实际安装路径。跳过时不需要可用的 Codex，也会保留原有全局技能。
 
 若可选步骤失败，安装器会报告便携 CLI 已安装完成及技能失败的具体原因，并非零退出。
-解决原因后，用原安装参数加 `--install-codex-skill` 重试即可。
+解决原因后，可用原安装参数加 `--install-codex-skill` 重试。
 同名用户文件、目录、符号链接或已被修改的受管技能不会被覆盖。完整的受管技能可重复安装或随版本更新。
 Codex 也会发现 `~/.agents/skills/` 中已有的技能，若存在同名项，调用时请核对 Codex 实际发现和选择的技能。
+
+从 v0.13.20 起，已构建的源码版和便携版均可独立查询及安装当前发行的全局技能，无需先初始化工作台：
+
+```sh
+forge skill status --json
+forge skill install
+forge skill install --force --json
+```
+
+独立命令要求 PATH 上可用的 Codex CLI，或显式设置非空 `CODEX_HOME`。
+`status` 只读，返回 `missing`（未安装）、`current`（当前）、`update_available`（可更新）或 `conflict`（冲突），以及实际目标路径。
+`install` 返回 `installed`（首次安装）、`unchanged`（内容未变）或 `updated`（已更新）。
+`--force` 可重新写入安全的受管副本，路径冲突、本地修改或无有效归属记录时仍会拒绝安装。
+可在两条命令后加 `--json` 获取机器可读结果，或加 `--help` 查看用法。
 
 旧版本如无全局技能资产，默认跳过全局步骤，显式要求安装则报告失败。便携版升级或回退仍可完成，
 已安装的全局技能会保留，直至用户选择安装含有效资产的版本来更新它。
