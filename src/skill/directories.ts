@@ -53,7 +53,7 @@ export async function withSkillDirectories<T>(
   root: string,
   create: boolean,
   protectedPaths: ProtectedPaths,
-  action: (ops: DirectoryOps) => T,
+  action: (ops: DirectoryOps) => T | Promise<T>,
 ): Promise<T | undefined> {
   const { dlopen, read } = await import("bun:ffi");
   const library = dlopen("/usr/lib/libSystem.B.dylib", {
@@ -167,7 +167,7 @@ export async function withSkillDirectories<T>(
     if (!skills) return;
     pinned.push(skills);
     check();
-    return action({ codex, skills, check, at, openDirectory, mkdir, remove, move });
+    return await action({ codex, skills, check, at, openDirectory, mkdir, remove, move });
   } finally {
     for (const dir of pinned.reverse()) fs.closeSync(dir.fd);
     library.close();

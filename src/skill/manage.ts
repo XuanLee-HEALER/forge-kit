@@ -158,7 +158,7 @@ function cleanStage(
   }
 }
 // Stage outside discovery, move whole directories, and preserve any unexpected detached contents.
-function manageSkill(
+async function manageSkill(
   ops: DirectoryOps,
   bytes: Buffer | undefined,
   tag: string,
@@ -174,6 +174,9 @@ function manageSkill(
   const lock = ops.mkdir(skills, lockName);
   const lockNode = fdStat(lock.fd);
   try {
+    // Signal listeners run on the event loop. Yield only inside the owned cleanup scopes.
+    await Bun.sleep(0);
+    checkSignal();
     let previous: Skill | undefined;
     try {
       previous = ownedSkill(ops, skills);
@@ -239,6 +242,7 @@ function manageSkill(
           fs.closeSync(dir.fd);
         }
       }
+      await Bun.sleep(0);
       checkSignal();
       const current = ownedSkill(ops, skills);
       requireThat(previous ? sameSkill(previous, current) : !current, `Codex Skill changed: ${target}`);
@@ -260,6 +264,7 @@ function manageSkill(
         removeSkill(ops, stage, previous);
       }
       if (uninstall) log(`Removed managed Codex Skill at ${target}`);
+      await Bun.sleep(0);
       checkSignal();
       return previous ? ("updated" as const) : ("installed" as const);
     } finally {

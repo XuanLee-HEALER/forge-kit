@@ -30,7 +30,11 @@ export async function probeCodex(
         reject(new Error("Codex --version timed out"));
       }, 10000);
     });
-    const [output, code] = await Promise.race([Promise.all([versionOutput(), child.exited]), deadline]);
+    const exited = child.exited.then((code) => {
+      checkSignal();
+      return code;
+    });
+    const [output, code] = await Promise.race([Promise.all([versionOutput(), exited]), deadline]);
     checkSignal();
     requireThat(code === 0, `Codex --version failed (exit ${code})`);
     requireThat(
@@ -41,8 +45,12 @@ export async function probeCodex(
     );
   } finally {
     clearTimeout(timer);
-    if (child && child.exitCode === null) child?.kill("SIGKILL");
-    if (reader) await reader.cancel().catch(() => {});
-    onChild(undefined);
+    try {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      if (reader) await reader.cancel().catch(() => {});
+      if (child) await child.exited;
+    } finally {
+      onChild(undefined);
+    }
   }
 }
