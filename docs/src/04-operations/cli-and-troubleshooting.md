@@ -116,6 +116,12 @@ forge ledger memory "$TASK" --json
 若检查期间 checkout 发生变化，等候选稳定后重查。只补当前候选缺失的证据，
 最后重新检查整项任务；预交付就绪后，还需以远端回执（如 `push-sync` 或 PR 合并结果）确认目标端已接收。
 
+`forge instance contract security --json` 可查看防护边界契约；`forge instance show security default --json` 查询生效全局值，使用仓名查询覆盖结果。配置未知字段、仓名或非法类型时按报错字段修正，Doctor 同样诊断。
+
+计划外整体重写时使用 `forge ledger abandon "$TASK" --reason "<原因>"` 终止旧任务并另开任务。废弃只接受 OPEN 任务；尚有未处置子任务或成果时拒绝。不得手改评审基线 SHA。
+
+新流程登记 blocked 时使用 `review-record --open-issues Q-1,Q-2`，列全未闭合的本角色问题。空值、空项、内部空白或控制字符会拒绝；pass/incomplete 不传此参数。
+
 若 `review-record` 回执触发 `circuit_breaker.triggered: true`，立即停止自动续修，向操作者说明触发原因和代价。只有本轮明确续修授权后，才可按 `forge ledger review-resume --help` 的用法登记恢复，如实填写 `--reason` 并限定授权目标。代理不得自行放行。未修的评审阻断仍须处理，风险接受继续走 `rw-` 人工审批。
 如用 `--json` 登记恢复，二次解析回执中的 `payload_json` 字符串，核对挂载、角色、恢复前序号和计数。见 [恢复回执与重试](../02-engine/review-model.md#连续阻断与体积提示)。
 

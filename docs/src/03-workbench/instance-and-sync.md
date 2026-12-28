@@ -65,7 +65,7 @@ extensions:
       argv: ["bun", "run", "test:affected"]
       inputs: ["package.json", "bun.lock", "scripts/test-affected.ts", "scripts/test-all.ts", "scripts/test-suite-plan.ts", "scripts/test-suite-scheduling.ts"]
   stages:
-    staticCheck: {action: check}
+    staticCheck: {action: check, always: true}
     affectedTests: {action: affectedTests, depends_on: [staticCheck]}
   verification:
     stages: [staticCheck, affectedTests]
@@ -87,6 +87,8 @@ extensions:
 `when_globs: ["services/**", "rules.json"]`。字段只允许用于绑定 `purpose: verify` 的阶段。
 规则与 `non_advanceable_globs` 的 repo 相对路径语法相同，支持 `*`、`**`、`?`，裸文件名匹配 repo 根。
 配置报错会指出该字段及不合法的数组项。省略时该阶段总会被选中，示例中的测试选择器因此也会收到可信空集。
+
+每个候选必须实跑的阶段可设置 `always: true`，默认 false。选中动作的 `inputs` 和动作或阶段声明的 `required_fixture_env` 在准备及隔离检出前预检。夹具要求为非空变量名数组，运行时使用 `--fixture-env` 显式提供对应可读文件。
 
 `depends_on` 是可选的验证阶段 ID 数组，默认无依赖，仅适用于 `purpose: verify` 阶段。
 元素不得重复，且须引用有效的其他验证阶段。每个有效列表中的直接依赖都必须已列入且位于依赖者之前。
@@ -120,6 +122,35 @@ forge instance contract verification --json
 `forge instance show review default --json` 核对其 `source` 和 `value`。
 `contract` 给出可配置字段与验收方式，也能在工作台之外查询。
 `instance run <stage-id>` 会实际运行阶段，排查配置和来源时先用查询入口。
+
+## 独立防护边界配置
+
+L1 可选扩展 `extensions.security` 定义交付前已有防护契约的核对边界。支持全局默认与 `repos.<repo>` 逐字段覆盖。
+
+| 字段 | 类型与默认 |
+| --- | --- |
+| `mode` | `none`（默认）或 `pre_delivery` |
+| `exposure`、`auth_boundary` | 非空字符串，省略则默认空字符串 |
+| `multi_tenant`、`agentic` | 布尔值，默认 false |
+| `untrusted_inputs`、`assets`、`out_of_scope` | 非空字符串项组成的数组，默认 [] |
+
+仓级显式 false、none 或空数组覆盖继承值，数组整体替换。未知字段、仓名、非法模式、null 或类型错误均定位报错，即使查询其他仓也不忽略无效配置。
+
+```yaml
+extensions:
+  security:
+    mode: pre_delivery
+    exposure: Internal service
+    auth_boundary: Service owns authorization
+    assets: [Project records]
+    repos:
+      client:
+        mode: none
+```
+
+示例假定 client 已登记。用 `forge instance contract security --json` 查字段契约，用 `forge instance show security [default|<repo>] --json` 查有效值和来源，省略 ID 默认全局；根仓使用 `.`，名为 default 的仓使用 `./default`。旧实例默认 mode none，无需迁移。实例 list 仅在显式配置后列出相关生效项。
+
+Apply、grill、feature 可根据现有 HTTP、RPC、鉴权、数据库、文件、CLI 与 LLM 工具入口归纳职责，用 2–4 道白话选择题请操作者确认或调整，代拟实例配置或任务 SSOT 的 `## Security Boundary` 声明。配置变更需要授权；任务声明沿规格确认流程。具体启用门控与裁决见[独立防护核对](../02-engine/review-model.md#独立交付前防护核对)。安装与 sync 投影 `reviewer-security` 和 `security-rubric.md`，Doctor 核对受管文件及模型；私有配置仍由实例维护。
 
 ## 工程规范与实例偏好
 

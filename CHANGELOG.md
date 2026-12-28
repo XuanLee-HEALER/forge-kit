@@ -1,13 +1,13 @@
 # Changelog
 
-## [0.13.23]
+## [0.13.24]
 
+- Keep routine reviews grounded in reachable business paths, frozen contracts and actual losses, and move defensive contract checks to an independent, optional pre-delivery review.
+- Track stable open issue IDs to distinguish recurring blockers from newly surfaced issues, preserving legacy convergence behavior and independent L3 accounting.
+- Add effective global and repository security boundary configuration, managed read-only Deep review guidance, and operator decisions for pre-delivery defensive findings.
 - Select verification stages by the full task diff, with always-run stages and validated cross-commit inheritance of unaffected stage evidence.
 - Check declared action inputs and required fixture files before checkout or preparation, and expose execution, reuse and skip results with original receipt provenance.
 - Guide development toward affected tests and a single task-level verification of each stable delivery candidate.
-
-## [0.13.22]
-
 - Reduce Guard specification and test lock check latency with readonly ledger snapshots, shared per-check reads, and conservative path filtering while preserving existing lock and failure semantics.
 - Add `forge ledger abandon` to end an open task with an audited reason, release its physical locks, and retain its history in ledger queries and Observatory without counting it as delivered.
 - Derive current release expectations in tests from `package.json` and ensure temporary UI test service processes are reclaimed on success, failure, and test process exit.

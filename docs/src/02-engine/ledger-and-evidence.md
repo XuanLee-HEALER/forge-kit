@@ -250,6 +250,10 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 - **读取。** `src/ledger/queries.ts` 反查任务，`checkout.ts` 定位 checkout，`memory/memory-evidence.ts` 投影新鲜度，`task-runs.ts` 管临时产物。
 - **判定。** 从 `src/ledger/readiness/readiness.ts` 进入，沿同目录的 `readiness-context.ts`、`readiness-evidence.ts`、`readiness-gaps.ts` 分别查策略、事实和缺口。
 
+## 评审问题 ID
+
+原生评审的 blocked 事件可在 `meta.open_issues` 记录该角色全部未闭合问题 ID 数组。新流程通过 `review-record --open-issues Q-1,Q-2` 登记，旧事件没有该字段也无需迁移。稳定 ID 用于识别最近两轮同一问题的停滞，具体计数、兼容规则及恢复见[评审模型](review-model.md#连续阻断与体积提示)。
+
 ## 废弃任务
 
 使用 `forge ledger abandon <task-id> --reason "<原因>" [--json] [--actor <名称>]` 永久废弃一个 OPEN 任务，无需交付验证。成功后状态为 ABANDONED，规格与测试物理锁立即解除，任务不可重开或继续交付。父任务必须先处置未完成的子任务和未吸收或丢弃的子任务成果。废弃子任务不阻塞父任务。
