@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { openReadonlySqlite } from "../shared/sqlite-readonly";
 import { canonicalRepoPath } from "../workbench/config";
 import { exportArchive } from "./archive/files-legacy";
 import * as archive from "./delivery/archive";
@@ -56,13 +57,15 @@ export class Ledger {
     this.dbPath = opts?.dbPath ?? ledgerDbPath(workbenchRoot);
     if (!opts?.readonly) mkdirSync(dirname(this.dbPath), { recursive: true });
     const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
-    this.db = new Database(this.dbPath, opts?.readonly ? { readonly: true } : { create: true });
+    const busyMs = opts?.busyTimeoutMs ?? 2500;
+    this.db = opts?.readonly
+      ? openReadonlySqlite(this.dbPath, busyMs)
+      : new Database(this.dbPath, { create: true });
     this.db.function("canonical_repo", (repo) =>
       typeof repo === "string" ? canonicalRepoPath(workbenchRoot, repo) : null,
     );
     // Set busy_timeout FIRST (lower than outer hook timeout to prevent colliding timeouts).
-    const busyMs = opts?.busyTimeoutMs ?? 2500;
-    this.db.run(`PRAGMA busy_timeout = ${busyMs};`);
+    if (!opts?.readonly) this.db.run(`PRAGMA busy_timeout = ${busyMs};`);
     this.db.run("PRAGMA foreign_keys = ON;");
     if (!opts?.readonly) {
       ensureInitialized(this.db);
