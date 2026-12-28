@@ -201,6 +201,7 @@ export function receiptRules(
       meta.startup_failure
     )
       return;
+    if (event.sha !== head && verification.stages.some((id) => instance.stages.get(id)?.value.always)) return;
     if (environment !== "isolated" && environment !== verification.environment)
       throw new Error("verification policy environment changed; rerun forge verify");
     const fromPolicy = policyAt(event.sha, environment);
