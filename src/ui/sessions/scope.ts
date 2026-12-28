@@ -60,7 +60,7 @@ export function sessionEvidence(instance: Instance, taskId: string): SessionEvid
   return withReadLedger(instance.root, (ledger) => readEvidence(ledger, taskId));
 }
 
-/** Recognize the two terminal states whose lists are served entirely from summaries. */
+/** Recognize terminal states whose lists are served entirely from summaries. */
 export function terminalTask(task: Pick<TaskRecord, "status">): boolean {
   return task.status === "CLOSED" || task.status === "CANCELLED" || task.status === "ABANDONED";
 }

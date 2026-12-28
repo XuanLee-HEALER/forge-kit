@@ -135,7 +135,7 @@ function TaskHeader({
           ))}
         </div>
       )}
-      {(!closure || closure.status === "available") && (
+      {detail?.task.status !== "ABANDONED" && (!closure || closure.status === "available") && (
         <nav class="task-stage-links" aria-label="四阶段门禁进度">
           {stages.map((id) => {
             const stage = detail?.stages.find((entry) => entry.id === id);

@@ -86,10 +86,10 @@ const bindingKey = (repo: string, branch: string) => JSON.stringify([repo, branc
 export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
   if (!detail) return null;
   const { closure, readiness } = detail;
-  if (closure && closure.status !== "available")
+  if (detail.task.status === "ABANDONED" || (closure && closure.status !== "available"))
     return (
       <Section title="历史记录">
-        <ClosureNote closure={closure} />
+        {closure && <ClosureNote closure={closure} />}
         {detail.phase && <PhaseHistory phase={detail.phase} />}
         <div class="gate-extras">
           <details>
