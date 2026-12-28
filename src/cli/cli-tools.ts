@@ -9,6 +9,7 @@ import {
   reportParseErrors,
 } from "../cli-base/cli-options";
 import type { VerifyOptions } from "../verify/wb-verify";
+import { redactSecrets } from "../shared/redact";
 
 /**
  * Register verification options and preserve the explicit command after the first separator verbatim.
@@ -74,12 +75,10 @@ function registerVerifyCommand(program: Command) {
   preserveOptionValueSyntax(verify);
   verify.action(async (options: VerifyOptions) => {
     const { verifyCli } = await import("../verify/wb-verify");
-    const { verificationOutput } = await import("../verify/verification-output");
-    const output = verificationOutput(options);
     try {
-      printResult(output.project(verifyCli(options, forwarded)));
+      printResult(verifyCli(options, forwarded));
     } catch (error) {
-      throw output.error(error);
+      throw new Error(redactSecrets(error instanceof Error ? error.message : String(error)));
     }
   });
 }

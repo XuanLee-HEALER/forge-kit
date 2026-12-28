@@ -1,34 +1,15 @@
 import { basename, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
-import { redactArguments, redactSecrets } from "../shared/redact";
+import { redactArguments, redactSecrets, sensitiveKey } from "../shared/redact";
+import { atomicWriteFile } from "../shared/fs-safe";
 import { VerificationInputError } from "./execution/verification-preflight";
 import { findWorkbenchRoot, parseYamlFile } from "../workbench/config";
 
-/** New verification declarations opt the doctor report into the sanitized public projection. */
-export function hasIncrementalVerificationDeclarations(root: string) {
-  try {
-    const config = parseYamlFile<{ extensions?: Record<string, unknown> }>(
-      join(root, ".workbench", "workbench.yaml"),
-    );
-    return ["actions", "stages"].some((section) => {
-      const entries = config?.extensions?.[section];
-      if (!entries || typeof entries !== "object" || Array.isArray(entries)) return false;
-      return Object.values(entries).some(
-        (entry) =>
-          entry &&
-          typeof entry === "object" &&
-          (Object.hasOwn(entry, "always") || Object.hasOwn(entry, "required_fixture_env")),
-      );
-    });
-  } catch {
-    // Doctor retains the original malformed-envelope diagnosis when no declarations can be decoded.
-    return false;
-  }
-}
+type VerificationReportOptions = { cwd?: string; repo?: string; doctorProjection?: boolean };
 
-/** Sanitize the CLI projection only; ledger and failure-parser references retain their original values. */
-export function verificationOutput(options: { cwd?: string; repo?: string; doctorProjection?: boolean }) {
+/** Sanitize a report copy while retaining its local runtime source and evidence references. */
+export function verificationOutput(options: VerificationReportOptions) {
   let root = "";
   const repositories = new Set<string>();
   if (options.repo && options.repo !== ".") repositories.add(options.repo);
@@ -48,7 +29,7 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
   }
   const identifiers = [...repositoryLabels.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
   const escapePattern = (value: string) => value.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
-  const nameBoundary = options.doctorProjection ? "\\p{L}\\p{N}_-" : "\\p{L}\\p{N}_.-";
+  const nameBoundary = "\\p{L}\\p{N}_-";
   const names = identifiers.length
     ? new RegExp(
         `(?<![${nameBoundary}])(?:${identifiers.map(escapePattern).join("|")})(?![${nameBoundary}])`,
@@ -80,7 +61,17 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
       )
     : [];
 
-  function clean(value: string, relativeInputs: readonly string[] = []) {
+  function redactRepositoryNames(value: string, localDiagnostic: boolean) {
+    return names
+      ? value.replace(names, (match, offset: number, full: string) =>
+          localDiagnostic && /(?:action|stage) ["']?$/i.test(full.slice(0, offset))
+            ? match
+            : repositoryLabels.get(match)!,
+        )
+      : value;
+  }
+
+  function clean(value: string, relativeInputs: readonly string[] = [], localDiagnostic = false) {
     let text = redactSecrets(value);
     const paths: string[] = [];
     const protect = (path: string) => {
@@ -94,7 +85,10 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
       const operand = new RegExp(`(?<=: |, )${escapePattern(path)}(?=$|[,;\\r\\n])`, "g");
       text = text.replace(operand, protect);
     }
-    if (logPattern) text = text.replace(logPattern, (_match, path: string) => protect(path));
+    if (logPattern)
+      text = text.replace(logPattern, (_match, path: string) =>
+        protect(localDiagnostic ? path : redactRepositoryNames(path, false)),
+      );
     for (const path of doctorRoots) text = text.replaceAll(path + "/", "./").replaceAll(path, "<workbench>");
     for (const path of privateRoots) text = text.replaceAll(path, "[redacted path]");
     // Paths in quoted diagnostics can contain spaces; ordinary stack traces and
@@ -108,28 +102,18 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
       )
       .replace(/(?<![\w/])(?:~[\\/]|[A-Za-z]:[\\/]|\\\\)[^\s"'<>()[\]{},;]+/g, "[redacted path]");
     text = text.replace(/(?:\[redacted path\]){2,}/g, "[redacted path]");
-    if (names)
-      text = text.replace(names, (match, offset: number, full: string) =>
-        !options.doctorProjection && /(?:action|stage) ["']?$/i.test(full.slice(0, offset))
-          ? match
-          : repositoryLabels.get(match)!,
-      );
+    text = redactRepositoryNames(text, localDiagnostic);
     return text.replace(/\u0001(\d+)\u0002/g, (match, index) => paths[Number(index)] ?? match);
   }
 
   function project(value: unknown, key?: string): unknown {
+    if (key && sensitiveKey(key)) return "***";
     if (typeof value === "string") {
-      if (key === "stage" || key === "action" || key === "task_id" || key === "id") return value;
-      if (
-        options.doctorProjection &&
-        key &&
-        ["check", "level", "extension", "contract_cmd", "reason"].includes(key)
-      )
-        return value;
       if (key === "checkout") return "[redacted path]";
       if (key === "log_path" && logPattern) {
         const matched = value.match(logPattern);
-        if (matched?.[0] === value) return value.slice(root.length + 1);
+        if (matched?.[0] === value)
+          return redactRepositoryNames(redactSecrets(value.slice(root.length + 1)), false);
       }
       if (key === undefined && /^(?:file:\/\/\/|\/(?!\/)|~\/|[A-Z]:[\\/]|\\\\)/i.test(value))
         return "[redacted path]";
@@ -137,11 +121,18 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
     }
     if (Array.isArray(value)) {
       const items =
-        key === "command" && value.every((item) => typeof item === "string") ? redactArguments(value) : value;
+        (key === "command" || key === "argv") && value.every((item) => typeof item === "string")
+          ? redactArguments(value)
+          : value;
       return items.map((item) => project(item));
     }
     if (value && typeof value === "object")
-      return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, project(item, name)]));
+      return Object.fromEntries(
+        Object.entries(value).map(([name, item]) => [
+          redactRepositoryNames(redactSecrets(name), false),
+          project(item, name),
+        ]),
+      );
     return value;
   }
 
@@ -156,8 +147,18 @@ export function verificationOutput(options: { cwd?: string; repo?: string; docto
         clean(
           error instanceof Error ? error.message : String(error),
           inputError instanceof VerificationInputError ? inputError.relativeInputs : undefined,
+          true,
         ),
       );
     },
   };
+}
+
+/** Publish a sanitized report as JSON without altering local runtime output or ledger evidence. */
+export function writeVerificationReport(
+  file: string,
+  value: unknown,
+  options: VerificationReportOptions,
+): void {
+  atomicWriteFile(file, JSON.stringify(verificationOutput(options).project(value), null, 2) + "\n");
 }

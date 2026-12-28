@@ -23,7 +23,8 @@ import { createTemporaryDirectory } from "./isolation/verification-temp";
 import { prepareIncrementalVerification } from "./execution/incremental-verification";
 import { executeVerificationPreparation } from "./execution/verification-prepare";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
-import { preflightVerification } from "./execution/verification-preflight";
+import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
+import { verificationOutput } from "./verification-output";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -110,7 +111,18 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const selectedStages = manifest?.receipt.selected_stages ?? [];
     const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
     run.phase = "verification static preflight";
-    preflightVerification(root, snap, config, selectedStages, prepare, values.fixtureEnv);
+    try {
+      preflightVerification(root, snap, config, selectedStages, prepare, values.fixtureEnv);
+    } catch (error) {
+      // Static input diagnostics can contain paths from Git and filesystem errors.
+      // Sanitize the diagnostic before abort records it and appends its readable local log path.
+      if (error instanceof VerificationInputError)
+        throw new VerificationInputError(
+          verificationOutput({ cwd: root, repo: snap.repo }).error(error).message,
+          error.relativeInputs,
+        );
+      throw error;
+    }
     run.phase = "instance configuration";
     if (!kind && config)
       run.policyDigest = verificationPolicy(root, snap.repo, snap.head, config, actualEnvironment, snap.dir);
@@ -222,7 +234,10 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
   } catch (error) {
     if (error instanceof VerificationSchedulingError) throw error;
     run?.schedule?.checkpoint();
-    throw run?.canRecordAborted ? run.abort(error) : error;
+    const failure = run?.canRecordAborted ? run.abort(error) : error;
+    if (run?.phase === "verification static preflight")
+      throw verificationOutput({ cwd: root, repo: run.snap.repo }).error(failure);
+    throw failure;
   } finally {
     try {
       run?.dispose();

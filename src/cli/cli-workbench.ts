@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { redactSecrets } from "../shared/redact";
 import {
   currentWorkbench,
   legacyParseError,
@@ -246,29 +247,31 @@ export function registerWorkbenchCommands(program: Command) {
     .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
       const { doctorWorkbench } = await import("../workbench-ops/doctor");
       const { diagnoseCodexHooksTrust } = await import("../workbench-ops/doctor-hooks-trust");
-      const { hasIncrementalVerificationDeclarations, verificationOutput } = await import(
-        "../verify/verification-output"
-      );
-      const report = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
-      const rawTrust = diagnoseCodexHooksTrust(report.root);
-      const redact = hasIncrementalVerificationDeclarations(report.root);
-      const res = redact
-        ? { ...verificationOutput({ cwd: report.root, doctorProjection: true }).project(report), root: "." }
-        : report;
-      const trust = redact ? { ...rawTrust, hooksPath: ".codex/hooks.json" } : rawTrust;
+      const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
+      const trust = diagnoseCodexHooksTrust(res.root);
       if (options.json) {
-        console.log(JSON.stringify({ ...res, hooks_trust: trust }, null, 2));
+        console.log(
+          JSON.stringify(
+            { ...res, hooks_trust: trust },
+            (_key, value) => (typeof value === "string" ? redactSecrets(value) : value),
+            2,
+          ),
+        );
       } else {
-        console.log(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`);
+        console.log(redactSecrets(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`));
         for (const issue of res.issues)
-          console.log(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`);
+          console.log(redactSecrets(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`));
         if (res.issues.length === 0) console.log("  All checks passed.");
         for (const hint of res.extension_hints)
-          console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
-        console.log(`  [INFO] (rex) ${res.rex.reason}`);
+          console.log(
+            redactSecrets(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`),
+          );
+        console.log(redactSecrets(`  [INFO] (rex) ${res.rex.reason}`));
         if (trust.hint) {
           console.log(
-            `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. ${trust.hint}`,
+            redactSecrets(
+              `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. ${trust.hint}`,
+            ),
           );
         }
       }
