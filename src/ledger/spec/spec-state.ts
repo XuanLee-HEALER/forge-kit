@@ -36,6 +36,15 @@ export function readFrozenPayload(root: string, json: string) {
 
 function decodeFrozenPayload(root: string, json: string) {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
+  const canonicalRepos = new Map<string, string>();
+  const canonicalRepo = (repo: string) => {
+    let canonical = canonicalRepos.get(repo);
+    if (canonical === undefined) {
+      canonical = canonicalRepoPath(root, repo);
+      canonicalRepos.set(repo, canonical);
+    }
+    return canonical;
+  };
   if (Array.isArray(payload.locked_test_coverage)) {
     payload.locked_test_coverage = payload.locked_test_coverage
       .filter(
@@ -46,7 +55,7 @@ function decodeFrozenPayload(root: string, json: string) {
           Array.isArray(scope.skipped_paths_sha256) &&
           scope.skipped_paths_sha256.every((digest) => typeof digest === "string"),
       )
-      .map((scope) => ({ ...scope, repo: canonicalRepoPath(root, scope.repo) }));
+      .map((scope) => ({ ...scope, repo: canonicalRepo(scope.repo) }));
   } else delete payload.locked_test_coverage;
   const relativeKey = (path: string) => relative(resolve(root), resolve(root, path));
   const recordedRepos = Object.keys(payload.locked_test_revisions ?? {}).sort((a, b) => b.length - a.length);
@@ -65,8 +74,8 @@ function decodeFrozenPayload(root: string, json: string) {
       let normalized: string;
       if (field === "locked_gitlinks") {
         const [repo, path, oid] = JSON.parse(key);
-        normalized = JSON.stringify([canonicalRepoPath(root, repo), path, oid]);
-      } else if (field === "locked_test_revisions") normalized = canonicalRepoPath(root, key);
+        normalized = JSON.stringify([canonicalRepo(repo), path, oid]);
+      } else if (field === "locked_test_revisions") normalized = canonicalRepo(key);
       else {
         // Keys consist of a repository ID and a file path. Resolving both together
         // would erase the root repository ID in "./tests/contract.ts".
@@ -75,7 +84,7 @@ function decodeFrozenPayload(root: string, json: string) {
         const repo = repos.find((r) => normalized.startsWith(r + "/"));
         if (owner === undefined ? key.startsWith("./") : relativeKey(owner) === "")
           normalized = "./" + normalized;
-        else if (repo) normalized = canonicalRepoPath(root, repo) + normalized.slice(repo.length);
+        else if (repo) normalized = canonicalRepo(repo) + normalized.slice(repo.length);
       }
       if (normalized !== key) {
         map[normalized] = map[key];
@@ -127,14 +136,20 @@ export function minimumReviewFloor(
 }
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
-function replaySpecEvents(ledger: TaskReadAccess, task_id: string, before: number) {
+export function replaySpecEvents(
+  ledger: TaskReadAccess,
+  task_id: string,
+  before: number,
+  first = 0,
+  lockOnly = false,
+) {
   const rows = ledger.db
     .query(
       `SELECT id, seq, event_type, payload_json FROM events
-         WHERE task_id = ? AND seq < ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
+         WHERE task_id = ? AND seq < ? AND seq >= ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
          ORDER BY seq ASC`,
     )
-    .all(task_id, before) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
+    .all(task_id, before, first) as Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json">[];
 
   const reviewBindings = new Map<number, ReviewBinding>();
   let freezeSeq: number | null = null;
@@ -180,31 +195,33 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string, before: numbe
         if (Array.isArray(p.locked_test_globs)) {
           lockedTestGlobs = p.locked_test_globs.map(String);
         }
-        if (!firstFreezeSeen) {
-          firstFreezeSeen = true;
-          floors.lint = Math.max(floors.lint, row.seq);
-          floors.test = Math.max(floors.test, row.seq);
-          floors.review = Math.max(floors.review, row.seq);
-          floors.fat = Math.max(floors.fat, row.seq);
-        } else {
-          if (pendingStaleStages.has("lint")) floors.lint = Math.max(floors.lint, row.seq);
-          if (pendingStaleStages.has("test")) floors.test = Math.max(floors.test, row.seq);
-          if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
-          if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
+        if (!lockOnly) {
+          if (!firstFreezeSeen) {
+            firstFreezeSeen = true;
+            floors.lint = Math.max(floors.lint, row.seq);
+            floors.test = Math.max(floors.test, row.seq);
+            floors.review = Math.max(floors.review, row.seq);
+            floors.fat = Math.max(floors.fat, row.seq);
+          } else {
+            if (pendingStaleStages.has("lint")) floors.lint = Math.max(floors.lint, row.seq);
+            if (pendingStaleStages.has("test")) floors.test = Math.max(floors.test, row.seq);
+            if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
+            if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
+          }
+          const expected =
+            reviewFloors.business === 0
+              ? uniformReviewFloors(row.seq)
+              : nextReviewFloors(reviewFloors, pendingAmendScopes, row.seq);
+          const valid =
+            p.review_floor_seq && reviewRoles.every((role) => p.review_floor_seq?.[role] === expected[role]);
+          reviewFloors = valid ? expected : uniformReviewFloors(row.seq);
+          if (!p.review_floor_seq || valid)
+            reviewBindings.set(row.seq, {
+              floor: floors.review,
+              roles: valid ? expected : undefined,
+              until: Number.POSITIVE_INFINITY,
+            });
         }
-        const expected =
-          reviewFloors.business === 0
-            ? uniformReviewFloors(row.seq)
-            : nextReviewFloors(reviewFloors, pendingAmendScopes, row.seq);
-        const valid =
-          p.review_floor_seq && reviewRoles.every((role) => p.review_floor_seq?.[role] === expected[role]);
-        reviewFloors = valid ? expected : uniformReviewFloors(row.seq);
-        if (!p.review_floor_seq || valid)
-          reviewBindings.set(row.seq, {
-            floor: floors.review,
-            roles: valid ? expected : undefined,
-            until: Number.POSITIVE_INFINITY,
-          });
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
       } else if (row.event_type === "CHILD_ABSORBED") {
@@ -244,7 +261,7 @@ function replaySpecEvents(ledger: TaskReadAccess, task_id: string, before: numbe
           pendingAmendScopes.add(p.scope);
         }
         amendReason = p.reason ?? null;
-        for (const st of p.stale_stages ?? []) {
+        for (const st of lockOnly ? [] : (p.stale_stages ?? [])) {
           pendingStaleStages.add(String(st));
         }
       }
