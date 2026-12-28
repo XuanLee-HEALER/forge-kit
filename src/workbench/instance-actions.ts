@@ -24,12 +24,14 @@ import {
 } from "./instance-config";
 import { isProjectVerification, projectDirectory, repositoryGlob } from "./instance-verification";
 import { isPathWithin } from "../shared/fs-safe";
+import { validFixtureName } from "../shared/fixture-name";
 
 export interface Action {
   argv: string[];
   cwd: string;
   purpose: string;
   inputs?: string[];
+  required_fixture_env?: string[];
 }
 export interface Stage {
   action: string;
@@ -38,6 +40,8 @@ export interface Stage {
   failure_parser?: string;
   when_globs?: string[];
   depends_on?: string[];
+  always?: boolean;
+  required_fixture_env?: string[];
 }
 export const deliveryPurposes = new Set([
   "deliver",
@@ -104,10 +108,25 @@ function checkParserScript(dir: string, project: boolean, script: string | undef
   accessSync(file, constants.R_OK);
 }
 
+/** Reject empty, duplicate or inadmissible fixture names without exposing their values. */
+function requiredFixtureEnv(value: unknown, path: string): string[] {
+  if (!Array.isArray(value) || !value.length)
+    throw new Error(path + " must be a nonempty array of fixture environment variable names");
+  const seen = new Set<string>();
+  return value.map((name: unknown, index) => {
+    const field = `${path}[${index}]`;
+    if (!validFixtureName(name))
+      throw new Error(field + " must be a valid fixture environment variable name");
+    if (seen.has(name)) throw new Error(field + " repeats a fixture environment variable name");
+    seen.add(name);
+    return name;
+  });
+}
+
 /** Decode action declarations without probing external tools or consulting caller PATH. */
 export function decodeAction(root: string, repos: string[], value: unknown, path: string): Action {
   const a = record(value, path);
-  known(a, ["argv", "cwd", "purpose", "inputs"], path);
+  known(a, ["argv", "cwd", "purpose", "inputs", "required_fixture_env"], path);
   const argv = strings(a.argv, path + ".argv");
   const cwd = str(a.cwd === undefined ? "." : a.cwd, path + ".cwd");
   const purpose = str(a.purpose, path + ".purpose");
@@ -146,6 +165,8 @@ export function decodeAction(root: string, repos: string[], value: unknown, path
     if (new Set(action.inputs).size !== action.inputs.length)
       throw new Error(path + ".inputs repeats a file");
   }
+  if (Object.hasOwn(a, "required_fixture_env"))
+    action.required_fixture_env = requiredFixtureEnv(a.required_fixture_env, path + ".required_fixture_env");
   if (parser) {
     const issue = failureParserCommandIssue(argv, action.inputs);
     if (issue) throw new Error(path + ".argv " + issue + "; see forge instance contract failure_parser");
@@ -249,7 +270,20 @@ export function resolveRuntimeInstance(root: string, diagnose = false) {
 /** Link a stage to admitted actions and validate parser and observer purposes in field order. */
 export function decodeStage(v: unknown, path: string, actions: Map<string, Effective<Action>>): Stage {
   const s = record(v, path);
-  known(s, ["action", "options", "observe", "failure_parser", "when_globs", "depends_on"], path);
+  known(
+    s,
+    [
+      "action",
+      "options",
+      "observe",
+      "failure_parser",
+      "when_globs",
+      "depends_on",
+      "always",
+      "required_fixture_env",
+    ],
+    path,
+  );
   const action = str(s.action, path + ".action");
   const write = actions.get(action)?.value;
   if (!write) throw new Error(`${path}.action references unknown action ${action}; define it under actions`);
@@ -299,6 +333,14 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
     });
     if (dependencies.length) stage.depends_on = dependencies;
   }
+  if (Object.hasOwn(s, "always")) {
+    const field = path + ".always";
+    if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
+    if (typeof s.always !== "boolean") throw new Error(field + " must be a boolean");
+    if (s.always) stage.always = true;
+  }
+  if (Object.hasOwn(s, "required_fixture_env"))
+    stage.required_fixture_env = requiredFixtureEnv(s.required_fixture_env, path + ".required_fixture_env");
   if (s.observe === undefined) return stage;
   const observe = str(s.observe, path + ".observe");
   const observer = actions.get(observe)?.value;
