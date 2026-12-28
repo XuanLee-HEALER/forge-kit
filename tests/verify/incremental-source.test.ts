@@ -84,3 +84,52 @@ test("T05 records with no real passing execution cannot establish a reusable sou
     f.s.cleanup();
   }
 }, 30_000);
+
+test("T04 a new task on the same repository, branch and base cannot inherit another task's pass", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([{ id: "stageA", globs: ["a/**"] }]);
+    const first = f.run(r, ["stageA"]).receipt;
+    f.review(r);
+    f.ledger("close", selectionTask);
+    f.makeCandidate(r, "outside.txt", "new task content");
+    const another = "other-task";
+    f.open([r], another);
+    const before = f.events().length;
+    f.checkPass(f.call("verify", "--task", another, "--cwd", r.dir, "--mode", "all"));
+    expect(
+      f
+        .events()
+        .slice(before)
+        .map(({ id }) => id),
+    ).toEqual(["stageA"]);
+    const fresh = f.evidence(another).at(-1)!;
+    expect(fresh.sha).toBe(r.head);
+    expect(fresh.branch).toBe(first.branch);
+    expect(fresh.repo).toBe(first.repo);
+    expect(fresh.meta.stages[0].reused).not.toBe(true);
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
+
+for (const mismatch of ["repo", "branch"] as const) {
+  test("T04 a source with mismatched " + mismatch + " forces a new execution", () => {
+    const f = incrementalFixture();
+    try {
+      const r = f.initial([{ id: "stageA", globs: ["a/**"] }]);
+      const restore = f.saveLedger();
+      const first = f.run(r, ["stageA"]).receipt;
+      restore();
+      f.appendReceipt(
+        { ...r, ...(mismatch === "repo" ? { name: "different-repo" } : { branch: "different-branch" }) },
+        first,
+      );
+      f.makeCandidate(r, "outside.txt", "new content");
+      const fresh = f.run(r, ["stageA"]).receipt;
+      expect(fresh.meta.stages[0].reused).not.toBe(true);
+    } finally {
+      f.s.cleanup();
+    }
+  }, 30_000);
+}
