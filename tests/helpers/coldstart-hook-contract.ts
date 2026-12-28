@@ -76,6 +76,11 @@ export function checkColdstartHooks(s: Sandbox, cli: string[]) {
     hooksPath: path,
   });
   expectTrustRecovery(first.hooks_trust.hint);
+  const firstDoctor = JSON.parse(s.ok([...cli, "doctor", "--json"], target));
+  expect(firstDoctor.ok).toBe(true);
+  expect(firstDoctor.hooks_trust).toEqual(first.hooks_trust);
+  expect(readFileSync(config, "utf8")).toBe(otherConfig);
+  expect(readFileSync(path)).toEqual(original);
   for (const [contents, checked, count] of [
     [otherConfig, true, 0],
     [state([...otherKeys, keys[0]]), true, 1],
