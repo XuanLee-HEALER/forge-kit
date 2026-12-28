@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.23]
+
+- Select verification stages by the full task diff, with always-run stages and validated cross-commit inheritance of unaffected stage evidence.
+- Check declared action inputs and required fixture files before checkout or preparation, and expose execution, reuse and skip results with original receipt provenance.
+- Guide development toward affected tests and a single task-level verification of each stable delivery candidate.
+
 ## [0.13.22]
 
 - Reduce Guard specification and test lock check latency with readonly ledger snapshots, shared per-check reads, and conservative path filtering while preserving existing lock and failure semantics.
