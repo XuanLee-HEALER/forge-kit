@@ -31,6 +31,10 @@ export type VerificationBlockedStage = BlockedStage;
 
 export interface VerificationStageResult {
   stage: string;
+  kind?: "verify" | "lint" | "test" | "build" | "hurl";
+  action?: string;
+  command?: string[];
+  options_sha256?: string;
   reused?: true;
   reused_from_sha?: string;
   reused_from_seq?: number;
@@ -90,6 +94,7 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
         !hasReuseReference(results[index]) &&
+        validExecutionProof(results[index]) &&
         !hasWaiverWitness(results[index]) &&
         !hasFailureWitness(results[index]),
     )
@@ -166,6 +171,29 @@ export function hasReuseReference(result: VerificationStageResult) {
 export function validIncrementalProof(result: VerificationStageResult) {
   return [result.incremental_policy_sha256, result.incremental_execution_sha256].every(
     (digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest),
+  );
+}
+
+/** Incremental executions carry the actual runner and output witnesses; historical receipts need neither. */
+function validExecutionProof(result: VerificationStageResult) {
+  if (
+    !["incremental_policy_sha256", "incremental_execution_sha256"].some((key) => Object.hasOwn(result, key))
+  )
+    return true;
+  return (
+    validIncrementalProof(result) &&
+    result.kind === "verify" &&
+    typeof result.action === "string" &&
+    !!result.action &&
+    Array.isArray(result.command) &&
+    result.command.length === 4 &&
+    result.command[0] === "forge" &&
+    result.command[1] === "instance" &&
+    result.command[2] === "run" &&
+    result.command[3] === result.stage &&
+    [result.options_sha256, result.output_sha256].every(
+      (digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest),
+    )
   );
 }
 
@@ -254,11 +282,7 @@ export function verificationStageResults(
       position <= previous ||
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
-      (hasReuseReference(result) && !validReuseReference(result)) ||
-      (["incremental_policy_sha256", "incremental_execution_sha256"].some((key) =>
-        Object.hasOwn(result, key),
-      ) &&
-        !validIncrementalProof(result)) ||
+      (hasReuseReference(result) ? !validReuseReference(result) : !validExecutionProof(result)) ||
       (result.termination !== undefined && typeof result.termination !== "string") ||
       (result.exit_code === 0 && normalTermination(result) && hasFailureWitness(result)) ||
       (hasWaiverWitness(result) &&
