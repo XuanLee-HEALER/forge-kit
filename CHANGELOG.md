@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.22]
+
+- Reduce Guard specification and test lock check latency with readonly ledger snapshots, shared per-check reads, and conservative path filtering while preserving existing lock and failure semantics.
+- Add `forge ledger abandon` to end an open task with an audited reason, release its physical locks, and retain its history in ledger queries and Observatory without counting it as delivered.
+- Derive current release expectations in tests from `package.json` and ensure temporary UI test service processes are reclaimed on success, failure, and test process exit.
+
 ## [0.13.21]
 
 - Open existing quiet WAL ledgers for readonly queries without schema changes, preserving committed WAL data and refusing unsafe immutable fallback when the WAL is nonempty.

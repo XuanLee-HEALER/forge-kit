@@ -1,6 +1,6 @@
 [kit]
 name = "forge-kit"
-version = "0.13.21"
+version = "0.13.22"
 runtime = "codex"
 
 [managed]
