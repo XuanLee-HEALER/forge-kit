@@ -50,6 +50,11 @@ export function executeVerificationStages(
         unsatisfied.add(id);
         continue;
       }
+      const inherited = run.incrementalCandidates.get(id);
+      if (inherited) {
+        results.push(inherited);
+        continue;
+      }
       run.phase = "stage " + id;
       const action = config.actions.get(stage.value.action)!;
       let termination: string | undefined;
@@ -79,6 +84,7 @@ export function executeVerificationStages(
         command: ["forge", "instance", "run", id],
         options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
         exit_code: code,
+        ...run.incrementalProofs.get(id),
         termination,
         ...run.finishLog(run.phase, code !== 0 || !!termination, false, {
           checkout: dir,

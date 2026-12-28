@@ -24,21 +24,28 @@ import { type VerificationSchedule, VerificationSchedulingError } from "./verifi
 
 import { bindPhaseVerification, type PhaseVerificationBinding } from "./verification-phase";
 import { resolveVerificationForRepo } from "../../workbench/instance";
+import { incrementalReceiptVerifier } from "../../ledger/domain-queries/incremental-verification";
 import type { verificationCommandPlan } from "./verification-command-plan";
 
 export type VerificationKind = "lint" | "test" | "build" | "hurl";
 
-export type StageResult = ReturnType<VerificationLog["finish"]> &
-  VerificationStageResult & {
-    kind: VerificationKind | "verify";
-    action?: string;
-    options_sha256?: string;
-    command: string[];
-  };
+export type StageResult = VerificationStageResult & {
+  output_excerpt?: string;
+  kind?: VerificationKind | "verify";
+  action?: string;
+  options_sha256?: string;
+  command?: string[];
+};
 
 /** Own the run’s journal, temporary directory, lease and publication metadata. */
 export class VerificationRun {
   readonly results: StageResult[] = [];
+  readonly incrementalProofs = new Map<
+    string,
+    Pick<VerificationStageResult, "incremental_policy_sha256" | "incremental_execution_sha256">
+  >();
+  readonly incrementalCandidates = new Map<string, VerificationStageResult>();
+  offline = false;
   readonly blockedStages: BlockedStage[] = [];
   private readonly logs = new Map<string, VerificationLog>();
   phase = "instance configuration";
@@ -142,6 +149,7 @@ export class VerificationRun {
         summary: failure ? "Verification failed during " + phase : "Configured verification stages",
         meta: {
           mode: "all",
+          offline: this.offline,
           ...(reuseKey && { reuse_key: reuseKey }),
           ...this.fixtureMetadata(),
           ...this.selection,
@@ -275,6 +283,35 @@ export class VerificationRun {
             result.targeted_seq = targeted;
           else delete result.targeted_seq;
         }
+        const config = resolveInstance(this.root);
+        const acceptsReuse = incrementalReceiptVerifier(
+          ledger,
+          {
+            task: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            base: snap.base,
+            head: snap.head,
+            dir: snap.dir,
+            freeze: snap.freeze_seq,
+            floors: snap.floors,
+            before: Infinity,
+            config,
+          },
+          {
+            ...this.selection,
+            ...this.fullScope,
+            ...this.phaseBinding,
+            environment,
+            policy_sha256: policyDigest,
+            offline: this.offline,
+            fixture_sha256: this.fixtures?.digests,
+          },
+        );
+        for (const result of results) {
+          if (result.reused && !acceptsReuse(result))
+            throw new Error("Inherited verification evidence is no longer valid for stage " + result.stage);
+        }
         ok =
           fullVerificationStatus(
             "pass",
@@ -290,7 +327,15 @@ export class VerificationRun {
             stages,
             policyDigest,
             (result) => !this.phaseBinding && result.targeted_seq !== undefined,
-            { conditional: true, selection: this.selection },
+            {
+              conditional: true,
+              selection: this.selection,
+              acceptsReuse,
+              failFast: resolveVerificationForRepo(config, snap.repo).fail_fast,
+              dependencies: new Map(
+                [...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []]),
+              ),
+            },
           ) === "pass";
         if (ok) this.execution?.recheck();
         this.canRecordAborted = false;

@@ -1,3 +1,4 @@
+import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
 import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import {
@@ -73,7 +74,7 @@ export type ReceiptRuleContext = Pick<
   Context,
   "instance" | "verification" | "floors" | "params" | "requiredKinds"
 > & {
-  ledger: Pick<Context["ledger"], "workbenchRoot" | "db">;
+  ledger: import("../base/types").TaskReadAccess;
   specState: Pick<
     Context["specState"],
     "task_id" | "state" | "freeze_seq" | "drift_detected" | "evidence_floor_seq" | "review_floor_seq"
@@ -286,7 +287,26 @@ export function receiptRules(
               ) !== undefined
             );
           },
-          { conditional, selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined },
+          {
+            conditional,
+            selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
+            acceptsReuse: incrementalReceiptVerifier(
+              ledger,
+              {
+                task: params.task_id,
+                repo: params.repo,
+                branch: event.branch,
+                base,
+                head: event.sha,
+                dir,
+                freeze,
+                floors,
+                before: event.seq,
+                config: instance,
+              },
+              meta,
+            ),
+          },
         ) === "fail"
       );
     }

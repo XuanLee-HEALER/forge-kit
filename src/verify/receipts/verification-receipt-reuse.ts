@@ -1,3 +1,4 @@
+import { incrementalReceiptVerifier } from "../../ledger/domain-queries/incremental-verification";
 import { finalVerificationWitness } from "../../ledger/phase/verification-witness";
 import { verificationReuseEvents } from "../../ledger/domain-queries/verification-reuse";
 import {
@@ -32,6 +33,7 @@ function findReusableReceipt(
   expectedPolicy: (environment?: string) => string | undefined,
   reuseKey: string,
   selection: VerificationSelection,
+  config: ReturnType<typeof resolveInstance>,
 ) {
   const waivers = listWaivers(ledger, { task: snap.task_id });
   const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
@@ -74,7 +76,26 @@ function findReusableReceipt(
             undefined
         );
       },
-      { conditional: true, selection },
+      {
+        conditional: true,
+        selection,
+        acceptsReuse: incrementalReceiptVerifier(
+          ledger,
+          {
+            task: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            base: snap.base,
+            head: snap.head,
+            dir: snap.dir,
+            freeze: snap.freeze_seq,
+            floors: snap.floors,
+            before: row.seq,
+            config,
+          },
+          meta,
+        ),
+      },
     );
     if (status === "fail") return undefined;
     // A waived failure can change under the same HEAD and policy. Run the
@@ -129,6 +150,7 @@ export function reuseVerification(
         expectedPolicy,
         candidateKey,
         selection,
+        config,
       );
       if (!candidate) return;
       if (run.fullScope) {

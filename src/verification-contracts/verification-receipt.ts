@@ -16,6 +16,8 @@ export interface FullVerificationMeta extends Partial<VerificationSelection> {
   startup_failure?: boolean;
   failed_phase?: string;
   stages?: unknown;
+  offline?: boolean;
+  fixture_sha256?: Record<string, string>;
   blocked_stages?: BlockedStage[];
 }
 
@@ -29,6 +31,11 @@ export type VerificationBlockedStage = BlockedStage;
 
 export interface VerificationStageResult {
   stage: string;
+  reused?: true;
+  reused_from_sha?: string;
+  reused_from_seq?: number;
+  incremental_policy_sha256?: string;
+  incremental_execution_sha256?: string;
   exit_code: number;
   termination?: string;
   output_sha256?: string;
@@ -82,6 +89,7 @@ function successfulStageResults(results: unknown, stages: string[]): boolean {
         results[index]?.stage === stage &&
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
+        !hasReuseReference(results[index]) &&
         !hasWaiverWitness(results[index]) &&
         !hasFailureWitness(results[index]),
     )
@@ -147,7 +155,42 @@ export type VerificationExpectation = {
   selection?: VerificationSelection;
   dependencies?: ReadonlyMap<string, readonly string[]>;
   failFast?: boolean;
+  acceptsReuse?: (result: VerificationStageResult) => boolean;
 };
+
+/** Partial references are never interpreted as real execution. */
+export function hasReuseReference(result: VerificationStageResult) {
+  return ["reused", "reused_from_sha", "reused_from_seq"].some((key) => Object.hasOwn(result, key));
+}
+
+export function validIncrementalProof(result: VerificationStageResult) {
+  return [result.incremental_policy_sha256, result.incremental_execution_sha256].every(
+    (digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest),
+  );
+}
+
+function validReuseReference(result: VerificationStageResult) {
+  return (
+    result.reused === true &&
+    typeof result.reused_from_sha === "string" &&
+    isOid(result.reused_from_sha) &&
+    Number.isSafeInteger(result.reused_from_seq) &&
+    result.reused_from_seq! > 0 &&
+    result.exit_code === 0 &&
+    validIncrementalProof(result) &&
+    Object.keys(result).every((key) =>
+      [
+        "stage",
+        "exit_code",
+        "reused",
+        "reused_from_sha",
+        "reused_from_seq",
+        "incremental_policy_sha256",
+        "incremental_execution_sha256",
+      ].includes(key),
+    )
+  );
+}
 
 function normalTermination(result: VerificationStageResult) {
   return result.termination === undefined || result.termination === "";
@@ -211,6 +254,11 @@ export function verificationStageResults(
       position <= previous ||
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
+      (hasReuseReference(result) && !validReuseReference(result)) ||
+      (["incremental_policy_sha256", "incremental_execution_sha256"].some((key) =>
+        Object.hasOwn(result, key),
+      ) &&
+        !validIncrementalProof(result)) ||
       (result.termination !== undefined && typeof result.termination !== "string") ||
       (result.exit_code === 0 && normalTermination(result) && hasFailureWitness(result)) ||
       (hasWaiverWitness(result) &&
@@ -280,7 +328,7 @@ export function fullVerificationStatus(
   policy: string | undefined,
   acceptsWaiver?: (result: VerificationStageResult) => boolean,
   expectation?: VerificationExpectation,
-) {
+): "pass" | "fail" | undefined {
   const matchesPolicy = policy !== undefined && policy === meta.policy_sha256;
   if (!matchesPolicy)
     return status === "fail" && meta.startup_failure && !meta.policy_sha256 ? "fail" : undefined;
@@ -303,7 +351,8 @@ export function fullVerificationStatus(
   let usedWaiver = false;
   let successful = results.length === stages.length && recordedBlockedStages(meta, stages)?.length === 0;
   for (const result of results) {
-    if (!normalTermination(result)) successful = false;
+    if (hasReuseReference(result) && !expectation?.acceptsReuse?.(result)) successful = false;
+    else if (!normalTermination(result)) successful = false;
     else if (result.exit_code !== 0) {
       usedWaiver ||= !!result.waiver_id;
       if (!result.waiver_id || !acceptsWaiver?.(result)) successful = false;
