@@ -13,7 +13,7 @@
 - **版本顺序**由 Git 提交图给出。晚到的 B 仍是 C 的祖先。
 - **适用范围**由挂载、冻结周期、证据来源和当前策略共同决定。同一 SHA 也可能需要重验。
 
-## Schema v8 的两种读法
+## Schema v9 的两种读法
 
 工作台把 SQLite 文件放在 `.workbench/ledger/ledger.sqlite`。
 追查历史时从任务沿事件读，定位当前工作时从 repo 和分支反查挂载。
@@ -38,15 +38,16 @@
 
 ### 从旧账本升级
 
-可写连接先读 `PRAGMA user_version`。已到 8 就返回，较新版本拒绝打开以执行迁移。
-需要初始化时设置 WAL 和 `synchronous = NORMAL`，暂时关闭该连接的外键约束，在写事务内再读一次版本。
+可写连接先读 `PRAGMA user_version`。已到 9 就返回，较新版本拒绝打开以执行迁移。
+需要初始化时（v7/v8 已设 WAL，无需再次设置）配置 WAL 和 `synchronous = NORMAL`，暂时关闭该连接的外键约束，在写事务内再读一次版本。
 第二次读取处理两个进程同时发现旧库、其中一个已经完成升级的情况。
 
 1. 低于 4 且已有任务表时，通过中间表复制原有列和 `rowid`，再替换旧表。空库直接建表。
 2. 补齐其余表、索引与触发器。父任务列和相关索引沿用旧版本迁移。v8 增加独立应急单和按单归档的命令轨迹。
-3. 运行 `foreign_key_check`，通过后才写版本号。异常使事务回滚，退出路径恢复外键检查。
+3. v9 重建任务表，保留原有字段、rowid、父任务外键与索引，扩展终态约束。
+4. 运行 `foreign_key_check`，通过后才写版本号。异常使事务回滚，退出路径恢复外键检查。
 
-任务状态列接受 `OPEN`、`HANDED_OFF`、`CLOSED`、`CANCELLED`。
+任务状态列接受 `OPEN`、`HANDED_OFF`、`CLOSED`、`CANCELLED`、`ABANDONED`。
 父任务外键只能保证引用存在。能否继续嵌套、谁可接收子任务，由任务入口和[吸收规则](parent-child-and-memory.md)判断。
 只读连接跳过初始化和记忆发布器绑定。旧库尚无应急表时，读取返回空应急状态。
 应急单只允许 PREPARED → ACTIVE → CLOSED 或 PREPARED → REVOKED。
@@ -251,6 +252,18 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 
 ## 废弃任务
 
-使用 `forge ledger abandon <task-id> --reason "<原因>" [--json]` 永久废弃一个 OPEN 任务，无需交付验证。成功后状态为 ABANDONED，规格与测试物理锁立即解除，任务不可重开或继续交付。父任务必须先处置未完成的子任务和未吸收或丢弃的子任务成果。废弃子任务不阻塞父任务。
+使用 `forge ledger abandon <task-id> --reason "<原因>" [--json] [--actor <名称>]` 永久废弃一个 OPEN 任务，无需交付验证。成功后状态为 ABANDONED，规格与测试物理锁立即解除，任务不可重开或继续交付。父任务必须先处置未完成的子任务和未吸收或丢弃的子任务成果。废弃子任务不阻塞父任务。
+
+原因是必填的非空白文本。审计操作者默认为 `agent`，可显式指定 `--actor`，空白值采用默认值。人读和 JSON 模式的成功示例如下（两种模式择一执行）。
+
+```sh
+forge ledger abandon demo --reason "Superseded"
+# Task demo: ABANDONED
+forge ledger abandon demo --reason "Superseded" --json
+# 返回更新后的完整任务记录，包含以下字段
+# {"task_id":"demo","status":"ABANDONED"}
+```
+
+失败时在 stderr 说明原因并以非零退出，不会产生新的废弃事件或任务状态变更。原因缺失或空白时修正输入，子任务未处置时先完成处置再重试。任务不存在时核对 ID；已处于终态或并发竞争失败时用 `forge ledger show <task-id> --json` 核对现状，只有仍为 OPEN 且满足约束的任务可以废弃。
 
 账本保留原始历史及 TASK_ABANDONED 事件中的原因、操作者和时间。默认活跃查询排除废弃任务，可用 `forge ledger show <task-id> --json` 或 `forge ledger query --status ABANDONED --json` 查阅历史。Observatory 历史视图显示已废弃，交付统计不计入废弃任务。

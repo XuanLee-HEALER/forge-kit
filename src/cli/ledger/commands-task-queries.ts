@@ -169,12 +169,19 @@ export function registerQueryCommands(ledger: Command) {
   taskLeaf(ledger, "abandon", "Abandon an OPEN task")
     .addHelpText(
       "after",
-      "Permanently abandon a task without delivery verification. Immediately releases its specification and test locks. Resolve all child tasks before abandoning a parent. An abandoned child no longer blocks the parent. Cannot be reopened.",
+      [
+        "Permanently abandon a task without delivery verification. Immediately releases its specification and test locks. Resolve all child tasks before abandoning a parent. An abandoned child no longer blocks the parent. Cannot be reopened.",
+        "",
+        'Example: forge ledger abandon demo --reason "Superseded"',
+        "Success: Task demo: ABANDONED",
+        'With --json, returns the updated task record, including {"task_id":"demo","status":"ABANDONED"}.',
+        "Failures report a reason on stderr and exit nonzero without a new abandonment event or status change. Correct invalid input or resolve pending children before retrying. For a task that is already terminal, inspect its history with ledger show; it cannot be abandoned again.",
+      ].join("\n"),
     )
     .usage("<task_id> --reason <text> [--json] [--actor <name>]")
-    .option("--reason <text>")
-    .option("--json")
-    .option("--actor <name>", undefined, "agent")
+    .option("--reason <text>", "Required nonblank reason recorded in the audit event")
+    .option("--json", "Output the updated task record as JSON")
+    .option("--actor <name>", "Audit actor (blank values also use the default)", "agent")
     .action((taskId, options) =>
       withLedger(async (db) => {
         const { queryCommands } = await import("./cli-queries");
