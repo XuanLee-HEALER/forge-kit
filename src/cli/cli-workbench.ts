@@ -187,9 +187,9 @@ export function registerWorkbenchCommands(program: Command) {
       ) => {
         if (!targetDir) throw new Error("Usage: forge init <dir>");
         const { initWorkbench } = await import("../workbench-ops/install");
-        console.log(
-          JSON.stringify(initWorkbench({ targetDir, ...options, force: Boolean(options.force) }), null, 2),
-        );
+        const { diagnoseCodexHooksTrust } = await import("../workbench-ops/doctor-hooks-trust");
+        const res = initWorkbench({ targetDir, ...options, force: Boolean(options.force) });
+        console.log(JSON.stringify({ ...res, hooks_trust: diagnoseCodexHooksTrust(res.root) }, null, 2));
       },
     );
   const addRepo = program
@@ -244,15 +244,12 @@ export function registerWorkbenchCommands(program: Command) {
     .allowUnknownOption()
     .allowExcessArguments()
     .action(async (targetDir: string | undefined, options: { json?: boolean }) => {
-      const { doctorWorkbench, checkCodexHooksTrust } = await import("../workbench-ops/doctor");
+      const { doctorWorkbench } = await import("../workbench-ops/doctor");
+      const { diagnoseCodexHooksTrust } = await import("../workbench-ops/doctor-hooks-trust");
       const res = doctorWorkbench(hasLeadingDirectory ? targetDir : undefined);
+      const trust = diagnoseCodexHooksTrust(res.root);
       if (options.json) {
-        const trust = checkCodexHooksTrust(res.root);
-        const hint =
-          trust.checked && trust.trustedCount < trust.totalCount
-            ? "Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks."
-            : undefined;
-        console.log(JSON.stringify({ ...res, hooks_trust: { ...trust, hint } }, null, 2));
+        console.log(JSON.stringify({ ...res, hooks_trust: trust }, null, 2));
       } else {
         console.log(`forge doctor (${res.root}): ${res.ok ? "OK" : "FAILED"}`);
         for (const issue of res.issues)
@@ -261,10 +258,9 @@ export function registerWorkbenchCommands(program: Command) {
         for (const hint of res.extension_hints)
           console.log(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`);
         console.log(`  [INFO] (rex) ${res.rex.reason}`);
-        const trust = checkCodexHooksTrust(res.root);
-        if (trust.checked && trust.totalCount > 0 && trust.trustedCount < trust.totalCount) {
+        if (trust.hint) {
           console.log(
-            `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks.`,
+            `  [HINT] (hooks-trust) Codex hooks in ${trust.hooksPath} have ${trust.trustedCount}/${trust.totalCount} trusted handler(s) in ~/.codex/config.toml. ${trust.hint}`,
           );
         }
       }

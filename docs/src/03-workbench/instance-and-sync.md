@@ -338,7 +338,7 @@ extensions:
 
 ## Doctor 报告如何解读
 
-`forge doctor [<dir>] --json` 返回 `ok`、`root`、`issues` 和 `extension_hints`。
+`forge doctor [<dir>] --json` 返回 `ok`、`root`、`issues`、`extension_hints` 和 `hooks_trust`。
 `issues` 里的条目带检查名和级别。存在 `error` 时 `ok` 为假，命令以失败退出。
 只有警告时，可按适用场景判断是否影响接下来的工作。
 
@@ -357,8 +357,13 @@ extensions:
 `extensions.optional_skips` 只隐藏允许跳过的提示，已配置扩展仍要通过验证，
 缺少验证阶段也仍会在问题列表中出现。验证阶段的执行与受保护交付仍各自走正式入口。
 
-Doctor 的文本输出在相应条件下还会提示 Codex 的 Hook 信任状态。已安装的 Hook 配置、
-本机 Codex 信任和某次工具调用实际触发 Hook，各有各的检查入口。
+`forge init <dir>` 成功后的 JSON 和 Doctor JSON 均提供相同的 `hooks_trust` 字段。
+`checked: false` 表示状态未知；`checked: true` 时 `trustedCount < totalCount` 表示有未信任的 handler，
+JSON 的 `hint` 和 Doctor 文本均提示恢复步骤。这项信任诊断独立于命令退出状态。计数未逐项核对当前 handler 或其内容。
+如果刚在已有 Codex 会话中初始化工作台，当前会话无法发现新建的 `.codex/hooks.json`。
+先退出，执行 `codex resume -C <dir> <session_id>`，或在实际工作台目录新开 Codex 会话。
+再通过 `/hooks` 或 Codex Desktop Settings → Hooks 审查并信任 hooks，然后复查 `forge doctor --json`。
+交接前始终实际核实当前 hooks 的信任状态。已安装的 Hook 配置、本机 Codex 信任和某次工具调用实际触发 Hook，各有各的检查入口。
 
 ## 代码路标
 

@@ -49,7 +49,7 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
 开始正式验证前，在 `.workbench/workbench.yaml` 中声明共享或仓级验证阶段。
 在工作台运行 `forge apply --json`，根据实际目录、项目清单、脚本、CI 和仓库约定校对命令与工作目录。
 和 Codex 一起核对根仓或子仓卡、`.workbench/workbench.yaml` 的准备与验证阶段、`review`、`tech_stack`
-及最小 `AGENTS.local.md`。用 `forge doctor --json` 检查结果，其中 `hooks_trust` 独立提供 Codex hooks 信任诊断。
+及最小 `AGENTS.local.md`。用 `forge doctor --json` 检查结果。`forge init <dir>` 成功后的 JSON 与 `forge doctor --json` 均通过 `hooks_trust` 独立提供 Codex hooks 信任诊断。
 
 例如，以下为诊断中的 `hooks_trust` 片段：
 
@@ -59,7 +59,7 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
   "trustedCount": 1,
   "totalCount": 2,
   "hooksPath": "/path/to/workspace/.codex/hooks.json",
-  "hint": "Open Codex in this workbench and approve via /hooks (or Codex Desktop Settings -> Hooks) to activate guard & ledger hooks."
+  "hint": "If you just initialized this workbench in an existing Codex session, that session cannot discover the new .codex/hooks.json. Exit and run codex resume -C <dir> <session_id>, or open a new Codex session in the workbench directory. Then review and trust the hooks via /hooks (or Codex Desktop Settings → Hooks) to activate guard & ledger hooks."
 }
 ```
 
@@ -69,6 +69,8 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
   计数未逐项核对当前 handler 或其内容，即使相等也不能据此确认每个 handler 的有效信任。
 - `hooksPath` 是本次检查的 hooks 配置路径。信任诊断独立于 `ok` 和进程退出状态，两者成功时仍可能存在未知或未信任的 hooks。
 
+如果刚在已有 Codex 会话中初始化工作台，当前会话无法发现新建的 `.codex/hooks.json`。
+先退出，执行 `codex resume -C <dir> <session_id>` 恢复会话，或在实际工作台目录新开 Codex 会话，再审查和信任 hooks。
 交接前始终进入本工作台的 Codex 会话，通过 `/hooks` 或 Codex Desktop Settings → Hooks 实际核实当前 hooks 的信任状态，并审批合适的未信任 hooks，
 重新运行 `forge doctor --json` 检查信任状态并解决其他问题，确认后再交接。可选运行 `forge rex install` 和 `forge ui start`，然后进入实例目录重启或新开 Codex 会话，
 即可加载该实例受管的 `AGENTS.md` 与完整工作流技能。
