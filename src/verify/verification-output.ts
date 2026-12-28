@@ -1,12 +1,76 @@
 import { basename, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
+import { stripVTControlCharacters } from "node:util";
 import { redactArguments, redactSecrets, sensitiveKey } from "../shared/redact";
 import { atomicWriteFile } from "../shared/fs-safe";
 import { VerificationInputError } from "./execution/verification-preflight";
-import { findWorkbenchRoot, parseYamlFile } from "../workbench/config";
+import { canonicalRepoPath, findWorkbenchRoot, parseYamlFile } from "../workbench/config";
 
 type VerificationReportOptions = { cwd?: string; repo?: string; doctorProjection?: boolean };
+
+// These are structural fields of the verify and doctor reports. An incidental
+// name overlap with a repository must not change the JSON contract.
+const reportFields = new Set([
+  "ok",
+  "task_id",
+  "evidence_seq",
+  "head",
+  "results",
+  "executed_count",
+  "reused_count",
+  "skipped_count",
+  "blocked_stages",
+  "id",
+  "reason",
+  "blocked_by",
+  "stage",
+  "kind",
+  "action",
+  "command",
+  "argv",
+  "exit_code",
+  "termination",
+  "output_excerpt",
+  "output_sha256",
+  "output_boundary",
+  "log_path",
+  "checkout",
+  "version",
+  "sha256",
+  "options_sha256",
+  "reused",
+  "reused_from_sha",
+  "reused_from_seq",
+  "incremental_policy_sha256",
+  "incremental_execution_sha256",
+  "failure_fingerprint",
+  "failure_parser_input_over_limit",
+  "waiver_id",
+  "waiver_approval_seq",
+  "targeted_seq",
+  "stdout",
+  "stderr",
+  "log",
+  "diagnostics",
+  "root",
+  "issues",
+  "level",
+  "check",
+  "message",
+  "extension_hints",
+  "extension",
+  "scope",
+  "why",
+  "contract_cmd",
+  "rex",
+  "hooks_trust",
+  "checked",
+  "trustedCount",
+  "totalCount",
+  "hooksPath",
+  "hint",
+]);
 
 /** Sanitize a report copy while retaining its local runtime source and evidence references. */
 export function verificationOutput(options: VerificationReportOptions) {
@@ -37,12 +101,61 @@ export function verificationOutput(options: VerificationReportOptions) {
       )
     : undefined;
 
+  // Resolve configured path aliases only for the external projection. Distinguish
+  // different repositories even when their basenames coincide.
+  const canonical = new Map<string, Set<string>>();
+  for (const repo of repositories) {
+    let identity = repo;
+    try {
+      if (root) identity = canonicalRepoPath(root, repo);
+    } catch {
+      // Preserve the configured name when the repository cannot be resolved.
+    }
+    const aliases = canonical.get(identity) ?? new Set<string>();
+    for (const name of [identity, repo, basename(identity), basename(repo)]) {
+      if (name && name !== ".") aliases.add(name);
+    }
+    canonical.set(identity, aliases);
+  }
+  const reportLabels = new Map<string, string>();
+  for (const [index, aliases] of [...canonical.values()].entries()) {
+    const label =
+      options.doctorProjection || canonical.size > 1 ? `[repository ${index + 1}]` : "[repository]";
+    for (const name of aliases) {
+      reportLabels.set(name, reportLabels.has(name) ? "[repository]" : label);
+    }
+  }
+  const reportIdentifiers = [...reportLabels.keys()].sort((a, b) => b.length - a.length);
+  // Chinese prose and task identifiers commonly adjoin repository names. Word
+  // boundaries preserve ordinary ASCII words containing a short repository name.
+  const reportNames = reportIdentifiers.length
+    ? new RegExp(
+        `\\u0001\\d+\\u0002|\\[redacted path\\]|<workbench>|(?<![A-Za-z0-9])(?:${reportIdentifiers.map(escapePattern).join("|")})(?![A-Za-z0-9])`,
+        "gu",
+      )
+    : undefined;
+
   const logPattern = root
     ? new RegExp(
         escapePattern(root) + '/(\\.workbench/(?:runs|logs)/[^\\r\\n"\x27<>]*?verify-[a-f0-9-]{36}\\.log)',
         "g",
       )
     : undefined;
+
+  const reportRootAliases = new Set<string>();
+  if (root) {
+    reportRootAliases.add(root);
+    try {
+      reportRootAliases.add(realpathSync(root));
+    } catch {
+      // The report may outlive the workbench checkout.
+    }
+  }
+  const rootPrefix = [...reportRootAliases].map((path) => escapePattern(path) + "/").join("|");
+  const reportLogPattern = new RegExp(
+    `(?:${rootPrefix ? rootPrefix + "|" : ""}(?<![A-Za-z0-9_/]))(\\.workbench/(?:runs/[^/\\r\\n"'<>]+/verify|logs/verify)/verify-[a-f0-9-]{36}\\.log)`,
+    "g",
+  );
 
   const localRoots = new Set<string>();
   for (const path of [root, options.cwd && resolve(options.cwd), homedir(), tmpdir()]) {
@@ -62,6 +175,8 @@ export function verificationOutput(options: VerificationReportOptions) {
     : [];
 
   function redactRepositoryNames(value: string, localDiagnostic: boolean) {
+    if (!localDiagnostic)
+      return reportNames ? value.replace(reportNames, (match) => reportLabels.get(match) ?? match) : value;
     return names
       ? value.replace(names, (match, offset: number, full: string) =>
           localDiagnostic && /(?:action|stage) ["']?$/i.test(full.slice(0, offset))
@@ -71,8 +186,16 @@ export function verificationOutput(options: VerificationReportOptions) {
       : value;
   }
 
+  /** Keep the verification log UUID and fixed path components available for correlation. */
+  function reportLogPath(path: string) {
+    return path.replace(
+      /^(\.workbench\/runs\/)([^/]+)(\/verify\/verify-[a-f0-9-]{36}\.log)$/,
+      (_match, prefix, task, suffix) => prefix + redactRepositoryNames(redactSecrets(task), false) + suffix,
+    );
+  }
+
   function clean(value: string, relativeInputs: readonly string[] = [], localDiagnostic = false) {
-    let text = redactSecrets(value);
+    let text = redactSecrets(localDiagnostic ? value : stripVTControlCharacters(value));
     const paths: string[] = [];
     const protect = (path: string) => {
       paths.push(path);
@@ -85,9 +208,10 @@ export function verificationOutput(options: VerificationReportOptions) {
       const operand = new RegExp(`(?<=: |, )${escapePattern(path)}(?=$|[,;\\r\\n])`, "g");
       text = text.replace(operand, protect);
     }
-    if (logPattern)
-      text = text.replace(logPattern, (_match, path: string) =>
-        protect(localDiagnostic ? path : redactRepositoryNames(path, false)),
+    const references = localDiagnostic ? logPattern : reportLogPattern;
+    if (references)
+      text = text.replace(references, (_match, path: string) =>
+        protect(localDiagnostic ? path : reportLogPath(path)),
       );
     for (const path of doctorRoots) text = text.replaceAll(path + "/", "./").replaceAll(path, "<workbench>");
     for (const path of privateRoots) text = text.replaceAll(path, "[redacted path]");
@@ -106,14 +230,20 @@ export function verificationOutput(options: VerificationReportOptions) {
     return text.replace(/\u0001(\d+)\u0002/g, (match, index) => paths[Number(index)] ?? match);
   }
 
+  function redactReportKey(name: string) {
+    const value = redactSecrets(stripVTControlCharacters(name));
+    if (reportFields.has(value)) return value;
+    return redactRepositoryNames(value, false);
+  }
+
   function project(value: unknown, key?: string): unknown {
     if (key && sensitiveKey(key)) return "***";
     if (typeof value === "string") {
       if (key === "checkout") return "[redacted path]";
-      if (key === "log_path" && logPattern) {
-        const matched = value.match(logPattern);
-        if (matched?.[0] === value)
-          return redactRepositoryNames(redactSecrets(value.slice(root.length + 1)), false);
+      if (key === "log_path") {
+        const plain = stripVTControlCharacters(value);
+        const match = plain.matchAll(reportLogPattern).next().value;
+        if (match?.[0] === plain) return reportLogPath(redactSecrets(match[1]));
       }
       if (key === undefined && /^(?:file:\/\/\/|\/(?!\/)|~\/|[A-Z]:[\\/]|\\\\)/i.test(value))
         return "[redacted path]";
@@ -126,13 +256,16 @@ export function verificationOutput(options: VerificationReportOptions) {
           : value;
       return items.map((item) => project(item));
     }
-    if (value && typeof value === "object")
-      return Object.fromEntries(
-        Object.entries(value).map(([name, item]) => [
-          redactRepositoryNames(redactSecrets(name), false),
-          project(item, name),
-        ]),
-      );
+    if (value && typeof value === "object") {
+      const entries = new Map<string, unknown>();
+      for (const [name, item] of Object.entries(value)) {
+        const label = redactReportKey(name);
+        let unique = label;
+        for (let index = 2; entries.has(unique); index++) unique = `${label} (${index})`;
+        entries.set(unique, project(item, name));
+      }
+      return Object.fromEntries(entries);
+    }
     return value;
   }
 
