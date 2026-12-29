@@ -19,13 +19,17 @@ import {
 import {
   fullVerificationStatus,
   type BlockedStage,
+  type NarrowedStage,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
 import { type VerificationSchedule, VerificationSchedulingError } from "./verification-scheduling";
 
 import { bindPhaseVerification, type PhaseVerificationBinding } from "./verification-phase";
 import { resolveVerificationForRepo } from "../../workbench/instance";
-import { incrementalReceiptVerifier } from "../../ledger/domain-queries/incremental-verification";
+import {
+  incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
+} from "../../ledger/domain-queries/incremental-verification";
 import type { verificationCommandPlan } from "./verification-command-plan";
 
 export type VerificationKind = "lint" | "test" | "build" | "hurl";
@@ -46,6 +50,10 @@ export class VerificationRun {
     Pick<VerificationStageResult, "incremental_policy_sha256" | "incremental_execution_sha256">
   >();
   readonly incrementalCandidates = new Map<string, VerificationStageResult>();
+  profile?: string;
+  narrowRequests = new Map<string, string>();
+  readonly narrowedStages: NarrowedStage[] = [];
+  checkForbiddenPaths?: () => void;
   offline = false;
   readonly blockedStages: BlockedStage[] = [];
   private readonly logs = new Map<string, VerificationLog>();
@@ -111,10 +119,42 @@ export class VerificationRun {
     const { root, snap, policyDigest, environment } = this;
     if (
       policyDigest &&
-      verificationPolicy(root, snap.repo, snap.head, resolveInstance(root), environment!, snap.dir) !==
-        policyDigest
+      verificationPolicy(
+        root,
+        snap.repo,
+        snap.head,
+        resolveInstance(root),
+        environment!,
+        snap.dir,
+        this.profile,
+      ) !== policyDigest
     )
       throw new Error("Configured verification inputs changed during this run");
+  }
+
+  /** Preserve a reached narrowing as a separate fact, with its independently bound source if available. */
+  recordNarrowing(id: string, reason: string) {
+    const candidate = this.incrementalCandidates.get(id);
+    const proof = this.incrementalProofs.get(id);
+    this.narrowedStages.push({
+      id,
+      reason,
+      ...(candidate?.reused_from_seq !== undefined &&
+        candidate.reused_from_sha &&
+        proof && {
+          prior_pass_seq: candidate.reused_from_seq,
+          prior_pass_sha: candidate.reused_from_sha,
+          ...proof,
+        }),
+    });
+  }
+
+  private planMetadata() {
+    return {
+      selection_version: 2 as const,
+      ...(this.profile !== undefined && { verification_profile: this.profile }),
+      ...(this.narrowedStages.length > 0 && { narrowed_stages: this.narrowedStages }),
+    };
   }
 
   /** Revalidate the canonical selection against the private manifest before publication. */
@@ -162,6 +202,7 @@ export class VerificationRun {
           ...(reuseKey && { reuse_key: reuseKey }),
           ...this.fixtureMetadata(),
           ...this.selection,
+          ...this.planMetadata(),
           ...this.fullScope,
           ...this.phaseBinding,
           ...(environment && { environment }),
@@ -175,7 +216,9 @@ export class VerificationRun {
           ...(failure && { ...failure, startup_failure: true, failed_phase: phase }),
         },
       },
-      passed && !this.phaseBinding ? { kind: "verify", freezeSeq: snap.freeze_seq } : undefined,
+      passed && this.profile === undefined && !this.phaseBinding
+        ? { kind: "verify", freezeSeq: snap.freeze_seq }
+        : undefined,
     );
   }
 
@@ -265,6 +308,7 @@ export class VerificationRun {
       this.recheckManifest();
       this.fixtures?.verify();
       this.recheckCheckout?.();
+      this.checkForbiddenPaths?.();
       this.recheckReuseKey?.();
       this.recheckIncrementalInputs?.();
       if (this.phaseBinding) {
@@ -273,7 +317,7 @@ export class VerificationRun {
           ledger,
           snap,
           config,
-          resolveVerificationForRepo(config, snap.repo).stages,
+          resolveVerificationForRepo(config, snap.repo, this.profile).stages,
           this.phaseBinding.requested_stages,
         );
         if (JSON.stringify(binding) !== JSON.stringify(this.phaseBinding))
@@ -298,30 +342,35 @@ export class VerificationRun {
           else delete result.targeted_seq;
         }
         const config = resolveInstance(this.root);
-        const acceptsReuse = incrementalReceiptVerifier(
-          ledger,
-          {
-            task: snap.task_id,
-            repo: snap.repo,
-            branch: snap.branch,
-            base: snap.base,
-            head: snap.head,
-            dir: snap.dir,
-            freeze: snap.freeze_seq,
-            floors: snap.floors,
-            before: Infinity,
-            config,
-          },
-          {
-            ...this.selection,
-            ...this.fullScope,
-            ...this.phaseBinding,
-            environment,
-            policy_sha256: policyDigest,
-            offline: this.offline,
-            fixture_sha256: this.fixtures?.digests,
-          },
-        );
+        const context = {
+          task: snap.task_id,
+          repo: snap.repo,
+          branch: snap.branch,
+          base: snap.base,
+          head: snap.head,
+          dir: snap.dir,
+          freeze: snap.freeze_seq,
+          floors: snap.floors,
+          before: Infinity,
+          config,
+          profile: this.profile,
+        };
+        const meta = {
+          ...this.selection,
+          ...this.planMetadata(),
+          ...this.fullScope,
+          ...this.phaseBinding,
+          environment,
+          policy_sha256: policyDigest,
+          offline: this.offline,
+          fixture_sha256: this.fixtures?.digests,
+        };
+        const acceptsReuse = incrementalReceiptVerifier(ledger, context, meta);
+        const acceptsNarrowing = incrementalNarrowingVerifier(ledger, context, meta);
+        for (const entry of this.narrowedStages) {
+          if (entry.prior_pass_seq !== undefined && !acceptsNarrowing(entry))
+            throw new Error("Narrowed verification evidence is no longer valid for stage " + entry.id);
+        }
         for (const result of results) {
           if (result.reused && !acceptsReuse(result))
             throw new Error("Inherited verification evidence is no longer valid for stage " + result.stage);
@@ -331,6 +380,7 @@ export class VerificationRun {
             "pass",
             {
               ...this.selection,
+              ...this.planMetadata(),
               ...this.fullScope,
               ...this.phaseBinding,
               stages: results,
@@ -341,13 +391,15 @@ export class VerificationRun {
             },
             stages,
             policyDigest,
-            (result) => !this.phaseBinding && result.targeted_seq !== undefined,
+            (result) => this.profile === undefined && !this.phaseBinding && result.targeted_seq !== undefined,
             {
               conditional: true,
               retries: verificationRetries(config.stages),
               selection: this.selection,
               acceptsReuse,
-              failFast: resolveVerificationForRepo(config, snap.repo).fail_fast,
+              acceptsNarrowing,
+              alwaysStages: new Set(stages.filter((id) => config.stages.get(id)?.value.always)),
+              failFast: resolveVerificationForRepo(config, snap.repo, this.profile).fail_fast,
               dependencies: new Map(
                 [...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []]),
               ),
@@ -356,7 +408,7 @@ export class VerificationRun {
         // A missing parser binding prevents incremental proof creation. Report the binding
         // error when the selected commands otherwise succeeded, while preserving real failures.
         const commandsPassed =
-          results.length === this.selection?.selected_stages.length &&
+          results.length + this.narrowedStages.length === this.selection?.selected_stages.length &&
           this.blockedStages.length === 0 &&
           results.every((result) => !result.termination && result.exit_code === 0);
         this.execution?.recheck(!this.execution?.keys && !commandsPassed);

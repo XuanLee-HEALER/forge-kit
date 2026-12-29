@@ -29,6 +29,7 @@ export function runInstanceStage(
     log: VerificationLog;
     env: NodeJS.ProcessEnv;
     environment: VerificationEnvironment;
+    timeoutMs?: number;
     config: ReturnType<typeof resolveInstance>;
     stageInputs?: VerificationStageInputs;
     launch: (command: ReturnType<typeof instanceStageCommand>) => VerificationLaunch;
@@ -103,7 +104,7 @@ export function runInstanceStage(
           undefined,
           selected ? undefined : { target: "instance", path: realpathSync.native(cwd) },
         ).launch();
-    const result = log.run(argv, cwd, env, settings.timeout_ms, launch);
+    const result = log.run(argv, cwd, env, verification?.timeoutMs ?? settings.timeout_ms, launch);
     verification?.onResult?.(result);
     if (onOutput) log.read(0, (chunk) => onOutput(chunk, Buffer.alloc(0)));
     if (!verification) {

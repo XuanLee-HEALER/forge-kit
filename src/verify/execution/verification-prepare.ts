@@ -17,6 +17,7 @@ export function executeVerificationPreparation(
   const { schedule, execution } = run;
   for (const id of prepare) {
     schedule?.checkpoint();
+    run.checkForbiddenPaths?.();
     const phase = "prepare " + id;
     run.phase = phase;
     const command = prepareCommand(run, config, checkout, id, offline);
@@ -34,6 +35,7 @@ export function executeVerificationPreparation(
       );
     }
     checkVerificationCheckout(run, checkout, checkoutGitlinks, "isolated", phase + " integrity checks");
+    run.checkForbiddenPaths?.();
     run.finishLog(phase, false);
   }
 }
