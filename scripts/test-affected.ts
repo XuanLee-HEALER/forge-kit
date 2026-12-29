@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Command, InvalidArgumentError } from "commander";
 import { readChangedCommitPaths } from "../src/git/changed-paths";
 import { isOid, offlineGitInvocation, runProcess } from "../src/git/git";
-import { testDomains } from "./test-affected-domains";
+import { changelogTests, docsSourceTests, testDomains } from "./test-affected-domains";
 
 const fullSuitePaths = new Set([
   "bun.lock",
@@ -38,7 +38,6 @@ const fullSuitePaths = new Set([
   "README.md",
   "README.zh-CN.md",
   "tests/fixtures/readme-81a3f2e.md",
-  "CHANGELOG.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "docs/book.toml",
@@ -173,8 +172,7 @@ function manifestStructure(file: string, bytes: Uint8Array) {
 
 function fullSuiteReason(root: string, changed: Set<string>, base?: string) {
   for (const path of changed) {
-    if (fullSuitePaths.has(path) || inDirectory(path, "docs/src") || inDirectory(path, ".github"))
-      return path + " changed";
+    if (fullSuitePaths.has(path) || inDirectory(path, ".github")) return path + " changed";
   }
   for (const path of ["package.json", "kit.toml"]) {
     if (!changed.has(path)) continue;
@@ -285,10 +283,17 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
         for (const domain of domains) directories.add("tests/" + domain);
       }
     }
+    const mappedFiles = new Set<string>(changed.has("CHANGELOG.md") ? changelogTests : []);
+    if ([...changed].some((path) => inDirectory(path, "docs/src"))) {
+      for (const file of docsSourceTests) mappedFiles.add(file);
+    }
     const tests = new Set(testFiles.scanSync(root));
     const selected = new Set(
       [...tests].filter(
-        (file) => changed.has(file) || [...directories].some((directory) => inDirectory(file, directory)),
+        (file) =>
+          changed.has(file) ||
+          mappedFiles.has(file) ||
+          [...directories].some((directory) => inDirectory(file, directory)),
       ),
     );
     if (selected.size < tests.size) addStaticDependents(root, changed, tests, selected);
