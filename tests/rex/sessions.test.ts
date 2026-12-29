@@ -470,3 +470,55 @@ test("runtime T06a: actual parent-chain ps identity stops at daemon ancestry and
     f.cleanup();
   }
 });
+
+test("daemon isolation T04: Codex executable and argv boundaries determine parent-chain identity", () => {
+  const f = rexFixture();
+  try {
+    const diagnostic = f.privateFile(
+      "../ancestry.ts",
+      `
+      import {codexAncestry} from ${JSON.stringify(join(import.meta.dir, "../../src/rex/process-identity.ts"))};
+      console.log(JSON.stringify(codexAncestry()));
+    `,
+    );
+    const root = { pid: parentPid, started: stamp, tty: "ttys999" };
+    const probe = (command: string, args: string[], tty = "ttys999") => {
+      psTable(f, [row(parentPid, 1, tty, command)]);
+      f.env.REX_FIXTURE_ARGV = JSON.stringify({ [parentPid]: [command, ...args] });
+      const result = f.run([process.execPath, diagnostic]);
+      expect(result.code).toBe(0);
+      expect(result.err).toBe("");
+      return JSON.parse(result.out);
+    };
+    for (const tty of ["ttys999", "??"]) {
+      expect(probe("/fixture/app-server-daemon/codex", [], tty)).toEqual({ root: null, daemon: true });
+      for (const args of [["app-server"], ["app-server", "--listen", "stdio://"], ["--managed-daemon"]]) {
+        expect(probe("/fixture/codex", args, tty)).toEqual({ root: null, daemon: true });
+      }
+    }
+    for (const command of [
+      "/fixture/codex",
+      "/fixture/with spaces/codex-aarch64-apple-darwin",
+      "/fixture/codex-x86_64-apple-darwin",
+    ]) {
+      expect(probe(command, [])).toEqual({ root, daemon: false });
+      for (const text of ["app-server-daemon", "app-server", "--managed-daemon"]) {
+        expect(probe(command, ["ordinary prompt", text])).toEqual({ root, daemon: false });
+      }
+    }
+    expect(probe("/fixture/sh", ["app-server-daemon", "app-server", "--managed-daemon"])).toEqual({
+      root: null,
+      daemon: false,
+    });
+    expect(probe("/fixture/codex", ["-C", "/tmp/my project", "app-server", "--listen", "stdio://"])).toEqual({
+      root: null,
+      daemon: true,
+    });
+    expect(probe("/fixture/codex", ["-C", "/tmp/my", "project app-server --listen stdio://"])).toEqual({
+      root,
+      daemon: false,
+    });
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);

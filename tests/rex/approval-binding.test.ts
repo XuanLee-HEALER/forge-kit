@@ -305,13 +305,14 @@ test("T01-5 a bound native directive needs the original human prompt witness and
     expect(snapshot(f.work)).toEqual(expiredBefore);
     expect(witnesses(third)).toEqual([]);
     const clock = f.privateFile("../fake-clock.ts", "const now=Date.now(); Date.now=()=>now+120_000;");
-    f.env.BUN_OPTIONS = `--preload=${clock}`;
+    const fixturePreload = f.env.BUN_OPTIONS;
+    f.env.BUN_OPTIONS += ` --preload=${clock}`;
     prompt(f, expired.line);
     expect(status(third).spec.ssot_confirmed).toBe(false);
     expect(snapshot(f.work)).toEqual(expiredBefore);
     const expiryConsumed = bindingRow(f, expired.token);
     expect(expiryConsumed).toEqual({ ...expiryInitial, state: "completed" });
-    delete f.env.BUN_OPTIONS;
+    f.env.BUN_OPTIONS = fixturePreload;
     prompt(f, expired.line);
     expect(snapshot(f.work)).toEqual(expiredBefore);
     expect(bindingRow(f, expired.token)).toEqual(expiryConsumed);
@@ -773,9 +774,10 @@ for (const mode of ["deadline", "fingerprint", "break-glass", "concurrent"] as c
       const { line, token } = JSON.parse(prepared.out);
       const initial = bindingRow(f, token);
       expect(initial).toMatchObject({ state: "prepared", line, target: target.identity });
+      const fixturePreload = f.env.BUN_OPTIONS;
       if (mode === "deadline") {
         const clock = f.privateFile("../daemon-clock.ts", "const now=Date.now(); Date.now=()=>now+120_000;");
-        f.env.BUN_OPTIONS = `--preload=${clock}`;
+        f.env.BUN_OPTIONS += ` --preload=${clock}`;
       }
       if (mode === "fingerprint") {
         writeFileSync(ssot, "Changed after preparation.\n\n## Assumptions & Missing Inputs\n- NONE\n");
@@ -790,7 +792,7 @@ for (const mode of ["deadline", "fingerprint", "break-glass", "concurrent"] as c
       const submit = hookFixture(f);
       delete f.env.REX_BLOCK;
       const results = submit(line, { concurrent: mode === "concurrent" ? 2 : 1 });
-      delete f.env.BUN_OPTIONS;
+      f.env.BUN_OPTIONS = fixturePreload;
       const status = JSON.parse(f.ok("ledger", "status", "--task", id, "--json"));
       const witnesses = status.events.filter(
         (event: { event_type: string }) => event.event_type === "SPEC_CONFIRMED",

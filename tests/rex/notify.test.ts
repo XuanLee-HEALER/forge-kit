@@ -9,15 +9,26 @@ type Scenario = {
   failure?: string;
   path?: string;
   guard?: boolean;
+  boundary?: { node: number; path?: string; argv?: string[] | null };
+  snapshot?: "before" | "after";
+  noTTY?: "?" | "??";
+  ordinaryArgv?: string[];
+  proofs?: boolean;
 };
 
 function notifyPs(f: RexFixture) {
   const table = join(f.root, "ps-table");
+  const phase = join(f.root, "ps-phase");
   writeFileSync(
     join(f.bin, "ps"),
     `#!/bin/sh
-[ "$*" = "-ww -axo uid=,pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm=" ] || exit 1
-cat "${table}"
+if [ "$*" = "-ww -axo uid=,pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm=" ]; then
+  if [ "$(cat "${phase}")" = before ]; then echo after > "${phase}"; else echo before > "${phase}"; fi
+  cat "${table}-$(cat "${phase}")"
+  exit 0
+fi
+[ "$#" = 19 ] && [ "$1 $2" = "-ww -p" ] || exit 1
+awk -v pid="$3" '$2 == pid { sub(/^[^ ]+ /, ""); print; found=1 } END { if (!found) exit 1 }' "${table}-$(cat "${phase}")"
 `,
     { mode: 0o755 },
   );
@@ -84,7 +95,11 @@ function probe(f: RexFixture, scenario: Scenario) {
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  const parsed = records.pop() as { calls: unknown[][]; frames: string[] };
+  const parsed = records.pop() as {
+    calls: unknown[][];
+    frames: string[];
+    proofs?: { before: boolean; after: boolean; target: string | null };
+  };
   return { ...parsed, elapsed, queries: f.calls(), guardResult: records };
 }
 
@@ -278,3 +293,78 @@ test("T11 direct and fallback OSC frames match exactly and retain sanitized fiel
     expect(decoded).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
     expect(decoded).toHaveLength(256);
   }));
+
+const permissionFrame = `\x1b]7501;state=blocked:kind=permission:app=forge:msg=${Buffer.from("Forge requires operator attention").toString("base64")}\x1b\\`;
+
+function successfulPermission(result: ReturnType<typeof probe>) {
+  const flags = constants.O_NOFOLLOW | constants.O_WRONLY | constants.O_NOCTTY | constants.O_NONBLOCK;
+  expect(result.proofs).toEqual({ before: true, after: true, target: "/dev/ttys998" });
+  expect(result.calls).toEqual([
+    ["lstat", "/dev/ttys998"],
+    ["open", "/dev/ttys998", flags],
+    ["fstat", 910],
+    ["write", 910],
+    ["close", 910],
+  ]);
+  expect(result.frames).toEqual([permissionFrame]);
+}
+
+function rejectedPermission(result: ReturnType<typeof probe>, before = false, after = false) {
+  expect(result.proofs).toEqual({ before, after, target: null });
+  expect(result.calls).toEqual([]);
+  expect(result.frames).toEqual([]);
+  expect(Buffer.byteLength(result.frames.join(""))).toBe(0);
+  expect(
+    result.queries.every((args) => !args.some((arg) => ["do", "focus", "write", "send"].includes(arg))),
+  ).toBe(true);
+}
+
+test(
+  "daemon isolation T01: boundaries anywhere in a proven ancestor chain prevent terminal writes",
+  () =>
+    withFixture((f) => {
+      const base: Scenario = { failure: "unused", noTTY: "??", proofs: true };
+      successfulPermission(probe(f, base));
+      for (const node of [0, 1, 2, 3]) {
+        const path = `/fixture/app-server-daemon/${node === 2 ? "codex" : "helper"}`;
+        rejectedPermission(probe(f, { ...base, boundary: { node, path } }));
+      }
+      for (const args of [["app-server"], ["app-server", "--listen", "stdio://"], ["--managed-daemon"]]) {
+        rejectedPermission(probe(f, { ...base, boundary: { node: 2, argv: ["/fixture/codex", ...args] } }));
+      }
+    }),
+  30_000,
+);
+
+test(
+  "daemon isolation T02: a daemon in either snapshot prevents terminal writes",
+  () =>
+    withFixture((f) => {
+      const base: Scenario = { failure: "unused", noTTY: "??", proofs: true };
+      const boundary = { node: 2, argv: ["/fixture/codex", "app-server", "--listen", "stdio://"] };
+      // Only argv changes, while both ps snapshots retain exactly the same process identity.
+      rejectedPermission(probe(f, { ...base, boundary, snapshot: "before" }), false, true);
+      rejectedPermission(probe(f, { ...base, boundary, snapshot: "after" }), true, false);
+      for (const argv of [null, ["/fixture/other/codex"], ["/fixture/codex", "--unknown-option"]]) {
+        rejectedPermission(probe(f, { ...base, boundary: { node: 2, argv } }));
+      }
+      successfulPermission(probe(f, base));
+    }),
+  30_000,
+);
+
+test(
+  "daemon isolation T03: direct hook ancestry and ordinary prompt text preserve one exact permission frame",
+  () =>
+    withFixture((f) => {
+      for (const noTTY of ["??", "?"] as const) {
+        successfulPermission(probe(f, { failure: "unused", noTTY, proofs: true }));
+      }
+      for (const text of ["app-server-daemon", "app-server", "--managed-daemon"]) {
+        successfulPermission(
+          probe(f, { failure: "unused", noTTY: "??", proofs: true, ordinaryArgv: ["ordinary prompt", text] }),
+        );
+      }
+    }),
+  30_000,
+);

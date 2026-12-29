@@ -13,6 +13,7 @@ export function rexFixture() {
   s.env.XDG_CONFIG_HOME = join(s.home, "xdg-config");
   s.env.XDG_DATA_HOME = join(s.home, "xdg-data");
   s.env.REX_LOG = log;
+  s.env.BUN_OPTIONS = `--preload=${join(import.meta.dir, "argv-preload.ts")}`;
   s.env.CODEX_HOME = join(s.home, ".codex");
   mkdirSync(config, { recursive: true });
   mkdirSync(s.env.XDG_CONFIG_HOME);
