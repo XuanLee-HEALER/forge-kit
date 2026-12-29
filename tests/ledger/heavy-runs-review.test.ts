@@ -46,7 +46,7 @@ test(
         `
         import { mock } from "bun:test";
         import * as fs from "node:fs";
-        import { Ledger } from ${JSON.stringify(join(kit, "src/ledger/ledger.ts"))};
+        import { Ledger } from ${JSON.stringify(join(kit, "src/ledger/store.ts"))};
 
         const real = { ...fs };
         const directory = ${JSON.stringify(join(realpathSync(s.work), directory))};

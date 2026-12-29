@@ -24,12 +24,14 @@ function fixture() {
     s.fresh();
     const call = (...args: string[]) => s.run([s.forge, "ledger", ...args]);
     const ledger = (...args: string[]) => JSON.parse(s.ok([s.forge, "ledger", ...args]));
-    const add = (id: string, state: "CLOSED" | "OPEN" | "CANCELLED" | "HANDED_OFF") => {
+    const add = (id: string, state: "CLOSED" | "OPEN" | "CANCELLED" | "ABANDONED" | "HANDED_OFF") => {
       ledger("open", "--id", id, "--title", id, "--endpoint", "investigation");
       if (state === "CLOSED") {
         ledger("close", id, "--no-archive");
       } else if (state === "CANCELLED") {
         ledger("cancel", id, "--reason", "fixture done");
+      } else if (state === "ABANDONED") {
+        ledger("abandon", id, "--reason", "fixture done", "--json");
       } else if (state === "HANDED_OFF") {
         const db = new Ledger(s.work);
         try {
@@ -68,6 +70,7 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
     add("alias", "CLOSED");
     add("open", "OPEN");
     add("cancelled", "CANCELLED");
+    add("abandoned", "ABANDONED");
     add("handoff", "HANDED_OFF");
     const scope = runs + "/closed";
     const clone = scope + "/reports/nested/clone";
@@ -117,7 +120,7 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
     s.privateFile(scope + "/mixed/receipt.md", "receipt");
     sized(scope + "/uncertain/sample.bin", threshold);
     symlinkSync(source, join(s.work, scope, "uncertain", "unknown"));
-    for (const id of ["open", "cancelled", "handoff", "unknown"]) {
+    for (const id of ["open", "cancelled", "abandoned", "handoff", "unknown"]) {
       s.privateFile(`${runs}/${id}/node_modules/fixture.txt`, id);
     }
     const kept = {
@@ -130,8 +133,9 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
     };
     for (const [path, value] of Object.entries(kept)) s.privateFile(path, value);
     const original = sizes(join(s.work, runs));
-    const candidates = [boundary, clone, dependencies].sort();
-    const estimated = [clone, dependencies, boundary]
+    const terminalCandidates = ["cancelled", "abandoned"].map((id) => runs + "/" + id + "/node_modules");
+    const candidates = [boundary, clone, dependencies, ...terminalCandidates].sort();
+    const estimated = [clone, dependencies, boundary, ...terminalCandidates]
       .flatMap((path) => Object.values(sizes(join(s.work, path))))
       .reduce((sum, size) => sum + Math.max(size, 0), 0);
     const help = s.ok([s.forge, "ledger", "prune", "--help"]);
@@ -147,6 +151,10 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
     expect(preview.retained).toEqual(
       expect.arrayContaining([narrow, scope + "/mixed", scope + "/uncertain"]),
     );
+    for (const id of ["open", "handoff", "unknown"]) {
+      expect(preview.retained).toContain(runs + "/" + id);
+      expect(preview.retained).not.toContain(runs + "/" + id + "/node_modules");
+    }
     expect(sizes(join(s.work, runs))).toEqual(original);
     expect(existsSync(report)).toBe(true);
     for (const [path, contents] of Object.entries(kept)) expect(s.read(path)).toBe(contents);
@@ -159,7 +167,7 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
     expect(applied.retained).toEqual(preview.retained);
     for (const path of candidates) expect(existsSync(join(s.work, path))).toBe(false);
     for (const [path, contents] of Object.entries(kept)) expect(s.read(path)).toBe(contents);
-    for (const id of ["open", "cancelled", "handoff", "unknown"]) {
+    for (const id of ["open", "handoff", "unknown"]) {
       expect(s.read(`${runs}/${id}/node_modules/fixture.txt`)).toBe(id);
     }
     for (const path of [narrow, scope + "/mixed", scope + "/uncertain"]) {
@@ -181,7 +189,7 @@ test("P1, P2, P4 and P5 heavy-runs previews narrow candidates and preserves rece
 test("P3 a failed heavy-runs candidate is reported and remains retryable", () => {
   const { s, add, prune, call } = fixture();
   try {
-    add("closed", "CLOSED");
+    add("closed", "ABANDONED");
     const scope = runs + "/closed";
     const locked = scope + "/locked/node_modules";
     const removable = scope + "/node_modules";
@@ -214,12 +222,12 @@ test("P3 a failed heavy-runs candidate is reported and remains retryable", () =>
   }
 }, 30_000);
 
-test("P4 doctor warns above 1 GiB and separates OPEN from the five largest CLOSED runs", () => {
+test("P4 doctor warns above 1 GiB and separates OPEN from the five largest terminal runs", () => {
   const { s, add, sized } = fixture();
   try {
     for (let rank = 1; rank <= 6; rank++) {
       const id = "terminal-" + rank;
-      add(id, "CLOSED");
+      add(id, rank === 5 ? "CANCELLED" : rank === 4 ? "ABANDONED" : "CLOSED");
       sized(`${runs}/${id}/data`, rank * mib);
     }
     add("largest-open", "OPEN");
@@ -249,7 +257,9 @@ test("P4 doctor warns above 1 GiB and separates OPEN from the five largest CLOSE
       "terminal-3",
       "terminal-2",
     ]);
-    expect(issue.message.split("Largest CLOSED tasks:")[1].split(".")[0]).not.toContain("largest-open");
+    expect(
+      issue.message.split("Largest terminal tasks (CLOSED, CANCELLED, ABANDONED):")[1].split(".")[0],
+    ).not.toContain("largest-open");
     expect(issue.message.split("Largest OPEN tasks:")[1]).toContain("largest-open");
     expect(sizes(join(s.work, runs))).toEqual(above);
   } finally {

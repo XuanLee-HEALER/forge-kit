@@ -34,28 +34,29 @@ function faultedApply(s: Sandbox, code: string): SafetyReceipt {
 }
 
 test(
-  "T06 only CLOSED tasks are eligible and symbolic links never redirect cleanup",
+  "T06 only terminal tasks are eligible and symbolic links never redirect cleanup",
   () => {
     withCleanupFixture(({ s, configure, ledger, open, close, prune, call }) => {
       configure({ runs_cleanup: { extra_globs: ["**/*.pick", "entry-link", "linked-folder"] } });
-      for (const id of ["closed", "opened", "cancelled", "handed-off", "linked-task"]) open(id);
+      for (const id of ["closed", "opened", "cancelled", "abandoned", "handed-off", "linked-task"]) open(id);
       close("closed");
       close("linked-task");
       ledger("cancel", "cancelled", "--reason", "fixture");
+      ledger("abandon", "abandoned", "--reason", "fixture", "--json");
       const db = new Ledger(s.work);
       try {
         db.db.query("UPDATE tasks SET status='HANDED_OFF' WHERE task_id='handed-off'").run();
       } finally {
         db.closeDb();
       }
-      for (const id of ["closed", "opened", "unknown", "cancelled", "handed-off"])
+      for (const id of ["closed", "opened", "unknown", "cancelled", "abandoned", "handed-off"])
         s.privateFile(runs + "/" + id + "/file.pick", id);
 
       const outside = s.privateFile("../outside/file.pick", "external");
       const outsideDir = join(s.root, "outside");
       const scope = runs + "/closed";
       const dependencies = scope + "/node_modules";
-      const size = "closed".length + "inside".length;
+      const size = "closedinsidecancelledabandoned".length;
       s.privateFile(dependencies + "/actual", "inside");
       symlinkSync(outside, join(s.work, dependencies, "file-link"));
       symlinkSync(outsideDir, join(s.work, dependencies, "dir-link"));
@@ -78,11 +79,16 @@ test(
         renameSync(moved, runsPath);
       }
       const applied = prune("--apply");
-      expect(applied.candidates.sort()).toEqual([scope + "/file.pick", dependencies]);
+      expect(applied.candidates.sort()).toEqual([
+        runs + "/abandoned/file.pick",
+        runs + "/cancelled/file.pick",
+        scope + "/file.pick",
+        dependencies,
+      ]);
       expect(applied.deleted.sort()).toEqual(applied.candidates);
       expect(applied).toMatchObject({ failed: [], estimated_bytes: size, deleted_bytes: size });
       expect(existsSync(join(s.work, dependencies))).toBe(false);
-      for (const id of ["opened", "unknown", "cancelled", "handed-off"])
+      for (const id of ["opened", "unknown", "handed-off"])
         expect(s.read(runs + "/" + id + "/file.pick")).toBe(id);
       for (const path of [
         taskLink,
@@ -100,10 +106,11 @@ for (const change of ["status", "ancestor", "identity", "size", "mtime", "eviden
   test(
     "T07 apply rejects a planned candidate after a change to " + change,
     () => {
-      withCleanupFixture(({ s, configure, open, close, prune, snapshot }) => {
+      withCleanupFixture(({ s, configure, open, close, ledger, prune, snapshot }) => {
         configure({ runs_cleanup: { extra_globs: ["**/selected"] } });
         open("changed");
-        close("changed");
+        if (change === "identity") ledger("abandon", "changed", "--reason", "fixture", "--json");
+        else close("changed");
         const tree = change === "evidence" || change === "descendant";
         const relative = runs + "/changed/parent/selected";
         const selected = join(realpathSync(s.work), relative);
@@ -133,8 +140,8 @@ for (const change of ["status", "ancestor", "identity", "size", "mtime", "eviden
           s,
           `
         import {lstatSync, renameSync, symlinkSync, utimesSync, writeFileSync} from "node:fs";
-        import {Ledger} from ${quoted(join(kit, "src/ledger/ledger.ts"))};
-        import {appendEventInTx, withImmediateTx} from ${quoted(join(kit, "src/ledger/transactions.ts"))};
+        import {Ledger} from ${quoted(join(kit, "src/ledger/store.ts"))};
+        import {appendEventInTx, withImmediateTx} from ${quoted(join(kit, "src/ledger/base/transactions.ts"))};
         const file = ${quoted(file)}, selected = ${quoted(selected)}, fixed = ${fixed};
         const replace = () => {
           const original = lstatSync(file);
