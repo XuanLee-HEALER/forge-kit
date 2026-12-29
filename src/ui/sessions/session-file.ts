@@ -2,6 +2,7 @@ import { type BigIntStats, fstatSync, lstatSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { isPathWithin, withBoundRegularFile } from "../../shared/fs-safe";
+import { darwinSystemDirectoryAlias } from "../../shared/path";
 
 export const readBlock = 64 * 1024;
 export const lineBudget = 256 * 1024;
@@ -27,12 +28,7 @@ export class SessionFileChanged extends Error {
 export function sessionDirectories(): [string, string] {
   const configured = process.env.FORGE_CODEX_SESSIONS_DIR?.trim();
   const home = process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
-  const selected = resolve(configured || join(home, "sessions"));
-  // These two system directory aliases are also accepted by the audit reader.
-  const root =
-    process.platform === "darwin" && /^\/(?:tmp|var)(?:\/|$)/.test(selected)
-      ? "/private" + selected
-      : selected;
+  const root = darwinSystemDirectoryAlias(resolve(configured || join(home, "sessions")));
   return [root, join(dirname(root), "archived_sessions")];
 }
 

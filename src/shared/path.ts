@@ -43,6 +43,11 @@ export function matchesGlob(
   return new RegExp(re, options?.matchNewlines ? "s" : "").test(target);
 }
 
+/** Translate Darwin's system-owned /tmp and /var aliases on an already resolved path. */
+export function darwinSystemDirectoryAlias(path: string): string {
+  return process.platform === "darwin" && /^\/(?:tmp|var)(?:\/|$)/.test(path) ? "/private" + path : path;
+}
+
 export function canonicalizeMaybePath(p: string): string {
   const abs = resolve(p);
   let cur = abs;
