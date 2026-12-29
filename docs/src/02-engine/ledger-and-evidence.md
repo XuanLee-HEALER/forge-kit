@@ -204,6 +204,8 @@ flowchart TD
 
 若只是运行目录已清理，先查正式事件。`prune --runs-only` 按保留期选择已关闭、已取消或已废弃（`CLOSED`、`CANCELLED`、`ABANDONED`）的任务目录，独立于账本记录。`prune --audit-traces-only` 按相同终态集合及配置的 `ledger.retention_days` 选择过期审计追踪；`prune --before <days>` 还要满足父子任务与发布引用的排除条件。预览不删除，执行前复核资格。运行目录在扫描后发生身份或资格变化时跳过删除。
 
+若大小写不同的任务 ID 指向同一个物理运行目录（例如卷不区分大小写），`prune --runs-only` 和 `prune --before <days>` 会排除相关任务，预览的 `candidates` 中不会列出它们，执行时也会保护共用目录。即使任务已足龄且预览成功，仍可能因这种归属冲突而没有清理候选。先核对目录和任务归属，保存证据，再按授权维护流程处理冲突。
+
 ### 证据递进
 
 `forge ledger advance <task-id> --repo <repo> --branch <branch> --from <sha> --to <sha> --kind <kind> --reason <理由>` 在同一 OPEN 任务和挂载内为新版本追加验证证明。`--to` 默认指向当前分支 HEAD。重复 `--kind` 在同一事务内处理，可用 `--check-seq` 核对写入前的任务事件序号。`--kind` 接受 `verify`（完整验证）、`manual`（手工验收）、`fat`（FAT 验收），以及在实例 `required_evidence` 中声明且既有登记入口能绑定精确版本和合格来源的验证证据。独立评审、部署、交付和批准继续走原入口。
