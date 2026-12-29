@@ -13,7 +13,7 @@ afterAll(() => bundle.cleanup());
 
 const stages = ["compile", "baseline", "integration"];
 const initialTrace = ["compile:0", "baseline:19"];
-const continuedTrace = [...initialTrace, "integration:0"];
+const continuedTrace = ["baseline:19", "integration:0"];
 const reason = "The same baseline stage fails on the unchanged fixture";
 const missingTargeted = /targeted|专项|kind test|targeted test/i;
 
@@ -85,12 +85,35 @@ function stageList(
   expect(last.receipt.meta.stages).toMatchObject(expected);
   return last;
 }
-function baseline(f: Fixture, t: Task) {
+function assertCompileSource(receipt: ReturnType<typeof stageList>, source?: ReturnType<typeof stageList>) {
+  const compile = receipt.receipt.meta.stages[0];
+  expect(compile).toMatchObject({ stage: "compile", exit_code: 0 });
+  if (!source) {
+    expect(compile).not.toHaveProperty("reused");
+    return;
+  }
+  expect(source.receipt.meta.stages[0]).not.toHaveProperty("reused");
+  expect(source.receipt.meta.stages[0].incremental_policy_sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(source.receipt.meta.stages[0].incremental_execution_sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(receipt.seq).toBeGreaterThan(source.seq);
+  expect(compile).toMatchObject({
+    reused: true,
+    reused_from_seq: source.seq,
+    reused_from_sha: source.sha,
+    incremental_policy_sha256: source.receipt.meta.stages[0].incremental_policy_sha256,
+    incremental_execution_sha256: source.receipt.meta.stages[0].incremental_execution_sha256,
+  });
+}
+
+function baseline(f: Fixture, t: Task, compileSource?: ReturnType<typeof stageList>) {
+  const before = f.trace().length;
   const run = t.verify();
   refusal(run, /baseline|PASS 9 tests/i);
-  expect(f.trace().slice(-2)).toEqual(initialTrace);
+  expect(f.trace().slice(before)).toEqual(compileSource ? ["baseline:19"] : initialTrace);
   const evidence = stageList(run, t, stages.slice(0, 2), 19);
   expect(evidence.receipt.status).toBe("fail");
+  assertCompileSource(evidence, compileSource);
+  expect(evidence.receipt.meta.stages[1]).not.toHaveProperty("reused");
   return evidence;
 }
 function targeted(t: Task, repo = t.repo, shouldFail = false) {
@@ -113,12 +136,24 @@ function approval(f: Fixture, t: Task) {
   expect(findWaiver(f, id).status).toMatch(/approved/i);
   return id;
 }
-function resumed(f: Fixture, t: Task, id: string, integrationExit = 0) {
+function resumed(
+  f: Fixture,
+  t: Task,
+  id: string,
+  compileSource: ReturnType<typeof stageList> | undefined,
+  integrationExit = 0,
+) {
   const before = f.trace().length;
   const result = t.verify();
-  expect(f.trace().slice(before)).toEqual([...initialTrace, "integration:" + integrationExit]);
+  expect(f.trace().slice(before)).toEqual([
+    ...(compileSource ? ["baseline:19"] : initialTrace),
+    "integration:" + integrationExit,
+  ]);
   const receipt = stageList(result, t, stages, 19, integrationExit);
+  assertCompileSource(receipt, compileSource);
   const failure = receipt.receipt.meta.stages[1];
+  expect(failure).not.toHaveProperty("reused");
+  expect(receipt.receipt.meta.stages[2]).not.toHaveProperty("reused");
   expect(JSON.stringify(failure)).toContain(id);
   expect(failure.exit_code).toBe(19);
   return receipt;
@@ -187,7 +222,7 @@ test(
       f.configure({ failFast: true });
       const t = f.open(f.initRepo("service"), "approve-contract");
       t.review();
-      baseline(f, t);
+      const original = baseline(f, t);
       const id = create(f, t);
       f.approve(id, "fixture-child");
       expect(findWaiver(f, id).status).toMatch(/pending/i);
@@ -198,7 +233,7 @@ test(
       targeted(t);
       f.json("waiver", "revoke", id);
       expect(findWaiver(f, id).status).toMatch(/revoked/i);
-      baseline(f, t);
+      baseline(f, t, original);
       t.unready(/baseline|verification|verify/i);
     }),
   30_000,
@@ -215,7 +250,7 @@ test(
       const id = approval(f, t);
       const targetedReceipt = targeted(t);
       expect(targetedReceipt.receipt.meta.freeze_seq).toBe(original.receipt.meta.freeze_seq);
-      const rerun = resumed(f, t, id);
+      const rerun = resumed(f, t, id, original);
       expect(rerun.seq).toBeGreaterThan(original.seq);
       closeAndArchive(f, t, id);
       expect(aggregate(t)).toContainEqual(original);
@@ -248,16 +283,17 @@ for (const variant of [
         switch (variant) {
           case "pending":
             targeted(t);
-            baseline(f, t);
+            baseline(f, t, original);
             break;
           case "failed targeted":
             targeted(t, repo, true);
-            resumed(f, t, id);
+            // A newer targeted failure invalidates earlier verification evidence.
+            resumed(f, t, id, undefined);
             break;
           case "another task": {
             const other = f.open(f.checkout(repo, "other-task", repo.head()), "other-task");
             targeted(other);
-            resumed(f, t, id);
+            resumed(f, t, id, original);
             break;
           }
           case "another repo": {
@@ -266,7 +302,7 @@ for (const variant of [
             t.review(otherRepo);
             expect(success(t.verify(otherRepo)).ok).toBe(true);
             targeted(t, otherRepo);
-            resumed(f, t, id);
+            resumed(f, t, id, original);
             break;
           }
           case "another head":
@@ -275,13 +311,14 @@ for (const variant of [
             if (variant === "another head") f.bump(repo);
             else t.amend();
             t.review();
-            baseline(f, t);
+            const current = baseline(f, t);
             t.unready(/baseline|verification|verify/i);
             const currentApproval = approval(f, t);
-            resumed(f, t, currentApproval);
+            resumed(f, t, currentApproval, current);
             t.unready(missingTargeted);
             f.json("waiver", "revoke", currentApproval);
             targeted(t);
+            // The latest waived receipt no longer supplies trusted stage evidence.
             baseline(f, t);
             break;
           case "policy drift":
@@ -329,7 +366,7 @@ for (const condition of ["integration", "review", "blocker", "production receipt
             "--summary",
             "Waiting for fixture decision",
           );
-        const rerun = resumed(f, t, id, condition === "integration" ? 23 : 0);
+        const rerun = resumed(f, t, id, fail, condition === "integration" ? 23 : 0);
         const diagnostics = {
           integration: /integration|latest verify failed|missing completed verification/i,
           review: /review|评审/i,
@@ -339,7 +376,7 @@ for (const condition of ["integration", "review", "blocker", "production receipt
         t.unready(diagnostics[condition]);
         if (condition === "integration") {
           rmSync(f.failureFlag);
-          resumed(f, t, id);
+          resumed(f, t, id, fail);
         }
         if (condition === "review") t.review();
         if (condition === "blocker")
@@ -390,7 +427,7 @@ test(
       t.review();
       const fail = baseline(f, t);
       const id = approval(f, t);
-      const rerun = resumed(f, t, id);
+      const rerun = resumed(f, t, id, fail);
       expect(f.trace()).toEqual([...initialTrace, ...continuedTrace]);
       t.unready(missingTargeted);
       expect(aggregate(t)).toEqual([fail, rerun]);
@@ -413,7 +450,7 @@ test(
       t.unready(/integration/i);
       expect(f.trace()).toEqual(initialTrace);
       expect(aggregate(t)).toEqual([fail]);
-      resumed(f, t, id);
+      resumed(f, t, id, fail);
       closeAndArchive(f, t, id);
     }),
   30_000,
