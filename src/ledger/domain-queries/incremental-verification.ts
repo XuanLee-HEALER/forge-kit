@@ -2,15 +2,21 @@ import { isAbsolute, join } from "node:path";
 import { interpreterScript } from "../../command-analysis/action-program";
 import { readChangedCommitPaths } from "../../git/changed-paths";
 import { isOid } from "../../git/git";
+import { isGitAncestor } from "../../git/range-changes";
+import { sha256Hex } from "../../shared/hash";
 import { validFixtureName } from "../../shared/fixture-name";
 import { matchesGlob } from "../../shared/path";
-import { phaseStageClosure } from "../../verification-contracts/stage-selection";
+import {
+  phaseStageClosure,
+  hasConditionalVerificationStages,
+} from "../../verification-contracts/stage-selection";
 import {
   currentVerificationMeta,
-  fullVerificationStatus,
+  verificationEventResults,
+  matchesVerificationSelection,
+  hasVerificationSelection,
   hasReuseReference,
   validIncrementalProof,
-  verificationStageResults,
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
@@ -21,7 +27,16 @@ import {
   type resolveInstance,
 } from "../../workbench/instance";
 import { verificationPolicyProofs } from "../../workflow/workflow-config";
-import type { TaskReadAccess } from "../base/types";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import { decodePhaseEvent } from "../phase/phase-payload";
+import { phaseEventTypes } from "../phase/phase-types";
+import {
+  listWaivers,
+  waiverReferenceValid,
+  waivedStageTargetedReceipt,
+  priorTargetedTestReceipt,
+} from "../review-facts/baseline-waivers-read";
+import { computeEntryHash, type TaskReadAccess } from "../base/types";
 import { verify } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
 
@@ -74,6 +89,14 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const attachmentFloor = mount?.seq ?? 0;
   const floor = Math.max((freeze ?? 0) + 1, floors.test, floors.lint, attachmentFloor + 1);
   const policies = new Map<string, ReturnType<typeof verificationPolicyProofs>>();
+  const retries = verificationRetries(config.stages);
+  const validated = new Map<
+    number,
+    { receipt: Receipt; results: VerificationStageResult[]; selected: string[] } | undefined
+  >();
+  const taskEvents = ledger.getTaskEvents(task);
+  const attachmentEvent = taskEvents.find((event) => event.seq === attachmentFloor);
+  const phaseEvents = taskEvents.filter((event) => phaseEventTypes.some((type) => type === event.event_type));
   const selections = new Map<string, ReturnType<typeof verificationSelection>["receipt"]>();
   const differences = new Map<string, string[]>();
   const origins = new Map<string, StageReceipt | undefined>();
@@ -88,11 +111,47 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       policies.set(key, verificationPolicyProofs(root, repo, receipt.sha, config, environment, dir));
     return policies.get(key)!;
   }
-  function selection(sha: string) {
+  function selection(receipt: Receipt) {
     if (!base) throw new Error("Missing attachment base");
-    if (!selections.has(sha))
-      selections.set(sha, verificationSelection(dir, base, sha, config, settings.stages).receipt);
-    return selections.get(sha)!;
+    const { meta, seq, sha } = receipt;
+    let selectedBase = base;
+    let requested: string[] | undefined;
+    if (meta.verification_scope === "phase") {
+      const event = phaseEvents.findLast((entry) => entry.seq < seq);
+      if (!event || event.seq <= attachmentFloor || event.seq !== meta.phase_start_seq)
+        throw new Error("Invalid phase verification start");
+      const decoded = decodePhaseEvent(event);
+      if (decoded.kind === "checkpoint") throw new Error("Phase verification after checkpoint");
+      const id = decoded.kind === "start" ? decoded.payload.phase_id : decoded.payload.to_phase_id;
+      const target = decoded.payload.targets.find(
+        (target) => target.repo === repo && target.branch === branch,
+      );
+      requested = meta.requested_stages;
+      if (
+        !target ||
+        id !== meta.phase_id ||
+        target.base_sha !== meta.base_sha ||
+        !Array.isArray(requested) ||
+        !requested.length ||
+        new Set(requested).size !== requested.length
+      )
+        throw new Error("Invalid phase verification binding");
+      selectedBase = target.base_sha;
+      if (!isGitAncestor(dir, selectedBase, sha) || !isGitAncestor(dir, base, selectedBase))
+        throw new Error("Phase verification is outside the attachment ancestry");
+    } else if (
+      (meta.verification_scope !== undefined && meta.verification_scope !== "full") ||
+      ["phase_id", "phase_start_seq", "requested_stages"].some((key) => Object.hasOwn(meta, key))
+    ) {
+      throw new Error("Invalid full verification binding");
+    }
+    const key = JSON.stringify([sha, selectedBase, requested]);
+    if (!selections.has(key))
+      selections.set(
+        key,
+        verificationSelection(dir, selectedBase, sha, config, settings.stages, requested).receipt,
+      );
+    return selections.get(key)!;
   }
   function changedPaths(from: string, to: string) {
     const key = JSON.stringify([from, to]);
@@ -149,10 +208,10 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     return false;
   }
 
-  function requiredFixtures(receipt: StageReceipt) {
+  function requiredFixtures(receipt: Receipt) {
     const required = new Set<string>();
     const actions = [...(receipt.meta.environment === "isolated" ? settings.prepare : [])];
-    for (const id of selection(receipt.sha).selected_stages) {
+    for (const id of selection(receipt).selected_stages) {
       const stage = config.stages.get(id)!.value;
       for (const name of stage.required_fixture_env ?? []) required.add(name);
       actions.push(stage.action);
@@ -166,7 +225,9 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     const closure = phaseStageClosure(config, settings.stages, [result.stage]);
     return (
       source.seq < target.seq &&
-      source.sha !== target.sha &&
+      selection(source).base_sha === selection(target).base_sha &&
+      (source.sha !== target.sha ||
+        selection(source).changed_files_sha256 === selection(target).changed_files_sha256) &&
       !config.stages.get(result.stage)?.value.always &&
       (meta.environment === target.meta.environment ||
         (meta.environment === "isolated" && target.meta.environment === "worktree")) &&
@@ -178,15 +239,15 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       validIncrementalProof(result) &&
       validIncrementalProof(target.result) &&
       // Only a selected dependency closure can supply complete runtime command bindings.
-      closure.every((id) => selection(source.sha).selected_stages.includes(id)) &&
-      closure.every((id) => selection(target.sha).selected_stages.includes(id)) &&
+      closure.every((id) => selection(source).selected_stages.includes(id)) &&
+      closure.every((id) => selection(target).selected_stages.includes(id)) &&
       result.incremental_execution_sha256 === target.result.incremental_execution_sha256 &&
       result.incremental_policy_sha256 === target.result.incremental_policy_sha256 &&
       policy(source).policy_sha256 === meta.policy_sha256 &&
       policy(target).policy_sha256 === target.meta.policy_sha256 &&
       policy(source).incrementalPolicies.get(result.stage) === result.incremental_policy_sha256 &&
       policy(target).incrementalPolicies.get(result.stage) === target.result.incremental_policy_sha256 &&
-      !affected(result.stage, source.sha, target.sha)
+      (source.sha === target.sha || !affected(result.stage, source.sha, target.sha))
     );
   }
 
@@ -204,6 +265,10 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       meta.verification_scope,
       meta.offline,
       meta.fixture_sha256,
+      meta.base_sha,
+      meta.changed_files_sha256,
+      meta.selected_stages,
+      meta.requested_stages,
     ]);
     if (origins.has(key)) return origins.get(key);
     const origin = scanOrigin(target);
@@ -211,110 +276,175 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     return origin;
   }
 
+  function eventRows(checkChain = true) {
+    if (
+      freeze === null ||
+      !mount ||
+      !attachmentEvent ||
+      computeEntryHash(attachmentEvent) !== attachmentEvent.entry_hash ||
+      mount.event_type !== "REPO_ATTACHED" ||
+      JSON.parse(mount.payload_json).base_sha !== base ||
+      (checkChain && !(chain ??= verify(ledger, task).ok))
+    )
+      throw new Error("Invalid verification evidence snapshot");
+    return (rows ??= incrementalVerificationEvents(ledger.db, task, repo, branch, floor, before));
+  }
+
+  function validate(row: ReturnType<typeof eventRows>[number]) {
+    if (validated.has(row.seq)) return validated.get(row.seq);
+    const payload = JSON.parse(row.payload_json);
+    const meta = currentVerificationMeta(payload.meta, task, freeze, true);
+    if (
+      payload.source !== "tool" ||
+      row.actor !== "tool" ||
+      payload.kind !== "verify" ||
+      !meta ||
+      meta.startup_failure ||
+      meta.failed_phase ||
+      !isOid(row.sha) ||
+      (meta.offline !== undefined && typeof meta.offline !== "boolean")
+    )
+      return;
+    const receipt = { seq: row.seq, sha: row.sha, meta };
+    const expected = selection(receipt);
+    if (!sameFixtures(meta, meta) || !requiredFixtures(receipt)) return;
+    const conditional =
+      meta.verification_scope === "phase" || hasConditionalVerificationStages(config, settings.stages);
+    if (hasVerificationSelection(meta) && !matchesVerificationSelection(meta, expected)) return;
+    const binding = { task_id: task, repo, branch, head: row.sha, freeze_seq: freeze };
+    const results = verificationEventResults(
+      payload.status,
+      meta,
+      settings.stages,
+      policy(receipt).policy_sha256,
+      {
+        conditional,
+        selection: expected,
+        dependencies,
+        retries,
+        failFast: settings.fail_fast,
+        acceptsWaiver: (result) => {
+          if (meta.verification_scope === "phase") return false;
+          const waiver = waiverReferenceValid(
+            listWaivers(ledger, { task, before }),
+            binding,
+            result,
+            row.seq,
+            meta,
+          );
+          const targeted = priorTargetedTestReceipt(ledger, binding, before, floors.test, before);
+          return (
+            !!waiver &&
+            waivedStageTargetedReceipt(
+              ledger,
+              waiver,
+              binding,
+              result,
+              row.seq,
+              floors.test,
+              targeted,
+              before,
+            ) !== undefined
+          );
+        },
+        acceptsReuse: (result) => {
+          if (meta.verification_scope === "phase") return false;
+          const origin = find({ ...receipt, result });
+          return !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha;
+        },
+      },
+    );
+    const bound = results?.every((result) => {
+      if (
+        validIncrementalProof(result) &&
+        policy(receipt).incrementalPolicies.get(result.stage) !== result.incremental_policy_sha256
+      )
+        return false;
+      if (hasReuseReference(result) || !Object.hasOwn(meta, "offline")) return true;
+      const stage = config.stages.get(result.stage)!.value;
+      const action = config.actions.get(stage.action)!.value;
+      return (
+        result.action === stage.action &&
+        result.options_sha256 === sha256Hex(JSON.stringify([action, stage.options]))
+      );
+    });
+    const verified = results && bound ? { receipt, results, selected: expected.selected_stages } : undefined;
+    validated.set(row.seq, verified);
+    return verified;
+  }
+
+  function ignorable(row: ReturnType<typeof eventRows>[number]) {
+    const payload = JSON.parse(row.payload_json);
+    return (
+      row.actor !== "tool" &&
+      (payload.source === "manual" || (payload.kind === "verify" && payload.source !== "tool"))
+    );
+  }
+
+  function realPass(result: VerificationStageResult) {
+    return result.exit_code === 0 && !result.termination && !result.waiver_id;
+  }
+
   /** Find the latest real execution without crossing a failed or unverifiable attempt. */
   function scanOrigin(target: StageReceipt): StageReceipt | undefined {
     if (
-      freeze === null ||
       target.seq < floor ||
-      (target.meta.verification_scope !== undefined && target.meta.verification_scope !== "full") ||
-      !selection(target.sha).selected_stages.includes(target.result.stage)
+      target.meta.verification_scope === "phase" ||
+      !selection(target).selected_stages.includes(target.result.stage) ||
+      !matchesVerificationSelection(target.meta, selection(target))
     )
       return;
-    if (!mount || mount.event_type !== "REPO_ATTACHED" || JSON.parse(mount.payload_json).base_sha !== base)
-      return;
-    if (!(chain ??= verify(ledger, task).ok)) return;
-    const intervening: StageReceipt[] = [];
-    for (const row of (rows ??= incrementalVerificationEvents(
-      ledger.db,
-      task,
-      repo,
-      branch,
-      floor,
-      before,
-    ))) {
-      if (row.seq >= target.seq) continue;
-      const payload = JSON.parse(row.payload_json) as {
-        source?: string;
-        kind: string;
-        status: string;
-        meta?: FullVerificationMeta;
-      };
-      if (payload.source !== "tool" || row.actor !== "tool") {
-        if (payload.kind === "verify" && (row.actor === "tool" || payload.source === "tool")) return;
-        if (payload.kind !== "verify" && payload.source !== "manual") return;
-        continue;
-      }
-      if (payload.kind !== "verify") return;
-      const meta = currentVerificationMeta(payload.meta, task, freeze, true);
-      if (!meta || meta.startup_failure || meta.failed_phase || !isOid(row.sha)) return;
-      if (meta.verification_scope === "phase") {
-        if (
-          payload.status !== "pass" ||
-          !Array.isArray(meta.stages) ||
-          (Array.isArray(meta.stages) && meta.stages.some((result) => result?.stage === target.result.stage))
-        )
-          return;
-        continue;
-      }
-      if (
-        (meta.verification_scope !== undefined && meta.verification_scope !== "full") ||
-        ["phase_id", "phase_start_seq", "requested_stages"].some((key) => Object.hasOwn(meta, key))
-      )
-        return;
-      const expected = selection(row.sha);
-      const expectation = {
-        conditional: true,
-        selection: expected,
-        dependencies,
-        failFast: settings.fail_fast,
-      };
-      const results = verificationStageResults(meta, expected.selected_stages, expectation);
-      if (
-        !results ||
-        fullVerificationStatus(
-          payload.status,
-          meta,
-          settings.stages,
-          policy({ ...row, meta }).policy_sha256,
-          undefined,
-          {
-            ...expectation,
-            acceptsReuse: (result) => {
-              if (result.stage === target.result.stage) return true;
-              const origin = find({ seq: row.seq, sha: row.sha, meta, result });
-              return (
-                !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha
-              );
-            },
-          },
-        ) !== "pass"
-      )
-        return;
-      const result = results.find((stage) => stage.stage === target.result.stage);
-      if (!result) {
-        if (expected.skipped_stages.some((stage) => stage.id === target.result.stage)) continue;
-        return;
-      }
-      const candidate = { seq: row.seq, sha: row.sha, meta, result };
-      if (hasReuseReference(result)) {
-        intervening.push(candidate);
-        continue;
-      }
+    for (const row of eventRows()) {
+      if (row.seq >= target.seq || ignorable(row)) continue;
+      const event = validate(row);
+      if (!event) return;
+      if (!event.selected.includes(target.result.stage)) continue;
+      const result = event.results.find((stage) => stage.stage === target.result.stage);
+      if (!result || !realPass(result)) return;
+      if (hasReuseReference(result)) continue;
+      const candidate = { ...event.receipt, result };
       if (!compatible(candidate, target)) return;
-      if (
-        !intervening.every(
-          (entry) =>
-            entry.result.reused_from_seq === candidate.seq &&
-            entry.result.reused_from_sha === candidate.sha &&
-            compatible(candidate, entry),
-        )
-      )
-        return;
       return candidate;
     }
   }
 
+  function stillValid(seq: number, selectedStages: readonly string[]) {
+    // Independent executions retain their original evidence contract when no later attempt intervenes.
+    // Inherited references call find(), which always validates the chain; subsequent attempts do too.
+    const candidate = eventRows(false).find((entry) => entry.seq === seq);
+    if (!candidate || candidate.sha !== context.head) return false;
+    const raw = taskEvents.find((event) => event.seq === seq);
+    if (
+      !raw ||
+      computeEntryHash(raw) !== raw.entry_hash ||
+      raw.prev_hash !== taskEvents.find((event) => event.seq === seq - 1)?.entry_hash
+    )
+      return false;
+    const verified = validate(candidate);
+    if (!verified) return false;
+    if (verified.receipt.meta.verification_scope === "phase" && !(chain ??= verify(ledger, task).ok))
+      return false;
+    for (const row of eventRows(false)) {
+      if (row.seq <= seq) break;
+      if (ignorable(row)) continue;
+      if (!(chain ??= verify(ledger, task).ok)) return false;
+      const event = validate(row);
+      if (!event) return false;
+      for (const id of selectedStages) {
+        if (!event.selected.includes(id)) continue;
+        const result = event.results.find((entry) => entry.stage === id);
+        if (!result || !realPass(result)) return false;
+      }
+    }
+    return true;
+  }
+
   return {
+    stillValid,
+    validReceipt(seq: number) {
+      const row = eventRows().find((entry) => entry.seq === seq);
+      return !!row && row.sha === context.head && !!validate(row);
+    },
     /** Return a reference to the original real execution, or require a fresh run. */
     candidate(
       id: string,
@@ -356,4 +486,27 @@ export function incrementalReceiptVerifier(
       return false;
     }
   };
+}
+
+/** Recheck all subsequent related attempts before using a previously passing full batch. */
+export function fullReceiptStillValid(
+  ledger: TaskReadAccess,
+  context: IncrementalContext,
+  seq: number,
+  stages: readonly string[],
+) {
+  try {
+    return incrementalEvidence(ledger, context).stillValid(seq, stages);
+  } catch {
+    return false;
+  }
+}
+
+/** Verify a recorded event's immutable selection, actual stage shape and referenced origins. */
+export function receiptStructurallyValid(ledger: TaskReadAccess, context: IncrementalContext, seq: number) {
+  try {
+    return incrementalEvidence(ledger, context).validReceipt(seq);
+  } catch {
+    return false;
+  }
 }

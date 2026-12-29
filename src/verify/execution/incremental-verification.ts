@@ -5,6 +5,10 @@ import { incrementalEvidence } from "../../ledger/domain-queries/incremental-ver
 import type { FullVerificationMeta } from "../../verification-contracts/verification-receipt";
 import { resolveVerificationForRepo, type resolveInstance } from "../../workbench/instance";
 import { verificationPolicyProofs } from "../../workflow/workflow-config";
+import {
+  verificationFileKey,
+  verificationFileVersion,
+} from "../../verification-runtime/execution/verification-launch";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { VerificationRun } from "./verification-run";
 
@@ -44,7 +48,8 @@ export function prepareIncrementalVerification(
   stages: string[],
   offline: boolean,
 ) {
-  if (run.kind || run.phaseBinding || !run.execution?.keys || !run.environment) return;
+  if (run.kind || !run.execution?.keys || !run.environment) return;
+  run.recheckManifest();
   const settings = resolveVerificationForRepo(config, run.snap.repo);
   const proofs = verificationPolicyProofs(
     run.root,
@@ -55,26 +60,33 @@ export function prepareIncrementalVerification(
     run.snap.dir,
   );
   const keys = run.execution.keys as [string, string, unknown][];
-  const toolVersions = [process.execPath, "git"].map((command) => {
-    const path = Bun.which(command);
-    const stat = path && statSync(path, { throwIfNoEntry: false });
-    return stat ? [path, stat.size, stat.mtimeMs] : [command, null];
-  });
-  const sourceDir = realpathSync(run.snap.dir);
-  const stat = statSync(sourceDir);
-  const identity = [sourceDir, stat.dev, stat.ino];
-  const stable = [
-    Bun.version,
-    process.platform,
-    process.arch,
-    toolVersions,
-    checkout.baseEnv.PATH,
-    checkout.baseEnv.LANG,
-    offline,
-    checkout.baseEnv.BUN_INSTALL_CACHE_DIR,
-    identity,
-    checkout.worktreeGitlinks?.length ? checkout.worktreeGitlinks : [],
-  ];
+  const stableInputs = () => {
+    const toolVersions = [process.execPath, "git"].map((command) => {
+      const path = Bun.which(command);
+      if (!path) throw new Error("Verification tool is not executable: " + command);
+      return verificationFileKey(verificationFileVersion(path));
+    });
+    const sourceDir = realpathSync(run.snap.dir);
+    const stat = statSync(sourceDir, { bigint: true });
+    const identity = [sourceDir, String(stat.dev), String(stat.ino)];
+    return [
+      Bun.version,
+      process.platform,
+      process.arch,
+      toolVersions,
+      checkout.baseEnv.PATH,
+      checkout.baseEnv.LANG,
+      offline,
+      checkout.baseEnv.BUN_INSTALL_CACHE_DIR,
+      identity,
+      checkout.worktreeGitlinks?.length ? checkout.worktreeGitlinks : [],
+    ];
+  };
+  const stable = stableInputs();
+  run.recheckIncrementalInputs = () => {
+    if (JSON.stringify(stableInputs()) !== JSON.stringify(stable))
+      throw new Error("Configured verification execution inputs changed during this run");
+  };
   const meta = incrementalMeta(run);
   run.ledger.db
     .transaction(() => {
@@ -87,14 +99,14 @@ export function prepareIncrementalVerification(
         if (!policy) continue;
         const execution = sha256Hex(
           JSON.stringify([
-            closureBound ? "forge.incremental-execution.v1" : "forge.partial-execution.v1",
+            closureBound ? "forge.incremental-execution.v2" : "forge.partial-execution.v2",
             stable,
             keys.filter(([type, stage]) => type === "prepare" || closure.includes(stage)),
           ]),
         );
         const proof = { incremental_policy_sha256: policy, incremental_execution_sha256: execution };
         run.incrementalProofs.set(id, proof);
-        if (closureBound && !config.stages.get(id)?.value.always) {
+        if (!run.phaseBinding && closureBound && !config.stages.get(id)?.value.always) {
           const candidate = evidence.candidate(id, proof, meta);
           if (candidate) run.incrementalCandidates.set(id, candidate);
         }

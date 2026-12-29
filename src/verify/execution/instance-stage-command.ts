@@ -3,10 +3,49 @@ import { enterVerificationScope } from "../isolation/verification-scope";
 import type { Action, Stage } from "../../workbench/instance-actions";
 import type { Effective } from "../../workbench/instance-config";
 import { verificationStageCwd, type VerificationEnvironment } from "../../workbench/instance-verification";
+import {
+  verificationFileVersion,
+  sameVerificationFile,
+  type FileVersion,
+} from "../../verification-runtime/execution/verification-launch";
+import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 
 export interface VerificationStageInputs {
   baseSha: string;
   changedFilesFile: string;
+  changedFilesSha256: string;
+  witness: FileVersion;
+}
+
+/** Bind the canonical selection to the recorded private file when it is created. */
+export function bindVerificationStageInputs(
+  selection: VerificationSelection,
+  file: string,
+): VerificationStageInputs {
+  const witness = verificationFileVersion(file);
+  const inputs = {
+    baseSha: selection.base_sha,
+    changedFilesFile: file,
+    changedFilesSha256: selection.changed_files_sha256,
+    witness,
+  };
+  recheckVerificationManifest(inputs, selection);
+  return inputs;
+}
+
+/** Verify the actual manifest consumed by a configured stage. */
+export function recheckVerificationManifest(
+  inputs: VerificationStageInputs,
+  selection?: VerificationSelection,
+) {
+  if (
+    (selection &&
+      (inputs.baseSha !== selection.base_sha ||
+        inputs.changedFilesSha256 !== selection.changed_files_sha256)) ||
+    inputs.witness.sha256 !== inputs.changedFilesSha256 ||
+    !sameVerificationFile(inputs.witness, verificationFileVersion(inputs.changedFilesFile), true)
+  )
+    throw new Error("Verification changed-file manifest changed during this run");
 }
 
 interface StageContext {
@@ -32,6 +71,7 @@ export function instanceStageCommand(
   standalone?: { directory: string; environment?: VerificationEnvironment },
 ) {
   const stage = config.stages.get(id)!;
+  if (verification?.stageInputs) recheckVerificationManifest(verification.stageInputs);
   const action = config.actions.get(stage.value.action)!.value;
   const environment = verification?.environment ?? standalone?.environment;
   const scopes = enterVerificationScope(
