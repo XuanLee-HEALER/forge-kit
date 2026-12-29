@@ -3,6 +3,11 @@
 ## [0.13.27]
 
 - Prevent Rex notifications from crossing shared Codex daemon process boundaries while preserving direct terminal notifications.
+- Preserve Rex command argument boundaries and isolate uncertain pane identities when resolving notification ancestry.
+- Recheck program and input identity, permissions and content before publishing verification receipts, allowing stable metadata-only ctime changes.
+- Preserve valid stage-level passes from partial failures and phase runs, support same-commit and unaffected cross-commit inheritance, and validate original provenance and later invalidations at receipt and delivery boundaries.
+- Add bounded verification-stage retries for normal nonzero exits, with attempt counts and recovery markers in receipts.
+- Retry up to three failed test files individually once after the regular suite, report recovered files and reduce default worker concurrency under high load.
 
 ## [0.13.26]
 
