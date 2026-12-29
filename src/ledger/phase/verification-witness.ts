@@ -144,25 +144,23 @@ function currentWitness(
         selection: expected,
         failFast: settings.fail_fast,
         alwaysStages: new Set(settings.stages.filter((id) => config.stages.get(id)?.value.always)),
-        acceptsNarrowing: directed
-          ? undefined
-          : incrementalNarrowingVerifier(
-              ledger,
-              {
-                task,
-                repo: attachment.repo,
-                branch: attachment.branch,
-                base: attachment.base_sha,
-                head,
-                dir,
-                freeze,
-                floors,
-                before: row.seq,
-                config,
-                profile,
-              },
-              meta,
-            ),
+        acceptsNarrowing: incrementalNarrowingVerifier(
+          ledger,
+          {
+            task,
+            repo: attachment.repo,
+            branch: attachment.branch,
+            base: attachment.base_sha,
+            head,
+            dir,
+            freeze,
+            floors,
+            before: row.seq,
+            config,
+            profile,
+          },
+          meta,
+        ),
         acceptsReuse: directed
           ? undefined
           : incrementalReceiptVerifier(
@@ -385,9 +383,7 @@ export function validateHistoricalVerification(
         retries: verificationRetries(config.stages),
         failFast: settings.fail_fast,
         alwaysStages: new Set(settings.stages.filter((id) => config.stages.get(id)?.value.always)),
-        acceptsNarrowing: directed
-          ? undefined
-          : incrementalNarrowingVerifier(ledger, { ...context, before: row.seq }, meta),
+        acceptsNarrowing: incrementalNarrowingVerifier(ledger, { ...context, before: row.seq }, meta),
         acceptsReuse: directed
           ? undefined
           : incrementalReceiptVerifier(ledger, { ...context, before: row.seq }, meta),

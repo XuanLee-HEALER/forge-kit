@@ -197,7 +197,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
 
   /** Memoize origin checks within this snapshot, including negative evidence. */
-  function find(target: StageReceipt): StageReceipt | undefined {
+  function find(target: StageReceipt, narrowing = false): StageReceipt | undefined {
     const { seq, sha, meta, result } = target;
     const key = JSON.stringify([
       seq,
@@ -208,6 +208,9 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       meta.environment,
       meta.policy_sha256,
       meta.verification_scope,
+      meta.phase_id,
+      meta.phase_start_seq,
+      narrowing,
       meta.offline,
       meta.fixture_sha256,
       meta.base_sha,
@@ -216,7 +219,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       meta.requested_stages,
     ]);
     if (origins.has(key)) return origins.get(key);
-    const origin = scanOrigin(target);
+    const origin = scanOrigin(target, narrowing);
     origins.set(key, origin);
     return origin;
   }
@@ -345,10 +348,10 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
 
   /** Find the latest real execution without crossing a failed or unverifiable attempt. */
-  function scanOrigin(target: StageReceipt): StageReceipt | undefined {
+  function scanOrigin(target: StageReceipt, narrowing: boolean): StageReceipt | undefined {
     if (
       target.seq < floor ||
-      target.meta.verification_scope === "phase" ||
+      (target.meta.verification_scope === "phase" && !narrowing) ||
       !selection(target).selected_stages.includes(target.result.stage) ||
       !matchesVerificationSelection(target.meta, selection(target))
     )
@@ -441,7 +444,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       incremental_policy_sha256: entry.incremental_policy_sha256,
       incremental_execution_sha256: entry.incremental_execution_sha256,
     };
-    const origin = find({ ...receipt, result });
+    const origin = find({ ...receipt, result }, true);
     return !!origin && origin.seq === entry.prior_pass_seq && origin.sha === entry.prior_pass_sha;
   }
 
@@ -465,10 +468,11 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       id: string,
       proof: StageProof,
       meta: FullVerificationMeta,
+      narrowing = false,
     ): VerificationStageResult | undefined {
       const result = { stage: id, exit_code: 0, ...proof };
       try {
-        const origin = find({ seq: before, sha: context.head, meta, result });
+        const origin = find({ seq: before, sha: context.head, meta, result }, narrowing);
         if (origin)
           return { ...result, reused: true, reused_from_sha: origin.sha, reused_from_seq: origin.seq };
       } catch {

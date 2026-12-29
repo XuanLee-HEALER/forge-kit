@@ -109,8 +109,9 @@ export function prepareIncrementalVerification(
         );
         const proof = { incremental_policy_sha256: policy, incremental_execution_sha256: execution };
         run.incrementalProofs.set(id, proof);
-        if (!run.phaseBinding && closureBound && !config.stages.get(id)?.value.always) {
-          const candidate = evidence.candidate(id, proof, meta);
+        const narrowing = run.narrowRequests.has(id);
+        if ((!run.phaseBinding || narrowing) && closureBound && !config.stages.get(id)?.value.always) {
+          const candidate = evidence.candidate(id, proof, meta, narrowing);
           if (candidate) run.incrementalCandidates.set(id, candidate);
         }
       }
