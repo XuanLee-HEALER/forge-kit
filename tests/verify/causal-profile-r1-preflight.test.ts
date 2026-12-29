@@ -25,12 +25,14 @@ for (const scope of ["global", "repository"]) {
       const r = f.initial([{ id: "check" }, { id: "smoke" }], {
         ...(scope === "global" ? { profiles } : { repos: { app: { profiles } } }),
       });
-      const cfg = f.s.read(configPath).replace("firstKey:", '"1":').replace("secondKey:", "01:");
-      f.s.privateFile(configPath, cfg);
+      const valid = f.s.read(configPath).replace("firstKey:", '"1":');
+      f.s.privateFile(configPath, valid.replace("secondKey:", "01:"));
       const result = f.verify(r, "--mode", "all", "--profile", "1");
       expect(result.code).not.toBe(0);
       expect(result.out + result.err).toContain("profiles");
       expect(f.events()).toEqual([]);
+      f.s.privateFile(configPath, valid);
+      f.run(r, ["check"], "--profile", "1");
     } finally {
       f.s.cleanup();
     }
