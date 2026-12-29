@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse, stringify } from "yaml";
 import {
   fullVerificationStatus,
   type FullVerificationMeta,
@@ -209,6 +211,11 @@ test("V04/V06 record direct blockers, propagate blocking, and continue independe
   const f = changeSelectionFixture();
   try {
     f.configure(dag, { timeout_ms: 1000 });
+    // This fixture changes runtime behavior without changing the candidate or command.
+    const configPath = join(f.s.work, ".workbench/workbench.yaml");
+    const config = parse(readFileSync(configPath, "utf8"));
+    for (const id of ids) config.extensions.stages[id].always = true;
+    writeFileSync(configPath, stringify(config));
     const r = f.changedRepo();
     f.open([r]);
     f.review(r);
