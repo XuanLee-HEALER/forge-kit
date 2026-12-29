@@ -409,21 +409,33 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     }
   }
 
-  function stillValid(seq: number, selectedStages: readonly string[]) {
+  function invalidation(seq: number, selectedStages: readonly string[]) {
     const candidate = eventRows().find((entry) => entry.seq === seq);
-    if (!candidate || candidate.sha !== context.head || !validate(candidate)) return false;
+    if (!candidate || candidate.sha !== context.head || !validate(candidate)) return "verify";
     for (const row of eventRows()) {
       if (row.seq <= seq) break;
       if (ignorable(row)) continue;
       const event = validate(row);
-      if (!event) return false;
+      if (!event) {
+        const payload = JSON.parse(row.payload_json);
+        if (
+          row.sha === context.head &&
+          row.actor === "tool" &&
+          payload.source === "tool" &&
+          payload.status === "fail" &&
+          payload.meta?.mode === "targeted" &&
+          typeof payload.kind === "string" &&
+          ["lint", "test", "build", "hurl"].includes(payload.kind)
+        )
+          return payload.kind;
+        return "verify";
+      }
       for (const id of selectedStages) {
         if (!event.selected.includes(id)) continue;
         const result = event.results.find((entry) => entry.stage === id);
-        if (!result || !realPass(result)) return false;
+        if (!result || !realPass(result)) return "verify";
       }
     }
-    return true;
   }
 
   /** A new independent audit record may cite an intact execution after damaged older history. */
@@ -449,7 +461,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
 
   return {
-    stillValid,
+    invalidation,
     independentAuditReceipt,
     validReceipt(seq: number) {
       const row = eventRows().find((entry) => entry.seq === seq);
@@ -505,10 +517,20 @@ export function fullReceiptStillValid(
   seq: number,
   stages: readonly string[],
 ) {
+  return fullReceiptInvalidation(ledger, context, seq, stages) === undefined;
+}
+
+/** Report the check that invalidated a full receipt for readiness diagnostics. */
+export function fullReceiptInvalidation(
+  ledger: TaskReadAccess,
+  context: IncrementalContext,
+  seq: number,
+  stages: readonly string[],
+) {
   try {
-    return incrementalEvidence(ledger, context).stillValid(seq, stages);
+    return incrementalEvidence(ledger, context).invalidation(seq, stages);
   } catch {
-    return false;
+    return "verify";
   }
 }
 

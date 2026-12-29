@@ -1,6 +1,6 @@
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import {
-  fullReceiptStillValid,
+  fullReceiptInvalidation,
   incrementalReceiptVerifier,
   receiptStructurallyValid,
 } from "../domain-queries/incremental-verification";
@@ -70,6 +70,7 @@ export type BranchEvidence = {
   endpoint?: string;
   absorptionVerificationGap?: string;
   verificationReceipt?: EvidenceResult;
+  verificationInvalidatedBy?: string;
   carriedVerification?: EvidenceSourceRecord;
   hasWaivableVerificationFailure?: boolean;
 };
@@ -186,12 +187,14 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         },
         expectation,
       );
+      let invalidatedBy: string | undefined;
       if (
         status === "pass" &&
         ctx.instance &&
         ctx.attachments.length === 1 &&
-        ev.branch === ctx.attachments[0].branch &&
-        !fullReceiptStillValid(
+        ev.branch === ctx.attachments[0].branch
+      ) {
+        invalidatedBy = fullReceiptInvalidation(
           ledger,
           {
             task: params.task_id,
@@ -207,10 +210,11 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
           },
           ev.seq,
           expectation.selection?.selected_stages ?? verification?.stages ?? [],
-        )
-      )
-        status = "fail";
+        );
+        if (invalidatedBy) status = "fail";
+      }
       if (status === "fail") {
+        evidence.verificationInvalidatedBy = invalidatedBy;
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
         const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
@@ -264,6 +268,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         );
       }
       if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
+        evidence.verificationInvalidatedBy = undefined;
         evidence.checks.set("verify", "pass");
         evidence.verificationReceipt = { seq: ev.seq, status };
         evidence.hasWaivableVerificationFailure = false;
@@ -529,7 +534,17 @@ export function summarizeBranches(
   for (const [branch, evidence] of byBranch) {
     const eligible = attachments.length === 1 && branch === attachments[0].branch;
     for (const [kind, status] of evidence.checks) {
-      if (status === "fail") failedKinds.add(kind);
+      // An invalidated full receipt still cannot pass. Report the actual targeted failure once.
+      if (
+        status === "fail" &&
+        !(
+          kind === "verify" &&
+          evidence.verificationInvalidatedBy !== "verify" &&
+          evidence.verificationInvalidatedBy &&
+          evidence.checks.get(evidence.verificationInvalidatedBy) === "fail"
+        )
+      )
+        failedKinds.add(kind);
       if (eligible && status === "pass") passingKinds.add(kind);
     }
     if (evidence.endpoint === "fail" || (eligible && latestEndpointStatus !== "fail" && evidence.endpoint)) {
