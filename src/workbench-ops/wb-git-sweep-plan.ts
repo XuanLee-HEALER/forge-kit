@@ -1,4 +1,8 @@
-import { latestSweepMergeObservation, sweepManagedTasks } from "../ledger/domain-queries/sweep-ownership";
+import {
+  latestSweepMergeObservation,
+  sweepManagedTasks,
+  sweepExactDestinations,
+} from "../ledger/domain-queries/sweep-ownership";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isOid, runGit } from "../git/git";
@@ -107,17 +111,8 @@ export function ledgerScope(root: string, taskIds: string[], closingTaskId?: str
         }
       }
     }
-    if (ledger.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runbooks'").get()) {
-      const destinations = ledger.db
-        .query<{ repo: string; ref: string }, []>(
-          `SELECT DISTINCT json_extract(action.value,'$.repo') AS repo, json_extract(action.value,'$.ref') AS ref
-         FROM runbooks, json_each(actions_json,'$.exact.actions') AS action
-         WHERE json_extract(action.value,'$.remote')='origin' AND json_extract(action.value,'$.ref') LIKE 'refs/heads/%'`,
-        )
-        .all();
-      for (const { repo, ref } of destinations)
-        scope.protectedRefs.add(branchKey(canonicalRepoPath(root, repo), ref.slice(LOCAL.length)));
-    }
+    for (const { repo, ref } of sweepExactDestinations(ledger.db))
+      scope.protectedRefs.add(branchKey(canonicalRepoPath(root, repo), ref.slice(LOCAL.length)));
   } finally {
     ledger.closeDb();
   }

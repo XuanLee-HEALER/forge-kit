@@ -148,3 +148,12 @@ export function formatCompactContext(ledger: TaskReader, maxTasks = 8): string {
   if (quiet) lines.push(quiet);
   return lines.join("\n");
 }
+
+/** Return the active navigation tasks in display order. */
+export function navigationTasks(db: Database) {
+  return db
+    .query<TaskRecord, []>(
+      "SELECT * FROM tasks WHERE status IN ('OPEN','HANDED_OFF') ORDER BY updated_at DESC, task_id",
+    )
+    .all();
+}

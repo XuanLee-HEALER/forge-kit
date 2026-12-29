@@ -1,3 +1,4 @@
+import { runbookEnvelopeBinding } from "../domain-queries/runbook-facts";
 import { runbookApprovalFacts, type ApprovalCheck } from "../base/approval-facts";
 import {
   checkDeliveryDefinition,
@@ -352,11 +353,7 @@ export function completeRunbook(ledger: ReleaseLedger, runbook_id: string): Runb
     const rb = ledger.getRunbook(id);
     if (!rb) throw new Error(`Runbook not found: ${id}`);
     if (rb.status === "COMPLETED") return rb;
-    const envelope = ledger.db
-      .query<{ envelope_id: string }, [string]>(
-        "SELECT envelope_id FROM exact_ship_envelopes WHERE runbook_id=?",
-      )
-      .get(id);
+    const envelope = runbookEnvelopeBinding(ledger.db, id);
     if (envelope)
       throw new Error(
         "Fast-track runbooks complete through verified action receipts. Use forge ship run --envelope " +
