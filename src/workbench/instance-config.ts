@@ -69,6 +69,8 @@ export function readInstanceConfig(root: string) {
       "Cannot load .workbench/workbench.yaml. Use a readable local file with a valid YAML mapping",
     );
   }
+  if (Object.hasOwn(cfg, "flaky_retries"))
+    throw new Error(file + " flaky_retries is only valid for a verification stage");
   if ("name" in cfg) str(cfg.name, file + " name");
   if ("git_org" in cfg && typeof cfg.git_org !== "string")
     throw new Error(file + " git_org must be a string");
