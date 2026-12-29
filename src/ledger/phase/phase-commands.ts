@@ -13,7 +13,7 @@ import {
   phaseText,
   phaseTexts,
   targetKey,
-} from "./phase-payload";
+} from "../phase-facts/phase-payload";
 import { phaseGitTarget, projectPhase } from "./phase-projection";
 import type {
   CheckpointTarget,

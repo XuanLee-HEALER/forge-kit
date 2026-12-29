@@ -2,14 +2,14 @@ import { isGitAncestor, readGitBranchHead, resolveGitCommit } from "../../git/ra
 import { canonicalRepoPath } from "../../workbench/config";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
-import { decodePhaseEvent, targetKey } from "./phase-payload";
-import {
-  phaseEventTypes,
-  type PhaseCheckpoint,
-  type PhaseProjection,
-  type PhaseRecord,
-  type PhaseTargetProjection,
-  type PhasePivot,
+import { decodePhaseEvent, targetKey } from "../phase-facts/phase-payload";
+import { phaseEventTypes } from "../phase-facts/phase-types";
+import type {
+  PhaseCheckpoint,
+  PhaseProjection,
+  PhaseRecord,
+  PhaseTargetProjection,
+  PhasePivot,
 } from "./phase-types";
 import { validateHistoricalReview } from "./review-witness";
 import { validateHistoricalVerification } from "./verification-witness";

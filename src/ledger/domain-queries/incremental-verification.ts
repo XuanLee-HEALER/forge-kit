@@ -28,8 +28,8 @@ import {
 } from "../../workbench/instance";
 import { verificationPolicyProofs } from "../../workflow/workflow-config";
 import { verificationRetries } from "../../verification-contracts/verification-retries";
-import { decodePhaseEvent } from "../phase/phase-payload";
-import { phaseEventTypes } from "../phase/phase-types";
+import { decodePhaseEvent } from "../phase-facts/phase-payload";
+import { phaseEventTypes } from "../phase-facts/phase-types";
 import {
   listWaivers,
   waiverReferenceValid,
