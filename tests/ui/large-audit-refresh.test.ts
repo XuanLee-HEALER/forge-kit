@@ -548,7 +548,7 @@ test("A05 failed startup, exhausted worker and locked publication preserve the a
         process.execPath,
         "-e",
         `
-      import { withLedgerPublicationLock } from ${JSON.stringify(join(kit, "src/ledger/publication-lock.ts"))};
+      import { withLedgerPublicationLock } from ${JSON.stringify(join(kit, "src/ledger/base/publication-lock.ts"))};
       import { existsSync, writeFileSync } from "node:fs";
       withLedgerPublicationLock(process.argv[1], () => {
         writeFileSync(process.argv[2], "");

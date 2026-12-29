@@ -4,11 +4,11 @@ import { chmodSync, existsSync, readFileSync, readdirSync, statSync } from "node
 import { dirname, join } from "node:path";
 import * as audit from "../audit/cost-rollup-fixture";
 import type { Summary } from "../../src/ledger/archive/summary";
-import { roles, stages, sumUsage, usageBuckets } from "../../src/ledger/cost/usage";
-import { childClosure } from "../../src/ledger/absorb/children";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { roles, stages, sumUsage, usageBuckets } from "../../src/ledger/cost-facts/usage";
+import { childClosure } from "../../src/ledger/child-facts/children";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { sensitiveRuntimeKey } from "../../src/shared/redact";
-import * as redaction from "../../src/ui/response-redaction";
+import * as redaction from "../../src/instance-registry/response-redaction";
 import { row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { auditCommand } from "./audit-http-fixture";
