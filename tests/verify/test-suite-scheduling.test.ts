@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { processInfo, runnerPid, summary, waitFor, withSuite } from "./test-suite-fixture";
 
 const delivery = "tests/ship/delivery.test.ts";
 const ordinary = ["tests/aaa/first.test.ts", "tests/aaa/second.test.ts", "tests/aaa/third.test.ts"];
 const serial = ["tests/ui/changes.test.ts", "tests/ui/session-sse.test.ts"];
-const defaultWorkers = Math.min(8, availableParallelism());
+const defaultWorkers = 8;
+const lowLoad = `import { mock } from "bun:test";
+import * as os from "node:os";
+mock.module("node:os", () => ({ ...os, availableParallelism: () => 12, loadavg: () => [0, 0, 0] }));
+`;
 
 test("suite runner preserves delivery shard arguments and aggregate timing", async () => {
   await withSuite(async (suite) => {
@@ -43,7 +46,8 @@ test.each([
     await withSuite(async (suite) => {
       const files = Array.from({ length: workers + 1 }, (_, index) => `tests/fixture/file-${index}.test.ts`);
       for (const file of files) suite.add(file, { blocked: true });
-      const run = suite.run(files, setting);
+      const preload = suite.privateFile("worker-load.ts", lowLoad);
+      const run = suite.run(files, setting, "test:all", {}, preload);
       await waitFor(() => suite.starts().length >= workers, "blocked test workers");
       await Bun.sleep(150);
       const firstWave = suite.starts();
@@ -71,7 +75,8 @@ test.each([
   async ({ setting, workers }) => {
     await withSuite(async (suite) => {
       suite.add(ordinary[0]);
-      const { code, output } = await suite.run([ordinary[0]], setting).result();
+      const preload = suite.privateFile("worker-load.ts", lowLoad);
+      const { code, output } = await suite.run([ordinary[0]], setting, "test:all", {}, preload).result();
       expect(code, output).toBe(0);
       expect(summary(output)).toMatchObject({ pass: 1, fail: 0, workers });
       expect(suite.temporaryEntries()).toEqual([suite.unrelated]);
@@ -89,7 +94,9 @@ test.each([
     await withSuite(async (suite) => {
       suite.add(ordinary[0], { fail: !fail });
       suite.add(ordinary[1], { fail });
-      const result = await suite.run([ordinary[1]], "1", "test:unit").result();
+      const result = await suite
+        .run([ordinary[1]], "1", "test:unit", { FORGE_TEST_FLAKY_RETRIES: "0" })
+        .result();
       expect(result.code, result.output).toBe(code);
       expect(suite.starts().map(({ file }) => file)).toEqual([ordinary[1]]);
       expect(summary(result.output)).toMatchObject({ pass: 1 - code, fail: code, workers: 1 });
@@ -230,7 +237,7 @@ performance.now = () => Number(readFileSync(${JSON.stringify(clock)}, "utf8"));
       [delivery, ...ordinary.slice(0, 2), ...serial],
       "2",
       "test:all",
-      { SUITE_HOLD_BUILD: buildRelease },
+      { SUITE_HOLD_BUILD: buildRelease, FORGE_TEST_FLAKY_RETRIES: "0" },
       preload,
     );
     try {
@@ -254,7 +261,7 @@ performance.now = () => Number(readFileSync(${JSON.stringify(clock)}, "utf8"));
         .slice(-2),
     ).toEqual(serial);
     const { wall_ms, ...totals } = summary(output);
-    expect(totals).toEqual({ pass: 6, fail: 3, skip: 4, workers: 2 });
+    expect(totals).toEqual({ pass: 6, fail: 3, skip: 4, workers: 2, flaky_recovered: [] });
     expect(typeof wall_ms).toBe("number");
     expect(wall_ms).toBe(370);
     expect(suite.temporaryEntries()).toEqual([suite.unrelated]);
@@ -267,7 +274,7 @@ test("a rejected scheduler fails the runner, reports its reason and cleans up", 
     suite.add(serial[0]);
     suite.privateFile(
       "scripts/test-suite-scheduling.ts",
-      'export async function runTestPhases() { throw new Error("fixture scheduling refused"); }',
+      'export const testWorkerCount = () => 2; export async function runTestPhases() { throw new Error("fixture scheduling refused"); }',
     );
     const { code, output } = await suite.run([ordinary[0], serial[0]], "2").result();
     expect(code, output).not.toBe(0);

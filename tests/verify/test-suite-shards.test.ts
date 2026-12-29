@@ -41,7 +41,9 @@ test("actual sharded execution preserves internal identities, phase barriers, se
       const plan = planTestJobs(selected, selected, 2, { index, total: 4 });
       const start = suite.events().length;
       const result = await suite
-        .run([...selected.toReversed(), selected[0], "--shard", `${index}/4`], "2", "just")
+        .run([...selected.toReversed(), selected[0], "--shard", `${index}/4`], "2", "just", {
+          FORGE_TEST_FLAKY_RETRIES: "0",
+        })
         .result();
       const expected = [...plan.parallel, ...plan.serial];
       const failures = expected.filter((job) => job.file === ordinary[0]).length;
