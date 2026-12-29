@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
-import type { Registry } from "../../src/ui/registry";
+import type { Registry } from "../../src/instance-registry/registry";
 import { kit, sandbox } from "../helpers/sandbox";
 
 export const sourceEntry = join(kit, "src/bin/cli.ts");

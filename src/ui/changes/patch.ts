@@ -1,5 +1,5 @@
 import { GitReadUnavailable, patchLimit } from "../http/readonly-git";
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 import type { ChangedFile } from "./catalog";
 
 type Line = {

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { evaluatePreToolUse } from "../../src/guard/evaluate";
-import { pruneHeavyRuns } from "../../src/ledger/heavy-runs";
+import { pruneHeavyRuns } from "../../src/ledger/maintenance/heavy-runs";
 import { Ledger } from "../../src/ledger/ledger";
 import { kit, sandbox } from "../helpers/sandbox";
 

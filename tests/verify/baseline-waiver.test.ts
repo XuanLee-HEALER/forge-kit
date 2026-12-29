@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { releaseCLI } from "../helpers/historical-kit";
-import { refusal, success, withLifecycle, type CommandResult } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle, type CommandResult } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

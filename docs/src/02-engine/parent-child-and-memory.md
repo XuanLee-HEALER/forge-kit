@@ -69,8 +69,8 @@ Guard 会从会话归属和可定位的 checkout 识别子任务，并检查可�
 平台权限和分支保护由部署方落实。
 
 **代码路标。** `core/.agents/skills/subtask/SKILL.md` 描述父任务选择和范围确认，
-`src/ledger/tasks.ts` 和 `src/ledger/absorb/child-attachments.ts` 维护挂载约束，
-`src/guard/child-task.ts`、`src/guard/child-gh.ts` 及 `src/ledger/absorb/child-delivery.ts` 核对交付边界。
+`src/ledger/task-lifecycle/tasks.ts` 和 `src/ledger/child-facts/child-attachments.ts` 维护挂载约束，
+`src/guard/child-task.ts`、`src/guard/child-gh.ts` 及 `src/ledger/child-policy/child-delivery.ts` 核对交付边界。
 
 ## 父会话按关账版本处置结果
 
@@ -113,7 +113,7 @@ forge ledger absorb <parent-id> --child <child-id> --discard --reason "<实际�
 
 **代码路标。** `src/ledger/absorb/child-closure.ts` 固定关账快照，
 `src/ledger/absorb/absorb.ts` 计划 Git 证明并事务写入处置，
-`src/ledger/absorb/children.ts` 用关账记录计算待处置范围及父会话身份。
+`src/ledger/child-facts/children.ts` 用关账记录计算待处置范围及父会话身份。
 
 ## 吸收把原始证据重新绑定到父任务
 
@@ -172,10 +172,10 @@ readiness 标出子任务 ID、原 verify 序号、豁免编号、批准与定�
 较新的适用失败、单独豁免和其他 repo 的回执均不能作通过依据。父候选自身的适用结果优先，父失败须按既有规则处理。
 父候选、冻结轮、挂载、适用类别或原证据发生变化时，readiness 重新判断。交付终点仍需要实际回执。
 
-**代码路标。** `src/ledger/absorb/absorb-evidence-bindings.ts` 筛选关账、冻结和挂载绑定，
-`src/ledger/absorb/absorb-review-sources.ts` 核验评审来源，
-`src/ledger/absorb/absorb-review-graph.ts` 组合原生及继承覆盖，
-`src/ledger/absorb/absorb-verification.ts` 核对原始正式回执及适用阶段豁免。
+**代码路标。** `src/ledger/absorb-facts/absorb-evidence-bindings.ts` 筛选关账、冻结和挂载绑定，
+`src/ledger/absorb-facts/absorb-review-sources.ts` 核验评审来源，
+`src/ledger/absorb-facts/absorb-review-graph.ts` 组合原生及继承覆盖，
+`src/ledger/absorb-facts/absorb-verification.ts` 核对原始正式回执及适用阶段豁免。
 
 ## Task Memory 从账本重算现场
 
@@ -292,7 +292,7 @@ flowchart TD
 - **压缩恢复**在 `source=compact` 的 `SessionStart` 通过 `hookSpecificOutput.additionalContext` 补入应急态、核心规则、聚焦任务记忆和本地规则，总量最多 4,500 UTF-8 字节。为核心状态、最近决定、本地规则或重读提示留空间，过长细节标示省略。ACTIVE 应急提示展示单号、有效或到期待结账、当前会话权限、全局锁、禁止委派与退出命令。独立 `PostCompact` 事件用 `systemMessage`，继续使用原有本地约定预算。见 [Hook 的压缩预算](guard-and-hooks.md#压缩恢复预算)。
 
 **代码路标。** `src/ledger/memory/memory.ts` 与 `src/ledger/memory/memory-evidence.ts` 生成投影，
-`src/ledger/memory/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，
+`src/ledger/base/memory-events.ts` 和 `src/ledger/memory/memory-refresh.ts` 选取提交后的刷新范围，
 `src/ledger/memory/memory-file.ts` 原子发布缓存。
 `core/.codex/hooks.json` 声明 Hook，`src/hooks/classify.ts` 按事件分派，
 `src/hooks/memory-context.ts` 和 `src/hooks/post-compact.ts` 组织恢复内容。

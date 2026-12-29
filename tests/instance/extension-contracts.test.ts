@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSy
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { digest, releaseCLI } from "../helpers/historical-kit";
-import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, withLifecycle } from "../helpers/lifecycle-fixture";
 import { kit as sourceKit, sandbox, type Sandbox } from "../helpers/sandbox";
 
 const release = sandbox();

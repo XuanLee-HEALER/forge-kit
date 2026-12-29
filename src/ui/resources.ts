@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { realpathWithin } from "../shared/fs-safe";
 import { localPath, readRequired } from "../shared/local-files";
 import { findWorkbenchRoot } from "../workbench/config";
-import { uiPort } from "./registry";
+import { uiPort } from "../instance-registry/registry";
 
 export interface UiResources {
   root: string;

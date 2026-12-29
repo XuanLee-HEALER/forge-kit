@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { snapshot } from "../helpers/ledger-snapshot";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { childSession, parentSession, withParentFixture } from "../ledger/parent-fixture";
 import {
   branchRef,

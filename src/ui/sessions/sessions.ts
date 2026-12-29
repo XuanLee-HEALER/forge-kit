@@ -3,8 +3,8 @@ import { timestamp } from "../../rollout/rollout-record";
 import { priceModelUsage } from "../../ledger/cost/cost-metrics";
 import { loadModelsConfig } from "../../workbench/config";
 import { notFound, UiError } from "../http/http-error";
-import type { Instance } from "../registry";
-import { redactUiValue } from "../response-redaction";
+import type { Instance } from "../../instance-registry/registry";
+import { redactUiValue } from "../../instance-registry/response-redaction";
 import {
   discoverArchivedSession,
   discoverSessions,

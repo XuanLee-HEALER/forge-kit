@@ -5,8 +5,8 @@ import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
-import { ledgerDbPath } from "../../src/ledger/types";
-import type { Registry } from "../../src/ui/registry";
+import { ledgerDbPath } from "../../src/ledger/base/types";
+import type { Registry } from "../../src/instance-registry/registry";
 import { startUiServer } from "../../src/ui/http/server";
 import { sandbox } from "../helpers/sandbox";
 

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
-import type { EventRecord } from "../../src/ledger/types";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { withReviewDelivery } from "../helpers/review-delivery";
 import { withAbsorbFixture, parent, parentSession, child, childSession } from "./absorb-fixture";
 import { rewriteFixtureHistory } from "./absorb-receipt-fixture";

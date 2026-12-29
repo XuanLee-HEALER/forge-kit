@@ -1,5 +1,5 @@
 import type { Ledger } from "../../ledger/store";
-import type { executionSnapshot } from "../../ledger/delivery/execution";
+import type { executionSnapshot } from "../../ledger/delivery-checks/execution";
 import { activePhaseTarget } from "../../ledger/phase/phase-projection";
 import { phaseEnabled } from "../../ledger/phase/phase-enabled";
 import { runGit } from "../../git/git";

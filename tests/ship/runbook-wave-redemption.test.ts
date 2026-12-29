@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
-import { timeout, withRunbook } from "../helpers/v074-runbook";
+import { refusal, success } from "../helpers/lifecycle-fixture";
+import { timeout, withRunbook } from "../helpers/runbook-fixture";
 
 const release = sandbox();
 let candidate: string;

@@ -4,7 +4,7 @@ import { realpathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { artifactImageFormat, matchesImage } from "./artifact-image";
 import { forbidden, invalidRequest, notFound, UiError } from "./http-error";
 import { missingPath } from "../projections/ledger-reader";
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 
 const maxBytes = 256 * 1024;
 const maxImageBytes = 10 * 1024 * 1024;

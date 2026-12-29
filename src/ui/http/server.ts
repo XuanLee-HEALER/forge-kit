@@ -13,9 +13,15 @@ import { ledgerError, withReadLedger } from "../projections/ledger-reader";
 import { ProjectionCache } from "../projections/projection-cache";
 import { events, verifyChain } from "../projections/projections";
 import { overview, task } from "../projections/task-projections";
-import { type Instance, previewInstance, registryPath, uiHost, uiPort } from "../registry";
+import {
+  type Instance,
+  previewInstance,
+  registryPath,
+  uiHost,
+  uiPort,
+} from "../../instance-registry/registry";
 import { parseUiPort } from "../resources";
-import { redactUiText, redactUiValue } from "../response-redaction";
+import { redactUiText, redactUiValue } from "../../instance-registry/response-redaction";
 import { listSessions } from "../sessions/sessions";
 import { sessionTranscript, transcriptOptions } from "../sessions/transcript";
 import { createSseHub } from "../realtime/sse";

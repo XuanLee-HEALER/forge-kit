@@ -16,7 +16,7 @@ import {
   type TaskRecord,
   type TaskRepoRecord,
   type TaskSpecState,
-} from "../../ledger/types";
+} from "../../ledger/base/types";
 import { withAttachmentInputs } from "./projection-witness";
 import { GitReadUnavailable, withTaskGit } from "../http/readonly-git";
 

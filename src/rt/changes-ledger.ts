@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { Ledger } from "../ledger/store";
-import { ledgerDbPath } from "../ledger/types";
+import { ledgerDbPath } from "../ledger/base/types";
 import { type HistoryRecord, readChangesHistory } from "../ledger/history-queries/changes-history";
 
 type Coverage = "available" | "partial" | "unavailable";

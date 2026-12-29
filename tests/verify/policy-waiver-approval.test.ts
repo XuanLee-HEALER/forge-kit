@@ -3,14 +3,14 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { appendEventInTx } from "../../src/ledger/transactions";
-import { ledgerDbPath } from "../../src/ledger/types";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
+import { ledgerDbPath } from "../../src/ledger/base/types";
 import type { TaskDetail } from "../../ui/src/contracts";
 import { httpFixture, taskPath } from "../ui/http-fixture";
 import { bootstrap, kit } from "../helpers/sandbox";
 import { blocked, create, fixture, full, listed, targeted, timeout } from "../helpers/verification-waiver";
-import { ready, showsWaiver } from "../helpers/v073-evidence";
-import { success, withAsyncLifecycle, withLifecycle } from "../helpers/v070-lifecycle";
+import { ready, showsWaiver } from "../helpers/evidence-fixture";
+import { success, withAsyncLifecycle, withLifecycle } from "../helpers/lifecycle-fixture";
 
 const configPath = ".workbench/workbench.yaml";
 

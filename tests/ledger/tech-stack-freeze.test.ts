@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
-import type { EventRecord, TaskSpecState } from "../../src/ledger/types";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import type { EventRecord, TaskSpecState } from "../../src/ledger/base/types";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
 

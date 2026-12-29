@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { kit, sandbox } from "../helpers/sandbox";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 
 test("T17 standalone subrepository verification preserves readable log paths and sanitizes the external report", () => {
   const s = sandbox();

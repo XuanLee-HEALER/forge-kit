@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import type { EventRecord } from "../../src/ledger/types";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { reviewSession } from "../helpers/review-session";
 import { parentSession, type parentFixture, withParentFixture } from "./parent-fixture";
 

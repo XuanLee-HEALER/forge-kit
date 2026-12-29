@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { phaseRoles, phaseSession, type PhaseTask, withPhaseFixture } from "../helpers/phase-checkpoint";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 const timeout = 120_000;
 const startArgs = ["--id", "p1", "--title", "First"];

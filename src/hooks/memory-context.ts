@@ -1,7 +1,7 @@
 import { activeMemoryTasks } from "../ledger/domain-queries/hook-tasks";
 import { lstatSync, realpathSync } from "node:fs";
-import { resolveTaskCheckout } from "../ledger/checkout";
-import { availableHandoffs } from "../ledger/delivery/release-inspection";
+import { resolveTaskCheckout } from "../ledger/task-checkout/checkout";
+import { availableHandoffs } from "../ledger/release-checks/release-inspection";
 import { projectPhase } from "../ledger/phase/phase-projection";
 import { phaseEnabled } from "../ledger/phase/phase-enabled";
 import { phaseMemoryRows } from "../ledger/memory/memory-phase";
@@ -9,7 +9,7 @@ import { renderMemory, taskMemory } from "../ledger/memory/memory";
 import { memoryText, trimUtf8 } from "../ledger/memory/memory-text";
 import { fitRelayRow, latestRelay, relayRows } from "../ledger/relay/relay-projection";
 import { Ledger } from "../ledger/store";
-import { ledgerDbPath, type TaskRecord } from "../ledger/types";
+import { ledgerDbPath, type TaskRecord } from "../ledger/base/types";
 import { isPathWithin } from "../shared/fs-safe";
 
 const maximumTasks = 8;

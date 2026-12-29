@@ -3,7 +3,9 @@ import { basename, dirname, join, relative } from "node:path";
 import { withBoundDirectory } from "../../shared/fs-safe-directory";
 import { canonicalizeMaybePath } from "../../shared/path";
 import { loadRunsCleanup } from "../../workbench/instance-runs-cleanup";
+import { isPrunableStatus, samePrunableTask } from "../base/prune-eligibility";
 import type { LedgerReader } from "../base/types";
+import { hasSharedRunDirectory } from "./run-directory-owners";
 import {
   MiB,
   runsDirectory,
@@ -15,18 +17,20 @@ import {
   recheckContents,
 } from "./runs-scan";
 
-/** Preview or delete disposable CLOSED-task entries using the scan's original identities. */
+/** Preview or delete disposable terminal task entries using the scan's original identities. */
 export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: string[]) {
   const selected = taskIds?.length ? new Set(taskIds) : undefined;
   if (selected) {
     const invalid: string[] = [];
     for (const taskId of selected) {
       const task = ledger.getTask(taskId);
-      if (task?.status !== "CLOSED")
+      if (!isPrunableStatus(task?.status))
         invalid.push(`${JSON.stringify(taskId)} (${task?.status ?? "unknown task"})`);
     }
     if (invalid.length)
-      throw new Error(`--task requires CLOSED tasks. Invalid task IDs: ${invalid.join(", ")}`);
+      throw new Error(
+        `--task requires terminal tasks (CLOSED, CANCELLED, ABANDONED). Invalid task IDs: ${invalid.join(", ")}`,
+      );
   }
 
   const configuredRuns = runsDirectory(ledger.workbenchRoot);
@@ -48,19 +52,13 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
     const aliases = ledger.db.query<{ task_id: string }, [string]>(
       "SELECT task_id FROM tasks WHERE task_id = ? COLLATE NOCASE",
     );
-    const hasSharedDirectory = (task: string, identity: Stats) => {
-      const matchingIds = aliases.all(task);
-      if (matchingIds.length < 2) return false;
-      let owners = 0;
-      for (const { task_id } of matchingIds) {
-        const stat = task_id === task ? identity : lstatSync(join(dir, task_id), { throwIfNoEntry: false });
-        if (stat?.isDirectory() && stat.dev === identity.dev && stat.ino === identity.ino) {
-          owners++;
-          if (owners === 2) return true;
-        }
-      }
-      return false;
-    };
+    const hasSharedDirectory = (task: string, identity: Stats) =>
+      hasSharedRunDirectory(
+        dir,
+        task,
+        aliases.all(task).map(({ task_id }) => task_id),
+        identity,
+      );
     // Match exact entry names before touching any task directory. The volume may ignore case.
     for (const task of readdirSync(dir)) {
       if (selected && !selected.has(task)) continue;
@@ -72,7 +70,8 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
           failed.push(path);
           continue;
         }
-        if (ledger.getTask(task)?.status !== "CLOSED" || !identity.isDirectory()) {
+        const owner = ledger.getTask(task);
+        if (!owner || !isPrunableStatus(owner.status) || !identity.isDirectory()) {
           retained.push(path);
           continue;
         }
@@ -99,7 +98,7 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
           estimated_bytes += item.bytes;
           if (!apply) continue;
           try {
-            if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
+            if (!samePrunableTask(owner, ledger.getTask(task))) throw new Error("Task changed");
             recheckAncestors(root, item.path, scan.snapshots);
             accessSync(dirname(item.path), constants.W_OK | constants.X_OK);
             withBoundDirectory(
@@ -115,7 +114,7 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
                   if (!retained.includes(path)) retained.push(path);
                   throw new Error("Task directory is shared");
                 }
-                if (ledger.getTask(task)?.status !== "CLOSED") throw new Error("Task changed");
+                if (!samePrunableTask(owner, ledger.getTask(task))) throw new Error("Task changed");
                 const onDeleted = (bytes: number) => {
                   deleted_bytes += bytes;
                 };
@@ -182,8 +181,8 @@ export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
     if (!dir) return;
     const device = lstatSync(dir).dev;
     let total = 0;
-    const closed: { task: string; bytes: number }[] = [];
-    const open: typeof closed = [];
+    const terminal: { task: string; bytes: number }[] = [];
+    const open: typeof terminal = [];
     const samples: string[] = [];
     const sample = (path: string) => {
       if (samples.length < 5) samples.push(JSON.stringify(relative(dir, path)));
@@ -197,7 +196,7 @@ export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
         total += bytes;
         if (stat.isDirectory()) {
           const status = ledger.getTask(task)?.status;
-          if (status === "CLOSED") closed.push({ task, bytes });
+          if (isPrunableStatus(status)) terminal.push({ task, bytes });
           if (status === "OPEN") open.push({ task, bytes });
         }
       } catch {
@@ -205,14 +204,14 @@ export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
       }
     }
     if (total > warnTotalMb * MiB) {
-      const top = (tasks: typeof closed) =>
+      const top = (tasks: typeof terminal) =>
         tasks
           .sort((a, b) => b.bytes - a.bytes)
           .slice(0, 5)
           .map(({ task, bytes }) => task + " (" + bytes + " bytes)")
           .join(", ") || "none";
       const threshold = warnTotalMb === 1024 ? "1 GiB" : `${warnTotalMb} MiB`;
-      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest CLOSED tasks: ${top(closed)}. Preview: forge ledger prune --heavy-runs. Largest OPEN tasks: ${top(open)}. Heavy directory examples: ${samples.join(", ") || "none"}.`;
+      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest terminal tasks (CLOSED, CANCELLED, ABANDONED): ${top(terminal)}. Preview: forge ledger prune --heavy-runs. Largest OPEN tasks: ${top(open)}. Heavy directory examples: ${samples.join(", ") || "none"}.`;
     }
     if (failed.length) return "Incomplete .workbench/runs size scan";
   } catch {

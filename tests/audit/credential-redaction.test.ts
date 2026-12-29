@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { auditFixture, message, row } from "../helpers/audit-cli";
 import { releaseCLI } from "../helpers/historical-kit";
-import { withLifecycle } from "../helpers/v070-lifecycle";
+import { withLifecycle } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

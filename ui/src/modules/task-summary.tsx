@@ -1,20 +1,12 @@
-import { ChevronDown, FileText, ListTree } from "../icons";
-import { useState } from "preact/hooks";
-import { taskHref } from "../client";
-import {
-  BindingLine,
-  DataBlock,
-  Empty,
-  GateStatus,
-  GoIcon,
-  Section,
-  stageNames,
-  State,
-  timestamp,
-} from "../components";
-import type { ChildTask, Evidence, PhaseProjection, TaskDetail } from "../contracts";
+import { ChevronDown, FileText } from "../icons";
+import { BindingLine, DataBlock, GateStatus, Section, stageNames, State, timestamp } from "../components";
+import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
 import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
+import { AdvancementHistory, ApprovalHistory, bindingKey, PhaseHistory } from "./task-summary-history";
+
+export { ChildrenOverview } from "./task-summary-children";
+export { MilestoneTimeline } from "./task-summary-timeline";
 
 function Missing({ values }: { values: string[] }) {
   return (
@@ -27,60 +19,6 @@ function Missing({ values }: { values: string[] }) {
     )
   );
 }
-
-function ChildDisposition({ child }: { child: ChildTask }) {
-  const groups = [
-    { label: "已吸收", repos: child.absorbed, state: "absorbed" },
-    { label: "已丢弃", repos: child.discarded, state: "discarded" },
-    {
-      label: child.status === "CLOSED" ? "待吸收" : "仓库范围",
-      repos: child.pending,
-      state: child.status === "CLOSED" ? "pending" : "scope",
-    },
-  ];
-  return (
-    <div class="child-dispositions">
-      {groups
-        .filter(({ repos }) => repos.length > 0)
-        .map(({ label, repos, state }) => (
-          <span class="child-disposition" data-disposition={state} key={state}>
-            {label} <code>{repos.join("、")}</code>
-          </span>
-        ))}
-      {child.pending_without_repos && (
-        <span class="child-disposition" data-disposition="pending">
-          无仓待处理
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** Show every direct child and its ledger dispositions from the loaded task detail. */
-export function ChildrenOverview({ instanceId, task }: Pick<ModuleProps, "instanceId" | "task">) {
-  if (!task?.children?.length) return null;
-  return (
-    <Section title="子任务" label={<span class="count">{task.children.length}</span>}>
-      <ul class="child-task-list">
-        {task.children.map((child) => (
-          <li key={child.task_id}>
-            <a class="child-task-link" href={taskHref(instanceId, child.task_id)}>
-              <GoIcon />
-              <span>
-                <strong>{child.title}</strong>
-                <code>{child.task_id}</code>
-              </span>
-            </a>
-            <State state={child.status} />
-            <ChildDisposition child={child} />
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
-const bindingKey = (repo: string, branch: string) => JSON.stringify([repo, branch]);
 
 /** Render gate evidence from the task observation and preserve each stage's expansion in the shell. */
 export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: ModuleProps) {
@@ -212,119 +150,6 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
         <ApprovalHistory approvals={detail.approvals} />
       </div>
     </Section>
-  );
-}
-
-/** Render only the ledger's resolved phase history and checkpoint validity. */
-function PhaseHistory({ phase }: { phase: PhaseProjection }) {
-  return (
-    <details open class="gate-binding">
-      <summary>
-        Phase · 阶段 {phase.current.phase_id} · {phase.current.status}
-      </summary>
-      <ul class="plain-list">
-        {phase.history.map((record) => (
-          <li key={record.phase_id}>
-            <strong>
-              {record.phase_id} · {record.title}
-            </strong>{" "}
-            <code>{record.status}</code>
-            {record.scope && <p>{record.scope}</p>}
-            {record.exit_criteria.length > 0 && (
-              <ul>
-                {record.exit_criteria.map((criterion, index) => (
-                  <li key={index}>{criterion}</li>
-                ))}
-              </ul>
-            )}
-            {record.summary && <p>{record.summary}</p>}
-            {record.next && <p>{record.next}</p>}
-          </li>
-        ))}
-      </ul>
-      {phase.targets.map((target) => (
-        <div key={bindingKey(target.repo, target.branch)} class="gate-binding">
-          <BindingLine repo={target.repo} branch={target.branch} sha={target.effective_base_sha} />
-          <p>
-            有效评审起点 <code>{target.effective_base_sha}</code>
-          </p>
-          {target.chain.map((checkpoint) => (
-            <p key={checkpoint.seq}>
-              {checkpoint.phase_id} · <code>{checkpoint.checkpoint_sha}</code> ·{" "}
-              {checkpoint.valid ? "有效签收" : "签收已失效"} {checkpoint.reason}
-            </p>
-          ))}
-        </div>
-      ))}
-      {phase.pivots.map((pivot) => (
-        <p key={pivot.seq}>
-          {pivot.from_phase_id} → {pivot.to_phase_id} · {pivot.reason} · 作废决策{" "}
-          {pivot.superseded_decision_seqs.length}
-          {pivot.invalidate_checkpoints && " · 作废签收链"}
-        </p>
-      ))}
-    </details>
-  );
-}
-
-const advancementWitness = {
-  current: "当前检查",
-  close: "关账见证",
-  ship: "交付见证",
-  unchecked: "未校验",
-};
-
-function AdvancementHistory({ detail }: { detail: TaskDetail }) {
-  const records = detail.evidence_advancements ?? [];
-  if (!records.length) return detail.closure ? <p class="muted">档案中无证据递进记录。</p> : null;
-  return (
-    <details open>
-      <summary>证据递进</summary>
-      {records.map((record) => (
-        <details key={record.seq} class="gate-binding">
-          <summary>
-            <strong>
-              #{record.seq} {record.kind ?? "未知类型"}
-            </strong>{" "}
-            <span>
-              {advancementWitness[record.witness]} ·{" "}
-              {record.valid === null
-                ? "有效性未知"
-                : !record.valid
-                  ? "已失效"
-                  : record.accepted
-                    ? "有效，已采信"
-                    : "有效，未采信"}
-            </span>
-          </summary>
-          <p>
-            <code>{record.carried_from_sha ?? "未知来源"}</code> → <code>{record.sha ?? "未知目标"}</code>
-          </p>
-          {record.invalid_reason && <p>{record.invalid_reason}</p>}
-          <DataBlock value={record} />
-        </details>
-      ))}
-    </details>
-  );
-}
-
-function ApprovalHistory({ approvals }: { approvals: TaskDetail["approvals"] }) {
-  return (
-    <details>
-      <summary>审批</summary>
-      {approvals.length === 0 ? (
-        <p class="muted">没有待处理的审批。</p>
-      ) : (
-        <ul class="plain-list">
-          {approvals.map((item, index) => (
-            <li key={index}>
-              <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />
-              <time>{timestamp(item.ts)}</time>
-            </li>
-          ))}
-        </ul>
-      )}
-    </details>
   );
 }
 
@@ -502,91 +327,5 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
         </tbody>
       </table>
     </div>
-  );
-}
-
-/** Render task milestones from the shared detail snapshot, with exact event navigation. */
-export function MilestoneTimeline({ task, openDig }: ModuleProps) {
-  const [filter, setFilter] = useState("");
-  if (!task) return null;
-  const { milestones } = task;
-  const types = new Set<string>();
-  const evidenceKinds = new Set<string>();
-  for (const item of milestones) {
-    types.add(item.event_type);
-    if (item.kind) evidenceKinds.add(item.kind);
-  }
-  const items = milestones.filter(
-    (item) => !filter || item.event_type === filter || (item.kind && `evidence:${item.kind}` === filter),
-  );
-  return (
-    <Section
-      title="关键里程碑"
-      label={
-        <select
-          class="control"
-          aria-label="里程碑类型"
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value)}
-        >
-          <option value="">全部类型</option>
-          {[...types].sort().map((type) => (
-            <option key={type}>{type}</option>
-          ))}
-          {evidenceKinds.size > 0 && (
-            <optgroup label="EVIDENCE_CAPTURED">
-              {[...evidenceKinds].sort().map((kind) => (
-                <option key={kind} value={`evidence:${kind}`}>
-                  {kind}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      }
-    >
-      {items.length === 0 ? (
-        <Empty>没有符合条件的里程碑。</Empty>
-      ) : (
-        <ol class="timeline-list">
-          {items.map((item) => (
-            <li key={item.seq}>
-              <div class="timeline-meta">
-                <time>{timestamp(item.ts)}</time>
-                <code>#{item.seq}</code>
-              </div>
-              <div class="timeline-entry">
-                <div>
-                  <code>{item.event_type}</code> {item.kind && <code>{item.kind}</code>}{" "}
-                  {item.status && <State state={item.status} />}
-                </div>
-                {item.summary && <p>{item.summary}</p>}
-                {item.repo && <BindingLine repo={item.repo} branch={item.branch} sha={item.sha} />}
-                <div class="timeline-actions">
-                  <button
-                    class="control"
-                    type="button"
-                    onClick={() => openDig({ kind: "event", seq: item.seq })}
-                  >
-                    <ListTree size={15} />
-                    原始事件
-                  </button>
-                  {item.event_type.startsWith("SPEC_") && (
-                    <button
-                      class="control"
-                      type="button"
-                      onClick={() => openDig({ kind: "artifact", scope: "spec" })}
-                    >
-                      <FileText size={15} />
-                      规格文件
-                    </button>
-                  )}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-    </Section>
   );
 }

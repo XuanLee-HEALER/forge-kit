@@ -3,9 +3,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
-import { readiness, ready, showsWaiver, type Fixture, type Task } from "../helpers/v073-evidence";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
-import { timeout } from "../helpers/v074-runbook";
+import { readiness, ready, showsWaiver, type Fixture, type Task } from "../helpers/evidence-fixture";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
+import { timeout } from "../helpers/runbook-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const release = sandbox();

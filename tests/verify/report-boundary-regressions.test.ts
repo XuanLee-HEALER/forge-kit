@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { kit, sandbox } from "../helpers/sandbox";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 
 function repositoryFixture() {
   const s = sandbox();

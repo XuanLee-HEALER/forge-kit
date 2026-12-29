@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import * as chain from "../../src/ledger/chain-check";
+import * as chain from "../../src/ledger/base/chain-check";
 import type { Ledger } from "../../src/ledger/store";
 import type { Overview, StageId, TaskDetail } from "../../ui/src/contracts";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";

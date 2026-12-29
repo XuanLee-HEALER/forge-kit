@@ -1,8 +1,8 @@
-import { lifecycleSession } from "../../ledger/session";
+import { lifecycleSession } from "../../ledger/base/session";
 import { installedInstance } from "../../workflow/workflow-config";
 import type { Ledger } from "../../ledger/store";
-import { retargetTask } from "../../ledger/tasks";
-import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "../../ledger/types";
+import { retargetTask } from "../../ledger/task-lifecycle/tasks";
+import type { DeliveryEndpoint, SpecAmendScope, VerificationDepth } from "../../ledger/base/types";
 import { specStatus } from "./command-context";
 
 export const taskCommands = {

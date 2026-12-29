@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { bootstrap } from "../helpers/sandbox";
-import { createWaiver, listWaivers, withEvidence } from "../helpers/v073-evidence";
+import { createWaiver, listWaivers, withEvidence } from "../helpers/evidence-fixture";
 
 for (const [name, separator] of [
   ["vertical tab", "\u000b"],

@@ -1,4 +1,4 @@
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { test, expect } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

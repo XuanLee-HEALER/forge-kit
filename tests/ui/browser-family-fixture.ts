@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordReview } from "../../src/ledger/review/review-record";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { resolveInstance } from "../../src/workbench/instance";
 import { verificationPolicy } from "../../src/workflow/workflow-config";
 import {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, renameSync, statSync, symlinkSync, truncateSync } from "node:fs";
 import { join } from "node:path";
-import { pruneHeavyRuns } from "../../src/ledger/heavy-runs";
+import { pruneHeavyRuns } from "../../src/ledger/maintenance/heavy-runs";
 import { Ledger } from "../../src/ledger/ledger";
 import { withReviewDelivery } from "../helpers/review-delivery";
 import { sandbox } from "../helpers/sandbox";

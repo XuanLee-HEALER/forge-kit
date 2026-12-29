@@ -3,10 +3,10 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
-import type { EventRecord } from "../../src/ledger/types";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { withReviewDelivery } from "../helpers/review-delivery";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 type Fixture = Parameters<Parameters<typeof withReviewDelivery>[0]>[0];
 const timeout = 90_000;

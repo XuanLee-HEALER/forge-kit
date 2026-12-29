@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { parentSession, withParentFixture } from "./parent-fixture";
 
 test(

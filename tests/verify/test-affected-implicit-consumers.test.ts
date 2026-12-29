@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { selectAffectedTests } from "../../scripts/test-affected";
 
 // The CLI, installed kit, and hook subprocess tests exercise these implementations
-// without a static import edge. Include compatibility paths alongside new owners.
+// without a static import edge. Include current implementation paths.
 const consumers = [
   [["command-analysis/shell-segments", "command-analysis/shell-words"], ["audit/runtime-query-redaction"]],
   [["command-analysis/shell-ansi"], ["audit/runtime-query-redaction", "audit/archive-turn-seal"]],
@@ -22,22 +22,13 @@ const consumers = [
     [
       "ledger/archive-schema/cost-summary",
       "ledger/cost-facts/usage",
-      "ledger/cost/cost-summary",
-      "ledger/cost/usage",
       "rollout/rollout-files",
       "rollout/rollout-record-reader",
     ],
     ["upgrade/audit-archive"],
   ],
   [
-    [
-      "ledger/base/memory-events",
-      "ledger/base/read-queries",
-      "ledger/base/transactions",
-      "ledger/memory/memory-events",
-      "ledger/read-queries",
-      "ledger/transactions",
-    ],
+    ["ledger/base/memory-events", "ledger/base/read-queries", "ledger/base/transactions"],
     ["hooks/task-memory-hook"],
   ],
   [
@@ -45,11 +36,7 @@ const consumers = [
     ["hooks/task-memory-hook", "hooks/compact-budget"],
   ],
   [
-    [
-      "ledger/delivery-plan/handoff-queries",
-      "ledger/delivery/release-inspection",
-      "ledger/release-checks/release-inspection",
-    ],
+    ["ledger/delivery-plan/handoff-queries", "ledger/release-checks/release-inspection"],
     ["ship/verified-release-workflow"],
   ],
   [["ledger/delivery/release-observation", "ledger/delivery/release"], ["ship/delivery"]],
@@ -65,22 +52,11 @@ const consumers = [
   ],
   [["ledger/delivery/runbook"], ["upgrade/production-runbook"]],
   [
-    [
-      "ledger/base/memory-events",
-      "ledger/memory/memory-events",
-      "ledger/base/text",
-      "ledger/memory/memory-text",
-    ],
+    ["ledger/base/memory-events", "ledger/base/text", "ledger/memory/memory-text"],
     ["instance/subtask-guidance"],
   ],
-  [
-    ["ledger/absorb/absorb-evidence-bindings", "ledger/absorb-facts/absorb-evidence-bindings"],
-    ["instance/subtask-guidance"],
-  ],
-  [
-    ["ledger/tasks", "ledger/task-lifecycle/tasks", "ledger/task-lifecycle/task-rules"],
-    ["instance/subtask-guidance"],
-  ],
+  [["ledger/absorb-facts/absorb-evidence-bindings"], ["instance/subtask-guidance"]],
+  [["ledger/task-lifecycle/tasks", "ledger/task-lifecycle/task-rules"], ["instance/subtask-guidance"]],
   [["cli/ledger/cli-queries"], ["instance/installation", "verify/verification-scheduling"]],
   [
     [
@@ -88,28 +64,13 @@ const consumers = [
       "ledger/review-facts/review-policy",
       "ledger/review-facts/review-range",
       "ledger/review-facts/review-receipt",
-      "ledger/review/review-policy",
-      "ledger/review/review-range",
-      "ledger/review/review-readiness",
-      "ledger/review/review-receipt",
     ],
     ["ship/required-evidence"],
   ],
+  [["ledger/review-facts/review-range", "ledger/review-facts/review-receipt"], ["upgrade/review-batches"]],
+  [["ledger/review-evaluation/review-readiness"], ["verify/verification-scheduling"]],
   [
-    [
-      "ledger/review/review-range",
-      "ledger/review-facts/review-range",
-      "ledger/review/review-receipt",
-      "ledger/review-facts/review-receipt",
-    ],
-    ["upgrade/review-batches"],
-  ],
-  [
-    ["ledger/review/review-readiness", "ledger/review-evaluation/review-readiness"],
-    ["verify/verification-scheduling"],
-  ],
-  [
-    ["ledger/review-facts/baseline-waivers-read", "ledger/review/baseline-waivers-read"],
+    ["ledger/review-facts/baseline-waivers-read"],
     ["upgrade/failure-fingerprint-waiver", "verify/baseline-waiver"],
   ],
   [
@@ -209,5 +170,137 @@ test("implicit consumers remain mapped without static edges or adjacent domain m
     expect(selected(fixture, [unrelatedSource])).toEqual([]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+// Domain membership is measured from the checkout so new tests also need to be
+// selected. Each changed path is evaluated independently, including bundle-only
+// consumers that have no static dependency on the implementation.
+test("runtime and shared implementations select their complete consumer domains", () => {
+  const domainCases = [
+    [["src/rex/ask.ts", "src/rex/installation.ts", "src/rex/sessions.ts"], ["rex"]],
+    [["src/skill/manage.ts"], ["portable", "cli", "instance", "workbench"]],
+    [["src/hooks/session-start.ts", "src/hooks/classify.ts"], ["hooks"]],
+    [["src/audit/archive/refresh-worker.ts"], ["audit"]],
+    [
+      [
+        "src/command-analysis/shell-ansi.ts",
+        "src/command-analysis/shell-segments.ts",
+        "src/command-analysis/shell-words.ts",
+        "src/command-analysis/shell-ast.ts",
+        "src/command-analysis/shell-ast-invocation.ts",
+        "src/command-analysis/shell-ast-scope.ts",
+      ],
+      ["audit", "cli", "guard", "hooks"],
+    ],
+    [
+      [
+        "src/instance-registry/registry.ts",
+        "src/instance-registry/auto-register.ts",
+        "src/instance-registry/response-redaction.ts",
+      ],
+      ["ui", "rex", "workbench", "instance", "upgrade", "portable"],
+    ],
+    [
+      [
+        "src/shared/fs-safe.ts",
+        "src/shared/fs-safe-directory.ts",
+        "src/shared/darwin-syscalls.ts",
+        "src/shared/path.ts",
+      ],
+      [
+        "apply",
+        "audit",
+        "cli",
+        "git",
+        "guard",
+        "hooks",
+        "instance",
+        "ledger",
+        "portable",
+        "rex",
+        "rt",
+        "ship",
+        "ui",
+        "upgrade",
+        "verify",
+        "workbench",
+      ],
+    ],
+    [
+      ["src/shared/redact.ts"],
+      [
+        "apply",
+        "audit",
+        "cli",
+        "guard",
+        "hooks",
+        "instance",
+        "ledger",
+        "portable",
+        "rex",
+        "rt",
+        "ship",
+        "ui",
+        "upgrade",
+        "verify",
+        "workbench",
+      ],
+    ],
+    [
+      ["src/shared/sqlite-readonly.ts"],
+      ["cli", "guard", "hooks", "instance", "ledger", "rex", "ship", "ui", "upgrade", "verify", "workbench"],
+    ],
+  ] as const;
+  const missing: string[] = [];
+  for (const [paths, domains] of domainCases) {
+    expect(paths.length).toBeGreaterThan(0);
+    const witnesses = domains.flatMap((domain) => {
+      const files = [...new Bun.Glob(`tests/${domain}/**/*.test.ts`).scanSync({ cwd: root })];
+      expect(files.length, domain).toBeGreaterThan(0);
+      return files;
+    });
+    for (const path of paths) {
+      // The SessionStart entrypoint is implemented in classify.ts; also
+      // exercise the specified standalone changed path, which is absent.
+      if (path !== "src/hooks/session-start.ts") expect(existsSync(join(root, path)), path).toBe(true);
+      const files = new Set(selected(root, [path]));
+      for (const witness of witnesses) {
+        if (!files.has(witness)) missing.push(`${path}: ${witness}`);
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+}, 120_000);
+
+// Keep representative real witnesses for command-analysis paths whose static
+// callers already select the required subprocess tests.
+test("command-analysis static callers retain runtime test witnesses", () => {
+  const cases = [
+    [
+      "shell-command",
+      [
+        "audit/runtime-query-redaction",
+        "audit/archive-turn-seal",
+        "guard/shell-short-circuit",
+        "hooks/ledger-hook",
+      ],
+    ],
+    ["shell", ["guard/sql-diagnostics", "hooks/ledger-hook"]],
+    ["sql-client", ["guard/sql-diagnostics"]],
+    ["sql", ["guard/sql-diagnostics"]],
+    ["gh-remote", ["cli/argument-compatibility", "hooks/ledger-hook"]],
+    ["action-program", ["hooks/ledger-hook", "verify/verification-scheduling"]],
+    ["failure-parser-command", ["verify/verification-scheduling"]],
+  ] as const;
+  for (const [source, witnesses] of cases) {
+    const path = `src/command-analysis/${source}.ts`;
+    expect(existsSync(join(root, path)), path).toBe(true);
+    const files = selected(root, [path]);
+    for (const witness of witnesses) {
+      const testFile = `tests/${witness}.test.ts`;
+      expect(existsSync(join(root, testFile)), testFile).toBe(true);
+      expect(files, path).toContain(testFile);
+    }
   }
 });

@@ -4,12 +4,12 @@ import { copyFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { readAuditSummary } from "../../src/ledger/archive/files-reader";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import { withPhaseFixture } from "../helpers/phase-checkpoint";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 test("T11 mixed task-level evidence signs a phase and completes final verification and archive", () => {
   withPhaseFixture((f) => {

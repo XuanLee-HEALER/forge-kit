@@ -1,6 +1,6 @@
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { pushFastForward } from "../../src/ship/conditional-merge";
-import { canonicalJson, sha256String } from "../../src/ledger/types";
+import { canonicalJson, sha256String } from "../../src/ledger/base/types";
 import { diffScope } from "../../src/ship/ship-diff";
 import { fastTrackCommand } from "../../src/cli/ledger/fast-track-command";
 import { envelope, validateScope } from "../../src/ledger/delivery/fast-track";
@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { evaluatePreToolUse } from "../../src/guard/guard";
 import { loadShipPolicy, loadWorkbenchConfig } from "../../src/workbench/config";
@@ -237,6 +237,41 @@ test("scope-bound runbook activation requires the exact root prompt", () => {
   expect(human("快轨撤销 " + id, { session_id: "different-session" })).toContain("refused");
   expect(ledger.getRunbook(rb.runbook_id)?.status).toBe("APPROVED");
   expect(human("快轨撤销 " + id)).toContain("REVOKED");
+}, 30_000);
+
+test("fast-track approval rolls back runbook, envelope and event state after a mid-transaction fault", () => {
+  const { f, prep, rb } = exactFixture();
+  const { envelope_id: id } = prep();
+  const snapshot = () => ({
+    envelope: envelope(ledger, id),
+    binding: ledger.db.query("SELECT * FROM exact_ship_envelopes WHERE envelope_id=?").get(id),
+    runbook: ledger.getRunbook(rb.runbook_id),
+    task: ledger.getTask(f.task),
+    events: ledger.getTaskEvents(f.task),
+  });
+  const before = snapshot();
+  // Fail event insertion only if the earlier envelope and runbook updates are already visible.
+  ledger.db.run(`CREATE TRIGGER fixture_refuse_approval BEFORE INSERT ON events
+    WHEN NEW.event_type='FAST_TRACK_APPROVED'
+      AND EXISTS (SELECT 1 FROM fast_track_envelopes WHERE envelope_id='${id}' AND status='ACTIVE')
+      AND EXISTS (SELECT 1 FROM runbooks WHERE runbook_id='${rb.runbook_id}' AND status='APPROVED')
+    BEGIN SELECT RAISE(ABORT, 'fixture approval event failure'); END`);
+  try {
+    expect(human("快轨批准 " + id)).toContain("fixture approval event failure");
+    expect(snapshot()).toEqual(before);
+  } finally {
+    ledger.db.run("DROP TRIGGER fixture_refuse_approval");
+  }
+  expect(human("快轨批准 " + id)).toContain("ACTIVE");
+  const after = snapshot();
+  expect(after.envelope.status).toBe("ACTIVE");
+  expect(after.runbook?.status).toBe("APPROVED");
+  expect(after.binding).toEqual(before.binding);
+  expect(after.events.slice(0, before.events.length)).toEqual(before.events);
+  expect(after.events.slice(before.events.length).map((event) => event.event_type)).toEqual([
+    "FAST_TRACK_APPROVED",
+  ]);
+  expect(ledger.verify(f.task).ok).toBe(true);
 }, 30_000);
 
 test("T09 installed prompt hook leaves Unicode-wrapped fast-track directives inert", () => {

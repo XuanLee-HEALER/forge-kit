@@ -6,8 +6,8 @@ import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import { bootstrap } from "../helpers/sandbox";
 import { create } from "../helpers/verification-waiver";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
-import { readiness } from "../helpers/v073-evidence";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
+import { readiness } from "../helpers/evidence-fixture";
 
 test("T17 missing parser preserves real failures and dependency blocks without qualifying as a pass", () => {
   withLifecycle(bootstrap, (f) => {

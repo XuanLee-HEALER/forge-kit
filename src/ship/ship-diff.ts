@@ -1,5 +1,5 @@
 import type { ShipPolicy } from "../workbench/config";
-import type { TaskRepoRecord } from "../ledger/types";
+import type { TaskRepoRecord } from "../ledger/base/types";
 import { git } from "../git/prospective-merge";
 import { matchesGlob } from "../shared/path";
 

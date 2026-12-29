@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parse, stringify } from "yaml";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { bootstrap, sandbox } from "../helpers/sandbox";
 
 const timeout = 60_000;

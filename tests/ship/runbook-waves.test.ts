@@ -3,9 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
-import { binds, configure, readiness, readyCandidate, record, type Repo } from "../helpers/v073-evidence";
-import { releaseTag, timeout, withRunbook } from "../helpers/v074-runbook";
+import { refusal, success } from "../helpers/lifecycle-fixture";
+import { binds, configure, readiness, readyCandidate, record, type Repo } from "../helpers/evidence-fixture";
+import { releaseTag, timeout, withRunbook } from "../helpers/runbook-fixture";
 
 const release = sandbox();
 let candidate: string;

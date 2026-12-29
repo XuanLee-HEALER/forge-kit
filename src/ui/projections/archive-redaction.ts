@@ -1,4 +1,4 @@
-import { type ArchiveIdentifiers, redactArchivedUiValue } from "../response-redaction";
+import { type ArchiveIdentifiers, redactArchivedUiValue } from "../../instance-registry/response-redaction";
 
 const identifier = "identifier";
 const identifierKeys = "identifier_keys";

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   approvalFingerprint,
+  approvalRunbookIds,
   fastTrackApprovalFacts,
   hasApprovalTable,
   type PendingKind,
@@ -176,12 +177,7 @@ function specs(ledger: Ledger, result: PendingResult, selection?: PendingSelecti
 }
 
 function runbooks(ledger: Ledger, result: PendingResult, session?: string, selection?: PendingSelection) {
-  if (!hasApprovalTable(ledger.db, "runbooks")) return;
-  const ids = ledger.db
-    .query<{ runbook_id: string }, []>(
-      "SELECT runbook_id FROM runbooks WHERE status IN ('PENDING','APPROVED') ORDER BY created_at DESC, runbook_id",
-    )
-    .all();
+  const ids = approvalRunbookIds(ledger.db);
   for (const { runbook_id: id } of ids) {
     if (!matches(selection, "runbook", id)) continue;
     const record = getRunbook(ledger, id);

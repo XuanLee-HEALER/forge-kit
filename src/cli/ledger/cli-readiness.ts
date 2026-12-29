@@ -1,14 +1,14 @@
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { canonicalRepoPath, type ReviewRole } from "../../workbench/config";
-import { readTaskReviewWaivers, type BoundReviewWaiver } from "../../ledger/review/risk-waivers-read";
+import { readTaskReviewWaivers, type BoundReviewWaiver } from "../../ledger/review-facts/risk-waivers-read";
 import type { WaiverReceipt } from "../../ledger/review/baseline-waivers";
 import {
   advancementText,
   type EvidenceAdvancement,
   type EvidenceMeasurement,
-} from "../../ledger/advance/projection";
-import { childReadinessGaps } from "../../ledger/absorb/children";
-import type { TaskReader } from "../../ledger/queries";
+} from "../../ledger/advancement-facts/projection";
+import { childReadinessGaps } from "../../ledger/child-facts/children";
+import type { TaskReader } from "../../ledger/task-queries/queries";
 import { inspectReadiness, requiresProductionCi } from "../../ledger/readiness/readiness";
 import { verificationHint } from "../../ledger/readiness/verification-hint";
 import type { RequiredEvidenceResult } from "../../ledger/readiness/readiness-gaps";

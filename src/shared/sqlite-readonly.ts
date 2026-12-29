@@ -49,7 +49,11 @@ function probe(path: string, busyMs: number, immutable = false): Database {
     db.query("PRAGMA schema_version").get();
     return db;
   } catch (error) {
-    db.close();
+    try {
+      db.close();
+    } catch {
+      // Preserve the original readonly initialization error.
+    }
     throw error;
   }
 }
@@ -158,7 +162,11 @@ function immutableOpen(path: string, expected: State, busyMs: number): Database 
     }
     return db;
   } catch (error) {
-    db.close();
+    try {
+      db.close();
+    } catch {
+      // Preserve the original readonly initialization error.
+    }
     throw error;
   }
 }

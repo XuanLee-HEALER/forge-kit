@@ -1,3 +1,4 @@
+import { pendingEnvelope, runbookEnvelopeBinding } from "../ledger/domain-queries/runbook-facts";
 import type { ApprovalCheck } from "../ledger/base/approval-facts";
 import { breakGlassLockMessage, readBreakGlass } from "../ledger/break-glass";
 import type { CodexHookInput } from "../hook-protocol/hook-io";
@@ -12,7 +13,7 @@ import { humanFastTrack } from "../ledger/delivery/fast-track";
 import { confirmSpecFromPrompt } from "../ledger/spec/spec";
 import { Ledger } from "../ledger/store";
 import { existsSync } from "node:fs";
-import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "../ledger/types";
+import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "../ledger/base/types";
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];
@@ -72,9 +73,7 @@ function describeReviewDisposition(review: ReturnType<typeof listRiskWaivers>[nu
 /** A mention may explain how to approve a pending request, but never authorizes it. */
 function pendingApprovalHint(ledger: Ledger, id: string) {
   if (id.startsWith("ft-")) {
-    const pending = ledger.db
-      .query("SELECT 1 FROM fast_track_envelopes WHERE envelope_id=? AND status='PENDING'")
-      .get(id);
+    const pending = pendingEnvelope(ledger.db, id);
     if (pending) return `未识别为快轨批准。请在主会话聊天框单独发送一行纯文本「快轨批准 ${id}」。`;
   } else {
     const hint = `未识别为豁免批准。请在主会话聊天框单独发送一行纯文本「批准 ${id}」。`;
@@ -270,11 +269,7 @@ export function handleUserPromptRunbookDirectives(
           deadline,
           check,
         );
-        const binding = ledger.db
-          .query<{ envelope_id: string }, [string]>(
-            "SELECT envelope_id FROM exact_ship_envelopes WHERE runbook_id=?",
-          )
-          .get(id);
+        const binding = runbookEnvelopeBinding(ledger.db, id);
         if (binding) {
           notes.push(
             `已批准 ${id}（APPROVED）。按本次授权激活 ${binding.envelope_id}，然后运行 forge ship run --envelope ${binding.envelope_id}。逐项回执齐备后执行器自动完成 runbook。`,

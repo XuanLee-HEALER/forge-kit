@@ -1,14 +1,19 @@
 import { git } from "../git/prospective-merge";
 import { repoOrigin } from "../git/remote";
 import { resolveInstance } from "../workbench/instance";
-import { remoteBranch, deliveryStages, buildPlan, type ExactPlan } from "../ledger/delivery/ship-actions";
+import {
+  remoteBranch,
+  deliveryStages,
+  buildPlan,
+  type ExactPlan,
+} from "../ledger/delivery-plan/ship-actions";
 import { isOid } from "../git/git";
 import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
-import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/delivery/fast-track";
-import { inspectPr } from "../ledger/delivery/pr";
-import { canonicalJson } from "../ledger/types";
-import { withImmediateTx } from "../ledger/transactions";
+import { preparedScope, envelope, type Envelope } from "../ledger/delivery/fast-track";
+import { inspectPr } from "../ledger/delivery-plan/pr";
+import { canonicalJson } from "../ledger/base/types";
+import { hasExactShipBinding, bindFrozenShipPlan } from "../ledger/delivery/ship-binding";
 import {
   checkEnvelopeApproval,
   approvedCheckouts,
@@ -24,10 +29,7 @@ export function resolveFrontPlan(
 ) {
   const { anchor } = preparedScope(ledger, e);
   if (anchor.mode !== "frozen-scope-v1") return;
-  const bound = ledger.db
-    .query("SELECT runbook_id FROM exact_ship_envelopes WHERE envelope_id=?")
-    .get(e.envelope_id);
-  if (bound) return;
+  if (hasExactShipBinding(ledger.db, e.envelope_id)) return;
   const { checkouts, pins } = approvedCheckouts(ledger, e, undefined, observeEvidence);
   const cfg = resolveInstance(ledger.workbenchRoot);
   const sequence = deliveryStages(cfg);
@@ -135,29 +137,12 @@ export function resolveFrontPlan(
     const actions = { prs, tags: [], sql_files: [], kubectl_commands: [] };
     return checkCandidate(buildPlan(ledger, e.task_id, actions, stages));
   }
-  withImmediateTx(ledger.db, () => {
-    checkEnvelopeApproval(ledger, envelope(ledger, e.envelope_id));
-    if (ledger.db.query("SELECT 1 FROM exact_ship_envelopes WHERE envelope_id=?").get(e.envelope_id)) return;
-    const rb = ledger.createRunbook({
-      task_id: e.task_id,
-      title: "Realize frozen scope " + e.envelope_id,
-      exact_stages: stages,
-      actions: { prs },
-    });
-    const plan: ExactPlan = JSON.parse(rb.actions_json).exact;
-    checkCandidate(plan);
-    ledger.db
-      .query(
-        "UPDATE runbooks SET status='APPROVED',approved_session_id=?,approved_at=?,expires_at=? WHERE runbook_id=?",
-      )
-      .run(e.approved_session_id, e.approved_at, e.expires_at, rb.runbook_id);
-    ledger.db
-      .query("INSERT INTO exact_ship_envelopes(envelope_id,runbook_id,actions_hash,endpoint) VALUES(?,?,?,?)")
-      .run(e.envelope_id, rb.runbook_id, rb.actions_hash, plan.endpoint);
-    trackEvent(ledger, e, "SHIP_PLAN_BOUND", {
-      runbook_id: rb.runbook_id,
-      actions_hash: rb.actions_hash,
-      endpoint: plan.endpoint,
-    });
-  });
+  bindFrozenShipPlan(
+    ledger,
+    e,
+    stages,
+    prs,
+    (current) => checkEnvelopeApproval(ledger, current),
+    checkCandidate,
+  );
 }

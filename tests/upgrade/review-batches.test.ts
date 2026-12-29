@@ -5,8 +5,8 @@ import { digest, historicalKit, releaseCLI } from "../helpers/historical-kit";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { reviewSession } from "../helpers/review-session";
 import { kit, sandbox } from "../helpers/sandbox";
-import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
-import { listWaivers } from "../helpers/v073-evidence";
+import { refusal, withLifecycle } from "../helpers/lifecycle-fixture";
+import { listWaivers } from "../helpers/evidence-fixture";
 import { upgradedStatus } from "./parent-field-expectations";
 
 test("R3/R4 sync preserves a native unclassified block while excluding lookalike non-review history", () => {

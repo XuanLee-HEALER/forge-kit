@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { releaseCLI } from "../helpers/historical-kit";
-import { createWaiver, listWaivers, withEvidence } from "../helpers/v073-evidence";
+import { createWaiver, listWaivers, withEvidence } from "../helpers/evidence-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const release = sandbox();

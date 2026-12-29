@@ -2,7 +2,13 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "no
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { atomicWriteFile, withBoundRegularFile } from "../shared/fs-safe";
-import { readRegistry, registryPath, setRegistryService, uiHost, uiPort } from "./registry";
+import {
+  readRegistry,
+  registryPath,
+  setRegistryService,
+  uiHost,
+  uiPort,
+} from "../instance-registry/registry";
 import { parseUiPort, resolveUiResources } from "./resources";
 
 const label = "dev.forge-kit.ui";

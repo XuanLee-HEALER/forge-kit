@@ -9,6 +9,7 @@ interface BoundaryRule {
   sources: readonly string[];
   targets: readonly string[];
   anyOtherModule?: boolean;
+  allowedTargets?: readonly string[];
   excludeSource?: string;
 }
 
@@ -35,6 +36,9 @@ const boundaryRules: readonly BoundaryRule[] = [
       "cli/",
       "workbench/",
       "workbench-ops/",
+      "rex/",
+      "skill/",
+      "instance-registry/",
       "verification-runtime/",
       "verification-contracts/",
       "workflow/",
@@ -66,6 +70,10 @@ const boundaryRules: readonly BoundaryRule[] = [
       "hook-protocol/",
       "command-analysis/",
       "workbench/",
+      "rex/",
+      "skill/",
+      "workbench-ops/",
+      "instance-registry/",
     ],
     targets: ["ui/"],
   },
@@ -74,6 +82,9 @@ const boundaryRules: readonly BoundaryRule[] = [
     id: 5,
     sources: ["ui/"],
     targets: [
+      "rex/",
+      "skill/",
+      "workbench-ops/",
       "ship/",
       "guard/",
       "apply/",
@@ -85,6 +96,12 @@ const boundaryRules: readonly BoundaryRule[] = [
       "audit/archive/files.ts",
       "audit/archive/files-staging.ts",
     ],
+  },
+  {
+    id: 6,
+    sources: ["instance-registry/"],
+    targets: [],
+    allowedTargets: ["instance-registry/", "workbench/", "shared/"],
   },
 ];
 
@@ -260,6 +277,10 @@ function findBoundaryViolations(graph: ReadonlyMap<string, ReadonlySet<string>>)
           violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
           continue;
         }
+        if (rule.allowedTargets && !rule.allowedTargets.some((prefix) => target.startsWith(prefix))) {
+          violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
+          continue;
+        }
         for (const prefix of rule.targets) {
           if (!target.startsWith(prefix)) continue;
           violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
@@ -328,25 +349,7 @@ function topLevelGraph(graph: ReadonlyMap<string, ReadonlySet<string>>) {
 }
 
 // All root ledger entry points belong to the facade; base implementations live in ledger/base/.
-const ledgerFacadeFiles = new Set([
-  "break-glass.ts",
-  "chain-check.ts",
-  "checkout.ts",
-  "evidence.ts",
-  "heavy-runs.ts",
-  "ledger.ts",
-  "publication-lock.ts",
-  "queries.ts",
-  "read-queries.ts",
-  "schema-version.ts",
-  "schema.ts",
-  "session.ts",
-  "store.ts",
-  "task-runs.ts",
-  "tasks.ts",
-  "transactions.ts",
-  "types.ts",
-]);
+const ledgerFacadeFiles = new Set(["break-glass.ts", "ledger.ts", "store.ts"]);
 
 /** Treat every direct ledger subdirectory as its own module and known root files as one facade. */
 function ledgerModule(path: string): string | undefined {

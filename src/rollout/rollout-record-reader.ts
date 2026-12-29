@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, type St
 import { dirname, join, resolve, sep } from "node:path";
 import { RefreshBudgetExceeded } from "./refresh-budget";
 import { sha256Hex } from "../shared/hash";
+import { darwinSystemDirectoryAlias } from "../shared/path";
 import type { RolloutPrefixObserver } from "./rollout-prefixes";
 import { object, string, timestamp, type RolloutRecord } from "./rollout-record";
 
@@ -61,12 +62,7 @@ const responseKinds = new Set([
 ]);
 /** Resolve the chosen directory without accepting symlink components. A missing component returns null. */
 export function safeRoot(path: string) {
-  const absolute = resolve(path);
-  // macOS exposes these system-owned directory aliases to local CLI users and fixtures.
-  const canonical =
-    process.platform === "darwin" && /^\/(?:tmp|var)(?:\/|$)/.test(absolute)
-      ? "/private" + absolute
-      : absolute;
+  const canonical = darwinSystemDirectoryAlias(resolve(path));
   let segmentPath: string = sep;
   for (const segment of canonical.split(sep).filter(Boolean)) {
     segmentPath = join(segmentPath, segment);

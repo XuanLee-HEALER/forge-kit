@@ -1,5 +1,5 @@
 import { checkoutEnvironment, runGit, runProcess } from "../git/git";
-import { childProtectedBranch } from "../ledger/absorb/child-delivery";
+import { childProtectedBranch } from "../ledger/child-policy/child-delivery";
 import { extractGhPrSubcommand, parseGhPrArgs, parseGhRepoSpec } from "../command-analysis/gh-remote";
 import { qualifyGhRepoSpec } from "../workbench/gh-host";
 import { repoOrigin } from "../git/remote";

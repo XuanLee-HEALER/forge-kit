@@ -43,12 +43,14 @@ test("C01 independently built artifacts keep service, session indexing and brows
   expect(cli?.filter((path) => /(?:^|\/)node_modules\/(?:react|react-dom|preact)\//.test(path))).toEqual([]);
   // The CLI may launch and register the independent service using these shared entry modules.
   expect(cli?.filter((path) => /^(?:src\/)?ui\//.test(path)).sort()).toEqual([
-    "src/ui/auto-register.ts",
     "src/ui/cli.ts",
-    "src/ui/registry.ts",
     "src/ui/resources.ts",
-    "src/ui/response-redaction.ts",
     "src/ui/service.ts",
+  ]);
+  expect(cli?.filter((path) => /^src\/instance-registry\//.test(path)).sort()).toEqual([
+    "src/instance-registry/auto-register.ts",
+    "src/instance-registry/registry.ts",
+    "src/instance-registry/response-redaction.ts",
   ]);
   const cliOutput = readFileSync(bundle.cli, "utf8");
   const serviceOutput = readFileSync(bundle.service, "utf8");

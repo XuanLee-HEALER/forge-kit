@@ -7,10 +7,10 @@ import {
   waivedStageTargetedReceipt,
   waiverReferenceValid,
 } from "../../ledger/review/baseline-waivers";
-import { recheckExecution, type executionSnapshot } from "../../ledger/delivery/execution";
+import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-checks/execution";
 import type { Ledger } from "../../ledger/store";
-import { withImmediateTx } from "../../ledger/transactions";
-import { evidenceSource } from "../../ledger/types";
+import { withImmediateTx } from "../../ledger/base/transactions";
+import { evidenceSource } from "../../ledger/base/types";
 import type { VerificationEnvironment, resolveInstance } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import { recheckCheckoutGitlinks } from "../isolation/verification-gitlinks";

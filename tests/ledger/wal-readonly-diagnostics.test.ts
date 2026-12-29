@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync }
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Ledger } from "../../src/ledger/ledger";
-import { ledgerDbPath } from "../../src/ledger/types";
+import { ledgerDbPath } from "../../src/ledger/base/types";
 import { doctorWorkbench } from "../../src/workbench-ops/doctor";
 import { initWorkbench } from "../../src/workbench-ops/install";
 import { isolateHome } from "../helpers/hermetic";

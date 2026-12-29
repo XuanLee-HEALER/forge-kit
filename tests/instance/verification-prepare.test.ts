@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 
 const release = sandbox();
 const timeout = 45_000;

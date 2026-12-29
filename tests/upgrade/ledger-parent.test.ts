@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { digest, withHistoricalModels } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { candidateCli, childSession, parentFixture, parentSession } from "../ledger/parent-fixture";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "../ui/http-fixture";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";

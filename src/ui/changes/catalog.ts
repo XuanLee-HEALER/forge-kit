@@ -1,7 +1,7 @@
 import { isOid } from "../../git/git";
 import type { buildTaskFileMarks } from "./file-marks";
 import { changePath, GitReadUnavailable } from "../http/readonly-git";
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 
 export type ChangeStatus = "A" | "M" | "D" | "R" | "C" | "T" | "U";
 export type ChangedFile = {

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, withLifecycle } from "../helpers/lifecycle-fixture";
 
 const release = sandbox();
 let candidate: string;

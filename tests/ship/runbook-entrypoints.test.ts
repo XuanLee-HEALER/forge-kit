@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

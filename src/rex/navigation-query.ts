@@ -1,3 +1,4 @@
+import { navigationTasks } from "../ledger/task-queries/queries";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ledgerDbPath, type TaskRecord, usesV05 } from "../ledger/base/types";
@@ -6,8 +7,8 @@ import { memoryText } from "../ledger/memory/memory-text";
 import { readinessCheckout } from "../ledger/readiness/readiness-checkout";
 import { inspectReadiness, requiresProductionCi } from "../ledger/readiness/readiness";
 import { Ledger } from "../ledger/store";
-import { readRegistry, registryPath, uiHost } from "../ui/registry";
-import { redactUiText } from "../ui/response-redaction";
+import { readRegistry, registryPath, uiHost } from "../instance-registry/registry";
+import { redactUiText } from "../instance-registry/response-redaction";
 import { findWorkbenchRoot } from "../workbench/config";
 
 type Resource = { label: string; target: string };
@@ -164,11 +165,7 @@ export async function readNavigation(rootOnly: boolean) {
     return { workbench_root: root, tasks: [], parents: [], observatory: url };
   const ledger = new Ledger(root, { readonly: true });
   try {
-    const rows = ledger.db
-      .query<TaskRecord, []>(
-        "SELECT * FROM tasks WHERE status IN ('OPEN','HANDED_OFF') ORDER BY updated_at DESC, task_id",
-      )
-      .all();
+    const rows = navigationTasks(ledger.db);
     const tasks = rows.map((row) => ({
       task_id: row.task_id,
       parent_task_id: row.parent_task_id ?? null,

@@ -52,17 +52,6 @@ export function verificationPolicyProofs(
   return calculateVerificationPolicy(root, repo, head, config, environment, checkout, undefined, true);
 }
 
-/** Stage policy excludes the actual environment tag, whose coverage direction is independently checked. */
-export function incrementalVerificationPolicies(
-  root: string,
-  repo: string,
-  head: string,
-  config: ReturnType<typeof resolveInstance>,
-  checkout = localPath(root, repo),
-) {
-  return verificationPolicyProofs(root, repo, head, config, "worktree", checkout).incrementalPolicies;
-}
-
 /** Keep the original whole-policy sequence and derive incremental proofs only when requested. */
 function calculateVerificationPolicy(
   root: string,

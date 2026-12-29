@@ -1,6 +1,6 @@
 import { readSync } from "node:fs";
 import { join } from "node:path";
-import { validArchiveSessionFields } from "../../ledger/cost/cost-summary";
+import { validArchiveSessionFields } from "../../ledger/archive-schema/cost-summary";
 import { object } from "../../rollout/rollout-record";
 import { validAuditTask } from "../../ledger/archive/files-path-read";
 import { publicSessionId } from "./scope";

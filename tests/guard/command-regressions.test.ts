@@ -3,8 +3,8 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
-import { commandSummary } from "../helpers/v071-redaction";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
+import { commandSummary } from "../helpers/redaction-fixture";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

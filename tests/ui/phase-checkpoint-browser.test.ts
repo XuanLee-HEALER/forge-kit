@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { startUiServer } from "../../src/ui/http/server";
-import { previewInstance } from "../../src/ui/registry";
+import { previewInstance } from "../../src/instance-registry/registry";
 import { withAsyncPhaseFixture } from "../helpers/phase-checkpoint";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { taskPath } from "./http-fixture";

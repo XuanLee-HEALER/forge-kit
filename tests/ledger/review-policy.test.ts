@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { withReviewDelivery } from "../helpers/review-delivery";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
-import { verify, type Fixture, type Repo } from "../helpers/v073-evidence";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
+import { verify, type Fixture, type Repo } from "../helpers/evidence-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 import { reviewSession } from "../helpers/review-session";
 

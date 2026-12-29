@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
-import { withLifecycle } from "../helpers/v070-lifecycle";
+import { withLifecycle } from "../helpers/lifecycle-fixture";
 import { installedHook } from "./installed-hook-fixture";
 
 const release = sandbox();

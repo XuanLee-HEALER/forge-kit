@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { releaseCLI } from "../helpers/historical-kit";
-import { readyCandidate, record } from "../helpers/v073-evidence";
-import { refusal, success } from "../helpers/v070-lifecycle";
-import { releaseTag, timeout, withRunbook } from "../helpers/v074-runbook";
+import { readyCandidate, record } from "../helpers/evidence-fixture";
+import { refusal, success } from "../helpers/lifecycle-fixture";
+import { releaseTag, timeout, withRunbook } from "../helpers/runbook-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const release = sandbox();

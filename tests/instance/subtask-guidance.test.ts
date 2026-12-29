@@ -7,7 +7,7 @@ import { CORE_SKILLS } from "../../src/assets/skills";
 import { digest, releaseCLI } from "../helpers/historical-kit";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { sandbox } from "../helpers/sandbox";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { child, childSession, parent, parentSession, withAbsorbFixture } from "../ledger/absorb-fixture";
 import {
   childSession as selectionSession,

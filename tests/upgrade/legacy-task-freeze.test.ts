@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { verificationLocaleFixture } from "../helpers/verification-locale-fixture";
 
 const { f, scope, cli } = verificationLocaleFixture();

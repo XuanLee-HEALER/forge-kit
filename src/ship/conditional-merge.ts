@@ -1,7 +1,7 @@
-import { canonicalJson, sha256String } from "../ledger/types";
+import { canonicalJson, sha256String } from "../ledger/base/types";
 import { runGit } from "../git/git";
 import { git } from "../git/prospective-merge";
-import { remoteBranch, type ShipAction } from "../ledger/delivery/ship-actions";
+import { remoteBranch, type ShipAction } from "../ledger/delivery-plan/ship-actions";
 
 export function pushFastForward(
   dir: string,

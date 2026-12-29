@@ -17,7 +17,7 @@ import {
   applyLockedTestUpdates,
 } from "../../ledger/spec/locked-test-updates";
 import { latestSpecConfirmation } from "../../ledger/spec/spec-confirmation";
-import type { EventRecord, SpecFrozenPayload, TaskRecord } from "../../ledger/types";
+import type { EventRecord, SpecFrozenPayload, TaskRecord } from "../../ledger/base/types";
 import { evidenceBinding, type EvidenceHistories } from "./evidence-history";
 import { archivedEvidenceSummary } from "./evidence-summary";
 import type { ReadLedger } from "./ledger-reader";

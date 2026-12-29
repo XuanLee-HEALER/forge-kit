@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.25]
+
+- Cover Rex, global skill management, hooks, audit and indirect subprocess consumers in affected test selection, and synchronize the test weights with the current suite.
+- Consolidate ledger implementation paths, move shared instance registration and response redaction below UI and Rex, and enforce the updated dependency boundaries.
+- Encapsulate ledger queries and updates behind typed interfaces, preserve delivery transaction boundaries and close database connections on initialization failure.
+- Include abandoned tasks in retention-based pruning and all terminal tasks in heavy-run cleanup and diagnostics, preserving evidence protection and checking task and directory identity before deletion.
+- Split delivery orchestration, diagnostics, specification lock checks and task summary components along their existing responsibilities, with no public interface changes.
+- Include `global-skills` in the package manifest and refresh the architecture and operations documentation.
+
 ## [0.13.24]
 
 - Keep routine reviews grounded in reachable business paths, frozen contracts and actual losses, and move defensive contract checks to an independent, optional pre-delivery review.

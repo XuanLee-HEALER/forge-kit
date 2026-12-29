@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import type { TaskRepoRecord } from "../../src/ledger/types";
+import type { TaskRepoRecord } from "../../src/ledger/base/types";
 import { developerGit } from "../helpers/git-tool";
 import { httpFixture, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 

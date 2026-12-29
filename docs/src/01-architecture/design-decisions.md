@@ -26,7 +26,7 @@ flowchart TD
 例如两个 Hook 接近同时送达时，后取得事务的写者会读取前一次提交留下的链头。
 若两次送达携带相同的任务 ID 和工具调用 ID，后来的写者直接取回原事件，也不会重复执行依赖这次插入的更新。
 
-**代码路标。** `src/ledger/store.ts` 配置连接，`src/ledger/schema.ts` 定义约束并验证哈希链，`src/ledger/transactions.ts` 负责事件追加、回滚和提交后发布。
+**代码路标。** `src/ledger/store.ts` 配置连接，`src/ledger/base/schema.ts` 定义约束并验证哈希链，`src/ledger/base/transactions.ts` 负责事件追加、回滚和提交后发布。
 
 ## ADR-02　用被动 Hook 采证和薄 Guard 保护高风险动作
 
@@ -78,7 +78,7 @@ flowchart TD
 同一个重定向符号在引号中可以只是参数的一部分，在语法树中也可以是独立重定向节点。
 调用位置和重定向范围由解析器给出，命令是否命中保护规则由调用方判断。
 
-**代码路标。** `src/shared/shell-words.ts` 负责解析和词元，`src/shared/shell-ast.ts` 构建调用视图，`src/shared/shell-segments.ts` 提供证据提取，`scripts/build-shell-parser.ts` 处理解析器打包。
+**代码路标。** `src/command-analysis/shell-words.ts` 负责解析和词元，`src/command-analysis/shell-ast.ts` 构建调用视图，`src/command-analysis/shell-segments.ts` 提供证据提取，`scripts/build-shell-parser.ts` 处理解析器打包。
 
 ## ADR-04　首次委派显式隔离会话，耗时的确定性操作交给 executor
 
@@ -200,7 +200,7 @@ flowchart TD
 接收凭据绑定到具体的关账记录。父任务一旦处置过任一 repo，即使其余 repo 还在等待接收，也不能再重开该子任务。
 写账成功后才发布记忆投影，接续时可从账本重算。
 
-**代码路标。** `core/.agents/skills/subtask/SKILL.md` 定义短分支交接，`src/ledger/tasks.ts` 校验父子关系，`src/ledger/absorb/absorb.ts` 核对并写入接收，`src/ledger/memory/memory.ts` 生成投影。
+**代码路标。** `core/.agents/skills/subtask/SKILL.md` 定义短分支交接，`src/ledger/task-lifecycle/tasks.ts` 校验父子关系，`src/ledger/absorb/absorb.ts` 核对并写入接收，`src/ledger/memory/memory.ts` 生成投影。
 
 ## ADR-08　单个本地只读 Observatory 服务
 
@@ -225,7 +225,7 @@ flowchart TD
 账本观察器使用 200 毫秒的防抖窗口合并连续变化。活跃订阅共用对应工作台的账本观察。
 缓冲区仅用于短时续传，浏览器需要以只读快照恢复失效范围。
 
-**代码路标。** `src/ui/service.ts` 管理托管进程，`src/ui/registry.ts` 维护注册表，`src/ui/projections/ledger-reader.ts` 打开只读连接，`src/ui/realtime/sse.ts` 与 `src/ui/realtime/ledger-watcher.ts` 处理订阅和通知。
+**代码路标。** `src/ui/service.ts` 管理托管进程，`src/instance-registry/registry.ts` 维护注册表，`src/ui/projections/ledger-reader.ts` 打开只读连接，`src/ui/realtime/sse.ts` 与 `src/ui/realtime/ledger-watcher.ts` 处理订阅和通知。
 
 ## ADR-09　按需维护活地图，离线探针输出客观变化
 

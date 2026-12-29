@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { snapshot } from "../helpers/ledger-snapshot";
 import type { Sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { candidateCli, childSession, parentSession, withParentFixture } from "../ledger/parent-fixture";
 
 function hook(s: Sandbox, commandName: string, input: Record<string, unknown>, cwd = s.work) {

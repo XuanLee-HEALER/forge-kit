@@ -45,15 +45,15 @@ esac
     rex_session_id: "fixture-rex-session",
     origin: "palette",
   };
-  const setObservations = (values: Record<string, unknown>) => {
+  const setObservations = (values: Record<string, unknown>, windowId: unknown = "fixture-window") => {
     // Identity repeatedly calls Rex inside bounded real CLI deadlines. Serve the fixed
     // argv/JSON replies directly from the existing shell mock to avoid Bun cold starts.
     const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
     const replies: { args: string[]; value: unknown }[] = [];
-    for (const selector of ["fixture-block", "fixture-rex-session"]) {
+    for (const selector of new Set(["fixture-block", String(values.rex_session_id)])) {
       replies.push({
         args: ["-s", selector, "block", "list", "--json"],
-        value: { blocks: [{ block_id: "fixture-block", window_id: "fixture-window" }] },
+        value: { blocks: [{ block_id: "fixture-block", window_id: windowId }] },
       });
       for (const method of ["process", "pwd", "input_mode"]) {
         if (method in values) {
@@ -142,6 +142,43 @@ exec bun "$REX_MOCK_SCRIPT" "$@"
   };
   return { prepare, observations, identity, setObservations };
 }
+
+test("native submission transport retains its distinct ID alphabet and bounds", () => {
+  const f = rexFixture();
+  try {
+    setupWorkbench(f);
+    const terminal = bindFakeTerminal(f);
+    const identify = (rexSession: unknown, window: unknown) => {
+      const observations = { ...terminal.observations, rex_session_id: rexSession };
+      terminal.setObservations(observations, window);
+      return f.call(
+        "rex",
+        "identity",
+        "--block",
+        "fixture-block",
+        "--observations",
+        JSON.stringify(observations),
+      );
+    };
+    const accepted = ["A0", "a_b-c", "a".repeat(200), ":id", "id:tail", "_id", "-id"];
+    for (const value of accepted) {
+      const result = identify(value, value);
+      expect(result.code, result.err).toBe(0);
+      expect(JSON.parse(result.out)).toMatchObject({ rex_session_id: value, window_id: value });
+    }
+    for (const value of ["", "a".repeat(201), "a b", "a\n", "a/b", 42]) {
+      expect(identify(value, "fixture-window").code).not.toBe(0);
+      expect(identify("fixture-rex-session", value).code).not.toBe(0);
+    }
+    expect(f.calls().some((args) => args.includes("write"))).toBe(false);
+    terminal.setObservations(terminal.observations);
+    const result = identify("fixture-rex-session", "fixture-window");
+    expect(result.code, result.err).toBe(0);
+    expect(JSON.parse(result.out)).toEqual(terminal.identity);
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
 
 test("T01-5 a bound native directive needs the original human prompt witness and original displayed SSOT", () => {
   const f = rexFixture();

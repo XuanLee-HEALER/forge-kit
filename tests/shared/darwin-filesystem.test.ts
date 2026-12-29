@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { sessionDirectories } from "../../src/ui/sessions/session-file";
+import { safeRoot } from "../../src/rollout/rollout-record-reader";
 import { withBoundDirectory } from "../../src/shared/fs-safe-directory";
-import { withLedgerPublicationLock } from "../../src/ledger/publication-lock";
+import { withLedgerPublicationLock } from "../../src/ledger/base/publication-lock";
 
 test("S4-01 rejects replacing a bound directory without touching either tree and allows retry", () => {
   const root = mkdtempSync(join(tmpdir(), "forge-bound-directory-"));
@@ -59,9 +69,11 @@ test("S4-02 rejects non-Darwin directory and lock operations in an isolated proc
         process.execPath,
         "-e",
         `import { openSync, closeSync, constants } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { sessionDirectories } from "../../src/ui/sessions/session-file";
+import { safeRoot } from "../../src/rollout/rollout-record-reader";
 import { withBoundDirectory } from ${JSON.stringify(join(import.meta.dir, "../../src/shared/fs-safe-directory.ts"))};
-import { lockFileDescriptor, withLedgerPublicationLock } from ${JSON.stringify(join(import.meta.dir, "../../src/ledger/publication-lock.ts"))};
+import { lockFileDescriptor, withLedgerPublicationLock } from ${JSON.stringify(join(import.meta.dir, "../../src/ledger/base/publication-lock.ts"))};
 Object.defineProperty(process, "platform", { value: "linux" });
 const root = process.argv[1];
 let entered = false;
@@ -103,7 +115,7 @@ test("S4-02 rejects a mismatched visible directory identity and releases the act
         "-e",
         `import { mock } from "bun:test";
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 const directory = fs.realpathSync(process.argv[1]);
 let mismatched = true;
 const original = fs.lstatSync;
@@ -115,7 +127,7 @@ mock.module("node:fs", () => ({
     return stat;
   },
 }));
-const { withLedgerPublicationLock } = await import(${JSON.stringify(join(import.meta.dir, "../../src/ledger/publication-lock.ts"))});
+const { withLedgerPublicationLock } = await import(${JSON.stringify(join(import.meta.dir, "../../src/ledger/base/publication-lock.ts"))});
 const path = join(directory, "ledger.sqlite");
 let entered = false;
 let failure;
@@ -134,6 +146,42 @@ console.log(JSON.stringify({ entered, failure, retry }));`,
       retry: "released",
     });
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Darwin session readers preserve their lexical directory aliases and distinct missing-directory semantics", () => {
+  const root = mkdtempSync(join("/tmp", "forge-session-alias-"));
+  const original = process.env.FORGE_CODEX_SESSIONS_DIR;
+  try {
+    mkdirSync(join(root, "actual"));
+    symlinkSync(join(root, "actual"), join(root, "alias"));
+    const cases = [
+      ["/tmp", "/private/tmp"],
+      ["/var", "/private/var"],
+      ["/private/tmp", "/private/tmp"],
+      ["/private/var", "/private/var"],
+      ["/tmp-fixture-missing", null],
+      ["/var-fixture-missing", null],
+      [root, `/private${root}`],
+      [`${root}/actual`, `/private${root}/actual`],
+      [`${root}/missing/tail`, null],
+      [`${root}/alias/../actual`, `/private${root}/actual`],
+    ] as const;
+    for (const [path, expected] of cases) {
+      process.env.FORGE_CODEX_SESSIONS_DIR = path;
+      const normalized = resolve(path);
+      const lexical = /^\/(?:tmp|var)(?:\/|$)/.test(normalized) ? `/private${normalized}` : normalized;
+      expect(sessionDirectories()).toEqual([lexical, join(dirname(lexical), "archived_sessions")]);
+      expect(safeRoot(path)).toBe(expected);
+    }
+    process.env.FORGE_CODEX_SESSIONS_DIR = `${root}/alias`;
+    expect(sessionDirectories()[0]).toBe(`/private${root}/alias`);
+    expect(() => safeRoot(`${root}/alias`)).toThrow("Unreadable session directory");
+    expect(safeRoot(`${root}/actual`)).toBe(`/private${root}/actual`);
+  } finally {
+    if (original === undefined) delete process.env.FORGE_CODEX_SESSIONS_DIR;
+    else process.env.FORGE_CODEX_SESSIONS_DIR = original;
     rmSync(root, { recursive: true, force: true });
   }
 });

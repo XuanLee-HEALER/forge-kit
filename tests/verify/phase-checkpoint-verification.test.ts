@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { type PhaseFixture, type PhaseTask, withPhaseFixture } from "../helpers/phase-checkpoint";
 
 type Result = ReturnType<PhaseFixture["call"]>;

@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { cpSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { isolateHome } from "../helpers/hermetic";
 import { fixtureTime, httpFixture, openTask, writeFixtureFile } from "./http-fixture";

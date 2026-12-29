@@ -129,3 +129,13 @@ export function fastTrackApprovalFacts(
       : null;
   return { record, preparation, binding, runbook, tasks: taskApprovalVersions(db, [record.task_id]) };
 }
+
+/** Return pending and approved runbook IDs, with an empty result on historical ledgers without the table. */
+export function approvalRunbookIds(db: Database) {
+  if (!hasApprovalTable(db, "runbooks")) return [];
+  return db
+    .query<{ runbook_id: string }, []>(
+      "SELECT runbook_id FROM runbooks WHERE status IN ('PENDING','APPROVED') ORDER BY created_at DESC, runbook_id",
+    )
+    .all();
+}

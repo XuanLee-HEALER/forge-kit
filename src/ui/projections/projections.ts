@@ -1,6 +1,6 @@
 import { readEventPage } from "../../ledger/ui-queries/events";
 import type { ReadLedger } from "./ledger-reader";
-import type { EventRecord } from "../../ledger/types";
+import type { EventRecord } from "../../ledger/base/types";
 import { invalidRequest } from "../http/http-error";
 import { redactClosedEvent } from "./archive-redaction";
 

@@ -1,7 +1,7 @@
 import { object, string, timestamp, type RolloutObject } from "../../rollout/rollout-record";
 import { redactArguments } from "../../shared/redact";
 import type { MarkdownNode } from "../markdown/nodes";
-import { redactUiText, redactUiValue } from "../response-redaction";
+import { redactUiText, redactUiValue } from "../../instance-registry/response-redaction";
 import type { SessionLine } from "./session-file";
 import { encryptedTranscriptType } from "./transcript-metadata";
 

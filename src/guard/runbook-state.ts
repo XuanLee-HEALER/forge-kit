@@ -1,3 +1,4 @@
+import { runbookRegistrationRows } from "../ledger/domain-queries/runbook-facts";
 import { canonicalRepoPath } from "../workbench/config";
 import { isOid, withinProcessDeadline } from "../git/git";
 import { listActiveApprovedRunbooks, type TagPushTarget } from "../ledger/delivery/runbook";
@@ -11,7 +12,7 @@ import {
   type RunbookActions,
   type RunbookAfterMergeTagAction,
   type RunbookRecord,
-} from "../ledger/types";
+} from "../ledger/base/types";
 
 export type ApprovedRunbookEntry = { record: RunbookRecord; actions: RunbookActions };
 
@@ -121,9 +122,7 @@ export function readTagRegistrations(
   try {
     ledger = new Ledger(root, { readonly: true, busyTimeoutMs: busyTimeout(deadline) });
     const result = new Map<string, RegisteredTag>();
-    const rows = runbookId
-      ? ledger.db.query<RunbookRecord, [string]>("SELECT * FROM runbooks WHERE runbook_id = ?").all(runbookId)
-      : ledger.db.query<RunbookRecord, []>("SELECT * FROM runbooks").iterate();
+    const rows = runbookRegistrationRows(ledger.db, runbookId);
     for (const row of rows) {
       busyTimeout(deadline);
       if (

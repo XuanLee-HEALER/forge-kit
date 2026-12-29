@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 const root = join(import.meta.dir, "../..");
 
@@ -108,11 +108,12 @@ test("S01 accepts permitted domain dependencies and shared downstream modules", 
     "src/ledger/readiness/summary.ts": "export const readSummary = () => ({ ready: true });\n",
     "src/cli/ledger/status.ts": 'export { readSummary } from "../../ledger/readiness/summary";\n',
     "src/ui/projections/readiness.ts": 'export { readSummary } from "../../ledger/readiness/summary";\n',
-    "src/ui/registry.ts": 'export const registry = "registry.json";\n',
-    "src/ui/cli.ts": 'export { registry } from "./registry";\n',
-    "src/ui/auto-register.ts": 'export { registry } from "./registry";\n',
+    "src/instance-registry/registry.ts": 'export const registry = "registry.json";\n',
+    "src/ui/cli.ts": 'export { registry } from "../instance-registry/registry";\n',
+    "src/instance-registry/auto-register.ts": 'export { registry } from "./registry";\n',
+    "src/rex/navigation.ts": 'export { registry } from "../instance-registry/registry";\n',
     "src/cli/cli-ui.ts": 'export { registry } from "../ui/cli";\n',
-    "src/workbench-ops/install.ts": 'export { registry } from "../ui/auto-register";\n',
+    "src/workbench-ops/install.ts": 'export { registry } from "../instance-registry/auto-register";\n',
   });
   expect(code, stderr).toBe(0);
   expect(stderr).not.toContain("Boundary rule");
@@ -187,6 +188,33 @@ test.each([
 ] as const)("%s", (_name, rule, source, sourceContents, target, targetContents) => {
   const result = checkStructure({ [source]: sourceContents, [target]: targetContents });
   expectBoundaryViolation(result, rule, source, target);
+});
+
+test.each([
+  [2, "git", "rex"],
+  [2, "git", "skill"],
+  [2, "git", "instance-registry"],
+  [2, "git", "workbench-ops"],
+  [3, "rex", "ui"],
+  [3, "skill", "ui"],
+  [3, "workbench-ops", "ui"],
+  [3, "instance-registry", "ui"],
+  [5, "ui", "rex"],
+  [5, "ui", "skill"],
+  [5, "ui", "workbench-ops"],
+] as const)("rule %i rejects %s -> %s and recovers after correction", (rule, sourceDomain, targetDomain) => {
+  const source = `src/${sourceDomain}/consumer.ts`;
+  const target = `src/${targetDomain}/target.ts`;
+  const specifier = relative(dirname(source), target).replace(/\.ts$/, "");
+  withStructureFixture(
+    { [source]: `export { value } from ${JSON.stringify(specifier)};`, [target]: "export const value = 1;" },
+    (cwd) => {
+      expectBoundaryViolation(runStructureCheck(cwd), rule, source, target);
+      writeFileSync(join(cwd, source), "export {};");
+      const corrected = runStructureCheck(cwd);
+      expect(corrected.code, corrected.stderr).toBe(0);
+    },
+  );
 });
 
 const deprecatedDeclaration = `
@@ -405,11 +433,11 @@ test("T08 base and facade are separate nodes and both participate in cross-file 
     {
       "src/ledger/store.ts": 'import "./base/one";\n',
       "src/ledger/base/one.ts": "export {};\n",
-      "src/ledger/base/two.ts": 'import "../types";\n',
-      "src/ledger/types.ts": "export {};\n",
+      "src/ledger/base/two.ts": 'import "../ledger";\n',
+      "src/ledger/ledger.ts": "export {};\n",
     },
     ["ledger", "ledger/base"],
-    ["src/ledger/store.ts -> src/ledger/base/one.ts", "src/ledger/base/two.ts -> src/ledger/types.ts"],
+    ["src/ledger/store.ts -> src/ledger/base/one.ts", "src/ledger/base/two.ts -> src/ledger/ledger.ts"],
   );
 });
 

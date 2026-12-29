@@ -434,7 +434,9 @@ test(
           );
         }
         expect(warning.message.match(/rank-\d/g)).toEqual(["rank-6", "rank-5", "rank-4", "rank-3", "rank-2"]);
-        const closed = warning.message.split("Largest CLOSED tasks:")[1].split(".")[0];
+        const closed = warning.message
+          .split("Largest terminal tasks (CLOSED, CANCELLED, ABANDONED):")[1]
+          .split(".")[0];
         expect(closed).not.toContain("largest-open");
         expect(warning.message.split("Largest OPEN tasks:")[1]).toContain("largest-open");
         expect(warning.message).toContain("(" + (threshold + 1) + " bytes)");
@@ -484,7 +486,7 @@ test(
       const issue = runIssue();
       expect(issue.level).toBe("warn");
       expect(issue.message).toContain("exceeds 2 MiB (" + total + " bytes)");
-      expect(issue.message).toContain("Largest CLOSED tasks: none");
+      expect(issue.message).toContain("Largest terminal tasks (CLOSED, CANCELLED, ABANDONED): none");
       expect(issue.message).toContain("largest-open (" + size(runs + "/largest-open") + " bytes)");
       expect(issue.message).toContain("largest-open/.git");
       expect(issue.message).toContain("largest-open/nested/target");
@@ -501,7 +503,9 @@ test(
       close("largest-open");
       close("small-open");
       const closed = runIssue();
-      expect(closed.message).toMatch(/Largest CLOSED tasks: largest-open .*small-open/);
+      expect(closed.message).toMatch(
+        /Largest terminal tasks \(CLOSED, CANCELLED, ABANDONED\): largest-open .*small-open/,
+      );
       expect(closed.message).toContain("Largest OPEN tasks: none");
       if (process.env.FORGE_TEST_PREBUILT_CLI === "1") {
         console.log(JSON.stringify({ gate: "D01/D02", code: 0, open: issue, closed }));

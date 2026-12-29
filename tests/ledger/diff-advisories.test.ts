@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { releaseCLI } from "../helpers/historical-kit";
 import { reviewSession } from "../helpers/review-session";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
-import { type Fixture, type Repo, type Task, timeout, verify } from "../helpers/v073-evidence";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
+import { type Fixture, type Repo, type Task, timeout, verify } from "../helpers/evidence-fixture";
 
 const release = sandbox();
 let candidate: string;

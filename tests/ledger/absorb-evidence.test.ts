@@ -11,7 +11,7 @@ import {
   withAbsorbFixture,
 } from "./absorb-fixture";
 import { verifyHistoricalChild } from "./absorb-receipt-fixture";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { reviewSession } from "../helpers/review-session";
 
 const timeout = 45_000;

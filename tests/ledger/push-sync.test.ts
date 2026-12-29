@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Ledger } from "../../src/ledger/ledger";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { binding, branch, ref, repo, sourceCLI, task, traceGit, withPushFixture } from "./push-fixture";
 
 type Fixture = Parameters<Parameters<typeof withPushFixture>[0]>[0];

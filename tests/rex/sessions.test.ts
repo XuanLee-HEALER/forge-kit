@@ -84,6 +84,44 @@ test("T06-1 concurrent root sessions, repeats, child exclusion, permissions and 
   }
 }, 30_000);
 
+test("session registration and CLI preserve the original ID alphabet and length", async () => {
+  const f = rexFixture();
+  try {
+    configure(f);
+    const accepted = ["A0", "a_b-c", "a".repeat(200)];
+    for (const session_id of accepted) await start(f, { session_id });
+    const initial = records(f);
+    expect(initial.map((row) => row.session_id)).toEqual(accepted);
+    const invalid = ["", ":id", "id:tail", "_id", "-id", "a".repeat(201), "a b", "a\n", "a/b", 42];
+    for (const session_id of invalid) await start(f, { session_id });
+    expect(records(f)).toEqual(initial);
+    // Each invalid persisted name or ID preserves the registry diagnostic.
+    const badRows = invalid.flatMap((value, index) => [
+      { ...initial[0], name: `invalid-id-${index}`, session_id: value },
+      { ...initial[0], name: value, session_id: `invalid-name-${index}` },
+    ]);
+    const original = readFileSync(registry(f), "utf8");
+    for (const bad of badRows) {
+      const corrupt = original + JSON.stringify(bad) + "\n";
+      writeFileSync(registry(f), corrupt);
+      const rejected = f.call("rex", "sessions", "--json");
+      expect(rejected.code).not.toBe(0);
+      expect(rejected.err).toContain("Invalid Rex session registry");
+      expect(readFileSync(registry(f), "utf8")).toBe(corrupt);
+    }
+    writeFileSync(registry(f), original);
+    const query = () =>
+      JSON.parse(f.ok("rex", "sessions", "--json"))
+        .map((row: { session_id: string }) => row.session_id)
+        .sort();
+    expect(query()).toEqual([...accepted].sort());
+    await start(f, { session_id: "recover-id" });
+    expect(query()).toEqual([...accepted, "recover-id"].sort());
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
 test("T06-1 the XDG default path remains inside the private HOME", async () => {
   const f = rexFixture();
   try {

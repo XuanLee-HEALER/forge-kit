@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { kit, sandbox } from "../helpers/sandbox";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 
 test("T17 report redacts nested JSON log escapes while preserving local CLI evidence", () => {
   const s = sandbox();

@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { executorFixture } from "../helpers/executor";
 
 const f = executorFixture("0.5");

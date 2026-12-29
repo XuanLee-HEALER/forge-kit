@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { caps, guarantees, limits, primitives, withRuntime } from "../helpers/rt-cli";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 
 test(
   "D01 runtime discovery is complete, bounded and does not dispatch",

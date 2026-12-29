@@ -3,7 +3,7 @@ import { sha256Hex } from "../../shared/hash";
 import { notFound, UiError } from "./http-error";
 import { instanceSnapshot } from "../instances";
 import { missingPath } from "../projections/ledger-reader";
-import type { Instance } from "../registry";
+import type { Instance } from "../../instance-registry/registry";
 
 /** Bind browser responses to the registration and the physical directory behind its canonical root. */
 function rootBinding(instance: Instance): string {

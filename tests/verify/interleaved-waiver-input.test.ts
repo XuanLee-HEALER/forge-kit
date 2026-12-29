@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { create, fixture, full, listed, timeout } from "../helpers/verification-waiver";
 
 const bundle = sandbox();

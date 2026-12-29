@@ -202,7 +202,9 @@ flowchart TD
 补验后登记同键 `manual/pass` 才能消除该阻断。经操作者明确同意带缺口归档时，使用
 `forge ledger close <task-id> --force --reason "<原因>"`。原有 `--force-incomplete` 仍有效，未处置的子任务仍阻断。
 
-若只是运行目录已清理，先查正式事件。`prune --runs-only` 按保留期选择已关闭或取消的任务目录，独立于账本记录。
+若只是运行目录已清理，先查正式事件。`prune --runs-only` 按保留期选择已关闭、已取消或已废弃（`CLOSED`、`CANCELLED`、`ABANDONED`）的任务目录，独立于账本记录。`prune --audit-traces-only` 按相同终态集合及配置的 `ledger.retention_days` 选择过期审计追踪；`prune --before <days>` 还要满足父子任务与发布引用的排除条件。预览不删除，执行前复核资格。运行目录在扫描后发生身份或资格变化时跳过删除。
+
+若大小写不同的任务 ID 指向同一个物理运行目录（例如卷不区分大小写），`prune --runs-only` 和 `prune --before <days>` 会排除相关任务，预览的 `candidates` 中不会列出它们，执行时也会保护共用目录。即使任务已足龄且预览成功，仍可能因这种归属冲突而没有清理候选。先核对目录和任务归属，保存证据，再按授权维护流程处理冲突。
 
 ### 证据递进
 
@@ -239,15 +241,15 @@ readiness 的 `evidence_sources` 按 repo、分支、候选 `head` 和 `kind` �
 diff 不可读时路径列表同样为空，`reason` 会提示人工检查。建议不改变 `ready` 或 `missing`。
 Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时验证由 `executor` 按指定步骤执行。
 
-`src/ledger/cli/cli-readiness.ts` 按回执筛选候选，`src/ledger/readiness/verification-hint.ts` 读取 diff 并生成建议。
+`src/cli/ledger/cli-readiness.ts` 按回执筛选候选，`src/ledger/readiness/verification-hint.ts` 读取 diff 并生成建议。
 
 阶段签收、转向与决定作废也由同一账本记录。显式启用后才产生阶段事件及读模型，详见 [阶段签收](phase-checkpoint.md)。
 
 ## 代码路标
 
-- **表与连接。** `src/ledger/store.ts` 配置连接，`schema.ts` 管迁移和链校验，`types.ts` 定义摘要输入。
-- **写入。** `src/ledger/tasks.ts` 管挂载归属，`transactions.ts` 负责追加与发布边界，`evidence.ts` 联动更新，`readiness/head-progress.ts` 证明进度。
-- **读取。** `src/ledger/queries.ts` 反查任务，`checkout.ts` 定位 checkout，`memory/memory-evidence.ts` 投影新鲜度，`task-runs.ts` 管临时产物。
+- **表与连接。** `src/ledger/store.ts` 配置连接，`base/schema.ts` 管迁移和链校验，`base/types.ts` 定义摘要输入。
+- **写入。** `src/ledger/task-lifecycle/tasks.ts` 管挂载归属，`base/transactions.ts` 负责追加与发布边界，`evidence/evidence.ts` 联动更新，`delivery-checks/head-progress.ts` 证明进度。
+- **读取。** `src/ledger/task-queries/queries.ts` 反查任务，`task-checkout/checkout.ts` 定位 checkout，`memory/memory-evidence.ts` 投影新鲜度，`task-lifecycle/task-runs.ts` 管临时产物。
 - **判定。** 从 `src/ledger/readiness/readiness.ts` 进入，沿同目录的 `readiness-context.ts`、`readiness-evidence.ts`、`readiness-gaps.ts` 分别查策略、事实和缺口。
 
 ## 评审问题 ID

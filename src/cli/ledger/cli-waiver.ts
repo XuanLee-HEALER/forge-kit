@@ -13,8 +13,8 @@ import {
   riskWaiverIdPattern,
   readTaskReviewWaivers,
 } from "../../ledger/review/risk-waivers";
-import { lifecycleSession } from "../../ledger/session";
-import type { LedgerReader } from "../../ledger/types";
+import { lifecycleSession } from "../../ledger/base/session";
+import type { LedgerReader } from "../../ledger/base/types";
 
 export function createWaiverCli(
   ledger: LedgerReader,

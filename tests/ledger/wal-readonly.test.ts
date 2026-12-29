@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readAuditDatabase } from "../../src/ledger/archive/files-reader";
 import { Ledger } from "../../src/ledger/ledger";
-import { ledgerDbPath } from "../../src/ledger/types";
+import { ledgerDbPath } from "../../src/ledger/base/types";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { isolateHome } from "../helpers/hermetic";
 

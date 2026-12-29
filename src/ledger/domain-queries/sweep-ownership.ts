@@ -35,3 +35,15 @@ export function sweepManagedTasks(db: Database) {
     )
     .all();
 }
+
+/** Read registered exact push destinations, including historical ledgers without runbooks. */
+export function sweepExactDestinations(db: Database) {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runbooks'").get()) return [];
+  return db
+    .query<{ repo: string; ref: string }, []>(
+      `SELECT DISTINCT json_extract(action.value,'$.repo') AS repo, json_extract(action.value,'$.ref') AS ref
+         FROM runbooks, json_each(actions_json,'$.exact.actions') AS action
+         WHERE json_extract(action.value,'$.remote')='origin' AND json_extract(action.value,'$.ref') LIKE 'refs/heads/%'`,
+    )
+    .all();
+}

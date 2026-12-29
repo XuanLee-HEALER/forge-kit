@@ -4,9 +4,9 @@ import { afterEach, beforeEach, expect, test as register } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { canonicalJson, computeEntryHash, type EventRecord, ledgerDbPath } from "../../src/ledger/types";
+import { canonicalJson, computeEntryHash, type EventRecord, ledgerDbPath } from "../../src/ledger/base/types";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
-import { historicalV050Kit } from "../helpers/v050-kit";
+import { historicalV050Kit } from "../helpers/kit-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 
 // Each worker registers a disjoint slice. Direct bun test runs register every case.

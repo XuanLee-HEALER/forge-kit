@@ -1,7 +1,7 @@
 import { object, string, timestamp, turnId, type RolloutRecord } from "../../rollout/rollout-record";
 import { mergeRolloutRecords } from "../../rollout/rollout-files";
 import { rolloutUsage } from "../../ledger/rollout/rollout-usage";
-import { sumUsage, usageByModel } from "../../ledger/cost/usage";
+import { sumUsage, usageByModel } from "../../ledger/cost-facts/usage";
 import { priceModelUsage } from "../../ledger/cost/cost-metrics";
 import type { ModelsConfig } from "../../workbench/config";
 import { sha256Hex } from "../../shared/hash";

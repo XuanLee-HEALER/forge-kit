@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { readPending } from "../../src/rex/pending";
 import { executorFixture } from "../helpers/executor";
 

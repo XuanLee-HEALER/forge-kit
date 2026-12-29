@@ -2,10 +2,10 @@ import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import type { EventRecord } from "../../src/ledger/types";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { reviewSession } from "./review-session";
 import { sandbox } from "./sandbox";
-import { success } from "./v070-lifecycle";
+import { success } from "./lifecycle-fixture";
 
 export const phaseSession = "fixture-main";
 export const phaseRoles = ["business", "quality"];

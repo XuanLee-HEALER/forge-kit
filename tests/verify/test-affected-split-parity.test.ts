@@ -5,25 +5,19 @@ import { dirname, join, resolve } from "node:path";
 import { selectAffectedTests } from "../../scripts/test-affected";
 
 // These witnesses launch commands and installed kits, so their source dependencies
-// cannot be discovered solely by following import edges. Keep both ends of each
-// relocation visible to single-file selection, even after the old source is removed.
+// cannot be discovered solely by following import edges. Keep each current implementation visible to single-file selection.
 const consumers = [
   [
     [
-      "ledger/tasks",
       "ledger/task-lifecycle/tasks",
       "ledger/task-lifecycle/task-attachments",
       "ledger/task-lifecycle/task-rules",
-      "ledger/absorb/child-attachments",
       "ledger/child-facts/child-attachments",
     ],
     ["guard/default-branch", "hooks/task-memory-hook", "verify/verification-scheduling"],
   ],
-  [["ledger/absorb/children", "ledger/child-facts/children"], ["hooks/task-memory-hook"]],
-  [
-    ["ledger/review/baseline-waivers-read", "ledger/review-facts/baseline-waivers-read"],
-    ["cli/argument-compatibility", "ship/required-evidence"],
-  ],
+  [["ledger/child-facts/children"], ["hooks/task-memory-hook"]],
+  [["ledger/review-facts/baseline-waivers-read"], ["cli/argument-compatibility", "ship/required-evidence"]],
   [["ledger/domain-queries/hook-tasks", "hooks/memory-context"], ["cli/argument-compatibility"]],
   [
     [
@@ -123,13 +117,7 @@ test("split paths preserve implicit selections without static import edges", () 
     writeFileSync(target, content);
   };
   const unrelated = [...domains.map((domain) => `${domain}-other`), "independent"];
-  const removedPaths = new Set([
-    "src/ledger/tasks.ts",
-    "src/ledger/absorb/child-attachments.ts",
-    "src/ledger/absorb/children.ts",
-    "src/ledger/review/baseline-waivers-read.ts",
-    "src/ledger/memory/memory-text.ts",
-  ]);
+  const removedPaths = new Set(["src/ledger/memory/memory-text.ts"]);
   try {
     for (const domain of [...domains, ...unrelated]) write(witness(domain), "// Subprocess caller.\n");
     const paths = [...expectations.keys()];
@@ -153,11 +141,10 @@ test("split paths preserve implicit selections without static import edges", () 
     expect(selected(fixture, [...paths].reverse())).toEqual([...union].sort());
 
     // Each relocation retains its prior implicit domains and adds the confirmed
-    // subprocess consumers on every implementation and compatibility path.
+    // subprocess consumers on every current implementation path.
     for (const [sources, expected] of [
       [
         [
-          "ledger/tasks",
           "ledger/task-lifecycle/tasks",
           "ledger/task-lifecycle/task-attachments",
           "ledger/task-lifecycle/task-rules",
@@ -165,15 +152,15 @@ test("split paths preserve implicit selections without static import edges", () 
         ["audit", "cli", "guard", "hooks", "instance", "ledger", "ship", "upgrade", "verify", "workbench"],
       ],
       [
-        ["ledger/absorb/child-attachments", "ledger/child-facts/child-attachments"],
+        ["ledger/child-facts/child-attachments"],
         ["audit", "guard", "hooks", "instance", "ledger", "ui", "verify"],
       ],
       [
-        ["ledger/absorb/children", "ledger/child-facts/children"],
+        ["ledger/child-facts/children"],
         ["audit", "cli", "hooks", "instance", "ledger", "ship", "ui", "upgrade"],
       ],
       [
-        ["ledger/review/baseline-waivers-read", "ledger/review-facts/baseline-waivers-read"],
+        ["ledger/review-facts/baseline-waivers-read"],
         ["audit", "cli", "ledger", "ship", "ui", "upgrade", "verify"],
       ],
       [

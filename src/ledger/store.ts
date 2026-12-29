@@ -61,15 +61,24 @@ export class Ledger {
     this.db = opts?.readonly
       ? openReadonlySqlite(this.dbPath, busyMs)
       : new Database(this.dbPath, { create: true });
-    this.db.function("canonical_repo", (repo) =>
-      typeof repo === "string" ? canonicalRepoPath(workbenchRoot, repo) : null,
-    );
-    // Set busy_timeout FIRST (lower than outer hook timeout to prevent colliding timeouts).
-    if (!opts?.readonly) this.db.run(`PRAGMA busy_timeout = ${busyMs};`);
-    this.db.run("PRAGMA foreign_keys = ON;");
-    if (!opts?.readonly) {
-      ensureInitialized(this.db);
-      bindMemoryRefresh(this, opts?.onMemoryRefreshError ?? (() => {}));
+    try {
+      this.db.function("canonical_repo", (repo) =>
+        typeof repo === "string" ? canonicalRepoPath(workbenchRoot, repo) : null,
+      );
+      // Set busy_timeout FIRST (lower than outer hook timeout to prevent colliding timeouts).
+      if (!opts?.readonly) this.db.run(`PRAGMA busy_timeout = ${busyMs};`);
+      this.db.run("PRAGMA foreign_keys = ON;");
+      if (!opts?.readonly) {
+        ensureInitialized(this.db);
+        bindMemoryRefresh(this, opts?.onMemoryRefreshError ?? (() => {}));
+      }
+    } catch (error) {
+      try {
+        this.db.close();
+      } catch {
+        // Preserve the initialization error if closing the failed connection also fails.
+      }
+      throw error;
     }
   }
 

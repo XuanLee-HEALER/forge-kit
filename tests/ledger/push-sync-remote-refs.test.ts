@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import { branch, ref, repo, withPushFixture } from "./push-fixture";
 
 type Fixture = Parameters<Parameters<typeof withPushFixture>[0]>[0];

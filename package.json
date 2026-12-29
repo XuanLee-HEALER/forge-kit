@@ -1,6 +1,6 @@
 {
   "name": "forge-kit",
-  "version": "0.13.24",
+  "version": "0.13.25",
   "private": true,
   "type": "module",
   "description": "A macOS, Codex-first workbench for specification-driven development and verified delivery.",
@@ -33,6 +33,7 @@
     "dist/docs",
     "dist/ui-server.js",
     "dist/ui",
+    "global-skills",
     "kit.toml",
     "templates",
     "LICENSE",

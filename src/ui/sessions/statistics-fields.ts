@@ -1,5 +1,5 @@
 import { object } from "../../rollout/rollout-record";
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 
 export type SessionUsage = {
   uncached_input_tokens: number | null;

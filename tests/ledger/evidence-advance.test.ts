@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { withReviewDelivery } from "../helpers/review-delivery";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 const timeout = 60_000;
 const reason = "Only fixture prose changed after the observed result";

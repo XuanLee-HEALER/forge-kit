@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 import {
   skillDir,

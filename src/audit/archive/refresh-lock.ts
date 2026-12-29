@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
-import { lockFileDescriptor } from "../../ledger/publication-lock";
-import { ledgerDbPath } from "../../ledger/types";
+import { lockFileDescriptor } from "../../ledger/base/publication-lock";
+import { ledgerDbPath } from "../../ledger/base/types";
 import { auditChild, auditDirectory, auditFile } from "../../ledger/archive/files-path";
 
 /** Hold the same private lock inode through the entire background attempt. */

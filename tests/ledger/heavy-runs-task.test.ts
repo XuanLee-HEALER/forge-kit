@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
-import { pruneHeavyRuns } from "../../src/ledger/heavy-runs";
+import { pruneHeavyRuns } from "../../src/ledger/maintenance/heavy-runs";
 import { Ledger } from "../../src/ledger/ledger";
 import { runs, withCleanupFixture } from "./heavy-runs-extension-fixture";
 
 test("heavy runs validates the entire selection before applying and never lists unrelated tasks", () => {
-  withCleanupFixture(({ s, open, close, prune, call }) => {
+  withCleanupFixture(({ s, open, close, ledger, prune, call }) => {
     const dir = (id: string) => `${runs}/${id}/node_modules`;
-    for (const id of ["first", "second", "other", "empty", "active"]) {
+    for (const id of ["first", "second", "third", "other", "empty", "active"]) {
       open(id);
-      if (id !== "active") close(id);
+      if (id === "second") ledger("cancel", id, "--reason", "fixture");
+      else if (id === "third") ledger("abandon", id, "--reason", "fixture", "--json");
+      else if (id !== "active") close(id);
       if (id !== "empty") s.privateFile(dir(id) + "/sample", id);
     }
     const db = new Ledger(s.work);
@@ -41,8 +43,18 @@ test("heavy runs validates the entire selection before applying and never lists 
     const single = prune("--task", "first");
     expect(single.candidates).toEqual([dir("first")]);
     expect(JSON.stringify(single)).not.toContain(runs + "/other");
-    const applied = prune("--task", "first", "--task", "second", "--task", "first", "--apply");
-    expect(applied.deleted.sort()).toEqual([dir("first"), dir("second")]);
+    const applied = prune(
+      "--task",
+      "first",
+      "--task",
+      "second",
+      "--task",
+      "third",
+      "--task",
+      "first",
+      "--apply",
+    );
+    expect(applied.deleted.sort()).toEqual([dir("first"), dir("second"), dir("third")]);
     expect(s.read(dir("other") + "/sample")).toBe("other");
   });
 }, 30000);

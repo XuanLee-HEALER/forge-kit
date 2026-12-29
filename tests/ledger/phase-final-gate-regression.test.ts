@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { parse, stringify } from "yaml";
 import { phaseSession, withPhaseFixture } from "../helpers/phase-checkpoint";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 for (const phased of [false, true]) {
   test(`Q5 ${phased ? "phase" : "ordinary"} readiness honors colliding manual and configured failure metadata`, () => {

@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getSpecState } from "../../ledger/spec/spec-state";
-import type { TaskReadAccess } from "../../ledger/types";
+import type { TaskReadAccess } from "../../ledger/base/types";
 import { matchesGlob } from "../../shared/path";
 import { loadShipPolicy } from "../../workbench/config";
 

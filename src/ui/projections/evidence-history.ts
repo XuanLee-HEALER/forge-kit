@@ -6,11 +6,11 @@ import {
 export { evidenceHistoryEventTypes } from "../../ledger/ui-queries/history";
 import { join, relative, resolve } from "node:path";
 import { isOid } from "../../git/git";
-import { waiverReferenceValid } from "../../ledger/review/baseline-waivers-read";
-import { readReviewReceipt } from "../../ledger/review/review-receipt";
+import { waiverReferenceValid } from "../../ledger/review-facts/baseline-waivers-read";
+import { readReviewReceipt } from "../../ledger/review-facts/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
 import { historicalReuse } from "./historical-verification-reuse";
-import { evidenceSource, reviewFactKind } from "../../ledger/types";
+import { evidenceSource, reviewFactKind } from "../../ledger/base/types";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
@@ -36,7 +36,7 @@ type Payload = {
   workflow_version?: string;
   stale_stages?: unknown;
   base_sha?: unknown;
-  review_floor_seq?: import("../../ledger/types").ReviewFloors;
+  review_floor_seq?: import("../../ledger/base/types").ReviewFloors;
   meta?: FullVerificationMeta & {
     report_status?: string;
     backend?: unknown;

@@ -3,8 +3,16 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
-import { binds, gaps, ready, readyCandidate, record, timeout, withEvidence } from "../helpers/v073-evidence";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import {
+  binds,
+  gaps,
+  ready,
+  readyCandidate,
+  record,
+  timeout,
+  withEvidence,
+} from "../helpers/evidence-fixture";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();
