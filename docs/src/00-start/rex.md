@@ -133,7 +133,7 @@ forge rex pending --session example-session --json
 
 ## 通知与会话
 
-等待问答显示 question 状态；审批准备、Guard 阻断和评审熔断显示 permission 状态。Rex 根据客户端设置呈现系统通知、Dock 角标、声音及 Tab 图标。回答后或收到输入时刷新状态。非 Rex 环境与 CI 跳过 OSC 通知。本地 Rex 的 stderr 为 TTY 时直接写入；stderr 接管道时，仅在已证实当前受控块及其本地进程祖先链唯一对应一个当前用户拥有的 macOS TTY 字符设备时，才向该设备非阻塞投递。身份冲突、设备不可写、观测超时或归属不明时放弃本次通知。JSON 输出仍可直接解析，通知失败不改变命令退出状态。
+等待问答显示 question 状态；审批准备和评审熔断等需要人工介入的情况显示 permission 状态。Guard 的 PreToolUse 拒绝返回 Agent，不触发人工授权等待。Rex 根据客户端设置呈现系统通知、Dock 角标、声音及 Tab 图标。回答后或收到输入时刷新状态。非 Rex 环境与 CI 跳过 OSC 通知。本地 Rex 的 stderr 为 TTY 时直接写入；stderr 接管道时，仅在已证实当前受控块及其本地进程祖先链唯一对应一个当前用户拥有的 macOS TTY 字符设备时，才向该设备非阻塞投递。身份冲突、设备不可写、观测超时或归属不明时放弃本次通知。JSON 输出仍可直接解析，通知失败不改变命令退出状态。
 
 根 Codex SessionStart 为会话分配 `<workbench-slug>-<MMDD>-<NN>` 编号，同一会话恢复或上下文压缩时复用原编号。Rex 环境中尽力重命名发起 pane，只有能确认 window 仅含一个 pane 时才同时重命名 window。改名失败不阻止会话开始。记录保存在 `$XDG_DATA_HOME/forge-kit/sessions.jsonl`（未设置时为 `~/.local/share/forge-kit/sessions.jsonl`）的私有目录中，无需修改 `~/.codex`。
 
