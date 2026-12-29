@@ -522,7 +522,7 @@ test("S05 uses real test:all phase and fixture rules, and returns its failure st
     suite.add(serial);
     suite.add(sentinel, { fail: true });
     const args = changed(serial, ordinary);
-    const run = suite.run(args, "2", "test:affected");
+    const run = suite.run(args, "2", "test:affected", { FORGE_TEST_FLAKY_RETRIES: "1" });
     try {
       await waitFor(() => suite.starts().length === 2, "both ordinary shards before the serial job");
       expect(suite.starts().map(({ file }) => file)).toEqual([ordinary, ordinary]);
@@ -541,11 +541,12 @@ test("S05 uses real test:all phase and fixture rules, and returns its failure st
     }
     const failed = await run.result();
     expect(failed.code, failed.output).toBe(1);
-    expect(suite.starts().map(({ file }) => file)).toEqual([ordinary, ordinary, serial]);
-    expect(summary(failed.output)).toMatchObject({ pass: 1, fail: 2, workers: 2 });
+    expect(suite.starts().map(({ file }) => file)).toEqual([ordinary, ordinary, serial, ordinary]);
+    expect(suite.starts().at(-1)).toMatchObject({ shard: 0, shards: 1 });
+    expect(summary(failed.output)).toMatchObject({ pass: 1, fail: 1, workers: 2, flaky_recovered: [] });
 
     suite.add(ordinary);
-    const retried = await suite.run(args, "2", "test:affected").result();
+    const retried = await suite.run(args, "2", "test:affected", { FORGE_TEST_FLAKY_RETRIES: "1" }).result();
     expect(retried.code, retried.output).toBe(0);
     expect(suite.starts().map(({ file }) => file)).toEqual([
       ordinary,
@@ -553,9 +554,10 @@ test("S05 uses real test:all phase and fixture rules, and returns its failure st
       serial,
       ordinary,
       ordinary,
+      ordinary,
       serial,
     ]);
-    expect(summary(retried.output)).toMatchObject({ pass: 3, fail: 0, workers: 2 });
+    expect(summary(retried.output)).toMatchObject({ pass: 3, fail: 0, workers: 2, flaky_recovered: [] });
     expect(suite.temporaryEntries()).toEqual([suite.unrelated]);
   });
 }, 20_000);
