@@ -36,6 +36,8 @@ const reportFields = new Set([
   "argv",
   "exit_code",
   "termination",
+  "attempts",
+  "flaky_recovered",
   "output_excerpt",
   "output_sha256",
   "output_boundary",

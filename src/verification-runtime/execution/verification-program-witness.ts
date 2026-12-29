@@ -1,12 +1,13 @@
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { runGit } from "../../git/git";
 import { pinnedTreeFiles } from "../../git/pinned-tree";
-import { isPathWithin, relativePathWithin, withBoundRegularFile } from "../../shared/fs-safe";
+import { isPathWithin, relativePathWithin } from "../../shared/fs-safe";
 import type { VerificationEnvironment } from "../../workbench/instance-verification";
 import {
   selectVerificationProgram,
+  sameVerificationFile,
+  verificationFileKey,
   verificationFileVersion,
   type FileVersion,
   type VerificationLaunch,
@@ -71,17 +72,11 @@ function pinnedProgram(
   const file = pinnedTreeFiles(scope.selectedDir, scope.head, [relative]).get(relative);
   if (actual.target !== cursor || file?.mode !== "100755")
     throw new Error("Verification program is not a locked executable at the selected commit: " + relative);
-  const stat = lstatSync(cursor, { bigint: true });
-  const hash = withBoundRegularFile(cursor, stat, (fd) => {
-    const bytes = readFileSync(fd);
-    return createHash(file.oid.length === 64 ? "sha256" : "sha1")
-      .update("blob " + bytes.length + "\0")
-      .update(bytes)
-      .digest("hex");
-  });
-  if (!(stat.mode & 0o100n) || hash !== file.oid || verificationFileVersion(path).version !== actual.version)
-    throw new Error("Verification program differs from the selected commit: " + relative);
-  return [relative, file.oid, file.mode];
+  const mismatchMessage = "Verification program differs from the selected commit: " + relative;
+  const current = verificationFileVersion(path, { oid: file.oid, mismatchMessage });
+  if (!(lstatSync(cursor, { bigint: true }).mode & 0o100n) || !sameVerificationFile(current, actual))
+    throw new Error(mismatchMessage);
+  return { current, key: [relative, file.oid, file.mode] };
 }
 
 /** Check the selected name, physical target and physical parents for protected roots. */
@@ -136,15 +131,28 @@ export function verificationProgramWitness(
     program,
     absolutePathOnly,
     cwd: canonicalCwd,
-    selected,
+    selected: pin?.current ?? selected,
     inputs,
   };
-  return { launch, key: [program, relativeEntry, pin ?? selected] };
+  const inputKeys = inputs.map((input) => {
+    // Tracked checkout inputs are already checked against their pinned Git objects.
+    // Their physical identity differs between isolated checkouts.
+    const relative = relativePathWithin(checkout, input.path);
+    return relative === null ? verificationFileKey(input) : [relative, input.sha256];
+  });
+  return { launch, key: [program, relativeEntry, pin?.key ?? verificationFileKey(selected), inputKeys] };
 }
 
 /** Compare a fresh witness before handing it to the process that will start the executable. */
 export function recheckProgramWitness(expected: VerificationLaunch, current: VerificationLaunch) {
-  if (JSON.stringify(expected) !== JSON.stringify(current))
+  if (
+    expected.program !== current.program ||
+    expected.absolutePathOnly !== current.absolutePathOnly ||
+    expected.cwd !== current.cwd ||
+    !sameVerificationFile(expected.selected, current.selected) ||
+    expected.inputs.length !== current.inputs.length ||
+    expected.inputs.some((file, i) => !sameVerificationFile(file, current.inputs[i]))
+  )
     throw new Error("Verification program or inputs changed during this run: " + expected.program);
   return current;
 }

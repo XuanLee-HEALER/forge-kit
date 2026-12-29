@@ -57,26 +57,67 @@ export function executeVerificationStages(
       }
       run.phase = "stage " + id;
       const action = config.actions.get(stage.value.action)!;
-      let termination: string | undefined;
-      let started = false;
-      const code = runInstanceStage(root, id, {
-        checkout: dir,
-        head: snap.head,
-        task: snap.task_id,
-        repo: snap.repo,
-        config,
-        environment,
-        env: baseEnv,
-        stageInputs: run.stageInputs,
-        log: run.log(run.phase),
-        launch: execution!.stages.get(id)!.launch,
-        onResult: (result) => {
-          termination = result.termination;
-          started = result.started;
-        },
-      });
-      schedule?.checkpoint();
-      if (!started) throw new Error(termination || "Verification command did not start");
+      const maxAttempts = 1 + (stage.value.flaky_retries ?? 0);
+      let attempts = 0;
+      let code: number;
+      let child: { started: boolean; termination?: string };
+      let startupError: unknown;
+      // Preserve the last real failure if an additional launch is rejected. The abort journal
+      // then carries the startup diagnostic separately from the stage result.
+      let previous:
+        | { code: number; termination?: string; log: ReturnType<VerificationRun["finishLog"]> }
+        | undefined;
+      for (;;) {
+        schedule?.checkpoint();
+        child = { started: false };
+        try {
+          code = runInstanceStage(root, id, {
+            checkout: dir,
+            head: snap.head,
+            task: snap.task_id,
+            repo: snap.repo,
+            config,
+            environment,
+            env: baseEnv,
+            stageInputs: run.stageInputs,
+            log: run.log(run.phase),
+            launch: execution!.stages.get(id)!.launch,
+            onResult: (result) => {
+              child = result;
+            },
+          });
+        } catch (error) {
+          if (!previous) throw error;
+          startupError = error;
+          code = 1;
+        }
+        schedule?.checkpoint();
+        if (child.started) attempts++;
+        if (
+          !child.started ||
+          !Number.isInteger(code) ||
+          code === 0 ||
+          child.termination ||
+          attempts === maxAttempts
+        )
+          break;
+        // Keep each failed attempt's own journal. The final parser and waiver must only see the final log.
+        const failure = run.finishLog(run.phase, true);
+        previous = { code, termination: child.termination, log: failure };
+        console.error(
+          redactSecrets(
+            `Verification stage ${id} attempt ${attempts} exited ${code}; retrying (${attempts + 1}/${maxAttempts}). ${failure.log_path}`,
+          ),
+        );
+      }
+      const { started } = child;
+      if (!started) {
+        startupError ??= new Error(child.termination || "Verification command did not start");
+        if (!previous) throw startupError;
+        code = previous.code;
+      }
+      const termination = started ? child.termination : previous!.termination;
+      const recovered = attempts > 1 && started && code === 0 && !termination;
       const result: StageResult = {
         kind: "verify",
         stage: id,
@@ -84,19 +125,31 @@ export function executeVerificationStages(
         command: ["forge", "instance", "run", id],
         options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
         exit_code: code,
+        ...(attempts > 1 && {
+          attempts,
+          ...(recovered && { flaky_recovered: true as const }),
+        }),
         ...run.incrementalProofs.get(id),
         termination,
-        ...run.finishLog(run.phase, code !== 0 || !!termination, false, {
-          checkout: dir,
-          maxInputBytes,
-          bindParser: () => execution!.parser(id),
-        }),
+        ...(started
+          ? run.finishLog(run.phase, code !== 0 || !!termination, false, {
+              checkout: dir,
+              maxInputBytes,
+              bindParser: () => execution!.parser(id),
+            })
+          : previous!.log),
       };
       const parserError = execution?.parserBindingError(id);
       if (parserError)
         result.output_excerpt = [result.output_excerpt, redactSecrets(parserError)]
           .filter(Boolean)
           .join("\n");
+      if (!started) {
+        results.push(result);
+        throw startupError;
+      }
+      if (recovered)
+        console.error(redactSecrets(`Verification stage ${id} recovered after ${attempts} attempts.`));
       const targeted =
         code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =

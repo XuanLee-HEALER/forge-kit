@@ -557,6 +557,16 @@ for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
       f.git(repo, "add", "--", lock);
       f.git(repo, "commit", "-m", "pin non-Bun lockfile");
       const task = f.open("service", "dependency");
+      // Both environments must actually exercise the configured commands and local dependencies.
+      f.configure({
+        actions: f.actions,
+        stages: {
+          ...f.stages,
+          first: { action: "first", always: true },
+          second: { action: "second", always: true },
+        },
+        verification: { stages: ["first", "second"] },
+      });
       for (const bin of ["npm", "pnpm", "yarn"]) {
         writeFileSync(join(f.s.bin, bin), '#!/bin/sh\n: > "$PROBE_LOG"\nexit 97\n', { mode: 0o755 });
       }
@@ -617,9 +627,26 @@ test("T06 rejects retired commands and modes and retains failed stage order unti
         ],
       },
     });
+    const source = f.evidence(task.id).at(-1);
     rmSync(f.behavior);
     passed(f.verify(task));
-    expect(stages()).toEqual(["first", "second", "first", "second", "third"]);
+    expect(stages()).toEqual(["first", "second", "second", "third"]);
+    expect(f.evidence(task.id).at(-1)).toMatchObject({
+      status: "pass",
+      meta: {
+        stages: [
+          {
+            stage: "first",
+            exit_code: 0,
+            reused: true,
+            reused_from_seq: source.seq,
+            reused_from_sha: source.sha,
+          },
+          { stage: "second", exit_code: 0 },
+          { stage: "third", exit_code: 0 },
+        ],
+      },
+    });
   } finally {
     f.s.cleanup();
   }
@@ -806,9 +833,15 @@ test("T07 a passing isolated run cannot revive a worktree receipt for a key that
     const sameKey = verifyFailure();
     expect(sameKey.meta.reuse_key).toBe(original.meta.reuse_key);
     expect(sameKey.seq).toBeGreaterThan(original.seq);
-    passed(f.verify(task, "--isolated"));
+    // The isolated pass is for a distinct execution intent. A matching isolated
+    // execution could now legitimately supersede the failed worktree proof.
+    passed(f.verify(task, "--isolated", "--offline"));
     const isolated = f.evidence(task.id).at(-1);
-    expect(isolated).toMatchObject({ kind: "verify", status: "pass", meta: { environment: "isolated" } });
+    expect(isolated).toMatchObject({
+      kind: "verify",
+      status: "pass",
+      meta: { environment: "isolated", offline: true },
+    });
     expect(isolated.meta.reuse_key).not.toBe(original.meta.reuse_key);
     expect(isolated.seq).toBeGreaterThan(sameKey.seq);
 

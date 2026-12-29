@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { approvalFixture, mainSession, openSpec, prompt, setupWorkbench } from "./approval-fixture";
-import { rexFixture } from "./fixture";
+import { cli, rexFixture } from "./fixture";
 import { actionMock } from "./action-mock";
 
 interface PendingItem {
@@ -27,6 +27,51 @@ interface PendingResult {
 }
 
 const timeout = 90_000;
+
+test(
+  "T28 pending approval commands emit permission waiting on real Rex TTY",
+  () => {
+    const base = rexFixture();
+    try {
+      base.env.REX_BLOCK = "fixture-pane";
+      const observed: string[] = [];
+      const f = approvalFixture(base, (...args) => {
+        const kind = args[1];
+        if (!["review-record", "waiver", "runbook", "fast-track"].includes(kind)) return base.ok(...args);
+        const output = base.privateFile("approval-output.json", "");
+        const result = base.run([
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "/bin/sh",
+          "-c",
+          'out="$1"; shift; exec "$@" > "$out"',
+          "fixture",
+          output,
+          process.execPath,
+          cli,
+          ...args,
+        ]);
+        expect(result.code, result.out + result.err).toBe(0);
+        const frames = [...(result.out + result.err).matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g)];
+        expect(frames).toHaveLength(1);
+        expect(frames[0][1]).toMatch(/^state=blocked:kind=permission:app=forge:msg=[A-Za-z0-9+/]+={0,2}$/);
+        observed.push(kind);
+        return readFileSync(output, "utf8");
+      });
+      const book = f.runbook("rb-notify");
+      const fastTrack = f.fastTrack();
+      expect(observed).toEqual(["review-record", "waiver", "waiver", "runbook", "fast-track"]);
+      const pending: PendingResult = JSON.parse(f.ok("rex", "pending", "--json"));
+      for (const id of [f.rw, f.bw, book, fastTrack]) {
+        expect(pending.pending.find((item) => item.id === id)?.status).toBe("PENDING");
+      }
+    } finally {
+      base.cleanup();
+    }
+  },
+  timeout,
+);
 
 test(
   "T01-1 pending projects the current eligible approvals and separate revoke actions without ledger writes",

@@ -1,3 +1,8 @@
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import {
+  incrementalReceiptVerifier,
+  receiptStructurallyValid,
+} from "../domain-queries/incremental-verification";
 import type { ApprovalCheck } from "../base/approval-facts";
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
@@ -15,6 +20,7 @@ import { validFailureFingerprint } from "../../verification-contracts/verificati
 import { recordedFailureFingerprint } from "../../verification-runtime/receipts/verification-log-evidence";
 import {
   currentVerificationMeta,
+  hasReuseReference,
   hasVerificationSelection,
   verificationReceiptStages,
   verificationStageFacts,
@@ -127,6 +133,23 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
       const policy = policies.get(environment)!;
       if (meta.policy_sha256 !== policy || !Array.isArray(meta.stages)) continue;
       const expectation = {
+        retries: verificationRetries(config.stages),
+        acceptsReuse: incrementalReceiptVerifier(
+          ledger,
+          {
+            task: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            head: snap.head,
+            base: snap.base,
+            dir: snap.dir,
+            freeze: snap.freeze_seq,
+            floors: snap.floors,
+            before: row.seq,
+            config,
+          },
+          meta,
+        ),
         dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         failFast: selection.fail_fast,
         conditional,
@@ -140,6 +163,26 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
             ).receipt)
           : undefined,
       };
+      if (
+        meta.stages.some((result) => result && hasReuseReference(result)) &&
+        !receiptStructurallyValid(
+          ledger,
+          {
+            task: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            head: snap.head,
+            base: snap.base,
+            dir: snap.dir,
+            freeze: snap.freeze_seq,
+            floors: snap.floors,
+            before: row.seq + 1,
+            config,
+          },
+          row.seq,
+        )
+      )
+        continue;
       const executedStages = verificationReceiptStages(meta, selection.stages, expectation);
       if (!executedStages?.includes(stageId) || payload.status !== "fail") continue;
       const stage = verificationStageFacts(payload.status, meta, executedStages, expectation)?.find(

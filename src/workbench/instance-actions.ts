@@ -41,6 +41,7 @@ export interface Stage {
   when_globs?: string[];
   depends_on?: string[];
   always?: boolean;
+  flaky_retries?: number;
   required_fixture_env?: string[];
 }
 export const deliveryPurposes = new Set([
@@ -203,6 +204,10 @@ export function resolveRuntimeBindings(
     const raw = actions[id];
     if (!raw || typeof raw !== "object" || !("purpose" in raw) || raw.purpose !== "observe")
       throw new RuntimeConfigError(`${field} must reference an action with purpose observe`);
+    if (Object.hasOwn(raw, "flaky_retries"))
+      throw new RuntimeConfigError(
+        `extensions.actions.${id}.flaky_retries is only valid for a verification stage`,
+      );
     try {
       const action = decoded.get(id) ?? decodeAction(root, repos, raw, field);
       decoded.set(id, action);
@@ -290,6 +295,7 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
       "when_globs",
       "depends_on",
       "always",
+      "flaky_retries",
       "required_fixture_env",
     ],
     path,
@@ -302,6 +308,13 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
   const conditionField = path + ".when_globs";
   if (hasCondition && purpose !== "verify")
     throw new Error(conditionField + " is only valid for a verification stage");
+  const retries = s.flaky_retries;
+  if (Object.hasOwn(s, "flaky_retries")) {
+    const field = verificationField(path, "flaky_retries");
+    if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
+    if (typeof retries !== "number" || !Number.isInteger(retries) || retries < 0 || retries > 2)
+      throw new Error(field + " must be an integer from 0 to 2");
+  }
   if (purpose === "parse") throw new Error(path + ".action must not run a parse action directly");
   if (purpose === "prepare")
     throw new Error(`${path}.action cannot bind action ${action} with purpose prepare`);
@@ -312,6 +325,7 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
         ? []
         : strings(s.options, path + ".options"),
   };
+  if (typeof retries === "number" && retries > 0) stage.flaky_retries = retries;
   if (s.failure_parser !== undefined) {
     const field = path + ".failure_parser";
     if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");

@@ -9,6 +9,11 @@ interface Scenario {
   path?: string;
   observation?: string;
   guard?: boolean;
+  boundary?: { node: number; path?: string; argv?: string[] | null };
+  snapshot?: "before" | "after";
+  noTTY?: "?" | "??";
+  ordinaryArgv?: string[];
+  proofs?: boolean;
 }
 const scenario: Scenario = JSON.parse(process.env.NOTIFY_SCENARIO!);
 const uid = process.getuid!();
@@ -20,8 +25,8 @@ const terminal = foreground + 1;
 const unrelated = foreground + 2;
 
 const rows = [
-  row(childPid, parent, "??", "/fixture/bun"),
-  row(parent, foreground, tty, "/fixture/shell", foreground, foreground),
+  row(childPid, parent, scenario.noTTY ?? "??", "/fixture/bun"),
+  row(parent, foreground, scenario.noTTY ?? tty, "/fixture/shell", foreground, foreground),
   row(foreground, terminal, tty, "/fixture/codex", foreground, foreground),
   row(terminal, 1, tty, "/fixture/sh", terminal, foreground),
   row(unrelated, 1, "ttys997", "/fixture/sh"),
@@ -41,11 +46,32 @@ if (scenario.observation === "root-login-fake-command")
 const rootChild = ["root-login", "root-login-fake-path", "root-login-fake-command"].includes(
   scenario.observation ?? "",
 );
-const table = rows.map(
-  (value, index) =>
-    `${(index === 3 && rootChild) || (index === 2 && scenario.observation === "root-foreground") ? 0 : uid} ${value}`,
-);
-fs.writeFileSync(join(process.env.TMPDIR!, "ps-table"), table.join("\n") + "\n");
+const ids = [childPid, parent, foreground, terminal];
+const phaseFile = join(process.env.TMPDIR!, "ps-phase");
+const resetSnapshots = () => fs.writeFileSync(phaseFile, "after\n");
+const evidence: Record<string, Record<number, string[] | null>> = {};
+for (const phase of ["before", "after"]) {
+  const snapshot = [...rows];
+  const boundary = scenario.boundary;
+  const overrides: Record<number, string[] | null> = {
+    [foreground]: ["/fixture/codex", ...(scenario.ordinaryArgv ?? [])],
+    [parent]: ["/fixture/shell", ...(scenario.ordinaryArgv ?? [])],
+  };
+  if (boundary && (!scenario.snapshot || scenario.snapshot === phase)) {
+    const pid = ids[boundary.node];
+    if (boundary.path)
+      snapshot[boundary.node] = snapshot[boundary.node].replace(/\/fixture\/[^ ]+$/, boundary.path);
+    if (boundary.argv !== undefined) overrides[pid] = boundary.argv;
+  }
+  const table = snapshot.map(
+    (value, index) =>
+      `${(index === 3 && rootChild) || (index === 2 && scenario.observation === "root-foreground") ? 0 : uid} ${value}`,
+  );
+  fs.writeFileSync(join(process.env.TMPDIR!, `ps-table-${phase}`), table.join("\n") + "\n");
+  evidence[phase] = overrides;
+}
+process.env.REX_FIXTURE_ARGV = JSON.stringify(evidence);
+resetSnapshots();
 
 process.env.NOTIFY_PROCESS = JSON.stringify({
   child: ["root-login", "root-child-mismatch", "root-login-fake-path", "root-login-fake-command"].includes(
@@ -142,6 +168,24 @@ const spies = [
     fail("close-error");
   }),
 ];
+let proofs: { before: boolean; after: boolean; target: string | null } | undefined;
+if (scenario.proofs) {
+  const { notificationAncestry, notificationProcessSnapshot } = await import(
+    "../../src/rex/process-identity"
+  );
+  const { resolveNotifyTarget } = await import("../../src/rex/notify-target");
+  const prove = () => {
+    const snapshot = notificationProcessSnapshot(1000);
+    if (!snapshot) throw new Error("fixture snapshot missing");
+    return notificationAncestry(snapshot, foreground, terminal, uid, false) !== null;
+  };
+  const before = prove();
+  const after = prove();
+  resetSnapshots();
+  const target = resolveNotifyTarget();
+  proofs = { before, after, target };
+  resetSnapshots();
+}
 const ttyDescriptor = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
 Object.defineProperty(process.stderr, "isTTY", { configurable: true, value: Boolean(scenario.direct) });
 try {
@@ -173,4 +217,4 @@ try {
   if (ttyDescriptor) Object.defineProperty(process.stderr, "isTTY", ttyDescriptor);
   else Reflect.deleteProperty(process.stderr, "isTTY");
 }
-console.log(JSON.stringify({ calls, frames }));
+console.log(JSON.stringify({ calls, frames, proofs }));

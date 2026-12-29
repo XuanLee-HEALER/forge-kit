@@ -95,18 +95,26 @@ test("V03 fail_fast stops at the first unwaived failure even after a waived fail
     const t = f.open(f.initRepo("service"), "waived-fast-stop");
     t.review();
     expect(t.verify().code).toBe(1);
+    const original = t.evidence().at(-1)!;
+    expect(original.receipt.meta.stages[0]).not.toHaveProperty("reused");
     const waiver = success(create(f, t));
     f.approve(waiver.waiver_id);
     const directed = targeted(t);
     const offset = f.trace().length;
     const result = t.verify();
     expect(result.code, result.err + result.out).toBe(1);
-    expect(f.trace().slice(offset)).toEqual(["compile:0", "baseline:19", "integration:23"]);
+    expect(f.trace().slice(offset)).toEqual(["baseline:19", "integration:23"]);
     const meta = t.evidence().at(-1)!.receipt.meta;
     expect(meta).toMatchObject({
       selected_stages: ["compile", "baseline", "integration", "tail"],
       stages: [
-        { stage: "compile", exit_code: 0 },
+        {
+          stage: "compile",
+          exit_code: 0,
+          reused: true,
+          reused_from_seq: original.seq,
+          reused_from_sha: original.sha,
+        },
         { stage: "baseline", exit_code: 19, waiver_id: waiver.waiver_id, targeted_seq: directed.seq },
         { stage: "integration", exit_code: 23 },
       ],

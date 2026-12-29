@@ -1,3 +1,4 @@
+import { bindVerificationStageInputs } from "./execution/instance-stage-command";
 import { executionSnapshot, recheckExecution } from "../ledger/delivery-checks/execution";
 import { Ledger } from "../ledger/store";
 import { usesV05 } from "../ledger/base/types";
@@ -159,10 +160,10 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       run.schedule.checkpoint();
       run.phase = "verification changed-file manifest";
       run.temporary ??= createTemporaryDirectory(snap.dir);
-      run.stageInputs = {
-        baseSha: manifest!.receipt.base_sha,
-        changedFilesFile: writeVerificationManifest(run.temporary, manifest!.bytes),
-      };
+      run.stageInputs = bindVerificationStageInputs(
+        manifest!.receipt,
+        writeVerificationManifest(run.temporary, manifest!.bytes),
+      );
     }
     const offline = run.offline;
     const checkout = prepareVerificationCheckout(
@@ -184,6 +185,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         selectedStages,
         offline,
       );
+    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
     if (!phaseBinding && run.policyDigest && config && selection && run.execution?.keys) {
       const reused = reuseVerification(
         run,
@@ -208,7 +210,8 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     run.phase = "checkout preflight";
     recheckExecution(ledger, snap);
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
-    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
+    run.recheckCheckout = () =>
+      checkVerificationCheckout(run!, checkout, checkoutGitlinks, actualEnvironment);
     if (actualEnvironment === "isolated" && config && selection && prepare.length)
       executeVerificationPreparation(
         run,

@@ -45,7 +45,7 @@ forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二
 
 - `review-plan` 和 `review-record` 默认采用逐仓最新有效签收点作为增量覆盖基线，显式 SHA 仍须满足 Git 祖先、任务边界和范围约束。实际评审逐段派发以 `review-plan` 的 `dispatch_ranges` 为准。
 - 签收前缀必须从任务基线连续、必需角色完整通过、回执有效且处于候选祖先链。重冻后保留合法前缀，剩余范围按最新冻结完整评审。签收至 HEAD 时无需进行空差异评审，未决项仍须核对。
-- `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。
+- `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。选中的阶段均实跑并记录增量证明，符合[阶段证据继承](verify-and-fixtures.md#阶段执行回执与失效)条件的原始通过结果可作为后续完整验证的来源。
 
 最终关账须独立完成任务级全量验证：
 

@@ -283,5 +283,6 @@ export function summary(output: string) {
     skip: number;
     wall_ms: number;
     workers: number;
+    flaky_recovered: string[];
   };
 }

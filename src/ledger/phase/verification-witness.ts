@@ -1,4 +1,9 @@
-import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import {
+  fullReceiptStillValid,
+  incrementalEvidence,
+  incrementalReceiptVerifier,
+} from "../domain-queries/incremental-verification";
 import { replaySpecEvents } from "../spec/spec-state";
 import { join } from "node:path";
 import { readChangedCommitPaths } from "../../git/changed-paths";
@@ -7,13 +12,13 @@ import { sha256Hex } from "../../shared/hash";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
-  hasReuseReference,
   recordedVerificationSelection,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
-import { verificationPolicy } from "../../workflow/workflow-config";
+import { verificationPolicy, verificationPolicyProofs } from "../../workflow/workflow-config";
+import { verify } from "../base/chain-check";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { CheckpointTarget, PhaseTarget } from "./phase-types";
@@ -124,6 +129,7 @@ function currentWitness(
       payload.status !== "pass" ||
       fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
         conditional: true,
+        retries: verificationRetries(config.stages),
         selection: expected,
         failFast: settings.fail_fast,
         acceptsReuse: directed
@@ -148,6 +154,19 @@ function currentWitness(
       }) !== "pass"
     )
       return;
+    const context = {
+      task,
+      repo: attachment.repo,
+      branch: attachment.branch,
+      base: attachment.base_sha,
+      head,
+      dir,
+      freeze,
+      floors,
+      before: Number.MAX_SAFE_INTEGER,
+      config,
+    };
+    if (!fullReceiptStillValid(ledger, context, row.seq, expected.selected_stages)) return;
     return row.seq;
   }
 }
@@ -230,73 +249,94 @@ export function validateHistoricalVerification(
     if (directed && !phaseBound(meta, { id: phaseId, base: target.base_sha, start: startSeq }, row.seq))
       return false;
     if (!directed && !fullBound(meta)) return false;
-    const base = directed ? target.base_sha : attachment.base_sha;
-    const selection = recordedVerificationSelection(meta);
-    if (!selection || selection.base_sha !== base) return false;
-    const paths = readChangedCommitPaths(
-      join(ledger.workbenchRoot, attachment.repo),
-      base,
+    const config = resolveInstance(ledger.workbenchRoot);
+    const dir = join(ledger.workbenchRoot, attachment.repo);
+    const settings = resolveVerificationForRepo(config, attachment.repo);
+    const floors = replaySpecEvents(ledger, task, checkpointSeq).floors;
+    const context = {
+      task,
+      repo: attachment.repo,
+      branch: attachment.branch,
+      base: attachment.base_sha,
+      head: target.checkpoint_sha,
+      dir,
+      freeze: freezeSeq,
+      floors,
+      before: checkpointSeq,
+      config,
+    };
+    const policy = verificationPolicy(
+      ledger.workbenchRoot,
+      attachment.repo,
       target.checkpoint_sha,
+      config,
+      meta.environment,
+      dir,
     );
-    const digest = sha256Hex(Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8"));
-    if (digest !== selection.changed_files_sha256) return false;
-    if (
-      directed &&
-      (selection.skipped_stages.length ||
-        !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
-    )
-      return false;
-    if (Array.isArray(meta.stages) && meta.stages.some(hasReuseReference)) {
-      if (directed) return false;
-      const config = resolveInstance(ledger.workbenchRoot);
-      const dir = join(ledger.workbenchRoot, attachment.repo);
-      const settings = resolveVerificationForRepo(config, attachment.repo);
-      const floors = replaySpecEvents(ledger, task, checkpointSeq).floors;
-      const expected = verificationSelection(
-        dir,
-        base,
-        target.checkpoint_sha,
-        config,
-        settings.stages,
-      ).receipt;
-      const policy = verificationPolicy(
+    const base = directed ? target.base_sha : attachment.base_sha;
+    if (policy !== meta.policy_sha256) {
+      // A signed checkpoint preserves the actual executions accepted under its then-current policy.
+      // The old policy cannot attest a reuse reference after configuration changes.
+      const selection = recordedVerificationSelection(meta);
+      if (!selection || selection.base_sha !== base || !verify(ledger, task).ok) return false;
+      const paths = readChangedCommitPaths(dir, base, target.checkpoint_sha);
+      const digest = sha256Hex(Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8"));
+      if (digest !== selection.changed_files_sha256) return false;
+      if (
+        directed &&
+        (selection.skipped_stages.length ||
+          !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
+      )
+        return false;
+      // A retry is authorized only when the independently computed closure still matches
+      // the execution's original policy proof, including its configured retry bound.
+      const proofs = verificationPolicyProofs(
         ledger.workbenchRoot,
         attachment.repo,
         target.checkpoint_sha,
         config,
         meta.environment,
         dir,
-      );
+      ).incrementalPolicies;
+      const retries = verificationRetries(config.stages);
+      const historicalRetries = new Map<string, number>();
+      if (Array.isArray(meta.stages)) {
+        for (const result of meta.stages) {
+          const bound = retries.get(result.stage);
+          const proof = proofs.get(result.stage);
+          if (bound !== undefined && proof !== undefined && proof === result.incremental_policy_sha256)
+            historicalRetries.set(result.stage, bound);
+        }
+      }
       return (
-        fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
+        fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
           conditional: true,
-          selection: expected,
-          dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
-          failFast: settings.fail_fast,
-          acceptsReuse: incrementalReceiptVerifier(
-            ledger,
-            {
-              task,
-              repo: attachment.repo,
-              branch: attachment.branch,
-              base: attachment.base_sha,
-              head: target.checkpoint_sha,
-              dir,
-              freeze: freezeSeq,
-              floors,
-              before: row.seq,
-              config,
-            },
-            meta,
-          ),
-        }) === "pass"
+          selection,
+          retries: historicalRetries,
+        }) === "pass" &&
+        incrementalEvidence(ledger, context).subsequentInvalidation(row.seq, selection.selected_stages) ===
+          undefined
       );
     }
+    const selection = verificationSelection(
+      dir,
+      base,
+      target.checkpoint_sha,
+      config,
+      settings.stages,
+      directed ? meta.requested_stages : undefined,
+    ).receipt;
     return (
-      fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
+      fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
         conditional: true,
         selection,
-      }) === "pass"
+        dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+        retries: verificationRetries(config.stages),
+        failFast: settings.fail_fast,
+        acceptsReuse: directed
+          ? undefined
+          : incrementalReceiptVerifier(ledger, { ...context, before: row.seq }, meta),
+      }) === "pass" && fullReceiptStillValid(ledger, context, row.seq, selection.selected_stages)
     );
   } catch {
     return false;

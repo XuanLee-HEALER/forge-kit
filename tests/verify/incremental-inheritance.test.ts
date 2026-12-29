@@ -38,7 +38,7 @@ test("T01/T03 independently inherit original executions and propagate upstream c
   }
 }, 30_000);
 
-test("T02 same HEAD all reuses the batch without recording any execution, even for always", () => {
+test("T07 same HEAD reuses ordinary stages but always executes the always stage", () => {
   const f = incrementalFixture();
   try {
     const r = f.initial();
@@ -46,8 +46,10 @@ test("T02 same HEAD all reuses the batch without recording any execution, even f
     f.makeCandidate(r, "b/one.txt", "next");
     f.run(r, ["stageB", "smoke"]);
     const before = f.evidence();
-    expect(f.run(r, []).output).toMatchObject({ reused: true });
-    expect(f.evidence()).toEqual(before);
+    const next = f.run(r, ["smoke"]).receipt;
+    expect(f.evidence()).toHaveLength(before.length + 1);
+    inherited(next, "stageA", before[0]);
+    inherited(next, "stageB", before[1]);
   } finally {
     f.s.cleanup();
   }

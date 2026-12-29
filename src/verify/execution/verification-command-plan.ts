@@ -137,13 +137,14 @@ export function verificationCommandPlan(
       return parser?.recheck();
     },
     /** Check the complete invocation again before reusing or publishing success. */
-    recheck() {
+    recheck(allowMissingParser = false) {
       const currentRoots = verificationProgramRoots(scope);
       for (const binding of preparations.values()) binding.launch(undefined, currentRoots);
       for (const binding of stageBindings.values()) binding.launch(undefined, currentRoots);
       for (const parser of parsers.values()) {
-        if (parser instanceof Error) throw parser;
-        parser.recheck(currentRoots);
+        if (parser instanceof Error) {
+          if (!allowMissingParser) throw parser;
+        } else parser.recheck(currentRoots);
       }
     },
   };

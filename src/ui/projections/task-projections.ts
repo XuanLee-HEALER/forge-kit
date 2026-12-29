@@ -180,7 +180,10 @@ const number = (value: unknown) => (typeof value === "number" && Number.isSafeIn
 function evidenceHistory(
   ledger: ReadLedger,
   task: TaskRecord,
-  history?: Pick<HistoricalEvidence, "waivedStages" | "reusedStages">,
+  history?: Pick<
+    HistoricalEvidence,
+    "waivedStages" | "reusedStages" | "retriedStages" | "validatedStageFacts"
+  >,
 ) {
   const rows = readMilestones(ledger.db, task.task_id);
   const verification = [];
@@ -241,7 +244,14 @@ function evidenceHistory(
             });
             continue;
           }
-          const stageStatus = result.termination || result.exit_code !== 0 ? "fail" : "pass";
+          const retryClaimed = Object.hasOwn(result, "attempts") || Object.hasOwn(result, "flaky_recovered");
+          const retryValid = retryClaimed && history?.retriedStages?.get(seq)?.has(result.stage);
+          const stageStatus =
+            retryClaimed && !retryValid
+              ? "unverifiable"
+              : result.termination || result.exit_code !== 0
+                ? "fail"
+                : "pass";
           const waiverId = stageStatus === "fail" ? string(result.waiver_id) : null;
           const waived = waiverId && history?.waivedStages?.get(seq)?.has(result.stage);
           verification.push({
@@ -249,6 +259,10 @@ function evidenceHistory(
             stage: result.stage,
             status: waived ? "waived" : stageStatus,
             ...(waiverId && { waiver_id: waiverId, exit_code: number(result.exit_code) }),
+            ...(retryValid && {
+              attempts: result.attempts,
+              ...(result.flaky_recovered === true && { flaky_recovered: true }),
+            }),
           });
         }
       } else verification.push(entry);
@@ -256,7 +270,11 @@ function evidenceHistory(
         const selection = recordedVerificationSelection(meta);
         for (const { id, reason } of selection?.skipped_stages ?? [])
           verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
-        if (selection && verificationStageFacts(status, meta, selection.selected_stages)) {
+        if (
+          selection &&
+          (history?.validatedStageFacts?.has(seq) ||
+            verificationStageFacts(status, meta, selection.selected_stages))
+        ) {
           for (const { id, reason, blocked_by } of recordedBlockedStages(meta, selection.selected_stages) ??
             [])
             verification.push({ ...entry, stage: id, status: "blocked", summary: reason, blocked_by });
@@ -381,6 +399,8 @@ export function task(ledger: ReadLedger, taskId: string) {
     const history = readEvidenceHistory(ledger, taskId).get(taskId);
     const { verification, delivery, reviewEvents, milestones } = evidenceHistory(ledger, row, {
       reusedStages: history?.reusedStages,
+      retriedStages: history?.retriedStages,
+      validatedStageFacts: history?.validatedStageFacts,
     });
     const task_repos = ledger.getTaskRepos(taskId);
     return redactClosedTask(

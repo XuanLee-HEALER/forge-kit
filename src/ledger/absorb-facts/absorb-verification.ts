@@ -1,3 +1,8 @@
+import {
+  fullReceiptStillValid,
+  incrementalReceiptVerifier,
+} from "../domain-queries/incremental-verification";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
 import { withObjectReader } from "../../git/range-objects";
 import {
   hasConditionalVerificationStages,
@@ -302,11 +307,34 @@ export function planAbsorbedVerification(
     }
     const parentExpectation = {
       conditional,
+      retries: verificationRetries(instance.stages),
       selection: hasVerificationSelection(meta) ? boundSelection(meta) : undefined,
     };
     if (hasVerificationSelection(meta) && childChoice === undefined)
       childChoice = childBase ? selectionAt(childBase, childHead) : null;
-    const childExpectation = { conditional, selection: childChoice ?? undefined };
+    const childExpectation = {
+      conditional,
+      selection: childChoice ?? undefined,
+      retries: verificationRetries(instance.stages),
+      dependencies: new Map([...instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
+      failFast: configured.fail_fast,
+      acceptsReuse: incrementalReceiptVerifier(
+        ledger,
+        {
+          task: child.task_id,
+          repo: child.repo,
+          branch: child.branch,
+          base: childBase,
+          head: childHead,
+          dir,
+          freeze: close.freeze_seq,
+          floors: close.evidence_floor_seq,
+          before: ev.seq,
+          config: instance,
+        },
+        meta,
+      ),
+    };
     const references = passingWaivers(
       ledger,
       child,
@@ -331,6 +359,26 @@ export function planAbsorbedVerification(
       diagnostic ??= reason;
       continue;
     }
+    if (
+      !fullReceiptStillValid(
+        ledger,
+        {
+          task: child.task_id,
+          repo: child.repo,
+          branch: child.branch,
+          base: childBase,
+          head: childHead,
+          dir,
+          freeze: close.freeze_seq,
+          floors: close.evidence_floor_seq,
+          before: closeSeq,
+          config: instance,
+        },
+        ev.seq,
+        childChoice?.selected_stages ?? stages,
+      )
+    )
+      return missing("latest child forge verify witness failed");
     if (
       legacySource &&
       (ev.seq !== legacySource.seq || ev.entry_hash !== legacySource.entry_hash || environment !== "isolated")

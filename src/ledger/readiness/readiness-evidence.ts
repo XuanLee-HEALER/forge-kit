@@ -1,72 +1,15 @@
-import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
 import { resolve } from "node:path";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
-import type { EvidenceSourceRecord } from "./evidence-sources";
 import { isOid } from "../../git/git";
-import {
-  currentVerificationMeta,
-  fullVerificationStatus,
-  hasVerificationSelection,
-  verificationReceiptStages,
-  verificationStageFacts,
-  type FullVerificationMeta,
-} from "../../verification-contracts/verification-receipt";
 import { boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
 import { absorbedVerificationAt } from "../absorb-facts/absorb-verification";
-import {
-  waivedStageTargetedReceipt,
-  waiverReferenceValid,
-  type WaiverReceipt,
-} from "../review-facts/baseline-waivers-read";
 import { hasLocalPushCommit } from "../../git/push-refs";
 import { isToolPushEvidence, matchesPushReceipt } from "./push-receipt";
 import type { Context } from "./readiness-context";
-import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint, type EvidenceSource } from "../base/types";
-
-export type EvidenceResult = {
-  seq: number;
-  status: "pass" | "fail";
-  source?: Exclude<EvidenceSourceRecord["source"], "direct">;
-  root_receipt_seq?: number;
-  advancement_seq?: number;
-  child_id?: string;
-};
-
-type Payload = {
-  source?: EvidenceSource;
-  kind?: string;
-  status?: string;
-  summary?: string;
-  meta?: FullVerificationMeta & {
-    stage_receipts?: {
-      stage: string;
-      state: string;
-      endpoint: string;
-      versions: { repo: string; head: string }[];
-    }[];
-    pr_head_oid?: string;
-    state?: string;
-    base_branch?: string;
-    target_oid?: string;
-    pr_url?: string;
-    delivery_endpoint?: string;
-    remote?: unknown;
-    remote_ref?: unknown;
-    remote_oid?: unknown;
-    pushed_head?: unknown;
-  };
-};
-export type BranchEvidence = {
-  checks: Map<string, string>;
-  baselineWaivers?: WaiverReceipt[];
-  needsTargetedTest?: boolean;
-  unexecutedStages?: string[];
-  endpoint?: string;
-  absorptionVerificationGap?: string;
-  verificationReceipt?: EvidenceResult;
-  carriedVerification?: EvidenceSourceRecord;
-  hasWaivableVerificationFailure?: boolean;
-};
+import { evidenceSource, EXECUTABLE_EVIDENCE, isRolloutEndpoint } from "../base/types";
+import type { BranchEvidence, EvidenceResult, Payload, ReceiptEvent } from "./readiness-evidence-types";
+import { recordVerification } from "./readiness-verification";
+export type { BranchEvidence, EvidenceResult } from "./readiness-evidence-types";
 
 /** Read attachment history and evidence for the candidate SHA in event order. */
 function readEvents({ ledger, params }: Context) {
@@ -77,146 +20,7 @@ function readEvents({ ledger, params }: Context) {
          AND (event_type IN ('REPO_ATTACHED','REPO_DETACHED') OR (event_type='EVIDENCE_CAPTURED' AND sha=?))
        ORDER BY seq ASC`,
     )
-    .all(params.task_id, params.repo, params.head_sha) as Array<{
-    seq: number;
-    event_type: string;
-    repo: string | null;
-    branch: string | null;
-    sha: string | null;
-    actor: string;
-    payload_json: string;
-  }>;
-}
-type ReceiptEvent = ReturnType<typeof readEvents>[number];
-
-/** Apply an eligible verification receipt with its policy and waiver checks to the branch record. */
-function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence: BranchEvidence) {
-  const {
-    requireFullVerification,
-    params,
-    specState,
-    floors,
-    verification,
-    expectedPolicy,
-    waiverBinding,
-    ledger,
-  } = ctx;
-  if (
-    requireFullVerification &&
-    p.status &&
-    p.kind === "verify" &&
-    ev.actor === "tool" &&
-    evidenceSource(p, ev.actor) === "tool" &&
-    ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)
-  ) {
-    const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
-    if (meta) {
-      const policy = expectedPolicy(meta.environment);
-      const expectation = {
-        conditional: ctx.conditional,
-        dependencies:
-          ctx.instance &&
-          new Map([...ctx.instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
-        failFast: verification?.fail_fast,
-        acceptsReuse:
-          ctx.instance && ctx.attachments.length === 1 && ev.branch === ctx.attachments[0].branch
-            ? incrementalReceiptVerifier(
-                ledger,
-                {
-                  task: params.task_id,
-                  repo: params.repo,
-                  branch: ev.branch,
-                  base: ctx.attachments[0].base_sha,
-                  head: params.head_sha,
-                  dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
-                  freeze: specState.freeze_seq,
-                  floors,
-                  before: ev.seq,
-                  config: ctx.instance,
-                },
-                meta,
-              )
-            : undefined,
-        selection:
-          policy !== undefined && policy === meta.policy_sha256 && hasVerificationSelection(meta)
-            ? ctx.expectedVerificationSelection()
-            : undefined,
-      };
-      const references: WaiverReceipt[] = [];
-      let needsTargetedTest = false;
-      const status = fullVerificationStatus(
-        p.status,
-        meta,
-        verification?.stages ?? [],
-        policy,
-        (result) => {
-          if (!waiverBinding || ev.branch !== waiverBinding.branch) return false;
-          const waivers = ctx.getWaivers(true);
-          const waiver = waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta);
-          if (!waiver) return false;
-          const targetedSeq = waivedStageTargetedReceipt(
-            ledger,
-            waiver,
-            waiverBinding,
-            result,
-            ev.seq,
-            floors.test,
-            ctx.targeted,
-          );
-          if (targetedSeq === undefined) {
-            needsTargetedTest = true;
-            return false;
-          }
-          references.push({
-            repo: params.repo,
-            head: params.head_sha,
-            stage_id: result.stage,
-            waiver_id: waiver.waiver_id,
-            verification_seq: ev.seq,
-            targeted_seq: targetedSeq,
-          });
-          return true;
-        },
-        expectation,
-      );
-      if (status === "fail") {
-        evidence.checks.set("verify", "fail");
-        evidence.verificationReceipt = { seq: ev.seq, status };
-        const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
-        const executedResults =
-          eligibleStages && verificationStageFacts(p.status, meta, eligibleStages, expectation);
-        evidence.hasWaivableVerificationFailure =
-          p.status === "fail" &&
-          !meta.startup_failure &&
-          !meta.failed_phase &&
-          policy !== undefined &&
-          policy === meta.policy_sha256 &&
-          (meta.environment === "isolated" || meta.environment === verification?.environment) &&
-          !!executedResults &&
-          executedResults.some(
-            (stage) =>
-              eligibleStages?.includes(stage?.stage) &&
-              stage.termination === "" &&
-              Number.isInteger(stage?.exit_code) &&
-              stage.exit_code !== 0,
-          );
-        evidence.baselineWaivers = undefined;
-        evidence.needsTargetedTest = needsTargetedTest;
-        const executed = new Set(executedResults ? executedResults.map((result) => result.stage) : []);
-        evidence.unexecutedStages = (eligibleStages ?? verification?.stages)?.filter(
-          (stage) => !executed.has(stage),
-        );
-      }
-      if (status === "pass" && waiverBinding && ev.branch === waiverBinding.branch) {
-        evidence.checks.set("verify", "pass");
-        evidence.verificationReceipt = { seq: ev.seq, status };
-        evidence.hasWaivableVerificationFailure = false;
-        evidence.baselineWaivers = references;
-        evidence.needsTargetedTest = false;
-        evidence.unexecutedStages = undefined;
-      }
-    }
-  }
+    .all(params.task_id, params.repo, params.head_sha) as ReceiptEvent[];
 }
 
 /** Apply delivery receipts only when their endpoint, candidate, branch, and stage evidence qualify. */
@@ -473,7 +277,17 @@ export function summarizeBranches(
   for (const [branch, evidence] of byBranch) {
     const eligible = attachments.length === 1 && branch === attachments[0].branch;
     for (const [kind, status] of evidence.checks) {
-      if (status === "fail") failedKinds.add(kind);
+      // An invalidated full receipt still cannot pass. Report the actual targeted failure once.
+      if (
+        status === "fail" &&
+        !(
+          kind === "verify" &&
+          evidence.verificationInvalidatedBy !== "verify" &&
+          evidence.verificationInvalidatedBy &&
+          evidence.checks.get(evidence.verificationInvalidatedBy) === "fail"
+        )
+      )
+        failedKinds.add(kind);
       if (eligible && status === "pass") passingKinds.add(kind);
     }
     if (evidence.endpoint === "fail" || (eligible && latestEndpointStatus !== "fail" && evidence.endpoint)) {

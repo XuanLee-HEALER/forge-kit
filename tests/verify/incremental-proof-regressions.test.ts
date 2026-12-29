@@ -67,7 +67,8 @@ for (const always of [false, true]) {
       const first = f.run(r, ["stageA"]).receipt;
       review(f, r);
       expect(f.readiness(r.name).ready).toBe(true);
-      expect(f.run(r, []).output.reused).toBe(true);
+      if (always) f.run(r, ["stageA"]);
+      else expect(f.run(r, []).output.reused).toBe(true);
       f.makeCandidate(r, "docs/guide.md", "Updated documentation");
       review(f, r);
       const count = f

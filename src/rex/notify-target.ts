@@ -80,7 +80,7 @@ export function resolveNotifyTarget(): string | null {
   const listing = block ? [{ block_id: block }] : blocks(query(["block", "list", "-s", session, "--json"]));
   if (!listing) return null;
   const before = notificationProcessSnapshot(deadline - Date.now());
-  if (!before) return null;
+  if (!before || Date.now() >= deadline) return null;
   const terminals: Terminal[] = [];
   for (const row of listing) {
     const inspected = query(["block", "inspect", "-s", session, row.block_id, "--json"]);

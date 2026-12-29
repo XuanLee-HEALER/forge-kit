@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
+import { finalVerificationWitness } from "../../src/ledger/phase/verification-witness";
 import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
@@ -116,6 +117,22 @@ test("T10 independent malformed source references reject readiness, close and wh
     inherited(authentic, "stageA", source);
     const project = () =>
       withReadLedger(realpathSync(f.s.work), (ledger) => projectTask(ledger, selectionTask));
+    const witness = () => {
+      const ledger = new Ledger(f.s.work);
+      try {
+        return finalVerificationWitness(
+          ledger,
+          selectionTask,
+          ledger.getTaskRepos(selectionTask)[0],
+          candidate.dir,
+          candidate.head,
+          Number(authentic.meta.freeze_seq),
+        );
+      } finally {
+        ledger.closeDb();
+      }
+    };
+    expect(witness()).toBe(authentic.seq);
     expect(f.readiness(candidate.name)).toMatchObject({ ready: true });
     expect(project().readiness?.attachments[0]?.result).toMatchObject({ ready: true });
     expect(project().verification).toContainEqual(
@@ -128,6 +145,18 @@ test("T10 independent malformed source references reject readiness, close and wh
     );
     const cases: [string, Mutation][] = [
       ...mutations,
+      [
+        "source sequence equal to receipt",
+        (receipt) => {
+          receipt.meta.stages[0].reused_from_seq = receipt.seq;
+        },
+      ],
+      [
+        "mismatched source execution proof",
+        (receipt) => {
+          Object.assign(receipt.meta.stages[0], { incremental_execution_sha256: "a".repeat(64) });
+        },
+      ],
       [
         "superseded original pass",
         (_receipt, original) => {
@@ -148,6 +177,7 @@ test("T10 independent malformed source references reject readiness, close and wh
       const malformed = structuredClone(authentic);
       mutate(malformed, source);
       f.appendReceipt(candidate, malformed);
+      expect(witness(), label).toBeUndefined();
       expect(f.readiness(candidate.name), label).toMatchObject({ ready: false });
       expect(project().readiness?.attachments[0]?.result, label).toMatchObject({ ready: false });
       const rejected = f.call("ledger", "close", selectionTask);

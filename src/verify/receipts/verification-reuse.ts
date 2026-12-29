@@ -1,5 +1,8 @@
 import { sha256Hex } from "../../shared/hash";
-import { statSync } from "node:fs";
+import {
+  verificationFileKey,
+  verificationFileVersion,
+} from "../../verification-runtime/execution/verification-launch";
 import type { CheckoutGitlink } from "../isolation/verification-gitlinks";
 
 /** Bind a receipt to execution tools, offline mode, fixtures and the original worktree when used. */
@@ -14,12 +17,12 @@ export function verificationReuseKey(
   const commands = [process.execPath, "git"];
   const tools = commands.map((command) => {
     const path = Bun.which(command, { PATH: process.env.PATH });
-    const stat = path && statSync(path, { throwIfNoEntry: false });
-    return stat ? [path, stat.size, stat.mtimeMs] : [command, null];
+    if (!path) throw new Error("Verification tool is unavailable: " + command);
+    return verificationFileKey(verificationFileVersion(path));
   });
   return sha256Hex(
     JSON.stringify([
-      3,
+      4,
       changes,
       witnesses,
       Bun.version,

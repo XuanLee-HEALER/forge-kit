@@ -7,7 +7,8 @@ import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
 import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
-import type { VerificationStageInputs } from "./instance-stage-command";
+import { recheckVerificationManifest, type VerificationStageInputs } from "./instance-stage-command";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
 import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
@@ -58,6 +59,9 @@ export class VerificationRun {
   phaseBinding?: PhaseVerificationBinding;
   fullScope?: { verification_scope: "full" };
   stageInputs?: VerificationStageInputs;
+  recheckCheckout?: () => void;
+  recheckReuseKey?: () => void;
+  recheckIncrementalInputs?: () => void;
   execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
   temporary?: string;
@@ -111,6 +115,11 @@ export class VerificationRun {
         policyDigest
     )
       throw new Error("Configured verification inputs changed during this run");
+  }
+
+  /** Revalidate the canonical selection against the private manifest before publication. */
+  recheckManifest() {
+    if (this.stageInputs) recheckVerificationManifest(this.stageInputs, this.selection);
   }
 
   /** Dispose journals, temporary checkout and lease in order, continuing if an earlier release throws. */
@@ -253,6 +262,11 @@ export class VerificationRun {
     this.saveReceipt(() => {
       recheckExecution(ledger, snap);
       this.recheckPolicy();
+      this.recheckManifest();
+      this.fixtures?.verify();
+      this.recheckCheckout?.();
+      this.recheckReuseKey?.();
+      this.recheckIncrementalInputs?.();
       if (this.phaseBinding) {
         const config = resolveInstance(this.root);
         const binding = bindPhaseVerification(
@@ -330,6 +344,7 @@ export class VerificationRun {
             (result) => !this.phaseBinding && result.targeted_seq !== undefined,
             {
               conditional: true,
+              retries: verificationRetries(config.stages),
               selection: this.selection,
               acceptsReuse,
               failFast: resolveVerificationForRepo(config, snap.repo).fail_fast,
@@ -344,11 +359,11 @@ export class VerificationRun {
           results.length === this.selection?.selected_stages.length &&
           this.blockedStages.length === 0 &&
           results.every((result) => !result.termination && result.exit_code === 0);
-        if (ok || (!this.execution?.keys && commandsPassed)) this.execution?.recheck();
+        this.execution?.recheck(!this.execution?.keys && !commandsPassed);
         this.canRecordAborted = false;
         this.recordRun(ok);
       } else {
-        if (ok) this.execution?.recheck();
+        this.execution?.recheck();
         this.canRecordAborted = false;
         const [{ kind: _kind, ...meta }] = results;
         ledger.recordEvidence({

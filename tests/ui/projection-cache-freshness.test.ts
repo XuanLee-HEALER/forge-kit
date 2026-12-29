@@ -219,12 +219,40 @@ invalidation<TaskDetail>("task update time changes", (w) => {
   };
 });
 
+function assertBrokenChainProjection(after: TaskDetail, before: TaskDetail) {
+  const missingVerification = /Missing completed verification for the configured environment and stages/;
+  expect(before.stages.find((stage) => stage.id === "verify")?.state).toBe("pass");
+  expect(before.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
+  expect(after.task).toEqual(before.task);
+  expect(after.stages.find((stage) => stage.id === "verify")?.state).toBe("fail");
+  expect(after.readiness!.state).toBe("fail");
+  expect(after.stages.filter(({ id }) => id !== "verify")).toEqual(
+    before.stages.filter(({ id }) => id !== "verify"),
+  );
+  for (const attachment of before.readiness!.attachments) {
+    expect(attachment.result!.missing).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(missingVerification)]),
+    );
+  }
+  expect(after.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
+  for (const attachment of after.readiness!.attachments) {
+    expect(attachment.result!.ready).toBe(false);
+    expect(attachment.result!.missing).toContainEqual(expect.stringMatching(missingVerification));
+  }
+}
+
 invalidation<TaskDetail>("only the task tip changes", (w) => {
+  expect(w.ledger.verify(cacheTask).ok).toBe(true);
+  const before = w.ledger.getTask(cacheTask)!;
   w.ledger.db.query("UPDATE tasks SET tip_hash=? WHERE task_id=?").run("a".repeat(64), cacheTask);
-  return (after, before) => expect(after).toEqual(before);
+  expect(w.ledger.getTask(cacheTask)).toEqual({ ...before, tip_hash: "a".repeat(64) });
+  expect(w.ledger.verify(cacheTask).ok).toBe(false);
+  return assertBrokenChainProjection;
 });
 
 invalidation<TaskDetail>("event sequence advances with fixed task timestamp and tip", (w) => {
+  expect(w.ledger.verify(cacheTask).ok).toBe(true);
+  const before = w.ledger.getTask(cacheTask)!;
   keepTaskRevision(w, () => {
     w.ledger.db.transaction(() =>
       appendEventInTx(w.ledger.db, {
@@ -235,7 +263,9 @@ invalidation<TaskDetail>("event sequence advances with fixed task timestamp and 
       }),
     )();
   });
-  return (after, before) => expect(after).toEqual(before);
+  expect(w.ledger.getTask(cacheTask)).toEqual(before);
+  expect(w.ledger.verify(cacheTask).ok).toBe(false);
+  return assertBrokenChainProjection;
 });
 
 invalidation<TaskDetail>("an attachment changes while task and events stay fixed", (w) => {

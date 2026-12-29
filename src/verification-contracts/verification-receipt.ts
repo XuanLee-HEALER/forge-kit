@@ -1,3 +1,4 @@
+import { validVerificationRetries } from "./verification-retries";
 import { isOid } from "../git/git";
 import type { VerificationSelection } from "./stage-selection";
 import type { FailureFingerprint } from "./verification-fingerprint";
@@ -40,6 +41,8 @@ export interface VerificationStageResult {
   reused_from_seq?: number;
   incremental_policy_sha256?: string;
   incremental_execution_sha256?: string;
+  attempts?: number;
+  flaky_recovered?: true;
   exit_code: number;
   termination?: string;
   output_sha256?: string;
@@ -62,7 +65,10 @@ export function currentVerificationMeta(
   return meta &&
     freezeSeq !== null &&
     meta.mode === "all" &&
-    (allowPhase || meta.verification_scope !== "phase") &&
+    (meta.verification_scope === "phase"
+      ? allowPhase
+      : (meta.verification_scope === undefined || meta.verification_scope === "full") &&
+        !["phase_id", "phase_start_seq", "requested_stages"].some((key) => Object.hasOwn(meta, key))) &&
     meta.review_task_id === task &&
     meta.freeze_seq === freezeSeq
     ? meta
@@ -74,17 +80,23 @@ export function completedVerificationStages(
   results: unknown,
   stages: string[],
   meta?: FullVerificationMeta,
+  retries?: ReadonlyMap<string, number>,
 ): boolean {
   return (
     stages.length > 0 &&
     new Set(stages).size === stages.length &&
     (!meta ||
       (!meta.startup_failure && !meta.failed_phase && recordedBlockedStages(meta, stages)?.length === 0)) &&
-    successfulStageResults(results, stages, meta)
+    successfulStageResults(results, stages, meta, retries)
   );
 }
 
-function successfulStageResults(results: unknown, stages: string[], meta?: FullVerificationMeta): boolean {
+function successfulStageResults(
+  results: unknown,
+  stages: string[],
+  meta?: FullVerificationMeta,
+  retries?: ReadonlyMap<string, number>,
+): boolean {
   const incremental = requiresIncrementalProof(meta, results);
   return (
     Array.isArray(results) &&
@@ -94,6 +106,7 @@ function successfulStageResults(results: unknown, stages: string[], meta?: FullV
         results[index]?.stage === stage &&
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
+        validVerificationRetries(results[index], retries) &&
         !hasReuseReference(results[index]) &&
         validExecutionProof(results[index], incremental, meta) &&
         !hasWaiverWitness(results[index]) &&
@@ -158,6 +171,8 @@ export function recordedVerificationSelection(meta: FullVerificationMeta) {
 
 export type VerificationExpectation = {
   conditional?: boolean;
+  retries?: ReadonlyMap<string, number>;
+  acceptsWaiver?: (result: VerificationStageResult) => boolean;
   selection?: VerificationSelection;
   dependencies?: ReadonlyMap<string, readonly string[]>;
   failFast?: boolean;
@@ -334,6 +349,7 @@ function parseVerificationStages(
       position <= previous ||
       blockedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
+      !validVerificationRetries(result, expectation?.retries) ||
       (hasReuseReference(result)
         ? !validReuseReference(result)
         : !validExecutionProof(result, incremental, meta)) ||
@@ -369,7 +385,12 @@ function parseVerificationStages(
       )
         return;
     }
-    if (entry || (result && (result.exit_code !== 0 || !normalTermination(result)) && !result.waiver_id))
+    if (
+      entry ||
+      (result &&
+        (result.exit_code !== 0 || !normalTermination(result)) &&
+        !(result.waiver_id && (expectation?.acceptsWaiver ? expectation.acceptsWaiver(result) : true)))
+    )
       failed.add(id);
     if (expectation?.failFast && failed.has(id)) {
       if (
@@ -424,7 +445,15 @@ export function fullVerificationStatus(
   }
   const stages = verificationReceiptStages(meta, configuredStages, expectation);
   if (!stages || !configuredStages.length || meta.startup_failure || meta.failed_phase) return "fail";
-  const results = verificationStageResults(meta, stages, expectation);
+  const acceptedWaivers = new Set<VerificationStageResult>();
+  const results = verificationStageResults(meta, stages, {
+    ...expectation,
+    acceptsWaiver: (result) => {
+      if (!acceptsWaiver?.(result)) return false;
+      acceptedWaivers.add(result);
+      return true;
+    },
+  });
   if (!results) return "fail";
   let usedWaiver = false;
   let successful = results.length === stages.length && recordedBlockedStages(meta, stages)?.length === 0;
@@ -433,8 +462,34 @@ export function fullVerificationStatus(
     else if (!normalTermination(result)) successful = false;
     else if (result.exit_code !== 0) {
       usedWaiver ||= !!result.waiver_id;
-      if (!result.waiver_id || !acceptsWaiver?.(result)) successful = false;
+      if (!acceptedWaivers.has(result)) successful = false;
     }
   }
   return successful && (status === "pass" || usedWaiver) ? "pass" : "fail";
+}
+
+/** Admit the recorded execution shape independently of whether the whole run succeeded. */
+export function verificationEventResults(
+  status: string,
+  meta: FullVerificationMeta,
+  configuredStages: string[],
+  policy: string,
+  expectation: VerificationExpectation,
+) {
+  if (policy !== meta.policy_sha256 || meta.startup_failure || meta.failed_phase) return;
+  const stages = verificationReceiptStages(meta, configuredStages, expectation);
+  if (!stages) return;
+  const results = verificationStageFacts(status, meta, stages, expectation);
+  const blocked = recordedBlockedStages(meta, stages);
+  if (!results || !blocked) return;
+  let failed = blocked.length > 0;
+  for (const result of results) {
+    if (hasReuseReference(result) && !expectation.acceptsReuse?.(result)) return;
+    if (hasWaiverWitness(result) && !expectation.acceptsWaiver?.(result)) return;
+    if (!normalTermination(result) || (result.exit_code !== 0 && !result.waiver_id)) failed = true;
+  }
+  const complete = results.length + blocked.length === stages.length;
+  if (!complete && (!expectation.failFast || !failed)) return;
+  if (status === "pass" && complete && !failed) return results;
+  if (status === "fail" && (failed || results.some((result) => result.waiver_id))) return results;
 }

@@ -186,7 +186,9 @@ test(
       expect(task.repo.git("status", "--porcelain")).toBe("");
       task.review();
       full(task);
-      const policy = task.evidence().at(-1)!.receipt.meta.policy_sha256;
+      const origin = task.evidence().at(-1)!;
+      const policy = origin.receipt.meta.policy_sha256;
+      expect(origin.receipt.meta.stages[0]).toMatchObject({ stage: "compile", exit_code: 0 });
       expect(policy).toMatch(/^[a-f0-9]{64}$/);
       const waiver = success(create(f, task));
       expect(waiver.policy_sha256).toBe(policy);
@@ -207,7 +209,14 @@ test(
       const verified = task.evidence().at(-1)!;
       expect(verified.receipt.meta.policy_sha256).toBe(policy);
       const invocations = readFileSync(marker, "utf8");
-      expect(invocations).toBe("absolute\nleft\nabsolute\nleft\n");
+      expect(invocations).toBe("absolute\nleft\nleft\n");
+      expect(verified.receipt.meta.stages[0]).toMatchObject({
+        stage: "compile",
+        exit_code: 0,
+        reused: true,
+        reused_from_seq: origin.seq,
+        reused_from_sha: origin.sha,
+      });
 
       const http = httpFixture();
       let daemon: ReturnType<typeof Bun.spawn<"ignore", "pipe", "inherit">> | undefined;

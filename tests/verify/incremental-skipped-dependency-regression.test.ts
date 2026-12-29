@@ -28,9 +28,12 @@ for (const always of [false, true]) {
       expect(first.meta.stages[0].reused).toBeUndefined();
       expect(f.readiness(r.name)).toMatchObject({ ready: true, missing: [] });
 
-      const sameHead = f.run(r, []).output;
-      expect(sameHead.reused).toBe(true);
-      expect(f.evidence().at(-1)?.seq).toBe(first.seq);
+      const sameHead = f.run(r, always ? ["stageB"] : []).output;
+      if (always) expect(sameHead.reused).not.toBe(true);
+      else {
+        expect(sameHead.reused).toBe(true);
+        expect(f.evidence().at(-1)?.seq).toBe(first.seq);
+      }
 
       // The upstream was never bound for execution, so a real pass cannot supply
       // a complete cross-commit dependency execution proof for its dependent.
@@ -45,7 +48,9 @@ for (const always of [false, true]) {
       expect(next.meta.stages[0].reused).toBeUndefined();
       expect(next.seq).toBeGreaterThan(first.seq);
       expect(f.readiness(r.name)).toMatchObject({ ready: true, missing: [] });
-      expect(f.events().map(({ id }) => id)).toEqual(["stageB", "stageB"]);
+      expect(f.events().map(({ id }) => id)).toEqual(
+        always ? ["stageB", "stageB", "stageB"] : ["stageB", "stageB"],
+      );
     } finally {
       f.s.cleanup();
     }
