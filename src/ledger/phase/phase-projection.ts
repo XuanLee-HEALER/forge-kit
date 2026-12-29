@@ -276,16 +276,6 @@ export function phaseReviewBase(
   return target?.effective_base_sha;
 }
 
-/** Latest attachment or checkpoint invalidation floor for the target's ordinary review receipts. */
-export function phaseReviewFloor(
-  ledger: TaskReadAccess,
-  taskId: string,
-  attachment: TaskRepoRecord,
-): number | undefined {
-  return projectPhase(ledger, taskId)?.targets.find((row) => targetKey(row) === targetKey(attachment))
-    ?.review_floor_seq;
-}
-
 /** Resolve one currently active target, rejecting an obsolete start or truncated prefix. */
 export function activePhaseTarget(ledger: TaskReadAccess, taskId: string, attachment: TaskRepoRecord) {
   const phase = projectPhase(ledger, taskId);

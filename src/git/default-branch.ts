@@ -208,7 +208,22 @@ function resolveDefaultBranch(
     const result = run(["remote"]);
     if (result.code || result.termination) return query.failure("destination-unproven");
     if (!result.stdout.split("\n").includes("origin")) {
-      const branch = localRepositoryHead(run);
+      const prefix = "refs/remotes/origin/";
+      const target = run(["symbolic-ref", "--quiet", prefix + "HEAD"]);
+      const exists = (ref: string) => run(["show-ref", "--verify", "--quiet", ref]).code === 0;
+      let branch: string | null = null;
+      if (target.code === 0) {
+        const ref = target.stdout.replace(/\n$/, "");
+        branch = ref.startsWith(prefix) && exists(ref) ? ref.slice(prefix.length) || null : null;
+      } else if (target.code === 1 && !target.termination) {
+        if (exists(prefix + "main") || exists("refs/heads/main")) branch = "main";
+        else if (exists(prefix + "master") || exists("refs/heads/master")) branch = "master";
+        else {
+          const configured = run(["config", "--get", "init.defaultBranch"]);
+          const name = configured.stdout.replace(/\n$/, "");
+          if (!configured.code && name && exists("refs/heads/" + name)) branch = name;
+        }
+      }
       return branch ? { status: "ok", branch, mirror: false } : query.failure("branch-unproven");
     }
   }
@@ -277,30 +292,4 @@ export function checkoutDefaultBranch(dir: string, timeoutMs = defaultBudgetMs):
 export function originFetchDefaultBranch(dir: string, timeoutMs = defaultBudgetMs): string | null {
   const proof = resolveDefaultBranch(dir, "origin", "fetch", timeoutMs);
   return proof.status === "ok" ? proof.branch : null;
-}
-
-/** Prove the live fetch default from a remote HEAD symref and its advertised object. */
-export function remoteDefaultBranch(dir: string, remote: string, timeoutMs = defaultBudgetMs): string | null {
-  return remoteHead(branchQuery(dir, timeoutMs), remote);
-}
-
-function localRepositoryHead(run: Query["run"]): string | null {
-  const prefix = "refs/remotes/origin/";
-  const target = run(["symbolic-ref", "--quiet", prefix + "HEAD"]);
-  const exists = (ref: string) => run(["show-ref", "--verify", "--quiet", ref]).code === 0;
-  if (target.code === 0) {
-    const ref = target.stdout.replace(/\n$/, "");
-    return ref.startsWith(prefix) && exists(ref) ? ref.slice(prefix.length) || null : null;
-  }
-  if (target.code !== 1 || target.termination) return null;
-  if (exists(prefix + "main") || exists("refs/heads/main")) return "main";
-  if (exists(prefix + "master") || exists("refs/heads/master")) return "master";
-  const configured = run(["config", "--get", "init.defaultBranch"]);
-  const branch = configured.stdout.replace(/\n$/, "");
-  return !configured.code && branch && exists("refs/heads/" + branch) ? branch : null;
-}
-
-/** Resolve a repository's default using the local remote HEAD or a verifiable conventional branch. */
-export function repositoryDefaultBranch(dir: string): string | null {
-  return localRepositoryHead(branchQuery(dir, 3000).run);
 }
