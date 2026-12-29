@@ -1,5 +1,6 @@
 import type { PhaseProjection } from "../phase/phase-types";
-import { collectPhaseVerification, finalVerificationWitness } from "../phase/verification-witness";
+import { finalVerificationEvidence } from "../phase/final-verification";
+import { collectPhaseVerification } from "../phase/verification-witness";
 import { currentTaskCheckout } from "../task-checkout/checkout";
 import type { RelayBinding } from "../relay/relay-projection";
 import { relative, resolve } from "node:path";
@@ -157,7 +158,11 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
             ? "deployment"
             : verificationKinds.has(kind)
               ? kind === "verify" && typeof payload.meta?.verification_profile === "string"
-                ? "verification_profile:" + payload.meta.verification_profile
+                ? JSON.stringify([
+                    "verification_profile",
+                    payload.meta.verification_profile,
+                    payload.meta.verification_scope === "phase" ? "phase" : "full",
+                  ])
                 : kind === "verify" && payload.meta?.verification_scope === "phase"
                   ? "phase_verification"
                   : "verification"
@@ -192,8 +197,8 @@ export function memoryRepos(
       .sort((a, b) => a[1].event.seq - b[1].event.seq)
       .map(([category, fact]) => reviewReceipt(ledger, binding, fact, category.slice("review:".length)));
     const verificationProfiles = [...(latest?.entries() ?? [])]
-      .filter(([category]) => category.startsWith("verification_profile:"))
-      .map(([, fact]) => verificationReceipt(ledger, binding, fact));
+      .filter(([category]) => category.startsWith('["verification_profile",'))
+      .map(([, fact]) => verificationReceipt(ledger, binding, fact, phase));
     const inheritedReview = boundAbsorptions(ledger, repo, spec, "review").at(-1);
     const inheritedVerification = boundAbsorptions(ledger, repo, spec, "verify").at(-1);
     return {
@@ -242,10 +247,11 @@ export function memoryRepos(
 function finalFullVerification(ledger: LedgerReader, { repo, task, spec }: Binding, liveHead: string | null) {
   if (liveHead && spec.state === "FROZEN") {
     try {
-      const { dir, head } = currentTaskCheckout(ledger.workbenchRoot, repo, "projection");
+      const { head } = currentTaskCheckout(ledger.workbenchRoot, repo, "projection");
       if (head === liveHead) {
-        const seq = finalVerificationWitness(ledger, task.task_id, repo, dir, head, spec.freeze_seq);
+        const { seq, missing_profile } = finalVerificationEvidence(ledger, task.task_id, repo, head, spec);
         if (seq !== undefined) return { status: "pass" as const, seq };
+        if (missing_profile !== undefined) return { status: "required" as const, seq: null, missing_profile };
       }
     } catch {
       // Unavailable live inputs cannot establish the final gate.

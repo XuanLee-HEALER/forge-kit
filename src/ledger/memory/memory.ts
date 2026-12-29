@@ -257,7 +257,7 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
             ({ id, reason, status }) => `${id} ${status} (${reason})`,
           ),
           ...(repo.verification_profiles ?? []).flatMap((fact) => [
-            `profile ${fact.verification_profile} · ${fact.status} · #${fact.seq}`,
+            `profile ${fact.verification_profile} · ${fact.verification_scope ?? "full"} · ${fact.status} ${fact.freshness}${fact.reason ? " " + fact.reason : ""} · #${fact.seq}`,
             ...fact.stages.map(
               (stage) =>
                 `profile ${fact.verification_profile} · ${stage.stage} ${stage.reused ? "reused" : stage.status}`,
