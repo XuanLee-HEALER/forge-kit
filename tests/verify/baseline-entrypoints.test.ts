@@ -63,7 +63,15 @@ function readiness(f: Fixture, t: Task) {
 function rawFailure(t: Task) {
   const result = t.verify();
   refusal(result, /baseline/i);
-  expect(JSON.parse(result.out)).toMatchObject({ ok: false, results: rawResults });
+  const output = JSON.parse(result.out);
+  expect(output).toMatchObject({ ok: false, results: rawResults });
+  return output;
+}
+function originalCompile(t: Task) {
+  const original = t.evidence().find(({ receipt }) => receipt.kind === "verify")!;
+  expect(original.receipt.meta.stages[0]).toMatchObject(rawResults[0]);
+  expect(original.receipt.meta.stages[0].reused).not.toBe(true);
+  return { reused: true, reused_from_seq: original.seq, reused_from_sha: t.repo.head() };
 }
 
 test(
@@ -74,6 +82,7 @@ test(
       const t = f.open(f.initRepo("service"), "public-readiness");
       t.review();
       rawFailure(t);
+      const compile = originalCompile(t);
       const id = waiver(f, t);
       waiverStatus(f, t, id, "PENDING");
       const first = readiness(f, t);
@@ -92,8 +101,9 @@ test(
       const before = f.trace().length;
       const continued = JSON.parse(t.verify().out);
       expect(continued.results).toMatchObject([...rawResults, { stage: "integration", exit_code: 0 }]);
+      expect(continued.results[0]).toMatchObject(compile);
       expect(JSON.stringify(continued.results[1])).toContain(id);
-      expect(f.trace().slice(before)).toEqual(["compile:0", "baseline:19", "integration:0"]);
+      expect(f.trace().slice(before)).toEqual(["baseline:19", "integration:0"]);
       const complete = readiness(f, t);
       expect(complete).toMatchObject({ ready: true, missing: [] });
       expect(JSON.stringify(complete.baseline_waivers)).toContain(id);
@@ -127,6 +137,7 @@ test(
       const t = f.open(f.initRepo("service"), "revoked-in-baseline");
       t.review();
       rawFailure(t);
+      const compile = originalCompile(t);
       const id = waiver(f, t);
       f.approve(id);
       waiverStatus(f, t, id, "APPROVED");
@@ -135,9 +146,9 @@ test(
 
       writeFileSync(flag, id);
       const before = f.trace().length;
-      rawFailure(t);
+      expect(rawFailure(t).results[0]).toMatchObject(compile);
       expect(readFileSync(witnessed, "utf8")).toContain(id);
-      expect(f.trace().slice(before)).toEqual(["compile:0", "baseline:19"]);
+      expect(f.trace().slice(before)).toEqual(["baseline:19"]);
       waiverStatus(f, t, id, "REVOKED");
       expect(readiness(f, t).ready).toBe(false);
       refusal(t.close(), /verify|baseline|verification/i);
