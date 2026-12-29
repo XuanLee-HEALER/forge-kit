@@ -164,3 +164,53 @@ test("T07 named proof invalidation by strategy, action input, fixture and absent
     f.s.cleanup();
   }
 }, 30_000);
+
+test("T04 selected profile controls fail-fast and stage and prepare timeouts", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([{ id: "first" }, { id: "second" }], {
+      fail_fast: true,
+      timeout_ms: 20_000,
+      prepare_timeout_ms: 20_000,
+      profiles: {
+        acceptance: {
+          stages: ["first", "second"],
+          fail_fast: false,
+          timeout_ms: 200,
+          prepare_timeout_ms: 200,
+          environment: "isolated",
+          prepare: ["prepare"],
+        },
+      },
+    });
+    writeFileSync(f.control, JSON.stringify({ id: "first", exit: 19 }));
+    expect(f.verify(r, "--mode", "all", ...profile).code).not.toBe(0);
+    expect(f.events().map(({ id }) => id)).toEqual(["prepare", "first", "second"]);
+    let before = f.events().length;
+    writeFileSync(f.control, JSON.stringify({ id: "first", sleep: true }));
+    const stageStart = performance.now();
+    expect(f.verify(r, "--mode", "all", ...profile).code).not.toBe(0);
+    expect(performance.now() - stageStart).toBeLessThan(8000);
+    expect(
+      f
+        .events()
+        .slice(before)
+        .map(({ id }) => id),
+    ).toContain("first");
+    before = f.events().length;
+    writeFileSync(f.control, JSON.stringify({ id: "prepare", sleep: true }));
+    const prepareStart = performance.now();
+    expect(f.verify(r, "--mode", "all", ...profile).code).not.toBe(0);
+    expect(performance.now() - prepareStart).toBeLessThan(8000);
+    expect(
+      f
+        .events()
+        .slice(before)
+        .map(({ id }) => id),
+    ).toEqual(["prepare"]);
+    rmSync(f.control);
+    f.run(r, ["prepare", "first", "second"], ...profile);
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
