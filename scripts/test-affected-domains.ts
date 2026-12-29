@@ -1,3 +1,31 @@
+// Documentation readers and generated book checks depend on content without
+// static import edges. Keep their exact test files separate from domain mappings.
+export const changelogTests = [
+  "tests/rex/docs.test.ts",
+  "tests/workbench/project-infra.test.ts",
+  "tests/workbench/public-docs-contract.test.ts",
+];
+
+export const docsSourceTests = [
+  "tests/apply/live-map-contract.test.ts",
+  "tests/instance/delegated-skill-roles.test.ts",
+  "tests/instance/extension-contracts.test.ts",
+  "tests/instance/portable-installation.test.ts",
+  "tests/portable/package.test.ts",
+  "tests/rex/capability-docs.test.ts",
+  "tests/rex/docs.test.ts",
+  "tests/ui/launch.test.ts",
+  "tests/ui/service-cli.test.ts",
+  "tests/upgrade/review-controller-installation.test.ts",
+  "tests/upgrade/verification-guidance.test.ts",
+  "tests/verify/installed-configuration.test.ts",
+  "tests/workbench/default-engineering-standards.test.ts",
+  "tests/workbench/distribution.test.ts",
+  "tests/workbench/docs-build.test.ts",
+  "tests/workbench/public-docs-contract.test.ts",
+  "tests/workbench/standalone-book.test.ts",
+];
+
 // One row owns the shared implicit domains of related paths; prefix rows still
 // apply independently. Only changed roots participate in these mappings.
 export const testDomains: readonly [readonly string[], readonly string[]][] = [
