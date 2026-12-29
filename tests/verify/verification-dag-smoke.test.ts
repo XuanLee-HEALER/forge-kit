@@ -175,7 +175,7 @@ process.exit(code);`,
         ...event,
         receipt: JSON.parse(event.payload_json),
       }));
-  function verify(code: number, executed: string[]) {
+  function verify(code: number, executed: string[], recorded = executed) {
     const start = trace().length;
     const previous = receipts().filter((row: { receipt: { kind: string } }) => row.receipt.kind === "verify");
     const result = call("verify", "--task", id, "--repo", "service", "--mode", "all");
@@ -186,7 +186,7 @@ process.exit(code);`,
     const summary = JSON.parse(result.out);
     expect(summary.ok).toBe(code === 0);
     expect(summary.reused).not.toBe(true);
-    expect(summary.results.map((row: { stage: string }) => row.stage)).toEqual(executed);
+    expect(summary.results.map((row: { stage: string }) => row.stage)).toEqual(recorded);
     const full = receipts().filter((row: { receipt: { kind: string } }) => row.receipt.kind === "verify");
     expect(full.length).toBe(previous.length + 1);
     const last = full.at(-1)!;
@@ -201,7 +201,7 @@ process.exit(code);`,
         meta: { mode: "all", freeze_seq: status().spec.freeze_seq, selected_stages: stageIds },
       },
     });
-    expect(last.receipt.meta.stages.map((row: { stage: string }) => row.stage)).toEqual(executed);
+    expect(last.receipt.meta.stages.map((row: { stage: string }) => row.stage)).toEqual(recorded);
     return last;
   }
   const waiver = (stage: string) =>
@@ -292,7 +292,14 @@ test(
         ).ok,
       ).toBe(true);
       const targeted = f.receipts().at(-1)!;
-      const passed = f.verify(0, stageIds);
+      const passed = f.verify(0, ["docs", "test"], stageIds);
+      expect(passed.receipt.meta.stages[0]).toMatchObject({
+        stage: "build",
+        exit_code: 0,
+        reused: true,
+        reused_from_seq: failed.seq,
+        reused_from_sha: failed.sha,
+      });
       for (const [stage, exit, waiver] of [
         ["docs", 19, docs],
         ["test", 23, testWaiver],
