@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
+import { codexExecutable, readCodexArgv } from "./codex-argv";
 
 export interface ProcessIdentity {
   pid: number;
@@ -7,7 +7,10 @@ export interface ProcessIdentity {
   tty: string;
 }
 
+type CodexKind = "ordinary" | "daemon" | "unknown";
+
 interface ProcessRow extends ProcessIdentity {
+  codexKind?: CodexKind;
   ppid: number;
   group: number;
   foreground: number;
@@ -49,29 +52,32 @@ function parseProcessRow(line: string): ProcessRow | null {
 }
 
 /** Read a single process with an immutable start stamp and terminal group. */
-function processRow(pid: number): ProcessRow | null {
+function processRow(pid: number, timeout = 1500): ProcessRow | null {
   if (!Number.isSafeInteger(pid) || pid <= 1) return null;
-  const output = readProcessTable([
-    "-ww",
-    "-p",
-    String(pid),
-    "-o",
-    "pid=",
-    "-o",
-    "ppid=",
-    "-o",
-    "pgid=",
-    "-o",
-    "tpgid=",
-    "-o",
-    "tty=",
-    "-o",
-    "stat=",
-    "-o",
-    "lstart=",
-    "-o",
-    "comm=",
-  ]);
+  const output = readProcessTable(
+    [
+      "-ww",
+      "-p",
+      String(pid),
+      "-o",
+      "pid=",
+      "-o",
+      "ppid=",
+      "-o",
+      "pgid=",
+      "-o",
+      "tpgid=",
+      "-o",
+      "tty=",
+      "-o",
+      "stat=",
+      "-o",
+      "lstart=",
+      "-o",
+      "comm=",
+    ],
+    timeout,
+  );
   const row = output ? parseProcessRow(output) : null;
   return row?.pid === pid ? row : null;
 }
@@ -94,8 +100,8 @@ function processSnapshot(timeout = 1500): Map<number, ProcessRow> | null {
 
 function foregroundCodex(row: ProcessRow): boolean {
   return (
-    /^codex(?:-(?:aarch64|x86_64)-apple-darwin)?$/.test(basename(row.command)) &&
-    !daemonPath(row) &&
+    codexExecutable(row.command) &&
+    row.codexKind === "ordinary" &&
     row.tty !== "??" &&
     row.tty !== "?" &&
     row.group > 0 &&
@@ -145,19 +151,124 @@ export function processStartSecond(stamp: string): number | null {
   return time / 1000;
 }
 
-function daemonPath(row: ProcessRow): boolean {
-  return row.command.includes("app-server-daemon");
+const globalFlags = new Set([
+  "--oss",
+  "--search",
+  "--no-alt-screen",
+  "--no-daemon",
+  "--strict-config",
+  "--cloud",
+  "--worktree",
+  "--approve-for-me",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-bypass-hook-trust",
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+]);
+const globalValues = new Set([
+  "-c",
+  "--config",
+  "-C",
+  "--cd",
+  "-m",
+  "--model",
+  "-p",
+  "--profile",
+  "-s",
+  "--sandbox",
+  "-a",
+  "--ask-for-approval",
+  "--enable",
+  "--disable",
+  "--add-dir",
+  "--remote",
+  "--remote-auth-token-env",
+  "--env",
+  "--local-provider",
+]);
+
+/** Classify only command and option positions in independent argv fields. */
+function argvKind(argv: string[]): CodexKind {
+  for (let index = 1; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "app-server" || arg === "--managed-daemon") return "daemon";
+    if (arg === "--" || !arg.startsWith("-") || arg === "-") return "ordinary";
+    if (globalFlags.has(arg)) continue;
+    if (globalValues.has(arg)) {
+      const value = argv[++index];
+      if (value === undefined || value.startsWith("-")) return "unknown";
+      continue;
+    }
+    const equals = arg.indexOf("=");
+    if (arg.startsWith("--") && equals > 0 && globalValues.has(arg.slice(0, equals))) continue;
+    if (/^-[cCmpsa].+/.test(arg)) continue;
+    if (arg === "-i" || arg === "--image" || arg.startsWith("--image=")) {
+      if (arg === "-i" || arg === "--image") {
+        const value = argv[++index];
+        if (value === undefined || value.startsWith("-")) return "unknown";
+      }
+      while (index + 1 < argv.length && !argv[index + 1].startsWith("-")) index++;
+      continue;
+    }
+    return "unknown";
+  }
+  return "ordinary";
 }
 
-function codexDaemon(row: ProcessRow): boolean {
-  return daemonPath(row) && /^codex(?:-(?:aarch64|x86_64)-apple-darwin)?$/.test(basename(row.command));
+/** Bind the targeted argv observation to a single snapshot row, caching only its classification. */
+function classify(row: ProcessRow, deadline: number): CodexKind {
+  if (row.codexKind !== undefined) return row.codexKind;
+  let kind: CodexKind = "unknown";
+  if (row.command.includes("app-server-daemon")) kind = "daemon";
+  else if (!codexExecutable(row.command)) kind = "ordinary";
+  else if (Date.now() < deadline) {
+    const argv = readCodexArgv(row.pid);
+    if (
+      Array.isArray(argv) &&
+      argv[0] === row.command &&
+      argv.every((arg) => typeof arg === "string" && !arg.includes("\0"))
+    ) {
+      const observed = processRow(row.pid, deadline - Date.now());
+      if (
+        observed &&
+        Date.now() < deadline &&
+        sameProcess(row, observed) &&
+        row.ppid === observed.ppid &&
+        row.group === observed.group &&
+        row.foreground === observed.foreground &&
+        row.command === observed.command &&
+        !/^[ZT]/.test(observed.state)
+      ) {
+        kind = argv.daemonPath ? "daemon" : argvKind(argv);
+      }
+    }
+  }
+  row.codexKind = kind;
+  return kind;
+}
+
+/** Eagerly classify only the ancestors reachable from a caller at snapshot capture. */
+function classifyAncestry(rows: Map<number, ProcessRow>, pid: number, deadline: number): void {
+  const seen = new Set<number>();
+  for (let depth = 0; depth < 24 && pid > 1; depth++) {
+    const row = rows.get(pid);
+    if (!row || seen.has(pid)) return;
+    seen.add(pid);
+    classify(row, deadline);
+    pid = row.ppid;
+  }
 }
 
 /** Distinguish verified daemon ancestry from missing or unsafe foreground identity in one snapshot. */
 export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; daemon: boolean } {
   const unknown = { root: null, daemon: false };
+  const deadline = Date.now() + timeout;
   const rows = processSnapshot(timeout);
   if (!rows) return unknown;
+  classifyAncestry(rows, process.ppid, deadline);
+  if (Date.now() >= deadline) return unknown;
   let found: ProcessIdentity | null = null;
   let tty: string | undefined;
   let blocked = false;
@@ -167,8 +278,9 @@ export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; d
     const row = rows.get(pid);
     if (!row || seen.has(pid) || row.ppid === pid || seen.has(row.ppid)) return unknown;
     seen.add(pid);
-    if (codexDaemon(row)) return { root: null, daemon: true };
-    if (daemonPath(row) || row.tty === "??" || row.tty === "?" || (tty && tty !== row.tty)) blocked = true;
+    if (row.codexKind === "daemon" && codexExecutable(row.command)) return { root: null, daemon: true };
+    if (row.codexKind !== "ordinary" || row.tty === "??" || row.tty === "?" || (tty && tty !== row.tty))
+      blocked = true;
     tty ??= row.tty;
     if (!blocked && foregroundCodex(row)) found = identity(row);
     pid = row.ppid;
@@ -188,27 +300,39 @@ export function isCodexDaemonAncestry(timeout = 1500): boolean {
 
 /** Check that a previously registered PID is still the same foreground Codex process. */
 export function liveCodex(identity: ProcessIdentity): boolean {
+  const deadline = Date.now() + 1500;
   const row = processRow(identity.pid);
-  return Boolean(row && foregroundCodex(row) && sameProcess(identity, row));
+  return Boolean(
+    row && classify(row, deadline) === "ordinary" && foregroundCodex(row) && sameProcess(identity, row),
+  );
 }
 
 /** Take a bounded snapshot for multiple related terminal and registered-process checks. */
 export function terminalProcessSnapshot(timeout = 1500) {
+  const deadline = Date.now() + timeout;
   const rows = processSnapshot(timeout);
   if (!rows) return null;
   return {
     foregroundIdentity(pid: number): ProcessIdentity | null {
       const row = rows.get(pid);
-      return row && foregroundCodex(row) ? identity(row) : null;
+      return row && Date.now() < deadline && classify(row, deadline) === "ordinary" && foregroundCodex(row)
+        ? identity(row)
+        : null;
     },
     contains(codex: ProcessIdentity, terminalPid: number): boolean {
       const root = rows.get(codex.pid);
-      if (!root || !foregroundCodex(root) || !sameProcess(codex, root)) return false;
+      if (
+        !root ||
+        classify(root, deadline) !== "ordinary" ||
+        !foregroundCodex(root) ||
+        !sameProcess(codex, root)
+      )
+        return false;
       let pid = codex.pid;
       for (let depth = 0; depth < 24 && pid > 1; depth++) {
         const row = rows.get(pid);
-        if (!row || row.tty !== codex.tty) return false;
-        if (pid === terminalPid) return true;
+        if (!row || row.tty !== codex.tty || classify(row, deadline) !== "ordinary") return false;
+        if (pid === terminalPid) return Date.now() < deadline;
         if (row.ppid === pid) return false;
         pid = row.ppid;
       }
@@ -228,6 +352,7 @@ interface NotificationProcessRow extends ProcessRow {
 
 /** Capture notification ancestry with ownership evidence, leaving binding snapshots unchanged. */
 export function notificationProcessSnapshot(timeout: number): Map<number, NotificationProcessRow> | null {
+  const deadline = Date.now() + timeout;
   const output = readProcessTable(
     ["-ww", "-axo", "uid=,pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm="],
     timeout,
@@ -242,7 +367,8 @@ export function notificationProcessSnapshot(timeout: number): Map<number, Notifi
     if (!Number.isSafeInteger(uid) || !row || rows.has(row.pid)) return null;
     rows.set(row.pid, { ...row, uid });
   }
-  return rows;
+  classifyAncestry(rows, process.pid, deadline);
+  return Date.now() < deadline ? rows : null;
 }
 
 /** Prove the live PPID chain from the caller to the terminal child through its foreground. */
@@ -278,6 +404,7 @@ export function notificationAncestry(
       seen.has(row.ppid) ||
       row.ppid === pid ||
       !validNotificationRow(row) ||
+      row.codexKind !== "ordinary" ||
       (pid === process.pid && row.ppid !== process.ppid)
     )
       return null;
