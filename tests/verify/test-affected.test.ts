@@ -396,6 +396,8 @@ const bookConsumers = [
   "tests/apply/live-map-contract.test.ts",
   "tests/instance/delegated-skill-roles.test.ts",
   "tests/instance/extension-contracts.test.ts",
+  // Portable installation traverses every packed file, including the generated book.
+  "tests/instance/portable-installation.test.ts",
   "tests/portable/package.test.ts",
   "tests/rex/capability-docs.test.ts",
   "tests/rex/docs.test.ts",
@@ -403,6 +405,8 @@ const bookConsumers = [
   "tests/ui/service-cli.test.ts",
   "tests/upgrade/review-controller-installation.test.ts",
   "tests/upgrade/verification-guidance.test.ts",
+  // Installed configuration checks archive paths and all unpacked file contents.
+  "tests/verify/installed-configuration.test.ts",
   "tests/workbench/default-engineering-standards.test.ts",
   "tests/workbench/distribution.test.ts",
   "tests/workbench/docs-build.test.ts",
