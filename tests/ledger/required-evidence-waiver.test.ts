@@ -205,6 +205,9 @@ test(
       });
       t.detach(main);
       t.attach(feature);
+      // The earlier full verification belongs to the previous attachment.
+      expect(readiness(f, t).missing).toContainEqual(expect.stringMatching(/Missing completed verification/));
+      readyCandidate(f, t);
       gaps(f, t, ["staging", "smoke"]);
 
       const kindId = approveWaiver(f, t, "smoke");
