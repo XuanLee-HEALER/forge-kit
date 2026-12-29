@@ -1,5 +1,7 @@
 import { writeSync } from "node:fs";
 import { redactAuditText } from "../shared/redact";
+import { writeNotifyDevice } from "./notify-device";
+import { resolveNotifyTarget } from "./notify-target";
 import { inRex } from "./process";
 
 /** Emit best-effort Rex program status independently of machine-readable stdout. */
@@ -8,7 +10,7 @@ export function notifyRex(
   kind?: "permission" | "question",
   message?: string,
 ): void {
-  if (!inRex() || process.env.CI || !process.stderr.isTTY) return;
+  if (!inRex() || process.env.CI) return;
   try {
     const fallback =
       kind === "question" ? "Forge is waiting for an answer" : "Forge requires operator attention";
@@ -19,7 +21,12 @@ export function notifyRex(
       state === "blocked"
         ? `state=blocked:kind=${kind ?? "permission"}:app=forge:msg=${Buffer.from(safe).toString("base64")}`
         : `state=${state}:app=forge`;
-    writeSync(2, `\x1b]7501;${fields}\x1b\\`);
+    const data = Buffer.from(`\x1b]7501;${fields}\x1b\\`);
+    if (process.stderr.isTTY) writeSync(2, data);
+    else {
+      const path = resolveNotifyTarget();
+      if (path) writeNotifyDevice(path, data);
+    }
   } catch {
     // A terminal error cannot change the operation's outcome.
   }

@@ -5,7 +5,8 @@ import { daemonTargets } from "./session-target";
 
 export { type RexResult, parseRexObject, runRex } from "./process-cli";
 
-function localRexServer(): boolean {
+/** Reject explicitly remote server endpoints for local process evidence. */
+export function localRexServer(): boolean {
   const server = process.env.REX_SERVER;
   // The local Rex CLI exports a Unix socket endpoint in its terminal environment.
   return !server || server === "local" || /^unix:(?:\/\/)?\/(?!\/)/.test(server);
