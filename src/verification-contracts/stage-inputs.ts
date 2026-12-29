@@ -106,7 +106,7 @@ export function preparationAffected(
   });
 }
 
-/** Check the selected closure and its applicable preparation against the changed paths. */
+/** Check whether a selected closure lacks finite path filters or has affected inputs across commits. */
 export function affectedVerificationInputs(
   root: string,
   repo: string,
@@ -117,11 +117,15 @@ export function affectedVerificationInputs(
   environment = settings.environment,
 ) {
   return (
-    closure.some(
-      (id) =>
-        stagePathMatches(config.stages.get(id)!.value, paths) ||
-        stageInputsAffected(root, repo, config, id, paths),
-    ) ||
+    closure.some((id) => {
+      const stage = config.stages.get(id)!.value;
+      // Without filters, a changed commit identity alone requires a fresh execution.
+      return (
+        (!stage.when_globs?.length && !stage.exclude_globs?.length) ||
+        stagePathMatches(stage, paths) ||
+        stageInputsAffected(root, repo, config, id, paths)
+      );
+    }) ||
     (environment === "isolated" && preparationAffected(root, repo, config, settings, paths, true))
   );
 }
