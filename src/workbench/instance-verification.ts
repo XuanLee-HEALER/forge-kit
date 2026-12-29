@@ -93,7 +93,7 @@ type ResolvedVerificationSelection = VerificationSelection &
     timeout_ms: number;
   };
 
-export interface VerificationSettings extends VerificationSelection, VerificationPlans {
+export interface VerificationSettings extends VerificationSelection, Partial<VerificationPlans> {
   max_parser_input_mb?: number;
   max_concurrent?: number;
   timeout_ms: number;
@@ -392,15 +392,15 @@ export function decodeVerificationSettings(
     id: "default",
     source,
     value: {
-      profiles: Object.hasOwn(v, "profiles")
-        ? decodeProfiles(v.profiles, verificationPath + ".profiles")
-        : Object.create(null),
-      required_profiles: Object.hasOwn(v, "required_profiles")
-        ? uniqueIds(v.required_profiles, verificationPath + ".required_profiles")
-        : [],
-      forbidden_paths: Object.hasOwn(v, "forbidden_paths")
-        ? nonAdvanceableGlobs(v.forbidden_paths, verificationPath + ".forbidden_paths")
-        : [],
+      ...(Object.hasOwn(v, "profiles") && {
+        profiles: decodeProfiles(v.profiles, verificationPath + ".profiles"),
+      }),
+      ...(Object.hasOwn(v, "required_profiles") && {
+        required_profiles: uniqueIds(v.required_profiles, verificationPath + ".required_profiles"),
+      }),
+      ...(Object.hasOwn(v, "forbidden_paths") && {
+        forbidden_paths: nonAdvanceableGlobs(v.forbidden_paths, verificationPath + ".forbidden_paths"),
+      }),
       ...(v.max_concurrent !== undefined && {
         max_concurrent: positiveInteger("max_concurrent", 1, Number.MAX_SAFE_INTEGER),
       }),

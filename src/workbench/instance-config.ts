@@ -46,7 +46,33 @@ export interface Effective<T> {
 export function parseInstanceYaml(bytes: Buffer): unknown {
   const document = parseDocument(bytes.toString(), { logLevel: "silent", prettyErrors: false });
   if (document.errors.length) throw document.errors[0];
+  // Maps preserve YAML key types until profile IDs have been validated. Object
+  // conversion would silently merge distinct keys such as "1" and 01.
+  const mapping = document.toJS({ mapAsMap: true });
+  const extensions = mapping instanceof Map ? mapping.get("extensions") : undefined;
+  const verification = extensions instanceof Map ? extensions.get("verification") : undefined;
+  if (verification instanceof Map) {
+    const path = "extensions.verification";
+    validateProfileKeys(verification.get("profiles"), path + ".profiles");
+    const repos = verification.get("repos");
+    if (repos instanceof Map) {
+      for (const [repo, settings] of repos) {
+        if (settings instanceof Map) {
+          validateProfileKeys(settings.get("profiles"), path + ".repos." + String(repo) + ".profiles");
+        }
+      }
+    }
+  }
   return document.toJS();
+}
+
+/** Reject non-string names before YAML object conversion can erase their original type. */
+function validateProfileKeys(profiles: unknown, path: string) {
+  if (!(profiles instanceof Map)) return;
+  for (const name of profiles.keys()) {
+    if (typeof name !== "string")
+      throw new RuntimeConfigError(path + " must use string profile IDs as keys (quote numeric names)");
+  }
 }
 
 /** Read the declared list before canonicalizing paths or requiring mounted repositories. */
@@ -64,7 +90,8 @@ export function readInstanceConfig(root: string) {
   try {
     file = localPath(root, ".workbench/workbench.yaml");
     cfg = record(parseInstanceYaml(readRequired(file)), "workbench");
-  } catch {
+  } catch (error) {
+    if (error instanceof RuntimeConfigError) throw error;
     throw new RuntimeConfigError(
       "Cannot load .workbench/workbench.yaml. Use a readable local file with a valid YAML mapping",
     );
