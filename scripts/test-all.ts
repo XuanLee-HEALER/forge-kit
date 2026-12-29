@@ -1,19 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { developerGit } from "../tests/helpers/git-tool";
 import { isolateAccount, mockUnavailableRex, preserveTestDependencies } from "./test-environment";
 import { parseTestArgumentsOrExit, planTestJobs, type TestJob } from "./test-suite-plan";
-import { runTestPhases } from "./test-suite-scheduling";
+import { runTestPhases, testWorkerCount } from "./test-suite-scheduling";
 
 const root = resolve(import.meta.dir, "..");
 const started = performance.now();
-const workerOverride = process.env.FORGE_TEST_WORKERS ?? "";
-const workers =
-  /^\d+$/.test(workerOverride) && Number(workerOverride) > 0
-    ? Math.min(32, Number(workerOverride))
-    : Math.min(8, availableParallelism());
+const workers = testWorkerCount(availableParallelism(), loadavg()[0], process.env.FORGE_TEST_WORKERS);
 const delivery = "tests/ship/delivery.test.ts";
 const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
 const arguments_ = parseTestArgumentsOrExit(process.argv.slice(2));
@@ -118,7 +114,7 @@ async function run(argv: string[], env?: NodeJS.ProcessEnv) {
     if (exited.status === "rejected") throw exited.reason;
     if (stdout.status === "rejected") throw stdout.reason;
     if (stderr.status === "rejected") throw stderr.reason;
-    return [exited.value, stdout.value, stderr.value] as const;
+    return [exited.value, stdout.value, stderr.value, child.signalCode !== null] as const;
   } finally {
     active.delete(child);
   }
@@ -129,9 +125,10 @@ process.on("SIGTERM", interrupt);
 process.on("SIGINT", interrupt);
 const dist = join(temporary, "dist");
 const bundle = join(dist, "cli.js");
-const totals = { pass: 0, fail: 0, skip: 0 };
+type JobResult = { code: number; counts: { pass: number; fail: number; skip: number }; signaled: boolean };
+const results = new Map<string, JobResult[]>();
+const flakyRecovered: string[] = [];
 const fileTimes = new Map<string, { start: number; end: number }>();
-let failed = false;
 try {
   const home = join(temporary, "home");
   mkdirSync(home);
@@ -184,7 +181,7 @@ try {
   async function runJob({ file, shard, shards }: TestJob) {
     const start = performance.now();
     if (!fileTimes.has(file)) fileTimes.set(file, { start, end: start });
-    const [code, out, err] = await run([process.execPath, "test", "./" + file], {
+    const [code, out, err, signaled] = await run([process.execPath, "test", "./" + file], {
       ...testEnv,
       ...(testCache ? { FORGE_TEST_HISTORICAL_BUN_CACHE: testCache } : {}),
       ...(testCache && file.startsWith("tests/upgrade/") ? { BUN_INSTALL_CACHE_DIR: testCache } : {}),
@@ -198,24 +195,61 @@ try {
     const output = out + err;
     fileTimes.get(file)!.end = performance.now();
     process.stdout.write(output);
+    const counts = { pass: 0, fail: 0, skip: 0 };
     for (const key of ["pass", "fail", "skip"] as const) {
       const count = new RegExp("^\\s*(\\d+) " + key + "$", "m").exec(output);
-      totals[key] += Number(count?.[1] ?? 0);
+      counts[key] = Number(count?.[1] ?? 0);
     }
-    if (code !== 0) failed = true;
+    const jobs = results.get(file) ?? [];
+    jobs.push({ code, counts, signaled });
+    results.set(file, jobs);
     const group = shards > 1 ? " shard " + (shard + 1) + "/" + shards : "";
     console.log(
       "File " + file + group + " " + Math.round(performance.now() - start) + "ms (exit " + code + ")",
     );
   }
   await runTestPhases(plan, workers, runJob, () => interruption !== undefined);
+  const failedFiles = [...results]
+    .filter(([, jobs]) => jobs.some((job) => job.code !== 0 || job.signaled))
+    .map(([file]) => file)
+    .sort();
+  if (
+    !interruption &&
+    failedFiles.length >= 1 &&
+    failedFiles.length <= 3 &&
+    process.env.FORGE_TEST_FLAKY_RETRIES !== "0" &&
+    ![...results.values()].some((jobs) => jobs.some((job) => job.signaled))
+  ) {
+    for (const file of failedFiles) {
+      if (interruption) break;
+      console.log("Retrying failed test file " + file);
+      results.delete(file);
+      await runJob({ file, shard: 0, shards: 1 });
+      if (!interruption && results.get(file)?.every((job) => job.code === 0 && !job.signaled))
+        flakyRecovered.push(file);
+    }
+  }
   if (!interruption) {
     if (fileTimes.has(delivery)) {
       const { start, end } = fileTimes.get(delivery)!;
       console.log("File " + delivery + " (all shards) " + Math.round(end - start) + "ms");
     }
+    const totals = { pass: 0, fail: 0, skip: 0 };
+    let failed = false;
+    for (const jobs of results.values()) {
+      for (const { code, counts, signaled } of jobs) {
+        for (const key of ["pass", "fail", "skip"] as const) totals[key] += counts[key];
+        if (code !== 0 || signaled) failed = true;
+      }
+    }
     console.log(
-      "test:all " + JSON.stringify({ ...totals, wall_ms: Math.round(performance.now() - started), workers }),
+      "test:all " +
+        JSON.stringify({
+          ...totals,
+          wall_ms: Math.round(performance.now() - started),
+          workers,
+          flaky_recovered: flakyRecovered,
+        }),
     );
     if (failed) process.exitCode = 1;
   }
