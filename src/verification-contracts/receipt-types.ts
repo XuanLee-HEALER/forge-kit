@@ -1,6 +1,14 @@
 import type { VerificationSelection } from "./stage-selection";
 import type { FailureFingerprint } from "./verification-fingerprint";
-import type { NarrowedStage } from "./narrowed-stages";
+
+export interface NarrowedStage {
+  id: string;
+  reason: string;
+  prior_pass_seq?: number;
+  prior_pass_sha?: string;
+  incremental_policy_sha256?: string;
+  incremental_execution_sha256?: string;
+}
 
 export interface FullVerificationMeta extends Partial<VerificationSelection> {
   mode?: string;

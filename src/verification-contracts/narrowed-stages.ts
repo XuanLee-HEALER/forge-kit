@@ -1,14 +1,6 @@
 import { isOid } from "../git/git";
-import type { FullVerificationMeta } from "./receipt-types";
-
-export interface NarrowedStage {
-  id: string;
-  reason: string;
-  prior_pass_seq?: number;
-  prior_pass_sha?: string;
-  incremental_policy_sha256?: string;
-  incremental_execution_sha256?: string;
-}
+import type { FullVerificationMeta, NarrowedStage } from "./receipt-types";
+export type { NarrowedStage } from "./receipt-types";
 
 /** A narrowing reason is short, nonempty single-line evidence text. */
 export function validNarrowingReason(reason: unknown): reason is string {
