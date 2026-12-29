@@ -256,6 +256,7 @@ test(
         expect(guard.guardResult).toEqual(baseline.guardResult);
         expect(guard.calls).toEqual([]);
         expect(guard.frames).toEqual([]);
+        expect(guard.elapsed).toBeLessThan(4000);
         const result = probe(f, { failure });
         expect(result.calls.map((call) => call[0])).toEqual(
           failure === "lstat-error"
