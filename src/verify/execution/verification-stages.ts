@@ -62,9 +62,13 @@ export function executeVerificationStages(
       let code: number;
       let child: { started: boolean; termination?: string };
       let startupError: unknown;
+      // Preserve the last real failure if an additional launch is rejected. The abort journal
+      // then carries the startup diagnostic separately from the stage result.
+      let previous:
+        | { code: number; termination?: string; log: ReturnType<VerificationRun["finishLog"]> }
+        | undefined;
       for (;;) {
         schedule?.checkpoint();
-        attempts++;
         child = { started: false };
         try {
           code = runInstanceStage(root, id, {
@@ -83,12 +87,12 @@ export function executeVerificationStages(
             },
           });
         } catch (error) {
-          if (attempts === 1) throw error;
+          if (!previous) throw error;
           startupError = error;
-          child.termination = redactSecrets(error instanceof Error ? error.message : String(error));
           code = 1;
         }
         schedule?.checkpoint();
+        if (child.started) attempts++;
         if (
           !child.started ||
           !Number.isInteger(code) ||
@@ -99,6 +103,7 @@ export function executeVerificationStages(
           break;
         // Keep each failed attempt's own journal. The final parser and waiver must only see the final log.
         const failure = run.finishLog(run.phase, true);
+        previous = { code, termination: child.termination, log: failure };
         console.error(
           redactSecrets(
             `Verification stage ${id} attempt ${attempts} exited ${code}; retrying (${attempts + 1}/${maxAttempts}). ${failure.log_path}`,
@@ -106,10 +111,12 @@ export function executeVerificationStages(
         );
       }
       const { started } = child;
-      const termination = started
-        ? child.termination
-        : child.termination || "Verification command did not start";
-      if (!started && attempts === 1) throw new Error(termination);
+      if (!started) {
+        startupError ??= new Error(child.termination || "Verification command did not start");
+        if (!previous) throw startupError;
+        code = previous.code;
+      }
+      const termination = started ? child.termination : previous!.termination;
       const recovered = attempts > 1 && started && code === 0 && !termination;
       const result: StageResult = {
         kind: "verify",
@@ -117,18 +124,20 @@ export function executeVerificationStages(
         action: stage.value.action,
         command: ["forge", "instance", "run", id],
         options_sha256: sha256Hex(JSON.stringify([action.value, stage.value.options])),
-        exit_code: started ? code : 1,
+        exit_code: code,
         ...(attempts > 1 && {
           attempts,
           ...(recovered && { flaky_recovered: true as const }),
         }),
         ...run.incrementalProofs.get(id),
         termination,
-        ...run.finishLog(run.phase, code !== 0 || !!termination, false, {
-          checkout: dir,
-          maxInputBytes,
-          bindParser: () => execution!.parser(id),
-        }),
+        ...(started
+          ? run.finishLog(run.phase, code !== 0 || !!termination, false, {
+              checkout: dir,
+              maxInputBytes,
+              bindParser: () => execution!.parser(id),
+            })
+          : previous!.log),
       };
       const parserError = execution?.parserBindingError(id);
       if (parserError)
@@ -137,7 +146,7 @@ export function executeVerificationStages(
           .join("\n");
       if (!started) {
         results.push(result);
-        throw startupError ?? new Error(termination);
+        throw startupError;
       }
       if (recovered)
         console.error(redactSecrets(`Verification stage ${id} recovered after ${attempts} attempts.`));
