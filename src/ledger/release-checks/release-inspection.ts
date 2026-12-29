@@ -1,3 +1,6 @@
+import { resolveVerificationForRepo } from "../../workbench/instance";
+import { checkRequiredProfiles } from "../readiness/required-profiles";
+import { readinessContext } from "../readiness/readiness-context";
 import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { runGit } from "../../git/git";
@@ -177,7 +180,8 @@ export function checkReleaseSnapshot(
   deadline = Infinity,
 ) {
   const release = detail(ledger, id);
-  const reviewSettings = installedInstance(ledger.workbenchRoot)?.review?.value;
+  const instance = installedInstance(ledger.workbenchRoot);
+  const reviewSettings = instance?.review?.value;
   const errors: string[] = [],
     retry: string[] = [];
   const snapshots = new Map<string, ReturnType<typeof currentHandoff>>();
@@ -258,6 +262,27 @@ export function checkReleaseSnapshot(
       if (phaseEnabled(ledger, task_id)) {
         const gap = finalVerificationGap(ledger, task_id, [row], expected_head_sha, spec);
         if (gap) throw new Error(gap);
+      } else if (instance && resolveVerificationForRepo(instance, row.repo).required_profiles.length) {
+        const context = readinessContext(
+          ledger,
+          {
+            task_id,
+            repo: row.repo,
+            branch,
+            head_sha: expected_head_sha,
+            checkoutDir: checkout.dir,
+            postPush: !checkout.registered,
+          },
+          task,
+          true,
+        );
+        const gaps = { missing: [], hasExplicitFailure: false };
+        checkRequiredProfiles(context, gaps, true);
+        if (gaps.missing.length)
+          throw new Error(
+            gaps.missing.join("\n") +
+              ". Resume the task, complete the required verification, and hand it off again.",
+          );
       }
       requireReleaseBase(ledger, task_id, repo, item.base_branch);
       if (pr.base !== item.base_branch)

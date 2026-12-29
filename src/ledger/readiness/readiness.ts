@@ -23,6 +23,7 @@ import { applyAdvancements } from "./advancements";
 import { checkReviewReadiness } from "../review-evaluation/review-readiness";
 import type { EvidenceSourceRecord } from "./evidence-sources";
 import { finalVerificationGap } from "../phase/final-verification";
+import { checkRequiredProfiles } from "./required-profiles";
 import { phaseEnabled } from "../phase/phase-enabled";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */
@@ -101,24 +102,7 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   const summary = summarizeBranches(byBranch, attachments);
   const verification: Gaps = { missing: [], hasExplicitFailure: false };
   checkVerification(ctx, byBranch, summary, verification);
-  const required_profiles = (ctx.verification?.required_profiles ?? []).map((profile) => {
-    const profileContext = readinessContext(ledger, params, task, closing, profile);
-    const profileEvidence = collectEvidence(profileContext);
-    const summary = summarizeBranches(profileEvidence.byBranch, attachments);
-    const receipt = waiverBinding && profileEvidence.byBranch.get(waiverBinding.branch)?.verificationReceipt;
-    const status = summary.failedKinds.size
-      ? ("fail" as const)
-      : summary.hasFullReceipt
-        ? ("pass" as const)
-        : ("missing" as const);
-    if (status !== "pass") {
-      verification.hasExplicitFailure ||= status === "fail";
-      verification.missing.push(
-        `Missing or invalid completed verification for profile "${profile}"; run forge verify --task ${params.task_id} --repo ${Bun.$.escape(params.repo)} --profile ${Bun.$.escape(profile)} --mode all`,
-      );
-    }
-    return { profile, status, ...(receipt && { receipt_seq: receipt.seq }) };
-  });
+  const required_profiles = checkRequiredProfiles(ctx, verification, closing);
   const profilesPassed = required_profiles.every((entry) => entry.status === "pass");
   const finalFullGap = phaseEnabled(ledger, params.task_id)
     ? finalVerificationGap(ledger, params.task_id, attachments, params.head_sha, specState)
@@ -182,6 +166,7 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
     context: ctx,
     endpoint,
     baselineWaivers,
+    defaultHasFullReceipt: summary.hasFullReceipt,
     hasFullReceipt: summary.hasFullReceipt && profilesPassed && !finalFullGap,
     finalFullGap,
     hasWaivableVerificationFailure:
