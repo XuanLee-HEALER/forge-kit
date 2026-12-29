@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { incrementalFixture, inherited } from "./incremental-fixture";
 
 for (const globs of [["a/**"], undefined]) {
@@ -169,3 +170,48 @@ for (const isolatedFirst of [false, true]) {
     }
   }, 30_000);
 }
+
+test("T05 an actual launch failure after A succeeded invalidates the whole source event", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([
+      { id: "stageA", globs: ["a/**"] },
+      { id: "stageB", globs: ["b/**"] },
+    ]);
+    const first = f.run(r, ["stageA", "stageB"]).receipt;
+    f.makeCandidate(r, "a/one.txt", "A changed");
+    const runner = join(f.s.root, "broken-stage");
+    writeFileSync(runner, `#!${join(f.s.root, "missing-interpreter")}\nexit 0\n`, { mode: 0o755 });
+    let previous: string[] = [];
+    f.edit(({ extensions }) => {
+      previous = extensions.actions.stageB.argv;
+      extensions.actions.stageB.argv = [runner];
+    });
+    const offset = f.events().length;
+    expect(f.verify(r, "--mode", "all").code).toBe(1);
+    expect(
+      f
+        .events()
+        .slice(offset)
+        .map(({ id }) => id),
+    ).toEqual(["stageA"]);
+    const failure = f.evidence().at(-1)!;
+    expect(failure.seq).toBeGreaterThan(first.seq);
+    expect(failure).toMatchObject({
+      status: "fail",
+      meta: {
+        startup_failure: true,
+        failed_phase: "stage stageB",
+        stages: [{ stage: "stageA", exit_code: 0 }],
+      },
+    });
+    expect(failure.meta.stages[0].reused).not.toBe(true);
+    f.edit(({ extensions }) => {
+      extensions.actions.stageB.argv = previous;
+    });
+    const next = f.run(r, ["stageA", "stageB"]).receipt;
+    expect(next.meta.stages.every(({ reused }) => !reused)).toBe(true);
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
