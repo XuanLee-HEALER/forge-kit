@@ -1,8 +1,15 @@
 import { sha256Hex } from "../shared/hash";
 import { matchesGlob } from "../shared/path";
+import {
+  preparationAffected,
+  stageInputsAffected,
+  stagePathMatches,
+  type SelectionContext,
+} from "./stage-inputs";
 import type { resolveInstance } from "../workbench/instance";
 
 export interface VerificationSelection {
+  selection_version?: 2;
   base_sha: string;
   changed_files_sha256: string;
   selected_stages: string[];
@@ -14,7 +21,10 @@ export function hasConditionalVerificationStages(
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
 ) {
-  return stages.some((id) => config.stages.get(id)!.value.when_globs !== undefined);
+  return stages.some((id) => {
+    const stage = config.stages.get(id)!.value;
+    return stage.when_globs !== undefined || stage.exclude_globs !== undefined;
+  });
 }
 
 /** Resolve requested stages and their transitive dependencies in configured execution order. */
@@ -43,6 +53,7 @@ export function selectVerificationStages(
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
   requested?: readonly string[],
+  context?: SelectionContext,
 ) {
   const bytes = Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8");
   const receipt: VerificationSelection = {
@@ -51,13 +62,34 @@ export function selectVerificationStages(
     selected_stages: [],
     skipped_stages: [],
   };
+  const causal = context && context.version !== 1;
+  if (causal) receipt.selection_version = 2;
   if (requested) {
     receipt.selected_stages = phaseStageClosure(config, stages, requested);
     return { bytes, receipt };
   }
+  const impacted = new Set<string>();
+  const prepareImpact =
+    causal &&
+    (context.environment ?? context.settings.environment) === "isolated" &&
+    preparationAffected(context.root, context.repo, config, context.settings, paths);
   for (const id of new Set(stages)) {
     const stage = config.stages.get(id)!.value;
     const condition = stage.when_globs;
+    if (causal) {
+      // Only explicit causal impact propagates; an unconditional selection alone does not.
+      if (
+        prepareImpact ||
+        ((stage.when_globs || stage.exclude_globs) && stagePathMatches(stage, paths)) ||
+        stageInputsAffected(context.root, context.repo, config, id, paths) ||
+        stage.depends_on?.some((dependency) => impacted.has(dependency))
+      )
+        impacted.add(id);
+      if (stage.always || (!condition && !stage.exclude_globs) || impacted.has(id))
+        receipt.selected_stages.push(id);
+      else receipt.skipped_stages.push({ id, reason: "no_matching_changes" });
+      continue;
+    }
     if (
       stage.always === true ||
       !condition ||
