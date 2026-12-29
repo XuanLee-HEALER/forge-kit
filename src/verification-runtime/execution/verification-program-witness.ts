@@ -74,9 +74,9 @@ function pinnedProgram(
     throw new Error("Verification program is not a locked executable at the selected commit: " + relative);
   const mismatchMessage = "Verification program differs from the selected commit: " + relative;
   const current = verificationFileVersion(path, { oid: file.oid, mismatchMessage });
-  if (!(lstatSync(cursor, { bigint: true }).mode & 0o100n) || !sameVerificationFile(current, actual, true))
+  if (!(lstatSync(cursor, { bigint: true }).mode & 0o100n) || !sameVerificationFile(current, actual))
     throw new Error(mismatchMessage);
-  return [relative, file.oid, file.mode];
+  return { current, key: [relative, file.oid, file.mode] };
 }
 
 /** Check the selected name, physical target and physical parents for protected roots. */
@@ -131,7 +131,7 @@ export function verificationProgramWitness(
     program,
     absolutePathOnly,
     cwd: canonicalCwd,
-    selected,
+    selected: pin?.current ?? selected,
     inputs,
   };
   const inputKeys = inputs.map((input) => {
@@ -140,7 +140,7 @@ export function verificationProgramWitness(
     const relative = relativePathWithin(checkout, input.path);
     return relative === null ? verificationFileKey(input) : [relative, input.sha256];
   });
-  return { launch, key: [program, relativeEntry, pin ?? verificationFileKey(selected), inputKeys] };
+  return { launch, key: [program, relativeEntry, pin?.key ?? verificationFileKey(selected), inputKeys] };
 }
 
 /** Compare a fresh witness before handing it to the process that will start the executable. */

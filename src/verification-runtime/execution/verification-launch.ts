@@ -83,32 +83,30 @@ function stamp(stat: BigIntStats) {
   return [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid, stat.size, stat.mtimeNs].join(":");
 }
 
-/** Observe stable identity and bytes from a bound descriptor, rejecting mutation during inspection. */
-export function verificationFileVersion(
-  path: string,
-  expectedBlob?: { oid: string; mismatchMessage: string },
-): FileVersion {
+/** Complete a bound read, marking a ctime-only change as an unstable observation. */
+function readVerificationFile(path: string, expectedBlob?: { oid: string; mismatchMessage: string }) {
   const target = realpathSync.native(path);
   const stat = statSync(target, { bigint: true });
   if (!stat.isFile()) throw new Error("Expected regular verification file: " + path);
   const version = stamp(stat);
   const ctimeNs = stat.ctimeNs.toString();
   const changed = () => new Error("Verification file changed during inspection: " + path);
-  const matches = (current: BigIntStats) =>
-    current.isFile() && stamp(current) === version && current.ctimeNs === stat.ctimeNs;
+  let stable = true;
+  const checkStat = (current: BigIntStats) => {
+    if (!current.isFile() || stamp(current) !== version) throw changed();
+    if (current.ctimeNs !== stat.ctimeNs) stable = false;
+  };
   const check = (fd: number) => {
-    if (
-      !matches(fstatSync(fd, { bigint: true })) ||
-      !matches(statSync(path, { bigint: true })) ||
-      !matches(statSync(target, { bigint: true })) ||
-      realpathSync.native(path) !== target
-    )
-      throw changed();
+    checkStat(fstatSync(fd, { bigint: true }));
+    checkStat(statSync(path, { bigint: true }));
+    checkStat(statSync(target, { bigint: true }));
+    if (realpathSync.native(path) !== target) throw changed();
   };
   const sha256 = withBoundRegularFile(
     target,
     stat,
-    (fd) => {
+    (fd, opened) => {
+      checkStat(opened);
       check(fd);
       const hash = createHash("sha256");
       const blob =
@@ -131,17 +129,36 @@ export function verificationFileVersion(
     },
     changed().message,
   );
-  return { path, target, version, ctimeNs, sha256 };
+  return { file: { path, target, version, ctimeNs, sha256 }, stable };
+}
+
+/** Return only stable evidence, repeating one complete read after ctime-only drift. */
+export function verificationFileVersion(
+  path: string,
+  expectedBlob?: { oid: string; mismatchMessage: string },
+): FileVersion {
+  const first = readVerificationFile(path, expectedBlob);
+  if (first.stable) return first.file;
+  const next = readVerificationFile(path, expectedBlob);
+  if (!next.stable || !sameVerificationFile(first.file, next.file))
+    throw new Error("Verification file changed during inspection: " + path);
+  return next.file;
 }
 
 /** Capture a file version only when the declaration check read that same physical version. */
 export function observeVerificationInput(versions: FileVersion[], path: string, verify: () => void) {
-  const before = verificationFileVersion(path);
-  verify();
-  const after = verificationFileVersion(path);
-  if (!sameVerificationFile(before, after, true))
-    throw new Error("Verification input changed during inspection: " + path);
-  versions.push(after);
+  let before = verificationFileVersion(path);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    verify();
+    const after = verificationFileVersion(path);
+    if (sameVerificationFile(before, after, true)) {
+      versions.push(after);
+      return;
+    }
+    if (!sameVerificationFile(before, after)) break;
+    before = after;
+  }
+  throw new Error("Verification input changed during inspection: " + path);
 }
 
 /** Recheck the selected candidate and inputs immediately before the supervised system launch. */
