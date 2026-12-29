@@ -90,13 +90,22 @@ test("V09 ordinary waiver stage references bind to their actual earlier targeted
     const t = f.open(f.initRepo("service"), "targeted-sequence");
     t.review();
     expect(t.verify().code).toBe(1);
+    const origin = t.evidence().at(-1)!;
+    expect(origin.receipt.meta.stages[0]).toMatchObject({ stage: "compile", exit_code: 0 });
     const first = success(create(f, t));
     const second = success(create(f, t, t.repo, "integration"));
     f.approve(first.waiver_id);
     f.approve(second.waiver_id);
     const directed = targeted(t);
     expect(success(t.verify()).reused).not.toBe(true);
-    const authentic = t.evidence().at(-1)!;
+    let authentic = t.evidence().at(-1)!;
+    expect(authentic.receipt.meta.stages[0]).toMatchObject({
+      stage: "compile",
+      exit_code: 0,
+      reused: true,
+      reused_from_seq: origin.seq,
+      reused_from_sha: origin.sha,
+    });
     expect(authentic.receipt.meta.stages[1]).toMatchObject({
       waiver_id: first.waiver_id,
       targeted_seq: directed.seq,
@@ -148,6 +157,9 @@ test("V09 ordinary waiver stage references bind to their actual earlier targeted
       expect(success(t.verify()).reused).not.toBe(true);
       expect(f.trace().slice(before)).toEqual(["compile:0", "baseline:19", "integration:23"]);
       expect(readiness(f, t)).toMatchObject({ ready: true });
+      // The malformed receipt is a barrier to older compile origins. Start the
+      // next mutation from the newly executed, valid full receipt.
+      authentic = t.evidence().at(-1)!;
     }
     // Historical ordinary waiver records without an explicit sequence still use a matching targeted pass.
     append();
