@@ -167,3 +167,47 @@ test("T06 each invalid source attribute independently denies a reusable stage pr
     f.s.cleanup();
   }
 }, 30_000);
+
+test("T06 a broken later tool failure prevents fallback to an older real pass", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([{ id: "stageA", globs: ["a/**"] }]);
+    const first = f.run(r, ["stageA"]).receipt;
+    const spec = f.ledger("status", "--task", selectionTask, "--json").spec;
+    const context = {
+      task: selectionTask,
+      repo: r.name,
+      branch: r.branch,
+      base: r.base,
+      head: r.head,
+      dir: r.dir,
+      freeze: spec.freeze_seq,
+      floors: spec.evidence_floor_seq,
+      before: Infinity,
+      config: resolveInstance(f.s.work),
+    };
+    const check = () => {
+      const ledger = new Ledger(f.s.work);
+      try {
+        return incrementalEvidence(ledger, context).candidate(
+          "stageA",
+          first.meta.stages[0] as VerificationStageResult,
+          first.meta as FullVerificationMeta,
+        );
+      } finally {
+        ledger.closeDb();
+      }
+    };
+    expect(check()).toMatchObject({ reused_from_seq: first.seq });
+    const failure = structuredClone(first);
+    failure.status = "fail";
+    failure.meta.stages[0].exit_code = 19;
+    failure.meta.policy_sha256 = "a".repeat(64);
+    f.appendReceipt(r, failure);
+    expect(check()).toBeUndefined();
+    const fresh = f.run(r, ["stageA"]).receipt;
+    expect(check()).toMatchObject({ reused_from_seq: fresh.seq });
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
