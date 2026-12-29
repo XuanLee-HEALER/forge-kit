@@ -231,6 +231,7 @@ test("P4 doctor warns above 1 GiB and separates OPEN from the five largest termi
       sized(`${runs}/${id}/data`, rank * mib);
     }
     add("largest-open", "OPEN");
+    sized(runs + "/unknown/data", 8 * mib);
     const baselineBytes = Object.values(sizes(join(s.work, runs))).reduce(
       (sum, size) => sum + Math.max(size, 0),
       0,
@@ -261,6 +262,7 @@ test("P4 doctor warns above 1 GiB and separates OPEN from the five largest termi
       issue.message.split("Largest terminal tasks (CLOSED, CANCELLED, ABANDONED):")[1].split(".")[0],
     ).not.toContain("largest-open");
     expect(issue.message.split("Largest OPEN tasks:")[1]).toContain("largest-open");
+    expect(issue.message).not.toContain("unknown");
     expect(sizes(join(s.work, runs))).toEqual(above);
   } finally {
     s.cleanup();
