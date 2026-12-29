@@ -111,8 +111,23 @@ export function doctorWorkbench(targetDir?: string): {
 }
 
 function inspectWorkbench(root: string, issues: DoctorIssue[]) {
+  const lock = inspectInstalledAssets(root, issues);
+  const instance = inspectInstanceConfiguration(root, lock, issues);
+  if (!instance.ok) return { ok: false, root, issues, extension_hints: instance.hints };
+  inspectCodexConfiguration(root, issues);
+  const cfg = inspectCredentials(root, issues);
+  inspectReposAndLedger(root, cfg, instance.warnTotalMb, issues);
+  return {
+    extension_hints: instance.hints,
+    ok: !issues.some((i) => i.level === "error"),
+    root,
+    issues,
+  };
+}
+
+/** Diagnose installed assets and return the manifest for subsequent skill checks. */
+function inspectInstalledAssets(root: string, issues: DoctorIssue[]) {
   // The release launcher remains usable even when an installed entry point has changed.
-  let hints: ExtensionHint[] = [];
   const releaseRepair = "From the forge-kit release directory, run ./bin/forge sync " + Bun.$.escape(root);
   for (const name of ["forge", "cli.js"]) {
     const path = localPath(root, ".workbench/bin/" + name);
@@ -182,6 +197,12 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     }
   }
 
+  return lock;
+}
+
+/** Keep configuration failures local so earlier diagnostics and extension hints survive. */
+function inspectInstanceConfiguration(root: string, lock: InstallLock | undefined, issues: DoctorIssue[]) {
+  let hints: ExtensionHint[] = [];
   let warnTotalMb: number;
   try {
     checkMigration(root);
@@ -246,8 +267,13 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       check: String(err).includes("ship-policy") ? "ship-policy" : "configuration",
       message: String(err),
     });
-    return { ok: false, root, issues, extension_hints: hints };
+    return { ok: false as const, hints };
   }
+  return { ok: true as const, hints, warnTotalMb };
+}
+
+/** Check Codex TOML, hooks, agent models and installed skill links in order. */
+function inspectCodexConfiguration(root: string, issues: DoctorIssue[]) {
   // 2. Codex config / hooks / agents parse + models.toml consistency checks
   for (const tomlRel of [".codex/config.toml", ".workbench/models.toml"]) {
     const p = join(root, tomlRel);
@@ -393,7 +419,10 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       }
     }
   }
+}
 
+/** Check credential configuration and return the loaded workbench config for repo checks. */
+function inspectCredentials(root: string, issues: DoctorIssue[]) {
   // 4. Plaintext secret scan + private .gitignore protection
   const secretChecks = [
     "AGENTS.md",
@@ -445,6 +474,16 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
     });
   }
 
+  return cfg;
+}
+
+/** Check registered repo cards and verify the ledger, preserving local ledger errors. */
+function inspectReposAndLedger(
+  root: string,
+  cfg: ReturnType<typeof loadWorkbenchConfig>,
+  warnTotalMb: number,
+  issues: DoctorIssue[],
+) {
   // 6. Registered repos have cards & exist on disk
   for (const repo of cfg.repos) {
     const card = repoCardPath(root, repo);
@@ -476,11 +515,4 @@ function inspectWorkbench(root: string, issues: DoctorIssue[]) {
       message: `Ledger check failed: ${String(e)}`,
     });
   }
-
-  return {
-    extension_hints: hints,
-    ok: !issues.some((i) => i.level === "error"),
-    root,
-    issues,
-  };
 }
