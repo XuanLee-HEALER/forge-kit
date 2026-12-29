@@ -31,8 +31,19 @@ export function verificationPolicy(
   config: ReturnType<typeof resolveInstance>,
   environment: VerificationEnvironment,
   checkout = localPath(root, repo),
+  profile?: string,
 ) {
-  return calculateVerificationPolicy(root, repo, head, config, environment, checkout).policy_sha256;
+  return calculateVerificationPolicy(
+    root,
+    repo,
+    head,
+    config,
+    environment,
+    checkout,
+    undefined,
+    false,
+    profile,
+  ).policy_sha256;
 }
 
 /**
@@ -48,8 +59,19 @@ export function verificationPolicyProofs(
   config: ReturnType<typeof resolveInstance>,
   environment: VerificationEnvironment,
   checkout = localPath(root, repo),
+  profile?: string,
 ) {
-  return calculateVerificationPolicy(root, repo, head, config, environment, checkout, undefined, true);
+  return calculateVerificationPolicy(
+    root,
+    repo,
+    head,
+    config,
+    environment,
+    checkout,
+    undefined,
+    true,
+    profile,
+  );
 }
 
 /** Keep the original whole-policy sequence and derive incremental proofs only when requested. */
@@ -62,16 +84,19 @@ function calculateVerificationPolicy(
   checkout: string,
   bindings?: Map<string, ReturnType<typeof failureParserPolicy>>,
   includeIncremental = false,
+  profile?: string,
 ) {
   root = realpathSync(root);
   const {
     environment: configuredEnvironment,
     prepare,
     prepare_timeout_ms,
+    timeout_ms,
+    forbidden_paths,
     max_parser_input_mb,
     fail_fast,
     stages,
-  } = resolveVerificationForRepo(config, repo);
+  } = resolveVerificationForRepo(config, repo, profile);
   const digests = new Map<string, string>();
   const sequence = stages.map((id) => {
     const stage = config.stages.get(id)!;
@@ -114,15 +139,12 @@ function calculateVerificationPolicy(
       throw new Error(`Verification prepare action "${id}": ${(error as Error).message}`);
     }
   });
-  const options = [
-    configuredEnvironment,
-    config.verification.value.timeout_ms,
-    prepare_timeout_ms,
-    preparation,
-  ];
+  const options = [configuredEnvironment, timeout_ms, prepare_timeout_ms, preparation];
   const extras = [
     ...(max_parser_input_mb === defaultParserInputMb ? [] : [{ max_parser_input_mb }]),
     ...(fail_fast ? [{ fail_fast }] : []),
+    ...(forbidden_paths.length ? [{ forbidden_paths }] : []),
+    ...(profile === undefined ? [] : [{ verification_profile: profile }]),
   ];
   const policy_sha256 = sha256Hex(JSON.stringify([environment, ...options, sequence, ...extras]));
   const incrementalPolicies = new Map<string, string>();
@@ -150,11 +172,12 @@ export function lockedFailureParser(
   selectedDir: string,
   executionDir: string,
   expectedPolicySha256: string,
+  profile?: string,
 ) {
   if (!config.stages.get(stageId)?.value.failure_parser) return undefined;
   const bindings = new Map<string, ReturnType<typeof failureParserPolicy>>();
   if (
-    calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings)
+    calculateVerificationPolicy(root, repo, head, config, environment, selectedDir, bindings, false, profile)
       .policy_sha256 !== expectedPolicySha256
   )
     throw new Error("Configured failure parser policy changed");

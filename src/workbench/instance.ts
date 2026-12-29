@@ -157,27 +157,35 @@ export function resolveInstanceSettings(root: string) {
     },
   };
   for (const repo of repos) {
-    const { stages: verificationStages, prepare } = resolveVerificationForRepo({ verification }, repo);
-    for (const id of verificationStages) {
-      const { action, failure_parser } = stages.get(id)!.value;
-      for (const actionId of failure_parser ? [action, failure_parser] : [action]) {
-        const action = actions.get(actionId)!;
-        try {
-          verificationDirectory(root, repo, action.value.cwd, repos);
-        } catch (error) {
-          throw new Error(
-            `Repository "${repo}", verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`,
-          );
+    const defaults = resolveVerificationForRepo({ verification }, repo);
+    for (const profile of [undefined, ...Object.keys(defaults.profiles)]) {
+      const { stages: verificationStages, prepare } =
+        profile === undefined ? defaults : resolveVerificationForRepo({ verification }, repo, profile);
+      const context =
+        profile === undefined
+          ? `Repository "${repo}"`
+          : `Repository "${repo}", verification profile "${profile}"`;
+      for (const id of verificationStages) {
+        const { action, failure_parser } = stages.get(id)!.value;
+        for (const actionId of failure_parser ? [action, failure_parser] : [action]) {
+          const action = actions.get(actionId)!;
+          try {
+            verificationDirectory(root, repo, action.value.cwd, repos);
+          } catch (error) {
+            throw new Error(
+              `${context}, verification stage "${id}", ${loc}.actions.${action.id}.cwd: ${(error as Error).message}`,
+            );
+          }
         }
       }
-    }
-    for (const id of prepare) {
-      try {
-        verificationDirectory(root, repo, actions.get(id)!.value.cwd, repos);
-      } catch (error) {
-        throw new Error(
-          `Repository "${repo}", verification prepare action "${id}", ${loc}.actions.${id}.cwd: ${(error as Error).message}`,
-        );
+      for (const id of prepare) {
+        try {
+          verificationDirectory(root, repo, actions.get(id)!.value.cwd, repos);
+        } catch (error) {
+          throw new Error(
+            `${context}, verification prepare action "${id}", ${loc}.actions.${id}.cwd: ${(error as Error).message}`,
+          );
+        }
       }
     }
   }
