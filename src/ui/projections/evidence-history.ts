@@ -228,12 +228,12 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
       data.status,
       acceptsWaiver,
     );
+    recordWaived(historical?.waiverResults);
     if (!historical || (data.status === "pass" && historical.status !== "pass")) return;
     status = historical.status === "pass" || historical.status === "fail" ? historical.status : undefined;
     if (status && historical.reused.size) state.reusedStages?.set(event.seq, historical.reused);
     if (historical.retried.size) state.retriedStages?.set(event.seq, historical.retried);
     if (historical.results) state.validatedStageFacts?.add(event.seq);
-    if (!directed && !meta.startup_failure && !meta.failed_phase) recordWaived(historical.results);
   } else {
     if (selection || !hasVerificationSelection(meta))
       recordWaived(verificationStageFacts(data.status, meta, selection?.selected_stages ?? stages));

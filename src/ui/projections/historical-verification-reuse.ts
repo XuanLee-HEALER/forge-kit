@@ -9,6 +9,7 @@ import { resolveInstance, resolveVerificationForRepo } from "../../workbench/ins
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import {
   fullVerificationStatus,
+  matchesVerificationSelection,
   verificationStageFacts,
   type FullVerificationMeta,
   type VerificationStageResult,
@@ -54,7 +55,6 @@ export function historicalReuse(
         { ...binding, floors, config, before: binding.before + 1 },
         binding.before,
       );
-      if (!structural && !(status === "fail" && (meta.startup_failure || meta.failed_phase))) return;
       const acceptsReuse = incrementalReceiptVerifier(ledger, { ...binding, floors, config }, meta);
       const reused = new Set<string>();
       const expectation = {
@@ -69,6 +69,18 @@ export function historicalReuse(
           return accepted;
         },
       };
+      const results = verificationStageFacts(status, meta, selection.selected_stages, expectation);
+      // An invalid batch can still contain independently displayable waiver facts.
+      // Keep those separate from accepted stage and retry evidence.
+      const waiverResults =
+        !directed &&
+        !meta.startup_failure &&
+        !meta.failed_phase &&
+        matchesVerificationSelection(meta, selection)
+          ? results
+          : undefined;
+      if (!structural && !(status === "fail" && (meta.startup_failure || meta.failed_phase)))
+        return { status: undefined, reused, retried: new Set<string>(), results: undefined, waiverResults };
       const verified = fullVerificationStatus(
         status,
         meta,
@@ -77,9 +89,9 @@ export function historicalReuse(
         acceptsWaiver,
         expectation,
       );
-      const results = verificationStageFacts(status, meta, selection.selected_stages, expectation);
       return {
         status: verified,
+        waiverResults,
         reused,
         results,
         retried: new Set(
