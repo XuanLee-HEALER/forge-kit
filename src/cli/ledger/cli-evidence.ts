@@ -1,4 +1,4 @@
-import { lifecycleSession } from "../../ledger/session";
+import { lifecycleSession } from "../../ledger/base/session";
 import { notifyRex } from "../../rex/notify";
 import { canonicalRepoPath } from "../../workbench/config";
 import { isOid } from "../../git/git";
@@ -8,8 +8,8 @@ import { syncPr } from "../../ledger/delivery/delivery-tools";
 import { syncPush } from "../../ledger/delivery/push-sync";
 import { recordReview } from "../../ledger/review/review-record";
 import type { Ledger } from "../../ledger/store";
-import { withImmediateTx } from "../../ledger/transactions";
-import { evidenceSource, reviewFactKind } from "../../ledger/types";
+import { withImmediateTx } from "../../ledger/base/transactions";
+import { evidenceSource, reviewFactKind } from "../../ledger/base/types";
 
 export const evidenceCommands = {
   decide(

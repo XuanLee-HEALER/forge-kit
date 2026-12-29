@@ -1,10 +1,10 @@
-import { lifecycleSession } from "../../ledger/session";
+import { lifecycleSession } from "../../ledger/base/session";
 import { rmSync } from "node:fs";
 import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../../ledger/review/baseline-waivers";
-import { recordEvidence } from "../../ledger/evidence";
-import { recheckExecution, type executionSnapshot } from "../../ledger/delivery/execution";
+import { recordEvidence } from "../../ledger/evidence/evidence";
+import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-checks/execution";
 import type { Ledger } from "../../ledger/store";
-import { withImmediateTx } from "../../ledger/transactions";
+import { withImmediateTx } from "../../ledger/base/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
 import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
 import type { VerificationStageInputs } from "./instance-stage-command";

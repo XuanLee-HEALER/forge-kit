@@ -1,8 +1,8 @@
 import { posix } from "node:path";
 import { isOid } from "../../git/git";
-import { currentTaskCheckout } from "../../ledger/checkout";
+import { currentTaskCheckout } from "../../ledger/task-checkout/checkout";
 import { pushBranchHead } from "../../git/push-refs";
-import type { TaskReadAccess, TaskRepoRecord } from "../../ledger/types";
+import type { TaskReadAccess, TaskRepoRecord } from "../../ledger/base/types";
 import { sha256Hex } from "../../shared/hash";
 import { invalidRequest, notFound, UiError } from "../http/http-error";
 import { changePath, type ChangeGit, GitReadUnavailable, withChangeGit } from "../http/readonly-git";

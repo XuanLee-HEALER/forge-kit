@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { provePushRemoteDefaultBranch } from "../git/default-branch";
 import { runGit } from "../git/git";
-import { childProtectedBranch } from "../ledger/absorb/child-delivery";
+import { childProtectedBranch } from "../ledger/child-policy/child-delivery";
 import { proveTagRange, RangeError as GitRangeError, readRangeOrigin } from "../git/git-range";
 import { checkoutOriginHash } from "../git/git-pin";
 import { canonicalRepoPath, type WorkbenchConfig } from "../workbench/config";

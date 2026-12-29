@@ -1,7 +1,7 @@
-import { lifecycleSession } from "../ledger/session";
+import { lifecycleSession } from "../ledger/base/session";
 import { latestShipWitness, hasFrozenScopePreparation } from "../ledger/domain-queries/ship-history";
-import { isBoundReviewWaiver } from "../ledger/review/risk-waivers-read";
-import { advancementWitness, isAdvancementWitness } from "../ledger/advance/history";
+import { isBoundReviewWaiver } from "../ledger/review-facts/risk-waivers-read";
+import { advancementWitness, isAdvancementWitness } from "../ledger/advancement-facts/history";
 import { isEvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { redactSecrets } from "../shared/redact";
 import { findWorkbenchRoot } from "../workbench/config";
@@ -14,8 +14,8 @@ import {
   requireChildEnvelope,
   trackEvent,
 } from "../ledger/delivery/fast-track";
-import { sha256String, canonicalJson, nowIso } from "../ledger/types";
-import { withImmediateTx } from "../ledger/transactions";
+import { sha256String, canonicalJson, nowIso } from "../ledger/base/types";
+import { withImmediateTx } from "../ledger/base/transactions";
 import {
   live,
   type DeliveryEvidence,

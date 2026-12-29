@@ -6,7 +6,7 @@ import type {
   RunbookSqlFileAction,
   RunbookStatus,
   RunbookTagAction,
-} from "../../ledger/types";
+} from "../../ledger/base/types";
 
 export function createRunbookCli(
   ledger: Ledger,

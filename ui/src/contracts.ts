@@ -1,4 +1,4 @@
-import type { EvidenceAdvancement } from "../../src/ledger/advance/projection";
+import type { EvidenceAdvancement } from "../../src/ledger/advancement-facts/projection";
 import type { MarkdownNode } from "../../src/ui/markdown/nodes";
 
 export type Topic = "ledger.milestone" | "approval.changed" | "instance.health" | "session.activity";

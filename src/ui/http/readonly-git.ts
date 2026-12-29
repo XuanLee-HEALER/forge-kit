@@ -1,7 +1,7 @@
 import { withGitReadScope, withinProcessDeadline } from "../../git/git";
 import { ChangeGit } from "../../git/read-changes";
 import { GitRead, type GitAttachment } from "../../git/read-policy";
-import type { TaskRepoRecord } from "../../ledger/types";
+import type { TaskRepoRecord } from "../../ledger/base/types";
 import { observeGitLayout, observeGitTree } from "../projections/projection-witness";
 
 export { ChangeGit } from "../../git/read-changes";

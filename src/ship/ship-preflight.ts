@@ -1,5 +1,5 @@
-import { readEffectiveReviewWaivers, type BoundReviewWaiver } from "../ledger/review/risk-waivers-read";
-import type { EvidenceAdvancement } from "../ledger/advance/projection";
+import { readEffectiveReviewWaivers, type BoundReviewWaiver } from "../ledger/review-facts/risk-waivers-read";
+import type { EvidenceAdvancement } from "../ledger/advancement-facts/projection";
 import type { EvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
 import { checkReadiness } from "../ledger/readiness/readiness";
 import { sha256Hex } from "../shared/hash";
@@ -15,7 +15,7 @@ import {
   databaseTarget,
   type ShipAction,
   type ExactPlan,
-} from "../ledger/delivery/ship-actions";
+} from "../ledger/delivery-plan/ship-actions";
 import { isOid } from "../git/git";
 import { runGit, runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
@@ -27,10 +27,10 @@ import {
   validateScope,
   type Envelope,
 } from "../ledger/delivery/fast-track";
-import { resolveTaskCheckout } from "../ledger/checkout";
-import { inspectPr, requiredChecksPending } from "../ledger/delivery/pr";
-import { canonicalJson, type RunbookRecord } from "../ledger/types";
-import { requireChildShipPlan } from "../ledger/absorb/child-delivery";
+import { resolveTaskCheckout } from "../ledger/task-checkout/checkout";
+import { inspectPr, requiredChecksPending } from "../ledger/delivery-plan/pr";
+import { canonicalJson, type RunbookRecord } from "../ledger/base/types";
+import { requireChildShipPlan } from "../ledger/child-policy/child-delivery";
 
 export function live(e: Envelope) {
   const forge = process.env.FORGE_SESSION_ID,

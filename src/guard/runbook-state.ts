@@ -11,7 +11,7 @@ import {
   type RunbookActions,
   type RunbookAfterMergeTagAction,
   type RunbookRecord,
-} from "../ledger/types";
+} from "../ledger/base/types";
 
 export type ApprovedRunbookEntry = { record: RunbookRecord; actions: RunbookActions };
 

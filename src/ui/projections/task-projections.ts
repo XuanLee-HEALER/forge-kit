@@ -12,10 +12,10 @@ import {
   verificationStageFacts,
 } from "../../verification-contracts/verification-receipt";
 import { isOid } from "../../git/git";
-import { advancementHistory } from "../../ledger/advance/history";
+import { advancementHistory } from "../../ledger/advancement-facts/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
-import { EXECUTABLE_EVIDENCE, isRolloutEndpoint, type TaskRecord } from "../../ledger/types";
+import { EXECUTABLE_EVIDENCE, isRolloutEndpoint, type TaskRecord } from "../../ledger/base/types";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { resolveInstanceSettings } from "../../workbench/instance";
 import { diagnoseInstanceActionPrograms } from "../../workbench/instance-actions";

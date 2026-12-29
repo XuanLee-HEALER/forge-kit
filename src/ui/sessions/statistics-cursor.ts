@@ -1,5 +1,5 @@
 import { object, string, timestamp, turnId, type RolloutRecord } from "../../rollout/rollout-record";
-import { tokenFields } from "../../ledger/cost/usage";
+import { tokenFields } from "../../ledger/cost-facts/usage";
 import { sha256Hex } from "../../shared/hash";
 import { type BoundSessionFile, type LineState, scanSessionLines, withSessionFile } from "./session-file";
 

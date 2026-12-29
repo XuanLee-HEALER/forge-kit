@@ -1,14 +1,19 @@
 import { git } from "../git/prospective-merge";
 import { repoOrigin } from "../git/remote";
 import { resolveInstance } from "../workbench/instance";
-import { remoteBranch, deliveryStages, buildPlan, type ExactPlan } from "../ledger/delivery/ship-actions";
+import {
+  remoteBranch,
+  deliveryStages,
+  buildPlan,
+  type ExactPlan,
+} from "../ledger/delivery-plan/ship-actions";
 import { isOid } from "../git/git";
 import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
 import { preparedScope, envelope, trackEvent, type Envelope } from "../ledger/delivery/fast-track";
-import { inspectPr } from "../ledger/delivery/pr";
-import { canonicalJson } from "../ledger/types";
-import { withImmediateTx } from "../ledger/transactions";
+import { inspectPr } from "../ledger/delivery-plan/pr";
+import { canonicalJson } from "../ledger/base/types";
+import { withImmediateTx } from "../ledger/base/transactions";
 import {
   checkEnvelopeApproval,
   approvedCheckouts,

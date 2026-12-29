@@ -3,7 +3,7 @@ import {
   evidenceCapturedSince,
   hasEventHash,
 } from "../../ledger/domain-queries/task-history";
-import { evidenceSource, reviewFactKind } from "../../ledger/types";
+import { evidenceSource, reviewFactKind } from "../../ledger/base/types";
 import type { Ledger } from "../../ledger/store";
 
 function tally(counts: Record<string, number>, key: string) {

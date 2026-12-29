@@ -31,7 +31,7 @@ import {
   missingVerificationStages,
   resolveVerificationForRepo,
 } from "../workbench/instance";
-import { runsWarning } from "../ledger/heavy-runs";
+import { runsWarning } from "../ledger/maintenance/heavy-runs";
 import { Ledger } from "../ledger/store";
 import { hash, checkMigration, missingLockRecovery, type InstallLock } from "../assets/managed-assets";
 import type { ExtensionKind } from "../workbench/instance-contracts";

@@ -9,13 +9,13 @@ import {
   databaseTarget,
   type ShipAction,
   type ExactPlan,
-} from "../ledger/delivery/ship-actions";
+} from "../ledger/delivery-plan/ship-actions";
 import { loadDbEnvironments } from "../workbench/config";
 import { runProcess, checkoutEnvironment } from "../git/git";
 import type { Ledger } from "../ledger/store";
 import { preparedScope, trackEvent, type Envelope } from "../ledger/delivery/fast-track";
-import { canonicalJson } from "../ledger/types";
-import { withImmediateTx } from "../ledger/transactions";
+import { canonicalJson } from "../ledger/base/types";
+import { withImmediateTx } from "../ledger/base/transactions";
 import { checkedPr, AwaitingOperator, checkAuthorization } from "./ship-preflight";
 
 export function observed(

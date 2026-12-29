@@ -8,7 +8,7 @@ import {
   reportParseErrors,
 } from "../../cli-base/cli-options";
 import type { Ledger } from "../../ledger/store";
-import type { TaskSpecState } from "../../ledger/types";
+import type { TaskSpecState } from "../../ledger/base/types";
 
 /** Preserve the historical unfrozen JSON shape until role review floors become effective. */
 export function specStatus(spec: TaskSpecState) {
@@ -24,7 +24,9 @@ export async function withLedger<T>(
   const { Ledger } = await import("../../ledger/store");
   const root = findWorkbenchRoot();
   if (readonly === "compatible" && (await ledgerExists())) {
-    const { supportsTaskInspection, readLedgerSchemaVersion } = await import("../../ledger/schema-version");
+    const { supportsTaskInspection, readLedgerSchemaVersion } = await import(
+      "../../ledger/base/schema-version"
+    );
     const reader = new Ledger(root, { readonly: true });
     try {
       if (supportsTaskInspection(readLedgerSchemaVersion(reader.db))) return await handle(reader);
@@ -43,7 +45,7 @@ export async function withLedger<T>(
 /** Probe the selected workbench without creating a database for read-only status commands. */
 export async function ledgerExists() {
   const { findWorkbenchRoot } = await import("../../workbench/config");
-  const { ledgerDbPath } = await import("../../ledger/types");
+  const { ledgerDbPath } = await import("../../ledger/base/types");
   return existsSync(ledgerDbPath(findWorkbenchRoot()));
 }
 

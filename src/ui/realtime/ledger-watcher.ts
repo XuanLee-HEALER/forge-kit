@@ -1,7 +1,7 @@
 import { readChanges, type Baseline } from "../../ledger/ui-queries/watcher";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ledgerDbPath } from "../../ledger/types";
+import { ledgerDbPath } from "../../ledger/base/types";
 import { directoryObserver } from "./directory-observer";
 import { ledgerError, withReadLedger } from "../projections/ledger-reader";
 

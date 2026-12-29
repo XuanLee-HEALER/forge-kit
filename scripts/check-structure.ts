@@ -328,25 +328,7 @@ function topLevelGraph(graph: ReadonlyMap<string, ReadonlySet<string>>) {
 }
 
 // All root ledger entry points belong to the facade; base implementations live in ledger/base/.
-const ledgerFacadeFiles = new Set([
-  "break-glass.ts",
-  "chain-check.ts",
-  "checkout.ts",
-  "evidence.ts",
-  "heavy-runs.ts",
-  "ledger.ts",
-  "publication-lock.ts",
-  "queries.ts",
-  "read-queries.ts",
-  "schema-version.ts",
-  "schema.ts",
-  "session.ts",
-  "store.ts",
-  "task-runs.ts",
-  "tasks.ts",
-  "transactions.ts",
-  "types.ts",
-]);
+const ledgerFacadeFiles = new Set(["break-glass.ts", "ledger.ts", "store.ts"]);
 
 /** Treat every direct ledger subdirectory as its own module and known root files as one facade. */
 function ledgerModule(path: string): string | undefined {

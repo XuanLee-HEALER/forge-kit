@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { listWorkbenchRepos, runGit } from "../git/git";
 import type { CloseTaskParams } from "../ledger/delivery/archive";
 import type { Ledger } from "../ledger/store";
-import { appendEventInTx, withImmediateTx } from "../ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../ledger/base/transactions";
 import { canonicalRepoPath, loadWorkbenchConfig } from "../workbench/config";
 import { readGitRefs, readGitWorktrees } from "./wb-git-probe";
 

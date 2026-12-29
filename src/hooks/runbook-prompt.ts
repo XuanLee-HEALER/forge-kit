@@ -12,7 +12,7 @@ import { humanFastTrack } from "../ledger/delivery/fast-track";
 import { confirmSpecFromPrompt } from "../ledger/spec/spec";
 import { Ledger } from "../ledger/store";
 import { existsSync } from "node:fs";
-import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "../ledger/types";
+import { ledgerDbPath, type RunbookActions, type SpecConfirmedPayload } from "../ledger/base/types";
 
 function formatRunbookScopeSummary(actions: RunbookActions): string {
   const parts: string[] = [];

@@ -66,7 +66,7 @@ evidence_advancements when the proof fills a gate gap at its target.
     .action((taskId, options) =>
       withLedger(async (db) => {
         const { advanceEvidence } = await import("../../ledger/advance/advance");
-        const { advancementText } = await import("../../ledger/advance/projection");
+        const { advancementText } = await import("../../ledger/advancement-facts/projection");
         const records = advanceEvidence(db, requireId(taskId, "Expected a task ID"), options);
         console.log(
           options.json ? JSON.stringify(records, null, 2) : records.map(advancementText).join("\n"),
@@ -87,7 +87,7 @@ export function registerHandoffCommands(ledger: Command) {
       withLedger(async (db) => {
         const id = requireId(taskId, "Expected task ID");
         const { handoff } = await import("../../ledger/delivery/handoff");
-        const { lifecycleSession } = await import("../../ledger/session");
+        const { lifecycleSession } = await import("../../ledger/base/session");
         const result = handoff(
           db,
           id,

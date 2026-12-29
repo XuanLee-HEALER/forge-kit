@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runGit } from "../../git/git";
-import type { executionSnapshot } from "../../ledger/delivery/execution";
+import type { executionSnapshot } from "../../ledger/delivery-checks/execution";
 import type { Ledger } from "../../ledger/store";
-import { withImmediateTx } from "../../ledger/transactions";
+import { withImmediateTx } from "../../ledger/base/transactions";
 import { atomicWriteFile } from "../../shared/fs-safe";
 import {
   resumeVerificationOwner,

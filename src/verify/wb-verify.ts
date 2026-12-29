@@ -1,6 +1,6 @@
-import { executionSnapshot, recheckExecution } from "../ledger/delivery/execution";
+import { executionSnapshot, recheckExecution } from "../ledger/delivery-checks/execution";
 import { Ledger } from "../ledger/store";
-import { usesV05 } from "../ledger/types";
+import { usesV05 } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
 import {
   missingVerificationStages,

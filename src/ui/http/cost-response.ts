@@ -1,7 +1,7 @@
 import { auditRefreshCandidateLimit, auditRefreshTimeMs } from "../../rollout/refresh-budget";
 import { costWindow, readCostReport } from "../../ledger/cost/cost-report";
 import { refreshUiAudits } from "../audit-refresh";
-import { tokenFields } from "../../ledger/cost/usage";
+import { tokenFields } from "../../ledger/cost-facts/usage";
 import { invalidRequest } from "./http-error";
 import { requireOnlineRoot } from "../projections/ledger-reader";
 import { redactUiText, redactUiValue } from "../response-redaction";
