@@ -93,7 +93,12 @@ test("read-only stats tolerate missing tables without creating them", () => {
   expect(schema()).toEqual(withoutBooks);
   expect(tasks()).toEqual(originalTasks);
   expect(events()).toEqual(originalEvents);
-  f.ledger.db.run("PRAGMA foreign_keys=OFF; DROP TABLE tasks; DROP TABLE events");
+  f.ledger.db.run("DROP TABLE events");
+  const withoutEvents = schema();
+  expect(stats()).toMatchObject({ tasks: { by_status: { OPEN: 1 } }, verifications: {}, reviews: {} });
+  expect(schema()).toEqual(withoutEvents);
+  expect(tasks()).toEqual(originalTasks);
+  f.ledger.db.run("PRAGMA foreign_keys=OFF; DROP TABLE tasks");
   const withoutTasks = schema();
   expect(stats()).toMatchObject({ tasks: { by_status: { OPEN: 0 } }, verifications: {}, reviews: {} });
   expect(schema()).toEqual(withoutTasks);
