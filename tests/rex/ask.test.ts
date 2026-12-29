@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kit } from "../helpers/sandbox";
 import { cli, rexFixture, type RexFixture } from "./fixture";
@@ -265,7 +265,7 @@ test("T02-5 distributed guidance keeps ordinary questions and human authorizatio
   }
 });
 
-test("T05-1 permission waiting for approval and Guard denial refresh on UserPromptSubmit", () => {
+test("T27/T28 Guard returns decisions without permission waiting; approval and prompt notifications remain", () => {
   const f = rexFixture();
   try {
     f.privateFile(".workbench/workbench.yaml", "name: Fixture Desk\nrepos: []\nledger:\n  enabled: true\n");
@@ -299,7 +299,59 @@ test("T05-1 permission waiting for approval and Guard denial refresh on UserProm
     });
     expect(guard.code).toBe(0);
     expect(guard.out).toContain("deny");
-    expect(protocol(guard.out + guard.err)[0]).toMatch(permission);
+    expect(protocol(guard.out + guard.err)).toEqual([]);
+    const checkGuard = (command: string, reason?: RegExp) => {
+      const data = f.privateFile(
+        "guard-input.json",
+        JSON.stringify({
+          cwd: f.work,
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command },
+        }),
+      );
+      const output = f.privateFile("guard-output.json", "");
+      const outcome = tty(
+        "/bin/sh",
+        "-c",
+        'exec "$1" "$2" guard < "$3" > "$4"',
+        "fixture",
+        process.execPath,
+        cli,
+        data,
+        output,
+      );
+      expect(outcome.code, outcome.out + outcome.err).toBe(0);
+      expect(outcome.out + outcome.err).not.toContain("\x1b]7501;");
+      // BSD script may echo the terminal end-of-input character.
+      expect(outcome.out.replace(/\^D\x08\x08/g, "")).toBe("");
+      expect(outcome.err).toBe("");
+      const stdout = readFileSync(output, "utf8");
+      if (reason) {
+        expect(JSON.parse(stdout)).toMatchObject({
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+        });
+        expect(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason).toMatch(reason);
+      } else expect(stdout).toBe("");
+    };
+    checkGuard("printf fixture");
+    checkGuard("git push --force origin main", /强推|force|保险丝/i);
+    mkdirSync(join(f.work, ".workbench/sync-journal"));
+    checkGuard("printf fixture", /工作台迁移未完成/);
+    rmSync(join(f.work, ".workbench/sync-journal"), { recursive: true });
+    const config = f.read(".workbench/workbench.yaml");
+    f.privateFile(".workbench/workbench.yaml", config + "guard: false\n");
+    checkGuard("printf fixture", /安全守卫执行异常.*guard must be a mapping/);
+    f.privateFile(".workbench/workbench.yaml", config);
+    const preload = f.privateFile(
+      "guard-stall.ts",
+      'if (process.argv.includes("--evaluate")) Bun.sleepSync(9000);',
+    );
+    const originalOptions = f.env.BUN_OPTIONS;
+    f.env.BUN_OPTIONS = originalOptions + " --preload=" + preload;
+    checkGuard("printf fixture", /安全守卫检查超时/);
+    f.env.BUN_OPTIONS = originalOptions;
+    checkGuard("printf fixture");
     const input = runHook("ledger-hook", {
       hook_event_name: "UserPromptSubmit",
       session_id: "fixture-session",
@@ -310,7 +362,7 @@ test("T05-1 permission waiting for approval and Guard denial refresh on UserProm
   } finally {
     f.cleanup();
   }
-});
+}, 30_000);
 
 test("T05-2 simulated TTY write failure preserves answer JSON and allows retry", () => {
   const f = rexFixture();

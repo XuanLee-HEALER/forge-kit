@@ -233,40 +233,49 @@ test("T09 device rejects unsafe paths, symlinks, wrong owners, and replacements"
     expect(probe(f, { path: "/dev/ttys998" }).frames).toEqual(["fixture frame"]);
   }));
 
-test("T10 notification I/O errors and partial writes stay local, do not retry, and close opened FD", () =>
-  withFixture((f) => {
-    f.env.CI = "1";
-    const baseline = probe(f, { guard: true });
-    expect(baseline.guardResult).toMatchObject([{ hookSpecificOutput: { permissionDecision: "deny" } }]);
-    expect(baseline.calls).toEqual([]);
-    delete f.env.CI;
-    for (const failure of [
-      "lstat-error",
-      "open-error",
-      "fstat-error",
-      "write-error",
-      "zero",
-      "short",
-      "eagain",
-      "close-error",
-    ]) {
-      const result = probe(f, { failure, guard: true });
-      expect(result.guardResult).toEqual(baseline.guardResult);
-      expect(result.calls.map((call) => call[0])).toEqual(
-        failure === "lstat-error"
-          ? ["lstat"]
-          : failure === "open-error"
-            ? ["lstat", "open"]
-            : failure === "fstat-error"
-              ? ["lstat", "open", "fstat", "close"]
-              : ["lstat", "open", "fstat", "write", "close"],
-      );
-      expect(result.elapsed).toBeLessThan(4000);
-    }
-    const recovered = probe(f, { guard: true });
-    expect(recovered.guardResult).toEqual(baseline.guardResult);
-    expect(recovered.frames).toHaveLength(1);
-  }));
+test(
+  "T10 notification I/O errors and partial writes stay local, do not retry, and close opened FD",
+  () =>
+    withFixture((f) => {
+      f.env.CI = "1";
+      const baseline = probe(f, { guard: true });
+      expect(baseline.guardResult).toMatchObject([{ hookSpecificOutput: { permissionDecision: "deny" } }]);
+      expect(baseline.calls).toEqual([]);
+      delete f.env.CI;
+      for (const failure of [
+        "lstat-error",
+        "open-error",
+        "fstat-error",
+        "write-error",
+        "zero",
+        "short",
+        "eagain",
+        "close-error",
+      ]) {
+        const guard = probe(f, { failure, guard: true });
+        expect(guard.guardResult).toEqual(baseline.guardResult);
+        expect(guard.calls).toEqual([]);
+        expect(guard.frames).toEqual([]);
+        const result = probe(f, { failure });
+        expect(result.calls.map((call) => call[0])).toEqual(
+          failure === "lstat-error"
+            ? ["lstat"]
+            : failure === "open-error"
+              ? ["lstat", "open"]
+              : failure === "fstat-error"
+                ? ["lstat", "open", "fstat", "close"]
+                : ["lstat", "open", "fstat", "write", "close"],
+        );
+        expect(result.elapsed).toBeLessThan(4000);
+      }
+      const recovered = probe(f, { guard: true });
+      expect(recovered.guardResult).toEqual(baseline.guardResult);
+      expect(recovered.calls).toEqual([]);
+      expect(recovered.frames).toEqual([]);
+      expect(probe(f, { failure: "unused" }).frames).toHaveLength(1);
+    }),
+  30_000,
+);
 
 test("T11 direct and fallback OSC frames match exactly and retain sanitized fields", () =>
   withFixture((f) => {

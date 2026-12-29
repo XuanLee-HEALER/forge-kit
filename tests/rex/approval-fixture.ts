@@ -55,9 +55,9 @@ export function openSpec(f: RexFixture, id: string) {
   );
 }
 
-export function approvalFixture(f: RexFixture) {
+export function approvalFixture(f: RexFixture, call: (...args: string[]) => string = f.ok) {
   setupWorkbench(f);
-  const json = (...args: string[]) => JSON.parse(f.ok(...args));
+  const json = (...args: string[]) => JSON.parse(call(...args));
   const repo = join(f.work, "service");
   mkdirSync(repo);
   const git = (...args: string[]) => f.git(repo, ...args).trim();

@@ -77,10 +77,8 @@ test("T05-1 triggered review circuit breaker reports permission waiting on a Rex
       ]);
       expect(result.code, result.out + result.err).toBe(0);
       const json = JSON.parse(readFileSync(s.env.REVIEW_JSON, "utf8"));
-      if (json.circuit_breaker?.triggered) {
-        triggered = true;
-        expect(result.out + result.err).toContain("\x1b]7501;state=blocked:kind=permission:app=forge:msg=");
-      }
+      expect(result.out + result.err).toContain("\x1b]7501;state=blocked:kind=permission:app=forge:msg=");
+      if (json.circuit_breaker?.triggered) triggered = true;
     }
     expect(triggered).toBe(true);
   } finally {
