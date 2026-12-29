@@ -134,7 +134,7 @@ test(
   timeout,
 );
 
-for (const change of ["HEAD", "freeze"] as const) {
+for (const change of ["HEAD", "HEAD with product changes", "freeze"] as const) {
   test(
     "W02 changing " + change + " makes a prior approval ineffective",
     () =>
@@ -145,8 +145,9 @@ for (const change of ["HEAD", "freeze"] as const) {
         readyCandidate(f, t);
         const id = approveWaiver(f, t, "staging");
         showsWaiver(ready(f, t), id, "staging");
-        if (change === "HEAD") {
-          expect(f.bumpProduct(t.repo)).not.toBe(approvedHead);
+        if (change !== "freeze") {
+          const head = change === "HEAD" ? f.bump(t.repo) : f.bumpProduct(t.repo);
+          expect(head).not.toBe(approvedHead);
           expect(t.status().spec.freeze_seq).toBe(approvedFreeze);
         } else {
           expect(t.amend()).toBeGreaterThan(approvedFreeze);
