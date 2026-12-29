@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { parse, stringify } from "yaml";
+import { withPhaseFixture } from "../helpers/phase-checkpoint";
 import { selectionTask } from "./change-selection-fixture";
 import { incrementalFixture } from "./incremental-fixture";
 
@@ -73,7 +75,7 @@ test("T09 repository required profiles override global list, and targeted and ex
     });
     expect(f.readiness(r.name).missing.join("\n")).toContain("beta");
     expect(f.readiness(r.name).missing.join("\n")).not.toContain("alpha");
-    f.checkPass(f.verify(r, "--mode", "all", "--profile", "beta", "--stage", "probe"));
+    expect(f.verify(r, "--mode", "all", "--profile", "beta", "--stage", "probe").code).not.toBe(0);
     expect(f.readiness(r.name).missing.join("\n")).toContain("beta");
     expect(f.call("ledger", "close", selectionTask).code).not.toBe(0);
     f.checkPass(f.verify(r, "--kind", "test", "--", "bun", "-e", "console.log(1)"));
@@ -96,3 +98,40 @@ test("T09 repository required profiles override global list, and targeted and ex
     f.s.cleanup();
   }
 }, 60_000);
+
+test(
+  "T09 a passing named phase receipt does not satisfy final full verification",
+  () =>
+    withPhaseFixture((f) => {
+      const path = ".workbench/workbench.yaml";
+      const config = parse(f.s.read(path));
+      config.extensions.verification.profiles = { acceptance: { stages: ["build", "test", "docs"] } };
+      config.extensions.verification.required_profiles = ["acceptance"];
+      f.s.privateFile(path, stringify(config));
+      const t = f.open();
+      t.start("p1");
+      f.primary.commit("candidate.txt");
+      t.review();
+      const result = t.verify(
+        f.primary,
+        "--profile",
+        "acceptance",
+        "--stage",
+        "build",
+        "--stage",
+        "test",
+        "--stage",
+        "docs",
+      );
+      expect(result.code, result.err + result.out).toBe(0);
+      expect(f.trace()).toEqual(["build", "test", "docs"]);
+      expect(t.receipts().at(-1)?.receipt.meta).toMatchObject({
+        verification_scope: "phase",
+        verification_profile: "acceptance",
+      });
+      const readiness = f.call("ledger", "readiness", t.id, "--json");
+      expect(JSON.parse(readiness.out).ready).toBe(false);
+      expect(f.call("ledger", "close", t.id).code).not.toBe(0);
+    }),
+  90_000,
+);
