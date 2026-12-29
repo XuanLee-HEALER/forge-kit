@@ -256,9 +256,17 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
             row.seq,
             meta,
           );
+          if (!waiver) return false;
+          // An approved exact-binding waiver can continue execution before a targeted pass.
+          // A failed batch can lack that witness; full-pass consumers still require a targeted pass.
+          if (
+            payload.status === "fail" &&
+            !("failure_fingerprint" in waiver) &&
+            result.targeted_seq === undefined
+          )
+            return true;
           const targeted = priorTargetedTestReceipt(ledger, binding, before, floors.test, before);
           return (
-            !!waiver &&
             waivedStageTargetedReceipt(
               ledger,
               waiver,
