@@ -371,6 +371,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/command-analysis/sql-client.ts", "src/command-analysis/sql.ts"],
     ["cli", "guard", "hooks"],
   ],
+  [["src/command-analysis/sql-client.ts"], ["ship"]],
   [
     ["src/command-analysis/gh-remote.ts"],
     ["cli", "git", "guard", "hooks", "instance", "ledger", "rex", "ship", "upgrade", "workbench"],
@@ -394,9 +395,8 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   ],
   [
     ["src/workbench-ops/doctor.ts", "src/workbench-ops/doctor-codex.ts"],
-    ["apply", "cli", "hooks", "ledger", "rt", "upgrade", "verify"],
+    ["apply", "cli", "hooks", "ledger", "portable", "rex", "rt", "upgrade", "verify"],
   ],
-  [["src/workbench-ops/doctor-codex.ts"], ["portable", "rex"]],
   [
     ["src/workbench-ops/doctor-skills.ts", "src/workbench-ops/doctor-hooks-trust.ts"],
     ["apply", "cli", "hooks", "ledger", "upgrade", "verify"],
