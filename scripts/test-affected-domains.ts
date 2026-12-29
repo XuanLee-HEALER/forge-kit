@@ -127,7 +127,17 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/ship/forge-ship.ts", "src/ship/ship-execute.ts"],
     ["audit", "ledger", "upgrade"],
   ],
+  [
+    [
+      "src/ledger/delivery/ship-evidence.ts",
+      "src/ledger/delivery/ship-records.ts",
+      "src/ledger/delivery/ship-redemption.ts",
+    ],
+    ["ship", "upgrade"],
+  ],
+  [["src/ledger/delivery/ship-binding.ts"], ["cli", "guard", "hooks", "ship", "upgrade", "workbench"]],
   [["src/ledger/domain-queries/sweep-ownership.ts"], ["instance", "workbench"]],
+  [["src/ledger/domain-queries/runbook-facts.ts"], ["cli", "guard", "hooks", "ship", "upgrade", "workbench"]],
   [
     ["src/workbench-ops/wb-git-sweep.ts", "src/workbench-ops/wb-git-sweep-plan.ts"],
     ["ledger", "audit"],
@@ -171,7 +181,10 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/ledger/task-queries"],
     ["cli", "guard", "hooks", "instance", "ship", "ui", "upgrade", "verify", "workbench"],
   ],
+  [["src/ledger/task-queries/queries.ts"], ["rex"]],
   [["src/ledger/base/session.ts"], ["cli"]],
+  [["src/ledger/base/approval-facts.ts"], ["cli", "guard", "hooks", "rex", "ship", "upgrade"]],
+  [["src/ledger/base/prune-eligibility.ts"], ["cli", "instance", "workbench"]],
 
   [["src/ledger/evidence"], ["hooks", "verify"]],
   [["src/ledger/maintenance"], ["cli", "instance", "workbench"]],
@@ -225,6 +238,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   ],
   [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade"]],
   [["src/cli/ledger/stats.ts"], ["upgrade"]],
+  [["src/ledger/domain-queries/stats.ts"], ["cli", "upgrade"]],
   [
     ["src/ledger/memory", "src/ledger/base/memory-events.ts", "src/ledger/base/text.ts"],
     ["cli", "hooks", "instance"],
