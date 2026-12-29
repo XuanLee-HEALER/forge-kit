@@ -51,7 +51,10 @@ export type WaiverReceipt = {
 };
 
 /** Replay baseline waiver events in ledger order, optionally filtered to a task or ID. */
-export function listWaivers(ledger: Pick<LedgerReader, "db">, filter: { task?: string; id?: string } = {}) {
+export function listWaivers(
+  ledger: Pick<LedgerReader, "db">,
+  filter: { task?: string; id?: string; before?: number } = {},
+) {
   const rows = ledger.db
     .query<
       {
@@ -60,13 +63,18 @@ export function listWaivers(ledger: Pick<LedgerReader, "db">, filter: { task?: s
         event_type: string;
         payload_json: string;
       },
-      string[]
+      (string | number)[]
     >(
       `SELECT seq, task_id, event_type, payload_json FROM events WHERE event_type IN (${eventTypes})
      ${filter.task !== undefined ? "AND task_id=?" : ""} ${filter.id !== undefined ? "AND json_extract(payload_json,'$.waiver_id')=?" : ""}
+     ${filter.before !== undefined ? "AND seq<?" : ""}
      ORDER BY id ASC`,
     )
-    .iterate(...[filter.task, filter.id].filter((value): value is string => value !== undefined));
+    .iterate(
+      ...[filter.task, filter.id, filter.before].filter(
+        (value): value is string | number => value !== undefined,
+      ),
+    );
   const waivers = new Map<string, Waiver>();
   for (const row of rows) {
     const payload = JSON.parse(row.payload_json) as Waiver;
@@ -235,17 +243,12 @@ export function waivedStageTargetedReceipt(
   receiptSeq: number,
   floor: number,
   currentTargeted: number | undefined,
+  before = Infinity,
 ) {
   if (currentTargeted === undefined) return;
   const fingerprint = "failure_fingerprint" in waiver;
   if (result.targeted_seq === undefined) return fingerprint ? undefined : currentTargeted;
-  const seq = priorTargetedTestReceipt(
-    ledger,
-    binding,
-    receiptSeq,
-    floor,
-    fingerprint ? Infinity : receiptSeq,
-  );
+  const seq = priorTargetedTestReceipt(ledger, binding, receiptSeq, floor, fingerprint ? before : receiptSeq);
   if (seq === result.targeted_seq) return seq;
 }
 

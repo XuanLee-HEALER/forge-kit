@@ -246,8 +246,8 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
           ),
           ...repo.verification.stages.map((stage) =>
             stage.reused
-              ? `${stage.stage} reused (#${stage.reused_from_seq ?? "?"} @${stage.reused_from_sha?.slice(0, 8) ?? "?"})`
-              : `${stage.stage} ${stage.status}`,
+              ? `${stage.stage} ${stage.status === "pass" ? "reused" : "unverifiable reuse"} (#${stage.reused_from_seq ?? "?"} @${stage.reused_from_sha?.slice(0, 8) ?? "?"})`
+              : `${stage.stage} ${stage.status}${stage.attempts ? ` (${stage.attempts} attempts${stage.flaky_recovered ? ", recovered" : ""})` : ""}`,
           ),
           ...(repo.verification.blocked_stages ?? []).map(
             ({ id, reason, blocked_by }) => `${id} blocked (${reason}: ${blocked_by.join(", ")})`,

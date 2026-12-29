@@ -1,4 +1,8 @@
-import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import {
+  fullReceiptStillValid,
+  incrementalReceiptVerifier,
+} from "../domain-queries/incremental-verification";
 import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
 import {
@@ -169,6 +173,7 @@ export function receiptRules(
     payload: Partial<ReceiptPayload>,
     kind: string,
     head: string,
+    before: number,
   ): AdvancePolicy | undefined {
     const binding = definition(event, payload, kind);
     if (
@@ -210,19 +215,42 @@ export function receiptRules(
       throw new Error(
         `verification policy or ordered stages changed from ${event.sha} to ${head}; rerun forge verify`,
       );
+    const retries = verificationRetries(instance.stages);
     const executedStages = verificationReceiptStages(meta, verification.stages, {
       conditional,
+      retries,
       selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
     });
     if (
       meta.failed_phase ||
       executedStages?.length !== verification.stages.length ||
-      !completedVerificationStages(meta.stages, verification.stages, meta) ||
+      !completedVerificationStages(meta.stages, verification.stages, meta, retries) ||
       (meta.stages as Record<string, unknown>[]).some((stage) =>
         ["waiver_id", "waiver_approval_seq", "targeted_seq"].some((key) => Object.hasOwn(stage, key)),
       )
     )
       return;
+    if (!event.branch) return;
+    if (
+      !fullReceiptStillValid(
+        ledger,
+        {
+          task: params.task_id,
+          repo: params.repo,
+          branch: event.branch,
+          base,
+          head: event.sha,
+          dir,
+          freeze,
+          floors,
+          before,
+          config: instance,
+        },
+        event.seq,
+        executedStages,
+      )
+    )
+      throw new Error("verification source has failed or unverifiable evidence; collect fresh evidence");
     return {
       rule: "verify",
       non_advanceable_globs,
@@ -290,6 +318,7 @@ export function receiptRules(
           },
           {
             conditional,
+            retries: verificationRetries(instance.stages),
             selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
             acceptsReuse: incrementalReceiptVerifier(
               ledger,
@@ -320,12 +349,18 @@ export function receiptRules(
   }
 
   /** A later exact success can resolve a target failure independently of carry eligibility. */
-  function resolvesFailure(event: EventRecord, payload: Partial<ReceiptPayload>, kind: string, head: string) {
+  function resolvesFailure(
+    event: EventRecord,
+    payload: Partial<ReceiptPayload>,
+    kind: string,
+    head: string,
+    before: number,
+  ) {
     if (event.seq < evidenceFloor(kind) || payload.status !== "pass") return false;
     return (
       manualEvidenceStatus(specState.freeze_seq, event, payload) === "pass" ||
       (kind !== "verify" && requiredEvidenceStatus(ctx, event, payload) === "pass") ||
-      !!passPolicy(event, payload, kind, head)
+      !!passPolicy(event, payload, kind, head, before)
     );
   }
 

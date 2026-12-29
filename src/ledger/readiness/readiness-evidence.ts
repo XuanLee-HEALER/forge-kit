@@ -1,4 +1,9 @@
-import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import {
+  fullReceiptStillValid,
+  incrementalReceiptVerifier,
+  receiptStructurallyValid,
+} from "../domain-queries/incremental-verification";
 import { resolve } from "node:path";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { EvidenceSourceRecord } from "./evidence-sources";
@@ -7,6 +12,7 @@ import {
   currentVerificationMeta,
   fullVerificationStatus,
   hasVerificationSelection,
+  hasReuseReference,
   verificationReceiptStages,
   verificationStageFacts,
   type FullVerificationMeta,
@@ -114,6 +120,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       const policy = expectedPolicy(meta.environment);
       const expectation = {
         conditional: ctx.conditional,
+        retries: ctx.instance && verificationRetries(ctx.instance.stages),
         dependencies:
           ctx.instance &&
           new Map([...ctx.instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
@@ -144,7 +151,7 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
       };
       const references: WaiverReceipt[] = [];
       let needsTargetedTest = false;
-      const status = fullVerificationStatus(
+      let status = fullVerificationStatus(
         p.status,
         meta,
         verification?.stages ?? [],
@@ -179,12 +186,61 @@ function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, evidence
         },
         expectation,
       );
+      if (
+        status === "pass" &&
+        ctx.instance &&
+        ctx.attachments.length === 1 &&
+        ev.branch === ctx.attachments[0].branch &&
+        !fullReceiptStillValid(
+          ledger,
+          {
+            task: params.task_id,
+            repo: params.repo,
+            branch: ev.branch,
+            base: ctx.attachments[0].base_sha,
+            head: params.head_sha,
+            dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
+            freeze: specState.freeze_seq,
+            floors,
+            before: Number.MAX_SAFE_INTEGER,
+            config: ctx.instance,
+          },
+          ev.seq,
+          expectation.selection?.selected_stages ?? verification?.stages ?? [],
+        )
+      )
+        status = "fail";
       if (status === "fail") {
         evidence.checks.set("verify", "fail");
         evidence.verificationReceipt = { seq: ev.seq, status };
         const eligibleStages = verificationReceiptStages(meta, verification?.stages ?? [], expectation);
+        const inherited =
+          Array.isArray(meta.stages) && meta.stages.some((result) => result && hasReuseReference(result));
+        const referencesValid =
+          !inherited ||
+          (ctx.instance &&
+            ctx.attachments.length === 1 &&
+            ev.branch === ctx.attachments[0].branch &&
+            receiptStructurallyValid(
+              ledger,
+              {
+                task: params.task_id,
+                repo: params.repo,
+                branch: ev.branch,
+                base: ctx.attachments[0].base_sha,
+                head: params.head_sha,
+                dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
+                freeze: specState.freeze_seq,
+                floors,
+                before: ev.seq + 1,
+                config: ctx.instance,
+              },
+              ev.seq,
+            ));
         const executedResults =
-          eligibleStages && verificationStageFacts(p.status, meta, eligibleStages, expectation);
+          referencesValid &&
+          eligibleStages &&
+          verificationStageFacts(p.status, meta, eligibleStages, expectation);
         evidence.hasWaivableVerificationFailure =
           p.status === "fail" &&
           !meta.startup_failure &&

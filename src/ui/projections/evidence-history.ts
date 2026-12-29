@@ -74,9 +74,14 @@ type State = {
   targeted: Map<string, { seq: number; passed: boolean }>;
   waivedStages?: Map<number, Set<string>>;
   reusedStages?: Map<number, Set<string>>;
+  retriedStages?: Map<number, Set<string>>;
+  validatedStageFacts?: Set<number>;
 };
 
-export type HistoricalEvidence = Pick<State, "overall" | "attachments" | "waivedStages" | "reusedStages">;
+export type HistoricalEvidence = Pick<
+  State,
+  "overall" | "attachments" | "waivedStages" | "reusedStages" | "retriedStages" | "validatedStageFacts"
+>;
 
 const floorKinds = ["lint", "test", "review", "fat"] as const;
 const executionKinds = new Set(["lint", "test", "build", "hurl"]);
@@ -108,6 +113,8 @@ function newState(taskId: string, includeStages: boolean): State {
     targeted: new Map(),
     waivedStages: includeStages ? new Map() : undefined,
     reusedStages: includeStages ? new Map() : undefined,
+    retriedStages: includeStages ? new Map() : undefined,
+    validatedStageFacts: includeStages ? new Set() : undefined,
   };
 }
 
@@ -140,7 +147,7 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
       Math.max(spec.evidence_floor_seq.lint, spec.evidence_floor_seq.test, (spec.freeze_seq ?? 0) + 1)
   )
     return;
-  const meta = currentVerificationMeta(data.meta, event.task_id, spec.freeze_seq);
+  const meta = currentVerificationMeta(data.meta, event.task_id, spec.freeze_seq, true);
   if (!meta || (data.status !== "pass" && data.status !== "fail")) return;
   const policy =
     typeof meta.policy_sha256 === "string" && /^[a-f0-9]{64}$/.test(meta.policy_sha256)
@@ -176,24 +183,32 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
         : targeted.seq === result.targeted_seq)
     );
   };
-  if (state.waivedStages && (selection || !hasVerificationSelection(meta))) {
-    const waived = new Set<string>();
-    for (const result of verificationStageFacts(data.status, meta, selection?.selected_stages ?? stages) ??
-      []) {
-      if (
-        Number.isInteger(result.exit_code) &&
-        result.exit_code !== 0 &&
-        !result.termination &&
-        acceptsWaiver(result)
-      )
-        waived.add(result.stage);
-    }
+  const recordWaived = (results?: VerificationStageResult[]) => {
+    if (!state.waivedStages || !results) return;
+    const waived = new Set(
+      results
+        .filter(
+          (result) =>
+            Number.isInteger(result.exit_code) &&
+            result.exit_code !== 0 &&
+            !result.termination &&
+            acceptsWaiver(result),
+        )
+        .map((result) => result.stage),
+    );
     if (waived.size) state.waivedStages.set(event.seq, waived);
-  }
+  };
+  const directed = meta.verification_scope === "phase";
   const mixed = Array.isArray(meta.stages) && meta.stages.some(hasReuseReference);
-  if (mixed && data.source !== "tool") return;
+  const retried =
+    Array.isArray(meta.stages) &&
+    meta.stages.some(
+      (stage) => stage && (Object.hasOwn(stage, "attempts") || Object.hasOwn(stage, "flaky_recovered")),
+    );
+  if (directed && !retried) return;
+  if ((mixed || retried) && data.source !== "tool") return;
   let status: "pass" | "fail" | undefined;
-  if (mixed) {
+  if (mixed || retried) {
     const base = state.mounts.get(event.repo)?.get(event.branch);
     if (!base || spec.freeze_seq === null) return;
     const historical = historicalReuse(
@@ -216,11 +231,17 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
     if (!historical || (data.status === "pass" && historical.status !== "pass")) return;
     status = historical.status === "pass" || historical.status === "fail" ? historical.status : undefined;
     if (status && historical.reused.size) state.reusedStages?.set(event.seq, historical.reused);
+    if (historical.retried.size) state.retriedStages?.set(event.seq, historical.retried);
+    if (historical.results) state.validatedStageFacts?.add(event.seq);
+    if (!directed && !meta.startup_failure && !meta.failed_phase) recordWaived(historical.results);
   } else {
+    if (selection || !hasVerificationSelection(meta))
+      recordWaived(verificationStageFacts(data.status, meta, selection?.selected_stages ?? stages));
     status = fullVerificationStatus(data.status, meta, selection?.ids ?? stages, policy, acceptsWaiver, {
       selection,
     });
   }
+  if (directed) return;
   if (data.status === "fail" && status) return "fail";
   if (status) return status;
 }
@@ -395,6 +416,8 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
         attachments: state.attachments,
         waivedStages: state.waivedStages,
         reusedStages: state.reusedStages,
+        retriedStages: state.retriedStages,
+        validatedStageFacts: state.validatedStageFacts,
       });
     }
     try {

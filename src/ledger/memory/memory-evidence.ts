@@ -1,5 +1,14 @@
-import { incrementalReceiptVerifier } from "../domain-queries/incremental-verification";
-import { resolveInstance } from "../../workbench/instance";
+import {
+  validVerificationRetries,
+  verificationRetries,
+} from "../../verification-contracts/verification-retries";
+import {
+  fullReceiptStillValid,
+  incrementalReceiptVerifier,
+  receiptStructurallyValid,
+} from "../domain-queries/incremental-verification";
+import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
+import { verificationPolicy } from "../../workflow/workflow-config";
 import type { PhaseProjection } from "../phase/phase-types";
 import { collectPhaseVerification, finalVerificationWitness } from "../phase/verification-witness";
 import { currentTaskCheckout } from "../task-checkout/checkout";
@@ -11,6 +20,7 @@ import {
   currentVerificationMeta,
   fullVerificationStatus,
   hasVerificationSelection,
+  hasReuseReference,
   recordedVerificationSelection,
   recordedBlockedStages,
   type FullVerificationMeta,
@@ -125,7 +135,11 @@ function reviewReceipt(ledger: LedgerReader, binding: Binding, fact: Fact, role:
 }
 
 /** Publish only stage names and execution results; a recorded pass cannot prove current policy coverage. */
-function stageResults(meta: EvidencePayload["meta"]) {
+function stageResults(
+  meta: EvidencePayload["meta"],
+  retries?: ReadonlyMap<string, number>,
+  acceptsReuse?: ReturnType<typeof incrementalReceiptVerifier>,
+) {
   if (!Array.isArray(meta?.stages)) return [];
   return meta.stages.flatMap((stage: VerificationStageResult | null) => {
     const name = memoryText(stage?.stage, 96);
@@ -141,7 +155,21 @@ function stageResults(meta: EvidencePayload["meta"]) {
           reused_from_sha: recordedOid(stage.reused_from_sha),
           reused_from_seq: Number.isSafeInteger(stage.reused_from_seq) ? stage.reused_from_seq : null,
         }),
-        status: code === null ? "unknown" : code !== 0 || stage?.termination ? "fail" : "pass",
+        ...(stage &&
+          validVerificationRetries(stage, retries) &&
+          stage.attempts !== undefined && {
+            attempts: stage.attempts,
+            ...(stage.flaky_recovered && { flaky_recovered: true as const }),
+          }),
+        status:
+          code === null ||
+          !stage ||
+          !validVerificationRetries(stage, retries) ||
+          (hasReuseReference(stage) && !acceptsReuse?.(stage))
+            ? "unknown"
+            : code !== 0 || stage.termination
+              ? "fail"
+              : "pass",
       },
     ];
   });
@@ -155,7 +183,7 @@ function verificationReceipt(
   phase?: PhaseProjection,
 ) {
   const meta = fact?.payload.meta;
-  const stages = stageResults(meta);
+  let stages = stageResults(meta);
   const kind = fact?.payload.kind ?? "verify";
   const selection = kind === "verify" && meta ? recordedVerificationSelection(meta) : undefined;
   let depth: VerificationDepth | null = null;
@@ -190,6 +218,60 @@ function verificationReceipt(
           )
         : [];
       let acceptsReuse: ReturnType<typeof incrementalReceiptVerifier> | undefined;
+      let retries: ReturnType<typeof verificationRetries> | undefined;
+      if (current && event.sha) {
+        try {
+          const config = resolveInstance(ledger.workbenchRoot);
+          const context = {
+            task: task.task_id,
+            repo: binding.repo.repo,
+            branch: binding.repo.branch,
+            base: binding.repo.base_sha,
+            head: event.sha,
+            dir: resolve(ledger.workbenchRoot, binding.repo.repo),
+            freeze: spec.freeze_seq,
+            floors: spec.evidence_floor_seq,
+            before: Number.MAX_SAFE_INTEGER,
+            config,
+          };
+          const structural = receiptStructurallyValid(
+            ledger,
+            { ...context, before: event.seq + 1 },
+            event.seq,
+          );
+          if (structural) {
+            retries = verificationRetries(config.stages);
+            if (!phaseScope)
+              acceptsReuse = incrementalReceiptVerifier(ledger, { ...context, before: event.seq }, current);
+          }
+          if (!structural && payload.status === "fail" && (current.startup_failure || current.failed_phase)) {
+            const environment = current.environment;
+            const settings = resolveVerificationForRepo(config, binding.repo.repo);
+            if (
+              (environment === "isolated" || environment === settings.environment) &&
+              current.policy_sha256 ===
+                verificationPolicy(
+                  ledger.workbenchRoot,
+                  binding.repo.repo,
+                  event.sha,
+                  config,
+                  environment,
+                  context.dir,
+                )
+            )
+              retries = verificationRetries(config.stages);
+          }
+          if (
+            !phaseScope &&
+            payload.status === "pass" &&
+            !fullReceiptStillValid(ledger, context, event.seq, selection?.selected_stages ?? recordedStages)
+          )
+            gap ??= "incomplete_stages";
+        } catch {
+          // Unavailable configuration cannot confirm retries or inherited evidence.
+        }
+      }
+      stages = stageResults(meta, retries, acceptsReuse);
       if (
         payload.status === "pass" &&
         (!current?.policy_sha256 ||
@@ -204,33 +286,11 @@ function verificationReceipt(
                 undefined,
                 {
                   selection,
-                  acceptsReuse: (result) => {
-                    if (!event.sha || phaseScope) return false;
-                    try {
-                      acceptsReuse ??= incrementalReceiptVerifier(
-                        ledger,
-                        {
-                          task: task.task_id,
-                          repo: binding.repo.repo,
-                          branch: binding.repo.branch,
-                          base: binding.repo.base_sha,
-                          head: event.sha,
-                          dir: resolve(ledger.workbenchRoot, binding.repo.repo),
-                          freeze: spec.freeze_seq,
-                          floors: spec.evidence_floor_seq,
-                          before: event.seq,
-                          config: resolveInstance(ledger.workbenchRoot),
-                        },
-                        current,
-                      );
-                      return acceptsReuse(result);
-                    } catch {
-                      return false;
-                    }
-                  },
+                  retries,
+                  acceptsReuse,
                 },
               ) !== "pass"
-            : !completedVerificationStages(current.stages, recordedStages, current)))
+            : !completedVerificationStages(current.stages, recordedStages, current, retries)))
       )
         gap ??= "incomplete_stages";
       note = phaseScope ? "phase_verification" : "policy_requires_readiness";
