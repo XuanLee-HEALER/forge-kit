@@ -2,6 +2,7 @@ import { verificationRetries } from "../../verification-contracts/verification-r
 import {
   fullReceiptInvalidation,
   incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
   receiptStructurallyValid,
 } from "../domain-queries/incremental-verification";
 import { resolve } from "node:path";
@@ -38,42 +39,46 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
     requireFullVerification &&
     p.status &&
     p.kind === "verify" &&
+    p.meta?.verification_profile === ctx.profile &&
     ev.actor === "tool" &&
     evidenceSource(p, ev.actor) === "tool" &&
     ev.seq >= Math.max(floors.lint, floors.test, (specState.freeze_seq ?? 0) + 1)
   ) {
-    const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq);
+    const meta = currentVerificationMeta(p.meta, params.task_id, specState.freeze_seq, false, ctx.profile);
     if (meta) {
       const policy = expectedPolicy(meta.environment);
+      const incrementalContext =
+        ctx.instance && ctx.attachments.length === 1 && ev.branch === ctx.attachments[0].branch
+          ? {
+              task: params.task_id,
+              repo: params.repo,
+              branch: ev.branch,
+              base: ctx.attachments[0].base_sha,
+              head: params.head_sha,
+              dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
+              freeze: specState.freeze_seq,
+              floors,
+              before: ev.seq,
+              config: ctx.instance,
+              profile: ctx.profile,
+            }
+          : undefined;
       const expectation = {
+        alwaysStages: new Set(
+          verification?.stages.filter((id) => ctx.instance?.stages.get(id)?.value.always),
+        ),
+        acceptsNarrowing:
+          incrementalContext && incrementalNarrowingVerifier(ledger, incrementalContext, meta),
         conditional: ctx.conditional,
         retries: ctx.instance && verificationRetries(ctx.instance.stages),
         dependencies:
           ctx.instance &&
           new Map([...ctx.instance.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         failFast: verification?.fail_fast,
-        acceptsReuse:
-          ctx.instance && ctx.attachments.length === 1 && ev.branch === ctx.attachments[0].branch
-            ? incrementalReceiptVerifier(
-                ledger,
-                {
-                  task: params.task_id,
-                  repo: params.repo,
-                  branch: ev.branch,
-                  base: ctx.attachments[0].base_sha,
-                  head: params.head_sha,
-                  dir: ctx.policyCheckout ?? resolve(ledger.workbenchRoot, params.repo),
-                  freeze: specState.freeze_seq,
-                  floors,
-                  before: ev.seq,
-                  config: ctx.instance,
-                },
-                meta,
-              )
-            : undefined,
+        acceptsReuse: incrementalContext && incrementalReceiptVerifier(ledger, incrementalContext, meta),
         selection:
           policy !== undefined && policy === meta.policy_sha256 && hasVerificationSelection(meta)
-            ? ctx.expectedVerificationSelection()
+            ? ctx.expectedVerificationSelection(meta.selection_version === 2 ? 2 : 1, meta.environment)
             : undefined,
       };
       const references: WaiverReceipt[] = [];
@@ -84,7 +89,7 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
         verification?.stages ?? [],
         policy,
         (result) => {
-          if (!waiverBinding || ev.branch !== waiverBinding.branch) return false;
+          if (ctx.profile !== undefined || !waiverBinding || ev.branch !== waiverBinding.branch) return false;
           const waivers = ctx.getWaivers(true);
           const waiver = waiverReferenceValid(waivers, waiverBinding, result, ev.seq, meta);
           if (!waiver) return false;
@@ -113,6 +118,7 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
         },
         expectation,
       );
+      if (ctx.profile !== undefined && status === undefined) status = "fail";
       let invalidatedBy: string | undefined;
       if (
         status === "pass" &&
@@ -133,6 +139,7 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
             floors,
             before: Number.MAX_SAFE_INTEGER,
             config: ctx.instance,
+            profile: ctx.profile,
           },
           ev.seq,
           expectation.selection?.selected_stages ?? verification?.stages ?? [],
@@ -164,6 +171,7 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
                 floors,
                 before: ev.seq + 1,
                 config: ctx.instance,
+                profile: ctx.profile,
               },
               ev.seq,
             ));
@@ -172,6 +180,8 @@ export function recordVerification(ctx: Context, p: Payload, ev: ReceiptEvent, e
           eligibleStages &&
           verificationStageFacts(p.status, meta, eligibleStages, expectation);
         evidence.hasWaivableVerificationFailure =
+          ctx.profile === undefined &&
+          meta.narrowed_stages === undefined &&
           p.status === "fail" &&
           !meta.startup_failure &&
           !meta.failed_phase &&

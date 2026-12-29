@@ -3,6 +3,7 @@ import {
   fullReceiptStillValid,
   incrementalEvidence,
   incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
 } from "../domain-queries/incremental-verification";
 import { replaySpecEvents } from "../spec/spec-state";
 import { join } from "node:path";
@@ -88,9 +89,10 @@ function currentWitness(
   head: string,
   freeze: number,
   phase?: WitnessPhase,
+  profile?: string,
 ) {
   const config = resolveInstance(ledger.workbenchRoot);
-  const settings = resolveVerificationForRepo(config, attachment.repo);
+  const settings = resolveVerificationForRepo(config, attachment.repo, profile);
   const branchHead = runGit(dir, ["rev-parse", "refs/heads/" + attachment.branch]);
   if (branchHead.code || branchHead.stdout.trim() !== head) return;
   const { floors } = replaySpecEvents(ledger, task, Infinity);
@@ -102,9 +104,10 @@ function currentWitness(
     Math.max(freeze, attachmentFloor(ledger, task, attachment), floors.test - 1, floors.lint - 1),
   )) {
     const payload = JSON.parse(row.payload_json) as Payload;
+    if (payload.meta?.verification_profile !== profile) continue;
     const directed = payload.meta?.verification_scope === "phase";
     if (directed && (!phase || payload.meta?.phase_id !== phase.id || row.seq <= phase.start)) continue;
-    const meta = currentVerificationMeta(payload.meta, task, freeze, true);
+    const meta = currentVerificationMeta(payload.meta, task, freeze, true, profile);
     if (!meta) return;
     if (directed && !phaseBound(meta, phase!, row.seq)) return;
     if (!directed && !fullBound(meta)) return;
@@ -116,6 +119,7 @@ function currentWitness(
       config,
       meta.environment,
       dir,
+      profile,
     );
     const expected = verificationSelection(
       dir,
@@ -124,6 +128,13 @@ function currentWitness(
       config,
       settings.stages,
       directed ? meta.requested_stages : undefined,
+      {
+        root: ledger.workbenchRoot,
+        repo: attachment.repo,
+        settings,
+        version: meta.selection_version === 2 ? 2 : 1,
+        environment: meta.environment,
+      },
     ).receipt;
     if (
       payload.status !== "pass" ||
@@ -132,6 +143,26 @@ function currentWitness(
         retries: verificationRetries(config.stages),
         selection: expected,
         failFast: settings.fail_fast,
+        alwaysStages: new Set(settings.stages.filter((id) => config.stages.get(id)?.value.always)),
+        acceptsNarrowing: directed
+          ? undefined
+          : incrementalNarrowingVerifier(
+              ledger,
+              {
+                task,
+                repo: attachment.repo,
+                branch: attachment.branch,
+                base: attachment.base_sha,
+                head,
+                dir,
+                freeze,
+                floors,
+                before: row.seq,
+                config,
+                profile,
+              },
+              meta,
+            ),
         acceptsReuse: directed
           ? undefined
           : incrementalReceiptVerifier(
@@ -147,6 +178,7 @@ function currentWitness(
                 floors,
                 before: row.seq,
                 config,
+                profile,
               },
               meta,
             ),
@@ -165,6 +197,7 @@ function currentWitness(
       floors,
       before: Number.MAX_SAFE_INTEGER,
       config,
+      profile,
     };
     if (!fullReceiptStillValid(ledger, context, row.seq, expected.selected_stages)) return;
     return row.seq;
@@ -179,10 +212,11 @@ export function finalVerificationWitness(
   dir: string,
   head: string,
   freezeSeq: number | null,
+  profile?: string,
 ): number | undefined {
   if (freezeSeq === null) return;
   try {
-    return currentWitness(ledger, task, attachment, dir, head, freezeSeq);
+    return currentWitness(ledger, task, attachment, dir, head, freezeSeq, undefined, profile);
   } catch {
     return;
   }
@@ -209,6 +243,13 @@ export function collectPhaseVerification(
     throw new Error(
       "Missing current passing phase or full verification for " + attachment.repo + ":" + attachment.branch,
     );
+  const config = resolveInstance(ledger.workbenchRoot);
+  for (const profile of resolveVerificationForRepo(config, attachment.repo).required_profiles) {
+    if (finalVerificationWitness(ledger, task, attachment, dir, head, freezeSeq, profile) === undefined)
+      throw new Error(
+        `Missing current full verification for profile "${profile}" at ${attachment.repo}:${attachment.branch}`,
+      );
+  }
   return seq;
 }
 
@@ -233,7 +274,10 @@ export function validateHistoricalVerification(
     ).find((entry) => {
       if (entry.seq >= checkpointSeq) return false;
       const { meta } = JSON.parse(entry.payload_json) as Payload;
-      return meta?.verification_scope !== "phase" || (meta.phase_id === phaseId && entry.seq > startSeq);
+      return (
+        meta?.verification_profile === undefined &&
+        (meta?.verification_scope !== "phase" || (meta.phase_id === phaseId && entry.seq > startSeq))
+      );
     });
     if (!row || row.seq !== target.verification_seq) return false;
     const payload = JSON.parse(row.payload_json) as Payload;
@@ -325,6 +369,13 @@ export function validateHistoricalVerification(
       config,
       settings.stages,
       directed ? meta.requested_stages : undefined,
+      {
+        root: ledger.workbenchRoot,
+        repo: attachment.repo,
+        settings,
+        version: meta.selection_version === 2 ? 2 : 1,
+        environment: meta.environment,
+      },
     ).receipt;
     return (
       fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
@@ -333,6 +384,10 @@ export function validateHistoricalVerification(
         dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         retries: verificationRetries(config.stages),
         failFast: settings.fail_fast,
+        alwaysStages: new Set(settings.stages.filter((id) => config.stages.get(id)?.value.always)),
+        acceptsNarrowing: directed
+          ? undefined
+          : incrementalNarrowingVerifier(ledger, { ...context, before: row.seq }, meta),
         acceptsReuse: directed
           ? undefined
           : incrementalReceiptVerifier(ledger, { ...context, before: row.seq }, meta),

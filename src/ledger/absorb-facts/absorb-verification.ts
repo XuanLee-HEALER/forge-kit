@@ -69,7 +69,7 @@ function verificationMeta(ev: EventRecord, child: Child, close: ClosedEvidence, 
   const receipt = JSON.parse(ev.payload_json) as Receipt;
   if (receipt.kind !== "verify" || receipt.source !== "tool") return;
   const meta = currentVerificationMeta(receipt.meta, child.task_id, close.freeze_seq);
-  if (meta) return { meta, status: receipt.status ?? "" };
+  if (meta && meta.verification_profile === undefined) return { meta, status: receipt.status ?? "" };
 }
 
 /** Restore the depth in effect when the tool recorded the evidence. */
@@ -223,9 +223,15 @@ export function planAbsorbedVerification(
   const conditional = hasConditionalVerificationStages(instance, stages);
   let childChoice: VerificationSelection | null | undefined;
   let parentChoice: VerificationSelection | null | undefined;
-  const selectionAt = (base: string, head: string) => {
+  const selectionAt = (base: string, head: string, meta: FullVerificationMeta) => {
     try {
-      return verificationSelection(dir, base, head, instance, stages).receipt;
+      return verificationSelection(dir, base, head, instance, stages, undefined, {
+        root: ledger.workbenchRoot,
+        repo: child.repo,
+        settings: configured,
+        version: meta.selection_version === 2 ? 2 : 1,
+        environment: meta.environment,
+      }).receipt;
     } catch {
       return null;
     }
@@ -233,10 +239,10 @@ export function planAbsorbedVerification(
   // The persisted child receipt must bind the independently computed inputs on both sides.
   const boundSelection = (meta: FullVerificationMeta) => {
     if (meta.base_sha !== parentBase || childBase !== parentBase) return;
-    if (childChoice === undefined) childChoice = selectionAt(childBase, childHead);
+    if (childChoice === undefined) childChoice = selectionAt(childBase, childHead, meta);
     if (!childChoice || meta.changed_files_sha256 !== childChoice.changed_files_sha256) return;
     if (parentChoice === undefined)
-      parentChoice = childHead === newHead ? childChoice : selectionAt(parentBase, newHead);
+      parentChoice = childHead === newHead ? childChoice : selectionAt(parentBase, newHead, meta);
     if (parentChoice?.changed_files_sha256 === meta.changed_files_sha256) return childChoice;
   };
 
@@ -265,6 +271,10 @@ export function planAbsorbedVerification(
     const receipt = verificationMeta(ev, child, close, closeSeq);
     if (!receipt) continue;
     const { meta, status } = receipt;
+    if (meta.narrowed_stages !== undefined)
+      return missing("child verification narrowing cannot transfer across tasks");
+    childChoice = undefined;
+    parentChoice = undefined;
     if (status !== "fail" && status !== "pass") continue;
     if (status === "fail" && meta.startup_failure && !meta.policy_sha256) {
       if (!newerPass) return missing("latest child forge verify witness failed");
@@ -311,7 +321,7 @@ export function planAbsorbedVerification(
       selection: hasVerificationSelection(meta) ? boundSelection(meta) : undefined,
     };
     if (hasVerificationSelection(meta) && childChoice === undefined)
-      childChoice = childBase ? selectionAt(childBase, childHead) : null;
+      childChoice = childBase ? selectionAt(childBase, childHead, meta) : null;
     const childExpectation = {
       conditional,
       selection: childChoice ?? undefined,

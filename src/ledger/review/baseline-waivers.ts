@@ -9,10 +9,7 @@ import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import { sha256BoundedFile } from "../../shared/hash";
-import {
-  hasConditionalVerificationStages,
-  type VerificationSelection,
-} from "../../verification-contracts/stage-selection";
+import { hasConditionalVerificationStages } from "../../verification-contracts/stage-selection";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { parserInputBytes } from "../../verification-runtime/failure-parser/failure-parser";
 import { redactSecrets } from "../../shared/redact";
@@ -113,13 +110,17 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
     const parser = config.stages.get(stageId)!.value.failure_parser;
     const policies = new Map<string, string>();
     const conditional = hasConditionalVerificationStages(config, selection.stages);
-    let expectedSelection: VerificationSelection | undefined;
+
     for (const row of waiverEvidence(ledger, snap, "verify", Math.max(snap.floors.lint, snap.floors.test))) {
       const payload = JSON.parse(row.payload_json) as { status: string; meta?: FullVerificationMeta };
       const meta = currentVerificationMeta(payload.meta, snap.task_id, snap.freeze_seq);
       const environment = meta?.environment;
       if (
         !meta ||
+        meta.verification_profile !== undefined ||
+        meta.narrowed_stages !== undefined ||
+        (meta.selection_version !== 2 &&
+          selection.stages.some((id) => config.stages.get(id)?.value.exclude_globs)) ||
         meta.startup_failure ||
         meta.failed_phase ||
         (environment !== "isolated" && environment !== selection.environment)
@@ -154,13 +155,13 @@ export function createWaiver(ledger: LedgerReader, params: CreateWaiver) {
         failFast: selection.fail_fast,
         conditional,
         selection: hasVerificationSelection(meta)
-          ? (expectedSelection ??= verificationSelection(
-              snap.dir,
-              snap.base,
-              snap.head,
-              config,
-              selection.stages,
-            ).receipt)
+          ? verificationSelection(snap.dir, snap.base, snap.head, config, selection.stages, undefined, {
+              root: ledger.workbenchRoot,
+              repo: snap.repo,
+              settings: selection,
+              version: meta.selection_version === 2 ? 2 : 1,
+              environment,
+            }).receipt
           : undefined,
       };
       if (

@@ -1,3 +1,4 @@
+import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import { readGitBranchHead } from "../../git/range-changes";
 import type { TaskReadAccess, TaskRepoRecord, TaskSpecState } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
@@ -28,8 +29,17 @@ export function finalVerificationGap(
       !spec.drift_detected &&
       finalVerificationWitness(ledger, taskId, attachment, dir, head, spec.freeze_seq) !== undefined &&
       readGitBranchHead(dir, attachment.branch) === head
-    )
+    ) {
+      const config = resolveInstance(ledger.workbenchRoot);
+      for (const profile of resolveVerificationForRepo(config, attachment.repo).required_profiles) {
+        if (
+          finalVerificationWitness(ledger, taskId, attachment, dir, head, spec.freeze_seq, profile) ===
+          undefined
+        )
+          return missingFinalVerification(taskId, attachment) + ` --profile ${profile}`;
+      }
       return;
+    }
   } catch {
     // Unavailable Git or verification inputs cannot establish the required receipt.
   }
