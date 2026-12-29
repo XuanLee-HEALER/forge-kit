@@ -4,90 +4,48 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectAffectedTests } from "../../scripts/test-affected";
 
-// Each group names the old implementation and its new location(s). Tests that
+// Each group names the implementation locations. Tests that
 // launch a CLI or server cannot rely on static imports to select these domains.
 const ledgerMigrations = [
-  [["absorb/absorb-evidence-bindings", "absorb-facts/absorb-evidence-bindings"], []],
-  [["absorb/absorb-review-graph", "absorb-facts/absorb-review-graph"], []],
-  [["absorb/absorb-review-sources", "absorb-facts/absorb-review-sources"], []],
-  [["absorb/absorb-verification", "absorb-facts/absorb-verification"], []],
-  [["absorb/absorb-evidence-records", "child-facts/absorb-evidence-records"], []],
-  [["absorb/child-attachments", "child-facts/child-attachments"], []],
-  [["absorb/child-history", "child-facts/child-history"], []],
-  [
-    ["absorb/children", "child-facts/children"],
-    ["cli", "ui"],
-  ],
-  [
-    ["absorb/child-delivery", "child-policy/child-delivery"],
-    ["guard", "hooks", "ship"],
-  ],
+  [["absorb-facts/absorb-evidence-bindings"], []],
+  [["absorb-facts/absorb-review-graph"], []],
+  [["absorb-facts/absorb-review-sources"], []],
+  [["absorb-facts/absorb-verification"], []],
+  [["child-facts/absorb-evidence-records"], []],
+  [["child-facts/child-attachments"], []],
+  [["child-facts/child-history"], []],
+  [["child-facts/children"], ["cli", "ui"]],
+  [["child-policy/child-delivery"], ["guard", "hooks", "ship"]],
   [["absorb/absorb-required-evidence", "readiness/absorb-required-evidence"], []],
-  [
-    ["advance/history", "advancement-facts/history"],
-    ["ship", "ui"],
-  ],
-  [
-    ["advance/projection", "advancement-facts/projection"],
-    ["cli", "ship"],
-  ],
-  [["advance/native-review", "readiness/advancement-native-review"], []],
-  [["advance/proof", "readiness/advancement-proof"], []],
-  [["advance/receipts", "readiness/advancement-receipts"], []],
-  [["advance/readiness", "readiness/advancements"], []],
-  [["archive/summary-evidence", "archive-facts/summary-evidence"], []],
+  [["advancement-facts/history"], ["ship", "ui"]],
+  [["advancement-facts/projection"], ["cli", "ship"]],
+  [["readiness/advancement-native-review"], []],
+  [["readiness/advancement-proof"], []],
+  [["readiness/advancement-receipts"], []],
+  [["readiness/advancements"], []],
+  [["archive-facts/summary-evidence"], []],
   [["archive/summary", "archive-schema/summary-projections", "archive-schema/summary-types"], []],
-  [["cost/cost-summary", "archive-schema/cost-summary"], ["ui"]],
-  [["cost/usage", "cost-facts/usage"], ["ui"]],
-  [["archive/runtime-query", "trace/runtime-query"], []],
-  [["archive/trace", "trace/trace"], []],
-  [["archive/trace-output", "trace/trace-output", "trace/trace-output-parts"], []],
-  [
-    ["chain-check", "base/chain-check"],
-    ["ui", "upgrade"],
-  ],
-  [["memory/memory-events", "base/memory-events"], []],
+  [["archive-schema/cost-summary"], ["ui"]],
+  [["cost-facts/usage"], ["ui"]],
+  [["trace/runtime-query"], []],
+  [["trace/trace"], []],
+  [["trace/trace-output", "trace/trace-output-parts"], []],
+  [["base/chain-check"], ["ui", "upgrade"]],
+  [["base/memory-events"], []],
   [["memory/memory-text", "base/text"], []],
-  [
-    ["publication-lock", "base/publication-lock"],
-    ["shared", "ui"],
-  ],
-  [
-    ["read-queries", "base/read-queries"],
-    ["ui", "workbench"],
-  ],
-  [
-    ["schema", "base/schema"],
-    ["upgrade", "workbench"],
-  ],
-  [
-    ["schema-version", "base/schema-version"],
-    ["cli", "guard", "hooks", "ui", "upgrade"],
-  ],
-  [["session", "base/session"], ["cli"]],
-  [
-    ["transactions", "base/transactions"],
-    ["cli", "instance", "ship", "verify", "workbench"],
-  ],
-  [
-    ["types", "base/types"],
-    ["cli", "guard", "hooks", "instance", "rt", "ship", "ui", "verify", "workbench"],
-  ],
-  [["delivery/execution", "delivery-checks/execution"], ["verify"]],
-  [["readiness/head-progress", "delivery-checks/head-progress"], []],
-  [["delivery/delivery-stages", "delivery-plan/delivery-stages"], ["ship"]],
-  [
-    ["delivery/release-inspection", "release-checks/release-inspection", "delivery-plan/handoff-queries"],
-    ["hooks"],
-  ],
-  [
-    ["delivery/pr", "delivery-plan/pr"],
-    ["hooks", "instance", "ship", "workbench"],
-  ],
-  [
-    ["delivery/ship-actions", "delivery-plan/ship-actions"],
-    ["cli", "ship"],
-  ],
+  [["base/publication-lock"], ["shared", "ui"]],
+  [["base/read-queries"], ["ui", "workbench"]],
+  [["base/schema"], ["upgrade", "workbench"]],
+  [["base/schema-version"], ["cli", "guard", "hooks", "ui", "upgrade"]],
+  [["base/session"], ["cli"]],
+  [["base/transactions"], ["cli", "instance", "ship", "verify", "workbench"]],
+  [["base/types"], ["cli", "guard", "hooks", "instance", "rt", "ship", "ui", "verify", "workbench"]],
+  [["delivery-checks/execution"], ["verify"]],
+  [["delivery-checks/head-progress"], []],
+  [["delivery-plan/delivery-stages"], ["ship"]],
+  [["release-checks/release-inspection", "delivery-plan/handoff-queries"], ["hooks"]],
+  [["delivery-plan/pr"], ["hooks", "instance", "ship", "workbench"]],
+  [["delivery-plan/ship-actions"], ["cli", "ship"]],
   [
     ["delivery/fast-track", "delivery/fast-track-scope"],
     ["cli", "guard", "hooks", "ship"],
@@ -97,36 +55,24 @@ const ledgerMigrations = [
     ["delivery/runbook", "delivery/runbook-create"],
     ["cli", "guard", "hooks", "workbench"],
   ],
+  [["evidence/evidence"], ["hooks", "verify"]],
   [
-    ["evidence", "evidence/evidence"],
-    ["hooks", "verify"],
-  ],
-  [
-    ["heavy-runs", "maintenance/heavy-runs", "maintenance/runs-scan"],
+    ["maintenance/heavy-runs", "maintenance/runs-scan"],
     ["cli", "instance", "workbench"],
   ],
-  [["review/review-readiness", "review-evaluation/review-readiness"], []],
-  [["review/baseline-waivers-read", "review-facts/baseline-waivers-read"], ["ui"]],
-  [["review/review-policy", "review-facts/review-policy"], []],
-  [["review/review-range", "review-facts/review-range"], []],
-  [["review/review-receipt", "review-facts/review-receipt"], ["ui"]],
+  [["review-evaluation/review-readiness"], []],
+  [["review-facts/baseline-waivers-read"], ["ui"]],
+  [["review-facts/review-policy"], []],
+  [["review-facts/review-range"], []],
+  [["review-facts/review-receipt"], ["ui"]],
+  [["review-facts/risk-waivers-read"], ["cli", "ship"]],
+  [["task-checkout/checkout"], ["hooks", "ship", "ui"]],
   [
-    ["review/risk-waivers-read", "review-facts/risk-waivers-read"],
-    ["cli", "ship"],
-  ],
-  [
-    ["checkout", "task-checkout/checkout"],
-    ["hooks", "ship", "ui"],
-  ],
-  [
-    ["tasks", "task-lifecycle/tasks", "task-lifecycle/task-attachments", "task-lifecycle/task-rules"],
+    ["task-lifecycle/tasks", "task-lifecycle/task-attachments", "task-lifecycle/task-rules"],
     ["cli", "workbench"],
   ],
-  [["task-runs", "task-lifecycle/task-runs"], ["cli"]],
-  [
-    ["queries", "task-queries/queries"],
-    ["cli", "ui"],
-  ],
+  [["task-lifecycle/task-runs"], ["cli"]],
+  [["task-queries/queries"], ["cli", "ui"]],
 ] as const;
 
 const sourceMigrations = [
@@ -287,8 +233,8 @@ const domains = [
 
 const witness = (domain: string) => `tests/${domain}/nested/witness.test.ts`;
 
-test("T11 independently selects old and new migration paths for implicit test callers", () => {
-  const root = mkdtempSync(join(tmpdir(), "forge-affected-v0138-"));
+test("T11 independently selects canonical migration paths for implicit test callers", () => {
+  const root = mkdtempSync(join(tmpdir(), "forge-affected-ledger-migrations-"));
   try {
     const write = (path: string, contents: string) => {
       const target = join(root, path);
@@ -298,8 +244,8 @@ test("T11 independently selects old and new migration paths for implicit test ca
 
     for (const domain of domains) write(witness(domain), "// Indirect caller via subprocess.");
     for (const { path } of migratedPaths) write(path, "export {};\n");
-    const missingOldPath = "src/ledger/archive/trace-output.ts";
-    rmSync(join(root, missingOldPath));
+    const absentPath = "src/ledger/trace/trace-output.ts";
+    rmSync(join(root, absentPath));
 
     const selected = new Set<string>();
     const missingWitnesses: string[] = [];
@@ -325,14 +271,14 @@ test("T11 independently selects old and new migration paths for implicit test ca
     const staticTest = "tests/independent/probe.test.ts";
     write(dependency, "export {};\n");
     write(staticTest, 'import "../../src/independent/probe";\n');
-    const mixed = [...migratedPaths.map(({ path }) => path), dependency, missingOldPath];
+    const mixed = [...migratedPaths.map(({ path }) => path), dependency, absentPath];
     const expected = { files: [...selected, staticTest].sort() };
     expect(selectAffectedTests(root, { paths: mixed })).toEqual(expected);
     expect(selectAffectedTests(root, { paths: mixed.reverse() })).toEqual(expected);
 
     const invalid = "src/independent/invalid.ts";
     writeFileSync(join(root, invalid), Buffer.from([0xff]));
-    expect(selectAffectedTests(root, { paths: [missingOldPath] })).toEqual({
+    expect(selectAffectedTests(root, { paths: [absentPath] })).toEqual({
       fullSuite: 'cannot analyze static imports of "src/independent/invalid.ts"',
     });
   } finally {
