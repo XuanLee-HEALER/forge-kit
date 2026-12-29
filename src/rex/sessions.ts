@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { CodexHookInput } from "../hook-protocol/hook-io";
 import { atomicWriteFile } from "../shared/fs-safe";
 import { loadWorkbenchConfig } from "../workbench/config";
+import { isSessionId } from "./id";
 import { privateDataDir, readPrivateFile, withPrivateLock } from "./private-data";
 import { parseRexObject, runRex } from "./process";
 import { codexAncestry, type ProcessIdentity } from "./process-identity";
@@ -25,10 +26,6 @@ export interface SessionRecord {
   process?: ProcessIdentity;
 }
 
-function safeId(id: unknown): id is string {
-  return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(id);
-}
-
 function decodeSessions(raw: string | null): SessionRecord[] {
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -39,8 +36,8 @@ function decodeSessions(raw: string | null): SessionRecord[] {
       const row = JSON.parse(line) as SessionRecord;
       if (
         !row ||
-        !safeId(row.session_id) ||
-        !safeId(row.name) ||
+        !isSessionId(row.session_id) ||
+        !isSessionId(row.name) ||
         typeof row.cwd !== "string" ||
         typeof row.workbench_root !== "string" ||
         typeof row.started_at !== "string" ||
@@ -73,7 +70,7 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
   const sessionStartMs = Date.now();
   if (
     input.hook_event_name !== "SessionStart" ||
-    !safeId(input.session_id) ||
+    !isSessionId(input.session_id) ||
     input.agent_id !== undefined ||
     input.agent_type !== undefined
   )

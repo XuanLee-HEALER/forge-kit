@@ -8,6 +8,7 @@ import {
   sameTarget,
   validTarget,
 } from "./binding-store";
+import { isSubmissionId } from "./id";
 import { nativeDirective, type NativeDirective } from "./native-directive";
 import { pwdPath } from "./paths";
 import { readPending } from "./pending";
@@ -26,12 +27,6 @@ function object(value: unknown): JsonObject | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : null;
 }
 
-function safeId(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.length >= 1 && value.length <= 200 && !/[^a-zA-Z0-9_:-]/.test(value)
-  );
-}
-
 function requireObject(raw: string): JsonObject {
   try {
     const result = object(JSON.parse(raw));
@@ -46,8 +41,8 @@ function requireIdentity(raw: string): Identity {
   const result = requireObject(raw) as unknown as Identity;
   if (
     !validTarget(result) ||
-    !safeId(result.window_id) ||
-    !safeId(result.rex_session_id) ||
+    !isSubmissionId(result.window_id) ||
+    !isSubmissionId(result.rex_session_id) ||
     typeof result.observations_sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(result.observations_sha256)
   )
@@ -80,7 +75,7 @@ function blockWindow(block: string, rexSession: string): string {
   if (!Array.isArray(reply?.blocks)) throw new Error("Rex block list unavailable");
   const targets = reply.blocks.map(object).filter((row) => row?.block_id === block);
   const window = targets[0]?.window_id;
-  if (targets.length !== 1 || !safeId(window)) throw new Error("Rex block ownership unclear");
+  if (targets.length !== 1 || !isSubmissionId(window)) throw new Error("Rex block ownership unclear");
   return window;
 }
 
@@ -89,8 +84,8 @@ export function identifySubmission(block: string, raw: string): Identity {
   const observations = requireObject(raw);
   const rexSession = observations.rex_session_id;
   if (
-    !safeId(block) ||
-    !safeId(rexSession) ||
+    !isSubmissionId(block) ||
+    !isSubmissionId(rexSession) ||
     typeof observations.origin !== "string" ||
     !["key", "palette", "api"].includes(observations.origin) ||
     (observations.server !== undefined && observations.server !== null && observations.server !== "")
