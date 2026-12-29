@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.13.27]
+
+- Prevent Rex notifications from crossing shared Codex daemon process boundaries while preserving direct terminal notifications.
+
 ## [0.13.26]
 
 - Allow managed runs to disable Rex native questions with `FORGE_REX_ASK`, preserving environment status and native-tool fallback.
