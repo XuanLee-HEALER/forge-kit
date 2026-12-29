@@ -308,7 +308,7 @@ for (const variant of [
           case "another head":
           case "another freeze":
             targeted(t);
-            if (variant === "another head") f.bump(repo);
+            if (variant === "another head") f.bumpProduct(repo);
             else t.amend();
             t.review();
             const current = baseline(f, t);

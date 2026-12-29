@@ -146,7 +146,7 @@ for (const change of ["HEAD", "freeze"] as const) {
         const id = approveWaiver(f, t, "staging");
         showsWaiver(ready(f, t), id, "staging");
         if (change === "HEAD") {
-          expect(f.bump(t.repo)).not.toBe(approvedHead);
+          expect(f.bumpProduct(t.repo)).not.toBe(approvedHead);
           expect(t.status().spec.freeze_seq).toBe(approvedFreeze);
         } else {
           expect(t.amend()).toBeGreaterThan(approvedFreeze);
