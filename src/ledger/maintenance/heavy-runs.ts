@@ -5,6 +5,7 @@ import { canonicalizeMaybePath } from "../../shared/path";
 import { loadRunsCleanup } from "../../workbench/instance-runs-cleanup";
 import { isPrunableStatus, samePrunableTask } from "../base/prune-eligibility";
 import type { LedgerReader } from "../base/types";
+import { hasSharedRunDirectory } from "./run-directory-owners";
 import {
   MiB,
   runsDirectory,
@@ -51,19 +52,13 @@ export function pruneHeavyRuns(ledger: LedgerReader, apply: boolean, taskIds?: s
     const aliases = ledger.db.query<{ task_id: string }, [string]>(
       "SELECT task_id FROM tasks WHERE task_id = ? COLLATE NOCASE",
     );
-    const hasSharedDirectory = (task: string, identity: Stats) => {
-      const matchingIds = aliases.all(task);
-      if (matchingIds.length < 2) return false;
-      let owners = 0;
-      for (const { task_id } of matchingIds) {
-        const stat = task_id === task ? identity : lstatSync(join(dir, task_id), { throwIfNoEntry: false });
-        if (stat?.isDirectory() && stat.dev === identity.dev && stat.ino === identity.ino) {
-          owners++;
-          if (owners === 2) return true;
-        }
-      }
-      return false;
-    };
+    const hasSharedDirectory = (task: string, identity: Stats) =>
+      hasSharedRunDirectory(
+        dir,
+        task,
+        aliases.all(task).map(({ task_id }) => task_id),
+        identity,
+      );
     // Match exact entry names before touching any task directory. The volume may ignore case.
     for (const task of readdirSync(dir)) {
       if (selected && !selected.has(task)) continue;

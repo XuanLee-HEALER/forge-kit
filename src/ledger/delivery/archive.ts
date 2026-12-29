@@ -1,3 +1,5 @@
+import { runsRoot } from "../../workbench/task-run-directory";
+import { hasSharedRunDirectory, runDirectoryOwners } from "../maintenance/run-directory-owners";
 import { autoAudit } from "../archive/files";
 import { auditRoot, validAuditTask } from "../archive/files-path";
 import { restoreStagedAudit, stageTaskAudit, type StagedAudit } from "../archive/files-staging";
@@ -156,11 +158,18 @@ export function prune(
      AND NOT EXISTS (SELECT 1 FROM tasks child WHERE child.parent_task_id=tasks.task_id)
      AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id)
      AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)`;
-  const selectCandidates = () => {
+  const sharedDirectoryCheck = () => {
+    const owners = runDirectoryOwners(ledger);
+    return (task: string) => {
+      const ids = owners(task);
+      return ids.length > 1 && hasSharedRunDirectory(runsRoot(ledger.workbenchRoot), task, ids);
+    };
+  };
+  const selectCandidates = (sharedDirectory: (task: string) => boolean) => {
     const rows = ledger.db
       .query(`SELECT task_id FROM tasks WHERE ${eligible} ORDER BY created_at ASC`)
       .all(cutoff) as Array<{ task_id: string }>;
-    return rows.map((row) => row.task_id);
+    return rows.map((row) => row.task_id).filter((id) => !sharedDirectory(id));
   };
   const getAuditRoot = () => {
     try {
@@ -173,7 +182,12 @@ export function prune(
   };
   if (!params.apply) {
     const warnings = reconcileStagedAudits(ledger, getAuditRoot(), false);
-    return { cutoff, candidates: selectCandidates(), deleted: [], ...(warnings.length ? { warnings } : {}) };
+    return {
+      cutoff,
+      candidates: selectCandidates(sharedDirectoryCheck()),
+      deleted: [],
+      ...(warnings.length ? { warnings } : {}),
+    };
   }
   if (ledger.db.inTransaction) throw new Error("Prune requires its own ledger transaction");
   const staged: StagedAudit[] = [];
@@ -186,15 +200,18 @@ export function prune(
       () => {
         const root = getAuditRoot();
         const warnings = reconcileStagedAudits(ledger, root, true);
-        const candidates = selectCandidates();
+        const sharedDirectory = sharedDirectoryCheck();
+        const candidates = selectCandidates(sharedDirectory);
         const remove = ledger.db.query(`DELETE FROM tasks WHERE task_id = ? AND ${eligible}`);
         const deleted: string[] = [];
         for (const id of candidates) {
+          if (sharedDirectory(id)) continue;
           failedTask = id;
           failure = "stage";
           const item = root && validAuditTask(id) ? stageTaskAudit(ledger.db, root, id) : null;
           if (item) staged.push(item);
           failure = "delete";
+          if (sharedDirectory(id)) throw new Error("Task directory is shared");
           removeTaskRunDirectory(ledger.workbenchRoot, id);
           if (remove.run(id, cutoff).changes > 0) deleted.push(id);
           else if (item) {

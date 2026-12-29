@@ -2,6 +2,8 @@ import { existsSync, lstatSync, readdirSync, rmSync, type Stats } from "node:fs"
 import { join } from "node:path";
 import { matchesEntrySnapshot, withBoundDirectory, type RemovalPlan } from "../../shared/fs-safe-directory";
 import { canonicalizeMaybePath } from "../../shared/path";
+import { withImmediateTx } from "../base/transactions";
+import { hasSharedRunDirectory, runDirectoryOwners } from "../maintenance/run-directory-owners";
 import { isPrunableStatus, samePrunableTask } from "../base/prune-eligibility";
 import { runsDirectory } from "../maintenance/runs-scan";
 import type { LedgerReader } from "../base/types";
@@ -48,33 +50,40 @@ export function pruneTaskRuns(ledger: LedgerReader, days: number, apply: boolean
       const current = lstatSync(path, { throwIfNoEntry: false });
       return current?.isDirectory() && current.dev === identity.dev && current.ino === identity.ino;
     });
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const path = join(dir, entry.name);
-    const identity = lstatSync(path, { throwIfNoEntry: false });
-    if (!identity?.isDirectory()) continue;
-    const task = ledger.getTask(entry.name);
-    if (!task || !isPrunableStatus(task.status) || !task.closed_at || task.closed_at >= cutoff) continue;
-    candidates.push(entry.name);
-    if (!apply) continue;
-    const unchanged = () => {
-      const current = lstatSync(path, { throwIfNoEntry: false });
-      return sameAncestors() && current?.isDirectory() && matchesEntrySnapshot(current, identity);
-    };
-    if (!unchanged()) continue;
-    const plan: RemovalPlan = new Map();
-    snapshotTree(path, identity, ancestors[2].identity.dev, plan);
-    if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) continue;
-    withBoundDirectory(
-      root,
-      [".workbench", "runs"],
-      (parent) => {
-        if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) return;
-        parent.removeTree(entry.name, plan, () => {});
-        deleted.push(entry.name);
-      },
-      false,
-    );
-  }
+  const scan = () => {
+    const aliases = runDirectoryOwners(ledger);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(dir, entry.name);
+      const identity = lstatSync(path, { throwIfNoEntry: false });
+      if (!identity?.isDirectory()) continue;
+      const task = ledger.getTask(entry.name);
+      if (!task || !isPrunableStatus(task.status) || !task.closed_at || task.closed_at >= cutoff) continue;
+      if (hasSharedRunDirectory(dir, entry.name, aliases(entry.name), identity)) continue;
+      candidates.push(entry.name);
+      if (!apply) continue;
+      const unchanged = () => {
+        const current = lstatSync(path, { throwIfNoEntry: false });
+        return sameAncestors() && current?.isDirectory() && matchesEntrySnapshot(current, identity);
+      };
+      if (!unchanged()) continue;
+      const plan: RemovalPlan = new Map();
+      snapshotTree(path, identity, ancestors[2].identity.dev, plan);
+      if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) continue;
+      withBoundDirectory(
+        root,
+        [".workbench", "runs"],
+        (parent) => {
+          if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) return;
+          if (hasSharedRunDirectory(dir, entry.name, aliases(entry.name), identity)) return;
+          parent.removeTree(entry.name, plan, () => {});
+          deleted.push(entry.name);
+        },
+        false,
+      );
+    }
+  };
+  if (apply) withImmediateTx(ledger.db, scan);
+  else scan();
   return { cutoff, candidates, deleted };
 }
