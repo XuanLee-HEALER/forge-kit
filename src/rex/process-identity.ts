@@ -221,3 +221,102 @@ export function terminalProcessSnapshot(timeout = 1500) {
 export function processInTerminal(codex: ProcessIdentity, terminalPid: number): boolean {
   return terminalProcessSnapshot()?.contains(codex, terminalPid) ?? false;
 }
+
+interface NotificationProcessRow extends ProcessRow {
+  uid: number;
+}
+
+/** Capture notification ancestry with ownership evidence, leaving binding snapshots unchanged. */
+export function notificationProcessSnapshot(timeout: number): Map<number, NotificationProcessRow> | null {
+  const output = readProcessTable(
+    ["-ww", "-axo", "uid=,pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm="],
+    timeout,
+  );
+  if (!output) return null;
+  const rows = new Map<number, NotificationProcessRow>();
+  for (const line of output.split("\n")) {
+    const match = /^\s*(-?\d+)\s+(.+)$/.exec(line);
+    if (!match) return null;
+    const uid = Number(match[1]);
+    const row = parseProcessRow(match[2]);
+    if (!Number.isSafeInteger(uid) || !row || rows.has(row.pid)) return null;
+    rows.set(row.pid, { ...row, uid });
+  }
+  return rows;
+}
+
+/** Prove the live PPID chain from the caller to the terminal child through its foreground. */
+export function notificationAncestry(
+  rows: Map<number, NotificationProcessRow>,
+  foregroundPid: number,
+  childPid: number,
+  uid: number,
+  loginChild: boolean,
+): NotificationProcessRow[] | null {
+  const foreground = rows.get(foregroundPid);
+  const child = rows.get(childPid);
+  if (!child || (loginChild ? child.uid !== 0 || child.command !== "/usr/bin/login" : child.uid !== uid))
+    return null;
+  if (
+    !foreground ||
+    foreground.uid !== uid ||
+    !/^ttys[0-9]+$/.test(foreground.tty) ||
+    foreground.group <= 0 ||
+    foreground.foreground !== foreground.group ||
+    !validNotificationRow(foreground)
+  )
+    return null;
+  const chain: NotificationProcessRow[] = [];
+  const seen = new Set<number>();
+  let pid = process.pid;
+  let foundForeground = false;
+  for (let depth = 0; depth < 24 && pid > 1; depth++) {
+    const row = rows.get(pid);
+    if (
+      !row ||
+      seen.has(pid) ||
+      seen.has(row.ppid) ||
+      row.ppid === pid ||
+      !validNotificationRow(row) ||
+      (pid === process.pid && row.ppid !== process.ppid)
+    )
+      return null;
+    seen.add(pid);
+    chain.push(row);
+    if (pid === foregroundPid) foundForeground = true;
+    if (row.tty !== foreground.tty && (foundForeground || (row.tty !== "?" && row.tty !== "??"))) return null;
+    if (pid === childPid) return foundForeground ? chain : null;
+    pid = row.ppid;
+  }
+  return null;
+}
+
+function validNotificationRow(row: ProcessRow): boolean {
+  return (
+    Number.isSafeInteger(row.ppid) &&
+    Number.isSafeInteger(row.group) &&
+    Number.isSafeInteger(row.foreground) &&
+    processStartSecond(row.started) !== null &&
+    /^[DRUSI]/.test(row.state)
+  );
+}
+
+/** A proof must refer to the same live process identities, terminal and job-control groups. */
+export function sameNotificationAncestry(
+  before: NotificationProcessRow[],
+  after: NotificationProcessRow[],
+): boolean {
+  return (
+    before.length === after.length &&
+    before.every((row, index) => {
+      const other = after[index];
+      return (
+        sameProcess(row, other) &&
+        row.ppid === other.ppid &&
+        row.group === other.group &&
+        row.foreground === other.foreground &&
+        row.uid === other.uid
+      );
+    })
+  );
+}

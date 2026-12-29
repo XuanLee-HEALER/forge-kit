@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.26]
+
+- Allow managed runs to disable Rex native questions with `FORGE_REX_ASK`, preserving environment status and native-tool fallback.
+- Deliver Rex program status from piped stderr when local terminal ancestry and device ownership can be verified.
+
 ## [0.13.25]
 
 - Cover Rex, global skill management, hooks, audit and indirect subprocess consumers in affected test selection, and synchronize the test weights with the current suite.

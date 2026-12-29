@@ -1,3 +1,4 @@
+import { rexAskDisabled } from "./ask-switch";
 import { notifyRex } from "./notify";
 import { parseRexObject, rexActionArgs, runRex } from "./process";
 import { rexStatus } from "./status";
@@ -161,14 +162,18 @@ export function runAsk(args: AskOptions) {
   const timeout = Number(args.timeout ?? 120);
   if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 3600)
     throw new Error("Expected a finite positive timeout of at most 3600 seconds");
+  const disabled = rexAskDisabled();
   const answers: Record<string, Answer> = Object.create(null);
   let interrupted_question_id: string | null = list[0].id;
   let status: Status = "failed";
   let detail: string | null = null;
   let waiting = false;
   try {
-    const ready = rexStatus();
-    if (!ready.ask_attemptable) {
+    const ready = disabled ? null : rexStatus();
+    if (!ready) {
+      status = failureStatus("disabled");
+      detail = "disabled";
+    } else if (!ready.ask_attemptable) {
       status = failureStatus(ready.reason);
       detail = ready.detail ?? ready.reason;
     } else {
@@ -227,7 +232,11 @@ export function runAsk(args: AskOptions) {
   // Keep the structured result identical in both modes; diagnostics stay separate.
   console.log(JSON.stringify(result, null, args.json ? undefined : 2));
   if (status !== "answered") {
-    console.error("Rex question was not completed. Retry when available or ask the operator in chat.");
+    console.error(
+      disabled
+        ? "Rex questions are disabled. Ask the operator in chat or use the native question tool."
+        : "Rex question was not completed. Retry when available or ask the operator in chat.",
+    );
     process.exitCode = 1;
   }
 }

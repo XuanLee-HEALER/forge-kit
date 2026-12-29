@@ -16,6 +16,8 @@ forge doctor --json
 
 `forge rex status --json` 报告 Rex 环境、CLI、API revision、Custom UI 与受管配置的健康状态，并探测问答 Action 当前是否可以尝试（`ask_attemptable`）及是否已证实有可用客户端（`ask_available`）。`forge doctor --json` 包含同类 Rex 信息。Rex 缺失本身不会导致 doctor 失败。状态检查不修改配置；遇到归属冲突需检查现有 Lua 配置，保留用户原有内容。`status` 和 `doctor` 的磁盘探测固定使用 `~/.config/rex/`。若安装时指定了 `--config-dir`，以安装报告中的 `managed`（`file`、`wiring`、`current`、`complete`、`conflict`）和指定目录中的 `forge_kit.lua`、`init.lua` 受管区块核实文件。确保 Rex 实际加载该目录，再在客户端执行 `rex config reload` 并检查 Action 面板；默认目录的状态报告可能仍为 `not_installed`。
 
+托管运行可设置 `FORGE_REX_ASK=off`、`0` 或 `false`，忽略首尾空白与大小写。此时 `status` 与 `doctor` 仍报告环境、CLI、API 和受管配置事实，跳过问答 Action 能力探测，两个问答能力字段均为 `false`，`reason: "disabled"`、`detail: null`。其他 Rex 功能继续可用。未设、空值或其他值保持默认交互；取消设置即可恢复。
+
 卸载原生集成时执行 `forge rex uninstall`，同样支持 `--config-dir` 和 `--no-reload`。卸载仅移除受管 Lua 内容，用户键位、其他配置及 CLI 工作流继续可用。
 
 若状态报告的 `reason` 为 `failed`，按 `detail` 检查已加载 Action 的工作台解析等故障。例如 Rex 服务的 PATH 需要能找到 forge。首次连接、重载配置或缺少可验证的客户端身份时，`ask_attemptable: true`、`ask_available: false` 和 `reason: "unverified"` 表示可尝试原生问答，原问答工具继续可用。实际问答成功且期间仅有一个身份与版本均明确的连接客户端时，才能确认该客户端支持问答。只要已证实的客户端仍处于同一连接身份、同一版本，其他客户端加入或离开不影响这一证据。多个未证实客户端同时连接时，单次回答无法确定由哪一个客户端作答，仍保留原工具。已证实的客户端断开、版本变化或客户端列表探测失败时取消此前证据。实际问答返回 `unsupported` 后，同一已识别客户端集合报告不支持问答，Guard 放行原工具；集合变化后可重新尝试。
@@ -92,6 +94,8 @@ forge ask --json --questions '{"questions":[{"id":"env","header":"环境","quest
 
 `detail` 为诊断字符串或 `null`。程序应分别读取 stdout 与 stderr：互动失败时仍解析 stdout 并保留已答题，若 JSON 参数或选项校验出错，命令也可能退出 1 且无 JSON，此时检查 stderr 后修正参数。只有 `status=answered` 表示全部问题回答完成。`cancelled`、`timeout`、`no_client`、`unsupported`、`busy`、`failed` 均为未完成状态，向导保留已回答题和 `interrupted_question_id`。取消或超时后先检查用户意图；没有客户端、API 不兼容或加载失败时可改回原问答工具或单独文本提问。并行弹窗占用时先结束已有互动。只在 Rex 上下文且 `ask_available: true` 时，Guard 才拒绝原工具调用并引导 `request_user_input` 与 `request_user_input_async` 改用 `forge ask`。
 
+托管运行关闭原生问答后，合法的单题或向导请求立即退出 1，输出 `status: "no_client"`、`answers: {}`、首题的 `interrupted_question_id` 与 `detail: "disabled"`。参数校验保持有效，不出现弹窗或等待。改用原生提问工具或在聊天中提问，Guard 继续执行其他保护检查。
+
 ## 人工批准与恢复
 
 `forge rex pending`（加 `--json` 可供程序读取）列出当前工作台可确认的规格及待审批单，单独列出允许撤销的授权。面板先选择条目，再展示具体目标、摘要、版本、范围、风险、影响和时效。Mac 或 iOS 操作者必须明确确认具体动作；Review Waiver 展示原风险等级及重议条件，Baseline Waiver 展示绑定失败证据与豁免范围。两者仍须人工裁决。
@@ -129,7 +133,7 @@ forge rex pending --session example-session --json
 
 ## 通知与会话
 
-等待问答显示 question 状态；审批准备、Guard 阻断和评审熔断显示 permission 状态。Rex 根据客户端设置呈现系统通知、Dock 角标、声音及 Tab 图标。回答后或收到输入时刷新状态。普通终端、非 TTY 与 CI 跳过 OSC 通知，JSON 输出仍可直接解析。
+等待问答显示 question 状态；审批准备、Guard 阻断和评审熔断显示 permission 状态。Rex 根据客户端设置呈现系统通知、Dock 角标、声音及 Tab 图标。回答后或收到输入时刷新状态。非 Rex 环境与 CI 跳过 OSC 通知。本地 Rex 的 stderr 为 TTY 时直接写入；stderr 接管道时，仅在已证实当前受控块及其本地进程祖先链唯一对应一个当前用户拥有的 macOS TTY 字符设备时，才向该设备非阻塞投递。身份冲突、设备不可写、观测超时或归属不明时放弃本次通知。JSON 输出仍可直接解析，通知失败不改变命令退出状态。
 
 根 Codex SessionStart 为会话分配 `<workbench-slug>-<MMDD>-<NN>` 编号，同一会话恢复或上下文压缩时复用原编号。Rex 环境中尽力重命名发起 pane，只有能确认 window 仅含一个 pane 时才同时重命名 window。改名失败不阻止会话开始。记录保存在 `$XDG_DATA_HOME/forge-kit/sessions.jsonl`（未设置时为 `~/.local/share/forge-kit/sessions.jsonl`）的私有目录中，无需修改 `~/.codex`。
 

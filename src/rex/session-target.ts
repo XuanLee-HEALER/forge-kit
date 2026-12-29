@@ -21,13 +21,13 @@ export function safeBlockId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,199}$/.test(id);
 }
 
-function object(value: unknown): Record<string, unknown> | null {
+export function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-function terminalPid(reply: Record<string, unknown>, which: "child" | "foreground"): number | null {
+export function terminalPid(reply: Record<string, unknown>, which: "child" | "foreground"): number | null {
   const direct = reply[which + "_pid"];
   const nested = object(reply[which])?.pid;
   if (direct !== undefined && nested !== undefined && direct !== nested) return null;
@@ -72,7 +72,7 @@ export function confirmTarget(target: SessionTarget, root: string | null, deadli
   );
 }
 
-type BlockRow = Record<string, unknown> & { block_id: string };
+export type BlockRow = Record<string, unknown> & { block_id: string };
 
 function blockList(selector: string, deadline: number): BlockRow[] | null {
   const listing = parseRexObject(runRex(["-s", selector, "block", "list", "--json"], deadline - Date.now()));
@@ -111,7 +111,7 @@ function validAncestor(value: unknown): boolean {
 }
 
 /** A terminal observation must have coherent known fields, even when no foreground exists. */
-function validTerminalObservation(reply: Record<string, unknown>): boolean {
+export function validTerminalObservation(reply: Record<string, unknown>): boolean {
   for (const which of ["child", "foreground"] as const) {
     const direct = reply[which + "_pid"];
     const nested = reply[which];
@@ -136,7 +136,11 @@ function validTerminalObservation(reply: Record<string, unknown>): boolean {
 }
 
 /** An inspect response can exclude a block only when its matching API has no terminal process method. */
-function nonTerminalBlock(selector: string, row: BlockRow, inspected: Record<string, unknown>): boolean {
+export function nonTerminalBlock(
+  selector: string,
+  row: BlockRow,
+  inspected: Record<string, unknown>,
+): boolean {
   const block = object(inspected.block);
   const methods = object(object(inspected.api)?.methods);
   if (inspected.session_id !== selector || block?.block_id !== row.block_id || !methods) return false;
