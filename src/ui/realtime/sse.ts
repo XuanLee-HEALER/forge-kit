@@ -4,8 +4,8 @@ import { directoryObserver } from "./directory-observer";
 import { notFound } from "../http/http-error";
 import { instancesAt } from "../instances";
 import { type Notice, watchLedger } from "./ledger-watcher";
-import type { Instance } from "../registry";
-import { redactUiValue } from "../response-redaction";
+import type { Instance } from "../../instance-registry/registry";
+import { redactUiValue } from "../../instance-registry/response-redaction";
 import { watchSessions } from "../sessions/observer";
 
 const bufferLimit = 128;

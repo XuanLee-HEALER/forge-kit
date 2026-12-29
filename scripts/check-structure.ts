@@ -9,6 +9,7 @@ interface BoundaryRule {
   sources: readonly string[];
   targets: readonly string[];
   anyOtherModule?: boolean;
+  allowedTargets?: readonly string[];
   excludeSource?: string;
 }
 
@@ -35,6 +36,9 @@ const boundaryRules: readonly BoundaryRule[] = [
       "cli/",
       "workbench/",
       "workbench-ops/",
+      "rex/",
+      "skill/",
+      "instance-registry/",
       "verification-runtime/",
       "verification-contracts/",
       "workflow/",
@@ -66,6 +70,10 @@ const boundaryRules: readonly BoundaryRule[] = [
       "hook-protocol/",
       "command-analysis/",
       "workbench/",
+      "rex/",
+      "skill/",
+      "workbench-ops/",
+      "instance-registry/",
     ],
     targets: ["ui/"],
   },
@@ -74,6 +82,9 @@ const boundaryRules: readonly BoundaryRule[] = [
     id: 5,
     sources: ["ui/"],
     targets: [
+      "rex/",
+      "skill/",
+      "workbench-ops/",
       "ship/",
       "guard/",
       "apply/",
@@ -85,6 +96,12 @@ const boundaryRules: readonly BoundaryRule[] = [
       "audit/archive/files.ts",
       "audit/archive/files-staging.ts",
     ],
+  },
+  {
+    id: 6,
+    sources: ["instance-registry/"],
+    targets: [],
+    allowedTargets: ["instance-registry/", "workbench/", "shared/"],
   },
 ];
 
@@ -257,6 +274,10 @@ function findBoundaryViolations(graph: ReadonlyMap<string, ReadonlySet<string>>)
 
       for (const target of targets) {
         if (rule.anyOtherModule && source.split("/")[0] !== target.split("/")[0]) {
+          violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
+          continue;
+        }
+        if (rule.allowedTargets && !rule.allowedTargets.some((prefix) => target.startsWith(prefix))) {
           violations.push(`Boundary rule ${rule.id}: src/${source} -> src/${target}`);
           continue;
         }

@@ -6,8 +6,8 @@ import { memoryText } from "../ledger/memory/memory-text";
 import { readinessCheckout } from "../ledger/readiness/readiness-checkout";
 import { inspectReadiness, requiresProductionCi } from "../ledger/readiness/readiness";
 import { Ledger } from "../ledger/store";
-import { readRegistry, registryPath, uiHost } from "../ui/registry";
-import { redactUiText } from "../ui/response-redaction";
+import { readRegistry, registryPath, uiHost } from "../instance-registry/registry";
+import { redactUiText } from "../instance-registry/response-redaction";
 import { findWorkbenchRoot } from "../workbench/config";
 
 type Resource = { label: string; target: string };

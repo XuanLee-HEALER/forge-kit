@@ -8,9 +8,9 @@ import {
   registryPath,
   uiHost,
   unregisterInstance,
-} from "./registry";
+} from "../instance-registry/registry";
 import { parseUiPort, resolveUiResources } from "./resources";
-import { redactUiText, redactUiValue } from "./response-redaction";
+import { redactUiText, redactUiValue } from "../instance-registry/response-redaction";
 import { runUiCommand, ServiceManager } from "./service";
 
 function writeJson(value: unknown): void {

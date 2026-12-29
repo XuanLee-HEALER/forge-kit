@@ -4,7 +4,7 @@ import {
   type EvidenceHistories,
   type EvidenceKind,
 } from "./evidence-history";
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 import type { taskGates } from "./task-gates";
 import type { GateOutcome } from "../../ledger/readiness/gate-snapshot";
 

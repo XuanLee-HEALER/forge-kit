@@ -3,7 +3,7 @@ import { withSpecReadScope } from "../../ledger/spec/spec-read-scope";
 import type { ReadLedger } from "./ledger-reader";
 import { PatchCache } from "../changes/patch-cache";
 import { ProjectionInputs, verifyWitness } from "./projection-witness";
-import { redactUiValue } from "../response-redaction";
+import { redactUiValue } from "../../instance-registry/response-redaction";
 
 type Projection = {
   ledger: string;

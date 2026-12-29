@@ -1,4 +1,4 @@
-import { redactUiText } from "../response-redaction";
+import { redactUiText } from "../../instance-registry/response-redaction";
 import { type MarkdownNode, safeHref } from "./nodes";
 
 const entityOrEscape = /\\([!-\/:-@\[-`{-~])|&(?:#[xX][\da-fA-F]{1,6}|#\d{1,7}|[A-Za-z][\dA-Za-z]{1,31});/g;

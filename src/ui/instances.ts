@@ -6,7 +6,7 @@ import { realpathWithin, withBoundRegularFile } from "../shared/fs-safe";
 import { observePath } from "../shared/read-observer";
 import { UiError } from "./http/http-error";
 import { ledgerError, rootOnline, withReadLedger } from "./projections/ledger-reader";
-import { type Instance, readRegistrySnapshot } from "./registry";
+import { type Instance, readRegistrySnapshot } from "../instance-registry/registry";
 
 export type InstanceSummary = Pick<Instance, "id" | "name" | "root"> & {
   online: boolean | null;

@@ -4,8 +4,8 @@ import { sha256Hex } from "../../shared/hash";
 import { accountingRoles } from "../../ledger/cost-facts/usage";
 import { taskNotFound } from "../http/http-error";
 import { withReadLedger } from "../projections/ledger-reader";
-import type { Instance } from "../registry";
-import { redactUiText } from "../response-redaction";
+import type { Instance } from "../../instance-registry/registry";
+import { redactUiText } from "../../instance-registry/response-redaction";
 
 type Window = { start: number; end: number };
 export type SessionScope = Window & { excluded: readonly Window[]; digest: string };

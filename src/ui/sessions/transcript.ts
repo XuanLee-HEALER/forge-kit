@@ -4,8 +4,8 @@ import { sessionAuditRefresh } from "../audit-refresh";
 import { createSha256, sha256Hex } from "../../shared/hash";
 import { type ErrorScope, invalidRequest, notFound, UiError } from "../http/http-error";
 import { projectMarkdown } from "../markdown/project";
-import type { Instance } from "../registry";
-import { redactUiValue } from "../response-redaction";
+import type { Instance } from "../../instance-registry/registry";
+import { redactUiValue } from "../../instance-registry/response-redaction";
 import { publicSessionId, type SessionScope, scopeInterval } from "./scope";
 import {
   type BoundSessionFile,
