@@ -73,13 +73,38 @@ export function checkSpecAndTestLocks(
   }
 }
 
-function checkLockSnapshot(
-  reader: Ledger,
-  wbReal: string,
-  paths: string[],
-  commands: ReturnType<typeof inspectShell>,
-  directoryRemovals: Set<string>,
-): string | null {
+type LockRoot = {
+  root: string;
+  repo: string;
+  branch: string;
+  hasCoverage: boolean;
+  isNew: (path: string) => boolean;
+  mayIgnore: (path: string) => boolean;
+};
+type UnboundWorktreeMatcher = {
+  worktreesDir: string;
+  branch: string;
+  repo: string;
+};
+type ResolvedLock = {
+  task_id: string;
+  hasAttachments: boolean;
+  lockedSpecFiles: Array<{
+    kind: "ssot" | "tech_spec" | "test_spec" | "scope" | "addendum";
+    abs: string;
+    rel: string;
+  }>;
+  lockedTestGlobs: string[];
+  explicitRoots: LockRoot[];
+  removalRoots: Set<string>;
+  frozenTests: Record<string, string>;
+  memberRoots: Array<{ root: string; repo: string }>;
+  lockedKeys: string[];
+  unboundWorktrees: UnboundWorktreeMatcher[];
+};
+
+/** Capture canonical attachments in ledger order, including open tasks without a freeze. */
+function collectLockAttachments(reader: Ledger, wbReal: string) {
   const version = readLedgerSchemaVersion(reader.db);
   if (version === undefined || version > SCHEMA_VERSION) throw new Error("Unsupported newer ledger schema");
   const activeTasks = activeSpecTaskIds(reader).map(({ task_id }) => ({
@@ -106,166 +131,204 @@ function checkLockSnapshot(
       if (r.worktree) allOpenBoundWorktrees.add(r.root);
     }
   }
+  return { tasks, allOpenBoundWorktrees };
+}
 
-  type LockRoot = {
-    root: string;
-    repo: string;
-    branch: string;
-    hasCoverage: boolean;
-    isNew: (path: string) => boolean;
-    mayIgnore: (path: string) => boolean;
-  };
-  type UnboundWorktreeMatcher = {
-    worktreesDir: string;
-    branch: string;
-    repo: string;
-  };
-  type ResolvedLock = {
-    task_id: string;
-    hasAttachments: boolean;
-    lockedSpecFiles: Array<{
-      kind: "ssot" | "tech_spec" | "test_spec" | "scope" | "addendum";
-      abs: string;
-      rel: string;
-    }>;
-    lockedTestGlobs: string[];
-    explicitRoots: LockRoot[];
-    removalRoots: Set<string>;
-    frozenTests: Record<string, string>;
-    memberRoots: Array<{ root: string; repo: string }>;
-    lockedKeys: string[];
-    unboundWorktrees: UnboundWorktreeMatcher[];
-  };
+type LockTask = NonNullable<ReturnType<typeof collectLockAttachments>>["tasks"][number];
+type RegisteredRootsCache = Map<string, ReturnType<typeof registeredWorktreeRoots>>;
 
-  const registeredRootsByRepo = new Map<string, ReturnType<typeof registeredWorktreeRoots>>();
-  const resolvedLocks: ResolvedLock[] = [];
-  let worktreeRegistryUnavailable = false;
-  for (const task of tasks) {
-    if (task.freezeSeq === null) continue;
-    const taskRepos = task.repos.filter((r) => {
-      if (directoryRemovals.size) return true;
-      return paths.some(
-        (path) =>
-          relativePathWithin(r.root, path) !== null ||
-          (r.worktreesDir !== null && relativePathWithin(r.worktreesDir, path) !== null),
-      );
+/** Read the active projection only after determining which attachments can cover the targets. */
+function resolveTaskLock(
+  reader: Ledger,
+  wbReal: string,
+  task: LockTask,
+  paths: string[],
+  directoryRemovals: Set<string>,
+  registeredRootsByRepo: RegisteredRootsCache,
+): ResolvedLock | null {
+  if (task.freezeSeq === null) return null;
+  const taskRepos = task.repos.filter((r) => {
+    if (directoryRemovals.size) return true;
+    return paths.some(
+      (path) =>
+        relativePathWithin(r.root, path) !== null ||
+        (r.worktreesDir !== null && relativePathWithin(r.worktreesDir, path) !== null),
+    );
+  });
+  const attachedRepos = task.repos.map((repo) => repo.repo);
+  const latest = latestLockProjection(reader, task.task_id, task.freezeSeq, attachedRepos);
+  const projection = latest.projection;
+  if (projection && !projection.absorbed && !directoryRemovals.size) {
+    const specFiles = ["ssot", "tech_spec", "test_spec", "scope", "addendum"].flatMap((kind) => {
+      const rel =
+        projection.files[kind] ??
+        (kind === "addendum" && projection.files.ssot ? projection.spec_dir + "/addendum.md" : null);
+      return rel ? [canonicalizeMaybePath(resolve(wbReal, rel))] : [];
     });
-    const attachedRepos = task.repos.map((repo) => repo.repo);
-    const latest = latestLockProjection(reader, task.task_id, task.freezeSeq, attachedRepos);
-    const projection = latest.projection;
-    if (projection && !projection.absorbed && !directoryRemovals.size) {
-      const specFiles = ["ssot", "tech_spec", "test_spec", "scope", "addendum"].flatMap((kind) => {
-        const rel =
-          projection.files[kind] ??
-          (kind === "addendum" && projection.files.ssot ? projection.spec_dir + "/addendum.md" : null);
-        return rel ? [canonicalizeMaybePath(resolve(wbReal, rel))] : [];
-      });
-      const matches = (rel: string) => projection.locked_test_globs.some((g) => matchesGlob(rel, g));
-      const possible = paths.some((path) => {
-        if (specFiles.some((file) => path === file || file.startsWith(path + "/"))) return true;
-        if (!projection.locked_test_globs.length) return false;
-        if (!task.repos.length) {
-          const rel = relativePathWithin(wbReal, path);
-          return !!rel && !rel.startsWith("..") && matches(rel);
-        }
-        return taskRepos.some((r) => {
-          const rel = relativePathWithin(r.root, path);
-          if (
-            rel !== null &&
-            (Object.hasOwn(projection.locked_test_files, r.repo + "/" + rel) || (!!rel && matches(rel)))
-          )
-            return true;
-          if (!r.worktreesDir) return false;
-          const sub = relativePathWithin(r.worktreesDir, path);
-          if (!sub) return false;
-          // A canonical worktree can have a different physical root. Defer to the original branch check.
+    const matches = (rel: string) => projection.locked_test_globs.some((g) => matchesGlob(rel, g));
+    const possible = paths.some((path) => {
+      if (specFiles.some((file) => path === file || file.startsWith(path + "/"))) return true;
+      if (!projection.locked_test_globs.length) return false;
+      if (!task.repos.length) {
+        const rel = relativePathWithin(wbReal, path);
+        return !!rel && !rel.startsWith("..") && matches(rel);
+      }
+      return taskRepos.some((r) => {
+        const rel = relativePathWithin(r.root, path);
+        if (
+          rel !== null &&
+          (Object.hasOwn(projection.locked_test_files, r.repo + "/" + rel) || (!!rel && matches(rel)))
+        )
           return true;
-        });
+        if (!r.worktreesDir) return false;
+        const sub = relativePathWithin(r.worktreesDir, path);
+        if (!sub) return false;
+        // A canonical worktree can have a different physical root. Defer to the original branch check.
+        return true;
       });
-      if (!possible) continue;
-    }
-    const st = readPhysicalLock(reader, task.task_id, latest, attachedRepos);
-    const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
-    const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
-    const unlockedAddendum = scopes.has("addendum");
-    const unlockedTech = unlockedSsot || scopes.has("tech_spec") || unlockedAddendum;
-    const unlockedTest = unlockedSsot || scopes.has("test_spec") || unlockedAddendum;
-
-    const lockedSpecFiles: ResolvedLock["lockedSpecFiles"] = [];
-    for (const kind of ["ssot", "tech_spec", "test_spec", "scope", "addendum"] as const) {
-      if (
-        (!st.files?.[kind] && !(kind === "addendum" && st.files?.ssot && st.spec_dir)) ||
-        {
-          ssot: unlockedSsot,
-          tech_spec: unlockedTech,
-          test_spec: unlockedTest,
-          scope: unlockedSsot,
-          addendum: unlockedAddendum,
-        }[kind]
-      )
-        continue;
-      const rel = st.files?.[kind] ?? st.spec_dir + "/addendum.md";
-      lockedSpecFiles.push({ kind, rel, abs: canonicalizeMaybePath(resolve(wbReal, rel)) });
-    }
-    const explicitRoots: LockRoot[] = [];
-    const removalRoots = new Set<string>();
-    const coverage = st.coverage;
-    const lockedTestGlobs = scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs;
-    const lockedKeys = Object.keys(st.locked_test_files);
-    const memberRoots: ResolvedLock["memberRoots"] = [];
-    const unboundWorktrees: UnboundWorktreeMatcher[] = [];
-    for (const r of taskRepos) {
-      const { repoRoot, root } = r;
-      const scope = coverageAtCheckout(coverage, r.repo, r.branch, root);
-      const mayIgnore = ignorableTestPaths(lockedTestGlobs, r.repo, st.locked_test_files);
-      explicitRoots.push({
-        root,
-        repo: r.repo,
-        branch: r.branch,
-        hasCoverage: scope !== undefined,
-        isNew: postFreezeTests(scope, st.locked_test_files, lockedTestGlobs),
-        mayIgnore,
-      });
-      const roots = new Set([root]);
-      if (directoryRemovals.size && lockedTestGlobs.length) {
-        let registeredRoots = registeredRootsByRepo.get(repoRoot);
-        if (registeredRoots === undefined) {
-          registeredRoots = registeredWorktreeRoots(repoRoot);
-          if (!registeredRoots) worktreeRegistryUnavailable = true;
-          registeredRootsByRepo.set(repoRoot, registeredRoots);
-        }
-        for (const checkout of registeredRoots?.get(r.branch) ?? []) {
-          if (checkout === root) continue;
-          roots.add(checkout);
-          removalRoots.add(checkout);
-        }
-      }
-      if (directoryRemovals.size)
-        for (const checkout of roots) memberRoots.push({ root: checkout, repo: r.repo });
-      if (r.worktreesDir) {
-        unboundWorktrees.push({
-          worktreesDir: r.worktreesDir,
-          branch: r.branch,
-          repo: r.repo,
-        });
-      }
-    }
-    explicitRoots.sort((a, b) => b.root.length - a.root.length);
-
-    resolvedLocks.push({
-      task_id: st.task_id,
-      hasAttachments: task.repos.length > 0,
-      lockedSpecFiles,
-      lockedTestGlobs,
-      explicitRoots,
-      removalRoots,
-      frozenTests: st.locked_test_files,
-      memberRoots,
-      lockedKeys,
-      unboundWorktrees,
     });
+    if (!possible) return null;
   }
+  const st = readPhysicalLock(reader, task.task_id, latest, attachedRepos);
+  const scopes = new Set(st.state === "AMENDED" ? st.amend_scopes : []);
+  const unlockedSsot = scopes.has("requirement") || scopes.has("invariant");
+  const unlockedAddendum = scopes.has("addendum");
+  const unlockedTech = unlockedSsot || scopes.has("tech_spec") || unlockedAddendum;
+  const unlockedTest = unlockedSsot || scopes.has("test_spec") || unlockedAddendum;
 
+  const lockedSpecFiles: ResolvedLock["lockedSpecFiles"] = [];
+  for (const kind of ["ssot", "tech_spec", "test_spec", "scope", "addendum"] as const) {
+    if (
+      (!st.files?.[kind] && !(kind === "addendum" && st.files?.ssot && st.spec_dir)) ||
+      {
+        ssot: unlockedSsot,
+        tech_spec: unlockedTech,
+        test_spec: unlockedTest,
+        scope: unlockedSsot,
+        addendum: unlockedAddendum,
+      }[kind]
+    )
+      continue;
+    const rel = st.files?.[kind] ?? st.spec_dir + "/addendum.md";
+    lockedSpecFiles.push({ kind, rel, abs: canonicalizeMaybePath(resolve(wbReal, rel)) });
+  }
+  const explicitRoots: LockRoot[] = [];
+  const removalRoots = new Set<string>();
+  const coverage = st.coverage;
+  const lockedTestGlobs = scopes.has("test_spec") || scopes.has("invariant") ? [] : st.locked_test_globs;
+  const lockedKeys = Object.keys(st.locked_test_files);
+  const memberRoots: ResolvedLock["memberRoots"] = [];
+  const unboundWorktrees: UnboundWorktreeMatcher[] = [];
+  for (const r of taskRepos) {
+    const { repoRoot, root } = r;
+    const scope = coverageAtCheckout(coverage, r.repo, r.branch, root);
+    const mayIgnore = ignorableTestPaths(lockedTestGlobs, r.repo, st.locked_test_files);
+    explicitRoots.push({
+      root,
+      repo: r.repo,
+      branch: r.branch,
+      hasCoverage: scope !== undefined,
+      isNew: postFreezeTests(scope, st.locked_test_files, lockedTestGlobs),
+      mayIgnore,
+    });
+    const roots = new Set([root]);
+    if (directoryRemovals.size && lockedTestGlobs.length) {
+      let registeredRoots = registeredRootsByRepo.get(repoRoot);
+      if (registeredRoots === undefined) {
+        registeredRoots = registeredWorktreeRoots(repoRoot);
+        registeredRootsByRepo.set(repoRoot, registeredRoots);
+      }
+      for (const checkout of registeredRoots?.get(r.branch) ?? []) {
+        if (checkout === root) continue;
+        roots.add(checkout);
+        removalRoots.add(checkout);
+      }
+    }
+    if (directoryRemovals.size)
+      for (const checkout of roots) memberRoots.push({ root: checkout, repo: r.repo });
+    if (r.worktreesDir) {
+      unboundWorktrees.push({
+        worktreesDir: r.worktreesDir,
+        branch: r.branch,
+        repo: r.repo,
+      });
+    }
+  }
+  explicitRoots.sort((a, b) => b.root.length - a.root.length);
+
+  return {
+    task_id: st.task_id,
+    hasAttachments: task.repos.length > 0,
+    lockedSpecFiles,
+    lockedTestGlobs,
+    explicitRoots,
+    removalRoots,
+    frozenTests: st.locked_test_files,
+    memberRoots,
+    lockedKeys,
+    unboundWorktrees,
+  };
+}
+
+/** Resolve applicable locks and preserve unknown registries for fail-closed matching. */
+function resolveLocks(
+  reader: Ledger,
+  wbReal: string,
+  tasks: LockTask[],
+  paths: string[],
+  directoryRemovals: Set<string>,
+) {
+  const registeredRootsByRepo: RegisteredRootsCache = new Map();
+  const resolvedLocks: ResolvedLock[] = [];
+  for (const task of tasks) {
+    const lock = resolveTaskLock(reader, wbReal, task, paths, directoryRemovals, registeredRootsByRepo);
+    if (lock) resolvedLocks.push(lock);
+  }
+  let worktreeRegistryUnavailable = false;
+  for (const registeredRoots of registeredRootsByRepo.values()) {
+    if (!registeredRoots) worktreeRegistryUnavailable = true;
+  }
+  return { resolvedLocks, worktreeRegistryUnavailable };
+}
+
+function checkLockSnapshot(
+  reader: Ledger,
+  wbReal: string,
+  paths: string[],
+  commands: ReturnType<typeof inspectShell>,
+  directoryRemovals: Set<string>,
+): string | null {
+  const attachments = collectLockAttachments(reader, wbReal);
+  if (!attachments) return null;
+  const { tasks, allOpenBoundWorktrees } = attachments;
+  const { resolvedLocks, worktreeRegistryUnavailable } = resolveLocks(
+    reader,
+    wbReal,
+    tasks,
+    paths,
+    directoryRemovals,
+  );
+  return matchLockedPaths(
+    resolvedLocks,
+    wbReal,
+    paths,
+    commands,
+    directoryRemovals,
+    allOpenBoundWorktrees,
+    worktreeRegistryUnavailable,
+  );
+}
+
+/** Match locks in target order with branch and ignore caches shared across all targets. */
+function matchLockedPaths(
+  resolvedLocks: ResolvedLock[],
+  wbReal: string,
+  paths: string[],
+  commands: ReturnType<typeof inspectShell>,
+  directoryRemovals: Set<string>,
+  allOpenBoundWorktrees: Set<string>,
+  worktreeRegistryUnavailable: boolean,
+): string | null {
   const wtBranchCache = new Map<string, string | null>();
   const getWorktreeBranch = (wtRoot: string): string | null => {
     if (wtBranchCache.has(wtRoot)) return wtBranchCache.get(wtRoot)!;
