@@ -239,6 +239,7 @@ test(
       for (const [task, state, expired] of [
         ["closed", "CLOSED", true],
         ["cancelled", "CANCELLED", true],
+        ["abandoned", "ABANDONED", true],
         ["recent", "CLOSED", false],
         ["open", "OPEN", true],
         ["handoff", "HANDED_OFF", true],
@@ -247,6 +248,7 @@ test(
         f.put(task, [message(1, "user", task), tokenCount(2, tokens(1, 0, 0, 2, 0))]);
         if (state === "CLOSED") f.json("close", task);
         if (state === "CANCELLED") f.json("cancel", task, "--reason", "fixture");
+        if (state === "ABANDONED") f.json("abandon", task, "--reason", "fixture", "--json");
         if (expired) {
           f.db((db) =>
             db
@@ -259,22 +261,41 @@ test(
       const trace = (task: string) => f.path(task, "trace.jsonl");
       const cost = (task: string) => f.json("cost", task, "--json");
       const original = cost("closed");
+      const ids = ["abandoned", "cancelled", "closed", "recent", "open", "handoff"];
+      const summaryHashes = () =>
+        ids.map((id) => ["summary.json", "summary.md"].map((name) => digest(f.path(id, name))));
+      const states = () => ids.map((id) => f.status(id));
+      const traceHashes = () => ids.map((id) => digest(trace(id)));
+      const initialSummaries = summaryHashes();
+      const initialStates = states();
+      const initialTraces = traceHashes();
       const tracePreview = f.json("prune", "--audit-traces-only");
-      expect(tracePreview.candidates.sort()).toEqual(["cancelled", "closed"]);
+      expect(tracePreview.candidates.sort()).toEqual(["abandoned", "cancelled", "closed"]);
       expect(tracePreview.deleted).toEqual([]);
-      expect(existsSync(trace("closed"))).toBe(true);
+      expect(traceHashes()).toEqual(initialTraces);
+      expect(summaryHashes()).toEqual(initialSummaries);
+      expect(states()).toEqual(initialStates);
       const traceApply = f.json("prune", "--audit-traces-only", "--apply");
-      expect(traceApply.deleted.sort()).toEqual(["cancelled", "closed"]);
-      for (const id of ["closed", "cancelled"]) {
+      expect(traceApply.deleted.sort()).toEqual(["abandoned", "cancelled", "closed"]);
+      for (const id of ["closed", "cancelled", "abandoned"]) {
         expect(existsSync(trace(id))).toBe(false);
         expect(existsSync(f.path(id, "summary.md"))).toBe(true);
       }
       for (const id of ["recent", "open", "handoff"]) expect(existsSync(trace(id))).toBe(true);
       expect(cost("closed")).toEqual(original);
+      expect(summaryHashes()).toEqual(initialSummaries);
+      expect(states()).toEqual(initialStates);
+      expect(ids.slice(3).map((id) => digest(trace(id)))).toEqual(initialTraces.slice(3));
       expect(f.json("prune", "--audit-traces-only", "--apply").deleted).toEqual([]);
+      // Recreate trace artefacts for the destructive prune scenario.
+      for (const id of ids.slice(0, 3)) {
+        f.json("archive", id);
+        expect(existsSync(trace(id))).toBe(true);
+      }
 
+      const restoredCost = cost("closed");
       const preview = f.json("prune", "--before", "4");
-      expect(preview.candidates.sort()).toEqual(["cancelled", "closed"]);
+      expect(preview.candidates.sort()).toEqual(["abandoned", "cancelled", "closed"]);
       expect(preview.deleted).toEqual([]);
       const oldState = f.status("closed");
       const summaryFiles = ["summary.json", "summary.md"].map((file) => f.path("closed", file));
@@ -289,7 +310,7 @@ test(
       } finally {
         chmodSync(scope, 0o700);
       }
-      expect(cost("closed")).toEqual(original);
+      expect(cost("closed")).toEqual(restoredCost);
       f.db((db) =>
         db.run(`CREATE TRIGGER refuse_test_delete BEFORE DELETE ON tasks
     WHEN OLD.task_id = 'closed' BEGIN SELECT RAISE(ABORT, 'test delete failure'); END`),
@@ -298,11 +319,16 @@ test(
       expect(fault.code).not.toBe(0);
       expect(f.status("closed")).toEqual(oldState);
       expect(summaryFiles.map(digest)).toEqual(hashes);
-      expect(cost("closed")).toEqual(original);
+      expect(cost("closed")).toEqual(restoredCost);
       f.db((db) => db.run("DROP TRIGGER refuse_test_delete"));
-      expect(f.json("prune", "--before", "4", "--apply").deleted.sort()).toEqual(["cancelled", "closed"]);
+      expect(f.json("prune", "--before", "4", "--apply").deleted.sort()).toEqual([
+        "abandoned",
+        "cancelled",
+        "closed",
+      ]);
       expect(existsSync(f.path("closed"))).toBe(false);
       expect(existsSync(f.path("cancelled"))).toBe(false);
+      expect(existsSync(f.path("abandoned"))).toBe(false);
       expect(f.json("prune", "--before", "4").candidates).toEqual([]);
     }),
   30_000,
