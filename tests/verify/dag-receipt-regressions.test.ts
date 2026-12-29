@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import {
@@ -12,9 +12,9 @@ import {
 } from "../../src/verification-contracts/verification-receipt";
 import { bootstrap } from "../helpers/sandbox";
 import { withReviewDelivery } from "../helpers/review-delivery";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { create, targeted } from "../helpers/verification-waiver";
-import { readiness } from "../helpers/v073-evidence";
+import { readiness } from "../helpers/evidence-fixture";
 import { changeSelectionFixture } from "./change-selection-fixture";
 
 test("V09 failure-only stage evidence contradicts a successful full receipt", () => {

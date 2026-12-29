@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pruneHeavyRuns } from "../../src/ledger/heavy-runs";
+import { pruneHeavyRuns } from "../../src/ledger/maintenance/heavy-runs";
 import { Ledger } from "../../src/ledger/ledger";
 import { runs, withCleanupFixture } from "./heavy-runs-extension-fixture";
 

@@ -5,11 +5,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { task } from "../../src/ui/projections/task-projections";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 import {
   configure,
   createWaiver,
@@ -21,7 +21,7 @@ import {
   type Repo,
   type Task,
   verify,
-} from "../helpers/v073-evidence";
+} from "../helpers/evidence-fixture";
 import { reviewSession } from "../helpers/review-session";
 
 const timeout = 60_000;

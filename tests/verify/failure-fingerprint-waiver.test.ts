@@ -23,8 +23,8 @@ import {
   showsWaiver,
   type Fixture,
   type Repo,
-} from "../helpers/v073-evidence";
-import { refusal, success, withLifecycle } from "../helpers/v070-lifecycle";
+} from "../helpers/evidence-fixture";
+import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { bootstrap, sandbox } from "../helpers/sandbox";
 import { verificationEntry, verificationModes, type VerificationMode } from "../helpers/verification-cli";
 import {

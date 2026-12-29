@@ -2,8 +2,8 @@ import { expect } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { readiness, type Fixture, type Repo, type Task } from "./v073-evidence";
-import { success } from "./v070-lifecycle";
+import { readiness, type Fixture, type Repo, type Task } from "./evidence-fixture";
+import { success } from "./lifecycle-fixture";
 
 export const timeout = 60_000;
 

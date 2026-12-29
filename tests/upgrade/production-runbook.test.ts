@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
-import { releaseTag, timeout, withRunbook } from "../helpers/v074-runbook";
+import { releaseTag, timeout, withRunbook } from "../helpers/runbook-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const release = sandbox();

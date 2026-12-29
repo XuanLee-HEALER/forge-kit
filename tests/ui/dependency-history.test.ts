@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { TaskDetail } from "../../ui/src/contracts";
 import { changeSelectionFixture, selectionTask } from "../verify/change-selection-fixture";
 import { bootstrap } from "../helpers/sandbox";
-import { success, withAsyncLifecycle } from "../helpers/v070-lifecycle";
+import { success, withAsyncLifecycle } from "../helpers/lifecycle-fixture";
 import { create, targeted } from "../helpers/verification-waiver";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { fixtureTime, httpFixture, taskPath } from "./http-fixture";

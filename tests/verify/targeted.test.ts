@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 
 const bundle = sandbox();
 let candidate: string;

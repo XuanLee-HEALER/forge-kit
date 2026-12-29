@@ -5,7 +5,7 @@ import type { TaskDetail } from "../../ui/src/contracts";
 import * as checkout from "../../src/ledger/readiness/readiness-checkout";
 import * as readiness from "../../src/ledger/readiness/readiness";
 import type { Ledger } from "../../src/ledger/store";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { type httpFixture, instancePath } from "./http-fixture";
 import { gitProbe } from "./projection-cache-fixture";
 

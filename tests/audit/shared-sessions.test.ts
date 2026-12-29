@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { message, row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
 import { releaseCLI } from "../helpers/historical-kit";
 import { sandbox } from "../helpers/sandbox";
-import { redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 import { amount, task, archive, sharedSessionFixture } from "../helpers/audit-shared-session-fixture";
 
 const bundles = sandbox();

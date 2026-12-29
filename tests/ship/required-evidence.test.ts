@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { releaseCLI } from "../helpers/historical-kit";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import {
   approveWaiver,
   assertGap,
@@ -15,7 +15,7 @@ import {
   verification,
   verify,
   withEvidence,
-} from "../helpers/v073-evidence";
+} from "../helpers/evidence-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

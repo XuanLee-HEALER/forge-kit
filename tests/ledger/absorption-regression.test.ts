@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sandbox } from "../helpers/sandbox";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import {
   type AbsorbFixture,
   type AbsorbRepo,

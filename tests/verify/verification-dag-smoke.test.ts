@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { reviewSession } from "../helpers/review-session";
 import { bootstrap, sandbox } from "../helpers/sandbox";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 
 const stageIds = ["build", "docs", "test"];
 const timeout = 60_000;

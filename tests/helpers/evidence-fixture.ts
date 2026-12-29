@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { parse, stringify } from "yaml";
-import { success, withLifecycle } from "./v070-lifecycle";
+import { success, withLifecycle } from "./lifecycle-fixture";
 
 export type Fixture = Parameters<Parameters<typeof withLifecycle>[1]>[0];
 export type Repo = ReturnType<Fixture["initRepo"]>;

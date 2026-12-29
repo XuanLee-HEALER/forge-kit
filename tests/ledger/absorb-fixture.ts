@@ -4,10 +4,10 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
-import type { EventRecord, TaskRepoRecord, TaskSpecState } from "../../src/ledger/types";
+import type { EventRecord, TaskRepoRecord, TaskSpecState } from "../../src/ledger/base/types";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { reviewSession } from "../helpers/review-session";
 
 export const parent = "parent-release";

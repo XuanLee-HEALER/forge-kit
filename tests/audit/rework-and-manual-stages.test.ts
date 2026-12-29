@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { appendEventInTx } from "../../src/ledger/transactions";
-import type { EventRecord } from "../../src/ledger/types";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { row, timestamp, withAudit, type auditFixture } from "../helpers/audit-cli";
 import { complete, context, event, input } from "../helpers/audit-request-fixture";
 import { reviewSession } from "../helpers/review-session";

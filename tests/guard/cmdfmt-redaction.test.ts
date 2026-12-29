@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { releaseCLI } from "../helpers/historical-kit";
-import { commandSummary, redactionCanary, redactionFragments } from "../helpers/v071-redaction";
+import { commandSummary, redactionCanary, redactionFragments } from "../helpers/redaction-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 test("R01 installed cmdfmt masks provider tokens, PEM and sensitive assignments", () => {

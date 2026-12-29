@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { VerificationProof } from "../../src/ledger/absorb/absorb-evidence-bindings";
+import type { VerificationProof } from "../../src/ledger/absorb-facts/absorb-evidence-bindings";
 import {
   type AbsorbFixture,
   child,

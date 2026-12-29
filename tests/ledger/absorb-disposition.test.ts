@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { snapshot } from "../helpers/ledger-snapshot";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import {
   type AbsorbFixture,
   type AbsorbRepo,

@@ -14,10 +14,10 @@ import {
 import { join } from "node:path";
 import * as batches from "../../src/ledger/archive/files";
 import { costReport } from "../../src/ledger/cost/cost";
-import { withLedgerPublicationLock } from "../../src/ledger/publication-lock";
+import { withLedgerPublicationLock } from "../../src/ledger/base/publication-lock";
 import { row, withAudit, type auditFixture } from "../helpers/audit-cli";
 import { complete, context, event, input } from "../helpers/audit-request-fixture";
-import { ledgerDbPath } from "../../src/ledger/types";
+import { ledgerDbPath } from "../../src/ledger/base/types";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { reviewSession } from "../helpers/review-session";
 

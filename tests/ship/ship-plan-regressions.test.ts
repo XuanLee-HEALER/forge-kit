@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
-import { canonicalJson, sha256String } from "../../src/ledger/types";
+import { canonicalJson, sha256String } from "../../src/ledger/base/types";
 import { pushFastForward } from "../../src/ship/conditional-merge";
 import { resolveInstance } from "../../src/workbench/instance";
 import { initWorkbench } from "../../src/cli/cli";

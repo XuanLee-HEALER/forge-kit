@@ -5,7 +5,7 @@ import {
   type PhaseTask,
   withPhaseFixture,
 } from "../helpers/phase-checkpoint";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 const timeout = 120_000;
 

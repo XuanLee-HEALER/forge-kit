@@ -2,8 +2,8 @@ import { expect } from "bun:test";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { configure, readyCandidate, record, type Fixture, type Repo } from "./v073-evidence";
-import { withLifecycle } from "./v070-lifecycle";
+import { configure, readyCandidate, record, type Fixture, type Repo } from "./evidence-fixture";
+import { withLifecycle } from "./lifecycle-fixture";
 
 export const session = "fixture-main";
 export const timeout = 90_000;

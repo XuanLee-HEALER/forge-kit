@@ -2,12 +2,12 @@ import { beforeEach, afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { Ledger } from "../../src/ledger/ledger";
-import { resolveTaskCheckout } from "../../src/ledger/checkout";
+import { resolveTaskCheckout } from "../../src/ledger/task-checkout/checkout";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
-import { inspectPr } from "../../src/ledger/delivery/pr";
+import { inspectPr } from "../../src/ledger/delivery-plan/pr";
 import { isolateHome } from "../helpers/hermetic";
 import { nativeReview } from "../helpers/native-review";
 

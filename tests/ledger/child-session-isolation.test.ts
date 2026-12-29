@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { snapshot } from "../helpers/ledger-snapshot";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import { candidateCli, childSession, parentSession, withParentFixture } from "./parent-fixture";
 
 test(

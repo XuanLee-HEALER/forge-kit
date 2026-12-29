@@ -3,9 +3,9 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalJson, computeEntryHash } from "../../src/ledger/types";
+import { canonicalJson, computeEntryHash } from "../../src/ledger/base/types";
 import { reviewSession } from "../helpers/review-session";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import {
   type AbsorbFixture,
   type AbsorbRepo,

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { parse, stringify } from "yaml";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { withReviewDelivery } from "../helpers/review-delivery";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 
 type Fixture = Parameters<Parameters<typeof withReviewDelivery>[0]>[0];
 const ordinaryReason = "The prose change leaves the staging observation applicable";

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import {
   approveAbsorbWaiver,
   type AbsorbFixture,

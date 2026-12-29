@@ -1,6 +1,6 @@
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { pushFastForward } from "../../src/ship/conditional-merge";
-import { canonicalJson, sha256String } from "../../src/ledger/types";
+import { canonicalJson, sha256String } from "../../src/ledger/base/types";
 import { diffScope } from "../../src/ship/ship-diff";
 import { fastTrackCommand } from "../../src/cli/ledger/fast-track-command";
 import { envelope, validateScope } from "../../src/ledger/delivery/fast-track";
@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { evaluatePreToolUse } from "../../src/guard/guard";
 import { loadShipPolicy, loadWorkbenchConfig } from "../../src/workbench/config";

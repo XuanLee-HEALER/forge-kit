@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, statSync, symlinkSync, watch } from "node:fs";
 import { join } from "node:path";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import {
   type Changes,
   changesFixture,

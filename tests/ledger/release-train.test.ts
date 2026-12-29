@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { evaluatePreToolUse } from "../../src/guard/guard";
 import { Ledger } from "../../src/ledger/ledger";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { rolloutForRelease } from "../helpers/release-audit";
 import { sweepMergedBranches } from "../../src/workbench-ops/wb-git";
 

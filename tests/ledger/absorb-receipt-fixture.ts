@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { computeEntryHash, type EventRecord } from "../../src/ledger/types";
+import { computeEntryHash, type EventRecord } from "../../src/ledger/base/types";
 import { type AbsorbFixture, type AbsorbRepo, child } from "./absorb-fixture";
 
 /** Locate the most recent configured child verify receipt, optionally scoped to a repo. */

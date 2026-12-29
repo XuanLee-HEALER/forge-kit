@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withBoundDirectory } from "../../src/shared/fs-safe-directory";
-import { withLedgerPublicationLock } from "../../src/ledger/publication-lock";
+import { withLedgerPublicationLock } from "../../src/ledger/base/publication-lock";
 
 test("S4-01 rejects replacing a bound directory without touching either tree and allows retry", () => {
   const root = mkdtempSync(join(tmpdir(), "forge-bound-directory-"));
@@ -61,7 +61,7 @@ test("S4-02 rejects non-Darwin directory and lock operations in an isolated proc
         `import { openSync, closeSync, constants } from "node:fs";
 import { join } from "node:path";
 import { withBoundDirectory } from ${JSON.stringify(join(import.meta.dir, "../../src/shared/fs-safe-directory.ts"))};
-import { lockFileDescriptor, withLedgerPublicationLock } from ${JSON.stringify(join(import.meta.dir, "../../src/ledger/publication-lock.ts"))};
+import { lockFileDescriptor, withLedgerPublicationLock } from ${JSON.stringify(join(import.meta.dir, "../../src/ledger/base/publication-lock.ts"))};
 Object.defineProperty(process, "platform", { value: "linux" });
 const root = process.argv[1];
 let entered = false;
@@ -115,7 +115,7 @@ mock.module("node:fs", () => ({
     return stat;
   },
 }));
-const { withLedgerPublicationLock } = await import(${JSON.stringify(join(import.meta.dir, "../../src/ledger/publication-lock.ts"))});
+const { withLedgerPublicationLock } = await import(${JSON.stringify(join(import.meta.dir, "../../src/ledger/base/publication-lock.ts"))});
 const path = join(directory, "ledger.sqlite");
 let entered = false;
 let failure;

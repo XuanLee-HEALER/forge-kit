@@ -2,10 +2,10 @@ import { expect } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
-import type { EventRecord, TaskRepoRecord } from "../../src/ledger/types";
+import type { EventRecord, TaskRepoRecord } from "../../src/ledger/base/types";
 import { releaseCLI } from "../helpers/historical-kit";
 import { kit, sandbox, type Sandbox } from "../helpers/sandbox";
-import { refusal, success } from "../helpers/v070-lifecycle";
+import { refusal, success } from "../helpers/lifecycle-fixture";
 import { reviewSession } from "../helpers/review-session";
 
 export const repo = "app";

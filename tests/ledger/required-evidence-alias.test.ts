@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { historicalKit, releaseCLI } from "../helpers/historical-kit";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import {
   binds,
   capture,
@@ -13,7 +13,7 @@ import {
   readyCandidate,
   timeout,
   withEvidence,
-} from "../helpers/v073-evidence";
+} from "../helpers/evidence-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 test(

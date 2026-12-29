@@ -1,9 +1,9 @@
 import { expect } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { captureEvidence } from "../../src/ledger/archive/summary-evidence";
+import { captureEvidence } from "../../src/ledger/archive-facts/summary-evidence";
 import type { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { row } from "./audit-cli";
 import { complete, context, event, input } from "./audit-request-fixture";
 import { reviewSession } from "./review-session";

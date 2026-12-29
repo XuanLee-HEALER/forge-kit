@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import type { Ledger } from "../../src/ledger/store";
 import { message, row, timestamp } from "../helpers/audit-cli";
 import { httpFixture, taskPath, writeFixtureFile } from "./http-fixture";

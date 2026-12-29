@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { releaseCLI } from "../helpers/historical-kit";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 import {
   id,

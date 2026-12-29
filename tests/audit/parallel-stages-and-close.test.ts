@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { row, timestamp, tokens } from "../helpers/audit-cli";
 import { complete, context, event, installedAuditFixture, task } from "../helpers/audit-request-fixture";
 import { releaseCLI } from "../helpers/historical-kit";

@@ -3,7 +3,7 @@ import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolateHome } from "../helpers/hermetic";
 import { withAsyncReviewDelivery } from "../helpers/review-delivery";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { fixtureTime, httpFixture, taskPath } from "./http-fixture";
 

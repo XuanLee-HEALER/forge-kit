@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx } from "../../src/ledger/transactions";
+import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import { selectionTask } from "./change-selection-fixture";

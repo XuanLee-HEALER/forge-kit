@@ -4,9 +4,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { Ledger } from "../../src/ledger/ledger";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
 import { digest, releaseCLI } from "../helpers/historical-kit";
-import { commandSummary } from "../helpers/v071-redaction";
+import { commandSummary } from "../helpers/redaction-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 
 const task = "guard-fixture";

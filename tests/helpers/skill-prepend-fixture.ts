@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { parse, stringify } from "yaml";
-import { success } from "./v070-lifecycle";
+import { success } from "./lifecycle-fixture";
 import { sandbox, type Sandbox } from "./sandbox";
 
 export const id = "ready";

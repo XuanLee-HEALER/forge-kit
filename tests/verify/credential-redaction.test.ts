@@ -3,8 +3,8 @@ import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeVerificationReport } from "../../src/verify/verification-output";
 import { releaseCLI } from "../helpers/historical-kit";
-import { commandSummary } from "../helpers/v071-redaction";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
+import { commandSummary } from "../helpers/redaction-fixture";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { sandbox } from "../helpers/sandbox";
 
 const bundle = sandbox();

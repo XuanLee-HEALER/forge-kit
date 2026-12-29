@@ -29,7 +29,7 @@ import {
 import { recoverInstall } from "../../src/assets/managed-assets";
 import { loadModelsConfig, loadWorkbenchConfig } from "../../src/workbench/config";
 import { runGit, withinProcessDeadline } from "../../src/git/git";
-import { stagePin } from "../../src/ledger/delivery/ship-actions";
+import { stagePin } from "../../src/ledger/delivery-plan/ship-actions";
 import { observeStage } from "../../src/ledger/delivery/stage-observation";
 import { Ledger } from "../../src/ledger/ledger";
 import { parseYamlText } from "../../src/shared/yaml";

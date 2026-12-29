@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { ledgerDbPath } from "../../src/ledger/types";
-import { ensureInitialized } from "../../src/ledger/schema";
+import { ledgerDbPath } from "../../src/ledger/base/types";
+import { ensureInitialized } from "../../src/ledger/base/schema";
 
 /**
  * Historical CLIs can only write v6. Project a single-level test fixture onto its original

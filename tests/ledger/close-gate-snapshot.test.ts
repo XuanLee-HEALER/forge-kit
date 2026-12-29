@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { snapshot } from "../helpers/ledger-snapshot";
-import { success } from "../helpers/v070-lifecycle";
+import { success } from "../helpers/lifecycle-fixture";
 import { childSession, parentSession, withParentFixture } from "./parent-fixture";
 
 type Fixture = Parameters<Parameters<typeof withParentFixture>[0]>[0];

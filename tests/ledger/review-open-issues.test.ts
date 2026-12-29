@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { appendEventInTx, withImmediateTx } from "../../src/ledger/transactions";
-import type { EventRecord } from "../../src/ledger/types";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import type { EventRecord } from "../../src/ledger/base/types";
 import { reviewSession } from "../helpers/review-session";
 import { parentSession, type parentFixture, withParentFixture } from "./parent-fixture";
 

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger/ledger";
-import { evidenceSource } from "../../src/ledger/types";
+import { evidenceSource } from "../../src/ledger/base/types";
 
 isolateHome();
 

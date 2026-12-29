@@ -4,9 +4,9 @@ import { parse, stringify } from "yaml";
 import { withReadLedger } from "../../src/ui/projections/ledger-reader";
 import { task as projectTask } from "../../src/ui/projections/task-projections";
 import { bootstrap } from "../helpers/sandbox";
-import { success, withLifecycle } from "../helpers/v070-lifecycle";
+import { success, withLifecycle } from "../helpers/lifecycle-fixture";
 import { create, listed, targeted } from "../helpers/verification-waiver";
-import { readiness } from "../helpers/v073-evidence";
+import { readiness } from "../helpers/evidence-fixture";
 
 test("V07/V10/V11 separate approvals satisfy dependencies and revocation blocks reuse", () => {
   withLifecycle(bootstrap, (f) => {

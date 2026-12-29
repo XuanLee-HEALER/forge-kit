@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger/store";
 import { snapshot } from "../helpers/ledger-snapshot";
-import { refusal } from "../helpers/v070-lifecycle";
+import { refusal } from "../helpers/lifecycle-fixture";
 import { candidateCli, type parentFixture, parentSession, withParentFixture } from "./parent-fixture";
 
 const id = "abandon-fixture";
