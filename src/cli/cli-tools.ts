@@ -160,7 +160,7 @@ function registerGitCommands(program: Command) {
     .command("sweep")
     .description("Inspect or remove merged branches and worktrees")
     .option("--apply", "Apply the proposed cleanup")
-    .option("--task <id>", "Repeat to select CLOSED tasks", collectOption)
+    .option("--task <id>", "Repeat to select terminal tasks (CLOSED, CANCELLED, ABANDONED)", collectOption)
     .option("--repo <name>", "Select a repository")
     .option("--keep <regex>", "Keep matching branches")
     .option("--no-fetch", "Skip fetching remotes")

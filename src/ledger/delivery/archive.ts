@@ -152,7 +152,7 @@ export function prune(
   warnings?: string[];
 } {
   const cutoff = new Date(Date.now() - params.beforeDays * 86400_000).toISOString();
-  const eligible = `status IN ('CLOSED', 'CANCELLED') AND COALESCE(closed_at, updated_at) < ? AND parent_task_id IS NULL
+  const eligible = `status IN ('CLOSED', 'CANCELLED', 'ABANDONED') AND COALESCE(closed_at, updated_at) < ? AND parent_task_id IS NULL
      AND NOT EXISTS (SELECT 1 FROM tasks child WHERE child.parent_task_id=tasks.task_id)
      AND NOT EXISTS (SELECT 1 FROM release_items r WHERE r.task_id=tasks.task_id)
      AND NOT EXISTS (SELECT 1 FROM fast_track_envelopes f JOIN exact_ship_envelopes e ON e.envelope_id=f.envelope_id WHERE f.task_id=tasks.task_id)`;

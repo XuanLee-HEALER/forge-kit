@@ -79,7 +79,7 @@ export function pruneAuditTraces(ledger: LedgerReader, days: number, apply: bool
     if (!root) return { cutoff, candidates, deleted, warnings };
     const rows = ledger.db
       .query<{ task_id: string }, [string]>(
-        "SELECT task_id FROM tasks WHERE status IN ('CLOSED','CANCELLED') AND closed_at < ? ORDER BY task_id",
+        "SELECT task_id FROM tasks WHERE status IN ('CLOSED','CANCELLED','ABANDONED') AND closed_at < ? ORDER BY task_id",
       )
       .all(cutoff);
     for (const row of rows) {

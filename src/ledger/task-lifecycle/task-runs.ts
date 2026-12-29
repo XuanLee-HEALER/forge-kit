@@ -1,5 +1,9 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmSync, type Stats } from "node:fs";
 import { join } from "node:path";
+import { matchesEntrySnapshot, withBoundDirectory, type RemovalPlan } from "../../shared/fs-safe-directory";
+import { canonicalizeMaybePath } from "../../shared/path";
+import { isPrunableStatus, samePrunableTask } from "../base/prune-eligibility";
+import { runsDirectory } from "../maintenance/runs-scan";
 import type { LedgerReader } from "../base/types";
 
 import { runsRoot, taskName } from "../../workbench/task-run-directory";
@@ -12,27 +16,65 @@ export function removeTaskRunDirectory(root: string, task: string) {
   rmSync(dir, { recursive: true, force: true });
 }
 
+/** Snapshot disposable output without traversing symlinks or mounted directories. */
+function snapshotTree(path: string, stat: Stats, device: number, plan: RemovalPlan) {
+  if (stat.dev !== device) throw new Error("Cross-device task runs entry");
+  plan.set(path, stat);
+  if (stat.isDirectory()) {
+    for (const name of readdirSync(path)) {
+      const child = join(path, name);
+      snapshotTree(child, lstatSync(child), device, plan);
+    }
+  } else if (!stat.isFile() && !stat.isSymbolicLink()) {
+    throw new Error("Unsupported task runs entry");
+  }
+}
+
 export function pruneTaskRuns(ledger: LedgerReader, days: number, apply: boolean) {
   if (!Number.isFinite(days) || days < 0) throw new Error("Invalid ledger.retention_days");
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
-  const dir = runsRoot(ledger.workbenchRoot);
   const candidates: string[] = [];
   const deleted: string[] = [];
-  for (const entry of existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []) {
+  const root = canonicalizeMaybePath(ledger.workbenchRoot);
+  if (!existsSync(runsRoot(root))) return { cutoff, candidates, deleted };
+  const dir = runsDirectory(root);
+  if (!dir) return { cutoff, candidates, deleted };
+  const ancestors = [root, join(root, ".workbench"), dir].map((path) => ({
+    path,
+    identity: lstatSync(path),
+  }));
+  const sameAncestors = () =>
+    ancestors.every(({ path, identity }) => {
+      const current = lstatSync(path, { throwIfNoEntry: false });
+      return current?.isDirectory() && current.dev === identity.dev && current.ino === identity.ino;
+    });
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+    const path = join(dir, entry.name);
+    const identity = lstatSync(path, { throwIfNoEntry: false });
+    if (!identity?.isDirectory()) continue;
     const task = ledger.getTask(entry.name);
-    if (
-      !task ||
-      !["CLOSED", "CANCELLED"].includes(task.status) ||
-      !task.closed_at ||
-      task.closed_at >= cutoff
-    )
-      continue;
+    if (!task || !isPrunableStatus(task.status) || !task.closed_at || task.closed_at >= cutoff) continue;
     candidates.push(entry.name);
-    if (apply) {
-      rmSync(join(dir, entry.name), { recursive: true });
-      deleted.push(entry.name);
-    }
+    if (!apply) continue;
+    const unchanged = () => {
+      const current = lstatSync(path, { throwIfNoEntry: false });
+      return sameAncestors() && current?.isDirectory() && matchesEntrySnapshot(current, identity);
+    };
+    if (!unchanged()) continue;
+    const plan: RemovalPlan = new Map();
+    snapshotTree(path, identity, ancestors[2].identity.dev, plan);
+    if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) continue;
+    withBoundDirectory(
+      root,
+      [".workbench", "runs"],
+      (parent) => {
+        if (!samePrunableTask(task, ledger.getTask(entry.name)) || !unchanged()) return;
+        parent.removeTree(entry.name, plan, () => {});
+        deleted.push(entry.name);
+      },
+      false,
+    );
   }
   return { cutoff, candidates, deleted };
 }
