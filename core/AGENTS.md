@@ -5,10 +5,10 @@
 
 `forge instance list --json` 查环境/终点/阶段/技能源；技能先读 `forge instance show skill <id> --json`（描述/正文/相对资源有效）；扩展/技能仅指引。Forge 记节点批准/目标回执；Codex/平台授权命令，实例 Guard。
 `git -C <仓>` 或指定工作树，指定分支留改动；共享树禁 stash/checkout --/restore/reset/commit --amend/add -A/add .。查 status，逐文件暂存/带 pathspec 提交。清理前核分支已合/工作树归属。
-Slice Commit：单主题、编译/自测过即提交；返工按问题域。
+Slice Commit:单主题、编译/自测过即提交；返工按问题域。
 ## 高危操作/应急
 
-优先 `forge rt` 限输出。绝不打印 Secret 明文，命令/日志仅留必要脱敏结果。常态禁裸写生产数据库、直读写 Secret、访问 Kubernetes 原始 API/端口转发、绕过账本保护、强推保护分支/生产标签。生产交付走已批准流程。
+优先 `forge rt` 限输出。绝不打印 Secret 明文，命令/日志仅留必要脱敏结果。常态禁止裸写生产数据库、直读写 Secret、访问 Kubernetes 原始 API/端口转发、绕过账本保护、强推保护分支/生产标签。生产交付走已批准流程。
 
 1. `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 备独立应急单（默认15分钟）。
 2. 主会话操作者单行发 `进入应急模式 <bg-id>` 或撤待激活单 `撤销应急模式 <bg-id>`。
