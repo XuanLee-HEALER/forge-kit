@@ -2,20 +2,13 @@ import { realpathSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { localWorkbenchDirectory } from "./paths";
 import { parseRexObject, runRex } from "./process-cli";
-import {
-  type ProcessIdentity,
-  processStartSecond,
-  sameProcess,
-  terminalProcessSnapshot,
-} from "./process-identity";
+import { type ProcessIdentity, processStartSecond, terminalProcessSnapshot } from "./process-identity";
 
 export interface SessionTarget {
   block: string;
   selector: string;
   identity: ProcessIdentity;
 }
-
-type Snapshot = NonNullable<ReturnType<typeof terminalProcessSnapshot>>;
 
 export function safeBlockId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,199}$/.test(id);
@@ -231,10 +224,11 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
       return null;
     }
     const identity = snapshot.foregroundIdentity(foreground);
-    if (!identity) continue;
+    if (identity === null) continue;
     const cwd = foregroundDirectory(reply);
     if (!cwd) return null;
     if (localWorkbenchDirectory(cwd)?.root !== root) continue;
+    if (identity === "unknown") return null;
     const child = terminalPid(reply, "child");
     if (!child || !snapshot.contains(identity, child)) return null;
     candidates.push({ block, selector, identity });
@@ -252,17 +246,24 @@ export function availableTarget(
 ): SessionTarget | null {
   const snapshot = terminalProcessSnapshot(deadline - Date.now());
   if (!snapshot || Date.now() >= deadline) return null;
-  const available = targets.filter(
-    (target) =>
-      sameLiveProcess(snapshot, target.identity) &&
-      !rows.some(
-        (row) =>
-          row.session_id !== sessionId &&
-          row.block_id === target.block &&
-          row.process &&
-          sameLiveProcess(snapshot, row.process),
-      ),
-  );
+  const available: SessionTarget[] = [];
+  for (const target of targets) {
+    const observed = snapshot.foregroundIdentity(target.identity.pid, target.identity);
+    if (observed === "unknown") return null;
+    if (!observed) continue;
+    let occupied = false;
+    for (const row of rows) {
+      if (row.session_id === sessionId || row.block_id !== target.block || !row.process) continue;
+      const occupant = snapshot.foregroundIdentity(row.process.pid, row.process);
+      if (occupant === "unknown") return null;
+      if (occupant) {
+        occupied = true;
+        break;
+      }
+    }
+    if (!occupied) available.push(target);
+  }
+  if (Date.now() >= deadline) return null;
   if (available.length === 1) return available[0];
   if (available.length === 0 || sessionStartMs === undefined) return null;
   const startSec = Math.floor(sessionStartMs / 1000);
@@ -275,9 +276,4 @@ export function availableTarget(
     selected = target;
   }
   return selected;
-}
-
-function sameLiveProcess(snapshot: Snapshot, identity: ProcessIdentity): boolean {
-  const observed = snapshot.foregroundIdentity(identity.pid);
-  return observed !== null && sameProcess(observed, identity);
 }

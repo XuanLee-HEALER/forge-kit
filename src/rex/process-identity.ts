@@ -98,16 +98,19 @@ function processSnapshot(timeout = 1500): Map<number, ProcessRow> | null {
   return rows;
 }
 
-function foregroundCodex(row: ProcessRow): boolean {
+function foregroundCodexCandidate(row: ProcessRow): boolean {
   return (
     codexExecutable(row.command) &&
-    row.codexKind === "ordinary" &&
     row.tty !== "??" &&
     row.tty !== "?" &&
     row.group > 0 &&
     row.foreground === row.group &&
     !/^[ZT]/.test(row.state)
   );
+}
+
+function foregroundCodex(row: ProcessRow): boolean {
+  return row.codexKind === "ordinary" && foregroundCodexCandidate(row);
 }
 
 function identity(row: ProcessRow): ProcessIdentity {
@@ -161,6 +164,7 @@ const globalFlags = new Set([
   "--worktree",
   "--approve-for-me",
   "--dangerously-bypass-approvals-and-sandbox",
+  "--yolo",
   "--dangerously-bypass-hook-trust",
   "--help",
   "-h",
@@ -203,12 +207,15 @@ function argvKind(argv: string[]): CodexKind {
     }
     const equals = arg.indexOf("=");
     if (arg.startsWith("--") && equals > 0 && globalValues.has(arg.slice(0, equals))) continue;
-    if (/^-[cCmpsa].+/.test(arg)) continue;
-    if (arg === "-i" || arg === "--image" || arg.startsWith("--image=")) {
-      if (arg === "-i" || arg === "--image") {
-        const value = argv[++index];
-        if (value === undefined || value.startsWith("-")) return "unknown";
-      }
+    if (arg.length > 2 && globalValues.has(arg.slice(0, 2))) continue;
+    // Codex consumes one attached image value, but separate image arguments are variadic.
+    if (arg.startsWith("--image=") || (arg.startsWith("-i") && arg.length > 2)) {
+      if (arg === "--image=" || arg === "-i=") return "unknown";
+      continue;
+    }
+    if (arg === "-i" || arg === "--image") {
+      const value = argv[++index];
+      if (value === undefined || value.startsWith("-")) return "unknown";
       while (index + 1 < argv.length && !argv[index + 1].startsWith("-")) index++;
       continue;
     }
@@ -313,11 +320,13 @@ export function terminalProcessSnapshot(timeout = 1500) {
   const rows = processSnapshot(timeout);
   if (!rows) return null;
   return {
-    foregroundIdentity(pid: number): ProcessIdentity | null {
+    // Unknown evidence for an otherwise eligible process must not eliminate a potential candidate.
+    foregroundIdentity(pid: number, expected?: ProcessIdentity): ProcessIdentity | "unknown" | null {
       const row = rows.get(pid);
-      return row && Date.now() < deadline && classify(row, deadline) === "ordinary" && foregroundCodex(row)
-        ? identity(row)
-        : null;
+      if (!row || !foregroundCodexCandidate(row) || (expected && !sameProcess(expected, row))) return null;
+      const kind = classify(row, deadline);
+      if (kind === "unknown" || Date.now() >= deadline) return "unknown";
+      return kind === "ordinary" ? identity(row) : null;
     },
     contains(codex: ProcessIdentity, terminalPid: number): boolean {
       const root = rows.get(codex.pid);
