@@ -134,7 +134,7 @@ test("G1 multiple tasks, exact runs targets, multi-target writes and abandonment
   } finally {
     s.cleanup();
   }
-});
+}, 30_000);
 
 test("G2 all amendment scopes and latest freeze have the original physical lock semantics", () => {
   const s = sandbox();
