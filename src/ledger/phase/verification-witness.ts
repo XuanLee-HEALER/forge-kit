@@ -1,6 +1,7 @@
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import {
   fullReceiptStillValid,
+  incrementalEvidence,
   incrementalReceiptVerifier,
 } from "../domain-queries/incremental-verification";
 import { replaySpecEvents } from "../spec/spec-state";
@@ -16,7 +17,7 @@ import {
 } from "../../verification-contracts/verification-receipt";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
-import { verificationPolicy } from "../../workflow/workflow-config";
+import { verificationPolicy, verificationPolicyProofs } from "../../workflow/workflow-config";
 import { verify } from "../base/chain-check";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
@@ -287,11 +288,34 @@ export function validateHistoricalVerification(
           !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
       )
         return false;
+      // A retry is authorized only when the independently computed closure still matches
+      // the execution's original policy proof, including its configured retry bound.
+      const proofs = verificationPolicyProofs(
+        ledger.workbenchRoot,
+        attachment.repo,
+        target.checkpoint_sha,
+        config,
+        meta.environment,
+        dir,
+      ).incrementalPolicies;
+      const retries = verificationRetries(config.stages);
+      const historicalRetries = new Map<string, number>();
+      if (Array.isArray(meta.stages)) {
+        for (const result of meta.stages) {
+          const bound = retries.get(result.stage);
+          const proof = proofs.get(result.stage);
+          if (bound !== undefined && proof !== undefined && proof === result.incremental_policy_sha256)
+            historicalRetries.set(result.stage, bound);
+        }
+      }
       return (
         fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
           conditional: true,
           selection,
-        }) === "pass"
+          retries: historicalRetries,
+        }) === "pass" &&
+        incrementalEvidence(ledger, context).subsequentInvalidation(row.seq, selection.selected_stages) ===
+          undefined
       );
     }
     const selection = verificationSelection(

@@ -412,6 +412,13 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   function invalidation(seq: number, selectedStages: readonly string[]) {
     const candidate = eventRows().find((entry) => entry.seq === seq);
     if (!candidate || candidate.sha !== context.head || !validate(candidate)) return "verify";
+    return subsequentInvalidation(seq, selectedStages);
+  }
+
+  /** Shared cutoff scan, including historical checkpoints whose direct receipt was already validated. */
+  function subsequentInvalidation(seq: number, selectedStages: readonly string[]) {
+    const candidate = eventRows().find((entry) => entry.seq === seq);
+    if (!candidate || candidate.sha !== context.head) return "verify";
     for (const row of eventRows()) {
       if (row.seq <= seq) break;
       if (ignorable(row)) continue;
@@ -462,6 +469,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
 
   return {
     invalidation,
+    subsequentInvalidation,
     independentAuditReceipt,
     validReceipt(seq: number) {
       const row = eventRows().find((entry) => entry.seq === seq);
