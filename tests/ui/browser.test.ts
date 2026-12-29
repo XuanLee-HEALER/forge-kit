@@ -365,7 +365,7 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
 
 /** Compare SVG attributes and ordered shapes captured from Lucide 1.91 at the 0.12.1 baseline. */
 async function checkIconBaseline(page: Page) {
-  expect(Object.keys(iconBaseline.references)).toHaveLength(16);
+  expect(Object.keys(iconBaseline.references)).toHaveLength(17);
   expect(Object.keys(iconBaseline.svgHashes)).toHaveLength(30);
   const uiRoot = join(import.meta.dir, "../../ui/src");
   const sources = new Bun.Glob("**/*.{ts,tsx}").scanSync(uiRoot);
