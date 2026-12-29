@@ -197,9 +197,9 @@ function inspectInstanceConfiguration(root: string, lock: InstallLock | undefine
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
     warnTotalMb = effective.runsCleanup.value.warn_total_mb;
+    inspectVerificationInputs(root, effective, issues);
     diagnoseInstanceActionPrograms(root, effective);
     hints = extensionHints(effective);
-    inspectVerificationInputs(root, effective, issues);
     const candidateActions = new Set<string>();
     for (const repo of effective.repos) {
       const { environment, prepare, stages } = resolveVerificationForRepo(effective, repo);
