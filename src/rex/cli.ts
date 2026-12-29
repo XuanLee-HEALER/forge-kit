@@ -26,6 +26,10 @@ export function registerRexCommands(program: Command) {
     .command("status")
     .description("Inspect Rex environment, API and managed Actions (default config directory only)")
     .option("--json", "Print JSON")
+    .addHelpText(
+      "after",
+      "\nFORGE_REX_ASK=off, 0 or false disables question capability probes; environment and installation facts are still reported.",
+    )
     .action(async ({ json }: { json?: boolean }) => {
       const { rexStatus } = await import("./status");
       console.log(JSON.stringify(rexStatus(), null, json ? undefined : 2));
@@ -65,7 +69,10 @@ JSON result after an interrupted wizard (exit 1):
   {"status":"cancelled","answers":{"env":{"kind":"option","option_id":"1","label":"A"}},"interrupted_question_id":"name","detail":null}
 Other incomplete statuses: timeout, no_client, unsupported, busy, failed.
 Read stdout for partial answers even on exit 1; invalid input may exit 1 without JSON.
-Diagnostics go to stderr. Detail is a string or null. Only answered means all questions are complete.`,
+Diagnostics go to stderr. Detail is a string or null. Only answered means all questions are complete.
+FORGE_REX_ASK=off, 0 or false disables native questions (case-insensitive, ignoring surrounding whitespace).
+Valid requests then return no_client with detail=disabled (exit 1). Ask in chat or use the native question tool.
+Unset FORGE_REX_ASK to restore normal question routing.`,
     )
     .action(async (options: AskOptions) => {
       const { runAsk } = await import("./ask");
