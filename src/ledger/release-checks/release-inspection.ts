@@ -1,6 +1,12 @@
-import { resolveVerificationForRepo } from "../../workbench/instance";
 import { checkRequiredProfiles } from "../readiness/required-profiles";
 import { readinessContext } from "../readiness/readiness-context";
+import {
+  collectEvidence,
+  recordAbsorbedVerification,
+  summarizeBranches,
+} from "../readiness/readiness-evidence";
+import { applyAdvancements } from "../readiness/advancements";
+import { checkVerification, type Gaps } from "../readiness/readiness-gaps";
 import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { runGit } from "../../git/git";
@@ -262,7 +268,7 @@ export function checkReleaseSnapshot(
       if (phaseEnabled(ledger, task_id)) {
         const gap = finalVerificationGap(ledger, task_id, [row], expected_head_sha, spec);
         if (gap) throw new Error(gap);
-      } else if (instance && resolveVerificationForRepo(instance, row.repo).required_profiles.length) {
+      } else if (instance) {
         const context = readinessContext(
           ledger,
           {
@@ -276,7 +282,16 @@ export function checkReleaseSnapshot(
           task,
           true,
         );
-        const gaps = { missing: [], hasExplicitFailure: false };
+        const gaps: Gaps = { missing: [], hasExplicitFailure: false };
+        const evidence = collectEvidence(context);
+        applyAdvancements(context, evidence, expected_head_sha);
+        recordAbsorbedVerification(context, evidence.byBranch);
+        checkVerification(
+          context,
+          evidence.byBranch,
+          summarizeBranches(evidence.byBranch, context.attachments),
+          gaps,
+        );
         checkRequiredProfiles(context, gaps, true);
         if (gaps.missing.length)
           throw new Error(
