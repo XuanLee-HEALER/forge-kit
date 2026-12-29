@@ -5,15 +5,19 @@ import {
 } from "../domain-queries/incremental-verification";
 import { replaySpecEvents } from "../spec/spec-state";
 import { join } from "node:path";
+import { readChangedCommitPaths } from "../../git/changed-paths";
 import { runGit } from "../../git/git";
+import { sha256Hex } from "../../shared/hash";
 import {
   currentVerificationMeta,
   fullVerificationStatus,
+  recordedVerificationSelection,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
+import { verify } from "../base/chain-check";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { CheckpointTarget, PhaseTarget } from "./phase-types";
@@ -260,14 +264,6 @@ export function validateHistoricalVerification(
       before: checkpointSeq,
       config,
     };
-    const selection = verificationSelection(
-      dir,
-      directed ? target.base_sha : attachment.base_sha,
-      target.checkpoint_sha,
-      config,
-      settings.stages,
-      directed ? meta.requested_stages : undefined,
-    ).receipt;
     const policy = verificationPolicy(
       ledger.workbenchRoot,
       attachment.repo,
@@ -276,6 +272,36 @@ export function validateHistoricalVerification(
       meta.environment,
       dir,
     );
+    const base = directed ? target.base_sha : attachment.base_sha;
+    if (policy !== meta.policy_sha256) {
+      // A signed checkpoint preserves the actual executions accepted under its then-current policy.
+      // The old policy cannot attest a reuse reference after configuration changes.
+      const selection = recordedVerificationSelection(meta);
+      if (!selection || selection.base_sha !== base || !verify(ledger, task).ok) return false;
+      const paths = readChangedCommitPaths(dir, base, target.checkpoint_sha);
+      const digest = sha256Hex(Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8"));
+      if (digest !== selection.changed_files_sha256) return false;
+      if (
+        directed &&
+        (selection.skipped_stages.length ||
+          !meta.requested_stages!.every((id) => selection.selected_stages.includes(id)))
+      )
+        return false;
+      return (
+        fullVerificationStatus(payload.status, meta, selection.ids, meta.policy_sha256, undefined, {
+          conditional: true,
+          selection,
+        }) === "pass"
+      );
+    }
+    const selection = verificationSelection(
+      dir,
+      base,
+      target.checkpoint_sha,
+      config,
+      settings.stages,
+      directed ? meta.requested_stages : undefined,
+    ).receipt;
     return (
       fullVerificationStatus(payload.status, meta, settings.stages, policy, undefined, {
         conditional: true,
