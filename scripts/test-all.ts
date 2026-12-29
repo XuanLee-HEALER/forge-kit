@@ -228,8 +228,9 @@ try {
       console.log("Retrying failed test file " + file);
       results.delete(file);
       await runJob({ file, shard: 0, shards: 1 });
-      if (!interruption && results.get(file)?.every((job) => job.code === 0 && !job.signaled))
-        flakyRecovered.push(file);
+      const retried = results.get(file);
+      if (interruption || retried?.some((job) => job.signaled)) break;
+      if (retried?.every((job) => job.code === 0)) flakyRecovered.push(file);
     }
   }
   if (!interruption) {
