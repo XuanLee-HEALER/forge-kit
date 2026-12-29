@@ -8,7 +8,7 @@
 Slice Commit：单主题、编译/自测过即提交；返工按问题域。
 ## 高危操作/应急
 
-优先 `forge rt` 限输出。禁打印 Secret 明文，命令/日志仅留必要脱敏结果。常态禁裸写生产数据库、直读写 Secret、Kubernetes 原始 API/端口转发、绕过账本保护、强推保护分支/生产标签。生产交付走批准流程。
+优先 `forge rt` 限输出。绝不打印 Secret 明文，命令/日志仅留必要脱敏结果。常态禁止裸写生产数据库、直读写 Secret、访问 Kubernetes 原始 API/端口转发、绕过账本保护、强推保护分支/生产标签。生产交付走已批准流程。
 
 1. `forge guard break-glass prepare --reason <原因> [--ttl <分钟>]` 备独立应急单（默认15分钟）。
 2. 主会话操作者单行发 `进入应急模式 <bg-id>` 或撤待激活单 `撤销应急模式 <bg-id>`。
@@ -37,7 +37,7 @@ review 含防护核对，派前查冻规、`forge ledger reviews <task-id>`、`f
 ## 委派
 
 Thin Orchestrator：约40行以上日志/diff/检索/排查须委派，只收≤15行结构化摘要/路径，压缩后勿重读长文件。
-首次或重新派发 `scanner`/`analyst`/`implementer`/`executor`/`reviewer`/`review-controller`/`reviewer-*`，`spawn_agent` 显式设 `fork_turns="none"`。以 `followup_task`/`send_message` 续接同代理任务。
+首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 ready 摘要现场；scanner 只读检索/理日志；大矩阵/逐行日志表/符号映射先脚本（确定性）/scanner 筛缺口/争议，analyst 仅析少量因果/语义，禁多路深度模型扫大表。实现/测试分派独立 implementer，同模块/轮关联小改合为中粒度。executor 管多步事务/机械修复/完整验证（全测/构建/隔离检出），一次返回正式回执/关键结果。主控管轻量命令/主会话审批/绑定执行，勿轮询日志。
 并行整批等候/汇总，及时处置阻塞/异常。长任务 `wait_agent` 按量级设上限（如600–1200秒），原生消息唤醒，禁短轮询。候选作废即停旧轮/禁旧证据。Silent-Until-Terminal/Blocked：仅完成/阻塞待裁决/异常止损向 /root 结构化报结果/证据位置/决策；禁例行心跳。
 reviewer 审规格/用例，提交评审用 review 角色。任务书列输入/权限/输出/完成条件，档位见 `.workbench/models.toml`。
