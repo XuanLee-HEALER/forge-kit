@@ -44,8 +44,9 @@ function registerVerifyCommand(program: Command) {
     A preparation failure, timeout, changed HEAD or tracked edit stops the run before stages.
     Fix the action or its inputs and retry. A matching full receipt skips preparation and stages.
     JSON counts describe the current invocation: executed_count counts stages actually run,
-    reused_count counts stages inherited across commits, and skipped_count counts stages skipped
-    by selection conditions. Top-level reused: true indicates whole-receipt reuse. Its results are
+    reused_count counts stages inherited from earlier receipts at the same or a different commit, and
+    skipped_count counts stages skipped by selection conditions. Top-level reused: true indicates
+    whole-receipt reuse. Its results are
     from the original receipt identified by receipt_seq, with no new executions or inheritances.
     Example JSON fields for a mixed run:
       {"executed_count":2,"reused_count":1,"skipped_count":1}
