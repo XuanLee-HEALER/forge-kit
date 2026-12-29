@@ -211,14 +211,14 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
     meta.stages.some(
       (stage) => stage && (Object.hasOwn(stage, "attempts") || Object.hasOwn(stage, "flaky_recovered")),
     );
-  const requiresProof =
-    mixed ||
-    retried ||
-    meta.narrowed_stages !== undefined ||
-    meta.verification_profile !== undefined ||
-    meta.selection_version !== undefined;
+  // Only reference-based and retry claims need historical Git/configuration proof.
+  const requiresProof = mixed || retried || meta.narrowed_stages !== undefined;
   if (directed && !requiresProof) return;
-  if (requiresProof && data.source !== "tool") return;
+  if (
+    (requiresProof || meta.selection_version !== undefined || meta.verification_profile !== undefined) &&
+    data.source !== "tool"
+  )
+    return;
   let status: "pass" | "fail" | undefined;
   if (requiresProof) {
     const base = state.mounts.get(event.repo)?.get(event.branch);
