@@ -409,6 +409,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tests/verify/test-affected-r1-consumers.test.ts": 4,
   "tests/verify/test-affected-rollout-history.test.ts": 1,
   "tests/verify/test-affected-split-parity.test.ts": 4,
+  "tests/verify/test-affected-yaml-package-consumers.test.ts": 1,
   "tests/verify/test-affected.test.ts": 8,
   "tests/verify/test-suite-phases.test.ts": 1,
   "tests/verify/test-suite-plan.test.ts": 1,

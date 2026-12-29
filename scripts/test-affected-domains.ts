@@ -117,6 +117,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
       "hooks",
       "instance",
       "ledger",
+      "portable",
       "rex",
       "rt",
       "ship",
