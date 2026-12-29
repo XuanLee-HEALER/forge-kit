@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.28]
+
+- Select and inherit verification stages by causal inputs and per-path include and exclude conditions.
+- Add named verification profiles with independent receipts and required-profile delivery gates.
+- Diagnose missing declared inputs and reject forbidden paths before verification. Record explicit stage narrowing separately from execution or reuse and require valid original pass evidence for readiness.
+- Guide development and review by actual affected contracts and existing verification evidence.
+
 ## [0.13.27]
 
 - Prevent Rex notifications from crossing shared Codex daemon process boundaries while preserving direct terminal notifications.
