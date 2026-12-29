@@ -185,6 +185,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         selectedStages,
         offline,
       );
+    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
     if (!phaseBinding && run.policyDigest && config && selection && run.execution?.keys) {
       const reused = reuseVerification(
         run,
@@ -211,7 +212,6 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const checkoutGitlinks = worktreeGitlinks ?? snapshotCheckoutGitlinks(dir, snap.head, checkGit);
     run.recheckCheckout = () =>
       checkVerificationCheckout(run!, checkout, checkoutGitlinks, actualEnvironment);
-    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
     if (actualEnvironment === "isolated" && config && selection && prepare.length)
       executeVerificationPreparation(
         run,

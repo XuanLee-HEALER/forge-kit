@@ -39,6 +39,7 @@ function findReusableReceipt(
   reuseKey: string,
   selection: VerificationSelection,
   config: ReturnType<typeof resolveInstance>,
+  proofs: VerificationRun["incrementalProofs"],
 ) {
   if (selection.selected_stages.some((id) => config.stages.get(id)?.value.always)) return;
   const waivers = listWaivers(ledger, { task: snap.task_id });
@@ -111,6 +112,17 @@ function findReusableReceipt(
     if (status === "pass" && sameExecution) {
       if (
         fingerprintsUsed ||
+        !Array.isArray(meta.stages) ||
+        meta.stages.some((result) => {
+          const proof = proofs.get(result.stage);
+          return (
+            !proof ||
+            !proof.incremental_execution_sha256 ||
+            !proof.incremental_policy_sha256 ||
+            result.incremental_execution_sha256 !== proof.incremental_execution_sha256 ||
+            result.incremental_policy_sha256 !== proof.incremental_policy_sha256
+          );
+        }) ||
         !verify(ledger, snap.task_id).ok ||
         !fullReceiptStillValid(
           ledger,
@@ -189,6 +201,7 @@ export function reuseVerification(
         candidateKey,
         selection,
         config,
+        run.incrementalProofs,
       );
       if (!candidate) return;
       if (run.fullScope) {
@@ -208,6 +221,7 @@ export function reuseVerification(
       if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
       run.execution?.recheck();
       run.recheckManifest();
+      run.recheckIncrementalInputs?.();
       recheckReuseKey();
       return candidate;
     })
