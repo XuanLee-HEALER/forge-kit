@@ -1104,19 +1104,34 @@ test(
       expect(valid.failure_fingerprint).toEqual(expectedFingerprint("bound parser"));
       task.amend();
       writeFileSync(trigger, "swap");
-      const rejected = full(task);
+      const before = task.evidence();
+      const rejected = task.verify();
+      expect(rejected.code).toBe(1);
+      expect(rejected.err).toMatch(/Cannot save verification receipt:.*program or inputs changed/i);
       expect(readFileSync(parser, "utf8")).toBe(replacement);
-      expect(rejected.failure_fingerprint).toBeUndefined();
-      expect(readFileSync(rejected.log_path, "utf8")).toBe("official diagnostic\n");
+      const after = task.evidence();
+      expect(after.slice(0, -1)).toEqual(before);
+      const aborted = after.at(-1)!;
+      expect(aborted.receipt).toMatchObject({
+        status: "fail",
+        meta: { startup_failure: true, failed_phase: "post-execution checks" },
+      });
+      const stage = aborted.receipt.meta.stages.find((row: { stage: string }) => row.stage === "baseline");
+      expect(stage.exit_code).toBe(19);
+      expect(stage.failure_fingerprint).toBeUndefined();
+      expect(readFileSync(stage.log_path, "utf8")).toBe("official diagnostic\n");
       expect(f.trace()).toEqual(["compile:0", "compile:0"]);
       const events = task.events();
-      refusal(create(f, task), parserError);
+      refusal(create(f, task), /No executed failed full verification stage/);
       expect(task.events()).toEqual(events);
       expect(listed(f, task)).toEqual([]);
 
       rmSync(trigger);
       writeFileSync(parser, original);
+      refusal(create(f, task), /No executed failed full verification stage/);
+      expect(task.events()).toEqual(events);
       expect(full(task).failure_fingerprint).toEqual(valid.failure_fingerprint);
+      expect(f.trace()).toEqual(["compile:0", "compile:0", "compile:0"]);
       expect(success(create(f, task))).toMatchObject({
         status: "PENDING",
         failure_fingerprint: valid.failure_fingerprint,
