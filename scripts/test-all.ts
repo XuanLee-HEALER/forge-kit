@@ -9,7 +9,8 @@ import { runTestPhases, testWorkerCount } from "./test-suite-scheduling";
 
 const root = resolve(import.meta.dir, "..");
 const started = performance.now();
-const workers = testWorkerCount(availableParallelism(), loadavg()[0], process.env.FORGE_TEST_WORKERS);
+const parallelism = availableParallelism();
+const workers = testWorkerCount(parallelism, loadavg()[0], process.env.FORGE_TEST_WORKERS);
 const delivery = "tests/ship/delivery.test.ts";
 const ledgerParent = "tests/upgrade/ledger-parent.test.ts";
 const arguments_ = parseTestArgumentsOrExit(process.argv.slice(2));
@@ -17,7 +18,9 @@ const selected = arguments_.files.map((path) => relative(root, resolve(path)));
 const files = new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(
   root,
 );
-const plan = planTestJobs(files, selected, workers, arguments_.shard);
+// Independent shard invocations must use the same job identities and buckets even as load changes.
+const planningWorkers = testWorkerCount(parallelism, 0, process.env.FORGE_TEST_WORKERS);
+const plan = planTestJobs(files, selected, planningWorkers, arguments_.shard);
 
 /** Check fixture requirements across both stages before launching any test. */
 function hasJob(file: string) {
