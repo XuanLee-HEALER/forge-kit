@@ -147,7 +147,13 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
       Math.max(spec.evidence_floor_seq.lint, spec.evidence_floor_seq.test, (spec.freeze_seq ?? 0) + 1)
   )
     return;
-  const meta = currentVerificationMeta(data.meta, event.task_id, spec.freeze_seq, true);
+  const meta = currentVerificationMeta(
+    data.meta,
+    event.task_id,
+    spec.freeze_seq,
+    true,
+    data.meta?.verification_profile,
+  );
   if (!meta || (data.status !== "pass" && data.status !== "fail")) return;
   const policy =
     typeof meta.policy_sha256 === "string" && /^[a-f0-9]{64}$/.test(meta.policy_sha256)
@@ -205,10 +211,16 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
     meta.stages.some(
       (stage) => stage && (Object.hasOwn(stage, "attempts") || Object.hasOwn(stage, "flaky_recovered")),
     );
-  if (directed && !retried) return;
-  if ((mixed || retried) && data.source !== "tool") return;
+  const requiresProof =
+    mixed ||
+    retried ||
+    meta.narrowed_stages !== undefined ||
+    meta.verification_profile !== undefined ||
+    meta.selection_version !== undefined;
+  if (directed && !requiresProof) return;
+  if (requiresProof && data.source !== "tool") return;
   let status: "pass" | "fail" | undefined;
-  if (mixed || retried) {
+  if (requiresProof) {
     const base = state.mounts.get(event.repo)?.get(event.branch);
     if (!base || spec.freeze_seq === null) return;
     const historical = historicalReuse(
@@ -241,7 +253,7 @@ function fullVerification(ledger: ReadLedger, state: State, event: BoundEvent, d
       selection,
     });
   }
-  if (directed) return;
+  if (directed || meta.verification_profile !== undefined) return;
   if (data.status === "fail" && status) return "fail";
   if (status) return status;
 }

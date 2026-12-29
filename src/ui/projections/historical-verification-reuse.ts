@@ -1,6 +1,7 @@
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import {
   incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
   receiptStructurallyValid,
 } from "../../ledger/domain-queries/incremental-verification";
 import { replaySpecEvents } from "../../ledger/spec/spec-state";
@@ -30,7 +31,7 @@ export function historicalReuse(
     if (freezeSeq !== binding.freeze || (amendSeq !== null && amendSeq > (freezeSeq ?? 0))) return;
     return withTaskGit(ledger.workbenchRoot, [{ repo: binding.repo }], () => {
       const config = resolveInstance(ledger.workbenchRoot);
-      const settings = resolveVerificationForRepo(config, binding.repo);
+      const settings = resolveVerificationForRepo(config, binding.repo, meta.verification_profile);
       if (meta.environment !== "worktree" && meta.environment !== "isolated") return;
       const directed = meta.verification_scope === "phase";
       const selection = verificationSelection(
@@ -40,6 +41,13 @@ export function historicalReuse(
         config,
         settings.stages,
         directed ? meta.requested_stages : undefined,
+        {
+          root: ledger.workbenchRoot,
+          repo: binding.repo,
+          settings,
+          version: meta.selection_version === 2 ? 2 : 1,
+          environment: meta.environment,
+        },
       ).receipt;
       const policy = verificationPolicy(
         ledger.workbenchRoot,
@@ -48,14 +56,19 @@ export function historicalReuse(
         config,
         meta.environment,
         binding.dir,
+        meta.verification_profile,
       );
       if (policy !== meta.policy_sha256) return;
       const structural = receiptStructurallyValid(
         ledger,
-        { ...binding, floors, config, before: binding.before + 1 },
+        { ...binding, floors, config, profile: meta.verification_profile, before: binding.before + 1 },
         binding.before,
       );
-      const acceptsReuse = incrementalReceiptVerifier(ledger, { ...binding, floors, config }, meta);
+      const acceptsReuse = incrementalReceiptVerifier(
+        ledger,
+        { ...binding, floors, config, profile: meta.verification_profile },
+        meta,
+      );
       const reused = new Set<string>();
       const expectation = {
         conditional: true,
@@ -63,6 +76,12 @@ export function historicalReuse(
         selection,
         dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         failFast: settings.fail_fast,
+        alwaysStages: new Set(settings.stages.filter((id) => config.stages.get(id)?.value.always)),
+        acceptsNarrowing: incrementalNarrowingVerifier(
+          ledger,
+          { ...binding, floors, config, profile: meta.verification_profile },
+          meta,
+        ),
         acceptsReuse: (result: VerificationStageResult) => {
           const accepted = structural && !directed && acceptsReuse(result);
           if (accepted) reused.add(result.stage);

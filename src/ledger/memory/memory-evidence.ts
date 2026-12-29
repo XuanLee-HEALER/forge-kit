@@ -139,6 +139,13 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
     if (!fact) continue;
     const { payload } = fact;
     const kind = payload.kind!;
+    if (
+      kind === "verify" &&
+      payload.meta?.verification_profile !== undefined &&
+      typeof payload.meta.verification_profile !== "string"
+    )
+      continue;
+
     const category =
       reviewFactKind(payload) === "review"
         ? "review:" + normalizeReviewRole(typeof payload.meta?.role === "string" ? payload.meta.role : null)
@@ -149,9 +156,11 @@ function latestFacts(ledger: LedgerReader, task: string, repos: TaskRepoRecord[]
           : kind === "deploy" || kind === "prod"
             ? "deployment"
             : verificationKinds.has(kind)
-              ? kind === "verify" && payload.meta?.verification_scope === "phase"
-                ? "phase_verification"
-                : "verification"
+              ? kind === "verify" && typeof payload.meta?.verification_profile === "string"
+                ? "verification_profile:" + payload.meta.verification_profile
+                : kind === "verify" && payload.meta?.verification_scope === "phase"
+                  ? "phase_verification"
+                  : "verification"
               : null;
     if (!category) continue;
     const target = key(matches[0].repo, matches[0].branch);
@@ -182,6 +191,9 @@ export function memoryRepos(
       .filter(([category]) => category.startsWith("review:"))
       .sort((a, b) => a[1].event.seq - b[1].event.seq)
       .map(([category, fact]) => reviewReceipt(ledger, binding, fact, category.slice("review:".length)));
+    const verificationProfiles = [...(latest?.entries() ?? [])]
+      .filter(([category]) => category.startsWith("verification_profile:"))
+      .map(([, fact]) => verificationReceipt(ledger, binding, fact));
     const inheritedReview = boundAbsorptions(ledger, repo, spec, "review").at(-1);
     const inheritedVerification = boundAbsorptions(ledger, repo, spec, "verify").at(-1);
     return {
@@ -192,6 +204,7 @@ export function memoryRepos(
       live_head_sha: liveHead,
       reviews,
       verification: verificationReceipt(ledger, binding, latest?.get("verification")),
+      ...(verificationProfiles.length && { verification_profiles: verificationProfiles }),
       ...(phase && {
         phase_verification: phaseVerification(
           ledger,

@@ -6,6 +6,7 @@ import {
 import {
   fullReceiptStillValid,
   incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
   receiptStructurallyValid,
 } from "../domain-queries/incremental-verification";
 import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
@@ -88,6 +89,7 @@ export function verificationReceipt(
   let depth: VerificationDepth | null = null;
   let gap: string | null = null;
   let note: string | null = null;
+  let validNarrowing = false;
   if (fact) {
     const { event, payload } = fact;
     const { spec, task } = binding;
@@ -101,7 +103,13 @@ export function verificationReceipt(
       gap ??= source === "hook" ? "observation_only" : "unconfirmed_execution";
     else if (kind === "verify") {
       const phaseScope = meta?.verification_scope === "phase";
-      const current = currentVerificationMeta(meta, spec.task_id, spec.freeze_seq, phaseScope);
+      const current = currentVerificationMeta(
+        meta,
+        spec.task_id,
+        spec.freeze_seq,
+        phaseScope,
+        meta?.verification_profile,
+      );
       if (
         phaseScope &&
         (phase?.current.phase_id !== meta.phase_id || event.seq <= (phase?.current.start_seq ?? 0))
@@ -117,6 +125,7 @@ export function verificationReceipt(
           )
         : [];
       let acceptsReuse: ReturnType<typeof incrementalReceiptVerifier> | undefined;
+      let acceptsNarrowing: ReturnType<typeof incrementalNarrowingVerifier> | undefined;
       let retries: ReturnType<typeof verificationRetries> | undefined;
       if (current && event.sha) {
         try {
@@ -132,6 +141,7 @@ export function verificationReceipt(
             floors: spec.evidence_floor_seq,
             before: Number.MAX_SAFE_INTEGER,
             config,
+            profile: current.verification_profile,
           };
           const structural = receiptStructurallyValid(
             ledger,
@@ -139,13 +149,23 @@ export function verificationReceipt(
             event.seq,
           );
           if (structural) {
+            validNarrowing = true;
             retries = verificationRetries(config.stages);
+            acceptsNarrowing = incrementalNarrowingVerifier(
+              ledger,
+              { ...context, before: event.seq },
+              current,
+            );
             if (!phaseScope)
               acceptsReuse = incrementalReceiptVerifier(ledger, { ...context, before: event.seq }, current);
           }
           if (!structural && payload.status === "fail" && (current.startup_failure || current.failed_phase)) {
             const environment = current.environment;
-            const settings = resolveVerificationForRepo(config, binding.repo.repo);
+            const settings = resolveVerificationForRepo(
+              config,
+              binding.repo.repo,
+              current.verification_profile,
+            );
             if (
               (environment === "isolated" || environment === settings.environment) &&
               current.policy_sha256 ===
@@ -156,6 +176,7 @@ export function verificationReceipt(
                   config,
                   environment,
                   context.dir,
+                  current.verification_profile,
                 )
             )
               retries = verificationRetries(config.stages);
@@ -187,6 +208,7 @@ export function verificationReceipt(
                   selection,
                   retries,
                   acceptsReuse,
+                  acceptsNarrowing,
                 },
               ) !== "pass"
             : !completedVerificationStages(current.stages, recordedStages, current, retries)))
@@ -214,6 +236,20 @@ export function verificationReceipt(
     ...receipt(fact, kind, gap, note),
     depth,
     stages,
+    ...(meta?.verification_profile && { verification_profile: memoryText(meta.verification_profile, 96) }),
+    ...(Array.isArray(meta?.narrowed_stages) && {
+      narrowed_stages: meta.narrowed_stages.map((item) => ({
+        id: memoryText(item?.id, 96),
+        reason: memoryText(item?.reason, 160),
+        status: validNarrowing ? "narrowed" : "unverifiable",
+        ...(validNarrowing &&
+          item?.prior_pass_seq &&
+          item.prior_pass_sha && {
+            prior_pass_seq: item.prior_pass_seq,
+            prior_pass_sha: recordedOid(item.prior_pass_sha),
+          }),
+      })),
+    }),
     ...(meta?.verification_scope === "phase" && {
       verification_scope: "phase" as const,
       phase_id: memoryText(meta.phase_id, 160),

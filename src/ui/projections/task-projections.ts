@@ -217,6 +217,8 @@ function evidenceHistory(
       head_sha: sha,
       freeze_seq: number(meta.freeze_seq) ?? freeze,
       stage: kind,
+      ...(kind === "verify" &&
+        typeof meta.verification_profile === "string" && { verification_profile: meta.verification_profile }),
       status,
       seq,
       ts,
@@ -265,8 +267,27 @@ function evidenceHistory(
             }),
           });
         }
-      } else verification.push(entry);
+      } else if (!Array.isArray(meta.narrowed_stages) || !meta.narrowed_stages.length)
+        verification.push(entry);
       if (kind === "verify") {
+        if (Array.isArray(meta.narrowed_stages)) {
+          for (const item of meta.narrowed_stages)
+            if (typeof item?.id === "string" && typeof item.reason === "string")
+              verification.push({
+                ...entry,
+                stage: item.id,
+                status: history?.validatedStageFacts?.has(seq) ? "narrowed" : "unverifiable",
+                summary: item.reason,
+                ...(history?.validatedStageFacts?.has(seq) &&
+                  Number.isSafeInteger(item.prior_pass_seq) &&
+                  item.prior_pass_seq > 0 &&
+                  typeof item.prior_pass_sha === "string" &&
+                  isOid(item.prior_pass_sha) && {
+                    prior_pass_seq: item.prior_pass_seq,
+                    prior_pass_sha: item.prior_pass_sha,
+                  }),
+              });
+        }
         const selection = recordedVerificationSelection(meta);
         for (const { id, reason } of selection?.skipped_stages ?? [])
           verification.push({ ...entry, stage: id, status: "skipped", summary: reason });

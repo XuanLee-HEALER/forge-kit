@@ -259,6 +259,9 @@ export interface TaskDetail {
 }
 
 export interface Evidence extends Binding {
+  verification_profile?: string;
+  prior_pass_seq?: number;
+  prior_pass_sha?: string;
   stage: string;
   status: string;
   blocked_by?: string[];
