@@ -1,4 +1,9 @@
-import { incrementalReceiptVerifier } from "../../ledger/domain-queries/incremental-verification";
+import { verify } from "../../ledger/base/chain-check";
+import { verificationRetries } from "../../verification-contracts/verification-retries";
+import {
+  fullReceiptStillValid,
+  incrementalReceiptVerifier,
+} from "../../ledger/domain-queries/incremental-verification";
 import { finalVerificationWitness } from "../../ledger/phase/verification-witness";
 import { verificationReuseEvents } from "../../ledger/domain-queries/verification-reuse";
 import {
@@ -35,6 +40,7 @@ function findReusableReceipt(
   selection: VerificationSelection,
   config: ReturnType<typeof resolveInstance>,
 ) {
+  if (selection.selected_stages.some((id) => config.stages.get(id)?.value.always)) return;
   const waivers = listWaivers(ledger, { task: snap.task_id });
   const targeted = waivers.length ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
   const rows = verificationReuseEvents(
@@ -78,6 +84,8 @@ function findReusableReceipt(
       },
       {
         conditional: true,
+        retries: verificationRetries(config.stages),
+        dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
         selection,
         acceptsReuse: incrementalReceiptVerifier(
           ledger,
@@ -100,8 +108,31 @@ function findReusableReceipt(
     if (status === "fail") return undefined;
     // A waived failure can change under the same HEAD and policy. Run the
     // candidate again to collect its current fingerprint before accepting it.
-    if (status === "pass" && sameExecution)
-      return fingerprintsUsed ? undefined : { seq: row.seq, results: meta.stages };
+    if (status === "pass" && sameExecution) {
+      if (
+        fingerprintsUsed ||
+        !verify(ledger, snap.task_id).ok ||
+        !fullReceiptStillValid(
+          ledger,
+          {
+            task: snap.task_id,
+            repo: snap.repo,
+            branch: snap.branch,
+            base: snap.base,
+            head: snap.head,
+            dir: snap.dir,
+            freeze: snap.freeze_seq,
+            floors: snap.floors,
+            before: Number.MAX_SAFE_INTEGER,
+            config,
+          },
+          row.seq,
+          selection.selected_stages,
+        )
+      )
+        return;
+      return { seq: row.seq, results: meta.stages };
+    }
   }
 }
 
@@ -130,15 +161,22 @@ export function reuseVerification(
     return policies.get(candidate);
   };
   const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
-  const candidateKey = verificationReuseKey(
-    policyDigest,
-    { repo: snap.repo, base: selection.base_sha, head: snap.head, sha256: selection.changed_files_sha256 },
-    offline,
-    fixtures?.digests ?? {},
-    worktree,
-    run.execution!.keys,
-  );
+  const currentReuseKey = () =>
+    verificationReuseKey(
+      policyDigest,
+      { repo: snap.repo, base: selection.base_sha, head: snap.head, sha256: selection.changed_files_sha256 },
+      offline,
+      fixtures?.digests ?? {},
+      worktree,
+      run.execution!.keys,
+    );
+  const candidateKey = currentReuseKey();
   run.reuseKey = candidateKey;
+  const recheckReuseKey = () => {
+    if (currentReuseKey() !== candidateKey)
+      throw new Error("Verification reuse inputs changed during verification");
+  };
+  run.recheckReuseKey = recheckReuseKey;
   const receipt = ledger.db
     .transaction(() => {
       schedule?.checkpoint();
@@ -169,6 +207,8 @@ export function reuseVerification(
       run.recheckPolicy();
       if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
       run.execution?.recheck();
+      run.recheckManifest();
+      recheckReuseKey();
       return candidate;
     })
     .deferred();
