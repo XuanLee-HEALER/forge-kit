@@ -78,7 +78,13 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
   const ledger = new Ledger(root);
   let run: VerificationRun | undefined;
   try {
-    const snap = executionSnapshot(ledger, values);
+    const snap = executionSnapshot(ledger, values, (repo, dir) => {
+      // The source checkout still requires a clean tree, even when execution uses isolation.
+      if (values.isolated) return;
+      const config = kind ? installedInstance(root) : resolveInstance(root);
+      const selection = config && resolveVerificationForRepo(config, repo, values.profile);
+      if (selection?.environment !== "isolated") checkForbiddenPaths(dir, selection?.forbidden_paths ?? []);
+    });
     const modern = usesV05(ledger, snap.task_id);
     const started = Date.now();
     if (!values.stage && values.profile === undefined)

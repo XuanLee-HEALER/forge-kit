@@ -16,15 +16,21 @@ export const targetOptions = {
 } as const;
 type Target = { task?: string; repo?: string; cwd?: string };
 
-export function cleanCheckout(dir: string) {
+export function cleanCheckout(dir: string, diagnose?: () => void) {
   const status = runGit(dir, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]);
-  if (status.code || status.stdout)
+  if (status.code || status.stdout) {
+    diagnose?.();
     throw new Error(
       "Working tree has uncommitted changes; commit before running the executor so evidence binds to a verified commit SHA",
     );
+  }
 }
 
-export function executionSnapshot(ledger: LedgerReader, target: Target) {
+export function executionSnapshot(
+  ledger: LedgerReader,
+  target: Target,
+  diagnoseDirtyCheckout?: (repo: string, checkoutDir: string) => void,
+) {
   const root = ledger.workbenchRoot;
   if (target.repo) target = { ...target, repo: canonicalRepoPath(root, target.repo) };
   let dir = target.cwd ?? process.cwd();
@@ -66,7 +72,7 @@ export function executionSnapshot(ledger: LedgerReader, target: Target) {
   if (rows.length !== 1) throw new Error("Cannot identify a unique task attachment");
   const attachment = rows[0];
   resolveTaskCheckout(root, attachment);
-  cleanCheckout(checkoutDir);
+  cleanCheckout(checkoutDir, () => diagnoseDirtyCheckout?.(repo, checkoutDir));
   const spec = getSpecState(ledger, task_id, { delivery: { repo, head_sha: head, checkoutDir } });
   if (spec.drift_detected || spec.state === "AMENDED")
     throw new Error("Frozen specification or tests changed; restore or refreeze before verification");
