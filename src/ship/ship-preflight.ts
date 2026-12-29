@@ -1,3 +1,5 @@
+import type { DeliveryEvidence } from "../ledger/delivery/ship-evidence";
+export type { DeliveryEvidence } from "../ledger/delivery/ship-evidence";
 import { readEffectiveReviewWaivers, type BoundReviewWaiver } from "../ledger/review-facts/risk-waivers-read";
 import type { EvidenceAdvancement } from "../ledger/advancement-facts/projection";
 import type { EvidenceSourceRecord } from "../ledger/readiness/evidence-sources";
@@ -120,12 +122,6 @@ export function checkEnvelopeApproval(ledger: Ledger, e: Envelope) {
   )
     throw new Error("Invalid ledger approval binding");
   return validateScope(ledger, e);
-}
-
-export interface DeliveryEvidence {
-  evidenceAdvancements: EvidenceAdvancement[];
-  evidenceSources: EvidenceSourceRecord[];
-  reviewWaivers: BoundReviewWaiver[];
 }
 
 export type DeliveryEvidenceObserver = (records: DeliveryEvidence) => void;
