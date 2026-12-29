@@ -1,6 +1,6 @@
 # 源码四域拓扑与分层依赖红线
 
-本章以 v0.13.9 为基线，面向需要定位行为或选择代码落点的维护者。
+本章以 v0.13.25 为基线，面向需要定位行为或选择代码落点的维护者。
 在源码 checkout 中，`bun run forge --help` 列出命令入口。
 其中 `ledger` 管理任务与证据，`verify` 执行验证，`ui` 管理本地观测服务。
 审计归档和成本统计由账本与 UI 消费，根帮助没有独立的 `audit` 一级命令。
@@ -28,14 +28,14 @@ UI 会重复读取任务和会话，审计会处理记录并生成长期留存�
 `src/git/` 封装 Git 操作，例如解析引用、计算提交范围和比较远端状态。
 `src/shared/` 提供路径、文件、摘要、脱敏等公共能力，`src/command-analysis/` 提供 shell 解析。
 决定某条提交是否满足任务验收的是领域规则，解析提交或计算摘要的是底层操作。
-文件级依赖检查落实本文后述的五条红线，完整的协作关系仍需阅读调用点。
+文件级依赖检查落实本文后述的六条红线，完整的协作关系仍需阅读调用点。
 
 ## 模型不变量与四域分工
 
 ### `ledger` 维护任务状态和证据
 
-`src/ledger/store.ts` 提供 `Ledger` 门面和 SQLite 连接，`schema.ts` 管理表结构与版本。
-变更路径通过 `transactions.ts` 在事务中追加事件并更新任务链头。
+`src/ledger/store.ts` 提供 `Ledger` 门面和 SQLite 连接，`base/schema.ts` 管理表结构与版本。
+变更路径通过 `base/transactions.ts` 在事务中追加事件并更新任务链头。
 每个任务的事件序号递增，事件摘要绑定上一条摘要和本事件内容。
 带有 `tool_use_id` 的写入按任务与工具调用标识去重。
 记忆刷新在外层事务提交后触发，已提交的结果独立于刷新的成败。
@@ -47,7 +47,7 @@ UI 会重复读取任务和会话，审计会处理记录并生成长期留存�
 `delivery/` 管交接、交付审批、执行快照、回执及归档时机。
 `absorb/` 处理父子任务的关系、合入证明和证据吸收，保留来源与绑定条件。规格状态按事件回放当前冻结轮的锁测基线，供验证与 readiness 共用。
 `memory/` 把已提交的活动投影成供会话接续的材料，`src/cli/ledger/` 把命令参数转为领域操作。
-查状态变化从 `tasks.ts` 或 `evidence.ts` 入手，查页面上的状态则沿 UI 投影回到账本。
+查状态变化从 `task-lifecycle/tasks.ts` 或 `evidence/evidence.ts` 入手，查页面上的状态则沿 UI 投影回到账本。
 
 ### `ui` 投影账本和本地观测数据
 
@@ -60,7 +60,7 @@ HTTP 服务可以查询状态和验证链完整性，任务状态的写入由账
 `changes/` 汇总工作区文件变更及补丁，`sessions/` 组织会话关系和记录。
 `realtime/` 监听变化并通过 SSE 发出通知，浏览器按通知刷新相应快照。
 文件读取、会话解析与通知各有自己的输入和刷新时机，适合分别维护。
-UI 管理命令另在 `src/ui/cli.ts` 处理服务生命周期及本地注册信息。
+UI 管理命令另在 `src/ui/cli.ts` 处理服务生命周期及本地注册信息。`src/instance-registry/` 提供实例注册、自动登记与响应脱敏能力，由 UI、Rex 和工作台安装流程按需调用。
 
 ### `audit` 把证据整理成归档和成本视图
 
@@ -116,21 +116,22 @@ flowchart TD
 
 ## 边界
 
-### 五条零豁免的直接依赖红线
+### 六条零豁免的直接依赖红线
 
 以下目录都相对 `src/`，红线编号与 `scripts/check-structure.ts` 一致。
 规则没有按文件或导入边维护豁免名单。第 4 条保留旧 CLI 路径约束，同时约束迁入 `cli/ledger/` 的参数适配。
 
 | 编号 | 来源 | 禁止直接依赖 | 防止的耦合 |
 | --- | --- | --- | --- |
-| 1 | `shared/` | `ledger/`、`ui/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`cli/`、`workbench/`、`git/` | 公共能力反向携带调用方规则 |
-| 2 | `git/` | `ledger/`、`ui/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`cli/`、`workbench/` | Git 操作依赖任务、界面或配置策略 |
-| 3 | `ledger/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`git/`、`shared/` | `ui/` | 领域和底层引入 UI 实现 |
+| 1 | `shared/` | 其他源码域 | 公共能力反向携带调用方规则 |
+| 2 | `git/` | `ledger/`、`ui/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`cli/`、`workbench/`、`workbench-ops/`、`verification-runtime/`、`verification-contracts/`、`workflow/`、`cli-base/`、`assets/`、`rollout/`、`hook-protocol/`、`rex/`、`skill/`、`instance-registry/` | Git 操作依赖任务、界面或配置策略 |
+| 3 | `ledger/`、`audit/`、`verify/`、`guard/`、`hooks/`、`ship/`、`apply/`、`rt/`、`git/`、`shared/`、`verification-runtime/`、`verification-contracts/`、`workflow/`、`cli-base/`、`assets/`、`rollout/`、`hook-protocol/`、`command-analysis/`、`workbench/`、`rex/`、`skill/`、`workbench-ops/`、`instance-registry/` | `ui/` | 领域和底层引入 UI 实现 |
 | 4 | `ledger/` 中除原 `ledger/cli/` 外的代码 | `ledger/cli/`、`cli/ledger/` | 账本内部反向依赖参数或输出适配 |
-| 5 | `ui/` | `ship/`、`guard/`、`apply/`、`ledger/cli/`、`cli/ledger/`、`ledger/delivery/`、`ledger/archive/files.ts`、`ledger/archive/files-staging.ts` | 观测服务直接调用交付、守卫、扫描或账本命令实现 |
+| 5 | `ui/` | `ship/`、`guard/`、`apply/`、`ledger/cli/`、`cli/ledger/`、`ledger/delivery/`、`ledger/archive/files.ts`、`ledger/archive/files-staging.ts`、`audit/archive/files.ts`、`audit/archive/files-staging.ts`、`rex/`、`skill/`、`workbench-ops/` | 观测服务直接调用交付、守卫、扫描或上层命令实现 |
+| 6 | `instance-registry/` | 除 `workbench/`、`shared/` 和自身外的源码域 | 登记与脱敏能力反向依赖上层流程 |
 
-第 3 条的来源范围允许 `cli/` 接入 UI 管理动作，允许 `workbench-ops/` 安装流程调用自动注册。
-第 5 条允许 `src/ui/projections/` 使用账本门面和只读查询。
+第 3 条的来源范围允许 `cli/` 接入 UI 管理动作。工作台安装流程和 Rex 查询通过 `instance-registry/` 使用登记能力。
+第 5 条允许 `src/ui/projections/` 使用账本门面和只读查询。`src/ledger/` 拥有核心业务表的 SQL，交付、CLI 统计等调用方使用类型化账本接口。
 这些调用点仍会经过文件级环检查。
 
 ### 检查器的实际覆盖
@@ -141,7 +142,7 @@ flowchart TD
 静态导入、重导出、类型导入、字面量 `import()` 和 `require()` 都可能形成边。
 因此改用类型引用、延迟加载或重导出时，仍须核对实际解析到的目标。
 
-五条规则只判定直接边，脚本另用深度优先遍历寻找文件级循环并报告首条闭环。
+六条规则只判定直接边，脚本另用深度优先遍历寻找文件级循环并报告首条闭环。
 它不会计算红线的传递可达性，`ui/` 经 `ledger/store.ts` 触及账本内部交付实现的
 间接路径就超出第 5 条的直接边判定。
 计算得到的模块路径、未被 TypeScript 解析到的导入和扫描范围外的代码也不进入图。

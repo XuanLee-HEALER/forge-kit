@@ -224,7 +224,7 @@ SSE 的序号和窗口适用于当前服务内存与订阅范围，完整账本�
 
 ## 代码路标
 
-- **服务与登记。** `src/ui/service.ts`、`src/ui/registry.ts` 和 `src/ui/auto-register.ts` 管理本机进程与登记。命令入口在 `src/cli/cli-ui.ts`，构建分工见 `scripts/build.ts` 和 `scripts/build-ui.ts`。
+- **服务与登记。** `src/ui/service.ts`、`src/instance-registry/registry.ts` 和 `src/instance-registry/auto-register.ts` 管理本机进程与登记。命令入口在 `src/cli/cli-ui.ts`，构建分工见 `scripts/build.ts` 和 `scripts/build-ui.ts`。
 - **读取与投影。** `src/ui/http/server.ts` 定义 GET 路由和请求限制，`src/ui/projections/` 处理只读账本、任务关系、证据历史及快照缓存，`src/ui/http/cost-response.ts` 接入审计成本。
-- **文件与会话。** `src/ui/http/artifacts.ts` 和 `src/ui/changes/` 管理文件视图，`src/ui/sessions/` 处理发现、拓扑和 transcript，`src/audit/archive/summary.ts` 写入归档摘要。
+- **文件与会话。** `src/ui/http/artifacts.ts` 和 `src/ui/changes/` 管理文件视图，`src/ui/sessions/` 处理发现、拓扑和 transcript，`src/ledger/archive/summary.ts` 写入归档摘要。
 - **实时与前端。** `src/ui/realtime/` 管理账本监听、订阅与重放，`src/ui/sessions/observer.ts` 合并会话信号，`ui/src/realtime.ts` 将通知转为刷新版本，`ui/src/modules/` 渲染各视图。

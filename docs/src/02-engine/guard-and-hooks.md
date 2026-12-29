@@ -284,10 +284,10 @@ Shell 展开、stdin 和无法确定主题的写入会被拒绝。规则失败�
 | --- | --- |
 | `core/.codex/hooks.json` | 五类事件的命令接线与超时 |
 | `src/guard/evaluate.ts`、`src/guard/budget.ts` | 严格读取、策略顺序、检查预算和拒绝输出 |
-| `src/shared/shell-words.ts`、`shell-ast.ts`、`shell-segments.ts` | Bash AST、Guard 调用投影和采证语句筛选 |
+| `src/command-analysis/shell-words.ts`、`shell-ast.ts`、`shell-segments.ts` | Bash AST、Guard 调用投影和采证语句筛选 |
 | `src/guard/write-targets.ts`、`tamper.ts`、`spec-lock.ts` | 写入目标、账本与冻结路径保护 |
 | `src/guard/git-gh.ts`、`child-task.ts`、`child-gh.ts` | 推送 ref、标签证明和子任务交付限制 |
 | `src/guard/sql-http.ts`、`db-migration.ts`、`pr-template.ts` | 生产库检查、批准文件匹配和 PR 模板 |
 | `src/guard/commit-policy.ts` | 提交主题提取、消息文件校验和拒绝反馈 |
-| `src/hooks/classify.ts`、`src/ledger/delivery/pr.ts` | 快路径、提交归属和 PR 远端核验 |
+| `src/hooks/classify.ts`、`src/ledger/delivery-plan/pr.ts` | 快路径、提交归属和 PR 远端核验 |
 | `src/hooks/runbook-prompt.ts`、`post-compact.ts`、`memory-context.ts` | 用户提示指令解析、压缩补回与会话记忆 |

@@ -269,10 +269,10 @@ forge doctor . --json
 
 | 维护问题 | 入口 |
 | --- | --- |
-| 帮助为何触发了实例读取 | `src/cli/cli.ts`、`src/cli/cli-options.ts` 的注册与执行前检查 |
+| 帮助为何触发了实例读取 | `src/cli/cli.ts`、`src/cli-base/cli-options.ts` 的注册与执行前检查 |
 | 参数在哪一侧被消费 | `src/cli/cli-tools.ts` 的验证参数转交、`src/cli/cli-ui.ts` 的服务参数 |
-| 连接何时释放，缺口怎样汇总 | `src/ledger/cli/command-context.ts`、`src/ledger/cli/cli-readiness.ts` |
-| 关账后警告从哪里来 | `src/ledger/delivery/archive.ts`、`src/audit/archive/files.ts` |
+| 连接何时释放，缺口怎样汇总 | `src/cli/ledger/command-context.ts`、`src/cli/ledger/cli-readiness.ts` |
+| 关账后警告从哪里来 | `src/ledger/delivery/archive.ts`、`src/ledger/archive/files.ts` |
 | 健康探测为何与总览不同 | `src/ui/service.ts`、`src/ui/projections/task-projections.ts` |
 
 ## 清理已关闭任务的分支、工作树与运行目录
@@ -301,13 +301,13 @@ sweep 保留活跃任务占用、保护分支、未合 PR 和脏工作树。Squa
 Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支，省略 `--task` 的 `--apply` 也会保留这些登记。
 若需清理过期登记，在对应 repo 单独运行 `git worktree prune --dry-run --verbose`，核对该 repo 的所有候选并确认后，
 再单独运行 `git worktree prune --verbose`。登记清理后重新预览 sweep。
-可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或未 CLOSED 时整批在扫描前拒绝。
+重型运行目录清理可重复传入 `--task`，重复 ID 只处理一次。任一 ID 不存在或状态不属于 `CLOSED`、`CANCELLED`、`ABANDONED` 时整批在扫描前拒绝。
 
-省略任务选择时，`forge ledger prune --heavy-runs` 只预览 CLOSED 任务，不受保留天数限制。确认清单后用
+省略任务选择时，`forge ledger prune --heavy-runs` 只预览 `CLOSED`、`CANCELLED`、`ABANDONED` 终态任务，不受保留天数限制。确认清单后用
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
-已关闭任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。其他 prune 模式不接受 `--task`。
-关账不会自动执行清理。OPEN、HANDED_OFF、CANCELLED 和未知任务均跳过。
-`forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，分别列出最大的五个 CLOSED 和 OPEN 任务（如有），以及实际发现的重型目录样例（如 .git、target、node_modules）。诊断只读，不跟随符号链接，不改变清理资格。仅有 OPEN 任务时也可据此定位占用。
+终态任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。其他 prune 模式不接受 `--task`。
+关账不会自动执行清理。`OPEN`、`HANDED_OFF` 和未知任务均跳过。扫描后任务身份或清理资格发生变化时，执行会停止相应删除。
+`forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，分别列出最大的五个终态任务和 OPEN 任务（如有），以及实际发现的重型目录样例（如 .git、target、node_modules）。诊断只读，不跟随符号链接，不改变清理资格。仅有 OPEN 任务时也可据此定位占用。
 任务运行目录只存日志、报告、回执和轻量校验数据。完整 Git 检出、工作树及重型构建目录放在 /tmp 或 `forge verify --isolated` 管理的临时目录，用后清理。PreToolUse Guard 会拒绝直接以 runs 内路径为创建目标的 `git clone` 和 `git worktree add`。
 
 默认规则下，先把验收报告、日志和轻量回执移到任务运行目录顶层。具有独立 Git 元数据、远端配置和初始克隆 reflog 记录的克隆和 `node_modules` 整体删除，

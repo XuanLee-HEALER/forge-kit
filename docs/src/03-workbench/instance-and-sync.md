@@ -398,9 +398,9 @@ JSON 的 `hint` 和 Doctor 文本均提示恢复步骤。这项信任诊断独�
 
 ## 代码路标
 
-- **安装输入与计划。** `kit.toml`、`templates/`、`src/workbench/install.ts` 和 `install-plan.ts`。
+- **安装输入与计划。** `kit.toml`、`templates/`、`src/workbench-ops/install.ts` 和 `install-plan.ts`。
   从首次骨架创建追到角色、Skill 及 CLI 的生成，再读 `managed-assets.ts` 的冲突判定与日志重放。
 - **生效设置。** `src/workbench/config.ts` 解析实例与模型设置，`instance.ts` 编排扩展解析，
   `instance-verification.ts` 解析按 repo 的验证策略。CLI 位于 `src/cli/cli-workbench.ts`。
-- **Skill 与诊断。** 从 `src/workbench/skills.ts` 的 `planSkill`、`installedSkill` 分别进入生成和读取，
+- **Skill 与诊断。** 从 `src/assets/skills.ts` 的 `planSkill`、`installedSkill` 分别进入生成和读取，
   用 `doctor.ts` 核对缺失项、摘要和来源漂移，沿 `instance-contracts.ts` 查公开扩展契约。

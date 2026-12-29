@@ -67,7 +67,7 @@ L1 的 `prepare` 按顺序引用 `purpose: prepare` 动作。空列表直接进�
 每步成功后复查夹具、HEAD、已跟踪文件和 gitlinks。安装过程若改写已跟踪的锁文件，
 会在该步完整性检查时报错，后续代码生成不会启动。新建的未跟踪依赖目录不计入这项检查。
 
-**代码路标。** `src/ledger/delivery/execution.ts` 读取和重核候选快照，
+**代码路标。** `src/ledger/delivery-checks/execution.ts` 读取和重核候选快照，
 `src/verify/wb-verify.ts` 串接验证流程，`src/verify/isolation/verification-checkout.ts` 准备环境并复查，
 `src/verify/isolation/verification-gitlinks.ts` 管理子模块对象与 checkout 身份。
 `src/verify/execution/verification-prepare.ts` 负责准备预检、执行和逐步复核。

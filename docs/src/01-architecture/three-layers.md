@@ -81,8 +81,8 @@ flowchart TD
 再用 `forge instance show skill <id> --json` 核对生效描述与正文，并沿相对路径检查配套的 reference。
 自举 repo 中，`core/` 下的源文件和根目录下已安装的副本尤其容易混淆。
 
-**代码路标**：`kit.toml` 声明受管与初始资产，`src/workbench/install-plan.ts` 组合安装计划，
-`src/workbench/skills.ts` 处理 Skill 来源与 reference。
+**代码路标**：`kit.toml` 声明受管与初始资产，`src/workbench-ops/install-plan.ts` 组合安装计划，
+`src/assets/skills.ts` 处理 Skill 来源与 reference。
 
 ### 登记 repo 与挂载任务
 
@@ -113,8 +113,8 @@ forge add-repo ./service
 - **单侧前进局部失效，任务级按木桶汇总**：若只有 `client` 新增提交，需补齐 `client` 新 HEAD 的评审与验证（并核对共享 spec 或集成边界是否受影响），`service` 未变动一侧的证据仍可保留；但任务整体只有在**所有**挂载 repo 都满足条件时才算就绪。
 - **交付没有跨 repo 原子性**：远端推送或 PR 合并可能只完成其中一部分（例如 `service` 已合入、`client` 失败），引擎如实保留每个 repo 已取得的回执，不伪造整体成功或自动回滚。
 
-**代码路标**：`src/workbench/repos.ts` 定义登记边界，`src/workbench/locate-repo.ts` 处理 checkout 归属，
-`src/ledger/tasks.ts` 管理任务关系。
+**代码路标**：`src/workbench-ops/repos.ts` 定义登记边界，`src/workbench/locate-repo.ts` 处理 checkout 归属，
+`src/ledger/task-lifecycle/tasks.ts` 管理任务关系。
 
 ### 选择验证条件
 
@@ -131,7 +131,7 @@ L2 按 repo 从 `repos.<repo>` 逐字段解析 `environment`（环境）、`prep
 动作、固定 `inputs` 和失败解析规则参与[验证策略摘要](../02-engine/verify-and-fixtures.md)。
 即使 SHA 相同，修改私有适配脚本或调整准备顺序也会使原策略失配。
 
-**代码路标**：`src/workbench/instance-verification.ts` 和 `src/workbench/workflow-config.ts`。
+**代码路标**：`src/workbench/instance-verification.ts` 和 `src/workflow/workflow-config.ts`。
 
 ## L2 从控制请求得到可复查的事实
 
@@ -175,7 +175,7 @@ sequenceDiagram
 任务表保留当前状态，挂载表保存 repo 与分支关系，事件按任务排序并链接前一条摘要。
 写入相关状态和事件时使用事务，便于并发会话在一致的记录上接续。
 
-`OPEN`、`HANDED_OFF`、`CLOSED`、`CANCELLED` 描述生命周期。
+`OPEN`、`HANDED_OFF`、`CLOSED`、`CANCELLED`、`ABANDONED` 描述生命周期。
 其中 `OPEN` 既可能代表刚开始对齐范围，也可能代表验证已经通过、仍在等交付。
 若要回答“还缺什么”，必须带着候选和检查目的计算 readiness。
 
@@ -192,7 +192,7 @@ sequenceDiagram
 完整验证则要检查与当前候选匹配的回执。两者共用版本坐标，判定方式各异。
 若外部动作已经发出而本地中断，应先核对目标状态，避免把缺少回执解释为动作从未发生。
 
-**代码路标**：`src/ledger/schema.ts`、`src/ledger/transactions.ts` 和 `src/ledger/readiness/`。
+**代码路标**：`src/ledger/base/schema.ts`、`src/ledger/base/transactions.ts` 和 `src/ledger/readiness/`。
 
 ### 工具调用前后的 Hook 分工
 

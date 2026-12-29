@@ -60,7 +60,7 @@ Observatory 服务、网页资产和书留在套件发行目录，工作台通�
 编辑书稿时将两项工具加入 PATH，可用 `just docs-serve` 单独预览，或用 `just docs-build` 输出到 `docs/book/`。
 
 **代码路标**见 `scripts/build.ts`、`scripts/build-ui.ts`、`scripts/build-docs.ts`、`bin/forge`、`kit.toml`、
-`src/workbench/install-plan.ts` 和 `src/ui/resources.ts`。
+`src/workbench-ops/install-plan.ts` 和 `src/ui/resources.ts`。
 
 ## 自举时划清源文件和实例的归属
 
@@ -134,7 +134,7 @@ Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交
 `bun run test:affected` 可作为仓内开发入口，也可由配置的验证阶段调用。
 Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与重导出，沿逆向依赖查找直接和传递影响，
 再加入实际变更的测试及 CLI、子进程等隐式依赖的目录映射。删除与重命名的旧路径参与分析。
-`src/bin/` 和 `src/cli/` 的变更都选中 `tests/cli/`，`src/apply/` 的变更选中 `tests/apply/`。
+`src/bin/` 和 `src/cli/` 的变更都选中 `tests/cli/`，`src/apply/` 的变更选中 `tests/apply/`。`src/rex/`、`src/hooks/`、`src/audit/` 的变更分别覆盖对应的 Rex、Hook、审计测试，`src/skill/` 的变更覆盖全局 Skill 管理的实际消费者（含便携包测试）。
 映射递归覆盖各目录，跨目录变更取并集。
 有命中时把稳定去重的现存测试文件交给 `test:all` 调度。可信的零命中输出 `0 affected test files` 并退出 0。
 全量回归通过本地 `just ci` 或手动 Full Tests 工作流执行。隔离的完整 `forge verify` 按实例配置执行所有验证阶段，本仓的测试阶段依据变更清单选择受影响测试，可能只执行部分测试或零命中。

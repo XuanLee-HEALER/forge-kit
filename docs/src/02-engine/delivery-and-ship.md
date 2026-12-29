@@ -61,7 +61,7 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 origin 源分支或默认分支跟踪引用追溯。找不到可信提交时，先补齐 Git 对象和适用引用。
 写入回执前，引擎还会复查挂载 checkout 和候选是否在查询期间发生变化。
 
-**代码路标。** `src/ledger/delivery/pr.ts` 检查平台的 PR 和必需检查，
+**代码路标。** `src/ledger/delivery-plan/pr.ts` 检查平台的 PR 和必需检查，
 `src/ledger/delivery/delivery-tools.ts` 核对候选与远端主干，
 `src/ledger/readiness/readiness-evidence.ts` 消费终点回执。
 
@@ -119,7 +119,7 @@ forge ledger push-sync <task-id> --repo <repo> --branch <branch> --ref main
 外部更新逐项发生，期间任何一项受阻都可能留下部分合并结果。
 
 **代码路标。** `src/ledger/delivery/handoff.ts` 固定移交快照，
-`src/ledger/delivery/release-inspection.ts` 检查见证、漂移与执行回执，
+`src/ledger/release-checks/release-inspection.ts` 检查见证、漂移与执行回执，
 `src/ledger/delivery/release.ts` 管理发布批次和关账。
 
 ### 实例声明的 CI/CD 阶段
@@ -145,7 +145,7 @@ PR 的必需 CI 属于合并条件，部署观察属于目标结果，两处都�
 普通 `prod` 任务也可按实例规则，在查到实际上线结果后登记 `prod/pass`。
 命名终点的阶段回执则由工具根据实际观察生成。
 
-**代码路标。** `src/verify/execution/stage-observation.ts` 校验阶段输入和观察输出，
+**代码路标。** `src/ledger/delivery/stage-observation.ts` 校验阶段输入和观察输出，
 `src/ship/ship-execute.ts` 协调执行与查询，`src/ledger/delivery/release.ts` 写入批次观察回执。
 
 ## Runbook 把人工同意绑定到动作清单

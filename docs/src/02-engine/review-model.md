@@ -303,9 +303,9 @@ forge ledger review-resume task-example --repo app --branch topic --role quality
 | 关注点 | 位置 |
 | --- | --- |
 | 角色派发、风险及接口文档判据 | `core/.agents/skills/review/SKILL.md` 及其 `references/`，`core/.codex/agents/review-controller.toml` 和 `reviewer*.toml` |
-| 固定 Git 范围分诊和角色选择 | `src/git/range-changes.ts`、`src/ledger/review/review-plan.ts`、`src/ledger/review/review-policy.ts` |
-| 登记报告、校验冻结绑定和触发熔断 | `src/ledger/review/review-record.ts`、`src/ledger/review/review-receipt.ts` |
-| 祖先关系、区间拼接和未决项 | `src/ledger/review/review-range.ts`、`src/ledger/review/review-readiness.ts` |
+| 固定 Git 范围分诊和角色选择 | `src/git/range-changes.ts`、`src/ledger/review/review-plan.ts`、`src/ledger/review-facts/review-policy.ts` |
+| 登记报告、校验冻结绑定和触发熔断 | `src/ledger/review/review-record.ts`、`src/ledger/review-facts/review-receipt.ts` |
+| 祖先关系、区间拼接和未决项 | `src/ledger/review-facts/review-range.ts`、`src/ledger/review-evaluation/review-readiness.ts` |
 | 风险豁免、基线豁免与主会话审批 | `src/ledger/review/risk-waivers.ts`、`src/ledger/review/baseline-waivers.ts`、`src/hooks/runbook-prompt.ts` |
 | 交付前证据汇总 | `src/ledger/readiness/readiness.ts`、`src/ledger/readiness/readiness-gaps.ts` |
 

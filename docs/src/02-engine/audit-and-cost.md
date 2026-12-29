@@ -209,11 +209,11 @@ local 任务正常关账、门禁通过、阻断已解决且有可信的通过�
 | 文件 | 阅读入口 |
 | --- | --- |
 | `src/ledger/delivery/archive.ts` | 关账事务、交付证据和自动归档调用 |
-| `src/audit/archive/files.ts`、`files-legacy.ts` | 摘要与追踪的批次发布、旧归档发布与重试 |
-| `src/audit/archive/trace.ts`、`trace-output.ts` | 消息、工具参数、脱敏与输出提取 |
-| `src/audit/rollout/rollout-files.ts`、`rollout-tree.ts`、`rollout.ts` | JSONL 读取、锚点树、任务时间窗和归档父链接 |
-| `src/audit/rollout/rollout-usage.ts`、`rollout-increments.ts` | 请求级用量、累计计数与增量 |
-| `src/audit/archive/summary.ts`、`summary-stages.ts` | 覆盖警告、活动时长及阶段时间窗 |
-| `src/audit/cost/cost-summary.ts`、`cost-metrics.ts`、`usage.ts` | 旧摘要兼容、计费字段和分桶 |
-| `src/audit/cost/cost-rollup.ts`、`cost-overlap.ts` | 直接子任务汇总、重叠归并与缺口 |
+| `src/ledger/archive/files.ts`、`files-legacy.ts` | 摘要与追踪的批次发布、旧归档发布与重试 |
+| `src/ledger/trace/trace.ts`、`trace-output.ts` | 消息、工具参数、脱敏与输出提取 |
+| `src/rollout/rollout-files.ts`、`src/ledger/rollout/rollout-tree.ts`、`rollout.ts` | JSONL 读取、锚点树、任务时间窗和归档父链接 |
+| `src/ledger/rollout/rollout-usage.ts`、`rollout-increments.ts` | 请求级用量、累计计数与增量 |
+| `src/ledger/archive/summary.ts`、`summary-stages.ts` | 覆盖警告、活动时长及阶段时间窗 |
+| `src/ledger/archive-schema/cost-summary.ts`、`src/ledger/cost/cost-metrics.ts`、`src/ledger/cost-facts/usage.ts` | 旧摘要兼容、计费字段和分桶 |
+| `src/ledger/cost/cost-rollup.ts`、`cost-overlap.ts` | 直接子任务汇总、重叠归并与缺口 |
 | `src/ui/sessions/sessions.ts` | 从归档摘要投影终态任务会话树 |
