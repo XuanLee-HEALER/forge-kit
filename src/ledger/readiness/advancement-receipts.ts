@@ -174,6 +174,7 @@ export function receiptRules(
     kind: string,
     head: string,
     before: number,
+    verifySource = fullReceiptStillValid,
   ): AdvancePolicy | undefined {
     const binding = definition(event, payload, kind);
     if (
@@ -232,7 +233,7 @@ export function receiptRules(
       return;
     if (!event.branch) return;
     if (
-      !fullReceiptStillValid(
+      !verifySource(
         ledger,
         {
           task: params.task_id,

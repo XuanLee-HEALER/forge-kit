@@ -12,6 +12,7 @@ import {
 import { nativeReviewReceipts, proveNativeReview } from "./advancement-native-review";
 import type { AdvanceDiffStat, AdvancePayload, EvidenceAdvancement } from "../advancement-facts/projection";
 import { eventPayload, receiptRules, type ReceiptRuleContext } from "./advancement-receipts";
+import { auditIndependentFullReceipt } from "../domain-queries/incremental-verification";
 
 export const advancementEventType = "EVIDENCE_ADVANCED";
 
@@ -212,7 +213,7 @@ export function advancementProof(
   }
 
   /** Pick the latest admissible source as of the published snapshot, respecting any later failures. */
-  function source(kind: string, from: string, to: string, through: number) {
+  function source(kind: string, from: string, to: string, through: number, audit: boolean) {
     const candidates = receipts.get(from + ":" + kind) ?? [];
     const fails = realFailures(kind, from);
     const lastFailure = fails.at(-1) ?? 0;
@@ -243,7 +244,14 @@ export function advancementProof(
       try {
         if (carried && !rules.passPolicy(root, kindPayload, kind, from, targetPassed ? root.seq + 1 : before))
           continue;
-        const policy = rules.passPolicy(root, kindPayload, kind, to, targetPassed ? root.seq + 1 : before);
+        const policy = rules.passPolicy(
+          root,
+          kindPayload,
+          kind,
+          to,
+          targetPassed ? root.seq + 1 : before,
+          audit && !carried ? auditIndependentFullReceipt : undefined,
+        );
         if (policy) return { event, root, policy };
       } catch (error) {
         invalidPolicy ??= error;
@@ -289,7 +297,7 @@ export function advancementProof(
   ) {
     rules.assertKind(kind);
     const range = facts(from, to, through);
-    const { event, root, policy } = source(kind, from, to, through);
+    const { event, root, policy } = source(kind, from, to, through, eventSeq === undefined);
     assertTarget(kind, to, through, eventSeq);
     return {
       root,

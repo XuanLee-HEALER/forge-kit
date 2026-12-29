@@ -225,6 +225,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     const closure = phaseStageClosure(config, settings.stages, [result.stage]);
     return (
       source.seq < target.seq &&
+      matchesVerificationSelection(meta, selection(source)) &&
       selection(source).base_sha === selection(target).base_sha &&
       (source.sha !== target.sha ||
         selection(source).changed_files_sha256 === selection(target).changed_files_sha256) &&
@@ -409,25 +410,11 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
 
   function stillValid(seq: number, selectedStages: readonly string[]) {
-    // Independent executions retain their original evidence contract when no later attempt intervenes.
-    // Inherited references call find(), which always validates the chain; subsequent attempts do too.
-    const candidate = eventRows(false).find((entry) => entry.seq === seq);
-    if (!candidate || candidate.sha !== context.head) return false;
-    const raw = taskEvents.find((event) => event.seq === seq);
-    if (
-      !raw ||
-      computeEntryHash(raw) !== raw.entry_hash ||
-      raw.prev_hash !== taskEvents.find((event) => event.seq === seq - 1)?.entry_hash
-    )
-      return false;
-    const verified = validate(candidate);
-    if (!verified) return false;
-    if (verified.receipt.meta.verification_scope === "phase" && !(chain ??= verify(ledger, task).ok))
-      return false;
-    for (const row of eventRows(false)) {
+    const candidate = eventRows().find((entry) => entry.seq === seq);
+    if (!candidate || candidate.sha !== context.head || !validate(candidate)) return false;
+    for (const row of eventRows()) {
       if (row.seq <= seq) break;
       if (ignorable(row)) continue;
-      if (!(chain ??= verify(ledger, task).ok)) return false;
       const event = validate(row);
       if (!event) return false;
       for (const id of selectedStages) {
@@ -439,8 +426,31 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     return true;
   }
 
+  /** A new independent audit record may cite an intact execution after damaged older history. */
+  function independentAuditReceipt(seq: number) {
+    const candidate = eventRows(false).find((entry) => entry.seq === seq);
+    const raw = taskEvents.find((event) => event.seq === seq);
+    if (
+      !candidate ||
+      candidate.sha !== context.head ||
+      !raw ||
+      computeEntryHash(raw) !== raw.entry_hash ||
+      raw.prev_hash !== taskEvents.find((event) => event.seq === seq - 1)?.entry_hash ||
+      ledger.getTask(task)?.tip_hash !== taskEvents.at(-1)?.entry_hash ||
+      eventRows(false).some((row) => row.seq > seq && !ignorable(row))
+    )
+      return false;
+    const verified = validate(candidate);
+    return (
+      !!verified &&
+      verified.receipt.meta.verification_scope !== "phase" &&
+      verified.results.every((result) => realPass(result) && !hasReuseReference(result))
+    );
+  }
+
   return {
     stillValid,
+    independentAuditReceipt,
     validReceipt(seq: number) {
       const row = eventRows().find((entry) => entry.seq === seq);
       return !!row && row.sha === context.head && !!validate(row);
@@ -506,6 +516,21 @@ export function fullReceiptStillValid(
 export function receiptStructurallyValid(ledger: TaskReadAccess, context: IncrementalContext, seq: number) {
   try {
     return incrementalEvidence(ledger, context).validReceipt(seq);
+  } catch {
+    return false;
+  }
+}
+
+/** Source check for an explicit audit advancement only. Readiness and replay require the full chain. */
+export function auditIndependentFullReceipt(
+  ledger: TaskReadAccess,
+  context: IncrementalContext,
+  seq: number,
+  stages: readonly string[],
+) {
+  if (fullReceiptStillValid(ledger, context, seq, stages)) return true;
+  try {
+    return incrementalEvidence(ledger, context).independentAuditReceipt(seq);
   } catch {
     return false;
   }
