@@ -211,12 +211,13 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["ship", "upgrade"],
   ],
   [["src/ledger/delivery/ship-binding.ts"], ["cli", "guard", "hooks", "ship", "upgrade", "workbench"]],
-  [["src/ledger/domain-queries/sweep-ownership.ts"], ["instance", "workbench"]],
+  [["src/ledger/domain-queries/sweep-ownership.ts"], ["cli", "instance", "workbench"]],
   [["src/ledger/domain-queries/runbook-facts.ts"], ["cli", "guard", "hooks", "ship", "upgrade", "workbench"]],
   [
     ["src/workbench-ops/wb-git-sweep.ts", "src/workbench-ops/wb-git-sweep-plan.ts"],
-    ["ledger", "audit"],
+    ["ledger", "audit", "cli"],
   ],
+  [["src/workbench-ops/wb-git.ts"], ["cli"]],
   [["src/ledger/domain-queries/verification-reuse.ts"], ["verify"]],
   [["src/verify/receipts/verification-receipt-reuse.ts"], ["ledger", "audit"]],
   [["src/ledger/history-queries"], ["rt"]],
@@ -395,6 +396,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/workbench-ops/doctor.ts", "src/workbench-ops/doctor-codex.ts"],
     ["apply", "cli", "hooks", "ledger", "rt", "upgrade", "verify"],
   ],
+  [["src/workbench-ops/doctor-codex.ts"], ["portable", "rex"]],
   [
     ["src/workbench-ops/doctor-skills.ts", "src/workbench-ops/doctor-hooks-trust.ts"],
     ["apply", "cli", "hooks", "ledger", "upgrade", "verify"],
