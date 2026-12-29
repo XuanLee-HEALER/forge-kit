@@ -323,7 +323,6 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
       "scripts/historical-fixture-cache.ts",
       "scripts/historical-fixture-releases.ts",
       ".gitignore",
-      "CHANGELOG.md",
       "SECURITY.md",
       "CONTRIBUTING.md",
       "justfile",
@@ -338,7 +337,9 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
       ".github/actions/prepare-fixtures/action.yml",
       ".github/actions/restore-fixtures/action.yml",
       ".github/actions/prepare-tests/action.yml",
-      "docs/src/SUMMARY.md",
+      "docs/book.toml",
+      "docs/mermaid-init.js",
+      "docs/mermaid.min.js",
     ])
       expectSelected(fixture.runAffected(...changed(path, first)), []);
   });
@@ -384,6 +385,115 @@ test("S04 uses both manifests to distinguish version bumps from other package ch
       expectSelected(fixture.runAffected("--base", base, "--head", head), []);
     }
   });
+});
+
+const changelogConsumers = [
+  "tests/rex/docs.test.ts",
+  "tests/workbench/project-infra.test.ts",
+  "tests/workbench/public-docs-contract.test.ts",
+];
+const bookConsumers = [
+  "tests/apply/live-map-contract.test.ts",
+  "tests/instance/delegated-skill-roles.test.ts",
+  "tests/instance/extension-contracts.test.ts",
+  "tests/portable/package.test.ts",
+  "tests/rex/capability-docs.test.ts",
+  "tests/rex/docs.test.ts",
+  "tests/ui/launch.test.ts",
+  "tests/ui/service-cli.test.ts",
+  "tests/upgrade/review-controller-installation.test.ts",
+  "tests/upgrade/verification-guidance.test.ts",
+  "tests/workbench/default-engineering-standards.test.ts",
+  "tests/workbench/distribution.test.ts",
+  "tests/workbench/docs-build.test.ts",
+  "tests/workbench/public-docs-contract.test.ts",
+  "tests/workbench/standalone-book.test.ts",
+];
+const docChange = "docs/src/00-start/rex.md";
+const changelogChange = "CHANGELOG.md";
+const unrelatedUpgrade = "tests/upgrade/ledger-parent.test.ts";
+
+function documentationFixture(fixture: Selector) {
+  // Populate adjacent test files to detect accidental whole-domain selection.
+  for (const file of new Set([
+    ...changelogConsumers,
+    ...bookConsumers,
+    ...[...changelogConsumers, ...bookConsumers].map((file) => dirname(file) + "/unrelated.test.ts"),
+    unrelatedUpgrade,
+    sentinel,
+  ])) {
+    fixture.privateFile(file, "// probe");
+  }
+  fixture.commit();
+}
+
+test("S04 root changelog selects its exact consuming files", () => {
+  withSelector((fixture) => {
+    documentationFixture(fixture);
+    expectSelected(fixture.runAffected(...changed(changelogChange)), changelogConsumers);
+    expectZero(fixture.runAffected(...changed("nested/CHANGELOG.md", "CHANGELOG.md.bak")));
+  });
+});
+
+test("S04 book source changes select their exact consuming files", () => {
+  withSelector((fixture) => {
+    documentationFixture(fixture);
+    for (const path of [docChange, "docs/src/SUMMARY.md", "docs/src/README.md"]) {
+      expectSelected(fixture.runAffected(...changed(path)), bookConsumers);
+    }
+    expectZero(fixture.runAffected(...changed("docs/src-other/guide.md")));
+  });
+});
+
+test("S04 documentation selections omit mapped tests absent from the checkout", () => {
+  withSelector((fixture) => {
+    fixture.privateFile(unrelatedUpgrade, "// unrelated");
+    fixture.commit();
+    expectZero(fixture.runAffected(...changed(changelogChange, docChange)));
+    const surviving = "tests/rex/docs.test.ts";
+    fixture.privateFile(surviving, "// shared consumer");
+    fixture.commit();
+    expectSelected(fixture.runAffected(...changed(changelogChange)), [surviving]);
+    expectSelected(fixture.runAffected(...changed(docChange)), [surviving]);
+  });
+});
+
+test("S04 mixes documentation mappings with static and Rex domain consumers", () => {
+  withSelector((fixture) => {
+    documentationFixture(fixture);
+    const rexChange = "src/rex/ask.ts";
+    const rexTest = "tests/rex/unrelated.test.ts";
+    const staticTest = "tests/static.test.ts";
+    fixture.privateFile(rexChange, "export const marker = 1;");
+    fixture.privateFile(staticTest, "import '../src/rex/ask';");
+    fixture.commit();
+    expectSelected(
+      fixture.runAffected(...changed(changelogChange, docChange, rexChange, docChange)),
+      [...new Set([...changelogConsumers, ...bookConsumers, rexTest, staticTest])].sort(),
+    );
+  });
+});
+
+test("S04 real checkout documentation selections cover literal and known indirect readers", () => {
+  const files = new Bun.Glob("tests/**/*.test.ts").scanSync({ cwd: kit });
+  const references = [...files]
+    .filter((file) => file !== "tests/verify/test-affected.test.ts")
+    .map((file) => [file, readFileSync(join(kit, file), "utf8")] as const);
+  for (const [path, expected, pattern] of [
+    [changelogChange, changelogConsumers, /CHANGELOG\.md/],
+    [docChange, bookConsumers, /docs\/src|["']docs["']\s*,\s*["']src["']/],
+  ] as const) {
+    const selected = selectAffectedTests(kit, { paths: [path] });
+    expect("files" in selected).toBe(true);
+    if (!("files" in selected)) throw new Error(selected.fullSuite);
+    // Literal references are checked independently of the exact fixture sets.
+    // The sets also cover dynamic readers and generated book content checks.
+    for (const [file, source] of references) {
+      if (pattern.test(source)) expect(selected.files, file).toContain(file);
+    }
+    expect(selected.files).toEqual(expected);
+    expect(selected.files).not.toContain(unrelatedUpgrade);
+  }
 });
 
 test("S05 documentation-only changes never invoke the full runner", () => {
