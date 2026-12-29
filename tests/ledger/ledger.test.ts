@@ -728,10 +728,65 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         depth: "targeted",
       });
 
+      for (const id of ["old-cancelled", "old-abandoned", "recent", "parent", "release"]) {
+        ledger.openTask({
+          task_id: id,
+          title: id,
+          endpoint: "investigation",
+          depth: "targeted",
+          session_id: id + "-session",
+        });
+      }
+      ledger.openTask({
+        task_id: "child",
+        title: "child",
+        endpoint: "local",
+        depth: "targeted",
+        parent_task_id: "parent",
+        session_id: "child-session",
+      });
+      for (const id of ["old-abandoned", "recent", "child", "parent", "release"])
+        ledger.abandonTask({ task_id: id, reason: "fixture" });
+      ledger.cancelTask({ task_id: "old-cancelled", reason: "fixture" });
+      ledger.db.run(
+        "UPDATE tasks SET closed_at='2000-01-01' WHERE task_id IN ('old-cancelled','old-abandoned','child','parent','release')",
+      );
+      // Historical release reference fixture.
+      ledger.db.run(
+        "INSERT INTO releases (release_id,title,status,sql_files_json,created_at,updated_at) VALUES ('rel','fixture','DRAFT','[]','t','t')",
+      );
+      ledger.db.run(
+        "INSERT INTO release_items VALUES ('rel','release','fixture','feature','main',1,'url','head',NULL,'tip','PENDING',1)",
+      );
+      const deleted = ["20250101-old-task", "old-abandoned", "old-cancelled"];
+      const retained = ["20261121-active-task", "recent", "child", "parent", "release"];
+      const path = (id: string) => join(dir, ".workbench/runs", id, "report.md");
+      for (const id of [...deleted, ...retained]) {
+        mkdirSync(join(path(id), ".."), { recursive: true });
+        writeFileSync(path(id), id);
+      }
+      const state = () => ({
+        tasks: ledger.db.query("SELECT * FROM tasks ORDER BY task_id").all(),
+        events: ledger.db.query("SELECT * FROM events ORDER BY id").all(),
+      });
+      const before = state();
+      const keptEvents = retained.map((id) => ledger.getTaskEvents(id));
+      const preview = ledger.prune({ beforeDays: 90, apply: false });
+      expect(preview.candidates.sort()).toEqual(deleted);
+      expect(preview.deleted).toEqual([]);
+      expect(state()).toEqual(before);
+      for (const id of [...deleted, ...retained]) expect(readFileSync(path(id), "utf8")).toBe(id);
       const applied = ledger.prune({ beforeDays: 90, apply: true });
-      expect(applied.deleted).toEqual(["20250101-old-task"]);
+      expect(applied.deleted.sort()).toEqual(deleted);
+      expect(applied.candidates.sort()).toEqual(deleted);
+      for (const id of deleted) {
+        expect(ledger.getTask(id)).toBeNull();
+        expect(existsSync(path(id))).toBe(false);
+      }
+      expect(retained.map((id) => ledger.getTaskEvents(id))).toEqual(keptEvents);
+      for (const id of retained) expect(readFileSync(path(id), "utf8")).toBe(id);
       expect(ledger.verify().ok).toBe(true);
-      expect(ledger.verify().checked_tasks).toBe(1);
+      expect(ledger.verify().checked_tasks).toBe(retained.length);
     } finally {
       ledger.closeDb();
     }
@@ -752,6 +807,11 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
         ledger.closeTask({ task_id: id, archive: false });
       }
       ledger.db.run("UPDATE tasks SET closed_at = '2000-01-01'");
+      for (const id of ["old-closed", "old-reopened"]) {
+        const path = join(dir, ".workbench/runs", id);
+        mkdirSync(path, { recursive: true });
+        writeFileSync(join(path, "report.md"), id);
+      }
       const run = ledger.db.run.bind(ledger.db);
       ledger.db.run = (sql, ...bindings) => {
         if (sql === "BEGIN IMMEDIATE;") other.reopenTask({ task_id: "old-reopened" });
@@ -761,6 +821,8 @@ describe("SQLite WAL Hash-Chained Ledger", () => {
       expect(result.candidates).toEqual(["old-closed"]);
       expect(result.deleted).toEqual(["old-closed"]);
       expect(other.getTask("old-reopened")?.status).toBe("OPEN");
+      expect(readFileSync(join(dir, ".workbench/runs/old-reopened/report.md"), "utf8")).toBe("old-reopened");
+      expect(existsSync(join(dir, ".workbench/runs/old-closed"))).toBe(false);
     } finally {
       other.closeDb();
       ledger.closeDb();
