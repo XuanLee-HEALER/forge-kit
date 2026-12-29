@@ -43,7 +43,7 @@ export function recheckVerificationManifest(
       (inputs.baseSha !== selection.base_sha ||
         inputs.changedFilesSha256 !== selection.changed_files_sha256)) ||
     inputs.witness.sha256 !== inputs.changedFilesSha256 ||
-    !sameVerificationFile(inputs.witness, verificationFileVersion(inputs.changedFilesFile), true)
+    !sameVerificationFile(inputs.witness, verificationFileVersion(inputs.changedFilesFile))
   )
     throw new Error("Verification changed-file manifest changed during this run");
 }
