@@ -400,6 +400,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tests/verify/targeted-prepare.test.ts": 6,
   "tests/verify/targeted.test.ts": 30,
   "tests/verify/test-affected-cli-mappings.test.ts": 1,
+  "tests/verify/test-affected-doctor-sweep-consumers.test.ts": 3,
   "tests/verify/test-affected-implicit-consumers.test.ts": 7,
   "tests/verify/test-affected-ledger-migrations.test.ts": 1,
   "tests/verify/test-affected-migrated-mappings.test.ts": 1,
