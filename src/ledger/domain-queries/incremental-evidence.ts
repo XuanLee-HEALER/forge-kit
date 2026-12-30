@@ -34,6 +34,14 @@ import { computeEntryHash, type TaskReadAccess } from "../base/types";
 import { verify } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
 import { affectedVerificationInputs, requiredFixtures, sameFixtures } from "./incremental-inputs";
+import { verificationFreezeWindows } from "./verification-freeze-window";
+import {
+  scanVerificationOrigin,
+  originDecision,
+  type Origin,
+  type Receipt,
+  type StageReceipt,
+} from "./verification-origin";
 
 type Config = ReturnType<typeof resolveInstance>;
 export type IncrementalContext = {
@@ -49,9 +57,7 @@ export type IncrementalContext = {
   config: Config;
   profile?: string;
 };
-type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
 type StageProof = Pick<VerificationStageResult, "incremental_policy_sha256" | "incremental_execution_sha256">;
-type StageReceipt = Receipt & { result: VerificationStageResult };
 
 /** A verifier instance is bound to one ledger snapshot and never reused across publication. */
 export function incrementalEvidence(ledger: TaskReadAccess, context: IncrementalContext) {
@@ -79,7 +85,10 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const phaseEvents = taskEvents.filter((event) => phaseEventTypes.some((type) => type === event.event_type));
   const selections = new Map<string, ReturnType<typeof verificationSelection>["receipt"]>();
   const differences = new Map<string, string[]>();
-  const origins = new Map<string, StageReceipt | undefined>();
+  const origins = new Map<string, Origin>();
+  const windows = verificationFreezeWindows(taskEvents);
+  const receiptFreeze = (receipt: Receipt) => receipt.meta.freeze_seq ?? freeze;
+  let history: ReturnType<typeof incrementalVerificationEvents> | undefined;
   let chain: boolean | undefined;
   let rows: ReturnType<typeof incrementalVerificationEvents> | undefined;
   function policy(receipt: Receipt) {
@@ -158,6 +167,10 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     const closure = phaseStageClosure(config, settings.stages, [result.stage]);
     return (
       source.seq < target.seq &&
+      (receiptFreeze(source) === receiptFreeze(target) ||
+        (source.sha === target.sha &&
+          meta.policy_sha256 === target.meta.policy_sha256 &&
+          windows.crosses(source.seq, target.seq, receiptFreeze(target)))) &&
       matchesVerificationSelection(meta, selection(source)) &&
       selection(source).base_sha === selection(target).base_sha &&
       (source.sha !== target.sha ||
@@ -197,10 +210,11 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   }
 
   /** Memoize origin checks within this snapshot, including negative evidence. */
-  function find(target: StageReceipt, narrowing = false): StageReceipt | undefined {
+  function find(target: StageReceipt, narrowing = false): Origin {
     const { seq, sha, meta, result } = target;
     const key = JSON.stringify([
       seq,
+      receiptFreeze(target),
       sha,
       result.stage,
       result.incremental_policy_sha256,
@@ -218,7 +232,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       meta.selected_stages,
       meta.requested_stages,
     ]);
-    if (origins.has(key)) return origins.get(key);
+    if (origins.has(key)) return origins.get(key)!;
     const origin = scanOrigin(target, narrowing);
     origins.set(key, origin);
     return origin;
@@ -241,7 +255,9 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   function validate(row: ReturnType<typeof eventRows>[number]) {
     if (validated.has(row.seq)) return validated.get(row.seq);
     const payload = JSON.parse(row.payload_json);
-    const meta = currentVerificationMeta(payload.meta, task, freeze, true, profile);
+    const sourceFreeze = windows.activeAt(row.seq);
+    if (row.seq >= floor && sourceFreeze !== freeze) return;
+    const meta = currentVerificationMeta(payload.meta, task, sourceFreeze, true, profile);
     if (
       payload.source !== "tool" ||
       row.actor !== "tool" ||
@@ -260,7 +276,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     const conditional =
       meta.verification_scope === "phase" || hasConditionalVerificationStages(config, settings.stages);
     if (hasVerificationSelection(meta) && !matchesVerificationSelection(meta, expected)) return;
-    const binding = { task_id: task, repo, branch, head: row.sha, freeze_seq: freeze };
+    const binding = { task_id: task, repo, branch, head: row.sha, freeze_seq: sourceFreeze };
     const results = verificationEventResults(
       payload.status,
       meta,
@@ -308,7 +324,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
         },
         acceptsReuse: (result) => {
           if (meta.verification_scope === "phase") return false;
-          const origin = find({ ...receipt, result });
+          const { source: origin } = find({ ...receipt, result });
           return !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha;
         },
       },
@@ -347,32 +363,27 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     return result.exit_code === 0 && !result.termination && !result.waiver_id;
   }
 
-  /** Find the latest real execution without crossing a failed or unverifiable attempt. */
-  function scanOrigin(target: StageReceipt, narrowing: boolean): StageReceipt | undefined {
+  function scanOrigin(target: StageReceipt, narrowing: boolean): Origin {
+    const targetFreeze = receiptFreeze(target);
+    const targetFloor = targetFreeze === freeze ? floor : (targetFreeze ?? 0) + 1;
     if (
-      target.seq < floor ||
+      target.seq < targetFloor ||
       (target.meta.verification_scope === "phase" && !narrowing) ||
       !selection(target).selected_stages.includes(target.result.stage) ||
       !matchesVerificationSelection(target.meta, selection(target))
     )
-      return;
-    for (const row of eventRows()) {
-      if (row.seq >= target.seq || ignorable(row)) continue;
-      const event = validate(row);
-      if (!event) return;
-      if (!event.selected.includes(target.result.stage)) continue;
-      const narrowed = event.receipt.meta.narrowed_stages?.find((entry) => entry.id === target.result.stage);
-      if (narrowed) {
-        if (!narrowed.prior_pass_seq) return;
-        continue;
-      }
-      const result = event.results.find((stage) => stage.stage === target.result.stage);
-      if (!result || !realPass(result)) return;
-      if (hasReuseReference(result)) continue;
-      const candidate = { ...event.receipt, result };
-      if (!compatible(candidate, target)) return;
-      return candidate;
-    }
+      return { reason: "inputs_changed" };
+    eventRows();
+    return scanVerificationOrigin(
+      (history ??= incrementalVerificationEvents(ledger.db, task, repo, branch, attachmentFloor + 1, before)),
+      target,
+      targetFloor,
+      windows,
+      targetFreeze,
+      ignorable,
+      validate,
+      compatible,
+    );
   }
 
   function invalidation(seq: number, selectedStages: readonly string[]) {
@@ -444,9 +455,11 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       incremental_policy_sha256: entry.incremental_policy_sha256,
       incremental_execution_sha256: entry.incremental_execution_sha256,
     };
-    const origin = find({ ...receipt, result }, true);
+    const { source: origin } = find({ ...receipt, result }, true);
     return !!origin && origin.seq === entry.prior_pass_seq && origin.sha === entry.prior_pass_sha;
   }
+
+  const decision = originDecision(find, before, context.head, alwaysStages);
 
   return {
     acceptsNarrowing(meta: FullVerificationMeta, entry: NarrowedStage) {
@@ -463,6 +476,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       const row = eventRows().find((entry) => entry.seq === seq);
       return !!row && row.sha === context.head && !!validate(row);
     },
+    decision,
     /** Return a reference to the original real execution, or require a fresh run. */
     candidate(
       id: string,
@@ -470,19 +484,12 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       meta: FullVerificationMeta,
       narrowing = false,
     ): VerificationStageResult | undefined {
-      const result = { stage: id, exit_code: 0, ...proof };
-      try {
-        const origin = find({ seq: before, sha: context.head, meta, result }, narrowing);
-        if (origin)
-          return { ...result, reused: true, reused_from_sha: origin.sha, reused_from_seq: origin.seq };
-      } catch {
-        // Unreadable or ambiguous evidence requires an actual execution.
-      }
+      return decision(id, proof, meta, narrowing).candidate;
     },
     /** Recompute origin and compare the reference, rather than trusting producer claims. */
     accepts(meta: FullVerificationMeta, result: VerificationStageResult) {
       try {
-        const origin = find({ seq: before, sha: context.head, meta, result });
+        const { source: origin } = find({ seq: before, sha: context.head, meta, result });
         return !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha;
       } catch {
         return false;
