@@ -30,6 +30,9 @@ export type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
 export type StageReceipt = Receipt & { result: VerificationStageResult };
 export type Rejection = { reason: NonInheritedReason; impact?: VerificationInputImpact };
 
+/** A known environment mismatch retains the historical policy validation failure. */
+export class VerificationEnvironmentMismatch extends Error {}
+
 type HistoricalRow = { seq: number; actor: string; sha: string; payload_json: string };
 
 /** Observe earlier original passes once per row within the existing snapshot, for diagnosis only. */

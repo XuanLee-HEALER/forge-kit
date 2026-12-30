@@ -4,7 +4,12 @@ import {
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
-import type { Receipt, Rejection, StageReceipt } from "./incremental-diagnostics";
+import {
+  VerificationEnvironmentMismatch,
+  type Receipt,
+  type Rejection,
+  type StageReceipt,
+} from "./incremental-diagnostics";
 import { sameFixtures } from "./incremental-inputs";
 import type { verificationFreezeWindows } from "./verification-freeze-window";
 import type { incrementalVerificationEvents } from "./verification-reuse";
@@ -159,8 +164,16 @@ export function originDecision(
           },
         };
       return { invalidation_reason: reason, rejection };
-    } catch {
-      return { invalidation_reason: "inputs_changed", rejection: { reason: "history_or_scope_ineligible" } };
+    } catch (error) {
+      return {
+        invalidation_reason: "inputs_changed",
+        rejection: {
+          reason:
+            error instanceof VerificationEnvironmentMismatch
+              ? "policy_or_execution_changed"
+              : "history_or_scope_ineligible",
+        },
+      };
     }
   };
 }

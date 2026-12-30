@@ -34,7 +34,12 @@ import { computeEntryHash, type TaskReadAccess } from "../base/types";
 import { verify } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
 import { requiredFixtures, sameFixtures } from "./incremental-inputs";
-import { earlierPassObserver, verificationCompatibility, type Rejection } from "./incremental-diagnostics";
+import {
+  earlierPassObserver,
+  verificationCompatibility,
+  VerificationEnvironmentMismatch,
+  type Rejection,
+} from "./incremental-diagnostics";
 import { verificationFreezeWindows } from "./verification-freeze-window";
 import {
   scanVerificationOrigin,
@@ -95,8 +100,11 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   let rows: ReturnType<typeof incrementalVerificationEvents> | undefined;
   function policy(receipt: Receipt) {
     const environment = receipt.meta.environment;
-    if (environment !== "isolated" && environment !== settings.environment)
+    if (environment !== "isolated" && environment !== settings.environment) {
+      if (environment === "worktree")
+        throw new VerificationEnvironmentMismatch("Invalid verification environment");
       throw new Error("Invalid verification environment");
+    }
     const key = JSON.stringify([receipt.sha, environment]);
     if (!policies.has(key))
       policies.set(key, verificationPolicyProofs(root, repo, receipt.sha, config, environment, dir, profile));
