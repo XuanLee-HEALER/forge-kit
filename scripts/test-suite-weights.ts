@@ -461,6 +461,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/verify/verification-trust-review-regressions.test.ts": 11,
   "tests/verify/verify-plan-parity-regressions.test.ts": 30,
   "tests/verify/verify-plan-proof-regressions.test.ts": 22,
+  "tests/verify/verify-plan-static-regressions.test.ts": 20,
   "tests/verify/verify-plan.test.ts": 29,
   "tests/verify/verify-stages.test.ts": 27,
   "tests/verify/wb-verify.test.ts": 15,
