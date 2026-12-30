@@ -53,9 +53,9 @@ test("C01 validates optional conditions and matches repository-relative *, **, a
     f.checkPass(f.verify(r));
     expect(f.events().map(({ id }) => id)).toEqual(["always", "configured", "globstar", "question"]);
     expect(f.evidence().at(-1)?.meta.skipped_stages).toEqual([
-      skipped("starBoundary"),
-      skipped("globstarBoundary"),
-      skipped("questionBoundary"),
+      { ...skipped("starBoundary"), duration_ms: 0 },
+      { ...skipped("globstarBoundary"), duration_ms: 0 },
+      { ...skipped("questionBoundary"), duration_ms: 0 },
     ]);
   } finally {
     f.s.cleanup();
@@ -145,7 +145,9 @@ for (const distinctSha of [false, true]) {
       f.checkPass(f.verify(r));
       expect(f.events().map(({ id }) => id)).toEqual(["always"]);
       assertManifest(f.events()[0], r, "");
-      expect(f.evidence().at(-1)?.meta.skipped_stages).toEqual([skipped("conditional")]);
+      expect(f.evidence().at(-1)?.meta.skipped_stages).toEqual([
+        { ...skipped("conditional"), duration_ms: 0 },
+      ]);
     } finally {
       f.s.cleanup();
     }

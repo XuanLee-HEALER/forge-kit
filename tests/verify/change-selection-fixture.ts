@@ -37,7 +37,7 @@ export type SelectionMetadata = {
   policy_sha256: string;
   reuse_key: string;
   selected_stages: string[];
-  skipped_stages: { id: string; reason: string }[];
+  skipped_stages: { id: string; reason: string; duration_ms?: number }[];
   stages: { stage: string; exit_code: number }[];
   [key: string]: unknown;
 };

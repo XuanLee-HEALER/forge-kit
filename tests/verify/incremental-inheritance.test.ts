@@ -24,7 +24,7 @@ test("T01/T03 independently inherit original executions and propagate upstream c
     const fourth = f.run(r, selected).receipt;
     for (const receipt of [first, second, third, fourth]) {
       expect(receipt.meta.selected_stages).toEqual(selected);
-      expect(receipt.meta.skipped_stages).toEqual([skipped("skip")]);
+      expect(receipt.meta.skipped_stages).toEqual([{ ...skipped("skip"), duration_ms: 0 }]);
       expect(receipt.meta.stages.map(({ stage }) => stage)).toEqual(selected);
       expect(receipt.meta.base_sha).toBe(r.base);
     }

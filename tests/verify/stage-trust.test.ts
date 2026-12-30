@@ -140,7 +140,11 @@ test("T04 an explicitly unselected stage does not erase an earlier real pass", (
     const first = f.run(r, ["stageA", "stageB"]).receipt;
     f.makeCandidate(r, "a/one.txt", "base a");
     const skipped = f.run(r, []).receipt;
-    expect(skipped.meta.skipped_stages).toContainEqual({ id: "stageA", reason: "no_matching_changes" });
+    expect(skipped.meta.skipped_stages).toContainEqual({
+      id: "stageA",
+      reason: "no_matching_changes",
+      duration_ms: 0,
+    });
     f.makeCandidate(r, "a/one.txt", "candidate a");
     const result = f.verify(r, "--mode", "all");
     expect(result.code, result.out + result.err).toBe(0);
