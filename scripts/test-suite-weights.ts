@@ -45,6 +45,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tests/git/default-branch-timeout.test.ts": 10,
   "tests/git/drift-config.test.ts": 15,
   "tests/git/drift-parsing.test.ts": 2,
+  "tests/git/drift-review-regressions.test.ts": 8,
   "tests/git/drift.test.ts": 10,
   "tests/git/git-range-order.test.ts": 3,
   "tests/git/wb-git.test.ts": 1,
