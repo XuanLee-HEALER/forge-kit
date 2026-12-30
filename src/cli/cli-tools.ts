@@ -210,6 +210,50 @@ function registerGitCommands(program: Command) {
     .option("--profile <name>", "Select a verification plan")
     .option("--json", "Print JSON")
     .option("--strict", "Exit 2 unless the verdict is benign_drift")
+    .addHelpText(
+      "after",
+      `
+  forward (default) requires ours to be an ancestor of target. The baseline is
+    --base, or the matching task attachment's base_sha from --task. If ancestry
+    is lost, the analysis returns not_ancestor without requiring a baseline.
+  integrate supports diverged histories with a common ancestor. The baseline
+    is --base, then the matching task attachment's base_sha, then the merge base.
+    Git simulates the merge in a private temporary object store.
+
+  Verdicts:
+    benign_drift           Retain eligible existing evidence and active fixtures.
+    overlap_needs_scoping  Assess overlap_files and record the semantic assessment.
+    conflict_reverify      Reverify the affected stage scope conservatively.
+    not_ancestor           Do not treat this result as proof of evidence reuse.
+
+  Exit status: 0 for every valid analysis by default; with --strict, 0 only
+    for benign_drift and 2 for the other three verdicts. Invalid input or failed
+    analysis exits 1.
+
+  JSON result:
+    ours_files           Changed paths from baseline to ours.
+    theirs_files         Changed paths from ours (forward) or merge base (integrate)
+                         to target.
+    conflict_files       Paths identified by Git's real three-way merge simulation,
+                         including conflicts replayed from forward merge history.
+    overlap_files        Paths changed on both sides, excluding conflict_files.
+    disjoint_theirs_files  Their changed paths outside our changes and conflicts.
+    affected_stages and unaffected_stages describe relative impact from conflict
+    and overlap paths in the selected verification plan, including input and
+    dependency effects. They do not establish that existing evidence is valid.
+    With not_ancestor, all path and stage lists are empty and confer no evidence
+    reuse assurance.
+    scoping_context contains conflict_files, overlap_files and per-path files
+    with ours/theirs added and deleted line counts (null for binary counts);
+    it is null for benign_drift and not_ancestor.
+
+  Example:
+    forge git drift --ours candidate --target shared --base baseline --json
+    {"verdict":"benign_drift","ours_files":["a.txt"],"theirs_files":["b.txt"],
+     "conflict_files":[],"overlap_files":[],"disjoint_theirs_files":["b.txt"],
+     "affected_stages":[],"unaffected_stages":["unit"],"scoping_context":null}
+`,
+    )
     .allowExcessArguments(false)
     .action(async (options: GitDriftCliOptions) => {
       let root: string;
