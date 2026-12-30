@@ -115,8 +115,8 @@ export function incrementalDecisions(
     .transaction(() => {
       const evidence = incrementalEvidence(run.ledger, context(run, config));
       const reexecuted = new Set<string>();
-      const repositories = [...config.repos, run.snap.repo, run.snap.dir];
-      for (const repo of config.repos) {
+      const repositories = [...config.repoAliases, ...config.repos, run.snap.repo, run.snap.dir];
+      for (const repo of config.repoAliases) {
         try {
           repositories.push(canonicalRepoPath(run.root, repo));
         } catch {
