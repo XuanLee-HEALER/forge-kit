@@ -51,7 +51,7 @@ export {
 export { CORE_SKILLS } from "../assets/skills";
 
 /** Resolve instance settings in validation order before loading installed or release skill projections. */
-export function resolveInstanceSettings(root: string) {
+export function resolveInstanceSettings(root: string, verificationProjection = false) {
   const snapshot = readInstanceConfig(root);
   const { file, ext, loc, section } = snapshot;
   const optionalSkips = new Set<string>();
@@ -99,7 +99,7 @@ export function resolveInstanceSettings(root: string) {
   const security = decodeSecurity(file, ext, repos);
   const prTemplate = resolvePrTemplate(root, snapshot)?.item;
   const commitPolicy = resolveCommitPolicy(root, snapshot)?.item;
-  const runsCleanup = resolveRunsCleanup(root, snapshot);
+  const runsCleanup = verificationProjection ? undefined : resolveRunsCleanup(root, snapshot);
   /** Decode named entries in input order and keep their source for diagnostics and inspection. */
   function values<T>(name: string, decode: (v: unknown, id: string) => T) {
     const map = new Map<string, Effective<T>>();
@@ -202,7 +202,9 @@ export function resolveInstanceSettings(root: string) {
     techStack,
     engineering,
     security,
-    runsCleanup,
+    get runsCleanup() {
+      return runsCleanup ?? resolveRunsCleanup(root, snapshot);
+    },
     ...(review && { review }),
     ...(prTemplate && { prTemplate }),
     ...(commitPolicy && { commitPolicy }),
@@ -211,7 +213,7 @@ export function resolveInstanceSettings(root: string) {
 
 // An explicit release is an installer input. An installed command uses the projections
 // published together with its lock, even when the releasing checkout moves or advances.
-export function resolveInstance(root: string, kitRoot?: string) {
+export function resolveInstance(root: string, kitRoot?: string, verificationProjection = false) {
   const lockPath = localPath(root, ".workbench/kit-lock.json");
   const installed =
     !kitRoot && existsSync(lockPath)
@@ -232,7 +234,7 @@ export function resolveInstance(root: string, kitRoot?: string) {
         })
       : undefined;
   if (!installed && !kitRoot) kitRoot = findKitRoot();
-  const settings = resolveInstanceSettings(root);
+  const settings = resolveInstanceSettings(root, verificationProjection);
   const skills = new Map<string, ReturnType<typeof planSkill>["item"]>();
   const skillPlans = new Map<string, ReturnType<typeof planSkill>>();
   for (const id of CORE_SKILLS) {
@@ -246,5 +248,10 @@ export function resolveInstance(root: string, kitRoot?: string) {
       skillPlans.set(id, plan);
     }
   }
-  return { ...settings, skills, skillPlans };
+  return Object.assign(settings, { skills, skillPlans });
+}
+
+/** Verification owns its cleanup hook separately; unrelated settings retain strict validation. */
+export function resolveVerificationInstance(root: string) {
+  return resolveInstance(root, undefined, true);
 }

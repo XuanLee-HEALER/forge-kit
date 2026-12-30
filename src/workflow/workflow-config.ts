@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   localPath,
   resolveInstance,
+  resolveVerificationInstance,
   resolveVerificationForRepo,
   verificationDirectory,
   type VerificationEnvironment,
@@ -15,12 +16,12 @@ import { defaultParserInputMb } from "../verification-runtime/failure-parser/fai
 import { verificationActionBindings } from "./verification-action-bindings";
 import { phaseStageClosure } from "../verification-contracts/stage-selection";
 
-export function installedInstance(root: string) {
+export function installedInstance(root: string, verificationProjection = false) {
   if (!existsSync(join(root, ".workbench/kit-lock.json"))) {
     const path = join(root, ".workbench/workbench.yaml");
     if (!existsSync(path) || !parseYamlFile<{ extensions?: unknown }>(path)?.extensions) return undefined;
   }
-  return resolveInstance(root);
+  return verificationProjection ? resolveVerificationInstance(root) : resolveInstance(root);
 }
 
 /** Identify the verification policy for one repository, candidate commit and execution environment. */

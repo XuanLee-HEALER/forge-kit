@@ -1,19 +1,12 @@
-import {
-  accessSync,
-  constants,
-  lstatSync,
-  readdirSync,
-  readlinkSync,
-  readSync,
-  realpathSync,
-  type Stats,
-} from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, readSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isPathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { matchesEntrySnapshot } from "../../shared/fs-safe-directory";
 import { canonicalizeMaybePath, canonicalizeOsPath } from "../../shared/path";
 import { runGit } from "../../git/git";
 import type { RunsCleanup } from "../../workbench/instance-runs-cleanup";
+import { protectReportLookup } from "./runs-reference";
+import { activityMarker, retainedActivity } from "./runs-live";
 import type { LedgerReader } from "../base/types";
 
 export const MiB = 1024 ** 2;
@@ -73,38 +66,6 @@ function independentClone(path: string, device: number) {
 }
 
 /**
- * Record lookup dependencies before dot-dot can discard them. Cleanup can still select safe
- * children of directory dependencies and must retain every symlink in the lookup.
- */
-function protectReportLookup(raw: string, dir: string, entries: Set<string>, containers: Set<string>) {
-  const absolute = isAbsolute(raw) ? raw : `${process.cwd()}/${raw}`;
-  const parts = absolute.split("/").reverse();
-  let parent = "/";
-  let links = 0;
-  while (parts.length) {
-    const part = parts.pop();
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      parent = dirname(parent);
-      continue;
-    }
-    const entry = join(parent, part);
-    const stat = lstatSync(entry);
-    if (stat.isSymbolicLink()) {
-      // Bound expansion if a resolved path changes into a symlink cycle during lookup.
-      if (++links > 40) throw new Error("Registered evidence path changed");
-      if (isPathWithin(dir, entry)) entries.add(entry);
-      const target = readlinkSync(entry);
-      if (isAbsolute(target)) parent = "/";
-      parts.push(...target.split("/").reverse());
-    } else if (stat.isDirectory()) {
-      parent = realpathSync.native(entry);
-      if (isPathWithin(dir, parent)) containers.add(parent);
-    }
-  }
-}
-
-/**
  * Read newly appended evidence by indexed event id, retaining its registered and physical
  * names and any directory or symlink required to resolve the original path.
  */
@@ -153,8 +114,15 @@ export function trackReports(ledger: LedgerReader, dir: string) {
 }
 
 /** Global patterns apply to all tasks. Only explicitly configured attached repositories override the threshold. */
-export function taskRules(ledger: LedgerReader, task: string, config: RunsCleanup) {
-  const select = new Set(config.extra_globs);
+export function taskRules(
+  ledger: LedgerReader,
+  task: string,
+  config: RunsCleanup,
+  operation: CleanupOperation = "heavy",
+) {
+  const select = new Set(operation === "verify" ? [] : config.extra_globs);
+  const reclaimable = new Set(config.reclaimable_globs);
+  for (const glob of reclaimable) select.add(glob);
   const protect = new Set(config.protect_globs);
   let override: number | undefined;
   const attachments = Object.keys(config.repos).length ? ledger.getTaskRepos(task) : [];
@@ -162,15 +130,25 @@ export function taskRules(ledger: LedgerReader, task: string, config: RunsCleanu
     if (!Object.hasOwn(config.repos, repo)) continue;
     const rules = config.repos[repo];
     if (rules.min_dir_mb !== undefined) override = Math.max(override ?? 0, rules.min_dir_mb);
-    for (const glob of rules.extra_globs) select.add(glob);
+    if (operation !== "verify") for (const glob of rules.extra_globs) select.add(glob);
+    for (const glob of rules.reclaimable_globs) {
+      select.add(glob);
+      reclaimable.add(glob);
+    }
     for (const glob of rules.protect_globs) protect.add(glob);
   }
+  const evidence = ["**/memory.md", "**/*.log", "**/handoff*.md", "**/acceptance*.md", "**/receipt*.md"];
   return {
     minimumBytes: (override ?? config.min_dir_mb) * MiB,
     select: Array.from(select, (glob) => new Bun.Glob(glob)),
     protect: Array.from(protect, (glob) => new Bun.Glob(glob)),
+    evidence: evidence.map((glob) => new Bun.Glob(glob)),
+    reclaimable: Array.from(reclaimable, (glob) => new Bun.Glob(glob)),
+    newMode: operation !== "heavy",
   };
 }
+
+export type CleanupOperation = "heavy" | "active" | "close" | "verify";
 
 export type Candidate = { path: string; bytes: number; identity: Stats };
 type Tree = {
@@ -185,6 +163,9 @@ export type Scan = {
   device: number;
   rules: ReturnType<typeof taskRules>;
   reports: ReturnType<typeof trackReports>;
+  protectedPaths: Set<string>;
+  uncertainty: Set<string>;
+  liveContainers: Set<string>;
   snapshots: Map<string, Stats>;
   directorySizes: Map<string, number>;
   candidates: Candidate[];
@@ -203,11 +184,25 @@ export function scanDirectory(
   scan: Scan,
   inherited: boolean,
   allowBuiltins: boolean,
+  inheritedReclaimable = false,
+  gitCheckout?: string,
+  evidenceAncestor?: string,
 ): Tree {
   const { taskRoot, device, rules, reports, snapshots, directorySizes, candidates, retained, failed } = scan;
   const isTaskRoot = path === taskRoot;
   const local = relative(taskRoot, path);
-  if (reports.entries.has(path)) {
+  if (reports.entries.has(path) || scan.protectedPaths.has(path)) {
+    retainedActivity(
+      path,
+      device,
+      taskRoot,
+      scan.protectedPaths,
+      scan.liveContainers,
+      undefined,
+      scan.uncertainty,
+      taskRoot,
+      gitCheckout,
+    );
     retained.push(path);
     return {
       bytes: 0,
@@ -222,13 +217,51 @@ export function scanDirectory(
   directorySizes.set(path, names.length);
   const name = basename(path);
   const hasGit = names.includes(".git");
-  const builtin =
-    !isTaskRoot && allowBuiltins && (name === "node_modules" || (hasGit && independentClone(path, device)));
+  const clone = hasGit && independentClone(path, device);
+  const bareRepository =
+    name !== ".git" && names.includes("HEAD") && names.includes("objects") && names.includes("refs");
+  if (names.some(activityMarker) || (hasGit && !clone) || bareRepository) {
+    scan.protectedPaths.add(gitCheckout ?? path);
+    retained.push(path);
+    retainedActivity(
+      path,
+      device,
+      taskRoot,
+      scan.protectedPaths,
+      scan.liveContainers,
+      names,
+      scan.uncertainty,
+      taskRoot,
+      gitCheckout,
+      hasGit && !clone && allowBuiltins && !rules.newMode
+        ? (entry, stat) => {
+            // Keep legacy ordinary-repository reporting while retaining the entire checkout.
+            if (relative(path, dirname(entry)).split("/").includes(".git")) return;
+            if (
+              stat.isDirectory() ||
+              stat.isSymbolicLink() ||
+              (stat.isFile() && (!temporaryData.test(basename(entry)) || receipt.test(basename(entry))))
+            )
+              retained.push(entry);
+          }
+        : undefined,
+    );
+    return {
+      bytes: 0,
+      pureTemporary: false,
+      hasHardProtection: true,
+      hasLink: false,
+      hasBuiltinCandidate: false,
+    };
+  }
+  const builtin = !isTaskRoot && allowBuiltins && (name === "node_modules" || clone);
   const selected = !isTaskRoot && (inherited || rules.select.some((glob) => glob.match(local)));
+  const reclaimable =
+    inheritedReclaimable || (!isTaskRoot && rules.reclaimable.some((glob) => glob.match(local)));
   const tree = {
     bytes: 0,
     pureTemporary: !hasGit && !receipt.test(name),
-    hasHardProtection: reports.containers.has(path),
+    hasHardProtection: reports.containers.has(path) || scan.liveContainers.has(path),
     hasLink: false,
     hasBuiltinCandidate: false,
   };
@@ -243,13 +276,34 @@ export function scanDirectory(
       const stat = lstatSync(entry);
       if (stat.dev !== device) throw new Error("Cross-device entry");
       snapshots.set(entry, stat);
+      const childGitCheckout = clone && child === ".git" ? path : gitCheckout;
+      const hardEvidence =
+        (rules.newMode || rules.reclaimable.length > 0) &&
+        rules.evidence.some((glob) => glob.match(childLocal));
+      const childEvidenceAncestor = evidenceAncestor ?? (hardEvidence ? entry : undefined);
+      const childReclaimable = reclaimable || rules.reclaimable.some((glob) => glob.match(childLocal));
+      if (childEvidenceAncestor && childReclaimable) scan.protectedPaths.add(childEvidenceAncestor);
       const protectedEntry =
         (isTaskRoot && child === "memory.md") ||
         reports.entries.has(entry) ||
-        rules.protect.some((glob) => glob.match(childLocal));
+        scan.protectedPaths.has(entry) ||
+        rules.protect.some((glob) => glob.match(childLocal)) ||
+        (rules.newMode && hardEvidence);
       if (protectedEntry) {
         if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink()) throw new Error("Special file");
         tree.hasHardProtection = true;
+        if (stat.isDirectory())
+          retainedActivity(
+            entry,
+            device,
+            taskRoot,
+            scan.protectedPaths,
+            scan.liveContainers,
+            undefined,
+            scan.uncertainty,
+            taskRoot,
+            childGitCheckout,
+          );
         retained.push(entry);
       } else if (stat.isDirectory()) {
         const subtree = scanDirectory(
@@ -258,6 +312,9 @@ export function scanDirectory(
           scan,
           selected,
           allowBuiltins && !builtin && child !== ".git",
+          reclaimable,
+          childGitCheckout,
+          childEvidenceAncestor,
         );
         tree.bytes += subtree.bytes;
         tree.pureTemporary &&= subtree.pureTemporary;

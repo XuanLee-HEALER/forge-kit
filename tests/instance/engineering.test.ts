@@ -220,7 +220,17 @@ test(
           repos: {},
         },
         { endpoint: "pr", stages: ["ship"] },
-        { extra_globs: [], protect_globs: [], warn_total_mb: 1024, min_dir_mb: 256, repos: {} },
+        {
+          extra_globs: [],
+          protect_globs: [],
+          warn_total_mb: 1024,
+          min_dir_mb: 256,
+          reclaimable_globs: [],
+          allow_active_task_cleanup: false,
+          keep_recent: 1,
+          triggers: ["manual"],
+          repos: {},
+        },
         { action: "ship", options: [] },
       ]);
       for (const entry of initialList.filter((item) => item.kind === "skill")) {

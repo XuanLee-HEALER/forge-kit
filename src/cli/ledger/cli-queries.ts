@@ -9,7 +9,8 @@ import { closeWithSweepHint } from "../../workbench-ops/wb-git-sweep";
 import { loadWorkbenchConfig } from "../../workbench/config";
 import { handedOffOwner } from "../../ledger/task-queries/queries";
 import type { Ledger } from "../../ledger/store";
-import { pruneHeavyRuns } from "../../ledger/maintenance/heavy-runs";
+import { cleanupAfterClose } from "../../ledger/maintenance/runs-lifecycle";
+import { pruneActiveCaches, pruneHeavyRuns } from "../../ledger/maintenance/heavy-runs";
 import { pruneTaskRuns } from "../../ledger/task-lifecycle/task-runs";
 import { childSummaries } from "../../ledger/child-facts/children";
 import { evidenceSource, type TaskRecord } from "../../ledger/base/types";
@@ -216,6 +217,7 @@ export const queryCommands = {
     const archivePath = values.archive === false ? null : autoAudit(ledger, task_id);
     const review_waivers = archivedReviewWaivers(ledger.getTaskEvents(task_id));
     printArchiveResult({ task, archivePath, sweepable, ...(review_waivers.length && { review_waivers }) });
+    if (values.archive === false || archivePath !== null) cleanupAfterClose(ledger, task);
   },
 
   archive(ledger: Ledger, task_id: string | undefined, values: { session?: string; trace?: boolean }) {
@@ -262,15 +264,23 @@ export const queryCommands = {
       auditTracesOnly?: boolean;
       runsOnly?: boolean;
       heavyRuns?: boolean;
+      activeCaches?: boolean;
       task?: string[];
       apply: boolean;
     },
   ) {
-    if (values.task?.length && !values.heavyRuns) throw new Error("--task requires --heavy-runs");
-    if (values.heavyRuns) {
+    if (values.task?.length && !values.heavyRuns && !values.activeCaches)
+      throw new Error("--task requires --heavy-runs");
+    if (
+      values.activeCaches &&
+      (values.heavyRuns || values.before !== undefined || values.runsOnly || values.auditTracesOnly)
+    )
+      throw new Error("--active-caches cannot be combined with another prune mode");
+    if (values.heavyRuns || values.activeCaches) {
       if (values.before !== undefined || values.runsOnly || values.auditTracesOnly)
         throw new Error("--heavy-runs cannot be combined with another prune mode");
-      const result = pruneHeavyRuns(ledger, Boolean(values.apply), values.task);
+      const prune = values.activeCaches ? pruneActiveCaches : pruneHeavyRuns;
+      const result = prune(ledger, Boolean(values.apply), values.task);
       console.log(JSON.stringify(result, null, 2));
       if (result.failed.length) process.exitCode = 1;
       return;

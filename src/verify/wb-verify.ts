@@ -2,12 +2,13 @@ import { checkForbiddenPaths } from "./execution/forbidden-paths";
 import { parseNarrowStages } from "./execution/verification-narrowing";
 import { bindVerificationStageInputs } from "./execution/instance-stage-command";
 import { executionSnapshot, recheckExecution } from "../ledger/delivery-checks/execution";
+import { cleanupBeforeVerify } from "../ledger/maintenance/runs-lifecycle";
 import { Ledger } from "../ledger/store";
 import { usesV05 } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
 import {
   missingVerificationStages,
-  resolveInstance,
+  resolveVerificationInstance,
   resolveVerificationForRepo,
 } from "../workbench/instance";
 import { checkMigration } from "../assets/managed-assets";
@@ -28,7 +29,11 @@ import { executeVerificationPreparation } from "./execution/verification-prepare
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
 import { verificationOutput } from "./verification-output";
-import { FixtureArgumentError } from "./isolation/verification-fixtures";
+import {
+  FixtureArgumentError,
+  fixtureEntries,
+  captureVerificationFixtures,
+} from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -81,7 +86,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const snap = executionSnapshot(ledger, values, (repo, dir) => {
       // The source checkout still requires a clean tree, even when execution uses isolation.
       if (values.isolated) return;
-      const config = kind ? installedInstance(root) : resolveInstance(root);
+      const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
       const selection = config && resolveVerificationForRepo(config, repo, values.profile);
       if (selection?.environment !== "isolated") checkForbiddenPaths(dir, selection?.forbidden_paths ?? []);
     });
@@ -89,7 +94,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const started = Date.now();
     if (!values.stage && values.profile === undefined)
       run = new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
-    const config = kind ? installedInstance(root) : resolveInstance(root);
+    const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
     const selection = config && resolveVerificationForRepo(config, snap.repo, values.profile);
     const stages = selection?.stages ?? [];
     const phaseBinding =
@@ -102,11 +107,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const actualEnvironment = values.isolated ? "isolated" : (selection?.environment ?? "worktree");
     run.environment = actualEnvironment;
     const timeoutMs = selection?.timeout_ms ?? defaultVerificationTimeout;
-    run.logDir = verificationLogDirectory(
-      root,
-      config?.verification.value.failure_log_retention_days ?? 7,
-      snap.task_id,
-    );
+    run.logRetentionDays = config?.verification.value.failure_log_retention_days ?? 7;
     if (!kind && !stages.length) throw new Error(missingVerificationStages(snap.repo));
     if ((!kind || modern) && !snap.freeze_seq)
       throw new Error("Freeze the confirmed specification before verification");
@@ -152,6 +153,12 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         snap.dir,
         run.profile,
       );
+    if (run.fixtureEnv?.length) {
+      run.phase = "fixture preparation";
+      run.fixtureSnapshot = captureVerificationFixtures(snap.dir, root, run.fixtureEnv, ledger.db);
+    }
+    cleanupBeforeVerify(ledger, [...fixtureEntries(values.fixtureEnv ?? []).values()]);
+    run.logDir = verificationLogDirectory(root, run.logRetentionDays, snap.task_id);
     const commonEnv = {
       FORGE_VERIFICATION_SCOPES: enterVerificationScope(root, { task: snap.task_id, head: snap.head }),
       FORGE_VERIFY_ACTIVE_SHA: snap.head,
@@ -170,7 +177,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       recheckExecution(ledger, snap);
       run.recheckPolicy();
       if (phaseBinding) {
-        const current = resolveInstance(root);
+        const current = resolveVerificationInstance(root);
         const binding = bindPhaseVerification(
           ledger,
           snap,
@@ -182,6 +189,13 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
           throw new Error("Active phase changed during verification");
       }
       run.schedule.checkpoint();
+    }
+    if (run.fixtureSnapshot) {
+      run.phase = "fixture preparation";
+      run.temporary ??= createTemporaryDirectory(snap.dir, root);
+      run.fixtures = run.fixtureSnapshot.materialize(run.temporary);
+    }
+    if (!kind && config) {
       run.phase = "verification changed-file manifest";
       run.temporary ??= createTemporaryDirectory(snap.dir);
       run.stageInputs = bindVerificationStageInputs(

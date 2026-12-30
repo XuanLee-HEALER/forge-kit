@@ -2,6 +2,7 @@
 
 ## [0.13.28]
 
+- Configure reclaimable run artifacts, opt-in active cache pruning with recent-group retention, and threshold or close-triggered cleanup while preserving evidence and live work.
 - Select and inherit verification stages by causal inputs and per-path include and exclude conditions.
 - Add named verification profiles with independent receipts and required-profile delivery gates.
 - Diagnose missing declared inputs and reject forbidden paths before verification. Record explicit stage narrowing separately from execution or reuse and require valid original pass evidence for readiness.

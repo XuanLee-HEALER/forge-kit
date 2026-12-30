@@ -6,12 +6,12 @@ import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-
 import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
-import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
+import { resolveVerificationInstance, type VerificationEnvironment } from "../../workbench/instance";
 import { recheckVerificationManifest, type VerificationStageInputs } from "./instance-stage-command";
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 import { verificationPolicy } from "../../workflow/workflow-config";
-import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
+import type { captureVerificationFixtures } from "../isolation/verification-fixtures";
 import {
   VerificationLog,
   verificationLogDirectory,
@@ -60,7 +60,8 @@ export class VerificationRun {
   phase = "instance configuration";
   canRecordAborted = true;
   environment?: VerificationEnvironment;
-  fixtures?: ReturnType<typeof copyVerificationFixtures>;
+  fixtureSnapshot?: ReturnType<typeof captureVerificationFixtures>;
+  fixtures?: ReturnType<ReturnType<typeof captureVerificationFixtures>["materialize"]>;
   policyDigest?: string;
   reuseKey?: string;
   selection?: VerificationSelection;
@@ -72,6 +73,7 @@ export class VerificationRun {
   recheckIncrementalInputs?: () => void;
   execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
+  logRetentionDays = 7;
   temporary?: string;
   schedule?: VerificationSchedule;
 
@@ -94,7 +96,7 @@ export class VerificationRun {
     let journal = this.logs.get(key);
     if (!journal) {
       journal = new VerificationLog(
-        (this.logDir ??= verificationLogDirectory(this.root, 7, this.snap.task_id)),
+        (this.logDir ??= verificationLogDirectory(this.root, this.logRetentionDays, this.snap.task_id)),
         this.schedule?.lease,
       );
       this.logs.set(key, journal);
@@ -123,7 +125,7 @@ export class VerificationRun {
         root,
         snap.repo,
         snap.head,
-        resolveInstance(root),
+        resolveVerificationInstance(root),
         environment!,
         snap.dir,
         this.profile,
@@ -162,22 +164,26 @@ export class VerificationRun {
     if (this.stageInputs) recheckVerificationManifest(this.stageInputs, this.selection);
   }
 
-  /** Dispose journals, temporary checkout and lease in order, continuing if an earlier release throws. */
+  /** Dispose journals, fixture snapshots, temporary checkout and lease even when an earlier release throws. */
   dispose() {
     try {
       for (const journal of this.logs.values()) journal.dispose();
     } finally {
       try {
-        if (this.temporary) rmSync(this.temporary, { recursive: true, force: true });
+        this.fixtureSnapshot?.dispose();
       } finally {
-        this.schedule?.dispose();
+        try {
+          if (this.temporary) rmSync(this.temporary, { recursive: true, force: true });
+        } finally {
+          this.schedule?.dispose();
+        }
       }
     }
   }
 
   /** Include fixture evidence only when fixture preparation completed. */
   private fixtureMetadata() {
-    return this.fixtures ? { fixture_sha256: this.fixtures.digests } : {};
+    return this.fixtureSnapshot ? { fixture_sha256: this.fixtureSnapshot.digests } : {};
   }
 
   /** Record a configured verification receipt, including any stage results collected before abort. */
@@ -312,7 +318,7 @@ export class VerificationRun {
       this.recheckReuseKey?.();
       this.recheckIncrementalInputs?.();
       if (this.phaseBinding) {
-        const config = resolveInstance(this.root);
+        const config = resolveVerificationInstance(this.root);
         const binding = bindPhaseVerification(
           ledger,
           snap,
@@ -341,7 +347,7 @@ export class VerificationRun {
             result.targeted_seq = targeted;
           else delete result.targeted_seq;
         }
-        const config = resolveInstance(this.root);
+        const config = resolveVerificationInstance(this.root);
         const context = {
           task: snap.task_id,
           repo: snap.repo,

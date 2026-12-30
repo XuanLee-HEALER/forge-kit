@@ -17,7 +17,11 @@ import {
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
 import { verificationSelection } from "../../verification-runtime/execution/verification-selection";
-import { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
+import {
+  resolveInstance,
+  resolveVerificationInstance,
+  resolveVerificationForRepo,
+} from "../../workbench/instance";
 import { verificationPolicy, verificationPolicyProofs } from "../../workflow/workflow-config";
 import { verify } from "../base/chain-check";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
@@ -261,6 +265,7 @@ export function validateHistoricalVerification(
   freezeSeq: number,
   checkpointSeq: number,
   startSeq: number,
+  verificationProjection = false,
 ): boolean {
   try {
     const row = candidates(
@@ -291,7 +296,9 @@ export function validateHistoricalVerification(
     if (directed && !phaseBound(meta, { id: phaseId, base: target.base_sha, start: startSeq }, row.seq))
       return false;
     if (!directed && !fullBound(meta)) return false;
-    const config = resolveInstance(ledger.workbenchRoot);
+    const config = verificationProjection
+      ? resolveVerificationInstance(ledger.workbenchRoot)
+      : resolveInstance(ledger.workbenchRoot);
     const dir = join(ledger.workbenchRoot, attachment.repo);
     const settings = resolveVerificationForRepo(config, attachment.repo);
     const floors = replaySpecEvents(ledger, task, checkpointSeq).floors;

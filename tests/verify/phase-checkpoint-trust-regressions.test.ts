@@ -195,3 +195,36 @@ test("Q1-04/B-04 an unrelated policy edit retains a legally retried phase checkp
     expect(t.plan()).toMatchObject({ base: r.base, head: secondHead });
   });
 }, 120_000);
+
+test("R1 invalid cleanup policy cannot invalidate a checkpoint or block next phase verification", () => {
+  withPhaseFixture((f) => {
+    const t = f.open();
+    const r = f.primary;
+    t.start("p1");
+    r.commit("p1.txt");
+    t.review();
+    success(t.verify(r, "--stage", "build"));
+    const first = latestVerification(t);
+    t.checkpoint();
+    t.start("p2");
+    const head = r.commit("p2.txt");
+    t.review();
+    const config = parse(f.s.read(".workbench/workbench.yaml"));
+    config.extensions.runs_cleanup = { triggers: ["before_verify"], keep_recent: -1 };
+    f.s.privateFile(".workbench/workbench.yaml", stringify(config));
+    const result = t.verify(r, "--stage", "test");
+    expect(success(result)).toMatchObject({ ok: true, head });
+    expect(result.err).toMatch(/warn.*cleanup|cleanup.*warn/i);
+    expect(f.trace()).toEqual(["build", "build", "test"]);
+    expect(latestVerification(t).receipt).toMatchObject({
+      status: "pass",
+      meta: {
+        stages: [
+          expect.objectContaining({ stage: "build", exit_code: 0 }),
+          expect.objectContaining({ stage: "test", exit_code: 0 }),
+        ],
+      },
+    });
+    expect(latestVerification(t).seq).toBeGreaterThan(first.seq);
+  });
+}, 120_000);

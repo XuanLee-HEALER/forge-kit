@@ -27,6 +27,10 @@ test(
         extra_globs: [],
         protect_globs: [],
         repos: {},
+        reclaimable_globs: [],
+        allow_active_task_cleanup: false,
+        keep_recent: 1,
+        triggers: ["manual"],
       };
       const effective = () => {
         const entry = json("instance", "show", "runs_cleanup", "default", "--json");
@@ -59,7 +63,11 @@ test(
         repos: { ".": { min_dir_mb: 3, extra_globs: ["**/dist"], protect_globs: ["**/.next"] } },
       };
       configure({ runs_cleanup: policy }, ["."]);
-      expect(effective().value).toEqual(policy);
+      expect(effective().value).toEqual({
+        ...defaults,
+        ...policy,
+        repos: { ".": { ...policy.repos["."], reclaimable_globs: [] } },
+      });
     });
   },
   timeout,
@@ -158,11 +166,15 @@ test(
           runs_cleanup: {
             min_dir_mb: 8,
             extra_globs: ["global.pick", "common.pick", "*.keep"],
+            reclaimable_globs: ["global.reclaim"],
+            allow_active_task_cleanup: true,
+            keep_recent: 0,
             protect_globs: ["global.keep"],
             repos: {
               alpha: {
                 min_dir_mb: 2,
                 extra_globs: ["alpha.pick", "common.pick"],
+                reclaimable_globs: ["alpha.reclaim"],
                 protect_globs: ["alpha.keep", "global.keep"],
               },
               beta: {
@@ -188,8 +200,18 @@ test(
       close("default");
       open("independent", ...binding("delta"));
       close("independent");
-      const selected: string[] = [];
-      let bytes = 0;
+      open("attached-open", ...binding("alpha"));
+      open("unattached-open");
+      for (const id of ["attached-open", "unattached-open", "merged", "default"]) {
+        for (const name of ["global", "alpha"])
+          s.privateFile(runs + "/" + id + "/" + name + ".reclaim", name);
+      }
+      const selected = [
+        runs + "/merged/global.reclaim",
+        runs + "/merged/alpha.reclaim",
+        runs + "/default/global.reclaim",
+      ];
+      let bytes = "globalalphaglobal".length;
       for (const [task, threshold, picks, kept] of [
         ["merged", 4, ["global", "common", "alpha", "beta"], ["global", "alpha", "beta"]],
         ["default", 8, ["global", "common"], ["global"]],
@@ -216,6 +238,27 @@ test(
       const result = prune();
       expect(result.candidates.sort()).toEqual(selected.sort());
       expect(result).toMatchObject({ estimated_bytes: bytes, failed: [] });
+      for (const id of ["attached-open", "unattached-open"]) {
+        for (const name of ["global", "alpha", "beta"])
+          s.privateFile(runs + "/" + id + "/" + name + ".keep", name);
+        s.privateFile(runs + "/" + id + "/global.pick", "global");
+      }
+      const active = ledger("prune", "--active-caches", "--apply", "--json");
+      expect(active.deleted.sort()).toEqual([
+        runs + "/attached-open/alpha.reclaim",
+        runs + "/attached-open/beta.keep",
+        runs + "/attached-open/global.pick",
+        runs + "/attached-open/global.reclaim",
+        runs + "/unattached-open/alpha.keep",
+        runs + "/unattached-open/beta.keep",
+        runs + "/unattached-open/global.pick",
+        runs + "/unattached-open/global.reclaim",
+      ]);
+      expect(active.deleted_bytes).toBe("alphabetaglobalglobalalphabetaglobalglobal".length);
+      expect(s.read(runs + "/attached-open/alpha.keep")).toBe("alpha");
+      expect(s.read(runs + "/attached-open/global.keep")).toBe("global");
+      expect(s.read(runs + "/unattached-open/global.keep")).toBe("global");
+      expect(s.read(runs + "/unattached-open/alpha.reclaim")).toBe("alpha");
     });
   },
   timeout,

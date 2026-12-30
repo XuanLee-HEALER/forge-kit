@@ -336,7 +336,7 @@ Commands:
   cost      [<task_id> | --task <id>] [--days N] [--json]
   cancel    <task_id> --reason <text>
   abandon   <task_id> --reason <text> [--json]
-  prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--task <task_id>...] [--apply] | --audit-traces-only [--apply]
+  prune     --before <days> [--apply] | --runs-only [--apply] | --heavy-runs [--task <task_id>...] [--apply] | --active-caches [--task <task_id>...] [--apply] | --audit-traces-only [--apply]
   runbook   <create|show|list|complete|revoke> [options]`;
 
 export const runbookUsage = `Usage: forge ledger runbook <create|show|list|complete|revoke>
