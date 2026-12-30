@@ -107,7 +107,7 @@ CLI 中的服务管理命令解析资源并启动服务入口。工作台安装�
 实例成本页可按时间范围查看，并按角色、阶段和模型查看汇总。
 
 任务的验证记录逐项展示实际阶段通过、失败或豁免，以及条件跳过（`no_matching_changes`）
-和依赖阻塞（`dependency_failed`，带全部直接阻塞阶段）。继承通过的阶段通过 `reused` 标记区分实际运行，展示原始提交及回执序号（`reused_from_sha`、`reused_from_seq`），整轮结果仍按有效回执与 readiness 的规则判定。
+和依赖阻塞（`dependency_failed`，带全部直接阻塞阶段）。继承通过的阶段通过 `reused` 标记区分实际运行，展示原始提交及回执序号（`reused_from_sha`、`reused_from_seq`），缩减阶段由 meta.narrowed_stages 记录，页面将证据核验通过的条目标为「已缩减」，缺少可信证明则显示不可验证。缩减不是一次实跑或继承源；整轮结果仍按有效回执与 readiness 的规则判定。
 
 显式启用 [Phase Checkpoint](../02-engine/phase-checkpoint.md) 的任务详情同步展示当前阶段、历史阶段、签收链有效性及转向历史，包含关闭任务的历史投影。
 
