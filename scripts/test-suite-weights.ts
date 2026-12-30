@@ -403,6 +403,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/verify/locale-cache.test.ts": 2,
   "tests/verify/mixed-waiver-failure-regression.test.ts": 11,
   "tests/verify/narrowed-readiness.test.ts": 11,
+  "tests/verify/non-inherited-diagnostics-review-regressions.test.ts": 9,
   "tests/verify/non-inherited-diagnostics.test.ts": 65,
   "tests/verify/parser-failure-receipt-regression.test.ts": 3,
   "tests/verify/phase-checkpoint-trust-regressions.test.ts": 11,

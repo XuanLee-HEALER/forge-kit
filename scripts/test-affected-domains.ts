@@ -59,6 +59,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/ui"], ["ui"]],
   [["ui"], ["ui"]],
   [["src/cli"], ["cli"]],
+  [["src/cli/cli-tools.ts"], ["verify"]],
   [["src/cli/ledger"], ["ledger", "audit"]],
   [["src/workbench/runtime-config.ts"], ["rt"]],
   [["src/workbench/task-run-directory.ts"], ["ledger", "audit"]],
