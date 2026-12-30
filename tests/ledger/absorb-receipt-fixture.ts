@@ -63,7 +63,13 @@ export function rewriteFixtureHistory<T>(
 /** Recreate the pre-selection receipt schema for regressions that exercise historical inheritance. */
 export function useHistoricalReceipt(f: AbsorbFixture, event: EventRecord) {
   rewriteFixtureHistory<{ meta: Record<string, unknown> }>(f, event, ({ meta }) => {
-    for (const key of ["base_sha", "changed_files_sha256", "selected_stages", "skipped_stages"])
+    for (const key of [
+      "selection_version",
+      "base_sha",
+      "changed_files_sha256",
+      "selected_stages",
+      "skipped_stages",
+    ])
       delete meta[key];
   });
 }

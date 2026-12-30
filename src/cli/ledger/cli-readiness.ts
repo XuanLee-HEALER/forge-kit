@@ -12,6 +12,7 @@ import type { TaskReader } from "../../ledger/task-queries/queries";
 import { inspectReadiness, requiresProductionCi } from "../../ledger/readiness/readiness";
 import { verificationHint } from "../../ledger/readiness/verification-hint";
 import type { RequiredEvidenceResult } from "../../ledger/readiness/readiness-gaps";
+import { resolveVerificationForRepo } from "../../workbench/instance";
 import { getSpecState } from "../../ledger/spec/spec-state";
 
 import { evidenceSourceText, type EvidenceSourceRecord } from "../../ledger/readiness/evidence-sources";
@@ -51,7 +52,8 @@ export function readinessCli(
       const evidence_sources: EvidenceSourceRecord[] = [];
       let showBaselineWaiverHint = false;
       const advisories: DiffAdvisory[] = [];
-      const verification_hints: ReturnType<typeof verificationHint>[] = [];
+      const verification_hints: (ReturnType<typeof verificationHint> & { verification_profile?: string })[] =
+        [];
       if (!task) missing.push("Task not found: " + task_id);
       else if (task.status !== "OPEN")
         missing.push("Delivery readiness requires an OPEN task. Current status is " + task.status);
@@ -71,6 +73,7 @@ export function readinessCli(
               result: check,
               context,
               hasFullReceipt,
+              defaultHasFullReceipt,
               hasWaivableVerificationFailure,
             } = inspectReadiness(
               ledger,
@@ -111,8 +114,20 @@ export function readinessCli(
               !context.specState.drift_detected &&
               (hasWaivableVerificationFailure ||
                 check.required_evidence.some(({ status }) => status === "missing" || status === "fail"));
-            if (values.json && verification && !hasFullReceipt)
-              verification_hints.push(verificationHint(repo, verification, dir, row.base_sha, head));
+            if (values.json && verification) {
+              const profiles = "required_profiles" in check ? (check.required_profiles ?? []) : [];
+              if (!defaultHasFullReceipt || (!profiles.length && !hasFullReceipt))
+                verification_hints.push(verificationHint(repo, verification, dir, row.base_sha, head));
+              if (context?.instance)
+                for (const { profile, status } of profiles) {
+                  if (status === "pass") continue;
+                  const settings = resolveVerificationForRepo(context.instance, repo, profile);
+                  verification_hints.push({
+                    ...verificationHint(repo, settings, dir, row.base_sha, head),
+                    verification_profile: profile,
+                  });
+                }
+            }
             if (values.json) {
               const advisory = diffAdvisory(repo, dir, row.base_sha, head);
               if (advisory) advisories.push(advisory);

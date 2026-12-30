@@ -260,6 +260,10 @@ test("T01/T06 chooses stages and environment independently by canonical reposito
         max_parser_input_mb: 4,
         fail_fast: false,
         required_evidence: [],
+        timeout_ms: 120_000,
+        profiles: {},
+        required_profiles: [],
+        forbidden_paths: [],
       });
     const root = f.open(".", "root");
     const service = f.open("service", "service");

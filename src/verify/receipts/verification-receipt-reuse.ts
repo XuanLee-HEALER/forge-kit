@@ -16,11 +16,15 @@ import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-
 import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { evidenceSource } from "../../ledger/base/types";
-import type { VerificationEnvironment, resolveInstance } from "../../workbench/instance";
+import {
+  resolveVerificationForRepo,
+  type VerificationEnvironment,
+  type resolveInstance,
+} from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
-import { recheckCheckoutGitlinks } from "../isolation/verification-gitlinks";
 import {
   currentVerificationMeta,
+  recordedVerificationSelection,
   fullVerificationStatus,
   type FullVerificationMeta,
 } from "../../verification-contracts/verification-receipt";
@@ -40,6 +44,7 @@ function findReusableReceipt(
   selection: VerificationSelection,
   config: ReturnType<typeof resolveInstance>,
   proofs: VerificationRun["incrementalProofs"],
+  profile?: string,
 ) {
   if (selection.selected_stages.some((id) => config.stages.get(id)?.value.always)) return;
   const waivers = listWaivers(ledger, { task: snap.task_id });
@@ -61,12 +66,21 @@ function findReusableReceipt(
     };
     const source = evidenceSource(receipt, row.actor);
     if (receipt.kind !== "verify") {
+      if (profile !== undefined) continue;
       if (source !== "manual") return undefined;
       continue;
     }
     if (row.actor !== "tool" || source !== "tool") continue;
-    const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq);
+    const meta = currentVerificationMeta(receipt.meta, snap.task_id, snap.freeze_seq, false, profile);
     if (!meta) continue;
+    // The new selection must fully match the old receipt's actual coverage.
+    // A historical narrowed run is not a whole-execution cache entry.
+    if (meta.narrowed_stages?.length) return;
+    const recorded = recordedVerificationSelection(meta);
+    if (!recorded || JSON.stringify(recorded.selected_stages) !== JSON.stringify(selection.selected_stages))
+      return;
+    const expectedSelection =
+      meta.selection_version === undefined ? { ...selection, selection_version: undefined } : selection;
     const sameExecution = meta.environment === environment && meta.reuse_key === reuseKey;
     let fingerprintsUsed = false;
     const status = fullVerificationStatus(
@@ -87,7 +101,8 @@ function findReusableReceipt(
         conditional: true,
         retries: verificationRetries(config.stages),
         dependencies: new Map([...config.stages].map(([id, stage]) => [id, stage.value.depends_on ?? []])),
-        selection,
+        selection: expectedSelection,
+        failFast: resolveVerificationForRepo(config, snap.repo, profile).fail_fast,
         acceptsReuse: incrementalReceiptVerifier(
           ledger,
           {
@@ -101,6 +116,7 @@ function findReusableReceipt(
             floors: snap.floors,
             before: row.seq,
             config,
+            profile,
           },
           meta,
         ),
@@ -137,6 +153,7 @@ function findReusableReceipt(
             floors: snap.floors,
             before: Number.MAX_SAFE_INTEGER,
             config,
+            profile,
           },
           row.seq,
           selection.selected_stages,
@@ -162,14 +179,17 @@ export function reuseVerification(
   const { root, snap, schedule, fixtures, selection } = run;
   if (!selection) return;
   const ledger = run.ledger;
-  const { dir, worktreeGitlinks, checkGit } = checkout;
+  const { dir, worktreeGitlinks } = checkout;
   run.phase = "receipt reuse";
   const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
   /** Resolve policy fingerprints on demand for the configured environment or an isolated invocation. */
   const expectedPolicy = (candidate?: string) => {
     if (candidate !== "isolated" && candidate !== configuredEnvironment) return undefined;
     if (!policies.has(candidate))
-      policies.set(candidate, verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir));
+      policies.set(
+        candidate,
+        verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir, run.profile),
+      );
     return policies.get(candidate);
   };
   const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
@@ -202,6 +222,7 @@ export function reuseVerification(
         selection,
         config,
         run.incrementalProofs,
+        run.profile,
       );
       if (!candidate) return;
       if (run.fullScope) {
@@ -210,15 +231,23 @@ export function reuseVerification(
           .find((row) => row.repo === snap.repo && row.branch === snap.branch);
         if (
           !attachment ||
-          finalVerificationWitness(ledger, snap.task_id, attachment, snap.dir, snap.head, snap.freeze_seq) !==
-            candidate.seq
+          finalVerificationWitness(
+            ledger,
+            snap.task_id,
+            attachment,
+            snap.dir,
+            snap.head,
+            snap.freeze_seq,
+            run.profile,
+          ) !== candidate.seq
         )
           return;
       }
       fixtures?.verify();
+      run.checkForbiddenPaths?.();
+      run.recheckCheckout?.();
       recheckExecution(ledger, snap);
       run.recheckPolicy();
-      if (worktreeGitlinks) recheckCheckoutGitlinks(dir, worktreeGitlinks, checkGit);
       run.execution?.recheck();
       run.recheckManifest();
       run.recheckIncrementalInputs?.();
@@ -235,6 +264,7 @@ export function reuseVerification(
       task_id: snap.task_id,
       head: snap.head,
       results: receipt.results,
+      ...(run.profile !== undefined && { verification_profile: run.profile }),
     };
   }
 }

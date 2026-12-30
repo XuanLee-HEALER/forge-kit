@@ -38,7 +38,7 @@ export function executeVerificationStages(
     return;
   }
   if (config) {
-    const settings = resolveVerificationForRepo(config, snap.repo);
+    const settings = resolveVerificationForRepo(config, snap.repo, run.profile);
     const maxInputBytes = parserInputBytes(settings.max_parser_input_mb);
     const unsatisfied = new Set<string>();
     for (const id of stages) {
@@ -48,6 +48,11 @@ export function executeVerificationStages(
       if (blockedBy.length) {
         run.blockedStages.push({ id, reason: "dependency_failed", blocked_by: blockedBy });
         unsatisfied.add(id);
+        continue;
+      }
+      const reason = run.narrowRequests.get(id);
+      if (reason !== undefined) {
+        run.recordNarrowing(id, reason);
         continue;
       }
       const inherited = run.incrementalCandidates.get(id);
@@ -71,6 +76,7 @@ export function executeVerificationStages(
         schedule?.checkpoint();
         child = { started: false };
         try {
+          run.checkForbiddenPaths?.();
           code = runInstanceStage(root, id, {
             checkout: dir,
             head: snap.head,
@@ -78,6 +84,7 @@ export function executeVerificationStages(
             repo: snap.repo,
             config,
             environment,
+            timeoutMs,
             env: baseEnv,
             stageInputs: run.stageInputs,
             log: run.log(run.phase),
@@ -153,6 +160,7 @@ export function executeVerificationStages(
       const targeted =
         code !== 0 && !termination ? targetedTestReceipt(ledger, snap, snap.floors.test) : undefined;
       const waiver =
+        run.profile === undefined &&
         !run.phaseBinding &&
         !run.fullScope &&
         code !== 0 &&

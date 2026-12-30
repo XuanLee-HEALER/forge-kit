@@ -23,6 +23,7 @@ import { applyAdvancements } from "./advancements";
 import { checkReviewReadiness } from "../review-evaluation/review-readiness";
 import type { EvidenceSourceRecord } from "./evidence-sources";
 import { finalVerificationGap } from "../phase/final-verification";
+import { checkRequiredProfiles } from "./required-profiles";
 import { phaseEnabled } from "../phase/phase-enabled";
 
 /** Read the production CI requirement only for the production endpoint with an installed ship policy. */
@@ -101,6 +102,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   const summary = summarizeBranches(byBranch, attachments);
   const verification: Gaps = { missing: [], hasExplicitFailure: false };
   checkVerification(ctx, byBranch, summary, verification);
+  const required_profiles = checkRequiredProfiles(ctx, verification, closing);
+  const profilesPassed = required_profiles.every((entry) => entry.status === "pass");
   const finalFullGap = phaseEnabled(ledger, params.task_id)
     ? finalVerificationGap(ledger, params.task_id, attachments, params.head_sha, specState)
     : undefined;
@@ -115,6 +118,19 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
   const evidence_sources = waiverBinding
     ? acceptedSources(waiverBinding.branch, params, byBranch, latestRequired)
     : [];
+  if (waiverBinding) {
+    for (const entry of required_profiles)
+      if (entry.status === "pass" && entry.receipt_seq !== undefined)
+        evidence_sources.push({
+          repo: params.repo,
+          branch: waiverBinding.branch,
+          head: params.head_sha,
+          kind: "verify",
+          verification_profile: entry.profile,
+          receipt_seq: entry.receipt_seq,
+          source: "direct",
+        });
+  }
   const endpoint: Gaps = { missing: [], hasExplicitFailure: false };
   checkEndpoint(ctx, summary.latestEndpointStatus, endpoint);
   const baselineWaivers = waiverBinding ? (byBranch.get(waiverBinding.branch)?.baselineWaivers ?? []) : [];
@@ -142,6 +158,7 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
       required_review_roles: review.requiredRoles,
       baseline_waivers: missing.length === 0 ? baselineWaivers : [],
       required_evidence,
+      ...(required_profiles.length && { required_profiles }),
       ...(evidence_advancements && { evidence_advancements }),
       ...(evidence_measurements?.length && { evidence_measurements }),
       ...(evidence_sources.length && { evidence_sources }),
@@ -149,7 +166,8 @@ export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParam
     context: ctx,
     endpoint,
     baselineWaivers,
-    hasFullReceipt: summary.hasFullReceipt && !finalFullGap,
+    defaultHasFullReceipt: summary.hasFullReceipt,
+    hasFullReceipt: summary.hasFullReceipt && profilesPassed && !finalFullGap,
     finalFullGap,
     hasWaivableVerificationFailure:
       !!waiverBinding && !!byBranch.get(waiverBinding.branch)?.hasWaivableVerificationFailure,

@@ -27,6 +27,12 @@ function registerVerifyCommand(program: Command) {
       "Run an active phase stage and its dependencies (repeatable)",
       collectOption,
     )
+    .option("--profile <name>", "Select a named verification plan")
+    .option(
+      "--narrow-stage <stageId=reason>",
+      "Skip a selected stage with an evidence-based reason (repeatable)",
+      collectOption,
+    )
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
     .option("--isolated", "Run in a temporary checkout, with declared prepare actions before verification")
     .option("--offline", "Set FORGE_VERIFY_OFFLINE=1 for prepare actions")
@@ -52,11 +58,13 @@ function registerVerifyCommand(program: Command) {
     Example JSON fields for whole-receipt reuse on the same HEAD:
       {"reused":true,"receipt_seq":42,"executed_count":0,"reused_count":0,"skipped_count":1}
     In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
+    Use --profile to select a configured named plan. Repeat --narrow-stage to skip selected stages
+    with an evidence-based reason. Narrowed results count toward full verification only with valid prior proof.
     Phase verification requires a separate final full run before task delivery.
     Full verification automatically supersedes an active run of a different SHA for the same task and
     repository. A concurrent run of the same SHA is rejected unless you pass --replace.
     A run with zero tests can pass when the command exits 0 and verification checks succeed.
-    Only a new full pass in the current freeze can initialize or advance the unique repository/branch
+    Only a new default-plan full pass in the current freeze can initialize or advance the unique repository/branch
     head. Failed, targeted, phase and whole-receipt reused results leave it unchanged. A receipt
     can remain recorded if Git cannot prove forward progress from the baseline and recorded head
     on that branch. Check the attachment and local history, then use forge ledger memory <task-id>

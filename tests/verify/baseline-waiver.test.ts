@@ -265,6 +265,7 @@ for (const variant of [
   "another task",
   "another repo",
   "another head",
+  "another head with product changes",
   "another freeze",
   "policy drift",
 ] as const) {
@@ -306,9 +307,11 @@ for (const variant of [
             break;
           }
           case "another head":
+          case "another head with product changes":
           case "another freeze":
             targeted(t);
             if (variant === "another head") f.bump(repo);
+            else if (variant === "another head with product changes") f.bumpProduct(repo);
             else t.amend();
             t.review();
             const current = baseline(f, t);

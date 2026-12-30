@@ -37,13 +37,14 @@ export function readinessContext(
   params: ReadinessParams,
   task: Task,
   closing: boolean,
+  profile?: string,
 ) {
   const currentWorkflow = usesV05(ledger, params.task_id);
   const instance = installedInstance(ledger.workbenchRoot);
   const config = currentWorkflow ? instance : undefined;
   // Standalone historical ledgers retain their original verification contract.
   const requireFullVerification = currentWorkflow || instance !== undefined;
-  const verification = instance && resolveVerificationForRepo(instance, params.repo);
+  const verification = instance && resolveVerificationForRepo(instance, params.repo, profile);
   const rolloutStages =
     currentWorkflow && isRolloutEndpoint(task.endpoint) ? deploymentStages(config, task.endpoint) : [];
   const acceptsPushReceipt =
@@ -79,6 +80,7 @@ export function readinessContext(
             instance,
             environment,
             policyCheckout,
+            profile,
           ),
         );
       } catch {
@@ -93,11 +95,12 @@ export function readinessContext(
     verification &&
     hasConditionalVerificationStages(instance, verification.stages)
   );
-  let resolvedSelection: VerificationSelection | null | undefined;
+  const selections = new Map<string, VerificationSelection | null>();
   /** Recompute the manifest once from the unique attachment's own local object database. */
-  function expectedVerificationSelection() {
-    if (resolvedSelection !== undefined) return resolvedSelection ?? undefined;
-    resolvedSelection = null;
+  function expectedVerificationSelection(version: 1 | 2 = 1, environment?: string) {
+    const key = version + ":" + environment;
+    if (selections.has(key)) return selections.get(key) ?? undefined;
+    selections.set(key, null);
     if (!instance || !verification?.stages.length || attachments.length !== 1) return;
     try {
       const primary = realpathSync(resolve(ledger.workbenchRoot, params.repo));
@@ -106,14 +109,17 @@ export function readinessContext(
       if (!common) return;
       const dir =
         policyCheckout && getCanonicalGitCommonDir(policyCheckout) === common ? policyCheckout : primary;
-      resolvedSelection = verificationSelection(
+      const selection = verificationSelection(
         dir,
         attachments[0].base_sha,
         params.head_sha,
         instance,
         verification.stages,
+        undefined,
+        { root: ledger.workbenchRoot, repo: params.repo, settings: verification, version, environment },
       ).receipt;
-      return resolvedSelection;
+      selections.set(key, selection);
+      return selection;
     } catch {
       // Current Git inputs cannot attest a receipt's selection.
     }
@@ -145,6 +151,7 @@ export function readinessContext(
   }
   return {
     ledger,
+    profile,
     params,
     task,
     currentWorkflow,

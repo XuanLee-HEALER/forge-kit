@@ -26,6 +26,7 @@ import { runtimeWarnings } from "../workbench/runtime-config";
 import { diagnoseInstanceActionPrograms } from "../workbench/instance-actions";
 
 import { inspectCodexConfiguration } from "./doctor-codex";
+import { inspectVerificationInputs } from "./doctor-verification";
 import { type DoctorIssue, inspectSkillSources } from "./doctor-skills";
 export type { DoctorIssue } from "./doctor-skills";
 export { checkCodexHooksTrust } from "./doctor-hooks-trust";
@@ -196,6 +197,7 @@ function inspectInstanceConfiguration(root: string, lock: InstallLock | undefine
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
     warnTotalMb = effective.runsCleanup.value.warn_total_mb;
+    inspectVerificationInputs(root, effective, issues);
     diagnoseInstanceActionPrograms(root, effective);
     hints = extensionHints(effective);
     const candidateActions = new Set<string>();

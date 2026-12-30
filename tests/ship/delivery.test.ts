@@ -1480,6 +1480,119 @@ for (const outcome of ["completed", "disappeared", "wrong-version"]) {
   }, 90_000);
 }
 
+for (const drift of ["required list", "plan policy"] as const)
+  test(`Q3-1 ordinary PR batch rechecks required profiles after handoff: ${drift}`, () => {
+    const f = preparePullRequest("targeted");
+    const path = join(s.work, ".workbench/workbench.yaml");
+    const config = parse(readFileSync(path, "utf8"));
+    const verification = config.extensions.verification;
+    verification.profiles = { acceptance: { stages: ["suite"] } };
+    if (drift === "plan policy") verification.required_profiles = ["acceptance"];
+    const before = stringify(config);
+    writeFileSync(path, before);
+    if (drift === "plan policy") {
+      s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--profile", "acceptance"]);
+    }
+    f.ledger("handoff", "ship-task");
+    const batch = JSON.parse(
+      f.ledger("release", "create", "--title", "Plan-aware batch", "--tasks", "ship-task"),
+    );
+    const id = batch.release_id;
+    expect(JSON.parse(f.ledger("release", "verify", id)).ok).toBe(true);
+    const book = JSON.parse(f.ledger("release", "runbook", id));
+
+    verification.required_profiles = ["acceptance"];
+    if (drift === "plan policy") verification.profiles.acceptance.stages = ["compile", "suite"];
+    writeFileSync(path, stringify(config));
+    const rejected = s.hook("UserPromptSubmit", {
+      session_id: "operator",
+      prompt: "批准 " + book.runbook_id,
+    });
+    expect(rejected.map(({ text }) => text).join("\n")).toContain("acceptance");
+    expect(JSON.parse(f.ledger("release", "status", id)).status).not.toBe("APPROVED");
+    expect(JSON.parse(f.ledger("runbook", "show", book.runbook_id)).status).not.toBe("APPROVED");
+    const denied = s.run([s.forge, "ledger", "release", "verify", id]);
+    expect(denied.code, denied.out + denied.err).not.toBe(0);
+    expect(denied.out + denied.err).toContain("acceptance");
+    expect(JSON.parse(f.ledger("runbook", "show", book.runbook_id)).status).toBe("REVOKED");
+    expect(mergeRequests(f.calls)).toEqual([]);
+
+    // Restore the effective handoff policy and prove the original witnessed revision can complete.
+    writeFileSync(path, before);
+    expect(JSON.parse(f.ledger("release", "verify", id)).ok).toBe(true);
+    const renewed = JSON.parse(f.ledger("release", "runbook", id));
+    s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + renewed.runbook_id });
+    expect(JSON.parse(f.ledger("release", "status", id)).status).toBe("APPROVED");
+    s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
+    s.git(f.repo, "fetch", f.bare, "+refs/heads/main:refs/remotes/origin/main");
+    s.git(f.repo, "switch", "--detach", f.head);
+    s.git(f.repo, "branch", "-d", "feature-fixture");
+    expect(JSON.parse(f.ledger("release", "verify", id)).ok).toBe(true);
+    f.ledger("runbook", "complete", renewed.runbook_id);
+    expect(JSON.parse(f.ledger("release", "complete", id, "--summary", "verified plans")).task_ids).toEqual([
+      "ship-task",
+    ]);
+  }, 90_000);
+
+for (const boundary of ["approval", "completion"] as const)
+  test(`B-6 ordinary PR batch rechecks default-only stage exclusion drift at ${boundary}`, () => {
+    const f = preparePullRequest("targeted");
+    const path = join(s.work, ".workbench/workbench.yaml");
+    const config = parse(readFileSync(path, "utf8"));
+    const { verification, stages } = config.extensions;
+    stages.compile.exclude_globs = ["src/**"];
+    stages.acceptance = { action: "suite" };
+    verification.profiles = { acceptance: { stages: ["acceptance"] } };
+    verification.required_profiles = ["acceptance"];
+    const before = stringify(config);
+    writeFileSync(path, before);
+    const defaultRun = JSON.parse(s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo]));
+    expect(defaultRun.skipped_count).toBe(1);
+    expect(defaultRun.results.map(({ stage }: { stage: string }) => stage)).toEqual(["suite"]);
+    const namedRun = JSON.parse(
+      s.ok([s.forge, "verify", "--task", "ship-task", "--cwd", f.repo, "--profile", "acceptance"]),
+    );
+    expect(namedRun.results.map(({ stage }: { stage: string }) => stage)).toEqual(["acceptance"]);
+    f.ledger("handoff", "ship-task");
+    const { release_id: id } = JSON.parse(
+      f.ledger("release", "create", "--title", "Default-plan batch", "--tasks", "ship-task"),
+    );
+    expect(JSON.parse(f.ledger("release", "verify", id)).ok).toBe(true);
+    const book = JSON.parse(f.ledger("release", "runbook", id));
+    const approve = () =>
+      s.hook("UserPromptSubmit", { session_id: "operator", prompt: "批准 " + book.runbook_id });
+    if (boundary === "completion") {
+      approve();
+      expect(JSON.parse(f.ledger("release", "status", id)).status).toBe("APPROVED");
+      s.ok(["gh", "pr", "merge", "1", "--merge", "--match-head-commit", f.head]);
+      s.git(f.repo, "fetch", f.bare, "+refs/heads/main:refs/remotes/origin/main");
+      s.git(f.repo, "switch", "--detach", f.head);
+      s.git(f.repo, "branch", "-d", "feature-fixture");
+      f.ledger("runbook", "complete", book.runbook_id);
+    }
+
+    // The same candidate now requires compile; the separate acceptance plan has not changed.
+    stages.compile.exclude_globs = ["docs/**"];
+    writeFileSync(path, stringify(config));
+    if (boundary === "approval") {
+      const rejected = approve();
+      expect(rejected.map(({ text }) => text).join("\n")).toContain("Missing completed verification");
+      expect(JSON.parse(f.ledger("release", "status", id)).status).not.toBe("APPROVED");
+      expect(JSON.parse(f.ledger("runbook", "show", book.runbook_id)).status).not.toBe("APPROVED");
+      const denied = s.run([s.forge, "ledger", "release", "verify", id]);
+      expect(denied.code, denied.out + denied.err).not.toBe(0);
+      expect(denied.out + denied.err).toContain("Missing completed verification");
+      expect(mergeRequests(f.calls)).toEqual([]);
+      expect(s.git(f.bare, "rev-parse", "main").trim()).toBe(f.base);
+    } else {
+      const denied = s.run([s.forge, "ledger", "release", "complete", id, "--summary", "default drift"]);
+      expect(denied.code, denied.out + denied.err).not.toBe(0);
+      expect(denied.out + denied.err).toContain("Missing completed verification");
+      expect(JSON.parse(f.ledger("release", "status", id)).status).not.toBe("COMPLETED");
+      expect(JSON.parse(f.ledger("status", "--task", "ship-task", "--json")).task.status).not.toBe("CLOSED");
+    }
+  }, 90_000);
+
 test("v0.5 PR handoff and release require main even when staging contains the verified head", () => {
   const f = preparePullRequest("targeted");
   const pr = JSON.parse(readFileSync(f.state, "utf8"));

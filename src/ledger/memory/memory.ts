@@ -253,6 +253,20 @@ function memorySections(memory: MemoryProjection): MemorySection[] {
             ({ id, reason, blocked_by }) => `${id} blocked (${reason}: ${blocked_by.join(", ")})`,
           ),
           ...(repo.verification.skipped_stages ?? []).map(({ id, reason }) => `${id} skipped (${reason})`),
+          ...(repo.verification.narrowed_stages ?? []).map(
+            ({ id, reason, status }) => `${id} ${status} (${reason})`,
+          ),
+          ...(repo.verification_profiles ?? []).flatMap((fact) => [
+            `profile ${fact.verification_profile} · ${fact.verification_scope ?? "full"} · ${fact.status} ${fact.freshness}${fact.reason ? " " + fact.reason : ""} · #${fact.seq}`,
+            ...fact.stages.map(
+              (stage) =>
+                `profile ${fact.verification_profile} · ${stage.stage} ${stage.reused ? "reused" : stage.status}`,
+            ),
+            ...(fact.narrowed_stages ?? []).map(
+              ({ id, reason, status }) =>
+                `profile ${fact.verification_profile} · ${id} ${status} (${reason})`,
+            ),
+          ]),
           ...Object.entries(repo.inherited).flatMap(([kind, proof]) =>
             proof ? [`inherited ${kind} @${proof.sha?.slice(0, 8) ?? "?"} ${proof.reason}`] : [],
           ),

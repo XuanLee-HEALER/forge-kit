@@ -12,6 +12,7 @@ export interface EvidenceSourceRecord {
   branch: string;
   head: string;
   kind: string;
+  verification_profile?: string;
   receipt_seq: number;
   source: "direct" | "advanced" | "child_direct" | "child_advanced";
   child_id?: string;
@@ -35,6 +36,11 @@ export function isEvidenceSourceRecord(value: unknown): value is EvidenceSourceR
     !isOid(value.head) ||
     !nonempty(value.kind) ||
     !sequence(value.receipt_seq)
+  )
+    return false;
+  if (
+    value.verification_profile !== undefined &&
+    (value.kind !== "verify" || value.source !== "direct" || !nonempty(value.verification_profile))
   )
     return false;
   const child = value.source === "child_direct" || value.source === "child_advanced";
@@ -69,9 +75,20 @@ export function isEvidenceSourceRecord(value: unknown): value is EvidenceSourceR
 
 /** Render the actual source behind a passing gate and any inherited baseline waiver references. */
 export function evidenceSourceText(record: EvidenceSourceRecord) {
-  const { source, child_id, repo, branch, head, kind, receipt_seq, advancement_seq, waived_stages } = record;
+  const {
+    source,
+    child_id,
+    repo,
+    branch,
+    head,
+    kind,
+    verification_profile,
+    receipt_seq,
+    advancement_seq,
+    waived_stages,
+  } = record;
   return [
-    `Evidence ${kind} · ${repo}:${branch} @ ${head} · ${source}${child_id ? " · child " + child_id : ""} · receipt #${receipt_seq}${advancement_seq ? " · advancement #" + advancement_seq : ""}`,
+    `Evidence ${kind}${verification_profile ? " profile " + verification_profile : ""} · ${repo}:${branch} @ ${head} · ${source}${child_id ? " · child " + child_id : ""} · receipt #${receipt_seq}${advancement_seq ? " · advancement #" + advancement_seq : ""}`,
     ...(waived_stages ?? []).map(
       ({ stage_id, waiver_id, waiver_approval_seq, targeted_seq }) =>
         `  ${stage_id} · ${waiver_id} · approval #${waiver_approval_seq} · targeted test #${targeted_seq}`,

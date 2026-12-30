@@ -2,6 +2,7 @@ import { verificationRetries } from "../../verification-contracts/verification-r
 import {
   fullReceiptStillValid,
   incrementalReceiptVerifier,
+  incrementalNarrowingVerifier,
 } from "../domain-queries/incremental-verification";
 import type { VerificationEnvironment } from "../../workbench/instance";
 import { verificationPolicy } from "../../workflow/workflow-config";
@@ -104,15 +105,26 @@ export function receiptRules(
   );
 
   /** Admit a source only when its selection is bound to the original base and head. */
-  function selectionAt(head: string) {
-    if (!choices.has(head)) {
+  function selectionAt(head: string, meta: FullVerificationMeta) {
+    const version = meta.selection_version === 2 ? 2 : 1;
+    const key = head + ":" + version + ":" + meta.environment;
+    if (!choices.has(key)) {
       try {
-        choices.set(head, verificationSelection(dir, base, head, instance!, verification!.stages).receipt);
+        choices.set(
+          key,
+          verificationSelection(dir, base, head, instance!, verification!.stages, undefined, {
+            root: ledger.workbenchRoot,
+            repo: params.repo,
+            settings: verification!,
+            version,
+            environment: meta.environment,
+          }).receipt,
+        );
       } catch {
-        choices.set(head, undefined);
+        choices.set(key, undefined);
       }
     }
-    return choices.get(head);
+    return choices.get(key);
   }
 
   function assertKind(kind: string) {
@@ -149,7 +161,8 @@ export function receiptRules(
     const source = evidenceSource(payload, event.actor);
     if (kind === "verify") {
       const meta = currentVerificationMeta(payload.meta, params.task_id, freeze);
-      if (event.actor === "tool" && source === "tool" && meta) return { source, meta };
+      if (event.actor === "tool" && source === "tool" && meta && meta.verification_profile === undefined)
+        return { source, meta };
       return;
     }
     if (kind === "manual" && source !== "manual") return;
@@ -204,7 +217,8 @@ export function receiptRules(
       !verification ||
       !environment ||
       !meta.policy_sha256 ||
-      meta.startup_failure
+      meta.startup_failure ||
+      meta.narrowed_stages !== undefined
     )
       return;
     if (event.sha !== head && verification.stages.some((id) => instance.stages.get(id)?.value.always)) return;
@@ -220,7 +234,7 @@ export function receiptRules(
     const executedStages = verificationReceiptStages(meta, verification.stages, {
       conditional,
       retries,
-      selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
+      selection: hasVerificationSelection(meta) ? selectionAt(event.sha, meta) : undefined,
     });
     if (
       meta.failed_phase ||
@@ -320,7 +334,24 @@ export function receiptRules(
           {
             conditional,
             retries: verificationRetries(instance.stages),
-            selection: hasVerificationSelection(meta) ? selectionAt(event.sha) : undefined,
+            selection: hasVerificationSelection(meta) ? selectionAt(event.sha, meta) : undefined,
+            alwaysStages: new Set(verification.stages.filter((id) => instance.stages.get(id)?.value.always)),
+            acceptsNarrowing: incrementalNarrowingVerifier(
+              ledger,
+              {
+                task: params.task_id,
+                repo: params.repo,
+                branch: event.branch,
+                base,
+                head: event.sha,
+                dir,
+                freeze,
+                floors,
+                before: event.seq,
+                config: instance,
+              },
+              meta,
+            ),
             acceptsReuse: incrementalReceiptVerifier(
               ledger,
               {

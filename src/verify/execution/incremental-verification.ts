@@ -15,6 +15,7 @@ import type { VerificationRun } from "./verification-run";
 export function incrementalMeta(run: VerificationRun): FullVerificationMeta {
   return {
     ...run.selection,
+    ...(run.profile !== undefined && { verification_profile: run.profile }),
     ...run.fullScope,
     ...run.phaseBinding,
     environment: run.environment,
@@ -37,6 +38,7 @@ function context(run: VerificationRun, config: ReturnType<typeof resolveInstance
     floors: snap.floors,
     config,
     before,
+    profile: run.profile,
   };
 }
 
@@ -50,7 +52,7 @@ export function prepareIncrementalVerification(
 ) {
   if (run.kind || !run.execution?.keys || !run.environment) return;
   run.recheckManifest();
-  const settings = resolveVerificationForRepo(config, run.snap.repo);
+  const settings = resolveVerificationForRepo(config, run.snap.repo, run.profile);
   const proofs = verificationPolicyProofs(
     run.root,
     run.snap.repo,
@@ -58,6 +60,7 @@ export function prepareIncrementalVerification(
     config,
     run.environment,
     run.snap.dir,
+    run.profile,
   );
   const keys = run.execution.keys as [string, string, unknown][];
   const stableInputs = () => {
@@ -106,8 +109,9 @@ export function prepareIncrementalVerification(
         );
         const proof = { incremental_policy_sha256: policy, incremental_execution_sha256: execution };
         run.incrementalProofs.set(id, proof);
-        if (!run.phaseBinding && closureBound && !config.stages.get(id)?.value.always) {
-          const candidate = evidence.candidate(id, proof, meta);
+        const narrowing = run.narrowRequests.has(id);
+        if ((!run.phaseBinding || narrowing) && closureBound && !config.stages.get(id)?.value.always) {
+          const candidate = evidence.candidate(id, proof, meta, narrowing);
           if (candidate) run.incrementalCandidates.set(id, candidate);
         }
       }

@@ -73,25 +73,53 @@ interface VerificationSelection {
   required_evidence: string[];
   non_advanceable_globs?: string[];
 }
-type ResolvedVerificationSelection = VerificationSelection & { max_parser_input_mb: number };
+export interface VerificationProfile {
+  stages: string[];
+  environment?: VerificationEnvironment;
+  prepare?: string[];
+  fail_fast?: boolean;
+  timeout_ms?: number;
+  prepare_timeout_ms?: number;
+}
 
-export interface VerificationSettings extends VerificationSelection {
+interface VerificationPlans {
+  profiles: Record<string, VerificationProfile>;
+  required_profiles: string[];
+  forbidden_paths: string[];
+}
+type ResolvedVerificationSelection = VerificationSelection &
+  VerificationPlans & {
+    max_parser_input_mb: number;
+    timeout_ms: number;
+  };
+
+export interface VerificationSettings extends VerificationSelection, Partial<VerificationPlans> {
   max_parser_input_mb?: number;
   max_concurrent?: number;
   timeout_ms: number;
   failure_log_retention_days: number;
-  repos: Record<string, Partial<ResolvedVerificationSelection>>;
+  repos: Record<string, Partial<Omit<ResolvedVerificationSelection, "timeout_ms">>>;
 }
 
 /** Select each verification field from the repository override before falling back to instance defaults. */
 export function resolveVerificationForRepo(
   config: { verification: Effective<VerificationSettings> },
   repo: string,
+  profile?: string,
 ): ResolvedVerificationSelection {
   const global = config.verification.value;
   const override = Object.hasOwn(global.repos, repo) ? global.repos[repo] : undefined;
   const non_advanceable_globs = override?.non_advanceable_globs ?? global.non_advanceable_globs;
-  return {
+  const profiles: VerificationPlans["profiles"] = Object.assign(
+    Object.create(null),
+    global.profiles,
+    override?.profiles,
+  );
+  const defaults: ResolvedVerificationSelection = {
+    profiles,
+    required_profiles: override?.required_profiles ?? global.required_profiles ?? [],
+    forbidden_paths: override?.forbidden_paths ?? global.forbidden_paths ?? [],
+    timeout_ms: global.timeout_ms,
     max_parser_input_mb: override?.max_parser_input_mb ?? global.max_parser_input_mb ?? defaultParserInputMb,
     prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
     fail_fast: override?.fail_fast ?? global.fail_fast ?? false,
@@ -101,6 +129,11 @@ export function resolveVerificationForRepo(
     required_evidence: override?.required_evidence ?? global.required_evidence ?? [],
     ...(non_advanceable_globs && { non_advanceable_globs }),
   };
+  if (profile === undefined) return defaults;
+  if (!instanceId.test(profile)) throw new Error("Invalid verification profile name: " + profile);
+  if (!Object.hasOwn(profiles, profile))
+    throw new Error(`Unknown verification profile "${profile}" for repository "${repo}"`);
+  return { ...defaults, ...profiles[profile] };
 }
 
 /** Format the shared configuration diagnostic for a repo with no resolved stages. */
@@ -168,6 +201,9 @@ export function validateVerificationFields(v: Record<string, unknown>, verificat
       "stages",
       "required_evidence",
       "non_advanceable_globs",
+      "profiles",
+      "required_profiles",
+      "forbidden_paths",
       "timeout_ms",
       "prepare_timeout_ms",
       "failure_log_retention_days",
@@ -227,6 +263,51 @@ export function decodeVerificationSettings(
       return id;
     });
   }
+  /** Decode a list of distinct IDs, allowing an explicit empty override. */
+  function uniqueIds(value: unknown, path: string): string[] {
+    if (!Array.isArray(value)) throw new Error(path + " must be an array of IDs");
+    const seen = new Set<string>();
+    return value.map((id: unknown, index) => {
+      const field = `${path}[${index}]`;
+      if (typeof id !== "string" || !instanceId.test(id)) throw new Error(field + " must be a valid ID");
+      if (seen.has(id)) throw new Error(field + ": duplicate ID " + id);
+      seen.add(id);
+      return id;
+    });
+  }
+  /** Decode complete named stage selections and their optional execution overrides. */
+  function decodeProfiles(value: unknown, path: string): VerificationPlans["profiles"] {
+    const profiles: VerificationPlans["profiles"] = Object.create(null);
+    for (const [name, raw] of Object.entries(record(value, path))) {
+      const field = path + "." + name;
+      if (!instanceId.test(name)) throw new Error(field + " must have a valid profile ID");
+      const profile = record(raw, field);
+      known(
+        profile,
+        ["stages", "environment", "prepare", "fail_fast", "timeout_ms", "prepare_timeout_ms"],
+        field,
+      );
+      const refs = uniqueIds(profile.stages, field + ".stages");
+      if (!refs.length) throw new Error(field + ".stages must be a nonempty array");
+      profiles[name] = {
+        stages: stageRefs(refs, field + ".stages"),
+        ...(Object.hasOwn(profile, "environment") && {
+          environment: verificationEnvironment(profile.environment, field + ".environment"),
+        }),
+        ...(Object.hasOwn(profile, "prepare") && {
+          prepare: prepareRefs(uniqueIds(profile.prepare, field + ".prepare"), field + ".prepare"),
+        }),
+        ...(Object.hasOwn(profile, "fail_fast") && { fail_fast: failFast(profile.fail_fast, field) }),
+        ...(Object.hasOwn(profile, "timeout_ms") && {
+          timeout_ms: positiveInteger("timeout_ms", 0, 2_147_483_647, profile, field),
+        }),
+        ...(Object.hasOwn(profile, "prepare_timeout_ms") && {
+          prepare_timeout_ms: positiveInteger("prepare_timeout_ms", 0, 2_147_483_647, profile, field),
+        }),
+      };
+    }
+    return profiles;
+  }
   const overridesByRepo: VerificationSettings["repos"] = Object.create(null);
   const originalKeys = new Map<string, string>();
   for (const [key, value] of Object.entries(
@@ -258,6 +339,9 @@ export function decodeVerificationSettings(
         "stages",
         "required_evidence",
         "non_advanceable_globs",
+        "profiles",
+        "required_profiles",
+        "forbidden_paths",
       ],
       path,
     );
@@ -266,6 +350,15 @@ export function decodeVerificationSettings(
         path + " must configure environment, prepare, stages, required_evidence or prepare_timeout_ms",
       );
     overridesByRepo[repo] = {
+      ...(Object.hasOwn(settings, "profiles") && {
+        profiles: decodeProfiles(settings.profiles, path + ".profiles"),
+      }),
+      ...(Object.hasOwn(settings, "required_profiles") && {
+        required_profiles: uniqueIds(settings.required_profiles, path + ".required_profiles"),
+      }),
+      ...(Object.hasOwn(settings, "forbidden_paths") && {
+        forbidden_paths: nonAdvanceableGlobs(settings.forbidden_paths, path + ".forbidden_paths"),
+      }),
       ...(Object.hasOwn(settings, "fail_fast") && { fail_fast: failFast(settings.fail_fast, path) }),
       ...(Object.hasOwn(settings, "max_parser_input_mb") && {
         max_parser_input_mb: parserInputMb(settings.max_parser_input_mb, path),
@@ -294,11 +387,20 @@ export function decodeVerificationSettings(
     };
   }
   const timeout_ms = positiveInteger("timeout_ms", defaultVerificationTimeout, 2_147_483_647);
-  return {
+  const verification: Effective<VerificationSettings> = {
     kind: "verification",
     id: "default",
     source,
     value: {
+      ...(Object.hasOwn(v, "profiles") && {
+        profiles: decodeProfiles(v.profiles, verificationPath + ".profiles"),
+      }),
+      ...(Object.hasOwn(v, "required_profiles") && {
+        required_profiles: uniqueIds(v.required_profiles, verificationPath + ".required_profiles"),
+      }),
+      ...(Object.hasOwn(v, "forbidden_paths") && {
+        forbidden_paths: nonAdvanceableGlobs(v.forbidden_paths, verificationPath + ".forbidden_paths"),
+      }),
       ...(v.max_concurrent !== undefined && {
         max_concurrent: positiveInteger("max_concurrent", 1, Number.MAX_SAFE_INTEGER),
       }),
@@ -331,4 +433,17 @@ export function decodeVerificationSettings(
       repos: overridesByRepo,
     },
   };
+  for (const repo of repos) {
+    const { profiles, required_profiles } = resolveVerificationForRepo({ verification }, repo);
+    const path = Object.hasOwn(overridesByRepo[repo] ?? {}, "required_profiles")
+      ? verificationPath + ".repos." + originalKeys.get(repo) + ".required_profiles"
+      : verificationPath + ".required_profiles";
+    for (const [index, name] of required_profiles.entries()) {
+      if (!Object.hasOwn(profiles, name))
+        throw new Error(
+          `${path}[${index}] references unknown verification profile "${name}" for repository "${repo}"`,
+        );
+    }
+  }
+  return verification;
 }

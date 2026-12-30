@@ -10,8 +10,14 @@ import {
   projectAdvancement,
 } from "./advancement-proof";
 
-/** Fill eligible verification gaps and keep every existing record visible, including invalid history. */
-export function applyAdvancements(ctx: Context, evidence: ReturnType<typeof collectEvidence>) {
+/** Fill eligible verification gaps and keep every existing record visible, including invalid history.
+ * Delivery callers may supply the candidate head after independently checking its pinned branch or merged PR.
+ */
+export function applyAdvancements(
+  ctx: Context,
+  evidence: ReturnType<typeof collectEvidence>,
+  checkedCandidate?: string,
+) {
   const { ledger, params, attachments, requiredKinds, waiverBinding, specState, getWaivers } = ctx;
   if (attachments.length !== 1) return;
   const [attachment] = attachments;
@@ -25,7 +31,7 @@ export function applyAdvancements(ctx: Context, evidence: ReturnType<typeof coll
   let records: ReturnType<typeof advancementProof>["projections"];
   try {
     const dir = params.checkoutDir ?? resolveTaskCheckout(ledger.workbenchRoot, attachment).dir;
-    const live = readGitBranchHead(dir, attachment.branch);
+    const live = checkedCandidate ?? readGitBranchHead(dir, attachment.branch);
     records = advancementProof(ctx, attachment, dir, live, events).projections;
   } catch (error) {
     return events

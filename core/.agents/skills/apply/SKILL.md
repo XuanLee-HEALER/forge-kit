@@ -38,7 +38,7 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
    可选的 `tech_stack` 按仓列出已有技术栈与组件选型惯例，交由操作者确认。
    用 `forge instance contract tech_stack` 核对规则字段、外部文件形式与规格冻结要求。
 
-   按仓结合项目清单、锁文件、CI、构建脚本和仓库约定，核对干净检出的准备需求。Bun、pnpm、npm、Yarn、Go、Python 和 Rust 项目均用 `purpose: prepare` 声明实际准备命令，纯脚本仓可以留空。在同一份草案中列出 `extensions.actions` 的实际 `argv`、`cwd` 和 `inputs`，以及 `extensions.stages` 的阶段绑定、各仓有效的 `prepare` 与 `stages` 顺序。把锁文件和其他固定输入列入 `inputs`，从项目声明的入口选择阶段。
+   按仓结合项目清单、锁文件、CI、构建脚本和仓库约定，核对干净检出的准备需求。Bun、pnpm、npm、Yarn、Go、Python 和 Rust 项目均用 `purpose: prepare` 声明实际准备命令，纯脚本仓可以留空。在同一份草案中列出 `extensions.actions` 的实际 `argv`、`cwd` 和 `inputs`，以及 `extensions.stages` 的阶段绑定、各仓有效的 `prepare` 与 `stages` 顺序。把锁文件和其他固定输入列入 `inputs`，从项目声明的入口选择阶段。遇缺失输入或误触发时，核对实际脚本、项目清单和变更清单，按授权校准 `when_globs`、`exclude_globs`、`inputs`、`profiles` 与 `forbidden_paths`，并区分默认与 `required_profiles` 门槛；不擅改实例。
 
    各仓在 `extensions.verification.repos.<repo>` 配置，已登记的根仓用 `"."`。各字段独立继承 `extensions.verification` 的值，仓级 `prepare` 整组覆盖继承列表，`prepare: []` 清空。默认 `worktree` 复用本地依赖，`isolated` 依序运行声明的准备动作，再执行验证。命令可用 `--isolated` 本次升级环境，用 `--offline` 给准备动作传递 `FORGE_VERIFY_OFFLINE=1`，由动作向项目工具传递相应离线选项。
 

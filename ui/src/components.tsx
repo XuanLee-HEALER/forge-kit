@@ -44,6 +44,7 @@ export function State({ state, label }: { state: string; label?: string }) {
     pending: "待处理",
     blocked: "受阻",
     reused: "已继承",
+    narrowed: "已缩减",
     unverifiable: "不可核验",
     unknown: "未知",
     healthy: "健康",

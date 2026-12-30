@@ -1,3 +1,12 @@
+import { checkRequiredProfiles } from "../readiness/required-profiles";
+import { readinessContext } from "../readiness/readiness-context";
+import {
+  collectEvidence,
+  recordAbsorbedVerification,
+  summarizeBranches,
+} from "../readiness/readiness-evidence";
+import { applyAdvancements } from "../readiness/advancements";
+import { checkVerification, type Gaps } from "../readiness/readiness-gaps";
 import { installedInstance } from "../../workflow/workflow-config";
 import { canonicalRepoPath } from "../../workbench/config";
 import { runGit } from "../../git/git";
@@ -177,7 +186,8 @@ export function checkReleaseSnapshot(
   deadline = Infinity,
 ) {
   const release = detail(ledger, id);
-  const reviewSettings = installedInstance(ledger.workbenchRoot)?.review?.value;
+  const instance = installedInstance(ledger.workbenchRoot);
+  const reviewSettings = instance?.review?.value;
   const errors: string[] = [],
     retry: string[] = [];
   const snapshots = new Map<string, ReturnType<typeof currentHandoff>>();
@@ -258,6 +268,36 @@ export function checkReleaseSnapshot(
       if (phaseEnabled(ledger, task_id)) {
         const gap = finalVerificationGap(ledger, task_id, [row], expected_head_sha, spec);
         if (gap) throw new Error(gap);
+      } else if (instance) {
+        const context = readinessContext(
+          ledger,
+          {
+            task_id,
+            repo: row.repo,
+            branch,
+            head_sha: expected_head_sha,
+            checkoutDir: checkout.dir,
+            postPush: !checkout.registered,
+          },
+          task,
+          true,
+        );
+        const gaps: Gaps = { missing: [], hasExplicitFailure: false };
+        const evidence = collectEvidence(context);
+        applyAdvancements(context, evidence, expected_head_sha);
+        recordAbsorbedVerification(context, evidence.byBranch);
+        checkVerification(
+          context,
+          evidence.byBranch,
+          summarizeBranches(evidence.byBranch, context.attachments),
+          gaps,
+        );
+        checkRequiredProfiles(context, gaps, true);
+        if (gaps.missing.length)
+          throw new Error(
+            gaps.missing.join("\n") +
+              ". Resume the task, complete the required verification, and hand it off again.",
+          );
       }
       requireReleaseBase(ledger, task_id, repo, item.base_branch);
       if (pr.base !== item.base_branch)

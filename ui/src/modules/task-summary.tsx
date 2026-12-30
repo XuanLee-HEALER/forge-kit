@@ -298,6 +298,11 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
               </td>
               <td>
                 <code>{row.stage}</code>
+                {row.verification_profile && (
+                  <div class="muted">
+                    计划 <code>{row.verification_profile}</code>
+                  </div>
+                )}
                 {row.summary && <div class="muted">{row.summary}</div>}
                 {row.blocked_by && (
                   <div class="muted">
@@ -308,6 +313,11 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                   <div class="muted">
                     来源 <code>#{row.reused_from_seq ?? "—"}</code> ·{" "}
                     <code>{row.reused_from_sha ?? "—"}</code>
+                  </div>
+                )}
+                {row.prior_pass_seq && row.prior_pass_sha && (
+                  <div class="muted">
+                    历史实跑 <code>#{row.prior_pass_seq}</code> · <code>{row.prior_pass_sha}</code>
                   </div>
                 )}
                 {row.waiver_id && (

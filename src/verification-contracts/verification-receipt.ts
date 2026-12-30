@@ -1,68 +1,37 @@
+import { recordedNarrowedStages, type NarrowedStage } from "./narrowed-stages";
+import {
+  hasVerificationSelection,
+  matchesVerificationSelection,
+  recordedVerificationSelection,
+} from "./receipt-selection";
+export {
+  hasVerificationSelection,
+  matchesVerificationSelection,
+  recordedVerificationSelection,
+} from "./receipt-selection";
+export { recordedNarrowedStages, validNarrowingReason, type NarrowedStage } from "./narrowed-stages";
 import { validVerificationRetries } from "./verification-retries";
 import { isOid } from "../git/git";
 import type { VerificationSelection } from "./stage-selection";
-import type { FailureFingerprint } from "./verification-fingerprint";
 
-export interface FullVerificationMeta extends Partial<VerificationSelection> {
-  mode?: string;
-  verification_scope?: "phase" | "full";
-  phase_id?: string;
-  phase_start_seq?: number;
-  requested_stages?: string[];
-  review_task_id?: string;
-  freeze_seq?: number;
-  environment?: string;
-  policy_sha256?: string;
-  reuse_key?: string;
-  startup_failure?: boolean;
-  failed_phase?: string;
-  stages?: unknown;
-  offline?: boolean;
-  fixture_sha256?: Record<string, string>;
-  blocked_stages?: BlockedStage[];
-}
-
-export interface BlockedStage {
-  id: string;
-  reason: "dependency_failed";
-  blocked_by: string[];
-}
-
-export type VerificationBlockedStage = BlockedStage;
-
-export interface VerificationStageResult {
-  stage: string;
-  kind?: "verify" | "lint" | "test" | "build" | "hurl";
-  action?: string;
-  command?: string[];
-  options_sha256?: string;
-  reused?: true;
-  reused_from_sha?: string;
-  reused_from_seq?: number;
-  incremental_policy_sha256?: string;
-  incremental_execution_sha256?: string;
-  attempts?: number;
-  flaky_recovered?: true;
-  exit_code: number;
-  termination?: string;
-  output_sha256?: string;
-  output_boundary?: { version: number; sha256: string; checkout?: string };
-  log_path?: string;
-  failure_fingerprint?: FailureFingerprint;
-  /** Retain the input-limit outcome when the failed log is no longer available for replay. */
-  failure_parser_input_over_limit?: true;
-  waiver_id?: string;
-  waiver_approval_seq?: number;
-  targeted_seq?: number;
-}
+import type { FullVerificationMeta, BlockedStage, VerificationStageResult } from "./receipt-types";
+export type {
+  FullVerificationMeta,
+  BlockedStage,
+  VerificationBlockedStage,
+  VerificationStageResult,
+} from "./receipt-types";
 
 export function currentVerificationMeta(
   meta: FullVerificationMeta | undefined,
   task: string,
   freezeSeq: number | null,
   allowPhase = false,
+  profile?: string,
 ) {
   return meta &&
+    matchesVerificationProfile(meta, profile) &&
+    validSelectionVersion(meta) &&
     freezeSeq !== null &&
     meta.mode === "all" &&
     (meta.verification_scope === "phase"
@@ -73,6 +42,22 @@ export function currentVerificationMeta(
     meta.freeze_seq === freezeSeq
     ? meta
     : undefined;
+}
+
+/** Default and named receipts have distinct evidence identities. */
+export function matchesVerificationProfile(meta: FullVerificationMeta, profile?: string) {
+  return profile === undefined
+    ? !Object.hasOwn(meta, "verification_profile")
+    : meta.verification_profile === profile;
+}
+
+export function validSelectionVersion(meta: FullVerificationMeta) {
+  return (
+    meta.selection_version === 2 ||
+    (!Object.hasOwn(meta, "selection_version") &&
+      !Object.hasOwn(meta, "verification_profile") &&
+      !Object.hasOwn(meta, "narrowed_stages"))
+  );
 }
 
 /** Check that actual successful results cover all required stages in order. */
@@ -86,7 +71,11 @@ export function completedVerificationStages(
     stages.length > 0 &&
     new Set(stages).size === stages.length &&
     (!meta ||
-      (!meta.startup_failure && !meta.failed_phase && recordedBlockedStages(meta, stages)?.length === 0)) &&
+      (!meta.startup_failure &&
+        !meta.failed_phase &&
+        validSelectionVersion(meta) &&
+        !Object.hasOwn(meta, "narrowed_stages") &&
+        recordedBlockedStages(meta, stages)?.length === 0)) &&
     successfulStageResults(results, stages, meta, retries)
   );
 }
@@ -115,60 +104,6 @@ function successfulStageResults(
   );
 }
 
-/** Recognize partial new records so they cannot fall back to historical rules. */
-export function hasVerificationSelection(meta: FullVerificationMeta) {
-  return ["base_sha", "changed_files_sha256", "selected_stages", "skipped_stages"].some((key) =>
-    Object.hasOwn(meta, key),
-  );
-}
-
-/** Check the recorded choice and immutable path binding against the independently resolved policy input. */
-export function matchesVerificationSelection(
-  meta: FullVerificationMeta,
-  expected: VerificationSelection | undefined,
-) {
-  const { selected_stages, skipped_stages } = meta;
-  return (
-    !!expected &&
-    meta.base_sha === expected.base_sha &&
-    meta.changed_files_sha256 === expected.changed_files_sha256 &&
-    Array.isArray(selected_stages) &&
-    selected_stages.length === expected.selected_stages.length &&
-    expected.selected_stages.every((id, index) => selected_stages[index] === id) &&
-    Array.isArray(skipped_stages) &&
-    skipped_stages.length === expected.skipped_stages.length &&
-    expected.skipped_stages.every(({ id, reason }, index) => {
-      const entry = skipped_stages[index];
-      return entry?.id === id && entry.reason === reason && Object.keys(entry).length === 2;
-    })
-  );
-}
-
-/** Parse the recorded selection for history display. This does not attest it against the current Git input. */
-export function recordedVerificationSelection(meta: FullVerificationMeta) {
-  const { base_sha, changed_files_sha256, selected_stages, skipped_stages } = meta;
-  if (
-    typeof base_sha !== "string" ||
-    !isOid(base_sha) ||
-    typeof changed_files_sha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(changed_files_sha256) ||
-    !Array.isArray(selected_stages) ||
-    !Array.isArray(skipped_stages) ||
-    !selected_stages.every((id) => typeof id === "string" && id) ||
-    !skipped_stages.every(
-      (entry) =>
-        typeof entry?.id === "string" &&
-        entry.id &&
-        entry.reason === "no_matching_changes" &&
-        Object.keys(entry).length === 2,
-    )
-  )
-    return;
-  const ids = [...selected_stages, ...skipped_stages.map(({ id }) => id)];
-  if (ids.length && new Set(ids).size === ids.length)
-    return { base_sha, changed_files_sha256, selected_stages, skipped_stages, ids };
-}
-
 export type VerificationExpectation = {
   conditional?: boolean;
   retries?: ReadonlyMap<string, number>;
@@ -177,6 +112,8 @@ export type VerificationExpectation = {
   dependencies?: ReadonlyMap<string, readonly string[]>;
   failFast?: boolean;
   acceptsReuse?: (result: VerificationStageResult) => boolean;
+  acceptsNarrowing?: (entry: NarrowedStage) => boolean;
+  alwaysStages?: ReadonlySet<string>;
 };
 
 /** Partial references are never interpreted as real execution. */
@@ -336,10 +273,19 @@ function parseVerificationStages(
   incremental: boolean,
 ): VerificationStageResult[] | undefined {
   const blocked = recordedBlockedStages(meta, selectedStages);
-  if (!blocked || !Array.isArray(meta.stages) || new Set(selectedStages).size !== selectedStages.length)
+  const narrowed = recordedNarrowedStages(meta, selectedStages, expectation?.alwaysStages);
+  if (
+    !validSelectionVersion(meta) ||
+    !narrowed ||
+    !blocked ||
+    !Array.isArray(meta.stages) ||
+    new Set(selectedStages).size !== selectedStages.length
+  )
     return;
   const positions = new Map(selectedStages.map((id, index) => [id, index]));
   const blockedByStage = new Map(blocked.map((entry) => [entry.id, entry]));
+  const narrowedByStage = new Map(narrowed.map((entry) => [entry.id, entry]));
+  if (blocked.some((entry) => narrowedByStage.has(entry.id))) return;
   const actual = new Map<string, VerificationStageResult>();
   let previous = -1;
   for (const result of meta.stages) {
@@ -348,6 +294,7 @@ function parseVerificationStages(
       position === undefined ||
       position <= previous ||
       blockedByStage.has(result.stage) ||
+      narrowedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
       !validVerificationRetries(result, expectation?.retries) ||
       (hasReuseReference(result)
@@ -372,12 +319,13 @@ function parseVerificationStages(
   for (const id of selectedStages) {
     const result = actual.get(id);
     const entry = blockedByStage.get(id);
-    if (!result && !entry) unvisited = true;
+    const narrow = narrowedByStage.get(id);
+    if (!result && !entry && !narrow) unvisited = true;
     else if (unvisited) return;
     if (entry && entry.blocked_by.some((upstream) => !failed.has(upstream))) return;
     if (expectation?.dependencies) {
       const blockers = (expectation.dependencies.get(id) ?? []).filter((upstream) => failed.has(upstream));
-      if (result && blockers.length) return;
+      if ((result || narrow) && blockers.length) return;
       if (
         entry &&
         (blockers.length !== entry.blocked_by.length ||
@@ -396,7 +344,7 @@ function parseVerificationStages(
       if (
         selectedStages
           .slice(positions.get(id)! + 1)
-          .some((later) => actual.has(later) || blockedByStage.has(later))
+          .some((later) => actual.has(later) || blockedByStage.has(later) || narrowedByStage.has(later))
       )
         return;
       break;
@@ -411,6 +359,7 @@ export function verificationReceiptStages(
   configuredStages: string[],
   expectation?: VerificationExpectation,
 ) {
+  if (!validSelectionVersion(meta)) return;
   if (hasVerificationSelection(meta)) {
     const expected = expectation?.selection;
     if (expected && matchesVerificationSelection(meta, expected)) return expected.selected_stages;
@@ -456,7 +405,11 @@ export function fullVerificationStatus(
   });
   if (!results) return "fail";
   let usedWaiver = false;
-  let successful = results.length === stages.length && recordedBlockedStages(meta, stages)?.length === 0;
+  const narrowed = recordedNarrowedStages(meta, stages, expectation?.alwaysStages)!;
+  let successful =
+    results.length + narrowed.length === stages.length &&
+    narrowed.every((entry) => !!entry.prior_pass_seq && expectation?.acceptsNarrowing?.(entry)) &&
+    recordedBlockedStages(meta, stages)?.length === 0;
   for (const result of results) {
     if (hasReuseReference(result) && !expectation?.acceptsReuse?.(result)) successful = false;
     else if (!normalTermination(result)) successful = false;
@@ -488,8 +441,14 @@ export function verificationEventResults(
     if (hasWaiverWitness(result) && !expectation.acceptsWaiver?.(result)) return;
     if (!normalTermination(result) || (result.exit_code !== 0 && !result.waiver_id)) failed = true;
   }
-  const complete = results.length + blocked.length === stages.length;
-  if (!complete && (!expectation.failFast || !failed)) return;
+  const executionFailed = failed;
+  const narrowed = recordedNarrowedStages(meta, stages, expectation.alwaysStages)!;
+  for (const entry of narrowed) {
+    if (entry.prior_pass_seq !== undefined && !expectation.acceptsNarrowing?.(entry)) return;
+    if (entry.prior_pass_seq === undefined) failed = true;
+  }
+  const complete = results.length + blocked.length + narrowed.length === stages.length;
+  if (!complete && (!expectation.failFast || !executionFailed)) return;
   if (status === "pass" && complete && !failed) return results;
   if (status === "fail" && (failed || results.some((result) => result.waiver_id))) return results;
 }

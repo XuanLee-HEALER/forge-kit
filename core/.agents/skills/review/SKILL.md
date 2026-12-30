@@ -15,6 +15,8 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
    例如，H1..H2 缺口后已有 H2..H3 覆盖，派发 H1..H3，保留原缺口供核对；H1 与 H3 树相同时扩大至任务基线。quality 需从基线全审、business 只需小增量时，分别按各 `dispatch_ranges` 区间的 standard 或 partitioned 分诊派发。
 2. `standard` 默认仅派发 `forge ledger readiness` 算出的必需角色中该区间待审角色，即 `required_roles` 和命中的 `role_triggers` 所需补齐的评审。 不默认附带 `reviewer-simplify`，仅在大型重构、性能专项或操作者要求时额外追加，策略要求时照常派发。Root 任务书注明工作台根、repo、分支、固定 base/head、冻结轮和规格、计划中的完整范围及必需角色、角色水位、历史摘要、有效人工处置清单及报告路径。自举评审给候选检出的标尺路径。用 Codex 原生 `spawn_agent` 按角色名派发，首轮用 `fork_turns="none"`。规格与用例使用 `reviewer`。
+按实际 diff 分诊：Tier 0 仅文档/配置，核对真实影响；Tier 1 产品代码零差异且仅测试/夹具/验证辅助变化，轻量 quality 核对原断言、覆盖与冻结承诺无弱化，验证受影响部分并继承有证产品阶段；Tier 2 产品代码变化，评审验证受影响契约。除强制检查，因果输入改变或缺有效通过证据才重验，各档均遵守必需角色、覆盖及交付门槛。
+
 3. `standard` 由 Root 直接并行派发必需角色（限该段待审角色）。小增量且无新跨片交互、无须重审基线时，可直接逐角色复核实际缺口，首轮曾分片不构成继续派 controller 的理由。无必需角色时选择一个适用角色。业务、实现和接口文档分别由 `reviewer-business`、`reviewer-quality` 和 `reviewer-comments` 评审。接口文档使用[接口文档标尺](references/api-doc-rubric.md)。审稿人返回完整 Markdown 原稿。
 4. `partitioned` 由 Root 只派一个只读 `review-controller`，需分片全审、大增量或有新跨片风险的范围由其统筹。按下文完成分片与综合，Root 收稿后回答未决项并逐角色登记。各角色均遵守[风险标尺](references/risk-rubric.md)和下文的阻断、熔断规则。
 

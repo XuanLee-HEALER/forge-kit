@@ -10,7 +10,7 @@ type PhaseRepoEvidence = {
     reason: string | null;
     sha: string | null;
   };
-  final_full_verification?: { status: string };
+  final_full_verification?: { status: string; missing_profile?: string };
 };
 
 /** Reserve the current phase, effective checkpoint, pivot and final gate before supplementary history. */
@@ -33,7 +33,7 @@ export function phaseMemoryRows(phase: PhaseProjection, repos: PhaseRepoEvidence
   for (const repo of repos) {
     const verify = repo.phase_verification;
     essential.push(
-      `${memoryText(repo.repo + ":" + repo.branch, 80)} · Phase verification ${verify?.status ?? "missing"}${verify?.status ? " " + verify.freshness + (verify.sha ? "@" + verify.sha.slice(0, 8) : "") + (verify.reason ? " " + verify.reason : "") : ""} · Final full verification ${repo.final_full_verification?.status ?? "required"}`,
+      `${memoryText(repo.repo + ":" + repo.branch, 80)} · Phase verification ${verify?.status ?? "missing"}${verify?.status ? " " + verify.freshness + (verify.sha ? "@" + verify.sha.slice(0, 8) : "") + (verify.reason ? " " + verify.reason : "") : ""} · Final full verification ${repo.final_full_verification?.status ?? "required"}${repo.final_full_verification?.missing_profile ? " · profile " + repo.final_full_verification.missing_profile : ""}`,
     );
   }
   const checkpoints = targets.flatMap((target) => {
@@ -50,6 +50,13 @@ export function phaseMemoryRows(phase: PhaseProjection, repos: PhaseRepoEvidence
       }),
     ),
   ];
+  const missingProfiles = [
+    ...new Set(
+      repos.flatMap(({ final_full_verification: final }) =>
+        final?.missing_profile ? [final.missing_profile] : [],
+      ),
+    ),
+  ];
   const tight = (budget: number) => {
     const identity = `${current.phase_id} · ${current.status}`;
     const pivotSummary = (reasonBytes: number) =>
@@ -61,6 +68,7 @@ export function phaseMemoryRows(phase: PhaseProjection, repos: PhaseRepoEvidence
         ? [
             `Phase verification ${phaseVerification.join(", ")}`,
             `Final full verification ${repos.every((repo) => repo.final_full_verification?.status === "pass") ? "pass" : "required"}`,
+            ...(missingProfiles.length ? ["Profile required " + missingProfiles.join(", ")] : []),
           ]
         : []),
       ...(targets.some(({ chain }) => chain.some(({ valid }) => !valid))

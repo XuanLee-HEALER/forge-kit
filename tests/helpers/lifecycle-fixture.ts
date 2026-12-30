@@ -189,6 +189,13 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
     repo.git("commit", "--allow-empty", "-m", message);
     return repo.head();
   }
+  /** Advance HEAD with a real causal input change for tests requiring a fresh execution. */
+  function bumpProduct(repo: Repo) {
+    writeFileSync(join(repo.dir, "product.txt"), "Changed fixture product");
+    repo.git("add", "--", "product.txt");
+    repo.git("commit", "-m", "Advance candidate with changed product");
+    return repo.head();
+  }
   function open(
     repo: Repo,
     id: string,
@@ -347,6 +354,7 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
     siblingClone,
     open,
     bump,
+    bumpProduct,
     trace,
     approve,
     failureFlag,

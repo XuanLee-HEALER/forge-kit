@@ -39,6 +39,7 @@ export interface Stage {
   observe?: string;
   failure_parser?: string;
   when_globs?: string[];
+  exclude_globs?: string[];
   depends_on?: string[];
   always?: boolean;
   flaky_retries?: number;
@@ -293,6 +294,7 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
       "observe",
       "failure_parser",
       "when_globs",
+      "exclude_globs",
       "depends_on",
       "always",
       "flaky_retries",
@@ -341,6 +343,13 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
     if (!Array.isArray(s.when_globs) || !s.when_globs.length)
       throw new Error(conditionField + " must be a nonempty array of repository-relative globs");
     stage.when_globs = s.when_globs.map((glob, index) => repositoryGlob(glob, `${conditionField}[${index}]`));
+  }
+  if (Object.hasOwn(s, "exclude_globs")) {
+    const field = path + ".exclude_globs";
+    if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
+    if (!Array.isArray(s.exclude_globs) || !s.exclude_globs.length)
+      throw new Error(field + " must be a nonempty array of repository-relative globs");
+    stage.exclude_globs = s.exclude_globs.map((glob, index) => repositoryGlob(glob, `${field}[${index}]`));
   }
   if (Object.hasOwn(s, "depends_on")) {
     const field = path + ".depends_on";
