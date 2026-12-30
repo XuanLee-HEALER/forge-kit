@@ -105,9 +105,9 @@ function assertCompileSource(receipt: ReturnType<typeof stageList>, source?: Ret
   });
 }
 
-function baseline(f: Fixture, t: Task, compileSource?: ReturnType<typeof stageList>) {
+function baseline(f: Fixture, t: Task, compileSource?: ReturnType<typeof stageList>, ...args: string[]) {
   const before = f.trace().length;
-  const run = t.verify();
+  const run = f.call("verify", "--task", t.id, "--repo", t.repo.name, ...args);
   refusal(run, /baseline|PASS 9 tests/i);
   expect(f.trace().slice(before)).toEqual(compileSource ? ["baseline:19"] : initialTrace);
   const evidence = stageList(run, t, stages.slice(0, 2), 19);
@@ -314,7 +314,19 @@ for (const variant of [
             else if (variant === "another head with product changes") f.bumpProduct(repo);
             else t.amend();
             t.review();
-            const current = baseline(f, t);
+            if (variant === "another freeze") {
+              // Default reuse of the independent compile proof cannot carry a legacy waiver across freezes.
+              const reused = baseline(f, t, original);
+              expect(reused.receipt.meta.freeze_seq).not.toBe(original.receipt.meta.freeze_seq);
+              expect(reused.receipt.meta.stages[1].waiver_id).toBeUndefined();
+              t.unready(/baseline|verification|verify/i);
+            }
+            const current = baseline(
+              f,
+              t,
+              undefined,
+              ...(variant === "another freeze" ? ["--no-reuse"] : []),
+            );
             t.unready(/baseline|verification|verify/i);
             const currentApproval = approval(f, t);
             resumed(f, t, currentApproval, current);

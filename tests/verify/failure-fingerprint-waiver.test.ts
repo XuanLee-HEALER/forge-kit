@@ -1105,7 +1105,7 @@ test(
       task.amend();
       writeFileSync(trigger, "swap");
       const before = task.evidence();
-      const rejected = task.verify();
+      const rejected = f.call("verify", "--task", task.id, "--repo", task.repo.name, "--no-reuse");
       expect(rejected.code).toBe(1);
       expect(rejected.err).toMatch(/Cannot save verification receipt:.*program or inputs changed/i);
       expect(readFileSync(parser, "utf8")).toBe(replacement);
