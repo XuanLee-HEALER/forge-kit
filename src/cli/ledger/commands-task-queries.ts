@@ -191,27 +191,36 @@ export function registerQueryCommands(ledger: Command) {
 
   leaf(ledger, "prune", "Prune expired ledger, run or audit data")
     .usage(
-      "(--before <days> | --runs-only | --heavy-runs [--task <task_id>...] | --audit-traces-only) [--apply]",
+      "(--before <days> | --runs-only | --heavy-runs [--task <task_id>...] | --active-caches [--task <task_id>...] | --audit-traces-only) [--apply]",
     )
     .option("--before <days>")
     .option("--audit-traces-only")
     .option("--runs-only")
     .option(
       "--heavy-runs",
-      "Preview terminal task (CLOSED, CANCELLED, ABANDONED) clones, node_modules and temporary data directories (>=256 MiB by default). Save reports outside clones and dependencies first. Unknown formats and registered reports are retained in ordinary directories. extensions.runs_cleanup.extra_globs also selects files and entire directories, including unregistered reports. protect_globs, registered reports and top-level memory.md take precedence. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
+      "Preview terminal task (CLOSED, CANCELLED, ABANDONED) clones, node_modules and temporary data directories (>=256 MiB by default). Save reports outside clones and dependencies first. Unknown formats and registered reports are retained in ordinary directories. extensions.runs_cleanup.extra_globs and reclaimable_globs also select files and entire directories, including unregistered reports. protect_globs, registered reports, memory.md and live work take precedence. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
     )
     .option(
+      "--active-caches",
+      "Preview configured extra_globs and reclaimable_globs for opted-in OPEN tasks, preserving recent groups and live work.",
+    )
+    .option("--json", "Output JSON (default for heavy runs and active caches)")
+    .option(
       "--task <task_id>",
-      "Restrict --heavy-runs to a terminal task (CLOSED, CANCELLED, ABANDONED). Repeat to select multiple tasks.",
+      "Restrict --heavy-runs to a terminal task (CLOSED, CANCELLED, ABANDONED). Repeat to select multiple tasks. For --active-caches, select OPEN tasks.",
       collectOption,
     )
     .option("--apply")
     .action(async (options) => {
-      if (options.heavyRuns && !(await ledgerExists())) throw new Error("No task ledger in this workbench");
-      return withLedger(async (db) => {
-        const { queryCommands } = await import("./cli-queries");
-        queryCommands.prune(db, options);
-      }, Boolean(options.heavyRuns));
+      if ((options.heavyRuns || options.activeCaches) && !(await ledgerExists()))
+        throw new Error("No task ledger in this workbench");
+      return withLedger(
+        async (db) => {
+          const { queryCommands } = await import("./cli-queries");
+          queryCommands.prune(db, options);
+        },
+        Boolean((options.heavyRuns || options.activeCaches) && !options.apply),
+      );
     });
 }
 
