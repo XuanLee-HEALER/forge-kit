@@ -46,241 +46,41 @@ flowchart TD
 repo 存在于磁盘上和 repo 已登记是两个事实。登记影响本地 Hook 和任务归属，
 [地图扫描](living-map.md)还可以从文件系统发现候选 repo。实例配置的 `repos` 回答登记问题。
 
-`extensions.actions.<id>.purpose` 区分动作用途。准备动作使用 `prepare`，直接由
-`extensions.verification.prepare` 按 ID 引用，不能绑定为阶段。验证动作使用 `verify`，
-先由 `extensions.stages` 绑定，再把阶段 ID 写入 `stages`。下例给已登记的根 repo 单独启用隔离验证。
-
-```yaml
-extensions:
-  actions:
-    deps:
-      purpose: prepare
-      cwd: "."
-      argv: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"]
-      inputs: ["package.json", "bun.lock"]
-    check: {purpose: verify, cwd: ".", argv: ["bun", "run", "check"], inputs: ["package.json"]}
-    affectedTests:
-      purpose: verify
-      cwd: "."
-      argv: ["bun", "run", "test:affected"]
-      inputs: ["package.json", "bun.lock", "scripts/test-affected.ts", "scripts/test-all.ts", "scripts/test-suite-plan.ts", "scripts/test-suite-scheduling.ts"]
-  stages:
-    staticCheck: {action: check, always: true}
-    affectedTests: {action: affectedTests, depends_on: [staticCheck]}
-  verification:
-    stages: [staticCheck, affectedTests]
-    fail_fast: false
-    max_parser_input_mb: 8
-    repos:
-      ".":
-        environment: isolated
-        prepare: [deps]
-        max_parser_input_mb: 16
-```
-
-`cwd: "."` 映射到目标 checkout 根，`inputs` 相对于动作目录。
-`extensions.verification.repos.<repo>.prepare` 省略时继承全局准备列表，显式列表整组替换，`[]` 清空。
-`environment`、`stages`、`required_evidence`、`fail_fast` 独立继承。默认 `worktree` 跳过准备，
-`isolated` 顺序运行准备动作后再执行阶段。多语言项目可按[地图草案](living-map.md)分别配置。
-
-如需按路径筛选阶段，在 `extensions.stages.<id>.when_globs` 声明非空字符串数组，例如
-`when_globs: ["services/**", "rules.json"]`。字段只允许用于绑定 `purpose: verify` 的阶段。
-规则与 `non_advanceable_globs` 的 repo 相对路径语法相同，支持 `*`、`**`、`?`，裸文件名匹配 repo 根。
-配置报错会指出该字段及不合法的数组项。省略时该阶段总会被选中，示例中的测试选择器因此也会收到可信空集。
-
-每次完整验证必须实跑的阶段可设置 `always: true`，默认 false。选中动作的 `inputs` 和动作或阶段声明的 `required_fixture_env` 在准备及隔离检出前预检。夹具要求为非空变量名数组，运行时使用 `--fixture-env` 显式提供对应可读文件。
-
-`depends_on` 是可选的验证阶段 ID 数组，默认无依赖，仅适用于 `purpose: verify` 阶段。
-元素不得重复，且须引用有效的其他验证阶段。每个有效列表中的直接依赖都必须已列入且位于依赖者之前。
-配置存在非法引用、环或顺序错误时，`forge doctor` 与 `forge verify` 均在执行前报错。
-验证阶段未被条件选中、成功或失败已有效豁免时，满足直接依赖；未豁免失败或依赖受阻则阻塞下游选中阶段。
-`fail_fast` 仅接受布尔值，默认 `false` 继续独立阶段；设为 `true` 在首次未豁免失败后立即停止。
-仓级 `fail_fast` 可显式设为 `false` 覆盖全局 `true`。
-`extensions.stages.<id>.flaky_retries` 仅适用于验证阶段，接受整数 0 到 2，默认 0。其他位置、布尔、小数、负数和超限值均报字段错误。
-正值纳入整体及增量策略摘要。只对已启动且正常非零退出、无终止的阶段追加尝试；成功即停止，启动失败、信号、超时等终止不重试。
-
-完整验证比较当前挂载 repo 的基线与候选，并把只读变更清单交给选中的动作。
-变更输入、选择回执和有效跳过的判定见[阶段执行、回执与失效](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)。
-仓内接入及全量回退见[受影响测试](../04-operations/development-and-testing.md#受影响测试)。
-
-`max_parser_input_mb` 接受 1 到 64 MiB 的整数，repo 覆写优先于全局，省略时缺省为 4 MiB。
-本例根 repo 的有效上限为 16 MiB，其余 repo 缺少覆写时使用 8 MiB。用 `forge instance contract verification` 查看字段规则，
-用 `forge instance list --json` 查看配置。无效值由 `forge doctor` 报告字段和范围。
-
-未声明交付设置时使用内置 `ship` 阶段与 `pr` 终点。运行阶段以前要核对其用途与执行授权。
-
-用工作台自己的入口读取生效值。
+完整的 14 项扩展、默认值、覆盖层级和匿名多仓配置见[实例配置与扩展契约](instance-configuration.md)。这里保留共同的配置读法。准备动作 ID 放入 `extensions.verification.prepare`，验证动作先绑定阶段，再列入验证计划。例如阶段 `affectedTests: {action: affectedTests, depends_on: [staticCheck]}`，全局 `fail_fast: false` 允许独立阶段继续执行。仓级验证列表整组替换；`when_globs`、`exclude_globs`、依赖、重试属于阶段，`inputs` 属于动作。命名 profiles 与 required_profiles 及证据复用规则见[验证入口](../02-engine/verify-and-fixtures.md)。
 
 ```sh
-cd /path/to/workspace
-export PATH="$PWD/.workbench/bin:$PATH"
 forge instance list --json
 forge instance show verification default --json
 forge instance show skill review --json
 forge instance contract verification --json
 ```
 
-`list` 列出解析后的项目及来源。可选的评审策略只有配置后才出现，可用
-`forge instance show review default --json` 核对其 `source` 和 `value`。
-`contract` 给出可配置字段与验收方式，也能在工作台之外查询。
-`instance run <stage-id>` 会实际运行阶段，排查配置和来源时先用查询入口。
+查询只解释当前声明；`instance run <stage-id>` 会实际执行。修改声明应按实际项目校准、经授权后生效，Skill 定制还需要 Sync。
 
 ## 独立防护边界配置
 
-L1 可选扩展 `extensions.security` 定义交付前已有防护契约的核对边界。支持全局默认与 `repos.<repo>` 逐字段覆盖。
-
-| 字段 | 类型与默认 |
-| --- | --- |
-| `mode` | `none`（默认）或 `pre_delivery` |
-| `exposure`、`auth_boundary` | 非空字符串，省略则默认空字符串 |
-| `multi_tenant`、`agentic` | 布尔值，默认 false |
-| `untrusted_inputs`、`assets`、`out_of_scope` | 非空字符串项组成的数组，默认 [] |
-
-仓级显式 false、none 或空数组覆盖继承值，数组整体替换。未知字段、仓名、非法模式、null 或类型错误均定位报错，即使查询其他仓也不忽略无效配置。
-
-```yaml
-extensions:
-  security:
-    mode: pre_delivery
-    exposure: Internal service
-    auth_boundary: Service owns authorization
-    assets: [Project records]
-    repos:
-      client:
-        mode: none
-```
-
-示例假定 client 已登记。用 `forge instance contract security --json` 查字段契约，用 `forge instance show security [default|<repo>] --json` 查有效值和来源，省略 ID 默认全局；根仓使用 `.`，名为 default 的仓使用 `./default`。旧实例默认 mode none，无需迁移。实例 list 仅在显式配置后列出相关生效项。
-
-Apply、grill、feature 可根据现有 HTTP、RPC、鉴权、数据库、文件、CLI 与 LLM 工具入口归纳职责，用 2–4 道白话选择题请操作者确认或调整，代拟实例配置或任务 SSOT 的 `## Security Boundary` 声明。配置变更需要授权；任务声明沿规格确认流程。具体启用门控与裁决见[独立防护核对](../02-engine/review-model.md#独立交付前防护核对)。安装与 sync 投影 `reviewer-security` 和 `security-rubric.md`，Doctor 核对受管文件及模型；私有配置仍由实例维护。
+`extensions.security` 默认 mode none，支持全局与已登记仓按字段继承或覆盖，显式 none、false、[] 有效。
+`extensions.review` 的深度角色和路径触发条件累计，业务评审核对冻结承诺及兼容性，质量评审核对实现和工程约束。
+独立防护按实例或实质任务声明启用，详见[独立交付前防护核对](../02-engine/review-model.md#独立交付前防护核对)和[配置章](instance-configuration.md)。
 
 ## 工程规范与实例偏好
 
-默认工程规范的受管来源是 `.agents/skills/feature/references/default-engineering-standards.md`。
-它依次定义工程不变量（Engineering Invariants）、实现偏好（Implementation Preferences）和基线约定（Baseline Conventions）。
-硬约束涉及权威状态、所有权、依赖方向、失败语义、外部契约、信任边界和资源生命周期；
-实现偏好用于选择合适的初版结构，基线约定继续遵循目标仓的工具、命名、测试和命令契约。
-CLI 内置规则从同一发布文档派生，即使实例未配置扩展也能查询七条不变量及六条启用偏好。
-实现与评审通过同一入口读取当前仓规则，[角色判定详见评审模型](../02-engine/review-model.md#工程约束在评审中的适用)。
-
-在 `.workbench/workbench.yaml` 的可选 `extensions.engineering` 下声明全局规则与仓级规则。
-以下示例假定已登记根仓 `.`，可将内容合并到已有的 `extensions` 映射：
-
-```yaml
-extensions:
-  engineering:
-    invariants:
-      - id: audit-context
-        rule: Every audit entry identifies its actor.
-    preferences:
-      - id: named-results
-        rule: Prefer named fields for complex results.
-      - id: IP-03
-        disabled: true
-    repos:
-      ".":
-        invariants:
-          - id: transaction-scope
-            rule: All writes in one request share its transaction.
-        preferences:
-          - id: IP-03
-            disabled: false
-```
-
-先应用内置清单，再应用全局设置，最后分别叠加各仓设置。仓级键必须是已登记 repo 的规范路径
-（根仓用 `.`，不可写 `./service` 等别名）。全局允许 `invariants`、`preferences` 和 `repos`，
-仓级只允许前两项，两类规则数组均可省略或为空。各仓的合并互相独立。
-
-- 不变量仅接受 `{id, rule}` 追加，禁止任何 `disabled` 字段（含 false）、内置 ID 重用和仓级覆盖全局不变量。
-- 偏好可用 `{id, rule}` 新增或替换并启用。已知 ID 可用布尔 `disabled: true` 关闭，保留原文且不能同时给 `rule`。
-  `disabled: false` 恢复原文，也可携带新的非空规则；未知 ID 仅给开关非法。仓级可恢复全局关闭项。
-  偏好不能引用或冒充硬约束 ID。
-- ID 须以 ASCII 字母或数字开头，后续仅接受 ASCII 字母、数字、下划线及短横线。
-  同数组 ID 不得重复，比较时不区分大小写。空白规则、错误类型、缺必要字段、未知键和未登记仓均非法。
-
-在工作台根执行以下公开查询：
-
-```sh
-forge instance contract engineering --json
-forge instance show engineering --json
-forge instance show engineering default --json
-forge instance show engineering . --json
-forge instance list --json
-forge doctor --json
-```
-
-省略 ID 或使用 `default` 取得全局有效规则；查询任意已登记仓，即使没有仓级配置，也可取得该仓有效规则。
-根仓用 `.`，名为 `default` 的仓用 `./default`。
-JSON 沿用实例条目格式，`kind` 为 `engineering`，`id` 为查询范围。
-`value.invariants` 每项包含 `id`、`rule`、`source`，`value.preferences` 每项还包含布尔 `enabled`。
-记录的 `source` 为 `default` 或 `workbench`，后者包括全局或仓级写入、关闭及恢复。
-显式关闭项仍包含在结果中。只有配置此扩展时 `list` 才新增 engineering 项，首条为全局默认范围，后续为显式配置的仓。
-若显式配置了名为 `default` 的仓，列表中两个 engineering 项的 `id`（`default`）及 `source` 相同。
-首条全局规则用 `default` 回查，后续同名仓用 `./default` 回查。未知仓查询失败。即使查询默认范围，也会验证整个扩展；任一仓配置错误时查询非零退出且无部分结果，
-`doctor` 报告错误。修正或删除错误配置后重新查询即可恢复。无配置时 list 与 doctor 的既有行为保持不变。
-
-工程不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离，无需逐条决定或冻结。
-既有 Tech Stack Check 的冻结选型、avoid 及偏离审批继续按原流程处理。
+默认规则来自 `.agents/skills/feature/references/default-engineering-standards.md`，依次为 Engineering Invariants、Implementation Preferences、Baseline Conventions。
+先应用内置清单，再应用全局设置，最后分别叠加各仓设置。不变量仅接受 {id, rule} 追加，禁止 disabled 字段、内置 ID 重用及仓级覆盖全局不变量。
+偏好用 `disabled: true` 关闭并保留原文，`disabled: false` 恢复原文或附 rule 更新。
+查询默认范围也会验证整个扩展。不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离；已有 Tech Stack Check 的偏离审批继续按原流程处理。
+完整字段及示例见[配置章](instance-configuration.md#工程规范与实例偏好)。
 
 ## 配置提交主题策略
 
-在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `commit_policy`。本例适用于已登记根 repo `.` 的工作台。
-
-```yaml
-extensions:
-  commit_policy:
-    repos: ["."]
-    subject_pattern: '^(feat|fix|docs): [A-Za-z][A-Za-z0-9 .,!?-]*$'
-    max_subject_length: 72
-    guidance: "Use an English subject such as feat: Add search."
-```
-
-`repos` 省略或为空数组时覆盖所有已登记 repo。非空时逐项使用已登记的 repo 名。
-`subject_pattern` 接受非空白 JavaScript 正则字符串，匹配范围由表达式自身的锚点决定。
-`max_subject_length` 接受 1 到 500 的整数，按 Unicode 码点计数，达到上限仍可通过。
-至少提供一条规则，两条均配置时必须同时满足。可选的 `guidance` 字符串会随拒绝反馈返回。
-
-```sh
-forge instance contract commit_policy
-forge instance list --json
-forge instance show commit_policy default --json
-forge doctor .
-```
-
-`contract` 无需配置即可查询。配置有效时，`list` 和 `show` 返回相同的 `default` 条目。
-配置无效时，`doctor` 会指出对应字段。缺省时，`list` 省略该项，`doctor` 无相关提示。
+`extensions.commit_policy` 是全局策略，repos 为适用仓列表，配置后由 Guard 检查提交主题。详见[配置章](instance-configuration.md#提交主题和-pr-模板)。
 
 ## 配置任务运行目录清理
 
-在 `.workbench/workbench.yaml` 的现有 `extensions` 下加入 `runs_cleanup`。以下示例适用于已登记根仓 `.` 的工作台。
-
-```yaml
-extensions:
-  runs_cleanup:
-    warn_total_mb: 1024
-    min_dir_mb: 256
-    extra_globs: ["**/*.ndjson", "**/heap*.json"]
-    protect_globs: ["**/keep.json"]
-    repos:
-      ".":
-        min_dir_mb: 512
-        extra_globs: ["**/.next", "**/dist"]
-        protect_globs: ["**/dist/reports"]
-```
-
-两个阈值均为正整数，单位为 MiB，默认值分别为 1024 和 256。两组模式默认为空数组，仓级配置默认为空映射。
-模式用 `Bun.Glob.match` 匹配相对于 `.workbench/runs/<task_id>/` 的 POSIX 路径。
-例如 `**/heap*.json` 同时匹配顶层和深层的堆快照。请给以星号开头的 YAML 字符串加引号。
-空白模式、绝对路径、含 `..` 路径段或反斜杠的模式均无效。这里只接受声明式数据，不能配置清理脚本。
-
-每个任务单独计算规则。选择模式和保护模式各自合并全局与所有挂载仓的值并去重。
-挂载仓中只要有仓显式设置 `min_dir_mb`，就取这些显式值的最大值。例如全局为 256、两仓分别为 64 和 128 时，有效阈值为 128。
-没有仓显式设置时才用全局值。`warn_total_mb` 只允许在全局设置。
-
-用 `forge instance contract runs_cleanup` 查看协议，使用 `forge instance list` 或
-`forge instance show runs_cleanup default --json` 核对配置。未知字段、未登记仓或非法值会使 `forge doctor` 报错，并阻止清理预览与执行。
-`extensions.optional_skips` 可包含 `runs_cleanup`，不会跳过配置校验。
-执行前请核对[预览与保护范围](../04-operations/cli-and-troubleshooting.md#清理已关闭任务的分支工作树与运行目录)。
+`extensions.runs_cleanup` 的全局与挂载仓 glob 合并，显式仓级 min_dir_mb 取最大值，无仓声明才取全局阈值。
+`reclaimable_globs` 只提供候选资格，清理仍核对证据、活动引用及删除前身份。
+`forge ledger prune --heavy-runs` 预览终态运行目录；启用活动缓存清理时可用 `--active-caches` 预览。
+详细触发、保护与保留规则见[配置章](instance-configuration.md#配置任务运行目录清理)。
 
 ## 初始化与同步的发布边界
 
@@ -302,7 +102,7 @@ extensions:
 
 ### 安装计划如何判定覆盖权
 
-v0.13.9 的计划先解析配置和 Skill 及其 reference，再渲染骨架和角色。若从带源码的套件 checkout 安装，
+本版计划先解析配置和 Skill 及其 reference，再渲染骨架和角色。若从带源码的套件 checkout 安装，
 CLI 会在临时目录从当前源码构建，避免 checkout 中的旧构建产物混入。发行目录没有该入口源码时读取发行包。
 
 `.workbench/kit-lock.json` 保存套件名、版本、来源目录、可取得的来源提交和受管文件摘要。
@@ -382,7 +182,7 @@ extensions:
 - **工作材料**检查登记 repo 的卡片、地图结构与索引，并通过只读账本连接校验事件链。
 
 `doctor` 检查项目动作的路径格式。生效的 `prepare` 或验证动作若声明了 `inputs` 或带目录的相对程序路径，
-会在 `verification` 警告中列出动作 ID，提示文件检查延迟到 `forge verify` 选定 SHA 后执行。
+会在 `verification` 诊断中提示延迟到 `forge verify` 选定 SHA 后检查。Doctor 还检查现有已登记 checkout 中各默认和命名计划的 prepare、verify 动作声明 inputs，缺少或不可读时逐项给出警告。
 届时按提交树核对文件和程序可执行位。外部程序能否在本机运行由诊断和执行入口检查，读取验证策略只需其声明。私有适配器的文件则在实例目录检查。
 
 `extension_hints` 带扩展名、适用范围、原因与契约命令。例如缺验证阶段会按 repo 提示，
