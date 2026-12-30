@@ -10,6 +10,7 @@ import { waiverReferenceValid } from "../../ledger/review-facts/baseline-waivers
 import { readReviewReceipt } from "../../ledger/review-facts/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
 import { historicalReuse } from "./historical-verification-reuse";
+import { diagnosticRepositories, receiptStageDiagnostics } from "./verification-diagnostics";
 import { evidenceSource, reviewFactKind } from "../../ledger/base/types";
 import {
   currentVerificationMeta,
@@ -59,6 +60,7 @@ type Fact = {
   freeze_seq: number | null;
   role: string | null;
   summary: string | null;
+  stage_diagnostics?: ReturnType<typeof receiptStageDiagnostics>;
 };
 type History = { count: number; pass?: Fact; failure?: Fact };
 export type EvidenceHistories = Partial<Record<EvidenceGroup, History>>;
@@ -274,6 +276,7 @@ function applyEvidence(
   original: HistoricalEvent,
   data: Payload,
   repo: string,
+  repositories: readonly string[],
 ) {
   if (!original.sha || !isOid(original.sha) || !data.kind || state.spec.state === "AMENDED") return;
   const branches = state.mounts.get(repo);
@@ -312,6 +315,15 @@ function applyEvidence(
 
   const attachment = state.attachments.get(key) ?? {};
   function add(category: EvidenceKind, status: "pass" | "fail", role: string | null = null) {
+    const diagnostics =
+      category === "verify" && data.kind === "verify"
+        ? receiptStageDiagnostics(meta?.stages, [
+            ...repositories,
+            ...state.mounts.keys(),
+            repo,
+            original.repo ?? repo,
+          ])
+        : [];
     const fact = {
       seq: event.seq,
       kind: category,
@@ -322,6 +334,7 @@ function applyEvidence(
       freeze_seq: spec.freeze_seq,
       role,
       summary: typeof data.summary === "string" ? data.summary : null,
+      ...(diagnostics.length && { stage_diagnostics: diagnostics }),
     };
     record(attachment, category, status, fact);
     record(state.overall, category, status, fact);
@@ -365,7 +378,12 @@ function applyEvidence(
 }
 
 /** Advance event-time eligibility before recording facts, preserving prior rounds in the summary. */
-function applyEvent(ledger: ReadLedger, state: State, event: HistoricalEvent) {
+function applyEvent(
+  ledger: ReadLedger,
+  state: State,
+  event: HistoricalEvent,
+  repositories: readonly string[],
+) {
   const root = ledger.workbenchRoot;
   const data = JSON.parse(event.payload_json) as Payload | null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
@@ -408,7 +426,8 @@ function applyEvent(ledger: ReadLedger, state: State, event: HistoricalEvent) {
         for (const kind of data.stale_stages) if (typeof kind === "string") state.stale.add(kind);
       break;
     case "EVIDENCE_CAPTURED":
-      if (event.repo) applyEvidence(ledger, state, event, data, normalizeRepo(root, event.repo));
+      if (event.repo)
+        applyEvidence(ledger, state, event, data, normalizeRepo(root, event.repo), repositories);
       break;
     default:
       if (waiverTypes.has(event.event_type)) applyWaiver(state, event, data as unknown as Waiver);
@@ -418,6 +437,7 @@ function applyEvent(ledger: ReadLedger, state: State, event: HistoricalEvent) {
 /** Fold ordered ledger history once for an overview or one detail, rechecking historical Git evidence only for mixed receipts. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = readEvidenceHistoryEvents(ledger.db, taskId);
+  const repositories = diagnosticRepositories(ledger.workbenchRoot, []);
   const histories = new Map<string, HistoricalEvidence>();
   let state: State | undefined;
   for (const event of rows) {
@@ -433,7 +453,7 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
       });
     }
     try {
-      applyEvent(ledger, state, event);
+      applyEvent(ledger, state, event, repositories);
     } catch {
       // A malformed event cannot attest historical evidence.
     }

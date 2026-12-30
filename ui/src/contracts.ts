@@ -49,6 +49,7 @@ interface EvidenceReceipt {
   ts: string;
   freeze_seq: number | null;
   role: string | null;
+  stage_diagnostics?: Array<{ stage: string; non_inherited_reason: string; non_inherited_detail?: string }>;
 }
 
 export type EvidenceKind = "review" | "verify" | "fat";
@@ -271,6 +272,8 @@ export interface Evidence extends Binding {
   duration_ms?: number | null;
   attempts?: number;
   flaky_recovered?: true;
+  non_inherited_reason?: string;
+  non_inherited_detail?: string;
   waiver_id?: string;
   exit_code?: number | null;
   seq: number;
