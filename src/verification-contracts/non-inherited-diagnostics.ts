@@ -28,7 +28,7 @@ export function safeDiagnosticSample(value: string, repositories: readonly strin
         part === "." ||
         part === ".." ||
         sensitiveRuntimeKey(part) ||
-        /^(?:\.env(?:\.|$)|\.git(?:config|$)|\.ssh$|\.gnupg$|\.aws$|\.npmrc$|\.netrc$|id_(?:rsa|ed25519|ecdsa)|private(?:[._-]|$)|key(?:s|[._-]|$)|.*\.(?:pem|key|pfx|p12|kdbx)$)/i.test(
+        /^(?:\.env(?:rc|\.|$)|\.git(?:config|$)|\.(?:ssh|gnupg|aws|azure|kube|docker|config|npmrc|netrc|pypirc)$|id_(?:rsa|ed25519|ecdsa)|private(?:[._-]|$)|key(?:s|[._-]|$)|.*\.(?:pem|key|pfx|p12|kdbx)$)/i.test(
           part,
         ),
     )
@@ -38,6 +38,7 @@ export function safeDiagnosticSample(value: string, repositories: readonly strin
   for (const repo of repositories) {
     if (!repo || repo === ".") continue;
     for (const name of [repo, basename(repo)]) {
+      if (!name) continue;
       const escaped = name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
       if (new RegExp("(?<![A-Za-z0-9])" + escaped + "(?![A-Za-z0-9])", "u").test(value)) return false;
     }
