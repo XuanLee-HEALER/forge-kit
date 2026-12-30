@@ -228,7 +228,7 @@ readiness 的 `evidence_sources` 按 repo、分支、候选 `head` 和 `kind` �
 readiness 分别检查默认全量计划及 `required_profiles` 指定的各命名计划，核对当前 HEAD、冻结轮、水位、环境、`policy_sha256` 与配置阶段选择。
 原始实跑结果、阶段继承、条件跳过与明确缩减分别登记。继承以原始通过提交和事件序号为依据；缩减在 `meta.narrowed_stages` 中留痕，只有同计划与因果输入的独立有效原始证据足够时才满足就绪。
 最新事件不能替代原始实跑证据，后续相关失败或破损记录可能切断旧通过记录。缺证则取得实跑回执。
-具体选择、预检及夹具边界见[隔离验证](verify-and-fixtures.md)。
+跨冻结同 HEAD 的阶段继承须重新核验原始实跑来源，并写入当前冻结轮的新完整回执。具体选择、预检及夹具边界见[隔离验证](verify-and-fixtures.md)。
 
 ### readiness 怎样建议验证环境
 

@@ -46,7 +46,7 @@ flowchart TD
 repo 存在于磁盘上和 repo 已登记是两个事实。登记影响本地 Hook 和任务归属，
 [地图扫描](living-map.md)还可以从文件系统发现候选 repo。实例配置的 `repos` 回答登记问题。
 
-完整的 14 项扩展、默认值、覆盖层级和匿名多仓配置见[实例配置与扩展契约](instance-configuration.md)。这里保留共同的配置读法。准备动作 ID 放入 `extensions.verification.prepare`，验证动作先绑定阶段，再列入验证计划。例如阶段 `affectedTests: {action: affectedTests, depends_on: [staticCheck]}`，全局 `fail_fast: false` 允许独立阶段继续执行。仓级验证列表整组替换；`when_globs`、`exclude_globs`、依赖、重试属于阶段，`inputs` 属于动作。命名 profiles 与 required_profiles 及证据复用规则见[验证入口](../02-engine/verify-and-fixtures.md)。
+完整的 15 项扩展、默认值、覆盖层级和匿名多仓配置见[实例配置与扩展契约](instance-configuration.md)。这里保留共同的配置读法。准备动作 ID 放入 `extensions.verification.prepare`，验证动作先绑定阶段，再列入验证计划。例如阶段 `affectedTests: {action: affectedTests, depends_on: [staticCheck]}`，全局 `fail_fast: false` 允许独立阶段继续执行。仓级验证列表整组替换；`when_globs`、`exclude_globs`、依赖、重试及独立时限属于阶段，`inputs` 属于动作。命名 profiles 与 required_profiles 及证据复用规则见[验证入口](../02-engine/verify-and-fixtures.md)。
 变更输入、选择回执和有效跳过的判定见[阶段执行、回执与失效](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)。
 仓内接入及全量回退见[受影响测试](../04-operations/development-and-testing.md#受影响测试)。
 

@@ -74,8 +74,8 @@ flowchart TD
 | 观察 | `rt` | `list` 查绑定，按需看 `status`、`changes`、`logs`、`query`、`metrics` | [扩展边界](../01-architecture/three-layers.md) |
 | 观察 | `ui` | 查看注册表、前台预览、管理本机服务 | [Observatory](../03-workbench/observatory.md) |
 | 观察 | `rex` | 核对原生集成状态、待审批项和会话归属 | [Rex](../00-start/rex.md) |
-| 工程 | `git` | `status` 看工作树，`sweep` 检查清理候选，`--apply` 会执行清理 | [自举开发](development-and-testing.md) |
-| 工程 | `verify` | 执行配置阶段或定向检查，核对候选版本与实际结果 | [隔离验证](../02-engine/verify-and-fixtures.md) |
+| 工程 | `git` | `status` 看工作树，`drift` 分析协作漂移，`sweep` 检查清理候选，`--apply` 会执行清理 | [自举开发](development-and-testing.md) |
+| 工程 | `verify` | 执行配置阶段或定向检查，`--plan` 只读预演，核对候选版本与实际结果 | [隔离验证](../02-engine/verify-and-fixtures.md) |
 | 交付 | `ledger` | 管理任务、规格、证据、批准与归档 | [账本](../02-engine/ledger-and-evidence.md) |
 | 交付 | `waiver` | 与 `ledger waiver` 共用注册逻辑，支持 `create`、`list`、`revoke` | [评审覆盖](../02-engine/review-model.md) |
 | 交付 | `ship` | 对批准信封用 `evaluate` 评估资格，`run` 执行交付 | [快轨](../02-engine/delivery-and-ship.md) |
@@ -87,7 +87,9 @@ flowchart TD
 `rt` 的只读保证取决于适配器、目标和实际凭据。先读 `forge rt list --json`，
 再结合目标端实际授予该账号的权限决定是否请求外部数据。
 
-## 十一个排障剧本
+<a id="十一个排障剧本"></a>
+
+## 十二个排障剧本
 
 以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记 repo 名。
 根 repo 已登记时 repo 名是 `.`。跨 repo 任务先看全局结果，再逐 repo 缩小范围。
@@ -300,6 +302,30 @@ forge rex pending --json
 在设置该变量的进程环境中用 `unset FORGE_REX_ASK` 恢复。
 自动拒绝会结束该次尝试，不存在等待中的人工批准；真正的人审应核对审批项及绑定范围。
 修正归属或恢复客户端后重新查询状态，再使用正常入口提出该次动作。
+
+### 12. 共享分支前进或与本任务分叉
+
+先确定任务基线、自己的候选和外部目标，以本地固定 Git 引用分析：
+
+```sh
+forge git drift --repo "$REPO" --ours "$OURS" --target "$TARGET" --base "$BASE" --json
+forge git drift --repo "$REPO" --ours "$OURS" --target "$TARGET" --task "$TASK" --mode integrate --strict --json
+```
+
+默认 forward 要求 ours 是 target 的祖先，基线取 --base 或 --task 对应挂载；失去祖先关系即返回 not_ancestor。integrate 支持有共同祖先的分叉，未指定基线或任务时回退到共同祖先。先确保本地 Git 历史和对象完整、Git 支持 --attr-source 及 merge-tree --write-tree、仓配置无需自定义合并驱动或默认驱动。模拟在临时对象存储中离线进行，不改源仓引用、索引、文件、对象或账本。
+
+三路归责按任务基线到 ours 的改动（`ours_files`）、ours（forward）或共同祖先（integrate）到 target 的外部改动（`theirs_files`），以及 Git 真实三路合并模拟识别的冲突（`conflict_files`）。`overlap_files` 为双方改动的交集且排除冲突，`disjoint_theirs_files` 为外部独立改动；`scoping_context` 给出需要语义定界的路径和双方增删行数（二进制为 null）。
+
+| 裁决 | 后续处理 |
+| --- | --- |
+| benign_drift | 保留仍符合资格的证据和活动夹具 |
+| overlap_needs_scoping | 分析交叠路径、记录语义影响范围 |
+| conflict_reverify | 保守重验相关验证阶段 |
+| not_ancestor | 路径及阶段清单为空，无法据此确认复用 |
+
+有效分析默认退出 0；--strict 仅 benign_drift 为 0，其余三档为 2。非法输入或分析失败退出 1，应先修复输入、历史或配置问题。affected_stages 和 unaffected_stages 根据冲突与交叠路径在所选验证计划（可用 --profile 指定）中的过滤条件、输入及依赖推断相对影响。当前候选的回执资格须独立核验。
+
+在确定范围后用 [验证预演](../02-engine/verify-and-fixtures.md#验证预演) 与 [doctor 验证健康检查](../03-workbench/instance-configuration.md#共享验证脚手架与健康检查) 排查执行输入、超时和选测问题。预演及漂移裁决均不产生通过证据。
 
 ## 代码路标
 

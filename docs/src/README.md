@@ -6,7 +6,7 @@
 
 这份档案面向接手 forge-kit 的维护者和架构师。
 它从这类跨模块的问题出发，解释哪些输入决定结论、谁有权改变事实，以及哪些信息只能用来定位问题。
-源码基线为 **v0.13.28**，仅支持 macOS（Darwin），专为 Codex 工作流编排设计。
+源码基线为 **v0.13.29**，仅支持 macOS（Darwin），专为 Codex 工作流编排设计。
 初次体验请先阅读[安装](00-start/installation.md)与[三分钟上手](00-start/quick-start.md)。全书分五篇，涵盖架构决策、核心引擎、工作台与观测、自举运维、工程实战与方法论。
 
 ## 先区分三类问题
@@ -67,6 +67,12 @@
 先读[三层架构](01-architecture/three-layers.md)，沿一次任务区分规则、实例和事实。
 再读[源码四域拓扑](01-architecture/module-boundaries.md)，了解哪些依赖方向会在静态检查时被拒绝。
 最后用[关键设计取舍](01-architecture/design-decisions.md)核对改动会重新引入哪些风险。
+
+### 从 v0.13.28 升级
+
+并行任务遇到共享分支前进或分叉，先用 [git drift](04-operations/cli-and-troubleshooting.md) 归责并定界影响。
+准备重型验收前查[验证健康检查](03-workbench/instance-configuration.md#共享验证脚手架与健康检查)与[验证预演](02-engine/verify-and-fixtures.md#验证预演)。
+已有历史回执时，核对[跨冻结复用条件及非继承原因](02-engine/verify-and-fixtures.md#跨冻结的同-head-阶段继承)，在[Observatory](03-workbench/observatory.md)中区分阶段实际耗时和旧记录缺字段的情况。
 
 ### 排查判定差异
 

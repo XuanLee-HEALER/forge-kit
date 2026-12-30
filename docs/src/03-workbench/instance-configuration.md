@@ -15,7 +15,7 @@
 | --- | --- |
 | ledger | 启用默认 true，保留 90 天；豁免文件上限 3、行数 40，且需匹配 allowed globs、避开 protected code；详见[账本](../02-engine/ledger-and-evidence.md) |
 | guard | 默认保护 main、master，生产主机及目标初始空列表；默认禁止共享工作树危险操作和账本直改，其他策略见 [Guard](../02-engine/guard-and-hooks.md) |
-| extensions | 下表 14 个获准根键，未知根键拒绝解析 |
+| extensions | 下表 15 个获准根键，未知根键拒绝解析 |
 | 独立文件 | models.toml 配置模型和角色，ship-policy.yaml 配置交付保护（含快轨禁区），均位于 .workbench/ |
 
 从工作台根运行：
@@ -53,6 +53,7 @@ failure_parser、skill_addenda 是契约名，分别配置在 stages 与 skills�
 | runs_cleanup | 全局及仓级候选规则 | runs_cleanup default |
 | skills | 全局核心 Skill ID | `skill <id>` |
 | optional_skips | 全局提示名列表 | forge doctor --json |
+| harnesses | 全局 ID，覆盖已登记仓 | `harnesses [repo]` |
 
 ## 动作、阶段与验证计划
 
@@ -67,6 +68,7 @@ stage 的 options 追加在动作 argv 后。
 | when_globs、exclude_globs | verify 阶段非空 repo 相对 glob 数组，支持 *、**、?，路径至少满足包含且不被排除；删除及重命名两端都参与 |
 | depends_on | verify 阶段的去重直接依赖 ID；必须在每个有效列表中先于依赖者，不能成环 |
 | always | verify 阶段布尔默认 false，选中条件始终满足，完整验证时阻止整批复用 |
+| timeout_ms | verify 阶段独立时限（正整数毫秒，最大 2147483647），省略则使用当前有效验证计划时限 |
 | flaky_retries | verify 阶段整数 0–2，默认 0，仅成功启动且正常非零退出、无 termination 时追加尝试，失败日志保留 |
 | failure_parser | verify 阶段引用 purpose: parse；完整脱敏日志经 stdin 输入，输出 version 1 的 failures JSON，契约 `failure_parser` |
 | observe | 仅交付阶段可引用 purpose: observe 的独立动作，用于只读确认；受保护自定义交付阶段必填 |
@@ -82,7 +84,7 @@ stage 的 options 追加在动作 argv 后。
 | environment | worktree，使用干净工作树现有依赖并跳过 prepare；isolated 顺序执行 prepare 后运行阶段 |
 | prepare、stages、required_evidence | 默认 []，按字段继承，prepare 用 [] 清空，仓级 stages 必须是非空验证阶段序列；required_evidence 为非内置且不重复的证据类型 ID |
 | fail_fast | false，仓级显式 false 可覆盖 true |
-| timeout_ms | 全局 120000，仓级不可直接设置；单阶段超时 |
+| timeout_ms | 全局 120000，仓级不可直接设置；阶段未单独配置时的时限，可由命名计划覆盖 |
 | prepare_timeout_ms | max(300000, timeout_ms)，可仓级覆盖，每个准备动作独立计时 |
 | max_parser_input_mb | 4 MiB，可仓级覆盖，1–64 整数；原始失败日志与 waiver attachment 输入限制 |
 | forbidden_paths、non_advanceable_globs | 默认 []，仓级整列替换（[] 清空）；前者阻止含匹配路径的实际验证，后者阻止匹配变更的证据递进 |
@@ -95,6 +97,46 @@ profile 省略的字段继承当前仓的默认计划。交付就绪要求正常
 用 `forge verify --profile <name>` 选择命名计划。定向 `--stage` 选择阶段与传递依赖；
 `--narrow-stage <stageId=reason>` 记录 meta.narrowed_stages，仍检查输入、夹具、禁区，不产生执行结果或继承源。
 缩减只有独立有效的原始实跑证明同计划、因果输入时才满足就绪。详见[验证与夹具](../02-engine/verify-and-fixtures.md)。
+
+## 共享验证脚手架与健康检查
+
+`extensions.harnesses` 登记跨会话共用的验证入口、覆盖仓和生命周期，示例中的文件需由项目事先提供：
+
+```yaml
+extensions:
+  harnesses:
+    acceptance:
+      repos: ["."]
+      description: Shared acceptance fixtures and stage runner
+      entrypoint: scripts/acceptance.ts
+      lifecycle:
+        setup: [bun, scripts/acceptance.ts, setup]
+        stage: [bun, scripts/acceptance.ts, stage]
+        teardown: [bun, scripts/acceptance.ts, teardown]
+      drift_policy: forge-git-drift
+      cleanup_guarantee: lease-manifest
+      docs: docs/acceptance.md
+```
+
+ID 遵循实例 ID 规则，repos 为不重复的已登记仓，description 非空。entrypoint 和可选 docs 是受管理的可读相对文件，先查实例根；根内缺失时须在每个覆盖仓存在。绝对路径、父目录跳转及受管路径中的符号链接均拒绝。lifecycle 仅接受 setup、stage、teardown，至少一项非空字符串 argv，首项非空白。可选 drift_policy 为 `forge-git-drift`、`ancestor-and-diff` 或 `exact`，cleanup_guarantee 为 `lease-manifest`、`idempotent` 或 `manual`。
+
+```sh
+forge instance contract harnesses
+forge instance show harnesses --json
+forge instance show harnesses . --json
+forge doctor --json
+```
+
+契约显示字段规则，show 显示有效声明及来源（可选仓筛选）。声明和查询不执行这些命令，不授予远端权限，也不能替代 required_evidence。生命周期与清理保证由项目脚手架实际兑现，治理方式见[自举开发](../04-operations/development-and-testing.md)。
+
+`forge doctor` 的 `verification_hygiene` 为建议性诊断，按以下条件提示；正式验证及交付仍按原门槛判定。
+
+| code | 触发条件 | 处理 |
+| --- | --- | --- |
+| coarse_stage_timeout | 任一有效默认或命名计划至少有两个阶段，共用时限至少 600000 ms，且均未声明自身时限 | 测量每阶段实际耗时后配置 timeout_ms |
+| unscoped_stage | 纳入任一有效计划的阶段同时缺 when_globs 与 exclude_globs | 测量选测范围并按职责配置路径过滤 |
+| missing_harness_for_required_evidence | 仓默认 required_evidence 非空且无覆盖该仓的 harness | 登记共享入口和生命周期，提交实际必需证据 |
+| recent_slow_or_timeout_stage | 最近 50 条工具 verify 的 EVIDENCE_CAPTURED 中，非复用且有退出码的实跑阶段实际超时终止或整数耗时至少 300000 ms，按 repo/stage 去重 | 查阶段日志，拆分慢测试或校准时限 |
 
 ## 匿名多仓示例
 
