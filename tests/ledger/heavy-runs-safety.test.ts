@@ -351,3 +351,78 @@ test(
   },
   timeout,
 );
+
+for (const change of ["candidate", "ancestor", "state", "report", "live", "recency"] as const) {
+  test(
+    "T07 active cache revalidation catches " + change + " changes",
+    () => {
+      withCleanupFixture(({ s, configure, open, json }) => {
+        configure({
+          runs_cleanup: { allow_active_task_cleanup: true, keep_recent: 1, reclaimable_globs: ["**/cache"] },
+        });
+        open("changed");
+        const selected = runs + "/changed/old/cache";
+        const newest = runs + "/changed/new/cache";
+        const oldFile = s.privateFile(selected + "/payload", "first");
+        const newerFile = s.privateFile(newest + "/payload", "new");
+        const oldDir = join(s.work, selected);
+        const newDir = join(s.work, newest);
+        for (const path of [oldFile, oldDir]) utimesSync(path, 100, 100);
+        for (const path of [newerFile, newDir]) utimesSync(path, 200, 200);
+        expect(json("ledger", "prune", "--active-caches", "--json").candidates).toEqual([selected]);
+        const patch = {
+          candidate:
+            "renameSync(oldDir, oldDir + '-original'); mkdirSync(oldDir); writeFileSync(file, 'other');",
+          ancestor:
+            "renameSync(parent, parent + '-original'); mkdirSync(oldDir, {recursive:true}); writeFileSync(file,'other');",
+          state: "writer.db.query(\"UPDATE tasks SET status='CLOSED' WHERE task_id='changed'\").run();",
+          report:
+            "writer.recordEvidence({task_id:id,kind:'review',status:'pass',source:'tool',summary:'new report',meta:{report_path:file}});",
+          live: "writeFileSync(join(oldDir, 'build.active'), String(process.pid));",
+          recency: "utimesSync(file,300,300); utimesSync(oldDir,300,300);",
+        }[change];
+        const preload = s.privateFile(
+          "../active-fault.ts",
+          `
+        import { mkdirSync, renameSync, writeFileSync, utimesSync } from "node:fs";
+        import { join, dirname } from "node:path";
+        import { Ledger } from ${quoted(join(kit, "src/ledger/store.ts"))};
+        const file = ${quoted(oldFile)}, oldDir = dirname(file), parent = dirname(oldDir);
+        const getTask = Ledger.prototype.getTask;
+        let calls = 0;
+        Ledger.prototype.getTask = function(id) {
+          if (id === "changed" && ++calls === 2) {
+            const writer = new Ledger(this.workbenchRoot);
+            try { ${patch} } finally { writer.closeDb(); }
+          }
+          return getTask.call(this,id);
+        };
+      `,
+        );
+        const result = s.run([
+          "bun",
+          "--preload",
+          preload,
+          cli,
+          "ledger",
+          "prune",
+          "--active-caches",
+          "--apply",
+          "--json",
+        ]);
+        expect(result.code, result.out + result.err).not.toBe(0);
+        expect(JSON.parse(result.out)).toMatchObject({
+          candidates: [selected],
+          failed: [selected],
+          deleted: [],
+          deleted_bytes: 0,
+        });
+        expect(readFileSync(oldFile, "utf8")).toBe(
+          ["ancestor", "candidate"].includes(change) ? "other" : "first",
+        );
+        expect(readFileSync(newerFile, "utf8")).toBe("new");
+      });
+    },
+    timeout,
+  );
+}
