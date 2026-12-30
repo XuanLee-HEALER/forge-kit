@@ -11,6 +11,8 @@ import type { GitDriftCliOptions } from "../workbench-ops/wb-git-drift";
 import type { VerifyOptions } from "../verify/wb-verify";
 import { redactSecrets } from "../shared/redact";
 
+type VerifyCommandOptions = VerifyOptions & { plan?: boolean; json?: boolean; reuse?: boolean };
+
 /**
  * Register verification options and preserve the explicit command after the first separator verbatim.
  * Load the verifier during execution and derive the exit status from its result.
@@ -35,6 +37,12 @@ function registerVerifyCommand(program: Command) {
       collectOption,
     )
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
+    .option(
+      "--plan",
+      "Preview configured stages and static preflight without executing or recording verification",
+    )
+    .option("--json", "Print JSON (default for execution)")
+    .option("--no-reuse", "Disable whole-receipt and stage-proof reuse")
     .option("--isolated", "Run in a temporary checkout, with declared prepare actions before verification")
     .option("--offline", "Set FORGE_VERIFY_OFFLINE=1 for prepare actions")
     .option("--fixture-env <name>", "Allow an environment fixture", collectOption)
@@ -58,6 +66,9 @@ function registerVerifyCommand(program: Command) {
       {"executed_count":2,"reused_count":1,"skipped_count":1}
     Example JSON fields for whole-receipt reuse on the same HEAD:
       {"reused":true,"receipt_seq":42,"executed_count":0,"reused_count":0,"skipped_count":1}
+    Plan JSON ok reports static preflight. A skip can mean exclusion by selection or explicit
+    narrowing; prior_pass_seq and prior_pass_sha identify independently verified earlier proof.
+    A plan records no proof and formal execution rechecks the environment.
     In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
     Use --profile to select a configured named plan. Repeat --narrow-stage to skip selected stages
     with an evidence-based reason. Narrowed results count toward full verification only with valid prior proof.
@@ -82,9 +93,20 @@ function registerVerifyCommand(program: Command) {
     return parseOptions(separator === -1 ? argv : argv.slice(0, separator));
   };
   preserveOptionValueSyntax(verify);
-  verify.action(async (options: VerifyOptions) => {
-    const { verifyCli } = await import("../verify/wb-verify");
+  verify.action(async (options: VerifyCommandOptions) => {
     try {
+      options.noReuse = options.reuse === false;
+      if (options.plan) {
+        const { verifyPlanCli, formatVerificationPlan } = await import("../verify/verification-plan");
+        const result = verifyPlanCli(options, forwarded);
+        if (options.json) printResult(result);
+        else {
+          console.log(formatVerificationPlan(result));
+          process.exitCode = result.ok ? 0 : 1;
+        }
+        return;
+      }
+      const { verifyCli } = await import("../verify/wb-verify");
       printResult(verifyCli(options, forwarded));
     } catch (error) {
       throw new Error(redactSecrets(error instanceof Error ? error.message : String(error)));

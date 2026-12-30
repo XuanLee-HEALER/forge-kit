@@ -240,7 +240,10 @@ test("V04/V06 record direct blockers, propagate blocking, and continue independe
       ).toEqual(["build", "docs", "tail"]);
       expect(f.evidence()).toHaveLength(count + 1);
       const meta = f.evidence().at(-1)!.meta;
-      expect(meta.blocked_stages).toEqual([blocked("test", ...blockers), blocked("package", "test")]);
+      expect(meta.blocked_stages).toEqual([
+        { ...blocked("test", ...blockers), duration_ms: 0 },
+        { ...blocked("package", "test"), duration_ms: 0 },
+      ]);
       expect(meta.stages.map(({ stage }) => stage)).toEqual(["build", "docs", "tail"]);
       if (terminated) expect(JSON.stringify(meta.stages[0])).toMatch(/timeout|timed out/i);
       for (const stage of ["test", "package", ...(terminated ? ["build"] : [])]) {

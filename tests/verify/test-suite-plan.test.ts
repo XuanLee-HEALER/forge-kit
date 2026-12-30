@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, renameSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  changelogTests,
+  docsSourceTests,
+  localTestMappings,
+  testDomains,
+} from "../../scripts/test-affected-domains";
+import { fileSeconds } from "../../scripts/test-suite-weights";
 import { parseTestArguments, planTestJobs, type TestPlan } from "../../scripts/test-suite-plan";
 import { runTestPhases } from "../../scripts/test-suite-scheduling";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -57,9 +64,9 @@ const serial = [
   ...serialUi,
 ];
 
-function discover() {
+function discover(root = kit) {
   return [
-    ...new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(kit),
+    ...new Bun.Glob("tests/**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}").scanSync(root),
   ];
 }
 
@@ -69,7 +76,7 @@ test("the planner imports without running discovery, preparing fixtures or start
     const entry = s.privateFile(
       "import.ts",
       `import { strict as assert } from "node:assert";
-import { readdirSync } from "node:fs";
+import { readdirSync, renameSync, rmSync } from "node:fs";
 const before = readdirSync(process.env.TMPDIR);
 Bun.spawn = Bun.spawnSync = () => assert.fail("planner started a process");
 Bun.Glob = function () { assert.fail("planner began filesystem discovery"); };
@@ -268,4 +275,77 @@ test("a small mixed selection distributes both phase remainders across distinct 
   });
   expect(plans.flatMap(units).sort()).toEqual(units(planTestJobs(selected, selected, 2)));
   expect(plans.map((plan) => units(plan).length).sort()).toEqual([0, 0, 1, 1]);
+});
+
+function mappingDrift(
+  files: string[],
+  weights: Readonly<Record<string, number>>,
+  domains: ReadonlySet<string>,
+  exactMappings: readonly string[],
+) {
+  const discovered = new Set(files);
+  return {
+    missingWeights: files.filter((file) => !Object.hasOwn(weights, file)).sort(),
+    staleWeights: Object.keys(weights)
+      .filter((file) => !discovered.has(file))
+      .sort(),
+    missingDomains: files.filter((file) => !domains.has(file.split("/")[1])).sort(),
+    staleMappings: exactMappings.filter((file) => !discovered.has(file)).sort(),
+  };
+}
+
+test("A04 actual discovery, implicit domains, exact mappings and measured weights stay synchronized", () => {
+  const domains = new Set(testDomains.flatMap(([, targets]) => targets));
+  const exactMappings = [
+    ...new Set([
+      ...changelogTests,
+      ...docsSourceTests,
+      ...localTestMappings.flatMap(([, targets]) => targets),
+    ]),
+  ];
+  expect(mappingDrift(discover(), fileSeconds, domains, exactMappings)).toEqual({
+    missingWeights: [],
+    staleWeights: [],
+    missingDomains: [],
+    staleMappings: [],
+  });
+  for (const seconds of Object.values(fileSeconds)) expect(seconds).toBeGreaterThan(0);
+});
+
+test("A04 independently discovered addition, removal and rename expose stale or missing entries", () => {
+  const s = sandbox();
+  try {
+    const first = "tests/alpha/first.test.ts";
+    const second = "tests/beta/second.test.ts";
+    const renamed = "tests/gamma/renamed.test.ts";
+    const empty = { missingWeights: [], staleWeights: [], missingDomains: [], staleMappings: [] };
+    const weights = { [first]: 1, [second]: 2 };
+    const domains = new Set(["alpha", "beta"]);
+    s.privateFile(first, "// fixture");
+    s.privateFile(second, "// fixture");
+    const drift = () => mappingDrift(discover(s.work), weights, domains, [first, second]);
+    expect(drift()).toEqual(empty);
+    s.privateFile(renamed, "// added");
+    expect(drift()).toEqual({ ...empty, missingWeights: [renamed], missingDomains: [renamed] });
+    rmSync(join(s.work, renamed));
+    rmSync(join(s.work, first));
+    expect(drift()).toEqual({ ...empty, staleWeights: [first], staleMappings: [first] });
+    s.privateFile(first, "// restored");
+    s.privateFile(renamed, "");
+    renameSync(join(s.work, second), join(s.work, renamed));
+    expect(drift()).toEqual({
+      missingWeights: [renamed],
+      staleWeights: [second],
+      missingDomains: [renamed],
+      staleMappings: [second],
+    });
+    expect(
+      mappingDrift(discover(s.work), { [first]: 1, [renamed]: 2 }, new Set(["alpha", "gamma"]), [
+        first,
+        renamed,
+      ]),
+    ).toEqual(empty);
+  } finally {
+    s.cleanup();
+  }
 });

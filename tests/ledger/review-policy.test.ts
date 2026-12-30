@@ -6,7 +6,7 @@ import { parse, stringify } from "yaml";
 import { releaseCLI } from "../helpers/historical-kit";
 import { withReviewDelivery } from "../helpers/review-delivery";
 import { refusal, success, withLifecycle } from "../helpers/lifecycle-fixture";
-import { verify, type Fixture, type Repo } from "../helpers/evidence-fixture";
+import { verify, verifyAfterRefreeze, type Fixture, type Repo } from "../helpers/evidence-fixture";
 import { sandbox, type Sandbox } from "../helpers/sandbox";
 import { reviewSession } from "../helpers/review-session";
 
@@ -502,7 +502,7 @@ test(
           status: "pass",
         }),
       );
-      verify(f, task);
+      verifyAfterRefreeze(f, task);
       expect(onlyGap(readiness(f.s, task.id, false, required))).toMatch(gapRole("quality"));
       const fresh = review(f, task.id, repo, "quality");
       expect(fresh.seq).toBeGreaterThan(current);

@@ -103,6 +103,19 @@ export function preflightVerificationFixtures(entries: readonly string[], requir
     );
 }
 
+/** Observe supplied fixture bytes without creating snapshots or materializing files. */
+export function observeFixtureDigests(entries: readonly string[]) {
+  const digests: Record<string, string> = {};
+  for (const [name, path] of fixtureEntries(entries)) {
+    try {
+      digests[name] = digestFile(path);
+    } catch {
+      throw copyError(name);
+    }
+  }
+  return digests;
+}
+
 function copyError(name: string) {
   return new Error(
     "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",

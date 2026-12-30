@@ -74,12 +74,15 @@ export function evidenceHistory(
       if (kind === "verify" && Array.isArray(meta.stages) && meta.stages.length) {
         for (const result of meta.stages) {
           if (typeof result?.stage !== "string") continue;
+          const duration = number(result.duration_ms);
+          const timing = duration !== null && duration >= 0 ? { duration_ms: duration } : {};
           if (hasReuseReference(result)) {
             verification.push({
               ...entry,
               stage: result.stage,
               status: history?.reusedStages?.get(seq)?.has(result.stage) ? "reused" : "unverifiable",
               reused: true,
+              ...timing,
               ...(typeof result.reused_from_sha === "string" &&
                 isOid(result.reused_from_sha) && {
                   reused_from_sha: result.reused_from_sha,
@@ -105,6 +108,7 @@ export function evidenceHistory(
             ...entry,
             stage: result.stage,
             status: waived ? "waived" : stageStatus,
+            ...timing,
             ...(waiverId && { waiver_id: waiverId, exit_code: number(result.exit_code) }),
             ...(retryValid && {
               attempts: result.attempts,
@@ -112,8 +116,13 @@ export function evidenceHistory(
             }),
           });
         }
-      } else if (!Array.isArray(meta.narrowed_stages) || !meta.narrowed_stages.length)
-        verification.push(entry);
+      } else if (!Array.isArray(meta.narrowed_stages) || !meta.narrowed_stages.length) {
+        const duration = number(meta.stage_duration_ms);
+        verification.push({
+          ...entry,
+          ...(kind !== "verify" && duration !== null && duration >= 0 && { duration_ms: duration }),
+        });
+      }
       if (kind === "verify") {
         if (Array.isArray(meta.narrowed_stages)) {
           for (const item of meta.narrowed_stages)
@@ -123,6 +132,7 @@ export function evidenceHistory(
                 stage: item.id,
                 status: history?.validatedStageFacts?.has(seq) ? "narrowed" : "unverifiable",
                 summary: item.reason,
+                ...(item.duration_ms === 0 && { duration_ms: 0 }),
                 ...(history?.validatedStageFacts?.has(seq) &&
                   Number.isSafeInteger(item.prior_pass_seq) &&
                   item.prior_pass_seq > 0 &&
@@ -134,16 +144,31 @@ export function evidenceHistory(
               });
         }
         const selection = recordedVerificationSelection(meta);
-        for (const { id, reason } of selection?.skipped_stages ?? [])
-          verification.push({ ...entry, stage: id, status: "skipped", summary: reason });
+        for (const { id, reason, duration_ms } of selection?.skipped_stages ?? [])
+          verification.push({
+            ...entry,
+            stage: id,
+            status: "skipped",
+            summary: reason,
+            ...(duration_ms === 0 && { duration_ms }),
+          });
         if (
           selection &&
           (history?.validatedStageFacts?.has(seq) ||
             verificationStageFacts(status, meta, selection.selected_stages))
         ) {
-          for (const { id, reason, blocked_by } of recordedBlockedStages(meta, selection.selected_stages) ??
-            [])
-            verification.push({ ...entry, stage: id, status: "blocked", summary: reason, blocked_by });
+          for (const { id, reason, blocked_by, duration_ms } of recordedBlockedStages(
+            meta,
+            selection.selected_stages,
+          ) ?? [])
+            verification.push({
+              ...entry,
+              stage: id,
+              status: "blocked",
+              summary: reason,
+              blocked_by,
+              ...(duration_ms === 0 && { duration_ms }),
+            });
         }
       }
     }

@@ -121,6 +121,7 @@ export function readInstanceConfig(root: string) {
       "pr_template",
       "commit_policy",
       "runs_cleanup",
+      "harnesses",
     ],
     loc,
   );

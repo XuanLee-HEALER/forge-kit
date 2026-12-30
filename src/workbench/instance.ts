@@ -27,6 +27,7 @@ import { decodeEngineering } from "./instance-engineering";
 import { decodeSecurity } from "./instance-security";
 import { resolveCommitPolicy } from "./instance-commit-policy";
 import { resolvePrTemplate } from "./instance-pr-template";
+import { decodeHarnesses } from "./instance-harnesses";
 import { resolveRunsCleanup } from "./instance-runs-cleanup";
 import {
   decodeVerificationSettings,
@@ -94,6 +95,7 @@ export function resolveInstanceSettings(root: string, verificationProjection = f
       );
     }
   });
+  const harnesses = decodeHarnesses(root, repos, ext.harnesses, file, loc + ".harnesses");
   const techStack = decodeTechStack(root, file, ext.tech_stack, repos);
   const engineering = decodeEngineering(file, ext, repos);
   const security = decodeSecurity(file, ext, repos);
@@ -200,6 +202,7 @@ export function resolveInstanceSettings(root: string, verificationProjection = f
     repos,
     runtime,
     techStack,
+    harnesses,
     engineering,
     security,
     get runsCleanup() {

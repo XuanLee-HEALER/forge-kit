@@ -105,6 +105,8 @@ function calculateVerificationPolicy(
     const directory = verificationDirectory(root, repo, action.cwd, config.repos);
     const argv = [...action.argv, ...stage.value.options];
     const binding = verificationActionBindings(root, head, action, argv, directory, checkout, digests, true);
+    // Stage-specific timeouts are bound here, default timeouts in options below.
+    // The same entries bind dependency timeouts in each incremental closure.
     const entry = [id, stage.value, action, binding.policy];
     if (stage.value.failure_parser) {
       const parser = failureParserPolicy(

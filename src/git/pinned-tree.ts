@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "../shared/read-observer";
 import { join } from "node:path";
 import { runGit } from "./git";
 import { matchesGlob } from "../shared/path";
+export type IsolatedTreeEntry = { mode: string; oid?: string; source?: string };
 export type LockedTreeEntry = { path: string; mode: string; oid: string };
 export type LockedGitlinks = Record<string, LockedTreeEntry[]>;
 

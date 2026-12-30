@@ -11,7 +11,7 @@ import type { Action } from "../workbench/instance-actions";
 import type { verificationDirectory } from "../workbench/instance-verification";
 
 /** Wrap each declared file check in the caller's execution-time file version observation. */
-export type VerificationInputObserver = (file: string, verify: () => void) => void;
+export type VerificationInputObserver = (file: string, verify: () => void, checkoutRelative?: string) => void;
 
 /** Hash literal file bytes as a Git blob, in the object format used by the target repository. */
 function gitBlobOid(bytes: Buffer, oid: string) {
@@ -109,12 +109,16 @@ export function verificationActionBindings(
       for (const { path, mode, oid } of pinned) {
         if (oid === null) throw new Error("Missing verification file at selected commit: " + path);
         const file = localPath(executionDir, path);
-        observe(file, () => {
-          const actualMode = statSync(file).mode & 0o100 ? "100755" : "100644";
-          if (actualMode !== mode || gitBlobOid(readRequired(file), oid) !== oid)
-            throw new Error(label + " checkout file has changed: " + path);
-          if (projectFiles.get(path)) accessSync(file, constants.X_OK);
-        });
+        observe(
+          file,
+          () => {
+            const actualMode = statSync(file).mode & 0o100 ? "100755" : "100644";
+            if (actualMode !== mode || gitBlobOid(readRequired(file), oid) !== oid)
+              throw new Error(label + " checkout file has changed: " + path);
+            if (projectFiles.get(path)) accessSync(file, constants.X_OK);
+          },
+          path,
+        );
         paths.push(file);
       }
       for (const { path, target, digest } of files) {

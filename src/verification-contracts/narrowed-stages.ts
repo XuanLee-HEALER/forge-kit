@@ -49,10 +49,12 @@ export function recordedNarrowedStages(
     )
       return;
     if (
+      (entry.duration_ms !== undefined && entry.duration_ms !== 0) ||
       !Object.keys(entry).every((key) =>
         [
           "id",
           "reason",
+          "duration_ms",
           "prior_pass_seq",
           "prior_pass_sha",
           "incremental_policy_sha256",

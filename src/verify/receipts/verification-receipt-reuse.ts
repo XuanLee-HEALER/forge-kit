@@ -34,7 +34,7 @@ import type { VerificationSelection } from "../../verification-contracts/stage-s
 import type { VerificationRun } from "../execution/verification-run";
 
 /** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */
-function findReusableReceipt(
+export function findReusableReceipt(
   ledger: Ledger,
   snap: ReturnType<typeof executionSnapshot>,
   environment: VerificationEnvironment,
@@ -175,6 +175,7 @@ export function reuseVerification(
   policyDigest: string,
   checkout: VerificationCheckout,
   offline: boolean,
+  noReuse = false,
 ) {
   const { root, snap, schedule, fixtures, selection } = run;
   if (!selection) return;
@@ -209,6 +210,7 @@ export function reuseVerification(
       throw new Error("Verification reuse inputs changed during verification");
   };
   run.recheckReuseKey = recheckReuseKey;
+  if (noReuse) return;
   const receipt = ledger.db
     .transaction(() => {
       schedule?.checkpoint();
@@ -263,7 +265,7 @@ export function reuseVerification(
       receipt_seq: receipt.seq,
       task_id: snap.task_id,
       head: snap.head,
-      results: receipt.results,
+      results: receipt.results.map((result) => ({ ...result, duration_ms: 0 })),
       ...(run.profile !== undefined && { verification_profile: run.profile }),
     };
   }

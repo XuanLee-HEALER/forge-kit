@@ -15,6 +15,7 @@ import {
   timeout,
   verification,
   verify,
+  verifyAfterRefreeze,
   withEvidence,
 } from "../helpers/evidence-fixture";
 import { sandbox } from "../helpers/sandbox";
@@ -231,7 +232,8 @@ test(
       const nextFreeze = t.amend();
       expect(repo.head()).toBe(head);
       expect(old.seq).toBeLessThan(nextFreeze);
-      readyCandidate(f, t);
+      t.review();
+      verifyAfterRefreeze(f, t);
       gaps(f, t, ["staging"]);
       record(f, t, "staging");
       ready(f, t);
@@ -349,7 +351,8 @@ test(
       const freeze = preserved.amend();
       expect(freeze).toBeGreaterThan(pass.seq);
       expect(preserved.status().spec.evidence_floor_seq.fat).toBe(originalFloor);
-      readyCandidate(f, preserved);
+      preserved.review();
+      verifyAfterRefreeze(f, preserved);
       gaps(f, preserved, ["staging"]);
       record(f, preserved, "staging");
       ready(f, preserved);

@@ -2,8 +2,53 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { matchesGlob } from "../../shared/path";
 import { redactSecrets } from "../../shared/redact";
+import { runGit } from "../../git/git";
+import { treeEntries } from "../../git/pinned-tree";
 
 const globOptions = { posixPath: true, matchNewlines: true };
+
+/** Inspect the pinned isolated tree, including tracked directories and reachable submodule entries. */
+export function checkForbiddenTree(
+  checkout: string,
+  revision: string,
+  patterns: readonly string[],
+  fixedPaths?: Iterable<string>,
+) {
+  if (!patterns.length) return;
+  const paths = new Set(fixedPaths ?? [".git"]);
+  paths.delete(".");
+  if (!fixedPaths) {
+    const tree = runGit(checkout, ["--no-replace-objects", "ls-tree", "-rtz", revision], 10_000, true);
+    if (tree.code) throw new Error("Cannot check forbidden_paths in the selected commit");
+    for (const row of tree.stdout.split("\0")) {
+      if (!row) continue;
+      const tab = row.indexOf("\t");
+      paths.add(row.slice(tab + 1));
+    }
+    for (const entry of treeEntries(checkout, revision, [...patterns], "")) {
+      let path = entry.path;
+      while (path) {
+        paths.add(path);
+        const separator = path.lastIndexOf("/");
+        if (separator < 0) break;
+        path = path.slice(0, separator);
+      }
+    }
+  }
+  const violations = [...paths].filter((path) =>
+    patterns.some((pattern) => matchesGlob(path, pattern, true, globOptions)),
+  );
+  if (violations.length)
+    throw new Error(
+      redactSecrets(
+        "Forbidden verification paths (forbidden_paths): " +
+          violations
+            .sort()
+            .map((path) => JSON.stringify(path))
+            .join(", "),
+      ),
+    );
+}
 
 /** Reject local files, directories and links even when omitted from the Git index or ignored. */
 export function checkForbiddenPaths(checkout: string, patterns: readonly string[]): void {

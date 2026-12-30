@@ -4,6 +4,7 @@ import { locateRepo } from "../../workbench/locate-repo";
 import { resolveInstance } from "../../workbench/instance";
 import { diagnoseActionProgram, deliveryPurposes } from "../../workbench/instance-actions";
 import {
+  effectiveStageTimeout,
   projectDirectory,
   resolveVerificationForRepo,
   verificationStageCwd,
@@ -104,7 +105,11 @@ export function runInstanceStage(
           undefined,
           selected ? undefined : { target: "instance", path: realpathSync.native(cwd) },
         ).launch();
-    const result = log.run(argv, cwd, env, verification?.timeoutMs ?? settings.timeout_ms, launch);
+    const selection = selected ? resolveVerificationForRepo(cfg, selected.repo) : settings;
+    const timeoutMs = effectiveStageTimeout(stage.value, {
+      timeout_ms: verification?.timeoutMs ?? selection.timeout_ms,
+    });
+    const result = log.run(argv, cwd, env, timeoutMs, launch);
     verification?.onResult?.(result);
     if (onOutput) log.read(0, (chunk) => onOutput(chunk, Buffer.alloc(0)));
     if (!verification) {

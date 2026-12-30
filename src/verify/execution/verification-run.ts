@@ -58,6 +58,7 @@ export class VerificationRun {
   readonly blockedStages: BlockedStage[] = [];
   private readonly logs = new Map<string, VerificationLog>();
   phase = "instance configuration";
+  targetedStageStarted?: number;
   canRecordAborted = true;
   environment?: VerificationEnvironment;
   fixtureSnapshot?: ReturnType<typeof captureVerificationFixtures>;
@@ -141,6 +142,7 @@ export class VerificationRun {
     this.narrowedStages.push({
       id,
       reason,
+      duration_ms: 0,
       ...(candidate?.reused_from_seq !== undefined &&
         candidate.reused_from_sha &&
         proof && {
@@ -269,7 +271,10 @@ export class VerificationRun {
     const failure = this.finishLog(key, true);
     const command = kind ? redactArguments(argv) : ["forge", "verify"];
     const executed = kind && results.find((result) => result.kind === kind);
-    if (kind) results.push({ kind, stage: phase, command, exit_code: 1, ...failure });
+    const stageDuration =
+      this.targetedStageStarted === undefined ? 0 : Math.round(performance.now() - this.targetedStageStarted);
+    if (kind)
+      results.push({ kind, stage: phase, command, exit_code: 1, ...failure, duration_ms: stageDuration });
     if (snap.freeze_seq)
       this.saveReceipt(() => {
         recheckExecution(ledger, snap);
@@ -298,6 +303,7 @@ export class VerificationRun {
               ...(executed ? { failed_phase: phase } : { startup_failure: true }),
               started_at: new Date(started).toISOString(),
               duration_ms: Date.now() - started,
+              stage_duration_ms: executed?.duration_ms ?? stageDuration,
             },
           });
       });
@@ -439,6 +445,7 @@ export class VerificationRun {
             ...meta,
             ...this.fixtureMetadata(),
             duration_ms: Date.now() - started,
+            stage_duration_ms: meta.duration_ms,
             started_at: new Date(started).toISOString(),
             mode: "targeted",
             freeze_seq: snap.freeze_seq,

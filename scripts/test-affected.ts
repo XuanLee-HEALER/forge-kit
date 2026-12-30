@@ -4,45 +4,25 @@ import { isDeepStrictEqual } from "node:util";
 import { Command, InvalidArgumentError } from "commander";
 import { readChangedCommitPaths } from "../src/git/changed-paths";
 import { isOid, offlineGitInvocation, runProcess } from "../src/git/git";
-import { changelogTests, docsSourceTests, testDomains } from "./test-affected-domains";
+import { changelogTests, docsSourceTests, localTestMappings, testDomains } from "./test-affected-domains";
 
-const fullSuitePaths = new Set([
+export const fullSuitePaths = new Set([
   "bun.lock",
   "bunfig.toml",
   "tests/helpers/test-preload.ts",
   "scripts/test-environment.ts",
   "tsconfig.json",
   "biome.json",
+  // Ignore rules affect Git manifests, fixture discovery and packaged build trees.
   ".gitignore",
   "scripts/test-all.ts",
   "scripts/test-suite-plan.ts",
-  "scripts/test-suite-weights.ts",
   "scripts/test-suite-scheduling.ts",
   "scripts/test-affected.ts",
-  "scripts/test-affected-domains.ts",
   "scripts/check-version.ts",
-  "scripts/clean.ts",
-  "scripts/build-docs.ts",
   "scripts/build-shell-parser.ts",
-  "scripts/build-ui.ts",
-  "scripts/package-portable.ts",
-  "scripts/smoke-portable.ts",
-  "scripts/install.sh",
-  "scripts/prepare-historical-fixtures.ts",
-  "scripts/test-with-historical-fixtures.ts",
-  "scripts/historical-fixture-cache.ts",
-  "scripts/historical-fixture-releases.ts",
   "justfile",
   "bin/forge",
-  "LICENSE",
-  "README.md",
-  "README.zh-CN.md",
-  "tests/fixtures/readme-81a3f2e.md",
-  "CONTRIBUTING.md",
-  "SECURITY.md",
-  "docs/book.toml",
-  "docs/mermaid-init.js",
-  "docs/mermaid.min.js",
   "scripts/build.ts",
 ]);
 
@@ -264,6 +244,98 @@ function addStaticDependents(root: string, changed: Set<string>, tests: Set<stri
   }
 }
 
+const mappingPath = "scripts/test-affected-domains.ts";
+
+type MappingData = {
+  changelogTests: string[];
+  docsSourceTests: string[];
+  testDomains: string[][][];
+  localTestMappings?: string[][][];
+};
+
+/** Read literal declarations from Git or disk; never evaluate historical code. */
+function mappingData(source: string): MappingData {
+  const ts: typeof import("typescript") = require("typescript");
+  const tree = ts.createSourceFile(mappingPath, source, ts.ScriptTarget.Latest, true);
+  // The parser recovers from malformed syntax, so reject parse diagnostics
+  // before treating its declarations as a trustworthy baseline.
+  if ((tree as typeof tree & { parseDiagnostics: readonly unknown[] }).parseDiagnostics.length)
+    throw new Error("cannot parse mapping declarations");
+  const data: Record<string, unknown> = {};
+  function strings(node: import("typescript").Node): string[] {
+    if (!ts.isArrayLiteralExpression(node)) throw new Error("expected a literal mapping array");
+    return node.elements.map((item) => {
+      if (!ts.isStringLiteral(item)) throw new Error("expected a literal mapping string");
+      return normalizePath(item.text);
+    });
+  }
+  for (const statement of tree.statements) {
+    if (
+      !ts.isVariableStatement(statement) ||
+      !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+      !(statement.declarationList.flags & ts.NodeFlags.Const)
+    )
+      throw new Error("unexpected mapping declaration");
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || !declaration.initializer)
+        throw new Error("expected a named mapping declaration");
+      const name = declaration.name.text;
+      if (Object.hasOwn(data, name)) throw new Error("duplicate mapping declaration");
+      if (name === "changelogTests" || name === "docsSourceTests") {
+        data[name] = strings(declaration.initializer);
+      } else if (name === "testDomains" || name === "localTestMappings") {
+        if (!ts.isArrayLiteralExpression(declaration.initializer)) throw new Error("expected mapping rows");
+        data[name] = declaration.initializer.elements.map((row) => {
+          if (!ts.isArrayLiteralExpression(row) || row.elements.length !== 2)
+            throw new Error("expected a two-column mapping row");
+          return row.elements.map(strings);
+        });
+      } else throw new Error("unknown mapping declaration");
+    }
+  }
+  for (const name of ["changelogTests", "docsSourceTests", "testDomains"]) {
+    if (!Object.hasOwn(data, name)) throw new Error("missing mapping declaration " + name);
+  }
+  return data as MappingData;
+}
+
+/** Include both sides of changed rows, including deleted mappings. */
+function addMappingChanges(
+  root: string,
+  base: string | undefined,
+  directories: Set<string>,
+  files: Set<string>,
+) {
+  if (!base || !isOid(base)) throw new Error("no trusted baseline for " + mappingPath);
+  const commit = resolveCommit(root, base, "cannot resolve mapping baseline");
+  const before = mappingData(
+    utf8.decode(
+      gitBytes(root, ["cat-file", "blob", commit + ":" + mappingPath], "baseline mapping unavailable"),
+    ),
+  );
+  const after = mappingData(utf8.decode(readFileSync(join(root, mappingPath))));
+  for (const name of ["changelogTests", "docsSourceTests"] as const) {
+    for (const file of before[name]) if (!after[name].includes(file)) files.add(file);
+    for (const file of after[name]) if (!before[name].includes(file)) files.add(file);
+  }
+  for (const name of ["testDomains", "localTestMappings"] as const) {
+    const oldRows = before[name] ?? [];
+    const newRows = after[name] ?? [];
+    for (const [rows, other] of [
+      [oldRows, newRows],
+      [newRows, oldRows],
+    ]) {
+      for (const row of rows) {
+        if (other.some((candidate) => isDeepStrictEqual(row, candidate))) continue;
+        for (const target of row[1]) {
+          if (name === "testDomains") directories.add("tests/" + target);
+          else files.add(target);
+        }
+      }
+    }
+  }
+}
+
 /** Select with full-suite conditions taking priority over direct, mapped and transitive matches. */
 export function selectAffectedTests(checkout: string, input: ChangeInput): Selection {
   const changed = new Set(input.paths);
@@ -274,6 +346,19 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
     if (fullSuite) return { fullSuite };
 
     const directories = new Set<string>();
+    const staticRoots = new Set(changed);
+    const mappedFiles = new Set<string>(changed.has("CHANGELOG.md") ? changelogTests : []);
+    for (const [sources, files] of localTestMappings) {
+      if (!sources.some((source) => changed.has(source))) continue;
+      for (const source of sources) staticRoots.delete(source);
+      for (const file of files) mappedFiles.add(file);
+    }
+    if (changed.has(mappingPath)) {
+      staticRoots.delete(mappingPath);
+      // The suite plan also checks the actual mapping and weight inventory.
+      mappedFiles.add("tests/verify/test-suite-plan.test.ts");
+      addMappingChanges(root, input.base, directories, mappedFiles);
+    }
     // Python fixtures are launched by portable tests without a static import edge.
     if ([...changed].some((path) => inDirectory(path, "tests/portable") && path.endsWith(".py"))) {
       directories.add("tests/portable");
@@ -283,7 +368,6 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
         for (const domain of domains) directories.add("tests/" + domain);
       }
     }
-    const mappedFiles = new Set<string>(changed.has("CHANGELOG.md") ? changelogTests : []);
     if ([...changed].some((path) => inDirectory(path, "docs/src"))) {
       for (const file of docsSourceTests) mappedFiles.add(file);
     }
@@ -293,10 +377,12 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
         (file) =>
           changed.has(file) ||
           mappedFiles.has(file) ||
+          (changed.has(mappingPath) && /^tests\/verify\/test-affected(?:[.-])/.test(file)) ||
           [...directories].some((directory) => inDirectory(file, directory)),
       ),
     );
-    if (selected.size < tests.size) addStaticDependents(root, changed, tests, selected);
+    if (staticRoots.size && selected.size < tests.size)
+      addStaticDependents(root, staticRoots, tests, selected);
     return { files: [...selected].sort() };
   } catch (error) {
     return { fullSuite: message(error) };
@@ -376,7 +462,14 @@ async function main() {
       const oid = resolveCommit(root, base, "cannot resolve the requested --base commit locally");
       input = { base: oid, paths: readChangedCommitPaths(root, oid, candidate) };
     } else {
-      input = changedFile ? { paths: changedFile } : manifestChanges(process.env);
+      input = changedFile
+        ? {
+            paths: changedFile,
+            base: changedFile.includes(mappingPath)
+              ? resolveCommit(root, "HEAD", "cannot resolve mapping baseline")
+              : undefined,
+          }
+        : manifestChanges(process.env);
     }
     selection = selectAffectedTests(root, input);
   } catch (error) {

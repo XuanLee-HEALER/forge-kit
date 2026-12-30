@@ -27,7 +27,7 @@ export function matchesVerificationSelection(
     skipped_stages.length === expected.skipped_stages.length &&
     expected.skipped_stages.every(({ id, reason }, index) => {
       const entry = skipped_stages[index];
-      return entry?.id === id && entry.reason === reason && Object.keys(entry).length === 2;
+      return entry?.id === id && entry.reason === reason && validSkippedTiming(entry);
     })
   );
 }
@@ -49,7 +49,7 @@ export function recordedVerificationSelection(meta: FullVerificationMeta) {
         typeof entry?.id === "string" &&
         entry.id &&
         entry.reason === "no_matching_changes" &&
-        Object.keys(entry).length === 2,
+        validSkippedTiming(entry),
     )
   )
     return;
@@ -63,4 +63,12 @@ export function recordedVerificationSelection(meta: FullVerificationMeta) {
       skipped_stages,
       ids,
     };
+}
+
+/** Duration is optional in historical selections and zero for a skipped stage. */
+function validSkippedTiming(entry: VerificationSelection["skipped_stages"][number]) {
+  return (
+    (entry.duration_ms === undefined || entry.duration_ms === 0) &&
+    Object.keys(entry).every((key) => ["id", "reason", "duration_ms"].includes(key))
+  );
 }

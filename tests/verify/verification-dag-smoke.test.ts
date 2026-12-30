@@ -329,7 +329,7 @@ test(
       const result = f.verify(1, ["build", "docs"]);
       expect(result.receipt.meta.stages.map((row: { exit_code: number }) => row.exit_code)).toEqual([19, 0]);
       expect(result.receipt.meta.blocked_stages).toEqual([
-        { id: "test", reason: "dependency_failed", blocked_by: ["build"] },
+        { id: "test", reason: "dependency_failed", blocked_by: ["build"], duration_ms: 0 },
       ]);
       const blocked = f.waiver("test");
       expect(blocked.code, blocked.out + blocked.err).not.toBe(0);

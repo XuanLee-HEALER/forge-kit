@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { redactSecrets } from "../shared/redact";
+import { redactArguments, redactSecrets } from "../shared/redact";
 import {
   currentWorkbench,
   legacyParseError,
@@ -20,6 +20,16 @@ Use forge ui list to check the registry and forge ui register <dir> to register 
 const instanceUsage =
   "Expected forge instance list, contract [kind], show <kind> <id>, or run <stage-id>; check IDs with forge instance list and extension contracts with forge instance contract";
 
+/** Mask command argument pairs and free text before emitting a harness declaration. */
+function publicHarness(item: import("../workbench/instance-harnesses").HarnessItem) {
+  return JSON.parse(
+    JSON.stringify(item, (key, value) => {
+      if (["setup", "stage", "teardown"].includes(key) && Array.isArray(value)) return redactArguments(value);
+      return typeof value === "string" ? redactSecrets(value) : value;
+    }),
+  ) as typeof item;
+}
+
 /**
  * Return resolved instance items in CLI listing order, omitting absent optional settings.
  * Configuration errors propagate to the command action.
@@ -33,6 +43,7 @@ function instanceItems(c: ReturnType<typeof import("../workbench/instance").reso
     ...(c.commitPolicy ? [c.commitPolicy] : []),
     c.runsCleanup,
     ...c.techStack.values(),
+    ...[...c.harnesses.values()].map(publicHarness),
     ...(c.engineering.configured ? [c.engineering.default, ...c.engineering.repos.values()] : []),
     ...(c.security.configured ? [c.security.default, ...c.security.repos.values()] : []),
     ...c.actions.values(),
@@ -132,12 +143,22 @@ and a repository named default with forge instance show security ./default --jso
     In list, the global default entry comes first and the same-ID repository entry later; both share source.
 
   forge instance show security [default|<repo>] --json
-    Shows the effective security boundary and mode with repository field overrides.`,
+    Shows the effective security boundary and mode with repository field overrides.
+
+  forge instance show harnesses [repo] --json
+    Shows declared shared verification harnesses, optionally filtered by registered repository.`,
     )
     .action(async (kind: string, id: string | undefined) => {
       const root = await currentWorkbench();
       const { resolveInstance } = await import("../workbench/instance");
       const c = resolveInstance(root);
+      if (kind === "harnesses") {
+        const { selectHarnesses } = await import("../workbench/instance-harnesses");
+        console.log(
+          JSON.stringify(selectHarnesses(root, c.harnesses, c.repos, id).map(publicHarness), null, 2),
+        );
+        return;
+      }
       if (kind === "engineering") {
         const { selectEngineering } = await import("../workbench/instance-engineering");
         console.log(JSON.stringify(selectEngineering(root, c.engineering, c.repos, id), null, 2));
@@ -275,6 +296,13 @@ export function registerWorkbenchCommands(program: Command) {
         for (const issue of res.issues)
           console.log(redactSecrets(`  [${issue.level.toUpperCase()}] (${issue.check}) ${issue.message}`));
         if (res.issues.length === 0) console.log("  All checks passed.");
+        console.log("  verification_hygiene:");
+        for (const warning of res.verification_hygiene)
+          console.log(
+            redactSecrets(
+              `  [WARN] (${warning.code}, ${warning.repo}${warning.stage ? ":" + warning.stage : ""}) ${warning.reason} ${warning.suggestion}`,
+            ),
+          );
         for (const hint of res.extension_hints)
           console.log(
             redactSecrets(`  [HINT] (${hint.extension}, ${hint.scope}) ${hint.why} · ${hint.contract_cmd}`),

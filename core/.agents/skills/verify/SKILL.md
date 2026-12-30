@@ -66,6 +66,12 @@ forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 `.workbench/runs/<task-id>/` 只存日志、报告、回执和轻量校验数据（含轻量脚本和夹具）。禁止在 runs 内创建完整 Git 检出、工作树或 target、node_modules 等重型构建目录；在 /tmp 或 forge verify --isolated 管理的临时检出中准备并运行，用后即清。运行 `forge ledger prune --runs-only` 预览超过实例保留期的终态任务目录，携带 `--apply` 清除这些运行产物。规格和正式回执保留。
 
+## 外部与端到端验证脚手架
+
+编写外部或端到端脚本前先查 `forge instance show harnesses <repo> --json`。编写远端或浏览器脚本前先做最小真机探针，核实实际路由、DOM、API。自研验证流程强制拆为 setup（建夹具和 lease 清单）、stage（分段执行、独立回执）、teardown（统一回收并核验）；各环节可复用共享底座。禁止失败即全销毁的单体脚本。区分业务断言失败与脚手架自身异常，后者（含超时、选择器和约束错误）连续三次立即停机诊断。
+
+单文件且复用底座的薄脚本，≤200 行及 201–300 行均免预审。其他自研脚手架（包括 >300 行或多文件新框架）运行真实远端前必须通过一轮单角色轻量架构评审，核对底座复用、三段解耦、`forge git drift` 容忍、幂等清理、脱敏及上移为实例底座的必要性。免预审仍须探针和熔断。
+
 ## 运行产物与收尾
 
 每个 prepare 单独使用仓级或全局 `prepare_timeout_ms`，缺省取 `max(300000, timeout_ms)`。离线准备失败时核查日志，缺缓存则预热或去掉 `--offline` 重试。

@@ -268,6 +268,7 @@ export interface Evidence extends Binding {
   reused?: true;
   reused_from_sha?: string;
   reused_from_seq?: number;
+  duration_ms?: number | null;
   attempts?: number;
   flaky_recovered?: true;
   waiver_id?: string;

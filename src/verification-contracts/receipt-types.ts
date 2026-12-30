@@ -4,6 +4,7 @@ import type { FailureFingerprint } from "./verification-fingerprint";
 export interface NarrowedStage {
   id: string;
   reason: string;
+  duration_ms?: 0;
   prior_pass_seq?: number;
   prior_pass_sha?: string;
   incremental_policy_sha256?: string;
@@ -35,6 +36,7 @@ export interface BlockedStage {
   id: string;
   reason: "dependency_failed";
   blocked_by: string[];
+  duration_ms?: 0;
 }
 
 export type VerificationBlockedStage = BlockedStage;
@@ -53,6 +55,7 @@ export interface VerificationStageResult {
   attempts?: number;
   flaky_recovered?: true;
   exit_code: number;
+  duration_ms?: number;
   termination?: string;
   output_sha256?: string;
   output_boundary?: { version: number; sha256: string; checkout?: string };

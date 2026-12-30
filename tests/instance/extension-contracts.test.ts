@@ -23,6 +23,7 @@ const kinds = [
   "runs_cleanup",
   "engineering",
   "security",
+  "harnesses",
 ] as const;
 const primitives = ["status", "logs", "metrics", "query"] as const;
 let candidate: string;
@@ -51,6 +52,7 @@ test(
       runs_cleanup: /runs_cleanup:.*warn_total_mb:.*min_dir_mb:.*extra_globs:.*protect_globs:.*repos:/s,
       engineering: /engineering:.*invariants:.*preferences:.*repos:/s,
       security: /security:.*mode:.*repos:/s,
+      harnesses: /harnesses:.*repos:.*description:.*entrypoint:.*lifecycle:/s,
     };
     const io = {
       verification: [/FORGE_VERIFY_CHECKOUT/, /FORGE_ACTIVE_STAGE/, /exit 0/i, /timeout/i],
@@ -83,6 +85,17 @@ test(
       runs_cleanup: [/yaml/i, /--apply/, /POSIX/],
       engineering: [/forge instance show engineering/, /source/, /enabled/],
       security: [/forge instance show security/],
+      harnesses: [
+        /setup/,
+        /stage/,
+        /teardown/,
+        /forge-git-drift/,
+        /ancestor-and-diff/,
+        /exact/,
+        /lease-manifest/,
+        /idempotent/,
+        /manual/,
+      ],
     };
     const invariants = {
       verification: [/inputs/, /executable/, /relative to cwd/],
@@ -111,6 +124,7 @@ test(
       runs_cleanup: [/CLOSED/, /memory\.md/, /report_path/],
       engineering: [/invariants/i, /disabled/i, /preferences/i],
       security: [/none/, /pre_delivery/, /repo/i],
+      harnesses: [/required_evidence/, /unregistered repos/, /unsafe paths/],
     };
     for (const kind of kinds) {
       const entry = json[kind];

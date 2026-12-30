@@ -258,6 +258,17 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/workbench-ops/wb-git.ts"], ["cli"]],
   [["src/ledger/domain-queries/verification-reuse.ts"], ["verify"]],
   [["src/verify/receipts/verification-receipt-reuse.ts"], ["ledger", "audit"]],
+  [
+    [
+      "src/ledger/domain-queries/incremental-evidence.ts",
+      "src/ledger/domain-queries/verification-freeze-window.ts",
+      "src/ledger/domain-queries/verification-origin.ts",
+    ],
+    ["verify", "ship", "ui"],
+  ],
+  [["src/workbench-ops/doctor-hygiene.ts"], ["verify"]],
+  [["src/workbench/instance-harnesses.ts"], ["verify"]],
+
   [["src/ledger/history-queries"], ["rt"]],
   [["src/rt/changes-ledger.ts"], ["ledger", "audit"]],
   [["src/rt/changes-repo.ts"], ["ledger", "audit"]],
@@ -450,6 +461,8 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["ui", "upgrade"],
   ],
   [["scripts/check-structure.ts"], ["workbench"]],
+  [["scripts/build-ui.ts"], ["ui"]],
+  [["scripts/install.sh", "scripts/package-portable.ts"], ["portable"]],
 
   // Historical archive callers also run out of process.
   [["src/ledger/archive/files.ts", "src/ledger/archive/files-reader.ts"], ["upgrade"]],
@@ -461,5 +474,89 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
       "src/rollout/refresh-budget.ts",
     ],
     ["upgrade"],
+  ],
+];
+
+// These files have narrow consumers reached through subprocesses or shared test
+// infrastructure. Do not walk their reverse import graph through the test engines.
+export const localTestMappings: readonly [readonly string[], readonly string[]][] = [
+  [["scripts/build-ui.ts"], ["tests/workbench/distribution.test.ts"]],
+  [
+    ["scripts/test-suite-weights.ts"],
+    [
+      "tests/git/drift-parsing.test.ts",
+      "tests/git/drift-review-regressions.test.ts",
+      "tests/verify/test-suite-plan.test.ts",
+      "tests/verify/test-suite-shards.test.ts",
+    ],
+  ],
+  [
+    ["docs/book.toml", "docs/mermaid-init.js", "docs/mermaid.min.js", "scripts/build-docs.ts"],
+    [
+      "tests/portable/package.test.ts",
+      "tests/ui/service-cli.test.ts",
+      "tests/workbench/docs-build.test.ts",
+      "tests/workbench/public-docs-contract.test.ts",
+      "tests/workbench/standalone-book.test.ts",
+      "tests/workbench/distribution.test.ts",
+    ],
+  ],
+  [
+    [
+      "README.md",
+      "README.zh-CN.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "LICENSE",
+      "tests/fixtures/readme-81a3f2e.md",
+    ],
+    [
+      "tests/apply/live-map-contract.test.ts",
+      "tests/instance/portable-installation.test.ts",
+      "tests/portable/package.test.ts",
+      "tests/rex/docs.test.ts",
+      "tests/upgrade/ledger-parent.test.ts",
+      "tests/workbench/distribution.test.ts",
+      "tests/workbench/project-infra.test.ts",
+      "tests/workbench/public-docs-contract.test.ts",
+      "tests/workbench/released-readme.test.ts",
+    ],
+  ],
+  [
+    ["scripts/install.sh", "scripts/package-portable.ts", "scripts/smoke-portable.ts"],
+    [
+      "tests/instance/portable-installation.test.ts",
+      "tests/portable/package.test.ts",
+      "tests/workbench/distribution.test.ts",
+      "tests/workbench/just-contract.test.ts",
+      "tests/workbench/workflow-contract.test.ts",
+    ],
+  ],
+  [
+    ["scripts/clean.ts"],
+    [
+      "tests/workbench/standalone-book.test.ts",
+      "tests/workbench/distribution.test.ts",
+      "tests/workbench/docs-build.test.ts",
+      "tests/workbench/just-contract.test.ts",
+    ],
+  ],
+  [["scripts/historical-fixture-releases.ts"], ["tests/upgrade/installed-releases.test.ts"]],
+  [
+    [
+      "scripts/prepare-historical-fixtures.ts",
+      "scripts/historical-fixture-cache.ts",
+      "scripts/historical-fixture-releases.ts",
+      "scripts/test-with-historical-fixtures.ts",
+    ],
+    [
+      "tests/verify/historical-fixtures.test.ts",
+      "tests/verify/historical-fixture-releases.test.ts",
+      "tests/verify/test-suite-preparation.test.ts",
+      "tests/verify/test-suite-phases.test.ts",
+      "tests/verify/test-suite-shards.test.ts",
+      "tests/workbench/just-contract.test.ts",
+      "tests/workbench/workflow-contract.test.ts",
+    ],
   ],
 ];

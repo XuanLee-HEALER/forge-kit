@@ -33,8 +33,8 @@ for (const failFast of [false, true]) {
       expect(receipt.status).toBe("fail");
       expect(receipt.meta.stages).toContainEqual(expect.objectContaining({ stage: "stageA", exit_code: 19 }));
       const blocked = [
-        { id: "stageB", reason: "dependency_failed", blocked_by: ["stageA"] },
-        { id: "smoke", reason: "dependency_failed", blocked_by: ["stageA"] },
+        { id: "stageB", reason: "dependency_failed", blocked_by: ["stageA"], duration_ms: 0 },
+        { id: "smoke", reason: "dependency_failed", blocked_by: ["stageA"], duration_ms: 0 },
       ];
       expect(receipt.meta.blocked_stages ?? []).toEqual(failFast ? [] : blocked);
       expect(JSON.parse(result.out).blocked_stages ?? []).toEqual(failFast ? [] : blocked);

@@ -31,7 +31,11 @@ export function bindVerificationAction(
 
   function observe(command: Invocation, currentRoots: string[]) {
     const inputs: FileVersion[] = [];
-    binding.check(checkout, (path, verify) => observeVerificationInput(inputs, path, verify));
+    binding.check(checkout, (path, verify, checkoutRelative) => {
+      observeVerificationInput(inputs, path, verify);
+      if (scope.isolatedTree && checkoutRelative !== undefined)
+        inputs[inputs.length - 1].checkoutRelative = checkoutRelative;
+    });
     return verificationProgramWitness(scope, currentRoots, { ...command, inputs, target: directory.target });
   }
   const expected = observe(invocation, roots);

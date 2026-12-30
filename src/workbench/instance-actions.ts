@@ -43,6 +43,7 @@ export interface Stage {
   depends_on?: string[];
   always?: boolean;
   flaky_retries?: number;
+  timeout_ms?: number;
   required_fixture_env?: string[];
 }
 export const deliveryPurposes = new Set([
@@ -298,6 +299,7 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
       "depends_on",
       "always",
       "flaky_retries",
+      "timeout_ms",
       "required_fixture_env",
     ],
     path,
@@ -328,6 +330,14 @@ export function decodeStage(v: unknown, path: string, actions: Map<string, Effec
         : strings(s.options, path + ".options"),
   };
   if (typeof retries === "number" && retries > 0) stage.flaky_retries = retries;
+  if (Object.hasOwn(s, "timeout_ms")) {
+    const field = verificationField(path, "timeout_ms");
+    if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");
+    const value = s.timeout_ms;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647)
+      throw new Error(field + " must be a positive integer up to 2147483647");
+    stage.timeout_ms = value;
+  }
   if (s.failure_parser !== undefined) {
     const field = path + ".failure_parser";
     if (purpose !== "verify") throw new Error(field + " is only valid for a verification stage");

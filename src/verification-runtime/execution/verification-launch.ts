@@ -17,6 +17,7 @@ export interface FileVersion {
   version: string;
   ctimeNs: string;
   sha256: string;
+  checkoutRelative?: string;
 }
 
 export interface VerificationLaunch {
@@ -38,6 +39,7 @@ export function selectVerificationProgram(
   cwd: string,
   path: string | undefined,
   absolutePathOnly: boolean,
+  inspect?: (candidate: Candidate) => boolean | undefined,
 ): Candidate {
   const absolute = isAbsolute(program);
   const candidates =
@@ -51,6 +53,9 @@ export function selectVerificationProgram(
             relativeEntry: !isAbsolute(entry),
           }));
   for (const candidate of candidates) {
+    const fixed = inspect?.(candidate);
+    if (fixed === false) continue;
+    if (fixed === true) return candidate;
     try {
       const stat = statSync(candidate.path, { throwIfNoEntry: false });
       if (!stat?.isFile() || !(stat.mode & 0o111)) continue;

@@ -21,6 +21,31 @@ test("G01 installed operational and specification guidance matches the candidate
     const grill = actual("grill");
     const feature = actual("feature");
     const bugfix = actual("bugfix");
+    const apply = actual("apply");
+    const verify = actual("verify");
+    const review = actual("review");
+    for (const rule of [
+      /可选扩展点[^\n]*harnesses/,
+      /建仓及调优[^\n]*单业务文件[^\n]*单文案或配置小文件[^\n]*新增一个测试文件/,
+      /单测试文件挂死[^\n]*timeout_ms/,
+      /required_evidence[^\n]*优先[^\n]*共享底座/,
+    ])
+      expect(apply).toMatch(rule);
+    for (const body of [feature, verify, review]) {
+      for (const rule of [
+        /脚本前先查 `forge instance show harnesses <repo> --json`/,
+        /远端或浏览器脚本前[^\n]*最小真机探针[^\n]*路由、DOM、API/,
+        /setup（建夹具和 lease 清单）、stage（分段执行、独立回执）、teardown（统一回收并核验）/,
+        /禁止失败即全销毁的单体脚本/,
+        /区分业务断言失败与脚手架自身异常[^\n]*超时、选择器和约束错误[^\n]*连续三次立即停机诊断/,
+        /单文件且复用底座[^\n]*≤200 行及 201–300 行均免预审/,
+        /其他自研脚手架[^\n]*>300 行或多文件新框架[^\n]*真实远端前必须通过一轮单角色轻量架构评审/,
+        /底座复用、三段解耦、`forge git drift` 容忍、幂等清理、脱敏及上移为实例底座/,
+        /免预审仍须探针和熔断/,
+      ])
+        expect(body).toMatch(rule);
+    }
+    expect(Buffer.byteLength(source("AGENTS.md"), "utf8")).toBeLessThan(8000);
     const agents = s.read("AGENTS.md");
     const boundary = source("AGENTS.md")
       .split("\n")

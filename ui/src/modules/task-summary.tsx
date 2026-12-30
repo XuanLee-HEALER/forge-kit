@@ -36,7 +36,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
           </details>
           <details>
             <summary>验证记录</summary>
-            <EvidenceTable evidence={detail.verification} />
+            <EvidenceTable evidence={detail.verification} verification />
           </details>
           <details>
             <summary>交付记录</summary>
@@ -108,7 +108,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 })}
                 {stage.id === "spec" && <SpecGate detail={detail} openDig={openDig} />}
                 {stage.id === "review" && <ReviewGate detail={detail} />}
-                {stage.id === "verify" && <EvidenceTable evidence={detail.verification} />}
+                {stage.id === "verify" && <EvidenceTable evidence={detail.verification} verification />}
                 {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
               </div>
             </details>
@@ -276,7 +276,7 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
   );
 }
 
-function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
+function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[]; verification?: boolean }) {
   if (evidence.length === 0) return <p class="muted">没有回执记录。</p>;
   return (
     <div class="table-scroll" role="region" aria-label="门禁回执" tabIndex={0}>
@@ -287,6 +287,7 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
             <th>仓库与版本</th>
             <th>阶段</th>
             <th>回执状态</th>
+            {verification && <th>耗时</th>}
             <th>时间</th>
           </tr>
         </thead>
@@ -329,6 +330,7 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
               <td>
                 <State state={row.status} label={row.status === "waived" ? "失败已豁免" : undefined} />
               </td>
+              {verification && <td>{row.duration_ms == null ? "—" : `${row.duration_ms} ms`}</td>}
               <td>
                 <time>{timestamp(row.ts)}</time>
               </td>
