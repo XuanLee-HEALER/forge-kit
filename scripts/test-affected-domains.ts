@@ -483,12 +483,18 @@ export const localTestMappings: readonly [readonly string[], readonly string[]][
   [["scripts/build-ui.ts"], ["tests/workbench/distribution.test.ts"]],
   [
     ["scripts/test-suite-weights.ts"],
-    ["tests/verify/test-suite-plan.test.ts", "tests/verify/test-suite-shards.test.ts"],
+    [
+      "tests/git/drift-parsing.test.ts",
+      "tests/git/drift-review-regressions.test.ts",
+      "tests/verify/test-suite-plan.test.ts",
+      "tests/verify/test-suite-shards.test.ts",
+    ],
   ],
   [
     ["docs/book.toml", "docs/mermaid-init.js", "docs/mermaid.min.js", "scripts/build-docs.ts"],
     [
       "tests/portable/package.test.ts",
+      "tests/ui/service-cli.test.ts",
       "tests/workbench/docs-build.test.ts",
       "tests/workbench/public-docs-contract.test.ts",
       "tests/workbench/standalone-book.test.ts",
@@ -532,8 +538,10 @@ export const localTestMappings: readonly [readonly string[], readonly string[]][
       "tests/workbench/standalone-book.test.ts",
       "tests/workbench/distribution.test.ts",
       "tests/workbench/docs-build.test.ts",
+      "tests/workbench/just-contract.test.ts",
     ],
   ],
+  [["scripts/historical-fixture-releases.ts"], ["tests/upgrade/installed-releases.test.ts"]],
   [
     [
       "scripts/prepare-historical-fixtures.ts",

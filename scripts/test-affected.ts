@@ -355,6 +355,8 @@ export function selectAffectedTests(checkout: string, input: ChangeInput): Selec
     }
     if (changed.has(mappingPath)) {
       staticRoots.delete(mappingPath);
+      // The suite plan also checks the actual mapping and weight inventory.
+      mappedFiles.add("tests/verify/test-suite-plan.test.ts");
       addMappingChanges(root, input.base, directories, mappedFiles);
     }
     // Python fixtures are launched by portable tests without a static import edge.
