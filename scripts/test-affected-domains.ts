@@ -70,6 +70,15 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/git/prospective-merge.ts"], ["ship"]],
   [
     [
+      "src/workbench-ops/wb-git-drift.ts",
+      "src/cli/cli-tools.ts",
+      "src/verification-contracts/stage-inputs.ts",
+      "src/verification-contracts/stage-selection.ts",
+    ],
+    ["git"],
+  ],
+  [
+    [
       "src/shared/fs-safe.ts",
       "src/shared/fs-safe-directory.ts",
       "src/shared/darwin-syscalls.ts",
