@@ -66,6 +66,9 @@ function registerVerifyCommand(program: Command) {
       {"executed_count":2,"reused_count":1,"skipped_count":1}
     Example JSON fields for whole-receipt reuse on the same HEAD:
       {"reused":true,"receipt_seq":42,"executed_count":0,"reused_count":0,"skipped_count":1}
+    Plan JSON ok reports static preflight. A skip can mean exclusion by selection or explicit
+    narrowing; prior_pass_seq and prior_pass_sha identify independently verified earlier proof.
+    A plan records no proof and formal execution rechecks the environment.
     In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
     Use --profile to select a configured named plan. Repeat --narrow-stage to skip selected stages
     with an evidence-based reason. Narrowed results count toward full verification only with valid prior proof.
