@@ -2,12 +2,13 @@ import { checkForbiddenPaths } from "./execution/forbidden-paths";
 import { parseNarrowStages } from "./execution/verification-narrowing";
 import { bindVerificationStageInputs } from "./execution/instance-stage-command";
 import { executionSnapshot, recheckExecution } from "../ledger/delivery-checks/execution";
+import { cleanupBeforeVerify } from "../ledger/maintenance/runs-lifecycle";
 import { Ledger } from "../ledger/store";
 import { usesV05 } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
 import {
   missingVerificationStages,
-  resolveInstance,
+  resolveVerificationInstance,
   resolveVerificationForRepo,
 } from "../workbench/instance";
 import { checkMigration } from "../assets/managed-assets";
@@ -81,7 +82,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const snap = executionSnapshot(ledger, values, (repo, dir) => {
       // The source checkout still requires a clean tree, even when execution uses isolation.
       if (values.isolated) return;
-      const config = kind ? installedInstance(root) : resolveInstance(root);
+      const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
       const selection = config && resolveVerificationForRepo(config, repo, values.profile);
       if (selection?.environment !== "isolated") checkForbiddenPaths(dir, selection?.forbidden_paths ?? []);
     });
@@ -89,7 +90,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const started = Date.now();
     if (!values.stage && values.profile === undefined)
       run = new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
-    const config = kind ? installedInstance(root) : resolveInstance(root);
+    const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
     const selection = config && resolveVerificationForRepo(config, snap.repo, values.profile);
     const stages = selection?.stages ?? [];
     const phaseBinding =
@@ -102,6 +103,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const actualEnvironment = values.isolated ? "isolated" : (selection?.environment ?? "worktree");
     run.environment = actualEnvironment;
     const timeoutMs = selection?.timeout_ms ?? defaultVerificationTimeout;
+    cleanupBeforeVerify(ledger);
     run.logDir = verificationLogDirectory(
       root,
       config?.verification.value.failure_log_retention_days ?? 7,
@@ -170,7 +172,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       recheckExecution(ledger, snap);
       run.recheckPolicy();
       if (phaseBinding) {
-        const current = resolveInstance(root);
+        const current = resolveVerificationInstance(root);
         const binding = bindPhaseVerification(
           ledger,
           snap,

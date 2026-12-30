@@ -6,7 +6,7 @@ import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-
 import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
-import { resolveInstance, type VerificationEnvironment } from "../../workbench/instance";
+import { resolveVerificationInstance, type VerificationEnvironment } from "../../workbench/instance";
 import { recheckVerificationManifest, type VerificationStageInputs } from "./instance-stage-command";
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import type { VerificationSelection } from "../../verification-contracts/stage-selection";
@@ -123,7 +123,7 @@ export class VerificationRun {
         root,
         snap.repo,
         snap.head,
-        resolveInstance(root),
+        resolveVerificationInstance(root),
         environment!,
         snap.dir,
         this.profile,
@@ -312,7 +312,7 @@ export class VerificationRun {
       this.recheckReuseKey?.();
       this.recheckIncrementalInputs?.();
       if (this.phaseBinding) {
-        const config = resolveInstance(this.root);
+        const config = resolveVerificationInstance(this.root);
         const binding = bindPhaseVerification(
           ledger,
           snap,
@@ -341,7 +341,7 @@ export class VerificationRun {
             result.targeted_seq = targeted;
           else delete result.targeted_seq;
         }
-        const config = resolveInstance(this.root);
+        const config = resolveVerificationInstance(this.root);
         const context = {
           task: snap.task_id,
           repo: snap.repo,
