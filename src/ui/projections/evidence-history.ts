@@ -1,5 +1,6 @@
 import {
   readEvidenceHistoryEvents,
+  readHistoryRepositoryLabels,
   waiverEventTypes,
   type HistoricalEvent,
 } from "../../ledger/ui-queries/history";
@@ -10,7 +11,11 @@ import { waiverReferenceValid } from "../../ledger/review-facts/baseline-waivers
 import { readReviewReceipt } from "../../ledger/review-facts/review-receipt";
 import type { ReadLedger } from "./ledger-reader";
 import { historicalReuse } from "./historical-verification-reuse";
-import { diagnosticRepositories, receiptStageDiagnostics } from "./verification-diagnostics";
+import {
+  diagnosticRepositories,
+  liveDiagnosticRepositories,
+  receiptStageDiagnostics,
+} from "./verification-diagnostics";
 import { evidenceSource, reviewFactKind } from "../../ledger/base/types";
 import {
   currentVerificationMeta,
@@ -276,7 +281,7 @@ function applyEvidence(
   original: HistoricalEvent,
   data: Payload,
   repo: string,
-  repositories: readonly string[],
+  repositories: () => readonly string[],
 ) {
   if (!original.sha || !isOid(original.sha) || !data.kind || state.spec.state === "AMENDED") return;
   const branches = state.mounts.get(repo);
@@ -317,12 +322,7 @@ function applyEvidence(
   function add(category: EvidenceKind, status: "pass" | "fail", role: string | null = null) {
     const diagnostics =
       category === "verify" && data.kind === "verify"
-        ? receiptStageDiagnostics(meta?.stages, [
-            ...repositories,
-            ...state.mounts.keys(),
-            repo,
-            original.repo ?? repo,
-          ])
+        ? receiptStageDiagnostics(meta?.stages, repositories)
         : [];
     const fact = {
       seq: event.seq,
@@ -382,7 +382,7 @@ function applyEvent(
   ledger: ReadLedger,
   state: State,
   event: HistoricalEvent,
-  repositories: readonly string[],
+  repositories: () => readonly string[],
 ) {
   const root = ledger.workbenchRoot;
   const data = JSON.parse(event.payload_json) as Payload | null;
@@ -437,12 +437,23 @@ function applyEvent(
 /** Fold ordered ledger history once for an overview or one detail, rechecking historical Git evidence only for mixed receipts. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = readEvidenceHistoryEvents(ledger.db, taskId);
-  const repositories = diagnosticRepositories(ledger.workbenchRoot, []);
+  let configured: string[] | undefined;
+  let labels: string[] | undefined;
+  let repositories: () => readonly string[];
   const histories = new Map<string, HistoricalEvidence>();
   let state: State | undefined;
   for (const event of rows) {
     if (state?.spec.task_id !== event.task_id) {
       state = newState(event.task_id, taskId !== undefined);
+      labels = undefined;
+      repositories = () => {
+        if (labels) return labels;
+        const recorded = readHistoryRepositoryLabels(ledger.db, state!.spec.task_id);
+        const known = diagnosticRepositories(ledger.workbenchRoot, recorded, false);
+        if (!liveDiagnosticRepositories(ledger.getTask(state!.spec.task_id)?.status)) return (labels = known);
+        configured ??= diagnosticRepositories(ledger.workbenchRoot, [], true);
+        return (labels = [...new Set([...known, ...configured])]);
+      };
       histories.set(event.task_id, {
         overall: state.overall,
         attachments: state.attachments,
@@ -453,7 +464,7 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
       });
     }
     try {
-      applyEvent(ledger, state, event, repositories);
+      applyEvent(ledger, state, event, repositories!);
     } catch {
       // A malformed event cannot attest historical evidence.
     }
