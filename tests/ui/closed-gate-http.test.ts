@@ -489,3 +489,100 @@ test(
   },
   timeout,
 );
+
+test(
+  "CLOSED verification diagnostic history preserves safe reasons without current checkout inputs",
+  async () => {
+    const f = httpFixture();
+    try {
+      const w = projectionFixture(f);
+      const doctorReads = await emptyDoctorReads(f, "gates", w.workspace.path, ["app", "api"]);
+      const task = "closed-diagnostics";
+      openLocal(w, task);
+      const round = w.freeze(task);
+      const safe = "src/changed.ts";
+      const canary = "fixture-diagnostic-secret";
+      const contaminated = `${w.workspace.path}/app, API_TOKEN=${canary}, <script>alert(1)</script>`;
+      for (const [status, content] of [
+        ["pass", safe],
+        ["fail", contaminated],
+      ] as const) {
+        w.ledger.recordEvidence({
+          task_id: task,
+          repo: w.app.repo,
+          branch: w.app.branch,
+          sha: w.app.head,
+          kind: "verify",
+          source: "tool",
+          actor: "tool",
+          status,
+          summary: "Fixture diagnostic verification",
+          meta: {
+            mode: "all",
+            review_task_id: task,
+            environment: "isolated",
+            policy_sha256: verificationPolicy(
+              w.workspace.path,
+              w.app.repo,
+              w.app.head,
+              resolveInstance(w.workspace.path),
+              "isolated",
+              w.app.dir,
+            ),
+            freeze_seq: round,
+            stages: [
+              {
+                stage: "check",
+                exit_code: status === "pass" ? 0 : 7,
+                non_inherited_reason: "affected_paths_changed",
+                non_inherited_detail: content,
+              },
+            ],
+          },
+        });
+      }
+      w.cli("close", task, "--force-incomplete", "--reason", forcedReason, "--no-archive");
+      const events = () => w.ledger.db.query("SELECT * FROM events WHERE task_id=? ORDER BY seq").all(task);
+      const before = events();
+      f.registry();
+      const server = f.start();
+      const probe = closedReadProbe(w.workspace.path, ["app", "api"]);
+      const reason = { stage: "check", non_inherited_reason: "affected_paths_changed" };
+      const safeDiagnostic = { ...reason, non_inherited_detail: safe };
+      try {
+        for (const cycle of ["cold", "hot"]) {
+          const overview = await f.json<ArchivedOverview>(server, route);
+          probe.assertClosed(cycle + " diagnostic overview", doctorReads);
+          probe.reset();
+          const detail = await f.json<ClosedDetail>(server, detailPath(task));
+          probe.assertClosed(cycle + " diagnostic detail");
+          probe.reset();
+          const card = overview.archived_tasks.find(({ task_id }) => task_id === task)!;
+          expect(card.status).toBe("CLOSED");
+          expect(card.closure.status).toBe("available");
+          expect(card.evidence_summary).toEqual(detail.evidence_summary);
+          const summary = card.evidence_summary.verify;
+          expect(summary.latest_pass?.stage_diagnostics).toEqual([safeDiagnostic]);
+          expect(summary.latest_failure?.stage_diagnostics).toEqual([reason]);
+          const rows = detail.verification.filter(
+            ({ summary }) => summary === "Fixture diagnostic verification",
+          );
+          expect(rows).toHaveLength(2);
+          expect(rows.find(({ status }) => status === "pass")).toMatchObject(safeDiagnostic);
+          const failed = rows.find(({ status }) => status === "fail");
+          expect(failed).toMatchObject(reason);
+          expect(failed).not.toHaveProperty("non_inherited_detail");
+          expect(JSON.stringify([card, rows])).not.toContain(canary);
+          expect(JSON.stringify([card, rows])).not.toContain("<script>");
+          expect(JSON.stringify([card, rows])).not.toContain(w.workspace.path);
+        }
+        expect(events()).toEqual(before);
+      } finally {
+        probe.restore();
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  timeout,
+);
