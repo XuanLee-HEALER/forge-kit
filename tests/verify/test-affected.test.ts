@@ -32,8 +32,10 @@ function copySelector(work: string) {
     copyFileSync(join(kit, path), target);
   }
   mkdirSync(join(work, "node_modules"), { recursive: true });
-  if (!Bun.file(join(work, "node_modules/commander/package.json")).size)
-    symlinkSync(join(kit, "node_modules/commander"), join(work, "node_modules/commander"));
+  for (const dependency of ["commander", "typescript"]) {
+    if (!Bun.file(join(work, "node_modules", dependency, "package.json")).size)
+      symlinkSync(join(kit, "node_modules", dependency), join(work, "node_modules", dependency));
+  }
 }
 
 /** Keep the public selector and capture the exact file list it hands to the runner. */
@@ -302,44 +304,27 @@ test("S04 infrastructure changes force the full runner, even with a local hit", 
     fixture.commit();
     for (const path of [
       "bun.lock",
+      "bunfig.toml",
+      "tests/helpers/test-preload.ts",
+      "scripts/test-environment.ts",
       "tsconfig.json",
       "biome.json",
       "scripts/test-all.ts",
       "scripts/test-suite-plan.ts",
-      "scripts/test-suite-weights.ts",
       "scripts/test-suite-scheduling.ts",
       "scripts/test-affected.ts",
       "scripts/build.ts",
-      "scripts/test-affected-domains.ts",
       "scripts/check-version.ts",
-      "scripts/build-docs.ts",
       "scripts/build-shell-parser.ts",
-      "scripts/build-ui.ts",
-      "scripts/package-portable.ts",
-      "scripts/smoke-portable.ts",
-      "scripts/install.sh",
-      "scripts/prepare-historical-fixtures.ts",
-      "scripts/test-with-historical-fixtures.ts",
-      "scripts/historical-fixture-cache.ts",
-      "scripts/historical-fixture-releases.ts",
       ".gitignore",
-      "SECURITY.md",
-      "CONTRIBUTING.md",
       "justfile",
       "bin/forge",
-      "LICENSE",
-      "README.md",
-      "README.zh-CN.md",
-      "tests/fixtures/readme-81a3f2e.md",
       ".github/workflows/ci.yml",
       ".github/workflows/release.yml",
       ".github/actions/setup-tools/action.yml",
       ".github/actions/prepare-fixtures/action.yml",
       ".github/actions/restore-fixtures/action.yml",
       ".github/actions/prepare-tests/action.yml",
-      "docs/book.toml",
-      "docs/mermaid-init.js",
-      "docs/mermaid.min.js",
     ])
       expectSelected(fixture.runAffected(...changed(path, first)), []);
   });
@@ -574,9 +559,6 @@ test("S01 public affected selection covers the system Git input projection consu
     for (const source of ["src/git/read-worktree-inputs.ts", "src/git/read-system-inputs.ts"])
       expectSelected(fixture.captureAffected(["just", "test-affected", ...changed(source)]), expected);
     for (const source of [
-      "scripts/test-suite-weights.ts",
-      "scripts/test-with-historical-fixtures.ts",
-      "scripts/prepare-historical-fixtures.ts",
       ".github/actions/setup-tools/action.yml",
       ".github/actions/prepare-fixtures/action.yml",
       ".github/actions/restore-fixtures/action.yml",
@@ -584,5 +566,100 @@ test("S01 public affected selection covers the system Git input projection consu
       ".github/workflows/release.yml",
     ])
       expectSelected(fixture.captureAffected(["just", "test-affected", ...changed(source)]), []);
+  });
+});
+
+test("A01/A03 local infrastructure changes select precise consumer subsets and union", () => {
+  const workbench = (...names: string[]) => names.map((name) => `tests/workbench/${name}.test.ts`);
+  const verify = (...names: string[]) => names.map((name) => `tests/verify/${name}.test.ts`);
+  const portable = "tests/portable/package.test.ts";
+  const installation = "tests/instance/portable-installation.test.ts";
+  const groups = [
+    [["scripts/test-suite-weights.ts"], verify("test-suite-plan", "test-suite-shards")],
+    [
+      ["docs/book.toml", "docs/mermaid-init.js", "docs/mermaid.min.js", "scripts/build-docs.ts"],
+      [portable, ...workbench("docs-build", "public-docs-contract", "standalone-book", "distribution")],
+    ],
+    [
+      [
+        "README.md",
+        "README.zh-CN.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "LICENSE",
+        "tests/fixtures/readme-81a3f2e.md",
+      ],
+      [
+        "tests/apply/live-map-contract.test.ts",
+        installation,
+        portable,
+        "tests/rex/docs.test.ts",
+        "tests/upgrade/ledger-parent.test.ts",
+        ...workbench("distribution", "project-infra", "public-docs-contract", "released-readme"),
+      ],
+    ],
+    [
+      ["scripts/install.sh", "scripts/package-portable.ts", "scripts/smoke-portable.ts"],
+      [installation, portable, ...workbench("distribution", "just-contract", "workflow-contract")],
+    ],
+    [["scripts/build-ui.ts"], [domainTest("ui"), ...workbench("distribution")]],
+    [["scripts/clean.ts"], workbench("standalone-book", "distribution", "docs-build")],
+    [
+      [
+        "scripts/prepare-historical-fixtures.ts",
+        "scripts/historical-fixture-cache.ts",
+        "scripts/historical-fixture-releases.ts",
+        "scripts/test-with-historical-fixtures.ts",
+      ],
+      [
+        ...verify(
+          "historical-fixtures",
+          "historical-fixture-releases",
+          "test-suite-preparation",
+          "test-suite-phases",
+          "test-suite-shards",
+        ),
+        ...workbench("just-contract", "workflow-contract"),
+      ],
+    ],
+  ] as const;
+  withSelector((f) => {
+    for (const [, files] of groups) for (const file of files) f.privateFile(file, "// probe");
+    f.privateFile(sentinel, "// unrelated");
+    f.commit();
+    for (const [paths, files] of groups)
+      for (const path of paths) expectSelected(f.runAffected(...changed(path)), [...files].sort());
+    const [a, b] = groups;
+    const paths = [a[0][0], b[0][0]];
+    expectSelected(f.runAffected(...changed(...paths)), [...new Set([...a[1], ...b[1]])].sort());
+    expectSelected(f.runAffected(...changed(...paths, "bun.lock")), []);
+  });
+});
+
+test("A02 mapping changes select old and new domains and selector regressions", () => {
+  withSelector((f) => {
+    const mapping = "scripts/test-affected-domains.ts";
+    const selector = "tests/verify/test-affected.test.ts";
+    for (const file of [selector, domainTest("guard"), domainTest("hooks"), sentinel])
+      f.privateFile(file, "// probe");
+    const original = f.read(mapping);
+    const initial = f.commit();
+    const rewrite = (row: string) =>
+      f.privateFile(mapping, original.replace('= [\n  [["src/rex"]', `= [\n  ${row}\n  [["src/rex"]`));
+    rewrite('[["src/fixture"], ["guard"]],');
+    const added = f.commit();
+    expectSelected(f.runAffected("--base", initial, "--head", added), [domainTest("guard"), selector]);
+    rewrite('[["src/fixture"], ["hooks"]],');
+    const modified = f.commit();
+    expectSelected(f.runAffected("--base", added, "--head", modified), [
+      domainTest("guard"),
+      domainTest("hooks"),
+      selector,
+    ]);
+    f.privateFile(mapping, original);
+    const removed = f.commit();
+    expectSelected(f.runAffected("--base", modified, "--head", removed), [domainTest("hooks"), selector]);
+    const unavailable = selectAffectedTests(f.work, { paths: [mapping] });
+    expect("fullSuite" in unavailable).toBe(true);
   });
 });
