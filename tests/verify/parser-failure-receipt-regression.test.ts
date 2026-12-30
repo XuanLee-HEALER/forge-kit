@@ -28,7 +28,25 @@ test("T17 missing parser preserves real failures and dependency blocks without q
     t.review();
 
     // A missing parser cannot turn otherwise successful commands into valid evidence.
-    refusal(t.verify(), /fixture-missing-parser/);
+    const verify = () => f.call("verify", "--task", t.id, "--repo", t.repo.name, "--mode", "all", "--json");
+    const preview = f.call(
+      "verify",
+      "--task",
+      t.id,
+      "--repo",
+      t.repo.name,
+      "--mode",
+      "all",
+      "--plan",
+      "--json",
+    );
+    expect(preview.code).toBe(0);
+    const planned = JSON.parse(preview.out).stages;
+    expect(planned.map((row: { non_inherited_reason?: string }) => row.non_inherited_reason)).toEqual(
+      Array(4).fill("policy_or_execution_changed"),
+    );
+    const initial = verify();
+    refusal(initial, /fixture-missing-parser/);
     expect(f.trace()).toEqual(["compile:0", "baseline:0", "compile:0", "integration:0"]);
     const blockedGate = readiness(f, t);
     expect(blockedGate.ready).toBe(false);
@@ -40,7 +58,7 @@ test("T17 missing parser preserves real failures and dependency blocks without q
     writeFileSync(baselineFailure, "fail");
     writeFileSync(f.failureFlag, "fail");
     const offset = f.trace().length;
-    const failed = t.verify();
+    const failed = verify();
     refusal(failed, /fixture-missing-parser/);
     expect(f.trace().slice(offset)).toEqual(["compile:0", "baseline:19", "integration:23"]);
     expect(failed.out + failed.err).toContain("PASS 9 tests");
@@ -58,6 +76,17 @@ test("T17 missing parser preserves real failures and dependency blocks without q
         blocked_stages: [{ id: "dependent", reason: "dependency_failed", blocked_by: ["baseline"] }],
       },
     });
+    const resultRows = JSON.parse(failed.out).results;
+    for (const row of receipt.receipt.meta.stages) {
+      expect(row.non_inherited_reason).toBe("policy_or_execution_changed");
+      const visible = resultRows.find((result: { stage: string }) => result.stage === row.stage);
+      expect(visible.non_inherited_reason).toBe(row.non_inherited_reason);
+      expect(visible.non_inherited_detail).toBe(row.non_inherited_detail);
+    }
+    for (const row of receipt.receipt.meta.blocked_stages) {
+      expect(row).not.toHaveProperty("non_inherited_reason");
+      expect(row).not.toHaveProperty("non_inherited_detail");
+    }
     for (const [index, output] of [
       [1, "PASS 9 tests"],
       [2, "INTEGRATION executed"],
