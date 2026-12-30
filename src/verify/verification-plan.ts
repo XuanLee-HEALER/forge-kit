@@ -1,4 +1,3 @@
-import { delimiter, isAbsolute } from "node:path";
 import { checkMigration } from "../assets/managed-assets";
 import { checkoutEnvironment, runGit, runProcess, withGitReadScope } from "../git/git";
 import { executionSnapshot } from "../ledger/delivery-checks/execution";
@@ -20,7 +19,7 @@ import { parseNarrowStages } from "./execution/verification-narrowing";
 import { bindPhaseVerification, fullScope } from "./execution/verification-phase";
 import { preflightVerification } from "./execution/verification-preflight";
 import { observeFixtureDigests } from "./isolation/verification-fixtures";
-import { snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
+import { isolatedTreeModes, snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
 import { findReusableReceipt } from "./receipts/verification-receipt-reuse";
 import { verificationReuseKey } from "./receipts/verification-reuse";
 import { verificationOutput } from "./verification-output";
@@ -78,13 +77,16 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
   const prepare = environment === "isolated" ? settings.prepare : [];
   const diagnostic = verificationOutput({ cwd: root, repo: snap.repo });
   let fixtures: Record<string, string> | undefined;
+  let isolatedTree: ReadonlyMap<string, string> | undefined;
   let inputs = preflight(() => {
     if (checkoutBlock) throw checkoutBlock;
     preflightVerification(root, snap, config, selected, prepare, values.fixtureEnv);
     if (values.fixtureEnv?.length) fixtures = observeFixtureDigests(values.fixtureEnv);
+    if (environment === "isolated") isolatedTree = isolatedTreeModes(snap.dir, snap.head, runGit);
   }, diagnostic);
   const forbidden = preflight(() => {
-    if (environment === "isolated") checkForbiddenTree(snap.dir, snap.head, settings.forbidden_paths);
+    if (environment === "isolated")
+      checkForbiddenTree(snap.dir, snap.head, settings.forbidden_paths, isolatedTree?.keys());
     else checkForbiddenPaths(snap.dir, settings.forbidden_paths);
   }, diagnostic);
 
@@ -132,107 +134,96 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
         fixture_sha256: fixtures,
         policy_sha256: proofs.policy_sha256,
       };
-      const uncertainPath =
-        environment === "isolated" && (baseEnv.PATH ?? "").split(delimiter).some((path) => !isAbsolute(path));
       const commands = [...prepare, ...selected.map((id) => config.stages.get(id)!.value.action)];
-      // An ignored directory may exist in the source checkout but not in isolation.
-      if (environment === "isolated") {
+      if (isolatedTree) {
         for (const id of new Set(commands)) {
           const action = config.actions.get(id)!.value;
           const dir = verificationDirectory(root, snap.repo, action.cwd, config.repos);
-          if (dir.target !== "checkout" || dir.path === ".") continue;
-          const result = runGit(
-            snap.dir,
-            ["--no-replace-objects", "cat-file", "-t", snap.head + ":" + dir.path],
-            10_000,
-            true,
-          );
-          if (result.code || result.stdout.trim() !== "tree")
+          if (dir.target === "checkout" && isolatedTree.get(dir.path) !== "040000")
             throw new Error("Verification cwd missing from the selected commit: " + action.cwd);
         }
       }
-      if (!uncertainPath) {
-        const execution = verificationCommandPlan(
-          observation,
-          config,
-          checkout,
-          environment,
-          prepare,
-          selected,
-          offline,
-          true,
-        );
-        const stable = observeIncrementalInputs(observation, checkout, offline);
-        decisions = incrementalDecisions(
-          observation,
-          config,
-          selected,
-          meta,
-          stable,
-          execution,
-          values.noReuse,
-          proofs,
-        );
-        if (phaseBinding || narrowRequests.size || !execution.keys || values.noReuse) return;
-        const stageProofs = new Map(
-          decisions.flatMap((decision) => (decision.proof ? [[decision.id, decision.proof] as const] : [])),
-        );
-        const reuseKey = verificationReuseKey(
-          proofs.policy_sha256,
-          {
-            repo: snap.repo,
-            base: manifest.receipt.base_sha,
-            head: snap.head,
-            sha256: manifest.receipt.changed_files_sha256,
-          },
-          offline,
-          fixtures ?? {},
-          checkout.worktreeGitlinks && { checkout: checkout.dir, gitlinks: checkout.worktreeGitlinks },
-          execution.keys,
-        );
-        whole = findReusableReceipt(
-          ledger,
-          snap,
-          environment,
-          settings.stages,
-          (candidate) =>
-            candidate === environment
-              ? proofs.policy_sha256
-              : candidate === "isolated" || candidate === settings.environment
-                ? verificationPolicyProofs(
-                    root,
-                    snap.repo,
-                    snap.head,
-                    config,
-                    candidate,
-                    snap.dir,
-                    values.profile,
-                  ).policy_sha256
-                : undefined,
-          reuseKey,
-          manifest.receipt,
-          config,
-          stageProofs,
-          values.profile,
-        );
-        if (whole && scope) {
-          const attachment = ledger
-            .getTaskRepos(snap.task_id)
-            .find((row) => row.repo === snap.repo && row.branch === snap.branch);
-          if (
-            !attachment ||
-            finalVerificationWitness(
-              ledger,
-              snap.task_id,
-              attachment,
-              snap.dir,
-              snap.head,
-              snap.freeze_seq,
-              values.profile,
-            ) !== whole.seq
-          )
-            whole = undefined;
-        }
+      const execution = verificationCommandPlan(
+        observation,
+        config,
+        checkout,
+        environment,
+        prepare,
+        selected,
+        offline,
+        true,
+        isolatedTree,
+      );
+      const stable = observeIncrementalInputs(observation, checkout, offline);
+      decisions = incrementalDecisions(
+        observation,
+        config,
+        selected,
+        meta,
+        stable,
+        execution,
+        values.noReuse,
+        proofs,
+      );
+      if (phaseBinding || narrowRequests.size || !execution.keys || values.noReuse) return;
+      const stageProofs = new Map(
+        decisions.flatMap((decision) => (decision.proof ? [[decision.id, decision.proof] as const] : [])),
+      );
+      const reuseKey = verificationReuseKey(
+        proofs.policy_sha256,
+        {
+          repo: snap.repo,
+          base: manifest.receipt.base_sha,
+          head: snap.head,
+          sha256: manifest.receipt.changed_files_sha256,
+        },
+        offline,
+        fixtures ?? {},
+        checkout.worktreeGitlinks && { checkout: checkout.dir, gitlinks: checkout.worktreeGitlinks },
+        execution.keys,
+      );
+      whole = findReusableReceipt(
+        ledger,
+        snap,
+        environment,
+        settings.stages,
+        (candidate) =>
+          candidate === environment
+            ? proofs.policy_sha256
+            : candidate === "isolated" || candidate === settings.environment
+              ? verificationPolicyProofs(
+                  root,
+                  snap.repo,
+                  snap.head,
+                  config,
+                  candidate,
+                  snap.dir,
+                  values.profile,
+                ).policy_sha256
+              : undefined,
+        reuseKey,
+        manifest.receipt,
+        config,
+        stageProofs,
+        values.profile,
+      );
+      if (whole && scope) {
+        const attachment = ledger
+          .getTaskRepos(snap.task_id)
+          .find((row) => row.repo === snap.repo && row.branch === snap.branch);
+        if (
+          !attachment ||
+          finalVerificationWitness(
+            ledger,
+            snap.task_id,
+            attachment,
+            snap.dir,
+            snap.head,
+            snap.freeze_seq,
+            values.profile,
+          ) !== whole.seq
+        )
+          whole = undefined;
       }
     }, diagnostic);
   const stages: StagePlan[] = settings.stages.map((id) => {
@@ -309,7 +300,25 @@ export function verifyPlanCli(values: VerifyOptions, forwarded?: string[]) {
   try {
     return withGitReadScope(
       {
-        prepare: (_dir, _args, invocation) => invocation,
+        prepare: (dir, args, invocation) => {
+          if (args[0] !== "status") return invocation;
+          const configEnv = checkoutEnvironment();
+          // Read only the effective excludes value, without enabling other Git
+          // configuration during the restricted status inspection.
+          for (const key of Object.keys(configEnv)) {
+            if (/^GIT_(?:TRACE|REDIRECT_|TEST_)/.test(key) || key === "GIT_CONFIG") delete configEnv[key];
+          }
+          const excludes = runProcess(["git", "-C", dir, "config", "--path", "--get", "core.excludesFile"], {
+            env: configEnv,
+            timeoutMs: 10_000,
+          });
+          if (excludes.code === 1) return invocation;
+          if (excludes.code !== 0) throw new Error("Cannot inspect effective Git excludes file");
+          const path = excludes.stdout.replace(/\n$/, "");
+          const argv = [...invocation.argv];
+          argv.splice(argv.length - args.length, 0, "-c", "core.excludesFile=" + path);
+          return { ...invocation, argv: argv as [string, ...string[]] };
+        },
         run: (_dir, _args, invocation, timeoutMs, stdin) =>
           runProcess(invocation.argv, { env: invocation.env, timeoutMs, stdin }),
       },

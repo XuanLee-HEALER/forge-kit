@@ -8,23 +8,31 @@ import { treeEntries } from "../../git/pinned-tree";
 const globOptions = { posixPath: true, matchNewlines: true };
 
 /** Inspect the pinned isolated tree, including tracked directories and reachable submodule entries. */
-export function checkForbiddenTree(checkout: string, revision: string, patterns: readonly string[]) {
+export function checkForbiddenTree(
+  checkout: string,
+  revision: string,
+  patterns: readonly string[],
+  fixedPaths?: Iterable<string>,
+) {
   if (!patterns.length) return;
-  const tree = runGit(checkout, ["--no-replace-objects", "ls-tree", "-rtz", revision], 10_000, true);
-  if (tree.code) throw new Error("Cannot check forbidden_paths in the selected commit");
-  const paths = new Set([".git"]);
-  for (const row of tree.stdout.split("\0")) {
-    if (!row) continue;
-    const tab = row.indexOf("\t");
-    paths.add(row.slice(tab + 1));
-  }
-  for (const entry of treeEntries(checkout, revision, [...patterns], "")) {
-    let path = entry.path;
-    while (path) {
-      paths.add(path);
-      const separator = path.lastIndexOf("/");
-      if (separator < 0) break;
-      path = path.slice(0, separator);
+  const paths = new Set(fixedPaths ?? [".git"]);
+  paths.delete(".");
+  if (!fixedPaths) {
+    const tree = runGit(checkout, ["--no-replace-objects", "ls-tree", "-rtz", revision], 10_000, true);
+    if (tree.code) throw new Error("Cannot check forbidden_paths in the selected commit");
+    for (const row of tree.stdout.split("\0")) {
+      if (!row) continue;
+      const tab = row.indexOf("\t");
+      paths.add(row.slice(tab + 1));
+    }
+    for (const entry of treeEntries(checkout, revision, [...patterns], "")) {
+      let path = entry.path;
+      while (path) {
+        paths.add(path);
+        const separator = path.lastIndexOf("/");
+        if (separator < 0) break;
+        path = path.slice(0, separator);
+      }
     }
   }
   const violations = [...paths].filter((path) =>

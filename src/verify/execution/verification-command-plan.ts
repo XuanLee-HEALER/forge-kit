@@ -57,6 +57,7 @@ export function verificationCommandPlan(
   stages: string[],
   offline: boolean,
   staticObservation = false,
+  isolatedTree?: ReadonlyMap<string, string>,
 ) {
   const { snap, schedule } = run;
   const scope = {
@@ -67,6 +68,7 @@ export function verificationCommandPlan(
     checkout: checkout.dir,
     repos: config.repos,
     environment,
+    isolatedTree,
   };
   const roots = verificationProgramRoots(scope);
   const preparations = new Map<string, ActionBinding>();

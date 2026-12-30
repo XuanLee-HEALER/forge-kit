@@ -21,6 +21,7 @@ export interface VerificationProgramScope {
   checkout: string;
   environment: VerificationEnvironment;
   repos: string[];
+  isolatedTree?: ReadonlyMap<string, string>;
 }
 
 interface Invocation {
@@ -74,7 +75,10 @@ function pinnedProgram(
     throw new Error("Verification program is not a locked executable at the selected commit: " + relative);
   const mismatchMessage = "Verification program differs from the selected commit: " + relative;
   const current = verificationFileVersion(path, { oid: file.oid, mismatchMessage });
-  if (!(lstatSync(cursor, { bigint: true }).mode & 0o100n) || !sameVerificationFile(current, actual))
+  if (
+    (!scope.isolatedTree && !(lstatSync(cursor, { bigint: true }).mode & 0o100n)) ||
+    !sameVerificationFile(current, actual)
+  )
     throw new Error(mismatchMessage);
   return { current, key: [relative, file.oid, file.mode] };
 }
@@ -107,6 +111,27 @@ export function verificationProgramWitness(
     canonicalCwd,
     env.PATH,
     absolutePathOnly,
+    (candidate) => {
+      if (
+        !scope.isolatedTree ||
+        invocation.target !== "checkout" ||
+        (!candidate.relativeEntry && !explicitRelative)
+      )
+        return undefined;
+      const relative = relativePathWithin(checkout, resolve(candidate.path));
+      if (relative === null)
+        throw new Error(
+          "Cannot attest verification program through PATH outside the checkout: " + candidate.path,
+        );
+      const mode = scope.isolatedTree.get(relative);
+      if (mode === "100755") return true;
+      // Inspect symlink candidates normally so pinnedProgram rejects any
+      // selected symlink, including links in an ancestor directory.
+      for (let parent = relative; parent !== "."; parent = dirname(parent)) {
+        if (scope.isolatedTree.get(parent) === "120000") return undefined;
+      }
+      return false;
+    },
   );
   const selected = verificationFileVersion(path);
   if (relativeEntry && scope.environment !== "isolated")
@@ -126,6 +151,8 @@ export function verificationProgramWitness(
     throw new Error(
       "Verification program resolves inside a checkout or mutable workbench directory: " + program,
     );
+  if (scope.isolatedTree && relativeEntry && invocation.target === "instance")
+    throw new Error("Cannot attest verification program through PATH outside the checkout: " + path);
   const pin = isolatedProgram ? pinnedProgram(scope, checkout, path, selected) : undefined;
   const launch: VerificationLaunch = {
     program,
@@ -137,7 +164,9 @@ export function verificationProgramWitness(
   const inputKeys = inputs.map((input) => {
     // Tracked checkout inputs are already checked against their pinned Git objects.
     // Their physical identity differs between isolated checkouts.
-    const relative = relativePathWithin(checkout, input.path);
+    const relative = scope.isolatedTree
+      ? (input.checkoutRelative ?? null)
+      : relativePathWithin(checkout, input.path);
     return relative === null ? verificationFileKey(input) : [relative, input.sha256];
   });
   return { launch, key: [program, relativeEntry, pin?.key ?? verificationFileKey(selected), inputKeys] };

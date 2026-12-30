@@ -41,12 +41,48 @@ export function materializeGitlinks(source: string, checkout: string, revision: 
   for (const { oid, path } of treeGitlinks(checkout, revision, git)) {
     const from = localPath(source, path);
     const target = localPath(checkout, path);
-    const top = git(from, ["rev-parse", "--show-toplevel"]);
-    if (top.code || top.stdout.replace(/\n$/, "") !== realpathSync(from))
-      throw new Error("Missing local gitlink checkout for " + path + " at " + oid);
+    requireLocalGitlink(from, path, oid, git);
     checkoutLocalRevision(from, target, oid, git);
     materializeGitlinks(from, target, oid, git);
   }
+}
+
+/** Require the local object source used by isolated checkout and its static inspection. */
+function requireLocalGitlink(from: string, path: string, oid: string, git: Git) {
+  const top = git(from, ["rev-parse", "--show-toplevel"]);
+  if (top.code || top.stdout.replace(/\n$/, "") !== realpathSync(from))
+    throw new Error("Missing local gitlink checkout for " + path + " at " + oid);
+}
+
+/** Inspect all fixed tree entries and local gitlink sources without materializing a checkout. */
+export function isolatedTreeModes(source: string, revision: string, git: Git): Map<string, string> {
+  const modes = new Map([
+    [".", "040000"],
+    [".git", "metadata"],
+  ]);
+  function visit(dir: string, head: string, prefix: string) {
+    const tree = git(dir, ["ls-tree", "-rtz", head]);
+    if (tree.code) throw new Error("Cannot inspect isolated tree at " + head);
+    for (const row of tree.stdout.split("\0")) {
+      if (!row) continue;
+      const tab = row.indexOf("\t");
+      const [mode, , oid] = row.slice(0, tab).split(" ");
+      const path = row.slice(tab + 1);
+      const full = join(prefix, path);
+      modes.set(full, mode === "160000" ? "040000" : mode);
+      if (mode === "160000") {
+        const from = localPath(dir, path);
+        requireLocalGitlink(from, full, oid, git);
+        const type = git(from, ["cat-file", "-t", oid]);
+        if (type.code || type.stdout.trim() !== "commit")
+          throw new Error("Missing local gitlink commit for " + full + " at " + oid);
+        modes.set(join(full, ".git"), "metadata");
+        visit(from, oid, full);
+      }
+    }
+  }
+  visit(source, revision, "");
+  return modes;
 }
 
 function gitlinkIdentity(dir: string, path: string, git: Git): string | null {
