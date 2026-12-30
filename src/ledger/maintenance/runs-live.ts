@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readSync, realpathSync, fstatSync } from "node:fs";
+import { lstatSync, readdirSync, readSync, realpathSync, fstatSync, type Stats } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { isPathWithin, withBoundRegularFile } from "../../shared/fs-safe";
 import { canonicalizeMaybePath } from "../../shared/path";
@@ -211,6 +211,7 @@ export function retainedActivity(
   uncertainty: Set<string>,
   sourceRoot = root,
   gitCheckout?: string,
+  visitRetained?: (entry: string, stat: Stats) => void,
 ) {
   try {
     const children = names ?? readdirSync(path);
@@ -227,6 +228,7 @@ export function retainedActivity(
       const entry = join(path, name);
       const stat = lstatSync(entry);
       if (stat.dev !== device) throw new Error("Cross-device retained entry");
+      visitRetained?.(entry, stat);
       if (stat.isDirectory())
         retainedActivity(
           entry,
@@ -238,6 +240,7 @@ export function retainedActivity(
           uncertainty,
           sourceRoot,
           gitCheckout,
+          visitRetained,
         );
     }
   } catch {

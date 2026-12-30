@@ -222,6 +222,7 @@ export function scanDirectory(
     name !== ".git" && names.includes("HEAD") && names.includes("objects") && names.includes("refs");
   if (names.some(activityMarker) || (hasGit && !clone) || bareRepository) {
     scan.protectedPaths.add(gitCheckout ?? path);
+    retained.push(path);
     retainedActivity(
       path,
       device,
@@ -232,8 +233,19 @@ export function scanDirectory(
       scan.uncertainty,
       taskRoot,
       gitCheckout,
+      hasGit && !clone && allowBuiltins && !rules.newMode
+        ? (entry, stat) => {
+            // Keep legacy ordinary-repository reporting while retaining the entire checkout.
+            if (relative(path, dirname(entry)).split("/").includes(".git")) return;
+            if (
+              stat.isDirectory() ||
+              stat.isSymbolicLink() ||
+              (stat.isFile() && (!temporaryData.test(basename(entry)) || receipt.test(basename(entry))))
+            )
+              retained.push(entry);
+          }
+        : undefined,
     );
-    retained.push(path);
     return {
       bytes: 0,
       pureTemporary: false,
