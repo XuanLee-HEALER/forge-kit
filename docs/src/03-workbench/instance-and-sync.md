@@ -47,6 +47,8 @@ repo 存在于磁盘上和 repo 已登记是两个事实。登记影响本地 Ho
 [地图扫描](living-map.md)还可以从文件系统发现候选 repo。实例配置的 `repos` 回答登记问题。
 
 完整的 14 项扩展、默认值、覆盖层级和匿名多仓配置见[实例配置与扩展契约](instance-configuration.md)。这里保留共同的配置读法。准备动作 ID 放入 `extensions.verification.prepare`，验证动作先绑定阶段，再列入验证计划。例如阶段 `affectedTests: {action: affectedTests, depends_on: [staticCheck]}`，全局 `fail_fast: false` 允许独立阶段继续执行。仓级验证列表整组替换；`when_globs`、`exclude_globs`、依赖、重试属于阶段，`inputs` 属于动作。命名 profiles 与 required_profiles 及证据复用规则见[验证入口](../02-engine/verify-and-fixtures.md)。
+变更输入、选择回执和有效跳过的判定见[阶段执行、回执与失效](../02-engine/verify-and-fixtures.md#阶段执行回执与失效)。
+仓内接入及全量回退见[受影响测试](../04-operations/development-and-testing.md#受影响测试)。
 
 ```sh
 forge instance list --json
@@ -70,6 +72,7 @@ forge instance contract verification --json
 偏好用 `disabled: true` 关闭并保留原文，`disabled: false` 恢复原文或附 rule 更新。
 查询默认范围也会验证整个扩展。不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离；已有 Tech Stack Check 的偏离审批继续按原流程处理。
 完整字段及示例见[配置章](instance-configuration.md#工程规范与实例偏好)。
+实现与评审通过同一入口读取当前仓规则，[角色判定详见评审模型](../02-engine/review-model.md#工程约束在评审中的适用)。
 
 ## 配置提交主题策略
 
@@ -81,6 +84,7 @@ forge instance contract verification --json
 `reclaimable_globs` 只提供候选资格，清理仍核对证据、活动引用及删除前身份。
 `forge ledger prune --heavy-runs` 预览终态运行目录；启用活动缓存清理时可用 `--active-caches` 预览。
 详细触发、保护与保留规则见[配置章](instance-configuration.md#配置任务运行目录清理)。
+执行前请核对[预览与保护范围](../04-operations/cli-and-troubleshooting.md#清理已关闭任务的分支工作树与运行目录)。
 
 ## 初始化与同步的发布边界
 
