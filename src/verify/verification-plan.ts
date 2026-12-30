@@ -1,3 +1,4 @@
+import type { IsolatedTreeEntry } from "../git/pinned-tree";
 import { checkMigration } from "../assets/managed-assets";
 import { checkoutEnvironment, runGit, runProcess, withGitReadScope } from "../git/git";
 import { executionSnapshot } from "../ledger/delivery-checks/execution";
@@ -77,7 +78,7 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
   const prepare = environment === "isolated" ? settings.prepare : [];
   const diagnostic = verificationOutput({ cwd: root, repo: snap.repo });
   let fixtures: Record<string, string> | undefined;
-  let isolatedTree: ReadonlyMap<string, string> | undefined;
+  let isolatedTree: ReadonlyMap<string, IsolatedTreeEntry> | undefined;
   let inputs = preflight(() => {
     if (checkoutBlock) throw checkoutBlock;
     preflightVerification(root, snap, config, selected, prepare, values.fixtureEnv);
@@ -139,7 +140,7 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
         for (const id of new Set(commands)) {
           const action = config.actions.get(id)!.value;
           const dir = verificationDirectory(root, snap.repo, action.cwd, config.repos);
-          if (dir.target === "checkout" && isolatedTree.get(dir.path) !== "040000")
+          if (dir.target === "checkout" && isolatedTree.get(dir.path)?.mode !== "040000")
             throw new Error("Verification cwd missing from the selected commit: " + action.cwd);
         }
       }

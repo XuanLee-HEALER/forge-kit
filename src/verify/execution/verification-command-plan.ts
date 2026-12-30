@@ -1,3 +1,4 @@
+import type { IsolatedTreeEntry } from "../../git/pinned-tree";
 import { realpathSync } from "node:fs";
 import type { resolveInstance } from "../../workbench/instance";
 import { instanceStageCommand, type VerificationStageInputs } from "./instance-stage-command";
@@ -57,7 +58,7 @@ export function verificationCommandPlan(
   stages: string[],
   offline: boolean,
   staticObservation = false,
-  isolatedTree?: ReadonlyMap<string, string>,
+  isolatedTree?: ReadonlyMap<string, IsolatedTreeEntry>,
 ) {
   const { snap, schedule } = run;
   const scope = {

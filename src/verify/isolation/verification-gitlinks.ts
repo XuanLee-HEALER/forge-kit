@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { localPath } from "../../workbench/instance";
+import type { IsolatedTreeEntry } from "../../git/pinned-tree";
 import { isOid, type GitRunResult } from "../../git/git";
 
 type Git = (cwd: string, args: string[]) => GitRunResult;
@@ -55,10 +56,14 @@ function requireLocalGitlink(from: string, path: string, oid: string, git: Git) 
 }
 
 /** Inspect all fixed tree entries and local gitlink sources without materializing a checkout. */
-export function isolatedTreeModes(source: string, revision: string, git: Git): Map<string, string> {
-  const modes = new Map([
-    [".", "040000"],
-    [".git", "metadata"],
+export function isolatedTreeModes(
+  source: string,
+  revision: string,
+  git: Git,
+): Map<string, IsolatedTreeEntry> {
+  const modes = new Map<string, IsolatedTreeEntry>([
+    [".", { mode: "040000" }],
+    [".git", { mode: "metadata" }],
   ]);
   function visit(dir: string, head: string, prefix: string) {
     const tree = git(dir, ["ls-tree", "-rtz", head]);
@@ -69,14 +74,14 @@ export function isolatedTreeModes(source: string, revision: string, git: Git): M
       const [mode, , oid] = row.slice(0, tab).split(" ");
       const path = row.slice(tab + 1);
       const full = join(prefix, path);
-      modes.set(full, mode === "160000" ? "040000" : mode);
+      modes.set(full, { mode: mode === "160000" ? "040000" : mode, oid, source: dir });
       if (mode === "160000") {
         const from = localPath(dir, path);
         requireLocalGitlink(from, full, oid, git);
         const type = git(from, ["cat-file", "-t", oid]);
         if (type.code || type.stdout.trim() !== "commit")
           throw new Error("Missing local gitlink commit for " + full + " at " + oid);
-        modes.set(join(full, ".git"), "metadata");
+        modes.set(join(full, ".git"), { mode: "metadata" });
         visit(from, oid, full);
       }
     }

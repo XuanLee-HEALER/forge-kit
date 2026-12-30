@@ -26,7 +26,7 @@ export function bindFailureParser(
         inputs[inputs.length - 1].checkoutRelative = checkoutRelative;
     });
     const witness = verificationProgramWitness(scope, currentRoots, { ...parser, env, inputs }, true);
-    checkCommand(parser.argv, parser.cwd, witness.launch.selected.target);
+    checkCommand(parser.argv, parser.cwd, witness.selectedPath);
     return { parser, ...witness };
   }
   const expected = observe(roots);
@@ -38,8 +38,8 @@ export function bindFailureParser(
     /** Recover the launch only while the declaration, PATH candidate and file versions still match. */
     recheck(currentRoots = verificationProgramRoots(scope)) {
       const current = observe(currentRoots);
-      recheckProgramWitness(expected.launch, current.launch);
-      return { ...current.parser, launch: current.launch, resolverPath: env.PATH };
+      const launch = recheckProgramWitness(expected.launch, current.launch);
+      return { ...current.parser, launch, resolverPath: env.PATH };
     },
   };
 }
