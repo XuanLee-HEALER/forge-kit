@@ -198,7 +198,7 @@ export function registerQueryCommands(ledger: Command) {
     .option("--runs-only")
     .option(
       "--heavy-runs",
-      "Preview terminal task (CLOSED, CANCELLED, ABANDONED) clones, node_modules and temporary data directories (>=256 MiB by default). Save reports outside clones and dependencies first. Unknown formats and registered reports are retained in ordinary directories. extensions.runs_cleanup.extra_globs and reclaimable_globs also select files and entire directories. protect_globs, registered reports, memory.md and live work take precedence. Reclaimable selections also preserve nested memory.md, logs, handoffs, acceptance and receipt files and directories. Requires the manual cleanup trigger. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
+      "Preview terminal task (CLOSED, CANCELLED, ABANDONED) clones, node_modules and temporary data directories (>=256 MiB by default). Save reports outside clones and dependencies first. Built-in ordinary directory selection retains unknown formats and registered reports. extensions.runs_cleanup.extra_globs and reclaimable_globs also select files and entire directories, including unregistered reports and other unprotected contents. protect_globs, registered reports, top-level memory.md and live work take precedence. Reclaimable selections also preserve nested memory.md, logs, handoffs, acceptance and receipt files and directories. Requires the manual cleanup trigger. Inspect retained and candidates before adding --apply. See forge instance contract runs_cleanup.",
     )
     .option(
       "--active-caches",
