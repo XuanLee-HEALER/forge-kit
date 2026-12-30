@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.29]
+
+- Analyze collaboration drift with separate task, external and three-way merge conflict paths, forward and diverged-history modes, and stage impact estimates; support strict verdict-based exits.
+- Reuse eligible deterministic stage passes across specification refreezes at the same HEAD after rechecking policy, execution inputs and original evidence.
+- Configure timeouts independently for verification stages, record elapsed stage durations and preview configured verification without execution or evidence writes.
+- Diagnose coarse timeouts, unscoped stages, missing shared harnesses and recent slow or timed-out stages; declare shared setup, stage and teardown harnesses with drift and cleanup policies.
+- Select affected tests through scoped mappings and static dependencies, including both sides of mapping edits, without unnecessary full-suite fallback.
+- Explain why actual verification stages could not inherit prior passes, with bounded redacted diagnostics in receipts, previews and Observatory history and summaries.
+- Synchronize the architecture and operations book with the current implementation, covering collaboration drift, verification evidence and harness governance.
+
 ## [0.13.28]
 
 - Configure reclaimable run artifacts, opt-in active cache pruning with recent-group retention, and threshold or close-triggered cleanup while preserving evidence and live work.

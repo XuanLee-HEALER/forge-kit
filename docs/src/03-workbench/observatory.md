@@ -136,6 +136,8 @@ Observatory 严格区分「活跃任务的实时资格」和「已关闭任务�
 
 **代码路标**：`src/ledger/readiness/gate-snapshot.ts`、`src/ledger/readiness/gate-snapshot-capture.ts`、`src/ui/projections/closed-task.ts`、`src/ui/projections/archive-redaction.ts`。
 
+任务摘要最近通过或失败的验证 fact 投影阶段 `stage_diagnostics`。展开验证门禁（Verify）可查看证据历史的回执表，按存在且有效的阶段 `duration_ms` 显示具体毫秒数，并展示阶段诊断；阶段继承、条件跳过、缩减或依赖阻断的新结果若记录为零，则正常显示 `0 ms`。缺字段的旧记录显示空值或破折号，耗时未知。实际阶段存在合法 `non_inherited_reason` 时显示原因标签，`non_inherited_detail` 可选，敏感或非法信息被过滤。缺失诊断的旧记录无标签，不推断失败或归因。归档从原记录读取诊断，不依赖现时仓库或实例配置。标签仅解释为何实跑，参见[实跑阶段为何没有继承](../02-engine/verify-and-fixtures.md#实跑阶段为何没有继承)。
+
 ### 深入查看文件和会话
 
 规格与运行产物在任务下分目录展示。

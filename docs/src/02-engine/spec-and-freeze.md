@@ -8,7 +8,7 @@ Forge 先把预期行为写成可独立审查的规格，再把规格和契约�
 后续评审与验证以冻结记录和固定候选为依据。遇到必须改变的承诺或用例，先确认修订范围，
 再让受影响的证据按新一轮冻结重新成立。
 
-本章以 v0.13.28 的工作约定与引擎实现为准。
+本章以 v0.13.29 的工作约定与引擎实现为准。
 
 ## 两种规格深度
 
@@ -168,7 +168,7 @@ forge ledger freeze "$TASK"
 ```
 
 两条命令之间完成获准的文档或用例修改，保留仍适用的冻结断言。
-`--reason` 必须非空。五种范围允许的文档变化和 v0.13.28 当前工作流登记的失效项如下。
+`--reason` 必须非空。五种范围允许的文档变化和 v0.13.29 当前工作流登记的失效项如下。
 
 | `--scope` | 重冻时可改变的范围 | 记录的失效项 |
 | --- | --- | --- |
@@ -207,4 +207,4 @@ forge ledger freeze "$TASK"
 | 用例快照、写前保护和交付缺口 | `src/ledger/spec/locked-tests.ts`、`src/guard/spec-lock.ts`、`src/ledger/readiness/readiness-gaps.ts` |
 
 假设章节与技术选型的输入边界可参照 `tests/ledger/assumptions-freeze.test.ts` 和 `tests/ledger/tech-stack-freeze.test.ts`。
-证据如何沿冻结轮与候选提交生效，见[固定版本评审与覆盖区间模型](review-model.md)。
+证据如何沿冻结轮与候选提交生效，见[固定版本评审与覆盖区间模型](review-model.md)。重冻后同 HEAD 的确定性验证阶段可在满足窄例外条件时继承较早冻结的实跑来源，各角色评审水位仍按失效事件独立计算。详见[跨冻结的同 HEAD 阶段继承](verify-and-fixtures.md#跨冻结的同-head-阶段继承)。

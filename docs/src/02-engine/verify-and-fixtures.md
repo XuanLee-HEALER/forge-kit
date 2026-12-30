@@ -4,7 +4,7 @@
 交付时要把实际执行的提交、固定输入和阶段顺序对应起来。例如开发目录已有依赖，
 同一套测试在新建的 checkout 中却可能连入口都无法加载。
 
-本章描述 v0.13.28 的验证策略。验证器把候选提交、执行条件、阶段结果和回执分别记录，
+本章描述 v0.13.29 的验证策略。验证器把候选提交、执行条件、阶段结果和回执分别记录，
 历史夹具准备器则把旧版本的来源提交与产物字节固定下来。
 
 ## 先选定候选，再准备 checkout
@@ -58,9 +58,9 @@ flowchart TD
 `--offline` 向准备动作传递 `FORGE_VERIFY_OFFLINE=1`。动作负责选择工具的离线参数或预热缓存，
 网络访问仍由运行环境控制。
 
-每个准备动作和验证阶段单独计时。阶段使用 `extensions.verification.timeout_ms`，默认 120000 毫秒。
-准备动作依次取 `repos.<repo>.prepare_timeout_ms`、全局 `prepare_timeout_ms`、`max(300000, timeout_ms)`。
-两个时限均为不超过 2147483647 的正整数，生效值进入策略摘要。
+每个准备动作和验证阶段单独计时。阶段时限依次取自身的 `extensions.stages.<id>.timeout_ms`、所选命名计划显式设置的 `timeout_ms`、`extensions.verification.repos.<repo>.timeout_ms`、全局 `extensions.verification.timeout_ms`（默认为 120000 毫秒）。
+准备动作依次取命名计划的 `prepare_timeout_ms`、`repos.<repo>.prepare_timeout_ms`、全局 `prepare_timeout_ms`；全局未声明则取 `max(300000, 全局 timeout_ms)`。
+各时限均为不超过 2147483647 的正整数，生效值进入策略摘要。
 
 任一步非零退出、超时或被信号终止，立即停止后续动作和验证阶段。
 离线准备失败时查看原始错误。若缺依赖缓存，先预热缓存或去掉 `--offline` 重试。
@@ -129,6 +129,7 @@ flowchart TD
 `meta.stages` 按顺序记录实际执行和继承的阶段结果。实际执行结果包含各阶段的退出码、终止状态、适用日志及豁免见证。
 继承结果通过 `reused: true` 区分，并以 `reused_from_sha` 和 `reused_from_seq` 追溯原始实跑的提交 SHA 和回执序号。
 完整验证每轮只写入一条完整回执，未执行阶段不能申请阶段豁免。
+阶段结果的 `duration_ms` 为本次阶段实测经过时间（毫秒），包含该阶段的重试，和每次尝试的超时上限不同；准备动作时限独立。新回执中的阶段继承、条件跳过与依赖阻断可记 0，旧回执缺少字段时耗时未知。整批复用保留原 `receipt_seq`，本次未重新执行，返回的 `results[].duration_ms` 置为 0；可按原序号回查历史回执的原始耗时。
 单次执行沿用原结果格式，多次实跑记录实际总次数 `attempts`（2 或 3），仅重试后成功记录 `flaky_recovered: true`。
 回执按阶段配置上限、退出状态及恢复标记核验次数，拒绝矛盾字段和继承结果上的重试字段。
 条件选择 v2 用 `meta.selection_version: 2` 标识。回执用 `meta.base_sha` 和 `meta.changed_files_sha256` 绑定基线和规范清单内容。
@@ -159,9 +160,9 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 
 新提交或评审打回导致候选作废时，停止旧轮并重新核对评审范围。新候选须重新取得有效完整回执，其中阶段证据仅可按下述阶段继承规则沿用。
 
-阶段达到 `timeout_ms` 且日志显示 0 项业务失败时立即止损，禁止记为通过或以相同条件和上限重试。
+阶段达到自身有效 `timeout_ms` 且日志显示 0 项业务失败时立即止损，禁止记为通过或以相同条件和上限重试。
 报告已跑文件数、耗时分布、实际耗时、超时配置和脱敏证据。缺数据标为未知。
-主控请操作者裁决调大实例 `timeout_ms` 或排查环境、拆分测试，主控和执行者均不得自行调参或改实例。
+主控请操作者裁决调大适用的阶段或验证计划 `timeout_ms` 或排查环境、拆分测试，主控和执行者均不得自行调参或改实例。
 
 ### 活动阶段定向验证
 
@@ -238,6 +239,28 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 每次消费继承结果都核验 `reused_from_seq` 与 `reused_from_sha` 指向的原始实跑，而非中间继承记录。
 旧合法回执仍可读，缺少新增完整执行证明时须实跑。CLI 分别统计实跑、继承、条件跳过和显式缩减数量。
 
+### 跨冻结的同 HEAD 阶段继承
+
+存在有效的 `SPEC_AMENDED` → `SPEC_FROZEN` 链时，可以在同一任务挂载、同一 HEAD 下复核较早有效冻结窗口中的原始阶段实跑。除上述来源、工具身份、哈希链、记录结构、范围、序号及依赖闭包要求外，两轮全局有效 `policy_sha256`、阶段增量策略和执行摘要、基线、规范清单、声明输入、夹具、offline 标记及环境均须满足上述一致性证明。
+
+较新真实失败、破损记录、相关依赖失败、策略或输入证明变化、缺失合格来源时，停止相应继承并实际运行。跨冻结未触及的独立阶段可继续追溯合格来源，仍须核对实际失败见证。整批复用只适用于当前有效冻结内的完整回执；跨冻结通过阶段继承写入当前冻结的新回执。各角色评审水位仍按自身失效事件独立判断，参见[规格修订](spec-and-freeze.md)和[固定版本评审](review-model.md)。
+
+代码路标为 `src/ledger/domain-queries/verification-freeze-window.ts`、`verification-origin.ts`、`incremental-evidence.ts`。
+
+### 验证预演
+
+候选固定、任务冻结后可运行：
+
+```sh
+forge verify --task "$TASK" --repo "$REPO" --plan --json
+```
+
+预演根据配置、有效 profile、环境、选择条件、阶段依赖、禁区、静态输入和夹具见证以及历史来源，给出阶段 `run`、`skip`、`reuse` 或 `blocked_preflight`、有效 `timeout_ms` 和适用的候选来源、原因。支持 `--json`，不得与 `--kind`、自定义命令、`--replace` 或非 all mode 同用。
+
+预演只读账本，不获取执行租约、不创建检出、不执行准备或验证、不写证据。正式执行仍要重新预检、观察执行输入；预演的 ok 只表明静态预检结果。配置、候选或输入变化均可改变计划。共享环境前进或分叉时，先用 [git drift 三路归责](../04-operations/cli-and-troubleshooting.md)判断影响，再预演和实跑，漂移分析及预演均无正式通过效力。
+
+代码路标为 `src/verify/verification-plan.ts`。
+
 ### 实跑阶段为何没有继承
 
 `forge verify --mode all --json` 的实际启动阶段结果及对应账本事件记录 `non_inherited_reason`，
@@ -272,6 +295,7 @@ Observatory 的任务证据历史及最近通过、失败摘要显示这些诊�
 
 **代码路标。** `src/workflow/workflow-config.ts` 计算策略，
 `src/verify/execution/verification-stages.ts` 执行阶段，`src/verify/execution/verification-run.ts` 发布结果，
+`src/ledger/domain-queries/incremental-diagnostics.ts` 解释实际阻因，
 `src/verify/receipts/verification-reuse.ts` 和 `src/verify/receipts/verification-receipt-reuse.ts` 判定复用。
 
 ### 报告中的四种结论

@@ -1,6 +1,6 @@
 # 关键设计取舍（ADR 汇总）
 
-本文以 v0.13.28 为基线，记录十二项设计取舍。每节的图描绘机制，代码路标指向负责执行机制的源码或定义工作方式的指引。
+本文以 v0.13.29 为基线，记录十二项设计取舍。每节的图描绘机制，代码路标指向负责执行机制的源码或定义工作方式的指引。
 
 ## ADR-01　以 SQLite 事务维护事件账本
 
@@ -272,7 +272,7 @@ flowchart TD
   G --> H["记录当前回执并计算就绪"]
 ```
 
-**收益与代价。** 后续修复能聚焦受影响契约，尾部失败无需无条件抹除前序实跑通过。阶段声明和输入见证须准确，证据不足时仍要实跑。正常非零退出可按阶段 `flaky_retries` 有界重试；启动失败、超时或信号需要独立诊断。详见[隔离验证](../02-engine/verify-and-fixtures.md)。
+**收益与代价。** 后续修复能聚焦受影响契约，尾部失败无需无条件抹除前序实跑通过。阶段声明和输入见证须准确，证据不足时仍要实跑。同 HEAD 跨冻结的确定性阶段可在满足策略和输入等价证明时继承；只读预演可提前识别缺口，仍须以合法回执证明结果。正常非零退出可按阶段 `flaky_retries` 有界重试；启动失败、超时或信号需要独立诊断。详见[隔离验证](../02-engine/verify-and-fixtures.md)。
 
 **代码路标。** `src/verify/receipts/verification-receipt-reuse.ts`、`src/verification-contracts/stage-selection.ts`、`src/verification-runtime/execution/verification-launch.ts`。
 
