@@ -31,7 +31,7 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
    | 候选关注域 | 域名、一句话边界、锚定路径、建议先建卡的 1~3 个热区域 |
    | 实例配置草案 | workbench.yaml 的准备与验证动作、各仓环境和执行顺序，ship-policy.yaml 的 forbidden_paths |
 
-   实例配置草案还需列出可选扩展点供操作者勾选：`failure_parser`（存量失败的精准匹配）、`review`（评审角色）、`runtime`（运行时只读查询）、`skill_addenda`（项目流程补充）、`security`（可选交付前防护核对）。用 `forge instance contract <kind>` 查看字段和验收方式。
+   实例配置草案还需列出可选扩展点供操作者勾选：`failure_parser`（存量失败的精准匹配）、`review`（评审角色）、`runtime`（运行时只读查询）、`skill_addenda`（项目流程补充）、`security`（可选交付前防护核对）、`harnesses`（共享验证底座声明）。用 `forge instance contract <kind>` 查看字段和验收方式。
 
    防护配置草案先读 `forge instance contract security`。已登记的目标仓查 `forge instance show security <repo> --json` 生效值；测绘新发现而尚未登记的仓先查 `forge instance show security default --json` 全局生效值，获准登记后再核对该仓生效值。从仓内已有 HTTP、RPC、鉴权、数据库、文件、CLI、LLM 工具入口归纳职责。按仓实际情况合并 2–4 道白话选择题请操作者确认或微调暴露与权限、资产与不可信输入、多租户/Agent 及排除前提，代拟 mode、exposure、auth_boundary、multi_tenant、agentic、untrusted_inputs、assets、out_of_scope，不要求手写。按既有问答和授权路由，未获授权不写实例；启用但无具体核对目标先对齐。
 
@@ -39,6 +39,8 @@ description: 冷启动仓库、接手陌生模块或复核领域卡时，结合�
    用 `forge instance contract tech_stack` 核对规则字段、外部文件形式与规格冻结要求。
 
    按仓结合项目清单、锁文件、CI、构建脚本和仓库约定，核对干净检出的准备需求。Bun、pnpm、npm、Yarn、Go、Python 和 Rust 项目均用 `purpose: prepare` 声明实际准备命令，纯脚本仓可以留空。在同一份草案中列出 `extensions.actions` 的实际 `argv`、`cwd` 和 `inputs`，以及 `extensions.stages` 的阶段绑定、各仓有效的 `prepare` 与 `stages` 顺序。把锁文件和其他固定输入列入 `inputs`，从项目声明的入口选择阶段。遇缺失输入或误触发时，核对实际脚本、项目清单和变更清单，按授权校准 `when_globs`、`exclude_globs`、`inputs`、`profiles` 与 `forbidden_paths`，并区分默认与 `required_profiles` 门槛；不擅改实例。
+
+   建仓及调优均分别探测单业务文件、单文案或配置小文件、新增一个测试文件的验证选段和测试扇出，可用 `forge verify --plan --json` 核对实际影响。检查单测试文件挂死能否隔离，并按各阶段实测耗时配置 `extensions.stages.<id>.timeout_ms`，结合 `forge doctor --json` 的 verification_hygiene 调整建议。存在 required_evidence 时优先沉淀可复用的共享底座，先查 `forge instance show harnesses <repo> --json`，按 `forge instance contract harnesses` 声明复用范围与生命周期。
 
    各仓在 `extensions.verification.repos.<repo>` 配置，已登记的根仓用 `"."`。各字段独立继承 `extensions.verification` 的值，仓级 `prepare` 整组覆盖继承列表，`prepare: []` 清空。默认 `worktree` 复用本地依赖，`isolated` 依序运行声明的准备动作，再执行验证。命令可用 `--isolated` 本次升级环境，用 `--offline` 给准备动作传递 `FORGE_VERIFY_OFFLINE=1`，由动作向项目工具传递相应离线选项。
 
