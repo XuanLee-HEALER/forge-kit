@@ -128,6 +128,7 @@ L2 按 repo 从 `repos.<repo>` 逐字段解析 `environment`（环境）、`prep
 - `isolated` 用固定 SHA 重建临时干净 checkout，隔离 `HOME`，依次执行 L1 声明的 `prepare`，再运行 `stages`。
 
 项目动作的 `cwd` 映射到候选 checkout，私有适配器在工作台目录执行。
+阶段还可声明路径条件、依赖与有界重试；命名 profiles 可拥有独立回执，required_profiles 列出交付必需的额外验证。详见[实例配置与扩展契约](../03-workbench/instance-configuration.md)。
 动作、固定 `inputs` 和失败解析规则参与[验证策略摘要](../02-engine/verify-and-fixtures.md)。
 即使 SHA 相同，修改私有适配脚本或调整准备顺序也会使原策略失配。
 
@@ -171,7 +172,7 @@ sequenceDiagram
 
 ### 持久状态和即时判断
 
-实例共享 `.workbench/ledger/ledger.sqlite`。v0.13.9 的账本 Schema 版本为 8。
+实例共享 `.workbench/ledger/ledger.sqlite`。v0.13.28 的账本 Schema 版本为 9。
 任务表保留当前状态，挂载表保存 repo 与分支关系，事件按任务排序并链接前一条摘要。
 写入相关状态和事件时使用事务，便于并发会话在一致的记录上接续。
 
@@ -189,7 +190,7 @@ sequenceDiagram
 同一 SHA 上原有证据仍可能满足 readiness，再次执行验证则需重跑。
 
 以 H1 到 H2 的修复为例，评审可以沿适用区间核对连续覆盖，
-完整验证则要检查与当前候选匹配的回执。两者共用版本坐标，判定方式各异。
+完整验证则要检查每个适用阶段的原始或可继承通过证据、所需 profile 及策略和输入是否匹配。缩减阶段本身不能成为新的通过证据。两者共用版本坐标，判定方式各异。
 若外部动作已经发出而本地中断，应先核对目标状态，避免把缺少回执解释为动作从未发生。
 
 **代码路标**：`src/ledger/base/schema.ts`、`src/ledger/base/transactions.ts` 和 `src/ledger/readiness/`。
