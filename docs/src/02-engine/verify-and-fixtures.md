@@ -190,8 +190,8 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 
 **策略摘要（`policy_sha256`）**描述应当验证什么。它绑定实际环境、配置环境、超时、有序的
 `prepare` 和 `stages`、各项 ID、阶段配置、动作定义、`argv`、`options`、`cwd` 和 `failure_parser`。
-已声明的 `when_globs`、`exclude_globs`、非空 `depends_on`、有效 `fail_fast: true`、`always: true` 和非零 `flaky_retries`，以及动作和阶段声明的 `required_fixture_env` 均纳入摘要。
-无依赖、默认继续执行且所有 `when_globs`、`required_fixture_env` 省略、`always` 和 `flaky_retries` 为默认值时保留对应旧策略摘要。
+已声明的 `when_globs`、`exclude_globs`、非空 `depends_on`、有效 `fail_fast: true`、`always: true` 和非零 `flaky_retries`，以及动作和阶段声明的 `required_fixture_env`、有效的非空 `forbidden_paths` 和命名计划标识均纳入摘要。
+仅在其余摘要材料完全不变，且使用默认计划、无依赖、默认继续执行、有效 `forbidden_paths` 为空、所有 `when_globs`、`exclude_globs`、`required_fixture_env` 省略、`always` 和 `flaky_retries` 为默认值时，才保留对应旧策略摘要。
 即使 `worktree` 跳过准备，准备声明仍参与计算。项目显式声明的相对程序、可识别的解释器入口脚本
 和 `inputs` 绑定候选提交里的路径、blob 对象 ID 和文件模式。读取提交树时忽略本地 `refs/replace`。实例目录内的程序、脚本和声明输入按内容绑定。
 解析器适用同样的规则。声明中写明的绝对程序路径属于配置。读取策略时无需按调用者 PATH 搜索外部工具，
