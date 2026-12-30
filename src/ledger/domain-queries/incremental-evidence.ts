@@ -38,9 +38,11 @@ import { verificationFreezeWindows } from "./verification-freeze-window";
 import {
   scanVerificationOrigin,
   originDecision,
+  realPass,
   type Origin,
   type Receipt,
   type StageReceipt,
+  type Validated,
 } from "./verification-origin";
 
 type Config = ReturnType<typeof resolveInstance>;
@@ -76,10 +78,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const floor = Math.max((freeze ?? 0) + 1, floors.test, floors.lint, attachmentFloor + 1);
   const policies = new Map<string, ReturnType<typeof verificationPolicyProofs>>();
   const retries = verificationRetries(config.stages);
-  const validated = new Map<
-    number,
-    { receipt: Receipt; results: VerificationStageResult[]; selected: string[] } | undefined
-  >();
+  const validated = new Map<number, Validated | undefined>();
   const taskEvents = ledger.getTaskEvents(task);
   const attachmentEvent = taskEvents.find((event) => event.seq === attachmentFloor);
   const phaseEvents = taskEvents.filter((event) => phaseEventTypes.some((type) => type === event.event_type));
@@ -308,7 +307,12 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
             result.targeted_seq === undefined
           )
             return true;
-          const targeted = priorTargetedTestReceipt(ledger, binding, before, floors.test, before);
+          // Historical witnesses belong to their original freeze; revocation still uses the snapshot above.
+          const [testFloor, testBefore] =
+            sourceFreeze === freeze
+              ? [floors.test, before]
+              : [Math.max(sourceFreeze ?? 0, attachmentFloor + 1), row.seq];
+          const targeted = priorTargetedTestReceipt(ledger, binding, testBefore, testFloor, testBefore);
           return (
             waivedStageTargetedReceipt(
               ledger,
@@ -316,9 +320,9 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
               binding,
               result,
               row.seq,
-              floors.test,
+              testFloor,
               targeted,
-              before,
+              testBefore,
             ) !== undefined
           );
         },
@@ -359,10 +363,6 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     );
   }
 
-  function realPass(result: VerificationStageResult) {
-    return result.exit_code === 0 && !result.termination && !result.waiver_id;
-  }
-
   function scanOrigin(target: StageReceipt, narrowing: boolean): Origin {
     const targetFreeze = receiptFreeze(target);
     const targetFloor = targetFreeze === freeze ? floor : (targetFreeze ?? 0) + 1;
@@ -383,6 +383,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       ignorable,
       validate,
       compatible,
+      (id) => phaseStageClosure(config, settings.stages, [id]),
     );
   }
 

@@ -11,7 +11,7 @@ export type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
 export type StageReceipt = Receipt & { result: VerificationStageResult };
 export type Origin = { source?: StageReceipt; reason?: string };
 type Row = ReturnType<typeof incrementalVerificationEvents>[number];
-type Validated = { receipt: Receipt; results: VerificationStageResult[]; selected: string[] };
+export type Validated = { receipt: Receipt; results: VerificationStageResult[]; selected: string[] };
 
 /** Locate the original execution under same-freeze and exact-head cross-freeze rules. */
 export function scanVerificationOrigin(
@@ -23,6 +23,7 @@ export function scanVerificationOrigin(
   ignorable: (row: Row) => boolean,
   validate: (row: Row) => Validated | undefined,
   compatible: (candidate: StageReceipt, target: StageReceipt) => boolean,
+  dependencyClosure: (id: string) => string[],
 ): Origin {
   let reason = "no_prior_pass";
   for (const row of history) {
@@ -49,7 +50,15 @@ export function scanVerificationOrigin(
     const event = validate(row);
     if (!event) {
       const payload = JSON.parse(row.payload_json);
-      if (payload.status === "fail") return { reason: "prior_failed" };
+      const recorded =
+        payload.kind === "verify" && Array.isArray(payload.meta?.stages)
+          ? payload.meta.stages.find(
+              (stage: VerificationStageResult | null) => stage?.stage === target.result.stage,
+            )
+          : undefined;
+      // The batch can fail while the target succeeds. Invalid receipts still
+      // prohibit reuse, but a recorded stage pass must not diagnose a failure.
+      if (payload.status === "fail" && (!recorded || !realPass(recorded))) return { reason: "prior_failed" };
       return {
         reason:
           payload.meta?.policy_sha256 !== target.meta.policy_sha256 ? "policy_changed" : "inputs_changed",
@@ -62,8 +71,20 @@ export function scanVerificationOrigin(
       continue;
     }
     const result = event.results.find((stage) => stage.stage === target.result.stage);
-    if (!result || result.exit_code !== 0 || result.termination || result.waiver_id)
+    if (!result) {
+      const blocked = event.receipt.meta.blocked_stages ?? [];
+      const closure = new Set(dependencyClosure(target.result.stage));
+      // A validated incomplete receipt establishes a fail-fast stop. Across
+      // freezes an independent, unvisited stage has no newer failure witness.
+      if (
+        row.seq < targetFloor &&
+        !blocked.some((entry) => closure.has(entry.id)) &&
+        !event.results.some((entry) => closure.has(entry.stage) && !realPass(entry))
+      )
+        continue;
       return { reason: "prior_failed" };
+    }
+    if (!realPass(result)) return { reason: "prior_failed" };
     if (hasReuseReference(result)) continue;
     const candidate = { ...event.receipt, result };
     if (compatible(candidate, target)) return { source: candidate };
@@ -82,6 +103,11 @@ export function scanVerificationOrigin(
     return { reason: candidate.sha === target.sha ? "inputs_changed" : "head_changed" };
   }
   return { reason };
+}
+
+/** Recognize a satisfied, non-waived stage result without asserting origin validity. */
+export function realPass(result: VerificationStageResult) {
+  return result.exit_code === 0 && !result.termination && !result.waiver_id;
 }
 
 /** Share producer and preview decisions without trusting a prior reference supplied by a caller. */
