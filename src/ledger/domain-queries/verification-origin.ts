@@ -56,6 +56,8 @@ export function scanVerificationOrigin(
               (stage: VerificationStageResult | null) => stage?.stage === target.result.stage,
             )
           : undefined;
+      if (payload.status === "fail" && (payload.meta?.startup_failure || payload.meta?.failed_phase))
+        return { reason: "prior_failed" };
       // The batch can fail while the target succeeds. Invalid receipts still
       // prohibit reuse, but a recorded stage pass must not diagnose a failure.
       if (payload.status === "fail" && (!recorded || !realPass(recorded))) return { reason: "prior_failed" };
