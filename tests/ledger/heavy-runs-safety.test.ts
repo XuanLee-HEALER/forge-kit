@@ -378,8 +378,8 @@ for (const change of ["candidate", "ancestor", "state", "report", "live", "recen
           state: "writer.db.query(\"UPDATE tasks SET status='CLOSED' WHERE task_id='changed'\").run();",
           report:
             "writer.recordEvidence({task_id:id,kind:'review',status:'pass',source:'tool',summary:'new report',meta:{report_path:file}});",
-          live: "writeFileSync(join(oldDir, 'build.active'), String(process.pid));",
-          recency: "utimesSync(file,300,300); utimesSync(oldDir,300,300);",
+          live: "writeFileSync(join(dirname(parent), 'lease-new.json'), JSON.stringify({pid:process.pid,cwd:oldDir}));",
+          recency: "utimesSync(newFile,50,50); utimesSync(dirname(newFile),50,50);",
         }[change];
         const preload = s.privateFile(
           "../active-fault.ts",
@@ -387,7 +387,7 @@ for (const change of ["candidate", "ancestor", "state", "report", "live", "recen
         import { mkdirSync, renameSync, writeFileSync, utimesSync } from "node:fs";
         import { join, dirname } from "node:path";
         import { Ledger } from ${quoted(join(kit, "src/ledger/store.ts"))};
-        const file = ${quoted(oldFile)}, oldDir = dirname(file), parent = dirname(oldDir);
+        const file = ${quoted(oldFile)}, newFile = ${quoted(newerFile)}, oldDir = dirname(file), parent = dirname(oldDir);
         const getTask = Ledger.prototype.getTask;
         let calls = 0;
         Ledger.prototype.getTask = function(id) {

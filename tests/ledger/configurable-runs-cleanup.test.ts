@@ -543,3 +543,135 @@ test(
   },
   timeout,
 );
+
+test(
+  "R1 legacy manual matches keep ordinary logs eligible, while reclaimable matches protect them",
+  () => {
+    withCleanupFixture(({ s, configure, open, close, prune }) => {
+      configure({ runs_cleanup: { extra_globs: ["**/*.log"], reclaimable_globs: ["explicit"] } });
+      open("terminal");
+      close("terminal");
+      const heavy = s.privateFile(runs + "/terminal/node_modules/ordinary.log", "heavy");
+      const legacy = s.privateFile(runs + "/terminal/ordinary.log", "legacy");
+      const explicit = s.privateFile(runs + "/terminal/explicit/ordinary.log", "protected");
+      const result = prune("--apply");
+      expect(result.deleted_bytes).toBe(11);
+      expect(existsSync(heavy)).toBe(false);
+      expect(existsSync(legacy)).toBe(false);
+      expect(readFileSync(explicit, "utf8")).toBe("protected");
+    });
+  },
+  timeout,
+);
+
+test(
+  "R1 cross-task lease preserves targeted terminal cache, and permits adjacent deletion",
+  () => {
+    withCleanupFixture(({ s, configure, open, close, prune }) => {
+      configure({ runs_cleanup: { reclaimable_globs: ["**/cache"] } });
+      open("owner");
+      open("victim");
+      close("victim");
+      const payload = s.privateFile(runs + "/victim/cache/payload", "live");
+      const adjacent = s.privateFile(runs + "/victim/other/cache", "free");
+      const lease = s.privateFile(
+        runs + "/owner/marker/lease-reference.json",
+        JSON.stringify({ pid: process.pid, cwd: join(s.work, runs, "victim", "cache") }),
+      );
+      const result = prune("--task", "victim", "--apply");
+      expect(result.deleted_bytes).toBe(4);
+      expect(existsSync(adjacent)).toBe(false);
+      expect(readFileSync(payload, "utf8")).toBe("live");
+      expect(JSON.parse(readFileSync(lease, "utf8")).pid).toBe(process.pid);
+      rmSync(lease);
+      expect(prune("--task", "victim", "--apply").deleted_bytes).toBe(4);
+      expect(existsSync(payload)).toBe(false);
+    });
+  },
+  timeout,
+);
+
+test(
+  "R1 independent checkout with Git index lock preserves uncommitted files",
+  () => {
+    withCleanupFixture(({ s, configure, open, close, prune }) => {
+      configure({ runs_cleanup: { reclaimable_globs: ["**/cache"] } });
+      open("victim");
+      close("victim");
+      const path = join(s.work, runs, "victim", "cache");
+      const source = join(s.root, "clone-source");
+      s.privateFile("../clone-source/payload", "tracked");
+      s.git(source, "init", "-b", "main");
+      s.git(source, "add", "payload");
+      s.git(
+        source,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-m",
+        "fixture",
+      );
+      s.git(s.work, "clone", source, path);
+      const payload = s.privateFile(runs + "/victim/cache/payload", "uncommitted");
+      const preview = prune("--task", "victim");
+      expect(
+        preview.candidates.some(
+          (candidate: string) =>
+            candidate === runs + "/victim/cache" || candidate === runs + "/victim/cache/payload",
+        ),
+      ).toBe(true);
+      const lock = s.privateFile(runs + "/victim/cache/.git/index.lock", "lock");
+      const free = s.privateFile(runs + "/victim/other/cache", "free");
+      const result = prune("--task", "victim", "--apply");
+      expect(result.deleted_bytes).toBe(4);
+      expect(existsSync(free)).toBe(false);
+      expect(readFileSync(payload, "utf8")).toBe("uncommitted");
+      expect(readFileSync(lock, "utf8")).toBe("lock");
+      expect(s.git(path, "show", "HEAD:payload").trim()).toBe("tracked");
+    });
+  },
+  timeout,
+);
+
+test(
+  "R1 on_close reports uncertain lease ownership and preserves affected cache",
+  () => {
+    withCleanupFixture(({ s, configure, open, call }) => {
+      configure({ runs_cleanup: { triggers: ["on_close"], reclaimable_globs: ["cache"] } });
+      open("closing");
+      const cache = s.privateFile(runs + "/closing/cache/payload", "keep");
+      const marker = s.privateFile(runs + "/closing/marker/lease-invalid.json", "{");
+      const result = call("ledger", "close", "closing", "--no-archive");
+      expect(result.code, result.out + result.err).toBe(0);
+      expect(JSON.parse(result.out)).toBeTruthy();
+      expect(result.err).toMatch(/warn.*cleanup|cleanup.*warn/i);
+      expect(readFileSync(cache, "utf8")).toBe("keep");
+      expect(readFileSync(marker, "utf8")).toBe("{");
+    });
+  },
+  timeout,
+);
+
+test(
+  "R1 relative lease cwd protects a sibling cache outside the marker directory",
+  () => {
+    withCleanupFixture(({ s, configure, open, close, prune }) => {
+      configure({ runs_cleanup: { reclaimable_globs: ["**/cache"] } });
+      open("victim");
+      close("victim");
+      const payload = s.privateFile(runs + "/victim/cache/payload", "live");
+      const adjacent = s.privateFile(runs + "/victim/other/cache", "free");
+      const lease = s.privateFile(
+        runs + "/victim/marker/lease-relative.json",
+        JSON.stringify({ pid: process.pid, cwd: "../cache" }),
+      );
+      expect(prune("--task", "victim", "--apply").deleted_bytes).toBe(4);
+      expect(existsSync(adjacent)).toBe(false);
+      expect(readFileSync(payload, "utf8")).toBe("live");
+      expect(JSON.parse(readFileSync(lease, "utf8")).cwd).toBe("../cache");
+    });
+  },
+  timeout,
+);
