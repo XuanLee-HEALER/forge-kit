@@ -258,6 +258,17 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/workbench-ops/wb-git.ts"], ["cli"]],
   [["src/ledger/domain-queries/verification-reuse.ts"], ["verify"]],
   [["src/verify/receipts/verification-receipt-reuse.ts"], ["ledger", "audit"]],
+  [
+    [
+      "src/ledger/domain-queries/incremental-evidence.ts",
+      "src/ledger/domain-queries/verification-freeze-window.ts",
+      "src/ledger/domain-queries/verification-origin.ts",
+    ],
+    ["verify", "ship", "ui"],
+  ],
+  [["src/workbench-ops/doctor-hygiene.ts"], ["verify"]],
+  [["src/workbench/instance-harnesses.ts"], ["verify"]],
+
   [["src/ledger/history-queries"], ["rt"]],
   [["src/rt/changes-ledger.ts"], ["ledger", "audit"]],
   [["src/rt/changes-repo.ts"], ["ledger", "audit"]],
