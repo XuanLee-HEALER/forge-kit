@@ -69,7 +69,7 @@ stage 的 options 追加在动作 argv 后。
 | always | verify 阶段布尔默认 false，选中条件始终满足，完整验证时阻止整批复用 |
 | flaky_retries | verify 阶段整数 0–2，默认 0，仅成功启动且正常非零退出、无 termination 时追加尝试，失败日志保留 |
 | failure_parser | verify 阶段引用 purpose: parse；完整脱敏日志经 stdin 输入，输出 version 1 的 failures JSON，契约 `failure_parser` |
-| observe | 交付动作引用独立的 observe 动作，用于只读确认 |
+| observe | 仅交付阶段可引用 purpose: observe 的独立动作，用于只读确认；受保护自定义交付阶段必填 |
 | required_fixture_env | 动作或阶段的非空、去重夹具变量名数组；适用验证时用 --fixture-env 显式绑定可读常规文件 |
 
 阶段未写入 include/exclude 条件时默认选中；声明 inputs、适用准备或依赖变化也能独立触发阶段。
@@ -320,7 +320,7 @@ read_only_guarantee 取 ro-credential、ro-rbac、ro-endpoint、fixed-ro-subcomm
 用 `forge rt list --json` 查绑定和预算，`forge rt --help` 查选择项。
 
 delivery 默认 endpoint pr、stages [ship]，全局声明。
-自定义交付阶段绑定交付动作，必要时由独立 observe 动作提供只读观察；正式执行由审批及候选版本绑定约束。
+自定义交付阶段绑定 purpose: deliver 的动作。受保护自定义交付阶段必须通过 `extensions.stages.<id>.observe` 引用独立的 purpose: observe 只读动作，其命令须与交付命令不同。仅配置交付动作即使通过实例解析，也无法正式登记该阶段；须补齐观察动作和阶段引用后重新登记。正式执行由审批及候选版本绑定约束。
 local、push、pr 等终点的判定与自定义交付见[交付与 Ship](../02-engine/delivery-and-ship.md)。
 用 `forge instance contract delivery` 核对协议。
 
