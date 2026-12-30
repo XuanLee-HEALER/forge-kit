@@ -304,6 +304,12 @@ function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[
                     计划 <code>{row.verification_profile}</code>
                   </div>
                 )}
+                {row.non_inherited_reason && (
+                  <div class="muted non-inherited-diagnostic">
+                    <code>{row.non_inherited_reason}</code>
+                    {row.non_inherited_detail && <span> {row.non_inherited_detail}</span>}
+                  </div>
+                )}
                 {row.summary && <div class="muted">{row.summary}</div>}
                 {row.blocked_by && (
                   <div class="muted">

@@ -91,7 +91,15 @@ export function changeSelectionFixture(repos = ["app"]) {
     console.log(id);
   `;
   const cli = join(kit, "src/bin/cli.ts");
-  const call = (...args: string[]) => s.run([process.execPath, cli, ...args]);
+  // The acceptance run exercises both shipped entry points against the same fixture contracts.
+  const entry = process.env.FORGE_DIAGNOSTIC_TEST_ENTRY;
+  const cliCommand =
+    entry === "source"
+      ? [join(kit, "bin/forge")]
+      : entry === "bundle"
+        ? [process.execPath, join(kit, "dist/cli.js")]
+        : [process.execPath, cli];
+  const call = (...args: string[]) => s.run([...cliCommand, ...args]);
   const ledger = (...args: string[]) => {
     const result = call("ledger", ...args);
     expect(result.code, result.err + result.out).toBe(0);

@@ -2,6 +2,7 @@ import { basename, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
+import { safeNonInheritedDiagnostic } from "../verification-contracts/non-inherited-diagnostics";
 import { redactArguments, redactSecrets, sensitiveKey } from "../shared/redact";
 import { atomicWriteFile } from "../shared/fs-safe";
 import { VerificationInputError } from "./execution/verification-preflight";
@@ -49,6 +50,8 @@ const reportFields = new Set([
   "reused",
   "reused_from_sha",
   "reused_from_seq",
+  "non_inherited_reason",
+  "non_inherited_detail",
   "incremental_policy_sha256",
   "incremental_execution_sha256",
   "failure_fingerprint",
@@ -299,13 +302,15 @@ export function verificationOutput(options: VerificationReportOptions) {
     }
     if (value && typeof value === "object") {
       const entries = new Map<string, unknown>();
+      const explanation = safeNonInheritedDiagnostic(value, reportIdentifiers);
       for (const [name, item] of Object.entries(value)) {
+        if (name === "non_inherited_reason" || name === "non_inherited_detail") continue;
         const label = redactReportKey(name);
         let unique = label;
         for (let index = 2; entries.has(unique); index++) unique = `${label} (${index})`;
         entries.set(unique, project(item, name));
       }
-      return Object.fromEntries(entries);
+      return { ...Object.fromEntries(entries), ...explanation };
     }
     return value;
   }

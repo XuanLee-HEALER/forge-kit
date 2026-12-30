@@ -121,6 +121,8 @@
 .history-records { margin-top: .18rem; font-size: .75rem; }
 .history-records > summary { width: fit-content; color: var(--accent); }
 .history-records > .evidence-history { padding: .3rem .5rem; border-left: 1px solid var(--line-strong); }
+.non-inherited-diagnostic { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.non-inherited-diagnostic code { white-space: normal; overflow-wrap: anywhere; }
 .history-failure { color: var(--red); overflow-wrap: anywhere; }
 .archive-history > summary { display: flex; align-items: center; gap: .28rem; color: var(--accent); }
 .archive-history[open] > summary > svg { rotate: 180deg; }

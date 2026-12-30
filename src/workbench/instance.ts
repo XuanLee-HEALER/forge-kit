@@ -200,6 +200,8 @@ export function resolveInstanceSettings(root: string, verificationProjection = f
     verification,
     delivery,
     repos,
+    // Preserve the declared labels for diagnostic redaction before path canonicalization.
+    repoAliases: snapshot.repos,
     runtime,
     techStack,
     harnesses,

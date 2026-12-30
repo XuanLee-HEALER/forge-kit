@@ -79,6 +79,12 @@ function Receipt({
       <code title={receipt.sha}>{receipt.sha.slice(0, 12)}</code>
       {receipt.freeze_seq != null && <code>冻结 #{receipt.freeze_seq}</code>}
       {receipt.role && <code>{receipt.role}</code>}
+      {receipt.stage_diagnostics?.map((diagnostic, index) => (
+        <span class="non-inherited-diagnostic" key={index}>
+          <code>{diagnostic.stage}</code> · <code>{diagnostic.non_inherited_reason}</code>
+          {diagnostic.non_inherited_detail && <span> {diagnostic.non_inherited_detail}</span>}
+        </span>
+      ))}
       {receipt.summary && <span class="history-failure">{receipt.summary}</span>}
     </span>
   );

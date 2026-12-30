@@ -142,6 +142,7 @@ export function executeVerificationStages(
           ...(recovered && { flaky_recovered: true as const }),
         }),
         ...run.incrementalProofs.get(id),
+        ...run.incrementalDiagnostics.get(id),
         termination,
         ...(started
           ? run.finishLog(run.phase, code !== 0 || !!termination, false, {

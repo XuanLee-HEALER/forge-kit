@@ -48,6 +48,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/assets"], ["instance", "workbench"]],
   [["src/workflow"], ["instance", "workbench", "verify"]],
   [["src/verification-contracts"], ["verify"]],
+  [["src/verification-contracts/non-inherited-diagnostics.ts"], ["ledger", "ui"]],
   [["src/verification-runtime"], ["verify"]],
   [["src/cli-base"], ["cli"]],
   [["src/hook-protocol"], ["hooks"]],
@@ -58,6 +59,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [["src/ui"], ["ui"]],
   [["ui"], ["ui"]],
   [["src/cli"], ["cli"]],
+  [["src/cli/cli-tools.ts"], ["verify"]],
   [["src/cli/ledger"], ["ledger", "audit"]],
   [["src/workbench/runtime-config.ts"], ["rt"]],
   [["src/workbench/task-run-directory.ts"], ["ledger", "audit"]],
@@ -261,6 +263,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [
     [
       "src/ledger/domain-queries/incremental-evidence.ts",
+      "src/ledger/domain-queries/incremental-diagnostics.ts",
       "src/ledger/domain-queries/verification-freeze-window.ts",
       "src/ledger/domain-queries/verification-origin.ts",
     ],

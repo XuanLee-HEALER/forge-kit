@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../../ledger/review/baseline-waivers";
 import { recordEvidence } from "../../ledger/evidence/evidence";
 import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-checks/execution";
+import type { NonInheritedDiagnostic } from "../../verification-contracts/receipt-types";
 import type { Ledger } from "../../ledger/store";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { redactArguments, redactSecrets } from "../../shared/redact";
@@ -49,6 +50,7 @@ export class VerificationRun {
     string,
     Pick<VerificationStageResult, "incremental_policy_sha256" | "incremental_execution_sha256">
   >();
+  readonly incrementalDiagnostics = new Map<string, NonInheritedDiagnostic>();
   readonly incrementalCandidates = new Map<string, VerificationStageResult>();
   profile?: string;
   narrowRequests = new Map<string, string>();

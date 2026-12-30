@@ -66,6 +66,15 @@ export function readEvidenceHistoryEvents(db: Database, taskId?: string) {
     .iterate(...(taskId === undefined ? [] : [taskId]));
 }
 
+/** Read recorded repository labels for historical diagnostic redaction without checkout probes. */
+export function readHistoryRepositoryLabels(db: Database, taskId: string) {
+  return db
+    .query<{ repo: string }, [string]>(
+      "SELECT DISTINCT repo FROM events WHERE task_id=? AND repo IS NOT NULL",
+    )
+    .all(taskId);
+}
+
 /** Read raw tasks in cockpit order, including legacy rows without a parent column. */
 export function readOverviewTasks(db: Database) {
   return db.query<TaskRecord, []>("SELECT * FROM tasks ORDER BY updated_at DESC, task_id").all();

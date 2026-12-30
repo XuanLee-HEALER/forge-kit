@@ -39,7 +39,7 @@ function registerVerifyCommand(program: Command) {
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
     .option(
       "--plan",
-      "Preview configured stages and static preflight without executing or recording verification",
+      "Preview configured stages, static preflight and non-inheritance reasons without executing or recording verification",
     )
     .option("--json", "Print JSON (default for execution)")
     .option("--no-reuse", "Disable whole-receipt and stage-proof reuse")
@@ -69,6 +69,23 @@ function registerVerifyCommand(program: Command) {
     Plan JSON ok reports static preflight. A skip can mean exclusion by selection or explicit
     narrowing; prior_pass_seq and prior_pass_sha identify independently verified earlier proof.
     A plan records no proof and formal execution rechecks the environment.
+    Configured stages that actually start include non_inherited_reason and optional non_inherited_detail
+    in their results and ledger events, whether they pass or fail. A plan includes the same explanation
+    for stages with a run decision and retains invalidation_reason. Whole-receipt reuse, inherited,
+    skipped, narrowed and unstarted stages omit both fields. Detail is limited to 160 characters and
+    unsafe samples are omitted. Older receipts without these fields remain valid under existing rules.
+    Diagnostics do not affect policy digests, reuse keys, inheritance eligibility or readiness.
+    Non-inheritance reasons (the first actual obstacle in the existing decision order):
+      no_reuse_flag               --no-reuse was specified (takes precedence over always).
+      always_stage                The stage declares always: true.
+      no_prior_receipt            No historical candidate exists for this stage.
+      no_prior_receipt_in_freeze  No candidate in this freeze; an earlier pass cannot be reused.
+      dependency_reexecuted       A dependency requires execution; detail may name the stage.
+      affected_paths_changed      Changed paths affect the stage; detail may show 1–3 relative paths.
+      unconditional_cross_commit  Across commits, the stage lacks finite path filtering.
+      policy_or_execution_changed Policy, execution, environment or fixture proof differs.
+      prior_stage_not_passed      Prior stage failed or lacks proof of original execution.
+      history_or_scope_ineligible History or scope does not qualify for inheritance.
     In an ACTIVE phase, repeat --stage to execute the requested stages and their dependencies.
     Use --profile to select a configured named plan. Repeat --narrow-stage to skip selected stages
     with an evidence-based reason. Narrowed results count toward full verification only with valid prior proof.

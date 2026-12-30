@@ -27,8 +27,8 @@ function applicable(binding: Current, group: EvidenceGroup) {
       : [];
 }
 
-function publicFact({ repo, branch, sha, ts, freeze_seq, role }: Fact) {
-  return { repo, branch, sha, ts, freeze_seq, role };
+function publicFact({ repo, branch, sha, ts, freeze_seq, role, stage_diagnostics }: Fact) {
+  return { repo, branch, sha, ts, freeze_seq, role, ...(stage_diagnostics && { stage_diagnostics }) };
 }
 
 /** Keep a short receipt explanation alongside the live gate reason. Mask before clipping. */

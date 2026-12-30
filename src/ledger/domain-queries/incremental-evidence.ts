@@ -33,7 +33,13 @@ import {
 import { computeEntryHash, type TaskReadAccess } from "../base/types";
 import { verify } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
-import { affectedVerificationInputs, requiredFixtures, sameFixtures } from "./incremental-inputs";
+import { requiredFixtures, sameFixtures } from "./incremental-inputs";
+import {
+  earlierPassObserver,
+  verificationCompatibility,
+  VerificationEnvironmentMismatch,
+  type Rejection,
+} from "./incremental-diagnostics";
 import { verificationFreezeWindows } from "./verification-freeze-window";
 import {
   scanVerificationOrigin,
@@ -79,6 +85,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const policies = new Map<string, ReturnType<typeof verificationPolicyProofs>>();
   const retries = verificationRetries(config.stages);
   const validated = new Map<number, Validated | undefined>();
+  const rejected = new Map<number, Rejection>();
   const taskEvents = ledger.getTaskEvents(task);
   const attachmentEvent = taskEvents.find((event) => event.seq === attachmentFloor);
   const phaseEvents = taskEvents.filter((event) => phaseEventTypes.some((type) => type === event.event_type));
@@ -86,14 +93,18 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const differences = new Map<string, string[]>();
   const origins = new Map<string, Origin>();
   const windows = verificationFreezeWindows(taskEvents);
+  const earlierOriginalPass = earlierPassObserver(task, windows, profile);
   const receiptFreeze = (receipt: Receipt) => receipt.meta.freeze_seq ?? freeze;
   let history: ReturnType<typeof incrementalVerificationEvents> | undefined;
   let chain: boolean | undefined;
   let rows: ReturnType<typeof incrementalVerificationEvents> | undefined;
   function policy(receipt: Receipt) {
     const environment = receipt.meta.environment;
-    if (environment !== "isolated" && environment !== settings.environment)
+    if (environment !== "isolated" && environment !== settings.environment) {
+      if (environment === "worktree")
+        throw new VerificationEnvironmentMismatch("Invalid verification environment");
       throw new Error("Invalid verification environment");
+    }
     const key = JSON.stringify([receipt.sha, environment]);
     if (!policies.has(key))
       policies.set(key, verificationPolicyProofs(root, repo, receipt.sha, config, environment, dir, profile));
@@ -161,52 +172,17 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
     if (!differences.has(key)) differences.set(key, readChangedCommitPaths(dir, from, to));
     return differences.get(key)!;
   }
-  function compatible(source: StageReceipt, target: StageReceipt) {
-    const { result, meta } = source;
-    const closure = phaseStageClosure(config, settings.stages, [result.stage]);
-    return (
-      source.seq < target.seq &&
-      (receiptFreeze(source) === receiptFreeze(target) ||
-        (source.sha === target.sha &&
-          meta.policy_sha256 === target.meta.policy_sha256 &&
-          windows.crosses(source.seq, target.seq, receiptFreeze(target)))) &&
-      matchesVerificationSelection(meta, selection(source)) &&
-      selection(source).base_sha === selection(target).base_sha &&
-      (source.sha !== target.sha ||
-        selection(source).changed_files_sha256 === selection(target).changed_files_sha256) &&
-      !config.stages.get(result.stage)?.value.always &&
-      (meta.environment === target.meta.environment ||
-        (meta.environment === "isolated" && target.meta.environment === "worktree")) &&
-      typeof meta.offline === "boolean" &&
-      meta.offline === target.meta.offline &&
-      sameFixtures(meta, target.meta) &&
-      requiredFixtures(config, settings, source.meta, selection(source).selected_stages) &&
-      requiredFixtures(config, settings, target.meta, selection(target).selected_stages) &&
-      validIncrementalProof(result) &&
-      validIncrementalProof(target.result) &&
-      // Only a selected dependency closure can supply complete runtime command bindings.
-      closure.every((id) => selection(source).selected_stages.includes(id)) &&
-      closure.every((id) => selection(target).selected_stages.includes(id)) &&
-      result.incremental_execution_sha256 === target.result.incremental_execution_sha256 &&
-      result.incremental_policy_sha256 === target.result.incremental_policy_sha256 &&
-      policy(source).policy_sha256 === meta.policy_sha256 &&
-      policy(target).policy_sha256 === target.meta.policy_sha256 &&
-      policy(source).incrementalPolicies.get(result.stage) === result.incremental_policy_sha256 &&
-      policy(target).incrementalPolicies.get(result.stage) === target.result.incremental_policy_sha256 &&
-      (source.sha === target.sha ||
-        !affectedVerificationInputs(
-          root,
-          repo,
-          config,
-          settings,
-          closure,
-          changedPaths(source.sha, target.sha),
-          target.meta.environment === "isolated" || source.meta.environment === "isolated"
-            ? "isolated"
-            : "worktree",
-        ))
-    );
-  }
+  const compatible = verificationCompatibility({
+    root,
+    repo,
+    config,
+    settings,
+    windows,
+    receiptFreeze,
+    selection,
+    policy,
+    changedPaths,
+  });
 
   /** Memoize origin checks within this snapshot, including negative evidence. */
   function find(target: StageReceipt, narrowing = false): Origin {
@@ -270,75 +246,75 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       return;
     const receipt = { seq: row.seq, sha: row.sha, meta };
     const expected = selection(receipt);
-    if (!sameFixtures(meta, meta) || !requiredFixtures(config, settings, meta, expected.selected_stages))
+    if (!sameFixtures(meta, meta) || !requiredFixtures(config, settings, meta, expected.selected_stages)) {
+      rejected.set(row.seq, { reason: "policy_or_execution_changed" });
       return;
+    }
     const conditional =
       meta.verification_scope === "phase" || hasConditionalVerificationStages(config, settings.stages);
     if (hasVerificationSelection(meta) && !matchesVerificationSelection(meta, expected)) return;
     const binding = { task_id: task, repo, branch, head: row.sha, freeze_seq: sourceFreeze };
-    const results = verificationEventResults(
-      payload.status,
-      meta,
-      settings.stages,
-      policy(receipt).policy_sha256,
-      {
-        conditional,
-        alwaysStages,
-        acceptsNarrowing: (entry) => acceptsNarrowing(receipt, entry),
-        selection: expected,
-        dependencies,
-        retries,
-        failFast: settings.fail_fast,
-        acceptsWaiver: (result) => {
-          if (meta.verification_scope === "phase") return false;
-          const waiver = waiverReferenceValid(
-            listWaivers(ledger, { task, before }),
+    const livePolicy = policy(receipt).policy_sha256;
+    if (livePolicy !== meta.policy_sha256) rejected.set(row.seq, { reason: "policy_or_execution_changed" });
+    const results = verificationEventResults(payload.status, meta, settings.stages, livePolicy, {
+      conditional,
+      alwaysStages,
+      acceptsNarrowing: (entry) => acceptsNarrowing(receipt, entry),
+      selection: expected,
+      dependencies,
+      retries,
+      failFast: settings.fail_fast,
+      acceptsWaiver: (result) => {
+        if (meta.verification_scope === "phase") return false;
+        const waiver = waiverReferenceValid(
+          listWaivers(ledger, { task, before }),
+          binding,
+          result,
+          row.seq,
+          meta,
+        );
+        if (!waiver) return false;
+        // An approved exact-binding waiver can continue execution before a targeted pass.
+        // A failed batch can lack that witness; full-pass consumers still require a targeted pass.
+        if (
+          payload.status === "fail" &&
+          !("failure_fingerprint" in waiver) &&
+          result.targeted_seq === undefined
+        )
+          return true;
+        // Historical witnesses belong to their original freeze; revocation still uses the snapshot above.
+        const [testFloor, testBefore] =
+          sourceFreeze === freeze
+            ? [floors.test, before]
+            : [Math.max(sourceFreeze ?? 0, attachmentFloor + 1), row.seq];
+        const targeted = priorTargetedTestReceipt(ledger, binding, testBefore, testFloor, testBefore);
+        return (
+          waivedStageTargetedReceipt(
+            ledger,
+            waiver,
             binding,
             result,
             row.seq,
-            meta,
-          );
-          if (!waiver) return false;
-          // An approved exact-binding waiver can continue execution before a targeted pass.
-          // A failed batch can lack that witness; full-pass consumers still require a targeted pass.
-          if (
-            payload.status === "fail" &&
-            !("failure_fingerprint" in waiver) &&
-            result.targeted_seq === undefined
-          )
-            return true;
-          // Historical witnesses belong to their original freeze; revocation still uses the snapshot above.
-          const [testFloor, testBefore] =
-            sourceFreeze === freeze
-              ? [floors.test, before]
-              : [Math.max(sourceFreeze ?? 0, attachmentFloor + 1), row.seq];
-          const targeted = priorTargetedTestReceipt(ledger, binding, testBefore, testFloor, testBefore);
-          return (
-            waivedStageTargetedReceipt(
-              ledger,
-              waiver,
-              binding,
-              result,
-              row.seq,
-              testFloor,
-              targeted,
-              testBefore,
-            ) !== undefined
-          );
-        },
-        acceptsReuse: (result) => {
-          if (meta.verification_scope === "phase") return false;
-          const { source: origin } = find({ ...receipt, result });
-          return !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha;
-        },
+            testFloor,
+            targeted,
+            testBefore,
+          ) !== undefined
+        );
       },
-    );
+      acceptsReuse: (result) => {
+        if (meta.verification_scope === "phase") return false;
+        const { source: origin } = find({ ...receipt, result });
+        return !!origin && result.reused_from_seq === origin.seq && result.reused_from_sha === origin.sha;
+      },
+    });
     const bound = results?.every((result) => {
       if (
         validIncrementalProof(result) &&
         policy(receipt).incrementalPolicies.get(result.stage) !== result.incremental_policy_sha256
-      )
+      ) {
+        rejected.set(row.seq, { reason: "policy_or_execution_changed" });
         return false;
+      }
       if (hasReuseReference(result) || !Object.hasOwn(meta, "offline")) return true;
       const stage = config.stages.get(result.stage)!.value;
       const action = config.actions.get(stage.action)!.value;
@@ -372,7 +348,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       !selection(target).selected_stages.includes(target.result.stage) ||
       !matchesVerificationSelection(target.meta, selection(target))
     )
-      return { reason: "inputs_changed" };
+      return { reason: "inputs_changed", rejection: { reason: "history_or_scope_ineligible" } };
     eventRows();
     return scanVerificationOrigin(
       (history ??= incrementalVerificationEvents(ledger.db, task, repo, branch, attachmentFloor + 1, before)),
@@ -383,6 +359,8 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       ignorable,
       validate,
       compatible,
+      (row) => rejected.get(row.seq),
+      earlierOriginalPass,
       (id) => phaseStageClosure(config, settings.stages, [id]),
     );
   }

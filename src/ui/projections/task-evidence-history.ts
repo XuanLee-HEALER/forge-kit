@@ -9,6 +9,11 @@ import { isOid } from "../../git/git";
 import type { ReadLedger } from "./ledger-reader";
 import { EXECUTABLE_EVIDENCE, isRolloutEndpoint, type TaskRecord } from "../../ledger/base/types";
 import type { HistoricalEvidence } from "./evidence-history";
+import {
+  actualStageDiagnostic,
+  diagnosticRepositories,
+  liveDiagnosticRepositories,
+} from "./verification-diagnostics";
 
 function payload(raw: string): Record<string, unknown> {
   try {
@@ -31,6 +36,9 @@ export function evidenceHistory(
   >,
 ) {
   const rows = readMilestones(ledger.db, task.task_id);
+  let labels: string[] | undefined;
+  const repositories = () =>
+    (labels ??= diagnosticRepositories(ledger.workbenchRoot, rows, liveDiagnosticRepositories(task.status)));
   const verification = [];
   const delivery = [];
   const reviewEvents = [];
@@ -109,6 +117,7 @@ export function evidenceHistory(
             stage: result.stage,
             status: waived ? "waived" : stageStatus,
             ...timing,
+            ...actualStageDiagnostic(result, repositories),
             ...(waiverId && { waiver_id: waiverId, exit_code: number(result.exit_code) }),
             ...(retryValid && {
               attempts: result.attempts,

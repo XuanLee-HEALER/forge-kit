@@ -238,6 +238,31 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 每次消费继承结果都核验 `reused_from_seq` 与 `reused_from_sha` 指向的原始实跑，而非中间继承记录。
 旧合法回执仍可读，缺少新增完整执行证明时须实跑。CLI 分别统计实跑、继承、条件跳过和显式缩减数量。
 
+### 实跑阶段为何没有继承
+
+`forge verify --mode all --json` 的实际启动阶段结果及对应账本事件记录 `non_inherited_reason`，
+可附 `non_inherited_detail`。通过或失败均记录，整批复用、阶段继承、跳过、显式缩减和未启动阶段省略这两个字段。
+`forge verify --plan` 只读预演在决定实跑时给出同样的原因；已有的 `invalidation_reason` 仍保留。
+诊断按现有继承判定顺序取首个实际阻因，有符合资格的历史来源时继续沿用。
+
+| 原因 | 含义 |
+| --- | --- |
+| `no_reuse_flag` | 本次显式指定 --no-reuse，优先于 always |
+| `always_stage` | 阶段声明 always 为 true |
+| `no_prior_receipt` | 此阶段无历史候选 |
+| `no_prior_receipt_in_freeze` | 当前冻结轮缺候选，早轮有通过回执且无法按跨冻同 HEAD 例外沿用 |
+| `dependency_reexecuted` | 依赖导致本阶段须实跑，可附 depends_on: 阶段 ID |
+| `affected_paths_changed` | 跨提交差异命中有效路径过滤或动作、准备输入，可附 1–3 个仓内相对路径样例 |
+| `unconditional_cross_commit` | 跨提交且缺少有限路径过滤条件，无法证明未受影响 |
+| `policy_or_execution_changed` | 增量策略或执行证明、环境、夹具等不一致 |
+| `prior_stage_not_passed` | 最近历史候选未通过或缺少原始实跑证明 |
+| `history_or_scope_ineligible` | 历史或范围不符合沿用资格 |
+
+动作或输入变化先导致指纹失配时，记录策略或执行不一致；只有前序证明相等且实际路径影响判定命中时，
+才记录路径原因。详情最多 160 字符，敏感、绝对路径或无法安全展示的样例省略。
+Observatory 的任务证据历史及最近通过、失败摘要显示这些诊断标签，历史回执缺字段时无标签。
+诊断仅用于解释，无需改写旧回执，不参与策略摘要、复用键、历史资格或就绪判定。
+
 交付就绪检查按当前 SHA、冻结轮、证据下限、允许的验证环境、策略摘要和阶段结果判定正式回执。
 它还按当前 repo 的基线、候选及策略核对选择和跳过记录。合法的条件跳过和经核实的继承满足对应阶段的就绪判定，其余既有门槛仍适用。
 依赖受阻、选中阶段缺少合法结果、阶段顺序错误或豁免及继承引用无效的回执无法通过就绪检查。

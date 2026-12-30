@@ -148,6 +148,7 @@ test("T06 each invalid source attribute independently denies a reusable stage pr
         },
       };
       mutate?.(fields, receipt);
+      if (mutate) Object.assign(receipt.meta.stages[0], { non_inherited_reason: "no_prior_receipt" });
       const ledger = new Ledger(f.s.work);
       try {
         ledger.db.transaction(() => appendEventInTx(ledger.db, fields))();

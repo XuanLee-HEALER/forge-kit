@@ -18,19 +18,21 @@ export interface SelectionContext {
   environment?: string;
 }
 
-/** Match each changed path independently against inclusion and exclusion rules. */
+/** Match one changed path independently against inclusion and exclusion rules. */
+function matchesStagePath(stage: { when_globs?: string[]; exclude_globs?: string[] }, path: string) {
+  const match = (glob: string) => matchesGlob(path, glob, true, { posixPath: true, matchNewlines: true });
+  return (!stage.when_globs || stage.when_globs.some(match)) && !stage.exclude_globs?.some(match);
+}
+
+/** Match changed paths independently against inclusion and exclusion rules. */
 export function stagePathMatches(
   stage: { when_globs?: string[]; exclude_globs?: string[] },
   paths: readonly string[],
 ) {
-  const match = (path: string, glob: string) =>
-    matchesGlob(path, glob, true, { posixPath: true, matchNewlines: true });
-  return paths.some(
-    (path) =>
-      (!stage.when_globs || stage.when_globs.some((glob) => match(path, glob))) &&
-      !stage.exclude_globs?.some((glob) => match(path, glob)),
-  );
+  return paths.some((path) => matchesStagePath(stage, path));
 }
+
+type InputImpact = { paths: readonly string[] };
 
 /** Project declared and inferred action inputs into the target repository. */
 function actionAffected(
@@ -43,22 +45,40 @@ function actionAffected(
 ) {
   const action = config.actions.get(id)!.value;
   const directory = verificationDirectory(root, repo, action.cwd, config.repos);
-  if (directory.target !== "checkout") return false;
+  if (directory.target !== "checkout") return;
   const inputs = [...(action.inputs ?? [])];
   if (argv[0].includes("/")) inputs.push(argv[0]);
   const script = interpreterScript(argv);
   if (script) inputs.push(script);
-  return inputs.some((input) => {
-    if (isAbsolute(input)) return false;
+  for (const input of inputs) {
+    if (isAbsolute(input)) continue;
     const relative = join(directory.path, input);
-    return (
-      relative === "." ||
-      relative.startsWith("../") ||
-      paths.some(
-        (path) => path === relative || relative.startsWith(path + "/") || path.startsWith(relative + "/"),
-      )
+    if (relative === ".") return { paths };
+    if (relative.startsWith("../")) return { paths: [] };
+    const matches = paths.filter(
+      (path) => path === relative || relative.startsWith(path + "/") || path.startsWith(relative + "/"),
     );
-  });
+    if (matches.length) return { paths: matches };
+  }
+}
+
+/** Determine explicit action and parser input impact independently of stage filtering. */
+function stageInputImpact(root: string, repo: string, config: Config, id: string, paths: readonly string[]) {
+  const stage = config.stages.get(id)!.value;
+  const action = config.actions.get(stage.action)!.value;
+  return (
+    actionAffected(root, repo, config, stage.action, [...action.argv, ...stage.options], paths) ||
+    (stage.failure_parser
+      ? actionAffected(
+          root,
+          repo,
+          config,
+          stage.failure_parser,
+          config.actions.get(stage.failure_parser)!.value.argv,
+          paths,
+        )
+      : undefined)
+  );
 }
 
 /** Determine explicit action and parser input impact independently of stage filtering. */
@@ -69,23 +89,33 @@ export function stageInputsAffected(
   id: string,
   paths: readonly string[],
 ) {
-  const stage = config.stages.get(id)!.value;
-  const action = config.actions.get(stage.action)!.value;
-  return (
-    actionAffected(root, repo, config, stage.action, [...action.argv, ...stage.options], paths) ||
-    (!!stage.failure_parser &&
-      actionAffected(
-        root,
-        repo,
-        config,
-        stage.failure_parser,
-        config.actions.get(stage.failure_parser)!.value.argv,
-        paths,
-      ))
-  );
+  return !!stageInputImpact(root, repo, config, id, paths);
 }
 
 /** Preparation inputs affect every stage using the preparation plan; unknown inputs prevent inheritance. */
+function preparationImpact(
+  root: string,
+  repo: string,
+  config: Config,
+  settings: Settings,
+  paths: readonly string[],
+  conservative = false,
+) {
+  for (const id of settings.prepare) {
+    const action = config.actions.get(id)!.value;
+    if (
+      conservative &&
+      !action.inputs?.length &&
+      !interpreterScript(action.argv) &&
+      (!action.argv[0].includes("/") || isAbsolute(action.argv[0]))
+    )
+      return { paths: [] };
+    const impact = actionAffected(root, repo, config, id, action.argv, paths);
+    if (impact) return impact;
+  }
+}
+
+/** Check the applicable preparation input impact. */
 export function preparationAffected(
   root: string,
   repo: string,
@@ -94,20 +124,13 @@ export function preparationAffected(
   paths: readonly string[],
   conservative = false,
 ) {
-  return settings.prepare.some((id) => {
-    const action = config.actions.get(id)!.value;
-    return (
-      (conservative &&
-        !action.inputs?.length &&
-        !interpreterScript(action.argv) &&
-        (!action.argv[0].includes("/") || isAbsolute(action.argv[0]))) ||
-      actionAffected(root, repo, config, id, action.argv, paths)
-    );
-  });
+  return !!preparationImpact(root, repo, config, settings, paths, conservative);
 }
 
+export type VerificationInputImpact = InputImpact & { id?: string; unconditional?: true };
+
 /** Check whether a selected closure lacks finite path filters or has affected inputs across commits. */
-export function affectedVerificationInputs(
+export function verificationInputImpact(
   root: string,
   repo: string,
   config: Config,
@@ -115,19 +138,24 @@ export function affectedVerificationInputs(
   closure: readonly string[],
   paths: readonly string[],
   environment = settings.environment,
-) {
-  return (
-    closure.some((id) => {
-      const stage = config.stages.get(id)!.value;
-      // Without filters, a changed commit identity alone requires a fresh execution.
-      return (
-        (!stage.when_globs?.length && !stage.exclude_globs?.length) ||
-        stagePathMatches(stage, paths) ||
-        stageInputsAffected(root, repo, config, id, paths)
-      );
-    }) ||
-    (environment === "isolated" && preparationAffected(root, repo, config, settings, paths, true))
-  );
+): VerificationInputImpact | undefined {
+  for (const id of closure) {
+    const stage = config.stages.get(id)!.value;
+    if (!stage.when_globs?.length && !stage.exclude_globs?.length)
+      return { id, unconditional: true, paths: [] } satisfies VerificationInputImpact;
+    const matches = paths.filter((path) => matchesStagePath(stage, path));
+    if (matches.length) return { id, paths: matches };
+    const impact = stageInputImpact(root, repo, config, id, paths);
+    if (impact) return { id, ...impact };
+  }
+  return environment === "isolated"
+    ? preparationImpact(root, repo, config, settings, paths, true)
+    : undefined;
+}
+
+/** Preserve the boolean input-impact contract for existing callers. */
+export function affectedVerificationInputs(...args: Parameters<typeof verificationInputImpact>) {
+  return !!verificationInputImpact(...args);
 }
 
 /** Determine the relative stage impact of collaboration drift, including downstream causal dependencies. */

@@ -1,15 +1,23 @@
 import { statSync, realpathSync } from "node:fs";
+import { canonicalRepoPath } from "../../workbench/config";
 import { sha256Hex } from "../../shared/hash";
 import { phaseStageClosure } from "../../verification-contracts/stage-selection";
 import { incrementalEvidence } from "../../ledger/domain-queries/incremental-verification";
 import type { FullVerificationMeta } from "../../verification-contracts/verification-receipt";
-import type { VerificationStageResult } from "../../verification-contracts/receipt-types";
+import type {
+  NonInheritedDiagnostic,
+  VerificationStageResult,
+} from "../../verification-contracts/receipt-types";
 import { resolveVerificationForRepo, type resolveInstance } from "../../workbench/instance";
 import { verificationPolicyProofs } from "../../workflow/workflow-config";
 import {
   verificationFileKey,
   verificationFileVersion,
 } from "../../verification-runtime/execution/verification-launch";
+import {
+  rejectionDiagnostic,
+  unavailableProofDiagnostic,
+} from "../../ledger/domain-queries/incremental-diagnostics";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
 import type { VerificationRun } from "./verification-run";
 
@@ -30,7 +38,7 @@ type EvidenceInputs = Pick<
   VerificationRun,
   "root" | "snap" | "profile" | "ledger" | "environment" | "phaseBinding" | "narrowRequests"
 >;
-interface IncrementalDecision {
+interface IncrementalDecision extends Partial<NonInheritedDiagnostic> {
   id: string;
   proof?: { incremental_policy_sha256: string; incremental_execution_sha256: string };
   candidate?: VerificationStageResult;
@@ -106,12 +114,31 @@ export function incrementalDecisions(
   return run.ledger.db
     .transaction(() => {
       const evidence = incrementalEvidence(run.ledger, context(run, config));
-      return stages.map((id) => {
+      const reexecuted = new Set<string>();
+      const repositories = [...config.repoAliases, ...config.repos, run.snap.repo, run.snap.dir];
+      for (const repo of config.repoAliases) {
+        try {
+          repositories.push(canonicalRepoPath(run.root, repo));
+        } catch {
+          // The configured alias remains available for redaction if its checkout is missing.
+        }
+      }
+      return stages.map((id): IncrementalDecision => {
+        const always = config.stages.get(id)?.value.always;
+        const recordRun = (decision: IncrementalDecision) => {
+          if (!run.narrowRequests.has(id)) reexecuted.add(id);
+          return decision;
+        };
         const closure = phaseStageClosure(config, settings.stages, [id]);
         // Unselected dependencies are satisfied for execution, but their commands have no runtime binding.
         const closureBound = closure.every((stage) => execution.stages.has(stage));
         const policy = proofs.incrementalPolicies.get(id);
-        if (!policy || !keys) return { id, invalidation_reason: "inputs_changed" };
+        if (!policy || !keys)
+          return recordRun({
+            id,
+            invalidation_reason: "inputs_changed",
+            ...unavailableProofDiagnostic(noReuse, always),
+          });
         const executionDigest = sha256Hex(
           JSON.stringify([
             closureBound ? "forge.incremental-execution.v2" : "forge.partial-execution.v2",
@@ -121,11 +148,49 @@ export function incrementalDecisions(
         );
         const proof = { incremental_policy_sha256: policy, incremental_execution_sha256: executionDigest };
         const narrowing = run.narrowRequests.has(id);
-        if (noReuse) return { id, proof, invalidation_reason: "no_reuse_flag" };
-        if (config.stages.get(id)?.value.always) return { id, proof, invalidation_reason: "always_stage" };
-        if (!closureBound) return { id, proof, invalidation_reason: "inputs_changed" };
-        if (run.phaseBinding && !narrowing) return { id, proof, invalidation_reason: "phase_scope" };
-        return { id, proof, ...evidence.decision(id, proof, meta, narrowing, noReuse) };
+        if (noReuse)
+          return recordRun({
+            id,
+            proof,
+            invalidation_reason: "no_reuse_flag",
+            non_inherited_reason: "no_reuse_flag",
+          });
+        if (always)
+          return recordRun({
+            id,
+            proof,
+            invalidation_reason: "always_stage",
+            non_inherited_reason: "always_stage",
+          });
+        if (!closureBound)
+          return recordRun({
+            id,
+            proof,
+            invalidation_reason: "inputs_changed",
+            non_inherited_reason: "history_or_scope_ineligible",
+          });
+        if (run.phaseBinding && !narrowing)
+          return recordRun({
+            id,
+            proof,
+            invalidation_reason: "phase_scope",
+            non_inherited_reason: "history_or_scope_ineligible",
+          });
+        const { rejection, ...decision } = evidence.decision(id, proof, meta, narrowing, noReuse);
+        if (decision.candidate) return { id, proof, ...decision };
+        return recordRun({
+          id,
+          proof,
+          ...decision,
+          ...rejectionDiagnostic(
+            rejection ?? { reason: "history_or_scope_ineligible" },
+            id,
+            config,
+            settings,
+            repositories,
+            reexecuted,
+          ),
+        });
       });
     })
     .deferred();
@@ -140,7 +205,15 @@ export function prepareIncrementalVerification(
   offline: boolean,
   noReuse = false,
 ) {
-  if (run.kind || !run.execution?.keys || !run.environment) return;
+  if (run.kind || !run.environment) return;
+  if (!run.execution?.keys) {
+    for (const id of stages)
+      run.incrementalDiagnostics.set(
+        id,
+        unavailableProofDiagnostic(noReuse, config.stages.get(id)?.value.always),
+      );
+    return;
+  }
   run.recheckManifest();
   const stableInputs = () => observeIncrementalInputs(run, checkout, offline);
   const stable = stableInputs();
@@ -158,6 +231,11 @@ export function prepareIncrementalVerification(
     noReuse,
   )) {
     if (decision.proof) run.incrementalProofs.set(decision.id, decision.proof);
+    if (decision.non_inherited_reason)
+      run.incrementalDiagnostics.set(decision.id, {
+        non_inherited_reason: decision.non_inherited_reason,
+        ...(decision.non_inherited_detail && { non_inherited_detail: decision.non_inherited_detail }),
+      });
     if ("candidate" in decision && decision.candidate)
       run.incrementalCandidates.set(decision.id, decision.candidate);
   }
