@@ -39,7 +39,7 @@ function registerVerifyCommand(program: Command) {
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
     .option(
       "--plan",
-      "Preview configured stages and static preflight without executing or recording verification",
+      "Preview configured stages, static preflight and non-inheritance reasons without executing or recording verification",
     )
     .option("--json", "Print JSON (default for execution)")
     .option("--no-reuse", "Disable whole-receipt and stage-proof reuse")
