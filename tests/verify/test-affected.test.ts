@@ -668,7 +668,7 @@ test("A02 mapping changes select old and new domains and selector regressions", 
       f.runAffected("--base", initial, "--head", added),
       [domainTest("guard"), ...alwaysSelected].sort(),
     );
-    rewrite('[["src/fixture"], ["hooks", "missing"]],');
+    rewrite('[["src/fixture"], ["hooks"]],');
     const modified = f.commit();
     expectSelected(
       f.runAffected("--base", added, "--head", modified),
@@ -680,7 +680,15 @@ test("A02 mapping changes select old and new domains and selector regressions", 
       f.runAffected("--base", modified, "--head", removed),
       [domainTest("hooks"), ...alwaysSelected].sort(),
     );
+    rewrite('[["src/fixture"], ["missing"]],');
+    const invalid = f.commit();
+    expectSelected(f.runAffected("--base", removed, "--head", invalid), alwaysSelected.toSorted());
+
     const unavailable = selectAffectedTests(f.work, { paths: [mapping] });
-    expect("fullSuite" in unavailable).toBe(true);
+    expect(unavailable).toEqual({ fullSuite: `no trusted baseline for ${mapping}` });
+    f.env[manifestPath] = f.privateFile("mapping-manifest", `${mapping}\n`);
+    const fallback = f.runAffected();
+    expectSelected(fallback, []);
+    expect(fallback.output).toContain(`no trusted baseline for ${mapping}`);
   });
 });
