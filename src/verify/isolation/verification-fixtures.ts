@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 export class FixtureArgumentError extends Error {}
 
 /** Validate fixture declarations without touching the underlying file paths. */
-function fixtureEntries(entries: readonly string[]) {
+export function fixtureEntries(entries: readonly string[]) {
   const parsed = new Map<string, string>();
   for (const entry of entries) {
     const separator = entry.indexOf("=");

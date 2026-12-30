@@ -72,6 +72,7 @@ export class VerificationRun {
   recheckIncrementalInputs?: () => void;
   execution?: ReturnType<typeof verificationCommandPlan>;
   logDir?: string;
+  logRetentionDays = 7;
   temporary?: string;
   schedule?: VerificationSchedule;
 
@@ -94,7 +95,7 @@ export class VerificationRun {
     let journal = this.logs.get(key);
     if (!journal) {
       journal = new VerificationLog(
-        (this.logDir ??= verificationLogDirectory(this.root, 7, this.snap.task_id)),
+        (this.logDir ??= verificationLogDirectory(this.root, this.logRetentionDays, this.snap.task_id)),
         this.schedule?.lease,
       );
       this.logs.set(key, journal);

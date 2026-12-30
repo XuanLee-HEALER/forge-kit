@@ -29,7 +29,7 @@ import { executeVerificationPreparation } from "./execution/verification-prepare
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
 import { verificationOutput } from "./verification-output";
-import { FixtureArgumentError } from "./isolation/verification-fixtures";
+import { FixtureArgumentError, fixtureEntries } from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -103,12 +103,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     const actualEnvironment = values.isolated ? "isolated" : (selection?.environment ?? "worktree");
     run.environment = actualEnvironment;
     const timeoutMs = selection?.timeout_ms ?? defaultVerificationTimeout;
-    cleanupBeforeVerify(ledger);
-    run.logDir = verificationLogDirectory(
-      root,
-      config?.verification.value.failure_log_retention_days ?? 7,
-      snap.task_id,
-    );
+    run.logRetentionDays = config?.verification.value.failure_log_retention_days ?? 7;
     if (!kind && !stages.length) throw new Error(missingVerificationStages(snap.repo));
     if ((!kind || modern) && !snap.freeze_seq)
       throw new Error("Freeze the confirmed specification before verification");
@@ -154,6 +149,8 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         snap.dir,
         run.profile,
       );
+    cleanupBeforeVerify(ledger, [...fixtureEntries(values.fixtureEnv ?? []).values()]);
+    run.logDir = verificationLogDirectory(root, run.logRetentionDays, snap.task_id);
     const commonEnv = {
       FORGE_VERIFICATION_SCOPES: enterVerificationScope(root, { task: snap.task_id, head: snap.head }),
       FORGE_VERIFY_ACTIVE_SHA: snap.head,
