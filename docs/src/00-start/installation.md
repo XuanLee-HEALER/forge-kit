@@ -4,10 +4,11 @@ forge-kit 仅支持 macOS（Darwin），专为 Codex 工作流编排设计。便
 
 ## 便携安装
 
-默认安装 GitHub 上最新的已发布版本。
+默认安装 GitHub 上最新的已发布版本。从套件公开发行仓的首页或 Releases 页面确认完整 `owner/repo` 标识，再替换下例 `release_repo` 中的 `OWNER`。
 
 ```sh
-curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash
+release_repo="OWNER/forge-kit"
+curl -fsSL "https://github.com/${release_repo}/releases/latest/download/install.sh" | bash
 export PATH="$HOME/.local/bin:$PATH"
 forge --version
 ```
@@ -17,9 +18,9 @@ forge --version
 安装特定版本、指定目录，或查看完整参数时，可以先保存脚本到本地。
 
 ```sh
-curl -fsSLO https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh
+curl -fsSLO "https://github.com/${release_repo}/releases/latest/download/install.sh"
 bash install.sh --help
-bash install.sh --version v0.13.14 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
+bash install.sh --version v0.13.28 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
 ```
 
 | 参数 | 环境变量 | 默认值 |
@@ -39,7 +40,7 @@ bash install.sh --version v0.13.14 --prefix "$HOME/.local/share/forge-kit" --bin
 ```sh
 bash install.sh --install-codex-skill
 bash install.sh --skip-codex-skill
-curl -fsSL https://github.com/XuanLee-HEALER/forge-kit/releases/latest/download/install.sh | bash -s -- --install-codex-skill
+curl -fsSL "https://github.com/${release_repo}/releases/latest/download/install.sh" | bash -s -- --install-codex-skill
 ```
 
 选择安装时需要 PATH 上可正常运行的 `codex --version`。全局技能安装于
@@ -71,7 +72,7 @@ forge skill install --force --json
 | --- | --- |
 | `status` | 上述查询分类或安装结果 |
 | `path` | 实际目标 `SKILL.md` 的绝对路径 |
-| `tag` | 当前 CLI 所在发行版的标签，例如 `v0.13.20` |
+| `tag` | 当前 CLI 所在发行版的标签，例如 `v0.13.28` |
 | `installedTag` | 仅在查询结果为 `current` 或 `update_available` 时出现，表示已有受管副本的发行标签 |
 | `reason` | 仅在查询结果为 `conflict` 时出现，说明检测到的冲突 |
 
@@ -87,7 +88,7 @@ forge skill status --json
 ```
 
 ```json
-{"status":"conflict","reason":"Unmanaged or modified Codex Skill: /path/to/codex/skills/forge-kit","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.20"}
+{"status":"conflict","reason":"Unmanaged or modified Codex Skill: /path/to/codex/skills/forge-kit","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.28"}
 ```
 
 先根据 `path`、`reason` 检查目标及其祖先目录。若与便携安装目录或其他技能发现根重叠，
@@ -104,7 +105,7 @@ forge skill install --json
 首次安装成功的示例：
 
 ```json
-{"status":"installed","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.20"}
+{"status":"installed","path":"/path/to/codex/skills/forge-kit/SKILL.md","tag":"v0.13.28"}
 ```
 
 旧版本如无全局技能资产，默认跳过全局步骤，显式要求安装则报告失败。便携版升级或回退仍可完成，
@@ -112,11 +113,11 @@ forge skill install --json
 
 ### 离线安装和校验
 
-从相同的 [GitHub Release](https://github.com/XuanLee-HEALER/forge-kit/releases) 获取安装脚本、归档与同名摘要文件。在可离线访问这些文件的目录内运行：
+从上述公开发行仓的 GitHub Releases 页面获取安装脚本、归档与同名摘要文件。在可离线访问这些文件的目录内运行：
 
 ```sh
-shasum -a 256 -c forge-kit-v0.13.14-darwin.tar.gz.sha256
-bash install.sh --local forge-kit-v0.13.14-darwin.tar.gz
+shasum -a 256 -c forge-kit-v0.13.28-darwin.tar.gz.sha256
+bash install.sh --local forge-kit-v0.13.28-darwin.tar.gz
 ```
 
 若摘要文件存放于其他位置，可附加 `--sha256 /path/to/checksum`。离线安装不会访问远端。

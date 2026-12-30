@@ -75,10 +75,16 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
 重新运行 `forge doctor --json` 检查信任状态并解决其他问题，确认后再交接。可选运行 `forge rex install` 和 `forge ui start`，然后进入实例目录重启或新开 Codex 会话，
 即可加载该实例受管的 `AGENTS.md` 与完整工作流技能。
 
-更多配置见[实例与同步](../03-workbench/instance-and-sync.md)，更多 CLI 命令与排障入口见
+## 开始第一项正式任务
+
+在工作台内通过 `forge ledger status` 查已有任务，避免同一变更重复登记。首次任务由 `$grill` 对齐可观察承诺、验收与授权终点，再由 `$feature` 在账本登记并组织实施。完整模式先写 SSOT，待操作者在主会话单独发送 `确认规格 <task-id>`，核对 `SPEC_CONFIRMED` 入账后，才独立派生技术与测试规格。两份派生规格独立评审通过且符合承诺、风险边界后自动冻结。
+
+实现与契约测试分别派发；提交并锁定用例后，依据适用评审角色与实际验证证据补齐缺口。最终执行任务级 `forge verify --task <task-id> --mode all`，检查 `forge ledger readiness <task-id> --json`，按获准终点完成交付，再在任务 checkout 执行 `forge ledger close <task-id>`。成功后预览任务工作树与运行目录清理，核实删除范围再应用。详见[规格冻结](../02-engine/spec-and-freeze.md)、[验证与夹具](../02-engine/verify-and-fixtures.md)及[交付](../02-engine/delivery-and-ship.md)。
+
+更多配置见[实例配置与扩展契约](../03-workbench/instance-configuration.md)，升级见[实例与同步](../03-workbench/instance-and-sync.md)，更多 CLI 命令与排障入口见
 [CLI 命令树](../04-operations/cli-and-troubleshooting.md)。
 
-在线版本可从 [GitHub Pages](https://xuanlee-healer.github.io/forge-kit/) 阅读。
+在线版本可从公开发行仓的 GitHub Pages 入口阅读。
 维护者也可以从源码运行 `just docs-serve`（底层 `bun run docs:serve`）预览，
 或运行 `just docs-build`（底层 `bun run docs:build`）生成 `docs/book/`。
 Mermaid 脚本随书提供，离线浏览无需外部脚本。
