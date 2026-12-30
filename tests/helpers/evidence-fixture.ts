@@ -85,6 +85,25 @@ export function verify(f: Fixture, t: Task, repo = t.repo) {
   expect(f.trace().slice(before)).toEqual(["compile:0", "baseline:0", "integration:0"]);
 }
 
+/** Exercise default verification reuse after refreeze while preserving the original stage proof. */
+export function verifyAfterRefreeze(f: Fixture, t: Task) {
+  const prior = t.evidence().findLast((row) => row.receipt.kind === "verify")!;
+  const before = f.trace();
+  const result = success(t.verify());
+  expect(result.ok).toBe(true);
+  expect(result.results).toMatchObject(
+    ["compile", "baseline", "integration"].map((stage, index) => ({
+      stage,
+      exit_code: 0,
+      reused: true,
+      duration_ms: 0,
+      reused_from_seq: prior.receipt.meta.stages[index].reused_from_seq ?? prior.seq,
+      reused_from_sha: t.repo.head(),
+    })),
+  );
+  expect(f.trace()).toEqual(before);
+}
+
 export function readyCandidate(f: Fixture, t: Task, repo = t.repo) {
   t.review(repo);
   verify(f, t, repo);

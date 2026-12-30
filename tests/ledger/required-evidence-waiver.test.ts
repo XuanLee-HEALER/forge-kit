@@ -18,6 +18,7 @@ import {
   showsWaiver,
   timeout,
   verification,
+  verifyAfterRefreeze,
   withEvidence,
 } from "../helpers/evidence-fixture";
 import { sandbox } from "../helpers/sandbox";
@@ -149,11 +150,13 @@ for (const change of ["HEAD", "HEAD with product changes", "freeze"] as const) {
           const head = change === "HEAD" ? f.bump(t.repo) : f.bumpProduct(t.repo);
           expect(head).not.toBe(approvedHead);
           expect(t.status().spec.freeze_seq).toBe(approvedFreeze);
+          readyCandidate(f, t);
         } else {
           expect(t.amend()).toBeGreaterThan(approvedFreeze);
           expect(t.repo.head()).toBe(approvedHead);
+          t.review();
+          verifyAfterRefreeze(f, t);
         }
-        readyCandidate(f, t);
         gaps(f, t, ["staging"]);
         expect(JSON.stringify(readiness(f, t))).not.toContain(id);
         expectWaiver(f, t, id, "APPROVED");

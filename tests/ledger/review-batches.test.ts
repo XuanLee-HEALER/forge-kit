@@ -21,6 +21,7 @@ import {
   type Repo,
   type Task,
   verify,
+  verifyAfterRefreeze,
 } from "../helpers/evidence-fixture";
 import { reviewSession } from "../helpers/review-session";
 
@@ -989,7 +990,7 @@ for (const invalidation of ["revoke", "freeze"] as const) {
           expect(t.amend()).toBeGreaterThan(beforeFreeze);
           expect(t.repo.head()).toBe(beforeHead);
           review(f, t, "pass", { role: "business" });
-          verify(f, t);
+          verifyAfterRefreeze(f, t);
         }
         const gaps = diagnostics(f, t);
         expect(gaps).toContain("quality");
@@ -1242,11 +1243,11 @@ test(
       ready(f, t);
 
       refreeze(f, t, "test_spec");
-      verify(f, t);
+      verifyAfterRefreeze(f, t);
       ready(f, t);
       checkEffective(all);
       refreeze(f, t, "tech_spec");
-      verify(f, t);
+      verifyAfterRefreeze(f, t);
       const missing = diagnostics(f, t);
       checkEffective([initial[0].id]);
       expect(missing).toContain("quality");
