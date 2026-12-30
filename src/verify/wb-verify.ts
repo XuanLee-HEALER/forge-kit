@@ -29,7 +29,11 @@ import { executeVerificationPreparation } from "./execution/verification-prepare
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { preflightVerification, VerificationInputError } from "./execution/verification-preflight";
 import { verificationOutput } from "./verification-output";
-import { FixtureArgumentError, fixtureEntries } from "./isolation/verification-fixtures";
+import {
+  FixtureArgumentError,
+  fixtureEntries,
+  copyVerificationFixtures,
+} from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
   verificationSelection,
@@ -149,6 +153,11 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         snap.dir,
         run.profile,
       );
+    if (run.fixtureEnv?.length) {
+      run.phase = "fixture preparation";
+      run.temporary ??= createTemporaryDirectory(snap.dir, root);
+      run.fixtures = copyVerificationFixtures(run.temporary, run.fixtureEnv, ledger.db);
+    }
     cleanupBeforeVerify(ledger, [...fixtureEntries(values.fixtureEnv ?? []).values()]);
     run.logDir = verificationLogDirectory(root, run.logRetentionDays, snap.task_id);
     const commonEnv = {

@@ -1,3 +1,5 @@
+import type { Database } from "bun:sqlite";
+import { withImmediateTx } from "../../ledger/base/transactions";
 import { validFixtureName } from "../../shared/fixture-name";
 import { createSha256 } from "../../shared/hash";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
@@ -27,25 +29,30 @@ export function fixtureEntries(entries: readonly string[]) {
 const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 /**
- * Stream a regular file into SHA-256, optionally copying the same bytes to a caller-owned
- * descriptor. Reject a symlink or nonregular source and propagate read or write failures.
+ * Stream a regular file into SHA-256. Reject a symlink or nonregular source and propagate
+ * read failures.
  */
-function digestFile(path: string, destination?: number) {
+function digestFile(path: string) {
   const source = openSync(path, fileFlags);
   try {
-    checkRegularFixture(source);
-    const hash = createSha256();
-    const buffer = Buffer.allocUnsafe(64 * 1024);
-    let bytes: number;
-    while ((bytes = readSync(source, buffer, 0, buffer.length, null)) > 0) {
-      const chunk = buffer.subarray(0, bytes);
-      hash.update(chunk);
-      if (destination !== undefined) writeFileSync(destination, chunk);
-    }
-    return hash.digest("hex");
+    return digestDescriptor(source);
   } finally {
     closeSync(source);
   }
+}
+
+/** Hash already-opened fixture bytes, even if a cleanup removes the original pathname. */
+function digestDescriptor(source: number, destination?: number) {
+  checkRegularFixture(source);
+  const hash = createSha256();
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  let bytes: number;
+  while ((bytes = readSync(source, buffer, 0, buffer.length, null)) > 0) {
+    const chunk = buffer.subarray(0, bytes);
+    hash.update(chunk);
+    if (destination !== undefined) writeFileSync(destination, chunk);
+  }
+  return hash.digest("hex");
 }
 
 /** Use the same descriptor checks for preflight and copying, without reading fixture bytes. */
@@ -83,24 +90,43 @@ export function preflightVerificationFixtures(entries: readonly string[], requir
     );
 }
 
-export function copyVerificationFixtures(temporary: string, entries: string[]) {
+/** Open the complete fixture set under cleanup's writer exclusion, then copy outside the lock. */
+export function copyVerificationFixtures(temporary: string, entries: string[], db: Database) {
   const env: Record<string, string> = {};
   const digests: Record<string, string> = {};
   const dir = join(temporary, "fixtures");
   mkdirSync(dir, { mode: 0o700 });
-  for (const [name, source] of fixtureEntries(entries)) {
-    const path = join(dir, name);
-    const destination = openSync(path, "wx", 0o400);
-    try {
-      digests[name] = digestFile(source, destination);
-    } catch {
-      throw new Error(
-        "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",
-      );
-    } finally {
-      closeSync(destination);
+  const sources = new Map<string, number>();
+  const copyError = (name: string) =>
+    new Error(
+      "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",
+    );
+  try {
+    withImmediateTx(db, () => {
+      for (const [name, source] of fixtureEntries(entries)) {
+        try {
+          const fd = openSync(source, fileFlags);
+          sources.set(name, fd);
+          checkRegularFixture(fd);
+        } catch {
+          throw copyError(name);
+        }
+      }
+    });
+    for (const [name, source] of sources) {
+      const path = join(dir, name);
+      const destination = openSync(path, "wx", 0o400);
+      try {
+        digests[name] = digestDescriptor(source, destination);
+      } catch {
+        throw copyError(name);
+      } finally {
+        closeSync(destination);
+      }
+      env[name] = path;
     }
-    env[name] = path;
+  } finally {
+    for (const source of sources.values()) closeSync(source);
   }
   return {
     env,

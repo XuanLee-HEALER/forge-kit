@@ -6,7 +6,6 @@ import {
   type VerificationEnvironment,
   type resolveInstance,
 } from "../../workbench/instance";
-import { copyVerificationFixtures } from "./verification-fixtures";
 import {
   checkoutLocalRevision,
   materializeGitlinks,
@@ -26,7 +25,7 @@ export interface VerificationCheckout {
   worktreeGitlinks?: CheckoutGitlink[];
 }
 
-/** Prepare fixtures and the selected checkout, leaving project preparation to the caller. */
+/** Prepare the selected checkout, leaving project preparation to the caller. */
 export function prepareVerificationCheckout(
   run: VerificationRun,
   commonEnv: NodeJS.ProcessEnv,
@@ -38,11 +37,6 @@ export function prepareVerificationCheckout(
   const { root, snap, schedule, logDir } = run;
   let dir = snap.dir;
   let baseEnv: NodeJS.ProcessEnv = { ...checkoutEnvironment(), ...commonEnv };
-  run.phase = "fixture preparation";
-  if (run.fixtureEnv?.length) {
-    run.temporary ??= createTemporaryDirectory(snap.dir);
-    run.fixtures = copyVerificationFixtures(run.temporary, run.fixtureEnv);
-  }
   schedule?.checkpoint();
 
   /** Check each configured stage's directory projection before executing project commands. */
