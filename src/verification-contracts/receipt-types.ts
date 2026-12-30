@@ -41,7 +41,24 @@ export interface BlockedStage {
 
 export type VerificationBlockedStage = BlockedStage;
 
-export interface VerificationStageResult {
+export type NonInheritedReason =
+  | "no_reuse_flag"
+  | "always_stage"
+  | "no_prior_receipt"
+  | "no_prior_receipt_in_freeze"
+  | "dependency_reexecuted"
+  | "affected_paths_changed"
+  | "unconditional_cross_commit"
+  | "policy_or_execution_changed"
+  | "prior_stage_not_passed"
+  | "history_or_scope_ineligible";
+
+export interface NonInheritedDiagnostic {
+  non_inherited_reason: NonInheritedReason;
+  non_inherited_detail?: string;
+}
+
+export interface VerificationStageResult extends Partial<NonInheritedDiagnostic> {
   stage: string;
   kind?: "verify" | "lint" | "test" | "build" | "hurl";
   action?: string;
