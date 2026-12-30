@@ -7,6 +7,7 @@ import {
   preserveOptionValueSyntax,
   reportParseErrors,
 } from "../cli-base/cli-options";
+import type { GitDriftCliOptions } from "../workbench-ops/wb-git-drift";
 import type { VerifyOptions } from "../verify/wb-verify";
 import { redactSecrets } from "../shared/redact";
 
@@ -146,9 +147,10 @@ function registerGitCommands(program: Command) {
     .addHelpText(
       "after",
       `
-  forge git <status|sweep> [options]
+  forge git <status|sweep|drift> [options]
   status [--prs] [--json] [--repo <name>] [--all-discovered]
-  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered] [--task <id>]...`,
+  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered] [--task <id>]...
+  drift  --ours <rev> --target <rev> [--base <rev>] [--mode <forward|integrate>] [--repo <name>] [--task <task-id>] [--profile <name>] [--json] [--strict]`,
     )
     .action((_options, command: Command) => command.outputHelp());
   const status = git
@@ -194,6 +196,94 @@ function registerGitCommands(program: Command) {
         });
       },
     );
+  const drift = git
+    .command("drift")
+    .description("Analyze collaboration drift between local commits")
+    .requiredOption("--ours <rev>", "Our candidate commit")
+    .requiredOption("--target <rev>", "Target commit")
+    .option("--base <rev>", "Our baseline commit")
+    .addOption(
+      new Option("--mode <mode>", "Analysis mode").choices(["forward", "integrate"]).default("forward"),
+    )
+    .option("--repo <name>", "Select a registered repository")
+    .option("--task <task-id>", "Read an attachment baseline when --base is absent")
+    .option("--profile <name>", "Select a verification plan")
+    .option("--json", "Print JSON")
+    .option("--strict", "Exit 2 unless the verdict is benign_drift")
+    .addHelpText(
+      "after",
+      `
+  forward (default) requires ours to be an ancestor of target. The baseline is
+    --base, or the matching task attachment's base_sha from --task. If ancestry
+    is lost, the analysis returns not_ancestor without requiring a baseline.
+  integrate supports diverged histories with a common ancestor. The baseline
+    is --base, then the matching task attachment's base_sha, then the merge base.
+    Git simulates the merge in a private temporary object store.
+
+  Prerequisites and recovery:
+    Use a local repository with complete history and all required Git objects.
+    Unshallow shallow repositories and restore missing objects through your
+    normal repository workflow before retrying.
+    Use Git with --attr-source support for commit-scoped attributes and
+    merge-tree --write-tree support for integrate and forward merge replay.
+    Upgrade an unsupported Git version before retrying. Merge simulations
+    cannot use custom merge drivers or defaults; use a compatible repository.
+    The analysis runs offline with isolated temporary storage outside the
+    checkout and Git directories. It does not fetch, modify repository refs,
+    index, worktree or objects, execute verification, or change evidence,
+    active fixtures or the ledger.
+    Correct invalid inputs or repository/configuration failures before retrying.
+    A failed analysis cannot authorize evidence reuse.
+
+  Verdicts:
+    benign_drift           Retain eligible existing evidence and active fixtures.
+    overlap_needs_scoping  Assess overlap_files and record the semantic assessment.
+    conflict_reverify      Reverify the affected stage scope conservatively.
+    not_ancestor           Do not treat this result as proof of evidence reuse.
+
+  Exit status: 0 for every valid analysis by default; with --strict, 0 only
+    for benign_drift and 2 for the other three verdicts. Invalid input or failed
+    analysis exits 1.
+
+  JSON result:
+    ours_files           Changed paths from baseline to ours.
+    theirs_files         Changed paths from ours (forward) or merge base (integrate)
+                         to target.
+    conflict_files       Paths identified by Git's real three-way merge simulation,
+                         including conflicts replayed from forward merge history.
+    overlap_files        Paths changed on both sides, excluding conflict_files.
+    disjoint_theirs_files  Their changed paths outside our changes and conflicts.
+    affected_stages and unaffected_stages describe relative impact from conflict
+    and overlap paths in the selected verification plan, including input and
+    dependency effects. They do not establish that existing evidence is valid.
+    With not_ancestor, all path and stage lists are empty and confer no evidence
+    reuse assurance.
+    scoping_context contains conflict_files, overlap_files and per-path files
+    with ours/theirs added and deleted line counts (null for binary counts);
+    it is null for benign_drift and not_ancestor.
+
+  Example:
+    forge git drift --ours candidate --target shared --base baseline --json
+    {"verdict":"benign_drift","ours_files":["a.txt"],"theirs_files":["b.txt"],
+     "conflict_files":[],"overlap_files":[],"disjoint_theirs_files":["b.txt"],
+     "affected_stages":[],"unaffected_stages":["unit"],"scoping_context":null}
+`,
+    )
+    .allowExcessArguments(false)
+    .action(async (options: GitDriftCliOptions) => {
+      let root: string;
+      try {
+        root = await currentWorkbench();
+      } catch {
+        throw new Error("Git drift could not resolve the active workbench");
+      }
+      const { gitDriftCli } = await import("../workbench-ops/wb-git-drift");
+      gitDriftCli(root, options);
+    });
+  preserveOptionValueSyntax(drift);
+  reportParseErrors(drift, () => {
+    throw new Error("Invalid Git drift arguments; see forge git drift --help");
+  });
   reportParseErrors(git, async (_error, cmd) => {
     await currentWorkbench();
     throw new Error(`Unknown forge git command: ${cmd.args[0]}`);

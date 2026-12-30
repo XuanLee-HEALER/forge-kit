@@ -1,7 +1,6 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { isOid, runGit, runProcess, checkoutEnvironment } from "./git";
+import { withTemporaryObjects } from "./temporary-objects";
 
 export function git(dir: string, args: string[], env?: Record<string, string | undefined>) {
   const r = env ? runProcess(["git", "-C", dir, ...args], { env }) : runGit(dir, args);
@@ -14,8 +13,7 @@ export function prospectiveMergeTree(dir: string, target: string, head: string) 
     return git(dir, ["rev-parse", head + "^{tree}"]).trim();
   }
   const original = git(dir, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]).trim();
-  const objects = mkdtempSync(join(tmpdir(), "forge-ship-objects-"));
-  try {
+  return withTemporaryObjects(tmpdir(), "forge-ship-objects-", (objects) => {
     const env = {
       ...checkoutEnvironment(),
       GIT_OBJECT_DIRECTORY: objects,
@@ -24,7 +22,5 @@ export function prospectiveMergeTree(dir: string, target: string, head: string) 
     const result = git(dir, ["merge-tree", "--write-tree", target, head], env).trim();
     if (!isOid(result)) throw new Error("Cannot verify prospective merge tree");
     return result;
-  } finally {
-    rmSync(objects, { recursive: true, force: true });
-  }
+  });
 }
