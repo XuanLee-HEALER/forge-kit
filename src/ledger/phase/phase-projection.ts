@@ -60,6 +60,7 @@ function edgeError(
   state: TargetState,
   edge: PhaseCheckpoint,
   phase: PhaseRecord,
+  verificationProjection: boolean,
 ): string | undefined {
   if (edge.seq <= state.generation || phase.start_seq <= state.generation)
     return "Attachment generation changed";
@@ -98,6 +99,7 @@ function edgeError(
         edge.freeze_seq,
         edge.seq,
         phase.start_seq,
+        verificationProjection,
       )
     )
       return "Invalid checkpoint verification witness";
@@ -113,6 +115,7 @@ export function projectPhase(
   ledger: TaskReadAccess,
   taskId: string,
   closingHeads: readonly ClosingHead[] = [],
+  verificationProjection = false,
 ): PhaseProjection | undefined {
   if (!phaseEnabled(ledger, taskId)) return;
   const events = ledger.getTaskEvents(taskId);
@@ -237,7 +240,7 @@ export function projectPhase(
           freeze_seq: p.freeze_seq,
           valid: false,
         };
-        const reason = edgeError(ledger, taskId, state, edge, current);
+        const reason = edgeError(ledger, taskId, state, edge, current, verificationProjection);
         if (reason) {
           edge.reason = reason;
           if (edge.seq > state.generation) {
@@ -277,8 +280,13 @@ export function phaseReviewBase(
 }
 
 /** Resolve one currently active target, rejecting an obsolete start or truncated prefix. */
-export function activePhaseTarget(ledger: TaskReadAccess, taskId: string, attachment: TaskRepoRecord) {
-  const phase = projectPhase(ledger, taskId);
+export function activePhaseTarget(
+  ledger: TaskReadAccess,
+  taskId: string,
+  attachment: TaskRepoRecord,
+  verificationProjection = false,
+) {
+  const phase = projectPhase(ledger, taskId, [], verificationProjection);
   if (!phase || phase.current.status !== "ACTIVE") return;
   const origin = phase.current.targets.find((target) => targetKey(target) === targetKey(attachment));
   const target = phase.targets.find((row) => targetKey(row) === targetKey(attachment));

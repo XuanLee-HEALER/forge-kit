@@ -27,7 +27,7 @@ export function bindPhaseVerification(
   const attachment = ledger
     .getTaskRepos(snap.task_id)
     .find((row) => row.repo === snap.repo && row.branch === snap.branch);
-  const target = attachment && activePhaseTarget(ledger, snap.task_id, attachment);
+  const target = attachment && activePhaseTarget(ledger, snap.task_id, attachment, true);
   if (!target) throw new Error("--stage requires an ACTIVE phase for this attachment");
   const ref = runGit(snap.dir, ["rev-parse", "refs/heads/" + snap.branch]);
   if (ref.code || ref.stdout.trim() !== snap.head)
