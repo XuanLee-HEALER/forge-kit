@@ -95,6 +95,7 @@ function successfulStageResults(
         results[index]?.stage === stage &&
         results[index]?.exit_code === 0 &&
         normalTermination(results[index]) &&
+        validStageDuration(results[index]) &&
         validVerificationRetries(results[index], retries) &&
         !hasReuseReference(results[index]) &&
         validExecutionProof(results[index], incremental, meta) &&
@@ -166,6 +167,13 @@ function validExecutionProof(
   );
 }
 
+/** Accept legacy omitted timing and nonnegative safe integer measurements. */
+function validStageDuration(result: VerificationStageResult) {
+  return (
+    result.duration_ms === undefined || (Number.isSafeInteger(result.duration_ms) && result.duration_ms >= 0)
+  );
+}
+
 function validReuseReference(result: VerificationStageResult) {
   return (
     result.reused === true &&
@@ -174,11 +182,13 @@ function validReuseReference(result: VerificationStageResult) {
     Number.isSafeInteger(result.reused_from_seq) &&
     result.reused_from_seq! > 0 &&
     result.exit_code === 0 &&
+    (result.duration_ms === undefined || result.duration_ms === 0) &&
     validIncrementalProof(result) &&
     Object.keys(result).every((key) =>
       [
         "stage",
         "exit_code",
+        "duration_ms",
         "reused",
         "reused_from_sha",
         "reused_from_seq",
@@ -219,7 +229,8 @@ export function recordedBlockedStages(
       position === undefined ||
       position <= previous ||
       entry.reason !== "dependency_failed" ||
-      Object.keys(entry).length !== 3 ||
+      (entry.duration_ms !== undefined && entry.duration_ms !== 0) ||
+      !Object.keys(entry).every((key) => ["id", "reason", "blocked_by", "duration_ms"].includes(key)) ||
       !Array.isArray(entry.blocked_by) ||
       !entry.blocked_by.length ||
       new Set(entry.blocked_by).size !== entry.blocked_by.length ||
@@ -296,6 +307,7 @@ function parseVerificationStages(
       blockedByStage.has(result.stage) ||
       narrowedByStage.has(result.stage) ||
       !Number.isInteger(result.exit_code) ||
+      !validStageDuration(result) ||
       !validVerificationRetries(result, expectation?.retries) ||
       (hasReuseReference(result)
         ? !validReuseReference(result)

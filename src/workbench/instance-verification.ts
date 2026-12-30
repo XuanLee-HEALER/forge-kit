@@ -98,7 +98,7 @@ export interface VerificationSettings extends VerificationSelection, Partial<Ver
   max_concurrent?: number;
   timeout_ms: number;
   failure_log_retention_days: number;
-  repos: Record<string, Partial<Omit<ResolvedVerificationSelection, "timeout_ms">>>;
+  repos: Record<string, Partial<ResolvedVerificationSelection>>;
 }
 
 /** Select each verification field from the repository override before falling back to instance defaults. */
@@ -119,7 +119,7 @@ export function resolveVerificationForRepo(
     profiles,
     required_profiles: override?.required_profiles ?? global.required_profiles ?? [],
     forbidden_paths: override?.forbidden_paths ?? global.forbidden_paths ?? [],
-    timeout_ms: global.timeout_ms,
+    timeout_ms: override?.timeout_ms ?? global.timeout_ms,
     max_parser_input_mb: override?.max_parser_input_mb ?? global.max_parser_input_mb ?? defaultParserInputMb,
     prepare_timeout_ms: override?.prepare_timeout_ms ?? global.prepare_timeout_ms,
     fail_fast: override?.fail_fast ?? global.fail_fast ?? false,
@@ -134,6 +134,11 @@ export function resolveVerificationForRepo(
   if (!Object.hasOwn(profiles, profile))
     throw new Error(`Unknown verification profile "${profile}" for repository "${repo}"`);
   return { ...defaults, ...profiles[profile] };
+}
+
+/** Resolve a stage override against its effective profile, repository and global selection. */
+export function effectiveStageTimeout(stage: { timeout_ms?: number }, selection: { timeout_ms: number }) {
+  return stage.timeout_ms ?? selection.timeout_ms;
 }
 
 /** Format the shared configuration diagnostic for a repo with no resolved stages. */
@@ -332,6 +337,7 @@ export function decodeVerificationSettings(
       settings,
       [
         "prepare_timeout_ms",
+        "timeout_ms",
         "max_parser_input_mb",
         "environment",
         "fail_fast",
@@ -365,6 +371,9 @@ export function decodeVerificationSettings(
       }),
       ...(Object.hasOwn(settings, "prepare_timeout_ms") && {
         prepare_timeout_ms: positiveInteger("prepare_timeout_ms", 0, 2_147_483_647, settings, path),
+      }),
+      ...(Object.hasOwn(settings, "timeout_ms") && {
+        timeout_ms: positiveInteger("timeout_ms", 0, 2_147_483_647, settings, path),
       }),
       ...(Object.hasOwn(settings, "environment") && {
         environment: verificationEnvironment(settings.environment, path + ".environment"),

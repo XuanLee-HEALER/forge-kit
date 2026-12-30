@@ -13,7 +13,7 @@ export interface VerificationSelection {
   base_sha: string;
   changed_files_sha256: string;
   selected_stages: string[];
-  skipped_stages: { id: string; reason: "no_matching_changes" }[];
+  skipped_stages: { id: string; reason: "no_matching_changes"; duration_ms?: 0 }[];
 }
 
 /** Historical unbound receipts are eligible only when the original stage policy is unconditional. */
@@ -87,7 +87,7 @@ export function selectVerificationStages(
         impacted.add(id);
       if (stage.always || (!condition && !stage.exclude_globs) || impacted.has(id))
         receipt.selected_stages.push(id);
-      else receipt.skipped_stages.push({ id, reason: "no_matching_changes" });
+      else receipt.skipped_stages.push({ id, reason: "no_matching_changes", duration_ms: 0 });
       continue;
     }
     if (
@@ -98,7 +98,7 @@ export function selectVerificationStages(
       )
     )
       receipt.selected_stages.push(id);
-    else receipt.skipped_stages.push({ id, reason: "no_matching_changes" });
+    else receipt.skipped_stages.push({ id, reason: "no_matching_changes", duration_ms: 0 });
   }
   return { bytes, receipt };
 }

@@ -1,4 +1,5 @@
 import { runInstanceStage } from "./instance-stage-runner";
+import { effectiveStageTimeout } from "../../workbench/instance-verification";
 import { listWaivers, targetedTestReceipt, waiverForStage } from "../../ledger/review/baseline-waivers";
 import { sha256Hex } from "../../shared/hash";
 import { redactArguments, redactSecrets } from "../../shared/redact";
@@ -24,6 +25,8 @@ export function executeVerificationStages(
   const { kind, argv, root, results, ledger, snap, schedule, policyDigest, execution } = run;
   if (kind) {
     run.phase = kind;
+    const stageStarted = performance.now();
+    run.targetedStageStarted = stageStarted;
     const executable = executableFor(argv, dir, root, baseEnv);
     if (!executable) throw new Error("Expected an executable verification runner for " + kind);
     const child = run.log(run.phase).run([executable, ...argv.slice(1)], dir, baseEnv, timeoutMs);
@@ -34,6 +37,7 @@ export function executeVerificationStages(
       exit_code: child.code,
       termination: child.termination,
       ...run.finishLog(run.phase, child.code !== 0 || !!child.termination, true),
+      duration_ms: Math.round(performance.now() - stageStarted),
     });
     return;
   }
@@ -46,7 +50,7 @@ export function executeVerificationStages(
       const stage = config.stages.get(id)!;
       const blockedBy = (stage.value.depends_on ?? []).filter((dependency) => unsatisfied.has(dependency));
       if (blockedBy.length) {
-        run.blockedStages.push({ id, reason: "dependency_failed", blocked_by: blockedBy });
+        run.blockedStages.push({ id, reason: "dependency_failed", blocked_by: blockedBy, duration_ms: 0 });
         unsatisfied.add(id);
         continue;
       }
@@ -61,6 +65,7 @@ export function executeVerificationStages(
         continue;
       }
       run.phase = "stage " + id;
+      const stageStarted = performance.now();
       const action = config.actions.get(stage.value.action)!;
       const maxAttempts = 1 + (stage.value.flaky_retries ?? 0);
       let attempts = 0;
@@ -84,7 +89,7 @@ export function executeVerificationStages(
             repo: snap.repo,
             config,
             environment,
-            timeoutMs,
+            timeoutMs: effectiveStageTimeout(stage.value, settings),
             env: baseEnv,
             stageInputs: run.stageInputs,
             log: run.log(run.phase),
@@ -152,6 +157,7 @@ export function executeVerificationStages(
           .filter(Boolean)
           .join("\n");
       if (!started) {
+        result.duration_ms = Math.round(performance.now() - stageStarted);
         results.push(result);
         throw startupError;
       }
@@ -178,6 +184,7 @@ export function executeVerificationStages(
           waiver_approval_seq: waiver.approval_seq,
           ...(targeted !== undefined && { targeted_seq: targeted }),
         });
+      result.duration_ms = Math.round(performance.now() - stageStarted);
       results.push(result);
       if ((code !== 0 || termination) && !waiver) {
         unsatisfied.add(id);
