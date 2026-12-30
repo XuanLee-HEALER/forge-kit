@@ -373,7 +373,7 @@ forge ledger prune --active-caches --task "$TASK"
 `--active-caches` 只针对 OPEN 任务，要求 `allow_active_task_cleanup: true`（默认 false）
 以及 manual 触发器，允许重复指定任务 ID。该模式不启用内置重型目录匹配，而是使用
 `extra_globs` 和 `reclaimable_globs`；预览后确认才加 `--apply`。
-`keep_recent` 默认 1，按匹配缓存的最近修改时间为运行父目录组排序，保护最新的指定组数。
+`keep_recent` 默认 1，仅对 OPEN 任务按匹配缓存的最近修改时间为运行父目录组排序，保护最新的指定组数；终态清理不适用。
 若未获资格，先查生效策略及返回的 `reason`，无需强行删除。
 
 | `triggers` 值 | 运行时条件 |
@@ -384,7 +384,7 @@ forge ledger prune --active-caches --task "$TASK"
 
 自动清理失败只发出安全降级警告；测量不完整时不授权删除。运行输入、验证租约和活动路径
 均参与保护判断，删除前再次核对账本、路径身份及活动范围。预览遇到保留项，先检查这些证据
-和 `protect_globs`、`keep_recent`；若活动范围不确定，等待相关运行结束后重新预览，
+和 `protect_globs`，OPEN 任务还须检查 `keep_recent`；若活动范围不确定，等待相关运行结束后重新预览，
 不能仅凭 PID 消失或目录龄期认定安全。
 
 结果中的 `candidates`、`retained`、`deleted`、`failed` 是相对工作台的路径清单。

@@ -268,7 +268,8 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 `forge ledger prune --heavy-runs [--task <task_id>...]` 面向 CLOSED、CANCELLED、ABANDONED 任务中的重型运行目录。
 `--active-caches [--task <task_id>...]` 是独立模式，仅对 OPEN 任务且经显式配置允许的缓存进行筛选；默认仅预览，加 `--apply` 才删除；手工模式还须启用 manual 触发规则。
 配置位于 `extensions.runs_cleanup`，默认 `allow_active_task_cleanup: false`、`keep_recent: 1`、`triggers: [manual]`。
-`reclaimable_globs` 提供候选资格，不能覆盖证据引用、当前任务输入、活动进程或租约、近期组保留及路径身份检查。
+`reclaimable_globs` 提供候选资格，不能覆盖证据引用、当前任务输入、活动进程或租约及路径身份检查。
+`keep_recent` 仅保护 OPEN 任务的最新缓存父组，终态清理（含 `on_close`）不适用。
 全局及仓级 glob 合并，见[实例配置与扩展契约](../03-workbench/instance-configuration.md)。
 
 `on_close` 在成功关闭任务后限于该任务；`before_verify` 或 `size_threshold` 在验证前完整测量，超过 `warn_total_mb` 后按策略处理。

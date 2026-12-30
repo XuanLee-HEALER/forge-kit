@@ -339,7 +339,7 @@ extra_globs、reclaimable_globs、protect_globs 默认 []，仅接受相对于�
 | 全局字段或触发 | 默认或行为 |
 | --- | --- |
 | allow_active_task_cleanup | false，显式 true 才考虑 OPEN 缓存 |
-| keep_recent | 1，非负整数，按缓存 run 父组保留最新组，嵌套匹配归属外层组 |
+| keep_recent | 1，非负整数，仅对 OPEN 任务按缓存 run 父组保留最新组，嵌套匹配归属外层组；终态清理不适用 |
 | triggers | ["manual"]，[] 禁用触发；manual、on_close、before_verify、size_threshold |
 | manual | ledger prune --heavy-runs 预览终态，--active-caches 预览获准 OPEN 缓存；--apply 才删除 |
 | on_close | 关账成功后清理刚关闭任务的终态候选 |

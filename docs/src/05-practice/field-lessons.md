@@ -105,7 +105,7 @@ flowchart TD
     E -->|仍满足| F["按受管删除流程清理"]
 ```
 
-**不变量与边界。** `reclaimable_globs` 只赋予候选资格。默认不允许活动任务清理，`keep_recent=1`，只触发 manual。终态任务使用 `forge ledger prune --heavy-runs` 预览，活动缓存需 OPEN 状态且明确允许，并使用 `--active-caches`。实际应用需加 `--apply`，先核对预览及授权。重型构建输出应优先放在临时检出或与项目工具链相符的缓存位置，使 runs 目录以证据为主。参见 [实例配置与扩展契约](../03-workbench/instance-configuration.md)。
+**不变量与边界。** `reclaimable_globs` 只赋予候选资格。默认不允许活动任务清理，只触发 manual；`keep_recent=1` 仅保护 OPEN 任务的最近缓存组，终态清理不适用。终态任务使用 `forge ledger prune --heavy-runs` 预览，活动缓存需 OPEN 状态且明确允许，并使用 `--active-caches`。实际应用需加 `--apply`，先核对预览及授权。重型构建输出应优先放在临时检出或与项目工具链相符的缓存位置，使 runs 目录以证据为主。参见 [实例配置与扩展契约](../03-workbench/instance-configuration.md)。
 
 ## 六、并发抖动与有界复核
 
