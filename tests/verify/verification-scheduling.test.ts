@@ -63,7 +63,7 @@ type ProcessMarker = {
   sha: string;
   pid: number;
 };
-type Evidence = { kind: string; status: string; sha: string; repo: string; seq: number };
+type Evidence = { kind: string; status: string; sha: string; repo: string; seq: number; meta?: unknown };
 type Lease = {
   pid: number;
   sha: string;
@@ -97,12 +97,17 @@ function fixture(mode?: VerificationMode) {
   const holding = (sha: string) => join(s.root, sha + ".hold");
   const fail = (sha: string) => join(s.root, sha + ".fail");
   const probe = `
-    import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+    import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
     import { spawn } from "node:child_process";
     const trace = ${JSON.stringify(trace)};
     const directory = ${JSON.stringify(s.root)};
     const sha = Bun.spawnSync(["git","rev-parse","HEAD"]).stdout.toString().trim();
     const role = process.env.PROBE_ROLE ?? "stage";
+    if (role === "stage" && process.env.FORGE_FIXTURE_INPUT) {
+      if (readFileSync(process.env.FORGE_FIXTURE_INPUT, "utf8") !== "fixture content")
+        throw new Error("Incorrect verification fixture contents");
+      writeFileSync(directory + "/" + sha + ".fixture-read", "fixture content");
+    }
     if (role === "writer") {
       process.on("SIGTERM", () => {});
       console.log("Detached writer retained its output pipe");
@@ -132,7 +137,10 @@ function fixture(mode?: VerificationMode) {
     appendFileSync(trace, JSON.stringify({ role, sha, pid: process.pid }) + "\\n");
     while (!existsSync(directory + "/" + sha + ".release")) await Bun.sleep(30);
     if (exited) await exited;
-    if (existsSync(directory + "/" + sha + ".fail")) process.exitCode = 3;
+    if (existsSync(directory + "/" + sha + ".fail")) {
+      console.error("Fixture stage failed intentionally");
+      process.exitCode = 3;
+    }
   `;
   const probeArg = `process.env.PROBE_PROGRAM = ${JSON.stringify(probe)};
 ${probe}`;
@@ -1182,7 +1190,11 @@ test.each([
       expect(f.evidence(candidate.id)).toContainEqual(
         expect.objectContaining({ kind: "verify", status: "pass", sha: candidate.head }),
       );
-      if (deletes) expect(result.err).toMatch(/reclaim|cleanup/i);
+      const reports = result.err.split("\n").filter((line) => /runs cleanup reclaimed/i.test(line));
+      if (deletes) {
+        expect(reports).toHaveLength(1);
+        expect(reports[0]).toMatch(new RegExp((active ? 11 : 8) + " bytes"));
+      } else expect(reports).toEqual([]);
     } finally {
       await f.cleanup();
     }
@@ -1267,22 +1279,44 @@ test(
       const valid = f.checkout("valid");
       const invalid = f.checkout("invalid");
       const cache = f.s.privateFile(".workbench/runs/valid/cache", "keep");
-      configureCleanup(f, { triggers: ["before_verify"], keep_recent: -1, reclaimable_globs: ["cache"] });
+      expect(
+        f.call("ledger", "open", "--id", "terminal", "--title", "terminal", "--endpoint", "investigation")
+          .code,
+      ).toBe(0);
+      expect(f.call("ledger", "close", "terminal", "--no-archive").code).toBe(0);
+      const terminal = f.s.privateFile(".workbench/runs/terminal/cache", "reclaimable");
+      truncateSync(f.s.privateFile(".workbench/runs/terminal/filler", ""), 2 * 1024 ** 2);
+      configureCleanup(f, {
+        triggers: ["before_verify"],
+        warn_total_mb: 1,
+        keep_recent: -1,
+        reclaimable_globs: ["cache"],
+      });
       const run = f.launch(valid);
       await f.observed(valid);
       f.release(valid.head);
       const result = await run.finish();
       expect(successful(result).ok).toBe(true);
-      expect(result.err).toMatch(/runs.cleanup|cleanup/i);
+      expect(result.err).toMatch(/warn.*cleanup|cleanup.*warn/i);
+      expect(result.err).not.toMatch(/reclaimed [1-9]/i);
       expect(readFileSync(cache, "utf8")).toBe("keep");
+      expect(readFileSync(terminal, "utf8")).toBe("reclaimable");
       expect(f.evidence(valid.id)).toContainEqual(
         expect.objectContaining({ status: "pass", kind: "verify" }),
       );
-      configureCleanup(f, { triggers: ["before_verify"], keep_recent: 0 }, { max_concurrent: 0 });
+      configureCleanup(
+        f,
+        { triggers: ["before_verify"], keep_recent: 0, warn_total_mb: 1, reclaimable_globs: ["cache"] },
+        { max_concurrent: 0 },
+      );
       const rejected = await f.launch(invalid).finish();
       expect(rejected.code).not.toBe(0);
       expect(rejected.out + rejected.err).toContain("max_concurrent");
       expect(f.markers(invalid.head)).toEqual([]);
+      expect(
+        f.evidence(invalid.id).filter(({ kind, status }) => kind === "verify" && status === "pass"),
+      ).toEqual([]);
+      expect(readFileSync(terminal, "utf8")).toBe("reclaimable");
     } finally {
       await f.cleanup();
     }
@@ -1318,14 +1352,26 @@ test.each([false, true])(
         expect(existsSync(free)).toBe(false);
         f.release(candidate.head);
         const result = await run.finish();
-        expect(result.err).toMatch(/warn|cleanup|failed/i);
+        const reports = result.err.split("\n").filter((line) => /runs cleanup reclaimed/i.test(line));
+        expect(reports).toHaveLength(1);
+        expect(reports[0]).toMatch(/reclaimed 6 bytes.*warn.*1 failed paths/i);
         expect(result.code === 0).toBe(!failStage);
-        expect(JSON.parse(result.out).ok).toBe(!failStage);
+        const report = JSON.parse(result.out);
+        expect(report.ok).toBe(!failStage);
+        expect(report.results).toMatchObject([{ stage: "probe", exit_code: failStage ? 3 : 0 }]);
+        if (failStage)
+          expect(report.results[0].output_excerpt).toContain("Fixture stage failed intentionally");
+        expect(
+          f.evidence(candidate.id).filter(({ kind, status }) => kind === "verify" && status === "pass"),
+        ).toHaveLength(failStage ? 0 : 1);
         expect(f.evidence(candidate.id)).toContainEqual(
           expect.objectContaining({
             kind: "verify",
             status: failStage ? "fail" : "pass",
             sha: candidate.head,
+            meta: expect.objectContaining({
+              stages: [expect.objectContaining({ stage: "probe", exit_code: failStage ? 3 : 0 })],
+            }),
           }),
         );
       } finally {
@@ -1408,7 +1454,89 @@ test.each([false, true])(
       expect(f.evidence(candidate.id)).toContainEqual(
         expect.objectContaining({ kind: "verify", status: "pass" }),
       );
-      expect(result.err).toMatch(fault ? /warn.*cleanup/i : /cleanup|reclaim/i);
+      const reports = result.err.split("\n").filter((line) => /runs cleanup reclaimed/i.test(line));
+      if (fault) {
+        expect(result.err).toMatch(/warn.*cleanup/i);
+        expect(reports).toEqual([]);
+      } else {
+        expect(reports).toHaveLength(1);
+        expect(reports[0]).toMatch(/reclaimed 5 bytes/i);
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "R1 verification validates stage, narrowing and fixture arguments before cleanup",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const candidate = f.checkout("verifying");
+      expect(
+        f.call("ledger", "open", "--id", "terminal", "--title", "terminal", "--endpoint", "investigation")
+          .code,
+      ).toBe(0);
+      expect(f.call("ledger", "close", "terminal", "--no-archive").code).toBe(0);
+      configureCleanup(f, { triggers: ["before_verify"], warn_total_mb: 1, reclaimable_globs: ["cache"] });
+      const cache = f.s.privateFile(".workbench/runs/terminal/cache", "keep");
+      truncateSync(f.s.privateFile(".workbench/runs/terminal/filler", ""), 2 * 1024 ** 2);
+      for (const args of [
+        ["--stage", "nonexistent"],
+        ["--narrow-stage", "nonexistent"],
+        ["--fixture-env", "FORGE_FIXTURE_INPUT=relative"],
+      ]) {
+        const rejected = await f.launch(candidate, ...args).finish();
+        expect(rejected.code, rejected.out + rejected.err).not.toBe(0);
+        expect(readFileSync(cache, "utf8")).toBe("keep");
+        expect(rejected.err).not.toMatch(/runs cleanup reclaimed/i);
+        expect(f.markers(candidate.head)).toEqual([]);
+        expect(
+          f.evidence(candidate.id).filter(({ kind, status }) => kind === "verify" && status === "pass"),
+        ).toEqual([]);
+      }
+      f.release(candidate.head);
+      expect(successful(await f.launch(candidate).finish()).ok).toBe(true);
+      expect(existsSync(cache)).toBe(false);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "R1 verification fixture inside reclaimable terminal cache survives automatic cleanup",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const candidate = f.checkout("verifying");
+      expect(
+        f.call("ledger", "open", "--id", "terminal", "--title", "terminal", "--endpoint", "investigation")
+          .code,
+      ).toBe(0);
+      expect(f.call("ledger", "close", "terminal", "--no-archive").code).toBe(0);
+      configureCleanup(f, { triggers: ["before_verify"], warn_total_mb: 1, reclaimable_globs: ["**/cache"] });
+      const input = f.s.privateFile(".workbench/runs/terminal/cache/input", "fixture content");
+      const free = f.s.privateFile(".workbench/runs/terminal/other/cache", "free");
+      truncateSync(f.s.privateFile(".workbench/runs/terminal/filler", ""), 2 * 1024 ** 2);
+      const run = f.launch(candidate, "--fixture-env", "FORGE_FIXTURE_INPUT=" + input, "--isolated");
+      await f.observed(candidate);
+      expect(readFileSync(input, "utf8")).toBe("fixture content");
+      expect(existsSync(free)).toBe(false);
+      f.release(candidate.head);
+      const report = successful(await run.finish());
+      expect(report.ok).toBe(true);
+      expect(readFileSync(join(f.s.root, candidate.head + ".fixture-read"), "utf8")).toBe("fixture content");
+      expect(f.evidence(candidate.id)).toContainEqual(
+        expect.objectContaining({ kind: "verify", status: "pass", sha: candidate.head }),
+      );
     } finally {
       await f.cleanup();
     }
