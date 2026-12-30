@@ -1,5 +1,10 @@
 import { isOid } from "../../git/git";
-import type { NonInheritedDiagnostic, NonInheritedReason } from "../../verification-contracts/receipt-types";
+import type {
+  FullVerificationMeta,
+  NonInheritedDiagnostic,
+  NonInheritedReason,
+  VerificationStageResult,
+} from "../../verification-contracts/receipt-types";
 import {
   safeDiagnosticSample,
   safeNonInheritedDiagnostic,
@@ -19,9 +24,10 @@ import {
 import type { resolveInstance, resolveVerificationForRepo } from "../../workbench/instance";
 import type { verificationPolicyProofs } from "../../workflow/workflow-config";
 import { requiredFixtures, sameFixtures } from "./incremental-inputs";
-import type { Receipt, StageReceipt } from "./verification-origin";
 import type { verificationFreezeWindows } from "./verification-freeze-window";
 
+export type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
+export type StageReceipt = Receipt & { result: VerificationStageResult };
 export type Rejection = { reason: NonInheritedReason; impact?: VerificationInputImpact };
 
 type HistoricalRow = { seq: number; actor: string; sha: string; payload_json: string };

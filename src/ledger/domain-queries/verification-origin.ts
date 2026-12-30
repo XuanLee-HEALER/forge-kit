@@ -4,13 +4,12 @@ import {
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
-import type { Rejection } from "./incremental-diagnostics";
+import type { Receipt, Rejection, StageReceipt } from "./incremental-diagnostics";
 import { sameFixtures } from "./incremental-inputs";
 import type { verificationFreezeWindows } from "./verification-freeze-window";
 import type { incrementalVerificationEvents } from "./verification-reuse";
 
-export type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
-export type StageReceipt = Receipt & { result: VerificationStageResult };
+export type { Receipt, StageReceipt } from "./incremental-diagnostics";
 export type Origin = { source?: StageReceipt; reason?: string; rejection?: Rejection };
 type Row = ReturnType<typeof incrementalVerificationEvents>[number];
 export type Validated = { receipt: Receipt; results: VerificationStageResult[]; selected: string[] };
