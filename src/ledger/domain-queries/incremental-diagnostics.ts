@@ -24,46 +24,58 @@ import type { verificationFreezeWindows } from "./verification-freeze-window";
 
 export type Rejection = { reason: NonInheritedReason; impact?: VerificationInputImpact };
 
-/** Recognize an earlier original execution pass for diagnostics only, without changing scan limits. */
-export function earlierOriginalPass(
-  row: { actor: string; sha: string; payload_json: string },
-  stage: string,
+type HistoricalRow = { seq: number; actor: string; sha: string; payload_json: string };
+
+/** Observe earlier original passes once per row within the existing snapshot, for diagnosis only. */
+export function earlierPassObserver(
   task: string,
-  freeze: number | null,
+  windows: ReturnType<typeof verificationFreezeWindows>,
   profile: string | undefined,
 ) {
-  try {
-    const payload = JSON.parse(row.payload_json);
-    const meta = currentVerificationMeta(payload.meta, task, freeze, true, profile);
-    return (
-      row.actor === "tool" &&
-      payload.source === "tool" &&
-      payload.kind === "verify" &&
-      isOid(row.sha) &&
-      meta &&
-      !meta.startup_failure &&
-      !meta.failed_phase &&
-      ["pass", "fail"].includes(payload.status) &&
-      Array.isArray(meta.selected_stages) &&
-      verificationStageResults(meta, meta.selected_stages, {
+  const observed = new Map<number, Set<string>>();
+  function originalPasses(row: HistoricalRow) {
+    try {
+      const payload = JSON.parse(row.payload_json);
+      const meta = currentVerificationMeta(payload.meta, task, windows.activeAt(row.seq), true, profile);
+      if (
+        row.actor !== "tool" ||
+        payload.source !== "tool" ||
+        payload.kind !== "verify" ||
+        !isOid(row.sha) ||
+        !meta ||
+        meta.startup_failure ||
+        meta.failed_phase ||
+        !["pass", "fail"].includes(payload.status) ||
+        !Array.isArray(meta.selected_stages)
+      )
+        return new Set<string>();
+      const results = verificationStageResults(meta, meta.selected_stages, {
         // Historical runtime retry limits may have changed. Require an intrinsically
         // valid execution shape within the supported range for observation only.
         conditional: false,
         retries: new Map(meta.selected_stages.map((id) => [id, 2])),
-      })?.some(
-        (entry) =>
-          entry.stage === stage &&
-          entry.exit_code === 0 &&
-          !entry.termination &&
-          !entry.waiver_id &&
-          !hasReuseReference(entry) &&
-          validIncrementalProof(entry),
-      )
-    );
-  } catch {
-    // Malformed early-round evidence cannot establish an original pass.
-    return false;
+      });
+      return new Set(
+        results
+          ?.filter(
+            (entry) =>
+              entry.exit_code === 0 &&
+              !entry.termination &&
+              !entry.waiver_id &&
+              !hasReuseReference(entry) &&
+              validIncrementalProof(entry),
+          )
+          .map((entry) => entry.stage),
+      );
+    } catch {
+      // Malformed early-round evidence cannot establish an original pass.
+      return new Set<string>();
+    }
   }
+  return (row: HistoricalRow, stage: string) => {
+    if (!observed.has(row.seq)) observed.set(row.seq, originalPasses(row));
+    return observed.get(row.seq)!.has(stage);
+  };
 }
 
 /** Diagnose the first failed compatibility predicate in its existing evaluation order. */

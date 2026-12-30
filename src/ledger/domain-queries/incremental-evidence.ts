@@ -34,7 +34,7 @@ import { computeEntryHash, type TaskReadAccess } from "../base/types";
 import { verify } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
 import { requiredFixtures, sameFixtures } from "./incremental-inputs";
-import { verificationCompatibility, type Rejection } from "./incremental-diagnostics";
+import { earlierPassObserver, verificationCompatibility, type Rejection } from "./incremental-diagnostics";
 import { verificationFreezeWindows } from "./verification-freeze-window";
 import {
   scanVerificationOrigin,
@@ -88,6 +88,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
   const differences = new Map<string, string[]>();
   const origins = new Map<string, Origin>();
   const windows = verificationFreezeWindows(taskEvents);
+  const earlierOriginalPass = earlierPassObserver(task, windows, profile);
   const receiptFreeze = (receipt: Receipt) => receipt.meta.freeze_seq ?? freeze;
   let history: ReturnType<typeof incrementalVerificationEvents> | undefined;
   let chain: boolean | undefined;
@@ -351,9 +352,7 @@ export function incrementalEvidence(ledger: TaskReadAccess, context: Incremental
       validate,
       compatible,
       (row) => rejected.get(row.seq),
-      (row) => windows.activeAt(row.seq),
-      task,
-      profile,
+      earlierOriginalPass,
       (id) => phaseStageClosure(config, settings.stages, [id]),
     );
   }

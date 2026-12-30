@@ -4,7 +4,7 @@ import {
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
-import { earlierOriginalPass, type Rejection } from "./incremental-diagnostics";
+import type { Rejection } from "./incremental-diagnostics";
 import { sameFixtures } from "./incremental-inputs";
 import type { verificationFreezeWindows } from "./verification-freeze-window";
 import type { incrementalVerificationEvents } from "./verification-reuse";
@@ -26,9 +26,7 @@ export function scanVerificationOrigin(
   validate: (row: Row) => Validated | undefined,
   compatible: (candidate: StageReceipt, target: StageReceipt) => Rejection | undefined,
   validationRejection: (row: Row) => Rejection | undefined,
-  activeFreeze: (row: Row) => number | null,
-  task: string,
-  profile: string | undefined,
+  earlierOriginalPass: (row: Row, stage: string) => boolean,
   dependencyClosure: (id: string) => string[],
 ): Origin {
   let reason = "no_prior_pass";
@@ -53,8 +51,7 @@ export function scanVerificationOrigin(
           )
         )
           reason = "head_changed";
-        if (!earlierPass && earlierOriginalPass(row, target.result.stage, task, activeFreeze(row), profile))
-          earlierPass = true;
+        if (!earlierPass && earlierOriginalPass(row, target.result.stage)) earlierPass = true;
         continue;
       }
     }
