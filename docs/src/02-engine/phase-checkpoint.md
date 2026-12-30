@@ -45,7 +45,7 @@ forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二
 
 - `review-plan` 和 `review-record` 默认采用逐仓最新有效签收点作为增量覆盖基线，显式 SHA 仍须满足 Git 祖先、任务边界和范围约束。实际评审逐段派发以 `review-plan` 的 `dispatch_ranges` 为准。
 - 签收前缀必须从任务基线连续、必需角色完整通过、回执有效且处于候选祖先链。重冻后保留合法前缀，剩余范围按最新冻结完整评审。签收至 HEAD 时无需进行空差异评审，未决项仍须核对。
-- `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。选中的阶段均实跑并记录增量证明，符合[阶段证据继承](verify-and-fixtures.md#阶段执行回执与失效)条件的原始通过结果可作为后续完整验证的来源。
+- `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。选中的阶段默认实跑并记录增量证明，符合[阶段证据继承](verify-and-fixtures.md#阶段执行回执与失效)条件的原始通过结果可作为后续完整验证的来源。
 
 最终关账须独立完成任务级全量验证：
 
@@ -54,7 +54,7 @@ forge verify --task "$TASK" --mode all
 forge ledger readiness "$TASK" --json
 ```
 
-最终全量运行省略 `--stage`，回执须匹配当前冻结、策略、实时 HEAD，并覆盖全部按配置应运行的阶段。
+最终全量运行省略 `--stage`，回执须匹配当前冻结、策略、实时 HEAD，并覆盖全部按配置应运行的阶段。若配置 `required_profiles`，还须逐个取得对应命名计划的任务级全量证明。显式缩减只有足够的独立有效原始实跑证明时才可采信；详见[命名计划与显式缩减](verify-and-fixtures.md#命名计划与显式缩减)。
 仅有阶段证据时 readiness 返回 `ready=false`，close 退出非零并保持任务 OPEN。
 阶段定向验证即使覆盖整个配置或阶段签收已达最终 HEAD，也不能替代这项全量要求。
 补齐后仍须满足其他既有交付门禁。

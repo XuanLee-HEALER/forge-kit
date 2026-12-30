@@ -49,7 +49,7 @@
 
 任务状态列接受 `OPEN`、`HANDED_OFF`、`CLOSED`、`CANCELLED`、`ABANDONED`。
 父任务外键只能保证引用存在。能否继续嵌套、谁可接收子任务，由任务入口和[吸收规则](parent-child-and-memory.md)判断。
-只读连接跳过初始化和记忆发布器绑定。旧库尚无应急表时，读取返回空应急状态。
+只读连接跳过初始化和记忆发布器绑定。已有 WAL 中已提交的事实仍须可读；仅当侧文件权限受限且 WAL 为空或不存在，并可证明文件身份稳定时，才允许 immutable 只读回退。非空 WAL 拒绝该回退，以免漏读事实。见 `src/shared/sqlite-readonly.ts`。旧库尚无应急表时，读取返回空应急状态。
 应急单只允许 PREPARED → ACTIVE → CLOSED 或 PREPARED → REVOKED。
 轨迹在获准的主会话 Shell 执行前绑定单号，返回后按工具事件回填退出码。
 无法获取退出码时保留空值，回执不混入研发证据。
@@ -141,7 +141,7 @@ v0.11.4 把更新时机提前到可以证明分支进度的本地事实，同时
 | --- | --- | --- |
 | commit | `hook` | 不要求已冻结 |
 | review | `subagent` | 当前为 `FROZEN`，写入者携带相同的非空冻结序号 |
-| verify | `tool` | 同样核对冻结状态与序号 |
+| verify | `tool` | 同样核对冻结状态与序号，仅新的默认计划任务级完整通过可推进 |
 
 三者都要求 `pass`、完整的 repo 与分支以及合法对象号。
 按任务、规范化 repo 路径和分支必须恰好找到一条挂载，且已有基线。
@@ -223,6 +223,13 @@ readiness 的 `evidence_sources` 按 repo、分支、候选 `head` 和 `kind` �
 继承的验证含基线豁免时，`waived_stages` 列出阶段、豁免 ID、批准事件序号和定向测试序号。
 父任务实测列表保留原有归属，子任务的来源编号指回原账本。
 
+### 验证就绪的证据边界
+
+readiness 分别检查默认全量计划及 `required_profiles` 指定的各命名计划，核对当前 HEAD、冻结轮、水位、环境、`policy_sha256` 与配置阶段选择。
+原始实跑结果、阶段继承、条件跳过与明确缩减分别登记。继承以原始通过提交和事件序号为依据；缩减在 `meta.narrowed_stages` 中留痕，只有同计划与因果输入的独立有效原始证据足够时才满足就绪。
+最新事件不能替代原始实跑证据，后续相关失败或破损记录可能切断旧通过记录。缺证则取得实跑回执。
+具体选择、预检及夹具边界见[隔离验证](verify-and-fixtures.md)。
+
 ### readiness 怎样建议验证环境
 
 `forge ledger readiness <task-id> --json` 在顶层返回只读数组 `verification_hints`。
@@ -255,6 +262,20 @@ Root 据此核对实际依赖，选定档位、命令、环境和夹具，耗时
 ## 评审问题 ID
 
 原生评审的 blocked 事件可在 `meta.open_issues` 记录该角色全部未闭合问题 ID 数组。新流程通过 `review-record --open-issues Q-1,Q-2` 登记，旧事件没有该字段也无需迁移。稳定 ID 用于识别最近两轮同一问题的停滞，具体计数、兼容规则及恢复见[评审模型](review-model.md#连续阻断与体积提示)。
+
+## 运行目录与清理
+
+`forge ledger prune --heavy-runs [--task <task_id>...]` 面向 CLOSED、CANCELLED、ABANDONED 任务中的重型运行目录。
+`--active-caches [--task <task_id>...]` 是独立模式，仅对 OPEN 任务且经显式配置允许的缓存进行筛选；默认仅预览，加 `--apply` 才删除；手工模式还须启用 manual 触发规则。
+配置位于 `extensions.runs_cleanup`，默认 `allow_active_task_cleanup: false`、`keep_recent: 1`、`triggers: [manual]`。
+`reclaimable_globs` 提供候选资格，不能覆盖证据引用、当前任务输入、活动进程或租约、近期组保留及路径身份检查。
+全局及仓级 glob 合并，见[实例配置与扩展契约](../03-workbench/instance-configuration.md)。
+
+`on_close` 在成功关闭任务后限于该任务；`before_verify` 或 `size_threshold` 在验证前完整测量，超过 `warn_total_mb` 后按策略处理。
+测量失败只产生告警；该模式没有独立定时器。
+应用清理时，删除前再次核对引用、活动状态和文件身份，变化或无法确定时保留。根据预览显示的保留理由处理，禁止绕过防护。
+实现见 `src/ledger/maintenance/heavy-runs.ts`、`runs-lifecycle.ts`、`runs-live.ts`、`runs-reference.ts`
+以及 `src/verification-runtime/execution/verification-lease.ts`。
 
 ## 废弃任务
 
