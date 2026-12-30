@@ -7,7 +7,7 @@ import { loadRunsCleanup, type RunsCleanup } from "../../workbench/instance-runs
 import { isPrunableStatus, sameCleanupTask } from "../base/prune-eligibility";
 import { withImmediateTx } from "../base/transactions";
 import { recentCaches } from "./runs-recent";
-import { livePaths } from "./runs-live";
+import { crossTaskActivity, livePaths } from "./runs-live";
 import type { LedgerReader, TaskRecord } from "../base/types";
 import { hasSharedRunDirectory } from "./run-directory-owners";
 import {
@@ -40,6 +40,7 @@ export function cleanupRuns(
   taskIds?: string[],
   closed?: TaskRecord,
   expectedPolicy?: RunsCleanup,
+  inputPaths: readonly string[] = [],
 ) {
   const config = loadRunsCleanup(ledger.workbenchRoot);
   if (expectedPolicy && JSON.stringify(config) !== JSON.stringify(expectedPolicy))
@@ -85,6 +86,7 @@ export function cleanupRuns(
     deleted: string[] = [],
     retained: string[] = [],
     failed: string[] = [];
+  const uncertainty = new Set<string>();
   let estimated_bytes = 0,
     deleted_bytes = 0;
   if (dir) {
@@ -99,6 +101,7 @@ export function cleanupRuns(
       lexicalRoot.ino !== ancestors.get(root)!.ino
     )
       throw new Error("Workbench root changed");
+    const activityCache = new Map<string, { paths: Set<string>; containers: Set<string> }>();
     const reports = trackReports(ledger, dir);
     reports.refresh();
     // Task IDs are ASCII and case-sensitive in the ledger. The volume may resolve aliases.
@@ -139,9 +142,11 @@ export function cleanupRuns(
           reportView: ReturnType<typeof trackReports>,
           retainedPaths: string[],
           failedPaths: string[],
+          revalidation = false,
         ) => {
           const rules = taskRules(ledger, task, config, operation);
-          const protectedPaths = livePaths(ledger, dir, path, device);
+          const liveContainers = new Set<string>();
+          const protectedPaths = livePaths(ledger, dir, path, device, inputPaths, liveContainers);
           if (owner.status === "OPEN")
             for (const recent of recentCaches(path, device, rules.select, config.keep_recent))
               protectedPaths.add(recent);
@@ -151,6 +156,8 @@ export function cleanupRuns(
             rules,
             reports: reportView,
             protectedPaths,
+            uncertainty,
+            liveContainers,
             snapshots: new Map(ancestors),
             directorySizes: new Map(),
             retained: retainedPaths,
@@ -159,8 +166,19 @@ export function cleanupRuns(
           };
           scan.snapshots.set(path, identity);
           scanDirectory(path, identity, scan, false, builtin);
+          if (scan.candidates.length)
+            crossTaskActivity(
+              dir,
+              path,
+              device,
+              protectedPaths,
+              uncertainty,
+              liveContainers,
+              revalidation ? undefined : activityCache,
+            );
           scan.candidates = scan.candidates.filter((item) => {
             if (
+              ![...liveContainers].some((entry) => isPathWithin(item.path, entry)) &&
               ![...protectedPaths].some(
                 (entry) => isPathWithin(entry, item.path) || isPathWithin(item.path, entry),
               )
@@ -213,7 +231,7 @@ export function cleanupRuns(
                     throw new Error("Cleanup policy or attachment changed");
                   }
                   const checkFailures: string[] = [];
-                  const fresh = makeScan(freshReports, [], checkFailures);
+                  const fresh = makeScan(freshReports, [], checkFailures, true);
                   if (!fresh.candidates.some((candidate) => isPathWithin(candidate.path, item.path)))
                     throw new Error("Candidate now protected or changed");
                   recheckContents(item.path, scan);
@@ -245,6 +263,7 @@ export function cleanupRuns(
     retained: paths(retained),
     failed: paths(failed),
     deleted: paths(deleted),
+    ...(uncertainty.size ? { uncertain_paths: paths([...uncertainty]) } : {}),
     estimated_bytes,
     deleted_bytes,
   };

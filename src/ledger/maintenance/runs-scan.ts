@@ -121,7 +121,8 @@ export function taskRules(
   operation: CleanupOperation = "heavy",
 ) {
   const select = new Set(operation === "verify" ? [] : config.extra_globs);
-  for (const glob of config.reclaimable_globs) select.add(glob);
+  const reclaimable = new Set(config.reclaimable_globs);
+  for (const glob of reclaimable) select.add(glob);
   const protect = new Set(config.protect_globs);
   let override: number | undefined;
   const attachments = Object.keys(config.repos).length ? ledger.getTaskRepos(task) : [];
@@ -130,15 +131,20 @@ export function taskRules(
     const rules = config.repos[repo];
     if (rules.min_dir_mb !== undefined) override = Math.max(override ?? 0, rules.min_dir_mb);
     if (operation !== "verify") for (const glob of rules.extra_globs) select.add(glob);
-    for (const glob of rules.reclaimable_globs) select.add(glob);
+    for (const glob of rules.reclaimable_globs) {
+      select.add(glob);
+      reclaimable.add(glob);
+    }
     for (const glob of rules.protect_globs) protect.add(glob);
   }
-  for (const glob of ["**/memory.md", "**/*.log", "**/handoff*.md", "**/acceptance*.md", "**/receipt*.md"])
-    protect.add(glob);
+  const evidence = ["**/memory.md", "**/*.log", "**/handoff*.md", "**/acceptance*.md", "**/receipt*.md"];
   return {
     minimumBytes: (override ?? config.min_dir_mb) * MiB,
     select: Array.from(select, (glob) => new Bun.Glob(glob)),
     protect: Array.from(protect, (glob) => new Bun.Glob(glob)),
+    evidence: evidence.map((glob) => new Bun.Glob(glob)),
+    reclaimable: Array.from(reclaimable, (glob) => new Bun.Glob(glob)),
+    newMode: operation !== "heavy",
   };
 }
 
@@ -158,6 +164,8 @@ export type Scan = {
   rules: ReturnType<typeof taskRules>;
   reports: ReturnType<typeof trackReports>;
   protectedPaths: Set<string>;
+  uncertainty: Set<string>;
+  liveContainers: Set<string>;
   snapshots: Map<string, Stats>;
   directorySizes: Map<string, number>;
   candidates: Candidate[];
@@ -176,12 +184,25 @@ export function scanDirectory(
   scan: Scan,
   inherited: boolean,
   allowBuiltins: boolean,
+  inheritedReclaimable = false,
+  gitCheckout?: string,
+  evidenceAncestor?: string,
 ): Tree {
   const { taskRoot, device, rules, reports, snapshots, directorySizes, candidates, retained, failed } = scan;
   const isTaskRoot = path === taskRoot;
   const local = relative(taskRoot, path);
   if (reports.entries.has(path) || scan.protectedPaths.has(path)) {
-    if (path !== taskRoot) retainedActivity(path, device, taskRoot, scan.protectedPaths);
+    retainedActivity(
+      path,
+      device,
+      taskRoot,
+      scan.protectedPaths,
+      scan.liveContainers,
+      undefined,
+      scan.uncertainty,
+      taskRoot,
+      gitCheckout,
+    );
     retained.push(path);
     return {
       bytes: 0,
@@ -200,8 +221,18 @@ export function scanDirectory(
   const bareRepository =
     name !== ".git" && names.includes("HEAD") && names.includes("objects") && names.includes("refs");
   if (names.some(activityMarker) || (hasGit && !clone) || bareRepository) {
-    scan.protectedPaths.add(path);
-    retainedActivity(path, device, taskRoot, scan.protectedPaths, names);
+    scan.protectedPaths.add(gitCheckout ?? path);
+    retainedActivity(
+      path,
+      device,
+      taskRoot,
+      scan.protectedPaths,
+      scan.liveContainers,
+      names,
+      scan.uncertainty,
+      taskRoot,
+      gitCheckout,
+    );
     retained.push(path);
     return {
       bytes: 0,
@@ -213,10 +244,12 @@ export function scanDirectory(
   }
   const builtin = !isTaskRoot && allowBuiltins && (name === "node_modules" || clone);
   const selected = !isTaskRoot && (inherited || rules.select.some((glob) => glob.match(local)));
+  const reclaimable =
+    inheritedReclaimable || (!isTaskRoot && rules.reclaimable.some((glob) => glob.match(local)));
   const tree = {
     bytes: 0,
     pureTemporary: !hasGit && !receipt.test(name),
-    hasHardProtection: reports.containers.has(path),
+    hasHardProtection: reports.containers.has(path) || scan.liveContainers.has(path),
     hasLink: false,
     hasBuiltinCandidate: false,
   };
@@ -231,15 +264,34 @@ export function scanDirectory(
       const stat = lstatSync(entry);
       if (stat.dev !== device) throw new Error("Cross-device entry");
       snapshots.set(entry, stat);
+      const childGitCheckout = clone && child === ".git" ? path : gitCheckout;
+      const hardEvidence =
+        (rules.newMode || rules.reclaimable.length > 0) &&
+        rules.evidence.some((glob) => glob.match(childLocal));
+      const childEvidenceAncestor = evidenceAncestor ?? (hardEvidence ? entry : undefined);
+      const childReclaimable = reclaimable || rules.reclaimable.some((glob) => glob.match(childLocal));
+      if (childEvidenceAncestor && childReclaimable) scan.protectedPaths.add(childEvidenceAncestor);
       const protectedEntry =
         (isTaskRoot && child === "memory.md") ||
         reports.entries.has(entry) ||
         scan.protectedPaths.has(entry) ||
-        rules.protect.some((glob) => glob.match(childLocal));
+        rules.protect.some((glob) => glob.match(childLocal)) ||
+        (rules.newMode && hardEvidence);
       if (protectedEntry) {
         if (!stat.isDirectory() && !stat.isFile() && !stat.isSymbolicLink()) throw new Error("Special file");
         tree.hasHardProtection = true;
-        if (stat.isDirectory()) retainedActivity(entry, device, taskRoot, scan.protectedPaths);
+        if (stat.isDirectory())
+          retainedActivity(
+            entry,
+            device,
+            taskRoot,
+            scan.protectedPaths,
+            scan.liveContainers,
+            undefined,
+            scan.uncertainty,
+            taskRoot,
+            childGitCheckout,
+          );
         retained.push(entry);
       } else if (stat.isDirectory()) {
         const subtree = scanDirectory(
@@ -248,6 +300,9 @@ export function scanDirectory(
           scan,
           selected,
           allowBuiltins && !builtin && child !== ".git",
+          reclaimable,
+          childGitCheckout,
+          childEvidenceAncestor,
         );
         tree.bytes += subtree.bytes;
         tree.pureTemporary &&= subtree.pureTemporary;

@@ -49,7 +49,14 @@ function safeText(path: string, device: number): string {
 }
 
 /** Keep scheduler slots, attached or registered checkouts, and lexical/physical reference paths. */
-export function livePaths(ledger: LedgerReader, runs: string, taskRoot: string, device: number) {
+export function livePaths(
+  ledger: LedgerReader,
+  runs: string,
+  taskRoot: string,
+  device: number,
+  inputs: readonly string[],
+  containers: Set<string>,
+) {
   const paths = new Set<string>();
   function protect(raw: string) {
     if (!raw.trim() || /\p{Cc}/u.test(raw)) throw new Error("Invalid checkout reference");
@@ -66,13 +73,17 @@ export function livePaths(ledger: LedgerReader, runs: string, taskRoot: string, 
     }
     const dependencies = new Set<string>();
     if (absolute !== physical || lookup.split("/").includes("..")) {
-      protectReportLookup(lookup, runs, dependencies, dependencies);
+      protectReportLookup(lookup, runs, dependencies, containers);
     }
     for (const entry of [absolute, physical, ...dependencies]) {
       if (!isPathWithin(runs, entry)) continue;
       if (isPathWithin(entry, taskRoot)) paths.add(taskRoot);
       else if (isPathWithin(taskRoot, entry)) paths.add(entry);
     }
+  }
+  for (const input of inputs) {
+    if (!lstatSync(input).isFile()) throw new Error("Uncertain verification input");
+    protect(input);
   }
   const slots = join(runs, "@verify-slots");
   const slotStat = lstatSync(slots, { throwIfNoEntry: false });
@@ -138,6 +149,7 @@ export function markerReferences(
   device: number,
   root: string,
   paths: Set<string>,
+  containers: Set<string>,
 ) {
   for (const name of names.filter(activityMarker)) {
     const entry = join(path, name);
@@ -151,14 +163,14 @@ export function markerReferences(
     const visit = (value: unknown, key?: string) => {
       if (
         typeof value === "string" &&
-        (isAbsolute(value) || (key && /(?:path|dir|checkout|worktree|lease)$/i.test(key)))
+        (isAbsolute(value) || (key && /(?:path|dir|checkout|worktree|lease|cwd)$/i.test(key)))
       ) {
         const lookup = isAbsolute(value) ? value : path + "/" + value;
         const physical = realpathSync.native(lookup);
         const absolute = resolve(lookup);
         const dependencies = new Set<string>();
         if (absolute !== physical || lookup.split("/").includes(".."))
-          protectReportLookup(lookup, root, dependencies, dependencies);
+          protectReportLookup(lookup, root, dependencies, containers);
         for (const target of [absolute, physical, ...dependencies]) {
           if (isPathWithin(root, target)) paths.add(target);
           else if (isPathWithin(target, root)) paths.add(root);
@@ -177,18 +189,88 @@ export function retainedActivity(
   device: number,
   root: string,
   paths: Set<string>,
-  names?: string[],
+  containers: Set<string>,
+  names: string[] | undefined,
+  uncertainty: Set<string>,
+  sourceRoot = root,
+  gitCheckout?: string,
 ) {
   try {
     const children = names ?? readdirSync(path);
-    markerReferences(path, children, device, root, paths);
+    if (gitCheckout && children.some(activityMarker)) paths.add(gitCheckout);
+    for (const name of children.filter(activityMarker)) {
+      try {
+        markerReferences(path, [name], device, root, paths, containers);
+      } catch {
+        uncertainty.add(sourceRoot);
+        if (isPathWithin(root, sourceRoot)) paths.add(sourceRoot);
+      }
+    }
     for (const name of children) {
       const entry = join(path, name);
       const stat = lstatSync(entry);
       if (stat.dev !== device) throw new Error("Cross-device retained entry");
-      if (stat.isDirectory()) retainedActivity(entry, device, root, paths);
+      if (stat.isDirectory())
+        retainedActivity(
+          entry,
+          device,
+          root,
+          paths,
+          containers,
+          undefined,
+          uncertainty,
+          sourceRoot,
+          gitCheckout,
+        );
     }
   } catch {
-    paths.add(root);
+    uncertainty.add(sourceRoot);
+    if (isPathWithin(root, sourceRoot)) paths.add(sourceRoot);
+  }
+}
+
+type ActivityReferences = { paths: Set<string>; containers: Set<string> };
+
+/** Read references originating outside the target task, including unselected tasks. */
+export function crossTaskActivity(
+  runs: string,
+  taskRoot: string,
+  device: number,
+  paths: Set<string>,
+  uncertainty: Set<string>,
+  containers: Set<string>,
+  cache?: Map<string, ActivityReferences>,
+) {
+  for (const name of readdirSync(runs)) {
+    if (name === basename(taskRoot) || name === "@verify-slots") continue;
+    const source = join(runs, name);
+    const stat = lstatSync(source);
+    if (!stat.isDirectory()) continue;
+    if (stat.dev !== device) {
+      uncertainty.add(source);
+      continue;
+    }
+    let references = cache?.get(source);
+    if (!references) {
+      references = { paths: new Set<string>(), containers: new Set<string>() };
+      retainedActivity(
+        source,
+        device,
+        runs,
+        references.paths,
+        references.containers,
+        undefined,
+        uncertainty,
+        source,
+      );
+      cache?.set(source, references);
+    }
+    for (const entry of references.paths) {
+      if (isPathWithin(entry, taskRoot)) paths.add(taskRoot);
+      else if (isPathWithin(taskRoot, entry)) paths.add(entry);
+    }
+    for (const entry of references.containers) {
+      if (isPathWithin(taskRoot, entry)) containers.add(entry);
+    }
   }
 }
