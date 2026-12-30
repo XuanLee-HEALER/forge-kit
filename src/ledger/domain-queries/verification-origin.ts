@@ -1,15 +1,17 @@
 import {
   hasReuseReference,
+  validIncrementalProof,
   type FullVerificationMeta,
   type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
+import { earlierOriginalPass, type Rejection } from "./incremental-diagnostics";
 import { sameFixtures } from "./incremental-inputs";
 import type { verificationFreezeWindows } from "./verification-freeze-window";
 import type { incrementalVerificationEvents } from "./verification-reuse";
 
 export type Receipt = { seq: number; sha: string; meta: FullVerificationMeta };
 export type StageReceipt = Receipt & { result: VerificationStageResult };
-export type Origin = { source?: StageReceipt; reason?: string };
+export type Origin = { source?: StageReceipt; reason?: string; rejection?: Rejection };
 type Row = ReturnType<typeof incrementalVerificationEvents>[number];
 export type Validated = { receipt: Receipt; results: VerificationStageResult[]; selected: string[] };
 
@@ -22,10 +24,17 @@ export function scanVerificationOrigin(
   targetFreeze: number | null,
   ignorable: (row: Row) => boolean,
   validate: (row: Row) => Validated | undefined,
-  compatible: (candidate: StageReceipt, target: StageReceipt) => boolean,
+  compatible: (candidate: StageReceipt, target: StageReceipt) => Rejection | undefined,
+  validationRejection: (row: Row) => Rejection | undefined,
+  activeFreeze: (row: Row) => number | null,
+  task: string,
+  profile: string | undefined,
   dependencyClosure: (id: string) => string[],
 ): Origin {
   let reason = "no_prior_pass";
+  let earlierPass = false;
+  const priorFailed: Rejection = { reason: "prior_stage_not_passed" };
+  const scope: Rejection = { reason: "history_or_scope_ineligible" };
   for (const row of history) {
     if (row.seq >= target.seq || ignorable(row)) continue;
     if (row.seq < targetFloor) {
@@ -44,6 +53,8 @@ export function scanVerificationOrigin(
           )
         )
           reason = "head_changed";
+        if (!earlierPass && earlierOriginalPass(row, target.result.stage, task, activeFreeze(row), profile))
+          earlierPass = true;
         continue;
       }
     }
@@ -56,20 +67,28 @@ export function scanVerificationOrigin(
               (stage: VerificationStageResult | null) => stage?.stage === target.result.stage,
             )
           : undefined;
+      const toolVerify = row.actor === "tool" && payload.source === "tool" && payload.kind === "verify";
+      const failedRejection = validationRejection(row) ?? (toolVerify ? priorFailed : scope);
       if (payload.status === "fail" && (payload.meta?.startup_failure || payload.meta?.failed_phase))
-        return { reason: "prior_failed" };
+        return { reason: "prior_failed", rejection: failedRejection };
       // The batch can fail while the target succeeds. Invalid receipts still
       // prohibit reuse, but a recorded stage pass must not diagnose a failure.
-      if (payload.status === "fail" && (!recorded || !realPass(recorded))) return { reason: "prior_failed" };
+      if (payload.status === "fail" && (!recorded || !realPass(recorded)))
+        return { reason: "prior_failed", rejection: failedRejection };
       return {
         reason:
           payload.meta?.policy_sha256 !== target.meta.policy_sha256 ? "policy_changed" : "inputs_changed",
+        rejection:
+          validationRejection(row) ??
+          (recorded && !hasReuseReference(recorded) && !validIncrementalProof(recorded)
+            ? priorFailed
+            : scope),
       };
     }
     if (!event.selected.includes(target.result.stage)) continue;
     const narrowed = event.receipt.meta.narrowed_stages?.find((entry) => entry.id === target.result.stage);
     if (narrowed) {
-      if (!narrowed.prior_pass_seq) return { reason: "no_prior_pass" };
+      if (!narrowed.prior_pass_seq) return { reason: "no_prior_pass", rejection: priorFailed };
       continue;
     }
     const result = event.results.find((stage) => stage.stage === target.result.stage);
@@ -84,27 +103,28 @@ export function scanVerificationOrigin(
         !event.results.some((entry) => closure.has(entry.stage) && !realPass(entry))
       )
         continue;
-      return { reason: "prior_failed" };
+      return { reason: "prior_failed", rejection: priorFailed };
     }
-    if (!realPass(result)) return { reason: "prior_failed" };
+    if (!realPass(result)) return { reason: "prior_failed", rejection: priorFailed };
     if (hasReuseReference(result)) continue;
     const candidate = { ...event.receipt, result };
-    if (compatible(candidate, target)) return { source: candidate };
+    const rejection = compatible(candidate, target);
+    if (!rejection) return { source: candidate };
     if (
       result.incremental_policy_sha256 !== target.result.incremental_policy_sha256 ||
       (candidate.meta.freeze_seq !== targetFreeze &&
         candidate.meta.policy_sha256 !== target.meta.policy_sha256)
     )
-      return { reason: "policy_changed" };
+      return { reason: "policy_changed", rejection };
     if (
       result.incremental_execution_sha256 !== target.result.incremental_execution_sha256 ||
       !sameFixtures(candidate.meta, target.meta) ||
       candidate.meta.offline !== target.meta.offline
     )
-      return { reason: "inputs_changed" };
-    return { reason: candidate.sha === target.sha ? "inputs_changed" : "head_changed" };
+      return { reason: "inputs_changed", rejection };
+    return { reason: candidate.sha === target.sha ? "inputs_changed" : "head_changed", rejection };
   }
-  return { reason };
+  return { reason, rejection: { reason: earlierPass ? "no_prior_receipt_in_freeze" : "no_prior_receipt" } };
 }
 
 /** Recognize a satisfied, non-waived stage result without asserting origin validity. */
@@ -125,12 +145,13 @@ export function originDecision(
     meta: FullVerificationMeta,
     narrowing = false,
     noReuse = false,
-  ): { candidate?: VerificationStageResult; invalidation_reason?: string } => {
-    if (noReuse) return { invalidation_reason: "no_reuse_flag" };
-    if (alwaysStages.has(id)) return { invalidation_reason: "always_stage" };
+  ): { candidate?: VerificationStageResult; invalidation_reason?: string; rejection?: Rejection } => {
+    if (noReuse) return { invalidation_reason: "no_reuse_flag", rejection: { reason: "no_reuse_flag" } };
+    if (alwaysStages.has(id))
+      return { invalidation_reason: "always_stage", rejection: { reason: "always_stage" } };
     const result = { stage: id, exit_code: 0, ...proof };
     try {
-      const { source, reason } = find({ seq: before, sha: head, meta, result }, narrowing);
+      const { source, reason, rejection } = find({ seq: before, sha: head, meta, result }, narrowing);
       if (source)
         return {
           candidate: {
@@ -141,9 +162,9 @@ export function originDecision(
             duration_ms: 0,
           },
         };
-      return { invalidation_reason: reason };
+      return { invalidation_reason: reason, rejection };
     } catch {
-      return { invalidation_reason: "inputs_changed" };
+      return { invalidation_reason: "inputs_changed", rejection: { reason: "history_or_scope_ineligible" } };
     }
   };
 }

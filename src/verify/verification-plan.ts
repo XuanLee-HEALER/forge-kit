@@ -29,7 +29,9 @@ import type { VerifyOptions } from "./wb-verify";
 
 type StaticResult = { ok: true } | { ok: false; reason: string };
 
-interface StagePlan {
+import type { NonInheritedDiagnostic } from "../verification-contracts/receipt-types";
+
+interface StagePlan extends Partial<NonInheritedDiagnostic> {
   id: string;
   decision: "run" | "skip" | "reuse" | "blocked_preflight";
   timeout_ms: number;
@@ -268,6 +270,10 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
     return {
       ...common,
       decision: "run",
+      ...(decision?.non_inherited_reason && {
+        non_inherited_reason: decision.non_inherited_reason,
+        ...(decision.non_inherited_detail && { non_inherited_detail: decision.non_inherited_detail }),
+      }),
       invalidation_reason: values.noReuse
         ? "no_reuse_flag"
         : stage.always
@@ -355,6 +361,8 @@ export function formatVerificationPlan(plan: ReturnType<typeof verifyPlanCli>) {
           ? " prior pass seq " + stage.prior_pass_seq + " " + stage.prior_pass_sha
           : "") +
         (stage.invalidation_reason ? " " + stage.invalidation_reason : "") +
+        (stage.non_inherited_reason ? " " + stage.non_inherited_reason : "") +
+        (stage.non_inherited_detail ? " (" + stage.non_inherited_detail + ")" : "") +
         (stage.reason ? " " + stage.reason : ""),
     ),
   ].join("\n");

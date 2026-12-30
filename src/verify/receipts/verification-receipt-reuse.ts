@@ -265,7 +265,10 @@ export function reuseVerification(
       receipt_seq: receipt.seq,
       task_id: snap.task_id,
       head: snap.head,
-      results: receipt.results.map((result) => ({ ...result, duration_ms: 0 })),
+      results: receipt.results.map(({ non_inherited_reason, non_inherited_detail, ...result }) => ({
+        ...result,
+        duration_ms: 0,
+      })),
       ...(run.profile !== undefined && { verification_profile: run.profile }),
     };
   }
