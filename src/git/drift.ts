@@ -8,7 +8,6 @@ import {
   resolveDriftCommit,
   sortedPaths,
   withDriftObjects,
-  validateDriftRevision,
   type DriftStat,
 } from "./drift-git";
 import { driftMergeConflicts, forwardMergeConflicts } from "./drift-merge";
@@ -54,9 +53,8 @@ export function analyzeGitDrift(dir: string, options: GitDriftOptions): GitDrift
   checkDriftRepository(dir);
   const ours = resolveDriftCommit(dir, options.ours, "ours");
   const target = resolveDriftCommit(dir, options.target, "target");
-  if (options.base !== undefined) validateDriftRevision(options.base, "base");
-  if (mode === "forward" && !isDriftAncestor(dir, ours, target)) return emptyResult();
   const suppliedBase = options.base === undefined ? undefined : resolveDriftCommit(dir, options.base, "base");
+  if (mode === "forward" && !isDriftAncestor(dir, ours, target)) return emptyResult();
   const mergeBase = mode === "integrate" ? driftMergeBase(dir, ours, target) : ours;
   if (!mergeBase) throw new DriftError("Git drift requires a common ancestor");
   const taskBase = suppliedBase === undefined ? options.taskBase?.() : undefined;
@@ -71,8 +69,8 @@ export function analyzeGitDrift(dir: string, options: GitDriftOptions): GitDrift
     const oursSet = new Set(oursFiles);
     const conflictFiles =
       mode === "integrate"
-        ? driftMergeConflicts(store, ours, target, mergeBase)
-        : forwardMergeConflicts(store, ours, target, oursSet);
+        ? driftMergeConflicts(dir, store, ours, target, mergeBase)
+        : forwardMergeConflicts(dir, store, ours, target, oursSet);
     const conflictSet = new Set(conflictFiles);
     const overlapFiles = theirsFiles.filter((path) => oursSet.has(path) && !conflictSet.has(path));
     const disjoint = theirsFiles.filter((path) => !oursSet.has(path) && !conflictSet.has(path));

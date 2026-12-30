@@ -121,13 +121,14 @@ function gitDirectory(dir: string, args: string[]) {
   return realpathSync(path);
 }
 
-/** Reject incomplete history and unsupported local merge drivers before using an isolated object store. */
+/** Reject incomplete history before comparing commits. */
 export function checkDriftRepository(dir: string) {
   if (driftGit(dir, ["rev-parse", "--is-shallow-repository"], "history boundary").text !== "false\n")
     throw new DriftError("Git drift requires complete history");
 }
 
-export function withDriftObjects<T>(dir: string, operation: (store: string) => T): T {
+/** Refuse unsupported local merge drivers only when a real three-way simulation is needed. */
+export function checkDriftMergeConfig(dir: string) {
   const config = driftGit(
     dir,
     ["config", "--name-only", "--get-regexp", "^merge\\.(default|.*\\.(driver|recursive))$"],
@@ -136,6 +137,10 @@ export function withDriftObjects<T>(dir: string, operation: (store: string) => T
   );
   if (config.code !== 1 || config.bytes.length)
     throw new DriftError("Git drift does not support custom merge drivers or defaults");
+}
+
+/** Create a temporary bare store that reads original objects through an alternate. */
+export function withDriftObjects<T>(dir: string, operation: (store: string) => T): T {
   const format = driftGit(dir, ["rev-parse", "--show-object-format"], "object format").text;
   if (format !== "sha1\n" && format !== "sha256\n")
     throw new DriftError("Git drift unsupported object format");

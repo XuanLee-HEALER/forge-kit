@@ -1,5 +1,6 @@
 import { isOid } from "./git";
 import {
+  checkDriftMergeConfig,
   DriftError,
   driftGit,
   driftMergeBase,
@@ -38,7 +39,8 @@ export function parseMergeConflicts(bytes: Uint8Array, exitCode: number) {
 }
 
 /** Simulate a real merge in the private store, preserving both sides of rename conflicts. */
-export function driftMergeConflicts(store: string, left: string, right: string, base: string) {
+export function driftMergeConflicts(dir: string, store: string, left: string, right: string, base: string) {
+  checkDriftMergeConfig(dir);
   const result = driftGit(
     store,
     ["merge-tree", "--write-tree", "--name-only", "-z", "--messages", left, right],
@@ -68,6 +70,7 @@ export function driftMergeConflicts(store: string, left: string, right: string, 
 
 /** Replay each newly reachable two-parent merge; unrelated parents and octopus merges have no replay proof. */
 export function forwardMergeConflicts(
+  dir: string,
   store: string,
   ours: string,
   target: string,
@@ -89,7 +92,7 @@ export function forwardMergeConflicts(
     const [, left, right] = parents;
     const base = driftMergeBase(store, left, right);
     if (!base) continue;
-    for (const path of driftMergeConflicts(store, left, right, base))
+    for (const path of driftMergeConflicts(dir, store, left, right, base))
       if (oursFiles.has(path)) conflicts.add(path);
   }
   return sortedPaths(conflicts);
