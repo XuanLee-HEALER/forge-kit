@@ -84,7 +84,7 @@ stage 的 options 追加在动作 argv 后。
 | environment | worktree，使用干净工作树现有依赖并跳过 prepare；isolated 顺序执行 prepare 后运行阶段 |
 | prepare、stages、required_evidence | 默认 []，按字段继承，prepare 用 [] 清空，仓级 stages 必须是非空验证阶段序列；required_evidence 为非内置且不重复的证据类型 ID |
 | fail_fast | false，仓级显式 false 可覆盖 true |
-| timeout_ms | 全局 120000，仓级不可直接设置；阶段未单独配置时的时限，可由命名计划覆盖 |
+| timeout_ms | 全局默认 120000，仓级可覆盖；阶段时限依次取阶段显式值、所选 profile 显式值、仓级值、全局值 |
 | prepare_timeout_ms | max(300000, timeout_ms)，可仓级覆盖，每个准备动作独立计时 |
 | max_parser_input_mb | 4 MiB，可仓级覆盖，1–64 整数；原始失败日志与 waiver attachment 输入限制 |
 | forbidden_paths、non_advanceable_globs | 默认 []，仓级整列替换（[] 清空）；前者阻止含匹配路径的实际验证，后者阻止匹配变更的证据递进 |
@@ -129,7 +129,7 @@ forge doctor --json
 
 契约显示字段规则，show 显示有效声明及来源（可选仓筛选）。声明和查询不执行这些命令，不授予远端权限，也不能替代 required_evidence。生命周期与清理保证由项目脚手架实际兑现，治理方式见[自举开发](../04-operations/development-and-testing.md)。
 
-`forge doctor` 的 `verification_hygiene` 为建议性诊断，按以下条件提示；正式验证及交付仍按原门槛判定。
+`forge doctor` 的 `verification_hygiene` 为建议性诊断，按以下条件提示；正式验证及交付仍按原门槛判定。JSON 中每项包含告警类别 `code`、所属仓 `repo`、原因 `reason`、处理建议 `suggestion`；涉及具体阶段的告警另含 `stage`。
 
 | code | 触发条件 | 处理 |
 | --- | --- | --- |

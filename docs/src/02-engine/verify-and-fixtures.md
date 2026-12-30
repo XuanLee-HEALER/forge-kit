@@ -58,7 +58,7 @@ flowchart TD
 `--offline` 向准备动作传递 `FORGE_VERIFY_OFFLINE=1`。动作负责选择工具的离线参数或预热缓存，
 网络访问仍由运行环境控制。
 
-每个准备动作和验证阶段单独计时。阶段优先使用自身的 `extensions.stages.<id>.timeout_ms`，否则使用有效验证计划的 `timeout_ms`（命名计划覆盖默认计划，全局默认为 120000 毫秒）。
+每个准备动作和验证阶段单独计时。阶段时限依次取自身的 `extensions.stages.<id>.timeout_ms`、所选命名计划显式设置的 `timeout_ms`、`extensions.verification.repos.<repo>.timeout_ms`、全局 `extensions.verification.timeout_ms`（默认为 120000 毫秒）。
 准备动作依次取命名计划的 `prepare_timeout_ms`、`repos.<repo>.prepare_timeout_ms`、全局 `prepare_timeout_ms`；全局未声明则取 `max(300000, 全局 timeout_ms)`。
 各时限均为不超过 2147483647 的正整数，生效值进入策略摘要。
 
@@ -129,7 +129,7 @@ flowchart TD
 `meta.stages` 按顺序记录实际执行和继承的阶段结果。实际执行结果包含各阶段的退出码、终止状态、适用日志及豁免见证。
 继承结果通过 `reused: true` 区分，并以 `reused_from_sha` 和 `reused_from_seq` 追溯原始实跑的提交 SHA 和回执序号。
 完整验证每轮只写入一条完整回执，未执行阶段不能申请阶段豁免。
-阶段结果的 `duration_ms` 为本次阶段实测经过时间（毫秒），包含该阶段的重试，和每次尝试的超时上限不同；准备动作时限独立。新回执中的阶段继承、条件跳过与依赖阻断可记 0，旧回执缺少字段时耗时未知。整批复用返回原回执结果和原始耗时，本次未重新执行。
+阶段结果的 `duration_ms` 为本次阶段实测经过时间（毫秒），包含该阶段的重试，和每次尝试的超时上限不同；准备动作时限独立。新回执中的阶段继承、条件跳过与依赖阻断可记 0，旧回执缺少字段时耗时未知。整批复用保留原 `receipt_seq`，本次未重新执行，返回的 `results[].duration_ms` 置为 0；可按原序号回查历史回执的原始耗时。
 单次执行沿用原结果格式，多次实跑记录实际总次数 `attempts`（2 或 3），仅重试后成功记录 `flaky_recovered: true`。
 回执按阶段配置上限、退出状态及恢复标记核验次数，拒绝矛盾字段和继承结果上的重试字段。
 条件选择 v2 用 `meta.selection_version: 2` 标识。回执用 `meta.base_sha` 和 `meta.changed_files_sha256` 绑定基线和规范清单内容。
