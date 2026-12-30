@@ -220,6 +220,21 @@ function registerGitCommands(program: Command) {
     is --base, then the matching task attachment's base_sha, then the merge base.
     Git simulates the merge in a private temporary object store.
 
+  Prerequisites and recovery:
+    Use a local repository with complete history and all required Git objects.
+    Unshallow shallow repositories and restore missing objects through your
+    normal repository workflow before retrying.
+    Use Git with --attr-source support for commit-scoped attributes and
+    merge-tree --write-tree support for integrate and forward merge replay.
+    Upgrade an unsupported Git version before retrying. Merge simulations
+    cannot use custom merge drivers or defaults; use a compatible repository.
+    The analysis runs offline with isolated temporary storage outside the
+    checkout and Git directories. It does not fetch, modify repository refs,
+    index, worktree or objects, execute verification, or change evidence,
+    active fixtures or the ledger.
+    Correct invalid inputs or repository/configuration failures before retrying.
+    A failed analysis cannot authorize evidence reuse.
+
   Verdicts:
     benign_drift           Retain eligible existing evidence and active fixtures.
     overlap_needs_scoping  Assess overlap_files and record the semantic assessment.
