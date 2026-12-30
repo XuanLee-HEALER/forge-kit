@@ -7,6 +7,7 @@
 - Add named verification profiles with independent receipts and required-profile delivery gates.
 - Diagnose missing declared inputs and reject forbidden paths before verification. Record explicit stage narrowing separately from execution or reuse and require valid original pass evidence for readiness.
 - Guide development and review by actual affected contracts and existing verification evidence.
+- Synchronize the architecture and operations book with this release, document instance extension contracts, and add engineering lessons and methodology references.
 
 ## [0.13.27]
 
