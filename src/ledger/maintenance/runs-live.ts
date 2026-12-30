@@ -160,26 +160,43 @@ export function markerReferences(
     if (!lease && !text.startsWith("{") && !text.startsWith("[")) continue;
     const record: unknown = JSON.parse(text);
     if (!record || typeof record !== "object") throw new Error("Uncertain lease");
+    let uncertain = false;
+    const addTarget = (target: string) => {
+      if (isPathWithin(root, target)) paths.add(target);
+      else if (isPathWithin(target, root)) paths.add(root);
+    };
     const visit = (value: unknown, key?: string) => {
       if (
         typeof value === "string" &&
         (isAbsolute(value) || (key && /(?:path|dir|checkout|worktree|lease|cwd)$/i.test(key)))
       ) {
         const lookup = isAbsolute(value) ? value : path + "/" + value;
-        const physical = realpathSync.native(lookup);
         const absolute = resolve(lookup);
         const dependencies = new Set<string>();
-        if (absolute !== physical || lookup.split("/").includes(".."))
-          protectReportLookup(lookup, root, dependencies, containers);
-        for (const target of [absolute, physical, ...dependencies]) {
-          if (isPathWithin(root, target)) paths.add(target);
-          else if (isPathWithin(target, root)) paths.add(root);
+        addTarget(absolute);
+        try {
+          const physical = realpathSync.native(lookup);
+          addTarget(physical);
+          if (absolute !== physical || lookup.split("/").includes(".."))
+            protectReportLookup(lookup, root, dependencies, containers);
+        } catch {
+          // Retain the uncertain source scope after visiting every sibling reference.
+          uncertain = true;
+          try {
+            // Keep any lookup aliases we can establish even for a missing output.
+            protectReportLookup(lookup, root, dependencies, containers);
+          } catch {
+            // The partial lookup dependencies and the uncertain scope remain protected.
+          }
+        } finally {
+          for (const target of dependencies) addTarget(target);
         }
       } else if (value && typeof value === "object") {
         for (const [childKey, child] of Object.entries(value)) visit(child, childKey);
       }
     };
     visit(record);
+    if (uncertain) throw new Error("Unresolved lease reference");
   }
 }
 
