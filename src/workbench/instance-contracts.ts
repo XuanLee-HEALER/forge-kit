@@ -209,20 +209,28 @@ SPEC_FROZEN stores tech_stack_checks with repo, id, status, reason and decision_
     warn_total_mb: 1024
     min_dir_mb: 256
     extra_globs: ["**/*.ndjson", "**/heap*.json", "**/.next"]
+    reclaimable_globs: ["**/cache"]
     protect_globs: ["reports/summary.ndjson"]
+    allow_active_task_cleanup: false
+    keep_recent: 1
+    triggers: ["manual"]
     repos:
       ".":
         min_dir_mb: 128
         extra_globs: ["**/dist"]
+        reclaimable_globs: ["**/generated"]
         protect_globs: ["reports/final"]`,
     io_protocol: `Configure extensions.runs_cleanup in .workbench/workbench.yaml. All fields are optional.
-Thresholds are positive integers in MiB. warn_total_mb defaults to 1024 and min_dir_mb to 256. Both glob arrays and the repository mapping default to empty.
-Each repository key names a registered repository and accepts only min_dir_mb, extra_globs and protect_globs. Each task uses the distinct global and attached repository globs for each array, plus the largest explicitly configured min_dir_mb among its attached repositories or the global threshold if none is set.
+Thresholds are positive integers in MiB. warn_total_mb defaults to 1024 and min_dir_mb to 256. All glob arrays and the repository mapping default to empty.
+Each repository key names a registered repository and accepts only min_dir_mb, extra_globs, reclaimable_globs and protect_globs. Each task uses the distinct global and attached repository globs for each array, plus the largest explicitly configured min_dir_mb among its attached repositories or the global threshold if none is set.
 Globs match task-run-relative POSIX paths, including top-level paths. Blank strings, absolute paths, backslashes and parent traversal segments are rejected. Invalid values and unknown keys stop cleanup. This extension uses only YAML data.
 forge ledger prune --heavy-runs previews candidates. Repeat --task <task_id> to select specific terminal tasks (CLOSED, CANCELLED, ABANDONED). Invalid selections stop before scanning. --apply deletes candidates. Both modes report candidates, retained paths, failures, completed deletions and byte counts in JSON.
+Global allow_active_task_cleanup is a strict boolean (default false). keep_recent is a non-negative integer (default 1); preserve matching caches grouped by their run parent, ranked by newest matching entry. Nested matches inherit the enclosing cache group.
+triggers accepts manual, on_close, before_verify and size_threshold (default ["manual"]). An empty list disables cleanup. --active-caches previews OPEN task extra_globs and reclaimable_globs when opted in. --heavy-runs includes reclaimable_globs in terminal selection. Both require --apply for removal.
+on_close applies terminal cleanup to the newly closed task after successful close. Either before_verify or size_threshold applies reclaimable_globs only across eligible tasks when total runs size strictly exceeds warn_total_mb. Automatic failures warn on stderr and preserve the lifecycle result.
 Doctor warns strictly above warn_total_mb. optional_skips: [runs_cleanup] suppresses the optional configuration hint.`,
-    invariants: `Cleanup is limited to terminal task runs (CLOSED, CANCELLED, ABANDONED). Built-in clone, node_modules and large temporary-only directory selection remains available. Explicit glob matches may select files or directories at any size.
-Protection covers matching files, whole matching directories, top-level memory.md and registered event meta.report_path entries. An explicitly selected directory containing protected evidence stays in place while safe descendants remain eligible. A protected directory selected solely by the built-in clone or node_modules rule stays in place, and safe descendants may still qualify through explicit rules.
+    invariants: `Cleanup covers terminal task runs (CLOSED, CANCELLED, ABANDONED) and opted-in OPEN task caches. Built-in clone, node_modules and large temporary-only directory selection remains available. Explicit glob matches may select files or directories at any size.
+Protection covers matching files, whole matching directories, memory.md, *.log, handoff*.md, acceptance*.md, receipt*.md, live-work references and registered event meta.report_path entries. An explicitly selected directory containing protected evidence stays in place while safe descendants remain eligible. A protected directory selected solely by the built-in clone or node_modules rule stays in place, and safe descendants may still qualify through explicit rules.
 Cleanup resolves symbolic links in registered evidence paths to protect the links, intermediate directories and evidence. Candidate scanning and deletion never traverse links to their targets. Cleanup checks task state and candidate identity before deletion and leaves the ledger unchanged. Failures are reported by path and other safe candidates can proceed.`,
     verify_steps: [
       "Load the example in a fixture with the root repository registered, then run forge doctor .",

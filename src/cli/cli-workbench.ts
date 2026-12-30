@@ -122,8 +122,8 @@ and a repository named default with forge instance show security ./default --jso
   forge instance show tech_stack <repo> --json
     Shows the effective technology stack rules for a repository. Use . for the root repository.
 
-  forge instance show runs_cleanup default --json
-    Shows the effective runs cleanup thresholds, glob rules, and repository overrides.
+  forge instance show runs_cleanup default --json (ID optional)
+    Shows effective runs cleanup thresholds, glob rules, active cache retention, triggers, and repository overrides.
 
   forge instance show engineering [default|<repo>] --json
     Shows effective engineering invariants and preferences, including disabled preferences.
@@ -148,6 +148,7 @@ and a repository named default with forge instance show security ./default --jso
         console.log(JSON.stringify(selectSecurity(root, c.security, c.repos, id), null, 2));
         return;
       }
+      if (kind === "runs_cleanup") id ??= "default";
       if (id === undefined) throw new Error(instanceUsage);
       const items = instanceItems(c);
       const { instanceInstalledSkill } = await import("../assets/skills");

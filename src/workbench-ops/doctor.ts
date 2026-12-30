@@ -64,7 +64,11 @@ function extensionHints(config: ReturnType<typeof resolveInstanceSettings>): Ext
     if (!config.techStack.has(repo)) missing("tech_stack", repo, "可为该仓配置技术栈选型规则。");
   }
   if (config.runsCleanup.source === "core")
-    missing("runs_cleanup", "workbench", "可配置 runs 清理与体积告警规则。");
+    missing(
+      "runs_cleanup",
+      "workbench",
+      "可配置 runs 清理与体积告警规则，包括可回收路径、活跃任务缓存与清理触发时机。",
+    );
   return hints;
 }
 
