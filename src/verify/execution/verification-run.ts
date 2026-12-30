@@ -11,7 +11,7 @@ import { recheckVerificationManifest, type VerificationStageInputs } from "./ins
 import { verificationRetries } from "../../verification-contracts/verification-retries";
 import type { VerificationSelection } from "../../verification-contracts/stage-selection";
 import { verificationPolicy } from "../../workflow/workflow-config";
-import type { copyVerificationFixtures } from "../isolation/verification-fixtures";
+import type { captureVerificationFixtures } from "../isolation/verification-fixtures";
 import {
   VerificationLog,
   verificationLogDirectory,
@@ -60,7 +60,8 @@ export class VerificationRun {
   phase = "instance configuration";
   canRecordAborted = true;
   environment?: VerificationEnvironment;
-  fixtures?: ReturnType<typeof copyVerificationFixtures>;
+  fixtureSnapshot?: ReturnType<typeof captureVerificationFixtures>;
+  fixtures?: ReturnType<ReturnType<typeof captureVerificationFixtures>["materialize"]>;
   policyDigest?: string;
   reuseKey?: string;
   selection?: VerificationSelection;
@@ -163,22 +164,26 @@ export class VerificationRun {
     if (this.stageInputs) recheckVerificationManifest(this.stageInputs, this.selection);
   }
 
-  /** Dispose journals, temporary checkout and lease in order, continuing if an earlier release throws. */
+  /** Dispose journals, fixture snapshots, temporary checkout and lease even when an earlier release throws. */
   dispose() {
     try {
       for (const journal of this.logs.values()) journal.dispose();
     } finally {
       try {
-        if (this.temporary) rmSync(this.temporary, { recursive: true, force: true });
+        this.fixtureSnapshot?.dispose();
       } finally {
-        this.schedule?.dispose();
+        try {
+          if (this.temporary) rmSync(this.temporary, { recursive: true, force: true });
+        } finally {
+          this.schedule?.dispose();
+        }
       }
     }
   }
 
   /** Include fixture evidence only when fixture preparation completed. */
   private fixtureMetadata() {
-    return this.fixtures ? { fixture_sha256: this.fixtures.digests } : {};
+    return this.fixtureSnapshot ? { fixture_sha256: this.fixtureSnapshot.digests } : {};
   }
 
   /** Record a configured verification receipt, including any stage results collected before abort. */

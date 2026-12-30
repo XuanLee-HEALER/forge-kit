@@ -32,7 +32,7 @@ import { verificationOutput } from "./verification-output";
 import {
   FixtureArgumentError,
   fixtureEntries,
-  copyVerificationFixtures,
+  captureVerificationFixtures,
 } from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
 import {
@@ -155,8 +155,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       );
     if (run.fixtureEnv?.length) {
       run.phase = "fixture preparation";
-      run.temporary ??= createTemporaryDirectory(snap.dir, root);
-      run.fixtures = copyVerificationFixtures(run.temporary, run.fixtureEnv, ledger.db);
+      run.fixtureSnapshot = captureVerificationFixtures(snap.dir, root, run.fixtureEnv, ledger.db);
     }
     cleanupBeforeVerify(ledger, [...fixtureEntries(values.fixtureEnv ?? []).values()]);
     run.logDir = verificationLogDirectory(root, run.logRetentionDays, snap.task_id);
@@ -190,6 +189,13 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
           throw new Error("Active phase changed during verification");
       }
       run.schedule.checkpoint();
+    }
+    if (run.fixtureSnapshot) {
+      run.phase = "fixture preparation";
+      run.temporary ??= createTemporaryDirectory(snap.dir, root);
+      run.fixtures = run.fixtureSnapshot.materialize(run.temporary);
+    }
+    if (!kind && config) {
       run.phase = "verification changed-file manifest";
       run.temporary ??= createTemporaryDirectory(snap.dir);
       run.stageInputs = bindVerificationStageInputs(

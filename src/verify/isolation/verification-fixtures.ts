@@ -2,8 +2,19 @@ import type { Database } from "bun:sqlite";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { validFixtureName } from "../../shared/fixture-name";
 import { createSha256 } from "../../shared/hash";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { createTemporaryDirectory } from "./verification-temp";
 
 /** Legacy fixture argument errors contain a safe usage hint or validated fixture name only. */
 export class FixtureArgumentError extends Error {}
@@ -47,7 +58,9 @@ function digestDescriptor(source: number, destination?: number) {
   const hash = createSha256();
   const buffer = Buffer.allocUnsafe(64 * 1024);
   let bytes: number;
-  while ((bytes = readSync(source, buffer, 0, buffer.length, null)) > 0) {
+  let offset = 0;
+  while ((bytes = readSync(source, buffer, 0, buffer.length, offset)) > 0) {
+    offset += bytes;
     const chunk = buffer.subarray(0, bytes);
     hash.update(chunk);
     if (destination !== undefined) writeFileSync(destination, chunk);
@@ -90,50 +103,99 @@ export function preflightVerificationFixtures(entries: readonly string[], requir
     );
 }
 
-/** Open the complete fixture set under cleanup's writer exclusion, then copy outside the lock. */
-export function copyVerificationFixtures(temporary: string, entries: string[], db: Database) {
-  const env: Record<string, string> = {};
-  const digests: Record<string, string> = {};
-  const dir = join(temporary, "fixtures");
-  mkdirSync(dir, { mode: 0o700 });
+function copyError(name: string) {
+  return new Error(
+    "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",
+  );
+}
+
+/** Hold immutable, unlinked fixture snapshots while queued. Process exit releases their storage. */
+export function captureVerificationFixtures(checkout: string, root: string, entries: string[], db: Database) {
   const sources = new Map<string, number>();
-  const copyError = (name: string) =>
-    new Error(
-      "Cannot copy fixture " + name + "; supply a readable regular file with no symlink at its final path",
-    );
+  const snapshots = new Map<string, number>();
+  const digests: Record<string, string> = {};
+  function dispose() {
+    for (const [name, fd] of snapshots) {
+      snapshots.delete(name);
+      closeSync(fd);
+    }
+  }
   try {
-    withImmediateTx(db, () => {
-      for (const [name, source] of fixtureEntries(entries)) {
+    try {
+      withImmediateTx(db, () => {
+        for (const [name, source] of fixtureEntries(entries)) {
+          try {
+            const fd = openSync(source, fileFlags);
+            sources.set(name, fd);
+            checkRegularFixture(fd);
+          } catch {
+            throw copyError(name);
+          }
+        }
+      });
+      const temporary = createTemporaryDirectory(checkout, root);
+      try {
+        for (const name of sources.keys()) {
+          try {
+            const path = join(temporary, name);
+            const fd = openSync(path, "wx+", 0o400);
+            snapshots.set(name, fd);
+            unlinkSync(path);
+          } catch {
+            throw copyError(name);
+          }
+        }
+      } finally {
+        rmSync(temporary, { recursive: true, force: true });
+      }
+      for (const [name, source] of sources) {
         try {
-          const fd = openSync(source, fileFlags);
-          sources.set(name, fd);
-          checkRegularFixture(fd);
+          digests[name] = digestDescriptor(source, snapshots.get(name)!);
         } catch {
           throw copyError(name);
         }
       }
-    });
-    for (const [name, source] of sources) {
-      const path = join(dir, name);
-      const destination = openSync(path, "wx", 0o400);
-      try {
-        digests[name] = digestDescriptor(source, destination);
-      } catch {
-        throw copyError(name);
-      } finally {
-        closeSync(destination);
-      }
-      env[name] = path;
+    } finally {
+      for (const source of sources.values()) closeSync(source);
     }
-  } finally {
-    for (const source of sources.values()) closeSync(source);
+  } catch (error) {
+    dispose();
+    throw error;
   }
   return {
-    env,
     digests,
-    verify() {
-      for (const [key, path] of Object.entries(env))
-        if (digestFile(path) !== digests[key]) throw new Error("Verification changed fixture " + key);
+    dispose,
+    /** Publish private fixture files after acquiring a slot, then release the queued snapshots. */
+    materialize(temporary: string) {
+      const env: Record<string, string> = {};
+      const dir = join(temporary, "fixtures");
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+        for (const [name, source] of snapshots) {
+          const path = join(dir, name);
+          const destination = openSync(path, "wx", 0o400);
+          try {
+            if (digestDescriptor(source, destination) !== digests[name]) throw new Error("Snapshot changed");
+          } catch {
+            throw copyError(name);
+          } finally {
+            closeSync(destination);
+          }
+          snapshots.delete(name);
+          closeSync(source);
+          env[name] = path;
+        }
+      } finally {
+        dispose();
+      }
+      return {
+        env,
+        digests,
+        verify() {
+          for (const [key, path] of Object.entries(env))
+            if (digestFile(path) !== digests[key]) throw new Error("Verification changed fixture " + key);
+        },
+      };
     },
   };
 }
