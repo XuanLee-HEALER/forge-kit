@@ -574,11 +574,33 @@ test("A01/A03 local infrastructure changes select precise consumer subsets and u
   const verify = (...names: string[]) => names.map((name) => `tests/verify/${name}.test.ts`);
   const portable = "tests/portable/package.test.ts";
   const installation = "tests/instance/portable-installation.test.ts";
+  const browserDocs = "tests/ui/service-cli.test.ts";
+  const historical = [
+    ...verify(
+      "historical-fixtures",
+      "historical-fixture-releases",
+      "test-suite-preparation",
+      "test-suite-phases",
+      "test-suite-shards",
+    ),
+    ...workbench("just-contract", "workflow-contract"),
+  ];
   const groups = [
-    [["scripts/test-suite-weights.ts"], verify("test-suite-plan", "test-suite-shards")],
+    [
+      ["scripts/test-suite-weights.ts"],
+      [
+        ...verify("test-suite-plan", "test-suite-shards"),
+        "tests/git/drift-parsing.test.ts",
+        "tests/git/drift-review-regressions.test.ts",
+      ],
+    ],
     [
       ["docs/book.toml", "docs/mermaid-init.js", "docs/mermaid.min.js", "scripts/build-docs.ts"],
-      [portable, ...workbench("docs-build", "public-docs-contract", "standalone-book", "distribution")],
+      [
+        portable,
+        browserDocs,
+        ...workbench("docs-build", "public-docs-contract", "standalone-book", "distribution"),
+      ],
     ],
     [
       [
@@ -602,26 +624,17 @@ test("A01/A03 local infrastructure changes select precise consumer subsets and u
       ["scripts/install.sh", "scripts/package-portable.ts", "scripts/smoke-portable.ts"],
       [installation, portable, ...workbench("distribution", "just-contract", "workflow-contract")],
     ],
-    [["scripts/build-ui.ts"], [domainTest("ui"), ...workbench("distribution")]],
-    [["scripts/clean.ts"], workbench("standalone-book", "distribution", "docs-build")],
+    [["scripts/build-ui.ts"], [domainTest("ui"), browserDocs, ...workbench("distribution")]],
+    [["scripts/clean.ts"], workbench("standalone-book", "distribution", "docs-build", "just-contract")],
     [
       [
         "scripts/prepare-historical-fixtures.ts",
         "scripts/historical-fixture-cache.ts",
-        "scripts/historical-fixture-releases.ts",
         "scripts/test-with-historical-fixtures.ts",
       ],
-      [
-        ...verify(
-          "historical-fixtures",
-          "historical-fixture-releases",
-          "test-suite-preparation",
-          "test-suite-phases",
-          "test-suite-shards",
-        ),
-        ...workbench("just-contract", "workflow-contract"),
-      ],
+      historical,
     ],
+    [["scripts/historical-fixture-releases.ts"], [...historical, "tests/upgrade/installed-releases.test.ts"]],
   ] as const;
   withSelector((f) => {
     for (const [, files] of groups) for (const file of files) f.privateFile(file, "// probe");
@@ -640,7 +653,10 @@ test("A02 mapping changes select old and new domains and selector regressions", 
   withSelector((f) => {
     const mapping = "scripts/test-affected-domains.ts";
     const selector = "tests/verify/test-affected.test.ts";
-    for (const file of [selector, domainTest("guard"), domainTest("hooks"), sentinel])
+    const plan = "tests/verify/test-suite-plan.test.ts";
+    const reverseDomains = "tests/verify/test-affected-mapping-regressions.test.ts";
+    const alwaysSelected = [plan, reverseDomains, selector];
+    for (const file of [...alwaysSelected, domainTest("guard"), domainTest("hooks"), sentinel])
       f.privateFile(file, "// probe");
     const original = f.read(mapping);
     const initial = f.commit();
@@ -648,17 +664,22 @@ test("A02 mapping changes select old and new domains and selector regressions", 
       f.privateFile(mapping, original.replace('= [\n  [["src/rex"]', `= [\n  ${row}\n  [["src/rex"]`));
     rewrite('[["src/fixture"], ["guard"]],');
     const added = f.commit();
-    expectSelected(f.runAffected("--base", initial, "--head", added), [domainTest("guard"), selector]);
-    rewrite('[["src/fixture"], ["hooks"]],');
+    expectSelected(
+      f.runAffected("--base", initial, "--head", added),
+      [domainTest("guard"), ...alwaysSelected].sort(),
+    );
+    rewrite('[["src/fixture"], ["hooks", "missing"]],');
     const modified = f.commit();
-    expectSelected(f.runAffected("--base", added, "--head", modified), [
-      domainTest("guard"),
-      domainTest("hooks"),
-      selector,
-    ]);
+    expectSelected(
+      f.runAffected("--base", added, "--head", modified),
+      [domainTest("guard"), domainTest("hooks"), ...alwaysSelected].sort(),
+    );
     f.privateFile(mapping, original);
     const removed = f.commit();
-    expectSelected(f.runAffected("--base", modified, "--head", removed), [domainTest("hooks"), selector]);
+    expectSelected(
+      f.runAffected("--base", modified, "--head", removed),
+      [domainTest("hooks"), ...alwaysSelected].sort(),
+    );
     const unavailable = selectAffectedTests(f.work, { paths: [mapping] });
     expect("fullSuite" in unavailable).toBe(true);
   });
