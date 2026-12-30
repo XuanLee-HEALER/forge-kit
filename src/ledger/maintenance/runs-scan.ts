@@ -197,7 +197,9 @@ export function scanDirectory(
   const name = basename(path);
   const hasGit = names.includes(".git");
   const clone = hasGit && independentClone(path, device);
-  if (names.some(activityMarker) || (hasGit && !clone)) {
+  const bareRepository =
+    name !== ".git" && names.includes("HEAD") && names.includes("objects") && names.includes("refs");
+  if (names.some(activityMarker) || (hasGit && !clone) || bareRepository) {
     scan.protectedPaths.add(path);
     retainedActivity(path, device, taskRoot, scan.protectedPaths, names);
     retained.push(path);

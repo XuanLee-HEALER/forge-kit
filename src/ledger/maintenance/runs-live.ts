@@ -121,7 +121,10 @@ export function livePaths(ledger: LedgerReader, runs: string, taskRoot: string, 
     const primary = resolve(ledger.workbenchRoot, repo);
     protect(primary);
     if (!lstatSync(join(primary, ".git"), { throwIfNoEntry: false })) continue;
-    const trees = readGitWorktrees(ledger.workbenchRoot, primary, protect);
+    const trees = readGitWorktrees(ledger.workbenchRoot, primary, (path) => {
+      if (!isAbsolute(path)) throw new Error("Uncertain worktree registry path");
+      protect(path);
+    });
     if (!trees) throw new Error("Uncertain registered worktrees");
     for (const tree of trees) protect(tree.path);
   }

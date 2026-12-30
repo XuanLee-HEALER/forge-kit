@@ -28,7 +28,9 @@ export function recentCaches(root: string, device: number, patterns: Bun.Glob[],
     }
   }
   walk(root);
-  const ranked = [...groups.entries()].sort(([a, x], [b, y]) => y.newest - x.newest || a.localeCompare(b));
+  const ranked = [...groups.entries()].sort(
+    ([a, x], [b, y]) => y.newest - x.newest || (a < b ? -1 : a > b ? 1 : 0),
+  );
   for (const [, group] of ranked.slice(0, keep)) for (const entry of group.entries) protectedPaths.add(entry);
   return protectedPaths;
 }
