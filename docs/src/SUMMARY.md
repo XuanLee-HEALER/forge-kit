@@ -29,6 +29,7 @@
 # 三、工作台与可观测性（L1 & UI）
 
 - [实例配置、Sync 同步与 Skill 定制](03-workbench/instance-and-sync.md)
+- [实例配置与扩展契约](03-workbench/instance-configuration.md)
 - [按需活地图（Scanner 与卡片探针）](03-workbench/living-map.md)
 - [Observatory 只读架构与实时推送](03-workbench/observatory.md)
 
@@ -36,3 +37,8 @@
 
 - [本地构建、自举开发与测试编排](04-operations/development-and-testing.md)
 - [CLI 命令树与常见排障](04-operations/cli-and-troubleshooting.md)
+
+# 五、工程实战与方法论
+
+- [实战踩坑、演化复盘与架构取舍](05-practice/field-lessons.md)
+- [方法论、外部借鉴与背景知识](05-practice/methodology-and-references.md)

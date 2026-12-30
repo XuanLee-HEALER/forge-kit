@@ -190,7 +190,9 @@ Go、Python 和 Rust 项目核对模块下载、环境同步或依赖获取步�
 
 共享顺序写入 `extensions.verification.prepare` 和 `extensions.verification.stages`。
 `repos.<repo>.prepare` 可整组替换或用 `[]` 清空，已登记的根 repo 用 `"."`。
-`doctor` 提示延迟检查的项目文件，按[实例配置](instance-and-sync.md)在候选 SHA 上核对。
+`doctor` 提示延迟检查的项目文件，Doctor 还检查现有登记 checkout 中默认与命名计划的声明 inputs，缺失或不可读会报告。候选 SHA 的正式预检参见[实例配置](instance-configuration.md)。
+核对每个仓的阶段依赖与实际变更路径；用 when_globs、exclude_globs 划定影响范围，inputs 绑定固定输入，
+明确 profiles 与 required_profiles 的默认及额外验收门槛。验证 forbidden_paths 在实际 checkout 检查，和快轨禁区分别声明。
 
 扫描也会从迁移、部署和安全配置等线索提出 `forbidden_paths` 建议。
 操作者核对候选路径及影响后，获准项才写回 `.workbench/ship-policy.yaml`。

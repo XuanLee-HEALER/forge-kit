@@ -80,11 +80,11 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.14", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  for (const item of ["v0.13.28", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
-  expect(installation).toContain("--version v0.13.14");
-  expect(installation).toContain("forge-kit-v0.13.14-darwin.tar.gz");
+  expect(installation).toContain("--version v0.13.28");
+  expect(installation).toContain("forge-kit-v0.13.28-darwin.tar.gz");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
   expect(installation).toContain('"$workspace/.workbench/bin/forge" --version');
   expect(installation).toContain('installed_forge="$HOME/.local/bin/forge"');

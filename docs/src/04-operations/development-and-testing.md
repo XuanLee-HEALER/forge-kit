@@ -4,7 +4,7 @@
 同一次开发中，单个实时推送用例也可能稳定通过，放进整套测试就偶尔收不到帧。
 前一个问题要核对产物与安装来源，后一个要核对调度边界和等待条件。
 
-v0.12.0 将源码执行、构建产物、实例安装和候选验证分开。
+v0.13.28 的开发流程将源码执行、构建产物、实例安装和候选验证分开。
 本地快检确认当前工作树的变化，隔离 checkout 确认固定提交可以按声明的条件重建并通过验证。
 测试套件在这两种环境中使用同一套两阶段调度，以减少重型任务与实时用例之间的资源竞争。
 
@@ -136,8 +136,37 @@ Core 只提供 Git 变更清单。仓内选择器扫描 TS/TSX 静态导入与�
 再加入实际变更的测试及 CLI、子进程等隐式依赖的目录映射。删除与重命名的旧路径参与分析。
 `src/bin/` 和 `src/cli/` 的变更都选中 `tests/cli/`，`src/apply/` 的变更选中 `tests/apply/`。`src/rex/`、`src/hooks/`、`src/audit/` 的变更分别覆盖对应的 Rex、Hook、审计测试，`src/skill/` 的变更覆盖全局 Skill 管理的实际消费者（含便携包测试）。
 映射递归覆盖各目录，跨目录变更取并集。
+
+`CHANGELOG.md` 的显式映射（3 个文件）：
+
+- `tests/rex/docs.test.ts`
+- `tests/workbench/project-infra.test.ts`
+- `tests/workbench/public-docs-contract.test.ts`
+
+
+`docs/src/**` 的显式映射（17 个文件）：
+
+- `tests/apply/live-map-contract.test.ts`
+- `tests/instance/delegated-skill-roles.test.ts`
+- `tests/instance/extension-contracts.test.ts`
+- `tests/instance/portable-installation.test.ts`
+- `tests/portable/package.test.ts`
+- `tests/rex/capability-docs.test.ts`
+- `tests/rex/docs.test.ts`
+- `tests/ui/launch.test.ts`
+- `tests/ui/service-cli.test.ts`
+- `tests/upgrade/review-controller-installation.test.ts`
+- `tests/upgrade/verification-guidance.test.ts`
+- `tests/verify/installed-configuration.test.ts`
+- `tests/workbench/default-engineering-standards.test.ts`
+- `tests/workbench/distribution.test.ts`
+- `tests/workbench/docs-build.test.ts`
+- `tests/workbench/public-docs-contract.test.ts`
+- `tests/workbench/standalone-book.test.ts`
+
+上述映射弥补文档内容没有静态导入边的缺口。选集与其他映射取并集；若同时命中全量触发条件，优先走全量。
 有命中时把稳定去重的现存测试文件交给 `test:all` 调度。可信的零命中输出 `0 affected test files` 并退出 0。
-全量回归通过本地 `just ci` 或手动 Full Tests 工作流执行。隔离的完整 `forge verify` 按实例配置执行所有验证阶段，本仓的测试阶段依据变更清单选择受影响测试，可能只执行部分测试或零命中。
+全量回归通过本地 `just ci` 或手动 Full Tests 工作流执行。任务级完整 `forge verify` 按生效计划选择阶段，并可能继承已有阶段证据或按条件跳过。本仓的测试阶段依据变更清单选择受影响测试，可能只执行部分测试或零命中。选中测试文件只是计划，实际执行须看调度结果。
 
 ```sh
 just test-affected --changed-file src/verify/wb-verify.ts
@@ -185,7 +214,7 @@ flowchart TD
 
 1. **并行阶段**。空出的 worker 即刻领取队列中的下一项。默认大小取可用并行度与 8 中的较小值，
    一分钟负载达到可用并行度时，默认大小再取常规默认值与 `max(2, floor(可用并行度 / 3))` 的较小值。
-   可用正整数 `FORGE_TEST_WORKERS` 优先覆盖，上限为 32。若选中交付测试，编排器先构建一份临时 CLI，
+   可用正整数 `FORGE_TEST_WORKERS` 优先覆盖，上限为 32。分片规划取零负载下的 worker 值（显式配置仍优先），不随当前负载浮动。若选中交付测试，编排器先构建一份临时 CLI，
    以只读方式供各分片复用。长文件的首个作业优先领取，以缩短尾部等待。
 2. **阶段屏障**。等待每个 worker 结算，单个作业也要等子进程退出、stdout 和 stderr 都读完。
    仅看到最后一个子进程退出码时，输出处理可能还未完成。一般测试断言失败会计入汇总，
@@ -193,10 +222,10 @@ flowchart TD
 3. **串行阶段**。选中的时序敏感文件逐个启动，任意两个文件之间没有重叠。
    集合在 `scripts/test-suite-plan.ts` 中显式维护，覆盖依赖真实 `fs.watch`、SSE 和浏览器时序的指定文件。
    仅选串行文件可以直接进入该阶段，混合选集仍遵循同一屏障。
-4. **失败文件重跑**。前两阶段均结束且未受信号中断时，若去重后的失败文件为 1 到 3 个，逐个独占单 worker 重跑一次。
+4. **失败文件重跑**。前两阶段均结束、调度器未中断且各作业均未受信号终止时，若去重后的失败文件为 1 到 3 个，逐个独占单 worker 重跑一次。
    同一交付测试文件的多个失败分片合为一次全文件重跑。设置 `FORGE_TEST_FLAKY_RETRIES=0` 禁用此行为。
    最终 JSON 中 `flaky_recovered` 列出恢复的文件，pass/fail/skip 以最终有效作业结果统计。全部恢复退出 0，仍有失败退出 1，中断保留原退出语义（130/143）。
-   文件重跑和验证阶段 `flaky_retries` 各自计数，两者同时启用可能增加运行时间。
+   文件重跑和验证阶段 `flaky_retries` 各自计数，两者同时启用可能增加运行时间。阶段重试限于已经启动、正常非零退出且无 termination 的情形，启动失败、超时或信号终止不可重试。重试保留失败日志。
 
 
 浏览器、文件监听和流式响应会与并发构建、Git 操作及夹具写入争用 CPU 和磁盘。
@@ -220,7 +249,7 @@ UI 测试临时服务在成功、失败和测试进程退出时回收子进程�
 
 历史升级测试需要真实的旧版源码归档和构建包。每次在隔离 checkout 重建全部历史版本，
 会重复提取 Git 对象、安装旧依赖和编译。准备器把这些输入保存在可重复使用的实例缓存，
-按每件文件的固定 SHA-256 决定复用或补齐。v0.12.0 的脚本准备 41 件文件，
+按每件文件的固定 SHA-256 决定复用或补齐。本版脚本准备 41 件文件，
 包括历史 Git 归档、CLI 包与部分版本的评审包。
 
 ```sh
@@ -254,7 +283,7 @@ Bun 的隔离链接布局。归档在解包之前先核对摘要，新产物也�
 历史锁文件、Git revision、归档与构建包摘要仍须一致。默认的 `just fixtures` 则保持离线准备语义。
 自动化将 JSON 中的 `manifest` 映射导出为同一作业的环境变量，再运行 `just test-all`。完整的 `just ci` 会执行这一准备步骤。
 
-本地开发可继续使用 `just fixtures-args`，将对应的 `--fixture-env` 参数传入 `forge verify --isolated`。
+本地开发可继续使用 `just fixtures-args`，勿使用 `just --quiet fixtures-args`（会抑制配方 stdout）。将对应的 `--fixture-env` 参数传入 `forge verify --isolated`。
 浏览器测试需要 Chrome，通过 `FORGE_BROWSER_EXECUTABLE` 传入真实可执行文件路径（包括空格时须保留引用）。
 
 根级 `justfile` 集中列出开发入口，运行 `just` 可查看说明，原 `package.json` 脚本保留供底层调用。

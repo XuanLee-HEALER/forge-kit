@@ -135,6 +135,27 @@ forge rex pending --session example-session --json
 
 等待问答显示 question 状态；审批准备和评审熔断等需要人工介入的情况显示 permission 状态。Guard 的 PreToolUse 拒绝返回 Agent，不触发人工授权等待。Rex 根据客户端设置呈现系统通知、Dock 角标、声音及 Tab 图标。回答后或收到输入时刷新状态。非 Rex 环境与 CI 跳过 OSC 通知。本地 Rex 的 stderr 为 TTY 时直接写入；stderr 接管道时，仅在已证实当前受控块及其本地进程祖先链唯一对应一个当前用户拥有的 macOS TTY 字符设备时，才向该设备非阻塞投递。身份冲突、设备不可写、观测超时或归属不明时放弃本次通知。JSON 输出仍可直接解析，通知失败不改变命令退出状态。
 
+### 前台祖先、共享 daemon 与参数保真
+
+`REX_BLOCK`、`REX_SESSION` 和 `TERM_PROGRAM` 可表明 Rex 环境，但单凭继承的变量无法证明终端归属。共享的 `codex app-server --managed-daemon` 可能带着最初启动窗格的环境，替其他窗格执行任务。对于 stderr 接管道的通知，代码在本机 Rex 会话及受控块中核实前台与子进程、真实 PPID 链、UID、TTY、启动时间和进程组，并复核快照；链经过 daemon 或观测不唯一时停止通知。stderr 本身为 TTY 时保留直接投递路径。
+
+```mermaid
+flowchart TD
+  A["Rex 状态通知"] --> B{"stderr 是 TTY"}
+  B -->|是| C["直接投递状态"]
+  B -->|否| D["核实本地块与前台祖先"]
+  D -->|唯一且稳定| E["向已证实设备投递"]
+  D -->|daemon、冲突或未知| F["放弃本次通知"]
+```
+
+普通问答有独立的路由路径。识别到本地 daemon 祖先或块指向其他工作台时，可丢弃过期块选择器；仅在目标唯一时带上重新证实的会话与块选择器，否则交给 Rex Action 处理。审批需要面板提交及 hook 校验一次性绑定和准确内容，不可把普通问答的路由结果作为审批凭据。
+
+进程归属使用 Darwin 的 `KERN_PROCARGS2` 读取有边界的 argv 元素，并绑定到进程快照再次校验。路径含空格、选项的独立参数和提示文本中的空格都必须保留原始边界。分类器只在有效命令及选项位置判断 daemon，无法可靠分类时保守处理；不能把 `ps` 的整行输出按空格拆开再认定进程角色。
+
+Guard 的自动拒绝应核对返回给 Agent 的诊断，修正目标或操作；Rex 的 permission 状态表示存在需要人工注意的流程，例如应急单准备或评审熔断。收到该状态仍需核对明确的待审批单与会话。排查串扰时先核实调用是否在共享 daemon 中、stderr 类型、当前面板与环境，再检查账本；不能用重发审批来试探窗格归属。托管运行禁用问答时仍保留上述通知及审批边界。
+
+代码路标为 `src/rex/notify.ts`、`src/rex/notify-target.ts`、`src/rex/process-identity.ts`、`src/rex/codex-argv.ts`、`src/rex/process.ts`、`src/rex/prompt-binding.ts` 及 `core/rex/forge_kit.lua`。
+
 根 Codex SessionStart 为会话分配 `<workbench-slug>-<MMDD>-<NN>` 编号，同一会话恢复或上下文压缩时复用原编号。Rex 环境中尽力重命名发起 pane，只有能确认 window 仅含一个 pane 时才同时重命名 window。改名失败不阻止会话开始。记录保存在 `$XDG_DATA_HOME/forge-kit/sessions.jsonl`（未设置时为 `~/.local/share/forge-kit/sessions.jsonl`）的私有目录中，无需修改 `~/.codex`。
 
 查询会话可按日期、目录、关键词和数量筛选：

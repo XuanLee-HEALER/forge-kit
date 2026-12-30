@@ -21,7 +21,7 @@ command -v forge
 ```
 
 `src/bin/cli.ts` 把控制权交给 `runForgeCli`。
-根程序注册工作台、测绘、运行时、工具、账本和 UI 六组命令，再统一安装参数错误处理。
+根程序注册工作台、测绘、运行时、工具、账本、UI 和 Rex 七组命令，再统一安装参数错误处理。
 注册模块提供参数、说明和处理函数。实际工作尽量留到匹配的 action 里动态导入，
 这样查安装帮助时无需打开 SQLite，也无需启动 UI 或等待验证器初始化。
 
@@ -73,6 +73,7 @@ flowchart TD
 | 测绘 | `apply` | 离线扫描，`check` 复核锚点，`status` 查看地图 | [活地图](../03-workbench/living-map.md) |
 | 观察 | `rt` | `list` 查绑定，按需看 `status`、`changes`、`logs`、`query`、`metrics` | [扩展边界](../01-architecture/three-layers.md) |
 | 观察 | `ui` | 查看注册表、前台预览、管理本机服务 | [Observatory](../03-workbench/observatory.md) |
+| 观察 | `rex` | 核对原生集成状态、待审批项和会话归属 | [Rex](../00-start/rex.md) |
 | 工程 | `git` | `status` 看工作树，`sweep` 检查清理候选，`--apply` 会执行清理 | [自举开发](development-and-testing.md) |
 | 工程 | `verify` | 执行配置阶段或定向检查，核对候选版本与实际结果 | [隔离验证](../02-engine/verify-and-fixtures.md) |
 | 交付 | `ledger` | 管理任务、规格、证据、批准与归档 | [账本](../02-engine/ledger-and-evidence.md) |
@@ -86,7 +87,7 @@ flowchart TD
 `rt` 的只读保证取决于适配器、目标和实际凭据。先读 `forge rt list --json`，
 再结合目标端实际授予该账号的权限决定是否请求外部数据。
 
-## 八个排障剧本
+## 十一个排障剧本
 
 以下命令假定当前目录是目标工作台，`$TASK`、`$REPO` 分别指已有任务号与登记 repo 名。
 根 repo 已登记时 repo 名是 `.`。跨 repo 任务先看全局结果，再逐 repo 缩小范围。
@@ -237,7 +238,7 @@ shasum -a 256 "$FIXTURE"
 若重建仍不匹配，保留失败版本和工具链信息，检查固定输入与构建环境。
 不要把本次生成值直接写回历史清单。
 
-### 8. 升级 v0.12.0 后 isolated 找不到依赖
+### 8. 隔离验证找不到依赖
 
 ```sh
 forge verify --help
@@ -247,7 +248,7 @@ forge doctor . --json
 ```
 
 1. 从失败日志定位首个报错步骤。若验证阶段直接报模块缺失，检查全局 `prepare` 与 `repos.<repo>.prepare`。
-   v0.12.0 移除了隐式安装，空列表会直接运行阶段。同步保留私有配置，旧实例需核对原先依赖的安装步骤。
+   本版隔离验证根据显式 prepare 执行，空列表会直接运行阶段。同步保留私有配置，旧实例需核对原先依赖的安装步骤。
 2. 用 `$apply` 对照项目 CI 拟定准备命令。确认后在 `.workbench/workbench.yaml` 声明
    [准备动作](../03-workbench/instance-and-sync.md)，列出锁文件等固定输入，把动作 ID 按顺序放入有效的 `prepare`。
 3. 若失败出现在 `prepare preflight` 或 `prepare <id>`，按动作 ID 核对候选 SHA 的文件、可执行位和工作目录。
@@ -264,6 +265,41 @@ forge doctor . --json
 待审时，在主会话聊天框单独发送 `批准 <bw-id>`。问答卡片包装过的回复只会得到格式提示。
 若被拒绝，按[豁免适用条件](../02-engine/review-model.md)核对单据环境、仓库阶段和两份策略摘要。
 只有外部工具变化时，检查执行环境和下一次验证的复用键，无需让各进程使用相同的 PATH 来审批。
+
+### 10. 声明输入缺失、禁区命中或阶段证据不足
+
+```sh
+forge instance show verification default --json
+forge instance list --json
+forge doctor . --json
+forge verify --task "$TASK" --repo "$REPO" --mode all
+```
+
+- Doctor 对已经登记并存在的 Git checkout 检查默认计划和各 profile 的项目动作声明输入，按动作、路径输出 `verification` 警告。验证静态预检则针对选定提交检查计划所需的文件和必需夹具，在获取运行租约与实际准备之前报错。出现 `Missing verification file at selected commit or unreadable input` 时，核对动作的 `cwd`、`inputs`、候选 SHA 和该提交中的普通文件。若缺夹具，按必需环境名补齐并显式传入 `--fixture-env`。确认声明和候选符合实际项目后重新执行。
+- `Forbidden verification paths (forbidden_paths)` 表示实际检出命中禁止路径，包括未跟踪或被忽略的内容。按报错确认路径和有效配置，修正源码、检出或准备步骤。检查发生于准备前以及运行或复用前，缩减阶段也须经过检查。检查后更换文件或放宽禁区均改变证据边界。
+- 按计划的 `when_globs`、`exclude_globs`、`depends_on`、动作输入和准备动作核对阶段选择。不仅路径命中会触发阶段，因果输入和依赖变化也可能触发。用 `--profile <name>` 运行指定计划，并按 `required_profiles` 分别补齐任务门槛。
+- 对照 `executed_count`（本次执行）、`reused_count`（阶段继承）、`skipped_count`（选择条件跳过）。顶层 `reused: true` 是整条回执复用，须回查 `receipt_seq`；`--narrow-stage <stageId=reason>` 只写入 `meta.narrowed_stages`，没有新执行结果，也不能充当继承源。仅有独立有效的原始实跑证据覆盖同计划和因果输入时，缩减才满足就绪。SHA、`policy_sha256`、输入或夹具发生变化时，重新核对证据有效性；缺证则实跑对应阶段。稳定文件见证之间仅 ctimeNs 不同可以接受；单次读取遇到仅 ctimeNs 漂移最多完整重读一次，仍须稳定且其余身份和摘要相同。字节、权限、身份变化或无法验证的文件会阻断发布，按实际文件修复后重跑。此例外仅适用于该类验证文件见证。
+
+见[隔离验证、失败解析与历史夹具](../02-engine/verify-and-fixtures.md)以及[实例配置](../03-workbench/instance-configuration.md)。
+
+### 11. Rex 出现幻影提示或自动拒绝
+
+```sh
+forge rex status --json
+forge doctor . --json
+forge rex pending --json
+```
+
+检查 `in_rex`、`managed`、`ask_attemptable`、`ask_available` 与 `reason`。
+`REX_BLOCK` 只是环境线索。共享 `codex app-server --managed-daemon` 可能服务多个工作 thread，
+因此 daemon 祖先和当前终端的前台 Codex 归属要分别核验。不能用缺少前台身份来推断 daemon，
+也不能将拼接的命令行字符串匹配当作 argv 元素或进程归属证明。
+按 [Rex 集成](../00-start/rex.md) 的归属边界核对当前会话、工作台及实际终端；
+无法证明匹配时，返回本地受支持的问答或主会话审批入口。
+`FORGE_REX_ASK=off`（也接受 `0`、`false`）禁用原生问答能力探测，保留其他环境和安装事实；
+在设置该变量的进程环境中用 `unset FORGE_REX_ASK` 恢复。
+自动拒绝会结束该次尝试，不存在等待中的人工批准；真正的人审应核对审批项及绑定范围。
+修正归属或恢复客户端后重新查询状态，再使用正常入口提出该次动作。
 
 ## 代码路标
 
@@ -305,8 +341,8 @@ Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支�
 
 省略任务选择时，`forge ledger prune --heavy-runs` 只预览 `CLOSED`、`CANCELLED`、`ABANDONED` 终态任务，不受保留天数限制。确认清单后用
 `forge ledger prune --heavy-runs --apply` 执行。该选项与其他 prune 模式互斥。
-终态任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。其他 prune 模式不接受 `--task`。
-关账不会自动执行清理。`OPEN`、`HANDED_OFF` 和未知任务均跳过。扫描后任务身份或清理资格发生变化时，执行会停止相应删除。
+终态任务缺少运行目录时，`forge ledger prune --heavy-runs` 不会为其列出候选。除 `--active-caches` 外，其他 prune 模式不接受 `--task`。
+默认仅启用 manual 触发器，关账不自动执行重型清理。`OPEN`、`HANDED_OFF` 和未知任务均跳过。扫描后任务身份或清理资格发生变化时，执行会停止相应删除。
 `forge doctor` 在全部任务的 runs 总量严格超过 `warn_total_mb`（默认 1 GiB）时发出非阻断警告，分别列出最大的五个终态任务和 OPEN 任务（如有），以及实际发现的重型目录样例（如 .git、target、node_modules）。诊断只读，不跟随符号链接，不改变清理资格。仅有 OPEN 任务时也可据此定位占用。
 任务运行目录只存日志、报告、回执和轻量校验数据。完整 Git 检出、工作树及重型构建目录放在 /tmp 或 `forge verify --isolated` 管理的临时目录，用后清理。PreToolUse Guard 会拒绝直接以 runs 内路径为创建目标的 `git clone` 和 `git worktree add`。
 
@@ -315,6 +351,9 @@ Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支�
 含报告的容器会保留，仍会查找深处的克隆和依赖目录。顶层文件（含 `memory.md`）保留。
 
 配置 [`extensions.runs_cleanup`](../03-workbench/instance-and-sync.md#配置任务运行目录清理) 后，`min_dir_mb` 调整普通临时数据目录的门槛。
+全局模式适用于所有任务并与挂载仓的模式取并集，有明确仓级门槛时取挂载仓门槛最大值，否则取全局值。
+`reclaimable_globs` 也可选中显式缓存，但同时保护嵌套的 memory.md、日志及交接、验收、回执类文件。
+显式匹配只是候选资格，活动路径、登记报告、保护模式及删除前复核仍能否决删除。
 `extra_globs` 可以选中任意大小的普通文件和子目录，包括顶层文件。只选中 `heap1.json` 时，同级日志和汇总文件保留。
 **选中目录会清理其中所有未受保护的内容，包括未登记的报告。** 例如选中 `dist` 并保护 `dist/reports`，会保留这两个目录，清理其余安全子项。
 
@@ -323,6 +362,30 @@ Git 将工作树标为 `prunable` 时，sweep 会跳过该工作树及其分支�
 仅由内置规则选中的克隆或 `node_modules` 含保护项时整树保留，其中另由显式规则选中的安全子项仍可清理。
 为识别并保护已登记的证据，清理会解析登记路径中的符号链接。扫描候选和执行删除时不会沿符号链接遍历或删除目标。跨设备、不可读取或删除前身份发生变化的条目会阻止整树删除。
 如果多个任务 ID 指向同一个物理运行目录（例如卷不区分大小写），`--heavy-runs` 会保留该目录并报告失败。`--runs-only` 和 `--before <days>` 的预览则会成功排除共用物理目录的相关任务，因此足龄任务也可能不在 `candidates` 中。重复清理无法解除目录归属冲突。请先核对任务归属，保存相关证据，再按授权维护流程处理。
+
+### 活跃缓存和生命周期触发器
+
+```sh
+forge instance show runs_cleanup default --json
+forge ledger prune --active-caches --task "$TASK"
+```
+
+`--active-caches` 只针对 OPEN 任务，要求 `allow_active_task_cleanup: true`（默认 false）
+以及 manual 触发器，允许重复指定任务 ID。该模式不启用内置重型目录匹配，而是使用
+`extra_globs` 和 `reclaimable_globs`；预览后确认才加 `--apply`。
+`keep_recent` 默认 1，仅对 OPEN 任务按匹配缓存的最近修改时间为运行父目录组排序，保护最新的指定组数；终态清理不适用。
+若未获资格，先查生效策略及返回的 `reason`，无需强行删除。
+
+| `triggers` 值 | 运行时条件 |
+| --- | --- |
+| `manual`（默认） | 手工选择 heavy-runs 或 active-caches |
+| `on_close` | 成功关账后仅处理该任务，可用内置及显式规则 |
+| `before_verify`、`size_threshold` | 验证前完整测量一次，严格超过 `warn_total_mb` 才按 reclaimable_globs 自动处理；可处理终态，OPEN 还须显式启用活跃清理 |
+
+自动清理失败只发出安全降级警告；测量不完整时不授权删除。运行输入、验证租约和活动路径
+均参与保护判断，删除前再次核对账本、路径身份及活动范围。预览遇到保留项，先检查这些证据
+和 `protect_globs`，OPEN 任务还须检查 `keep_recent`；若活动范围不确定，等待相关运行结束后重新预览，
+不能仅凭 PID 消失或目录龄期认定安全。
 
 结果中的 `candidates`、`retained`、`deleted`、`failed` 是相对工作台的路径清单。
 `estimated_bytes` 和 `deleted_bytes` 分别按逻辑文件长度统计预计及已删除字节，
