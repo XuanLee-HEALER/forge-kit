@@ -26,6 +26,7 @@ import { runtimeWarnings } from "../workbench/runtime-config";
 import { diagnoseInstanceActionPrograms } from "../workbench/instance-actions";
 
 import { inspectCodexConfiguration } from "./doctor-codex";
+import { configurationHygiene, recentVerificationHygiene, type VerificationHygiene } from "./doctor-hygiene";
 import { inspectVerificationInputs } from "./doctor-verification";
 import { type DoctorIssue, inspectSkillSources } from "./doctor-skills";
 export type { DoctorIssue } from "./doctor-skills";
@@ -77,6 +78,7 @@ export function doctorWorkbench(targetDir?: string): {
   root: string;
   issues: DoctorIssue[];
   extension_hints: ExtensionHint[];
+  verification_hygiene: VerificationHygiene[];
   rex: ReturnType<typeof rexStatus>;
 } {
   const rex = rexStatus();
@@ -91,6 +93,7 @@ export function doctorWorkbench(targetDir?: string): {
       rex,
       ok: false,
       extension_hints: [],
+      verification_hygiene: [],
       issues: [
         ...issues,
         {
@@ -106,12 +109,14 @@ export function doctorWorkbench(targetDir?: string): {
 function inspectWorkbench(root: string, issues: DoctorIssue[]) {
   const lock = inspectInstalledAssets(root, issues);
   const instance = inspectInstanceConfiguration(root, lock, issues);
-  if (!instance.ok) return { ok: false, root, issues, extension_hints: instance.hints };
+  if (!instance.ok)
+    return { ok: false, root, issues, extension_hints: instance.hints, verification_hygiene: [] };
   inspectCodexConfiguration(root, issues);
   const cfg = inspectCredentials(root, issues);
-  inspectReposAndLedger(root, cfg, instance.warnTotalMb, issues);
+  inspectReposAndLedger(root, cfg, instance.warnTotalMb, issues, instance.hygiene);
   return {
     extension_hints: instance.hints,
+    verification_hygiene: instance.hygiene,
     ok: !issues.some((i) => i.level === "error"),
     root,
     issues,
@@ -197,10 +202,12 @@ function inspectInstalledAssets(root: string, issues: DoctorIssue[]) {
 function inspectInstanceConfiguration(root: string, lock: InstallLock | undefined, issues: DoctorIssue[]) {
   let hints: ExtensionHint[] = [];
   let warnTotalMb: number;
+  let hygiene: VerificationHygiene[];
   try {
     checkMigration(root);
     const effective = resolveInstanceSettings(root);
     warnTotalMb = effective.runsCleanup.value.warn_total_mb;
+    hygiene = configurationHygiene(effective);
     inspectVerificationInputs(root, effective, issues);
     diagnoseInstanceActionPrograms(root, effective);
     hints = extensionHints(effective);
@@ -263,7 +270,7 @@ function inspectInstanceConfiguration(root: string, lock: InstallLock | undefine
     });
     return { ok: false as const, hints };
   }
-  return { ok: true as const, hints, warnTotalMb };
+  return { ok: true as const, hints, warnTotalMb, hygiene };
 }
 
 /** Check credential configuration and return the loaded workbench config for repo checks. */
@@ -328,6 +335,7 @@ function inspectReposAndLedger(
   cfg: ReturnType<typeof loadWorkbenchConfig>,
   warnTotalMb: number,
   issues: DoctorIssue[],
+  hygiene: VerificationHygiene[],
 ) {
   // 6. Registered repos have cards & exist on disk
   for (const repo of cfg.repos) {
@@ -348,6 +356,7 @@ function inspectReposAndLedger(
     try {
       const warning = runsWarning(ledger, warnTotalMb);
       if (warning) issues.push({ level: "warn", check: "runs", message: warning });
+      hygiene.push(...recentVerificationHygiene(ledger));
       const v = ledger.verify();
       for (const message of v.errors) issues.push({ level: "error", check: "ledger", message });
     } finally {
