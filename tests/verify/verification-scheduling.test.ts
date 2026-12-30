@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
   closeSync,
   copyFileSync,
   existsSync,
@@ -10,10 +11,13 @@ import {
   realpathSync,
   statSync,
   symlinkSync,
+  truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { Ledger } from "../../src/ledger/ledger";
 import { resolveInstance } from "../../src/workbench/instance";
 import { bootstrap, kit, sandbox } from "../helpers/sandbox";
 import { verificationEntry, verificationModes, type VerificationMode } from "../helpers/verification-cli";
@@ -1093,6 +1097,319 @@ test.each(verificationModes)(
     } finally {
       if (unrelated.exitCode === null && unrelated.signalCode === null) unrelated.kill("SIGKILL");
       await unrelated.exited;
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+function configureCleanup(
+  f: ReturnType<typeof fixture>,
+  runs_cleanup: Record<string, unknown>,
+  verification?: Record<string, unknown>,
+) {
+  const file = join(f.s.work, ".workbench/workbench.yaml");
+  const config = parse(readFileSync(file, "utf8"));
+  config.extensions.runs_cleanup = runs_cleanup;
+  if (verification) Object.assign(config.extensions.verification, verification);
+  writeFileSync(file, stringify(config));
+}
+
+function runsBytes(root: string): number {
+  return filesUnder(root).reduce((bytes, path) => {
+    const info = statSync(path);
+    return bytes + (info.isFile() ? info.size : 0);
+  }, 0);
+}
+
+test.each([
+  { triggers: ["before_verify"], delta: -1, active: true, deletes: false },
+  { triggers: ["before_verify"], delta: 0, active: true, deletes: false },
+  { triggers: ["before_verify"], delta: 1, active: true, deletes: true },
+  { triggers: ["size_threshold"], delta: 1, active: true, deletes: true },
+  { triggers: ["before_verify", "size_threshold"], delta: 1, active: true, deletes: true },
+  { triggers: ["size_threshold"], delta: 1, active: false, deletes: true },
+  { triggers: ["manual"], delta: 1, active: true, deletes: false },
+  { triggers: undefined, delta: 1, active: false, deletes: false },
+])(
+  "T09 verify cleanup policy %j",
+  async ({ triggers, delta, active, deletes }) => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const candidate = f.checkout("verifying");
+      for (const id of ["terminal", "open"]) {
+        expect(f.call("ledger", "open", "--id", id, "--title", id, "--endpoint", "investigation").code).toBe(
+          0,
+        );
+        if (id === "terminal") expect(f.call("ledger", "close", id, "--no-archive").code).toBe(0);
+      }
+      const prefix = ".workbench/runs/";
+      const terminal = f.s.privateFile(prefix + "terminal/cache", "terminal");
+      const old = f.s.privateFile(prefix + "open/old/cache", "old");
+      const newest = f.s.privateFile(prefix + "open/new/cache", "newest");
+      const sibling = f.s.privateFile(prefix + "open/new/sibling", "sibling");
+      utimesSync(old, 100, 100);
+      utimesSync(newest, 200, 200);
+      utimesSync(sibling, 50, 50);
+      const kept = [
+        f.s.privateFile(prefix + "terminal/node_modules/payload", "implicit"),
+        f.s.privateFile(prefix + "terminal/extra", "extra"),
+        f.s.privateFile(prefix + "terminal/receipt.md", "evidence"),
+      ];
+      if (triggers)
+        configureCleanup(f, {
+          triggers,
+          allow_active_task_cleanup: active,
+          warn_total_mb: 2,
+          reclaimable_globs: ["**/cache", "**/sibling", "**/receipt.md"],
+          extra_globs: ["extra"],
+        });
+      const filler = f.s.privateFile(prefix + "terminal/ordinary", "");
+      truncateSync(filler, 2 * 1024 ** 2 + delta - runsBytes(f.runs));
+      expect(runsBytes(f.runs)).toBe(2 * 1024 ** 2 + delta);
+      const run = f.launch(candidate, "--mode", "all");
+      await f.observed(candidate);
+      expect(existsSync(terminal)).toBe(!deletes);
+      expect(existsSync(old)).toBe(!(deletes && active));
+      expect(readFileSync(newest, "utf8")).toBe("newest");
+      expect(readFileSync(sibling, "utf8")).toBe("sibling");
+      expect(kept.map((path) => readFileSync(path, "utf8"))).toEqual(["implicit", "extra", "evidence"]);
+      f.release(candidate.head);
+      const result = await run.finish();
+      expect(successful(result)).toMatchObject({ ok: true, head: candidate.head });
+      expect(f.evidence(candidate.id)).toContainEqual(
+        expect.objectContaining({ kind: "verify", status: "pass", sha: candidate.head }),
+      );
+      if (deletes) expect(result.err).toMatch(/reclaim|cleanup/i);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "T06 actual scheduler ownership protects live terminal scope during manual and pre-verify cleanup",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const holder = f.checkout("holder");
+      const peer = f.checkout("peer");
+      const original = f.launch(holder);
+      await f.observed(holder);
+      const lease = f.lease(holder);
+      const copy = readFileSync(lease.path, "utf8");
+      // Represent terminal ownership while the real holder is still running.
+      const db = new Ledger(f.s.work);
+      try {
+        db.db.query("UPDATE tasks SET status='CLOSED' WHERE task_id=?").run(holder.id);
+      } finally {
+        db.closeDb();
+      }
+      const path = f.s.privateFile(".workbench/runs/holder/cache", "live");
+      const other = f.s.privateFile(".workbench/runs/peer/cache", "free");
+      configureCleanup(f, {
+        allow_active_task_cleanup: true,
+        keep_recent: 0,
+        warn_total_mb: 1,
+        triggers: ["manual", "before_verify"],
+        reclaimable_globs: ["**/*"],
+      });
+      const manual = f.call("ledger", "prune", "--heavy-runs", "--task", holder.id, "--apply", "--json");
+      expect(manual.code, manual.out + manual.err).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe("live");
+      expect(readFileSync(lease.path, "utf8")).toBe(copy);
+      const filler = f.s.privateFile(".workbench/runs/peer/ordinary", "");
+      truncateSync(filler, 2 * 1024 ** 2);
+      const next = f.launch(peer);
+      await f.observed(peer);
+      expect(existsSync(other)).toBe(false);
+      expect(readFileSync(path, "utf8")).toBe("live");
+      expect(readFileSync(lease.path, "utf8")).toBe(copy);
+      f.release(peer.head);
+      expect(successful(await next.finish()).ok).toBe(true);
+      const restore = new Ledger(f.s.work);
+      try {
+        restore.db.query("UPDATE tasks SET status='OPEN' WHERE task_id=?").run(holder.id);
+      } finally {
+        restore.closeDb();
+      }
+      f.release(holder.head);
+      expect(successful(await original.finish()).ok).toBe(true);
+      expect(f.evidence(holder.id)).toContainEqual(
+        expect.objectContaining({ kind: "verify", status: "pass" }),
+      );
+      configureCleanup(f, { allow_active_task_cleanup: true, keep_recent: 0, reclaimable_globs: ["cache"] });
+      const after = f.call("ledger", "prune", "--active-caches", "--task", holder.id, "--apply", "--json");
+      expect(after.code, after.out + after.err).toBe(0);
+      expect(existsSync(path)).toBe(false);
+      expect(f.evidence(holder.id)).toContainEqual(
+        expect.objectContaining({ kind: "verify", status: "pass" }),
+      );
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test(
+  "T10 invalid cleanup policy warns but unrelated invalid verification configuration still rejects",
+  async () => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const valid = f.checkout("valid");
+      const invalid = f.checkout("invalid");
+      const cache = f.s.privateFile(".workbench/runs/valid/cache", "keep");
+      configureCleanup(f, { triggers: ["before_verify"], keep_recent: -1, reclaimable_globs: ["cache"] });
+      const run = f.launch(valid);
+      await f.observed(valid);
+      f.release(valid.head);
+      const result = await run.finish();
+      expect(successful(result).ok).toBe(true);
+      expect(result.err).toMatch(/runs.cleanup|cleanup/i);
+      expect(readFileSync(cache, "utf8")).toBe("keep");
+      expect(f.evidence(valid.id)).toContainEqual(
+        expect.objectContaining({ status: "pass", kind: "verify" }),
+      );
+      configureCleanup(f, { triggers: ["before_verify"], keep_recent: 0 }, { max_concurrent: 0 });
+      const rejected = await f.launch(invalid).finish();
+      expect(rejected.code).not.toBe(0);
+      expect(rejected.out + rejected.err).toContain("max_concurrent");
+      expect(f.markers(invalid.head)).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test.each([false, true])(
+  "T10 partial pre-verify cleanup failure preserves stage result (failed stage %s)",
+  async (failStage) => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const candidate = f.checkout("verifying");
+      expect(
+        f.call("ledger", "open", "--id", "terminal", "--title", "terminal", "--endpoint", "investigation")
+          .code,
+      ).toBe(0);
+      expect(f.call("ledger", "close", "terminal", "--no-archive").code).toBe(0);
+      configureCleanup(f, { triggers: ["before_verify"], warn_total_mb: 1, reclaimable_globs: ["**/cache"] });
+      const locked = f.s.privateFile(".workbench/runs/terminal/parent/cache", "first");
+      const free = f.s.privateFile(".workbench/runs/terminal/cache", "second");
+      const filler = f.s.privateFile(".workbench/runs/terminal/ordinary", "");
+      truncateSync(filler, 2 * 1024 ** 2);
+      const parent = join(f.runs, "terminal", "parent");
+      chmodSync(parent, 0o555);
+      try {
+        if (failStage) f.markFail(candidate.head);
+        const run = f.launch(candidate);
+        await f.observed(candidate);
+        expect(readFileSync(locked, "utf8")).toBe("first");
+        expect(existsSync(free)).toBe(false);
+        f.release(candidate.head);
+        const result = await run.finish();
+        expect(result.err).toMatch(/warn|cleanup|failed/i);
+        expect(result.code === 0).toBe(!failStage);
+        expect(JSON.parse(result.out).ok).toBe(!failStage);
+        expect(f.evidence(candidate.id)).toContainEqual(
+          expect.objectContaining({
+            kind: "verify",
+            status: failStage ? "fail" : "pass",
+            sha: candidate.head,
+          }),
+        );
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+  processTestTimeout,
+);
+
+test.each([false, true])(
+  "T09/T10 combined triggers check size once and apply at most once (measurement fault %s)",
+  async (fault) => {
+    const f = fixture();
+    try {
+      f.repo(".");
+      f.configure(2);
+      const candidate = f.checkout("verifying");
+      expect(
+        f.call("ledger", "open", "--id", "terminal", "--title", "terminal", "--endpoint", "investigation")
+          .code,
+      ).toBe(0);
+      expect(f.call("ledger", "close", "terminal", "--no-archive").code).toBe(0);
+      configureCleanup(f, {
+        triggers: ["before_verify", "size_threshold"],
+        warn_total_mb: 1,
+        reclaimable_globs: ["cache"],
+      });
+      const cache = f.s.privateFile(".workbench/runs/terminal/cache", "cache");
+      const filler = f.s.privateFile(".workbench/runs/terminal/ordinary", "");
+      truncateSync(filler, 2 * 1024 ** 2);
+      const trace = join(f.s.root, "cleanup-count");
+      const module = join(kit, "src/ledger/maintenance/heavy-runs.ts");
+      const preload = f.s.privateFile(
+        "../cleanup-count.ts",
+        `
+      import { mock } from "bun:test";
+      import { appendFileSync } from "node:fs";
+      import * as cleanup from ${JSON.stringify(module)};
+      const real = {...cleanup};
+      const trace = ${JSON.stringify(trace)};
+      mock.module(${JSON.stringify(module)}, () => ({
+        ...real,
+        measureRuns(...args) {
+          appendFileSync(trace, "measure\\n");
+          if (${fault}) throw new Error("fixture measurement failed");
+          return real.measureRuns(...args);
+        },
+        cleanupRuns(...args) {
+          appendFileSync(trace, "cleanup\\n");
+          return real.cleanupRuns(...args);
+        },
+      }));
+    `,
+      );
+      f.release(candidate.head);
+      const result = f.s.run([
+        "bun",
+        "--preload",
+        preload,
+        join(kit, "src/bin/cli.ts"),
+        "verify",
+        "--task",
+        candidate.id,
+        "--repo",
+        candidate.repo,
+        "--cwd",
+        candidate.dir,
+        "--mode",
+        "all",
+      ]);
+      expect(successful(result).ok).toBe(true);
+      expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(
+        fault ? ["measure"] : ["measure", "cleanup"],
+      );
+      expect(existsSync(cache)).toBe(fault);
+      expect(f.markers(candidate.head).some(({ role }) => role === "stage")).toBe(true);
+      expect(f.evidence(candidate.id)).toContainEqual(
+        expect.objectContaining({ kind: "verify", status: "pass" }),
+      );
+      expect(result.err).toMatch(fault ? /warn.*cleanup/i : /cleanup|reclaim/i);
+    } finally {
       await f.cleanup();
     }
   },
