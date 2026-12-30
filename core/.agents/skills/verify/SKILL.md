@@ -39,6 +39,8 @@ forge ledger record "$TASK" --kind manual --status pass --summary "$SUMMARY" \
 
 环境验收可用 `extensions.verification.required_evidence` 配置，仓级 `repos.<repo>.required_evidence` 整体覆盖全局列表。用 `forge ledger readiness "$TASK" --repo "$REPO"` 核对当前 HEAD，按输出命令登记实际结果。人工豁免用 `forge ledger waiver create --task "$TASK" --repo "$REPO" --evidence <kind> --sha "$HEAD" --reason <理由>` 登记，操作者在主会话单独发送 `批准 <bw-id>`。
 
+共享环境推进或集成前，优先执行 `forge git drift --ours <rev> --target <rev> --base <rev> --json`，也可用 `--task` 提供基线及 `--repo`、`--profile` 选择上下文；分叉集成使用 `--mode integrate`。benign_drift 保留现有证据和活跃夹具，并继续遵循原证据有效性条件；overlap_needs_scoping 仅对 `overlap_files` 做轻量语义判断并透明落账；conflict_reverify 保守重验 `affected_stages` 涉及范围；not_ancestor 或命令失败禁止直接放行。无关文件的跨文件语义影响由对方负责。
+
 同冻结轮内已有合格实测、目标增量通过独立评审时，可显式递进相应验证证据：
 
 ```sh

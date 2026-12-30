@@ -129,3 +129,39 @@ export function affectedVerificationInputs(
     (environment === "isolated" && preparationAffected(root, repo, config, settings, paths, true))
   );
 }
+
+/** Determine the relative stage impact of collaboration drift, including downstream causal dependencies. */
+export function driftStageImpact(
+  root: string,
+  repo: string,
+  config: Config,
+  settings: Settings,
+  paths: readonly string[],
+) {
+  const stages = [...new Set(settings.stages)];
+  const impacted = new Set<string>();
+  if (paths.length) {
+    const prepared =
+      settings.environment === "isolated" && preparationAffected(root, repo, config, settings, paths);
+    for (const id of stages) {
+      if (
+        prepared ||
+        stagePathMatches(config.stages.get(id)!.value, paths) ||
+        stageInputsAffected(root, repo, config, id, paths)
+      )
+        impacted.add(id);
+    }
+    let previous: number;
+    do {
+      previous = impacted.size;
+      for (const id of stages) {
+        if (config.stages.get(id)!.value.depends_on?.some((dependency) => impacted.has(dependency)))
+          impacted.add(id);
+      }
+    } while (previous !== impacted.size);
+  }
+  return {
+    affected_stages: stages.filter((id) => impacted.has(id)),
+    unaffected_stages: stages.filter((id) => !impacted.has(id)),
+  };
+}

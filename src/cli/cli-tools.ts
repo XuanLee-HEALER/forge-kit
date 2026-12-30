@@ -7,6 +7,7 @@ import {
   preserveOptionValueSyntax,
   reportParseErrors,
 } from "../cli-base/cli-options";
+import type { GitDriftCliOptions } from "../workbench-ops/wb-git-drift";
 import type { VerifyOptions } from "../verify/wb-verify";
 import { redactSecrets } from "../shared/redact";
 
@@ -146,9 +147,10 @@ function registerGitCommands(program: Command) {
     .addHelpText(
       "after",
       `
-  forge git <status|sweep> [options]
+  forge git <status|sweep|drift> [options]
   status [--prs] [--json] [--repo <name>] [--all-discovered]
-  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered] [--task <id>]...`,
+  sweep  [--apply] [--repo <name>] [--keep <regex>] [--no-fetch] [--all-discovered] [--task <id>]...
+  drift  --ours <rev> --target <rev> [--base <rev>] [--mode <forward|integrate>] [--repo <name>] [--task <task-id>] [--profile <name>] [--json] [--strict]`,
     )
     .action((_options, command: Command) => command.outputHelp());
   const status = git
@@ -194,6 +196,35 @@ function registerGitCommands(program: Command) {
         });
       },
     );
+  const drift = git
+    .command("drift")
+    .description("Analyze collaboration drift between local commits")
+    .requiredOption("--ours <rev>", "Our candidate commit")
+    .requiredOption("--target <rev>", "Target commit")
+    .option("--base <rev>", "Our baseline commit")
+    .addOption(
+      new Option("--mode <mode>", "Analysis mode").choices(["forward", "integrate"]).default("forward"),
+    )
+    .option("--repo <name>", "Select a registered repository")
+    .option("--task <task-id>", "Read an attachment baseline when --base is absent")
+    .option("--profile <name>", "Select a verification plan")
+    .option("--json", "Print JSON")
+    .option("--strict", "Exit 2 unless the verdict is benign_drift")
+    .allowExcessArguments(false)
+    .action(async (options: GitDriftCliOptions) => {
+      let root: string;
+      try {
+        root = await currentWorkbench();
+      } catch {
+        throw new Error("Git drift could not resolve the active workbench");
+      }
+      const { gitDriftCli } = await import("../workbench-ops/wb-git-drift");
+      gitDriftCli(root, options);
+    });
+  preserveOptionValueSyntax(drift);
+  reportParseErrors(drift, () => {
+    throw new Error("Invalid Git drift arguments; see forge git drift --help");
+  });
   reportParseErrors(git, async (_error, cmd) => {
     await currentWorkbench();
     throw new Error(`Unknown forge git command: ${cmd.args[0]}`);
