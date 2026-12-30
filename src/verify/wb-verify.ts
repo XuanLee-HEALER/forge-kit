@@ -55,6 +55,7 @@ export interface VerifyOptions {
   stage?: string[];
   profile?: string;
   narrowStage?: string[];
+  noReuse?: boolean;
 }
 
 /** Validate CLI options and run a version-bound verification, retaining evidence and releasing owned resources. */
@@ -232,7 +233,8 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         selectedStages,
         offline,
       );
-    if (config) prepareIncrementalVerification(run, config, checkout, selectedStages, offline);
+    if (config)
+      prepareIncrementalVerification(run, config, checkout, selectedStages, offline, values.noReuse);
     if (
       !phaseBinding &&
       !run.narrowRequests.size &&
@@ -250,6 +252,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
         run.policyDigest,
         checkout,
         offline,
+        values.noReuse,
       );
       if (reused)
         return {
@@ -257,6 +260,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
           executed_count: 0,
           reused_count: 0,
           skipped_count: manifest?.receipt.skipped_stages.length ?? 0,
+          ...(manifest && { skipped_stages: manifest.receipt.skipped_stages }),
         };
     }
 
@@ -283,6 +287,7 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       executed_count: run.results.filter((result) => !("reused" in result && result.reused)).length,
       reused_count: run.results.filter((result) => "reused" in result && result.reused).length,
       skipped_count: manifest?.receipt.skipped_stages.length ?? 0,
+      ...(manifest && { skipped_stages: manifest.receipt.skipped_stages }),
       ...(run.profile !== undefined && { verification_profile: run.profile }),
       ...(run.narrowedStages.length && {
         narrowed_count: run.narrowedStages.length,

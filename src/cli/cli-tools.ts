@@ -11,6 +11,8 @@ import type { GitDriftCliOptions } from "../workbench-ops/wb-git-drift";
 import type { VerifyOptions } from "../verify/wb-verify";
 import { redactSecrets } from "../shared/redact";
 
+type VerifyCommandOptions = VerifyOptions & { plan?: boolean; json?: boolean; reuse?: boolean };
+
 /**
  * Register verification options and preserve the explicit command after the first separator verbatim.
  * Load the verifier during execution and derive the exit status from its result.
@@ -35,6 +37,12 @@ function registerVerifyCommand(program: Command) {
       collectOption,
     )
     .option("--replace", "Replace an active verification of the same SHA (full verification only)")
+    .option(
+      "--plan",
+      "Preview configured stages and static preflight without executing or recording verification",
+    )
+    .option("--json", "Print JSON (default for execution)")
+    .option("--no-reuse", "Disable whole-receipt and stage-proof reuse")
     .option("--isolated", "Run in a temporary checkout, with declared prepare actions before verification")
     .option("--offline", "Set FORGE_VERIFY_OFFLINE=1 for prepare actions")
     .option("--fixture-env <name>", "Allow an environment fixture", collectOption)
@@ -82,9 +90,20 @@ function registerVerifyCommand(program: Command) {
     return parseOptions(separator === -1 ? argv : argv.slice(0, separator));
   };
   preserveOptionValueSyntax(verify);
-  verify.action(async (options: VerifyOptions) => {
-    const { verifyCli } = await import("../verify/wb-verify");
+  verify.action(async (options: VerifyCommandOptions) => {
     try {
+      options.noReuse = options.reuse === false;
+      if (options.plan) {
+        const { verifyPlanCli, formatVerificationPlan } = await import("../verify/verification-plan");
+        const result = verifyPlanCli(options, forwarded);
+        if (options.json) printResult(result);
+        else {
+          console.log(formatVerificationPlan(result));
+          process.exitCode = result.ok ? 0 : 1;
+        }
+        return;
+      }
+      const { verifyCli } = await import("../verify/wb-verify");
       printResult(verifyCli(options, forwarded));
     } catch (error) {
       throw new Error(redactSecrets(error instanceof Error ? error.message : String(error)));

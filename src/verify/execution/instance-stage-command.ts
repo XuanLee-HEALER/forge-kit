@@ -56,6 +56,7 @@ interface StageContext {
   env: NodeJS.ProcessEnv;
   environment: VerificationEnvironment;
   stageInputs?: VerificationStageInputs;
+  staticObservation?: boolean;
 }
 
 /** Construct the exact stage invocation for both the verification preflight and stage runner. */
@@ -74,11 +75,13 @@ export function instanceStageCommand(
   if (verification?.stageInputs) recheckVerificationManifest(verification.stageInputs);
   const action = config.actions.get(stage.value.action)!.value;
   const environment = verification?.environment ?? standalone?.environment;
-  const scopes = enterVerificationScope(
-    root,
-    { stage: id, task: verification?.task, head: verification?.head },
-    verification?.env,
-  );
+  const scopes = verification?.staticObservation
+    ? undefined
+    : enterVerificationScope(
+        root,
+        { stage: id, task: verification?.task, head: verification?.head },
+        verification?.env,
+      );
   return {
     argv: [...action.argv, ...stage.value.options],
     cwd: verification

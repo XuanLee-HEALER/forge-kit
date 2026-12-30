@@ -56,6 +56,7 @@ export function verificationCommandPlan(
   prepare: string[],
   stages: string[],
   offline: boolean,
+  staticObservation = false,
 ) {
   const { snap, schedule } = run;
   const scope = {
@@ -93,6 +94,7 @@ export function verificationCommandPlan(
       task: snap.task_id,
       env: checkout.baseEnv,
       stageInputs: run.stageInputs,
+      staticObservation,
     });
     const binding = bindVerificationAction(scope, config.actions.get(stage.action)!.value, command, roots);
     stageBindings.set(id, binding);

@@ -30,6 +30,7 @@ export function executionSnapshot(
   ledger: LedgerReader,
   target: Target,
   diagnoseDirtyCheckout?: (repo: string, checkoutDir: string) => void,
+  observePlanBlock?: (error: unknown) => void,
 ) {
   const root = ledger.workbenchRoot;
   if (target.repo) target = { ...target, repo: canonicalRepoPath(root, target.repo) };
@@ -72,7 +73,14 @@ export function executionSnapshot(
   if (rows.length !== 1) throw new Error("Cannot identify a unique task attachment");
   const attachment = rows[0];
   resolveTaskCheckout(root, attachment);
-  cleanCheckout(checkoutDir, () => diagnoseDirtyCheckout?.(repo, checkoutDir));
+  try {
+    cleanCheckout(checkoutDir, () => diagnoseDirtyCheckout?.(repo, checkoutDir));
+  } catch (error) {
+    // A readonly plan can display the blocked target. Executing callers
+    // must still stop before accepting a dirty checkout snapshot.
+    if (!observePlanBlock) throw error;
+    observePlanBlock(error);
+  }
   const spec = getSpecState(ledger, task_id, { delivery: { repo, head_sha: head, checkoutDir } });
   if (spec.drift_detected || spec.state === "AMENDED")
     throw new Error("Frozen specification or tests changed; restore or refreeze before verification");
