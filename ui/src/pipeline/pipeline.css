@@ -276,3 +276,15 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.pipeline-readiness-detail,
+.pipeline-stage-evidence {
+  margin: 8px 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.pipeline details > summary {
+  cursor: pointer;
+  font-size: 13px;
+}

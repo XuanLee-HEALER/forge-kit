@@ -87,6 +87,44 @@ const verifyRound = fields({
   ),
   selection: nullable(array(fields({ stage: str, status: nullable(str), reason: nullable(str) }))),
 });
+const phaseRecord = fields({
+  phase_id: str,
+  title: str,
+  scope: nullable(str),
+  exit_criteria: nullable(strings),
+  status: str,
+  start_seq: num,
+  checkpoint_seq: nullable(num),
+  summary: nullable(str),
+  next: nullable(str),
+  freeze_seq: nullable(num),
+  targets: array(fields(target)),
+});
+const evidenceReceipt = fields({
+  repo: str,
+  branch: str,
+  sha: str,
+  ts: str,
+  role: nullable(str),
+  freeze_seq: nullable(num),
+  summary: nullable(str),
+  stage_diagnostics: nullable(
+    array(fields({ stage: str, non_inherited_reason: str, non_inherited_detail: nullable(str) })),
+  ),
+});
+const evidenceHistory = fields({
+  state: str,
+  pass_count: num,
+  latest_pass: nullable(evidenceReceipt),
+  latest_failure: nullable(evidenceReceipt),
+  reason: nullable(str),
+});
+const evidenceSummary = fields({
+  review: evidenceHistory,
+  verify: evidenceHistory,
+  fat: evidenceHistory,
+  overall: evidenceHistory,
+});
 const check = fields({
   task: fields({ ...identity, endpoint: str, parent_task_id: nullable(str) }),
   parent: nullable(fields(identity)),
@@ -102,7 +140,34 @@ const check = fields({
     ),
   ),
   task_repos: nullable(array(fields({ ...binding, base_sha: nullable(str), source: str }))),
-  readiness: nullable(fields({ state: nullable(str) })),
+  readiness: nullable(
+    fields({
+      state: nullable(str),
+      missing: nullable(strings),
+      attachments: nullable(
+        array(
+          fields({
+            ...binding,
+            state: str,
+            reason: nullable(str),
+            result: nullable(fields({ missing: nullable(strings) })),
+          }),
+        ),
+      ),
+    }),
+  ),
+  stages: nullable(
+    array(
+      fields({
+        id: str,
+        state: str,
+        missing: strings,
+        attachments: array(fields({ ...binding, state: str, missing: strings })),
+      }),
+    ),
+  ),
+  evidence_summary: nullable(evidenceSummary),
+  attachment_evidence: nullable(array(fields({ repo: str, branch: str, evidence_summary: evidenceSummary }))),
   closure: nullable(
     fields({
       status: str,
@@ -134,20 +199,10 @@ const check = fields({
   ),
   phase: nullable(
     fields({
-      current: nullable(
-        fields({
-          phase_id: str,
-          title: str,
-          scope: nullable(str),
-          exit_criteria: nullable(strings),
-          status: str,
-          start_seq: num,
-          checkpoint_seq: nullable(num),
-          summary: nullable(str),
-          next: nullable(str),
-          freeze_seq: nullable(num),
-          targets: array(fields(target)),
-        }),
+      current: nullable(phaseRecord),
+      history: nullable(array(phaseRecord)),
+      targets: nullable(
+        array(fields({ ...target, effective_base_sha: str, review_floor_seq: num, error: nullable(str) })),
       ),
       checkpoints: nullable(
         array(

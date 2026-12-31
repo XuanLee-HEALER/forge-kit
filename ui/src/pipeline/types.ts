@@ -1,3 +1,4 @@
+import type { EvidenceSummary, Stage, TaskDetail } from "../contracts";
 import type { Freshness } from "../../../src/ui/read-model/snapshot";
 
 export interface Binding {
@@ -69,6 +70,7 @@ export interface ReviewGroup extends Binding {
   required_roles: string[] | null;
   recorded_roles: string[] | null;
   rounds: ReviewRound[] | null;
+  result?: unknown;
 }
 
 interface VerificationStage {
@@ -93,6 +95,20 @@ export interface VerifyRound extends Receipt {
   selection: Array<{ stage: string; status: string | null; reason: string | null }> | null;
 }
 
+interface PhaseRecord {
+  phase_id: string;
+  title: string;
+  scope?: string;
+  exit_criteria?: string[];
+  status: string;
+  start_seq: number;
+  checkpoint_seq?: number;
+  summary?: string;
+  next?: string;
+  freeze_seq: number | null;
+  targets: PhaseTarget[];
+}
+
 export interface WorkflowData {
   closure?: import("../contracts").Closure;
   task: TaskIdentity & { endpoint: string; parent_task_id: string | null };
@@ -106,7 +122,10 @@ export interface WorkflowData {
     }
   > | null;
   task_repos: Array<Binding & { base_sha: string | null; source: string }> | null;
-  readiness: { state: string | null } | null;
+  readiness: TaskDetail["readiness"];
+  stages?: Stage[] | null;
+  evidence_summary?: EvidenceSummary | null;
+  attachment_evidence?: TaskDetail["attachment_evidence"] | null;
   spec: {
     state: string | null;
     freeze_seq: number | null;
@@ -116,19 +135,11 @@ export interface WorkflowData {
     repos: SpecRepository[] | null;
   } | null;
   phase: {
-    current: {
-      phase_id: string;
-      title: string;
-      scope?: string;
-      exit_criteria?: string[];
-      status: string;
-      start_seq: number;
-      checkpoint_seq?: number;
-      summary?: string;
-      next?: string;
-      freeze_seq: number | null;
-      targets: PhaseTarget[];
-    } | null;
+    current: PhaseRecord | null;
+    history?: PhaseRecord[] | null;
+    targets?: Array<
+      PhaseTarget & { effective_base_sha: string; review_floor_seq: number; error?: string }
+    > | null;
     checkpoints: PhaseCheckpoint[] | null;
     pivots: Array<{
       from_phase_id: string;

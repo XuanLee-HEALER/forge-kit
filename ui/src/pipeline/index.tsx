@@ -1,8 +1,8 @@
-import { ClosureNote } from "../modules/evidence-history";
+import { ClosureNote, HistoryHint, TaskEvidenceHistory } from "../modules/evidence-history";
 import { taskHref } from "../client";
 import type { DigTarget } from "../registry/types";
 import { ReviewSection } from "./review";
-import { Fact, Status, TextList, Unknown } from "./shared";
+import { BindingFacts, Fact, JsonFact, Status, TextList, Unknown } from "./shared";
 import { PhaseSection, SpecSection } from "./spec-phase";
 import type { WorkflowData } from "./types";
 import { VerifySection, ShipSection } from "./verify-ship";
@@ -117,6 +117,42 @@ export function Workflow({
             ))
           )}
         </div>
+        {data.evidence_summary && <TaskEvidenceHistory summary={data.evidence_summary} />}
+        {data.readiness && (
+          <details className="pipeline-readiness-detail">
+            <summary>就绪详情</summary>
+            <TextList items={data.readiness.missing} />
+            {data.readiness.attachments?.map((attachment, index) => (
+              <div className="pipeline-round" key={index}>
+                <BindingFacts binding={attachment} />
+                <Status value={attachment.state} />
+                <TextList items={attachment.result?.missing} />
+                {attachment.reason && <p>{attachment.reason}</p>}
+                {attachment.result && (
+                  <details>
+                    <summary>完整就绪记录</summary>
+                    <JsonFact value={attachment.result} />
+                  </details>
+                )}
+              </div>
+            ))}
+          </details>
+        )}
+        {data.attachment_evidence?.length ? (
+          <details className="pipeline-readiness-detail">
+            <summary>仓库历史取证</summary>
+            {data.attachment_evidence.map((entry, index) => (
+              <div key={index}>
+                <code>
+                  {entry.repo} · {entry.branch}
+                </code>
+                {(["review", "verify", "fat"] as const).map((kind) => (
+                  <HistoryHint kind={kind} history={entry.evidence_summary[kind]} expanded key={kind} />
+                ))}
+              </div>
+            ))}
+          </details>
+        ) : null}
         <nav className="pipeline-nav" aria-label="工作流五节点">
           {nodes.map((node) => (
             <button
@@ -147,11 +183,28 @@ export function Workflow({
         </nav>
       </header>
       <div className="pipeline-sections">
-        <SpecSection spec={data.spec} openDig={openDig} />
+        <SpecSection
+          spec={data.spec}
+          openDig={openDig}
+          stage={data.stages?.find((stage) => stage.id === "spec")}
+        />
         <PhaseSection phase={data.phase} openDig={openDig} />
-        <ReviewSection groups={data.review} openEvent={openEvent} />
-        <VerifySection verify={data.verify} openEvent={openEvent} />
-        <ShipSection ship={data.ship} gaps={data.gaps} openEvent={openEvent} />
+        <ReviewSection
+          groups={data.review}
+          openEvent={openEvent}
+          stage={data.stages?.find((stage) => stage.id === "review")}
+        />
+        <VerifySection
+          verify={data.verify}
+          openEvent={openEvent}
+          stage={data.stages?.find((stage) => stage.id === "verify")}
+        />
+        <ShipSection
+          ship={data.ship}
+          gaps={data.gaps}
+          openEvent={openEvent}
+          stage={data.stages?.find((stage) => stage.id === "ship")}
+        />
       </div>
     </div>
   );

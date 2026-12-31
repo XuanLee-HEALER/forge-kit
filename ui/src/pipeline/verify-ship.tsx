@@ -1,5 +1,15 @@
+import type { Stage } from "../contracts";
 import { timestamp } from "../components";
-import { BindingFacts, EvidenceLink, Fact, Section, Status, TextList, Unknown } from "./shared";
+import {
+  BindingFacts,
+  EvidenceLink,
+  Fact,
+  Section,
+  StageEvidence,
+  Status,
+  TextList,
+  Unknown,
+} from "./shared";
 import type { VerifyRound, WorkflowData } from "./types";
 
 function VerificationRound({
@@ -113,14 +123,17 @@ function VerificationRound({
 }
 
 export function VerifySection({
+  stage,
   verify,
   openEvent,
 }: {
   verify: WorkflowData["verify"];
   openEvent: (seq: number) => void;
+  stage?: Stage;
 }) {
   return (
     <Section id="verify" title="Verify">
+      <StageEvidence stage={stage} />
       {verify == null ? (
         <Unknown />
       ) : (
@@ -153,6 +166,7 @@ export function VerifySection({
 }
 
 export function ShipSection({
+  stage,
   ship,
   gaps,
   openEvent,
@@ -160,9 +174,11 @@ export function ShipSection({
   ship: WorkflowData["ship"];
   gaps: WorkflowData["gaps"];
   openEvent: (seq: number) => void;
+  stage?: Stage;
 }) {
   return (
     <Section id="ship" title="Ship & Gaps">
+      <StageEvidence stage={stage} endpoint={ship?.endpoint ?? undefined} />
       {ship == null ? (
         <Unknown />
       ) : (

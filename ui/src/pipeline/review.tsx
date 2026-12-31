@@ -1,4 +1,15 @@
-import { BindingFacts, EvidenceLink, Fact, JsonFact, Section, Status, TextList, Unknown } from "./shared";
+import type { Stage } from "../contracts";
+import {
+  BindingFacts,
+  EvidenceLink,
+  Fact,
+  JsonFact,
+  Section,
+  StageEvidence,
+  Status,
+  TextList,
+  Unknown,
+} from "./shared";
 import type { ReviewGroup, ReviewRound, ReviewWaiver } from "./types";
 
 function Waiver({ waiver }: { waiver: ReviewWaiver }) {
@@ -105,14 +116,17 @@ function RoleMatrix({ group }: { group: ReviewGroup }) {
 }
 
 export function ReviewSection({
+  stage,
   groups,
   openEvent,
 }: {
   groups: ReviewGroup[] | null;
   openEvent: (seq: number) => void;
+  stage?: Stage;
 }) {
   return (
     <Section id="review" title="Review">
+      <StageEvidence stage={stage} />
       {groups == null ? (
         <Unknown />
       ) : groups.length === 0 ? (
@@ -125,6 +139,12 @@ export function ReviewSection({
           >
             <BindingFacts binding={group} />
             <RoleMatrix group={group} />
+            {group.result != null && (
+              <details>
+                <summary>评审结果</summary>
+                <JsonFact value={group.result} />
+              </details>
+            )}
             {group.rounds == null ? (
               <Unknown />
             ) : group.rounds.length === 0 ? (

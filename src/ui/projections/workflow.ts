@@ -137,6 +137,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: number | null;
       required_roles: string[] | null;
       recorded_roles: string[] | null;
+      result: ReviewEvent[] | null;
       rounds: (ReviewEvent & {
         report_status: string | null;
         open_issues: string[] | null;
@@ -162,6 +163,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: entry.freeze_seq,
       required_roles: entry.required,
       recorded_roles: active && !attachment?.result ? null : entry.recorded,
+      result: entry.result ?? null,
       rounds: [],
     });
   }
@@ -174,6 +176,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: event.freeze_seq,
       required_roles: null,
       recorded_roles: null,
+      result: null,
       rounds: [],
     };
     const source = bySeq.get(event.seq);
@@ -278,6 +281,9 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     children: detail.children,
     task_repos: repos,
     readiness: detail.readiness,
+    stages: detail.stages,
+    evidence_summary: "evidence_summary" in detail ? detail.evidence_summary : null,
+    attachment_evidence: "attachment_evidence" in detail ? detail.attachment_evidence : null,
     ...("closure" in detail && { closure: detail.closure }),
     spec: spec
       ? {
@@ -318,9 +324,19 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
   };
   if (active) return result;
   const bindingFields = { repo: "identifier", branch: "identifier" } as const;
+  const receiptFields = { latest_pass: bindingFields, latest_failure: bindingFields };
+  const evidenceFields = {
+    review: receiptFields,
+    verify: receiptFields,
+    fat: receiptFields,
+    overall: receiptFields,
+  };
   return redactArchivedUiValue(ledger.workbenchRoot, result, {
     task_repos: [bindingFields],
     readiness: { attachments: [bindingFields] },
+    stages: [{ attachments: [bindingFields] }],
+    evidence_summary: evidenceFields,
+    attachment_evidence: [{ ...bindingFields, evidence_summary: evidenceFields }],
     spec: { repos: [bindingFields], drifted_files: ["identifier"], drifted_locked_tests: ["identifier"] },
     phase: {
       current: { targets: [bindingFields] },
@@ -329,7 +345,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       checkpoints: [bindingFields],
       pivots: [{ targets: [bindingFields] }],
     },
-    review: [{ ...bindingFields, rounds: [bindingFields] }],
+    review: [{ ...bindingFields, rounds: [bindingFields], result: [bindingFields] }],
     verify: { latest: bindingFields, history: [bindingFields] },
     ship: { receipts: [bindingFields], stage: { attachments: [bindingFields] } },
     children: [{ absorbed: ["identifier"], discarded: ["identifier"], pending: ["identifier"] }],

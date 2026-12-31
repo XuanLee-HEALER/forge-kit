@@ -1,14 +1,17 @@
+import type { Stage } from "../contracts";
 import { State } from "../components";
 import type { DigTarget } from "../registry/types";
-import { Fact, JsonFact, Section, Status, TextList, Unknown } from "./shared";
+import { Fact, JsonFact, Section, StageEvidence, Status, TextList, Unknown } from "./shared";
 import type { WorkflowData } from "./types";
 
 export function SpecSection({
+  stage,
   spec,
   openDig,
 }: {
   spec: WorkflowData["spec"];
   openDig: (target: DigTarget) => void;
+  stage?: Stage;
 }) {
   return (
     <Section
@@ -24,6 +27,7 @@ export function SpecSection({
         </button>
       }
     >
+      <StageEvidence stage={stage} />
       {spec == null ? (
         <Unknown />
       ) : (
@@ -147,6 +151,49 @@ export function PhaseSection({
           ) : (
             <Unknown />
           )}
+          <h3>Phase history</h3>
+          {phase.history == null ? (
+            <Unknown />
+          ) : phase.history.length === 0 ? (
+            <p className="muted">无阶段历史</p>
+          ) : (
+            phase.history.map((record) => (
+              <div className="pipeline-round" key={record.start_seq}>
+                <div className="pipeline-line">
+                  <code>{record.phase_id}</code>
+                  <strong>{record.title}</strong>
+                  <Status value={record.status} />
+                </div>
+                <dl className="pipeline-facts">
+                  <Fact name="Start seq" value={record.start_seq} />
+                  <Fact name="Checkpoint seq" value={record.checkpoint_seq} />
+                  <Fact name="Freeze seq" value={record.freeze_seq} />
+                  <Fact name="Scope" value={record.scope} />
+                  <Fact name="Exit criteria" value={<TextList items={record.exit_criteria} />} />
+                  <Fact name="Summary" value={record.summary} />
+                  <Fact name="Next" value={record.next} />
+                </dl>
+              </div>
+            ))
+          )}
+          <h3>Effective targets</h3>
+          {phase.targets == null ? (
+            <Unknown />
+          ) : (
+            phase.targets.map((target, index) => (
+              <div className="pipeline-round" key={index}>
+                <code>
+                  {target.repo} / {target.branch}
+                </code>
+                <dl className="pipeline-facts">
+                  <Fact name="Base SHA" value={<code>{target.base_sha}</code>} />
+                  <Fact name="有效评审起点" value={<code>{target.effective_base_sha}</code>} />
+                  <Fact name="Review floor" value={target.review_floor_seq} />
+                  {target.error && <Fact name="Error" value={target.error} />}
+                </dl>
+              </div>
+            ))
+          )}
           <h3>Checkpoints</h3>
           {phase.checkpoints == null ? (
             <Unknown />
@@ -209,7 +256,7 @@ export function PhaseSection({
                     <strong>
                       {pivot.from_phase_id} → {pivot.to_phase_id}
                     </strong>
-                    <Status value="PIVOTED" />
+                    {phase.history == null && <Status value="PIVOTED" />}
                     <button
                       type="button"
                       className="pipeline-evidence"

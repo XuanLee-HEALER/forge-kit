@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { State, timestamp } from "../components";
+import { GateStatus, State, timestamp } from "../components";
+import type { Stage } from "../contracts";
 import type { Binding, Receipt } from "./types";
 
 const labels: Record<string, string> = {
@@ -106,5 +107,26 @@ export function Section({
       </header>
       <div className="pipeline-section-body">{children}</div>
     </section>
+  );
+}
+
+/** Display the gate verdict and its exact per-repository readiness evidence. */
+export function StageEvidence({ stage, endpoint }: { stage?: Stage; endpoint?: string }) {
+  if (!stage) return null;
+  return (
+    <details className="pipeline-stage-evidence">
+      <summary>
+        <GateStatus id={stage.id} state={stage.state} endpoint={endpoint} /> · {stage.missing.length} 项缺口 ·
+        门禁详情
+      </summary>
+      <TextList items={stage.missing} empty="无缺口记录" />
+      {stage.attachments.map((attachment, index) => (
+        <div className="pipeline-round" key={index}>
+          <BindingFacts binding={attachment} />
+          <GateStatus id={stage.id} state={attachment.state} endpoint={endpoint} />
+          <TextList items={attachment.missing} empty="无缺口记录" />
+        </div>
+      ))}
+    </details>
   );
 }
