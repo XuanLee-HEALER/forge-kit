@@ -287,6 +287,12 @@ test("V05 full task review floors and missing reviewers remain authoritative aft
       f.ledger("amend", f.task, "--scope", "requirement", "--reason", "Clarify existing requirement");
       const path = f.specDir + "/ssot.md";
       f.s.privateFile(path, "Clarification of existing requirement.\n" + f.s.read(path));
+      for (const hook of f.s.hook("UserPromptSubmit", {
+        session_id: f.s.env.FORGE_SESSION_ID,
+        prompt: `确认规格 ${f.task}`,
+      })) {
+        expect(hook.code, hook.text).toBe(0);
+      }
       f.freeze();
       const revised = f.ledger("spec-status", f.task);
       for (const role of roles) expect(revised.review_floor_seq[role]).toBe(revised.freeze_seq);
