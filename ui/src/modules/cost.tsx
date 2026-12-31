@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "../icons";
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import { instanceApi, instanceHref, taskApi, taskHref, useResource } from "../client";
 import { Empty, ResourceView, Section, State, timestamp } from "../components";
 import type { CostReport, CostRollup, CostUsage, InstanceCost, Rework, TaskCost } from "../contracts";
@@ -57,34 +57,34 @@ const coverageNames = {
 function CostMetrics({ report }: { report: CostReport }) {
   const { coverage, usage, estimated_cost } = report;
   return (
-    <div class="cost-metrics">
-      <div class="cost-metric">
+    <div className="cost-metrics">
+      <div className="cost-metric">
         <span>
           <Database size={16} aria-hidden="true" />总 Token
         </span>
-        <strong class="mono">{formatCount(usage?.total_tokens)}</strong>
+        <strong className="mono">{formatCount(usage?.total_tokens)}</strong>
       </div>
-      <div class="cost-metric">
+      <div className="cost-metric">
         <span>
           <Gauge size={16} aria-hidden="true" />
           缓存命中率
         </span>
-        <strong class="mono">{formatPercent(usage?.cache_hit_rate)}</strong>
+        <strong className="mono">{formatPercent(usage?.cache_hit_rate)}</strong>
       </div>
-      <div class="cost-metric">
+      <div className="cost-metric">
         <span>
           <ReceiptText size={16} aria-hidden="true" />
           估算费用 <small>USD</small>
         </span>
-        <strong class="mono">{formatCost(estimated_cost)}</strong>
+        <strong className="mono">{formatCost(estimated_cost)}</strong>
         {estimated_cost == null && <small>完整估价不可用</small>}
       </div>
-      <div class="cost-metric">
+      <div className="cost-metric">
         <span>
           <ScanLine size={16} aria-hidden="true" />
           摘要覆盖
         </span>
-        <strong class="mono">
+        <strong className="mono">
           {formatCount(coverage?.readable_summaries)} <small>/ {formatCount(coverage?.matched_tasks)}</small>
         </strong>
         <small>可读摘要 / 匹配任务</small>
@@ -100,10 +100,10 @@ function CostCoverage({ report }: { report: CostReport }) {
   return (
     <>
       {counters.length > 0 && (
-        <ul class="cost-coverage" aria-label="摘要覆盖情况">
+        <ul className="cost-coverage" aria-label="摘要覆盖情况">
           {counters.map(({ label, count }) => (
             <li key={label}>
-              <span>{label}</span> <strong class="mono">{formatCount(count)}</strong>
+              <span>{label}</span> <strong className="mono">{formatCount(count)}</strong>
             </li>
           ))}
         </ul>
@@ -115,11 +115,11 @@ function CostCoverage({ report }: { report: CostReport }) {
 
 function UsageDetails({ usage }: { usage?: CostUsage | null }) {
   return (
-    <dl class="cost-usage" aria-label="Token 明细">
+    <dl className="cost-usage" aria-label="Token 明细">
       {Object.entries(usageDetails).map(([key, label]) => (
         <div key={key}>
           <dt>{label}</dt>
-          <dd class="mono">{formatCount(usage?.[key as keyof typeof usageDetails])}</dd>
+          <dd className="mono">{formatCount(usage?.[key as keyof typeof usageDetails])}</dd>
         </div>
       ))}
     </dl>
@@ -129,7 +129,7 @@ function UsageDetails({ usage }: { usage?: CostUsage | null }) {
 function Share({ count, total }: { count: number | null; total?: number | null }) {
   const fraction = count != null && total != null && total > 0 ? count / total : null;
   return (
-    <div class="cost-share mono">
+    <div className="cost-share mono">
       {fraction != null && <progress aria-label="Token 占比" value={Math.min(fraction, 1)} max={1} />}
       <span>{formatPercent(fraction)}</span>
     </div>
@@ -150,8 +150,8 @@ function CostBuckets({
   return (
     <Section title={title}>
       {rows.length ? (
-        <div class="table-scroll" role="region" aria-label={title} tabIndex={0}>
-          <table class="table data-table cost-table" aria-label={title}>
+        <div className="table-scroll" role="region" aria-label={title} tabIndex={0}>
+          <table className="table data-table cost-table" aria-label={title}>
             <thead>
               <tr>
                 <th scope="col">分组</th>
@@ -162,7 +162,7 @@ function CostBuckets({
                 <th scope="col">占比</th>
               </tr>
             </thead>
-            <tbody class="mono">
+            <tbody className="mono">
               {rows.map(([name, row]) => (
                 <tr key={name}>
                   <th scope="row">{name || "未知"}</th>
@@ -198,11 +198,11 @@ function CostBreakdown({ report }: { report: CostReport }) {
 
 function ReworkDetails({ rework }: { rework?: Rework | null }) {
   return (
-    <dl class="cost-usage" aria-label="返工明细">
+    <dl className="cost-usage" aria-label="返工明细">
       {Object.entries(reworkNames).map(([key, label]) => (
         <div key={key}>
           <dt>{label}</dt>
-          <dd class="mono">{formatCount(rework?.[key as keyof Rework])}</dd>
+          <dd className="mono">{formatCount(rework?.[key as keyof Rework])}</dd>
         </div>
       ))}
     </dl>
@@ -213,14 +213,14 @@ function ReworkRank({ instanceId, rows }: { instanceId: string; rows: InstanceCo
   return (
     <Section title="返工排行">
       {rows.length ? (
-        <ol class="rework-rank">
+        <ol className="rework-rank">
           {rows.map(({ task_id, score }, index) => (
             <li key={`${task_id}:${index}`}>
               <a href={taskHref(instanceId, task_id)}>
-                <span class="rework-rank-number mono">{index + 1}</span>
+                <span className="rework-rank-number mono">{index + 1}</span>
                 <code>{task_id}</code>
-                <span class="rework-rank-score">
-                  <strong class="mono">{formatCount(score)}</strong> 次
+                <span className="rework-rank-score">
+                  <strong className="mono">{formatCount(score)}</strong> 次
                 </span>
                 <ArrowRight size={16} aria-hidden="true" />
               </a>
@@ -239,19 +239,19 @@ export function InstanceCostPage({ instanceId, revision }: { instanceId: string;
   const [days, setDays] = useState<InstanceCost["days"]>(30);
   const request = useResource<InstanceCost>(`${instanceApi(instanceId)}/cost?days=${days}`, revision);
   return (
-    <div class="cost-page">
-      <header class="cost-header">
+    <div className="cost-page">
+      <header className="cost-header">
         <div>
-          <a class="back-link" href={instanceHref(instanceId)}>
+          <a className="back-link" href={instanceHref(instanceId)}>
             <ArrowLeft size={16} aria-hidden="true" />
             工作台总览
           </a>
           <h1>成本与返工</h1>
         </div>
-        <div class="cost-windows" role="group" aria-label="成本时间范围">
+        <div className="cost-windows" role="group" aria-label="成本时间范围">
           {windowChoices.map(([value, label]) => (
             <button
-              class="control"
+              className="control"
               type="button"
               key={value}
               aria-pressed={days === value}
@@ -264,9 +264,9 @@ export function InstanceCostPage({ instanceId, revision }: { instanceId: string;
       </header>
       <ResourceView {...request}>
         {(report) => (
-          <div class="cost-sections">
+          <div className="cost-sections">
             {report.since_at && (
-              <p class="cost-since muted">按任务创建时间，自 {timestamp(report.since_at)} 起</p>
+              <p className="cost-since muted">按任务创建时间，自 {timestamp(report.since_at)} 起</p>
             )}
             <CostMetrics report={report} />
             <CostCoverage report={report} />
@@ -310,19 +310,19 @@ function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRo
   ];
   return (
     <Section title="总成本 Rollup（父 + 全部子任务）">
-      <div class="cost-sections">
-        <div class="cost-metrics">
+      <div className="cost-sections">
+        <div className="cost-metrics">
           {metrics.map(([label, value]) => (
-            <div class="cost-metric" key={label}>
+            <div className="cost-metric" key={label}>
               <span>{label}</span>
-              <strong class="mono">{value}</strong>
+              <strong className="mono">{value}</strong>
             </div>
           ))}
         </div>
-        {incomplete && <p class="warning-note">审计或计费用量不完整，合计仅反映可核对的数据。</p>}
+        {incomplete && <p className="warning-note">审计或计费用量不完整，合计仅反映可核对的数据。</p>}
         <ObservationWarnings warnings={warnings} />
-        <div class="table-scroll" role="region" aria-label="父子任务成本明细" tabIndex={0}>
-          <table class="table data-table" aria-label="父子任务成本明细">
+        <div className="table-scroll" role="region" aria-label="父子任务成本明细" tabIndex={0}>
+          <table className="table data-table" aria-label="父子任务成本明细">
             <caption>各行按任务自身列示，共享会话在合计时去重。</caption>
             <thead>
               <tr>
@@ -355,10 +355,10 @@ function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRo
                       </details>
                     )}
                   </td>
-                  <td class="mono">
+                  <td className="mono">
                     {row.usage?.total_tokens == null ? "未知" : formatCount(row.usage.total_tokens)}
                   </td>
-                  <td class="mono">
+                  <td className="mono">
                     {row.estimated_cost_usd == null ? "未知" : formatCost(row.estimated_cost_usd)}
                   </td>
                 </tr>
@@ -383,7 +383,7 @@ export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) 
   return (
     <ResourceView {...request}>
       {(report) => (
-        <div class="cost-sections cost-drawer">
+        <div className="cost-sections cost-drawer">
           {report.rollup && report.rollup.children.length > 0 && (
             <>
               <FamilyCost instanceId={instanceId} rollup={report.rollup} />
@@ -392,9 +392,9 @@ export function CostDrawer({ instanceId, taskId, open, revision }: ModuleProps) 
           )}
           <CostMetrics report={report} />
           <CostCoverage report={report} />
-          {report.shared_session && <p class="warning-note">此任务与其他任务共享会话。</p>}
+          {report.shared_session && <p className="warning-note">此任务与其他任务共享会话。</p>}
           {report.overlapping_tasks && report.overlapping_tasks.length > 0 && (
-            <div class="cost-overlap warning-note">
+            <div className="cost-overlap warning-note">
               <strong>重叠任务</strong>
               <ul>
                 {report.overlapping_tasks.map((task, index) => (

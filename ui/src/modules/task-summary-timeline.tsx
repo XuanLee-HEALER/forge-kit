@@ -1,5 +1,5 @@
 import { FileText, ListTree } from "../icons";
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import { BindingLine, Empty, Section, State, timestamp } from "../components";
 import type { ModuleProps } from "../registry/types";
 
@@ -22,7 +22,7 @@ export function MilestoneTimeline({ task, openDig }: ModuleProps) {
       title="关键里程碑"
       label={
         <select
-          class="control"
+          className="control"
           aria-label="里程碑类型"
           value={filter}
           onChange={(event) => setFilter(event.currentTarget.value)}
@@ -46,23 +46,23 @@ export function MilestoneTimeline({ task, openDig }: ModuleProps) {
       {items.length === 0 ? (
         <Empty>没有符合条件的里程碑。</Empty>
       ) : (
-        <ol class="timeline-list">
+        <ol className="timeline-list">
           {items.map((item) => (
             <li key={item.seq}>
-              <div class="timeline-meta">
+              <div className="timeline-meta">
                 <time>{timestamp(item.ts)}</time>
                 <code>#{item.seq}</code>
               </div>
-              <div class="timeline-entry">
+              <div className="timeline-entry">
                 <div>
                   <code>{item.event_type}</code> {item.kind && <code>{item.kind}</code>}{" "}
                   {item.status && <State state={item.status} />}
                 </div>
                 {item.summary && <p>{item.summary}</p>}
                 {item.repo && <BindingLine repo={item.repo} branch={item.branch} sha={item.sha} />}
-                <div class="timeline-actions">
+                <div className="timeline-actions">
                   <button
-                    class="control"
+                    className="control"
                     type="button"
                     onClick={() => openDig({ kind: "event", seq: item.seq })}
                   >
@@ -71,7 +71,7 @@ export function MilestoneTimeline({ task, openDig }: ModuleProps) {
                   </button>
                   {item.event_type.startsWith("SPEC_") && (
                     <button
-                      class="control"
+                      className="control"
                       type="button"
                       onClick={() => openDig({ kind: "artifact", scope: "spec" })}
                     >

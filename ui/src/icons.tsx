@@ -1,4 +1,4 @@
-import { h, type SVGAttributes, toChildArray } from "preact";
+import { createElement, type SVGAttributes } from "react";
 
 // Shapes and class names from Lucide 1.91.0. See icons-license.txt.
 type Shape = readonly [tag: string, attributes: Record<string, string>];
@@ -19,16 +19,11 @@ function createIcon(iconClasses: string, shapes: readonly Shape[]) {
     strokeWidth = 2,
     absoluteStrokeWidth,
     nonScalingStroke,
-    class: classValue,
     className,
     children,
     ...attributes
   }: IconProps) => {
-    const resolvedClass = typeof classValue === "object" ? classValue?.value : classValue;
-    const resolvedClassName = typeof className === "object" ? className?.value : className;
-    const classes = new Set(
-      `lucide ${iconClasses} ${resolvedClass ?? ""} ${resolvedClassName ?? ""}`.split(/\s+/).filter(Boolean),
-    );
+    const classes = new Set(`lucide ${iconClasses} ${className ?? ""}`.split(/\s+/).filter(Boolean));
     const accessible = Object.entries(attributes).some(
       ([name, value]) => value != null && (name.startsWith("aria-") || name === "role" || name === "title"),
     );
@@ -42,17 +37,17 @@ function createIcon(iconClasses: string, shapes: readonly Shape[]) {
         viewBox="0 0 24 24"
         fill="none"
         stroke={color || "currentColor"}
-        stroke-width={Number.isFinite(scaledStroke) ? scaledStroke : strokeWidth}
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        class={[...classes].join(" ")}
+        strokeWidth={Number.isFinite(scaledStroke) ? scaledStroke : strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={[...classes].join(" ")}
         aria-hidden={accessible ? undefined : "true"}
         {...attributes}
       >
         {shapes.map(([tag, props]) =>
-          h(tag, nonScalingStroke ? { "vector-effect": "non-scaling-stroke", ...props } : props),
+          createElement(tag, nonScalingStroke ? { vectorEffect: "non-scaling-stroke", ...props } : props),
         )}
-        {toChildArray(children)}
+        {children}
       </svg>
     );
   };

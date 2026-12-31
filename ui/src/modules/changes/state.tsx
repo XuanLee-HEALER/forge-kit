@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import { type Resource, useResource } from "../../client";
 import type { ChangeList, ChangeMode, Topic } from "../../contracts";
 

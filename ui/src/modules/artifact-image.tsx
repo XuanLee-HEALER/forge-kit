@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useState } from "preact/hooks";
+import { useContext, useLayoutEffect, useState } from "react";
 import { SnapshotContext } from "../client";
 import { ResourceFailure } from "../components";
 import type { ArtifactImage } from "../contracts";
@@ -156,9 +156,9 @@ export function ArtifactImagePreview({
   const failure = !metadataFailed && error?.metadata === metadata ? error.message : undefined;
   return (
     <>
-      <div class="file-preview-header">
-        <p class="file-path mono">{shown.path}</p>
-        <div class="file-image-meta">
+      <div className="file-preview-header">
+        <p className="file-path mono">{shown.path}</p>
+        <div className="file-image-meta">
           <span>{imageFormats.get(shown.mime_type) ?? shown.mime_type}</span>
           <span>{shown.size_bytes.toLocaleString("zh-CN")} 字节</span>
           {decoded && (
@@ -169,13 +169,13 @@ export function ArtifactImagePreview({
         </div>
       </div>
       {decoded && (
-        <div class="file-image-canvas">
+        <div className="file-image-canvas">
           <img src={decoded.source} alt={shown.path} />
         </div>
       )}
       {failure && <ResourceFailure message={failure} retry={retry} />}
       {!decoded && !failure && !metadataFailed && (
-        <div class="loading-note" role="status">
+        <div className="loading-note" role="status">
           正在读取图片…
         </div>
       )}

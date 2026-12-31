@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import { taskApi, useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { SessionList } from "../../contracts";
@@ -39,15 +39,15 @@ export function SessionsWorkspace({
       {(value) => {
         const active = value.sessions.find((session) => session.session_id === selectedId);
         return (
-          <div class="session-workspace">
-            <div class="session-sidebar" role="region" aria-label="会话树" tabIndex={0}>
+          <div className="session-workspace">
+            <div className="session-sidebar" role="region" aria-label="会话树" tabIndex={0}>
               <AgentSessionTree
                 value={value}
                 selectedId={selectedId}
                 openSession={(id) => setSelection({ target, id })}
               />
             </div>
-            <div class="session-detail">
+            <div className="session-detail">
               {active ? (
                 <SessionInspector
                   key={active.session_id}

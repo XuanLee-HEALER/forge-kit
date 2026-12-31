@@ -1,5 +1,5 @@
-import type { ComponentChildren } from "preact";
-import { useMemo } from "preact/hooks";
+import type { ReactNode } from "react";
+import { useMemo } from "react";
 import {
   markdownDepthLimit,
   type MarkdownNode,
@@ -114,12 +114,12 @@ function validMarkdown(value: unknown): value is MarkdownNode[] {
   return children(value, "block", 1);
 }
 
-function renderChildren(nodes: MarkdownNode[]): ComponentChildren {
+function renderChildren(nodes: MarkdownNode[]): ReactNode {
   return nodes.map(renderNode);
 }
 
 /** Render validated nodes with fixed elements, interaction attributes and scroll regions. */
-function renderNode(node: MarkdownNode, key: number): ComponentChildren {
+function renderNode(node: MarkdownNode, key: number): ReactNode {
   if (typeof node === "string") return node;
   switch (node[0]) {
     case "p":
@@ -142,7 +142,13 @@ function renderNode(node: MarkdownNode, key: number): ComponentChildren {
       return <tr key={key}>{renderChildren(node[1])}</tr>;
     case "table":
       return (
-        <div key={key} class="markdown-table-scroll" tabIndex={0} role="region" aria-label="Markdown 表格">
+        <div
+          key={key}
+          className="markdown-table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Markdown 表格"
+        >
           <table>{renderChildren(node[1])}</table>
         </div>
       );
@@ -158,7 +164,7 @@ function renderNode(node: MarkdownNode, key: number): ComponentChildren {
       );
     case "li":
       return (
-        <li key={key} class={node[1] !== null ? "markdown-task" : undefined}>
+        <li key={key} className={node[1] !== null ? "markdown-task" : undefined}>
           {node[1] !== null && <input type="checkbox" checked={node[1]} disabled />}
           {renderChildren(node[2])}
         </li>
@@ -211,8 +217,8 @@ export function MarkdownView({
     [markdown, mode, text],
   );
   return mode === "source" ? (
-    <pre class="data-block">{text}</pre>
+    <pre className="data-block">{text}</pre>
   ) : (
-    <div class="markdown-view">{content}</div>
+    <div className="markdown-view">{content}</div>
   );
 }

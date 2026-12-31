@@ -23,25 +23,25 @@ const archivedStates = {
 /** Show the same close provenance in the workspace and the archive list. */
 export function ClosureNote({ closure }: { closure: Closure }) {
   return (
-    <span class="evidence-history" data-closure-status={closure.status}>
+    <span className="evidence-history" data-closure-status={closure.status}>
       {closure.status === "available" ? (
-        <span class="history-line">
+        <span className="history-line">
           关账时点{" "}
           <time dateTime={closure.captured_at ?? undefined} title={closure.captured_at ?? undefined}>
             {timestamp(closure.captured_at)}
           </time>
         </span>
       ) : (
-        <span class="history-line">
+        <span className="history-line">
           {closure.status === "missing"
             ? "历史已归档（关账时尚未固化门禁快照）"
             : "历史已归档（关账门禁快照不可用）"}
         </span>
       )}
       {closure.force_reason ? (
-        <span class="history-line">强关原因 {closure.force_reason}</span>
+        <span className="history-line">强关原因 {closure.force_reason}</span>
       ) : closure.force_incomplete ? (
-        <span class="history-line">强制关账</span>
+        <span className="history-line">强制关账</span>
       ) : null}
     </span>
   );
@@ -68,7 +68,7 @@ function Receipt({
   receipt: NonNullable<EvidenceHistory["latest_pass"]> & { summary?: string | null };
 }) {
   return (
-    <span class="history-receipt">
+    <span className="history-receipt">
       <span>{label}</span>
       <time dateTime={receipt.ts} title={receipt.ts}>
         {timestamp(receipt.ts)}
@@ -80,12 +80,12 @@ function Receipt({
       {receipt.freeze_seq != null && <code>冻结 #{receipt.freeze_seq}</code>}
       {receipt.role && <code>{receipt.role}</code>}
       {receipt.stage_diagnostics?.map((diagnostic, index) => (
-        <span class="non-inherited-diagnostic" key={index}>
+        <span className="non-inherited-diagnostic" key={index}>
           <code>{diagnostic.stage}</code> · <code>{diagnostic.non_inherited_reason}</code>
           {diagnostic.non_inherited_detail && <span> {diagnostic.non_inherited_detail}</span>}
         </span>
       ))}
-      {receipt.summary && <span class="history-failure">{receipt.summary}</span>}
+      {receipt.summary && <span className="history-failure">{receipt.summary}</span>}
     </span>
   );
 }
@@ -101,10 +101,10 @@ export function HistoryHint({
   expanded?: boolean;
 }) {
   return (
-    <span class="evidence-history" data-evidence-state={history.state}>
-      <span class="history-line">
-        <span class="history-kind">{names[kind]}</span>
-        <span class="history-state">{statusText(history)}</span>
+    <span className="evidence-history" data-evidence-state={history.state}>
+      <span className="history-line">
+        <span className="history-kind">{names[kind]}</span>
+        <span className="history-state">{statusText(history)}</span>
         {history.pass_count > 0 && <span>{history.pass_count} 次通过</span>}
         {!expanded && history.latest_pass && (
           <time dateTime={history.latest_pass.ts} title={`最近通过 ${history.latest_pass.ts}`}>
@@ -122,15 +122,15 @@ export function HistoryHint({
 export function TaskEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
   const hasReceipts = kinds.some((kind) => summary[kind].latest_pass || summary[kind].latest_failure);
   return (
-    <div class="task-evidence-history" aria-label="历史取证">
-      <div class="history-overview">
+    <div className="task-evidence-history" aria-label="历史取证">
+      <div className="history-overview">
         <HistoryHint kind="overall" history={summary.overall} />
         {kinds.map((kind) => (
           <HistoryHint key={kind} kind={kind} history={summary[kind]} />
         ))}
       </div>
       {hasReceipts && (
-        <details class="history-records">
+        <details className="history-records">
           <summary>查看历史回执</summary>
           {kinds
             .filter((kind) => summary[kind].latest_pass || summary[kind].latest_failure)
@@ -146,7 +146,7 @@ export function TaskEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
 /** Keep archived rows compact while exposing each historical binding in line when opened. */
 export function ArchiveEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
   return (
-    <details class="archive-history">
+    <details className="archive-history">
       <summary>
         <HistoryHint kind="overall" history={summary.overall} />
         <ChevronDown size={13} aria-hidden="true" />

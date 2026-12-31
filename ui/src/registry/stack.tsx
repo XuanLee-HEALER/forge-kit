@@ -1,5 +1,5 @@
 import { ChevronDown } from "../icons";
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import type { useLive } from "../realtime";
 import { modulesFor } from "./index";
 import { ModuleMount } from "./mount";
@@ -24,7 +24,7 @@ export function ModuleStack({
   const entries = modulesFor(slot, artifactView);
   if (globals) entries.push(...modulesFor("global"));
   return (
-    <div class="module-stack">
+    <div className="module-stack">
       {entries.map((entry) => (
         <SlotModule
           key={entry.id}
@@ -46,8 +46,8 @@ function SlotModule({ entry, props }: { entry: UiModule; props: Omit<ModuleProps
   const [open, setOpen] = useState(entry.defaultOpen);
   if (entry.defaultOpen) return <ModuleMount entry={entry} props={{ ...props, open }} />;
   return (
-    <section class="optional-module">
-      <button class="control" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <section className="optional-module">
+      <button className="control" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         {entry.title}
         <ChevronDown size={15} />
       </button>

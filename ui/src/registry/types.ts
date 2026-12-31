@@ -1,4 +1,4 @@
-import type { ComponentType } from "preact";
+import type { ComponentType } from "react";
 import type { ChangeMode, Overview, StageId, TaskDetail, Topic } from "../contracts";
 
 export const taskTabs = {

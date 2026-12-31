@@ -1,5 +1,5 @@
-import { createContext, type ComponentChildren } from "preact";
-import { useCallback, useContext, useState } from "preact/hooks";
+import { createContext, type ReactNode } from "react";
+import { useCallback, useContext, useState } from "react";
 import type { Overview, OverviewTask } from "../contracts";
 import { ChevronRight } from "../icons";
 
@@ -69,7 +69,7 @@ const ExpansionContext = createContext<TaskTreeExpansion>({
 });
 
 /** Share manual choices across both regions of one mounted instance. */
-export function TaskTreeExpansionProvider({ children }: { children: ComponentChildren }) {
+export function TaskTreeExpansionProvider({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = useCallback((taskId: string) => setExpanded((current) => toggleTaskId(current, taskId)), []);
   return <ExpansionContext.Provider value={{ expanded, toggle }}>{children}</ExpansionContext.Provider>;
@@ -106,14 +106,14 @@ export function TaskTreeToggle({
   return (
     <button
       type="button"
-      class="task-tree-toggle"
+      className="task-tree-toggle"
       aria-label={`${open ? "收起" : "展开"}子任务 ${task.title || task.task_id}`}
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}
     >
       <ChevronRight size={15} aria-hidden="true" />
-      <span class="task-child-counts">
+      <span className="task-child-counts">
         {count} 个子任务
         {active && (
           <>

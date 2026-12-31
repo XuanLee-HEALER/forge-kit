@@ -7,11 +7,11 @@ export const bindingKey = (repo: string, branch: string) => JSON.stringify([repo
 /** Render only the ledger's resolved phase history and checkpoint validity. */
 export function PhaseHistory({ phase }: { phase: PhaseProjection }) {
   return (
-    <details open class="gate-binding">
+    <details open className="gate-binding">
       <summary>
         Phase · 阶段 {phase.current.phase_id} · {phase.current.status}
       </summary>
-      <ul class="plain-list">
+      <ul className="plain-list">
         {phase.history.map((record) => (
           <li key={record.phase_id}>
             <strong>
@@ -32,7 +32,7 @@ export function PhaseHistory({ phase }: { phase: PhaseProjection }) {
         ))}
       </ul>
       {phase.targets.map((target) => (
-        <div key={bindingKey(target.repo, target.branch)} class="gate-binding">
+        <div key={bindingKey(target.repo, target.branch)} className="gate-binding">
           <BindingLine repo={target.repo} branch={target.branch} sha={target.effective_base_sha} />
           <p>
             有效评审起点 <code>{target.effective_base_sha}</code>
@@ -65,12 +65,12 @@ const advancementWitness = {
 
 export function AdvancementHistory({ detail }: { detail: TaskDetail }) {
   const records = detail.evidence_advancements ?? [];
-  if (!records.length) return detail.closure ? <p class="muted">档案中无证据递进记录。</p> : null;
+  if (!records.length) return detail.closure ? <p className="muted">档案中无证据递进记录。</p> : null;
   return (
     <details open>
       <summary>证据递进</summary>
       {records.map((record) => (
-        <details key={record.seq} class="gate-binding">
+        <details key={record.seq} className="gate-binding">
           <summary>
             <strong>
               #{record.seq} {record.kind ?? "未知类型"}
@@ -102,9 +102,9 @@ export function ApprovalHistory({ approvals }: { approvals: TaskDetail["approval
     <details>
       <summary>审批</summary>
       {approvals.length === 0 ? (
-        <p class="muted">没有待处理的审批。</p>
+        <p className="muted">没有待处理的审批。</p>
       ) : (
-        <ul class="plain-list">
+        <ul className="plain-list">
           {approvals.map((item, index) => (
             <li key={index}>
               <strong>{item.title}</strong> <code>{item.id}</code> <State state={item.status} />

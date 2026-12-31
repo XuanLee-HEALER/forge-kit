@@ -24,7 +24,7 @@ const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFracti
 export function SessionWarnings({ warnings }: { warnings: string[] }) {
   if (warnings.length === 0) return null;
   return (
-    <ul class="session-warnings warning-note" aria-label="会话提示">
+    <ul className="session-warnings warning-note" aria-label="会话提示">
       {warnings.map((warning) => (
         <li key={warning}>
           <CircleAlert size={14} aria-hidden="true" />
@@ -67,25 +67,25 @@ function SessionBranch({
   const share = known === null || total === 0 ? null : known / total;
   const children = childNodes.get(node.session_id);
   return (
-    <li class="session-node">
+    <li className="session-node">
       <button
-        class="session-card"
+        className="session-card"
         type="button"
         aria-pressed={selectedId === node.session_id}
         onClick={() => openSession(node.session_id)}
       >
-        <span class="session-line">
+        <span className="session-line">
           <strong>{node.role ?? "角色未知"}</strong>
-          <span class="state session-status" data-state={node.status}>
+          <span className="state session-status" data-state={node.status}>
             <i />
             {statuses[node.status]}
           </span>
-          {unknownParent && <span class="muted">层级未知</span>}
+          {unknownParent && <span className="muted">层级未知</span>}
         </span>
-        <code class="session-id" title={node.session_id}>
+        <code className="session-id" title={node.session_id}>
           {node.session_id}
         </code>
-        <span class="session-metrics">
+        <span className="session-metrics">
           <span>
             {node.model ?? "模型未知"} · {node.effort ?? "推理强度未知"}
           </span>
@@ -103,9 +103,9 @@ function SessionBranch({
               加密 <b>{count(node.encrypted_count)}</b>
             </span>
           )}
-          {node.transcript_available === false && <span class="warning-note">转录不可用</span>}
+          {node.transcript_available === false && <span className="warning-note">转录不可用</span>}
         </span>
-        <span class="session-usage">
+        <span className="session-usage">
           <span>
             Token <b>{count(known)}</b>
           </span>
@@ -140,7 +140,7 @@ function SessionBranch({
             </span>
           )}
           {share !== null && (
-            <span class="session-share">
+            <span className="session-share">
               <progress max={1} value={share} aria-label="已知 Token 占比" />
               <span>{percent.format(share)}</span>
             </span>
@@ -148,7 +148,7 @@ function SessionBranch({
         </span>
       </button>
       {children && (
-        <ul class="session-branches">
+        <ul className="session-branches">
           {children.map((child) => (
             <SessionBranch
               key={child.session_id}
@@ -201,9 +201,9 @@ function SessionForest({
       ) : (
         <>
           {incomplete && (
-            <p class="session-incomplete warning-note">部分 Token 统计未知，占比按已知用量计算。</p>
+            <p className="session-incomplete warning-note">部分 Token 统计未知，占比按已知用量计算。</p>
           )}
-          <ul class="session-branches">
+          <ul className="session-branches">
             {roots.map((node) => (
               <SessionBranch
                 key={node.session_id}

@@ -14,16 +14,16 @@ function ChildDisposition({ child }: { child: ChildTask }) {
     },
   ];
   return (
-    <div class="child-dispositions">
+    <div className="child-dispositions">
       {groups
         .filter(({ repos }) => repos.length > 0)
         .map(({ label, repos, state }) => (
-          <span class="child-disposition" data-disposition={state} key={state}>
+          <span className="child-disposition" data-disposition={state} key={state}>
             {label} <code>{repos.join("、")}</code>
           </span>
         ))}
       {child.pending_without_repos && (
-        <span class="child-disposition" data-disposition="pending">
+        <span className="child-disposition" data-disposition="pending">
           无仓待处理
         </span>
       )}
@@ -35,11 +35,11 @@ function ChildDisposition({ child }: { child: ChildTask }) {
 export function ChildrenOverview({ instanceId, task }: Pick<ModuleProps, "instanceId" | "task">) {
   if (!task?.children?.length) return null;
   return (
-    <Section title="子任务" label={<span class="count">{task.children.length}</span>}>
-      <ul class="child-task-list">
+    <Section title="子任务" label={<span className="count">{task.children.length}</span>}>
+      <ul className="child-task-list">
         {task.children.map((child) => (
           <li key={child.task_id}>
-            <a class="child-task-link" href={taskHref(instanceId, child.task_id)}>
+            <a className="child-task-link" href={taskHref(instanceId, child.task_id)}>
               <GoIcon />
               <span>
                 <strong>{child.title}</strong>

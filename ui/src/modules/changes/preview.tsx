@@ -1,5 +1,5 @@
-import { Fragment } from "preact";
-import { useState } from "preact/hooks";
+import { Fragment } from "react";
+import { useState } from "react";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { ChangeList, DiffHunk, DiffLine, FileDiff } from "../../contracts";
@@ -48,17 +48,17 @@ function SplitCell({ side, name }: { side?: SplitSide; name: "old" | "new" }) {
   const number = name === "old" ? side?.line.old_line : side?.line.new_line;
   return (
     <Fragment>
-      <td class="diff-number" data-line={side?.line.type}>
+      <td className="diff-number" data-line={side?.line.type}>
         {number}
       </td>
-      <td class="diff-code" data-line={side?.line.type}>
+      <td className="diff-code" data-line={side?.line.type}>
         {side && (
           <>
-            <span class="diff-sign" aria-hidden="true">
+            <span className="diff-sign" aria-hidden="true">
               {linePrefix[side.line.type]}
             </span>
             {side.line.text}
-            {side.marker && <span class="diff-marker">{side.marker}</span>}
+            {side.marker && <span className="diff-marker">{side.marker}</span>}
           </>
         )}
       </td>
@@ -69,7 +69,7 @@ function SplitCell({ side, name }: { side?: SplitSide; name: "old" | "new" }) {
 function DiffHunkRows({ hunk, view }: { hunk: DiffHunk; view: DiffView }) {
   return (
     <tbody>
-      <tr class="diff-hunk">
+      <tr className="diff-hunk">
         <td colSpan={view === "split" ? 4 : 3}>
           @@ -{hunk.old_start},{hunk.old_count} +{hunk.new_start},{hunk.new_count} @@
         </td>
@@ -83,10 +83,10 @@ function DiffHunkRows({ hunk, view }: { hunk: DiffHunk; view: DiffView }) {
           ))
         : hunk.lines.map((line, index) => (
             <tr key={index} data-line={line.type}>
-              <td class="diff-number">{line.old_line}</td>
-              <td class="diff-number">{line.new_line}</td>
-              <td class="diff-code">
-                <span class="diff-sign" aria-hidden="true">
+              <td className="diff-number">{line.old_line}</td>
+              <td className="diff-number">{line.new_line}</td>
+              <td className="diff-code">
+                <span className="diff-sign" aria-hidden="true">
                   {linePrefix[line.type]}
                 </span>
                 {line.text}
@@ -103,8 +103,8 @@ function DiffBody({ value, view }: { value: FileDiff; view: DiffView }) {
   if (value.truncated) return <Empty>补丁超过显示上限，正文已省略。</Empty>;
   if (!value.hunks.length) return <Empty>该文件没有可显示的文本行差异。</Empty>;
   return (
-    <div class="diff-scroll" tabIndex={0} role="region" aria-label="文件补丁">
-      <table class="diff-lines mono" data-view={view}>
+    <div className="diff-scroll" tabIndex={0} role="region" aria-label="文件补丁">
+      <table className="diff-lines mono" data-view={view}>
         <thead>
           {view === "split" ? (
             <tr>
@@ -159,13 +159,13 @@ export function DiffPreview({
   params.set("path", path);
   const request = useResource<FileDiff>(`${base}/diff?${params}`, revision);
   return (
-    <section class="diff-preview" aria-label="代码差异内容">
-      <div class="diff-preview-toolbar">
-        <code class="file-path">{path}</code>
-        <div class="diff-view-toggle" role="group" aria-label="差异显示方式">
+    <section className="diff-preview" aria-label="代码差异内容">
+      <div className="diff-preview-toolbar">
+        <code className="file-path">{path}</code>
+        <div className="diff-view-toggle" role="group" aria-label="差异显示方式">
           {(["unified", "split"] as const).map((value) => (
             <button
-              class="control"
+              className="control"
               type="button"
               key={value}
               aria-pressed={view === value}
@@ -181,7 +181,7 @@ export function DiffPreview({
           matchesDiff(value, path, selection) ? (
             <>
               {value.old_path && value.old_path !== value.path && (
-                <p class="diff-previous-path muted">
+                <p className="diff-previous-path muted">
                   原路径 <code>{value.old_path}</code>
                 </p>
               )}

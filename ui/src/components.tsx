@@ -9,7 +9,7 @@ import {
   LockKeyhole,
   RotateCw,
 } from "./icons";
-import type { ComponentChildren } from "preact";
+import type { ReactNode } from "react";
 import type { Resource } from "./client";
 import type { Stage, StageId, StageState } from "./contracts";
 
@@ -53,7 +53,7 @@ export function State({ state, label }: { state: string; label?: string }) {
     ...taskStatus,
   };
   return (
-    <span class="state" data-state={state}>
+    <span className="state" data-state={state}>
       <i />
       {label ?? labels[state] ?? state}
     </span>
@@ -83,9 +83,9 @@ export function timestamp(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" }).format(date);
 }
 
-export function Empty({ children }: { children: ComponentChildren }) {
+export function Empty({ children }: { children: ReactNode }) {
   return (
-    <div class="empty">
+    <div className="empty">
       <Layers3 size={21} aria-hidden="true" />
       <div>{children}</div>
     </div>
@@ -99,12 +99,12 @@ export function ResourceView<T>({
 }: {
   resource: Resource<T>;
   retry: () => void;
-  children: (value: T) => ComponentChildren;
+  children: (value: T) => ReactNode;
 }) {
   if (resource.state === "loading")
     return (
-      <div class="loading-note" role="status">
-        <span class="loading loading-spinner loading-xs" />
+      <div className="loading-note" role="status">
+        <span className="loading loading-spinner loading-xs" />
         正在读取…
       </div>
     );
@@ -131,11 +131,11 @@ export function ResourceView<T>({
 /** Announce a resource failure and expose its available retry action. */
 export function ResourceFailure({ message, retry }: { message: string; retry?: () => void }) {
   return (
-    <div class="failure" role="alert">
+    <div className="failure" role="alert">
       <AlertCircle size={18} />
       <span>{message}</span>
       {retry && (
-        <button class="control" type="button" onClick={retry}>
+        <button className="control" type="button" onClick={retry}>
           <RotateCw size={14} />
           重试
         </button>
@@ -151,13 +151,13 @@ export function Section({
   children,
 }: {
   title: string;
-  label?: ComponentChildren;
-  actions?: ComponentChildren;
-  children: ComponentChildren;
+  label?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <section class="surface">
-      <header class="section-heading">
+    <section className="surface">
+      <header className="section-heading">
         <h2>{title}</h2>
         {label}
         {actions}
@@ -178,12 +178,12 @@ export function StageRail({ stages }: { stages: Stage[] }) {
     not_applicable: CircleHelp,
   };
   return (
-    <ol class="steps stage-rail" aria-label="四阶段门禁进度">
+    <ol className="steps stage-rail" aria-label="四阶段门禁进度">
       {stages.map((stage) => {
         const Icon = icons[stage.state] ?? CircleHelp;
         return (
-          <li class="step" key={stage.id} data-state={stage.state}>
-            <span class="step-icon">
+          <li className="step" key={stage.id} data-state={stage.state}>
+            <span className="step-icon">
               <Icon size={15} aria-hidden="true" />
             </span>
             <strong>{stageLabels[stage.id]}</strong>
@@ -211,7 +211,7 @@ export function BindingLine({
   freeze?: number | null;
 }) {
   return (
-    <span class="binding mono">
+    <span className="binding mono">
       <GitBranch size={14} aria-hidden="true" />
       <span>{repo}</span>
       {branch && <span>{branch}</span>}
@@ -222,5 +222,5 @@ export function BindingLine({
 }
 
 export function DataBlock({ value }: { value: unknown }) {
-  return <pre class="data-block">{JSON.stringify(value, null, 2)}</pre>;
+  return <pre className="data-block">{JSON.stringify(value, null, 2)}</pre>;
 }

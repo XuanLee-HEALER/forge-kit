@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "../icons";
-import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Empty } from "../components";
 import type { ArtifactNode, ArtifactScope, ArtifactTree } from "../contracts";
 
@@ -42,7 +42,7 @@ interface BranchProps<Scope extends string> {
   toggle: (key: string) => void;
   selected?: FileSelection<Scope>;
   select: (file: FileSelection<Scope>) => void;
-  renderFile?: (node: ArtifactNode) => ComponentChildren;
+  renderFile?: (node: ArtifactNode) => ReactNode;
 }
 
 function FolderBranch<Scope extends string>({
@@ -64,7 +64,7 @@ function FolderBranch<Scope extends string>({
   const Icon = open ? FolderOpen : Folder;
   return (
     <>
-      <button type="button" class="file-folder" aria-expanded={open} onClick={() => branch.toggle(key)}>
+      <button type="button" className="file-folder" aria-expanded={open} onClick={() => branch.toggle(key)}>
         <Chevron size={13} aria-hidden="true" />
         <Icon size={16} aria-hidden="true" />
         {name}
@@ -73,7 +73,7 @@ function FolderBranch<Scope extends string>({
         (nodes.length === 0 ? (
           <Empty>这一组没有可浏览的文件。</Empty>
         ) : (
-          <ul class="file-tree">
+          <ul className="file-tree">
             {sortFileNodes(nodes).map((node) => (
               <li key={`${node.kind}:${node.path}`}>
                 {node.kind === "directory" ? (
@@ -86,7 +86,7 @@ function FolderBranch<Scope extends string>({
                   />
                 ) : (
                   <button
-                    class="file-node"
+                    className="file-node"
                     type="button"
                     title={node.path}
                     aria-pressed={branch.selected?.scope === scope && branch.selected.path === node.path}
@@ -181,7 +181,7 @@ function FileTreeRoots<Scope extends string>({
 
   return (
     <nav ref={nav} aria-label={label} tabIndex={0}>
-      <ul class="file-tree">
+      <ul className="file-tree">
         {roots
           .filter(({ scope }) => filter === "all" || filter === scope)
           .map(({ scope, name, nodes }) => (

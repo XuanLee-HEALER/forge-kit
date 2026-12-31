@@ -1,5 +1,5 @@
 import { RotateCw, Search } from "../../icons";
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { RawPage, SessionNode, StructuredPage, TranscriptKind } from "../../contracts";
@@ -35,7 +35,7 @@ function TranscriptContent({
     <>
       {structured && <SessionWarnings warnings={structured.warnings} />}
       {structured && structured.total_encrypted > 0 && (
-        <p class="warning-note">当前会话有 {structured.total_encrypted} 条加密记录，已隐藏密文。</p>
+        <p className="warning-note">当前会话有 {structured.total_encrypted} 条加密记录，已隐藏密文。</p>
       )}
       {page.items.length === 0 ? (
         <Empty>{filtered ? "没有匹配的记录。" : "此会话没有可查看的转录。"}</Empty>
@@ -58,25 +58,25 @@ function TranscriptPager({
   setPages: (pages: string[]) => void;
 }) {
   return (
-    <nav class="drawer-toolbar transcript-pager" aria-label="转录分页">
+    <nav className="drawer-toolbar transcript-pager" aria-label="转录分页">
       <button
-        class="control"
+        className="control"
         type="button"
         disabled={pages.length === 0}
         onClick={() => setPages(pages.slice(0, -1))}
       >
         上一页
       </button>
-      <span class="mono">第 {pages.length + 1} 页</span>
+      <span className="mono">第 {pages.length + 1} 页</span>
       <button
-        class="control"
+        className="control"
         type="button"
         disabled={next === null}
         onClick={() => next && setPages([...pages, next])}
       >
         下一页
       </button>
-      {next === null && <span class="muted">没有下一页。</span>}
+      {next === null && <span className="muted">没有下一页。</span>}
     </nav>
   );
 }
@@ -119,14 +119,14 @@ export function SessionInspector({
   );
 
   return (
-    <div class="session-inspector">
-      <p class="transcript-session-select">
+    <div className="session-inspector">
+      <p className="transcript-session-select">
         会话 <code>{active.session_id}</code>
       </p>
-      <div class="drawer-toolbar" role="group" aria-label="转录视图">
+      <div className="drawer-toolbar" role="group" aria-label="转录视图">
         <button
           type="button"
-          class="control"
+          className="control"
           aria-pressed={query.view === "structured"}
           onClick={() => change({ view: "structured" })}
         >
@@ -134,7 +134,7 @@ export function SessionInspector({
         </button>
         <button
           type="button"
-          class="control"
+          className="control"
           aria-pressed={query.view === "raw"}
           onClick={() => change({ view: "raw" })}
         >
@@ -142,13 +142,13 @@ export function SessionInspector({
         </button>
       </div>
       <form
-        class="drawer-toolbar"
+        className="drawer-toolbar"
         onSubmit={(event) => {
           event.preventDefault();
           change({ q: query.search });
         }}
       >
-        <label class="control search">
+        <label className="control search">
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
@@ -156,20 +156,20 @@ export function SessionInspector({
             aria-label="搜索转录"
             placeholder="搜索转录"
             value={query.search}
-            onInput={(event) => updatePreferences({ search: event.currentTarget.value })}
+            onChange={(event) => updatePreferences({ search: event.currentTarget.value })}
           />
         </label>
-        <button class="control" type="submit">
+        <button className="control" type="submit">
           搜索
         </button>
       </form>
       {query.view === "structured" && (
-        <div class="drawer-toolbar" role="group" aria-label="结构化转录筛选">
+        <div className="drawer-toolbar" role="group" aria-label="结构化转录筛选">
           {filters.map(({ id, label }) => (
             <button
               key={id}
               type="button"
-              class="control"
+              className="control"
               aria-pressed={query.kind === id}
               onClick={() => change({ kind: id })}
             >
@@ -179,10 +179,10 @@ export function SessionInspector({
         </div>
       )}
       {request.resource.state === "failed" && request.resource.error.code === "transcript_cursor_invalid" ? (
-        <div class="failure" role="alert">
+        <div className="failure" role="alert">
           <span>转录分页已失效，请从首页重新加载。</span>
           <button
-            class="control"
+            className="control"
             type="button"
             onClick={() => (pages.length ? setPages([]) : request.retry())}
           >
