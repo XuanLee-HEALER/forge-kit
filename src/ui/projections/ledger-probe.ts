@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { ledgerDataVersion } from "../../ledger/ui-queries/revision";
+import { ledgerDataVersion, ledgerHasTask } from "../../ledger/ui-queries/revision";
 import { openReadonlySqliteWithMode } from "../../shared/sqlite-readonly";
-import { checkLedger, checkSchema, ledgerError, readLedger } from "./ledger-reader";
+import { checkLedger, checkSchema, ledgerError, readLedger, withReadLedger } from "./ledger-reader";
 
 /** Hold only locking readonly connections; compare revisions within each probe generation. */
 export class LedgerProbe {
@@ -10,7 +10,10 @@ export class LedgerProbe {
   private mode?: "locking" | "immutable";
   private generation = 0;
 
-  sample(root: string): { identity: string; generation: number; watermark: string } {
+  sample(
+    root: string,
+    taskId?: string,
+  ): { identity: string; generation: number; watermark: string; taskExists?: boolean } {
     try {
       let current = checkLedger(root);
       if (
@@ -38,7 +41,17 @@ export class LedgerProbe {
         }
       }
       const watermark = this.connection ? String(ledgerDataVersion(this.connection)) : this.checked.quiet;
-      return { identity: this.checked.identity, generation: this.generation, watermark };
+      let taskExists: boolean | undefined;
+      if (taskId !== undefined) {
+        if (this.connection) {
+          taskExists = ledgerHasTask(this.connection, taskId);
+          if (String(ledgerDataVersion(this.connection)) !== watermark) throw ledgerError(new Error());
+        } else {
+          taskExists = withReadLedger(root, (ledger) => ledgerHasTask(ledger.db, taskId));
+          if (checkLedger(root).quiet !== this.checked.quiet) throw ledgerError(new Error());
+        }
+      }
+      return { identity: this.checked.identity, generation: this.generation, watermark, taskExists };
     } catch (error) {
       this.close();
       throw ledgerError(error);

@@ -6,3 +6,12 @@ export function ledgerDataVersion(db: Database): number {
   if (value === undefined || !Number.isSafeInteger(value)) throw new Error("Invalid ledger revision");
   return value;
 }
+
+/** Check task membership by its primary key without reading history or projecting task data. */
+export function ledgerHasTask(db: Database, taskId: string): boolean {
+  return (
+    db
+      .query<{ present: number }, [string]>("SELECT 1 AS present FROM tasks WHERE task_id = ?")
+      .get(taskId) !== null
+  );
+}
