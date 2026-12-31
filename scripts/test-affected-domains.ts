@@ -263,6 +263,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
   [
     [
       "src/ledger/domain-queries/incremental-evidence.ts",
+      "src/ledger/domain-queries/incremental-evaluation.ts",
       "src/ledger/domain-queries/incremental-diagnostics.ts",
       "src/ledger/domain-queries/verification-freeze-window.ts",
       "src/ledger/domain-queries/verification-origin.ts",
@@ -364,7 +365,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/cli/ledger/commands-task-evidence.ts"],
     ["guard", "hooks", "instance", "ship", "ui", "upgrade", "verify"],
   ],
-  [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade"]],
+  [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade", "verify"]],
   [["src/cli/ledger/stats.ts"], ["upgrade"]],
   [["src/ledger/domain-queries/stats.ts"], ["cli", "upgrade"]],
   [
