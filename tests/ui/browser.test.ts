@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page, Response } from "playwright-core";
+import type { SessionList } from "../../ui/src/contracts";
 import { projectMarkdown } from "../../src/ui/markdown/project";
 import iconBaseline from "../fixtures/observatory-icons-v0121.json";
 import { tokenCount, tokens } from "../helpers/audit-cli";
@@ -1237,6 +1238,63 @@ test("T04 built default workflow and foreground-only task requests", async () =>
   } finally {
     stream?.dispose();
   }
+}, 30_000);
+
+test("T08 first session subscription converges across a completion before observer readiness", async () => {
+  await runBrowser(
+    "light",
+    "T08 initial task stream",
+    async ({ page, fixture, traffic }) => {
+      await shown(title(page, "Spec & Freeze"));
+      await shown(page.locator('.connection[data-connection="connected"]'));
+      const sessionsPath = taskApi + "/sessions";
+      const release = Promise.withResolvers<void>();
+      const isTaskStream = (url: URL) =>
+        url.pathname === "/api/events" &&
+        url.searchParams.get("instance") === "alpha" &&
+        url.searchParams.get("task") === primaryTask;
+      await page.route(
+        isTaskStream,
+        async (route) => {
+          await release.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const child = card(page, childSession);
+      const readStatus = async () => {
+        const response = await page.request.get(fixture.origin + sessionsPath);
+        expect(response.status()).toBe(200);
+        const list = (await response.json()) as SessionList;
+        return list.sessions.find((session) => session.session_id === childSession)?.status;
+      };
+      try {
+        await requestAfter(
+          page,
+          "/api/events",
+          () => page.getByRole("tab", { name: "会话", ...exact }).click(),
+          (params) => params.get("instance") === "alpha" && params.get("task") === primaryTask,
+        );
+        expect(await readStatus()).toBe("running");
+        // A client that reads before subscribing must have received its stale tree before the only write.
+        if (traffic.paths.some((url) => url.pathname === sessionsPath)) {
+          await shown(child.getByText("进行中", exact));
+        }
+        appendFileSync(fixture.child, encodeRecord(turn(91, "first-subscription", "task_complete")));
+        expect(await readStatus()).toBe("completed");
+        release.resolve();
+        await shown(child.getByText("已完成", exact));
+        expect(await child.getByText("进行中", exact).count()).toBe(0);
+        expect(traffic.transcripts()).toHaveLength(0);
+      } finally {
+        release.resolve();
+      }
+    },
+    {
+      seed: (fixture) =>
+        appendFileSync(fixture.child, encodeRecord(turn(90, "first-subscription", "task_started"))),
+    },
+  );
 }, 30_000);
 
 test("T07 built specification targets prioritize exact scope and default documents", async () => {
