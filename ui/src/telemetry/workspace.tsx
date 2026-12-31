@@ -114,6 +114,11 @@ function ActiveTable({ tasks, instanceId }: { tasks: WorkspaceTask[]; instanceId
                     父任务 {task.parent.title}
                   </a>
                 )}
+                {!task.parent && task.parent_task_id && depth === 0 && (
+                  <span className="telemetry-subtle">
+                    父任务 <code>{task.parent_task_id}</code>
+                  </span>
+                )}
                 <Signal value={task.status} />
                 <span className="telemetry-subtle">
                   终点 {task.endpoint} · 验证深度 {task.verification_depth}
