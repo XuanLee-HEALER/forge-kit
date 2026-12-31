@@ -1,3 +1,4 @@
+import { historicalReviewBindings } from "../../ledger/spec/spec-state";
 import {
   readEvidenceHistoryEvents,
   readHistoryRepositoryLabels,
@@ -42,7 +43,6 @@ type Payload = {
   workflow_version?: string;
   stale_stages?: unknown;
   base_sha?: unknown;
-  review_floor_seq?: import("../../ledger/base/types").ReviewFloors;
   meta?: FullVerificationMeta & {
     report_status?: string;
     backend?: unknown;
@@ -71,6 +71,7 @@ type History = { count: number; pass?: Fact; failure?: Fact };
 export type EvidenceHistories = Partial<Record<EvidenceGroup, History>>;
 type State = {
   spec: ReviewSpec;
+  reviewBindings?: ReturnType<typeof historicalReviewBindings>;
   stale: Set<string>;
   mounts: Map<string, Map<string, string | null>>;
   overall: EvidenceHistories;
@@ -344,7 +345,7 @@ function applyEvidence(
   }
 
   if (original.branch && source === "subagent" && reviewFactKind(data) === "review") {
-    const review = readReviewReceipt(event, spec);
+    const review = readReviewReceipt({ ...event, repo }, spec, ledger, state.reviewBindings);
     if (review) add("review", review.status === "pass" ? "pass" : "fail", review.role);
   }
 
@@ -415,7 +416,6 @@ function applyEvent(
       for (const kind of floorKinds)
         if (state.spec.freeze_seq === null || state.stale.has(kind))
           state.spec.evidence_floor_seq[kind] = event.seq;
-      state.spec.review_floor_seq = data.review_floor_seq;
       state.spec.state = "FROZEN";
       state.spec.freeze_seq = event.seq;
       state.stale.clear();
@@ -445,6 +445,7 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   for (const event of rows) {
     if (state?.spec.task_id !== event.task_id) {
       state = newState(event.task_id, taskId !== undefined);
+      state.reviewBindings = historicalReviewBindings(ledger, event.task_id);
       labels = undefined;
       repositories = () => {
         if (labels) return labels;

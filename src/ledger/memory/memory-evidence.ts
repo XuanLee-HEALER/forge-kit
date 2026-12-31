@@ -6,7 +6,7 @@ import type { RelayBinding } from "../relay/relay-projection";
 import { relative, resolve } from "node:path";
 import { attachmentGeneration, boundAbsorptions } from "../absorb-facts/absorb-evidence-bindings";
 import { memoryText } from "./memory-text";
-import { roleReviewFloor } from "../spec/spec-state";
+import { historicalReviewBindings, roleReviewFloor } from "../spec/spec-state";
 import { readReviewReceipt } from "../review-facts/review-receipt";
 import {
   evidenceSource,
@@ -46,11 +46,12 @@ function readFact(event: EventRecord): Fact | undefined {
 
 function reviewReceipt(ledger: LedgerReader, binding: Binding, fact: Fact, role: string) {
   const { event, payload } = fact;
-  const review = readReviewReceipt(event, binding.spec, ledger);
+  const bindings = historicalReviewBindings(ledger, binding.spec.task_id);
+  const review = readReviewReceipt(event, binding.spec, ledger, bindings);
   const source = evidenceSource(payload, event.actor);
   const reportStatus = payload.meta?.report_status;
   const gap =
-    bindingGap(binding, fact, roleReviewFloor(binding.spec, role)) ??
+    bindingGap(binding, fact, roleReviewFloor(binding.spec, role, event.repo, bindings)) ??
     (!review && source === "subagent" ? "different_freeze" : null) ??
     (source === "hook" ? "observation_only" : null) ??
     (!review || source !== "subagent" ? "unconfirmed_review" : null);

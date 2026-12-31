@@ -1,3 +1,5 @@
+import { bindingRoles, type ReviewBinding } from "../spec/review-floors";
+import type { ReviewRole } from "../../workbench/config";
 import { decodeGateSnapshot, type GateSnapshotAttachment } from "../readiness/gate-snapshot";
 import { normalizeReviewRole, type EventRecord } from "../base/types";
 import type { Stage } from "../cost-facts/usage";
@@ -93,6 +95,7 @@ function repairsReview(
   issue: TimedResult,
   attachments: GateSnapshotAttachment[],
   freezes: ReadonlySet<number>,
+  bindings?: ReadonlyMap<number, ReviewBinding>,
 ) {
   const passFreeze = reviewFreeze(pass, freezes);
   const issueFreeze = reviewFreeze(issue, freezes);
@@ -112,6 +115,17 @@ function repairsReview(
   )
     return false;
 
+  if (bindings && passFreeze !== undefined && issueFreeze !== undefined) {
+    for (const [result, freeze] of [
+      [pass, passFreeze],
+      [issue, issueFreeze],
+    ] as const) {
+      const binding = bindings.get(freeze);
+      if (!binding || result.event.seq >= binding.until) return false;
+      const floor = bindingRoles(binding, result.event.repo)?.[role(result) as ReviewRole] ?? binding.floor;
+      if (result.event.seq < floor || result.meta.review_floor_seq !== floor) return false;
+    }
+  }
   const passBase = pass.meta.base ?? pass.meta.base_sha;
   const passHead = pass.meta.head ?? pass.meta.head_sha ?? pass.event.sha;
   const issueBase = issue.meta.base ?? issue.meta.base_sha;
@@ -154,6 +168,7 @@ export function deliveryStart(
   freezes: ReadonlySet<number>,
   lastFreeze: number,
   endpoint: string,
+  bindings?: ReadonlyMap<number, ReviewBinding>,
 ) {
   if (!Number.isFinite(frozen)) return undefined;
   const { snapshot, status, force_incomplete, force_reason } = decodeGateSnapshot(
@@ -195,7 +210,8 @@ export function deliveryStart(
         for (const [, reference] of result.summary?.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi) ?? []) {
           const seq = Number(reference);
           const issue = unresolvedReviews.get(seq);
-          if (issue && repairsReview(result, issue, attachments, freezes)) unresolvedReviews.delete(seq);
+          if (issue && repairsReview(result, issue, attachments, freezes, bindings))
+            unresolvedReviews.delete(seq);
         }
       }
     } else {

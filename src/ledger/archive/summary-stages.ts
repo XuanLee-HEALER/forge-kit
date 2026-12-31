@@ -161,7 +161,15 @@ export function stageClassifier(
       const from =
         hasApproval || handoffs.length
           ? undefined
-          : deliveryStart(results, next, implementationStart, freezes, lastFreeze, evidence.task.endpoint);
+          : deliveryStart(
+              results,
+              next,
+              implementationStart,
+              freezes,
+              lastFreeze,
+              evidence.task.endpoint,
+              evidence.reviewBindings,
+            );
       add("ship", from ?? end, end);
     }
     windows.push(...reworkWindows(windows.slice(firstWindow), results, implementationStart, end, lastFreeze));

@@ -15,7 +15,7 @@ import {
   ReviewGitError,
   type ReviewRange,
 } from "../review-facts/review-range";
-import { minimumReviewFloor } from "../spec/spec-state";
+import { historicalReviewBindings, minimumReviewFloor } from "../spec/spec-state";
 import { readReviewReceipt, type ReviewReceipt } from "../review-facts/review-receipt";
 import {
   applicableReviewWaivers,
@@ -189,7 +189,8 @@ export function parentReviewFacts(
   phaseFloor?: number,
 ) {
   const { task_id, repo, branch, base_sha } = attachment;
-  const floor = minimumReviewFloor(spec);
+  const bindings = historicalReviewBindings(ledger, task_id);
+  const floor = minimumReviewFloor(spec, repo, bindings);
   if (spec.state !== "FROZEN" || spec.freeze_seq === null || !base_sha)
     return { base: base_sha ?? "", issues: unresolvedIssues, byRole: new Map<string, ReviewRange[]>() };
   const events = ledger.db
@@ -226,7 +227,7 @@ export function parentReviewFacts(
       continue;
     }
     if (attachedBase === undefined) continue;
-    const review = readReviewReceipt(ev, spec, ledger);
+    const review = readReviewReceipt({ ...ev, repo }, spec, ledger, bindings);
     if (!review) continue;
     const range = { role: review.role, base: review.base, head: review.head, attachedBase };
     if (review.status === "pass") {

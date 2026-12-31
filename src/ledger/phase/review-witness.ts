@@ -1,3 +1,4 @@
+import { bindingRoles } from "../spec/review-floors";
 import { installedInstance } from "../../workflow/workflow-config";
 import type { EventRecord, TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { requiredReviewRoles } from "../review-facts/review-policy";
@@ -54,10 +55,10 @@ export function phaseReviewFacts(
       continue;
     }
     if (!attachedBase) continue;
-    const receipt = readHistoricalReviewReceipt(event, bindings);
+    const receipt = readHistoricalReviewReceipt(event, bindings, attachment.repo);
     if (!receipt) continue;
     const role = reviewRoles.find((role) => role === receipt.role);
-    if (!role || event.seq < (binding.roles?.[role] ?? freezeSeq)) continue;
+    if (!role || event.seq < (bindingRoles(binding, attachment.repo)?.[role] ?? freezeSeq)) continue;
     const bound = { ...receipt, seq: event.seq, freeze_seq: JSON.parse(event.payload_json).meta.freeze_seq };
     if (receipt.status !== "pass") {
       issues.set(event.seq, bound);

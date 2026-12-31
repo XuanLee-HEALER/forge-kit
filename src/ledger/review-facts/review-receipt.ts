@@ -1,9 +1,11 @@
 import { historicalReviewBindings, roleReviewFloor, type ReviewBinding } from "../spec/spec-state";
-import { reviewRoles, type ReviewRole } from "../../workbench/config";
+import { bindingRoles } from "../spec/review-floors";
+import { canonicalRepoPath, reviewRoles, type ReviewRole } from "../../workbench/config";
 import { isOid } from "../../git/git";
 import { reviewFactKind, type EventRecord, type TaskSpecState, type TaskReadAccess } from "../base/types";
 
-type ReviewEvent = Pick<EventRecord, "seq" | "sha" | "event_type" | "actor" | "payload_json">;
+type ReviewEvent = Pick<EventRecord, "seq" | "sha" | "event_type" | "actor" | "payload_json"> &
+  Partial<Pick<EventRecord, "repo" | "task_id">>;
 
 interface ReviewPayload {
   kind?: string;
@@ -44,9 +46,10 @@ export function readReviewReceipt(
   event: ReviewEvent,
   spec: ReceiptSpec,
   ledger?: TaskReadAccess,
+  bindings?: ReadonlyMap<number, ReviewBinding>,
 ): ReviewReceipt | undefined {
   if (spec.state !== "FROZEN") return;
-  return readBoundReviewReceipt(event, spec, ledger);
+  return readBoundReviewReceipt(event, spec, ledger, bindings);
 }
 
 /** Match issuance and role floor independently of pending amendments; this does not establish coverage. */
@@ -54,6 +57,7 @@ export function readBoundReviewReceipt(
   event: ReviewEvent,
   spec: ReceiptSpec,
   ledger?: TaskReadAccess,
+  bindings?: ReadonlyMap<number, ReviewBinding>,
 ): ReviewReceipt | undefined {
   if (event.event_type !== "EVIDENCE_CAPTURED" || spec.freeze_seq === null || !event.sha || !isOid(event.sha))
     return;
@@ -61,21 +65,25 @@ export function readBoundReviewReceipt(
     const payload = JSON.parse(event.payload_json) as ReviewPayload | null;
     const freeze = payload?.meta?.freeze_seq;
     const role = payload?.meta?.role;
+    if (event.task_id !== undefined && event.task_id !== spec.task_id) return;
+    const repo = event.repo && ledger ? canonicalRepoPath(ledger.workbenchRoot, event.repo) : event.repo;
+    bindings ??= ledger ? historicalReviewBindings(ledger, spec.task_id) : undefined;
+    if (bindings && !bindings.has(spec.freeze_seq)) return;
     if (
       typeof freeze !== "number" ||
       !role ||
       freeze > spec.freeze_seq ||
       event.seq <= freeze ||
-      event.seq < roleReviewFloor(spec, role)
+      event.seq < roleReviewFloor(spec, role, repo, bindings)
     )
       return;
-    const binding = ledger
-      ? historicalReviewBindings(ledger, spec.task_id).get(freeze)
+    const binding = bindings
+      ? bindings.get(freeze)
       : freeze === spec.freeze_seq
         ? { floor: spec.evidence_floor_seq.review, roles: spec.review_floor_seq, until: Infinity }
         : undefined;
-    if (!binding || event.seq >= binding.until) return;
-    const floor = binding.roles?.[role as ReviewRole] ?? binding.floor;
+    if (!binding || event.seq >= binding.until || (binding.overrides?.size && !repo)) return;
+    const floor = bindingRoles(binding, repo)?.[role as ReviewRole] ?? binding.floor;
     if (event.seq < floor) return;
     const receipt = parseReceipt(event, payload, spec.task_id, freeze, floor);
     return binding.roles && !receipt?.native ? undefined : receipt;
@@ -88,6 +96,7 @@ export function readBoundReviewReceipt(
 export function readHistoricalReviewReceipt(
   event: EventRecord,
   bindings: ReadonlyMap<number, ReviewBinding>,
+  repo = event.repo,
 ): (ReviewReceipt & { open_issues?: unknown }) | undefined {
   if (
     event.event_type !== "EVIDENCE_CAPTURED" ||
@@ -101,7 +110,7 @@ export function readHistoricalReviewReceipt(
   if (typeof freeze !== "number") return;
   const binding = bindings.get(freeze);
   if (!binding || event.seq <= freeze || event.seq >= binding.until) return;
-  const floor = binding.roles?.[payload?.meta?.role as ReviewRole] ?? binding.floor;
+  const floor = bindingRoles(binding, repo)?.[payload?.meta?.role as ReviewRole] ?? binding.floor;
   if (event.seq < floor) return;
   const receipt = parseReceipt(event, payload, event.task_id, freeze, floor);
   if (!receipt?.native || !receipt.summary.trim()) return;

@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import { existsSync } from "node:fs";
 import { isOid, runGit } from "../../git/git";
 import { hasLocalPushCommit, pushBranchHead } from "../../git/push-refs";
@@ -166,6 +167,10 @@ function requiresFat(ledger: TaskReader, row: TaskRepoRecord) {
 
 /** Reuse the close authorization decision for regular closes and collect best-effort observations for forced ones. */
 export function checkCloseReadiness(ledger: TaskReader, task: TaskRecord, force: boolean) {
+  return withSpecReadScope(() => closeReadinessSnapshot(ledger, task, force));
+}
+
+function closeReadinessSnapshot(ledger: TaskReader, task: TaskRecord, force: boolean) {
   const investigation = task.endpoint === "investigation";
   const phased = phaseEnabled(ledger, task.task_id);
   const baselineWaivers: WaiverReceipt[] = [];

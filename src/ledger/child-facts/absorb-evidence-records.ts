@@ -32,7 +32,11 @@ export interface ClosedEvidence {
 }
 
 /** Identify the current mount lifetime. Reattaching an active branch can update its recorded head. */
-export function attachmentGeneration(ledger: TaskReadAccess, attachment: Attachment, before = Infinity) {
+export function attachmentGeneration(
+  ledger: Pick<TaskReadAccess, "db">,
+  attachment: Attachment,
+  before = Infinity,
+) {
   const rows = ledger.db
     .query<{ seq: number; event_type: string }, [string, string, string, number]>(
       `SELECT seq, event_type FROM events WHERE task_id=? AND canonical_repo(repo)=canonical_repo(?)
@@ -48,7 +52,7 @@ export function attachmentGeneration(ledger: TaskReadAccess, attachment: Attachm
 }
 
 /** Resolve a hash-bound event from its originating task without replaying unrelated task streams. */
-export function referencedEvent(ledger: TaskReadAccess, task: string, ref: SourceReference) {
+export function referencedEvent(ledger: Pick<TaskReadAccess, "db">, task: string, ref: SourceReference) {
   return ledger.db
     .query<EventRecord, [string, number, string]>(
       "SELECT * FROM events WHERE task_id=? AND seq=? AND entry_hash=?",

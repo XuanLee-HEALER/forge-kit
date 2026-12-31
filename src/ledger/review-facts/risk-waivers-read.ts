@@ -1,3 +1,4 @@
+import { historicalReviewBindings } from "../spec/spec-state";
 import { canonicalRepoPath } from "../../workbench/config";
 import { redactSecrets } from "../../shared/redact";
 import type { EventRecord, TaskReadAccess, TaskRepoRecord, TaskSpecState } from "../base/types";
@@ -179,6 +180,7 @@ export function boundRiskReview(
   attachment: TaskRepoRecord,
   spec: TaskSpecState,
   seq: number,
+  bindings = historicalReviewBindings(ledger, attachment.task_id),
 ) {
   const { task_id, repo, branch } = attachment;
   const event = reviewEvent(ledger, task_id, seq);
@@ -198,7 +200,7 @@ export function boundRiskReview(
     )
     .get(task_id, repo, branch);
   if (currentMount?.event_type !== "REPO_ATTACHED") return;
-  const review = readBoundReviewReceipt(event, spec, ledger);
+  const review = readBoundReviewReceipt(event, spec, ledger, bindings);
   if (review) return { review, freeze_seq: JSON.parse(event.payload_json).meta.freeze_seq as number };
 }
 
@@ -224,6 +226,7 @@ export function readEffectiveReviewWaivers(
   attachment: TaskRepoRecord,
   spec: TaskSpecState,
 ): AppliedReviewWaiver[] {
+  const bindings = historicalReviewBindings(ledger, attachment.task_id);
   const result: AppliedReviewWaiver[] = [];
   for (const waiver of listRiskWaivers(ledger, { task: attachment.task_id })) {
     if (
@@ -233,7 +236,7 @@ export function readEffectiveReviewWaivers(
       waiver.branch !== attachment.branch
     )
       continue;
-    const binding = boundRiskReview(ledger, attachment, spec, waiver.review_seq);
+    const binding = boundRiskReview(ledger, attachment, spec, waiver.review_seq, bindings);
     if (!matchesRiskReview(waiver, binding)) continue;
     result.push({
       waiver_id: waiver.waiver_id,

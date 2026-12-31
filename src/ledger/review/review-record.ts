@@ -1,3 +1,4 @@
+import { bindingRoles } from "../spec/review-floors";
 import { readCommitRevision, resolvedCommitOid } from "../../git/commit-revision";
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { isSessionUuid } from "../../rollout/rollout-files";
@@ -236,7 +237,7 @@ export function recordReview(
           freeze_seq: spec.freeze_seq,
           review_task_id: task,
           // A legacy freeze still issues scalar receipts; its effective role floor can be higher.
-          review_floor_seq: binding.roles?.[role] ?? binding.floor,
+          review_floor_seq: bindingRoles(binding, attachment.repo)?.[role] ?? binding.floor,
         },
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,

@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import type { Database } from "bun:sqlite";
 import { summarizeChildren } from "../child-facts/children";
 import { getActiveDecisions } from "../spec/decision-queries";
@@ -90,7 +91,7 @@ type Evidence = MemoryProjection["repos"][number]["verification" | "fat" | "depl
 
 /** Read one committed snapshot for the complete projection and render its bounded human view. */
 export function taskMemory(ledger: LedgerReader, taskId: string): TaskMemory {
-  const projection = ledger.db.transaction(() => readMemory(ledger, taskId))();
+  const projection = ledger.db.transaction(() => withSpecReadScope(() => readMemory(ledger, taskId)))();
   return { ...projection, markdown: renderMemory(projection) };
 }
 

@@ -45,7 +45,11 @@ const sha256 = /^[a-f0-9]{64}$/;
 type Attachment = { task_id: string; repo: string; branch: string; base_sha: string | null };
 
 /** Use persisted repo IDs for archived mounts. Each detach ends its preceding generation. */
-function recordedAttachmentGeneration(ledger: TaskReadAccess, attachment: Attachment, before: number) {
+function recordedAttachmentGeneration(
+  ledger: Pick<TaskReadAccess, "db" | "getTask">,
+  attachment: Attachment,
+  before: number,
+) {
   const events = ledger.db
     .query<{ seq: number; event_type: string }, [string, string, string, number]>(
       `SELECT seq, event_type FROM events
@@ -63,7 +67,7 @@ function recordedAttachmentGeneration(ledger: TaskReadAccess, attachment: Attach
 
 /** Bind recorded updates to the unchanged mount generation and the child's normal closure. */
 function boundUpdate(
-  ledger: TaskReadAccess,
+  ledger: Pick<TaskReadAccess, "db" | "getTask">,
   taskId: string,
   seq: number,
   before: number,
@@ -115,7 +119,7 @@ function boundUpdate(
 
 /** Apply each bound repo result atomically to its previous effective values. */
 export function applyLockedTestUpdates(
-  ledger: TaskReadAccess,
+  ledger: Pick<TaskReadAccess, "db" | "getTask">,
   taskId: string,
   event: Pick<EventRecord, "id" | "seq">,
   before: number,
