@@ -3,6 +3,7 @@ import { State } from "../components";
 import type { DigTarget } from "../registry/types";
 import { Fact, JsonFact, Section, StageEvidence, Status, TextList, Unknown } from "./shared";
 import type { WorkflowData } from "./types";
+import { specDrift } from "../shared/spec-drift";
 
 export function SpecSection({
   stage,
@@ -13,8 +14,9 @@ export function SpecSection({
   openDig: (target: DigTarget) => void;
   stage?: Stage;
 }) {
-  const unchecked = spec?.drift_detected !== true && stage?.state !== "pass";
-  const driftUnknown = stage?.state === "not_applicable" ? "不适用" : "未核验";
+  const drift = specDrift(spec?.drift_detected, stage?.state);
+  const unchecked = drift === "unchecked" || drift === "not_applicable";
+  const driftUnknown = drift === "not_applicable" ? "不适用" : "未核验";
   return (
     <Section
       id="spec"
@@ -53,11 +55,7 @@ export function SpecSection({
             <Fact
               name="漂移"
               value={
-                unchecked ? (
-                  driftUnknown
-                ) : spec.drift_detected == null ? null : (
-                  <Status value={spec.drift_detected ? "warning" : "healthy"} />
-                )
+                unchecked ? driftUnknown : <Status value={drift === "detected" ? "warning" : "healthy"} />
               }
             />
           </dl>

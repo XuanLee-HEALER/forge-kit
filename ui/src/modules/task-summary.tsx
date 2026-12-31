@@ -2,6 +2,7 @@ import { ChevronDown, FileText } from "../icons";
 import { BindingLine, DataBlock, GateStatus, Section, stageNames, State, timestamp } from "../components";
 import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { specDrift } from "../shared/spec-drift";
 import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
 import { AdvancementHistory, ApprovalHistory, bindingKey, PhaseHistory } from "./task-summary-history";
 
@@ -159,9 +160,9 @@ export function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: Mod
   if (!spec) return null;
   const lockedTests = Object.keys(spec.locked_test_files ?? {});
   const specState = detail.stages.find(({ id }) => id === "spec")?.state;
-  let drift = spec.drift_detected ? "已发现" : "未发现";
-  if (closure && !spec.drift_detected && specState !== "pass")
-    drift = specState === "not_applicable" ? "不适用" : "未核验";
+  const drift = { detected: "已发现", clear: "未发现", not_applicable: "不适用", unchecked: "未核验" }[
+    specDrift(spec.drift_detected, specState)
+  ];
   return (
     <div className="spec-gate">
       <div className="spec-meta">
