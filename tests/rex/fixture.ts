@@ -19,12 +19,24 @@ export function rexFixture() {
   mkdirSync(s.env.XDG_CONFIG_HOME);
   mkdirSync(s.env.XDG_DATA_HOME);
   const ps = join(s.bin, "ps");
-  writeFileSync(ps, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  writeFileSync(ps, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const mock = join(s.bin, "rex");
   const script = join(s.root, "mock-rex.ts");
   writeFileSync(mock, '#!/bin/sh\nexec bun "$REX_MOCK_SCRIPT" "$@"\n');
   chmodSync(mock, 0o755);
   s.env.REX_MOCK_SCRIPT = script;
+  // Darwin may delay the first launch of a newly written executable beyond the
+  // real Rex/ps deadlines. Launch empty fixture programs before installing any
+  // scenario behavior or call logging, retaining the sandbox's private files.
+  try {
+    writeFileSync(script, "");
+    s.ok([mock]);
+    s.ok([ps]);
+  } catch (error) {
+    s.cleanup();
+    throw error;
+  }
+  writeFileSync(ps, "#!/bin/sh\nexit 1\n");
   const setMock = (body: string) =>
     writeFileSync(
       script,
