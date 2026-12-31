@@ -222,7 +222,7 @@ ${childDefaultBranchHelp}`,
 
   taskLeaf(ledger, "amend", "Amend a task specification")
     .usage(
-      "<task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text> [--actor <name>]",
+      "<task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text> [--repo <repo>]... [--spec-dir <dir>] [--actor <name>]",
     )
     .addHelpText(
       "after",
@@ -230,6 +230,15 @@ ${childDefaultBranchHelp}`,
     )
     .option("--scope <scope>")
     .option("--reason <text>")
+    .option(
+      "--repo <repo>",
+      "Restrict review invalidation to an attached repository (repeatable; default: all task repositories)",
+      collectOption,
+    )
+    .option(
+      "--spec-dir <dir>",
+      "Pre-bind a new full specification directory for requirement/invariant reconfirmation",
+    )
     .option("--actor <name>", undefined, "agent")
     .action((taskId, options) =>
       withLedger(async (db) => {

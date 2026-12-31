@@ -2,7 +2,7 @@ import { sha256Hex } from "../../shared/hash";
 import { specApprovalFacts } from "../base/approval-facts";
 import type { TaskReadAccess } from "../base/types";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
-import { latestSpecConfirmation } from "./spec-confirmation";
+import { latestSpecConfirmation, specReconfirmationTarget } from "./spec-confirmation";
 import { readInitialSsot } from "./spec-documents";
 import { getSpecState, readFrozenPayload } from "./spec-state";
 
@@ -13,25 +13,15 @@ export function specConfirmationCandidate(ledger: TaskReadAccess, taskId: string
   if (task.status !== "OPEN" || task.verification_depth === "targeted")
     throw new Error("Spec confirmation requires an OPEN, unfrozen full task: " + taskId);
   const spec = getSpecState(ledger, taskId, { metadataOnly: true });
-  let requirementSeq: number | undefined;
+  const target = specReconfirmationTarget(ledger, taskId, spec);
+  const requirementSeq = target?.seq;
   if (spec.freeze_seq !== null) {
     if (!spec.spec_dir || !spec.files?.ssot)
       throw new Error("Spec confirmation requires a full specification: " + taskId);
-    requirementSeq = ledger.db
-      .query<{ seq: number }, [string, string]>(
-        `SELECT seq FROM events
-        WHERE task_id=? AND event_type='SPEC_AMENDED'
-          AND seq > (SELECT MIN(seq) FROM events WHERE task_id=? AND event_type='SPEC_FROZEN')
-          AND json_extract(payload_json, '$.scope')='requirement'
-          AND json_type(payload_json, '$.reason')='text'
-          AND trim(json_extract(payload_json, '$.reason')) <> ''
-        ORDER BY seq DESC LIMIT 1`,
-      )
-      .get(taskId, taskId)?.seq;
     if (requirementSeq === undefined)
-      throw new Error("Frozen spec confirmation requires a requirement amendment: " + taskId);
+      throw new Error("Frozen spec confirmation requires a requirement or invariant amendment: " + taskId);
   }
-  const doc = readInitialSsot(ledger, taskId, spec.spec_dir ?? undefined);
+  const doc = readInitialSsot(ledger, taskId, target?.specDir ?? spec.spec_dir ?? undefined);
   if (assumptionsGateEnabled(ledger, taskId)) readSpecAssumptions(doc.bytes, doc.docPath);
   else if (requirementSeq !== undefined) readSpecAssumptions(doc.bytes, doc.docPath, true);
   const docSha256 = sha256Hex(doc.bytes);

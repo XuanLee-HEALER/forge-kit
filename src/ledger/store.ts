@@ -184,6 +184,8 @@ export class Ledger {
     task_id: string;
     scope: SpecAmendScope;
     reason: string;
+    repos?: string[];
+    spec_dir?: string;
     actor?: string;
     session_id?: string | null;
   }): { event: EventRecord; spec: TaskSpecState } {
