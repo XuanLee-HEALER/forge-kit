@@ -37,8 +37,10 @@ curl -fsS "$task/verify-chain"
 | `/api/home` | `instances` 包含登记状态、名称、版本、binding、health、active_tasks、archived_count、attention_count、freshness。health 提供 status、issue_count、top_issue、hooks_trusted、hooks_total、runs_bytes；活动任务有 nodes（spec、phase、review、verify、ship）、gap_count、open_blockers、updated_at 等。 |
 | `/api/instances/{id}/workspace` | instance、health、blueprint 轻量摘要、attention、active_tasks、archived_count、freshness。活动任务含仓、阶段、父子关系与五节点。 |
 | `/api/instances/{id}/blueprint` | repositories（verification 的 stages、profiles、required_profiles）、extensions（configured/default）、hooks_trust、issues、verification_hygiene、runs、freshness。 |
-| `/api/instances/{id}/archived` | limit=20、cursor 从 0 开始，q 搜索、status 取 CLOSED、CANCELLED、ABANDONED 或省略。返回 archived_tasks、total、next_cursor、freshness；next_cursor 为 null 时结束。 |
+| `/api/instances/{id}/archived` | limit 默认为 20（范围 1–100），cursor 默认为 0（非负安全整数），q 搜索（去除首尾空白、ASCII 大写字母转小写、空值视为未提供，拒绝 NUL），status 取 CLOSED、CANCELLED、ABANDONED 或省略。返回 archived_tasks、total、next_cursor、freshness；next_cursor 为 null 时结束。 |
 | `/api/instances/{id}/tasks/{taskId}/workflow` | task、parent、children、task_repos、readiness、spec、phase、review、verify、ship、gaps、freshness。展示冻结轮及漂移、阶段签收与转向、逐仓评审角色和各轮回执、最新及历史验证阶段、交付回执及缺口。 |
+
+`workflow.verify` 的 `latest` 与 `history` 保留各轮的验证回执序号、版本和冻结轮。每轮的 `stages` 含实际阶段状态、耗时、尝试次数、继承来源（`reused_from_sha`、`reused_from_seq`）、直接阻塞阶段 `blocked_by`、`waiver_id` 与 `exit_code` 以及未继承诊断。阶段选择 `selection` 单列条件跳过及缩减的状态和原因、`duration_ms`、可核验的历史实跑来源 `prior_pass_sha` 与 `prior_pass_seq`。零耗时是有效值，缺失记录用 null 表示未知。
 
 后台读模型可能先返回轻量数据，未知节点、计数和历史字段可为 null。每份投影附 `freshness`，其中 stale、refreshing、refreshed_at 表示是否陈旧、刷新中和最近完成时间。完整刷新由 `readmodel.updated` 通知，浏览器在可见域按需协调读取，保持服务器权威状态。全局 home 以每项的 binding 标记实例。
 
@@ -305,7 +307,7 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 | artifacts | 规格与运行文件，或原始事件。只读取所选子面板；媒体和验链按需读取。 |
 | cost | 单任务成本或实例成本。 |
 
-实时事件只刷新当前可见路径。旧任务详情在确有需要的证据面板中按需取得。切换工作区保留绑定，变更目录和补丁可显示待刷新提示，通过手动刷新或调整仓、范围、提交、文件读取 Git 结果。
+实时事件只刷新当前可见路径。在任务工作流主动展开「完整任务证据」或打开需要旧任务详情的证据模块时，按需取得旧任务详情。切换工作区保留绑定，变更目录和补丁可显示待刷新提示，通过手动刷新或调整仓、范围、提交、文件读取 Git 结果。
 
 ## 前端模块接入
 
@@ -313,19 +315,20 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 
 | 插槽 | 展示位置和刷新范围 |
 |---|---|
-| `cockpit` | 实例总览。接收该实例内匹配主题的变化。 |
-| `overview`、`sessions`、`changes`、`artifacts`、`cost` | 对应当前激活的任务工作区。接收匹配当前任务及整个实例的主题变化。 |
-| `global` | 实例总览和任务的门禁与进展，接在页面专属模块之后。刷新范围同 `cockpit`。 |
+| `cockpit` | L1 工作台内置内容之后。接收该实例内匹配主题的变化。 |
+| `overview` | L2 五节点工作流之后。接收匹配当前任务及整个实例的主题变化。 |
+| `sessions`、`changes`、`artifacts`、`cost` | 对应当前激活的 L3 证据工作区。接收匹配当前任务及整个实例的主题变化。 |
+| `global` | L1 工作台和 L2 五节点工作流，接在各自页面专属模块之后。刷新范围同 `cockpit`。 |
 
 - `id` 是全局唯一的稳定标识，`slot` 选定工作区，`title` 用于折叠入口和错误提示。壳层在当前插槽内按 `order` 从小到大排列。文件与事件下另用 `artifactView: "files" | "events"` 指定子面板。
 - `defaultOpen: true` 让已激活工作区的模块直接显示。设为 `false` 时显示折叠按钮。`lazy: true` 在关闭时跳过组件挂载，非懒的折叠模块可在 `open: false` 时继续挂载。工作区及子面板切换时离开的模块卸载。
 - `topics` 选择 `ledger.milestone`、`approval.changed`、`session.activity`、`instance.health` 中与数据有关的主题。匹配的通知与快照校对会推进 `revision`。`registry.updated` 由壳层处理。`connectionRevision` 标记连接断续和恢复。模块共享客户端和 EventSource 订阅。
-- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径。按工作区的资源约束，用 `open` 判断是否启用请求，将 `revision` 传给需要实时校对的 `useResource`。证据模块需要旧任务详情时，在打开对应证据工作区后读取 `task`。主题由壳层维护，组件使用 Tailwind CSS 4、本地样式变量及 `ui/src/components/ui/` 的本地组件。
+- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径。按工作区的资源约束，用 `open` 判断是否启用请求，将 `revision` 传给需要实时校对的 `useResource`。`workspace` 和 `workflow` 分别提供当前工作台和任务的共享权威投影。L1、L2 插槽使用这些已加载的上下文并遵守各自首屏查询范围。旧的 `overview`、`task` 为可选上下文，首屏可能为空。自定义 L3 模块默认兼容旧任务详情，打开对应证据工作区后壳层按需加载并提供 `task`，无需该详情时可声明 `needsTaskDetail: false`（内置 L3 模块均设置此项）。主题由壳层维护，组件使用 Tailwind CSS 4、本地样式变量及 `ui/src/components/ui/` 的本地组件。
 - 任务页的 `openDig` 接受 `{ kind: "artifact", scope, path? }`、`{ kind: "event", seq? }`、`{ kind: "session", sessionId }` 和 `{ kind: "diff", repo, path, mode, commit? }`。壳层切换到对应工作区和子面板，组件经可选的 `target` 获取定位。规格范围无路径时，优先打开顶层 `ssot.md`，其次 `scope.md`，否则停留在规格目录。传入精确目标时，缺失会提示用户。直接打开网址或前进、后退仅恢复该网址的一级工作区。
 
 ### 从原有插槽迁移
 
-把 `task-summary` 或 `task-dig` 声明改为模块需要的任务工作区插槽。`GateMatrix` 和 `MilestoneTimeline` 在 `overview` 使用共享详情。会话树与转录合入 `sessions`。目录与补丁合入 `changes`，通知与连接变化只更新待刷新提示，目录和补丁通过选择与手动刷新读取。`SpecRunViewer` 和 `LedgerEventsDrawer` 分别位于 `artifacts` 的 `files` 和 `events`。`CostDrawer` 是 `cost` 的内联单任务模块。迁移自定义模块时，选定对应资源的工作区并保留 `openDig` 定位调用。
+把 `task-summary` 或 `task-dig` 声明改为模块需要的任务工作区插槽。内置待办、活动和归档任务由 L1 工作台呈现，内置门禁诊断由 L2 五节点工作流呈现。主动展开「完整任务证据」可查看旧任务详情的补充诊断和里程碑。自定义 `cockpit`、`overview`、`global` 模块继续注册在各自插槽。会话树与转录合入 `sessions`。目录与补丁合入 `changes`，通知与连接变化只更新待刷新提示，目录和补丁通过选择与手动刷新读取。`SpecRunViewer` 和 `LedgerEventsDrawer` 分别位于 `artifacts` 的 `files` 和 `events`。`CostDrawer` 是 `cost` 的内联单任务模块。迁移自定义模块时，选定对应资源的工作区并保留 `openDig` 定位调用。
 
 ### 注册示例
 
