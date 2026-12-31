@@ -4,7 +4,7 @@
 同一次开发中，单个实时推送用例也可能稳定通过，放进整套测试就偶尔收不到帧。
 前一个问题要核对产物与安装来源，后一个要核对调度边界和等待条件。
 
-v0.13.29 的开发流程将源码执行、构建产物、实例安装和候选验证分开。
+v0.13.30 的开发流程将源码执行、构建产物、实例安装和候选验证分开。
 本地快检确认当前工作树的变化，隔离 checkout 确认固定提交可以按声明的条件重建并通过验证。
 测试套件在这两种环境中使用同一套两阶段调度，以减少重型任务与实时用例之间的资源竞争。
 
@@ -32,6 +32,17 @@ just build
 | `dist/ui/` | 从 `ui/src/main.tsx` 和样式源构建的 `app.js`、`app.css`，以及 `index.html` |
 | `dist/docs/` | 从 `docs/` 编译并随完整套件分发的离线书，包括章节、搜索索引和本地资源 |
 | `.workbench/bin/forge` | 工作台包装器，执行同目录下安装的 `cli.js` |
+
+升级默认工程规则或版本时，完整构建后从同一源码 checkout 实测两个公开入口。
+
+```sh
+./bin/forge --version
+bun dist/cli.js --version
+./bin/forge instance show engineering default --json
+bun dist/cli.js instance show engineering default --json
+```
+
+核对两个入口的实际退出状态、版本及生效规则。v0.13.30 的版本应一致，默认七条工程不变量从同一 Core Markdown 参考派生，六条内置偏好继续适用。查询在有实例扩展时还会反映有效配置。工作台内已安装的副本按同步流程更新。
 
 ```mermaid
 flowchart TD
@@ -95,6 +106,8 @@ workspace=/path/to/workspace
 
 ### 从定向测试到完整验证
 
+涉及外部 CLI、Daemon、OS、数据库或外部 API 协议时，按 [Live Contract First](../02-engine/spec-and-freeze.md#独立派生与自动冻结) 先在已确认 SSOT 和授权范围内只读探测真实运行时。两位规格作者共同读取脱敏事实，验收阶段从真实入口非交互实测并记录退出或响应状态、实际输出及证据位置；无法实测则注明缺证。状态机、账本、权限、计费和双模式能力优先选择适用的差分对拍或不变量、状态序列属性测试，覆盖关键状态组合及失败恢复。预演与实跑可比较共同的阶段判定，保留求证和发布回执的副作用差异。
+
 开发和修补期间运行定向或受影响的自测。`verify` 和 `feature` 两个 Skill 采用相同分工。
 Root 查 `forge ledger readiness "$TASK" --repo "$REPO" --json`，结合 `verification_hints`、
 CI 入口和缓存决定档位、命令、环境及夹具。默认 `worktree` 复用已有依赖。若锁文件发生变化，
@@ -121,7 +134,7 @@ Thin Orchestrator 把预计超过约 40 行的日志、diff、检索或排查交
 
 `just check` 通过 `bun run check` 依次执行根工程 TypeScript 检查、UI TypeScript 检查、Biome 检查、源码结构检查和版本一致性检查。
 `biome.json` 约束纳入范围的 TypeScript、TSX 与 JSON，排除了生成物、依赖和实例目录。
-结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。
+结构检查按 TypeScript 的解析方式建立 `src/` 的文件图，核对目录布局、直接依赖红线与循环。此外检查 `src/ledger/` 以外源码的直接 `.db.query()`、`.db.prepare()`、`.db.run()`、`.db.exec()` 调用（包括可静态识别的属性及下标形式），促使调用方使用类型化领域查询。此检查以语法为依据，运行时仍依靠接口与存储所有权。正反例见 `tests/workbench/structure-check.test.ts`，doctor 与 sweep 的查询回归分别见 `tests/instance/verification-hygiene.test.ts` 和 `tests/workbench/git-sweep.test.ts`。
 规则和覆盖范围见[源码四域拓扑与分层依赖红线](../01-architecture/module-boundaries.md)。
 
 依赖安装的 `prepare` 脚本尝试把 repo 的 Hook 路径设为 `.githooks`。

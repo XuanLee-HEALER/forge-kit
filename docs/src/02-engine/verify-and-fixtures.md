@@ -4,8 +4,12 @@
 交付时要把实际执行的提交、固定输入和阶段顺序对应起来。例如开发目录已有依赖，
 同一套测试在新建的 checkout 中却可能连入口都无法加载。
 
-本章描述 v0.13.29 的验证策略。验证器把候选提交、执行条件、阶段结果和回执分别记录，
+本章描述 v0.13.30 的验证策略。验证器把候选提交、执行条件、阶段结果和回执分别记录，
 历史夹具准备器则把旧版本的来源提交与产物字节固定下来。
+
+## 真机契约与验证证明
+
+涉及外部 CLI、Daemon、OS、数据库或外部 API 协议的任务采用 Live Contract First。技术规格派生前的只读探测提供真实参数、输出或载荷结构以及退出或响应状态；测试规格据此明确真实入口的非交互实测门禁与断言。执行者核对当前候选、目标版本或环境、实测输出和状态，并保留脱敏证据位置。计划、阶段及共享脚手架安排均须覆盖适用的真机门禁。无法实测时报告具体缺口和待验证契约，Mock、夹具及编译结果可分别证明隔离回归和构建，不能充当真机通过回执。
 
 ## 先选定候选，再准备 checkout
 
@@ -259,7 +263,7 @@ forge verify --task "$TASK" --repo "$REPO" --plan --json
 
 预演只读账本，不获取执行租约、不创建检出、不执行准备或验证、不写证据。正式执行仍要重新预检、观察执行输入；预演的 ok 只表明静态预检结果。配置、候选或输入变化均可改变计划。共享环境前进或分叉时，先用 [git drift 三路归责](../04-operations/cli-and-troubleshooting.md)判断影响，再预演和实跑，漂移分析及预演均无正式通过效力。
 
-代码路标为 `src/verify/verification-plan.ts`。
+`src/verify/execution/verification-preparation.ts` 集中只读的配置、执行快照、活动阶段、环境、准备动作、规格清单及相关静态检查准备，供 `src/verify/verification-plan.ts` 与 `src/verify/wb-verify.ts` 共用。两入口保留各自的执行边界和证据发布职责。增量证据评估在 `src/ledger/domain-queries/incremental-evaluation.ts` 中显式建立每次评估的输入及缓存，由 `incremental-evidence.ts` 组织来源验证及证据判定；后续真实失败仍可使原始通过证据在新一轮评估失效。回归见 `tests/verify/verify-plan.test.ts` 的预演与实跑对照及 `tests/verify/incremental-proof-regressions.test.ts` 的评估隔离。
 
 ### 实跑阶段为何没有继承
 

@@ -1,6 +1,6 @@
 # 源码四域拓扑与分层依赖红线
 
-本章以 v0.13.29 为基线，面向需要定位行为或选择代码落点的维护者。
+本章以 v0.13.30 为基线，面向需要定位行为或选择代码落点的维护者。
 在源码 checkout 中，`bun run forge --help` 列出命令入口。
 其中 `ledger` 管理任务与证据，`verify` 执行验证，`ui` 管理本地观测服务。
 审计归档和成本统计由账本与 UI 消费，根帮助没有独立的 `audit` 一级命令。
@@ -48,6 +48,7 @@ UI 会重复读取任务和会话，审计会处理记录并生成长期留存�
 `absorb/` 处理父子任务的关系、合入证明和证据吸收，保留来源与绑定条件。规格状态按事件回放当前冻结轮的锁测基线，供验证与 readiness 共用。
 `memory/` 把已提交的活动投影成供会话接续的材料，`src/cli/ledger/` 把命令参数转为领域操作。
 查状态变化从 `task-lifecycle/tasks.ts` 或 `evidence/evidence.ts` 入手，查页面上的状态则沿 UI 投影回到账本。
+增量证据的每次评估在 `domain-queries/incremental-evaluation.ts` 中显式建立输入与缓存，`domain-queries/incremental-evidence.ts` 保留原查询入口并组织证据采信；新的评估按当前事实重新判断后续失败等失效条件。
 
 ### `ui` 投影账本和本地观测数据
 
@@ -60,6 +61,8 @@ HTTP 服务可以查询状态和验证链完整性，任务状态的写入由账
 `changes/` 汇总工作区文件变更及补丁，`sessions/` 组织会话关系和记录。
 `realtime/` 监听变化并通过 SSE 发出通知，浏览器按通知刷新相应快照。
 文件读取、会话解析与通知各有自己的输入和刷新时机，适合分别维护。
+浏览器端的公共类型入口 `ui/src/contracts.ts` 继续重导出同一批类型，按领域拆分的定义位于 `ui/src/contracts/artifact-event-session-diff.ts`、`cost-rollup.ts` 和 `task-evidence.ts`，分别维护制品、事件、会话及差异，成本汇总，任务及证据形状。
+
 UI 管理命令另在 `src/ui/cli.ts` 处理服务生命周期及本地注册信息。`src/instance-registry/` 提供实例注册、自动登记与响应脱敏能力，由 UI、Rex 和工作台安装流程按需调用。
 
 ### `audit` 把证据整理成归档和成本视图
@@ -78,7 +81,7 @@ UI 管理命令另在 `src/ui/cli.ts` 处理服务生命周期及本地注册信
 
 `src/verify/wb-verify.ts` 从账本取得执行快照，按配置阶段或指定命令运行验证。
 `isolation/` 准备工作树或隔离 checkout，检查目标提交、子模块和夹具条件。
-`execution/` 管调度、租约、进程、日志和结果发布。
+`execution/` 管调度、租约、进程、日志和结果发布。其中 `verification-preparation.ts` 集中只读验证准备，供 `verification-plan.ts` 与 `wb-verify.ts` 共用；预演只输出计划，实跑负责执行和回执发布。
 准备被测文件与调度进程各有资源边界，出错时沿对应路径检查实际清理和回执。
 
 `failure-parser/` 按配置解释失败输出，并提取可用于比较的失败指纹。
@@ -135,6 +138,8 @@ flowchart TD
 第 5 条允许 `src/ui/projections/` 使用账本门面和只读查询。`src/ledger/` 拥有核心业务表的 SQL，交付、CLI 统计等调用方使用类型化账本接口。
 这些调用点仍会经过文件级环检查。
 
+另有 SQL 边界静态检查，在 `src/ledger/` 之外的 `src/` 文件中拒绝可识别的直接 `.db.query()`、`.db.prepare()`、`.db.run()`、`.db.exec()` 调用，覆盖静态属性、字符串下标、可选链和括号形式。doctor 和 sweep 通过类型化账本查询获取验证观测和任务快照，相关查询收在 `src/ledger/domain-queries/task-history.ts` 等领域模块。
+
 ### 检查器的实际覆盖
 
 `bun run check` 在 TypeScript 和 Biome 检查之后运行结构检查，也可直接执行
@@ -148,6 +153,8 @@ flowchart TD
 间接路径就超出第 5 条的直接边判定。
 计算得到的模块路径、未被 TypeScript 解析到的导入和扫描范围外的代码也不进入图。
 repo 根下的 `ui/src/` 和 `scripts/` 因此需要各自的构建、类型检查或运行测试覆盖。
+
+SQL 检查基于调用表达式的语法，无需推导接收者类型；动态索引、别名等无法据此穷尽，属于静态结构约束，运行时安全边界另由既有控制负责。SQL 正反例及合法包装调用同样由 `tests/workbench/structure-check.test.ts` 覆盖。
 
 脚本另检查目录布局。`src/` 根直属文件和符号链接会被拒绝，`.DS_Store` 除外。
 `tests/` 根直属检查只拒绝以 `.test.ts` 结尾的文件或符号链接。
