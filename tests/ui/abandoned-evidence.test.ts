@@ -37,7 +37,10 @@ test("A3 abandoned task history exposes review, verification and delivery record
         .filter({ has: page.getByRole("heading", { name: "Ship & Gaps", ...exact }) });
       await review.getByText(/Fixture review/).waitFor();
       expect(await page.getByRole("navigation", { name: "四阶段门禁进度" }).count()).toBe(0);
-      await verify.getByRole("paragraph").filter({ hasText: "Fixture verification" }).waitFor();
+      await verify
+        .getByRole("paragraph")
+        .filter({ hasText: /^Fixture verification$/ })
+        .waitFor();
       await ship
         .getByRole("strong")
         .filter({ hasText: /^push$/ })
