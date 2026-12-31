@@ -18,6 +18,10 @@ forge doctor --json
 
 托管运行可设置 `FORGE_REX_ASK=off`、`0` 或 `false`，忽略首尾空白与大小写。此时 `status` 与 `doctor` 仍报告环境、CLI、API 和受管配置事实，跳过问答 Action 能力探测，两个问答能力字段均为 `false`，`reason: "disabled"`、`detail: null`。其他 Rex 功能继续可用。未设、空值或其他值保持默认交互；取消设置即可恢复。
 
+Codex 0.180+ 的共享 app-server-daemon 可能忽略窗格的环境变量。单个窗格需要停用 Rex 原生问答时，用 `FORGE_REX_ASK=off codex --no-daemon` 启动。
+
+评审记录成功且触发熔断时，Rex 才收到等待人工批准的阻断通知。普通 blocked 评审不触发该通知；成功记录 pass 或经人工授权的 review-resume 后恢复 working 状态。
+
 卸载原生集成时执行 `forge rex uninstall`，同样支持 `--config-dir` 和 `--no-reload`。卸载仅移除受管 Lua 内容，用户键位、其他配置及 CLI 工作流继续可用。
 
 若状态报告的 `reason` 为 `failed`，按 `detail` 检查已加载 Action 的工作台解析等故障。例如 Rex 服务的 PATH 需要能找到 forge。首次连接、重载配置或缺少可验证的客户端身份时，`ask_attemptable: true`、`ask_available: false` 和 `reason: "unverified"` 表示可尝试原生问答，原问答工具继续可用。实际问答成功且期间仅有一个身份与版本均明确的连接客户端时，才能确认该客户端支持问答。只要已证实的客户端仍处于同一连接身份、同一版本，其他客户端加入或离开不影响这一证据。多个未证实客户端同时连接时，单次回答无法确定由哪一个客户端作答，仍保留原工具。已证实的客户端断开、版本变化或客户端列表探测失败时取消此前证据。实际问答返回 `unsupported` 后，同一已识别客户端集合报告不支持问答，Guard 放行原工具；集合变化后可重新尝试。

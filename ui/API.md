@@ -1,6 +1,6 @@
 # Forge Observatory 本地读取接口
 
-打开工作台总览后，先用实例列表取 ID，再用总览中的任务 ID 取门禁、事件和文件。服务只在本机 IPv4 回环地址监听，默认端口 4318。浏览器可使用 `127.0.0.1`、`localhost` 或 `forge.localhost`，请求的 Host 须带实际端口。直接 GET 可省略 Origin，带 Origin 时必须与地址栏的 HTTP 来源完全一致，包括主机别名和端口。
+从全局矩阵取得实例和任务标识，再逐层读取工作台、任务工作流及具体证据。服务只在本机 IPv4 回环地址监听，默认端口 4318。浏览器可使用 `127.0.0.1`、`localhost` 或 `forge.localhost`，请求的 Host 须带实际端口。直接 GET 可省略 Origin，带 Origin 时必须与地址栏的 HTTP 来源完全一致，包括主机别名和端口。
 
 接口没有登录、令牌或逐用户鉴权。同一台机器上能访问该端口的其他进程也能读取已登记的工作台。只在可信本机运行，不要转发端口。文本经过脱敏，仍应把返回数据视为私有且不可信。用文本节点展示文件和事件。仅支持 GET，包括静态页面和事件流。读取不会执行 `forge verify` 阶段、批准、交付或修复。仅显式请求 `/verify-chain` 时执行当前任务的只读链校验。
 
@@ -11,10 +11,12 @@
 ```sh
 base=http://127.0.0.1:4318/api
 curl -fsS "$base/health"
-curl -fsS "$base/instances"
-curl -fsS "$base/instances/demo/overview"
+curl -fsS "$base/home"
+curl -fsS "$base/instances/demo/workspace"
+curl -fsS "$base/instances/demo/blueprint"
+curl -fsS "$base/instances/demo/archived?limit=20&cursor=0"
 task="$base/instances/demo/tasks/example"
-curl -fsS "$task"
+curl -fsS "$task/workflow"
 curl -fsS "$task/events?limit=10&type=TASK_OPENED"
 curl -fsS "$task/artifacts"
 curl -fsSG "$task/artifact" --data-urlencode scope=spec --data-urlencode path=ssot.md
@@ -28,12 +30,26 @@ curl -fsS "$task/verify-chain"
 ```
 
 - `/api/health` 提供进程号、监听地址、常驻内存字节数、客户端及实例计数。登记表不可读时实例数未知。
+### 四层主资源
+
+| 路径 | 响应 |
+|---|---|
+| `/api/home` | `instances` 包含登记状态、名称、版本、binding、health、active_tasks、archived_count、attention_count、freshness。health 提供 status、issue_count、top_issue、hooks_trusted、hooks_total、runs_bytes；活动任务有 nodes（spec、phase、review、verify、ship）、gap_count、open_blockers、updated_at 等。 |
+| `/api/instances/{id}/workspace` | instance、health、blueprint 轻量摘要、attention、active_tasks、archived_count、freshness。活动任务含仓、阶段、父子关系与五节点。 |
+| `/api/instances/{id}/blueprint` | repositories（verification 的 stages、profiles、required_profiles）、extensions（configured/default）、hooks_trust、issues、verification_hygiene、runs、freshness。 |
+| `/api/instances/{id}/archived` | limit=20、cursor 从 0 开始，q 搜索、status 取 CLOSED、CANCELLED、ABANDONED 或省略。返回 archived_tasks、total、next_cursor、freshness；next_cursor 为 null 时结束。 |
+| `/api/instances/{id}/tasks/{taskId}/workflow` | task、parent、children、task_repos、readiness、spec、phase、review、verify、ship、gaps、freshness。展示冻结轮及漂移、阶段签收与转向、逐仓评审角色和各轮回执、最新及历史验证阶段、交付回执及缺口。 |
+
+后台读模型可能先返回轻量数据，未知节点、计数和历史字段可为 null。每份投影附 `freshness`，其中 stale、refreshing、refreshed_at 表示是否陈旧、刷新中和最近完成时间。完整刷新由 `readmodel.updated` 通知，浏览器在可见域按需协调读取，保持服务器权威状态。全局 home 以每项的 binding 标记实例。
+
+### 兼容资源
+
 - `/api/instances` 每次读取当前登记，返回 `instances` 数组。预览进程只返回选中的根。每项包括 id、name、root、online、active_task_count、kit_version、unavailable_reason。缺根仍保留登记，未知值用 null 表示。ID 仅在当前登记绑定内有效，注销后不得继续复用该实例缓存。
 - `/api/instances/{id}/overview` 返回 instance、doctor、attention、active_tasks、archived_tasks。doctor 的 scope 和 checked_at 指明配置与库可读性实际检查的范围和时间。命中缓存时保留该次检查的时间。完整验链需单独请求。attention 以 kind、id 标识待办，涉及单一任务时带 task_id。活动含 OPEN、HANDED_OFF，归档含库中保留的 CLOSED、CANCELLED、ABANDONED。ABANDONED 为非交付终态。待办中会隐藏唯一归属归档任务的未解决阻断、待批准快轨及待处理 runbook 和 release。共享或归属不明的待办继续显示。
 - `/api/instances/{id}/tasks/{taskId}` 返回 task、task_repos、readiness、spec、assumptions、tech_stack、reviews、verification、approvals、delivery、milestones 和 stages。时间沿用账本 ISO 8601 字符串。用 repo、branch、head_sha、freeze_seq 对齐挂载、版本和冻结轮。readiness.attachments 中的 result 为当前门禁计算，无法核对时查看 reason。approvals 保留关联历史，包括强关遗留、已解决、已撤销和共享记录。历史里程碑仅作追溯。`verification` 中跨提交继承阶段返回 `reused: true`、`reused_from_sha` 和 `reused_from_seq`，状态为 `reused`；历史来源无法核验时为 `unverifiable`，来源 SHA 或序号字段若无有效值则分别省略。实跑通过、跳过及依赖阻断保留各自状态。
 - 概览 `active_tasks[].stages` 和除 ABANDONED 以外的详情 `stages` 均按 `spec`、`review`、`verify`、`ship` 顺序返回四道门禁。每项包含 `id`、`state`、`missing` 和 `attachments`。`state` 可为 `unfrozen`、`in_progress`、`pass`、`fail` 或 `insufficient`。交付须有对应终点的有效回执。ABANDONED 详情返回 `stages: []` 和 `readiness: null`，省略 closure，保留历史评审、验证、交付、审批和里程碑记录（含 TASK_ABANDONED）。这些记录仅供追溯，废弃任务不产生关账就绪或交付结果。
 
-实例列表的 `X-Forge-Binding` 响应头按 `instances` 的顺序提供逗号分隔的不透明绑定标识。实例资源的成功响应头提供该资源所属实例的单个标识。客户端应将标识与当前实例登记比对。登记失效或标识变化时丢弃旧快照并重查登记。HTTP 响应使用 `Cache-Control: no-store`。服务端仅在当前账本事务和相关外部输入可确认等价时，才从有界进程缓存复用总览或任务详情。
+实例列表的 `X-Forge-Binding` 响应头按 `instances` 的顺序提供逗号分隔的不透明绑定标识。实例资源的成功响应头提供该资源所属实例的单个标识。客户端应将标识与当前实例登记比对。登记失效或标识变化时丢弃旧快照并重查登记。HTTP 响应使用 `Cache-Control: no-store`。服务端通过有界读模型缓存管理刷新，客户端可在同一有效绑定内显示标记为陈旧的快照。撤销或改绑、任务失效时清除对应缓存，并隔离旧请求。
 
 ### 任务关系和取证进度
 
@@ -244,11 +260,12 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo'
 curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 ```
 
-省略 instance 仅订阅登记表。每个 SSE 通知有事件名、流内 ID 和 JSON data。ID 为不透明字符串，重连用 Last-Event-ID 请求续传，不能用作原始事件分页游标。
+省略 instance 订阅全局事件，覆盖已登记实例的账本与读模型变化。实例及任务范围订阅仍可单独使用。每个 SSE 通知有事件名、流内 ID 和 JSON data。ID 为不透明字符串，重连用 Last-Event-ID 请求续传，不能用作原始事件分页游标。
 
 | 事件名 | 接收方操作 |
 |---|---|
-| registry.updated | 重读实例列表。注销或改绑时丢弃旧数据，关闭原订阅。 |
+| registry.updated | 重新同步当前范围。注销或改绑时丢弃旧数据与失效订阅。 |
+| readmodel.updated | 依据 instance_id、resource、可选 task_id 与 refreshed_at 对照当前路径新鲜度，协调完整投影读取。 |
 | ledger.milestone | 依据 instance_id、task_id 刷新任务及总览。seq、event_type、status、ts 指示变更。v7 的 parent_task_id 为可空直接父 ID，v6 可省略。关联子项变化时刷新父详情与已打开的成本，父项变化时刷新子详情。 |
 | approval.changed | 按 instance_id、kind、id 及可空 task_id 刷新审批状态 status。 |
 | instance.health | 按 instance_id、available、reason 显示异常或重新取数。 |
@@ -276,21 +293,23 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 
 ## 页面与工作区
 
-总览为 `/w/:instanceId`，实例成本与返工为 `/w/:instanceId/cost`。任务页为 `/w/:instanceId/tasks/:taskId`，可加 `?tab=` 恢复工作区。每个路径段分别编码。未指定、空值和未知值都显示门禁与进展。文件、会话和事件的具体定位仅在打开它们的当前页面有效。
+根路径 `/` 保持全局矩阵，工作台为 `/w/:instanceId`，任务工作流为 `/w/:instanceId/tasks/:taskId`。实例成本仍为 `/w/:instanceId/cost`。每个路径段分别编码。任务的 `?tab=` 深链可打开证据工作区，未指定、空值、unknown 及 overview 显示五节点工作流。
 
-| `tab` | 工作区 | 在共享任务详情之外读取 |
-|---|---|---|
-| `overview` | 门禁与进展 | 使用已取得的任务详情。 |
-| `sessions` | 会话 | 会话树，选中后读取对应转录。 |
-| `changes` | 变更 | 变更目录，选中文件后读取对应补丁。 |
-| `artifacts` | 文件与事件 | 默认规格与运行文件。仅读取所选子面板。选中文件后按需读取文本或图片，验链由按钮触发。 |
-| `cost` | 成本 | 单任务成本。 |
+| 当前页面或动作 | 查询范围 |
+|---|---|
+| 全局首页 | /api/home 与全局 /api/events。 |
+| 工作台首屏 | /workspace 与全局事件；展开配置或归档才读取 /blueprint、/archived。 |
+| 任务默认页 / overview | /workflow 与全局事件。 |
+| sessions | 会话树，选中后读取对应转录，按需建立任务会话订阅。 |
+| changes | 变更目录，选中文件后读取对应补丁。 |
+| artifacts | 规格与运行文件，或原始事件。只读取所选子面板；媒体和验链按需读取。 |
+| cost | 单任务成本或实例成本。 |
 
-任务详情供任务头、门禁条和当前工作区共享。总览内容和顶栏 Doctor 共享实例 `/overview` 的一次观测。切换工作区沿用实例的快照客户端及当前任务订阅。实时通知可让变更目录和补丁显示待刷新提示。通过变更工作区手动刷新，或调整仓库、范围、提交和文件来读取对应 Git 结果。
+实时事件只刷新当前可见路径。旧任务详情在确有需要的证据面板中按需取得。切换工作区保留绑定，变更目录和补丁可显示待刷新提示，通过手动刷新或调整仓、范围、提交、文件读取 Git 结果。
 
 ## 前端模块接入
 
-在 `ui/src/modules/` 实现 Preact 组件，在 `ui/src/registry/index.ts` 导入组件并把声明加入 `entries`，然后运行 `bun run build`。壳层通过 `modulesFor(slot, artifactView?)` 读取编译期声明。每个模块有独立的渲染错误边界和重试按钮。
+在 `ui/src/modules/` 实现 React 组件，在 `ui/src/registry/index.ts` 导入组件并把声明加入 `entries`，然后运行 `bun run build`。壳层通过 `modulesFor(slot, artifactView?)` 读取编译期声明。每个模块有独立的渲染错误边界和重试按钮。
 
 | 插槽 | 展示位置和刷新范围 |
 |---|---|
@@ -301,7 +320,7 @@ curl -N 'http://127.0.0.1:4318/api/events?instance=demo&task=example'
 - `id` 是全局唯一的稳定标识，`slot` 选定工作区，`title` 用于折叠入口和错误提示。壳层在当前插槽内按 `order` 从小到大排列。文件与事件下另用 `artifactView: "files" | "events"` 指定子面板。
 - `defaultOpen: true` 让已激活工作区的模块直接显示。设为 `false` 时显示折叠按钮。`lazy: true` 在关闭时跳过组件挂载，非懒的折叠模块可在 `open: false` 时继续挂载。工作区及子面板切换时离开的模块卸载。
 - `topics` 选择 `ledger.milestone`、`approval.changed`、`session.activity`、`instance.health` 中与数据有关的主题。匹配的通知与快照校对会推进 `revision`。`registry.updated` 由壳层处理。`connectionRevision` 标记连接断续和恢复。模块共享客户端和 EventSource 订阅。
-- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径。按工作区的资源约束，用 `open` 判断是否启用请求，将 `revision` 传给需要实时校对的 `useResource`。任务详情从 `task` 读取，实例总览的读数从 `overview` 读取。主题由壳层在根元素的 `data-theme` 上维护，组件使用 DaisyUI 语义样式随主题更新。
+- `component` 接收 `ModuleProps`。用 `instanceId` 和可选 `taskId` 构造读取路径。按工作区的资源约束，用 `open` 判断是否启用请求，将 `revision` 传给需要实时校对的 `useResource`。证据模块需要旧任务详情时，在打开对应证据工作区后读取 `task`。主题由壳层维护，组件使用 Tailwind CSS 4、本地样式变量及 `ui/src/components/ui/` 的本地组件。
 - 任务页的 `openDig` 接受 `{ kind: "artifact", scope, path? }`、`{ kind: "event", seq? }`、`{ kind: "session", sessionId }` 和 `{ kind: "diff", repo, path, mode, commit? }`。壳层切换到对应工作区和子面板，组件经可选的 `target` 获取定位。规格范围无路径时，优先打开顶层 `ssot.md`，其次 `scope.md`，否则停留在规格目录。传入精确目标时，缺失会提示用户。直接打开网址或前进、后退仅恢复该网址的一级工作区。
 
 ### 从原有插槽迁移

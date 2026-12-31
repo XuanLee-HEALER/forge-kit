@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.33]
+
+- Materialize asynchronous read models in bounded background workers with lightweight initial snapshots, freshness metadata, refresh completion notifications and binding-aware invalidation.
+- Navigate Observatory through a global instance matrix, workspace health and configuration, five-node task workflow and on-demand evidence panels. Load archived tasks only when opened, with search, status filters and pagination.
+- Build the browser with React 19, Tailwind CSS 4 and Base UI, retaining the three static assets and independent Bun HTTP service. Add persistent light and dark themes, keyboard navigation and scoped live refresh.
+- Notify Rex of manual review blocking only when the circuit breaker triggers, clear its status after successful pass or authorized recovery, and document pane-local question settings under the shared Codex daemon.
+- Synchronize the architecture and operations book and the source and kit versions.
+
 ## [0.13.32]
 
 - Scope amendments to selected attached repositories with repeatable `--repo` options, preserving historical all-task events and calculating review floors by repository and role.

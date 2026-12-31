@@ -5,7 +5,7 @@
 如果每个页面各自维护一份任务状态，浏览器停留时间越长，越难判断哪个数字还有效。
 
 Observatory 读取工作台已有的数据，把判断需要的材料放在同一个界面。
-任务总览定位事项，任务页展示证据和阻断，文件与会话页面提供进一步查阅的入口。
+从全局矩阵发现异常，进入工作台、任务工作流，再按需打开具体证据。
 控制动作仍由 CLI 和工作 thread 执行，正式事实由账本及对应的落盘材料持有。
 
 ## 只读边界
@@ -83,7 +83,7 @@ CLI 中的服务管理命令解析资源并启动服务入口。工作台安装�
 服务入口由 Bun 运行，直接响应 HTTP 与 SSE。
 
 浏览器入口从 `ui/src/main.tsx` 单独构建为 `dist/ui/app.js`。
-界面用 Preact，Tailwind CSS 和 DaisyUI 在构建时生成 `dist/ui/app.css`。
+界面用 React 19，Base UI 和本地组件提供交互原语，Tailwind CSS 4 在构建时生成 `dist/ui/app.css`。浏览器资产仅含 index.html、app.js、app.css，保持严格 CSP；前端依赖属于 devDependencies。
 服务按固定文件名提供 HTML、JS 和 CSS。
 服务代码和浏览器依赖各有自己的构建产物，通常的账本命令无需加载前端运行时。
 
@@ -92,12 +92,27 @@ CLI 中的服务管理命令解析资源并启动服务入口。工作台安装�
 书随套件版本更新，包含本地搜索、字体和 Mermaid 脚本，可以离线浏览，无需登记或选择工作台。
 源码中编辑书稿时仍可运行 `bun run docs:serve` 单独预览。
 
+## 四层导航与异步读模型
+
+| 页面 | 首屏查询（均共享全局 SSE） | 可见范围 |
+| --- | --- | --- |
+| `/` | `/api/home` | 登记实例矩阵、版本、健康、异常数、Hook 信任、运行空间、归档计数和活动任务。 |
+| `/w/:id` | `/api/instances/:id/workspace` | 健康摘要、待办、活动任务父子树、仓库及五节点。 |
+| `/w/:id/tasks/:taskId` | 同任务 `/workflow` | Spec & Freeze、Phases & Checkpoints、Review、Verify、Ship & Gaps，含仓、冻结轮、评审角色、回执、阻断与审批。 |
+| 证据工作区 | 按打开的面板查询 | 变更、Diff、规格和产物、会话与 transcript、原始事件、验链、成本。 |
+
+工作台展开配置才请求 `/blueprint`，查看验证阶段依赖、路径条件、超时、重试、profile、扩展默认或已配置状态、Hook、Doctor、验证卫生及运行空间排行。归档默认折叠，展开后每页 20 项，支持搜索及 CLOSED、CANCELLED、ABANDONED 状态筛选。旧任务链接的 `?tab=overview|sessions|changes|artifacts|cost` 和实例成本路径仍可打开。
+
+默认亮色，顶栏可切换亮暗主题并在本机浏览器记忆选择。面包屑逐层返回，Cmd+K 可在已知实例和任务间跳转。顶栏显示 SSE 连接、快照刷新与陈旧状态。
+
+服务在后台生成完整读模型，首读可返回轻量快照；`freshness.stale`、`refreshing`、`refreshed_at` 说明快照新鲜度和刷新进度。缺证的节点、计数与历史字段显示未知，完整投影刷新后补齐。服务器投影是就绪、继承、评审和健康结果的权威来源。浏览器按实例绑定保存有界快照，撤销或改绑时丢弃旧数据，迟到响应不能覆盖新的查询条件。
+
 ## 从账本得到任务投影
 
 总览将 `OPEN` 和 `HANDED_OFF` 放在活动视图，将结束的任务放在归档视图。
 页面同时提供需要关注的阻断、规格漂移和交付流程状态。ABANDONED 在归档视图展示已废弃，保留含废弃原因的历史证据并排除于交付统计。
 `parent_task_id` 连接任务：同一张表内父任务可见时，直接子任务排在父任务下，
-形成父、子两层。父任务位于另一张表或被筛选掉时，子任务仍能单独列出。
+形成可展开的父子树。父任务位于另一张表或被筛选掉时，子任务仍能单独列出。
 详情保留父子跳转及子任务的处置摘要，避免把“已关闭”读成“已被父任务接收”。
 
 任务成本从落盘的审计摘要取数。父任务可展开自身与直接子任务，
@@ -136,7 +151,7 @@ Observatory 严格区分「活跃任务的实时资格」和「已关闭任务�
 
 **代码路标**：`src/ledger/readiness/gate-snapshot.ts`、`src/ledger/readiness/gate-snapshot-capture.ts`、`src/ui/projections/closed-task.ts`、`src/ui/projections/archive-redaction.ts`。
 
-任务摘要最近通过或失败的验证 fact 投影阶段 `stage_diagnostics`。展开验证门禁（Verify）可查看证据历史的回执表，按存在且有效的阶段 `duration_ms` 显示具体毫秒数，并展示阶段诊断；阶段继承、条件跳过、缩减或依赖阻断的新结果若记录为零，则正常显示 `0 ms`。缺字段的旧记录显示空值或破折号，耗时未知。实际阶段存在合法 `non_inherited_reason` 时显示原因标签，`non_inherited_detail` 可选，敏感或非法信息被过滤。缺失诊断的旧记录无标签，不推断失败或归因。归档从原记录读取诊断，不依赖现时仓库或实例配置。标签仅解释为何实跑，参见[实跑阶段为何没有继承](../02-engine/verify-and-fixtures.md#实跑阶段为何没有继承)。
+任务工作流的 Verify 区块呈现最新及历史验证回执表，按存在且有效的阶段 `duration_ms` 显示具体毫秒数，并展示阶段诊断；阶段继承、条件跳过、缩减或依赖阻断的新结果若记录为零，则正常显示 `0 ms`。缺字段的旧记录显示空值或破折号，耗时未知。实际阶段存在合法 `non_inherited_reason` 时显示原因标签，`non_inherited_detail` 可选，敏感或非法信息被过滤。缺失诊断的旧记录无标签，不推断失败或归因。归档从原记录读取诊断，不依赖现时仓库或实例配置。标签仅解释为何实跑，参见[实跑阶段为何没有继承](../02-engine/verify-and-fixtures.md#实跑阶段为何没有继承)。
 
 ### 深入查看文件和会话
 
@@ -169,8 +184,8 @@ Git 变更页也以文件树定位路径，再读取该文件的差异。
 
 ## SSE 怎样保持页面可恢复
 
-页面用 GET 获得数据，用 `/api/events` 的 SSE 订阅得知哪些查询需要刷新。
-服务按实例共享账本观察器，任务订阅才会启用相应的会话观察器。
+页面用 GET 获得数据，用全局 `/api/events` 的 SSE 订阅得知哪些查询需要刷新。
+服务按实例共享账本观察器，全局订阅观察已登记实例，任务会话面板打开后才建立相应的会话订阅。后台完成投影时发送 `readmodel.updated`，浏览器只刷新相关的可见资源。
 注册表、账本文件及 SQLite 伴随文件的变化合并后再读，注册表和账本各使用约 200 毫秒的防抖。
 账本观察比较前后基线，发出 `ledger.milestone`、`approval.changed` 或 `instance.health` 等通知。
 
@@ -214,7 +229,7 @@ SSE 的序号和窗口适用于当前服务内存与订阅范围，完整账本�
 
 ## 失效与访问范围
 
-一个离线实例不会阻止浏览其他可读实例。先从实例列表检查根目录状态，
+一个离线实例不会阻止浏览其他可读实例。先从根路径的全局矩阵检查根目录状态，
 再区分账本是否缺失、忙碌或 Schema 不兼容。总览无法读取时，服务可以继续提供自身健康状态。
 任务页显示了旧证据时，先核对挂载 SHA 和冻结序号。会话树出现缺口时，
 再检查归档摘要、会话锚点及 rollout 是否还在本机。
@@ -227,6 +242,6 @@ SSE 的序号和窗口适用于当前服务内存与订阅范围，完整账本�
 ## 代码路标
 
 - **服务与登记。** `src/ui/service.ts`、`src/instance-registry/registry.ts` 和 `src/instance-registry/auto-register.ts` 管理本机进程与登记。命令入口在 `src/cli/cli-ui.ts`，构建分工见 `scripts/build.ts` 和 `scripts/build-ui.ts`。
-- **读取与投影。** `src/ui/http/server.ts` 定义 GET 路由和请求限制，`src/ui/projections/` 处理只读账本、任务关系、证据历史及快照缓存，`src/ui/http/cost-response.ts` 接入审计成本。
+- **读取与投影。** `src/ui/http/server.ts` 定义 GET 路由和请求限制，`src/ui/projections/` 处理只读账本、任务关系及证据历史，`src/ui/read-model/` 管理后台任务与快照缓存，`src/ui/http/cost-response.ts` 接入审计成本。
 - **文件与会话。** `src/ui/http/artifacts.ts` 和 `src/ui/changes/` 管理文件视图，`src/ui/sessions/` 处理发现、拓扑和 transcript，`src/ledger/archive/summary.ts` 写入归档摘要。
 - **实时与前端。** `src/ui/realtime/` 管理账本监听、订阅与重放，`src/ui/sessions/observer.ts` 合并会话信号，`ui/src/realtime.ts` 将通知转为刷新版本，`ui/src/modules/` 渲染各视图。

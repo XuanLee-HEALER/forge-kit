@@ -22,7 +22,7 @@ just build
 
 根包采用严格模式 TypeScript 和 ES modules，`bun.lock` 固定依赖解析。
 `bun run forge` 通过 Bun 运行 `src/bin/cli.ts`，适合修改后快速核对帮助、参数与退出状态。
-完整构建将 CLI 和 Observatory 服务分别打包，并生成浏览器资产与书的静态文件。
+完整构建将 CLI 和 Observatory 服务分别打包，并生成浏览器资产与书的静态文件。浏览器用 Bun.build 打包 React 19，在构建时编译 Tailwind CSS 4；Base UI 和前端依赖只属于 devDependencies。便携发行不增加 node_modules，dist/ui/ 仅含 index.html、app.js、app.css。
 
 | 入口或产物 | 运行方式与职责 |
 | --- | --- |
