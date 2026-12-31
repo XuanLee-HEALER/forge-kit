@@ -42,6 +42,11 @@ export function useLive(
   onInvalidate.current = invalidate;
   const [status, setStatus] = useState<Connection>("connecting");
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [sessionObservation, setSessionObservation] = useState<{
+    instanceId: string;
+    taskId: string;
+    revision: number;
+  }>();
   const [records, setRecords] = useState<Map<string, RecordNotice>>(() => new Map());
   const receive = (topic: RecordNotice["topic"], data: Data) => {
     const revision = ++sequence.current;
@@ -82,28 +87,35 @@ export function useLive(
     const source = new EventSource(`/api/events?${new URLSearchParams({ instance: id, task: taskId })}`);
     const refresh = () => receive("session.activity", { instance_id: id, task_id: taskId });
     let reconnecting = false;
+    let observed = false;
+    const releaseTree = () => setSessionObservation({ instanceId: id, taskId, revision: ++sequence.current });
     source.onerror = () => {
+      // Allow the visible tree to load if observation fails. Revalidate when it becomes ready.
+      if (!observed && !reconnecting) releaseTree();
       reconnecting = true;
     };
     source.onopen = () => {
-      // The newly opened panel already reads its snapshot. Recover independently after a disconnect.
-      if (reconnecting) refresh();
+      if (observed && reconnecting) refresh();
     };
     source.addEventListener("snapshot.required", (event) => {
       const data = decode(event);
-      if (
-        data &&
-        data.reason !== "initial" &&
-        (!data.instance_id || data.instance_id === id) &&
-        (!data.task_id || data.task_id === taskId)
-      )
-        refresh();
+      if (!data || (data.instance_id && data.instance_id !== id) || (data.task_id && data.task_id !== taskId))
+        return;
+      if (!observed) {
+        // The server sends this snapshot only after the task's session observer is installed.
+        // Wait for it before the first tree read so no activity can fall into the subscription gap.
+        observed = true;
+        releaseTree();
+      } else if (data.reason !== "initial") refresh();
     });
     source.addEventListener("session.activity", (event) => {
       const data = decode(event);
       if (data?.instance_id === id && data.task_id === taskId) receive("session.activity", data);
     });
-    return () => source.close();
+    return () => {
+      source.close();
+      setSessionObservation(undefined);
+    };
   }, [sessions, id, taskId]);
   const matches = (record: RecordNotice, requestedTask?: string) =>
     (!id || !record.instance_id || record.instance_id === id) &&
@@ -143,6 +155,13 @@ export function useLive(
     parentId,
     status,
     connectionRevision,
+    sessionObservationRevision:
+      sessions &&
+      sessionObservation &&
+      sessionObservation.instanceId === id &&
+      sessionObservation.taskId === taskId
+        ? sessionObservation.revision
+        : undefined,
     completion,
     taskCompletion: completion("task"),
     overviewCompletion: completion("overview"),

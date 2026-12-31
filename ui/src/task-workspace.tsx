@@ -132,7 +132,8 @@ export function TaskPage({
     gateOpen: expandedGates,
     toggleGate: (stage: StageId) =>
       setGateOpen((current) => ({ ...current, [stage]: !(current[stage] ?? stageDefaults[stage]) })),
-    sessionRevision: live.revision(sessionListTopics, taskId),
+    sessionRevision: Math.max(live.revision(sessionListTopics, taskId), live.sessionObservationRevision ?? 0),
+    sessionObservationPending: live.sessionObservationRevision === undefined,
     connectionRevision: live.connectionRevision,
     target: target?.kind === "gate" ? undefined : target,
     openDig,

@@ -31,6 +31,8 @@ export interface ModuleProps {
   revision: number;
   /** Shared revision for the task session snapshot used by the tree and inspector. */
   sessionRevision?: number;
+  /** Delay the initial session tree read until the task stream observes it. */
+  sessionObservationPending?: boolean;
   /** Changes when continuity with the live stream is lost or restored. */
   connectionRevision?: number;
   /** Accepted primary projection for the instance workspace. */

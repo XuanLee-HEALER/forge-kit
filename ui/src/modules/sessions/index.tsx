@@ -15,10 +15,14 @@ export function SessionsWorkspace({
   open,
   revision,
   sessionRevision,
+  sessionObservationPending,
   target,
 }: ModuleProps) {
   const base = taskId && open ? taskApi(instanceId, taskId) : null;
-  const request = useResource<SessionList>(base ? `${base}/sessions` : null, sessionRevision ?? revision);
+  const request = useResource<SessionList>(
+    base && !sessionObservationPending ? `${base}/sessions` : null,
+    sessionRevision ?? revision,
+  );
   const [selection, setSelection] = useInteractionState("sessions.selection", () => ({
     target,
     id: target?.kind === "session" ? target.sessionId : undefined,
@@ -53,7 +57,7 @@ export function SessionsWorkspace({
                   key={active.session_id}
                   base={base}
                   active={active}
-                  revision={revision}
+                  revision={sessionRevision ?? revision}
                   preferences={preferences}
                   updatePreferences={(patch) => setPreferences((current) => ({ ...current, ...patch }))}
                 />
