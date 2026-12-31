@@ -139,10 +139,19 @@ exit 93
   }
 
   async function json<T>(server: ReturnType<typeof startUiServer>, path: string, status = 200): Promise<T> {
-    const result = await exchange(server, path);
-    expect(result.status, `HTTP ${path}: ${result.body}`).toBe(status);
-    expect(result.headers["content-type"]).toMatch(/^application\/json/);
-    return JSON.parse(result.body);
+    // Existing projection contract suites compare complete materializations. The new
+    // endpoints and exchange() retain raw SWR observations for lifecycle assertions.
+    const legacyProjection = /^\/api\/instances\/[^/]+\/(?:overview|tasks\/[^/?]+)$/.test(path);
+    const deadline = performance.now() + 8_000;
+    for (;;) {
+      const result = await exchange(server, path);
+      expect(result.status, `HTTP ${path}: ${result.body}`).toBe(status);
+      expect(result.headers["content-type"]).toMatch(/^application\/json/);
+      const value = JSON.parse(result.body);
+      if (status !== 200 || !legacyProjection || !value.freshness?.stale) return value as T;
+      if (performance.now() >= deadline) throw new Error("Legacy projection did not converge: " + path);
+      await Bun.sleep(25);
+    }
   }
 
   return {
