@@ -212,9 +212,22 @@ async function main() {
       "tests/ui/history-http.test.ts",
     ],
     "stage-perf": ["tests/ui/read-model-refresh.test.ts"],
+    "stage-telemetry-events": [
+      "tests/ui/browser-snapshots.test.ts",
+      "tests/ui/browser-family.test.ts",
+      "tests/ui/sse-updates.test.ts",
+    ],
+    "stage-telemetry-recovery": [
+      "tests/ui/browser-snapshots.test.ts",
+      "tests/ui/browser-jump-isolation.test.ts",
+      "tests/ui/browser-changes-cost.test.ts",
+      "tests/ui/http-ledger.test.ts",
+      "tests/ui/archive-privacy.test.ts",
+      "tests/ui/http-boundaries.test.ts",
+    ],
   };
   const matrix = /^stage-telemetry-(1440|1024)-(light|dark)$/.exec(stage);
-  const stages = [...Object.keys(supplements), "stage-telemetry-events", "stage-telemetry-recovery"];
+  const stages = Object.keys(supplements);
   if (matrix) stages.push(stage);
   if (!stages.includes(stage)) throw new Error("unknown stage");
   const { Checks, fixture, AssertionFailure } = await import("./harness");

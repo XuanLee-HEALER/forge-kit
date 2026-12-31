@@ -108,7 +108,12 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
       try {
         await page.goto(f.origin + "/");
         await visible(c, "T08 alpha", page.locator('a[href="/w/alpha"]'));
-        await until(async () => frames.some((f) => f.event === "connected"), Boolean);
+        // The native connected marker is an SSE comment, which Chromium does not dispatch as an event.
+        await visible(c, "T08 native EventSource connected", page.locator('[data-connection="connected"]'));
+        c.assert(
+          "T08 global SSE HTTP open",
+          log.responses.some((r) => r.path === "/api/events" && r.status === 200),
+        );
         // Wait for the actual first health frame, which follows the watcher's baseline read.
         await until(
           async () =>

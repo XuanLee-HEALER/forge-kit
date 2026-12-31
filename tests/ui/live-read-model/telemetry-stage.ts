@@ -14,6 +14,7 @@ import { appearances, ratio, settled } from "../browser-visual-measure";
 import { type Checks, type Fixture, file, primary, ready, task, until } from "./harness";
 import type { HomeData, WorkspaceData, ArchivedData, BlueprintData } from "../../../ui/src/telemetry/types";
 import type { WorkflowData } from "../../../ui/src/pipeline/types";
+import { prepareIntegrity } from "./telemetry-integrity";
 
 export async function launch(f: Fixture) {
   return chromium.launch({
@@ -186,13 +187,20 @@ export async function telemetryStage(
   theme: "light" | "dark",
   receiptId = randomUUID(),
 ) {
-  setupTelemetry(f);
+  const alpha = setupTelemetry(f);
+  const checkIntegrity = prepareIntegrity(f, c, alpha);
   await f.start();
   const height = width === 1440 ? 900 : 768;
   await withBrowser(f, c, { viewport: { width, height }, colorScheme: "dark" }, async (browser, context) => {
     const page = await context.newPage();
     const log = traffic(page);
-    const evidence: Record<string, unknown> = { width, height, theme, browser: browser.version(), ...log };
+    const evidence: Record<string, unknown> = {
+      width,
+      height,
+      theme,
+      browser: browser.version(),
+      ...log,
+    };
     c.observations.matrix = evidence;
     const snapshots: string[] = [];
     const widths: { layer: string; scroll: number; client: number }[] = [];
@@ -227,6 +235,13 @@ export async function telemetryStage(
       snapshots.push(name);
     }
     const href = "/w/alpha/tasks/shared-task";
+    const cdp = await context.newCDPSession(page);
+    const frames: { event: string; id: string; at: number }[] = [];
+    evidence.frames = frames;
+    await cdp.send("Network.enable");
+    cdp.on("Network.eventSourceMessageReceived", (message) => {
+      frames.push({ event: message.eventName, id: message.eventId, at: performance.now() });
+    });
     try {
       await page.goto(f.origin + "/");
       await visible(c, "L0 alpha", page.locator('a[href="/w/alpha"]'));
@@ -275,6 +290,23 @@ export async function telemetryStage(
       await contrast(c, page.locator(".telemetry-subtle"), evidence, "L0 subdued contrast");
       await contrast(c, page.locator(".telemetry-signal"), evidence, "L0 status contrast");
       evidence.table = await appearances(page.locator("td.telemetry-mono"));
+      await visible(c, "T08 native connected", page.locator('[data-connection="connected"]'));
+      const eventStart = frames.length;
+      const refreshStart = log.requests.length;
+      f.workspace("gamma");
+      f.registry();
+      const registryFrame = await until(
+        async () => frames.slice(eventStart).find((frame) => frame.event === "registry.updated"),
+        Boolean,
+      );
+      c.assert("T08 registry frame has event ID", registryFrame?.id);
+      await visible(c, "T08 actual registration update", page.locator('a[href="/w/gamma"]'));
+      c.assert(
+        "T08 browser requested home after registry frame",
+        log.requests
+          .slice(refreshStart)
+          .some((request) => request.path === "/api/home" && request.at >= registryFrame.at),
+      );
       log.boundary(c, "T03 L0", 0, ["/api/home"]);
       const jump = page.getByRole("button", { name: "快速跳转" });
       await jump.focus();
@@ -454,9 +486,14 @@ export async function telemetryStage(
       await page.goForward();
       c.assert("T07 forward", new URL(page.url()).pathname === href);
     } finally {
+      try {
+        await cdp.detach();
+      } catch {
+        c.exceptions.push("browser protocol cleanup");
+      }
       if (log.errors.some((e) => e.kind !== "requestfailed"))
         c.failed.push("T02/T07 unexpected console/page errors");
       else c.passed.push("T02/T07 zero console/page errors");
     }
-  });
+  }).finally(checkIntegrity);
 }

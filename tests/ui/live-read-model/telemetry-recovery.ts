@@ -1,9 +1,11 @@
 import { type Checks, type Fixture, primary, ready, task, until } from "./harness";
 import { setupTelemetry, traffic, visible, withBrowser } from "./telemetry-stage";
+import { prepareIntegrity } from "./telemetry-integrity";
 
 /** Isolate deliberate HTTP failures from the normal matrix and retain all error records. */
 export async function telemetryRecovery(f: Fixture, c: Checks) {
-  setupTelemetry(f);
+  const alpha = setupTelemetry(f);
+  const checkIntegrity = prepareIntegrity(f, c, alpha);
   await f.start();
   await withBrowser(f, c, {}, async (_browser, context) => {
     const page = await context.newPage();
@@ -76,5 +78,5 @@ export async function telemetryRecovery(f: Fixture, c: Checks) {
       log.boundary(c, "recovery request scope", requestsBefore, [path]);
       observations.push({ expected, injected, injectionErrors, response, finalDom: true });
     }
-  });
+  }).finally(checkIntegrity);
 }
