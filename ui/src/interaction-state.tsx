@@ -13,6 +13,7 @@ import {
 
 interface SavedInteractions {
   values: Map<string, unknown>;
+  positions: Map<string, unknown>;
   rechecking: () => boolean;
 }
 const InteractionContext = createContext<SavedInteractions | null>(null);
@@ -21,14 +22,31 @@ const InteractionContext = createContext<SavedInteractions | null>(null);
 export function InteractionProvider({
   rechecking,
   resetVersion,
+  navigation,
   children,
 }: {
   rechecking: () => boolean;
   resetVersion: number;
+  navigation: object;
   children: ReactNode;
 }) {
   const values = useMemo(() => new Map<string, unknown>(), [resetVersion]);
-  return <InteractionContext.Provider value={{ values, rechecking }}>{children}</InteractionContext.Provider>;
+  const positions = useMemo(() => new Map<string, unknown>(), [resetVersion, navigation]);
+  useLayoutEffect(() => {
+    // User intent takes precedence even while the verified subtree is detached.
+    const cancel = () => positions.clear();
+    const events = ["pointerdown", "keydown", "wheel", "touchstart", "click", "input", "change"];
+    for (const event of events) document.addEventListener(event, cancel, true);
+    return () => {
+      for (const event of events) document.removeEventListener(event, cancel, true);
+      positions.clear();
+    };
+  }, [positions]);
+  return (
+    <InteractionContext.Provider value={{ values, positions, rechecking }}>
+      {children}
+    </InteractionContext.Provider>
+  );
 }
 
 export function useInteractionState<T>(
@@ -72,18 +90,40 @@ interface ViewportPosition {
 
 const viewportKey = "page.viewport";
 
-/** Capture document scroll before the workbench removes its unverified subtree. */
+/** Restore the document position once asynchronously mounted content can accommodate it. */
 export function InteractionViewport({ children }: { children: ReactNode }) {
   const owner = useContext(InteractionContext);
-  const saved = owner?.values;
+  const saved = owner?.positions;
   useLayoutEffect(() => {
-    const position = saved?.get(viewportKey) as ViewportPosition | undefined;
-    saved?.delete(viewportKey);
-    if (position && document.activeElement === document.body)
-      window.scrollTo(position.pageLeft, position.pageTop);
+    const restore = () => {
+      const position = saved?.get(viewportKey) as ViewportPosition | undefined;
+      if (!position) return;
+      if (document.activeElement !== document.body && !document.activeElement?.closest("main")) {
+        saved?.delete(viewportKey);
+        return;
+      }
+      const page = document.scrollingElement;
+      if (!page) return;
+      // A shorter intermediate layout would silently clamp the saved coordinates.
+      if (
+        page.scrollHeight - page.clientHeight < position.pageTop ||
+        page.scrollWidth - page.clientWidth < position.pageLeft
+      )
+        return;
+      window.scrollTo({ left: position.pageLeft, top: position.pageTop, behavior: "instant" });
+      saved?.delete(viewportKey);
+    };
+    const observer = new ResizeObserver(restore);
+    observer.observe(document.body);
+    window.addEventListener("resize", restore);
+    restore();
     return () => {
-      if (owner?.rechecking()) saved?.set(viewportKey, { pageTop: window.scrollY, pageLeft: window.scrollX });
-      else saved?.delete(viewportKey);
+      observer.disconnect();
+      window.removeEventListener("resize", restore);
+      if (owner?.rechecking()) {
+        if (!saved?.has(viewportKey))
+          saved?.set(viewportKey, { pageTop: window.scrollY, pageLeft: window.scrollX });
+      } else saved?.delete(viewportKey);
     };
   }, [saved]);
   return <>{children}</>;
@@ -92,10 +132,7 @@ export function InteractionViewport({ children }: { children: ReactNode }) {
 interface ElementPosition {
   top: number;
   left: number;
-  pageTop: number;
-  pageLeft: number;
   focused: boolean;
-  restoreViewport: boolean;
 }
 
 /** Retain the position of a verified evidence element until that same identity remounts. */
@@ -105,7 +142,7 @@ export function useInteractionPosition<T extends HTMLElement>(
 ) {
   const ref = useRef<T>(null);
   const owner = useContext(InteractionContext);
-  const saved = owner?.values;
+  const saved = owner?.positions;
   const positionKey = JSON.stringify(["position", key]);
   useLayoutEffect(() => {
     const element = ref.current;
@@ -116,10 +153,8 @@ export function useInteractionPosition<T extends HTMLElement>(
     if (position) {
       element.scrollTop = position.top;
       element.scrollLeft = position.left;
-      if (document.activeElement === document.body) {
-        if (position.restoreViewport) window.scrollTo(position.pageLeft, position.pageTop);
-        if (position.focused) focusTarget?.focus({ preventScroll: true });
-      }
+      if (position.focused && document.activeElement === document.body)
+        focusTarget?.focus({ preventScroll: true });
     }
     return () => {
       if (!owner?.rechecking()) {
@@ -127,15 +162,11 @@ export function useInteractionPosition<T extends HTMLElement>(
         return;
       }
       const focused = focusTarget === document.activeElement;
-      const viewport = saved?.get(viewportKey) as ViewportPosition | undefined;
       if (mode === "focus" && !focused) return;
       saved?.set(positionKey, {
         top: element.scrollTop,
         left: element.scrollLeft,
-        pageTop: viewport?.pageTop ?? window.scrollY,
-        pageLeft: viewport?.pageLeft ?? window.scrollX,
         focused,
-        restoreViewport: mode === "scroll" || focused,
       });
     };
   }, [saved, positionKey, mode]);

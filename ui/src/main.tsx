@@ -67,6 +67,7 @@ function App() {
         <InteractionProvider
           key={JSON.stringify([route.instanceId, route.taskId, epoch])}
           resetVersion={client.verificationState.interactionVersion}
+          navigation={route}
           rechecking={() => client.verificationState.rechecking}
         >
           <Page
