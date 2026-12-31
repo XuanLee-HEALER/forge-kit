@@ -359,6 +359,8 @@ test("damaged snapshot revisions and contradictory stages stay neutral in archiv
     }
     const server = f.start();
     const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
+    const archived = await f.json<ArchivedData>(server, instancePath(instance) + "/archived?limit=20");
+    expectPrivate(JSON.stringify(archived));
     for (const [id] of badSnapshots) {
       const detail = await f.json<ClosedDetail>(server, taskPath(instance, id));
       const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
@@ -369,6 +371,9 @@ test("damaged snapshot revisions and contradictory stages stay neutral in archiv
         evidence_summary: { overall: { state: "archived" } },
       });
       expect(card?.closure).toEqual(detail.closure);
+      const archivedRow = archived.archived_tasks.find(({ task_id }) => task_id === id);
+      expect(archivedRow?.closure).toBeNull();
+      expect(archivedRow?.closure_summary).toEqual(detail.closure);
       expectReadableReason(detail.closure.force_reason!);
     }
   } finally {
