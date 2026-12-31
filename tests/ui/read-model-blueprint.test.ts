@@ -140,8 +140,8 @@ test("N03 blueprint inherits repository verification declarations and matches au
     );
     expect([0, 1]).toContain(doctor.exitCode);
     const report = JSON.parse(doctor.stdout.toString());
-    expect(blueprint.issues).toEqual(redactUiValue(report.issues));
-    expect(blueprint.verification_hygiene).toEqual(redactUiValue(report.verification_hygiene));
+    expect<unknown>(blueprint.issues).toEqual(redactUiValue(report.issues));
+    expect<unknown>(blueprint.verification_hygiene).toEqual(redactUiValue(report.verification_hygiene));
     expect(blueprint.hooks_trust).toEqual({
       checked: report.hooks_trust.checked,
       trustedCount: report.hooks_trust.trustedCount,
