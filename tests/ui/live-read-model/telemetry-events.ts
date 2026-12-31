@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { readLedgerSchemaVersion } from "../../../src/ledger/base/schema-version";
+import type { HomeData } from "../../../ui/src/telemetry/types";
 import { Ledger } from "../../../src/ledger/store";
 import { type Checks, type Fixture, until } from "./harness";
 import { withBrowser, traffic, visible } from "./telemetry-stage";
@@ -25,6 +26,51 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
       resource: string | null;
     }[] = [];
     const receipts: Record<string, unknown>[] = [];
+    // The traffic listener records this response synchronously before this listener runs.
+    // Keep only synthetic IDs and availability fields from the actual browser response.
+    const homeBodies = new Map<number, ReturnType<typeof sanitize> | null>();
+    function sanitize(body: HomeData) {
+      return body.instances.map((row) => ({
+        id: row.id,
+        online: row.online,
+        unavailableReason: Boolean(row.unavailable_reason),
+        activeTaskCount: row.active_task_count,
+        health: row.health.status,
+        tasks: row.active_tasks?.map((task) => task.task_id) ?? null,
+      }));
+    }
+    page.on("response", async (response) => {
+      if (new URL(response.url()).pathname !== "/api/home") return;
+      const id = log.responses.at(-1)?.id;
+      if (id === undefined || id < 0) return;
+      try {
+        homeBodies.set(id, sanitize(await response.json()));
+      } catch {
+        homeBodies.set(id, null);
+      }
+    });
+    async function verifyHealthResponse(id: number, available: boolean) {
+      const body = await until(
+        async () => homeBodies.get(id),
+        (value) => value !== undefined,
+      );
+      receipts.push({ event: "instance.health body", available, requestId: id, instances: body });
+      const alpha = body?.find((row) => row.id === "alpha");
+      const beta = body?.find((row) => row.id === "beta");
+      c.assert(
+        "T08 same-request beta preserved",
+        beta?.online === true && beta.tasks?.includes("shared-task"),
+      );
+      c.assert(
+        "T08 same-request alpha " + (available ? "restored" : "unavailable"),
+        available
+          ? alpha?.online === true && !alpha.unavailableReason && alpha.tasks?.includes("event-task")
+          : alpha?.unavailableReason &&
+              alpha.tasks === null &&
+              alpha.activeTaskCount === null &&
+              alpha.health === "error",
+      );
+    }
     c.observations.events = { browser: browser.version(), frames, receipts, ...log };
     try {
       await cdp.send("Network.enable");
@@ -64,6 +110,7 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
         change: () => void,
         expected: () => Promise<unknown>,
         match: (frame: (typeof frames)[number]) => boolean = () => true,
+        verifyResponse?: (id: number) => Promise<void>,
       ) {
         await settled();
         const offset = frames.length;
@@ -112,6 +159,7 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           return;
         }
         c.assert("T08 response status " + event, response.status === 200);
+        if (verifyResponse) await verifyResponse(request.id);
         await until(expected, Boolean, 30_000);
         log.boundary(c, event + " L0", requests, ["/api/home"]);
         receipts.push({ event, frame, request, response, finalDom: true });
@@ -221,15 +269,28 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
         }
         const schemaVersion = schemaMarker();
         if (schemaVersion === undefined) throw new Error("fixture schema marker missing");
+        const alphaPanel = page
+          .locator(".telemetry-instance")
+          .filter({ has: page.locator('a[href="/w/alpha"]') });
+        const betaPanel = page
+          .locator(".telemetry-instance")
+          .filter({ has: page.locator('a[href="/w/beta"]') });
+        const unavailableHint = alphaPanel.getByText(/工作台离线|工作台暂不可用/);
+        const betaTask = betaPanel.locator('a[href="/w/beta/tasks/shared-task"]');
         try {
           await trigger(
             "instance.health",
             () => c.assert("T08 synthetic ledger read fault", schemaMarker(0) === 0),
-            () => bodyHas(/工作台离线|工作台暂不可用/),
+            () => alphaPanel.getByText(/工作台暂不可用/).isVisible(),
             (frame) => frame.instance === "alpha" && frame.available === false,
+            (id) => verifyHealthResponse(id, false),
           );
-          await until(() => bodyHas(/工作台离线|工作台暂不可用/), Boolean);
-          c.assert("T08 independent beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
+          await until(() => alphaPanel.getByText(/工作台暂不可用/).isVisible(), Boolean);
+          c.assert("T08 independent beta preserved", await betaTask.isVisible());
+          c.assert(
+            "T08 alpha old task withdrawn",
+            !(await alphaPanel.locator('a[href="/w/alpha/tasks/event-task"]').isVisible()),
+          );
         } finally {
           // Restore the marker even when the failure observation did not converge.
           c.assert("T08 synthetic ledger schema restored", schemaMarker(schemaVersion) === schemaVersion);
@@ -263,14 +324,26 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
             ),
           Boolean,
         );
-        receipts.push({ event: "instance.health recovered", frame: restored, response: restoredResponse });
-        c.assert("T08 recovered beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
-        await visible(c, "T08 restored task", page.getByText("Renamed fixture task", { exact: true }));
+        if (!restoredResponse) throw new Error("missing restored health response");
+        const restoredRequest = log.requests.find((request) => request.id === restoredResponse.id);
+        receipts.push({
+          event: "instance.health recovered",
+          frame: restored,
+          request: restoredRequest,
+          response: restoredResponse,
+        });
+        await verifyHealthResponse(restoredResponse.id, true);
+        c.assert("T08 recovered beta preserved", await betaTask.isVisible());
+        await visible(c, "T08 restored task", alphaPanel.getByText("Renamed fixture task", { exact: true }));
+        c.assert("T08 recovered alpha hint cleared", !(await unavailableHint.isVisible()));
         log.boundary(c, "T08 entire L0", 0, ["/api/home"]);
       } finally {
         if (log.errors.some((e) => e.kind !== "requestfailed"))
           c.failed.push("T08 unexpected console/page errors");
         else c.passed.push("T08 zero console/page errors");
+        if (log.errors.some((e) => e.kind === "requestfailed"))
+          c.failed.push("T08 unexpected request failure");
+        else c.passed.push("T08 zero request failures");
       }
     } finally {
       await cdp.detach();

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { httpFixture, instancePath, openTask } from "./http-fixture";
 import { externalWriter, subscribe } from "./sse-fixture";
 
@@ -121,3 +122,88 @@ test("A02/C03 independent commits converge and completed publication refreshes S
     await f.close();
   }
 }, 30000);
+
+test("T08 warm same-binding schema incompatibility withdraws cached tasks and recovers on global SSE", async () => {
+  const f = httpFixture();
+  try {
+    const alpha = f.workspace("alpha");
+    const beta = f.workspace("beta");
+    openTask(alpha.ledger!, "alpha-task");
+    openTask(beta.ledger!, "beta-task");
+    f.registry();
+    const server = f.start();
+    const stream = await subscribe(server, null);
+    const route = instancePath("alpha") + "/workspace";
+    type HomeRow = Omit<Snapshot, "active_tasks"> & {
+      id: string;
+      binding: string;
+      online: boolean | null;
+      unavailable_reason: string | null;
+      active_task_count: number | null;
+      active_tasks: Snapshot["active_tasks"] | null;
+    };
+    const home = () => f.json<{ instances: HomeRow[] }>(server, "/api/home");
+    const fresh = async () => {
+      const deadline = performance.now() + 12000;
+      do {
+        const value = await home();
+        if (
+          value.instances.every(
+            (row) => !row.freshness.stale && !row.freshness.refreshing && row.active_tasks?.length === 1,
+          )
+        )
+          return value.instances;
+        await Bun.sleep(25);
+      } while (performance.now() < deadline);
+      throw new Error("Timed out waiting for fresh home");
+    };
+    function schemaMarker(version?: number) {
+      const db = new Database(alpha.dbPath);
+      try {
+        if (version !== undefined) db.run(`PRAGMA user_version=${version}`);
+        return db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+      } finally {
+        db.close();
+      }
+    }
+    const schema = schemaMarker();
+    try {
+      const [beforeAlpha, beforeBeta] = await fresh();
+      expect((await f.json<Snapshot>(server, route)).active_tasks.map((task) => task.task_id)).toEqual([
+        "alpha-task",
+      ]);
+      await stream.next("instance.health", (data) => data.instance_id === "alpha" && data.available === true);
+      expect(schemaMarker(0)).toBe(0);
+      const unavailable = await stream.next(
+        "instance.health",
+        (data) => data.instance_id === "alpha" && data.available === false,
+      );
+      expect(unavailable.data.reason).toBe("ledger_incompatible");
+      const [failedAlpha, stableBeta] = (await home()).instances;
+      expect(failedAlpha.binding).toBe(beforeAlpha.binding);
+      expect(failedAlpha.unavailable_reason).toBeTruthy();
+      expect(failedAlpha.active_tasks).toBeNull();
+      expect(failedAlpha.active_task_count).toBeNull();
+      expect(stableBeta.binding).toBe(beforeBeta.binding);
+      expect(stableBeta.active_tasks?.map((task) => task.task_id)).toEqual(["beta-task"]);
+      const failure = await f.json<{ error: { code: string } }>(server, route, 503);
+      expect(failure.error.code).toBe("ledger_incompatible");
+      expect(schemaMarker(schema)).toBe(schema);
+      await stream.next("instance.health", (data) => data.instance_id === "alpha" && data.available === true);
+      const [restoredAlpha, restoredBeta] = await fresh();
+      expect(restoredAlpha.binding).toBe(beforeAlpha.binding);
+      expect(restoredAlpha.unavailable_reason).toBeNull();
+      expect(restoredAlpha.active_tasks?.map((task) => task.task_id)).toEqual(["alpha-task"]);
+      expect(restoredBeta.binding).toBe(beforeBeta.binding);
+      expect(restoredBeta.active_tasks?.map((task) => task.task_id)).toEqual(["beta-task"]);
+      expect((await f.json<Snapshot>(server, route)).active_tasks.map((task) => task.task_id)).toEqual([
+        "alpha-task",
+      ]);
+    } finally {
+      expect(schemaMarker(schema)).toBe(schema);
+      await stream.close();
+    }
+  } finally {
+    await f.close();
+  }
+}, 45000);
