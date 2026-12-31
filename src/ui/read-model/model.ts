@@ -112,7 +112,13 @@ export class ReadModel {
   private scope(bound: BoundInstance): Scope {
     this.verify(bound);
     if (this.closed) throw unavailable();
-    const key = JSON.stringify([bound.revision, bound.binding, bound.instance.id, bound.instance.root]);
+    const key = JSON.stringify([
+      bound.revision,
+      bound.binding,
+      bound.instance.id,
+      bound.instance.root,
+      bound.database,
+    ]);
     let scope = this.scopes.get(key);
     if (!scope) {
       scope = {
