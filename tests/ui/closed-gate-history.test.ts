@@ -1,13 +1,130 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Overview } from "../../ui/src/contracts";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import { bindingRoles } from "../../src/ledger/spec/review-floors";
+import { historicalReviewBindings } from "../../src/ledger/spec/spec-state";
+import type { Overview, TaskDetail } from "../../ui/src/contracts";
 import { costArchive, exclusiveParent } from "../audit/cost-rollup-fixture";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
 import { parentSession, withParentFixture } from "../ledger/parent-fixture";
-import { type ClosedDetail, historicClose } from "./closed-gate-fixture";
+import { type ClosedDetail, closedReadProbe, historicClose } from "./closed-gate-fixture";
 import { fixtureTime, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
+import { projectionFixture } from "./projection-fixture";
+
+test.each([false, true])(
+  "T03 unselected legacy sibling retains original review history after closure (recorded worktree: %s)",
+  async (recordedWorktree) => {
+    const f = httpFixture();
+    try {
+      const w = projectionFixture(f);
+      const api = w.clone();
+      const { ledger, app } = w;
+      const root = w.workspace.path;
+      const task = "legacy-sibling";
+      const alias = "app-link";
+      symlinkSync(app.dir, join(root, alias));
+      openTask(ledger, task);
+      // Reproduce the legacy writer's literal attachment, then use current public writers.
+      const worktree = recordedWorktree ? app.dir : null;
+      const attachedAt = new Date().toISOString();
+      withImmediateTx(ledger.db, () => {
+        ledger.db
+          .query(
+            "INSERT INTO task_repos(repo,branch,worktree,task_id,base_sha,head_sha,attached_at) VALUES(?,?,?,?,?,?,?)",
+          )
+          .run(alias, app.branch, worktree, task, app.base, app.head, attachedAt);
+        appendEventInTx(ledger.db, {
+          task_id: task,
+          event_type: "REPO_ATTACHED",
+          actor: "agent",
+          repo: alias,
+          branch: app.branch,
+          sha: app.head,
+          ts: attachedAt,
+          payload: { worktree, base_sha: app.base, head_sha: app.head },
+        });
+      });
+      w.attach(task, api);
+      const first = w.freeze(task);
+      w.evidence(task, first, app);
+      const original = ledger.getTaskEvents(task).filter((event) => event.event_type === "EVIDENCE_CAPTURED");
+      expect(original).toHaveLength(2);
+      const [review, verify] = original;
+      expect(JSON.parse(review.payload_json)).toMatchObject({
+        kind: "review",
+        meta: { review_floor_seq: first, freeze_seq: first },
+      });
+      w.cli("amend", task, "--scope", "tech_spec", "--repo", api.repo, "--reason", "Fixture design revision");
+      const amendment = ledger.getTaskEvents(task).at(-1)!;
+      expect(JSON.parse(amendment.payload_json).repos).toEqual([api.repo]);
+      const revised = w.freeze(task);
+      expect(revised).toBeGreaterThan(first);
+      const appFloors = { business: first, quality: first, comments: first, simplify: first };
+      const apiFloors = { ...appFloors, quality: revised, simplify: revised };
+      const assertFloors = () => {
+        const binding = historicalReviewBindings(ledger, task).get(revised)!;
+        expect(bindingRoles(binding, app.repo)).toEqual(appFloors);
+        expect(bindingRoles(binding, api.repo)).toEqual(apiFloors);
+      };
+      assertFloors();
+      w.evidence(task, revised, api);
+      // A new task-level verification is required independently of the retained review.
+      ledger.recordEvidence({
+        task_id: task,
+        repo: app.repo,
+        branch: app.branch,
+        sha: app.head,
+        kind: "verify",
+        source: "tool",
+        actor: "tool",
+        status: "pass",
+        summary: "Fixture verification after amendment",
+        meta: { ...JSON.parse(verify.payload_json).meta, freeze_seq: revised },
+      });
+      const route = taskPath("gates", task);
+      f.registry();
+      const liveServer = f.start();
+      const live = await f.json<TaskDetail>(liveServer, route);
+      const siblingReview = (detail: TaskDetail) => {
+        const entry = detail.attachment_evidence.find(({ repo }) => repo === app.repo);
+        if (!entry) throw new Error("Missing legacy sibling attachment");
+        return entry.evidence_summary.review;
+      };
+      const retained = siblingReview(live);
+      expect(retained).toMatchObject({
+        state: "fresh",
+        pass_count: 1,
+        latest_pass: { repo: app.repo, sha: app.head, freeze_seq: first, role: "quality", ts: review.ts },
+      });
+      await liveServer.stop(true);
+      w.cli("close", task, "--no-archive");
+      expect(ledger.getTask(task)?.status).toBe("CLOSED");
+      unlinkSync(join(root, alias));
+      renameSync(app.dir, join(root, "retired-app"));
+      renameSync(api.dir, join(root, "retired-api"));
+      assertFloors();
+      const archivedServer = f.start();
+      const probe = closedReadProbe(root, [app.repo, alias, api.repo, "retired-app", "retired-api"]);
+      try {
+        for (const temperature of ["cold", "cached"]) {
+          const closed = await f.json<ClosedDetail>(archivedServer, route);
+          expect(closed.closure.status).toBe("available");
+          expect(siblingReview(closed)).toEqual({ ...retained, state: "passed" });
+          probe.assertClosed(temperature + " legacy sibling archive");
+          probe.reset();
+        }
+      } finally {
+        probe.restore();
+        await archivedServer.stop(true);
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  45_000,
+);
 
 test("T08 Observatory reads a v6 archived ledger and cost without migrating or changing bytes", async () => {
   const f = httpFixture();
