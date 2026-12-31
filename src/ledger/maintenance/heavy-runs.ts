@@ -311,14 +311,15 @@ function measureTree(
 }
 
 /** Measure all same-device regular files, marking any incomplete scope. */
-export function measureRuns(ledger: LedgerReader, strict = false) {
+export function measureRuns(ledger: Pick<LedgerReader, "workbenchRoot" | "getTask">, strict = false) {
   const dir = runsDirectory(ledger.workbenchRoot);
-  if (!dir) return { total: 0, failed: [], terminal: [], open: [], samples: [] };
+  if (!dir) return { total: 0, failed: [], terminal: [], open: [], samples: [], tasks: [] };
   const identity = lstatSync(dir);
   const device = identity.dev;
   let total = 0;
   const terminal: { task: string; bytes: number }[] = [];
   const open: typeof terminal = [];
+  const tasks: { task_id: string; bytes: number; status: TaskRecord["status"] | null }[] = [];
   const samples: string[] = [];
   const sample = (path: string) => {
     if (samples.length < 5) samples.push(JSON.stringify(relative(dir, path)));
@@ -332,6 +333,7 @@ export function measureRuns(ledger: LedgerReader, strict = false) {
       total += bytes;
       if (stat.isDirectory()) {
         const status = ledger.getTask(task)?.status;
+        tasks.push({ task_id: task, bytes, status: status ?? null });
         if (isPrunableStatus(status)) terminal.push({ task, bytes });
         if (status === "OPEN") open.push({ task, bytes });
       }
@@ -350,25 +352,32 @@ export function measureRuns(ledger: LedgerReader, strict = false) {
     )
       throw new Error("Runs changed during size measurement");
   }
-  return { total, failed, terminal, open, samples };
+  return { total, failed, terminal, open, samples, tasks };
 }
 
 /** Report legacy doctor size warnings without changing doctor status. */
-export function runsWarning(ledger: LedgerReader, warnTotalMb = 1024) {
+export function runsWarning(ledger: Pick<LedgerReader, "workbenchRoot" | "getTask">, warnTotalMb = 1024) {
   try {
-    const { total, failed, terminal, open, samples } = measureRuns(ledger);
-    if (total > warnTotalMb * MiB) {
-      const top = (tasks: typeof terminal) =>
-        tasks
-          .sort((a, b) => b.bytes - a.bytes)
-          .slice(0, 5)
-          .map(({ task, bytes }) => task + " (" + bytes + " bytes)")
-          .join(", ") || "none";
-      const threshold = warnTotalMb === 1024 ? "1 GiB" : `${warnTotalMb} MiB`;
-      return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest terminal tasks (CLOSED, CANCELLED, ABANDONED): ${top(terminal)}. Preview: forge ledger prune --heavy-runs. Largest OPEN tasks: ${top(open)}. Heavy directory examples: ${samples.join(", ") || "none"}.`;
-    }
-    if (failed.length) return "Incomplete .workbench/runs size scan";
+    return measuredRunsWarning(measureRuns(ledger), warnTotalMb);
   } catch {
     return "Cannot measure .workbench/runs safely";
   }
+}
+
+/** Derive the existing warning from a previously measured scope. */
+export function measuredRunsWarning(
+  { total, failed, terminal, open, samples }: ReturnType<typeof measureRuns>,
+  warnTotalMb = 1024,
+) {
+  if (total > warnTotalMb * MiB) {
+    const top = (tasks: typeof terminal) =>
+      tasks
+        .sort((a, b) => b.bytes - a.bytes)
+        .slice(0, 5)
+        .map(({ task, bytes }) => task + " (" + bytes + " bytes)")
+        .join(", ") || "none";
+    const threshold = warnTotalMb === 1024 ? "1 GiB" : `${warnTotalMb} MiB`;
+    return `.workbench/runs exceeds ${threshold} (${total} bytes). Largest terminal tasks (CLOSED, CANCELLED, ABANDONED): ${top(terminal)}. Preview: forge ledger prune --heavy-runs. Largest OPEN tasks: ${top(open)}. Heavy directory examples: ${samples.join(", ") || "none"}.`;
+  }
+  if (failed.length) return "Incomplete .workbench/runs size scan";
 }
