@@ -1,5 +1,6 @@
+import { useInteractionState } from "../../interaction-state";
 import { GitBranch, RotateCw, Search } from "../../icons";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect } from "react";
 import { taskApi } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { ChangeList } from "../../contracts";
@@ -162,9 +163,9 @@ function ChangeBrowser({
   initialPath?: string;
   patchVersion: number;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [search, setSearch] = useState("");
-  const [selectedPath, setPath] = useState(initialPath);
+  const [filter, setFilter] = useInteractionState<Filter>("changes.filter", "all");
+  const [search, setSearch] = useInteractionState("changes.search", "");
+  const [selectedPath, setPath] = useInteractionState("changes.path", initialPath);
   const { selected, files } = list;
   const path = list.available && files.some((file) => file.path === selectedPath) ? selectedPath : undefined;
   useLayoutEffect(() => {
@@ -306,7 +307,7 @@ function ChangeComparison({
 /** Keep the comparison selectors, directory, and selected patch in the active workspace. */
 export function ChangesWorkspace({ target, open, taskId, ...props }: ModuleProps) {
   const diffTarget = target?.kind === "diff" ? target : undefined;
-  const [jump, setJump] = useState({ target: diffTarget, version: 0 });
+  const [jump, setJump] = useInteractionState("changes.jump", { target: diffTarget, version: 0 });
   const version = jump.target === diffTarget ? jump.version : jump.version + 1;
   if (jump.target !== diffTarget) setJump({ target: diffTarget, version });
   return open && taskId ? (

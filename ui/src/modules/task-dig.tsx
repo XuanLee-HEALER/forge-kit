@@ -1,3 +1,4 @@
+import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { ChevronRight, Search, ShieldCheck } from "../icons";
 import { useContext, useMemo, useState } from "react";
 import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
@@ -34,8 +35,10 @@ function ArtifactBrowser({
   revision: number;
   target?: ArtifactTarget;
 }) {
-  const [filter, setFilter] = useState<FileFilter>(target?.scope ?? "all");
-  const [selection, select] = useState<{ file: FileSelection; attempt: number }>();
+  const [filter, setFilter] = useInteractionState<FileFilter>("artifact.filter", target?.scope ?? "all");
+  const [selection, select] = useInteractionState<{ file: FileSelection; attempt: number }>(
+    "artifact.selection",
+  );
   const tree = useResource<ArtifactTree>(`${base}/artifacts`, revision);
   const groups = tree.resource.state === "ready" ? tree.resource.value : undefined;
   const targetScope = target?.scope;
@@ -101,7 +104,7 @@ function ArtifactBrowser({
 /** Browse the active artifact tree and open only a selected file present in that scope. */
 export function SpecRunViewer({ instanceId, taskId, open, revision, target }: ModuleProps) {
   const artifactTarget = target?.kind === "artifact" ? target : undefined;
-  const [jump, setJump] = useState({ target: artifactTarget, version: 0 });
+  const [jump, setJump] = useInteractionState("artifact.jump", { target: artifactTarget, version: 0 });
   const version = jump.target === artifactTarget ? jump.version : jump.version + 1;
   if (jump.target !== artifactTarget) setJump({ target: artifactTarget, version });
   return open && taskId ? (
@@ -124,7 +127,7 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
   const query = new URLSearchParams(file);
   const metadataPath = `${base}/artifact?${query}`;
   const preview = useResource<ArtifactPreview>(metadataPath, revision);
-  const [mode, setMode] = useState<"rendered" | "source">("rendered");
+  const [mode, setMode] = useInteractionState<"rendered" | "source">("artifact.preview.mode", "rendered");
   const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
   const image = /\.(?:avif|bmp|gif|ico|jpe?g|png|webp)$/i.test(file.path);
   let resource = preview.resource;
@@ -201,13 +204,16 @@ export function LedgerEventsDrawer({
   target,
 }: ModuleProps) {
   const eventTarget = target?.kind === "event" ? target : undefined;
-  const [selection, setSelection] = useState({ target: eventTarget, seq: eventTarget?.seq });
+  const [selection, setSelection] = useInteractionState("events.selection", {
+    target: eventTarget,
+    seq: eventTarget?.seq,
+  });
   const focused = selection.target === eventTarget ? selection.seq : eventTarget?.seq;
   if (selection.target !== eventTarget) setSelection({ target: eventTarget, seq: focused });
   const clearFocus = () => setSelection({ target: eventTarget, seq: undefined });
-  const [terms, setTerms] = useState({ q: "", type: "" });
-  const [filters, setFilters] = useState(terms);
-  const [pages, setPages] = useState<Array<string | number>>([]);
+  const [terms, setTerms] = useInteractionState("events.terms", { q: "", type: "" });
+  const [filters, setFilters] = useInteractionState("events.filters", terms);
+  const [pages, setPages] = useInteractionState<Array<string | number>>("events.pages", []);
   const [check, setCheck] = useState<ChainCheck>();
   const client = useContext(SnapshotContext);
 
@@ -306,7 +312,11 @@ export function LedgerEventsDrawer({
                 <ol className="event-list">
                   {rows.map((event) => (
                     <li key={event.seq}>
-                      <details open={focused === event.seq}>
+                      <InteractionDetails
+                        key={focused === event.seq ? "focused" : "normal"}
+                        stateKey={`events.detail.${event.seq}.${focused === event.seq}`}
+                        open={focused === event.seq}
+                      >
                         <summary>
                           <ChevronRight size={16} />
                           <code>#{event.seq}</code>
@@ -315,7 +325,7 @@ export function LedgerEventsDrawer({
                           <time>{timestamp(event.ts)}</time>
                         </summary>
                         <DataBlock value={event} />
-                      </details>
+                      </InteractionDetails>
                     </li>
                   ))}
                 </ol>

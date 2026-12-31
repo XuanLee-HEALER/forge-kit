@@ -1,6 +1,7 @@
+import { useInteractionState } from "../interaction-state";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "../icons";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Empty } from "../components";
 import type { ArtifactNode, ArtifactScope, ArtifactTree } from "../contracts";
 
@@ -146,14 +147,14 @@ function FileTreeRoots<Scope extends string>({
   label: string;
   renderFile?: BranchProps<Scope>["renderFile"];
 }) {
-  const [state, setState] = useState(() => ({
+  const [state, setState] = useInteractionState(`file-tree.${label}`, () => ({
     target,
     expanded: new Set([
       ...roots.map(({ scope }) => directoryKey(scope, "")),
       ...(target ? fileAncestors(target) : []),
     ]),
   }));
-  if (state.target !== target) {
+  if (state.target?.scope !== target?.scope || state.target?.path !== target?.path) {
     const expanded = new Set([...state.expanded, ...(target ? fileAncestors(target) : [])]);
     setState({ target, expanded });
   }

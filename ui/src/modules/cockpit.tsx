@@ -1,6 +1,7 @@
+import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { Fragment, type ReactNode } from "react";
 import { ArrowUpRight, Bell, Search } from "../icons";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { taskHref } from "../client";
 import { Empty, GoIcon, Section, StageRail, State, taskStatus, timestamp } from "../components";
 import type { Attention, OverviewTask, TaskStatus } from "../contracts";
@@ -74,7 +75,7 @@ export function AttentionQueue({ instanceId, overview }: ModuleProps) {
                 <ArrowUpRight size={16} aria-hidden="true" />
               </a>
             ) : (
-              <details>
+              <InteractionDetails stateKey={`cockpit.attention.${item.kind}.${item.id}`}>
                 <summary className="attention-row">
                   <span className="attention-kind">{attentionLabels[item.kind]}</span>
                   <strong>{item.title || item.id}</strong>
@@ -85,7 +86,7 @@ export function AttentionQueue({ instanceId, overview }: ModuleProps) {
                   <State state={item.status} />
                   <time>{timestamp(item.ts)}</time>
                 </div>
-              </details>
+              </InteractionDetails>
             )}
           </li>
         ))}
@@ -384,9 +385,12 @@ function ArchiveTaskTree({
 
 /** Filter archives locally within the current instance snapshot. */
 export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
-  const [status, setStatus] = useState<TaskStatus | "">("");
-  const [query, setQuery] = useState("");
-  const [collapsedHits, setCollapsedHits] = useState<ReadonlySet<string>>(() => new Set());
+  const [status, setStatus] = useInteractionState<TaskStatus | "">("cockpit.archive.status", "");
+  const [query, setQuery] = useInteractionState("cockpit.archive.query", "");
+  const [collapsedHits, setCollapsedHits] = useInteractionState<ReadonlySet<string>>(
+    "cockpit.archive.collapsed",
+    () => new Set(),
+  );
   if (!overview) return null;
   const { archived, known } = taskForest(overview);
   const needle = query.trim().toLowerCase();

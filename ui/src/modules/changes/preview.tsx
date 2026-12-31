@@ -1,5 +1,5 @@
+import { useInteractionState } from "../../interaction-state";
 import { Fragment } from "react";
-import { useState } from "react";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { ChangeList, DiffHunk, DiffLine, FileDiff } from "../../contracts";
@@ -154,7 +154,7 @@ export function DiffPreview({
   selection: NonNullable<ChangeList["selected"]>;
   revision: number;
 }) {
-  const [view, setView] = useState<DiffView>("unified");
+  const [view, setView] = useInteractionState<DiffView>("changes.view", "unified");
   const params = changeParameters({ ...selection, commit: selection.commit ?? undefined });
   params.set("path", path);
   const request = useResource<FileDiff>(`${base}/diff?${params}`, revision);

@@ -31,10 +31,14 @@ export function InteractionProvider({
   return <InteractionContext.Provider value={{ values, rechecking }}>{children}</InteractionContext.Provider>;
 }
 
-export function useInteractionState<T>(key: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>];
+export function useInteractionState<T>(
+  key: string,
+  initial: T | (() => T),
+  save?: (value: T) => T,
+): [T, Dispatch<SetStateAction<T>>];
 export function useInteractionState<T>(key: string): [T | undefined, Dispatch<SetStateAction<T | undefined>>];
 /** Restore only local interaction choices when a previously detached component remounts. */
-export function useInteractionState<T>(key: string, initial?: T | (() => T)) {
+export function useInteractionState<T>(key: string, initial?: T | (() => T), save?: (value: T) => T) {
   const owner = useContext(InteractionContext);
   const saved = owner?.values;
   const [value, setValue] = useState<T | undefined>(() =>
@@ -45,13 +49,16 @@ export function useInteractionState<T>(key: string, initial?: T | (() => T)) {
         : initial,
   );
   const latest = useRef(value);
+  const saveValue = useRef(save);
   useLayoutEffect(() => {
     latest.current = value;
-  }, [value]);
+    saveValue.current = save;
+  }, [value, save]);
   useLayoutEffect(() => {
     saved?.delete(key);
     return () => {
-      if (owner?.rechecking()) saved?.set(key, latest.current);
+      if (owner?.rechecking())
+        saved?.set(key, saveValue.current ? saveValue.current(latest.current as T) : latest.current);
       else saved?.delete(key);
     };
   }, [saved, key]);

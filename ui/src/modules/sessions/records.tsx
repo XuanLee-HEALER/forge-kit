@@ -1,3 +1,4 @@
+import { InteractionDetails } from "../../interaction-state";
 import { ChevronRight } from "../../icons";
 import { Fragment } from "react";
 import { timestamp } from "../../components";
@@ -30,7 +31,10 @@ function ReasoningBadge({ count }: { count?: number }) {
 
 function ToolCard({ item }: { item: StructuredItem }) {
   return (
-    <details className="transcript-record transcript-tool">
+    <InteractionDetails
+      stateKey={`transcript.tool.${item.line}`}
+      className="transcript-record transcript-tool"
+    >
       <summary>
         <ChevronRight size={15} aria-hidden="true" />
         <strong>{item.tool_name ?? "工具调用"}</strong>
@@ -46,7 +50,7 @@ function ToolCard({ item }: { item: StructuredItem }) {
         <h4>输出</h4>
         <pre className="data-block">{display(item.output, true)}</pre>
       </div>
-    </details>
+    </InteractionDetails>
   );
 }
 
@@ -97,7 +101,7 @@ export function RawRecords({ items }: { items: RawItem[] }) {
     <ol aria-label="Raw JSONL 转录" className="transcript-records raw-records mono">
       {items.map((item) => (
         <li key={item.line}>
-          <details className="transcript-record">
+          <InteractionDetails stateKey={`transcript.raw.${item.line}`} className="transcript-record">
             <summary>
               <ChevronRight size={15} aria-hidden="true" />
               <span>#{item.line}</span>
@@ -107,7 +111,7 @@ export function RawRecords({ items }: { items: RawItem[] }) {
               {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
             </summary>
             <pre className="data-block">{JSON.stringify(item.payload, null, 2)}</pre>
-          </details>
+          </InteractionDetails>
         </li>
       ))}
     </ol>

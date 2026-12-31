@@ -1,5 +1,5 @@
+import { useInteractionState } from "../../interaction-state";
 import { RotateCw, Search } from "../../icons";
-import { useState } from "react";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { RawPage, SessionNode, StructuredPage, TranscriptKind } from "../../contracts";
@@ -108,7 +108,7 @@ export function SessionInspector({
   preferences: TranscriptPreferences;
   updatePreferences: (patch: Partial<TranscriptPreferences>) => void;
 }) {
-  const [pages, setPages] = useState<string[]>([]);
+  const [pages, setPages] = useInteractionState<string[]>("sessions.pages", []);
   const change = (patch: Partial<TranscriptPreferences>) => {
     setPages([]);
     updatePreferences(patch);

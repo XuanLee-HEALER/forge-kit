@@ -1,5 +1,5 @@
+import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "../icons";
-import { useState } from "react";
 import { instanceApi, instanceHref, taskApi, taskHref, useResource } from "../client";
 import { Empty, ResourceView, Section, State, timestamp } from "../components";
 import type { CostReport, CostRollup, CostUsage, InstanceCost, Rework, TaskCost } from "../contracts";
@@ -236,7 +236,7 @@ function ReworkRank({ instanceId, rows }: { instanceId: string; rows: InstanceCo
 
 /** Query the selected window once and replace all instance analytics together. */
 export function InstanceCostPage({ instanceId, revision }: { instanceId: string; revision: number }) {
-  const [days, setDays] = useState<InstanceCost["days"]>(30);
+  const [days, setDays] = useInteractionState<InstanceCost["days"]>("cost.days", 30);
   const request = useResource<InstanceCost>(`${instanceApi(instanceId)}/cost?days=${days}`, revision);
   return (
     <div className="cost-page">
@@ -349,10 +349,10 @@ function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRo
                   <td>
                     {row.audit_status === "no_rollout" ? "partial · 无会话记录" : row.audit_status}
                     {row.warnings && row.warnings.length > 0 && (
-                      <details>
+                      <InteractionDetails stateKey={`cost.warnings.${row.task_id}`}>
                         <summary>审计提示</summary>
                         <ObservationWarnings warnings={row.warnings} />
-                      </details>
+                      </InteractionDetails>
                     )}
                   </td>
                   <td className="mono">
