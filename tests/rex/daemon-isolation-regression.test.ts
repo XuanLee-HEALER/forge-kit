@@ -144,7 +144,12 @@ fi
       console.log(JSON.stringify({targets,baseline,rechecked,enumerated,recovered,recoveredAvailable}));
     `,
     );
-    const targets = [a, b].map(({ block, selector, identity }) => ({ block, selector, identity }));
+    const targets = [a, b].map(({ block, selector, identity }) => ({
+      block,
+      selector,
+      identity,
+      label: "shell",
+    }));
     for (const target of [a, b]) {
       for (const kind of ["unreadable", "drift"]) {
         const pid = String(target.identity.pid);
