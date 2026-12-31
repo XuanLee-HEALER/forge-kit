@@ -81,13 +81,22 @@ test.each([true, false])(
   (confirmed) => {
     openAndFreeze();
     amend("requirement", revised);
-    if (confirmed) {
-      expect(pending()).toBeDefined();
-      prompt();
-      expect(confirmations()).toHaveLength(2);
+    if (!confirmed) {
+      const before = events();
+      expect(() => f.ledger.freezeSpec({ task_id: id })).toThrow();
+      expect(events()).toEqual(before);
     }
+    expect(pending()).toBeDefined();
+    prompt();
+    expect(confirmations()).toHaveLength(2);
     f.ledger.freezeSpec({ task_id: id });
     amend("invariant", revised.replace("Revised requirement.", "Independent invariant revision."));
+    const prior = events();
+    expect(() => f.ledger.freezeSpec({ task_id: id })).toThrow();
+    expect(events()).toEqual(prior);
+    expect(pending()).toBeDefined();
+    prompt();
+    expect(confirmations()).toHaveLength(3);
     f.ledger.freezeSpec({ task_id: id });
     const before = events();
     expect(pending()).toBeUndefined();
@@ -101,13 +110,14 @@ test("a same-content lock-only refreeze preserves legitimate supplemental confir
   f.git("branch", "revision-regression");
   f.ledger.attachRepo({ task_id: id, repo: "service", branch: "revision-regression", head_sha: f.head });
   amend("requirement", revised);
-  f.ledger.freezeSpec({ task_id: id });
-  expect(pending()).toBeDefined();
-  const locked = f.ledger.freezeSpec({ task_id: id, locked_test_globs: ["code.txt"] }).spec;
-  expect(locked.locked_test_files["service/code.txt"]).toBeDefined();
+  expect(() => f.ledger.freezeSpec({ task_id: id })).toThrow();
   expect(pending()).toBeDefined();
   prompt();
   expect(confirmations()).toHaveLength(2);
+  f.ledger.freezeSpec({ task_id: id });
+  const locked = f.ledger.freezeSpec({ task_id: id, locked_test_globs: ["code.txt"] }).spec;
+  expect(locked.locked_test_files["service/code.txt"]).toBeDefined();
+  expect(pending()).toBeUndefined();
   expect(f.ledger.getSpecState(id)).toMatchObject({
     ssot_confirmed_sha256: createHash("sha256").update(revised).digest("hex"),
   });
@@ -121,6 +131,7 @@ test("an old full task without the assumptions gate rejects declared OPEN items 
   openAndFreeze(true);
   expect(confirmations()).toEqual([]);
   amend("requirement", revised.replace("- NONE", "- OPEN: Missing revision scope"));
+  expect(() => f.ledger.freezeSpec({ task_id: id })).toThrow();
   const before = events();
   expect(pending()).toBeUndefined();
   expect(prompt()).toContain("未生效");
@@ -132,4 +143,32 @@ test("an old full task without the assumptions gate rejects declared OPEN items 
   expect(f.ledger.getSpecState(id).ssot_confirmed_sha256).toBe(
     createHash("sha256").update(revised).digest("hex"),
   );
+  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+});
+
+test("a historical requirement refreeze can still receive its supplemental confirmation on replay", () => {
+  openAndFreeze();
+  const before = confirmations()[0];
+  const original = events().find((event) => event.event_type === "SPEC_FROZEN")!;
+  amend("requirement", revised);
+  const payload = JSON.parse(original.payload_json);
+  payload.hashes.ssot = createHash("sha256").update(revised).digest("hex");
+  const historicalFreeze = withImmediateTx(f.ledger.db, () =>
+    appendEventInTx(f.ledger.db, {
+      task_id: id,
+      actor: "agent",
+      event_type: "SPEC_FROZEN",
+      payload,
+    }),
+  );
+  expect(f.ledger.getSpecState(id).state).toBe("FROZEN");
+  expect(confirmations()).toEqual([before]);
+  expect(pending()).toBeDefined();
+  prompt();
+  const receipt = confirmations().at(-1)!;
+  expect(receipt.seq).toBeGreaterThan(historicalFreeze.seq);
+  expect(receipt).toMatchObject({ actor: "human", session_id: session });
+  expect(f.ledger.getSpecState(id).ssot_confirmed_sha256).toBe(payload.hashes.ssot);
+  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+  expect(confirmations()).toHaveLength(2);
 });

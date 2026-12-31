@@ -77,7 +77,7 @@ test("initial full freeze requires a human confirmation of the selected SSOT byt
   });
 });
 
-test("confirmation precedes derived documents, and lock-only freezes and amendments reuse the freeze", () => {
+test("confirmation precedes derived documents and requirement refreeze requires fresh confirmation", () => {
   open();
   f.git("branch", "spec-confirmation");
   f.ledger.attachRepo({ task_id: id, repo: "service", branch: "spec-confirmation", head_sha: f.head });
@@ -93,8 +93,11 @@ test("confirmation precedes derived documents, and lock-only freezes and amendme
   );
   f.ledger.amendSpec({ task_id: id, scope: "requirement", reason: "Approved update to the requirements" });
   put(id, "ssot.md", ssot.replace("Keep the supported behavior.", "The amended requirement."));
-  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+  rejectedFreeze();
   expect(confirmEvents()).toHaveLength(1);
+  hook(phrase);
+  expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
+  expect(confirmEvents()).toHaveLength(2);
 });
 
 test("an identical SSOT in a different spec directory cannot reuse the confirmation", () => {
@@ -301,17 +304,19 @@ function assertLatestConfirmation(bytes: string) {
   return latest;
 }
 
-test("English supplemental confirmation after an authorized requirement refreeze", () => {
+test("English supplemental confirmation before an authorized requirement refreeze", () => {
   const originalFreeze = freezeConfirmed();
   const initial = confirmEvents()[0];
   const revised = amendRequirement();
-  const refreeze = f.ledger.freezeSpec({ task_id: id }).event;
+  rejectedFreeze();
   expect(confirmEvents()).toEqual([initial]);
 
   promptCli("confirm spec " + id);
   expect(confirmEvents()).toHaveLength(2);
   const supplemental = assertLatestConfirmation(revised);
-  expect(supplemental.seq).toBeGreaterThan(refreeze.seq);
+  const refreeze = f.ledger.freezeSpec({ task_id: id }).event;
+  expect(supplemental.seq).toBeGreaterThan(originalFreeze.seq);
+  expect(supplemental.seq).toBeLessThan(refreeze.seq);
   expect(confirmEvents()).toEqual([initial, supplemental]);
   expect(f.ledger.getTaskEvents(id).filter((e) => e.event_type === "SPEC_FROZEN")).toEqual([
     originalFreeze,
@@ -334,6 +339,7 @@ test("pending requirement refreeze permits repeated confirmation of newly edited
   const second = assertLatestConfirmation(revised);
   const changed = revised.replace("Revised supported behavior.", "Further revised supported behavior.");
   put(id, "ssot.md", changed);
+  rejectedFreeze();
   promptCli("confirm spec " + id);
   expect(confirmEvents()).toHaveLength(3);
   const third = assertLatestConfirmation(changed);
@@ -342,7 +348,7 @@ test("pending requirement refreeze permits repeated confirmation of newly edited
   expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
 });
 
-test.each(["none", "tech_spec", "test_spec", "invariant", "addendum"] as const)(
+test.each(["none", "tech_spec", "test_spec", "addendum"] as const)(
   "a frozen full task with %s instead of a requirement amendment cannot be confirmed again",
   (scope) => {
     freezeConfirmed();
@@ -407,3 +413,109 @@ test("the stdin hook validates initial SSOT, single-line prompts and main-sessio
   assertLatestConfirmation(changed);
   expect(f.ledger.freezeSpec({ task_id: id }).spec.state).toBe("FROZEN");
 });
+
+for (const scope of ["requirement", "invariant"] as const) {
+  test.each([true, false])(
+    `${scope} requires a fresh confirmation even for unchanged SSOT (local: %s)`,
+    (local) => {
+      freezeConfirmed();
+      f.git("branch", "spec-confirmation");
+      f.ledger.attachRepo({ task_id: id, repo: "service", branch: "spec-confirmation", head_sha: f.head });
+      f.ledger.freezeSpec({ task_id: id, locked_test_globs: ["code.txt"] });
+      const initial = confirmEvents()[0];
+      const args = ["amend", id, "--scope", scope, "--reason", "Fixture revision"];
+      if (local) args.push("--repo", "service");
+      const result = f.cli("ledger", args);
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      const amendment = f.ledger.getTaskEvents(id).at(-1)!;
+      rejectedFreeze();
+      expect(confirmEvents()).toEqual([initial]);
+      hook(phrase);
+      const receipt = assertLatestConfirmation(ssot);
+      expect(receipt.seq).toBeGreaterThan(amendment.seq);
+      const frozen = f.ledger.freezeSpec({ task_id: id });
+      expect(frozen.event.seq).toBeGreaterThan(receipt.seq);
+      expect(frozen.spec.hashes?.ssot).toBe(createHash("sha256").update(ssot).digest("hex"));
+      expect(frozen.spec.locked_test_files["service/code.txt"]).toBe(
+        createHash("sha256").update("original").digest("hex"),
+      );
+      writeFileSync(join(f.repo, "code.txt"), "unauthorized");
+      expect(() => f.ledger.freezeSpec({ task_id: id })).toThrow();
+      writeFileSync(join(f.repo, "code.txt"), "original");
+      expect(f.ledger.freezeSpec({ task_id: id }).spec.drifted_locked_tests).toEqual([]);
+    },
+  );
+}
+
+for (const scope of ["requirement", "invariant"] as const) {
+  test(`${scope} migration binds confirmation to the declared directory`, () => {
+    freezeConfirmed();
+    f.git("branch", "spec-confirmation");
+    f.ledger.attachRepo({ task_id: id, repo: "service", branch: "spec-confirmation", head_sha: f.head });
+    const target = "migrated-spec";
+    const directory = `.workbench/specs/${target}`;
+    put(target, "ssot.md", ssot);
+    writeDerived(target);
+    put("third-spec", "ssot.md", ssot);
+    writeDerived("third-spec");
+    const before = f.ledger.getTaskEvents(id);
+    const args = ["amend", id, "--scope", scope, "--reason", "Move fixture declaration"];
+    if (scope === "requirement") args.push("--repo", "service");
+    for (const invalid of ["../outside-spec", ""]) {
+      expect(f.cli("ledger", [...args, "--spec-dir", invalid]).exitCode).toBe(1);
+      expect(f.ledger.getTaskEvents(id)).toEqual(before);
+    }
+    const result = f.cli("ledger", [...args, "--spec-dir", directory]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const amendment = f.ledger.getTaskEvents(id).at(-1)!;
+    function refuse(targetDir: string) {
+      const snapshot = f.ledger.getTaskEvents(id);
+      const previous = f.ledger.getSpecState(id);
+      const result = f.cli("ledger", ["freeze", id, "--spec-dir", targetDir]);
+      expect(result.exitCode, result.stdout.toString()).toBe(1);
+      expect(f.ledger.getTaskEvents(id)).toEqual(snapshot);
+      expect(f.ledger.getSpecState(id).freeze_seq).toBe(previous.freeze_seq);
+      expect(f.ledger.getSpecState(id).hashes).toEqual(previous.hashes);
+    }
+    refuse(directory);
+    hook(phrase);
+    const receipt = confirmEvents().at(-1)!;
+    expect(receipt.seq).toBeGreaterThan(amendment.seq);
+    expect(receipt).toMatchObject({ actor: "human", session_id: session });
+    expect(JSON.parse(receipt.payload_json)).toMatchObject({
+      spec_dir: directory,
+      doc_path: directory + "/ssot.md",
+      doc_sha256: createHash("sha256").update(ssot).digest("hex"),
+    });
+    refuse(".workbench/specs/third-spec");
+    put(target, "ssot.md", ssot + "\nEdited after confirmation.\n");
+    refuse(directory);
+    put(target, "ssot.md", ssot);
+    const frozen = f.ledger.freezeSpec({ task_id: id, spec_dir: directory });
+    expect(frozen.spec.spec_dir).toBe(directory);
+    expect(frozen.spec.hashes?.ssot).toBe(createHash("sha256").update(ssot).digest("hex"));
+    expect(frozen.event.seq).toBeGreaterThan(receipt.seq);
+
+    for (const other of ["tech_spec", "test_spec", "addendum"]) {
+      const events = f.ledger.getTaskEvents(id);
+      expect(
+        f.cli("ledger", [
+          "amend",
+          id,
+          "--scope",
+          other,
+          "--reason",
+          "Fixture",
+          "--spec-dir",
+          ".workbench/specs/third-spec",
+        ]).exitCode,
+      ).toBe(1);
+      expect(f.ledger.getTaskEvents(id)).toEqual(events);
+    }
+    expect(f.cli("ledger", args).exitCode).toBe(0);
+    refuse(".workbench/specs/third-spec");
+    hook(phrase);
+    expect(JSON.parse(confirmEvents().at(-1)!.payload_json).doc_path).toBe(directory + "/ssot.md");
+    expect(f.ledger.freezeSpec({ task_id: id }).spec.spec_dir).toBe(directory);
+  });
+}
