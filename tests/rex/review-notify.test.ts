@@ -119,7 +119,7 @@ test("T09: Rex TTY follows actual review breaker receipts and successful recover
       const receipt = JSON.parse(result.stdout);
       if (receipt.circuit_breaker?.triggered === true) {
         expect(result.frames).toHaveLength(1);
-        expect(result.output.match(permissionFrame)).toEqual(result.frames);
+        expect(result.output.match(permissionFrame) ?? []).toEqual(result.frames);
       } else if (status === "pass") assertRecovery(result.frames);
       else expect(result.frames).toEqual([]);
       assertReview(receipt, status);
@@ -173,12 +173,18 @@ test("T09: Rex TTY follows actual review breaker receipts and successful recover
 
     // With no TTY, a synthetic Rex failure must leave a successful review receipt intact.
     writeFileSync(unavailableLog, "");
+    const nonTTY = s.privateFile(
+      "notification-pipe.ts",
+      'Object.defineProperty(process.stderr, "isTTY", { configurable: true, value: false });\n',
+    );
     const unavailable = s.run([
       "/bin/sh",
       "-c",
       'exec "$@" 2> "$REVIEW_JSON"',
       "fixture",
       process.execPath,
+      "--preload",
+      nonTTY,
       candidateCli,
       "ledger",
       ...reviewArgs("pass"),
