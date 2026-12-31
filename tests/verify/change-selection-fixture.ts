@@ -20,6 +20,7 @@ type Stage = {
   globs?: unknown;
   dependsOn?: unknown;
   purpose?: "verify" | "delivery" | "observe";
+  argv?: string[];
 };
 type Binding = { name: string; dir: string; branch: string; base: string; head: string };
 type Probe = {
@@ -116,15 +117,18 @@ export function changeSelectionFixture(repos = ["app"]) {
     git(dir, "commit", "--allow-empty", "-m", message);
     return git(dir, "rev-parse", "HEAD");
   };
-  const configure = (stages: Stage[], verification = {}) =>
+  const configure = (stages: Stage[], verification = {}, prepareArgv = ["bun", "-e", step, "prepare"]) =>
     s.privateFile(
       ".workbench/workbench.yaml",
       stringify({
         repos,
         extensions: {
           actions: Object.fromEntries([
-            ["prepare", { purpose: "prepare", argv: ["bun", "-e", step, "prepare"] }],
-            ...stages.map(({ id, purpose = "verify" }) => [id, { purpose, argv: ["bun", "-e", step, id] }]),
+            ["prepare", { purpose: "prepare", argv: prepareArgv }],
+            ...stages.map(({ id, purpose = "verify", argv }) => [
+              id,
+              { purpose, argv: argv ?? ["bun", "-e", step, id] },
+            ]),
           ]),
           stages: Object.fromEntries(
             stages.map(({ id, globs, dependsOn }) => [

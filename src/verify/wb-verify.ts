@@ -1,3 +1,4 @@
+import { ChangedPathsBaseError } from "../git/changed-paths";
 import { parseNarrowStages } from "./execution/verification-narrowing";
 import { bindVerificationStageInputs } from "./execution/instance-stage-command";
 import { recheckExecution } from "../ledger/delivery-checks/execution";
@@ -99,10 +100,15 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       throw new Error("Freeze the confirmed specification before verification");
     run.offline = Boolean(values.offline);
     run.phase = "verification changed paths";
-    const manifest =
-      !kind && config
-        ? verificationManifest(root, snap, config, selection!, actualEnvironment, phaseBinding)
-        : undefined;
+    let manifest: ReturnType<typeof verificationManifest> | undefined;
+    try {
+      if (!kind && config)
+        manifest = verificationManifest(root, snap, config, selection!, actualEnvironment, phaseBinding);
+    } catch (error) {
+      if (actualEnvironment === "isolated" && error instanceof ChangedPathsBaseError)
+        run.phase = "checkout preparation";
+      throw error;
+    }
     run.selection = manifest?.receipt;
     const selectedStages = manifest?.receipt.selected_stages ?? [];
     if (config) run.narrowRequests = parseNarrowStages(values.narrowStage ?? [], config, selectedStages);

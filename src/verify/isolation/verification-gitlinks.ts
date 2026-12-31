@@ -15,25 +15,60 @@ function* treeGitlinks(checkout: string, revision: string, git: Git) {
   }
 }
 
-// Fetch the commit and its tree from the supplied local object store. This
-// intentionally gives the verifier no other refs, remotes or commit history.
-export function checkoutLocalRevision(source: string, target: string, oid: string, git: Git) {
-  const format = oid.length === 64 ? ["--object-format=sha256"] : [];
-  const init = git(target, ["init", "--quiet", "--template=", ...format]);
-  if (init.code) throw new Error("Cannot initialize isolated checkout: " + init.stderr);
-  const fetch = git(target, [
+// Fetch only the requested commit and its tree from the supplied local object store.
+function fetchLocalObjects(source: string, target: string, oid: string, git: Git) {
+  return git(target, [
     "fetch",
     "--quiet",
     "--no-tags",
     "--no-recurse-submodules",
     "--depth=1",
+    "--no-write-fetch-head",
     "--",
     source,
     oid,
   ]);
+}
+
+/** Materialize the candidate (or a gitlink) without other refs, remotes or history. */
+export function checkoutLocalRevision(source: string, target: string, oid: string, git: Git) {
+  const format = oid.length === 64 ? ["--object-format=sha256"] : [];
+  const init = git(target, ["init", "--quiet", "--template=", ...format]);
+  if (init.code) throw new Error("Cannot initialize isolated checkout: " + init.stderr);
+  const fetch = fetchLocalObjects(source, target, oid, git);
   if (fetch.code) throw new Error("Cannot fetch local objects for " + oid + ": " + fetch.stderr);
   const select = git(target, ["checkout", "--quiet", "--no-recurse-submodules", "--detach", oid]);
   if (select.code) throw new Error("Cannot check out local revision " + oid + ": " + select.stderr);
+}
+
+/** A declared verification base that cannot be materialized or resolved. */
+export class IsolatedVerificationBaseError extends Error {}
+
+/** Make the bound base snapshot available without changing the detached candidate. */
+export function materializeVerificationBase(
+  source: string,
+  target: string,
+  base: string,
+  head: string,
+  git: Git,
+) {
+  if (!isOid(base))
+    throw new IsolatedVerificationBaseError("Invalid isolated verification base commit ID: " + base);
+  if (base !== head) {
+    const fetch = fetchLocalObjects(source, target, base, git);
+    if (fetch.code)
+      throw new IsolatedVerificationBaseError(
+        "Cannot fetch isolated verification base " + base + ": " + fetch.stderr,
+      );
+  }
+  const commit = git(target, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"]);
+  if (commit.code || commit.stdout.trim() !== base)
+    throw new IsolatedVerificationBaseError(
+      "Cannot resolve isolated verification base commit " +
+        base +
+        ": " +
+        (commit.stderr || "resolved commit does not match the declared base"),
+    );
 }
 
 // The committed tree supplies paths and OIDs. A locally initialized worktree

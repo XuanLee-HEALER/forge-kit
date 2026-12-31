@@ -200,6 +200,41 @@ test("T06: exact time bounds, six-digit fractional seconds, offset and identity 
   }
 }, 90_000);
 
+test("R05: valid sibling states preserve unique shell binding and conflicting evidence still rejects", async () => {
+  const f = discoveryFixture();
+  try {
+    const unrelated = { state: "working", updated_at: new Date(startTime).toISOString() };
+    for (const reply of [
+      ...["blocked", "error", "unknown"].map((state) => status(active(a, { state }))),
+      status(unrelated, { ...unrelated, owner: null }),
+    ]) {
+      for (const order of permutations([pane(a, { label: named, status: reply }), pane(b)])) {
+        await scenario(f, order, b);
+      }
+    }
+    for (const [reply, expected] of [
+      [status(active(a), unrelated), a],
+      [status(active(a)), undefined],
+    ] as const) {
+      const shell = expected ? pane(b) : pane(b, { status: status(active(b)) });
+      for (const order of permutations([pane(a, { label: named, status: reply }), shell])) {
+        await scenario(f, order, expected);
+      }
+    }
+    for (const invalid of [status({ state: "blocked" }), status({ ...unrelated, app: "codex" })]) {
+      const sibling = pane(a, { label: named, status: invalid });
+      await scenario(f, [pane(b), sibling]);
+      await scenario(
+        f,
+        [pane(b), pane(a, { label: named, status: status(active(a, { state: "blocked" })) })],
+        b,
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+}, 90_000);
+
 test("T07/T08: invalid labels cannot unlock time fallback; time fallback considers original set", async () => {
   const f = discoveryFixture();
   try {
@@ -230,7 +265,6 @@ test("T09: unavailable status prevents active, label, or time selection and malf
   const f = discoveryFixture();
   try {
     const malformedRecords = [
-      { state: "unknown" },
       { app: "other" },
       { effective_app: "other" },
       { owner: { pid: b.identity.pid, name: "other" } },

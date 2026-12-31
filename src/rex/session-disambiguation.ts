@@ -51,24 +51,25 @@ export function parseProgramStatus(reply: unknown, pid: number, sessionStartMs: 
     const owner = object(record?.owner);
     if (
       !record ||
-      !owner ||
-      !nonemptyString(record.app) ||
-      !nonemptyString(record.effective_app) ||
-      !nonemptyString(owner.name) ||
-      typeof owner.pid !== "number" ||
-      !Number.isSafeInteger(owner.pid) ||
-      owner.pid <= 0 ||
-      (record.state !== "working" && record.state !== "idle" && record.state !== "done")
+      typeof record.state !== "string" ||
+      (record.app !== undefined && typeof record.app !== "string") ||
+      (record.effective_app !== undefined && typeof record.effective_app !== "string") ||
+      (record.owner != null && !owner) ||
+      (owner &&
+        (!nonemptyString(owner.name) ||
+          typeof owner.pid !== "number" ||
+          !Number.isSafeInteger(owner.pid) ||
+          owner.pid <= 0))
     )
       return null;
     const updated = timestampNanoseconds(record.updated_at);
     if (updated === null) return null;
-    const codex = record.app === "codex" || record.effective_app === "codex" || owner.name === "codex";
-    if (!codex && owner.pid !== pid) continue;
+    const codex = record.app === "codex" || record.effective_app === "codex" || owner?.name === "codex";
+    if (!codex && owner?.pid !== pid) continue;
     if (
       record.app !== "codex" ||
       record.effective_app !== "codex" ||
-      owner.name !== "codex" ||
+      owner?.name !== "codex" ||
       owner.pid !== pid
     )
       return null;
