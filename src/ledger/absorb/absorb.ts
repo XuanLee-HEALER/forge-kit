@@ -12,6 +12,7 @@ import { reviewAncestry } from "../review-facts/review-range";
 import { lifecycleSession } from "../base/session";
 import { scanLockedTests } from "../spec/locked-tests";
 import { getSpecState } from "../spec/spec-state";
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import type { TaskQueryReader } from "../base/read-queries";
 import type { AttachRepoParams } from "../task-lifecycle/task-attachments";
 
@@ -305,17 +306,27 @@ function selection(ledger: AbsorbLedger, id: string, options: Options) {
 export function absorb(ledger: AbsorbLedger, id: string, options: Options) {
   if (!id) throw new Error("Expected parent ID");
   const select = () => selection(ledger, id, options);
-  const initial = ledger.db.transaction(select).deferred();
-  if (initial.retry) return { ...initial.retry, reused: true };
-  const { close, session, reason, repos, rows, parents, spec } = initial;
-  if (!ledger.verify(close.task_id).ok) throw new Error("Invalid child event chain: " + close.task_id);
   return withGitReadScope(
     {
       prepare: (_dir, _args, invocation) => invocation,
       run: (_dir, _args, { argv, env }, timeoutMs) => runProcess(argv, { env, timeoutMs }),
     },
     () => {
-      const plans = reason ? [] : repos.map((repo) => planRepo(ledger, id, repo, close, rows, parents));
+      const { initial, plans } = ledger.db
+        .transaction(() =>
+          withSpecReadScope(() => {
+            const initial = select();
+            const { retry, close, reason, repos, rows, parents } = initial;
+            if (!retry && !ledger.verify(close.task_id).ok)
+              throw new Error("Invalid child event chain: " + close.task_id);
+            const plans =
+              retry || reason ? [] : repos.map((repo) => planRepo(ledger, id, repo, close, rows, parents));
+            return { initial, plans };
+          }),
+        )
+        .deferred();
+      if (initial.retry) return { ...initial.retry, reused: true };
+      const { close, session, reason, repos, parents, spec } = initial;
       return withImmediateTx(ledger.db, () => {
         const current = select();
         if (current.retry) return { ...current.retry, reused: true };
