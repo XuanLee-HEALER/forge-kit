@@ -156,9 +156,8 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       const page = await browser.newPage();
       page.setDefaultTimeout(6000);
       await page.goto(origin + "/w/" + instance);
-      const archive = page
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "归档任务", ...exact }) });
+      const archive = page.locator("section").filter({ has: page.getByRole("button", { name: /归档账本/ }) });
+      await archive.getByRole("button", { name: /归档账本/ }).click();
       for (const id of [historic, captured]) {
         const row = archive
           .getByRole("row")
@@ -171,23 +170,23 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       expectPrivate(await archive.innerText());
 
       await archive.locator(`a[href="${taskHref(instance, historic)}"]`).click();
-      const headingReason = page.locator(".task-heading").getByText(/强关原因/);
+      const headingReason = page.locator(".pipeline-header").getByText(/强关原因/);
       await headingReason.waitFor();
       expectReadableReason(await headingReason.innerText());
       expect(await page.locator("#archive-force-markup").count()).toBe(0);
 
-      const history = page
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "历史记录", ...exact }) });
-      await history.getByText("评审记录", exact).click();
-      await history.getByText(/报告角色\s*quality/).waitFor();
-      expect(await history.getByText(/已记录角色\s*无/).count()).toBe(0);
-      await history.getByText("评审结果", exact).click();
-      await history.getByText(/Fixture review/).waitFor();
+      const review = page.locator("#workflow-review");
+      const historicRound = review.locator(".pipeline-group").filter({ hasText: "Fixture review" });
+      await historicRound.getByText("Fixture review", exact).waitFor();
+      expect(await historicRound.getByText("quality", exact).count()).toBeGreaterThan(0);
+      expect(await historicRound.getByText("未知 / 待刷新", exact).count()).toBeGreaterThan(0);
+      expect(await historicRound.getByText("未记录", exact).count()).toBe(0);
 
-      const closeMilestone = page.locator("li").filter({ has: page.getByText("TASK_CLOSED", exact) });
-      await closeMilestone.getByRole("button", { name: "原始事件", ...exact }).click();
+      await page.getByRole("button", { name: /账本事件/ }).click();
+      await page.getByRole("textbox", { name: "事件类型" }).fill("TASK_CLOSED");
+      await page.getByRole("button", { name: "筛选", exact: true }).click();
       const event = page.locator(".event-browser li").filter({ has: page.getByText("TASK_CLOSED", exact) });
+      await event.locator("summary").click();
       const data = event.getByText(/继续说明/);
       await data.waitFor();
       const rawEvent = await data.innerText();
@@ -198,13 +197,13 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       await page.goto(origin + taskHref(instance, captured));
       await headingReason.waitFor();
       expectReadableReason(await headingReason.innerText());
-      const review = page.locator("#gate-review");
-      const summary = review.locator(":scope > summary");
-      await summary.waitFor();
-      if ((await review.getAttribute("open")) === null) await summary.click();
-      await review.getByText(/报告角色\s*quality/).waitFor();
-      await review.getByText(/已记录角色\s*quality/).waitFor();
-      expect(await review.getByText(/已记录角色\s*无/).count()).toBe(0);
+      const capturedGroup = review
+        .locator(".pipeline-group")
+        .filter({ has: page.getByText("已记录", exact) });
+      const quality = capturedGroup.getByRole("row").filter({ has: page.getByText("quality", exact) });
+      await quality.getByText("已记录", exact).waitFor();
+      expect(await quality.getByText("必需", exact).count()).toBe(1);
+      expect(await quality.getByText("未记录", exact).count()).toBe(0);
       expect(await page.locator("#archive-force-markup").count()).toBe(0);
       console.info(
         `Chrome ${browser.version()} archived reasons, raw event masking and historical review roles`,
