@@ -1,7 +1,8 @@
 /* The global navigation is compact on both desktop acceptance viewports. */
 .masthead .masthead-inner {
   gap: 1rem;
-  padding-inline: clamp(1rem, 3.5vw, 3rem);
+  min-height: 48px;
+  padding: .4rem clamp(1rem, 3.5vw, 3rem);
 }
 
 .masthead .header-navigation {
