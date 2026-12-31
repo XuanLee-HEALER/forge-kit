@@ -1,0 +1,55 @@
+import type { Database } from "bun:sqlite";
+import { ledgerDataVersion } from "../../ledger/ui-queries/revision";
+import { openReadonlySqliteWithMode } from "../../shared/sqlite-readonly";
+import { checkLedger, checkSchema, ledgerError, readLedger } from "./ledger-reader";
+
+/** Hold only locking readonly connections; compare revisions within each probe generation. */
+export class LedgerProbe {
+  private connection?: Database;
+  private checked?: ReturnType<typeof checkLedger>;
+  private mode?: "locking" | "immutable";
+  private generation = 0;
+
+  sample(root: string): { identity: string; generation: number; watermark: string } {
+    try {
+      let current = checkLedger(root);
+      if (
+        this.checked?.layout !== current.layout ||
+        (this.mode === "immutable" && this.checked?.quiet !== current.quiet)
+      ) {
+        this.close();
+        current = checkLedger(root);
+      }
+      if (!this.checked) {
+        const { db, mode } = openReadonlySqliteWithMode(current.path);
+        try {
+          const opened = checkLedger(root);
+          if (
+            opened.identity !== current.identity ||
+            (mode === "immutable" && opened.quiet !== current.quiet)
+          )
+            throw ledgerError(new Error());
+          checkSchema(readLedger(db, root));
+          this.checked = opened;
+          this.mode = mode;
+          if (mode === "locking") this.connection = db;
+        } finally {
+          if (this.connection !== db) db.close();
+        }
+      }
+      const watermark = this.connection ? String(ledgerDataVersion(this.connection)) : this.checked.quiet;
+      return { identity: this.checked.identity, generation: this.generation, watermark };
+    } catch (error) {
+      this.close();
+      throw ledgerError(error);
+    }
+  }
+
+  close(): void {
+    this.connection?.close();
+    this.connection = undefined;
+    this.checked = undefined;
+    this.mode = undefined;
+    this.generation++;
+  }
+}

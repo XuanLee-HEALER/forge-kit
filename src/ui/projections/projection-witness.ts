@@ -7,14 +7,14 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { physicalFileIdentity, withBoundRegularFile } from "../../shared/fs-safe";
-import { createSha256, sha256Hex } from "../../shared/hash";
+import { sha256Hex } from "../../shared/hash";
 import { type ReadKind, withReadObserver } from "../../shared/read-observer";
 import { missingPath } from "./ledger-reader";
 
 type Program = readonly [string, { cwd?: string; PATH?: string }, string | null];
-type FileInput = readonly [string, ReadKind | "git-tree", string];
+type FileInput = readonly [string, ReadKind | "git-anchor", string];
 type Witness = {
   env: string;
   files: FileInput[];
@@ -42,23 +42,6 @@ function absentParent(path: string): string {
   }
 }
 
-/** Fingerprint metadata trees before Git uses them, including every existing object's identity. */
-function gitTree(path: string): string {
-  const digest = createSha256();
-  let inputs = 0;
-  function walk(current: string) {
-    if (++inputs > maximumInputs) throw new Error("Git witness budget exceeded");
-    const stat = lstatSync(current, { bigint: true });
-    if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error("Unsafe Git input");
-    digest.update(JSON.stringify([current, revision(stat)]));
-    if (stat.isDirectory()) {
-      for (const name of readdirSync(current).sort()) walk(join(current, name));
-    }
-  }
-  walk(path);
-  return digest.digest("hex");
-}
-
 /** Identify the spelling, physical target and version of an actual projection input. */
 function fingerprint(path: string, kind: FileInput[1]): string {
   let lexical: BigIntStats | undefined;
@@ -75,9 +58,9 @@ function fingerprint(path: string, kind: FileInput[1]): string {
   const stat = path === real ? lexical : lstatSync(real, { bigint: true });
   const version = kind === "entry" && stat.isDirectory() ? identity(stat) : revision(stat);
   let digest: string | undefined;
-  if (kind === "git-tree") {
+  if (kind === "git-anchor") {
     if (path !== real || !stat.isDirectory()) throw new Error("Unsafe Git directory");
-    digest = gitTree(path);
+    // Only the direct directory identity and version are sampled.
   } else if (kind === "bound-content" || (kind === "content" && !stat.isDirectory())) {
     if (!stat.isFile() || stat.size > BigInt(maximumContent) || !(stat.mode & 0o444n))
       throw new Error("Input cannot be fingerprinted");
@@ -129,11 +112,13 @@ export class ProjectionInputs {
   private readonly files = new Map<string, FileInput>();
   private readonly programs = new Map<string, Program>();
   private reusable = true;
+  private conflicting = false;
   private touched: Set<string> | undefined;
   private readonly attachments = new Map<string, Set<string>>();
   private readonly failed = new Set<string>();
+  private readonly anchors = new Set<string>();
 
-  constructor(private readonly excluded: ReadonlySet<string> = new Set()) {
+  constructor(private excluded: ReadonlySet<string> = new Set()) {
     if (excluded.size) this.reusable = false;
   }
 
@@ -141,6 +126,12 @@ export class ProjectionInputs {
     path = isAbsolute(path) ? path : resolve(path);
     const key = JSON.stringify([path, kind]);
     this.touched?.add(key);
+    if (
+      kind === "git-anchor" ||
+      (/(?:^|\/)\.git(?:\/|$)/.test(path) &&
+        ([".git", "HEAD", "packed-refs"].includes(basename(path)) || /\/refs\/(?:heads|tags)\//.test(path)))
+    )
+      this.anchors.add(path);
     if (this.files.has(key)) return;
     if (this.files.size >= maximumInputs) {
       this.reusable = false;
@@ -148,14 +139,19 @@ export class ProjectionInputs {
     }
     try {
       this.files.set(key, [path, kind, fingerprint(path, kind)]);
-    } catch {
+    } catch (error) {
       this.reusable = false;
+      if (kind === "git-anchor") throw error;
     }
   }
 
   /** Capture actual inputs without changing existing configuration and gate parsers. */
   collect<T>(read: () => T): T {
     const previous = active;
+    if (previous?.excluded.size) {
+      this.excluded = new Set([...this.excluded, ...previous.excluded]);
+      this.reusable = false;
+    }
     active = this;
     try {
       return withReadObserver(
@@ -176,6 +172,13 @@ export class ProjectionInputs {
       );
     } finally {
       active = previous;
+      if (previous) {
+        previous.absorb(this.current());
+        for (const key of this.failed) previous.failed.add(key);
+        for (const [key, touched] of this.attachments) previous.attachments.set(key, touched);
+        if (!this.reusable) previous.reusable = false;
+        if (this.conflicting) previous.conflicting = true;
+      }
     }
   }
 
@@ -207,7 +210,7 @@ export class ProjectionInputs {
   /** Identify previously accepted attachments requiring the existing insufficient outcome. */
   unstable() {
     const affected = new Set(this.failed);
-    let stable = this.env === environment();
+    let stable = !this.conflicting && this.env === environment();
     for (const [name, options, selected] of this.programs.values()) {
       try {
         if (Bun.which(name, options) !== selected) stable = false;
@@ -229,21 +232,43 @@ export class ProjectionInputs {
     return { stable: stable && !retry, repair: stable && retry ? affected : undefined };
   }
 
-  /** Record a Git metadata subtree as one validation unit, including file versions and members. */
+  /** Record a direct Git directory anchor, without walking its contents. */
   gitTree(path: string): void {
-    this.path(path, "git-tree");
+    this.path(path, "git-anchor");
   }
 
-  /** Capture Git layout and indexes without changing the underlying Git read policy. */
+  /** Capture the Git layout and explicit layout anchors. */
   gitLayout(path: string): void {
-    this.path(path, "directory");
-    try {
-      for (const name of readdirSync(path)) {
-        if (name.startsWith("sharedindex.")) this.path(join(path, name), "entry");
-        if (name === "reftable") this.reusable = false;
-      }
-    } catch {
-      this.reusable = false;
+    this.gitTree(path);
+    this.path(join(path, "reftable"), "entry");
+  }
+
+  /** Supply bounded validated metadata paths for a later lightweight probe. */
+  anchorPaths(): string[] {
+    return [...this.anchors];
+  }
+
+  /** Merge prior observations after verifying cached inputs. */
+  import(witness: Witness): boolean {
+    if (this.excluded.size || !verifyWitness(witness)) return false;
+    this.absorb(witness);
+    return !this.conflicting;
+  }
+
+  private absorb(witness: Witness): void {
+    for (const file of witness.files) {
+      const [path, kind, version] = file;
+      const key = JSON.stringify([path, kind]);
+      const old = this.files.get(key);
+      if (old && old[2] !== version) this.conflicting = true;
+      this.path(path, kind);
+      if (this.files.size <= maximumInputs && this.files.has(key)) this.files.set(key, old ?? file);
+    }
+    for (const program of witness.programs) {
+      const key = JSON.stringify([program[0], program[1]]);
+      const previous = this.programs.get(key);
+      if (previous && previous[2] !== program[2]) this.conflicting = true;
+      this.programs.set(key, previous ?? program);
     }
   }
 
@@ -253,11 +278,11 @@ export class ProjectionInputs {
 
   /** Supply a serializable witness only when every observed input could be proven. */
   complete(): Witness | undefined {
-    return this.reusable ? this.current() : undefined;
+    return this.reusable && !this.conflicting ? this.current() : undefined;
   }
 }
 
-/** Record repository metadata from the Git prepare path, including externally dispatched calls. */
+/** Record direct repository metadata from the Git prepare path, including externally dispatched calls. */
 export function observeGitTree(path: string): void {
   active?.gitTree(path);
 }
@@ -267,7 +292,12 @@ export function withAttachmentInputs<T>(key: string, read: () => T): T {
   return active ? active.attachment(key, read) : read();
 }
 
-/** Track split index entries and skip caching for an unsupported reference layout. */
+/** Track direct repository layout anchors. */
 export function observeGitLayout(path: string): void {
   active?.gitLayout(path);
+}
+
+/** Revalidate and relay a cached projection's actual dependencies into the enclosing computation. */
+export function observeCachedWitness(witness: Witness): boolean {
+  return active ? active.import(witness) : verifyWitness(witness);
 }
