@@ -87,9 +87,7 @@ export async function compatStage(f: Fixture, c: Checks) {
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.name));
         await page.goto(f.origin);
-        const workspaceLink = page.locator('a[href="/w/alpha"]').first();
-        await workspaceLink.waitFor();
-        await workspaceLink.click();
+        await page.waitForURL(f.origin + "/w/alpha");
         const active = page.locator('a[href="/w/alpha/tasks/shared-task"]').first();
         await active.waitFor();
         await active.click();

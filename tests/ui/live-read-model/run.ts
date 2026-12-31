@@ -35,9 +35,21 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8"));
 const [stage, leaseFile, reports] = process.argv.slice(2);
 const repo = resolve(import.meta.dir, "../../..");
 const command = "bun tests/ui/live-read-model/run.ts " + stage + " <lease> <reports>";
-const output = (data: unknown) => {
-  json(join(reports, stage + "-" + randomUUID() + ".json"), data);
-  json(join(reports, stage + ".json"), data);
+const receiptContext: Record<string, unknown> = {};
+const counterPath = () => join(reports, "scaffold-exceptions.json");
+const exceptionCount = () => (existsSync(counterPath()) ? read<number>(counterPath()) : 0);
+const output = (data: { status: string; exitCode: number; [key: string]: unknown }) => {
+  const consecutiveExceptions =
+    data.status === "exception"
+      ? exceptionCount() + 1
+      : data.status === "stopped" || stage === "teardown"
+        ? exceptionCount()
+        : 0;
+  const receipt = { command, ...receiptContext, ...data, consecutiveExceptions };
+  json(join(reports, stage + "-" + randomUUID() + ".json"), receipt);
+  json(join(reports, stage + ".json"), receipt);
+  json(counterPath(), consecutiveExceptions);
+  process.exitCode = data.exitCode;
 };
 const checksum = (path: string) => new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
 const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args]);
@@ -88,6 +100,7 @@ async function setup() {
     throw new Error("candidate checkout must be clean");
   const sha = head.stdout.toString().trim();
   const codes: Record<string, number | null> = {};
+  Object.assign(receiptContext, { sha, codes });
   for (const phase of ["check", "build"]) {
     const result = Bun.spawnSync(["just", phase], {
       cwd: repo,
@@ -96,9 +109,10 @@ async function setup() {
       timeout: 300_000,
     });
     codes[phase] = result.exitCode;
+    if (result.signalCode || result.exitCode === null) throw new Error("candidate command interrupted");
     if (result.exitCode !== 0) {
-      output({ command, sha, codes, status: "failed", incomplete: ["E01/E02"] });
-      throw new Error("candidate check/build failed");
+      output({ command, sha, codes, status: "failed", exitCode: 1, incomplete: ["E01/E02"] });
+      return;
     }
   }
   const s = sandbox();
@@ -127,6 +141,7 @@ async function setup() {
     codes,
     probe,
     status: "pass",
+    exitCode: 0,
     bun: Bun.version,
     platform: process.platform,
     arch: process.arch,
@@ -139,32 +154,30 @@ async function setup() {
 async function main() {
   if (!stage || !leaseFile || !reports)
     throw new Error("stage, private lease filename, and report directory required");
-  if (stage === "setup") {
-    try {
-      return await setup();
-    } catch (error) {
-      if (!existsSync(join(reports, "setup.json")))
-        output({
-          command,
-          status: "exception",
-          exitCode: 3,
-          unexecuted: ["candidate setup or probe", "all live stages"],
-        });
-      throw error;
-    }
+  if (stage !== "teardown" && exceptionCount() >= 3) {
+    output({
+      command,
+      status: "stopped",
+      exitCode: 3,
+      unexecuted: [stage],
+      reason: "three consecutive scaffold exceptions",
+    });
+    return;
   }
+  if (stage === "setup") return await setup();
   if (stage === "teardown" && !existsSync(leaseFile)) {
-    output({ command, status: "pass", alreadyRemoved: true });
+    output({ command, status: "pass", exitCode: 0, alreadyRemoved: true });
     return;
   }
   const lease = load();
+  Object.assign(receiptContext, { sha: lease.sha, artifact: lease.artifacts?.["dist/ui-server.js"] });
   if (stage === "teardown") {
     for (const dir of readdirSync(lease.root)) {
       if (dir.startsWith("stage-")) await recoverStage(lease.root, join(lease.root, dir));
     }
     rmSync(lease.root, { recursive: true });
     rmSync(leaseFile);
-    output({ command, sha: lease.sha, status: "pass", removed: true });
+    output({ command, sha: lease.sha, status: "pass", exitCode: 0, removed: true });
     return;
   }
   const supplements: Record<string, string[]> = {
@@ -193,18 +206,6 @@ async function main() {
   };
   const stages = Object.keys(supplements);
   if (!stages.includes(stage)) throw new Error("unknown stage");
-  if ((lease.consecutiveExceptions ?? 0) >= 3) {
-    output({
-      command,
-      sha: lease.sha,
-      status: "stopped",
-      exitCode: 3,
-      unexecuted: [stage],
-      reason: "three consecutive scaffold exceptions",
-    });
-    process.exitCode = 3;
-    return;
-  }
   const { Checks, fixture, AssertionFailure } = await import("./harness");
   const checks = new Checks();
   const start = performance.now();
@@ -248,8 +249,6 @@ async function main() {
         : checks.incomplete.length
           ? 2
           : 0;
-    lease.consecutiveExceptions = checks.exceptions.length ? (lease.consecutiveExceptions ?? 0) + 1 : 0;
-    writeFileSync(leaseFile, JSON.stringify(lease), { mode: 0o600 });
     output({
       command,
       sha: lease.sha,
@@ -263,10 +262,18 @@ async function main() {
       independentEvidencePaths: supplements[stage],
       ...checks,
     });
-    process.exitCode = exitCode;
   }
 }
 await main().catch(() => {
+  if (stage && reports) {
+    output({
+      command,
+      status: "exception",
+      exitCode: 3,
+      unexecuted: [stage === "setup" ? "remaining candidate setup or probe" : stage],
+      reason: "scaffold execution failed",
+    });
+  }
   console.error("Live acceptance command failed. Check the stage receipt and retained private lease.");
-  process.exitCode = 1;
+  process.exitCode = 3;
 });

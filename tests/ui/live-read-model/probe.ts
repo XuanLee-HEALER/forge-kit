@@ -42,10 +42,9 @@ export async function candidateProbe(lease: Lease) {
     try {
       const page = await browser.newPage();
       await page.goto(f.origin);
-      const link = page.locator('a[href="/w/alpha"]').first();
-      await link.waitFor();
-      observations.home = { workspaceLink: await link.count() };
-      await link.click();
+      // The registered workspace is selected automatically from the root route.
+      await page.waitForURL(f.origin + "/w/alpha");
+      observations.home = { redirectedToWorkspace: true };
       const task = page.locator('a[href="/w/alpha/tasks/shared-task"]').first();
       await task.waitFor();
       observations.workspace = { taskLink: await task.count() };
