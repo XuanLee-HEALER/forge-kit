@@ -1,4 +1,4 @@
-import { renameSync } from "node:fs";
+import { chmodSync, statSync } from "node:fs";
 import { Ledger } from "../../../src/ledger/store";
 import { type Checks, type Fixture, until } from "./harness";
 import { withBrowser, traffic, visible } from "./telemetry-stage";
@@ -7,6 +7,7 @@ import { withBrowser, traffic, visible } from "./telemetry-stage";
 export async function telemetryEvents(f: Fixture, c: Checks) {
   const alpha = f.workspace("alpha");
   f.workspace("beta");
+  f.workspace("gamma");
   await f.start();
   await withBrowser(f, c, {}, async (browser, context) => {
     const page = await context.newPage();
@@ -20,6 +21,7 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
       task: string | null;
       available: boolean | null;
       reason: string | null;
+      resource: string | null;
     }[] = [];
     const receipts: Record<string, unknown>[] = [];
     c.observations.events = { browser: browser.version(), frames, receipts, ...log };
@@ -35,19 +37,40 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           task: data.task_id ?? null,
           available: data.available ?? null,
           reason: data.reason ?? null,
+          resource: data.resource ?? null,
         });
       });
+      const affectsHome = (frame: (typeof frames)[number]) =>
+        ["registry.updated", "ledger.milestone", "approval.changed", "instance.health"].includes(
+          frame.event,
+        ) ||
+        (frame.event === "snapshot.required" && frame.reason !== "initial") ||
+        (frame.event === "readmodel.updated" && frame.resource === "home");
+      async function settled() {
+        await until(async () => {
+          const active = log.requests
+            .filter((r) => r.path === "/api/home")
+            .some(
+              (r) =>
+                !log.responses.some((response) => response.id === r.id) &&
+                !log.errors.some((error) => error.requestId === r.id),
+            );
+          return !active && (await page.locator(".freshness-status:not([data-state])").isVisible());
+        }, Boolean);
+      }
       async function trigger(
         event: string,
         change: () => void,
         expected: () => Promise<unknown>,
         match: (frame: (typeof frames)[number]) => boolean = () => true,
       ) {
+        await settled();
         const offset = frames.length;
         const requests = log.requests.length;
         change();
         const frame = await until(
-          async () => frames.slice(offset).find((frame) => frame.event === event && match(frame)),
+          async () =>
+            frames.slice(offset).find((frame) => frame.event === event && affectsHome(frame) && match(frame)),
           Boolean,
           30_000,
         ).catch((error) => {
@@ -73,7 +96,7 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           return;
         }
         const competing = frames.find(
-          (other) => other.at > frame.at && other.at <= request.at && other.event !== "heartbeat",
+          (other) => other.at > frame.at && other.at <= request.at && affectsHome(other),
         );
         const response = await until(
           async () => log.responses.find((r) => r.id === request.id),
@@ -114,19 +137,28 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           "T08 global SSE HTTP open",
           log.responses.some((r) => r.path === "/api/events" && r.status === 200),
         );
-        // Wait for the actual first health frame, which follows the watcher's baseline read.
+        // Initial read completions and health are independent of the registry mutation.
         await until(
           async () =>
-            frames.some((f) => f.event === "instance.health" && f.instance === "alpha" && f.available),
+            ["alpha", "beta", "gamma"].every(
+              (id) =>
+                frames.some((f) => f.event === "instance.health" && f.instance === id && f.available) &&
+                frames.some(
+                  (f) => f.event === "readmodel.updated" && f.instance === id && f.resource === "home",
+                ),
+            ),
           Boolean,
         );
+        await visible(c, "T08 initial gamma", page.locator('a[href="/w/gamma"]'));
         await trigger(
           "registry.updated",
           () => {
-            f.workspace("gamma");
+            const index = f.entries.findIndex((entry) => entry.id === "gamma");
+            if (index < 0) throw new Error("fixture registration missing");
+            f.entries.splice(index, 1);
             f.registry();
           },
-          () => page.locator('a[href="/w/gamma"]').isVisible(),
+          async () => !(await page.locator('a[href="/w/gamma"]').isVisible()),
         );
         await trigger(
           "ledger.milestone",
@@ -175,30 +207,50 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           () => bodyHas(/Renamed fixture task/),
           (frame) => frame.instance === "alpha" && frame.reason === "tasks_changed",
         );
-        const offline = alpha.path + "-offline";
+        const mode = statSync(alpha.dbPath).mode & 0o777;
         try {
           await trigger(
             "instance.health",
-            () => renameSync(alpha.path, offline),
+            () => chmodSync(alpha.dbPath, 0),
             () => bodyHas(/工作台离线|工作台暂不可用/),
             (frame) => frame.instance === "alpha" && frame.available === false,
           );
           c.assert("T08 independent beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
         } finally {
           // Restore the fixture even when the failure observation did not converge.
-          renameSync(offline, alpha.path);
+          chmodSync(alpha.dbPath, mode);
         }
-        await until(
+        const unavailable = frames.findLast(
+          (frame) =>
+            frame.event === "instance.health" && frame.instance === "alpha" && frame.available === false,
+        );
+        c.assert("T08 actual unavailable frame", Boolean(unavailable));
+        const restored = await until(
           async () =>
-            frames.some(
-              (f) =>
-                f.event === "instance.health" &&
-                f.instance === "alpha" &&
-                f.available === true &&
-                frames.indexOf(f) > frames.findIndex((f) => f.instance === "alpha" && f.available === false),
+            frames.find(
+              (frame) =>
+                frame.event === "instance.health" &&
+                frame.instance === "alpha" &&
+                frame.available === true &&
+                frame.at > (unavailable?.at ?? Infinity),
             ),
           Boolean,
         );
+        if (!restored) throw new Error("missing restored health frame");
+        const restoredResponse = await until(
+          async () =>
+            log.responses.find(
+              (response) =>
+                response.status === 200 &&
+                log.requests.some(
+                  (request) =>
+                    request.id === response.id && request.path === "/api/home" && request.at >= restored.at,
+                ),
+            ),
+          Boolean,
+        );
+        receipts.push({ event: "instance.health recovered", frame: restored, response: restoredResponse });
+        c.assert("T08 recovered beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
         await visible(c, "T08 restored task", page.getByText("Renamed fixture task", { exact: true }));
         log.boundary(c, "T08 entire L0", 0, ["/api/home"]);
       } finally {
