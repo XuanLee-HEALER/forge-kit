@@ -71,7 +71,7 @@ async function contrast(c: Checks, locator: Locator, evidence: Record<string, un
 export function traffic(page: Page) {
   const requests: { id: number; at: number; method: string; path: string; query: string }[] = [];
   const responses: { id: number; at: number; path: string; status: number }[] = [];
-  const errors: { kind: string; category: string }[] = [];
+  const errors: { kind: string; category: string; requestId?: number }[] = [];
   const requestIds = new WeakMap<Request, number>();
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -108,7 +108,11 @@ export function traffic(page: Page) {
   });
   page.on("pageerror", (error) => errors.push({ kind: "pageerror", category: error.name }));
   page.on("requestfailed", (request) =>
-    errors.push({ kind: "requestfailed", category: request.failure()?.errorText ?? "network failure" }),
+    errors.push({
+      kind: "requestfailed",
+      category: request.failure()?.errorText ?? "network failure",
+      requestId: requestIds.get(request),
+    }),
   );
   return {
     requests,
@@ -482,7 +486,26 @@ export async function telemetryStage(
           async () => log.requests.slice(start).find((r) => r.path === path),
           Boolean,
         );
-        await until(async () => log.responses.find((r) => r.id === request?.id && r.status === 200), Boolean);
+        if (!request) throw new Error("missing initial resource request");
+        const response = await until(async () => {
+          // A refresh can cancel the first read. Require the same method, path and query,
+          // and evidence of cancellation for every superseded attempt.
+          const attempts = log.requests
+            .slice(request.id)
+            .filter((r) => r.method === request.method && r.path === path && r.query === request.query);
+          return attempts.find(
+            (attempt, index) =>
+              log.responses.some((r) => r.id === attempt.id && r.status === 200) &&
+              attempts
+                .slice(0, index)
+                .every(
+                  (prior) =>
+                    log.errors.some((e) => e.requestId === prior.id && e.category === "net::ERR_ABORTED") &&
+                    !log.responses.some((r) => r.id === prior.id && r.status !== 200),
+                ),
+          );
+        }, Boolean);
+        c.assert("T07 same-scope response 200 " + tab, Boolean(response));
         const marker =
           tab === "changes"
             ? page.getByLabel(label, { exact: true })

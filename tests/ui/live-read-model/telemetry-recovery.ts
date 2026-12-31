@@ -12,6 +12,10 @@ export async function telemetryRecovery(f: Fixture, c: Checks) {
     const log = traffic(page);
     const observations: Record<string, unknown>[] = [];
     c.observations.recovery = { ...log, observations };
+    await page.goto(f.origin + "/");
+    await visible(c, "recovery connected global stream", page.locator('[data-connection="connected"]'));
+    await visible(c, "recovery initial home", page.locator('a[href="/w/alpha"]'));
+    await visible(c, "recovery initial refresh settled", page.locator(".freshness-status:not([data-state])"));
     for (const [path, route, marker] of [
       [primary + "/workspace", "/w/alpha", "alpha"],
       [task + "/workflow", "/w/alpha/tasks/shared-task", "alpha fixture"],
@@ -33,7 +37,7 @@ export async function telemetryRecovery(f: Fixture, c: Checks) {
       };
       await page.route(pattern, handler, { times: 1 });
       try {
-        await page.goto(f.origin + route);
+        await page.locator(`a[href="${route}"]`).first().click();
         await visible(c, "recovery failed resource", page.getByRole("alert"));
         c.assert(
           "one exact injected request",
