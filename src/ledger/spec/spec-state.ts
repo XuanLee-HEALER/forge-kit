@@ -146,7 +146,6 @@ export function replaySpecEvents(
   > & {
     valid: number;
   })[];
-
   const reviewBindings = new Map<number, ReviewBinding>();
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
@@ -174,7 +173,6 @@ export function replaySpecEvents(
   const pendingReviewAmendments: NonNullable<ReturnType<typeof reviewAmendment>>[] = [];
   let invalidReviewAmendment = false;
   const floors = { lint: 0, test: 0, review: 0, fat: 0 };
-
   for (const row of rows) {
     try {
       if (row.event_type === "REPO_ATTACHED" || row.event_type === "REPO_DETACHED") {
@@ -229,7 +227,7 @@ export function replaySpecEvents(
             p.review_floor_seq &&
             reviewRoles.every((role) => p.review_floor_seq?.[role] === aggregate[role]);
           reviewSnapshot = valid ? expected : uniformReviewSnapshot(row.seq);
-          if (!invalidReviewAmendment && (!p.review_floor_seq || valid))
+          if (!invalidReviewAmendment && (!Object.hasOwn(p, "review_floor_seq") || valid))
             reviewBindings.set(row.seq, {
               floor: floors.review,
               roles: valid ? expected.defaults : undefined,
@@ -293,11 +291,16 @@ export function replaySpecEvents(
       }
     } catch (error) {
       if (lockOnly) throw error;
-      if (row.event_type === "SPEC_AMENDED") invalidReviewAmendment = true;
+      if (row.event_type === "SPEC_AMENDED" || row.event_type === "SPEC_FROZEN") {
+        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
+        if (previous) previous.until = Math.min(previous.until, row.seq);
+        if (row.event_type === "SPEC_AMENDED") amendSeq = row.seq;
+        else freezeSeq = row.seq;
+        invalidReviewAmendment = true;
+      }
       // Historical evidence consumers retain the existing best-effort replay.
     }
   }
-
   return {
     freezeSeq,
     amendSeq,
