@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkSpecAndTestLocks } from "../../src/guard/spec-lock";
+import { loadWorkbenchConfig } from "../../src/workbench/config";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
@@ -452,6 +454,7 @@ for (const scope of ["requirement", "invariant"] as const) {
     freezeConfirmed();
     f.git("branch", "spec-confirmation");
     f.ledger.attachRepo({ task_id: id, repo: "service", branch: "spec-confirmation", head_sha: f.head });
+    f.ledger.freezeSpec({ task_id: id, locked_test_globs: ["code.txt"] });
     const target = "migrated-spec";
     const directory = `.workbench/specs/${target}`;
     put(target, "ssot.md", ssot);
@@ -493,6 +496,25 @@ for (const scope of ["requirement", "invariant"] as const) {
     put(target, "ssot.md", ssot);
     const frozen = f.ledger.freezeSpec({ task_id: id, spec_dir: directory });
     expect(frozen.spec.spec_dir).toBe(directory);
+    expect(frozen.spec.files?.ssot).toBe(directory + "/ssot.md");
+    expect(frozen.spec.locked_test_files["service/code.txt"]).toBe(
+      createHash("sha256").update("original").digest("hex"),
+    );
+    const config = loadWorkbenchConfig(f.root);
+    function locked(path: string) {
+      return checkSpecAndTestLocks(
+        f.root,
+        {
+          hook_event_name: "PreToolUse",
+          cwd: f.root,
+          tool_name: "exec_command",
+          tool_input: { command: "printf changed > " + path },
+        },
+        config,
+      );
+    }
+    expect(locked(directory + "/ssot.md")).toContain(id);
+    expect(locked(`.workbench/specs/${id}/ssot.md`)).toBeNull();
     expect(frozen.spec.hashes?.ssot).toBe(createHash("sha256").update(ssot).digest("hex"));
     expect(frozen.event.seq).toBeGreaterThan(receipt.seq);
 
