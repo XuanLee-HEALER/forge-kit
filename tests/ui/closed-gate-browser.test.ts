@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import type { Locator, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { parseDocument } from "yaml";
 import { costArchive, exclusiveParent } from "../audit/cost-rollup-fixture";
 import { browserBuild, taskHref } from "./browser-fixture";
@@ -18,25 +18,21 @@ import { projectionFixture } from "./projection-fixture";
 const exact = { exact: true };
 const instance = "gates";
 
-async function expand(row: Locator) {
-  const summary = row.locator(":scope > summary");
-  await summary.waitFor();
-  if ((await row.getAttribute("open")) === null) await summary.click();
+function stage(page: Page, name: string) {
+  return page.getByRole("region", { name, ...exact });
 }
 
-function stage(page: Page, name: string) {
-  return page.locator(".gate").filter({ has: page.locator("summary > strong").getByText(name, exact) });
+async function archiveSection(page: Page) {
+  const toggle = page.getByRole("button", { name: "归档账本", ...exact });
+  await toggle.waitFor();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return page.locator("section").filter({ has: toggle });
 }
 
 async function openFromArchive(page: Page, id: string) {
   if (new URL(page.url()).pathname !== "/w/gates")
-    await page
-      .getByRole("link", { name: "工作台总览", ...exact })
-      .first()
-      .click();
-  const archive = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "归档任务", ...exact }) });
+    await page.getByRole("navigation", { name: "工作台路径" }).locator('a[href="/w/gates"]').first().click();
+  const archive = await archiveSection(page);
   await archive.locator(`a[href="${taskHref(instance, id)}"]`).click();
   await page.getByRole("heading", { name: id, ...exact }).waitFor();
 }
@@ -56,7 +52,7 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
   const ids = [push, local, forced, legacy, legacyForced, unavailable];
   const costFile = join(w.workspace.path, ".workbench/audit", legacy, "summary.json");
   try {
-    const doctorReads = await emptyDoctorReads(f, instance, w.workspace.path, ["app"]);
+    const doctorReads = await emptyDoctorReads(f, instance, w.workspace.path, ["app"], "workspace");
     for (const id of ids) {
       if (id === local || id === forced) {
         openTask(w.ledger, id);
@@ -120,9 +116,7 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
       page.on("pageerror", (error) => errors.push(error.message));
       try {
         await page.goto(origin + "/w/gates");
-        const archive = page
-          .locator("section")
-          .filter({ has: page.getByRole("heading", { name: "归档任务", ...exact }) });
+        const archive = await archiveSection(page);
         for (const id of ids) {
           const link = archive.locator(`a[href="${taskHref(instance, id)}"]`);
           await link.waitFor();
@@ -151,17 +145,15 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
               .waitFor();
             await stage(page, "Review").getByText("证据不足", exact).first().waitFor();
           } else {
-            const ship = stage(page, "Ship");
-            const expected = id === local ? "不适用（本地交付）" : "通过";
-            await ship.locator("summary").getByText(expected, exact).waitFor();
-            await expand(ship);
-            const panel = ship.locator(".gate-content");
-            await panel.locator(".gate-binding .binding").getByText("app", exact).first().waitFor();
-            await panel
-              .locator(".gate-binding .binding")
-              .getByText(w.app.head.slice(0, 12), exact)
-              .first()
-              .waitFor();
+            const ship = stage(page, "Ship & Gaps");
+            const expected = id === local ? "not_applicable" : "pass";
+            const gate = ship.locator(".pipeline-stage-evidence");
+            const summary = gate.locator("summary");
+            await summary.locator(`[data-state="${expected}"]`).waitFor();
+            await summary.getByText(id === local ? "不适用（本地交付）" : "通过", exact).waitFor();
+            await summary.click();
+            const binding = gate.locator(".pipeline-round").filter({ has: page.getByText("app", exact) });
+            await binding.getByText(w.app.head, exact).first().waitFor();
             expect(await page.getByText("证据不足", exact).count()).toBe(0);
             expect(await page.getByText(/current_unverified|证据过期/).count()).toBe(0);
           }
@@ -174,11 +166,9 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
         ] as const) {
           await openFromArchive(page, id);
           await page.locator(".task-heading").getByText(state, exact).waitFor();
-          const matrix = page
-            .locator("section")
-            .filter({ has: page.getByRole("heading", { name: "历史记录", ...exact }) });
+          const matrix = page.locator(".pipeline");
           await matrix.getByText(state, exact).waitFor();
-          expect(await matrix.locator(".gate-list, .gap-list").count()).toBe(0);
+          expect(await matrix.locator(".pipeline-stage-evidence").count()).toBe(0);
           expect(await matrix.getByText(/\d+\s*项缺口|证据不足|证据过期/).count()).toBe(0);
           expect(await matrix.getByRole("alert").count()).toBe(0);
           if (id !== legacy) {
@@ -191,14 +181,24 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
             expect(await page.locator("body").innerText()).not.toContain(secret);
             expect(await page.locator("body").innerText()).not.toContain(w.workspace.path);
           } else {
-            for (const label of ["评审记录", "验证记录", "交付记录"])
-              await matrix.getByText(label, exact).click();
-            await page.getByText("Original historical closure", exact).waitFor();
+            await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
+            const closureEvent = page
+              .locator(".event-list li")
+              .filter({ has: page.getByText("TASK_CLOSED", exact) });
+            await closureEvent.locator("summary").click();
+            await closureEvent.getByText(/Original historical closure/).waitFor();
+            await page.getByRole("tab", { name: "门禁与进展", ...exact }).click();
             await matrix.getByText("Fixture verification", exact).waitFor();
-            await matrix.getByText("push", exact).waitFor();
-            await matrix.getByText("评审结果", exact).first().click();
-            await matrix
+            await stage(page, "Ship & Gaps").locator("dd").getByText("push", exact).waitFor();
+            await stage(page, "Ship & Gaps")
+              .locator(".pipeline-round strong")
+              .getByText("push", exact)
+              .waitFor();
+            const review = stage(page, "Review");
+            await review.getByText("评审结果", exact).first().click();
+            await review
               .getByText(/Fixture review/)
+              .filter({ visible: true })
               .first()
               .waitFor();
             const evidence = page.waitForResponse(

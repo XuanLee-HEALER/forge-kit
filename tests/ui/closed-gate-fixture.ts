@@ -74,6 +74,7 @@ export function closedReadProbe(root: string, repos: string[]) {
       (path === join(root, ".workbench/workbench.yaml") ||
         repos.some(
           (repo) =>
+            path === join(root, repo, ".git") ||
             path === join(root, repo, ".git/HEAD") ||
             path === join(root, repo, ".git/packed-refs") ||
             path.startsWith(join(root, repo, ".git/refs") + "/"),
@@ -147,16 +148,31 @@ export async function emptyDoctorReads(
   instance: string,
   root: string,
   repos: string[],
+  surface: "overview" | "workspace" = "overview",
 ) {
   f.registry();
   const server = f.start();
   const probe = closedReadProbe(root, repos);
   try {
     for (let i = 0; i < 2; i++) {
-      expect(await f.json(server, instancePath(instance) + "/overview")).toMatchObject({
-        active_tasks: [],
-        archived_tasks: [],
-      });
+      if (surface === "overview") {
+        expect(await f.json(server, instancePath(instance) + "/overview")).toMatchObject({
+          active_tasks: [],
+          archived_tasks: [],
+        });
+      } else {
+        const url = instancePath(instance) + "/workspace";
+        let data = await f.json<{
+          active_tasks: unknown[];
+          archived_count: number;
+          freshness: { stale: boolean };
+        }>(server, url);
+        for (let attempt = 0; data.freshness.stale && attempt < 100; attempt++) {
+          await Bun.sleep(100);
+          data = await f.json(server, url);
+        }
+        expect(data).toMatchObject({ active_tasks: [], archived_count: 0, freshness: { stale: false } });
+      }
     }
     const reads = new Set(probe.accesses);
     expect(probe.files).toContain(join(root, ".workbench/workbench.yaml"));
