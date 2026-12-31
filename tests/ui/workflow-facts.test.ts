@@ -416,6 +416,7 @@ test("N05 workflow matches ledger bindings, amended review rounds and open gaps"
 test("N06 selected but unexecuted stages and absent historical fields never become successful facts", async () => {
   const f = incrementalFixture();
   const http = httpFixture();
+  const build = browserBuild();
   try {
     const r = f.initial([{ id: "first" }, { id: "later" }], {
       fail_fast: true,
@@ -435,14 +436,18 @@ test("N06 selected but unexecuted stages and absent historical fields never beco
     delete old.non_inherited_detail;
     f.appendReceipt(r, legacy);
     const historical = f.evidence().at(-1)!;
-    const result = await fresh(http, register(http, f.s.work), selectionTask);
+    await build.prepare();
+    const server = register(http, f.s.work, join(build.dist, "ui"));
+    const result = await fresh(http, server, selectionTask);
     for (const receipt of [failed, historical]) {
       const round = assertReceipt(result, receipt, { first: "fail" });
       expect(round.selected_stages).toContain("later");
       expect(round.stages.find(({ stage }) => stage === "later")).toBeUndefined();
     }
+    await browserVerify(build, server, selectionTask, result);
   } finally {
     await http.close();
+    build.cleanup();
     f.s.cleanup();
   }
 }, 60_000);
