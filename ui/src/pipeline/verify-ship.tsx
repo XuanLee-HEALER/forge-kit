@@ -61,7 +61,7 @@ function VerificationRound({
                     <Status value={stage.status} />
                     {stage.flaky_recovered === true && <div className="muted">flaky_recovered</div>}
                   </td>
-                  <td>{stage.duration_ms ?? "未知"}</td>
+                  <td>{stage.duration_ms == null ? "未知" : `${stage.duration_ms} ms`}</td>
                   <td>{stage.attempts ?? "未知"}</td>
                   <td>
                     <dl className="pipeline-facts">
@@ -71,13 +71,48 @@ function VerificationRound({
                           value={stage.reused_from_sha == null ? null : <code>{stage.reused_from_sha}</code>}
                         />
                       ) : null}
+                      {stage.reused_from_seq != null && (
+                        <Fact
+                          name="来源"
+                          value={
+                            <button
+                              type="button"
+                              className="pipeline-evidence"
+                              onClick={() => openEvent(stage.reused_from_seq!)}
+                            >
+                              #{stage.reused_from_seq}
+                            </button>
+                          }
+                        />
+                      )}
+                      {stage.blocked_by != null && (
+                        <Fact name="依赖" value={<code>{stage.blocked_by.join(", ")}</code>} />
+                      )}
+                      {stage.waiver_id != null && (
+                        <Fact
+                          name="豁免"
+                          value={
+                            <>
+                              <code>{stage.waiver_id}</code> · 退出码 <code>{stage.exit_code ?? "未知"}</code>
+                            </>
+                          }
+                        />
+                      )}
                       <Fact name="Scope" value={stage.verification_scope} />
                       <Fact name="Profile" value={stage.verification_profile} />
                       {stage.reason != null && <Fact name="Reason" value={stage.reason} />}
                       {stage.non_inherited_reason != null && (
-                        <Fact name="Non-inherited reason" value={<code>{stage.non_inherited_reason}</code>} />
+                        <Fact
+                          name="Non-inherited reason"
+                          value={
+                            <span className="non-inherited-diagnostic">
+                              <code>{stage.non_inherited_reason}</code>
+                              {stage.non_inherited_detail && <span> {stage.non_inherited_detail}</span>}
+                            </span>
+                          }
+                        />
                       )}
-                      {stage.non_inherited_detail != null && (
+                      {stage.non_inherited_reason == null && stage.non_inherited_detail != null && (
                         <Fact name="Non-inherited detail" value={stage.non_inherited_detail} />
                       )}
                     </dl>
@@ -95,11 +130,12 @@ function VerificationRound({
         <p className="muted">无选择调整记录</p>
       ) : (
         <div className="pipeline-scroll">
-          <table>
+          <table className="pipeline-selection-table">
             <thead>
               <tr>
                 <th>Stage</th>
                 <th>Result</th>
+                <th>Duration (ms)</th>
                 <th>Reason</th>
               </tr>
             </thead>
@@ -112,7 +148,27 @@ function VerificationRound({
                   <td>
                     <Status value={row.status} />
                   </td>
-                  <td>{row.reason ?? "未知"}</td>
+                  <td>{row.duration_ms == null ? "未知" : `${row.duration_ms} ms`}</td>
+                  <td>
+                    {row.reason ?? "未知"}
+                    {(row.prior_pass_seq != null || row.prior_pass_sha != null) && (
+                      <div className="muted">
+                        历史实跑{" "}
+                        {row.prior_pass_seq == null ? (
+                          "未知"
+                        ) : (
+                          <button
+                            type="button"
+                            className="pipeline-evidence"
+                            onClick={() => openEvent(row.prior_pass_seq!)}
+                          >
+                            #{row.prior_pass_seq}
+                          </button>
+                        )}{" "}
+                        · <code>{row.prior_pass_sha ?? "未知"}</code>
+                      </div>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

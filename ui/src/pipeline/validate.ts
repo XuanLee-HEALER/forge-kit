@@ -78,6 +78,10 @@ const verifyRound = fields({
         attempts: nullable(num),
         flaky_recovered: nullable(bool),
         reused_from_sha: nullable(str),
+        reused_from_seq: nullable(num),
+        blocked_by: nullable(strings),
+        waiver_id: nullable(str),
+        exit_code: nullable(num),
         non_inherited_reason: nullable(str),
         non_inherited_detail: nullable(str),
         verification_scope: nullable(str),
@@ -86,7 +90,18 @@ const verifyRound = fields({
       }),
     ),
   ),
-  selection: nullable(array(fields({ stage: str, status: nullable(str), reason: nullable(str) }))),
+  selection: nullable(
+    array(
+      fields({
+        stage: str,
+        status: nullable(str),
+        reason: nullable(str),
+        duration_ms: nullable(num),
+        prior_pass_seq: nullable(num),
+        prior_pass_sha: nullable(str),
+      }),
+    ),
+  ),
 });
 const phaseRecord = fields({
   phase_id: str,

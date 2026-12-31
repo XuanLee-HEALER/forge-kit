@@ -81,6 +81,10 @@ interface VerificationStage {
   attempts: number | null;
   flaky_recovered: boolean | null;
   reused_from_sha: string | null;
+  reused_from_seq?: number | null;
+  blocked_by?: string[] | null;
+  waiver_id?: string | null;
+  exit_code?: number | null;
   non_inherited_reason: string | null;
   non_inherited_detail: string | null;
   verification_scope: string | null;
@@ -93,7 +97,14 @@ export interface VerifyRound extends Receipt {
   verification_profile: string | null;
   selected_stages: string[] | null;
   stages: VerificationStage[] | null;
-  selection: Array<{ stage: string; status: string | null; reason: string | null }> | null;
+  selection: Array<{
+    stage: string;
+    status: string | null;
+    reason: string | null;
+    duration_ms?: number | null;
+    prior_pass_seq?: number | null;
+    prior_pass_sha?: string | null;
+  }> | null;
 }
 
 interface PhaseRecord {
