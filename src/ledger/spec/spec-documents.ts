@@ -77,10 +77,7 @@ export function readFreezeDocuments(
   wbReal: string,
   previous: TaskSpecState,
 ) {
-  const target =
-    task.verification_depth === "targeted"
-      ? null
-      : specReconfirmationTarget(ledger, params.task_id, previous);
+  const target = specReconfirmationTarget(ledger, params.task_id, previous);
   const pending = target?.pending ? target : null;
   const rawDir = pending
     ? (params.spec_dir ?? pending.specDir)

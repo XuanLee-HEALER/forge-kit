@@ -244,9 +244,10 @@ export function freezeSpec(
         : null;
     if (
       !lightweight &&
-      task.verification_depth !== "targeted" &&
       (documents.reconfirmationSeq !== undefined ||
-        (prevSpec.freeze_seq === null && specConfirmGateEnabled(ledger, params.task_id)))
+        (prevSpec.freeze_seq === null &&
+          task.verification_depth !== "targeted" &&
+          specConfirmGateEnabled(ledger, params.task_id)))
     ) {
       const confirmation = latestSpecConfirmation(ledger, params.task_id);
       if (

@@ -154,7 +154,6 @@ function specs(ledger: Ledger, result: PendingResult, selection?: PendingSelecti
     if (
       !matches(selection, "spec", task.task_id) ||
       task.status !== "OPEN" ||
-      task.verification_depth === "targeted" ||
       !/^[a-z0-9._-]{3,80}$/i.test(task.task_id)
     )
       continue;

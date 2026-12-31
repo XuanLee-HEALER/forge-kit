@@ -10,9 +10,11 @@ import { getSpecState, readFrozenPayload } from "./spec-state";
 export function specConfirmationCandidate(ledger: TaskReadAccess, taskId: string) {
   const task = ledger.getTask(taskId);
   if (!task) throw new Error("Task not found: " + taskId);
-  if (task.status !== "OPEN" || task.verification_depth === "targeted")
+  if (task.status !== "OPEN")
     throw new Error("Spec confirmation requires an OPEN, unfrozen full task: " + taskId);
   const spec = getSpecState(ledger, taskId, { metadataOnly: true });
+  if (task.verification_depth === "targeted" && !spec.files?.ssot)
+    throw new Error("Spec confirmation requires an OPEN, unfrozen full task: " + taskId);
   const target = specReconfirmationTarget(ledger, taskId, spec);
   const requirementSeq = target?.seq;
   if (spec.freeze_seq !== null) {

@@ -183,11 +183,7 @@ export function amendSpec(
     }
     let specDir: string | undefined;
     if (params.spec_dir !== undefined) {
-      if (
-        !cur.files?.ssot ||
-        task.verification_depth === "targeted" ||
-        (params.scope !== "requirement" && params.scope !== "invariant")
-      )
+      if (!cur.files?.ssot || (params.scope !== "requirement" && params.scope !== "invariant"))
         throw new Error(
           "--spec-dir requires a frozen full specification and requirement/invariant amendment",
         );
