@@ -1,3 +1,4 @@
+import { InteractionRegion } from "../interaction-state";
 import type { Stage } from "../contracts";
 import { timestamp } from "../components";
 import {
@@ -40,7 +41,10 @@ function VerificationRound({
       ) : round.stages.length === 0 ? (
         <p className="muted">无执行阶段记录</p>
       ) : (
-        <div className="pipeline-scroll">
+        <InteractionRegion
+          stateKey={JSON.stringify(["workflow.verify.stages", round.seq])}
+          className="pipeline-scroll"
+        >
           <table className="pipeline-verify-table">
             <thead>
               <tr>
@@ -121,7 +125,7 @@ function VerificationRound({
               ))}
             </tbody>
           </table>
-        </div>
+        </InteractionRegion>
       )}
       <h3>Selection</h3>
       {round.selection == null ? (
@@ -129,7 +133,10 @@ function VerificationRound({
       ) : round.selection.length === 0 ? (
         <p className="muted">无选择调整记录</p>
       ) : (
-        <div className="pipeline-scroll">
+        <InteractionRegion
+          stateKey={JSON.stringify(["workflow.verify.selection", round.seq])}
+          className="pipeline-scroll"
+        >
           <table className="pipeline-selection-table">
             <thead>
               <tr>
@@ -173,7 +180,7 @@ function VerificationRound({
               ))}
             </tbody>
           </table>
-        </div>
+        </InteractionRegion>
       )}
     </article>
   );

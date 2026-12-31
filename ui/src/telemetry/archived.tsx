@@ -74,7 +74,7 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
             {data.archived_tasks.length === 0 ? (
               <Placeholder>没有符合筛选条件的任务。</Placeholder>
             ) : (
-              <TableFrame>
+              <TableFrame stateKey={"workspace.archived"}>
                 <table className="telemetry-table">
                   <thead>
                     <tr>

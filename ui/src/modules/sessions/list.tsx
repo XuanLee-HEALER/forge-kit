@@ -1,3 +1,4 @@
+import { useInteractionPosition } from "../../interaction-state";
 import { CircleAlert, GitFork } from "../../icons";
 import { Empty, Section } from "../../components";
 import type { SessionList, SessionNode } from "../../contracts";
@@ -63,12 +64,17 @@ function SessionBranch({
   selectedId?: string;
   openSession: (sessionId: string) => void;
 }) {
+  const focus = useInteractionPosition<HTMLButtonElement>(
+    JSON.stringify(["sessions.card", node.session_id]),
+    "focus",
+  );
   const known = node.usage.total_tokens;
   const share = known === null || total === 0 ? null : known / total;
   const children = childNodes.get(node.session_id);
   return (
     <li className="session-node">
       <button
+        ref={focus}
         className="session-card"
         type="button"
         aria-pressed={selectedId === node.session_id}

@@ -1,3 +1,4 @@
+import { InteractionControlledDetails, InteractionRegion } from "../interaction-state";
 import { ChevronDown, FileText } from "../icons";
 import { BindingLine, DataBlock, GateStatus, Section, stageNames, State, timestamp } from "../components";
 import type { Evidence, TaskDetail } from "../contracts";
@@ -64,7 +65,8 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
           const kind = gateEvidence(stage.id);
           const taskHistory = kind && detail.evidence_summary?.[kind];
           return (
-            <details
+            <InteractionControlledDetails
+              stateKey={`gate.summary.${stage.id}`}
               id={`gate-${stage.id}`}
               key={stage.id}
               className="gate"
@@ -113,7 +115,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 {stage.id === "verify" && <EvidenceTable evidence={detail.verification} verification />}
                 {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
               </div>
-            </details>
+            </InteractionControlledDetails>
           );
         })}
       </div>
@@ -290,7 +292,13 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
 function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[]; verification?: boolean }) {
   if (evidence.length === 0) return <p className="muted">没有回执记录。</p>;
   return (
-    <div className="table-scroll" role="region" aria-label="门禁回执" tabIndex={0}>
+    <InteractionRegion
+      stateKey={JSON.stringify(["gates.receipts", verification])}
+      className="table-scroll"
+      role="region"
+      aria-label="门禁回执"
+      tabIndex={0}
+    >
       <table className="table data-table evidence-table">
         <caption>回执记录</caption>
         <thead>
@@ -355,6 +363,6 @@ function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[
           ))}
         </tbody>
       </table>
-    </div>
+    </InteractionRegion>
   );
 }

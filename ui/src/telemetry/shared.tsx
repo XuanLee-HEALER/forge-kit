@@ -1,4 +1,4 @@
-import { useInteractionPosition } from "../interaction-state";
+import { InteractionRegion, useInteractionPosition } from "../interaction-state";
 import type { ReactNode } from "react";
 import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { timestamp } from "../components";
@@ -119,8 +119,12 @@ export function HealthSummary({ health, root }: { health: Health; root: string }
   );
 }
 
-export function TableFrame({ children }: { children: ReactNode }) {
-  return <div className="telemetry-table-frame">{children}</div>;
+export function TableFrame({ children, stateKey }: { children: ReactNode; stateKey: string }) {
+  return (
+    <InteractionRegion stateKey={stateKey} className="telemetry-table-frame">
+      {children}
+    </InteractionRegion>
+  );
 }
 
 export function Placeholder({ children }: { children: ReactNode }) {

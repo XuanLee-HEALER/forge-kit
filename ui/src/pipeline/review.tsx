@@ -1,3 +1,4 @@
+import { InteractionRegion } from "../interaction-state";
 import { InteractionDetails } from "../interaction-state";
 import type { Stage } from "../contracts";
 import {
@@ -83,7 +84,16 @@ function RoleMatrix({ group }: { group: ReviewGroup }) {
       </dl>
     );
   return (
-    <div className="pipeline-scroll">
+    <InteractionRegion
+      stateKey={JSON.stringify([
+        "workflow.review.roles",
+        group.repo,
+        group.branch,
+        group.head_sha,
+        group.freeze_seq,
+      ])}
+      className="pipeline-scroll"
+    >
       <table>
         <thead>
           <tr>
@@ -112,7 +122,7 @@ function RoleMatrix({ group }: { group: ReviewGroup }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </InteractionRegion>
   );
 }
 

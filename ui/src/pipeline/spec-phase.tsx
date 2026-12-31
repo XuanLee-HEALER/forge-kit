@@ -1,3 +1,4 @@
+import { InteractionRegion } from "../interaction-state";
 import type { Stage } from "../contracts";
 import { State } from "../components";
 import type { DigTarget } from "../registry/types";
@@ -72,7 +73,10 @@ export function SpecSection({
           {spec.repos == null ? (
             <Unknown />
           ) : (
-            <div className="pipeline-scroll">
+            <InteractionRegion
+              stateKey={JSON.stringify(["workflow.spec.repos", spec.freeze_seq])}
+              className="pipeline-scroll"
+            >
               <table>
                 <thead>
                   <tr>
@@ -102,7 +106,7 @@ export function SpecSection({
                 </tbody>
               </table>
               {spec.repos.length === 0 && <p className="muted">无仓库记录</p>}
-            </div>
+            </InteractionRegion>
           )}
         </>
       )}

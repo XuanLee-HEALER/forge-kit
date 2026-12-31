@@ -1,4 +1,4 @@
-import { useInteractionState } from "../../interaction-state";
+import { useInteractionPosition, useInteractionState } from "../../interaction-state";
 import { RotateCw, Search } from "../../icons";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
@@ -115,6 +115,10 @@ export function SessionInspector({
     setPages([]);
     updatePreferences(patch);
   };
+  const searchFocus = useInteractionPosition<HTMLInputElement>(
+    JSON.stringify(["transcript.search", active.session_id]),
+    "focus",
+  );
   const request = useResource<StructuredPage | RawPage>(
     transcriptPath(base, active, query, pages.at(-1)),
     revision,
@@ -153,6 +157,7 @@ export function SessionInspector({
         <label className="control search">
           <Search size={16} aria-hidden="true" />
           <input
+            ref={searchFocus}
             type="search"
             data-main-search
             aria-label="搜索转录"

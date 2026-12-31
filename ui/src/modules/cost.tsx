@@ -1,3 +1,4 @@
+import { InteractionRegion } from "../interaction-state";
 import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { ArrowLeft, ArrowRight, Database, Gauge, ReceiptText, ScanLine } from "../icons";
 import { instanceApi, instanceHref, taskApi, taskHref, useResource } from "../client";
@@ -150,7 +151,13 @@ function CostBuckets({
   return (
     <Section title={title}>
       {rows.length ? (
-        <div className="table-scroll" role="region" aria-label={title} tabIndex={0}>
+        <InteractionRegion
+          stateKey={JSON.stringify(["cost.buckets", title])}
+          className="table-scroll"
+          role="region"
+          aria-label={title}
+          tabIndex={0}
+        >
           <table className="table data-table cost-table" aria-label={title}>
             <thead>
               <tr>
@@ -177,7 +184,7 @@ function CostBuckets({
               ))}
             </tbody>
           </table>
-        </div>
+        </InteractionRegion>
       ) : (
         <Empty>没有可用的拆分数据。</Empty>
       )}
@@ -321,7 +328,13 @@ function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRo
         </div>
         {incomplete && <p className="warning-note">审计或计费用量不完整，合计仅反映可核对的数据。</p>}
         <ObservationWarnings warnings={warnings} />
-        <div className="table-scroll" role="region" aria-label="父子任务成本明细" tabIndex={0}>
+        <InteractionRegion
+          stateKey={"cost.family"}
+          className="table-scroll"
+          role="region"
+          aria-label="父子任务成本明细"
+          tabIndex={0}
+        >
           <table className="table data-table" aria-label="父子任务成本明细">
             <caption>各行按任务自身列示，共享会话在合计时去重。</caption>
             <thead>
@@ -365,7 +378,7 @@ function FamilyCost({ instanceId, rollup }: { instanceId: string; rollup: CostRo
               ))}
             </tbody>
           </table>
-        </div>
+        </InteractionRegion>
         <h3>合计返工</h3>
         {total.rework ? <ReworkDetails rework={total.rework} /> : <Empty>返工数据未知</Empty>}
       </div>

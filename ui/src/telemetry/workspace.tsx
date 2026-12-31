@@ -209,7 +209,7 @@ function ActiveTable({ tasks, instanceId }: { tasks: WorkspaceTask[]; instanceId
   }
   if (!tasks.length) return <Placeholder>当前没有活动任务。</Placeholder>;
   return (
-    <TableFrame>
+    <TableFrame stateKey={"workspace.active"}>
       <table className="telemetry-table telemetry-workspace-table">
         <thead>
           <tr>

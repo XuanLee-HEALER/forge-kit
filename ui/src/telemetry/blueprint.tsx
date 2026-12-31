@@ -1,7 +1,7 @@
 import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { instanceApi, taskHref, useResource } from "../client";
 import { ResourceView } from "../components";
-import { InteractionDetails } from "../interaction-state";
+import { InteractionDetails, InteractionPre } from "../interaction-state";
 import type { useLive } from "../realtime";
 import {
   bytesText,
@@ -35,7 +35,7 @@ function Repositories({ repositories }: Pick<BlueprintData, "repositories">) {
           <div key={repo} className="telemetry-repository">
             <h4 className="telemetry-mono">{repo}</h4>
             {verification.stages.length ? (
-              <TableFrame>
+              <TableFrame stateKey={JSON.stringify(["blueprint.repos", repo])}>
                 <table className="telemetry-table">
                   <thead>
                     <tr>
@@ -74,7 +74,9 @@ function Repositories({ repositories }: Pick<BlueprintData, "repositories">) {
             )}
             <div className="telemetry-config-row">
               <strong>profiles</strong>
-              <pre>{JSON.stringify(verification.profiles, null, 2)}</pre>
+              <InteractionPre stateKey={JSON.stringify(["blueprint.profiles", repo])}>
+                {JSON.stringify(verification.profiles, null, 2)}
+              </InteractionPre>
             </div>
             <div className="telemetry-config-row">
               <strong>required_profiles</strong>
@@ -94,7 +96,7 @@ function Extensions({ extensions, root }: Pick<BlueprintData, "extensions"> & { 
       {extensions == null ? (
         <Placeholder>扩展配置未知</Placeholder>
       ) : (
-        <TableFrame>
+        <TableFrame stateKey={"blueprint.extensions"}>
           <table className="telemetry-table">
             <thead>
               <tr>
@@ -113,9 +115,12 @@ function Extensions({ extensions, root }: Pick<BlueprintData, "extensions"> & { 
                   <td>
                     <InteractionDetails stateKey={`blueprint.extension.${name}`}>
                       <summary>查看配置值</summary>
-                      <pre className="telemetry-config-value">
+                      <InteractionPre
+                        stateKey={JSON.stringify(["blueprint.extension.value", name])}
+                        className="telemetry-config-value"
+                      >
                         {JSON.stringify(redactArchivedUiValue(root, value.value), null, 2)}
-                      </pre>
+                      </InteractionPre>
                     </InteractionDetails>
                   </td>
                 </tr>
@@ -194,7 +199,7 @@ function Diagnostics({ instanceId, data, root }: { instanceId: string; data: Blu
       )}
       <h4>运行空间排行 {runs.incomplete && <span className="telemetry-tag">统计不完整</span>}</h4>
       {runs.heaviest_tasks.length ? (
-        <TableFrame>
+        <TableFrame stateKey={"blueprint.diagnostics"}>
           <table className="telemetry-table">
             <thead>
               <tr>

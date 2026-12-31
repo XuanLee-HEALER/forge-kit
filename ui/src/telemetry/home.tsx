@@ -49,7 +49,7 @@ function InstanceMatrix({ instance }: { instance: HomeInstance }) {
       ) : instance.active_tasks.length === 0 ? (
         <Placeholder>暂无活动任务</Placeholder>
       ) : (
-        <TableFrame>
+        <TableFrame stateKey={JSON.stringify(["home.tasks", instance.id, instance.root])}>
           <table className="telemetry-table telemetry-home-table">
             <thead>
               <tr>

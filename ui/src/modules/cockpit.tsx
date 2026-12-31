@@ -1,3 +1,4 @@
+import { InteractionRegion } from "../interaction-state";
 import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { Fragment, type ReactNode } from "react";
 import { ArrowUpRight, Bell, Search } from "../icons";
@@ -132,7 +133,13 @@ function ActiveTaskCard({
       </div>
       <StageRail stages={task.stages} />
       <footer>
-        <div className="task-card-meta mono" tabIndex={0} role="region" aria-label="任务摘要">
+        <InteractionRegion
+          stateKey={JSON.stringify(["cockpit.card", task.task_id])}
+          className="task-card-meta mono"
+          tabIndex={0}
+          role="region"
+          aria-label="任务摘要"
+        >
           <span className={task.gap_count > 0 ? "gap-count" : "muted"}>{task.gap_count} 项缺口</span>
           <span>
             终点 <code>{task.endpoint}</code>
@@ -145,7 +152,7 @@ function ActiveTaskCard({
             <span className="meta-label-detail">最后活动 </span>
             <time title={task.updated_at}>{timestamp(task.updated_at)}</time>
           </span>
-        </div>
+        </InteractionRegion>
       </footer>
       {task.evidence_summary && (
         <TaskEvidenceHistory
@@ -444,7 +451,13 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
       {rows.length === 0 ? (
         <Empty>{archived.length === 0 ? "当前没有保留的归档任务。" : "没有符合筛选条件的任务。"}</Empty>
       ) : (
-        <div className="table-scroll" role="region" aria-label="归档任务表格" tabIndex={0}>
+        <InteractionRegion
+          stateKey={"cockpit.archive"}
+          className="table-scroll"
+          role="region"
+          aria-label="归档任务表格"
+          tabIndex={0}
+        >
           <table className="table data-table archive-task-table">
             <thead>
               <tr>
@@ -462,7 +475,7 @@ export function ArchivedTasksTable({ instanceId, overview }: ModuleProps) {
               />
             ))}
           </table>
-        </div>
+        </InteractionRegion>
       )}
     </Section>
   );

@@ -1,3 +1,4 @@
+import { InteractionRegion } from "./interaction-state";
 import type { KeyboardEvent } from "react";
 import { useLayoutEffect, useState } from "react";
 import { type WorkflowData, Workflow } from "./pipeline";
@@ -158,7 +159,8 @@ export function TaskPage({
             </div>
           </div>
           {workflow.closure && <ClosureNote closure={workflow.closure} />}
-          <div
+          <InteractionRegion
+            stateKey={"task.attachments"}
             className="task-attachments"
             role="region"
             aria-label={
@@ -186,7 +188,7 @@ export function TaskPage({
                 />
               ))
             )}
-          </div>
+          </InteractionRegion>
         </header>
       )}
       <TaskTabs
