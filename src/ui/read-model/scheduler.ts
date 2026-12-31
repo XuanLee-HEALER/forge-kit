@@ -109,6 +109,7 @@ export class Scheduler {
   private spawn(slot: Slot): void {
     const child = Bun.spawn([process.execPath, this.entry], {
       detached: true,
+      env: { ...process.env },
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
