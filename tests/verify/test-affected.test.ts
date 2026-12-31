@@ -714,6 +714,8 @@ for (const manifest of ["package.json", "kit.toml"]) {
         expect(missingBase.code).toBe(23);
         expect(missingBase.calls).toEqual([[]]);
         expect(missingBase.output).toContain("no trusted baseline for " + manifest);
+        expect(missingBase.err).toContain("no trusted baseline for " + manifest);
+        expect(missingBase.err).toContain("running test:all");
         const result = fixture.runAffected("--base", base, "--head", head);
         expect(result.code).toBe(23);
         expect(result.calls).toEqual([[]]);
@@ -721,6 +723,9 @@ for (const manifest of ["package.json", "kit.toml"]) {
         expect(result.output).toContain("running test:all");
         expect(result.output).toMatch(fault === "missing" ? /blob|Git.*(?:exit|failed)/i : /parse|invalid/i);
         expect(result.output).not.toContain("SYNTHETIC_PRIVATE_MARKER");
+        expect(result.err).toContain(manifest);
+        expect(result.err).toContain("running test:all");
+        expect(result.err).toMatch(fault === "missing" ? /blob|Git.*(?:exit|failed)/i : /parse|invalid/i);
         delete fixture.env.AFFECTED_RUNNER_EXIT;
         expectSelected(fixture.runAffected("--base", trusted, "--head", head), [first]);
       });

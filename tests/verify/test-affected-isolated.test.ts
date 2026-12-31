@@ -41,7 +41,7 @@ for (const fault of ["versions", "package.json", "kit.toml", "bun.lock", "mappin
       try {
         const trace = gitTrace(f.s);
         const runnerTrace = join(f.s.root, "runner.jsonl");
-        const output = join(f.s.root, "selector.log");
+        const output = join(f.s.root, "selector.json");
         const baseline: Record<string, string> = {
           ".gitignore": "/node_modules/\n",
           "package.json": packageText("1.0.0"),
@@ -97,7 +97,7 @@ for (const fault of ["versions", "package.json", "kit.toml", "bun.lock", "mappin
           f.s,
           "package.json",
           [],
-          `const result=Bun.spawnSync(["bun","run","test:affected"]); await Bun.write(${JSON.stringify(output)},result.stdout.toString()+result.stderr.toString()); process.exit(result.exitCode);`,
+          `const result=Bun.spawnSync(["bun","run","test:affected"]); await Bun.write(${JSON.stringify(output)},JSON.stringify({stdout:result.stdout.toString(),stderr:result.stderr.toString()})); process.exit(result.exitCode);`,
         );
         f.configure([{ id: "check", argv: probe.argv }], { prepare: ["prepare"] }, prepare);
         f.open([r]);
@@ -115,7 +115,11 @@ for (const fault of ["versions", "package.json", "kit.toml", "bun.lock", "mappin
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
-        const contents = readFileSync(output, "utf8");
+        const { stdout, stderr } = JSON.parse(readFileSync(output, "utf8")) as {
+          stdout: string;
+          stderr: string;
+        };
+        const contents = stdout + stderr;
         if (fault === "versions") {
           expect(calls()).toEqual(realRunner ? [selected] : [[selected]]);
           expect(contents).not.toContain("running test:all");
@@ -132,6 +136,9 @@ for (const fault of ["versions", "package.json", "kit.toml", "bun.lock", "mappin
           expect(contents).toContain(fault);
           if (fault !== "bun.lock") expect(contents).toContain("changed beyond its version");
           expect(contents).toContain("running test:all");
+          expect(stderr).toContain(fault);
+          if (fault !== "bun.lock") expect(stderr).toContain("changed beyond its version");
+          expect(stderr).toContain("running test:all");
         }
       } finally {
         f.s.cleanup();
