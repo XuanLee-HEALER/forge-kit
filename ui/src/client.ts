@@ -57,6 +57,8 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
   }
 }
 
+export type Completion = { revision: number; refreshedAt?: string };
+
 interface PendingRequest {
   generation: number;
   revision: number;
@@ -84,6 +86,7 @@ const bindingFailure: Failure = {
 /** Revalidate observed GET paths and retain at most 64 successful snapshots for later visits. */
 export class SnapshotClient {
   private snapshots = new Map<string, Ready<unknown>>();
+  private readRevisions = new WeakMap<Ready<unknown>, number>();
   private requests = new Map<string, PendingRequest>();
   private observations = new Map<string, Observation>();
   private generation = 0;
@@ -126,6 +129,7 @@ export class SnapshotClient {
         } else {
           if (this.scope && path === `${instanceApi(this.scope.instanceId)}/overview`)
             this.bindingInvalid = false;
+          this.readRevisions.set(resource, Math.max(revision, previous?.revision ?? revision));
           this.remember(path, resource);
           this.publish(path, resource);
         }
@@ -147,13 +151,22 @@ export class SnapshotClient {
   }
 
   /** Completion belongs to a single projected resource. Let its existing read finish before reconciling. */
-  async complete(path: string, revision: number, current: () => boolean): Promise<void> {
+  async complete(
+    path: string,
+    revision: number,
+    current: () => boolean,
+    refreshedAt?: string,
+  ): Promise<void> {
     const pending = this.requests.get(path);
     if (pending) await pending.promise;
     if (!current() || this.disposed || this.requests.has(path)) return;
-    const resource = this.get<{ freshness?: { stale?: boolean } }>(path);
+    const resource = this.get<{ freshness?: { stale?: boolean; refreshed_at?: string | null } }>(path);
     if (resource.state !== "ready" || resource.updateError) return;
-    if (resource.value.freshness?.stale !== true) return;
+    const freshness = resource.value.freshness;
+    if (!freshness) return;
+    if ((this.readRevisions.get(resource) ?? -1) >= revision) return;
+    if (!freshness.stale && refreshedAt && freshness.refreshed_at && freshness.refreshed_at >= refreshedAt)
+      return;
     await this.read(path, revision);
   }
 
@@ -344,7 +357,7 @@ export class SnapshotClient {
 export const SnapshotContext = createContext<SnapshotClient | null>(null);
 
 /** Read the current path immediately and revalidate on mount, path changes, or live notices. */
-export function useResource<T>(path: string | null, revision = 0, completion = 0) {
+export function useResource<T>(path: string | null, revision = 0, completion?: Completion) {
   const shared = useContext(SnapshotContext);
   const client = useMemo(() => shared ?? new SnapshotClient(), [shared]);
   const [, setUpdates] = useState(0);
@@ -358,7 +371,7 @@ export function useResource<T>(path: string | null, revision = 0, completion = 0
   useLayoutEffect(() => {
     if (!path || !completion) return;
     let current = true;
-    void client.complete(path, completion, () => current);
+    void client.complete(path, completion.revision, () => current, completion.refreshedAt);
     return () => {
       current = false;
     };

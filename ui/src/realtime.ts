@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Instance, Topic } from "./contracts";
+import type { Completion } from "./client";
 
 export type Connection = "connecting" | "connected" | "reconnecting" | "closed";
 type Notice = Topic | "snapshot.required";
@@ -14,8 +15,8 @@ interface LiveState {
   general: Revisions;
   broadcast: Revisions;
   focused: { taskId: string; revisions: Revisions } | null;
-  overviewCompletion: number;
-  taskCompletion: { taskId: string; revision: number } | null;
+  overviewCompletion?: Completion;
+  taskCompletion: (Completion & { taskId: string }) | null;
 }
 
 const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health", "session.activity"];
@@ -30,7 +31,6 @@ function initialState(binding: string, stream: string): LiveState {
     general: {},
     broadcast: {},
     focused: null,
-    overviewCompletion: 0,
     taskCompletion: null,
   };
 }
@@ -87,7 +87,7 @@ export function useLive(
     });
     source.addEventListener("readmodel.updated", (event) => {
       if (!live || !id) return;
-      let data: { instance_id?: unknown; resource?: unknown; task_id?: unknown };
+      let data: { instance_id?: unknown; resource?: unknown; task_id?: unknown; refreshed_at?: unknown };
       try {
         data = JSON.parse((event as MessageEvent<string>).data);
       } catch {
@@ -100,10 +100,14 @@ export function useLive(
       )
         return;
       const revision = ++sequence.current;
+      const completion = {
+        revision,
+        refreshedAt: typeof data.refreshed_at === "string" ? data.refreshed_at : undefined,
+      };
       setState((current) =>
         data.resource === "overview"
-          ? { ...current, overviewCompletion: revision }
-          : { ...current, taskCompletion: { taskId: observedTask!, revision } },
+          ? { ...current, overviewCompletion: completion }
+          : { ...current, taskCompletion: { taskId: observedTask!, ...completion } },
       );
     });
     for (const topic of [...topics, "snapshot.required"] as const) {
@@ -163,9 +167,9 @@ export function useLive(
     parentId,
     status: current?.stream === stream ? current.status : "connecting",
     connectionRevision,
-    overviewCompletion: current?.overviewCompletion ?? 0,
+    overviewCompletion: current?.overviewCompletion,
     taskCompletion:
-      current?.taskCompletion?.taskId === observedTask ? (current?.taskCompletion?.revision ?? 0) : 0,
+      current?.taskCompletion?.taskId === observedTask ? (current?.taskCompletion ?? undefined) : undefined,
     revision(watched: readonly Topic[], requestedTask?: string, includeConnection = true) {
       if (!current) return 0;
       const focused = requestedTask === current.focused?.taskId ? current.focused?.revisions : undefined;
