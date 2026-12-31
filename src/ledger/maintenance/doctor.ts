@@ -1,5 +1,5 @@
 import type { LedgerReader } from "../base/types";
-import { verify } from "../base/chain-check";
+import { verifyRead } from "../base/chain-check";
 import { measureRuns, measuredRunsWarning } from "./heavy-runs";
 import { recentVerificationHygiene } from "./doctor-hygiene";
 import type { VerificationHygiene } from "../../workbench/doctor-hygiene";
@@ -40,7 +40,8 @@ export function inspectLedger(
     }
     if (warning) issues.push({ level: "warn", check: "runs", message: warning });
     hygiene.push(...recentVerificationHygiene(ledger));
-    for (const message of verify(ledger).errors) issues.push({ level: "error", check: "ledger", message });
+    for (const message of verifyRead(ledger).errors)
+      issues.push({ level: "error", check: "ledger", message });
   } catch (e) {
     issues.push({ level: "error", check: "ledger", message: `Ledger check failed: ${String(e)}` });
   }
