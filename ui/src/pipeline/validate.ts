@@ -63,6 +63,7 @@ const review = fields({
 });
 const verifyRound = fields({
   ...receipt,
+  summary: nullable(str),
   verification_scope: nullable(str),
   exit_criteria: nullable(strings),
   verification_profile: nullable(str),

@@ -20,10 +20,12 @@ export const string = (value: unknown) => (typeof value === "string" ? value : n
 export const integer = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 
-type Verification = ReturnType<typeof evidenceHistory>["verification"];
+type Evidence = ReturnType<typeof evidenceHistory>;
+type Verification = Evidence["verification"];
 
 /** Group validated historical stage outcomes by original verification receipt, preserving failed rounds. */
-export function workflowVerification(events: EventRecord[], verification: Verification) {
+export function workflowVerification(events: EventRecord[], { verification, milestones }: Evidence) {
+  const summaries = new Map(milestones.map(({ seq, summary }) => [seq, summary]));
   const bySeq = new Map<number, Verification>();
   for (const row of verification) {
     const group = bySeq.get(row.seq);
@@ -95,6 +97,7 @@ export function workflowVerification(events: EventRecord[], verification: Verifi
       seq: event.seq,
       ts: event.ts,
       status: string(payload.status),
+      summary: summaries.get(event.seq) ?? null,
       verification_scope: scope,
       verification_profile: profile,
       stages,

@@ -297,7 +297,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       : null,
     phase: workflowPhase(events, "phase" in detail ? detail.phase : undefined, active),
     review: [...groups.values()],
-    verify: workflowVerification(events, history.verification),
+    verify: workflowVerification(events, history),
     ship: {
       endpoint: detail.task.endpoint,
       receipts: detail.delivery,

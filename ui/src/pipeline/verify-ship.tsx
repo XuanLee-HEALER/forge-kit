@@ -29,6 +29,7 @@ function VerificationRound({
         <EvidenceLink receipt={round} onOpen={openEvent} />
       </div>
       <BindingFacts binding={round} />
+      {round.summary != null && <p className="pipeline-summary">{round.summary}</p>}
       <dl className="pipeline-facts">
         <Fact name="Verification scope" value={round.verification_scope} />
         <Fact name="Profile" value={round.verification_profile} />

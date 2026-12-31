@@ -88,6 +88,7 @@ interface VerificationStage {
 }
 
 export interface VerifyRound extends Receipt {
+  summary: string | null;
   verification_scope: string | null;
   verification_profile: string | null;
   selected_stages: string[] | null;
