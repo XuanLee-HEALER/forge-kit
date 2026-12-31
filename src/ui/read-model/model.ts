@@ -196,7 +196,7 @@ export class ReadModel {
       anchorVersion(fixedAnchors(scope.bound.instance.root)),
       Math.floor(Date.now() / refreshAfter),
     ]);
-    entry.pending = (async () => {
+    entry.pending = Promise.resolve().then(async () => {
       try {
         this.retained(entry);
         if (this.version(entry, probe) !== version) throw new InputDrift();
@@ -259,7 +259,7 @@ export class ReadModel {
           this.publishCombinations(scope);
         this.trim(entry);
       }
-    })();
+    });
     return entry.pending;
   }
 
