@@ -14,6 +14,7 @@ const encoder = new TextEncoder();
 const connected = encoder.encode(": connected\n\n");
 
 type Client = {
+  opened: boolean;
   replayReady: boolean;
   send: (frame: Uint8Array) => void;
   close: () => void;
@@ -229,7 +230,7 @@ export function createSseHub(
   }
 
   /** Install observation before taking the first snapshot. End both stream and observation on cleanup. */
-  function subscribe(
+  async function subscribe(
     instanceId: string | null,
     lastId: string | null,
     signal: AbortSignal,
@@ -288,12 +289,14 @@ export function createSseHub(
       );
     }
     let release = () => {};
-    return new ReadableStream<Uint8Array>({
+    const opening = Promise.withResolvers<void>();
+    const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         let ended = false;
         function stop() {
           if (ended) return;
           ended = true;
+          opening.resolve();
           signal.removeEventListener("abort", client.close);
           subscribed.clients.delete(client);
           activeClients--;
@@ -308,6 +311,7 @@ export function createSseHub(
           }
         }
         const client: Client = {
+          opened: false,
           replayReady: false,
           send(bytes) {
             if (ended) return;
@@ -325,14 +329,19 @@ export function createSseHub(
         activeClients++;
         heartbeat ??= setInterval(() => {
           const bytes = encoder.encode(": heartbeat\n\n");
-          for (const scope of scopes.values()) for (const client of scope.clients) client.send(bytes);
+          for (const scope of scopes.values())
+            for (const client of scope.clients) if (client.opened) client.send(bytes);
         }, 1000);
         signal.addEventListener("abort", client.close, { once: true });
         if (signal.aborted) {
           client.close();
           return;
         }
-        const ledger = first && instance ? attachLedger(instance, subscribed) : undefined;
+        const ledger = instance
+          ? first
+            ? attachLedger(instance, subscribed)
+            : ledgers.get(instance.id)
+          : undefined;
         if (first) {
           const sessionReady = subscribed.sessions?.refresh();
           if (ledger?.ready || sessionReady)
@@ -342,7 +351,19 @@ export function createSseHub(
         const reconciliation = !first && lastId !== null ? subscribed.sessions?.refresh(true) : undefined;
         if (ended) return;
         const connectedSeq = subscribed.seq;
-        client.send(connected);
+        // The browser revalidates snapshots on HTTP open. Establish the shared
+        // ledger baseline before that point so later commits cannot enter it silently.
+        const open = () => {
+          if (ended || !stillBound(subscribed)) {
+            client.close();
+            return;
+          }
+          client.opened = true;
+          client.send(connected);
+          opening.resolve();
+        };
+        if (ledger?.ready) void ledger.ready.then(open, client.close);
+        else open();
         const ready = () => {
           if (ended || !stillBound(subscribed)) {
             client.close();
@@ -359,14 +380,16 @@ export function createSseHub(
           if (!ended && initial)
             for (const notice of subscribed.deferred.splice(0)) record(subscribed, notice);
         };
-        if (subscribed.ready || reconciliation)
-          void Promise.all([subscribed.ready, reconciliation]).then(ready, client.close);
+        if (subscribed.ready || reconciliation || !client.opened)
+          void Promise.all([subscribed.ready, reconciliation, opening.promise]).then(ready, client.close);
         else ready();
       },
       cancel() {
         release();
       },
     });
+    await opening.promise;
+    return stream;
   }
 
   return {

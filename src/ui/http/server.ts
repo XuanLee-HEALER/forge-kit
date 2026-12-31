@@ -97,13 +97,13 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
       const taskSelection = params.get("task");
       if (taskSelection !== null && selected === null) throw invalidRequest();
       const selectedTask = taskSelection === null ? null : taskId(taskSelection, true);
-      const stream = hub.subscribe(
+      server.timeout(request, 0);
+      const stream = await hub.subscribe(
         selected,
         request.headers.get("last-event-id"),
         request.signal,
         selectedTask,
       );
-      server.timeout(request, 0);
       return new Response(stream, {
         headers: {
           ...securityHeaders,
