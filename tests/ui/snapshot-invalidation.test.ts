@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { SnapshotClient } from "../../ui/src/client";
+import type { EvidenceHistory, TaskDetail } from "../../ui/src/contracts";
 
 const instance = "/api/instances/fixture";
 const task = `${instance}/tasks/alpha`;
@@ -38,6 +39,45 @@ async function prime(path: string, value: unknown, binding?: string) {
   expect(client.get(path)).toMatchObject({ state: "ready", value });
 }
 
+function detailValue(taskId: string): TaskDetail {
+  const history: EvidenceHistory = {
+    state: "none",
+    pass_count: 0,
+    latest_pass: null,
+    latest_failure: null,
+    reason: "no_evidence",
+  };
+  return {
+    task: {
+      task_id: taskId,
+      title: taskId,
+      status: "OPEN",
+      endpoint: "local",
+      parent_task_id: null,
+      verification_depth: "targeted",
+      open_blockers: 0,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+      closed_at: null,
+    },
+    parent: null,
+    children: [],
+    task_repos: [],
+    evidence_summary: { overall: history, review: history, verify: history, fat: history },
+    attachment_evidence: [],
+    readiness: null,
+    spec: null,
+    assumptions: null,
+    tech_stack: null,
+    stages: [],
+    reviews: [],
+    verification: [],
+    delivery: [],
+    approvals: [],
+    milestones: [],
+  };
+}
+
 function deny(
   path: string,
   scope: string | undefined,
@@ -54,9 +94,9 @@ test("B02 a missing task reported by cost withdraws its mounted detail and cache
   const cost = `${task}/cost`;
   const events = `${task}/events?limit=10`;
   const otherTask = `${instance}/tasks/alpha-other`;
-  await prime(task, { task: { task_id: "alpha" } });
+  await prime(task, detailValue("alpha"));
   await prime(events, "old events");
-  await prime(otherTask, { task: { task_id: "alpha-other" } });
+  await prime(otherTask, detailValue("alpha-other"));
   const observations: string[] = [];
   const unsubscribe = client.subscribe(task, () => observations.push(client.get(task).state));
   client.subscribe(cost, () => {});
@@ -122,7 +162,7 @@ test("B03 a forbidden file withdraws its preview while the task and other file r
   startClient();
   const file = `${task}/artifact?scope=spec&path=ssot.md`;
   const otherFile = `${task}/artifact?scope=spec&path=test-spec.md`;
-  await prime(task, { task: { task_id: "alpha" } });
+  await prime(task, detailValue("alpha"));
   await prime(file, "old file preview");
   await prime(otherFile, "independent file preview");
   client.subscribe(task, () => {});
@@ -155,7 +195,7 @@ test("B04 task retry restores media after a transient instance failure with the 
     size_bytes: 8,
   };
   await prime(overview, { instance: { id: "fixture", root } }, binding);
-  await prime(task, { task: { task_id: "alpha" } }, binding);
+  await prime(task, detailValue("alpha"), binding);
   await prime(metadata, image, binding);
   client.subscribe(task, () => {});
   const unmountMetadata = client.subscribe(metadata, () => {});
