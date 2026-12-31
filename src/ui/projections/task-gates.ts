@@ -1,3 +1,4 @@
+import type { AppliedReviewWaiver } from "../../ledger/review-facts/risk-waivers-read";
 import { readEventPayload } from "../../ledger/ui-queries/history";
 import { readEndpointEvents } from "../../ledger/ui-queries/endpoint";
 import { readinessCheckout } from "../../ledger/readiness/readiness-checkout";
@@ -31,6 +32,7 @@ type Readiness = Binding & {
   result:
     | (Omit<Check, "required_review_roles"> & {
         required_review_roles: Check["required_review_roles"] | null;
+        review_waivers: AppliedReviewWaiver[];
       })
     | null;
   reason: string | null;
@@ -205,7 +207,11 @@ function readAttachment(
             : result.ready && specification.state === "pass" && delivery.state === "pass"
               ? "pass"
               : "insufficient",
-          result: { ...result, required_review_roles: result.required_review_roles ?? null },
+          result: {
+            ...result,
+            required_review_roles: result.required_review_roles ?? null,
+            review_waivers: review.waivers,
+          },
           reason: null,
         },
         stages: {

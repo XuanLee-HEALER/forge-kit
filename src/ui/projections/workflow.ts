@@ -1,3 +1,4 @@
+import type { AppliedReviewWaiver } from "../../ledger/review-facts/risk-waivers-read";
 import type { ReadLedger } from "./ledger-reader";
 import { task } from "./task-projections";
 import { evidenceHistory as readEvidenceHistory } from "./evidence-history";
@@ -138,6 +139,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
         report_status: string | null;
         open_issues: string[] | null;
         blocker: unknown;
+        review_waivers: AppliedReviewWaiver[] | null;
       })[];
     }
   >();
@@ -183,10 +185,26 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
         : null;
     const open_issues = validOpenIssues(meta.open_issues) ? meta.open_issues : null;
     const resolveBlocker = (id: string) => blockers.find((blocker) => blocker.blocker_id === id) ?? id;
+    const attachment = detail.readiness?.attachments.find(
+      (candidate) => key(candidate.repo, candidate.branch) === key(event.repo, event.branch),
+    );
+    const waivers = attachment?.result?.review_waivers;
+    const matched = waivers?.filter(
+      (waiver) =>
+        waiver.status === "APPROVED" && waiver.review_seq === event.seq && waiver.role === event.role,
+    );
+    // An effective disposition may reference a review from an earlier revision.
+    // Only captured evidence for the exact attachment can establish absence.
+    const review_waivers = matched?.length
+      ? matched
+      : waivers && attachment && binding(attachment) === id
+        ? []
+        : null;
     group.rounds.push({
       ...event,
       report_status,
       open_issues,
+      review_waivers,
       blocker: blockerId ? resolveBlocker(blockerId) : (open_issues?.map(resolveBlocker) ?? null),
     });
     groups.set(id, group);
@@ -258,6 +276,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     children: detail.children,
     task_repos: repos,
     readiness: detail.readiness,
+    ...("closure" in detail && { closure: detail.closure }),
     spec: spec
       ? {
           state: spec.state,
