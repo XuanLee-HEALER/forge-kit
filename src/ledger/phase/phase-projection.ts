@@ -31,6 +31,10 @@ export function phaseGitTarget(ledger: TaskReadAccess, attachment: TaskRepoRecor
   return { dir, head, base };
 }
 
+/** Allow a projection caller to bind a target's Git reads to its own read policy. */
+type PhaseTargetRead = <T>(attachment: TaskRepoRecord, read: () => T) => T;
+const directPhaseTargetRead: PhaseTargetRead = (_attachment, read) => read();
+
 type TargetState = {
   view: PhaseTargetProjection;
   attachment?: TaskRepoRecord;
@@ -62,48 +66,52 @@ function edgeError(
   edge: PhaseCheckpoint,
   phase: PhaseRecord,
   verificationProjection: boolean,
+  readTarget: PhaseTargetRead,
 ): string | undefined {
   if (edge.seq <= state.generation || phase.start_seq <= state.generation)
     return "Attachment generation changed";
-  if (!state.attachment || !state.git) return state.view.error ?? "Target is no longer attached";
+  const attachment = state.attachment;
+  if (!attachment || !state.git) return state.view.error ?? "Target is no longer attached";
   if (state.broken || edge.base_sha !== state.view.effective_base_sha) return "Disconnected checkpoint chain";
   const origin = phase.targets.find((target) => targetKey(target) === targetKey(edge));
   if (!origin || origin.base_sha !== edge.base_sha) return "Checkpoint does not match phase start";
   const { dir, head } = state.git;
   try {
-    if (
-      resolveGitCommit(dir, edge.checkpoint_sha) !== edge.checkpoint_sha ||
-      !isGitAncestor(dir, edge.base_sha, edge.checkpoint_sha) ||
-      !isGitAncestor(dir, edge.checkpoint_sha, head)
-    )
-      return "Checkpoint is not on the live branch ancestry";
-    if (
-      !validateHistoricalReview(
-        ledger,
-        taskId,
-        state.attachment,
-        edge,
-        edge.freeze_seq,
-        edge.seq,
-        phase.start_seq,
-        state.floor,
+    return readTarget(attachment, () => {
+      if (
+        resolveGitCommit(dir, edge.checkpoint_sha) !== edge.checkpoint_sha ||
+        !isGitAncestor(dir, edge.base_sha, edge.checkpoint_sha) ||
+        !isGitAncestor(dir, edge.checkpoint_sha, head)
       )
-    )
-      return "Invalid checkpoint review witness";
-    if (
-      !validateHistoricalVerification(
-        ledger,
-        taskId,
-        state.attachment,
-        edge,
-        phase.phase_id,
-        edge.freeze_seq,
-        edge.seq,
-        phase.start_seq,
-        verificationProjection,
+        return "Checkpoint is not on the live branch ancestry";
+      if (
+        !validateHistoricalReview(
+          ledger,
+          taskId,
+          attachment,
+          edge,
+          edge.freeze_seq,
+          edge.seq,
+          phase.start_seq,
+          state.floor,
+        )
       )
-    )
-      return "Invalid checkpoint verification witness";
+        return "Invalid checkpoint review witness";
+      if (
+        !validateHistoricalVerification(
+          ledger,
+          taskId,
+          attachment,
+          edge,
+          phase.phase_id,
+          edge.freeze_seq,
+          edge.seq,
+          phase.start_seq,
+          verificationProjection,
+        )
+      )
+        return "Invalid checkpoint verification witness";
+    });
   } catch (error) {
     return error instanceof Error ? error.message : "Cannot validate checkpoint";
   }
@@ -117,8 +125,11 @@ export function projectPhase(
   taskId: string,
   closingHeads: readonly ClosingHead[] = [],
   verificationProjection = false,
+  readTarget = directPhaseTargetRead,
 ): PhaseProjection | undefined {
-  return withSpecReadScope(() => replayPhase(ledger, taskId, closingHeads, verificationProjection));
+  return withSpecReadScope(() =>
+    replayPhase(ledger, taskId, closingHeads, verificationProjection, readTarget),
+  );
 }
 
 function replayPhase(
@@ -126,6 +137,7 @@ function replayPhase(
   taskId: string,
   closingHeads: readonly ClosingHead[],
   verificationProjection: boolean,
+  readTarget: PhaseTargetRead,
 ): PhaseProjection | undefined {
   if (!phaseEnabled(ledger, taskId)) return;
   const events = ledger.getTaskEvents(taskId);
@@ -166,7 +178,9 @@ function replayPhase(
     try {
       if (closed) throw new Error("Checkpoint validity was not captured at closure");
       const historicalHead = closingHeads.find((row) => targetKey(row) === key)?.head_sha;
-      state.git = phaseGitTarget(ledger, attachment, historicalHead ?? undefined);
+      state.git = readTarget(attachment, () =>
+        phaseGitTarget(ledger, attachment, historicalHead ?? undefined),
+      );
       view.base_sha = state.git.base;
       view.effective_base_sha = state.git.base;
     } catch (error) {
@@ -250,7 +264,7 @@ function replayPhase(
           freeze_seq: p.freeze_seq,
           valid: false,
         };
-        const reason = edgeError(ledger, taskId, state, edge, current, verificationProjection);
+        const reason = edgeError(ledger, taskId, state, edge, current, verificationProjection, readTarget);
         if (reason) {
           edge.reason = reason;
           if (edge.seq > state.generation) {

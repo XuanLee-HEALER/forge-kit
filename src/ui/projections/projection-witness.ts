@@ -184,9 +184,11 @@ export class ProjectionInputs {
 
   /** Verify versions examined by an attachment before its result can credit readiness. */
   attachment<T>(key: string, read: () => T): T {
-    if (this.excluded.has(key)) throw new Error("Attachment inputs changed during the read");
+    if (this.excluded.has(key) || this.failed.has(key))
+      throw new Error("Attachment inputs changed during the read");
+    const previous = this.attachments.get(key);
     const touched = new Set<string>();
-    this.attachments.set(key, touched);
+    if (!previous) this.attachments.set(key, touched);
     this.touched = touched;
     let changed = false;
     let result: T;
@@ -195,10 +197,13 @@ export class ProjectionInputs {
     } finally {
       this.touched = undefined;
       for (const id of touched) {
+        previous?.add(id);
         const file = this.files.get(id);
         if (file && !sameFile(file)) {
           this.reusable = false;
-          this.failed.add(key);
+          // A later read can invalidate an earlier accepted result for this attachment.
+          // Leave it eligible for the worker's existing full attachment repair.
+          if (!previous) this.failed.add(key);
           changed = true;
         }
       }

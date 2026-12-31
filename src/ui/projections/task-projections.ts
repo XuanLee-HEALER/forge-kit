@@ -19,6 +19,7 @@ import { taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
 import { withTaskGit } from "../http/readonly-git";
 import { projectPhase } from "../../ledger/phase/phase-projection";
+import { withAttachmentInputs } from "./projection-witness";
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
@@ -392,7 +393,11 @@ export function activeTaskDetail(ledger: ReadLedger, row: TaskRecord) {
         event.freeze_seq === freeze_seq,
     ),
   }));
-  const phase = withTaskGit(ledger.workbenchRoot, task_repos, () => projectPhase(ledger, taskId));
+  const phase = projectPhase(ledger, taskId, [], false, (attachment, read) =>
+    withAttachmentInputs(JSON.stringify([attachment.task_id, attachment.repo, attachment.branch]), () =>
+      withTaskGit(ledger.workbenchRoot, task_repos, read),
+    ),
+  );
   return {
     task: taskFields(row),
     ...(phase && { phase }),
