@@ -5,22 +5,27 @@
 }
 .quick-jump-trigger kbd {
   font-size: .75rem;
-  font-family: inherit;
-  font-weight: 650;
+  font-family: var(--mono-font-family);
+  font-weight: 500;
+  line-height: 1.25;
+  padding: .12rem .28rem;
+  border: 1px solid var(--line-strong);
+  background: var(--muted-paper);
+  border-radius: 4px;
 }
 
 .quick-jump {
   margin: min(10dvh, 5.5rem) auto auto;
-  width: min(33rem, calc(100% - 1.5rem));
+  width: min(36rem, calc(100% - 1.5rem));
   max-height: min(33rem, calc(100dvh - min(10dvh, 5.5rem) - .75rem));
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   background: var(--paper);
   color: var(--text);
-  box-shadow: 0 16px 48px #0005;
+  box-shadow: 0 12px 36px #0002;
 }
-.quick-jump::backdrop { background: #0a0e22a0; }
+.quick-jump::backdrop { background: #0a0a0a66; }
 .quick-jump-surface {
   display: flex;
   flex-direction: column;
@@ -57,8 +62,8 @@
 }
 .quick-jump-option:hover { background: var(--muted-paper); }
 .quick-jump-option[aria-selected="true"] {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 var(--accent);
+  background: var(--muted-paper);
+  box-shadow: inset 2px 0 var(--text);
 }
 .quick-jump-label { flex: 1 1 auto; min-width: 0; }
 .quick-jump-label :is(strong, code) {
