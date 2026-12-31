@@ -8,6 +8,7 @@ export class LedgerProbe {
   private connection?: Database;
   private checked?: ReturnType<typeof checkLedger>;
   private mode?: "locking" | "immutable";
+  private watermark?: string;
   private generation = 0;
 
   sample(
@@ -32,7 +33,10 @@ export class LedgerProbe {
             (mode === "immutable" && opened.quiet !== current.quiet)
           )
             throw ledgerError(new Error());
-          checkSchema(readLedger(db, root));
+          if (mode === "immutable") {
+            checkSchema(readLedger(db, root));
+            if (checkLedger(root).quiet !== opened.quiet) throw ledgerError(new Error());
+          }
           this.checked = opened;
           this.mode = mode;
           if (mode === "locking") this.connection = db;
@@ -42,14 +46,18 @@ export class LedgerProbe {
       }
       const watermark = this.connection ? String(ledgerDataVersion(this.connection)) : this.checked.quiet;
       let taskExists: boolean | undefined;
-      if (taskId !== undefined) {
-        if (this.connection) {
-          taskExists = ledgerHasTask(this.connection, taskId);
+      if (this.connection) {
+        // A cached schema check applies only to the data revision on this connection.
+        const changed = this.watermark !== watermark;
+        if (changed) checkSchema(readLedger(this.connection, root));
+        if (taskId !== undefined) taskExists = ledgerHasTask(this.connection, taskId);
+        if (changed || taskId !== undefined) {
           if (String(ledgerDataVersion(this.connection)) !== watermark) throw ledgerError(new Error());
-        } else {
-          taskExists = withReadLedger(root, (ledger) => ledgerHasTask(ledger.db, taskId));
-          if (checkLedger(root).quiet !== this.checked.quiet) throw ledgerError(new Error());
         }
+        this.watermark = watermark;
+      } else if (taskId !== undefined) {
+        taskExists = withReadLedger(root, (ledger) => ledgerHasTask(ledger.db, taskId));
+        if (checkLedger(root).quiet !== this.checked.quiet) throw ledgerError(new Error());
       }
       return { identity: this.checked.identity, generation: this.generation, watermark, taskExists };
     } catch (error) {
@@ -63,6 +71,7 @@ export class LedgerProbe {
     this.connection = undefined;
     this.checked = undefined;
     this.mode = undefined;
+    this.watermark = undefined;
     this.generation++;
   }
 }

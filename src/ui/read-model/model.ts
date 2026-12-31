@@ -136,12 +136,15 @@ export class ReadModel {
     let result: unknown;
     try {
       result = await this.job(scope, "probe", taskId === undefined ? {} : { taskId }, "probe");
+      if (!isProbe(result)) throw unavailable();
     } catch (error) {
       this.check(scope);
+      // An unavailable ledger invalidates every projection of this binding,
+      // including its composed home and workspace snapshots and pending refreshes.
+      if (!(error instanceof UiError && error.code === "ledger_busy")) scope.entries.clear();
       throw error;
     }
     this.check(scope);
-    if (!isProbe(result)) throw unavailable();
     if (scope.probe && scope.probe.identity !== result.identity) {
       scope.entries.clear();
       this.identityChanged(scope.bound.instance.id);
