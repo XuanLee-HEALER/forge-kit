@@ -83,3 +83,39 @@ if (kind === "closed" || kind === "sql") {
     },
   });
 }
+
+if (kind === "cost" || kind === "patch") {
+  if (kind === "cost") Date.now = () => Number(process.env.FORGE_FIXTURE_BACKGROUND_CLOCK);
+  Bun.plugin({
+    name: "Fixture cost and patch observations",
+    setup(build) {
+      build.onLoad(
+        {
+          filter:
+            kind === "cost"
+              ? /\/src\/instance-registry\/response-redaction\.ts$/
+              : /\/src\/ui\/changes\/patch-cache\.ts$/,
+        },
+        ({ path: modulePath }) => {
+          const source = readFileSync(modulePath, "utf8");
+          const record = (type: string, value: string) =>
+            `require("node:fs").appendFileSync(${JSON.stringify(path)}, JSON.stringify({type:${JSON.stringify(type)},value:${value}})+"\\n");`;
+          return {
+            loader: "ts",
+            contents:
+              kind === "cost"
+                ? source.replace(
+                    "export function redactUiValue(value: unknown, maskText?: TextMask): unknown {",
+                    `export function redactUiValue(value: unknown, maskText?: TextMask): unknown {
+              if (value && typeof value === "object" && value.task_id === "large-report" && "coverage" in value) { ${record("redaction", "value")} }`,
+                  )
+                : source.replace(
+                    "set(key: string, value: T): void {",
+                    "set(key: string, value: T): void {\n" + record("patch", "[key,value]"),
+                  ),
+          };
+        },
+      );
+    },
+  });
+}

@@ -5,7 +5,7 @@ import { join } from "node:path";
 type Observation = { type: string; value: unknown };
 
 /** Observe actual IPC workers with a test-only preload; all responses use the real production code. */
-export function backgroundObservation(kind: "sql" | "closed") {
+export function backgroundObservation(kind: "sql" | "closed" | "cost" | "patch", clock?: number) {
   const root = mkdtempSync(join(tmpdir(), "forge-background-observation-"));
   const log = join(root, "observations.jsonl");
   let offset = 0;
@@ -31,6 +31,7 @@ export function backgroundObservation(kind: "sql" | "closed") {
             ...(options as { env?: NodeJS.ProcessEnv } | undefined)?.env,
             FORGE_FIXTURE_BACKGROUND_OBSERVATIONS: log,
             FORGE_FIXTURE_BACKGROUND_KIND: kind,
+            ...(clock === undefined ? {} : { FORGE_FIXTURE_BACKGROUND_CLOCK: String(clock) }),
           },
         },
       ]);

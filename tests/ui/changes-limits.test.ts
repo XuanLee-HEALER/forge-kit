@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { PatchCache } from "../../src/ui/changes/patch-cache";
+import { backgroundObservation } from "./background-observation";
 import { type Changes, changesFixture, type Diff } from "./changes-fixture";
 import { writeFixtureFile } from "./http-fixture";
 
@@ -12,6 +13,7 @@ const binaryBytes = Buffer.from("\x00BINARY_CANARY_D26C\x00");
 
 test("G04 bounds UTF-8 patch collection and redacts immutable entries before caching", async () => {
   const f = changesFixture();
+  const background = backgroundObservation("patch");
   const cacheWrite = spyOn(PatchCache.prototype, "set");
   try {
     const dir = f.a.path;
@@ -139,8 +141,9 @@ test("G04 bounds UTF-8 patch collection and redacts immutable entries before cac
     expect(changedHead).toMatchObject({ base_sha: base, head_sha: first });
     expect(changedHead.hunks.flatMap(({ lines }) => lines).some(({ text }) => text === "last")).toBe(false);
     expect(f.patches()).toBe(afterHuge + 6);
-    expect(cacheWrite.mock.calls.length).toBeGreaterThan(0);
-    for (const args of cacheWrite.mock.calls) expect(JSON.stringify(args)).not.toContain(secret);
+    const cached = [...cacheWrite.mock.calls, ...background.read("patch")];
+    expect(cached.length).toBeGreaterThan(0);
+    for (const args of cached) expect(JSON.stringify(args)).not.toContain(secret);
 
     const policy = join(dir, ".workbench/ship-policy.yaml");
     const savedPolicy = readFileSync(policy);
@@ -152,6 +155,7 @@ test("G04 bounds UTF-8 patch collection and redacts immutable entries before cac
   } finally {
     cacheWrite.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 45_000);
 
