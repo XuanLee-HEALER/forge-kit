@@ -41,6 +41,9 @@ export function checkoutLocalRevision(source: string, target: string, oid: strin
   if (select.code) throw new Error("Cannot check out local revision " + oid + ": " + select.stderr);
 }
 
+/** A declared verification base that cannot be materialized or resolved. */
+export class IsolatedVerificationBaseError extends Error {}
+
 /** Make the bound base snapshot available without changing the detached candidate. */
 export function materializeVerificationBase(
   source: string,
@@ -49,14 +52,18 @@ export function materializeVerificationBase(
   head: string,
   git: Git,
 ) {
-  if (!isOid(base)) throw new Error("Invalid isolated verification base commit ID: " + base);
+  if (!isOid(base))
+    throw new IsolatedVerificationBaseError("Invalid isolated verification base commit ID: " + base);
   if (base !== head) {
     const fetch = fetchLocalObjects(source, target, base, git);
-    if (fetch.code) throw new Error("Cannot fetch isolated verification base " + base + ": " + fetch.stderr);
+    if (fetch.code)
+      throw new IsolatedVerificationBaseError(
+        "Cannot fetch isolated verification base " + base + ": " + fetch.stderr,
+      );
   }
   const commit = git(target, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"]);
   if (commit.code || commit.stdout.trim() !== base)
-    throw new Error(
+    throw new IsolatedVerificationBaseError(
       "Cannot resolve isolated verification base commit " +
         base +
         ": " +

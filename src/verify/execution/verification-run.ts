@@ -1,3 +1,5 @@
+import { ChangedPathsBaseError } from "../../git/changed-paths";
+import { IsolatedVerificationBaseError } from "../isolation/verification-gitlinks";
 import { lifecycleSession } from "../../ledger/base/session";
 import { rmSync } from "node:fs";
 import { listWaivers, targetedTestReceipt, waiverReferenceValid } from "../../ledger/review/baseline-waivers";
@@ -269,7 +271,12 @@ export class VerificationRun {
     const { phase, logs, kind, argv, results, snap, ledger, started } = this;
     const message = redactSecrets(error instanceof Error ? error.message : String(error));
     const key = logs.has(phase) ? phase : ([...logs.keys()].at(-1) ?? phase);
-    this.log(key).note(message);
+    const baseFailure =
+      phase === "checkout preparation" &&
+      (error instanceof ChangedPathsBaseError || error instanceof IsolatedVerificationBaseError);
+    // Keep the phase in the independent log while the CLI retains its existing phase prefix.
+    const phaseNote = baseFailure ? "\nFailed phase: " + phase : "";
+    this.log(key).note(message + phaseNote);
     const failure = this.finishLog(key, true);
     const command = kind ? redactArguments(argv) : ["forge", "verify"];
     const executed = kind && results.find((result) => result.kind === kind);
@@ -309,7 +316,11 @@ export class VerificationRun {
             },
           });
       });
-    return Error(phase + " (exit 1): " + failure.output_excerpt + "\n" + failure.log_path, { cause: error });
+    const excerpt =
+      phaseNote && failure.output_excerpt?.endsWith(phaseNote)
+        ? failure.output_excerpt.slice(0, -phaseNote.length)
+        : failure.output_excerpt;
+    return Error(phase + " (exit 1): " + excerpt + "\n" + failure.log_path, { cause: error });
   }
 
   /** Recheck the snapshot, revalidate waivers and publish the final configured or targeted receipt. */
