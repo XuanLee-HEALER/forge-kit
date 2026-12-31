@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect } from "bun:test";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContextOptions, Locator, Page, Request } from "playwright-core";
 import { archiveTask, primaryTask } from "./browser-content";
@@ -51,13 +52,15 @@ export async function closedPalette(page: Page) {
 
 /** Register a real unavailable workbench without consulting the machine's registry. */
 export function registerOffline(fixture: ReturnType<typeof browserFixture>) {
+  const alias = join(fixture.alpha.path, "..", "broken-workbench-link");
+  symlinkSync(join(fixture.alpha.path, "..", "missing-workbench"), alias);
   fixture.registry([
     ...fixture.entries,
     {
       ...fixture.entries[0],
       id: offlineId,
       name: "Offline Fixture",
-      root: join(fixture.alpha.path, "..", "missing-workbench"),
+      root: join(alias, "workbench"),
     },
   ]);
 }
