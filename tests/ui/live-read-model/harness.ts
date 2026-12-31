@@ -6,6 +6,7 @@ import { Ledger } from "../../../src/ledger/store";
 import type { Registry } from "../../../src/instance-registry/registry";
 import { serviceProcess } from "../service-process";
 import { developerGit } from "../../helpers/git-tool";
+import { hostTime } from "./timing";
 
 export type Lease = {
   root: string;
@@ -13,7 +14,6 @@ export type Lease = {
   sha: string;
   env: Record<string, string>;
   artifacts?: Record<string, string>;
-  consecutiveExceptions?: number;
 };
 export type Json = Record<string, unknown>;
 export type Freshness = { stale: boolean; refreshing: boolean; refreshed_at: string | null };
@@ -209,19 +209,34 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
   });
 
   function writer(path: string, task_id: string) {
-    return run([process.execPath, join(import.meta.dir, "writer.ts"), path, task_id], root, env);
+    const before = hostTime();
+    const result = run([process.execPath, join(import.meta.dir, "writer.ts"), path, task_id], root, env);
+    return { ...result, before, after: hostTime() };
   }
   let service: ReturnType<typeof serviceProcess> | undefined;
   let port = 0;
-  async function start(extra: string[] = []) {
+  const observation = join(root, "service-observation.jsonl");
+  let clockBounds: { before: number; after: number } | undefined;
+  async function start(extra: string[] = [], observe = false) {
     registry();
     const socket = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     port = socket.port!;
     socket.stop(true);
-    service = serviceProcess([process.execPath, "dist/ui-server.js", "--port", String(port), ...extra], {
-      cwd: lease.root,
-      env,
-    });
+    const before = hostTime();
+    service = serviceProcess(
+      [
+        process.execPath,
+        ...(observe ? ["--preload", join(import.meta.dir, "service-observation-preload.ts")] : []),
+        "dist/ui-server.js",
+        "--port",
+        String(port),
+        ...extra,
+      ],
+      {
+        cwd: lease.root,
+        env: observe ? { ...env, FORGE_LIVE_OBSERVATION: observation } : env,
+      },
+    );
     const start = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(service.child.pid)]);
     if (start.exitCode !== 0 || !start.stdout.toString().trim())
       throw new Error("service identity unavailable");
@@ -241,6 +256,7 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
       (pid) => pid === service!.child.pid,
       10_000,
     );
+    if (observe) clockBounds = { before, after: hostTime() };
   }
   async function exchange(path: string, init?: RequestInit): Promise<Exchange> {
     const begin = performance.now();
@@ -307,6 +323,10 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
     gate,
     entered,
     released,
+    observation,
+    get clockBounds() {
+      return clockBounds;
+    },
     get origin() {
       return "http://127.0.0.1:" + port;
     },
@@ -341,6 +361,7 @@ export type Frame = {
   wireAt: number;
   comment: string;
   resource?: string;
+  taskId?: string;
 };
 export async function subscribe(f: Fixture, query = "", lastId?: string) {
   const controller = new AbortController();
@@ -362,7 +383,7 @@ export async function subscribe(f: Fixture, query = "", lastId?: string) {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        const wireAt = Number(process.hrtime.bigint()) / 1e6;
+        const wireAt = hostTime();
         pending += decoder.decode(value, { stream: true });
         const parts = pending.split("\n\n");
         pending = parts.pop()!;
@@ -370,12 +391,14 @@ export async function subscribe(f: Fixture, query = "", lastId?: string) {
           const lines = part.split("\n");
           const field = (prefix: string) =>
             lines.find((s) => s.startsWith(prefix))?.slice(prefix.length) ?? "";
+          const data = field("data: ") ? JSON.parse(field("data: ")) : {};
           frames.push({
             event: field("event: "),
             id: field("id: "),
             wireAt,
-            at: Number(process.hrtime.bigint()) / 1e6,
-            resource: field("data: ") ? JSON.parse(field("data: ")).resource : undefined,
+            at: hostTime(),
+            resource: data.resource,
+            taskId: data.task_id,
             comment: field(": "),
           });
         }

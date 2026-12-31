@@ -1,4 +1,4 @@
-import { rmSync, watch } from "node:fs";
+import { readFileSync, rmSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { LedgerProbe } from "../../../src/ui/projections/ledger-probe";
 import { anchorVersion, fixedAnchors } from "../../../src/ui/read-model/anchors";
@@ -14,6 +14,24 @@ import {
   subscribe,
   until,
 } from "./harness";
+
+import { frameId, hostTime } from "./timing";
+
+type Observation =
+  | { kind: "clock"; at: number }
+  | {
+      kind: "delivery";
+      id: string;
+      delivered: number;
+      debounce: { scheduled: number; released: number } | null;
+    };
+
+function observations(f: Fixture): Observation[] {
+  return readFileSync(f.observation, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
 
 function distribution(samples: number[], threshold: number) {
   const ordered = [...samples].sort((a, b) => a - b);
@@ -65,13 +83,17 @@ export async function perfStage(f: Fixture, c: Checks) {
     if (measured.sql.over || measured.files.over) c.failed.push("A06 metadata <1ms " + label);
   }
   const signals = f.workspace("signals");
-  await f.start();
+  await f.start([], true);
+  const clock = observations(f).find((value) => value.kind === "clock");
+  const bounds = f.clockBounds;
+  if (!clock || !bounds || clock.at < bounds.before || clock.at > bounds.after)
+    throw new Error("service clock outside parent spawn/readiness bounds");
+  c.observations.serviceClock = { ...bounds, child: clock.at };
   const stream = await subscribe(f, "?instance=signals");
   const refresh = await subscribe(f, "?instance=alpha");
   const sourceEvents: number[] = [];
   const observer = watch(dirname(signals.dbPath), (_event, filename) => {
-    if (filename === "ledger.sqlite" || filename === "ledger.sqlite-wal")
-      sourceEvents.push(Number(process.hrtime.bigint()) / 1e6);
+    if (filename === "ledger.sqlite" || filename === "ledger.sqlite-wal") sourceEvents.push(hostTime());
   });
   try {
     for (const path of paths) {
@@ -87,8 +109,7 @@ export async function perfStage(f: Fixture, c: Checks) {
       c.observations[path] = { cold: cold.ms, warm: warm.ms, ...stats };
       if (stats.over) c.failed.push("hit <30ms " + path);
     }
-    // Writer and reader record the shared monotonic host clock. The timestamp
-    // is taken immediately after the independent Ledger transaction returns.
+    // Parent bounds validate the clock of each independent writer.
     const heartbeat = async () => {
       const start = stream.frames.length;
       await until(
@@ -110,7 +131,13 @@ export async function perfStage(f: Fixture, c: Checks) {
         commitObserved: number;
         received: number;
         wireAt: number;
-        nominalDebounceRelease: number | null;
+        scheduled: number;
+        released: number;
+        delivered: number;
+        debounceMs: number;
+        deliveryMs: number;
+        receiveMs: number;
+        writerBounds: { before: number; after: number };
         sourceObserved: number[];
         phase: string;
       }[] = [];
@@ -121,17 +148,48 @@ export async function perfStage(f: Fixture, c: Checks) {
         health.push((await f.exchange("/api/health")).ms);
         const sourceIndex = sourceEvents.length;
         const index = stream.frames.length;
-        const writer = f.writer(signals.path, name + "-" + i);
+        const taskId = name + "-" + i;
+        const writer = f.writer(signals.path, taskId);
         const commitObserved = Number(writer.stdout.trim());
         c.assert("independent writer " + name, writer.code === 0 && Number.isFinite(commitObserved));
-        const milestone = await stream.next("ledger.milestone", index);
+        if (commitObserved < writer.before || commitObserved > writer.after)
+          throw new Error("writer clock outside parent spawn/return bounds");
+        const milestone = await until(
+          async () =>
+            stream.frames
+              .slice(index)
+              .find((frame) => frame.event === "ledger.milestone" && frame.taskId === taskId),
+          Boolean,
+        );
         if (!milestone) throw new Error("missing milestone");
+        const id = frameId(milestone.id);
+        const delivery = observations(f).find((value) => value.kind === "delivery" && value.id === id);
+        if (delivery?.kind !== "delivery" || !delivery.debounce)
+          throw new Error("missing service debounce or delivery observation");
+        const { scheduled, released } = delivery.debounce;
+        if (
+          !(
+            writer.before <= scheduled &&
+            scheduled <= released &&
+            commitObserved <= released &&
+            released <= delivery.delivered &&
+            delivery.delivered <= milestone.wireAt &&
+            milestone.wireAt <= milestone.at
+          )
+        )
+          throw new Error("inconsistent cross-process event timestamps");
         const observed = sourceEvents.slice(sourceIndex);
         events.push({
-          id: milestone.id,
+          id,
           wireAt: milestone.wireAt,
           sourceObserved: observed,
-          nominalDebounceRelease: observed.length ? observed.at(-1)! + 200 : null,
+          scheduled,
+          released,
+          delivered: delivery.delivered,
+          debounceMs: released - scheduled,
+          deliveryMs: delivery.delivered - released,
+          receiveMs: milestone.at - delivery.delivered,
+          writerBounds: { before: writer.before, after: writer.after },
           phase: "quiescent",
           ms: milestone.at - commitObserved,
           commitObserved,
@@ -194,9 +252,6 @@ export async function perfStage(f: Fixture, c: Checks) {
       c.failed.push("heartbeat missing or delayed");
     if (healthDelta.some((ms) => ms >= 20)) c.failed.push("health additional RTT <20ms");
     if (eventDelta.some((ms) => ms >= 20)) c.failed.push("SSE additional observed RTT <20ms");
-    c.incomplete.push(
-      "SSE watcher timestamps are independent observer estimates; exact server-side debounce-release timestamp requires independent instrumentation",
-    );
   } finally {
     file(f.released, "");
     observer.close();
