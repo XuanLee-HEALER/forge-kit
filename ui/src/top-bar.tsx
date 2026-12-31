@@ -45,6 +45,7 @@ export interface TopBarProps {
   setTheme: (theme: Theme) => void;
   freshness?: Freshness[];
   updateFailed?: boolean;
+  pending?: boolean;
   retry: () => void;
 }
 
@@ -59,6 +60,7 @@ export function TopBar({
   setTheme,
   freshness,
   updateFailed,
+  pending,
   retry,
   openQuickJump,
 }: TopBarProps & { openQuickJump: (trigger: HTMLButtonElement) => void }) {
@@ -119,7 +121,7 @@ export function TopBar({
             data-state={
               updateFailed
                 ? "error"
-                : freshness?.some((item) => item.refreshing)
+                : pending || freshness?.some((item) => item.refreshing)
                   ? "refreshing"
                   : freshness?.some((item) => item.stale)
                     ? "stale"
@@ -129,7 +131,7 @@ export function TopBar({
           >
             {updateFailed
               ? "更新失败"
-              : freshness?.some((item) => item.refreshing)
+              : pending || freshness?.some((item) => item.refreshing)
                 ? "正在刷新"
                 : freshness?.some((item) => item.stale)
                   ? "待刷新"

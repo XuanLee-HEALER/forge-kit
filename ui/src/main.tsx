@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instanceApi, taskApi, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { ResourceView } from "./components";
 import { InstanceCostPage } from "./modules/cost";
@@ -17,22 +17,30 @@ function App() {
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const refreshRegistry = useCallback(() => setEpoch((value) => value + 1), []);
-  const client = useMemo(
-    () =>
-      new SnapshotClient(
-        route.instanceId
-          ? {
-              instanceId: route.instanceId,
-              refreshRegistry,
-            }
-          : undefined,
-      ),
-    [route.instanceId, epoch, refreshRegistry],
-  );
+  const previous = useRef<{ id?: string; client: SnapshotClient }>(undefined);
+  const client = useMemo(() => {
+    const home = previous.current?.client.get<HomeData>("/api/home");
+    const registered =
+      previous.current?.id !== route.instanceId && home?.state === "ready"
+        ? home.value.instances.find((row) => row.id === route.instanceId && row.online === true)
+        : undefined;
+    const next = new SnapshotClient(
+      route.instanceId
+        ? {
+            instanceId: route.instanceId,
+            root: registered?.root,
+            binding: registered?.binding,
+            refreshRegistry,
+          }
+        : undefined,
+    );
+    previous.current = { id: route.instanceId, client: next };
+    return next;
+  }, [route.instanceId, epoch, refreshRegistry]);
   useLayoutEffect(() => () => client.dispose(), [client]);
   const invalidate = useCallback(
     (id?: string) => {
-      if (!id || !route.instanceId || id === route.instanceId) client.withdraw();
+      if (!id || !route.instanceId || id === route.instanceId) client.withdraw(id);
     },
     [client, route.instanceId],
   );
@@ -44,7 +52,7 @@ function App() {
   );
   return (
     <SnapshotContext.Provider value={client}>
-      <TaskTreeExpansionProvider>
+      <TaskTreeExpansionProvider key={JSON.stringify([route.instanceId, epoch])}>
         <Page
           key={JSON.stringify([route.instanceId, route.taskId, epoch])}
           {...{ route, navigate, client, live }}
@@ -82,21 +90,15 @@ function Page({
     live.completion(task ? "workflow" : id ? "workspace" : "home"),
   );
   const data = request.resource.state === "ready" ? request.resource.value : undefined;
-  const freshness =
-    data && "instances" in data
-      ? data.instances.map((entry) => entry.freshness).filter(Boolean)
-      : data && "freshness" in data && data.freshness
-        ? [data.freshness]
-        : undefined;
+  const [, setStatusRevision] = useState(0);
+  useLayoutEffect(() => client.subscribeStatus(() => setStatusRevision((value) => value + 1)), [client]);
+  const status = client.visibleStatus();
   return (
     <>
       <QuickJump
         navbar={{
           ...navbar,
-          freshness,
-          updateFailed:
-            request.resource.state === "failed" ||
-            (request.resource.state === "ready" && Boolean(request.resource.updateError)),
+          ...status,
           instanceName: data && "instance" in data ? data.instance.name : undefined,
           taskTitle: data && "task" in data ? data.task.title : undefined,
         }}

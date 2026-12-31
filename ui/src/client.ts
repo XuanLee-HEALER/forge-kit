@@ -1,7 +1,9 @@
 import { createContext } from "react";
 import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { Overview, SessionList, TaskDetail } from "./contracts";
+import type { Freshness } from "./top-bar";
 import { validateWorkflow } from "./pipeline/validate";
+import { validateHome, validateWorkspace, validateBlueprint, validateArchived } from "./telemetry/validate";
 
 interface Failure {
   message: string;
@@ -90,6 +92,7 @@ export class SnapshotClient {
   private readRevisions = new WeakMap<Ready<unknown>, number>();
   private requests = new Map<string, PendingRequest>();
   private observations = new Map<string, Observation>();
+  private statusListeners = new Set<() => void>();
   private generation = 0;
   private disposed = false;
   private bindingVersion = 0;
@@ -100,6 +103,33 @@ export class SnapshotClient {
   /** Preserve instance invalidation across resource loading transitions and subsequent recovery. */
   get bindingState() {
     return { version: this.bindingVersion, valid: !this.bindingInvalid && !this.disposed };
+  }
+
+  /** Summarize only observed snapshots and in-flight reads for the shared status display. */
+  visibleStatus() {
+    const freshness: Freshness[] = [];
+    let updateFailed = false;
+    for (const [path] of this.observations) {
+      const resource = this.get<{ freshness?: Freshness }>(path);
+      if (resource.state === "failed" || (resource.state === "ready" && resource.updateError))
+        updateFailed = true;
+      if (resource.state !== "ready") continue;
+      if (path === "/api/home" && validateHome(resource.value))
+        freshness.push(...resource.value.instances.map((row) => row.freshness));
+      else if (resource.value.freshness) freshness.push(resource.value.freshness);
+    }
+    return { freshness, updateFailed, pending: this.requests.size > 0 };
+  }
+
+  subscribeStatus(listener: () => void): () => void {
+    this.statusListeners.add(listener);
+    listener();
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+  private notifyStatus() {
+    for (const listener of this.statusListeners) listener();
   }
 
   /** Expose only accepted and currently observed archive pages to local navigation. */
@@ -160,6 +190,7 @@ export class SnapshotClient {
       controller,
       promise,
     });
+    this.notifyStatus();
     return promise;
   }
 
@@ -249,11 +280,13 @@ export class SnapshotClient {
     };
     observation.listeners.add(update);
     this.observations.set(path, observation);
+    this.notifyStatus();
     return () => {
       observation.listeners.delete(update);
       if (observation.listeners.size > 0) return;
       this.observations.delete(path);
       this.cancel(path);
+      this.notifyStatus();
     };
   }
 
@@ -263,6 +296,7 @@ export class SnapshotClient {
     for (const path of this.requests.keys()) this.cancel(path);
     this.snapshots.clear();
     this.observations.clear();
+    this.statusListeners.clear();
   }
 
   private cancel(path: string): void {
@@ -285,6 +319,7 @@ export class SnapshotClient {
     if (!observation) return;
     observation.resource = resource;
     for (const update of observation.listeners) update();
+    this.notifyStatus();
   }
 
   private invalidate(matches: (path: string) => boolean, error: Failure): void {
@@ -367,41 +402,61 @@ export class SnapshotClient {
     return /\/(workspace|workflow|overview)$/.test(path);
   }
 
-  withdraw(): void {
+  withdraw(instanceId?: string): void {
+    if (!this.scope && instanceId) {
+      const resource = this.get<unknown>("/api/home");
+      if (resource.state === "ready" && validateHome(resource.value)) {
+        const instances = resource.value.instances.map((row) =>
+          row.id !== instanceId
+            ? row
+            : {
+                ...row,
+                online: false,
+                unavailable_reason: "工作台当前不可用，正在重新读取。",
+                active_task_count: null,
+                archived_count: null,
+                attention_count: null,
+                active_tasks: null,
+                health: {
+                  status: "unknown",
+                  issue_count: null,
+                  hygiene_count: null,
+                  hooks_trusted: null,
+                  hooks_total: null,
+                  top_issue: null,
+                  runs_bytes: null,
+                },
+                freshness: { stale: true, refreshing: false, refreshed_at: null },
+              },
+        );
+        this.cancel("/api/home");
+        const next = { ...resource, value: { instances } };
+        this.remember("/api/home", next);
+        this.publish("/api/home", next);
+        return;
+      }
+    }
     this.invalidateInstance(bindingFailure);
   }
 
   /** Check the physical binding for every instance response and the embedded identities where available. */
   private mismatch(path: string, resource: Ready<unknown>): "instance" | "resource" | null {
     if (path === "/api/home") {
-      const rows = (
-        resource.value as {
-          instances?: Array<{
-            id: unknown;
-            root: unknown;
-            binding: unknown;
-            health: unknown;
-            active_tasks: unknown;
-            freshness: unknown;
-          }>;
-        }
-      )?.instances;
+      if (!validateHome(resource.value)) return "resource";
+      const rows = resource.value.instances;
       if (
-        !Array.isArray(rows) ||
-        rows.some(
-          (row) =>
-            !row ||
-            typeof row.id !== "string" ||
-            typeof row.root !== "string" ||
-            typeof row.binding !== "string" ||
-            !row.binding ||
-            !row.health ||
-            !row.freshness ||
-            !(row.active_tasks === null || Array.isArray(row.active_tasks)),
-        ) ||
-        rows.map((row) => row.binding).join(",") !== (resource.binding ?? "")
+        rows.some((row) => !row.binding) ||
+        rows.map((row) => row.binding).join(",") !== (resource.binding ?? "") ||
+        new Set(rows.map((row) => row.id)).size !== rows.length
       )
         return "resource";
+      if (
+        !this.bindingInvalid &&
+        this.scope?.binding &&
+        rows.find((row) => row.id === this.scope?.instanceId)?.binding !== this.scope.binding
+      ) {
+        this.invalidateInstance(bindingFailure);
+      }
       return null;
     }
     if (!this.scope) return null;
@@ -410,6 +465,9 @@ export class SnapshotClient {
     const base = instanceApi(instanceId);
     if (!resource.binding || (binding && resource.binding !== binding) || !address.startsWith(`${base}/`))
       return "instance";
+    if (address === `${base}/workspace` && !validateWorkspace(resource.value)) return "resource";
+    if (address === `${base}/blueprint` && !validateBlueprint(resource.value)) return "resource";
+    if (address === `${base}/archived` && !validateArchived(resource.value)) return "resource";
     if (address === `${base}/overview` || address === `${base}/workspace`) {
       const instance = (resource.value as Overview | null)?.instance;
       if (

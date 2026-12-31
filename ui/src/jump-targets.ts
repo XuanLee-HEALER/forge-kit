@@ -6,7 +6,7 @@ type Destination =
   | { kind: "tab"; id: TaskTab }
   | { kind: "instance"; id: string; current: boolean; offline: boolean }
   | { kind: "page"; id: string; href: string }
-  | { kind: "task"; id: string; href: string; status: Task["status"]; parentId?: string };
+  | { kind: "task"; id: string; href: string; status: Task["status"]; instanceId: string; parentId?: string };
 
 export type JumpTarget = Destination & {
   key: string;
@@ -52,12 +52,16 @@ export function jumpTargets(
   if (globalTasks?.length)
     groups.push({
       label: "任务",
-      entries: globalTasks.map(({ instanceId, task }) => ({
+      entries: [
+        ...globalTasks.filter((row) => row.instanceId === selectedInstanceId),
+        ...globalTasks.filter((row) => row.instanceId !== selectedInstanceId),
+      ].map(({ instanceId, task }) => ({
         ...target({
           kind: "task",
           id: task.task_id,
           label: task.title,
           status: task.status,
+          instanceId,
           href: taskHref(instanceId, task.task_id),
           ...(task.parent_task_id && { parentId: task.parent_task_id }),
         }),
@@ -90,7 +94,9 @@ export function matchJumpTargets(groups: JumpGroup[], query: string): JumpGroup[
           (entry) =>
             entry.label.toLowerCase().includes(term) ||
             entry.id.toLowerCase().includes(term) ||
-            (entry.kind === "task" && entry.parentId?.toLowerCase().includes(term)),
+            (entry.kind === "task" &&
+              (entry.instanceId.toLowerCase().includes(term) ||
+                entry.parentId?.toLowerCase().includes(term))),
         )
       : entries;
     return matching.length ? [{ label, entries: matching }] : [];

@@ -47,7 +47,10 @@ function JumpOption({
       <div className="quick-jump-label">
         <strong>{entry.label}</strong>
         {(entry.kind === "task" || (entry.kind === "instance" && entry.id !== entry.label)) && (
-          <code>{entry.id}</code>
+          <code>
+            {entry.id}
+            {entry.kind === "task" && <> · {entry.instanceId}</>}
+          </code>
         )}
         {entry.kind === "task" && entry.parentId && (
           <code className="quick-jump-parent" title={entry.parentId}>
@@ -134,8 +137,10 @@ export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJ
       return;
     close();
     if (entry.kind === "tab") selectTaskTab(route, navigate, entry.id);
-    else if (entry.kind === "instance") navigate(instanceHref(entry.id));
-    else navigate(entry.href);
+    else if (entry.kind === "instance") {
+      if (entry.id === route.instanceId && client?.bindingState.valid === false) navbar.retry();
+      navigate(instanceHref(entry.id));
+    } else navigate(entry.href);
   };
 
   useLayoutEffect(() => {

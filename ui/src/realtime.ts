@@ -56,11 +56,9 @@ export function useLive(
   };
   useEffect(() => {
     const source = new EventSource("/api/events");
-    let connected = false;
     source.onopen = () => {
       setStatus("connected");
-      if (connected) setConnectionRevision(++sequence.current);
-      connected = true;
+      setConnectionRevision(++sequence.current);
     };
     source.onerror = () => setStatus(source.readyState === EventSource.CLOSED ? "closed" : "reconnecting");
     for (const topic of [...topics, "registry.updated", "snapshot.required", "readmodel.updated"] as const)
