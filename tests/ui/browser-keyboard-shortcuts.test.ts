@@ -3,6 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import { installM3Data, sameFile } from "./browser-changes-cost-fixture";
 import { mainSession, primaryTask } from "./browser-content";
 import {
+  catalogTraffic,
   closedPalette,
   exact,
   focused,
@@ -11,6 +12,7 @@ import {
   locationState,
   neutral,
   noTraffic,
+  openArchive,
   openPalette,
   palette,
   paletteInput,
@@ -61,13 +63,16 @@ async function checkTabParity(page: Page, origin: string, traffic: KeyboardTraff
       await quiet(page, traffic);
       expect(await locationState(page)).toEqual({ path: to, history: before.history + 1 });
       const result = requestSequence(traffic, start);
-      const childReads = result.reads.filter((path) => path.startsWith(taskApi + "/"));
+      const childReads = result.reads.filter(
+        (path) => path.startsWith(taskApi + "/") && path !== taskApi + "/workflow",
+      );
       if (resource) {
         expect(childReads.map((value) => value.split("?")[0])).toEqual([taskApi + resource]);
       } else {
         expect(childReads).toEqual([]);
       }
-      expect(result.subscriptions).toEqual([]);
+      const scoped = id === "sessions" || id === "changes";
+      expect(result.subscriptions).toEqual(scoped ? ["/api/events?instance=alpha&task=" + primaryTask] : []);
       results.push(result);
       await page.goBack();
       await page.waitForURL(origin + from);
@@ -85,7 +90,7 @@ async function checkTabParity(page: Page, origin: string, traffic: KeyboardTraff
 async function checkSameTabTarget(page: Page, origin: string, traffic: KeyboardTraffic) {
   await page.goto(origin + taskPath);
   await page
-    .getByRole("button", { name: "原始事件", ...exact })
+    .getByRole("button", { name: /账本事件/ })
     .first()
     .click();
   await page.waitForURL(origin + taskPath + "?tab=artifacts");
@@ -192,13 +197,9 @@ async function checkInputGuards(page: Page, traffic: KeyboardTraffic) {
   await focused(wordmark);
   expect(await locationState(page)).toEqual(baseline);
 
-  const summary = page.locator(".health > summary");
-  await summary.click();
-  const doctor = page.getByRole("region", { name: "Doctor", ...exact });
-  await shown(doctor);
-  await compose(summary, ["1", "/", "Enter", "Escape"]);
-  await shown(doctor);
-  await focused(summary);
+  await compose(wordmark, ["1", "/", "Enter", "Escape"]);
+  await focused(wordmark);
+  expect(await locationState(page)).toEqual(baseline);
   await openPalette(page, "Control+k");
   await compose(paletteInput(page), ["1", "ArrowDown", "/", "Enter", "Escape"]);
   await shown(palette(page));
@@ -214,20 +215,17 @@ async function checkInputGuards(page: Page, traffic: KeyboardTraffic) {
   expect(await selected.innerText()).not.toBe(old);
   await page.keyboard.press("Escape");
   await closedPalette(page);
-  await shown(doctor);
-  await focused(summary);
-  await page.keyboard.press("Escape");
-  await doctor.waitFor({ state: "hidden" });
+  await focused(wordmark);
   expect(await locationState(page)).toEqual(baseline);
   expect(await search.inputValue()).toBe("keep:12/");
-  await noTraffic(page, traffic, start);
+  await catalogTraffic(page, traffic, start);
 
   // Dispatch a real character with the wrong physical key code after composition has finished.
   await pressPhysicalCharacter(page, "/", "KeyQ", 81);
   await focused(search);
   await wordmark.focus();
   await pressPhysicalCharacter(page, "1", "KeyQ", 81);
-  await activeView(page, "门禁与进展", "门禁矩阵");
+  await activeView(page, "门禁与进展", "Spec & Freeze");
 }
 
 test("K05 numbers follow mouse tab navigation and respect native input, modifiers and composition", async () => {
@@ -236,14 +234,14 @@ test("K05 numbers follow mouse tab navigation and respect native input, modifier
     await checkSameTabTarget(page, fixture.origin, traffic);
     await checkInputGuards(page, traffic);
     await page.goto(fixture.origin + overview);
-    await shownText(page, "归档任务");
+    await shown(page.getByRole("button", { name: "归档账本", ...exact }));
     await quiet(page, traffic);
     const state = await locationState(page);
     const start = traffic.starts.length;
     await neutral(page).focus();
     for (let key = 1; key <= 5; key++) await page.keyboard.press(String(key));
     await focused(neutral(page));
-    await shownText(page, "归档任务");
+    await shown(page.getByRole("button", { name: "归档账本", ...exact }));
     expect(await locationState(page)).toEqual(state);
     await noTraffic(page, traffic, start);
   });
@@ -256,6 +254,7 @@ async function searchFromShortcut(page: Page, traffic: KeyboardTraffic, name: st
   const origin = neutral(page);
   const state = await locationState(page);
   await search.fill(query);
+  await quiet(page, traffic);
   await origin.focus();
   const start = traffic.starts.length;
   await page.keyboard.press("/");
@@ -282,13 +281,15 @@ test("K06 slash focuses each current search without changing or submitting its q
   await withPage(async (page, fixture, traffic) => {
     await installM3Data(page, fixture.origin);
     await page.goto(fixture.origin + overview);
+    await openArchive(page);
     await searchFromShortcut(page, traffic, "搜索归档任务", "ARCHIVE");
     await openPalette(page, "Control+k");
     await page.keyboard.type(primaryTask);
+    await shown(palette(page).getByRole("option", { selected: true }));
     await page.keyboard.press("Enter");
     await closedPalette(page);
     await page.waitForURL(fixture.origin + taskPath);
-    await activeView(page, "门禁与进展", "门禁矩阵");
+    await activeView(page, "门禁与进展", "Spec & Freeze");
     await neutral(page).focus();
     await page.keyboard.press("3");
     await page.waitForURL(fixture.origin + taskPath + "?tab=changes");

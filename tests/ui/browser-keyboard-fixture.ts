@@ -14,7 +14,7 @@ export const activeTitle = "Index reader contract";
 export const archiveTitle = "Retired reporter contract";
 export const offlineId = "offline";
 export const tabs = [
-  ["overview", "门禁与进展", "门禁矩阵", null],
+  ["overview", "门禁与进展", "Spec & Freeze", null],
   ["sessions", "会话", "会话树", "/sessions"],
   ["changes", "变更", "此任务没有仓库挂载。", "/changes"],
   ["artifacts", "文件与事件", "选择一个文件查看内容。", "/artifacts"],
@@ -124,6 +124,11 @@ export function keyboardBrowser() {
       await fixture.start();
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      if (options.colorScheme === "dark")
+        await page.addInitScript(() => {
+          if (location.protocol === "http:" && localStorage.getItem("forge-ui-theme") === null)
+            localStorage.setItem("forge-ui-theme", "dark");
+        });
       const traffic = observeRequests(page);
       await run(page, fixture, traffic);
       expect(traffic.errors).toEqual([]);
@@ -159,4 +164,30 @@ export function requestSequence(traffic: KeyboardTraffic, start: number) {
   const reads = requests.filter(({ stream }) => !stream).map(({ path }) => path);
   const subscriptions = requests.filter(({ stream }) => stream).map(({ path }) => path);
   return { reads, subscriptions };
+}
+
+/** Open the explicitly lazy archive ledger before using its currently loaded records. */
+export async function openArchive(page: Page) {
+  const button = page.getByRole("button", { name: "归档账本", ...exact });
+  await shown(button);
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await shown(page.getByRole("searchbox", { name: "搜索归档任务", ...exact }));
+}
+
+/** Opening the global catalog may read home; selection and filtering may not fetch details. */
+export async function catalogTraffic(page: Page, traffic: KeyboardTraffic, start: number) {
+  await quiet(page, traffic);
+  const requests = traffic.starts.slice(start);
+  expect(
+    requests.every(({ method, path, stream }) => method === "GET" && !stream && path === "/api/home"),
+  ).toBe(true);
+}
+
+/** Move native keyboard selection to a particular matching candidate without clicking it. */
+export async function highlightOption(page: Page, candidate: Locator) {
+  await shown(candidate);
+  const limit = await options(page).count();
+  for (let index = 0; index < limit && (await candidate.getAttribute("aria-selected")) !== "true"; index++)
+    await page.keyboard.press("ArrowDown");
+  expect(await candidate.getAttribute("aria-selected")).toBe("true");
 }

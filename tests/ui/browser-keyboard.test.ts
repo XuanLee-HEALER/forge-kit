@@ -6,9 +6,11 @@ import {
   activeTitle,
   alphaApi,
   archiveTitle,
+  catalogTraffic,
   closedPalette,
   exact,
   focused,
+  highlightOption,
   jump,
   keyboardBrowser,
   type KeyboardTraffic,
@@ -17,6 +19,7 @@ import {
   neutral,
   noTraffic,
   offlineId,
+  openArchive,
   openPalette,
   options,
   palette,
@@ -63,7 +66,7 @@ async function chooseBackdrop(page: Page) {
   await page.mouse.click(bounds!.x + bounds!.width / 2, bounds!.y - 3);
 }
 
-test("K01 opens on every view, preserves the active control, and closes Doctor one layer at a time", async () => {
+test("K01 opens on every view, preserves the active control, and closes configuration one layer at a time", async () => {
   await withPage(async (page, fixture) => {
     await page.addInitScript(() => {
       const platform = sessionStorage.getItem("keyboard-test-platform") ?? "macOS";
@@ -77,9 +80,9 @@ test("K01 opens on every view, preserves the active control, and closes Doctor o
     });
     const banner = page.getByRole("banner");
     const archiveSearch = page.getByRole("searchbox", { name: "搜索归档任务", ...exact });
-    const doctor = banner.locator(".health");
-    const summary = doctor.locator("summary");
+    const summary = page.getByRole("button", { name: "配置与健康", ...exact });
     await page.goto(fixture.origin + overview);
+    await openArchive(page);
     await shown(archiveSearch);
     expect(await jump(page).innerText()).toContain("⌘K");
     const [barBox, buttonBox] = await Promise.all([banner.boundingBox(), jump(page).boundingBox()]);
@@ -117,14 +120,14 @@ test("K01 opens on every view, preserves the active control, and closes Doctor o
     expect(await locationState(page)).toEqual(initial);
 
     await summary.click();
-    await shown(page.getByRole("region", { name: "Doctor", ...exact }));
+    expect(await summary.getAttribute("aria-expanded")).toBe("true");
     await openPalette(page, "Control+k");
     await page.keyboard.press("Escape");
     await closedPalette(page);
-    expect(await doctor.getAttribute("open")).not.toBeNull();
+    expect(await summary.getAttribute("aria-expanded")).toBe("true");
     await focused(summary);
     await page.keyboard.press("Escape");
-    expect(await doctor.getAttribute("open")).toBeNull();
+    expect(await summary.getAttribute("aria-expanded")).toBe("false");
     await focused(summary);
     expect(await locationState(page)).toEqual(initial);
 
@@ -154,7 +157,7 @@ test("K01 opens on every view, preserves the active control, and closes Doctor o
     fixture.registry([]);
     await page.evaluate(() => sessionStorage.setItem("keyboard-test-platform", "Linux"));
     await page.goto(fixture.origin + "/");
-    await shownText(page, "尚未登记工作台");
+    await shownText(page, "暂无登记工作台");
     expect(await jump(page).innerText()).toContain("Ctrl+K");
     const landing = await locationState(page);
     for (const chord of ["Meta+k", "Control+k", undefined]) {
@@ -170,8 +173,10 @@ test("K01 opens on every view, preserves the active control, and closes Doctor o
   });
 }, 45_000);
 
-async function catalog(page: Page, task: boolean) {
-  const names = task ? ["任务标签", "任务", "页面", "工作台"] : ["任务", "页面", "工作台"];
+async function catalog(page: Page, task: boolean, archiveOpen: boolean) {
+  await shown(group(page, "任务"));
+  await shown(group(page, "工作台"));
+  const names = task ? ["任务标签", "页面", "任务", "工作台"] : ["页面", "任务", "工作台"];
   expect(await groups(page).count()).toBe(names.length);
   for (const [index, name] of names.entries()) {
     const label = group(page, name);
@@ -186,11 +191,14 @@ async function catalog(page: Page, task: boolean) {
   const active = tasks.findIndex((text) => text.includes(activeTitle));
   const archived = tasks.findIndex((text) => text.includes(archiveTitle));
   expect(active).toBeGreaterThanOrEqual(0);
-  expect(archived).toBeGreaterThan(active);
+  if (archiveOpen) expect(archived).toBeGreaterThan(active);
+  else expect(archived).toBe(-1);
   expect(tasks[active]).toContain(primaryTask);
   expect(tasks[active]).toContain("进行中");
-  expect(tasks[archived]).toContain(archiveTask);
-  expect(tasks[archived]).toContain("已关闭");
+  if (archiveOpen) {
+    expect(tasks[archived]).toContain(archiveTask);
+    expect(tasks[archived]).toContain("已关闭");
+  }
   const pages = group(page, "页面");
   await shown(pages.getByRole("option", { name: /工作台总览/ }));
   await shown(pages.getByRole("option", { name: /成本与返工/ }));
@@ -216,11 +224,15 @@ async function checkHighlight(page: Page, index: number) {
 
 async function checkCatalogFilters(page: Page, traffic: KeyboardTraffic) {
   const filter = page.getByRole("searchbox", { name: "搜索归档任务", ...exact });
-  await filter.fill("hidden by the overview");
-  await shownText(page, "没有符合筛选条件的任务。");
+  await filter.fill("reporter");
+  await shownText(page, archiveTitle);
+  await quiet(page, traffic);
   const start = traffic.starts.length;
   const initial = await locationState(page);
   await openPalette(page);
+  await shown(group(page, "任务"));
+  await catalogTraffic(page, traffic, start);
+  const filterStart = traffic.starts.length;
   for (const [query, name, result] of [
     ["rEpOrTeR", "任务", archiveTitle],
     ["R-aRcHi", "任务", archiveTask],
@@ -253,8 +265,8 @@ async function checkCatalogFilters(page: Page, traffic: KeyboardTraffic) {
   await checkHighlight(page, 0);
   await page.keyboard.press("Escape");
   await closedPalette(page);
-  await noTraffic(page, traffic, start);
-  expect(await filter.inputValue()).toBe("hidden by the overview");
+  await noTraffic(page, traffic, filterStart);
+  expect(await filter.inputValue()).toBe("reporter");
   expect(await locationState(page)).toEqual(initial);
 }
 
@@ -283,11 +295,11 @@ const destinations = [
     kind: "link",
     mouse: archiveTitle + " " + archiveTask,
   },
-  { from: taskPath, to: overview, query: "工作台总览", marker: "归档任务", kind: "link", mouse: "总览" },
+  { from: taskPath, to: overview, query: "工作台总览", marker: "归档账本", kind: "link", mouse: "alpha" },
   { from: overview, to: cost, query: "成本与返工", marker: "成本与返工", kind: "link", mouse: "成本与返工" },
-  { from: overview, to: "/w/bravo", query: "bravo", marker: activeTitle, kind: "instance", mouse: "bravo" },
+  { from: "/", to: "/w/bravo", query: "bravo", marker: activeTitle, kind: "instance", mouse: "bravo" },
   {
-    from: overview,
+    from: "/",
     to: "/w/" + offlineId,
     query: "offline fixture",
     marker: "The instance root is missing.",
@@ -304,10 +316,18 @@ async function visitDestination(
   viaKeyboard: boolean,
 ) {
   await page.goto(origin + command.from);
-  await shownText(page, command.from === overview ? "归档任务" : "门禁矩阵");
+  if (command.from === overview) await shown(page.getByRole("button", { name: "归档账本", ...exact }));
+  else await shownText(page, command.from === "/" ? "工作台总览" : "Spec & Freeze");
+  if (command.to === taskHref("alpha", archiveTask)) await openArchive(page);
   await quiet(page, traffic);
   const state = await locationState(page);
-  const start = traffic.starts.length;
+  let start = traffic.starts.length;
+  const offlineResponse =
+    command.to === "/w/" + offlineId
+      ? page.waitForResponse(
+          (response) => new URL(response.url()).pathname === `/api/instances/${offlineId}/workspace`,
+        )
+      : undefined;
   if (viaKeyboard) {
     const form = page.locator("#keyboard-fixture");
     if (command.kind === "tab") {
@@ -329,7 +349,13 @@ async function visitDestination(
     }
     await paletteInput(page).fill(command.query);
     await shown(chosen(page));
-    await noTraffic(page, traffic, start);
+    if (command.kind === "instance")
+      await highlightOption(
+        page,
+        group(page, "工作台").getByRole("option", { name: new RegExp(command.mouse, "i") }),
+      );
+    await catalogTraffic(page, traffic, start);
+    start = traffic.starts.length;
     await page.keyboard.down("Enter");
     await closedPalette(page);
     await page.keyboard.down("Enter");
@@ -346,16 +372,19 @@ async function visitDestination(
   } else if (command.kind === "tab") {
     await tab(page, command.mouse).click();
   } else if (command.kind === "instance") {
-    await page.getByRole("combobox", { name: "工作台", ...exact }).selectOption(command.mouse);
+    await page.locator(`main a[href="${command.to}"]`).first().click();
   } else {
-    await page.getByRole("link", { name: command.mouse, ...exact }).click();
+    await page.locator(`a[href="${command.to}"]`).first().click();
   }
   await page.waitForURL(origin + command.to);
   const content = page.locator("main");
-  await shownText(content, command.marker);
-  if (command.to === "/w/" + offlineId) {
-    await shownText(page.getByRole("banner").locator(".instance-meta"), "离线");
-  }
+  if (command.marker === "归档账本") await shown(page.getByRole("button", { name: "归档账本", ...exact }));
+  else if (offlineResponse) {
+    const response = await offlineResponse;
+    expect(response.status()).toBe(503);
+    const { error } = await response.json();
+    await shownText(content.getByRole("alert"), error.message);
+  } else await shownText(content, command.marker);
   if (command.to.includes("/tasks/")) {
     const selected = command.kind === "tab" ? "会话" : "门禁与进展";
     await shown(page.getByRole("tabpanel", { name: selected, ...exact }));
@@ -371,18 +400,20 @@ test("K02 directory grouping, mouse-equivalent execution and network boundaries"
     for (const path of [overview, cost, taskPath]) {
       const start = traffic.starts.length;
       await page.goto(fixture.origin + path);
-      await shown(page.locator(".health .state"));
+      await shown(page.getByRole("banner"));
+      if (path === overview) await openArchive(page);
       await quiet(page, traffic);
       const before = traffic.starts.length;
       const stable = requestSequence(traffic, start);
-      expect(stable.reads).toContain(alphaApi + "/overview");
-      expect(stable.subscriptions.filter((path) => path.includes("instance=alpha"))).toHaveLength(1);
+      expect(stable.reads).toContain(path === taskPath ? taskApi + "/workflow" : alphaApi + "/workspace");
+      expect(stable.reads).not.toContain(alphaApi + "/overview");
+      expect(stable.subscriptions).toEqual(["/api/events"]);
       await openPalette(page);
-      await catalog(page, path === taskPath);
+      await catalog(page, path === taskPath, path === overview);
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Escape");
       await closedPalette(page);
-      await noTraffic(page, traffic, before);
+      await catalogTraffic(page, traffic, before);
       console.info(
         "Chrome K02 stable and palette",
         JSON.stringify({ path, stable, palette: traffic.starts.slice(before) }),
@@ -390,34 +421,13 @@ test("K02 directory grouping, mouse-equivalent execution and network boundaries"
     }
 
     await page.goto(fixture.origin + overview);
-    await shownText(page, "归档任务");
+    await openArchive(page);
     await quiet(page, traffic);
     await checkCatalogFilters(page, traffic);
     for (const command of destinations) {
       const mouse = await visitDestination(page, fixture.origin, traffic, command, false);
       const keyboard = await visitDestination(page, fixture.origin, traffic, command, true);
-      if (command.to === "/w/" + offlineId) {
-        expect(keyboard.subscriptions).toEqual(mouse.subscriptions);
-        const instances = "/api/instances";
-        const counts = [mouse, keyboard].map(
-          ({ reads }) => reads.filter((path) => path === instances).length,
-        );
-        expect(Math.min(...counts)).toBeGreaterThanOrEqual(1);
-        expect(Math.abs(counts[0] - counts[1])).toBeLessThanOrEqual(1);
-        // The initial SSE registry snapshot may trigger one additional offline registry read.
-        const [shorter, longer] =
-          counts[0] <= counts[1] ? [mouse.reads, keyboard.reads] : [keyboard.reads, mouse.reads];
-        if (counts[0] === counts[1]) {
-          expect(longer).toEqual(shorter);
-        } else {
-          const candidates = longer.flatMap((path, index) =>
-            path === instances ? [longer.filter((_, i) => i !== index)] : [],
-          );
-          expect(candidates).toContainEqual(shorter);
-        }
-      } else {
-        expect(keyboard).toEqual(mouse);
-      }
+      expect(keyboard).toEqual(mouse);
       console.info("Chrome K02 execute", JSON.stringify({ url: command.to, mouse, keyboard }));
     }
     // A second workbench still contains this ID and title after the active binding loses its task.
@@ -436,12 +446,9 @@ test("K02 directory grouping, mouse-equivalent execution and network boundaries"
       page.getByRole("alert").filter({ hasText: "The task was not found" }),
       "The task was not found in this instance.",
     );
-    expect(traffic.starts.slice(start).some(({ path }) => path === taskApi)).toBe(true);
+    expect(traffic.starts.slice(start).some(({ path }) => path === taskApi + "/workflow")).toBe(true);
     expect(traffic.starts.slice(start).some(({ path }) => path.includes("/bravo/"))).toBe(false);
-    await page
-      .locator("main")
-      .getByRole("link", { name: "工作台总览", ...exact })
-      .click();
+    await page.getByRole("navigation", { name: "工作台路径" }).locator(`a[href="${overview}"]`).click();
     await page.waitForURL(fixture.origin + overview);
   });
 }, 75_000);
@@ -450,7 +457,7 @@ test("IME selection protects a valid palette choice and ordinary Enter recovers 
   await withPage(async (page, fixture, traffic) => {
     nameCatalog(fixture);
     await page.goto(fixture.origin + taskPath);
-    await shownText(page, "门禁矩阵");
+    await shownText(page, "Spec & Freeze");
     await quiet(page, traffic);
     await neutral(page).focus();
     await openPalette(page, "Control+k");
@@ -458,6 +465,7 @@ test("IME selection protects a valid palette choice and ordinary Enter recovers 
     await shown(chosen(page));
     expect(await chosen(page).innerText()).toContain("会话");
     const choice = await chosen(page).innerText();
+    await quiet(page, traffic);
     const initial = await locationState(page);
     const start = traffic.starts.length;
     for (const scenario of ["composing", "ended", "Process", "Unidentified"]) {
