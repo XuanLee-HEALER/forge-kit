@@ -697,7 +697,7 @@ test("D03 sweep snapshot reads and callback exceptions release the standard ledg
   // Historical ledgers predate the runbooks table. A read-only sweep must not migrate them.
   const historical = new Ledger(root);
   try {
-    historical.db.exec("DROP TABLE runbooks");
+    historical.db.run("DROP TABLE runbooks");
   } finally {
     historical.closeDb();
   }
