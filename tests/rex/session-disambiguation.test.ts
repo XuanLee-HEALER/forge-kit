@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   candidate,
@@ -255,6 +255,13 @@ test("T09: unavailable status prevents active, label, or time selection and malf
     for (const reply of bad) {
       await scenario(f, [pane(a, { status: status(active(a)) }), pane(b, { label: named, status: reply })]);
     }
+    // B would be the sole active pane if an invalid identity or later record were skipped.
+    await scenario(f, [pane(a), pane(b, { label: named, status: status(active(b)) })], b);
+    for (const changes of malformedRecords) {
+      await scenario(f, [pane(a), pane(b, { label: named, status: status(active(b, changes)) })]);
+      await scenario(f, [pane(a), pane(b, { label: named, status: status(active(b), active(b, changes)) })]);
+    }
+    await scenario(f, [pane(a), pane(b, { label: named, status: status(active(b), { state: "working" }) })]);
     await scenario(f, [pane(a), pane(b, { label: named, status: failed })]);
     await scenario(f, [pane(candidate(1, 60)), pane(b, { status: failed })]);
   } finally {
@@ -265,6 +272,10 @@ test("T09: unavailable status prevents active, label, or time selection and malf
 test("T11/T12: locked occupation changes and confirmation failures preserve publication boundaries", async () => {
   const f = discoveryFixture();
   try {
+    // A stable set selects active A; if A disappears, B is uniquely unnamed.
+    // Reusing just the remaining evidence would incorrectly select B.
+    await scenario(f, [pane(a, { status: status(active(a)) }), pane(b), pane(c, { label: named })], a);
+    await scenario(f, [pane(b), pane(c, { label: named })], b);
     for (const targets of [
       [a, b, c],
       [a, b],
@@ -285,7 +296,9 @@ test("T11/T12: locked occupation changes and confirmation failures preserve publ
       f.roster(
         listings(
           f,
-          targets.map((target) => pane(target, target === a ? { status: injection } : undefined)),
+          targets.map((target) =>
+            pane(target, target === a ? { status: injection } : target === c ? { label: named } : undefined),
+          ),
         ),
       );
       f.assertTarget(await f.start("new-root"), targets.length === 2 ? b : undefined);
@@ -313,7 +326,7 @@ test("T11/T12: locked occupation changes and confirmation failures preserve publ
           JSON.stringify(status(active(a))!.value) +
           "));",
       };
-      f.roster(listings(f, [pane(a, { status: injection }), pane(b), pane(c)]));
+      f.roster(listings(f, [pane(a, { status: injection }), pane(b), pane(c, { label: named })]));
       f.assertTarget(await f.start("new-root"));
       expect(f.records()).toHaveLength(1);
     }
@@ -429,29 +442,115 @@ test("T13: lock budget starts after discovery; write and rename confirmations in
   }
 }, 30_000);
 
+test("T13: lock occupancy snapshot consumes the same budget as confirmation", async () => {
+  const f = discoveryFixture();
+  try {
+    const owner = candidate(4);
+    const occupied = { ...f.record("occupied", c), process: owner.identity };
+    for (const elapsed of [400, 950]) {
+      f.seed([occupied]);
+      f.processes([a, b, c, owner]);
+      const ps = join(f.bin, "ps");
+      const original = readFileSync(ps, "utf8");
+      const marker = join(f.root, "slow-occupancy");
+      // Arm only after all status evidence has been collected, before the locked occupancy snapshot.
+      writeFileSync(
+        ps,
+        original.replace(
+          "#!/bin/sh\n",
+          "#!/bin/sh\n" +
+            'if [ "$2" = "-axo" ] && [ -f "' +
+            marker +
+            '" ]; then\n' +
+            '  rm "' +
+            marker +
+            '"\n' +
+            '  printf "%s" "' +
+            (startTime + elapsed) +
+            '" > "$FIXTURE_CLOCK"\n' +
+            "fi\n",
+        ),
+      );
+      const slow = {
+        script:
+          "writeFileSync(" +
+          JSON.stringify(marker) +
+          ", 'armed'); console.log(JSON.stringify({records:[]}));",
+      };
+      f.roster(listings(f, [pane(a, { status: status(active(a)) }), pane(b, { status: slow }), pane(c)]));
+      const result = await f.start("slow-occupancy");
+      f.assertTarget(result, elapsed < 950 ? a : undefined);
+      expect(f.records()).toEqual([occupied, result]);
+      expect(stateCalls(f)).toHaveLength(2);
+      expect(stateCalls(f).every((args) => !args.includes(c.block))).toBe(true);
+      const requests = f.requests().filter(({ locked }) => locked);
+      const psRequests = requests.filter(({ command }) => command === "ps");
+      expect(psRequests[0]).toMatchObject({
+        args: ["-ww", "-axo", "pid=,ppid=,pgid=,tpgid=,tty=,stat=,lstart=,comm="],
+        timeout: 950,
+        started: startTime,
+        lockStarted: startTime,
+      });
+      for (const request of requests) {
+        expect(request.timeout).toBeGreaterThan(0);
+        expect(request.started + request.timeout).toBeLessThanOrEqual(startTime + 950);
+      }
+      if (elapsed < 950) {
+        const remaining = 950 - elapsed;
+        expect(psRequests[1]).toMatchObject({ started: startTime + elapsed, timeout: remaining });
+        expect(
+          psRequests.find(({ args }) => args[1] === "-p" && args[2] === String(owner.identity.pid)),
+        ).toMatchObject({ started: startTime + elapsed, timeout: remaining });
+        const firstConfirm = requests.find(({ command }) => command === "rex");
+        expect(firstConfirm).toMatchObject({
+          args: ["block", "call", "-s", a.selector, "-b", a.block, "process"],
+          started: startTime + elapsed,
+          timeout: remaining,
+        });
+      } else {
+        expect(psRequests).toHaveLength(1);
+        expect(requests.filter(({ command }) => command === "rex")).toEqual([]);
+      }
+    }
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
+
 test("T14: corrected query and rename-time failure retry the same record without moving a live occupant", async () => {
   const f = discoveryFixture();
   try {
     const occupied = f.record("occupied", c);
-    f.seed([occupied]);
-    f.processes([a, b, c]);
-    const good = pane(a, { status: status(active(a)) });
-    f.roster(listings(f, [pane(b, { status: failed }), good, pane(c)]));
-    const prior = await f.start("retry");
-    f.assertTarget(prior);
-    expect(f.records()).toEqual([occupied, prior]);
-    const response = JSON.stringify(terminal(f, a.identity.pid));
-    const reply = {
-      script: "if (count === 3) process.exit(1); console.log(" + JSON.stringify(response) + ");",
-    };
-    f.roster(listings(f, [pane(c), pane(b), pane(a, { ...good.options, reply })]));
-    const published = await f.start("retry", "resume");
-    f.assertTarget(published, a, false);
-    expect(published).toMatchObject({ name: prior.name, started_at: prior.started_at });
-    expect(f.records()).toEqual([occupied, published]);
-    f.roster(listings(f, [good, pane(c), pane(b)]));
-    f.assertTarget(await f.start("retry", "resume"), a);
-    expect(f.records()).toEqual([occupied, published]);
+    for (const reversed of [false, true]) {
+      f.seed([occupied]);
+      f.processes([a, b, c]);
+      const order = (panes: Pane[]) => listings(f, reversed ? [...panes].reverse() : panes);
+      const initial = pane(a, { status: status(active(a)) });
+      f.roster(order([pane(b, { status: failed }), initial, pane(c)]));
+      const prior = await f.start("retry");
+      f.assertTarget(prior);
+      expect(f.records()).toEqual([occupied, prior]);
+      const response = JSON.stringify(terminal(f, a.identity.pid));
+      const reply = {
+        script: "if (count === 3) process.exit(1); console.log(" + JSON.stringify(response) + ");",
+      };
+      let published: Awaited<ReturnType<Fixture["start"]>> | undefined;
+      for (const [index, rename] of [true, false, true].entries()) {
+        const now = startTime + (index + 1) * 10_000;
+        const good = pane(a, { status: status(active(a, { updated_at: new Date(now).toISOString() })) });
+        f.roster(order([pane(c), pane(b), rename ? good : pane(a, { ...good.options, reply })]));
+        writeFileSync(f.clock, String(now));
+        f.clearCalls();
+        const result = await f.start("retry", "resume", false);
+        f.assertTarget(result, a, rename);
+        expect(result).toMatchObject({ name: prior.name, started_at: prior.started_at });
+        expect(f.records()).toEqual([occupied, result]);
+        if (published) expect(result).toEqual(published);
+        published = result;
+        expect(stateCalls(f)).toHaveLength(2);
+        expect(stateCalls(f).every((args) => !args.includes(c.block))).toBe(true);
+      }
+    }
   } finally {
     f.cleanup();
   }
