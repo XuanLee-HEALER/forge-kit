@@ -1,4 +1,5 @@
 import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
+import { ledgerDbPath } from "../../ledger/base/types";
 import { sha256Hex } from "../../shared/hash";
 import { notFound, UiError } from "./http-error";
 import { instanceSnapshot } from "../instances";
@@ -17,6 +18,16 @@ function rootBinding(instance: Instance): string {
   } catch (error) {
     if (missingPath(error)) state = "missing";
   }
+  let database: string | undefined;
+  if (state === "online") {
+    try {
+      const path = ledgerDbPath(instance.root);
+      const main = lstatSync(path, { bigint: true });
+      if (main.isFile() && realpathSync.native(path) === path) database = `${main.dev}:${main.ino}`;
+    } catch {
+      // A missing or unavailable database still has an observable registration binding.
+    }
+  }
   return sha256Hex(
     JSON.stringify([
       instance.id,
@@ -26,11 +37,12 @@ function rootBinding(instance: Instance): string {
       state,
       stat?.dev.toString(),
       stat?.ino.toString(),
+      database,
     ]),
   );
 }
 
-type BoundInstance = { instance: Instance; binding: string; revision: string };
+export type BoundInstance = { instance: Instance; binding: string; revision: string };
 
 export class InstanceBindings {
   private revision: string | undefined;

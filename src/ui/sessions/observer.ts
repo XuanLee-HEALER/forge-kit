@@ -3,9 +3,14 @@ import { basename, extname, join } from "node:path";
 import { isPathWithin } from "../../shared/fs-safe";
 import type { Notice } from "../realtime/ledger-watcher";
 import type { Instance } from "../../instance-registry/registry";
-import { onCaptureInvalidated } from "./discovery";
 import { physicalDirectories, sessionDirectories } from "./session-file";
-import { inspectSessions, type SessionActivity, type SessionInspection } from "./sessions";
+import type { SessionActivity, SessionsResponse } from "./sessions";
+
+export type ActivitySnapshot = {
+  activities: SessionActivity[];
+  source: SessionsResponse["source"];
+  watchDirectories: string[];
+};
 
 const mergeMs = 1500;
 const pathLimit = 256;
@@ -18,14 +23,16 @@ export function watchSessions(
   isCurrent: () => boolean,
   publish: (notice: Notice) => void,
   invalidate: () => void,
+  readBackground: () => Promise<ActivitySnapshot>,
 ) {
   const watched = new Map<string, Handle>();
   const changed = new Set<string>();
-  let snapshot: SessionInspection | undefined;
+  let snapshot: ActivitySnapshot | undefined;
   let delivered = new Map<string, SessionActivity>();
   let roots: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let stopCaptureInvalidation: (() => void) | undefined;
+  let pending: Promise<void> | undefined;
+  let refreshAgain = false;
   let closed = false;
 
   function drop(path: string) {
@@ -38,8 +45,7 @@ export function watchSessions(
     timer = undefined;
     changed.clear();
     for (const path of watched.keys()) drop(path);
-    stopCaptureInvalidation?.();
-    stopCaptureInvalidation = undefined;
+
     snapshot = undefined;
     delivered.clear();
   }
@@ -91,9 +97,10 @@ export function watchSessions(
     }
   }
 
-  /** Install each handle before discovery reads that directory, using only physical paths. */
+  /** Install only physical directory handles returned by the authorized background read. */
   function arm(directories: string[]) {
     for (const path of directories) {
+      if (!roots.some((root) => isPathWithin(root, path) || isPathWithin(path, root))) continue;
       try {
         const stat = physicalDirectories(path)?.at(-1);
         if (!stat) continue;
@@ -123,30 +130,27 @@ export function watchSessions(
     }
   }
 
-  function read(path?: string) {
+  async function read() {
     try {
-      const next = inspectSessions(instance, taskId, path, snapshot, arm);
-      if (next.response.source === "live") {
+      const next = await readBackground();
+      if (!current()) return;
+      if (next.source === "live") {
         roots = sessionDirectories();
+        arm(next.watchDirectories);
         return next;
       }
     } catch {
       // A later ledger signal may restore access. No file observation continues without authorization.
     }
+    if (!current()) return;
     const hadActivities = Boolean(snapshot?.activities.length);
     release();
-    if (hadActivities && current()) invalidate();
-    return undefined;
+    if (hadActivities) invalidate();
   }
 
-  function save(next: SessionInspection) {
+  function save(next: ActivitySnapshot) {
     const previous = snapshot;
     snapshot = next;
-    stopCaptureInvalidation ??= onCaptureInvalidated((path) => {
-      if (!snapshot?.discovery?.captures.some(({ file }) => file.path === path) || !current()) return;
-      invalidate();
-      queue(path);
-    });
     const desired = new Set(next.watchDirectories);
     for (const path of watched.keys()) if (!desired.has(path)) drop(path);
     const latest = new Map(next.activities.map((activity) => [activity.session_id, activity]));
@@ -170,38 +174,46 @@ export function watchSessions(
   }
 
   /** Consume named file signals once, only forwarding each session's latest eligible state. */
-  function flush() {
+  function flush(): Promise<void> {
+    clearTimeout(timer);
     timer = undefined;
-    if (!current() || !snapshot) return;
-    const paths = [...changed];
+    if (!current()) return Promise.resolve();
+    if (pending) {
+      refreshAgain = true;
+      return pending;
+    }
     changed.clear();
-    let latest: Map<string, SessionActivity> | undefined;
-    for (const path of paths) {
-      const next = read(path);
+    pending = (async () => {
+      const initial = !snapshot;
+      const next = await read();
       if (!next || !current()) return;
-      latest = save(next);
-    }
-    latest ??= new Map(snapshot.activities.map((activity) => [activity.session_id, activity]));
-    const pending = [...latest.values()].filter(isMilestone);
-    delivered = latest;
-    for (const { milestone: _milestone, authorization: _authorization, ...activity } of pending) {
-      if (!current()) return;
-      publish({
-        event: "session.activity",
-        data: { instance_id: instance.id, task_id: taskId, ...activity },
-      });
-    }
+      let latest = save(next);
+      // A second read covers writes between the first observation and watcher installation.
+      if (initial) {
+        const checked = await read();
+        if (!checked || !current()) return;
+        latest = save(checked);
+      }
+      const activities = [...latest.values()].filter(isMilestone);
+      delivered = latest;
+      for (const { milestone: _milestone, authorization: _authorization, ...activity } of activities) {
+        if (!current()) return;
+        publish({
+          event: "session.activity",
+          data: { instance_id: instance.id, task_id: taskId, ...activity },
+        });
+      }
+    })().finally(() => {
+      pending = undefined;
+      if (refreshAgain && current()) schedule();
+      refreshAgain = false;
+    });
+    return pending;
   }
 
   return {
     /** Reconcile task state and anchoring on subscription or an observed ledger revision. */
-    refresh() {
-      if (!current()) return;
-      const next = read();
-      if (!next || !current()) return;
-      const latest = save(next);
-      if ([...latest.values()].some(isMilestone)) schedule();
-    },
+    refresh: flush,
     close() {
       closed = true;
       release();
