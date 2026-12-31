@@ -291,22 +291,6 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
       runAncestors: ["run:", "run:alpha", "run:alpha/middle"],
       registry: [
         {
-          id: "gate-matrix",
-          slot: "overview",
-          order: 10,
-          defaultOpen: true,
-          lazy: false,
-          topics: ["ledger.milestone", "approval.changed", "instance.health"],
-        },
-        {
-          id: "milestone-timeline",
-          slot: "overview",
-          order: 20,
-          defaultOpen: true,
-          lazy: false,
-          topics: ["ledger.milestone", "instance.health"],
-        },
-        {
           id: "session-tree",
           slot: "sessions",
           order: 10,
@@ -1475,6 +1459,87 @@ test("M2/M4/M5 records preserve raw text and render unaffected messages alongsid
           }
           await route.fulfill({ response, json: body });
         });
+      },
+    },
+  );
+}, 30_000);
+
+test("registered cockpit, overview, global and lazy evidence extensions mount in the real shell", async () => {
+  // Compile the normal browser entrypoint with synthetic declarations in the public registry.
+  // No fixture code replaces a shell or intercepts any business API response.
+  const registry = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../../ui/src/main.tsx")],
+    tsconfig: join(import.meta.dir, "../../ui/tsconfig.json"),
+    target: "browser",
+    plugins: [
+      {
+        name: "registry-extension-fixtures",
+        setup(builder) {
+          builder.onLoad({ filter: /\/ui\/src\/registry\/index\.ts$/ }, async ({ path }) => ({
+            loader: "ts",
+            contents:
+              (await Bun.file(path).text()) +
+              `
+import { createElement } from "react";
+for (const slot of ["cockpit", "overview", "global", "cost"] as const) {
+  entries.push({
+    id: "fixture-" + slot, slot, title: "Fixture " + slot, order: 99,
+    defaultOpen: slot !== "cost", lazy: true, topics: ["ledger.milestone"],
+    component: (props) => createElement("output", { "data-testid": "fixture-" + slot },
+      [props.instanceId, props.taskId, props.workspace?.instance.id,
+       props.workflow?.task.task_id, props.task?.task.task_id].map(value => value ?? "-").join("/")),
+  });
+}
+`,
+          }));
+        },
+      },
+    ],
+  });
+  expect(registry.success).toBe(true);
+  expect(registry.outputs).toHaveLength(1);
+  await runBrowser(
+    "light",
+    "extension slots",
+    async ({ page, fixture, traffic }) => {
+      const instancePath = "/api/instances/alpha";
+      const taskPath = instancePath + "/tasks/" + primaryTask;
+      const marker = (slot: string) => page.getByTestId("fixture-" + slot);
+      const dataRequests = () =>
+        traffic.paths
+          .filter(({ pathname }) => pathname.startsWith("/api/") && pathname !== "/api/events")
+          .map(({ pathname }) => pathname);
+      await marker("cockpit").getByText("alpha/-/alpha/-/-", exact).waitFor();
+      await marker("global").getByText("alpha/-/alpha/-/-", exact).waitFor();
+      expect(await marker("overview").count()).toBe(0);
+      expect([...new Set(dataRequests())]).toEqual([instancePath + "/workspace"]);
+      traffic.paths.length = 0;
+
+      await page.goto(fixture.origin + taskHref("alpha"));
+      const overviewValue = `alpha/${primaryTask}/-/${primaryTask}/-`;
+      await marker("overview").getByText(overviewValue, exact).waitFor();
+      await marker("global").getByText(overviewValue, exact).waitFor();
+      expect(await marker("cockpit").count()).toBe(0);
+      expect([...new Set(dataRequests())]).toEqual([taskPath + "/workflow"]);
+
+      await page.getByRole("tab", { name: "成本", ...exact }).click();
+      const toggle = page.getByRole("button", { name: "Fixture cost", ...exact });
+      await toggle.waitFor();
+      expect(await marker("overview").count()).toBe(0);
+      expect(await marker("global").count()).toBe(0);
+      expect(await marker("cost").count()).toBe(0);
+      expect(dataRequests()).not.toContain(taskPath);
+      await toggle.click();
+      await marker("cost").getByText(`alpha/${primaryTask}/-/${primaryTask}/${primaryTask}`, exact).waitFor();
+      expect(dataRequests()).toContain(taskPath);
+      await toggle.click();
+      expect(await marker("cost").count()).toBe(0);
+    },
+    {
+      entry: "/w/alpha",
+      setup: async (page) => {
+        const body = await registry.outputs[0].text();
+        await page.route("**/app.js", (route) => route.fulfill({ contentType: "text/javascript", body }));
       },
     },
   );
