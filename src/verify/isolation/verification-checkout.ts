@@ -9,6 +9,7 @@ import {
 import {
   checkoutLocalRevision,
   materializeGitlinks,
+  materializeVerificationBase,
   recheckCheckoutGitlinks,
   snapshotCheckoutGitlinks,
   type CheckoutGitlink,
@@ -113,6 +114,8 @@ export function prepareVerificationCheckout(
     };
     mkdirSync(dir);
     checkoutLocalRevision(snap.dir, dir, snap.head, isolatedGit);
+    const base = run.stageInputs?.baseSha;
+    if (base !== undefined) materializeVerificationBase(snap.dir, dir, base, snap.head, isolatedGit);
     run.phase = "gitlink preparation";
     materializeGitlinks(snap.dir, dir, snap.head, isolatedGit);
   }

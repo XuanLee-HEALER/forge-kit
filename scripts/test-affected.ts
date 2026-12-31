@@ -65,6 +65,15 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+class GitBytesError extends Error {
+  constructor(
+    message: string,
+    readonly reason: string,
+  ) {
+    super(message);
+  }
+}
+
 function gitBytes(root: string, args: string[], failure: string) {
   const { argv, env } = offlineGitInvocation(root, args);
   let bytes: Uint8Array = new Uint8Array();
@@ -75,7 +84,12 @@ function gitBytes(root: string, args: string[], failure: string) {
       bytes = stdout;
     },
   });
-  if (result.code !== 0) throw new Error(failure);
+  if (result.code || result.termination || result.outputLimitExceeded) {
+    const reason =
+      result.termination ??
+      (result.outputLimitExceeded ? "Git output limit exceeded" : "Git exit " + result.code);
+    throw new GitBytesError(failure, reason);
+  }
   return bytes;
 }
 
@@ -128,26 +142,51 @@ function manifestChanges(env: NodeJS.ProcessEnv): ChangeInput {
   return { paths, base: env.FORGE_VERIFY_BASE_SHA };
 }
 
+class ManifestComparisonError extends Error {}
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("manifest must contain an object");
+    throw new ManifestComparisonError("manifest must contain an object");
   return value as Record<string, unknown>;
 }
 
 function withoutVersion(value: Record<string, unknown>) {
   const { version, ...rest } = value;
-  if (typeof version !== "string") throw new Error("manifest must contain a version");
+  if (typeof version !== "string") throw new ManifestComparisonError("manifest must contain a version");
   return rest;
 }
 
 /** Compare relevant structures using only the manifest's actual release version as the exception. */
 function manifestStructure(file: string, bytes: Uint8Array) {
-  const text = utf8.decode(bytes);
-  if (file === "package.json") return withoutVersion(record(JSON.parse(text)));
-  const manifest = record(Bun.TOML.parse(text));
+  let text: string;
+  try {
+    text = utf8.decode(bytes);
+  } catch {
+    throw new ManifestComparisonError("invalid UTF-8");
+  }
+  let parsed: unknown;
+  try {
+    parsed = file === "package.json" ? JSON.parse(text) : Bun.TOML.parse(text);
+  } catch {
+    throw new ManifestComparisonError(file === "package.json" ? "JSON parse failed" : "TOML parse failed");
+  }
+  const manifest = record(parsed);
+  if (file === "package.json") return withoutVersion(manifest);
   return Object.hasOwn(manifest, "kit")
     ? { ...manifest, kit: withoutVersion(record(manifest.kit)) }
     : withoutVersion(manifest);
+}
+
+/** Report candidate read failures without including filenames from filesystem diagnostics. */
+function readCandidateManifest(root: string, path: string) {
+  try {
+    return readFileSync(join(root, path));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new ManifestComparisonError(
+      "candidate file unavailable" + (code && /^[A-Z0-9_]+$/.test(code) ? " (" + code + ")" : ""),
+    );
+  }
 }
 
 function fullSuiteReason(root: string, changed: Set<string>, base?: string) {
@@ -160,10 +199,16 @@ function fullSuiteReason(root: string, changed: Set<string>, base?: string) {
     try {
       const blob = gitBytes(root, ["cat-file", "blob", base + ":" + path], "baseline blob unavailable");
       const before = manifestStructure(path, blob);
-      const after = manifestStructure(path, readFileSync(join(root, path)));
+      const after = manifestStructure(path, readCandidateManifest(root, path));
       if (!isDeepStrictEqual(before, after)) return path + " changed beyond its version";
-    } catch {
-      return "cannot compare baseline and candidate " + path;
+    } catch (error) {
+      const reason =
+        error instanceof GitBytesError
+          ? error.message + " (" + error.reason + ")"
+          : error instanceof ManifestComparisonError
+            ? error.message
+            : "comparison failed";
+      return "cannot compare baseline and candidate " + path + ": " + reason;
     }
   }
 }

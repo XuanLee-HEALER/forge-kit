@@ -28,6 +28,8 @@
 来源是对应的本地子模块 repo，对象缺失会在准备阶段报错。
 准备 Git checkout 时只允许 `file` 协议，关闭 Git 钩子、全局与系统配置及替换对象。
 checkout 文件来自指定 SHA 的树，子模块对象来自本地子模块 repo。
+配置阶段的基线 SHA 来自同一规范变更清单，若与候选不同则从同一本地对象库额外浅取该提交及树快照；等于候选时直接复用。
+两次浅取均不写引用、远端或 FETCH_HEAD，也不递归拉取旧子模块。声明的基线无法解析或浅取失败时，验证在 `checkout preparation` 阶段终止。
 
 隔离运行设置临时 `HOME`、`TMPDIR` 和 `GIT_CONFIG_NOSYSTEM=1`，沿用调用方的 `PATH` 与 `LANG`。
 任务运行目录 `.workbench/runs/<task-id>/` 仅保存日志、报告、回执及轻量校验数据。完整 Git 检出、工作树、target、node_modules 等重型构建目录应放在 /tmp 或 `forge verify --isolated` 管理的临时检出，用后清理。Guard 会拒绝直接向 runs 内创建 Git clone 或 worktree 的操作。
@@ -124,6 +126,8 @@ flowchart TD
 清单位于本次验证的私有临时目录，只读，每条路径以 LF 结尾，保留空格和非 ASCII 字符，空集为零字节。
 `worktree` 和 `isolated` 均覆盖同名继承变量。Forge 在成功、失败或超时退出时删除本次清单，创建或写入失败会终止验证。
 每次启动（含重试）及发布时核对注入的基线与实际清单字节，确保等于规范选择结果。
+隔离 checkout 中的基线与环境变量 `FORGE_VERIFY_BASE_SHA` 使用同一 SHA，阶段可用 Git 读取旧文件 blob、比较基线和候选树，
+同时保持候选的分离 HEAD 和干净工作树。
 准备动作、单项定向验证（--kind）与独立的 `forge instance run <stage>` 沿用各自的环境契约。
 
 回执的 `meta.selected_stages` 按配置顺序记录被选中的阶段 ID，`meta.skipped_stages` 按配置顺序记录条件未命中且未声明 `always: true` 的阶段，

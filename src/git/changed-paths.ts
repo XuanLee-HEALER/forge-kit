@@ -35,18 +35,26 @@ function readGitBytes(dir: string, args: string[], operation: string) {
   return bytes;
 }
 
+/** A declared base that cannot identify a local commit. */
+export class ChangedPathsBaseError extends Error {}
+
+function requireCommit(dir: string, role: string, oid: string) {
+  const kind = readGitBytes(dir, ["cat-file", "-t", oid], "Cannot read Git " + role + " commit");
+  if (Buffer.from(kind).toString("ascii") !== "commit\n")
+    throw new Error("Git " + role + " must identify a commit: " + oid);
+}
+
 /** Read a canonical repo-relative path set from two full local commit IDs, with both rename sides. */
 export function readChangedCommitPaths(dir: string, base: string | null, head: string): string[] {
-  if (!base || !isOid(base) || !isOid(head))
-    throw new Error("Changed paths require full Git commit IDs for the attachment base and candidate");
-  for (const [role, oid] of [
-    ["base", base],
-    ["candidate", head],
-  ] as const) {
-    const kind = readGitBytes(dir, ["cat-file", "-t", oid], "Cannot read Git " + role + " commit");
-    if (Buffer.from(kind).toString("ascii") !== "commit\n")
-      throw new Error("Git " + role + " must identify a commit: " + oid);
+  const invalid = "Changed paths require full Git commit IDs for the attachment base and candidate";
+  if (base !== null && !isOid(base)) throw new ChangedPathsBaseError(invalid);
+  if (!base || !isOid(head)) throw new Error(invalid);
+  try {
+    requireCommit(dir, "base", base);
+  } catch (error) {
+    throw new ChangedPathsBaseError((error as Error).message, { cause: error });
   }
+  requireCommit(dir, "candidate", head);
   const bytes = readGitBytes(
     dir,
     [
