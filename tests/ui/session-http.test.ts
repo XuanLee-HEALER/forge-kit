@@ -686,6 +686,7 @@ test("T04 redacts every view before searching or truncating and isolates nested 
     }
     const stream = await subscribe(f.address(server), "alpha", undefined, selectedTask);
     try {
+      await stream.next("snapshot.required");
       appendFileSync(privateFile, encodeRecord(turn(9, "secret-turn", "task_complete")));
       const until = Date.now() + 8000;
       while (Date.now() < until && !stream.frames.some(({ event }) => event === "session.activity")) {

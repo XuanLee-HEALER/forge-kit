@@ -109,12 +109,21 @@ const DEFAULT_GUARD: GuardConfig = {
  * entry fallback. An explicit target must exist as a directory.
  */
 export function findWorkbenchRoot(startDir?: string, explicitTarget = false): string {
+  return resolveWorkbenchRoot(startDir, explicitTarget).root;
+}
+
+/** Preserve the lexical input that selected the resolved workbench, including the installed fallback. */
+export function resolveWorkbenchRoot(
+  startDir?: string,
+  explicitTarget = false,
+): { root: string; originalRoot: string } {
   const explicit = process.env.FORGE_WORKBENCH_ROOT;
   if (!explicitTarget && explicit && existsSync(explicit)) {
-    return realpathSync(explicit);
+    return { root: realpathSync(explicit), originalRoot: resolve(explicit) };
   }
 
-  let cur = resolve(startDir ?? process.cwd());
+  const originalRoot = resolve(startDir ?? process.cwd());
+  let cur = originalRoot;
   if (explicitTarget && !statSync(cur, { throwIfNoEntry: false })?.isDirectory())
     throw new Error("Workbench target is not a directory: " + cur);
   if (existsSync(cur)) {
@@ -130,7 +139,7 @@ export function findWorkbenchRoot(startDir?: string, explicitTarget = false): st
       existsSync(join(cur, ".workbench", "workbench.yaml")) ||
       existsSync(join(cur, ".workbench", "kit-lock.json"))
     ) {
-      return cur;
+      return { root: cur, originalRoot };
     }
     const parent = dirname(cur);
     if (parent === cur) break;
@@ -145,10 +154,10 @@ export function findWorkbenchRoot(startDir?: string, explicitTarget = false): st
     (existsSync(join(candidate, ".workbench", "workbench.yaml")) ||
       existsSync(join(candidate, ".workbench", "kit-lock.json")))
   ) {
-    return realpathSync(candidate);
+    return { root: realpathSync(candidate), originalRoot: candidate };
   }
 
-  return resolve(startDir ?? process.cwd());
+  return { root: originalRoot, originalRoot };
 }
 
 export function parseYamlFile<T>(filePath: string): T | null {

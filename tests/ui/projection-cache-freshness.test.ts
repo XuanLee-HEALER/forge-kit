@@ -37,12 +37,11 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
   const probe = gitProbe();
   const reads = readProbe();
   const interval = spyOn(globalThis, "setInterval");
-  const timer = spyOn(globalThis, "setTimeout");
+  const clearIntervalProbe = spyOn(globalThis, "clearInterval");
   try {
-    const server = f.start();
     for (const [path, status] of cases) {
-      reads.sql.length = 0;
-      reads.documentChecks.mockClear();
+      const server = f.start();
+      reads.reset();
       const cold = await sample(f, server, path, probe);
       const projection = "task" in cold.body ? cold.body : cold.body.active_tasks[0];
       if ("task" in cold.body) expect(cold.body.task.status).toBe(status!);
@@ -65,8 +64,8 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
           expect(checkouts.length, mount.repo).toBeGreaterThanOrEqual(2);
         }
       }
-      const replayCount = reads.sql.filter((sql) => sql.includes("'SPEC_FROZEN', 'SPEC_AMENDED'")).length;
-      const docCount = reads.documentChecks.mock.calls.filter(([path]) => path.endsWith("/scope.md")).length;
+      const replayCount = reads.replays.length;
+      const docCount = reads.documents.filter((path) => path.endsWith("/scope.md")).length;
       expect(replayCount).toBe(status === "CLOSED" ? 0 : 1);
       expect(docCount).toBe(status === "CLOSED" ? 0 : 1);
 
@@ -75,7 +74,7 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
         const prior = Date.parse(cold.body.doctor.checked_at);
         while (Date.now() <= prior) await Bun.sleep(1);
       }
-      reads.sql.length = 0;
+      reads.reset();
       const hot = await sample(
         f,
         server,
@@ -86,8 +85,8 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
       expect(comparable(hot.body)).toEqual(comparable(cold.body));
       expect(hot.git).toHaveLength(0);
       expect(
-        reads.sql.some((sql) => /\bevents\b/i.test(sql)),
-        "hot read inspects ledger revision in a transaction",
+        reads.sql.some((sql) => /PRAGMA data_version/i.test(sql)),
+        "hot read inspects the lightweight SQLite revision",
       ).toBe(true);
       console.log(
         JSON.stringify({
@@ -101,19 +100,21 @@ test("H02 stable multi-repo overview and all lifecycle details reuse the project
           document_checks: docCount,
         }),
       );
+
+      const activeEventStreams = await f.json<{ active_sse_clients: number }>(server, "/api/health");
+      expect(activeEventStreams.active_sse_clients).toBe(0);
+      const launches = probe.commands.length;
+      const timers = interval.mock.results.map(({ value }) => value);
+      await Bun.sleep(10);
+      expect(probe.commands).toHaveLength(launches);
+      expect(interval).toHaveBeenCalled();
+      await server.stop(true);
+      for (const handle of timers)
+        expect(clearIntervalProbe.mock.calls).toContainEqual([handle as ReturnType<typeof setInterval>]);
     }
-    const activeEventStreams = await f.json<{ active_sse_clients: number }>(server, "/api/health");
-    expect(activeEventStreams.active_sse_clients).toBe(0);
-    const launches = probe.commands.length;
-    const timers = timer.mock.calls.length;
-    await Bun.sleep(10);
-    expect(probe.commands).toHaveLength(launches);
-    expect(interval).not.toHaveBeenCalled();
-    expect(timer.mock.calls).toHaveLength(timers);
   } finally {
-    timer.mockRestore();
+    clearIntervalProbe.mockRestore();
     interval.mockRestore();
-    reads.restore();
     probe.restore();
     await f.close();
   }
@@ -136,7 +137,7 @@ function invalidation<T extends CachePayload>(
     unsafe?: boolean;
   } = {},
 ) {
-  test("H03 invalidates immediately when " + name, async () => {
+  test("H03 refreshes when " + name, async () => {
     const f = httpFixture();
     const w = cacheFixture(f);
     w.seed(cacheTask);
@@ -159,7 +160,9 @@ function invalidation<T extends CachePayload>(
         ).git,
       ).toHaveLength(0);
       const assertMutation = mutate(w, f);
-      const after = await sample<T>(f, server, path, probe);
+      const after = await sample<T>(f, server, path, probe, undefined, before.freshness?.refreshed_at);
+      expect(after.freshness?.stale).toBe(false);
+      expect(after.freshness?.refreshed_at).not.toBe(before.freshness?.refreshed_at);
       const control = await sample<T>(f, f.start(), path, probe);
       expect(after.git.length).toBeGreaterThan(0);
       expect(control.git.length).toBeGreaterThan(0);

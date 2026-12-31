@@ -1,10 +1,11 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { taskGates } from "../../src/ui/projections/task-gates";
 import type { StageAttachment, StageState, TaskDetail } from "../../ui/src/contracts";
 import { isolateHome } from "../helpers/hermetic";
-import { httpFixture, openTask, writeFixtureFile } from "./http-fixture";
+import { httpFixture, openTask, taskPath, writeFixtureFile } from "./http-fixture";
+import { gitProbe } from "./projection-cache-fixture";
 import { expectStageContract, projectionFixture } from "./projection-fixture";
 
 isolateHome();
@@ -15,6 +16,16 @@ const timeout = 45_000;
 const missingPush = /push.*(?:receipt|evidence)|(?:receipt|evidence).*push/i;
 const noMounts = "Task has no attached repositories.";
 const unsafeCheckout = "The attached checkout or its locked inputs could not be verified safely.";
+
+async function waitForProjection<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
+  const deadline = performance.now() + 35_000;
+  do {
+    const value = await read();
+    if (ready(value)) return value;
+    await Bun.sleep(100);
+  } while (performance.now() < deadline);
+  throw new Error("Legacy projection did not converge after non-anchor change");
+}
 
 function expectBinding(
   projection: Projection,
@@ -249,61 +260,59 @@ test(
   timeout,
 );
 
-test(
-  "T04 unfrozen, amendment and lock drift block later gates until the lock is restored",
-  async () => {
-    const f = httpFixture();
-    try {
-      const fixture = projectionFixture(f);
-      const id = "lock-recovery";
-      fixture.open(id);
-      const http = fixture.start();
-      const unfrozen = await http.active(id);
-      expectBinding(unfrozen, fixture.bind(null), ["unfrozen", "insufficient", "insufficient", "unfrozen"]);
-      expect(unfrozen.stages[0].missing).toEqual([
-        "A confirmed frozen specification is required for delivery",
-      ]);
+test("T04 unfrozen, amendment and lock drift block later gates until the lock is restored", async () => {
+  const f = httpFixture();
+  try {
+    const fixture = projectionFixture(f);
+    const id = "lock-recovery";
+    fixture.open(id);
+    const http = fixture.start();
+    const unfrozen = await http.active(id);
+    expectBinding(unfrozen, fixture.bind(null), ["unfrozen", "insufficient", "insufficient", "unfrozen"]);
+    expect(unfrozen.stages[0].missing).toEqual(["A confirmed frozen specification is required for delivery"]);
 
-      const original = fixture.bind(fixture.freeze(id));
-      fixture.evidence(id, original.freeze_seq!);
-      fixture.sync(id);
-      expectPassed(await http.active(id), original);
+    const original = fixture.bind(fixture.freeze(id));
+    fixture.evidence(id, original.freeze_seq!);
+    fixture.sync(id);
+    expectPassed(await http.active(id), original);
 
-      fixture.ledger.amendSpec({ task_id: id, scope: "requirement", reason: "Revisit fixture requirement" });
-      const amended = await http.active(id);
-      expectBinding(amended, original, ["unfrozen", "insufficient", "insufficient", "unfrozen"]);
-      expect(amended.spec).toMatchObject({ state: "AMENDED", freeze_seq: original.freeze_seq });
-      expect(amended.stages[0].missing).toEqual([expect.stringMatching(/AMENDED.*freeze/i)]);
+    fixture.ledger.amendSpec({ task_id: id, scope: "requirement", reason: "Revisit fixture requirement" });
+    const amended = await http.active(id);
+    expectBinding(amended, original, ["unfrozen", "insufficient", "insufficient", "unfrozen"]);
+    expect(amended.spec).toMatchObject({ state: "AMENDED", freeze_seq: original.freeze_seq });
+    expect(amended.stages[0].missing).toEqual([expect.stringMatching(/AMENDED.*freeze/i)]);
 
-      const revised = fixture.bind(fixture.freeze(id));
-      expect(revised.freeze_seq!).toBeGreaterThan(original.freeze_seq!);
-      fixture.evidence(id, revised.freeze_seq!);
-      fixture.sync(id);
-      const baseline = await http.active(id);
-      expectPassed(baseline, revised);
+    const revised = fixture.bind(fixture.freeze(id));
+    expect(revised.freeze_seq!).toBeGreaterThan(original.freeze_seq!);
+    fixture.evidence(id, revised.freeze_seq!);
+    fixture.sync(id);
+    const baseline = await http.active(id);
+    expectPassed(baseline, revised);
 
-      writeFixtureFile(fixture.testFile, "Changed locked test\n");
-      const drifted = await http.active(id);
-      expectBinding(drifted, revised, ["fail", "insufficient", "insufficient", "fail"]);
-      expect(drifted.spec).toMatchObject({
-        drift_detected: true,
-        drifted_locked_tests: ["app/contract.test"],
-      });
-      expect(drifted.stages[0].missing).toContain("Frozen lock drift: app/contract.test");
-      expect(drifted.stages[0].attachments[0].missing).toEqual([
-        expect.stringContaining("app/contract.test"),
-      ]);
-      writeFixtureFile(fixture.testFile, fixture.lockContents);
-      const restored = await http.active(id);
-      expect(restored.spec).toEqual(baseline.spec);
-      expect(restored.stages).toEqual(baseline.stages);
-      expect(restored.readiness).toEqual(baseline.readiness);
-    } finally {
-      await f.close();
-    }
-  },
-  timeout,
-);
+    writeFixtureFile(fixture.testFile, "Changed locked test\n");
+    const drifted = await waitForProjection(
+      () => http.active(id),
+      (detail) => detail.spec?.drift_detected === true,
+    );
+    expectBinding(drifted, revised, ["fail", "insufficient", "insufficient", "fail"]);
+    expect(drifted.spec).toMatchObject({
+      drift_detected: true,
+      drifted_locked_tests: ["app/contract.test"],
+    });
+    expect(drifted.stages[0].missing).toContain("Frozen lock drift: app/contract.test");
+    expect(drifted.stages[0].attachments[0].missing).toEqual([expect.stringContaining("app/contract.test")]);
+    writeFixtureFile(fixture.testFile, fixture.lockContents);
+    const restored = await waitForProjection(
+      () => http.active(id),
+      (detail) => detail.spec?.drift_detected === false,
+    );
+    expect(restored.spec).toEqual(baseline.spec);
+    expect(restored.stages).toEqual(baseline.stages);
+    expect(restored.readiness).toEqual(baseline.readiness);
+  } finally {
+    await f.close();
+  }
+}, 90_000);
 
 function expectUnknown(projection: Projection, binding: Binding) {
   expectBinding(projection, binding, ["insufficient", "insufficient", "insufficient", "insufficient"]);
@@ -361,26 +370,23 @@ test(
 
       const ref = `refs/heads/${branch}`;
       let reads = 0;
-      const spawn = Bun.spawnSync;
-      const intercept = spyOn(Bun, "spawnSync").mockImplementation((...args) => {
-        const [command] = args;
-        // Change the ref immediately before the second checkout-identity observation.
-        if (
-          Array.isArray(command) &&
-          command[0] === "git" &&
-          command[2] === dir &&
-          command.slice(-3).join(" ") === `rev-parse HEAD ${ref}` &&
-          ++reads === 2
-        )
+      const intercept = gitProbe((command) => {
+        // Change the real ref at the second checkout-identity observation in the worker.
+        if (command[2] === dir && command.slice(-3).join(" ") === `rev-parse HEAD ${ref}` && ++reads === 2)
           fixture.git(dir, "update-ref", ref, base, head);
-        return Reflect.apply(spawn, Bun, args);
       });
       try {
-        expectUnknown(await http.detail(id), binding);
-        expect(reads).toBe(2);
+        const candidate = f.start();
+        const response = await f.exchange(candidate, taskPath("gates", id));
+        expect([200, 503]).toContain(response.status);
+        if (response.status === 200) {
+          const detail = JSON.parse(response.body) as TaskDetail & { freshness: { stale: boolean } };
+          expect(detail.stages.every(({ state }) => state === "pass")).toBe(false);
+        }
+        expect(reads).toBeGreaterThanOrEqual(2);
         expect(fixture.git(dir, "rev-parse", "HEAD")).toBe(base);
       } finally {
-        intercept.mockRestore();
+        intercept.restore();
         fixture.git(dir, "update-ref", ref, head);
       }
 

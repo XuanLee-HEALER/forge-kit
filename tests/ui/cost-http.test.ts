@@ -11,6 +11,7 @@ import { sensitiveRuntimeKey } from "../../src/shared/redact";
 import * as redaction from "../../src/instance-registry/response-redaction";
 import { row, timestamp, tokenCount, tokens } from "../helpers/audit-cli";
 import { withLegacyLedger } from "../helpers/legacy-ledger";
+import { backgroundObservation } from "./background-observation";
 import { auditCommand } from "./audit-http-fixture";
 import { httpFixture, instancePath, taskPath, writeFixtureFile } from "./http-fixture";
 import { noMarkers, rolloutBody, taskWithSession, turn } from "./session-fixture";
@@ -196,6 +197,7 @@ function shared(f: ReturnType<typeof fixture>) {
 
 test("M3 C01 instance windows and model buckets share CLI accounting at the exact same clock", async () => {
   const f = fixture();
+  const background = backgroundObservation("cost", clock);
   const now = spyOn(Date, "now").mockReturnValue(clock);
   try {
     shared(f);
@@ -309,11 +311,13 @@ test("M3 C01 instance windows and model buckets share CLI accounting at the exac
   } finally {
     now.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 
 test("M3 C02 task cost preserves coverage, unknown estimates, labels and the existing request boundary", async () => {
   const f = fixture();
+  const background = backgroundObservation("cost", clock);
   const now = spyOn(Date, "now").mockReturnValue(clock);
   try {
     shared(f);
@@ -444,6 +448,7 @@ test("M3 C02 task cost preserves coverage, unknown estimates, labels and the exi
   } finally {
     now.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 
@@ -532,6 +537,7 @@ const reportDigest = (report: unknown) => Bun.CryptoHasher.hash("sha256", JSON.s
 test("H06 task cost omits accounting entries before redaction while preserving complete cost reports", async () => {
   const fixedClock = Date.parse("2026-01-02T00:00:00.000Z");
   const f = fixture(fixedClock);
+  const background = backgroundObservation("cost", fixedClock);
   const now = spyOn(Date, "now").mockReturnValue(fixedClock);
   const redact = spyOn(redaction, "redactUiValue");
   try {
@@ -574,16 +580,17 @@ test("H06 task cost omits accounting entries before redaction while preserving c
     expect(taskHttp.rework?.lint_failures).toBe(0);
     expect(taskHttp.estimated_cost).toBeGreaterThan(0);
 
-    const taskRedactionInputs = redact.mock.calls
-      .map(([value]) => value)
-      .filter(
-        (value): value is Report =>
-          !!value &&
-          typeof value === "object" &&
-          "task_id" in value &&
-          value.task_id === "large-report" &&
-          "coverage" in value,
-      );
+    const taskRedactionInputs = [
+      ...redact.mock.calls.map(([value]) => value),
+      ...background.read("redaction"),
+    ].filter(
+      (value): value is Report =>
+        !!value &&
+        typeof value === "object" &&
+        "task_id" in value &&
+        value.task_id === "large-report" &&
+        "coverage" in value,
+    );
     expect(taskRedactionInputs).toHaveLength(1);
     expectPublicTaskCost(taskRedactionInputs[0]!);
     expect(taskRedactionInputs[0]?.sessions?.[0]?.effort).toContain(marker);
@@ -593,6 +600,7 @@ test("H06 task cost omits accounting entries before redaction while preserving c
     redact.mockRestore();
     now.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 
@@ -626,6 +634,7 @@ function costDiskState(dbPath: string, auditDir: string) {
 
 test("H01 / C05 Observatory reads parent costs and historical ledgers with the existing public fields", async () => {
   const f = fixture();
+  const background = backgroundObservation("cost", clock);
   const now = spyOn(Date, "now").mockReturnValue(clock);
   try {
     const marker = "fixture-parent-cost-token";
@@ -753,6 +762,7 @@ test("H01 / C05 Observatory reads parent costs and historical ledgers with the e
   } finally {
     now.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 
@@ -775,6 +785,7 @@ function seedFamily(f: ReturnType<typeof fixture>, id: string, children: string[
 
 test("H05 task cost retains self accounting while the family prices disjoint measurements", async () => {
   const f = fixture();
+  const background = backgroundObservation("cost", clock);
   const now = spyOn(Date, "now").mockReturnValue(clock);
   try {
     const id = "family-cost";
@@ -864,6 +875,7 @@ test("H05 task cost retains self accounting while the family prices disjoint mea
   } finally {
     now.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 

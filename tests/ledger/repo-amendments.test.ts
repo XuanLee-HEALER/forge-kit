@@ -352,7 +352,16 @@ test(
           t.checkpoint();
           expect(t.phaseJson("status").current.status).toBe("CHECKPOINTED");
           expect(f.ledger("close", t.id).task.status).toBe("CLOSED");
-          const closed = await detail();
+          // The first read after closing may return the previous snapshot while it refreshes.
+          const deadline = performance.now() + 8_000;
+          let closed = await detail();
+          while (closed.freshness?.stale && performance.now() < deadline) {
+            await Bun.sleep(25);
+            closed = await detail();
+          }
+          expect(closed.freshness?.stale).toBe(false);
+          expect(closed.freshness.refreshing).toBe(false);
+          expect(Number.isFinite(Date.parse(closed.freshness.refreshed_at))).toBe(true);
           expect(closed.readiness.state).toBe("pass");
           expect(closed.readiness.attachments).toEqual(
             expect.arrayContaining(

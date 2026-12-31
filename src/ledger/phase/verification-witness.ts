@@ -23,7 +23,7 @@ import {
   resolveVerificationForRepo,
 } from "../../workbench/instance";
 import { verificationPolicy, verificationPolicyProofs } from "../../workflow/workflow-config";
-import { verify } from "../base/chain-check";
+import { verifyRead } from "../base/chain-check";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { resolveTaskCheckout } from "../task-checkout/checkout";
 import type { CheckpointTarget, PhaseTarget } from "./phase-types";
@@ -327,7 +327,7 @@ export function validateHistoricalVerification(
       // A signed checkpoint preserves the actual executions accepted under its then-current policy.
       // The old policy cannot attest a reuse reference after configuration changes.
       const selection = recordedVerificationSelection(meta);
-      if (!selection || selection.base_sha !== base || !verify(ledger, task).ok) return false;
+      if (!selection || selection.base_sha !== base || !verifyRead(ledger, task).ok) return false;
       const paths = readChangedCommitPaths(dir, base, target.checkpoint_sha);
       const digest = sha256Hex(Buffer.from(paths.length ? paths.join("\n") + "\n" : "", "utf8"));
       if (digest !== selection.changed_files_sha256) return false;

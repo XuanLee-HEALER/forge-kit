@@ -1,24 +1,25 @@
 import { matchesUiSchema } from "../../ledger/ui-queries/schema";
 import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/base/schema-version";
-import { type BigIntStats, lstatSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, type BigIntStats, lstatSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { verify } from "../../ledger/base/chain-check";
+import { verify, verifyMaterialized } from "../../ledger/base/chain-check";
 import * as queries from "../../ledger/base/read-queries";
 import type { TaskQueryReader } from "../../ledger/base/read-queries";
 import { getSpecState } from "../../ledger/spec/spec-state";
 import { canonicalRepoPath } from "../../workbench/config";
 import { ledgerDbPath } from "../../ledger/base/types";
-import { openReadonlySqlite } from "../../shared/sqlite-readonly";
+import { openReadonlySqliteWithMode } from "../../shared/sqlite-readonly";
 import { realpathWithin } from "../../shared/fs-safe";
 import { UiError } from "../http/http-error";
+import { ledgerDataVersion } from "../../ledger/ui-queries/revision";
 
 export interface ReadLedger extends TaskQueryReader {
   verify(taskId?: string): ReturnType<typeof verify>;
 }
 
 /** Bind task queries to the existing readonly connection; the snapshot owner closes it. */
-function readLedger(db: Database, workbenchRoot: string): ReadLedger {
+export function readLedger(db: Database, workbenchRoot: string): ReadLedger {
   const ledger: ReadLedger = {
     db,
     workbenchRoot,
@@ -28,7 +29,7 @@ function readLedger(db: Database, workbenchRoot: string): ReadLedger {
     getTaskEvents: (taskId) => queries.getTaskEvents(db, taskId),
     listOpenTasks: () => queries.listOpenTasks(db),
     getSpecState: (taskId) => getSpecState(ledger, taskId),
-    verify: (taskId) => verify(ledger, taskId),
+    verify: (taskId) => (db.inTransaction ? verify(ledger, taskId) : verifyMaterialized(ledger, taskId)),
   };
   return ledger;
 }
@@ -48,6 +49,13 @@ const ledgerIncompatible = () =>
     "The ledger schema is incompatible. Retry with matching Forge and UI versions.",
     true,
   );
+
+/** An optimistic read was invalidated by changing inputs; safe to reschedule internally. */
+export class InputDrift extends UiError {
+  constructor() {
+    super(503, "ledger_unavailable", "The ledger could not be read. Check it locally and retry.", true);
+  }
+}
 
 /** Map database and filesystem failures to fixed diagnostics. */
 export function ledgerError(error: unknown): UiError {
@@ -94,7 +102,7 @@ function checkDirectory(path: string): BigIntStats {
 function sidecar(path: string): BigIntStats | null {
   try {
     const stat = lstatSync(path, { bigint: true });
-    if (!stat.isFile()) throw ledgerError(new Error());
+    if (!stat.isFile() || stat.nlink !== 1n) throw ledgerError(new Error());
     return stat;
   } catch (error) {
     if (missingPath(error)) return null;
@@ -117,7 +125,7 @@ export function requireOnlineRoot(root: string): void {
 }
 
 /** Identify the directory and main file before SQLite opens them, and reject unsafe SQLite sidecars. */
-function checkLedger(root: string) {
+export function checkLedger(root: string) {
   requireOnlineRoot(root);
   try {
     const directory = join(root, ".workbench", "ledger");
@@ -125,47 +133,99 @@ function checkLedger(root: string) {
     const ledgerDirectory = checkDirectory(directory);
     const path = ledgerDbPath(root);
     const main = lstatSync(path, { bigint: true });
-    if (!main.isFile() || realpathWithin(root, path, { includeRoot: false }) !== path)
+    if (!main.isFile() || main.nlink !== 1n || realpathWithin(root, path, { includeRoot: false }) !== path)
       throw ledgerError(new Error());
-    for (const suffix of ["-wal", "-shm", "-journal"]) sidecar(path + suffix);
-    return { path, identities: [checkDirectory(root), workbench, ledgerDirectory, main] };
+    const wal = sidecar(path + "-wal");
+    const shm = sidecar(path + "-shm");
+    const journal = sidecar(path + "-journal");
+    const identities = [checkDirectory(root), workbench, ledgerDirectory, main];
+    for (const directory of [root, join(root, ".workbench"), dirname(path)])
+      accessSync(directory, constants.R_OK | constants.X_OK);
+    accessSync(path, constants.R_OK);
+    for (const [suffix, stat] of [
+      ["-wal", wal],
+      ["-shm", shm],
+    ] as const)
+      if (stat) accessSync(path + suffix, constants.R_OK);
+    const access = [
+      writable(dirname(path)),
+      writable(path),
+      wal && writable(path + "-wal"),
+      shm && writable(path + "-shm"),
+    ];
+    const identity = identities.map(({ dev, ino }) => dev + ":" + ino).join("/");
+    const layout = JSON.stringify([
+      identities.map(fileLayout),
+      ...[wal, shm, journal].map(fileLayout),
+      access,
+    ]);
+    const quiet = JSON.stringify([layout, fileVersion(main), fileVersion(wal)]);
+    return { path, identity, layout, quiet, wal };
   } catch (error) {
     if (missingPath(error)) throw ledgerMissing();
     throw error;
   }
 }
 
+function fileLayout(stat: BigIntStats | null): string | null {
+  return stat && [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid].join(":");
+}
+
+function fileVersion(stat: BigIntStats | null): string | null {
+  return stat && [stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
+function writable(path: string): boolean {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS") return false;
+    throw error;
+  }
+}
+
 /** Probe the schema without migrating it, touching event contents, or running a chain check. */
-function checkSchema(ledger: ReadLedger): void {
+export function checkSchema(ledger: ReadLedger): void {
   const version = readLedgerSchemaVersion(ledger.db);
   const parentSchema = supportsTaskInspection(version);
   if (version !== 6 && !parentSchema) throw ledgerIncompatible();
   if (!matchesUiSchema(ledger.db, parentSchema)) throw ledgerIncompatible();
 }
 
-/** Open an existing compatible ledger for one synchronous snapshot and always close it. */
-export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, database: string) => T): T {
+/** Read outside a long SQLite transaction and reject any cross-query revision drift. */
+function readChecked<T>(root: string, read: (ledger: ReadLedger, database: string) => T, short: boolean): T {
   try {
-    const checked = checkLedger(root);
-    const db = openReadonlySqlite(checked.path, 2000);
+    const before = checkLedger(root);
+    const { db, mode } = openReadonlySqliteWithMode(before.path, 2000);
     try {
+      const opened = checkLedger(root);
+      if (before.identity !== opened.identity || (mode === "immutable" && before.quiet !== opened.quiet))
+        throw new InputDrift();
       db.function("canonical_repo", (repo) =>
         typeof repo === "string" ? canonicalRepoPath(root, repo) : null,
       );
       db.run("PRAGMA foreign_keys = ON;");
       const ledger = readLedger(db, root);
-      const result = db.transaction(() => {
+      const revision = ledgerDataVersion(db);
+      const run = () => {
         checkSchema(ledger);
-        return read(ledger, checked.identities.map(({ dev, ino }) => dev + ":" + ino).join("/"));
-      })();
+        return read(ledger, opened.identity);
+      };
+      let result: T;
+      try {
+        result = short ? db.transaction(run)() : run();
+      } catch (error) {
+        if (!short && mode !== "immutable" && revision !== ledgerDataVersion(db)) throw new InputDrift();
+        throw error;
+      }
       const current = checkLedger(root);
       if (
-        current.identities.some((stat, index) => {
-          const original = checked.identities[index];
-          return original.dev !== stat.dev || original.ino !== stat.ino;
-        })
+        opened.layout !== current.layout ||
+        (mode === "immutable" ? opened.quiet !== current.quiet : !short && revision !== ledgerDataVersion(db))
       )
-        throw ledgerError(new Error());
+        throw new InputDrift();
       return result;
     } finally {
       db.close();
@@ -173,4 +233,17 @@ export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, datab
   } catch (error) {
     throw ledgerError(error);
   }
+}
+
+/** Short pure database reads retain the original consistent SQLite snapshot contract. */
+export function withReadLedger<T>(root: string, read: (ledger: ReadLedger, database: string) => T): T {
+  return readChecked(root, read, true);
+}
+
+/** Heavy materialization runs outside transactions with optimistic revision validation. */
+export function withMaterializedLedger<T>(
+  root: string,
+  read: (ledger: ReadLedger, database: string) => T,
+): T {
+  return readChecked(root, read, false);
 }

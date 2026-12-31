@@ -186,21 +186,24 @@ function isSidecarOpenFailure(error: unknown): boolean {
 }
 
 /** Open an existing SQLite database readonly, preparing a missing WAL only when necessary. */
-export function openReadonlySqlite(path: string, busyMs = 0): Database {
+export function openReadonlySqliteWithMode(
+  path: string,
+  busyMs = 0,
+): { db: Database; mode: "locking" | "immutable" } {
   const initial = inspect(path);
   if (cannotDeriveWritableSidecars(initial) && walHeader(path, initial))
-    return immutableOpen(path, initial, busyMs);
+    return { db: immutableOpen(path, initial, busyMs), mode: "immutable" };
 
   try {
-    return probe(path, busyMs);
+    return { db: probe(path, busyMs), mode: "locking" };
   } catch (error) {
     if (!isSidecarOpenFailure(error)) throw error;
     if (!walHeader(path, initial)) throw error;
     const current = recheck(path, initial);
     if (cannotDeriveWritableSidecars(current) || sidecarAccessRestricted(current))
-      return immutableOpen(path, current, busyMs);
+      return { db: immutableOpen(path, current, busyMs), mode: "immutable" };
     if (current.wal) {
-      if (!initial.wal) return probe(path, busyMs);
+      if (!initial.wal) return { db: probe(path, busyMs), mode: "locking" };
       throw error;
     }
 
@@ -214,12 +217,18 @@ export function openReadonlySqlite(path: string, busyMs = 0): Database {
       );
     } catch (createError) {
       const checked = recheck(path, current);
-      if (permissionError(createError)) return immutableOpen(path, checked, busyMs);
+      if (permissionError(createError))
+        return { db: immutableOpen(path, checked, busyMs), mode: "immutable" };
       if ((createError as NodeJS.ErrnoException).code !== "EEXIST") throw createError;
-      return probe(path, busyMs);
+      return { db: probe(path, busyMs), mode: "locking" };
     }
     closeSync(fd);
     recheck(path, current);
-    return probe(path, busyMs);
+    return { db: probe(path, busyMs), mode: "locking" };
   }
+}
+
+/** Open the established readonly mode, preserving the existing database-only API. */
+export function openReadonlySqlite(path: string, busyMs = 0): Database {
+  return openReadonlySqliteWithMode(path, busyMs).db;
 }

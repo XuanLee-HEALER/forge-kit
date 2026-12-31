@@ -166,12 +166,22 @@ export class GitRead {
       return unavailable("The Git checkout does not belong to a verified task attachment.");
 
     for (const parent of new Set([common, privateDir])) {
-      for (const name of ["refs", "logs", "info"]) this.observer.observeGitTree(join(parent, name));
+      for (const name of ["refs", "logs", "info"]) {
+        const path = join(parent, name);
+        const stat = this.track(path);
+        if (stat && !stat.isDirectory()) return unavailable("Unsafe Git directory.");
+        this.observer.observeGitTree(path);
+      }
       for (const name of ["packed-refs", "HEAD", "shallow", "index", "config.worktree", ".gitmodules"])
         observePath(join(parent, name));
       this.observer.observeGitLayout(parent);
     }
-    for (const name of ["objects", "worktrees"]) this.observer.observeGitTree(join(common, name));
+    for (const name of ["objects", "worktrees"]) {
+      const path = join(common, name);
+      const stat = this.track(path);
+      if (stat && !stat.isDirectory()) return unavailable("Unsafe Git directory.");
+      this.observer.observeGitTree(path);
+    }
     observePath(join(dir, ".gitattributes"));
     if (module) incompleteRead();
     for (const path of [join(common, "config"), join(privateDir, "config.worktree")]) {
@@ -215,6 +225,15 @@ export class GitRead {
         incompleteRead();
         return unavailable("External Git object stores cannot be verified.");
       }
+    }
+    const head = this.read(join(privateDir, "HEAD"))?.toString("utf8").trim();
+    if (head?.startsWith("ref: ")) {
+      const ref = head.slice(5);
+      const path = resolve(common, ref);
+      if (!ref.startsWith("refs/") || !relativePathWithin(join(common, "refs"), path))
+        return unavailable("Invalid Git reference.");
+      for (let current = path; current !== join(common, "refs"); current = dirname(current))
+        this.track(current);
     }
     const found = { common, privateDir };
     this.repositories.set(dir, found);

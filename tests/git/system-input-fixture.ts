@@ -6,7 +6,7 @@ const directories = ["/etc", "/private/etc", "/usr/local/etc", "/opt/homebrew/et
 const parents = ["/private", "/usr", "/usr/local", "/opt", "/opt/homebrew"];
 
 /** Redirect only fixed system Git input paths to an isolated physical filesystem tree. */
-export function installSystemInputFixture(root: string) {
+export function installSystemInputFixture(root: string, observeOpen?: (path: fs.PathLike) => void) {
   const accesses: string[] = [];
   const redirect = (path: unknown) => {
     if (
@@ -36,9 +36,10 @@ export function installSystemInputFixture(root: string) {
       ? result.slice(root.length)
       : result;
   }) as typeof realpath);
-  const openSpy = spyOn(fs, "openSync").mockImplementation((path, flags, mode) =>
-    open(redirect(path) as fs.PathLike, flags, mode),
-  );
+  const openSpy = spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    observeOpen?.(path);
+    return open(redirect(path) as fs.PathLike, flags, mode);
+  });
   const readlinkSpy = spyOn(fs, "readlinkSync").mockImplementation(((path, options) =>
     Reflect.apply(readlink, fs, [redirect(path), options])) as typeof readlink);
   return {

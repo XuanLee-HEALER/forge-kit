@@ -3,9 +3,20 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, writeFixtureFile } from "./http-fixture";
+import type { TaskDetail } from "../../ui/src/contracts";
 import { projectionFixture } from "./projection-fixture";
 
 isolateHome();
+
+async function waitForDrift(read: () => Promise<TaskDetail>, drifted: boolean) {
+  const deadline = performance.now() + 35_000;
+  do {
+    const value = await read();
+    if (value.spec?.drift_detected === drifted) return value;
+    await Bun.sleep(100);
+  } while (performance.now() < deadline);
+  throw new Error("Read model did not converge to current Git ignore rules");
+}
 
 test("L1 the UI and CLI agree on drift for tests ignored by a custom global excludes file", async () => {
   const f = httpFixture();
@@ -45,7 +56,7 @@ test("L1 the UI and CLI agree on drift for tests ignored by a custom global excl
     git(app.dir, "config", "--global", "--unset", "core.excludesFile");
     const drift = { drift_detected: true, drifted_locked_tests: [`app/${artifact}`] };
     expect(status()).toMatchObject(drift);
-    const changed = await ui.active(id);
+    const changed = await waitForDrift(() => ui.active(id), true);
     expect(changed.spec).toMatchObject(drift);
     expect(changed.readiness!.state).toBe("fail");
     const denied = projection.call("ledger", "readiness", id, "--json");
@@ -54,7 +65,7 @@ test("L1 the UI and CLI agree on drift for tests ignored by a custom global excl
 
     git(app.dir, "config", "--global", "core.excludesFile", excludes);
     expect(status()).toMatchObject(unchanged);
-    const recovered = await ui.active(id);
+    const recovered = await waitForDrift(() => ui.active(id), false);
     expect(recovered.spec).toMatchObject(unchanged);
     expect(recovered.stages).toEqual(original.stages);
     expect(recovered.readiness).toEqual(original.readiness);
@@ -62,4 +73,4 @@ test("L1 the UI and CLI agree on drift for tests ignored by a custom global excl
   } finally {
     await f.close();
   }
-}, 30_000);
+}, 90_000);

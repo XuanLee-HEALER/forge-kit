@@ -7,6 +7,46 @@ import { ledgerError, withReadLedger } from "../projections/ledger-reader";
 
 export type Notice = { event: string; data: object };
 const batchLimit = 64;
+type ApprovalBaseline = Baseline["approvals"] extends Map<string, infer Value> ? Value : never;
+type Approval = ApprovalBaseline["rows"] extends Map<string, infer Value> ? Value : never;
+type WireBaseline = Omit<Baseline, "approvals"> & {
+  approvals: [string, { watermark: string; rows: [string, Approval][] }][];
+};
+
+/** Serialize ledger changes for the worker transport, preserving map keys. */
+export function readNoticeBaseline(root: string, params: Record<string, unknown>): WireBaseline {
+  const wire = params.baseline;
+  let previous: Baseline | undefined;
+  if (wire !== undefined) {
+    const value = wire as WireBaseline;
+    if (
+      !value ||
+      !Number.isSafeInteger(value.max) ||
+      value.max < 0 ||
+      typeof value.tasks !== "string" ||
+      !Array.isArray(value.milestones) ||
+      !Array.isArray(value.approvals)
+    )
+      throw ledgerError(new Error());
+    previous = decodeBaseline(value);
+  }
+  const current = withReadLedger(root, (ledger) => readChanges(ledger.db, previous, batchLimit));
+  return encodeBaseline(current);
+}
+function encodeBaseline(current: Baseline): WireBaseline {
+  return {
+    ...current,
+    approvals: [...current.approvals].map(([key, value]) => [key, { ...value, rows: [...value.rows] }]),
+  };
+}
+function decodeBaseline(current: WireBaseline): Baseline {
+  return {
+    ...current,
+    approvals: new Map(
+      current.approvals.map(([key, value]) => [key, { ...value, rows: new Map(value.rows) }]),
+    ),
+  };
+}
 const debounceMs = 200;
 /** A ledger stamp ignores shared-memory writes from SQLite readers. */
 function sourceStamp(root: string) {
@@ -43,7 +83,8 @@ export function watchLedger(
   root: string,
   isCurrent: () => boolean,
   publish: (notice: Notice) => void,
-  sourceChanged?: () => void,
+  sourceChanged: (() => void) | undefined,
+  readBackground: (params: { baseline?: WireBaseline; batchLimit: number }) => Promise<WireBaseline>,
 ) {
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,8 +101,8 @@ export function watchLedger(
   );
 
   function schedule() {
-    if (closed) return;
-    clearTimeout(timer);
+    // Anchor the window to its first signal so duplicate events or sustained writes cannot postpone it.
+    if (closed || timer !== undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
       readLatest();
@@ -108,17 +149,26 @@ export function watchLedger(
     if (removed) snapshot("approvals_changed");
   }
 
-  function readLatest() {
+  let reading = false;
+  async function readLatest() {
     if (closed || !isCurrent() || closed) return;
+    if (reading) {
+      schedule();
+      return;
+    }
     observer.refresh();
     const source = sourceStamp(root);
     if (source.revision === previousSource?.revision && baseline) return;
     const alreadySampled = previousSource !== undefined;
     const replaced = previousSource !== undefined && source.identity !== previousSource.identity;
     previousSource = source;
+    reading = true;
     try {
-      const latest = withReadLedger(root, (ledger) =>
-        readChanges(ledger.db, replaced ? undefined : baseline, batchLimit),
+      const latest = decodeBaseline(
+        await readBackground({
+          baseline: !replaced && baseline ? encodeBaseline(baseline) : undefined,
+          batchLimit,
+        }),
       );
       const previous = baseline;
       baseline = latest;
@@ -131,6 +181,8 @@ export function watchLedger(
       baseline = undefined;
       if (!isCurrent() || closed) return;
       reportHealth(ledgerError(error).code);
+    } finally {
+      reading = false;
     }
     if (alreadySampled && !closed) sourceChanged?.();
   }

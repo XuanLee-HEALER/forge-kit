@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFileSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, renameSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import type { Browser, Locator, Page, Request } from "playwright-core";
 import { join } from "node:path";
@@ -502,7 +502,13 @@ test("T06 M3 B02 built comparison scopes, superseded responses, real SSE and man
 
     const beforeHealth = counts();
     const database = fixture.alpha.dbPath;
-    fixture.alpha.ledger!.db.run("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
+    // A live read model holds a locking WAL reader. Checkpoint the test writer
+    // and retire its sidecars before replacing the actual database file.
+    fixture.alpha.ledger!.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    fixture.alpha.ledger!.closeDb();
+    for (const suffix of ["-wal", "-shm"]) {
+      if (existsSync(database + suffix)) renameSync(database + suffix, database + suffix + ".m3-retired");
+    }
     renameSync(database, `${database}.m3-backup`);
     writeFixtureFile(database, "Browser M3 simulated corrupt database");
     try {

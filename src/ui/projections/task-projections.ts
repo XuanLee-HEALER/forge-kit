@@ -1,12 +1,12 @@
-import { readOverviewTasks, readAdvancementEvents, readEventPayload } from "../../ledger/ui-queries/history";
+import { readAdvancementEvents, readEventPayload } from "../../ledger/ui-queries/history";
 export { milestoneTypes } from "../../ledger/ui-queries/history";
 import { advancementHistory } from "../../ledger/advancement-facts/history";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
 import type { TaskRecord } from "../../ledger/base/types";
-import { loadWorkbenchConfig } from "../../workbench/config";
-import { resolveInstanceSettings } from "../../workbench/instance";
-import { diagnoseInstanceActionPrograms } from "../../workbench/instance-actions";
+import { legacyDoctor } from "./blueprint";
+import { readActiveTasks, readArchivedTasks, type ArchiveFilter } from "../../ledger/ui-queries/task-lists";
+import { PatchCache } from "../changes/patch-cache";
 import { closedGates, closedTaskDetail, latestCloseEvents } from "./closed-task";
 import { evidenceBinding, evidenceHistory as readEvidenceHistory } from "./evidence-history";
 import { evidenceHistory } from "./task-evidence-history";
@@ -15,9 +15,11 @@ import { notFound } from "../http/http-error";
 import type { InstanceSummary } from "../instances";
 import { redactClosedTask } from "./archive-redaction";
 import { type Attention, attentionRows } from "./task-attention";
-import { childCounts, taskFamily } from "./task-family";
+import { taskFamily } from "./task-family";
 import { taskGates } from "./task-gates";
+import { withTaskGit } from "../http/readonly-git";
 import { projectPhase } from "../../ledger/phase/phase-projection";
+import { withAttachmentInputs } from "./projection-witness";
 
 /** Limit task metadata to fields used in the cockpit and task summary. */
 function taskFields({
@@ -46,34 +48,6 @@ function taskFields({
   };
 }
 
-/** Diagnose only the installed configuration and the ledger's current read snapshot. */
-function doctor(ledger: ReadLedger, instance: InstanceSummary) {
-  const issues: { level: string; check: string; message: string }[] = [];
-  if (!instance.kit_version)
-    issues.push({ level: "warn", check: "kit_lock", message: "Kit version could not be verified." });
-  try {
-    loadWorkbenchConfig(ledger.workbenchRoot);
-    const settings = resolveInstanceSettings(ledger.workbenchRoot);
-    diagnoseInstanceActionPrograms(ledger.workbenchRoot, settings);
-  } catch {
-    issues.push({
-      level: "error",
-      check: "configuration",
-      message: "Workbench configuration could not be verified. Check it locally and retry.",
-    });
-  }
-  return {
-    status: issues.some((issue) => issue.level === "error")
-      ? "unavailable"
-      : issues.length
-        ? "warning"
-        : "healthy",
-    scope: "Workbench configuration and ledger readability",
-    checked_at: new Date().toISOString(),
-    issues,
-  };
-}
-
 function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boolean): Attention[] {
   return drifted
     ? [
@@ -89,65 +63,169 @@ function driftAttention(task: TaskRecord, freezeSeq: number | null, drifted: boo
     : [];
 }
 
-/** Read the instance cockpit in the enclosing ledger snapshot. */
-export function overview(ledger: ReadLedger, instance: InstanceSummary) {
-  const rows = readOverviewTasks(ledger.db);
-  const attention = attentionRows(ledger);
-  const counts = childCounts(ledger, rows);
-  const histories = readEvidenceHistory(ledger);
-  const closures = latestCloseEvents(ledger);
-  const active_tasks = [];
-  const archived_tasks = [];
-  for (const row of rows) {
-    const fields = { ...taskFields(row), ...counts(row) };
-    const history = histories.get(row.task_id)?.overall;
-    if (row.status === "CLOSED") {
-      const { closure, readiness, stages, evidence_summary } = closedGates(
-        closures.get(row.task_id),
-        history,
-      );
-      archived_tasks.push(
-        redactClosedTask(
-          ledger.workbenchRoot,
-          {
-            ...fields,
-            closure,
-            readiness,
-            stages,
-            evidence_summary,
-            ...(readiness && { gap_count: readiness.missing.length }),
-          },
-          "overview",
-        ),
-      );
-      continue;
-    }
-    if (row.status === "CANCELLED" || row.status === "ABANDONED") {
-      archived_tasks.push({
-        ...fields,
-        evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history),
-      });
-      continue;
-    }
-    const { spec, stages, readiness, evidenceChecks } = taskGates(
-      ledger,
-      row,
-      ledger.getTaskRepos(row.task_id),
+function terminalSummary(ledger: ReadLedger, row: TaskRecord) {
+  const history = readEvidenceHistory(ledger, row.task_id).get(row.task_id)?.overall;
+  if (row.status === "CLOSED") {
+    const { closure, readiness, stages, evidence_summary } = closedGates(
+      latestCloseEvents(ledger, row.task_id).get(row.task_id),
+      history,
     );
-    for (const item of driftAttention(row, spec.freeze_seq, spec.drift_detected)) attention.push(item);
-    active_tasks.push({
+    return {
+      closure,
+      readiness,
+      stages,
+      evidence_summary,
+      ...(readiness && { gap_count: readiness.missing.length }),
+    };
+  }
+  return { evidence_summary: evidenceSummary(ledger.workbenchRoot, [], history) };
+}
+
+/** Terminal evidence is independent of mutable family metadata and live checkout state. */
+export class ArchivedSummaries {
+  private readonly entries = new PatchCache<ReturnType<typeof terminalSummary>>(1024, 16 * 1024 * 1024);
+
+  private key(ledger: ReadLedger, database: string, row: TaskRecord & { max_seq: number | null }) {
+    return JSON.stringify([
+      ledger.workbenchRoot,
+      database,
+      row.task_id,
+      row.status,
+      row.max_seq,
+      row.tip_hash,
+    ]);
+  }
+
+  read(ledger: ReadLedger, database: string, row: TaskRecord & { max_seq: number | null }) {
+    const key = this.key(ledger, database, row);
+    const cached = this.entries.get(key);
+    if (cached) return cached;
+    const summary = terminalSummary(ledger, row);
+    this.entries.set(key, summary);
+    return summary;
+  }
+
+  /** Resolve all existing hits before admitting misses so a legacy full scan cannot evict its next hit. */
+  readMany(ledger: ReadLedger, database: string, rows: (TaskRecord & { max_seq: number | null })[]) {
+    const cached = rows.map((row) => this.entries.get(this.key(ledger, database, row)));
+    return rows.map((row, index) => cached[index] ?? this.read(ledger, database, row));
+  }
+}
+
+/** Read selected terminal summaries and rebuild their current relationship metadata. */
+export function archivedPage(
+  ledger: ReadLedger,
+  database: string,
+  summaries: ArchivedSummaries,
+  filter?: ArchiveFilter,
+) {
+  const { rows, total } = readArchivedTasks(ledger.db, filter);
+  const cached = summaries.readMany(ledger, database, rows);
+  const archived_tasks = rows.map((row, index) => {
+    const summary = cached[index];
+    const family = taskFamily(ledger, row);
+    const fields = { ...taskFields(row), ...familyCounts(family) };
+    const item = { ...fields, ...summary };
+    return row.status === "CLOSED"
+      ? redactClosedTask(
+          ledger.workbenchRoot,
+          filter
+            ? {
+                ...item,
+                ...family,
+                closure:
+                  "closure" in summary && summary.closure.status === "available" ? summary.closure : null,
+              }
+            : item,
+          filter ? "detail" : "overview",
+        )
+      : filter
+        ? { ...item, ...family, closure: null }
+        : item;
+  });
+  const end = (filter?.cursor ?? 0) + archived_tasks.length;
+  return { archived_tasks, total, next_cursor: end < total ? end : null };
+}
+
+function familyCounts({ children }: ReturnType<typeof taskFamily>) {
+  return {
+    child_count: children.length,
+    open_child_count: children.filter(({ status }) => status === "OPEN" || status === "HANDED_OFF").length,
+    pending_absorb_count: children.filter(
+      ({ status, pending, pending_without_repos }) =>
+        status === "CLOSED" && (pending.length || pending_without_repos),
+    ).length,
+  };
+}
+
+/** Common active detail calculation and card projection for each cockpit layer. */
+export function activeCards(ledger: ReadLedger, read = activeTaskDetail) {
+  const attention = attentionRows(ledger);
+  const active_tasks = readActiveTasks(ledger.db).map((row) => {
+    const detail = read(ledger, row);
+    const { task: fields, stages, readiness, evidence_summary, parent, children, task_repos, spec } = detail;
+    const phase = detail.phase;
+    attention.push(...driftAttention(row, spec.freeze_seq, spec.drift_detected));
+    const legacy = {
       ...fields,
+      ...familyCounts({ parent, children }),
       stages,
       readiness,
       gap_count: readiness.missing.length,
-      evidence_summary: evidenceSummary(ledger.workbenchRoot, evidenceChecks, history),
-    });
-  }
+      evidence_summary,
+    };
+    const node = (id: string) => stages.find((stage) => stage.id === id)?.state ?? null;
+    const phase_summary = phase
+      ? {
+          phase_id: phase.current.phase_id,
+          title: phase.current.title,
+          status: phase.current.status,
+          start_seq: phase.current.start_seq,
+          checkpoint_seq: phase.current.checkpoint_seq ?? null,
+        }
+      : null;
+    return {
+      legacy,
+      card: {
+        ...legacy,
+        parent,
+        children,
+        repos: task_repos.map(({ repo, branch, head_sha }) => ({ repo, branch, head_sha })),
+        phase_summary,
+        phase: phase ?? null,
+        nodes: {
+          spec: node("spec"),
+          phase: phase_summary?.status ?? null,
+          review: node("review"),
+          verify: node("verify"),
+          ship: node("ship"),
+        },
+      },
+    };
+  });
   attention.sort(
     (a, b) =>
       (b.ts ?? "").localeCompare(a.ts ?? "") || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),
   );
-  return { instance, doctor: doctor(ledger, instance), attention, active_tasks, archived_tasks };
+  return { active_tasks, attention };
+}
+
+/** Preserve the original cockpit response while sharing active and terminal materializations. */
+export function overview(
+  ledger: ReadLedger,
+  instance: InstanceSummary,
+  database = "",
+  summaries = new ArchivedSummaries(),
+  read = activeTaskDetail,
+) {
+  const { active_tasks, attention } = activeCards(ledger, read);
+  return {
+    instance,
+    doctor: legacyDoctor(ledger, instance),
+    attention,
+    active_tasks: active_tasks.map(({ legacy }) => legacy),
+    archived_tasks: archivedPage(ledger, database, summaries).archived_tasks,
+  };
 }
 
 type ReviewEvent = ReturnType<typeof evidenceHistory>["reviewEvents"][number];
@@ -284,6 +362,12 @@ export function task(ledger: ReadLedger, taskId: string) {
       "detail",
     );
   }
+  return activeTaskDetail(ledger, row);
+}
+
+/** Materialize live task gates and evidence once for all active read-model consumers. */
+export function activeTaskDetail(ledger: ReadLedger, row: TaskRecord) {
+  const taskId = row.task_id;
   const task_repos = ledger.getTaskRepos(row.task_id);
   const { spec, readiness, stages, evidenceChecks } = taskGates(ledger, row, task_repos);
   const frozen = spec.freeze_seq === null ? null : readEventPayload(ledger.db, taskId, spec.freeze_seq);
@@ -309,7 +393,11 @@ export function task(ledger: ReadLedger, taskId: string) {
         event.freeze_seq === freeze_seq,
     ),
   }));
-  const phase = projectPhase(ledger, taskId);
+  const phase = projectPhase(ledger, taskId, [], false, (attachment, read) =>
+    withAttachmentInputs(JSON.stringify([attachment.task_id, attachment.repo, attachment.branch]), () =>
+      withTaskGit(ledger.workbenchRoot, task_repos, read),
+    ),
+  );
   return {
     task: taskFields(row),
     ...(phase && { phase }),

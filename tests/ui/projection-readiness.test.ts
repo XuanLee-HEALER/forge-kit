@@ -79,7 +79,11 @@ test("H05 projects the true attention queue, instance health, activity, retained
         unavailable_reason: null,
       },
       { id: "unreadable", online: true, active_task_count: null, unavailable_reason: expect.any(String) },
-      { id: "offline", online: false, active_task_count: null, unavailable_reason: expect.any(String) },
+    ]);
+    expect(instances.map(({ id }) => id)).toEqual(["alpha", "unreadable"]);
+    expect(JSON.parse(f.read(f.registryPath)).instances.map(({ id }: { id: string }) => id)).toEqual([
+      "alpha",
+      "unreadable",
     ]);
     const path = `${instancePath("alpha")}/overview`;
     const since = Date.now();

@@ -140,8 +140,18 @@ for (const mode of ["unregister", "redirect", "lose", "replace"] as const) {
       await page.goto(proxy.origin + "/w/alpha");
       await waitText(page, alphaOnly);
       await observedSource(page, "open", alphaStream);
-      const pending = proxy.hold(alphaOverview);
+      let pending = proxy.hold(alphaOverview);
       advance(fixture, fixture.alpha.path, alphaOnly, alphaLate);
+      // SWR can return the previous snapshot before the completed update is available.
+      while (
+        !JSON.parse((await pending.arrived)!.body).active_tasks.some(
+          ({ title }: { title: string }) => title === alphaLate,
+        )
+      ) {
+        const previous = pending;
+        pending = proxy.hold(alphaOverview);
+        await previous.release();
+      }
       expect(
         JSON.parse((await pending.arrived)!.body).active_tasks.map(({ title }: { title: string }) => title),
       ).toContain(alphaLate);
@@ -167,23 +177,19 @@ for (const mode of ["unregister", "redirect", "lose", "replace"] as const) {
       }
 
       if (mode === "lose") {
-        await page.waitForFunction(() =>
-          document.querySelector('#instance-select option[value="alpha"]')?.textContent?.includes("离线"),
-        );
-      } else {
-        await waitText(page, "此工作台当前不可用");
+        // A confirmed missing physical root is removed from the registration list.
+        await page.locator('#instance-select option[value="alpha"]').waitFor({ state: "detached" });
       }
+      await waitText(page, "此工作台当前不可用");
       await jumpDialog(page).waitFor({ state: "hidden" });
-      if (mode !== "lose") {
-        expect(await original!.evaluate((node) => node.isConnected || node === document.activeElement)).toBe(
-          false,
-        );
-      }
+      expect(await original!.evaluate((node) => node.isConnected || node === document.activeElement)).toBe(
+        false,
+      );
       await page.keyboard.press("Enter");
       await settleFrames(page);
       expect(new URL(page.url()).pathname).toBe("/w/alpha");
       await pending.release();
-      if (mode !== "lose") await observedSource(page, "open", "/api/events");
+      await observedSource(page, "open", "/api/events");
       await quietJump(scenario, async () => {
         await jumpButton(page).click();
         const texts = (await options(page).allTextContents()).join(" ");

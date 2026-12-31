@@ -1,13 +1,10 @@
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
 import { ReviewGitError } from "../review-facts/review-range";
-import { projectPhase } from "./phase-projection";
+import { projectPhaseTarget } from "./phase-projection";
 
 /** Resolve the same effective prefix and invalidation floor for planning and readiness. */
 export function phaseReviewWindow(ledger: TaskReadAccess, attachment: TaskRepoRecord) {
-  const projection = projectPhase(ledger, attachment.task_id);
-  const target = projection?.targets.find(
-    (row) => row.repo === attachment.repo && row.branch === attachment.branch,
-  );
+  const target = projectPhaseTarget(ledger, attachment);
   if (target?.error) throw new ReviewGitError(target.error);
   return target;
 }

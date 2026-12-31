@@ -1,4 +1,4 @@
-import { aggregateReviewFloors, settleReviewFloors } from "./review-floors";
+import { aggregateReviewFloors, recordedRepoPath, settleReviewFloors } from "./review-floors";
 import { reviewAliasHistory } from "./review-aliases";
 import { ReviewHistory } from "./review-history";
 import { relative, resolve } from "node:path";
@@ -35,20 +35,20 @@ export const VALID_SPEC_AMEND_SCOPES = new Set<string>([
 ]);
 
 /** Decode a frozen event and normalize historical repository keys while preserving root-repository lock paths. */
-export function readFrozenPayload(root: string, json: string) {
+export function readFrozenPayload(root: string, json: string, repoIdentity: "live" | "recorded" = "live") {
   return readSpecOnce(
-    () => JSON.stringify(["payload", root, json]),
-    () => decodeFrozenPayload(root, json),
+    () => JSON.stringify(["payload", root, json, repoIdentity]),
+    () => decodeFrozenPayload(root, json, repoIdentity),
   );
 }
 
-function decodeFrozenPayload(root: string, json: string) {
+function decodeFrozenPayload(root: string, json: string, repoIdentity: "live" | "recorded") {
   const payload = JSON.parse(json) as Partial<SpecFrozenPayload>;
   const canonicalRepos = new Map<string, string>();
   const canonicalRepo = (repo: string) => {
     let canonical = canonicalRepos.get(repo);
     if (canonical === undefined) {
-      canonical = canonicalRepoPath(root, repo);
+      canonical = repoIdentity === "recorded" ? recordedRepoPath(root, repo) : canonicalRepoPath(root, repo);
       canonicalRepos.set(repo, canonical);
     }
     return canonical;
@@ -129,6 +129,7 @@ export function replaySpecEvents(
   before: number,
   first = 0,
   attachedRepos?: string[],
+  repoIdentity: "live" | "recorded" = "live",
 ) {
   const lockOnly = attachedRepos !== undefined;
   const rows = ledger.db
@@ -147,7 +148,7 @@ export function replaySpecEvents(
   const review = new ReviewHistory(
     ledger.workbenchRoot,
     reviewAliasHistory(ledger.workbenchRoot, rows),
-    (repo) => canonicalRepoPath(ledger.workbenchRoot, repo),
+    repoIdentity === "live" ? (repo) => canonicalRepoPath(ledger.workbenchRoot, repo) : undefined,
   );
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
@@ -174,7 +175,7 @@ export function replaySpecEvents(
     try {
       if (row.event_type === "SPEC_FROZEN") {
         if (lockOnly) requireFrozenLockShape(row.valid);
-        const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
+        const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json, repoIdentity);
         if (lockOnly) {
           resolveLockDocuments(
             p,
@@ -226,12 +227,15 @@ export function replaySpecEvents(
           gitlinks = { ...locks.gitlinks, ...gitlinks };
         }
         if (amendSeq !== null && amendSeq > freezeSeq) continue;
-        const effective = applyLockedTestUpdates(ledger, task_id, row, before, payload, {
-          files: lockedFiles,
-          modes: frozenModes,
-          blobs: frozenOids,
-          tracked: trackedFiles,
-        });
+        const effective = applyLockedTestUpdates(
+          ledger,
+          task_id,
+          row,
+          before,
+          payload,
+          { files: lockedFiles, modes: frozenModes, blobs: frozenOids, tracked: trackedFiles },
+          repoIdentity,
+        );
         lockedFiles = effective.files;
         frozenOids = effective.blobs;
         frozenModes = effective.modes;
@@ -284,6 +288,15 @@ export function replaySpecEvents(
     reviewBindings: review.bindings,
     reviewHistory: review,
   };
+}
+
+/** Replay only recorded repository identities at a closed task's historical boundary. */
+export function replayRecordedSpecEvents(
+  ledger: Pick<TaskReadAccess, "db" | "workbenchRoot" | "getTask">,
+  taskId: string,
+  before: number,
+) {
+  return replaySpecEvents(ledger, taskId, before, 0, undefined, "recorded");
 }
 
 /** Capture resolved legacy identities across the task's current mounts on an explicit amendment. */

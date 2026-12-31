@@ -139,10 +139,29 @@ exit 93
   }
 
   async function json<T>(server: ReturnType<typeof startUiServer>, path: string, status = 200): Promise<T> {
-    const result = await exchange(server, path);
-    expect(result.status, `HTTP ${path}: ${result.body}`).toBe(status);
-    expect(result.headers["content-type"]).toMatch(/^application\/json/);
-    return JSON.parse(result.body);
+    // Existing projection contract suites compare complete materializations. The new
+    // endpoints and exchange() retain raw SWR observations for lifecycle assertions.
+    const legacyProjection = /^\/api\/instances\/[^/]+\/(?:overview|tasks\/[^/?]+)$/.test(path);
+    const deadline = performance.now() + 8_000;
+    for (;;) {
+      const result = await exchange(server, path);
+      expect(result.status, `HTTP ${path}: ${result.body}`).toBe(status);
+      expect(result.headers["content-type"]).toMatch(/^application\/json/);
+      const value = JSON.parse(result.body);
+      if (status !== 200 || !legacyProjection) return value as T;
+      expect(typeof value.freshness?.stale).toBe("boolean");
+      expect(typeof value.freshness?.refreshing).toBe("boolean");
+      if (!value.freshness.stale) {
+        expect(value.freshness.refreshing).toBe(false);
+        expect(Number.isFinite(Date.parse(value.freshness.refreshed_at))).toBe(true);
+        // Keep full-field baseline comparisons independent of the additional
+        // per-materialization timestamp; SWR-specific assertions use exchange().
+        const { freshness: _freshness, ...legacy } = value;
+        return legacy as T;
+      }
+      if (performance.now() >= deadline) throw new Error("Legacy projection did not converge: " + path);
+      await Bun.sleep(25);
+    }
   }
 
   return {

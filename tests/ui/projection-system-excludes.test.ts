@@ -1,10 +1,8 @@
-import { expect, spyOn, test } from "bun:test";
-import * as fs from "node:fs";
+import { expect, test } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { GitRead } from "../../src/git/read-policy";
 import type { TaskDetail } from "../../ui/src/contracts";
-import { installSystemInputFixture } from "../git/system-input-fixture";
+import { systemInputObservation } from "./system-input-observation";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, writeFixtureFile } from "./http-fixture";
 import { cacheDetail, gitProbe, sample } from "./projection-cache-fixture";
@@ -26,7 +24,7 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
   const artifact = "generated.test";
   const systemConfig = (path: string) => writeFileSync(config, `[core]\n\texcludesFile = ${path}\n`);
   const probe = gitProbe();
-  const fixture = installSystemInputFixture(root);
+  const fixture = systemInputObservation(root);
   try {
     Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: xdg, GIT_CONFIG_NOSYSTEM: "0" });
     delete process.env.GIT_CONFIG_GLOBAL;
@@ -60,11 +58,25 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     w.sync(id);
     f.registry();
     const server = f.start();
-    const read = () => sample<TaskDetail>(f, server, cacheDetail(id), probe);
+    let lastRefresh: string | null | undefined;
+    const read = async (refresh = false) => {
+      fixture.syncEnvironment();
+      if (refresh) fixture.advanceRefresh();
+      const result = await sample<TaskDetail>(
+        f,
+        server,
+        cacheDetail(id),
+        probe,
+        undefined,
+        refresh ? lastRefresh : undefined,
+      );
+      lastRefresh = result.freshness.refreshed_at;
+      return result;
+    };
     const unchanged = { drift_detected: false, drifted_locked_tests: [] as string[] };
     const drift = { drift_detected: true, drifted_locked_tests: [`app/${artifact}`] };
-    const assertAgreement = async (expected: typeof unchanged) => {
-      const result = await read();
+    const assertAgreement = async (expected: typeof unchanged, refresh = true) => {
+      const result = await read(refresh);
       const cliStatus = w.call("ledger", "spec-status", id);
       expect(cliStatus.exitCode).toBe(0);
       const status = JSON.parse(cliStatus.stdout.toString());
@@ -79,7 +91,7 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
         expect(result.body.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
       return result;
     };
-    await assertAgreement(unchanged);
+    await assertAgreement(unchanged, false);
     expect((await read()).git).toHaveLength(0);
 
     // The system selection takes precedence over the default XDG ignore file, including /dev/null.
@@ -114,7 +126,7 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     systemConfig("/dev/null");
     expect((await assertAgreement(drift)).git.length).toBeGreaterThan(0);
     delete process.env.GIT_CONFIG_SYSTEM;
-    const ambiguous = await read();
+    const ambiguous = await read(true);
     expect(ambiguous.body.stages.map((stage) => stage.state)).toContain("insufficient");
     expect(ambiguous.body.readiness!.state).not.toBe("pass");
     process.env.GIT_CONFIG_SYSTEM = "/etc/gitconfig";
@@ -125,7 +137,7 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
         cwd: w.workspace.path,
         env: { ...cliEnv, PATH: cliEnv.PATH.split(":").slice(1).join(":"), GIT_CONFIG_NOSYSTEM: "1" },
       });
-    expect((await read()).body.spec).toMatchObject(unchanged);
+    expect((await read(true)).body.spec).toMatchObject(unchanged);
     const disabledStatus = cliWithoutSystem("spec-status", id);
     expect(disabledStatus.exitCode).toBe(0);
     expect(JSON.parse(disabledStatus.stdout.toString())).toMatchObject(unchanged);
@@ -133,13 +145,17 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     expect(disabledReady.exitCode).toBe(0);
     expect(JSON.parse(disabledReady.stdout.toString()).ready).toBe(true);
     expect((await read()).git).toHaveLength(0);
-    fixture.accesses.length = 0;
+    fixture.reset();
     systemConfig(excludes);
     rmSync(excludes);
     const disabled = await read();
     expect(disabled.body.spec).toMatchObject(unchanged);
     expect(disabled.body.readiness!.state).toBe("pass");
     expect(disabled.git).toHaveLength(0);
+    const refreshedDisabled = await read(true);
+    expect(refreshedDisabled.body.spec).toMatchObject(unchanged);
+    expect(refreshedDisabled.body.readiness!.state).toBe("pass");
+    expect((await read()).git).toHaveLength(0);
     expect(fixture.accesses.filter((path) => path.endsWith("/gitconfig"))).toEqual([]);
     expect(cliWithoutSystem("readiness", id, "--json").exitCode).toBe(0);
     process.env.GIT_CONFIG_NOSYSTEM = "0";
@@ -153,36 +169,27 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     // An explicit system selection outside the checkout cannot enter the read dependencies.
     const outside = join(f.root, "PRIVATE_EXCLUDES_MARKER");
     writeFileSync(outside, `/${artifact}\n`);
-    const track = spyOn(GitRead.prototype, "track");
-    const open = spyOn(fs, "openSync");
-    const readFile = spyOn(fs, "readFileSync");
-    try {
-      systemConfig(outside);
-      open.mockClear();
-      const rejected = await read();
-      expect(rejected.git.length).toBeGreaterThan(0);
-      expect(rejected.body.stages.map((stage) => stage.state)).toContain("insufficient");
-      expect(rejected.body.readiness!.state).not.toBe("pass");
-      expect(JSON.stringify(rejected.body)).not.toContain("PRIVATE_EXCLUDES_MARKER");
-      expect(track.mock.calls.some(([path]) => path === outside)).toBe(false);
-      expect(open.mock.calls.some(([path]) => path === outside)).toBe(false);
-      expect(readFile.mock.calls.some(([path]) => path === outside)).toBe(false);
-      expect(rejected.git.flat().some((arg) => arg.includes(outside))).toBe(false);
-      systemConfig(excludes);
-      await assertAgreement(unchanged);
-      expect(track.mock.calls.some(([path]) => path === excludes)).toBe(true);
-      expect(open.mock.calls.some(([path]) => path === excludes)).toBe(true);
-      expect((await read()).git).toHaveLength(0);
-    } finally {
-      // The system fixture owns the outer openSync spy and restores it with the other filesystem hooks.
-      readFile.mockRestore();
-      track.mockRestore();
-    }
+    fixture.reset();
+    systemConfig(outside);
+    const rejected = await read(true);
+    expect(rejected.git.length).toBeGreaterThan(0);
+    expect(rejected.body.stages.map((stage) => stage.state)).toContain("insufficient");
+    expect(rejected.body.readiness!.state).not.toBe("pass");
+    expect(JSON.stringify(rejected.body)).not.toContain("PRIVATE_EXCLUDES_MARKER");
+    expect(fixture.paths("track").includes(outside)).toBe(false);
+    expect(fixture.paths("openSync").includes(outside)).toBe(false);
+    expect(fixture.paths("readFileSync").includes(outside)).toBe(false);
+    expect(rejected.git.flat().some((arg) => arg.includes(outside))).toBe(false);
+    systemConfig(excludes);
+    await assertAgreement(unchanged);
+    expect(fixture.paths("track").includes(excludes)).toBe(true);
+    expect(fixture.paths("openSync").includes(excludes)).toBe(true);
+    expect((await read()).git).toHaveLength(0);
 
     // A system-selected file replaced by a symlink must invalidate previously passing proof.
     rmSync(excludes);
     symlinkSync(outside, excludes);
-    const unsafe = await read();
+    const unsafe = await read(true);
     expect(unsafe.git.length).toBeGreaterThan(0);
     expect(unsafe.body.stages.map((stage) => stage.state)).toContain("insufficient");
     expect(unsafe.body.readiness!.state).not.toBe("pass");
@@ -191,6 +198,7 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
     writeFileSync(excludes, `/${artifact}\n`);
     await assertAgreement(unchanged);
   } finally {
+    await f.close();
     fixture.restore();
     probe.restore();
     for (const [key, value] of saved) {
@@ -198,6 +206,5 @@ test("G03 system excludes follow Git precedence and invalidate warm evidence on 
       else process.env[key] = value;
       expect(process.env[key]).toBe(value);
     }
-    await f.close();
   }
 }, 45_000);

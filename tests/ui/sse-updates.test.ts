@@ -4,6 +4,7 @@ import * as filesystem from "node:fs";
 import { existsSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { Ledger } from "../../src/ledger/store";
+import { backgroundObservation } from "./background-observation";
 import { fixtureTime, httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 import { externalWriter, seedApproval, subscribe } from "./sse-fixture";
 
@@ -28,6 +29,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
   const streams: Stream[] = [];
   const verify = spyOn(Ledger.prototype, "verify");
   const queries = spyOn(Database.prototype, "query");
+  const background = backgroundObservation("sql");
   const nativeWatch = filesystem.watch;
   const handles = new Map<filesystem.FSWatcher, string>();
   const watch = spyOn(filesystem, "watch").mockImplementation(((
@@ -46,6 +48,20 @@ test("H07 shares instance updates, observes independently changed watermarks and
   const nativeClose = Database.prototype.close;
   const readerPaths = new Set<string>();
   const connectionStates: boolean[] = [];
+  const readerStates = () => [
+    ...connectionStates,
+    ...background
+      .read<{ filename: string; watcher: boolean; inTransaction: boolean }>("close")
+      .filter(({ filename, watcher }) => watcher && readerPaths.has(filename))
+      .map(({ inTransaction }) => inTransaction),
+  ];
+  const queryCalls = () => [
+    ...queries.mock.calls,
+    ...background
+      .read<{ sql: string; filename: string; watcher: boolean }>("sql")
+      .filter(({ filename, watcher }) => watcher && readerPaths.has(filename))
+      .map(({ sql }) => [sql]),
+  ];
   const close = spyOn(Database.prototype, "close").mockImplementation(function (
     this: Database,
     ...args: Parameters<Database["close"]>
@@ -85,7 +101,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
     expect(ledgerDirs().filter((path) => path === dirname(b.dbPath))).toHaveLength(1);
     expect(ledgerDirs()).not.toContain(dirname(c.dbPath));
     expect(ledgerDirs()).toContain(dirname(f.registryPath));
-    expect(connectionStates).toEqual([false, false]);
+    expect(readerStates()).toEqual([false, false]);
 
     const approval = async (
       kind: string,
@@ -103,7 +119,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
       externalWriter(f, a.path, "ledger.db.query(args[0]).run(...args.slice(1));", [sql, ...bindings]);
     const maxEvent = () => ledger.db.query<{ id: number }, []>("SELECT MAX(id) AS id FROM events").get()!.id;
     const initialMax = maxEvent();
-    const incrementalStart = queries.mock.calls.length;
+    const incrementalStart = queryCalls().length;
     const queue = async () =>
       (
         await f.json<{ attention: { id: string; status: string }[] }>(
@@ -131,7 +147,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
         ts: expect.any(String),
       });
     }
-    const incrementalSql = queries.mock.calls
+    const incrementalSql = queryCalls()
       .slice(incrementalStart)
       .map(([sql]) => sql)
       .filter((sql) => /FROM events\b/.test(sql));
@@ -150,8 +166,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
 
     // Two committed WAL changes in a single debounce window must converge on the final task state.
     const scans = () =>
-      queries.mock.calls.filter(([sql]) => /SELECT COALESCE\(MAX\(id\),0\) AS id FROM events/.test(sql))
-        .length;
+      queryCalls().filter(([sql]) => /SELECT COALESCE\(MAX\(id\),0\) AS id FROM events/.test(sql)).length;
     const scansBefore = scans();
     externalWriter(
       f,
@@ -204,27 +219,40 @@ test("H07 shares instance updates, observes independently changed watermarks and
     readerPaths.add(replacementRoot.dbPath);
     openTask(replacementRoot.ledger!, "recovered-task");
     replacementRoot.ledger!.db.run("PRAGMA journal_mode=DELETE");
-    a.ledger!.db.run("PRAGMA journal_mode=DELETE");
+    // The background probe intentionally holds a locking read connection. Checkpoint
+    // the fixture writer and retire its sidecars before replacing the database identity.
+    a.ledger!.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    a.ledger!.closeDb();
+    for (const suffix of ["-wal", "-shm"]) {
+      if (existsSync(a.dbPath + suffix)) renameSync(a.dbPath + suffix, a.dbPath + suffix + ".retired");
+    }
     writeFixtureFile(a.dbPath + ".next", "fixture corruption");
     renameSync(a.dbPath + ".next", a.dbPath);
-    const corrupt = await a1.next("instance.health", ({ available }) => available === false);
+    await Promise.all([a1.next("registry.updated"), a2.next("registry.updated")]);
+    await assertClients(f, server, 1);
+    const corruptStream = await subscribe(server, "alpha");
+    streams.push(corruptStream);
+    const corrupt = await corruptStream.next("instance.health", ({ available }) => available === false);
     expect(corrupt.data).toMatchObject({
       instance_id: "alpha",
       available: false,
       reason: expect.any(String),
     });
     renameSync(replacementRoot.dbPath, a.dbPath);
-    const restored = await a1.next("instance.health", ({ available }) => available === true);
+    await corruptStream.next("registry.updated");
+    await assertClients(f, server, 1);
+    const restoredStream = await subscribe(server, "alpha");
+    streams.push(restoredStream);
+    const restored = await restoredStream.next("instance.health", ({ available }) => available === true);
     expect(restored.data.instance_id).toBe("alpha");
+    expect(
+      a1.frames.some(({ event, data }) => event === "ledger.milestone" && data.task_id === "recovered-task"),
+    ).toBe(false);
     expect((await f.exchange(server, taskPath("alpha", "recovered-task"))).status).toBe(200);
 
     const replacementEntries = f.entries.filter(({ id }) => id === "bravo" || id === "replacement");
     f.registry(replacementEntries);
-    await Promise.all([
-      a1.next("registry.updated"),
-      a2.next("registry.updated"),
-      b1.next("registry.updated"),
-    ]);
+    await Promise.all([restoredStream.next("registry.updated"), b1.next("registry.updated")]);
     await assertClients(f, server, 1);
     expect(ledgerDirs().every((path) => !path.startsWith(a.path))).toBe(true);
     expect(ledgerDirs()).toContain(dirname(b.dbPath));
@@ -250,10 +278,14 @@ test("H07 shares instance updates, observes independently changed watermarks and
     expect(bravo.data).toMatchObject({ instance_id: "bravo", task_id: "bravo-task", seq: 2 });
     await b1.close();
     await assertClients(f, server, 0);
-    expect(ledgerDirs()).toEqual([]);
-    expect(connectionStates.every((inTransaction) => !inTransaction)).toBe(true);
+    expect(
+      ledgerDirs().filter(
+        (path) => path !== f.root && path !== dirname(f.registryPath) && path !== f.registryPath,
+      ),
+    ).toEqual([]);
+    expect(readerStates().every((inTransaction) => !inTransaction)).toBe(true);
     const idle = scans();
-    const idleQueries = queries.mock.calls.length;
+    const idleQueries = queryCalls().length;
     externalWriter(
       f,
       b.path,
@@ -262,8 +294,12 @@ test("H07 shares instance updates, observes independently changed watermarks and
     f.registry(f.entries);
     await Bun.sleep(450);
     expect(scans()).toBe(idle);
-    expect(queries.mock.calls).toHaveLength(idleQueries);
-    expect(ledgerDirs()).toEqual([]);
+    expect(queryCalls()).toHaveLength(idleQueries);
+    expect(
+      ledgerDirs().filter(
+        (path) => path !== f.root && path !== dirname(f.registryPath) && path !== f.registryPath,
+      ),
+    ).toEqual([]);
     expect(await f.json(server, `${taskPath("bravo", "bravo-task")}/events?limit=1`)).toMatchObject({
       events: [expect.objectContaining({ task_id: "bravo-task", seq: 3 })],
     });
@@ -276,6 +312,7 @@ test("H07 shares instance updates, observes independently changed watermarks and
     close.mockRestore();
     verify.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 30_000);
 

@@ -268,7 +268,11 @@ export function TaskPage({
   navigate: (href: string, replace?: boolean, target?: TaskTarget) => void;
   overview?: Overview;
 }) {
-  const request = useResource<TaskDetail>(taskApi(instanceId, taskId), live.revision(detailTopics, taskId));
+  const request = useResource<TaskDetail>(
+    taskApi(instanceId, taskId),
+    live.revision(detailTopics, taskId),
+    live.taskCompletion,
+  );
   const detail = request.resource.state === "ready" ? request.resource.value : undefined;
   const snapshot = snapshotTask(overview, taskId);
   const parentId = (detail ? detail.task.parent_task_id : snapshot?.parent_task_id) ?? null;

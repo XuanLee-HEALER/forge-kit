@@ -133,8 +133,8 @@ function documentResponse(root: string, pathname: string, raw: string[], trailin
 }
 
 type Server = Bun.Server<undefined>;
-type Respond = (request: Request, server: Server, url: URL) => Response;
-type Route = (request: Bun.BunRequest, server: Server) => Response;
+type Respond = (request: Request, server: Server, url: URL) => Response | Promise<Response>;
+type Route = (request: Bun.BunRequest, server: Server) => Response | Promise<Response>;
 
 /** Mount raw document routes before URL normalization can redirect them into the app or API. */
 export function documentationHttp(
@@ -143,10 +143,14 @@ export function documentationHttp(
   app: Respond,
   errorResponse: (error: unknown) => Response,
 ) {
-  function dispatch(request: Request, server: Server, respond: (url: URL) => Response) {
+  async function dispatch(
+    request: Request,
+    server: Server,
+    respond: (url: URL) => Response | Promise<Response>,
+  ) {
     try {
       verify(request, server.port!);
-      return respond(new URL(request.url));
+      return await respond(new URL(request.url));
     } catch (error) {
       return errorResponse(error);
     }

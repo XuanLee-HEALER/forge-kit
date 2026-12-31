@@ -24,7 +24,7 @@ import {
   type Binding,
 } from "../review-facts/baseline-waivers-read";
 import { computeEntryHash, type TaskReadAccess } from "../base/types";
-import { verify } from "../base/chain-check";
+import { verifyRead } from "../base/chain-check";
 import { incrementalVerificationEvents } from "./verification-reuse";
 import { requiredFixtures, sameFixtures } from "./incremental-inputs";
 import {
@@ -91,7 +91,7 @@ function eventRows(evaluation: EvidenceEvaluation, checkChain = true) {
     computeEntryHash(attachmentEvent) !== attachmentEvent.entry_hash ||
     mount.event_type !== "REPO_ATTACHED" ||
     JSON.parse(mount.payload_json).base_sha !== base ||
-    (checkChain && !(cache.chain ??= verify(ledger, task).ok))
+    (checkChain && !(cache.chain ??= verifyRead(ledger, task).ok))
   )
     throw new Error("Invalid verification evidence snapshot");
   return (cache.rows ??= incrementalVerificationEvents(ledger.db, task, repo, branch, floor, before));

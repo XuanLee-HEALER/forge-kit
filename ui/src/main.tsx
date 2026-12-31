@@ -185,7 +185,11 @@ function InstanceWorkspace({
   registryNotice: import("preact").ComponentChildren;
 }) {
   const { id } = instance;
-  const overview = useResource<Overview>(`${instanceApi(id)}/overview`, live.revision(detailTopics));
+  const overview = useResource<Overview>(
+    `${instanceApi(id)}/overview`,
+    live.revision(detailTopics),
+    live.overviewCompletion,
+  );
   return (
     <>
       <QuickJump

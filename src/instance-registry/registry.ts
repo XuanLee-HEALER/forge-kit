@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { atomicWriteFile, withBoundRegularFile } from "../shared/fs-safe";
 import { sha256Hex } from "../shared/hash";
 import { localPath, readRequired } from "../shared/local-files";
@@ -268,19 +268,29 @@ export function instanceOnline(root: string): boolean | null {
 }
 
 /** Remove only registrations whose directories are confirmed missing. */
+export function physicalRootMissing(root: string): boolean {
+  const absolute = resolve(root);
+  let ancestor = parse(absolute).root;
+  for (const segment of absolute.slice(ancestor.length).split(sep).filter(Boolean)) {
+    ancestor = join(ancestor, segment);
+    try {
+      if (lstatSync(ancestor).isSymbolicLink()) return false;
+    } catch (error) {
+      return missing(error);
+    }
+  }
+  return false;
+}
+
+/** Recheck physical absence under the registry write lock before removing registrations. */
 export function pruneRegistry(path: string): Instance[] {
+  if (!readRegistry(path).instances.some((instance) => physicalRootMissing(instance.root))) return [];
   return updateRegistry(path, (registry) => {
     const removed: Instance[] = [];
     registry.instances = registry.instances.filter((instance) => {
-      try {
-        statSync(instance.root);
-      } catch (error) {
-        if (missing(error)) {
-          removed.push(instance);
-          return false;
-        }
-      }
-      return true;
+      if (!physicalRootMissing(instance.root)) return true;
+      removed.push(instance);
+      return false;
     });
     return removed;
   });
