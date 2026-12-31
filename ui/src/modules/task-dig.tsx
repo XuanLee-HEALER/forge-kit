@@ -1,4 +1,4 @@
-import { InteractionDetails, useInteractionState } from "../interaction-state";
+import { InteractionDetails, useInteractionPosition, useInteractionState } from "../interaction-state";
 import { ChevronRight, Search, ShieldCheck } from "../icons";
 import { useContext, useMemo, useState } from "react";
 import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
@@ -182,7 +182,12 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
                 预览已截断，完整内容请查看本地源文件。
               </p>
             )}
-            <MarkdownView text={value.text} markdown={value.markdown} mode={markdown ? mode : "source"} />
+            <MarkdownView
+              evidenceKey={JSON.stringify(["artifact", file.scope, file.path])}
+              text={value.text}
+              markdown={value.markdown}
+              mode={markdown ? mode : "source"}
+            />
           </>
         )
       }
@@ -214,6 +219,8 @@ export function LedgerEventsDrawer({
   const focused = selection.target === eventTarget ? selection.seq : eventTarget?.seq;
   if (selection.target !== eventTarget) setSelection({ target: eventTarget, seq: focused });
   const clearFocus = () => setSelection({ target: eventTarget, seq: undefined });
+  const searchFocus = useInteractionPosition<HTMLInputElement>("events.search", "focus");
+  const typeFocus = useInteractionPosition<HTMLInputElement>("events.type", "focus");
   const [terms, setTerms] = useInteractionState("events.terms", { q: "", type: "" });
   const [filters, setFilters] = useInteractionState("events.filters", terms);
   const [pages, setPages] = useInteractionState<Array<string | number>>("events.pages", []);
@@ -258,6 +265,7 @@ export function LedgerEventsDrawer({
         <label className="control search">
           <Search size={16} />
           <input
+            ref={searchFocus}
             type="search"
             data-main-search
             placeholder="全文搜索"
@@ -268,6 +276,7 @@ export function LedgerEventsDrawer({
         </label>
         <label className="control">
           <input
+            ref={typeFocus}
             type="text"
             placeholder="精确事件类型"
             aria-label="事件类型"

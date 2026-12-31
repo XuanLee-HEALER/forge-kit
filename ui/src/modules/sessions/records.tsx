@@ -69,7 +69,11 @@ function StructuredRecord({ item, sessionId }: { item: StructuredItem; sessionId
       </header>
       {item.text &&
         (item.kind === "agent_message" ? (
-          <MarkdownView text={item.text} markdown={item.markdown} />
+          <MarkdownView
+            evidenceKey={JSON.stringify(["transcript", sessionId, item.line])}
+            text={item.text}
+            markdown={item.markdown}
+          />
         ) : (
           <p className="transcript-text">{item.text}</p>
         ))}

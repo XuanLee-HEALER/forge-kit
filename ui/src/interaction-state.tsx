@@ -148,21 +148,50 @@ export function useInteractionPosition<T extends HTMLElement>(
     const element = ref.current;
     if (!element) return;
     const focusTarget = mode === "summary" ? element.querySelector<HTMLElement>(":scope > summary") : element;
-    const position = saved?.get(positionKey) as ElementPosition | undefined;
-    saved?.delete(positionKey);
-    if (position) {
+    const restore = () => {
+      const position = saved?.get(positionKey) as ElementPosition | undefined;
+      if (!position) {
+        observer.disconnect();
+        mutations.disconnect();
+        return;
+      }
+      if (!element.getClientRects().length) return;
+      if (
+        element.scrollHeight - element.clientHeight < position.top ||
+        element.scrollWidth - element.clientWidth < position.left
+      )
+        return;
       element.scrollTop = position.top;
       element.scrollLeft = position.left;
       if (position.focused && document.activeElement === document.body)
         focusTarget?.focus({ preventScroll: true });
+      saved?.delete(positionKey);
+      observer.disconnect();
+      mutations.disconnect();
+    };
+    // Wait for the remounted resource to accommodate its saved coordinates.
+    const observer = new ResizeObserver(restore);
+    const observeContents = () => {
+      observer.disconnect();
+      observer.observe(element);
+      for (const child of element.children) observer.observe(child);
+      restore();
+    };
+    const mutations = new MutationObserver(observeContents);
+    if (saved?.has(positionKey)) {
+      mutations.observe(element, { childList: true, subtree: true, characterData: true });
+      observeContents();
     }
     return () => {
+      observer.disconnect();
+      mutations.disconnect();
       if (!owner?.rechecking()) {
         saved?.delete(positionKey);
         return;
       }
+      if (saved?.has(positionKey)) return;
       const focused = focusTarget === document.activeElement;
-      if (mode === "focus" && !focused) return;
+      if (!focused && (mode === "focus" || (!element.scrollTop && !element.scrollLeft))) return;
       saved?.set(positionKey, {
         top: element.scrollTop,
         left: element.scrollLeft,
@@ -171,6 +200,33 @@ export function useInteractionPosition<T extends HTMLElement>(
     };
   }, [saved, positionKey, mode]);
   return ref;
+}
+
+/** Retain a mounted scroll region under its evidence identity. */
+export function InteractionRegion({
+  stateKey,
+  ...props
+}: ComponentPropsWithoutRef<"div"> & { stateKey: string }) {
+  const position = useInteractionPosition<HTMLDivElement>(stateKey);
+  return <div {...props} ref={position} />;
+}
+
+/** Preserve independently scrollable preformatted evidence. */
+export function InteractionPre({
+  stateKey,
+  ...props
+}: ComponentPropsWithoutRef<"pre"> & { stateKey: string }) {
+  const position = useInteractionPosition<HTMLPreElement>(stateKey);
+  return <pre {...props} ref={position} />;
+}
+
+/** Retain summary focus for a disclosure whose open state belongs to its caller. */
+export function InteractionControlledDetails({
+  stateKey,
+  ...props
+}: ComponentPropsWithoutRef<"details"> & { stateKey: string }) {
+  const position = useInteractionPosition<HTMLDetailsElement>(stateKey, "summary");
+  return <details {...props} ref={position} />;
 }
 
 /** Preserve native disclosure choices along with the surrounding panel's controls. */
