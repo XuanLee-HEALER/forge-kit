@@ -9,20 +9,44 @@ if (!path) throw new Error("missing observation sink");
 const record = (value: object) => appendFileSync(path, JSON.stringify(value) + "\n");
 record({ kind: "clock", at: hostTime() });
 
-const context = new AsyncLocalStorage<{ scheduled: number; released: number }>();
+const context = new AsyncLocalStorage<{ timerId: number; scheduled: number; released: number }>();
+const pending = new Map<ReturnType<typeof setTimeout>, number>();
+let sequence = 0;
+const cancel = globalThis.clearTimeout;
 const schedule = globalThis.setTimeout;
 globalThis.setTimeout = Object.assign(
   (callback: (...args: unknown[]) => unknown, delay?: number, ...args: unknown[]) => {
     if (delay !== 200) return schedule(callback, delay, ...args);
     const scheduled = hostTime();
-    return schedule(
-      (...values: unknown[]) => context.run({ scheduled, released: hostTime() }, () => callback(...values)),
+    const timerId = ++sequence;
+    const timer = schedule(
+      (...values: unknown[]) => {
+        const released = hostTime();
+        pending.delete(timer);
+        record({ kind: "timer", action: "release", timerId, at: released });
+        return context.run({ timerId, scheduled, released }, () => callback(...values));
+      },
       delay,
       ...args,
     );
+    pending.set(timer, timerId);
+    record({ kind: "timer", action: "schedule", timerId, at: scheduled });
+    return timer;
   },
   schedule,
 ) as typeof setTimeout;
+
+globalThis.clearTimeout = (timer) => {
+  const timerId = pending.get(timer as ReturnType<typeof setTimeout>);
+  if (timerId !== undefined) {
+    const at = hostTime();
+    pending.delete(timer as ReturnType<typeof setTimeout>);
+    Reflect.apply(cancel, globalThis, [timer]);
+    record({ kind: "timer", action: "cancel", timerId, at });
+    return;
+  }
+  Reflect.apply(cancel, globalThis, [timer]);
+};
 
 const enqueue = ReadableStreamDefaultController.prototype.enqueue;
 ReadableStreamDefaultController.prototype.enqueue = function (chunk?: unknown) {

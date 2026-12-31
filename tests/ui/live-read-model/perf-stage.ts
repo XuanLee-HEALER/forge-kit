@@ -17,13 +17,20 @@ import {
 
 import { frameId, hostTime } from "./timing";
 
+type TimerObservation = {
+  kind: "timer";
+  action: "schedule" | "cancel" | "release";
+  timerId: number;
+  at: number;
+};
 type Observation =
+  | TimerObservation
   | { kind: "clock"; at: number }
   | {
       kind: "delivery";
       id: string;
       delivered: number;
-      debounce: { scheduled: number; released: number } | null;
+      debounce: { timerId: number; scheduled: number; released: number } | null;
     };
 
 function observations(f: Fixture): Observation[] {
@@ -132,6 +139,9 @@ export async function perfStage(f: Fixture, c: Checks) {
         received: number;
         wireAt: number;
         scheduled: number;
+        serviceTimers: TimerObservation[];
+        firstServiceSchedule: number | null;
+        deliveryTimerId: number;
         released: number;
         delivered: number;
         debounceMs: number;
@@ -163,10 +173,17 @@ export async function perfStage(f: Fixture, c: Checks) {
         );
         if (!milestone) throw new Error("missing milestone");
         const id = frameId(milestone.id);
-        const delivery = observations(f).find((value) => value.kind === "delivery" && value.id === id);
+        const serviceObservation = observations(f);
+        const delivery = serviceObservation.find((value) => value.kind === "delivery" && value.id === id);
         if (delivery?.kind !== "delivery" || !delivery.debounce)
           throw new Error("missing service debounce or delivery observation");
-        const { scheduled, released } = delivery.debounce;
+        const { timerId, scheduled, released } = delivery.debounce;
+        const timers = serviceObservation.filter(
+          (value): value is TimerObservation =>
+            value.kind === "timer" &&
+            (value.timerId === timerId || (value.at >= writer.before && value.at <= delivery.delivered)),
+        );
+        const firstServiceSchedule = timers.find((value) => value.action === "schedule")?.at ?? null;
         if (
           !(
             writer.before <= scheduled &&
@@ -183,6 +200,9 @@ export async function perfStage(f: Fixture, c: Checks) {
           id,
           wireAt: milestone.wireAt,
           sourceObserved: observed,
+          serviceTimers: timers,
+          firstServiceSchedule,
+          deliveryTimerId: timerId,
           scheduled,
           released,
           delivered: delivery.delivered,
