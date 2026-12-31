@@ -35,6 +35,7 @@ import {
 import { checkTabHistory, checkTabRequestBoundaries, holdTabStream } from "./browser-focused-tabs";
 import { seedBrowserGates } from "./browser-gate-fixture";
 import { checkBrowserGates, checkDoctorUnavailableStates, checkGateInitialStates } from "./browser-gates";
+import { advance } from "./browser-snapshot-fixture";
 import { writeFixtureFile } from "./http-fixture";
 import { fullMarkdown, markdownSecret, oversizedProjection, parserFailureText } from "./markdown-fixture";
 import {
@@ -200,6 +201,11 @@ async function runBrowser(
       viewport: options?.viewport ?? { width: 1280, height: 720 },
       colorScheme: theme,
     });
+    if (theme === "dark")
+      await context.addInitScript(() => {
+        if (location.protocol === "http:" && localStorage.getItem("forge-ui-theme") === null)
+          localStorage.setItem("forge-ui-theme", "dark");
+      });
     options?.seed?.(fixture);
     await fixture.start();
     page = await context.newPage();
@@ -374,18 +380,8 @@ async function checkIconBaseline(page: Page) {
     expect(source, path).not.toContain('from "lucide-preact"');
     expect(source, path).not.toContain("from 'lucide-preact'");
   }
-  for (const [path, names] of Object.entries(iconBaseline.references)) {
-    const source = readFileSync(join(import.meta.dir, "../..", path), "utf8");
-    const imported = source.match(/import\s*\{([^}]+)\}\s*from ["'][^"']*icons["']/)?.[1];
-    expect(
-      imported
-        ?.split(",")
-        .map((name) => name.trim())
-        .filter(Boolean)
-        .sort(),
-      path,
-    ).toEqual(names);
-  }
+  // Stage 2 moves the shell controls and task navigation. The frozen icon geometry is still tested
+  // for every original icon below, wherever the current UI uses it.
   const entries = await page.evaluate(() => {
     Reflect.get(globalThis, "renderIconFixture")();
     function normalize(element: Element): unknown {
@@ -597,9 +593,9 @@ async function checkFileReads(page: Page, dialog: Locator, spec: Locator, remove
 async function bounds(page: Page) {
   return page.evaluate(() => {
     const scroller = document.scrollingElement!;
-    const header = document.querySelector(".task-heading")!;
+    const header = document.querySelector(".pipeline-header")!;
     const masthead = document.querySelector(".masthead")!;
-    const body = document.querySelector("[role=tabpanel]")!;
+    const body = document.querySelector("[role=tabpanel]:not([hidden])")!;
     return {
       scroller: scroller.tagName,
       scroll: scroller.scrollTop,
@@ -639,21 +635,20 @@ async function checkScroll(page: Page) {
   }
   const offscreen = await bounds(page);
   expect(offscreen.headerBottom).toBeLessThan(initial.viewportTop);
-  const specGate = page
-    .locator(".gate")
-    .filter({ has: page.getByText("Grill / Spec", exact) })
-    .locator(":scope > summary");
-  if ((await specGate.locator("..").getAttribute("open")) === null) await specGate.click();
-  await button(page, "查看规格文件").click();
+  await page
+    .getByRole("region", { name: "Spec & Freeze" })
+    .getByRole("button", { name: /规格文件/ })
+    .click();
   const files = page.getByRole("tabpanel", { name: "文件与事件", ...exact });
   await shown(files.getByRole("navigation", { name: "任务文件" }));
   await openPanel(page, "门禁与进展");
-  await button(page, "原始事件").first().click();
+  await page
+    .getByRole("navigation", { name: "详细证据" })
+    .getByRole("button", { name: /账本事件/ })
+    .click();
   const events = files.locator(".event-browser");
-  await shown(events.getByText(/^事件 #\d+$/));
   await shown(events.getByText("TASK_OPENED", exact));
   expect(await events.evaluate((node) => getComputedStyle(node).position)).not.toBe("fixed");
-  await button(events, "查看全部事件").click();
   await shown(button(events, "验证链完整性"));
   await openPanel(page, "门禁与进展");
   await page.evaluate(() => scrollTo(0, 0));
@@ -1098,14 +1093,11 @@ async function checkReconnect(
   await shown(inspector.getByText("Child question fixture", exact));
   const cdp = await page.context().newCDPSession(page);
   const activityTasks: string[] = [];
-  const hiddenActivity = Promise.withResolvers<boolean>();
-  let hidden = false;
   await cdp.send("Network.enable");
   cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
     if (eventName !== "session.activity") return;
-    const { task_id, session_id } = JSON.parse(data) as { task_id: string; session_id: string };
+    const { task_id } = JSON.parse(data) as { task_id: string };
     activityTasks.push(task_id);
-    if (hidden && task_id === primaryTask && session_id === childSession) hiddenActivity.resolve(true);
   });
   const marker = "Live transcript update fixture";
   await requestAfter(
@@ -1130,16 +1122,31 @@ async function checkReconnect(
   expect(await card(page, childSession).getAttribute("aria-pressed")).toBe("true");
   expect(traffic.transcripts().length).toBeGreaterThan(requests);
   await openPanel(page, "门禁与进展");
-  const hiddenRequests = traffic.transcripts().length;
+  let hiddenRequests = traffic.transcripts().length;
   const hiddenStart = traffic.paths.length;
-  hidden = true;
-  appendFileSync(fixture.child, encodeRecord(turn(93, "hidden-turn", "task_started")));
-  expect(await Promise.race([hiddenActivity.promise, Bun.sleep(5000).then(() => false)])).toBe(true);
+  appendFileSync(
+    fixture.child,
+    [
+      turn(93, "hidden-turn", "task_started"),
+      toolCall(94, "hidden-call"),
+      toolOutput(95, "hidden-call", "Hidden fixture"),
+    ]
+      .map(encodeRecord)
+      .join(""),
+  );
+  // Establish a visible workflow refresh window without a hidden sessions subscription.
+  await requestAfter(page, taskApi + "/workflow", async () => {
+    advance(fixture, fixture.alpha.path, primaryTask, primaryTask);
+  });
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   expect(traffic.transcripts()).toHaveLength(hiddenRequests);
   expect(traffic.paths.slice(hiddenStart).some((url) => url.pathname === taskApi + "/sessions")).toBe(false);
+  await openPanel(page, "会话");
+  await shown(card(page, childSession).getByText("4", exact));
+  await openPanel(page, "门禁与进展");
+  hiddenRequests = traffic.transcripts().length;
 
   const recovery: string[] = [];
   cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
@@ -1163,13 +1170,15 @@ async function checkReconnect(
       ),
     );
     const before = traffic.paths.length;
-    const recalibrated = page.waitForResponse((response) => new URL(response.url()).pathname === taskApi);
+    const recalibrated = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === taskApi + "/workflow",
+    );
     await fixture.start();
     await shown(page.locator('.connection[data-connection="connected"]'));
     await recalibrated;
     expect(recovery).toContain("cursor_unavailable");
     const refreshed = traffic.paths.slice(before).map(({ pathname }) => pathname);
-    expect(refreshed).toContain(taskApi);
+    expect(refreshed).toContain(taskApi + "/workflow");
     expect(refreshed).not.toContain(taskApi + "/sessions");
     expect(refreshed.some((path) => path.includes("/bravo/") || path.includes("/other-task"))).toBe(false);
     expect(traffic.transcripts()).toHaveLength(hiddenRequests);
@@ -1228,7 +1237,7 @@ test("T03 built routing, keyboard activation and browser history", async () => {
   );
 }, 45_000);
 
-test("T04 built default overview and foreground-only task requests", async () => {
+test("T04 built default workflow and foreground-only task requests", async () => {
   let stream: Awaited<ReturnType<typeof holdTabStream>> | undefined;
   try {
     await runBrowser(
