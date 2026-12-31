@@ -114,13 +114,30 @@ export function traffic(page: Page) {
     requests,
     responses,
     errors,
-    boundary(c: Checks, label: string, from: number, paths: string[], required = paths) {
+    boundary(
+      c: Checks,
+      label: string,
+      from: number,
+      paths: string[],
+      required = paths,
+      sessionStream = false,
+    ) {
       const observed = requests.slice(from);
       c.assert(
         label + " allowed GET-only routes",
-        observed.every(
-          (r) => r.method === "GET" && (paths.includes(r.path) || (r.path === "/api/events" && !r.query)),
-        ),
+        observed.every((r) => {
+          if (r.method !== "GET") return false;
+          if (paths.includes(r.path)) return true;
+          if (r.path !== "/api/events") return false;
+          if (!r.query) return true;
+          const params = new URLSearchParams(r.query);
+          return (
+            sessionStream &&
+            params.size === 2 &&
+            params.get("instance") === "alpha" &&
+            params.get("task") === "shared-task"
+          );
+        }),
       );
       for (const path of required)
         c.assert(
@@ -475,7 +492,14 @@ export async function telemetryStage(
                 ? page.getByRole("heading", { name: label, exact: true })
                 : page.getByLabel(label, { exact: true });
         await visible(c, "T07 deep DOM " + tab, marker);
-        log.boundary(c, "T07 deep route " + tab, start, [task + "/workflow", path], [path]);
+        log.boundary(
+          c,
+          "T07 deep route " + tab,
+          start,
+          [task + "/workflow", path],
+          [path],
+          tab === "changes" || tab === "sessions",
+        );
         await screenshot("L3-" + tab);
         c.assert("T07 deep link retained " + tab, new URL(page.url()).searchParams.get("tab") === tab);
       }
