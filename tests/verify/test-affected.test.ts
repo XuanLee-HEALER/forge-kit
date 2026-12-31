@@ -625,7 +625,10 @@ test("A01/A03 local infrastructure changes select precise consumer subsets and u
       ["scripts/install.sh", "scripts/package-portable.ts", "scripts/smoke-portable.ts"],
       [installation, portable, ...workbench("distribution", "just-contract", "workflow-contract")],
     ],
-    [["scripts/build-ui.ts"], [domainTest("ui"), browserDocs, ...workbench("distribution")]],
+    [
+      ["scripts/build-ui.ts"],
+      [domainTest("ui"), browserDocs, ...workbench("distribution", "standalone-book")],
+    ],
     [["scripts/clean.ts"], workbench("standalone-book", "distribution", "docs-build", "just-contract")],
     [
       [
