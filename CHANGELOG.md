@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.30]
+
+- Share read-only verification preparation between plan and execution, preserving their execution and evidence boundaries, with plan/execution parity regressions (PR #27).
+- Split incremental evidence evaluation into explicit inputs and evaluation-local caches while retaining evidence acceptance and later invalidation semantics; cover isolation between evaluations (PR #27).
+- Enforce the ledger SQL boundary with a static direct-call structure check, move doctor and sweep queries behind typed ledger APIs, and cover rejected and legal calls, verification history windows and sweep snapshots (PR #27).
+- Split Observatory browser contracts by artifact/event/session/diff, cost rollup, and task evidence while preserving their public type re-export entry point used by existing UI consumers and type checks (PR #27).
+- Extend the existing EI-01 engineering invariant to require shared authoritative derivation and preparation across entrances, modes and projections, retaining the seven invariants and six implementation preferences from one managed Markdown source.
+- Add three design checks before implementation, covering shared derivation, responsibility boundaries and domain storage ownership.
+- Establish Live Contract First for applicable external protocols, from authorized read-only probes before specification derivation through non-interactive live verification and explicit evidence gaps.
+- Guide applicable stateful and dual-mode test specifications toward differential, invariant or state-sequence property testing, with independent review of observable assertions and combination boundaries.
+- Add engineering-default and managed-guidance regression coverage, synchronize the architecture and operations book, and set the source and kit versions to 0.13.30.
+
 ## [0.13.29]
 
 - Analyze collaboration drift with separate task, external and three-way merge conflict paths, forward and diverged-history modes, and stage impact estimates; support strict verdict-based exits.

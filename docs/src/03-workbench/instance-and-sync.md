@@ -68,6 +68,7 @@ forge instance contract verification --json
 ## 工程规范与实例偏好
 
 默认规则来自 `.agents/skills/feature/references/default-engineering-standards.md`，依次为 Engineering Invariants、Implementation Preferences、Baseline Conventions。
+EI-01 要求同一事实具备单一权威写入源，同时要求回答同一业务或状态判定的不同入口、模式及投影共用权威推导和准备主干。
 先应用内置清单，再应用全局设置，最后分别叠加各仓设置。不变量仅接受 {id, rule} 追加，禁止 disabled 字段、内置 ID 重用及仓级覆盖全局不变量。
 偏好用 `disabled: true` 关闭并保留原文，`disabled: false` 恢复原文或附 rule 更新。
 查询默认范围也会验证整个扩展。不变量与冻结规格始终优先，实现偏好可依实际语境或语言惯例直接偏离；已有 Tech Stack Check 的偏离审批继续按原流程处理。

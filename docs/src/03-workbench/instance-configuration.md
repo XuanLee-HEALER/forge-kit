@@ -224,7 +224,8 @@ fail_fast false，required_profiles 清空，所以无需 acceptance 回执（�
 它依次定义工程不变量（Engineering Invariants）、实现偏好（Implementation Preferences）和基线约定（Baseline Conventions）。
 硬约束涉及权威状态、所有权、依赖方向、失败语义、外部契约、信任边界和资源生命周期；
 实现偏好用于选择合适的初版结构，基线约定继续遵循目标仓的工具、命名、测试和命令契约。
-CLI 内置规则从同一发布文档派生，即使实例未配置扩展也能查询七条不变量及六条启用偏好。
+源码中的 `src/workbench/engineering-defaults.ts` 直接导入 Core 的 Markdown 参考并解析内置规则，源码入口与构建产物共用该来源；安装时同一参考作为受管资产分发。即使实例未配置扩展也能查询七条不变量及六条启用偏好。
+EI-01 同时约束权威写入与权威推导。每一业务或运行事实只有一个权威写入源，缓存、视图及副本单向派生，禁止独立双写分叉；多入口、多模式、预演与实跑、投影回答同一业务或状态判定时必须共用权威推导和准备主干，禁止平行复制流程再靠测试补齐。EI-02 至 EI-07、六条偏好及全局与仓级叠加契约继续适用。
 实现与评审通过同一入口读取当前仓规则，[角色判定详见评审模型](../02-engine/review-model.md#工程约束在评审中的适用)。
 
 在 `.workbench/workbench.yaml` 的可选 `extensions.engineering` 下声明全局规则与仓级规则。

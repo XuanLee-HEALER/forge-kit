@@ -19,11 +19,12 @@ description: 按目标仓声明的阶段验证待交付版本，记录执行环�
 
 1. 用 `forge instance list --json` 查阶段、环境和准备动作，用 `forge doctor . --json` 定位配置问题。已有全局设置可由各仓逐字段继承。依赖旧隐式阶段、旧隔离自动安装或新登记的仓，用 `$apply` 整理项目命令。在 `.workbench/workbench.yaml` 定义准备动作、验证动作和阶段，再设置全局或仓级 `extensions.verification` 的 `prepare` 和 `stages`。仓级 `prepare` 列表整组替换，`[]` 清空。
 2. 默认 `worktree` 在干净的任务检出中执行，沿用本机 HOME、工具链和现成依赖，跳过准备动作。全局或仓级可配置 `environment: isolated`，也可在本次命令加 `--isolated`，以固定 SHA 重建临时检出并使用独立 HOME。隔离检出按顺序执行 `purpose: prepare` 的动作，各类锁文件对应的准备命令都由项目声明，列表为空时直接验证。
+   Live Contract First：依据冻结技术规格的授权内只读真机探测证据及测试规格的非交互真机门禁，安排涉及外部 CLI、Daemon、OS、数据库或外部 API 协议的实际验证阶段，核实真实入口、参数与输出或载荷结构。无法探测或实测时说明缺口、原因及待核实契约；关键缺证按 incomplete 处置，Mock 或编译结果不得充作真机通过证明。
 3. 用 `forge instance show stage <id> --json` 核对动作与来源。开发和修补期按最小影响范围做定向或受影响自测。独立评审收敛、至少主要阻断清零且候选 SHA 稳定后，才启动重型完整 `forge verify`。交付前在最终候选 SHA 直接执行一次任务级 `forge verify --task "$TASK" --repo "$REPO" --mode all`（省略 `--stage`），按仓级基线与候选差异选择阶段并生成正式回执，禁止在其外对同一稳定 SHA 重复全量单测。换到新候选 SHA 时会自动中止同任务同仓仍在运行的旧验证。同 SHA 并发默认拒绝，需要替换时加 `--replace`。必要时传 `--cwd "$CHECKOUT"` 选择检出。核对本轮按序实跑、跨提交继承和跳过的阶段及各自数量、实际退出状态和阻断原因。同一候选与条件的成功回执可复用，复用时返回 `reused` 和原序号。历史回执保留，环境、阶段或策略摘要变化时重验。开发中可用 `forge instance run <id>` 调试单个阶段，或用 `forge verify --task "$TASK" --kind <kind> -- <command>` 检查定向结果；交付采用完整回执。
    用 `when_globs` 和 `exclude_globs` 按逐路径因果影响拆分阶段：任一包含且未排除路径即触发；声明的 `inputs` 变化优先，`depends_on` 与准备输入传播影响。无过滤阶段视为全局依赖。任务级验证选择仍覆盖整个任务基线至候选的差异，`always: true` 阶段在每个新候选实跑，定向 `--stage` 只选择请求阶段及其传递依赖。非必跑阶段可跨提交继承同任务、同冻结轮次的最新合法实跑通过回执，前提是同计划且自身及传递上游的路径、动作/准备 `inputs`、策略、执行输入及夹具证据均有效且不受影响。核对 `reused_from_sha` 和 `reused_from_seq` 指向原始实跑；失败或证明不足时重新执行。
    除强制检查，因果输入改变或缺有效通过才实跑：Tier 0 仅文档/配置按真实影响，Tier 1 产品代码零差异且仅测试/夹具/验证辅助变更，轻量质量审防断言弱化，验证受影响部分并继承有证产品阶段；Tier 2 产品代码变更，审验受影响契约。
    `--profile <name>` 选命名计划，复用和门槛按计划独立。最终默认全量及 `required_profiles` 各计划的任务级全量均需通过。可重复 `--narrow-stage <stageId=reason>` 缩减非 always 选中阶段，理由指向证据；缩减独立记账，仅可信同轮原始实跑与因果证明可计入全量，理由本身无资格。核对实跑、继承、缩减及跳过。
-4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。
+4. 阶段的 `cwd: "."` 指向目标检出根；目标仓名或仓内目录映射到该检出内。实例私有适配器可用 `cwd: .workbench/actions`，通过 `FORGE_VERIFY_CHECKOUT`、`FORGE_VERIFY_SHA` 与 `FORGE_VERIFY_ENVIRONMENT` 获取目标。从公开入口核对结果，例如断言 CLI 的退出码、输出及账本记录。核对真机门禁的实测输出、退出/响应状态和当前候选的脱敏证据位置。
 5. 复核结果与脱敏日志，清理本次创建的服务和夹具。Forge 清理自己的临时检出和夹具副本。若项目改动任务工作树，处理变更后重跑。
 
 独立于 `forge verify` 的手工终验，包括全量端到端、压测和人工走查，必须使用 `forge ledger record --kind manual --status pass|fail`（语法概览）按实际结果登记。该回执进入 `verify` 归因和未解决失败门禁。禁用 `note` 替代。
@@ -68,7 +69,7 @@ forge ledger advance "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 ## 外部与端到端验证脚手架
 
-编写外部或端到端脚本前先查 `forge instance show harnesses <repo> --json`。编写远端或浏览器脚本前先做最小真机探针，核实实际路由、DOM、API。自研验证流程强制拆为 setup（建夹具和 lease 清单）、stage（分段执行、独立回执）、teardown（统一回收并核验）；各环节可复用共享底座。禁止失败即全销毁的单体脚本。区分业务断言失败与脚手架自身异常，后者（含超时、选择器和约束错误）连续三次立即停机诊断。
+编写外部或端到端脚本前先查 `forge instance show harnesses <repo> --json`。编写远端或浏览器脚本前先做最小真机探针，核实实际路由、DOM、API；核对冻结的真机门禁已实际执行及取证，无法运行时标记缺口。自研验证流程强制拆为 setup（建夹具和 lease 清单）、stage（分段执行、独立回执）、teardown（统一回收并核验）；各环节可复用共享底座。禁止失败即全销毁的单体脚本。区分业务断言失败与脚手架自身异常，后者（含超时、选择器和约束错误）连续三次立即停机诊断。
 
 单文件且复用底座的薄脚本，≤200 行及 201–300 行均免预审。其他自研脚手架（包括 >300 行或多文件新框架）运行真实远端前必须通过一轮单角色轻量架构评审，核对底座复用、三段解耦、`forge git drift` 容忍、幂等清理、脱敏及上移为实例底座的必要性。免预审仍须探针和熔断。
 

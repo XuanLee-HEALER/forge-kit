@@ -138,6 +138,7 @@ function documentRules(document: string) {
       rule,
     }));
     expect(rules).toHaveLength(expected[i].length);
+    expect(new Set(rules.map(({ id }) => id)).size).toBe(expected[i].length);
     expect(rules).toEqual(expect.arrayContaining(expected[i].map(({ id, rule }) => ({ id, rule }))));
   }
   const preferencePreface = sections[2]
@@ -172,8 +173,27 @@ function documentRules(document: string) {
 test("C01–C02 default rule semantics, complete sections, and mutation rejection", () => {
   const document = readFileSync(join(kit, "core", engineeringReference), "utf8");
   documentRules(document);
+  const ei01 = document.match(/^- EI-01 (.+)$/m)?.[1];
+  for (const semantic of [
+    /只有一个权威写入源/,
+    /缓存、视图.*副本单向派生/,
+    /禁止独立双写/,
+    /多入口、多模式、预演与实跑、投影回答同一业务或状态判定/,
+    /必须共享权威推导与准备主干/,
+    /禁止平行复制流程再靠测试补齐/,
+  ]) {
+    expect(ei01).toBeDefined();
+    expect(ei01!).toMatch(semantic);
+  }
   for (const mutant of [
     document.replace(/^- EI-07 .*\n/m, ""),
+    document.replace(/^- EI-07 .*$/m, "$&\n$&"),
+    document.replace(/^- EI-07 /m, "- EI-08 "),
+    document.replace(/多入口、多模式.*禁止平行复制流程再靠测试补齐。/, ""),
+    document.replace(
+      /必须共享权威推导与准备主干，禁止平行复制流程再靠测试补齐。/,
+      "允许平行复制流程再靠测试补齐。",
+    ),
     document.replace(/^- EI-01 .*$/m, "- EI-01 允许独立双写。"),
     document.replace(/^- IP-05 .*$/m, "- IP-05 必须使用继承。"),
     document.replace(/保留对调用方可见的顺序、错误和副作用。/, ""),
@@ -370,23 +390,18 @@ test(
         expect(f.doctor().ok).toBe(true);
         equalRules(f.show(".").value, rootValue);
       }
-      for (const id of ["EI-01", globalInvariant.id]) {
+      for (const id of ["EI-01", "ei-01", globalInvariant.id]) {
         for (const operation of [
           { id, rule: "Replacement" },
           { id, disabled: true },
           { id, disabled: false },
         ]) {
           const configuration = { ...globalConfig, preferences: [...globalConfig.preferences, operation] };
-          f.save(configuration);
-          const query = f.call("instance", "show", "engineering", "default", "--json");
-          if (query.code === 0) {
-            const invariants = JSON.parse(query.out).value.invariants;
-            expect(invariants).toHaveLength(globalValue.invariants.length);
-            expect(invariants).toEqual(expect.arrayContaining(globalValue.invariants));
-            expect(f.doctor().ok).toBe(true);
-          } else f.reject(configuration, id);
+          f.reject(configuration, id);
           f.save(rootConfig);
+          expect(f.doctor().ok).toBe(true);
           equalRules(f.show().value, globalValue);
+          equalRules(f.show(".").value, rootValue);
         }
       }
       f.save({

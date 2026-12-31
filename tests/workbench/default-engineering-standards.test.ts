@@ -80,7 +80,15 @@ test("sync installs the default engineering reference and gives target repositor
     expect(s.read("AGENTS.md")).toMatch(/不变量必守.*偏好.*不单独阻断/);
     expect(s.read(".agents/skills/apply/SKILL.md")).toMatch(/未规定.*default-engineering-standards/);
 
-    const managedPaths = ["AGENTS.md", ".agents/skills/feature/SKILL.md", reference, ...rolePaths];
+    const managedPaths = [
+      "AGENTS.md",
+      ".agents/skills/feature/SKILL.md",
+      ".agents/skills/review/SKILL.md",
+      ".agents/skills/verify/SKILL.md",
+      reference,
+      ".codex/agents/reviewer.toml",
+      ...rolePaths,
+    ];
     const stableLock = (lock: { kit_version: string; managed_files: Record<string, string> }) => ({
       kit_version: lock.kit_version,
       managed_files: lock.managed_files,
