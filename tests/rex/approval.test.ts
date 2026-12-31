@@ -54,10 +54,16 @@ test(
         ]);
         expect(result.code, result.out + result.err).toBe(0);
         const frames = [...(result.out + result.err).matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g)];
-        expect(frames).toHaveLength(1);
-        expect(frames[0][1]).toMatch(/^state=blocked:kind=permission:app=forge:msg=[A-Za-z0-9+/]+={0,2}$/);
+        const receipt = readFileSync(output, "utf8");
+        if (kind === "review-record") {
+          expect(JSON.parse(receipt).circuit_breaker?.triggered).not.toBe(true);
+          expect(frames).toHaveLength(0);
+        } else {
+          expect(frames).toHaveLength(1);
+          expect(frames[0][1]).toMatch(/^state=blocked:kind=permission:app=forge:msg=[A-Za-z0-9+/]+={0,2}$/);
+        }
         observed.push(kind);
-        return readFileSync(output, "utf8");
+        return receipt;
       });
       const book = f.runbook("rb-notify");
       const fastTrack = f.fastTrack();
