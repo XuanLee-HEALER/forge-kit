@@ -206,8 +206,42 @@ function moduleSpecifiers(sourceFile: ts.SourceFile): ts.StringLiteralLike[] {
   return specifiers;
 }
 
+function unwrapParentheses(expression: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  return expression;
+}
+
+/** Extract a property receiver and static name, including optional and element accesses. */
+function staticAccess(expression: ts.Expression) {
+  const access = unwrapParentheses(expression);
+  if (ts.isPropertyAccessExpression(access)) return { receiver: access.expression, name: access.name.text };
+  if (ts.isElementAccessExpression(access)) {
+    const key = unwrapParentheses(access.argumentExpression);
+    if (ts.isStringLiteralLike(key)) return { receiver: access.expression, name: key.text };
+  }
+}
+
+const ledgerSqlMethods = new Set(["query", "prepare", "run", "exec"]);
+
+/** Direct SQL calls belong to the ledger domain. Check syntax without inferring receiver types. */
+function findDirectSqlCalls(sourceFile: ts.SourceFile, source: string, violations: string[]): void {
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const method = staticAccess(node.expression);
+      if (method && ledgerSqlMethods.has(method.name) && staticAccess(method.receiver)?.name === "db") {
+        const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        violations.push(
+          `src/${source}:${position.line + 1}:${position.character + 1}: Direct SQL call .db.${method.name} outside src/ledger/`,
+        );
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+}
+
 /** Resolve canonical files to graph nodes named by slash-separated paths relative to src. */
-function sourceGraph(root: string): Map<string, Set<string>> {
+function sourceGraph(root: string, violations: string[]): Map<string, Set<string>> {
   const options = compilerOptions(root);
   const canonicalName = (path: string) => (ts.sys.useCaseSensitiveFileNames ? path : path.toLowerCase());
   const realPath = (path: string) => ts.sys.realpath?.(path) ?? path;
@@ -241,6 +275,8 @@ function sourceGraph(root: string): Map<string, Set<string>> {
       },
       true,
     );
+    if (source.endsWith(".ts") && !source.startsWith("ledger/"))
+      findDirectSqlCalls(sourceFile, source, violations);
     const dependencies = new Set<string>();
     for (const specifier of moduleSpecifiers(sourceFile)) {
       const mode = ts.getModeForUsageLocation(sourceFile, specifier, options);
@@ -382,7 +418,7 @@ for (const file of directFiles(join(root, "src", "ledger"))) {
     violations.push(`Unclassified ledger root source file: src/ledger/${file}`);
   }
 }
-const graph = sourceGraph(root);
+const graph = sourceGraph(root, violations);
 const cycle = findCycle(graph);
 if (cycle) {
   const chain = cycle.map((path) => join("src", path)).join(" -> ");
