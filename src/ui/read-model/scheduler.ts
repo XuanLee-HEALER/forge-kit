@@ -9,6 +9,8 @@ type Work = {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   promise: Promise<unknown>;
+  deadline: number;
+  timer?: ReturnType<typeof setTimeout>;
 };
 type Slot = {
   lane: Lane;
@@ -53,9 +55,25 @@ export class Scheduler {
       }
     }
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-    const work: Work = { job: { ...job, id: ++this.sequence }, lane, group, promise, resolve, reject };
+    const work: Work = {
+      job: { ...job, id: ++this.sequence },
+      lane,
+      group,
+      promise,
+      resolve,
+      reject,
+      deadline: Date.now() + 120_000,
+    };
     this.pending.set(job.key, work);
     this.queue.push(work);
+    work.timer = setTimeout(() => {
+      const index = this.queue.indexOf(work);
+      if (index < 0) return;
+      this.queue.splice(index, 1);
+      this.pending.delete(work.job.key);
+      work.reject(unavailable());
+      this.dispatch();
+    }, 120_000);
     this.dispatch();
     return promise;
   }
@@ -93,12 +111,13 @@ export class Scheduler {
         first = next;
       }
       this.queue.splice(this.queue.indexOf(first), 1);
+      clearTimeout(first.timer);
       this.lastGroup.set(slot.lane, first.group);
       slot.work = first;
       slot.affinity = first.group;
       try {
         if (!slot.process) this.spawn(slot);
-        slot.timer = setTimeout(() => this.failed(slot), 120_000);
+        slot.timer = setTimeout(() => this.failed(slot), Math.max(0, first.deadline - Date.now()));
         slot.process!.send(first.job);
       } catch {
         this.failed(slot);
@@ -170,23 +189,31 @@ export class Scheduler {
   }
 
   /** Stop bound work and its process-local caches. Registry work has an independent lifetime. */
-  invalidate(): void {
-    this.probeGroups.clear();
+  invalidate(group?: string): void {
+    if (group === undefined) this.probeGroups.clear();
+    else this.probeGroups.delete(group);
     for (let index = this.queue.length - 1; index >= 0; index--) {
       const work = this.queue[index];
-      if (work.lane === "registry" && !this.closed) continue;
+      if ((work.lane === "registry" && !this.closed) || (group !== undefined && work.group !== group))
+        continue;
+      clearTimeout(work.timer);
       this.queue.splice(index, 1);
       this.pending.delete(work.job.key);
       work.reject(unavailable());
     }
     for (const slot of this.slots) {
-      if (slot.lane === "registry" && !this.closed) continue;
+      if (
+        (slot.lane === "registry" && !this.closed) ||
+        (group !== undefined && (slot.work?.group ?? slot.affinity) !== group)
+      )
+        continue;
       this.release(slot)?.reject(unavailable());
       const child = slot.process;
       slot.process = undefined;
       slot.affinity = undefined;
       this.terminate(child);
     }
+    this.dispatch();
   }
 
   close(): void {
