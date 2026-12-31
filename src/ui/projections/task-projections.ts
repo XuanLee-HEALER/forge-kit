@@ -84,8 +84,8 @@ function terminalSummary(ledger: ReadLedger, row: TaskRecord) {
 export class ArchivedSummaries {
   private readonly entries = new PatchCache<ReturnType<typeof terminalSummary>>(1024, 16 * 1024 * 1024);
 
-  read(ledger: ReadLedger, database: string, row: TaskRecord & { max_seq: number | null }) {
-    const key = JSON.stringify([
+  private key(ledger: ReadLedger, database: string, row: TaskRecord & { max_seq: number | null }) {
+    return JSON.stringify([
       ledger.workbenchRoot,
       database,
       row.task_id,
@@ -93,11 +93,21 @@ export class ArchivedSummaries {
       row.max_seq,
       row.tip_hash,
     ]);
+  }
+
+  read(ledger: ReadLedger, database: string, row: TaskRecord & { max_seq: number | null }) {
+    const key = this.key(ledger, database, row);
     const cached = this.entries.get(key);
     if (cached) return cached;
     const summary = terminalSummary(ledger, row);
     this.entries.set(key, summary);
     return summary;
+  }
+
+  /** Resolve all existing hits before admitting misses so a legacy full scan cannot evict its next hit. */
+  readMany(ledger: ReadLedger, database: string, rows: (TaskRecord & { max_seq: number | null })[]) {
+    const cached = rows.map((row) => this.entries.get(this.key(ledger, database, row)));
+    return rows.map((row, index) => cached[index] ?? this.read(ledger, database, row));
   }
 }
 
@@ -109,8 +119,9 @@ export function archivedPage(
   filter?: ArchiveFilter,
 ) {
   const { rows, total } = readArchivedTasks(ledger.db, filter);
-  const archived_tasks = rows.map((row) => {
-    const summary = summaries.read(ledger, database, row);
+  const cached = summaries.readMany(ledger, database, rows);
+  const archived_tasks = rows.map((row, index) => {
+    const summary = cached[index];
     const family = taskFamily(ledger, row);
     const fields = { ...taskFields(row), ...familyCounts(family) };
     const item = { ...fields, ...summary };
