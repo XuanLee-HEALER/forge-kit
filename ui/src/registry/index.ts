@@ -1,64 +1,13 @@
 import { changeTopics, ChangesWorkspace } from "../modules/changes";
 import { CostDrawer } from "../modules/cost";
-import { ActiveTasksGrid, ArchivedTasksTable, AttentionQueue } from "../modules/cockpit";
 import { SessionsWorkspace } from "../modules/sessions";
 import { sessionListTopics } from "../modules/sessions/list";
 import { LedgerEventsDrawer, SpecRunViewer } from "../modules/task-dig";
-import { GateMatrix, MilestoneTimeline } from "../modules/task-summary";
 import type { ArtifactView, Slot, UiModule } from "./types";
 
 // Add module declarations here at build time. See ui/API.md for a complete example.
+// Workspace and Workflow own their built-in layouts; these slots remain open for extensions.
 const entries: UiModule[] = [
-  {
-    id: "attention",
-    slot: "cockpit",
-    title: "待办队列",
-    order: 10,
-    defaultOpen: true,
-    lazy: false,
-    topics: ["ledger.milestone", "approval.changed", "instance.health"],
-    component: AttentionQueue,
-  },
-  {
-    id: "active",
-    slot: "cockpit",
-    title: "活动任务",
-    order: 20,
-    defaultOpen: true,
-    lazy: false,
-    topics: ["ledger.milestone", "approval.changed", "instance.health"],
-    component: ActiveTasksGrid,
-  },
-  {
-    id: "archived",
-    slot: "cockpit",
-    title: "归档任务",
-    order: 30,
-    defaultOpen: true,
-    lazy: false,
-    topics: ["ledger.milestone", "instance.health"],
-    component: ArchivedTasksTable,
-  },
-  {
-    id: "gate-matrix",
-    slot: "overview",
-    title: "门禁矩阵",
-    order: 10,
-    defaultOpen: true,
-    lazy: false,
-    topics: ["ledger.milestone", "approval.changed", "instance.health"],
-    component: GateMatrix,
-  },
-  {
-    id: "milestone-timeline",
-    slot: "overview",
-    title: "关键里程碑",
-    order: 20,
-    defaultOpen: true,
-    lazy: false,
-    topics: ["ledger.milestone", "instance.health"],
-    component: MilestoneTimeline,
-  },
   {
     id: "session-tree",
     slot: "sessions",
@@ -66,6 +15,7 @@ const entries: UiModule[] = [
     order: 10,
     defaultOpen: true,
     lazy: true,
+    needsTaskDetail: false,
     topics: sessionListTopics,
     component: SessionsWorkspace,
   },
@@ -76,6 +26,7 @@ const entries: UiModule[] = [
     order: 10,
     defaultOpen: true,
     lazy: true,
+    needsTaskDetail: false,
     topics: changeTopics,
     component: ChangesWorkspace,
   },
@@ -87,6 +38,7 @@ const entries: UiModule[] = [
     order: 10,
     defaultOpen: true,
     lazy: true,
+    needsTaskDetail: false,
     topics: ["ledger.milestone", "instance.health"],
     component: SpecRunViewer,
   },
@@ -98,6 +50,7 @@ const entries: UiModule[] = [
     order: 10,
     defaultOpen: true,
     lazy: true,
+    needsTaskDetail: false,
     topics: ["ledger.milestone", "instance.health"],
     component: LedgerEventsDrawer,
   },
@@ -108,6 +61,7 @@ const entries: UiModule[] = [
     order: 10,
     defaultOpen: true,
     lazy: true,
+    needsTaskDetail: false,
     topics: ["ledger.milestone", "instance.health"],
     component: CostDrawer,
   },

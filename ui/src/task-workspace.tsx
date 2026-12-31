@@ -1,8 +1,11 @@
 import type { KeyboardEvent } from "react";
 import { useLayoutEffect, useState } from "react";
 import { type WorkflowData, Workflow } from "./pipeline";
-import { BindingLine, State } from "./components";
-import type { Topic } from "./contracts";
+import { taskApi, useResource } from "./client";
+import { BindingLine, ResourceView, State } from "./components";
+import type { StageId, TaskDetail, Topic } from "./contracts";
+import { useInteractionState } from "./interaction-state";
+import { ClosureNote } from "./modules/evidence-history";
 import { sessionListTopics } from "./modules/sessions/list";
 import type { useLive } from "./realtime";
 import { ModuleStack } from "./registry/stack";
@@ -95,6 +98,21 @@ export function TaskPage({
   navigate: (href: string, replace?: boolean, target?: TaskTarget) => void;
   workflow: WorkflowData;
 }) {
+  const [detailOpen, setDetailOpen] = useInteractionState("workflow:detail:open", false);
+  const [gateOpen, setGateOpen] = useInteractionState<Partial<Record<StageId, boolean>>>(
+    "workflow:gates",
+    {},
+  );
+  const detail = useResource<TaskDetail>(
+    tab === "overview" && detailOpen ? taskApi(instanceId, taskId) : null,
+    live.revision(detailTopics, taskId),
+    live.taskCompletion,
+  );
+  const taskDetail = detail.resource.state === "ready" ? detail.resource.value : undefined;
+  const stageDefaults = Object.fromEntries(
+    (workflow.stages ?? []).map(({ id, state }) => [id, state === "fail" || state === "insufficient"]),
+  );
+  const expandedGates = { ...stageDefaults, ...gateOpen };
   const parentId = workflow.task.parent_task_id ?? null;
   useLayoutEffect(() => {
     live.parentId.current = parentId;
@@ -109,6 +127,11 @@ export function TaskPage({
   const moduleProps = {
     instanceId,
     taskId,
+    workflow,
+    task: taskDetail,
+    gateOpen: expandedGates,
+    toggleGate: (stage: StageId) =>
+      setGateOpen((current) => ({ ...current, [stage]: !(current[stage] ?? stageDefaults[stage]) })),
     sessionRevision: live.revision(sessionListTopics, taskId),
     connectionRevision: live.connectionRevision,
     target: target?.kind === "gate" ? undefined : target,
@@ -123,17 +146,46 @@ export function TaskPage({
               <code>{taskId}</code>
               <h1>{workflow.task.title}</h1>
             </div>
-            {workflow.readiness?.state && <State state={workflow.readiness.state} />}
+            <div>
+              {(workflow.task.status === "ABANDONED" || workflow.closure) && (
+                <State state={workflow.task.status} />
+              )}
+              {workflow.readiness?.state && <State state={workflow.readiness.state} />}
+              {!workflow.readiness && workflow.task.status !== "ABANDONED" && !workflow.closure && (
+                <State state="unknown" />
+              )}
+            </div>
           </div>
-          {workflow.task_repos?.map((repo, index) => (
-            <BindingLine
-              key={index}
-              repo={repo.repo ?? "未知"}
-              branch={repo.branch}
-              sha={repo.head_sha}
-              freeze={repo.freeze_seq}
-            />
-          ))}
+          {workflow.closure && <ClosureNote closure={workflow.closure} />}
+          <div
+            className="task-attachments"
+            role="region"
+            aria-label={
+              workflow.task.status === "ABANDONED" ||
+              (workflow.closure && workflow.closure.status !== "available")
+                ? "历史仓库挂载"
+                : workflow.closure
+                  ? "关账仓库版本"
+                  : "当前仓库版本"
+            }
+            tabIndex={0}
+          >
+            {workflow.task_repos == null ? (
+              <span className="muted">未知</span>
+            ) : workflow.task_repos.length === 0 ? (
+              <span className="muted">{workflow.closure ? "没有仓库挂载。" : "没有可核对的仓库挂载。"}</span>
+            ) : (
+              workflow.task_repos.map((repo, index) => (
+                <BindingLine
+                  key={index}
+                  repo={repo.repo ?? "未知"}
+                  branch={repo.branch}
+                  sha={repo.head_sha}
+                  freeze={repo.freeze_seq}
+                />
+              ))
+            )}
+          </div>
         </header>
       )}
       <TaskTabs
@@ -151,7 +203,15 @@ export function TaskPage({
         >
           {tab === id &&
             (id === "overview" ? (
-              <Workflow data={workflow} {...{ instanceId, taskId, openDig }} />
+              <>
+                <Workflow
+                  data={workflow}
+                  detail={taskDetail}
+                  detailStatus={<ResourceView {...detail}>{() => null}</ResourceView>}
+                  {...{ instanceId, taskId, openDig, detailOpen, setDetailOpen }}
+                />
+                <ModuleStack slot="overview" globals live={live} props={moduleProps} />
+              </>
             ) : (
               <>
                 {id === "artifacts" && (

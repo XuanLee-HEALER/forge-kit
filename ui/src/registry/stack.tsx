@@ -1,5 +1,8 @@
 import { ChevronDown } from "../icons";
-import { useState } from "react";
+import { taskApi, useResource } from "../client";
+import { ResourceView } from "../components";
+import type { TaskDetail } from "../contracts";
+import { useInteractionState } from "../interaction-state";
 import type { useLive } from "../realtime";
 import { modulesFor } from "./index";
 import { ModuleMount } from "./mount";
@@ -23,12 +26,14 @@ export function ModuleStack({
 }) {
   const entries = modulesFor(slot, artifactView);
   if (globals) entries.push(...modulesFor("global"));
+  if (entries.length === 0) return null;
   return (
     <div className="module-stack">
       {entries.map((entry) => (
         <SlotModule
           key={entry.id}
           entry={entry}
+          live={live}
           props={{
             ...props,
             revision: live.revision(
@@ -42,16 +47,42 @@ export function ModuleStack({
   );
 }
 
-function SlotModule({ entry, props }: { entry: UiModule; props: Omit<ModuleProps, "open"> }) {
-  const [open, setOpen] = useState(entry.defaultOpen);
-  if (entry.defaultOpen) return <ModuleMount entry={entry} props={{ ...props, open }} />;
+function SlotModule({
+  entry,
+  props,
+  live,
+}: {
+  entry: UiModule;
+  props: Omit<ModuleProps, "open">;
+  live: ReturnType<typeof useLive>;
+}) {
+  const [open, setOpen] = useInteractionState(`module:${entry.id}:open`, entry.defaultOpen);
+  const evidenceSlot = entry.slot !== "cockpit" && entry.slot !== "overview" && entry.slot !== "global";
+  const detailTaskId = evidenceSlot && entry.needsTaskDetail !== false && open ? props.taskId : undefined;
+  const detail = useResource<TaskDetail>(
+    detailTaskId ? taskApi(props.instanceId, detailTaskId) : null,
+    live.revision(["ledger.milestone", "approval.changed", "instance.health"], props.taskId),
+    live.taskCompletion,
+  );
+  const moduleProps = {
+    ...props,
+    open,
+    task: detailTaskId && detail.resource.state === "ready" ? detail.resource.value : props.task,
+  };
+  const content = (
+    <>
+      {detailTaskId && <ResourceView {...detail}>{() => null}</ResourceView>}
+      <ModuleMount entry={entry} props={moduleProps} />
+    </>
+  );
+  if (entry.defaultOpen) return content;
   return (
     <section className="optional-module">
       <button className="control" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         {entry.title}
         <ChevronDown size={15} />
       </button>
-      <ModuleMount entry={entry} props={{ ...props, open }} />
+      {content}
     </section>
   );
 }
