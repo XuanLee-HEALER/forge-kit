@@ -81,28 +81,18 @@ test("T04 real stage durations, source and legacy unknown values reach Observato
       const page = await browser.newPage();
       page.setDefaultTimeout(6000);
       await page.goto("http://127.0.0.1:" + server.port + taskHref(instance, selectionTask));
-      const gate = page
-        .locator("details.gate")
-        .filter({ has: page.locator("summary > strong").getByText("Verify", { exact: true }) });
-      const summary = gate.locator(":scope > summary");
-      await summary.waitFor();
-      if ((await gate.getAttribute("open")) === null) await summary.click();
-      const table = gate.getByRole("table", { name: "回执记录" });
-      await table.waitFor();
+      const gate = page.locator("#workflow-verify");
+      const rows = gate.locator(".pipeline-verify-table tbody tr, .pipeline-selection-table tbody tr");
+      await rows.first().waitFor();
       for (const id of ["success", "timeout", "nonzero", "skipped"]) {
-        const rows = table
-          .getByRole("row")
-          .filter({ has: page.locator("td > code").getByText(id, { exact: true }) });
-        const durations = await rows.locator("td:nth-child(4)").allTextContents();
+        const matching = rows.filter({ has: page.locator("td > code").getByText(id, { exact: true }) });
+        const durations = await matching.locator("td:nth-child(3)").allTextContents();
         const actual = find(failed.seq, id);
         expect(durations.includes(actual.duration_ms + " ms"), id).toBe(true);
-        if (id !== "skipped") expect(durations.includes("—"), id).toBe(true);
+        if (id !== "skipped") expect(durations.includes("未知"), id).toBe(true);
       }
-      const reused = table
-        .getByRole("row")
-        .filter({ hasText: "#" + first.seq })
-        .filter({ hasText: "timeout" });
-      expect(await reused.first().locator("td:nth-child(4)").innerText()).toBe("0 ms");
+      const reused = rows.filter({ hasText: "#" + first.seq }).filter({ hasText: "timeout" });
+      expect(await reused.first().locator("td:nth-child(3)").innerText()).toBe("0 ms");
       expect(await reused.first().innerText()).toContain(first.sha);
     } finally {
       await browser.close();
