@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Browser, Locator, Page, Request } from "playwright-core";
 import { primaryTask } from "./browser-content";
-import { commit, instanceApi, installM3Data, sameFile, taskApi } from "./browser-changes-cost-fixture";
+import { commit, installM3Data, sameFile, taskApi } from "./browser-changes-cost-fixture";
 import { browserBuild, requestAfter, taskHref } from "./browser-fixture";
 import { failureMessage, jumpButton, jumpDialog, jumpScenario, quietJump } from "./browser-jump-fixture";
 import { advance, observedSource, settleFrames } from "./browser-snapshot-fixture";
@@ -126,7 +126,7 @@ test("K07 Chrome preserves comparison and patch through panel, notices and recon
 
     const beforeNotices = traffic.entries.length;
     advance(fixture, fixture.alpha.path, primaryTask, "Fixture Git milestone");
-    await observedSource(page, "ledger.milestone", stream, 1, primaryTask);
+    await observedSource(page, "ledger.milestone", "/api/events", 1, primaryTask);
     await note(page).waitFor();
     await selected("first");
     const verifyPanel = () =>
@@ -140,11 +140,11 @@ test("K07 Chrome preserves comparison and patch through panel, notices and recon
     await verifyPanel();
 
     const snapshot = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === instanceApi + "/overview",
+      (response) => new URL(response.url()).pathname === taskApi + "/workflow",
     );
     proxy.disconnect();
-    await observedSource(page, "error", stream);
-    await observedSource(page, "open", stream, 2);
+    await observedSource(page, "error", "/api/events");
+    await observedSource(page, "open", "/api/events", 2);
     const response = await snapshot;
     expect(response.status()).toBe(200);
     expect(await response.finished()).toBeNull();

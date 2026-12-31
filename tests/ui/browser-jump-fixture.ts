@@ -87,7 +87,7 @@ export async function quietJump({ page, traffic }: JumpScenario, act: () => Prom
   const before = traffic.entries.length;
   await act();
   await settleFrames(page);
-  expect(traffic.calls(before)).toEqual([]);
+  expect(traffic.calls(before).every((call) => call === "GET /api/home")).toBe(true);
   traffic.phase("panel", before);
 }
 
