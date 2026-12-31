@@ -450,3 +450,50 @@ test("T08 requires classification of a new ledger root file instead of dropping 
   expect(code, stderr).not.toBe(0);
   expect(stderr).toContain("Unclassified ledger root source file: src/ledger/new-root.ts");
 });
+
+const sqlCalls = `declare const ledger: { db: {
+  query(sql: string): unknown;
+  prepare(sql: string): unknown;
+  run(sql: string): unknown;
+  exec(sql: string): unknown;
+} };
+ledger.db.query("SELECT 1");
+ledger.db.prepare("SELECT 1");
+ledger.db.run("SELECT 1");
+ledger.db.exec("SELECT 1");
+export {};
+`;
+
+test("SQL S01 accepts ledger calls, transaction wrappers and non-code mentions", () => {
+  const result = checkStructure({
+    "src/ledger/domain/sql.ts": sqlCalls,
+    "src/domain/transaction.ts": `declare const ledger: { db: { transaction(fn: () => void): () => void } };
+declare function withImmediateTx(db: unknown, fn: () => void): void;
+withImmediateTx(ledger.db, () => {});
+ledger.db.transaction(() => {})();
+const example = "ledger.db.query('SELECT 1')";
+ // ledger.db.run("SELECT 1");
+ /* ledger.db.prepare("SELECT 1"); ledger.db.exec("SELECT 1"); */
+export { example };
+`,
+  });
+  expect(result.code, result.stderr).toBe(0);
+});
+
+test("SQL S02 rejects all direct calls outside ledger and passes after removal", () => {
+  const paths = ["src/domain/sql.ts", "src/domain/nested/sql.ts"];
+  withStructureFixture(Object.fromEntries(paths.map((path) => [path, sqlCalls])), (cwd) => {
+    const invalid = runStructureCheck(cwd);
+    expect(invalid.code, invalid.stderr).not.toBe(0);
+    for (const path of paths) {
+      for (const [index, method] of ["query", "prepare", "run", "exec"].entries()) {
+        const line = invalid.stderr.split("\n").find((line) => line.includes(path) && line.includes(method));
+        expect(line, invalid.stderr).toBeDefined();
+        expect(line).toMatch(new RegExp(":" + (index + 7) + "(?::|\\b)"));
+      }
+      writeFileSync(join(cwd, path), "export {};\n");
+    }
+    const valid = runStructureCheck(cwd);
+    expect(valid.code, valid.stderr).toBe(0);
+  });
+});
