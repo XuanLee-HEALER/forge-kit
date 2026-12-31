@@ -357,6 +357,7 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
 .back-link { display: inline-flex; align-items: center; gap: .3rem; font-size: .8125rem; color: var(--muted); }
 .task-heading-title { display: flex; justify-content: space-between; align-items: flex-end; gap: .6rem; margin: .3rem 0; }
 .task-heading-title > div { min-width: 0; }
+.task-heading-title > div:last-child { min-width: min-content; }
 .task-heading-title code { display: block; color: var(--subtle); font-size: .75rem; margin-bottom: .12rem; overflow-wrap: anywhere; }
 .task-heading-title h1 { font-size: 1.375rem; }
 .task-stage-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; margin-top: .4rem; }
