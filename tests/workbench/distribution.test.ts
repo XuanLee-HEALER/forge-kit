@@ -248,7 +248,13 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     ]);
     const lock = readFileSync(join(temp, "bun.lock"), "utf8");
     expect(lock).not.toMatch(/(?:vite|astro|daisyui|lucide-preact|mdast-util-|micromark|["/]preact["@])/);
-    const resolved = Bun.JSON5.parse(lock);
+    const resolved = Bun.JSON5.parse(lock) as {
+      workspaces: Record<
+        string,
+        { dependencies: Record<string, string>; devDependencies: Record<string, string> }
+      >;
+      packages: Record<string, [string, ...unknown[]]>;
+    };
     expect(resolved.workspaces[""].dependencies).toEqual(manifest.dependencies);
     expect(resolved.workspaces[""].devDependencies).toEqual(manifest.devDependencies);
     for (const [name, major] of [
