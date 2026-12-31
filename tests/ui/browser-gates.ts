@@ -323,16 +323,28 @@ export async function checkGateInitialStates(page: Page, origin: string, taskId:
   await page.goto(origin + "/w/alpha/tasks/" + taskId);
   const spec = section(page, titles[0]);
   await visible(spec);
+  const unfrozen = spec.locator(".pipeline-stage-evidence");
+  await visible(unfrozen.locator("summary [data-state=unfrozen]"));
+  expect(await unfrozen.getAttribute("open")).toBeNull();
+  await unfrozen.locator("summary").click();
+  expect(await unfrozen.getAttribute("open")).not.toBeNull();
+  const states = { spec: "pass", review: "in_progress", verify: "fail", ship: "insufficient" } as const;
   const path = "/api/instances/alpha/tasks/" + taskId + "/workflow";
   await page.route(
     (url) => url.pathname === path,
     async (route) => {
       const response = await route.fetch();
       const data = (await response.json()) as WorkflowData;
+      const stages = data.stages?.map((stage) => ({
+        ...stage,
+        state: states[stage.id],
+        missing: states[stage.id] === "pass" ? [] : [states[stage.id] + " gate fixture"],
+      }));
       await route.fulfill({
         response,
         json: {
           ...data,
+          stages,
           spec: data.spec && { ...data.spec, state: "FROZEN", freeze_seq: 1 },
           ship: data.ship && {
             ...data.ship,
@@ -345,6 +357,19 @@ export async function checkGateInitialStates(page: Page, origin: string, taskId:
   await page.reload();
   await visible(spec.getByText("FROZEN", named));
   await visible(section(page, "Ship & Gaps").getByText("Fixture missing ship evidence", named));
+  for (const [id, state] of Object.entries(states)) {
+    const evidence = section(page, titles[["spec", "phase", "review", "verify", "ship"].indexOf(id)]).locator(
+      ".pipeline-stage-evidence",
+    );
+    const summary = evidence.locator("summary");
+    await visible(summary.locator(`[data-state="${state}"]`));
+    expect(await evidence.getAttribute("open")).toBeNull();
+    await summary.click();
+    expect(await evidence.getAttribute("open")).not.toBeNull();
+    if (state !== "pass") await visible(evidence.getByText(state + " gate fixture", named));
+    await summary.click();
+    expect(await evidence.getAttribute("open")).toBeNull();
+  }
   for (const title of titles) {
     await page
       .getByRole("navigation", { name: "工作流五节点" })
