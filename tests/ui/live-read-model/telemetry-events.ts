@@ -1,0 +1,208 @@
+import { renameSync } from "node:fs";
+import { Ledger } from "../../../src/ledger/store";
+import { type Checks, type Fixture, until } from "./harness";
+import { withBrowser, traffic, visible } from "./telemetry-stage";
+
+/** Observe the actual browser's native EventSource through Chromium's network protocol. */
+export async function telemetryEvents(f: Fixture, c: Checks) {
+  const alpha = f.workspace("alpha");
+  f.workspace("beta");
+  await f.start();
+  await withBrowser(f, c, {}, async (browser, context) => {
+    const page = await context.newPage();
+    const log = traffic(page);
+    const cdp = await context.newCDPSession(page);
+    const frames: {
+      at: number;
+      event: string;
+      id: string;
+      instance: string | null;
+      task: string | null;
+      available: boolean | null;
+      reason: string | null;
+    }[] = [];
+    const receipts: Record<string, unknown>[] = [];
+    c.observations.events = { browser: browser.version(), frames, receipts, ...log };
+    try {
+      await cdp.send("Network.enable");
+      cdp.on("Network.eventSourceMessageReceived", (message) => {
+        const data = JSON.parse(message.data);
+        frames.push({
+          at: performance.now(),
+          event: message.eventName,
+          id: message.eventId,
+          instance: data.instance_id ?? null,
+          task: data.task_id ?? null,
+          available: data.available ?? null,
+          reason: data.reason ?? null,
+        });
+      });
+      async function trigger(
+        event: string,
+        change: () => void,
+        expected: () => Promise<unknown>,
+        match: (frame: (typeof frames)[number]) => boolean = () => true,
+      ) {
+        const offset = frames.length;
+        const requests = log.requests.length;
+        change();
+        const frame = await until(
+          async () => frames.slice(offset).find((frame) => frame.event === event && match(frame)),
+          Boolean,
+          30_000,
+        ).catch((error) => {
+          if (error instanceof Error && error.message === "bounded convergence timeout") return undefined;
+          throw error;
+        });
+        if (!frame?.id) {
+          c.incomplete.push("T08 missing actual browser frame " + event);
+          receipts.push({ event, missing: "frame" });
+          return;
+        }
+        const request = await until(
+          async () => log.requests.slice(requests).find((r) => r.path === "/api/home" && r.at >= frame.at),
+          Boolean,
+          30_000,
+        ).catch((error) => {
+          if (error instanceof Error && error.message === "bounded convergence timeout") return undefined;
+          throw error;
+        });
+        if (!request) {
+          c.incomplete.push("T08 missing post-frame request " + event);
+          receipts.push({ event, frame, missing: "request" });
+          return;
+        }
+        const competing = frames.find(
+          (other) => other.at > frame.at && other.at <= request.at && other.event !== "heartbeat",
+        );
+        const response = await until(
+          async () => log.responses.find((r) => r.id === request.id),
+          Boolean,
+        ).catch((error) => {
+          if (error instanceof Error && error.message === "bounded convergence timeout") return undefined;
+          throw error;
+        });
+        if (!response || competing) {
+          c.incomplete.push("T08 incomplete attribution " + event);
+          receipts.push({ event, frame, request, response, competing });
+          return;
+        }
+        c.assert("T08 response status " + event, response.status === 200);
+        await until(expected, Boolean, 30_000);
+        log.boundary(c, event + " L0", requests, ["/api/home"]);
+        receipts.push({ event, frame, request, response, finalDom: true });
+      }
+      const bodyHas = (pattern: RegExp) =>
+        page
+          .locator("body")
+          .innerText()
+          .then((text) => pattern.test(text));
+      function write(action: (ledger: Ledger) => void) {
+        const ledger = new Ledger(alpha.path);
+        try {
+          action(ledger);
+        } finally {
+          ledger.closeDb();
+        }
+      }
+      try {
+        await page.goto(f.origin + "/");
+        await visible(c, "T08 alpha", page.locator('a[href="/w/alpha"]'));
+        await until(async () => frames.some((f) => f.event === "connected"), Boolean);
+        // Wait for the actual first health frame, which follows the watcher's baseline read.
+        await until(
+          async () =>
+            frames.some((f) => f.event === "instance.health" && f.instance === "alpha" && f.available),
+          Boolean,
+        );
+        await trigger(
+          "registry.updated",
+          () => {
+            f.workspace("gamma");
+            f.registry();
+          },
+          () => page.locator('a[href="/w/gamma"]').isVisible(),
+        );
+        await trigger(
+          "ledger.milestone",
+          () => {
+            c.assert("T08 writer success", f.writer(alpha.path, "event-task").code === 0);
+          },
+          () => bodyHas(/Independent writer fixture/),
+          (frame) => frame.task === "event-task",
+        );
+        await trigger(
+          "readmodel.updated",
+          () => {
+            c.assert("T08 second writer success", f.writer(alpha.path, "second-event-task").code === 0);
+          },
+          () => page.locator('a[href="/w/alpha/tasks/second-event-task"]').isVisible(),
+          (frame) => frame.instance === "alpha",
+        );
+        await trigger(
+          "approval.changed",
+          () =>
+            write((ledger) => {
+              ledger.recordBlocker({
+                task_id: "event-task",
+                blocker_id: "event-blocker",
+                action: "open",
+                summary: "Event blocker fixture",
+              });
+            }),
+          async () => {
+            const row = page
+              .locator("tr")
+              .filter({ has: page.locator('a[href="/w/alpha/tasks/event-task"]') });
+            return (await row.locator("td").nth(3).innerText()) === "1";
+          },
+          (frame) => frame.instance === "alpha",
+        );
+        // Same legal fixture mutation used by the existing watcher regression for tasks_changed.
+        await trigger(
+          "snapshot.required",
+          () =>
+            write((ledger) => {
+              ledger.db
+                .query("UPDATE tasks SET title=?, updated_at=? WHERE task_id=?")
+                .run("Renamed fixture task", new Date().toISOString(), "event-task");
+            }),
+          () => bodyHas(/Renamed fixture task/),
+          (frame) => frame.instance === "alpha" && frame.reason === "tasks_changed",
+        );
+        const offline = alpha.path + "-offline";
+        try {
+          await trigger(
+            "instance.health",
+            () => renameSync(alpha.path, offline),
+            () => bodyHas(/工作台离线|工作台暂不可用/),
+            (frame) => frame.instance === "alpha" && frame.available === false,
+          );
+          c.assert("T08 independent beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
+        } finally {
+          // Restore the fixture even when the failure observation did not converge.
+          renameSync(offline, alpha.path);
+        }
+        await until(
+          async () =>
+            frames.some(
+              (f) =>
+                f.event === "instance.health" &&
+                f.instance === "alpha" &&
+                f.available === true &&
+                frames.indexOf(f) > frames.findIndex((f) => f.instance === "alpha" && f.available === false),
+            ),
+          Boolean,
+        );
+        await visible(c, "T08 restored task", page.getByText("Renamed fixture task", { exact: true }));
+        log.boundary(c, "T08 entire L0", 0, ["/api/home"]);
+      } finally {
+        if (log.errors.some((e) => e.kind !== "requestfailed"))
+          c.failed.push("T08 unexpected console/page errors");
+        else c.passed.push("T08 zero console/page errors");
+      }
+    } finally {
+      await cdp.detach();
+    }
+  });
+}

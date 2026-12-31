@@ -42,9 +42,12 @@ export async function candidateProbe(lease: Lease) {
     try {
       const page = await browser.newPage();
       await page.goto(f.origin);
-      // The registered workspace is selected automatically from the root route.
+      // L0 is the global landing, even for a single registered instance.
+      await page.locator('a[href="/w/alpha"]').first().waitFor();
+      if (page.url() !== f.origin + "/") throw new Error("home route changed");
+      observations.home = { stayedAtRoot: true };
+      await page.locator('a[href="/w/alpha"]').first().click();
       await page.waitForURL(f.origin + "/w/alpha");
-      observations.home = { redirectedToWorkspace: true };
       const task = page.locator('a[href="/w/alpha/tasks/shared-task"]').first();
       await task.waitFor();
       observations.workspace = { taskLink: await task.count() };
