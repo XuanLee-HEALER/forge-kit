@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { installSystemInputFixture } from "../git/system-input-fixture";
+import { systemInputObservation } from "./system-input-observation";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture } from "./http-fixture";
 import { cacheDetail, gitProbe, sample } from "./projection-cache-fixture";
@@ -42,8 +42,8 @@ for (const configDisabled of [false, true]) {
       symlinkSync("private/etc", join(root, "etc"));
       writeFileSync(config, "[user]\n\tname = Fixture system\n");
       writeFileSync(join(root, "opt/homebrew/etc/gitconfig"), "[user]\n\tname = Fixture brew\n");
-      const fixture = installSystemInputFixture(root);
       const probe = gitProbe();
+      const fixture = systemInputObservation(root);
       try {
         Object.assign(process.env, {
           HOME: home,
@@ -65,7 +65,21 @@ for (const configDisabled of [false, true]) {
         f.registry();
         const server = f.start();
         const path = cacheDetail(id);
-        const read = () => sample<TaskDetail>(f, server, path, probe);
+        let lastRefresh: string | null | undefined;
+        const read = async (refresh = false) => {
+          fixture.syncEnvironment();
+          if (refresh) fixture.advanceRefresh();
+          const result = await sample<TaskDetail>(
+            f,
+            server,
+            path,
+            probe,
+            undefined,
+            refresh ? lastRefresh : undefined,
+          );
+          lastRefresh = result.freshness.refreshed_at;
+          return result;
+        };
         const cli = (...args: string[]) =>
           Bun.spawnSync(
             [
@@ -91,9 +105,12 @@ for (const configDisabled of [false, true]) {
               },
             },
           );
-        const passing = async () => {
-          const result = await read();
-          expect(result.body.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
+        const passing = async (refresh = true) => {
+          const result = await read(refresh);
+          expect(
+            result.body.stages.map((stage) => stage.state),
+            JSON.stringify(result.body.readiness),
+          ).toEqual(["pass", "pass", "pass", "pass"]);
           const actual = cli("spec-status");
           expect(actual.exitCode).toBe(0);
           expect(JSON.parse(actual.stdout.toString())).toMatchObject({
@@ -107,15 +124,27 @@ for (const configDisabled of [false, true]) {
           return result;
         };
         const mutate = async (file: string, value: string, disabled: boolean) => {
-          fixture.accesses.length = 0;
+          fixture.reset();
           writeFileSync(file, value);
-          const result = await read();
+          const result = await read(!disabled);
           const leaf = file.split("/").at(-1)!;
           if (disabled) {
-            expect(result.body.stages.map((stage) => stage.state)).toEqual(["pass", "pass", "pass", "pass"]);
+            expect(
+              result.body.stages.map((stage) => stage.state),
+              JSON.stringify(result.body.readiness),
+            ).toEqual(["pass", "pass", "pass", "pass"]);
             expect(result.git).toHaveLength(0);
             expect(fixture.accesses.filter((input) => input.endsWith(`/${leaf}`))).toEqual([]);
             expect(cli("readiness").exitCode).toBe(0);
+            const refreshed = await read(true);
+            expect(refreshed.body.stages.map((stage) => stage.state)).toEqual([
+              "pass",
+              "pass",
+              "pass",
+              "pass",
+            ]);
+            expect(fixture.accesses.filter((input) => input.endsWith(`/${leaf}`))).toEqual([]);
+            expect((await read()).git).toHaveLength(0);
           } else {
             expect(result.git.length).toBeGreaterThan(0);
             expect(result.body.stages.map((stage) => stage.state)).toContain("insufficient");
@@ -123,8 +152,8 @@ for (const configDisabled of [false, true]) {
             expect(check.exitCode).not.toBe(0);
           }
         };
-        fixture.accesses.length = 0;
-        await passing();
+        fixture.reset();
+        await passing(false);
         expect(fixture.accesses.includes("/etc/gitconfig")).toBe(!configDisabled);
         expect(fixture.accesses.includes("/opt/homebrew/etc/gitconfig")).toBe(!configDisabled);
         expect(fixture.accesses.includes("/etc/gitattributes")).toBe(!attrsDisabled);
@@ -147,7 +176,7 @@ for (const configDisabled of [false, true]) {
           const before = snapshot();
           const sentinel = join(f.root, "converter-started");
           const unsafe = async () => {
-            const result = await read();
+            const result = await read(true);
             expect(result.git.length).toBeGreaterThan(0);
             expect(result.body.stages.map((stage) => stage.state)).toContain("insufficient");
             expect(JSON.stringify(result.body)).not.toContain("PRIVATE_SYSTEM_INPUT_MARKER");
@@ -183,14 +212,14 @@ for (const configDisabled of [false, true]) {
           expect(snapshot()).toEqual(before);
         }
       } finally {
-        probe.restore();
+        await f.close();
         fixture.restore();
+        probe.restore();
         for (const [key, value] of saved) {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
           expect(process.env[key]).toBe(value);
         }
-        await f.close();
       }
     }, 45_000);
   }
@@ -223,9 +252,22 @@ test("G04 frozen locks use the current HOME rather than the initial global Git c
         process.env.XDG_CONFIG_HOME = ${JSON.stringify(join(cleanHome, ".config"))};
         const server = startUiServer(${JSON.stringify(f.options)});
         try {
-          const response = await fetch("http://127.0.0.1:" + server.port + ${JSON.stringify(cacheDetail(id))});
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          console.log(JSON.stringify(await response.json()));
+          const url = "http://127.0.0.1:" + server.port + ${JSON.stringify(cacheDetail(id))};
+          const deadline = performance.now() + 8000;
+          for (;;) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const body = await response.json();
+            if (!body.freshness.stale) {
+              if (body.freshness.refreshing || !Number.isFinite(Date.parse(body.freshness.refreshed_at))) {
+                throw new Error("Invalid freshness");
+              }
+              console.log(JSON.stringify(body));
+              break;
+            }
+            if (performance.now() >= deadline) throw new Error("Runtime HOME projection did not converge");
+            await Bun.sleep(25);
+          }
         } finally {
           await server.stop(true);
         }
