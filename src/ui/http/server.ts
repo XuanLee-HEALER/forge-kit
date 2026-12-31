@@ -57,7 +57,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
       hub.updateBindings(registered);
       const current = new Set<string>();
       for (const bound of registered) {
-        const key = JSON.stringify([bound.revision, bound.binding]);
+        const key = JSON.stringify([bound.revision, bound.binding, bound.database]);
         current.add(key);
         if (!warmed.has(key)) void model.read(bound, "instance").catch(() => {});
       }

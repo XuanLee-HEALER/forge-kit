@@ -7,7 +7,7 @@ import { missingPath } from "../projections/ledger-reader";
 import type { Instance } from "../../instance-registry/registry";
 
 /** Bind browser responses to the registration and the physical directory behind its canonical root. */
-function rootBinding(instance: Instance): string {
+function rootBinding(instance: Instance): { binding: string; database?: string } {
   let stat: BigIntStats | undefined;
   let root: string | undefined;
   let state = "unavailable";
@@ -28,21 +28,23 @@ function rootBinding(instance: Instance): string {
       // A missing or unavailable database still has an observable registration binding.
     }
   }
-  return sha256Hex(
-    JSON.stringify([
-      instance.id,
-      instance.registered_at,
-      instance.root,
-      root,
-      state,
-      stat?.dev.toString(),
-      stat?.ino.toString(),
-      database,
-    ]),
-  );
+  return {
+    database,
+    binding: sha256Hex(
+      JSON.stringify([
+        instance.id,
+        instance.registered_at,
+        instance.root,
+        root,
+        state,
+        stat?.dev.toString(),
+        stat?.ino.toString(),
+      ]),
+    ),
+  };
 }
 
-export type BoundInstance = { instance: Instance; binding: string; revision: string };
+export type BoundInstance = { instance: Instance; binding: string; revision: string; database?: string };
 
 export class InstanceBindings {
   private revision: string | undefined;
@@ -72,11 +74,12 @@ export class InstanceBindings {
   }
 
   private bind(instance: Instance, revision: string): BoundInstance {
-    const binding = rootBinding(instance);
+    const { binding, database } = rootBinding(instance);
+    const signature = JSON.stringify([binding, database]);
     const previous = this.knownRoots.get(instance.id);
-    if (previous && previous !== binding) this.invalidate();
-    this.knownRoots.set(instance.id, binding);
-    return { instance, binding, revision };
+    if (previous && previous !== signature) this.invalidate();
+    this.knownRoots.set(instance.id, signature);
+    return { instance, binding, revision, database };
   }
 
   /** Preserve the registration order, including offline roots. */
@@ -96,7 +99,11 @@ export class InstanceBindings {
   /** Refuse to publish across a registration change or a physical root replacement. */
   verify(held: BoundInstance): void {
     const current = this.get(held.instance.id);
-    if (current.binding !== held.binding || current.revision !== held.revision)
+    if (
+      current.binding !== held.binding ||
+      current.revision !== held.revision ||
+      current.database !== held.database
+    )
       throw new UiError(
         503,
         "instance_offline",

@@ -79,10 +79,20 @@ export function createSseHub(
     if (closed || signature === currentRegistry) return;
     currentRegistry = signature;
     for (const scope of scopes.values()) {
+      const bound = instances?.find(({ instance }) => instance.id === scope.instance?.id);
+      const databaseChanged =
+        !!scope.bound &&
+        !!bound &&
+        scope.bound.binding === bound.binding &&
+        scope.bound.database !== bound.database;
+      if (databaseChanged)
+        record(scope, {
+          event: "instance.health",
+          data: { instance_id: scope.instance!.id, available: false, reason: "ledger_unavailable" },
+        });
       record(scope, { event: "registry.updated", data: {} });
       if (!scope.instance) continue;
-      const bound = instances?.find(({ instance }) => instance.id === scope.instance?.id);
-      if (!bound || scope.bound?.binding !== bound.binding) {
+      if (!bound || scope.bound?.binding !== bound.binding || databaseChanged) {
         for (const client of scope.clients) client.close();
       } else scope.bound = bound;
     }
