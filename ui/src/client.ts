@@ -105,6 +105,8 @@ export class SnapshotClient {
   private bindingInvalid = false;
   private bindingRechecking = false;
   private interactionVersion = 0;
+  private homeRows = new Map<string, { binding: string; version: number }>();
+  private homeRowSequence = 0;
   private completedHome = new Map<string, number>();
 
   constructor(private scope?: SnapshotScope) {}
@@ -121,6 +123,11 @@ export class SnapshotClient {
       rechecking: this.bindingRechecking,
       interactionVersion: this.interactionVersion,
     };
+  }
+
+  /** Distinguish an explicitly withdrawn home row even if its binding token survives an outage. */
+  homeRowVersion(id: string): number {
+    return this.homeRows.get(id)?.version ?? 0;
   }
 
   /** Summarize only observed snapshots and in-flight reads for the shared status display. */
@@ -196,7 +203,7 @@ export class SnapshotClient {
         } else if (task && !task[3] && !validateTaskDetail(resource.value)) {
           this.publishFailure(path, { message: "任务详情数据无效，请重试。", retryable: true });
         } else {
-          if (this.scope && this.isMain(path)) {
+          if ((this.scope && this.isMain(path)) || (!this.scope && path === "/api/home")) {
             this.bindingInvalid = false;
             this.bindingRechecking = false;
           }
@@ -379,11 +386,16 @@ export class SnapshotClient {
     if (!rechecking && (!this.bindingInvalid || this.bindingRechecking)) this.interactionVersion += 1;
     this.bindingInvalid = true;
     this.bindingRechecking = rechecking;
+    if (!rechecking) this.homeRows.clear();
     this.invalidate(() => true, error);
   }
 
   /** A denied or mismatched task root also withdraws the task's dependent snapshots. */
   private invalidateResource(path: string, error: Failure): void {
+    if (!this.scope && path === "/api/home") {
+      this.invalidateInstance(error);
+      return;
+    }
     const task = taskPath.exec(path.split("?")[0]);
     if (task && (!task[3] || task[3] === "workflow"))
       this.invalidate((key) => this.inTask(key, task[1]), error);
@@ -451,6 +463,7 @@ export class SnapshotClient {
 
   withdraw(instanceId?: string, rechecking = false): void {
     if (instanceId && this.scope?.instanceId !== instanceId) {
+      if (!this.scope && !rechecking) this.homeRows.delete(instanceId);
       const resource = this.get<unknown>("/api/home");
       if (resource.state === "ready" && validateHome(resource.value)) {
         const instances = resource.value.instances.map((row) =>
@@ -485,7 +498,7 @@ export class SnapshotClient {
       this.invalidate((path) => path === "/api/home", bindingFailure);
       return;
     }
-    this.invalidateInstance(bindingFailure, rechecking && !!this.scope?.binding);
+    this.invalidateInstance(bindingFailure, rechecking && (!this.scope || !!this.scope.binding));
   }
 
   /** Check the physical binding for every instance response and the embedded identities where available. */
@@ -505,6 +518,21 @@ export class SnapshotClient {
         rows.find((row) => row.id === this.scope?.instanceId)?.binding !== this.scope.binding
       ) {
         this.invalidateInstance(bindingFailure);
+      }
+      if (!this.scope) {
+        // Only the next accepted registry can confirm a continuous online row identity.
+        const next = new Map<string, { binding: string; version: number }>();
+        for (const row of rows) {
+          if (row.online !== true) continue;
+          const previous = this.homeRows.get(row.id);
+          next.set(
+            row.id,
+            previous?.binding === row.binding
+              ? previous
+              : { binding: row.binding, version: ++this.homeRowSequence },
+          );
+        }
+        this.homeRows = next;
       }
       return null;
     }

@@ -129,25 +129,27 @@ function Page({
           retry={
             request.resource.state === "failed" &&
             request.resource.invalidated &&
-            !client.verificationState.rechecking
+            !(id && client.verificationState.rechecking)
               ? navbar.retry
               : request.retry
           }
         >
-          {(value) => (
-            <InteractionViewport>
-              {id && task ? (
-                <TaskPage
-                  instanceId={id}
-                  taskId={task}
-                  tab={route.tab}
-                  target={route.target}
-                  live={live}
-                  navigate={navigate}
-                  workflow={value as WorkflowData}
-                />
-              ) : id ? (
-                route.cost ? (
+          {(value) =>
+            !id ? (
+              <Home data={value as HomeData} />
+            ) : (
+              <InteractionViewport>
+                {task ? (
+                  <TaskPage
+                    instanceId={id}
+                    taskId={task}
+                    tab={route.tab}
+                    target={route.target}
+                    live={live}
+                    navigate={navigate}
+                    workflow={value as WorkflowData}
+                  />
+                ) : route.cost ? (
                   <InstanceCostPage instanceId={id} revision={live.revision(detailTopics)} />
                 ) : (
                   <>
@@ -164,12 +166,10 @@ function Page({
                       }}
                     />
                   </>
-                )
-              ) : (
-                <Home data={value as HomeData} />
-              )}
-            </InteractionViewport>
-          )}
+                )}
+              </InteractionViewport>
+            )
+          }
         </ResourceView>
       </main>
     </>

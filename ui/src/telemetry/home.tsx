@@ -1,5 +1,7 @@
-import { instanceHref, taskHref } from "../client";
+import { useContext } from "react";
+import { instanceHref, SnapshotContext, taskHref } from "../client";
 import { timestamp } from "../components";
+import { useRetainInteractionPositions } from "../interaction-state";
 import {
   diagnosticText,
   FreshnessNote,
@@ -11,7 +13,7 @@ import {
 } from "./shared";
 import type { HomeData, HomeInstance } from "./types";
 
-function InstanceMatrix({ instance }: { instance: HomeInstance }) {
+function InstanceMatrix({ instance, stateKey }: { instance: HomeInstance; stateKey: string }) {
   return (
     <section className="telemetry-panel telemetry-instance">
       <header className="telemetry-instance-heading">
@@ -49,7 +51,7 @@ function InstanceMatrix({ instance }: { instance: HomeInstance }) {
       ) : instance.active_tasks.length === 0 ? (
         <Placeholder>暂无活动任务</Placeholder>
       ) : (
-        <TableFrame stateKey={JSON.stringify(["home.tasks", instance.id, instance.root])}>
+        <TableFrame key={stateKey} stateKey={stateKey}>
           <table className="telemetry-table telemetry-home-table">
             <thead>
               <tr>
@@ -88,6 +90,20 @@ function InstanceMatrix({ instance }: { instance: HomeInstance }) {
 }
 
 export function Home({ data }: { data: HomeData }) {
+  const client = useContext(SnapshotContext);
+  const rows = data.instances.map((instance) => ({
+    instance,
+    stateKey: JSON.stringify([
+      "home.tasks",
+      instance.id,
+      instance.binding,
+      instance.online,
+      client?.homeRowVersion(instance.id),
+    ]),
+  }));
+  useRetainInteractionPositions(
+    rows.filter(({ instance }) => instance.online === true).map((row) => row.stateKey),
+  );
   return (
     <div className="telemetry-page">
       <header className="telemetry-page-heading">
@@ -109,8 +125,8 @@ export function Home({ data }: { data: HomeData }) {
         </div>
       ) : (
         <div className="telemetry-matrix">
-          {data.instances.map((instance) => (
-            <InstanceMatrix key={instance.id} instance={instance} />
+          {rows.map(({ instance, stateKey }) => (
+            <InstanceMatrix key={instance.id} instance={instance} stateKey={stateKey} />
           ))}
         </div>
       )}

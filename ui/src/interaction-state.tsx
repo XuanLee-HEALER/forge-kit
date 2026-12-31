@@ -135,6 +135,17 @@ interface ElementPosition {
   focused: boolean;
 }
 
+/** Discard detached element coordinates whose identities are absent from the newly verified view. */
+export function useRetainInteractionPositions(keys: readonly string[]) {
+  const saved = useContext(InteractionContext)?.positions;
+  useLayoutEffect(() => {
+    const retained = new Set(keys.map((key) => JSON.stringify(["position", key])));
+    for (const key of saved?.keys() ?? []) {
+      if (key !== viewportKey && !retained.has(key)) saved?.delete(key);
+    }
+  }, [saved, keys]);
+}
+
 /** Retain the position of a verified evidence element until that same identity remounts. */
 export function useInteractionPosition<T extends HTMLElement>(
   key: string,
