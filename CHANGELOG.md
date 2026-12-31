@@ -2,6 +2,8 @@
 
 ## [0.13.31]
 
+- Materialize the bound baseline snapshot in isolated verification for accurate affected-test selection and accept valid non-active or unrelated Rex status records while preserving strict foreground ownership checks.
+
 - Resolve eligible Rex panes for new root sessions under a shared Codex daemon by unique recent foreground activity, then by unique unnamed pane, and finally by process start time.
 - Preserve live session occupancy, reject conflicting or incomplete multi-pane evidence, and keep recording sessions when no binding can be established. Recheck pane identity before registration and renaming, with status queries limited to the existing discovery budget.
 - Synchronize the Rex session registration and troubleshooting documentation and set the source and kit versions to 0.13.31.
