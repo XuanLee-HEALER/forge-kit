@@ -132,12 +132,22 @@ export function projectPhase(
   );
 }
 
+/** Resolve one target using the same phase history without inspecting other attachments' Git inputs. */
+export function projectPhaseTarget(ledger: TaskReadAccess, attachment: TaskRepoRecord) {
+  const key = targetKey(attachment);
+  const projection = withSpecReadScope(() =>
+    replayPhase(ledger, attachment.task_id, [], false, directPhaseTargetRead, key),
+  );
+  return projection?.targets.find((target) => targetKey(target) === key);
+}
+
 function replayPhase(
   ledger: TaskReadAccess,
   taskId: string,
   closingHeads: readonly ClosingHead[],
   verificationProjection: boolean,
   readTarget: PhaseTargetRead,
+  selectedTarget?: string,
 ): PhaseProjection | undefined {
   if (!phaseEnabled(ledger, taskId)) return;
   const events = ledger.getTaskEvents(taskId);
@@ -164,6 +174,7 @@ function replayPhase(
   const states = new Map<string, TargetState>();
   for (const attachment of ledger.getTaskRepos(taskId)) {
     const key = targetKey(attachment);
+    if (selectedTarget !== undefined && key !== selectedTarget) continue;
     const generation = generations.get(key) ?? 0;
     const base = attachment.base_sha ?? "";
     const view: PhaseTargetProjection = {
@@ -239,6 +250,7 @@ function replayPhase(
       if (p.next !== undefined) current.next = p.next;
       for (const target of p.targets) {
         const key = targetKey(target);
+        if (selectedTarget !== undefined && key !== selectedTarget) continue;
         let state = states.get(key);
         if (!state) {
           state = {

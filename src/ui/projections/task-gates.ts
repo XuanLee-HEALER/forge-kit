@@ -139,7 +139,7 @@ function readAttachment(
         requireDeploymentCi: requiresProductionCi(ledger.workbenchRoot, task.endpoint),
       };
       binding = { ...binding, head_sha: candidate.head };
-      const checked = inspectReadiness(ledger, params, false);
+      const checked = inspectReadiness(ledger, { ...params, specLockScope: "attachment" }, false);
       const { result, context, review, verification } = checked;
       if (!context || !checked.specification || !review || !verification)
         throw new Error("The attached readiness context could not be resolved.");
