@@ -307,7 +307,13 @@ test("T04 Chrome preserves the same parent expansion after cancellation moves it
     await expansion(tree(archive, archiveTitle), false);
     expect(databaseState(fixture)).toEqual(initialState);
 
-    const refresh = overviewResult(page, 200);
+    const refresh = page.waitForResponse(async (response) => {
+      if (new URL(response.url()).pathname !== overviewApi || response.status() !== 200) return false;
+      const result = (await response.json()) as Overview;
+      return result.archived_tasks.some(
+        ({ task_id, status }) => task_id === transferId && status === "CANCELLED",
+      );
+    });
     ledger.cancelTask({ task_id: transferId, reason: "Fixture completed" });
     ledger.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
     const afterCancel = databaseState(fixture);
