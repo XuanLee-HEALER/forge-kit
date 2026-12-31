@@ -297,7 +297,7 @@ async function overview(
   const archive = page.getByRole("row").filter({ hasText: archiveTask });
   await archive.waitFor();
   const [archiveStatus] = await textContrast(
-    archive.locator(".telemetry-signal").first(),
+    archive.locator('.state[data-state="CLOSED"]'),
     evidence,
     "archiveStatus",
   );
