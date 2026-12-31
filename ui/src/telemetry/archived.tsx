@@ -106,7 +106,11 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
                           ) : (
                             "历史取证未知"
                           )}{" "}
-                          {task.closure && <ClosureNote closure={task.closure} />}
+                          {task.closure ? (
+                            <ClosureNote closure={task.closure} />
+                          ) : task.closure_summary ? (
+                            <ClosureNote closure={task.closure_summary} />
+                          ) : null}
                         </td>
                         <td className="telemetry-mono">{task.endpoint}</td>
                         <td className="telemetry-mono">{timestamp(task.closed_at)}</td>

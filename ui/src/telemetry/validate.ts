@@ -183,6 +183,15 @@ const blueprint = fields({
   }),
   freshness,
 });
+const closure = nullable(
+  fields({
+    status: str,
+    captured_at: nullable(str),
+    endpoint: nullable(str),
+    force_incomplete: bool,
+    force_reason: nullable(str),
+  }),
+);
 const archived = fields({
   archived_tasks: array(
     fields({
@@ -193,15 +202,8 @@ const archived = fields({
       closed_at: nullable(str),
       readiness: nullable(fields({ state: str })),
       evidence_summary: nullable(evidence),
-      closure: nullable(
-        fields({
-          status: str,
-          captured_at: nullable(str),
-          endpoint: nullable(str),
-          force_incomplete: bool,
-          force_reason: nullable(str),
-        }),
-      ),
+      closure,
+      closure_summary: closure,
     }),
   ),
   total: num,

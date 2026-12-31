@@ -126,6 +126,7 @@ export interface ArchivedData {
     readiness?: { state: string } | null;
     evidence_summary?: EvidenceSummary | null;
     closure: Closure | null;
+    closure_summary?: Closure;
   })[];
   total: number;
   next_cursor: number | null;
