@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { findWorkbenchRoot, loadDbEnvironments } from "../workbench/config";
 import { localPath, readRequired } from "../workbench/instance";
 import { findKitRoot } from "../workbench/kit-root";
@@ -39,6 +39,7 @@ export function initWorkbench(opts: {
   kitRoot?: string;
   uiRegister?: boolean;
 }) {
+  const originalRoot = resolve(opts.targetDir);
   const kitRoot = opts.kitRoot ?? findKitRoot();
   mkdirSync(opts.targetDir, { recursive: true });
   const targetRoot = realpathSync(opts.targetDir);
@@ -111,7 +112,7 @@ export function initWorkbench(opts: {
     ledger.closeDb();
     return result;
   });
-  autoRegisterWorkbench(targetRoot, opts.uiRegister);
+  autoRegisterWorkbench(targetRoot, opts.uiRegister, originalRoot);
   return result;
 }
 
@@ -121,6 +122,10 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string; uiR
   preserved: string[];
   diagnostics?: string[];
 } {
+  const override = process.env.FORGE_WORKBENCH_ROOT;
+  const originalRoot = resolve(
+    opts?.targetDir ?? (override && existsSync(override) ? override : process.cwd()),
+  );
   const root = findWorkbenchRoot(opts?.targetDir, opts?.targetDir !== undefined);
   const path = localPath(root, ".workbench/kit-lock.json");
   checkInstallSource(root, "sync");
@@ -146,6 +151,6 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string; uiR
     }
     return diagnostics.length ? { ...result, diagnostics } : result;
   });
-  autoRegisterWorkbench(root, opts?.uiRegister);
+  autoRegisterWorkbench(root, opts?.uiRegister, originalRoot);
   return result;
 }
