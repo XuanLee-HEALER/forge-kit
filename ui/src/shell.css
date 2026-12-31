@@ -1,6 +1,7 @@
 /* The global navigation is compact on both desktop acceptance viewports. */
 .masthead .masthead-inner {
   gap: 1rem;
+  padding-inline: clamp(1rem, 3.5vw, 3rem);
 }
 
 .masthead .header-navigation {
@@ -22,7 +23,7 @@
 .masthead .connection[data-connection="connected"] { color: var(--green); }
 .masthead .connection:is([data-connection="connecting"], [data-connection="reconnecting"], [data-connection="closed"]) { color: var(--amber); }
 .masthead .header-controls .control { min-height: 34px; }
-.masthead .header-controls > .control:has(> svg:only-child) { width: 34px; padding: .35rem; }
+.masthead .header-controls > .control[aria-label="重新读取"] { width: 34px; padding: .35rem; }
 .masthead .wordmark { flex: none; }
 .masthead .instance-links { margin: 0; flex: none; }
 .masthead .theme-toggle[aria-pressed="true"] {
@@ -41,6 +42,15 @@
 
 .breadcrumbs > * {
   min-width: 0;
+}
+
+.breadcrumbs > :not(:last-child) {
+  flex: 0 0 auto;
+  max-width: 8rem;
+}
+
+.breadcrumbs > :last-child {
+  flex: 0 1 auto;
 }
 
 .breadcrumbs a,
@@ -83,6 +93,7 @@
   min-width: 34px;
   min-height: 34px;
   padding: .4rem;
+  white-space: nowrap;
 }
 
 .task-tabbar {
@@ -100,6 +111,7 @@
   .masthead .masthead-inner { gap: .65rem; }
   .masthead .header-controls { gap: .35rem; }
   .masthead .header-navigation { gap: .45rem; }
+  .breadcrumbs > :not(:last-child) { max-width: 6rem; }
   .masthead .quick-jump-trigger > span { display: none; }
 }
 
