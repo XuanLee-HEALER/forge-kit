@@ -55,6 +55,7 @@ test("A02/C03 independent commits converge and completed publication refreshes S
   f.registry();
   const server = f.start();
   const stream = await subscribe(server, "alpha");
+  const global = await subscribe(server, null);
   const path = instancePath("alpha") + "/workspace";
   const settled = async (count: number) => {
     const deadline = performance.now() + 12000;
@@ -74,6 +75,7 @@ test("A02/C03 independent commits converge and completed publication refreshes S
   try {
     const initial = await settled(1);
     const frameOffset = stream.frames.length;
+    const globalOffset = global.frames.length;
     externalWriter(
       f,
       w.path,
@@ -101,8 +103,20 @@ test("A02/C03 independent commits converge and completed publication refreshes S
       if (performance.now() >= deadline) throw new Error("Missing read-model completion SSE");
       await Bun.sleep(25);
     }
+    while (
+      !global.frames
+        .slice(globalOffset)
+        .some(
+          ({ event, data }) =>
+            event === "readmodel.updated" && data.instance_id === "alpha" && data.resource === "workspace",
+        )
+    ) {
+      if (performance.now() >= deadline) throw new Error("Missing global workspace completion SSE");
+      await Bun.sleep(25);
+    }
     for (let i = 0; i < 3; i++) expect(await f.json<Snapshot>(server, path)).toEqual(current);
   } finally {
+    await global.close();
     await stream.close();
     await f.close();
   }
