@@ -386,6 +386,7 @@ const bookConsumers = [
   "tests/portable/package.test.ts",
   "tests/rex/capability-docs.test.ts",
   "tests/rex/docs.test.ts",
+  "tests/rex/review-notify.test.ts",
   "tests/ui/launch.test.ts",
   "tests/ui/service-cli.test.ts",
   "tests/upgrade/review-controller-installation.test.ts",
