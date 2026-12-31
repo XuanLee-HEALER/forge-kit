@@ -8,8 +8,8 @@ const read = (path: string) => readFileSync(join(kit, path), "utf8");
 
 test("G01/G02 project governance covers release history, contribution, security, and GitHub templates", () => {
   const changelog = read("CHANGELOG.md");
-  expect(changelog.match(/^## .+$/m)?.[0]).toBe("## [0.13.30]");
-  expect(changelog.match(/^## \[0\.13\.30\]$/gm)).toHaveLength(1);
+  expect(changelog.match(/^## .+$/m)?.[0]).toBe("## [0.13.31]");
+  expect(changelog.match(/^## \[0\.13\.31\]$/gm)).toHaveLength(1);
   for (let patch = 0; patch <= 13; patch++) {
     expect(changelog).toMatch(new RegExp(`^## v0\\.13\\.${patch}(?:\\s|$)`, "m"));
   }
@@ -82,11 +82,11 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.30", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
-  expect(introduction).toMatch(/源码基线为.*v0\.13\.30/);
+  for (const item of ["v0.13.31", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  expect(introduction).toMatch(/源码基线为.*v0\.13\.31/);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
-  expect(installation).toMatch(/v0\.13\.30 源码基线.*已发布的 v0\.13\.28/);
+  expect(installation).toMatch(/v0\.13\.31 源码基线.*已发布的 v0\.13\.28/);
   expect(installation).toContain("--version v0.13.28");
   expect(installation).toContain("forge-kit-v0.13.28-darwin.tar.gz");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
