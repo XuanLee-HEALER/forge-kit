@@ -1152,6 +1152,64 @@ test("T08 restores independent Markdown positions and focus only for the current
   });
 }, 30_000);
 
+test("T08 restores narrow home tables only for continuously registered bindings", async () => {
+  await exercise("T08-restore-home-tables", async (s) => {
+    const { fixture, page, proxy } = s;
+    const [a, b] = fixture.entries;
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto(proxy.origin + "/");
+    await observedSource(page, "open", stream);
+    const active = page.locator(".telemetry-table-frame").filter({
+      has: page.locator(".telemetry-home-table").getByRole("link", { name: mark.a, ...exact }),
+    });
+    const other = page.locator(".telemetry-table-frame").filter({
+      has: page.locator(".telemetry-home-table").getByRole("link", { name: mark.bravo, ...exact }),
+    });
+    const replacement = other.filter({ has: page.locator(`a[href="${hrefA}"]`) });
+    const scrollActive = () =>
+      active.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth - node.clientWidth;
+        return node.scrollLeft;
+      });
+    const position = (table: typeof active) => table.evaluate((node) => node.scrollLeft);
+    await active.waitFor();
+    await other.waitFor();
+    const original = await scrollActive();
+    expect(original).toBeGreaterThan(0);
+    await settleFrames(page);
+
+    for (const [index, entries] of [[a!], fixture.entries].entries()) {
+      await revalidateBinding(s, "/api/home", entries, index + 1, () =>
+        active.waitFor({ state: "detached" }),
+      );
+      await active.waitFor();
+      if (index === 0) await other.waitFor({ state: "detached" });
+      else await other.waitFor();
+      await settleFrames(page);
+      expect(await position(active)).toBe(original);
+      expect(new URL(page.url()).pathname).toBe("/");
+    }
+
+    await revalidateBinding(s, "/api/home", [b!], 3, () => active.waitFor({ state: "detached" }));
+    await other.waitFor();
+    expect(await active.count()).toBe(0);
+    await revalidateBinding(s, "/api/home", fixture.entries, 4, () => other.waitFor({ state: "detached" }));
+    await active.waitFor();
+    await settleFrames(page);
+    expect(await position(active)).toBe(0);
+
+    expect(await scrollActive()).toBeGreaterThan(0);
+    await settleFrames(page);
+    await revalidateBinding(s, "/api/home", [{ ...a!, root: fixture.bravo.path }], 5, () =>
+      active.waitFor({ state: "detached" }),
+    );
+    await replacement.waitFor();
+    await settleFrames(page);
+    expect(await active.count()).toBe(0);
+    expect(await position(replacement)).toBe(0);
+  });
+}, 30_000);
+
 test("T08 restores narrow telemetry and cost table positions on same-binding revalidation", async () => {
   await exercise("T08-restore-tables", async (s) => {
     const { fixture, page, proxy } = s;
