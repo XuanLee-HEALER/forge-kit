@@ -59,7 +59,7 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
       for (const bound of registered) {
         const key = JSON.stringify([bound.revision, bound.binding]);
         current.add(key);
-        if (!warmed.has(key)) void model.read(bound, "home", {}, true).catch(() => {});
+        if (!warmed.has(key)) void model.read(bound, "instance").catch(() => {});
       }
       warmed = current;
       return registered;
