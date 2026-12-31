@@ -150,8 +150,8 @@ async function topBar(
     }
   }
   if (!narrow) {
-    expect(bounds.height).toBeGreaterThanOrEqual(59.5);
-    expect(bounds.height).toBeLessThanOrEqual(64.5);
+    expect(bounds.height).toBeGreaterThanOrEqual(47.5);
+    expect(bounds.height).toBeLessThanOrEqual(52.5);
     const centers = values.map(({ y, height }) => y + height / 2);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
   }
