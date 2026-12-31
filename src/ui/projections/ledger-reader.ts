@@ -3,7 +3,7 @@ import { readLedgerSchemaVersion, supportsTaskInspection } from "../../ledger/ba
 import { accessSync, constants, type BigIntStats, lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { verify } from "../../ledger/base/chain-check";
+import { verify, verifyMaterialized } from "../../ledger/base/chain-check";
 import * as queries from "../../ledger/base/read-queries";
 import type { TaskQueryReader } from "../../ledger/base/read-queries";
 import { getSpecState } from "../../ledger/spec/spec-state";
@@ -29,7 +29,7 @@ export function readLedger(db: Database, workbenchRoot: string): ReadLedger {
     getTaskEvents: (taskId) => queries.getTaskEvents(db, taskId),
     listOpenTasks: () => queries.listOpenTasks(db),
     getSpecState: (taskId) => getSpecState(ledger, taskId),
-    verify: (taskId) => verify(ledger, taskId),
+    verify: (taskId) => (db.inTransaction ? verify(ledger, taskId) : verifyMaterialized(ledger, taskId)),
   };
   return ledger;
 }
@@ -49,6 +49,13 @@ const ledgerIncompatible = () =>
     "The ledger schema is incompatible. Retry with matching Forge and UI versions.",
     true,
   );
+
+/** An optimistic read was invalidated by changing inputs; safe to reschedule internally. */
+export class InputDrift extends UiError {
+  constructor() {
+    super(503, "ledger_unavailable", "The ledger could not be read. Check it locally and retry.", true);
+  }
+}
 
 /** Map database and filesystem failures to fixed diagnostics. */
 export function ledgerError(error: unknown): UiError {
@@ -195,7 +202,7 @@ function readChecked<T>(root: string, read: (ledger: ReadLedger, database: strin
     try {
       const opened = checkLedger(root);
       if (before.identity !== opened.identity || (mode === "immutable" && before.quiet !== opened.quiet))
-        throw ledgerError(new Error());
+        throw new InputDrift();
       db.function("canonical_repo", (repo) =>
         typeof repo === "string" ? canonicalRepoPath(root, repo) : null,
       );
@@ -206,13 +213,19 @@ function readChecked<T>(root: string, read: (ledger: ReadLedger, database: strin
         checkSchema(ledger);
         return read(ledger, opened.identity);
       };
-      const result = short ? db.transaction(run)() : run();
+      let result: T;
+      try {
+        result = short ? db.transaction(run)() : run();
+      } catch (error) {
+        if (!short && mode !== "immutable" && revision !== ledgerDataVersion(db)) throw new InputDrift();
+        throw error;
+      }
       const current = checkLedger(root);
       if (
         opened.layout !== current.layout ||
         (mode === "immutable" ? opened.quiet !== current.quiet : !short && revision !== ledgerDataVersion(db))
       )
-        throw ledgerError(new Error());
+        throw new InputDrift();
       return result;
     } finally {
       db.close();
