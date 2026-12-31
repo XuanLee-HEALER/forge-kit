@@ -3,7 +3,7 @@ import { ledgerDbPath } from "../../ledger/base/types";
 import { sha256Hex } from "../../shared/hash";
 import { notFound, UiError } from "./http-error";
 import { instanceSnapshot } from "../instances";
-import { missingPath } from "../projections/ledger-reader";
+import { ledgerError, missingPath } from "../projections/ledger-reader";
 import type { Instance } from "../../instance-registry/registry";
 
 /** Bind browser responses to the registration and the physical directory behind its canonical root. */
@@ -100,14 +100,12 @@ export class InstanceBindings {
     return this.bind(instance);
   }
 
-  /** Refuse to publish across a registration change or a physical root replacement. */
+  /** Refuse to publish across a registration or physical identity change. */
   verify(held: BoundInstance): void {
     const current = this.get(held.instance.id);
-    if (
-      current.binding !== held.binding ||
-      current.revision !== held.revision ||
-      current.database !== held.database
-    )
+    if (current.binding === held.binding && current.database !== held.database)
+      throw ledgerError(new Error());
+    if (current.binding !== held.binding || current.revision !== held.revision)
       throw new UiError(
         503,
         "instance_offline",
