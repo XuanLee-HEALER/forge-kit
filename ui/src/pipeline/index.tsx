@@ -81,7 +81,7 @@ export function Workflow({
                       <Fact name="已接收" value={<TextList items={child.absorbed} />} />
                       <Fact name="已放弃" value={<TextList items={child.discarded} />} />
                       <Fact name="待接收" value={<TextList items={child.pending} />} />
-                      {child.pending_without_repos && <Fact name="接收状态" value="待接收" />}
+                      {child.pending_without_repos && <Fact name="接收状态" value="无仓库挂载，待接收" />}
                     </dl>
                   </div>
                 ))}
