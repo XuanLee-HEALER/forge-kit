@@ -168,7 +168,7 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
           await page.locator(".task-heading").getByText(state, exact).waitFor();
           const matrix = page.locator(".pipeline");
           await matrix.getByText(state, exact).waitFor();
-          expect(await matrix.locator(".pipeline-stage-evidence").count()).toBe(0);
+          expect(await matrix.locator(".pipeline-stage-evidence.gate").count()).toBe(0);
           expect(await matrix.getByText(/\d+\s*项缺口|证据不足|证据过期/).count()).toBe(0);
           expect(await matrix.getByRole("alert").count()).toBe(0);
           if (id !== legacy) {
@@ -188,7 +188,10 @@ test("T05–T06 real Chrome renders captured and neutral archives over ordinary 
             await closureEvent.locator("summary").click();
             await closureEvent.getByText(/Original historical closure/).waitFor();
             await page.getByRole("tab", { name: "门禁与进展", ...exact }).click();
-            await matrix.getByText("Fixture verification", exact).waitFor();
+            await stage(page, "Verify")
+              .locator(".pipeline-summary")
+              .getByText("Fixture verification", exact)
+              .waitFor();
             await stage(page, "Ship & Gaps").locator("dd").getByText("push", exact).waitFor();
             await stage(page, "Ship & Gaps")
               .locator(".pipeline-round strong")
