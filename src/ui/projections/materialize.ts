@@ -1,5 +1,6 @@
 import type { Instance } from "../../instance-registry/registry";
 import type { TaskRecord } from "../../ledger/base/types";
+import { withSpecReadScope } from "../../ledger/spec/spec-read-scope";
 import { archivedTaskCount, readActiveTasks } from "../../ledger/ui-queries/task-lists";
 import { summarizeInstance, type InstanceSummary } from "../instances";
 import { PatchCache } from "../changes/patch-cache";
@@ -143,46 +144,49 @@ export function materialize(
 ) {
   if (resource === "instance") return summarizeInstance(instance);
   try {
-    return withMaterializedLedger(instance.root, (ledger, database) => {
-      const metadata = summarizeInstance(instance, ledger);
-      const read = (opened: ReadLedger, row: TaskRecord) => cache.task(opened, row, database, params.version);
-      switch (resource) {
-        case "home":
-        case "home-light":
-          return home(ledger, metadata, read, resource === "home-light");
-        case "workspace": {
-          const { active_tasks, attention } = activeCards(ledger, read);
-          return {
-            instance: metadata,
-            health: unknownHealth(metadata),
-            blueprint: null,
-            attention,
-            active_tasks: active_tasks.map(({ card }) => card),
-            archived_count: archivedTaskCount(ledger.db),
-          };
+    return withMaterializedLedger(instance.root, (ledger, database) =>
+      withSpecReadScope(() => {
+        const metadata = summarizeInstance(instance, ledger);
+        const read = (opened: ReadLedger, row: TaskRecord) =>
+          cache.task(opened, row, database, params.version);
+        switch (resource) {
+          case "home":
+          case "home-light":
+            return home(ledger, metadata, read, resource === "home-light");
+          case "workspace": {
+            const { active_tasks, attention } = activeCards(ledger, read);
+            return {
+              instance: metadata,
+              health: unknownHealth(metadata),
+              blueprint: null,
+              attention,
+              active_tasks: active_tasks.map(({ card }) => card),
+              archived_count: archivedTaskCount(ledger.db),
+            };
+          }
+          case "blueprint":
+            return blueprint(ledger, metadata);
+          case "archived":
+            return archivedPage(ledger, database, cache.archived, {
+              limit: params.limit ?? 20,
+              cursor: params.cursor ?? 0,
+              q: params.q,
+              status: params.status,
+            });
+          case "overview":
+            return overview(ledger, metadata, database, cache.archived, read);
+          case "task":
+          case "workflow": {
+            const row = ledger.getTask(params.taskId!);
+            if (!row) throw taskNotFound();
+            const active = row.status === "OPEN" || row.status === "HANDED_OFF";
+            if (resource === "workflow")
+              return workflow(ledger, row.task_id, active ? read(ledger, row) : undefined);
+            return active ? read(ledger, row) : task(ledger, row.task_id);
+          }
         }
-        case "blueprint":
-          return blueprint(ledger, metadata);
-        case "archived":
-          return archivedPage(ledger, database, cache.archived, {
-            limit: params.limit ?? 20,
-            cursor: params.cursor ?? 0,
-            q: params.q,
-            status: params.status,
-          });
-        case "overview":
-          return overview(ledger, metadata, database, cache.archived, read);
-        case "task":
-        case "workflow": {
-          const row = ledger.getTask(params.taskId!);
-          if (!row) throw taskNotFound();
-          const active = row.status === "OPEN" || row.status === "HANDED_OFF";
-          if (resource === "workflow")
-            return workflow(ledger, row.task_id, active ? read(ledger, row) : undefined);
-          return active ? read(ledger, row) : task(ledger, row.task_id);
-        }
-      }
-    });
+      }),
+    );
   } catch (error) {
     cache.invalidate();
     if (resource === "home" || resource === "home-light") {
