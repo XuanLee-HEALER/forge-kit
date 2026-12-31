@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isolateHome } from "../helpers/hermetic";
 import type { GateSnapshot } from "../../src/ledger/readiness/gate-snapshot";
 import type { Overview } from "../../ui/src/contracts";
+import type { ArchivedData } from "../../ui/src/telemetry/types";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { type ClosedDetail, historicClose } from "./closed-gate-fixture";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
@@ -97,6 +98,8 @@ test("archived HTTP reasons mask external paths and credentials while historical
     const server = f.start();
     const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
     expectPrivate(JSON.stringify(overview));
+    const archived = await f.json<ArchivedData>(server, instancePath(instance) + "/archived?limit=20");
+    expectPrivate(JSON.stringify(archived));
     for (const [id, status, round] of [
       [historic, "missing", historicalRound],
       [captured, "available", priorRound],
@@ -106,6 +109,11 @@ test("archived HTTP reasons mask external paths and credentials while historical
       const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
       expect(detail.closure).toMatchObject({ status, force_incomplete: true });
       expect(card?.closure).toEqual(detail.closure);
+      const archivedRow = archived.archived_tasks.find(({ task_id }) => task_id === id);
+      if (id === historic) {
+        expect(archivedRow?.closure).toBeNull();
+        expect(archivedRow?.closure_summary).toEqual(detail.closure);
+      } else expect(archivedRow?.closure).toEqual(detail.closure);
       expectReadableReason(detail.closure.force_reason!);
       expectPrivate(JSON.stringify(detail));
       expect(detail.reviews).toContainEqual(
