@@ -55,21 +55,19 @@ function App() {
     route.instanceId,
     route.taskId,
     invalidate,
-    client.bindingState.confirmed && (route.tab === "sessions" || route.tab === "changes"),
+    !!route.instanceId &&
+      !!route.taskId &&
+      client.verificationState.confirmed &&
+      client.get(`${taskApi(route.instanceId, route.taskId)}/workflow`).state === "ready" &&
+      (route.tab === "sessions" || route.tab === "changes"),
   );
   return (
     <SnapshotContext.Provider value={client}>
-      <TaskTreeExpansionProvider
-        key={JSON.stringify([route.instanceId, epoch, client.bindingState.interactionVersion])}
-      >
+      <TaskTreeExpansionProvider key={JSON.stringify([route.instanceId, epoch])}>
         <InteractionProvider
-          key={JSON.stringify([
-            route.instanceId,
-            route.taskId,
-            epoch,
-            client.bindingState.interactionVersion,
-          ])}
-          rechecking={() => client.bindingState.rechecking}
+          key={JSON.stringify([route.instanceId, route.taskId, epoch])}
+          resetVersion={client.verificationState.interactionVersion}
+          rechecking={() => client.verificationState.rechecking}
         >
           <Page
             key={JSON.stringify([route.instanceId, route.taskId, epoch])}
@@ -130,7 +128,7 @@ function Page({
           retry={
             request.resource.state === "failed" &&
             request.resource.invalidated &&
-            !client.bindingState.rechecking
+            !client.verificationState.rechecking
               ? navbar.retry
               : request.retry
           }

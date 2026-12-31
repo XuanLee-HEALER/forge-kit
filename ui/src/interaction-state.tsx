@@ -6,6 +6,7 @@ import {
   type SetStateAction,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -19,12 +20,14 @@ const InteractionContext = createContext<SavedInteractions | null>(null);
 /** Retain selectors during binding verification without keeping data components mounted. */
 export function InteractionProvider({
   rechecking,
+  resetVersion,
   children,
 }: {
   rechecking: () => boolean;
+  resetVersion: number;
   children: ReactNode;
 }) {
-  const [values] = useState(() => new Map<string, unknown>());
+  const values = useMemo(() => new Map<string, unknown>(), [resetVersion]);
   return <InteractionContext.Provider value={{ values, rechecking }}>{children}</InteractionContext.Provider>;
 }
 

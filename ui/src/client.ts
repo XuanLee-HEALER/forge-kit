@@ -110,10 +110,13 @@ export class SnapshotClient {
 
   /** Preserve instance invalidation across resource loading transitions and subsequent recovery. */
   get bindingState() {
+    return { version: this.bindingVersion, valid: !this.bindingInvalid && !this.disposed };
+  }
+
+  /** Keep interaction state separate from snapshots while a known binding is being rechecked. */
+  get verificationState() {
     return {
-      version: this.bindingVersion,
-      valid: !this.bindingInvalid && !this.disposed,
-      confirmed: !!this.scope?.binding && !this.bindingInvalid && !this.disposed,
+      confirmed: !!this.scope?.binding && this.bindingState.valid,
       rechecking: this.bindingRechecking,
       interactionVersion: this.interactionVersion,
     };
@@ -369,9 +372,9 @@ export class SnapshotClient {
   /** Withdraw the instance binding before notifying observers or refreshing registration. */
   private invalidateInstance(error: Failure, rechecking = false): void {
     this.bindingVersion += 1;
+    if (!rechecking && (!this.bindingInvalid || this.bindingRechecking)) this.interactionVersion += 1;
     this.bindingInvalid = true;
     this.bindingRechecking = rechecking;
-    if (!rechecking) this.interactionVersion += 1;
     this.invalidate(() => true, error);
   }
 
