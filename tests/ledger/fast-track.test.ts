@@ -9,6 +9,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
+import { confirmSpecFromPrompt } from "../../src/ledger/spec/spec";
 import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { handleLedgerHook } from "../../src/hooks/ledger-hook";
 import { evaluatePreToolUse } from "../../src/guard/guard";
@@ -526,6 +527,7 @@ for (const outcome of [
         scope: "requirement",
         reason: "Operator changed the approved scope",
       });
+      confirmSpecFromPrompt(ledger, f.task, "fixture");
     }
     verifyFeature(f, { review: outcome === "legacy-tool-review" ? "historical" : !missingReview });
     const title = "Update the exact test branch";
