@@ -169,16 +169,24 @@ test("B03 task-scoped snapshot.required refreshes the session tree and open tran
       const page = await browser.newPage();
       page.setDefaultTimeout(5_000);
       const traffic = observeBrowser(page);
-      // Script the connection event so a reconnect or watcher cannot refresh the page on its own.
+      // Script the connection and its initial snapshot so only the test can trigger later refreshes.
       await page.addInitScript(() => {
         class FixtureEventSource extends EventTarget {
           onopen?: () => void;
           constructor(path: string) {
             super();
-            if (new URL(path, location.origin).searchParams.has("task")) {
+            const scope = new URL(path, location.origin).searchParams;
+            if (scope.has("task")) {
               Reflect.set(globalThis, "fixtureTaskStream", this);
             }
-            queueMicrotask(() => this.onopen?.());
+            queueMicrotask(() => {
+              this.onopen?.();
+              this.dispatchEvent(
+                new MessageEvent("snapshot.required", {
+                  data: JSON.stringify({ instance_id: scope.get("instance"), reason: "initial" }),
+                }),
+              );
+            });
           }
           close() {}
         }
