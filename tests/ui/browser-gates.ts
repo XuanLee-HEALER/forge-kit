@@ -230,7 +230,10 @@ async function checkWorkflow(page: Page, data: WorkflowData, detail: TaskDetail)
   const historical = detail.milestones.find(({ summary }) => summary === "Historical arm accepted fixture")!;
   await visible(review.getByText(historical.summary!, named));
   const historicalRound = review.locator(".pipeline-round").filter({ hasText: historical.summary! });
-  await visible(historicalRound.getByRole("button", { name: new RegExp("#" + historical.seq) }));
+  await visible(historicalRound.getByText(historical.sha!, named));
+  const evidence = historicalRound.getByRole("button", { name: new RegExp("#" + historical.seq) });
+  await visible(evidence);
+  expect(await evidence.innerText()).not.toMatch(/· —$/);
   await visible(review.locator('[data-state="fail"]').first());
   expect(detail.verification).toEqual([]);
   expect(detail.delivery).toEqual([]);
