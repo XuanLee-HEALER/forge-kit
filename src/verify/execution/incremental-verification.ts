@@ -19,25 +19,35 @@ import {
   unavailableProofDiagnostic,
 } from "../../ledger/domain-queries/incremental-diagnostics";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
+import { verificationMetadata } from "./verification-preparation";
+import type { TaskReadAccess } from "../../ledger/base/types";
 import type { VerificationRun } from "./verification-run";
+import type { executionSnapshot } from "../../ledger/delivery-checks/execution";
+import type { VerificationEnvironment } from "../../workbench/instance";
+import type { PhaseVerificationBinding } from "./verification-phase";
 
 export function incrementalMeta(run: VerificationRun): FullVerificationMeta {
-  return {
-    ...run.selection,
-    ...(run.profile !== undefined && { verification_profile: run.profile }),
-    ...run.fullScope,
-    ...run.phaseBinding,
+  return verificationMetadata({
+    selection: run.selection,
+    profile: run.profile,
+    fullScope: run.fullScope,
+    phaseBinding: run.phaseBinding,
     environment: run.environment,
-    policy_sha256: run.policyDigest,
+    policyDigest: run.policyDigest,
     offline: run.offline,
-    fixture_sha256: run.fixtures?.digests,
-  };
+    fixtureDigests: run.fixtures?.digests,
+  });
 }
 
-type EvidenceInputs = Pick<
-  VerificationRun,
-  "root" | "snap" | "profile" | "ledger" | "environment" | "phaseBinding" | "narrowRequests"
->;
+interface EvidenceInputs {
+  readonly root: string;
+  readonly snap: ReturnType<typeof executionSnapshot>;
+  readonly ledger: TaskReadAccess;
+  readonly profile?: string;
+  readonly environment?: VerificationEnvironment;
+  readonly phaseBinding?: PhaseVerificationBinding;
+  readonly narrowRequests: ReadonlyMap<string, string>;
+}
 interface IncrementalDecision extends Partial<NonInheritedDiagnostic> {
   id: string;
   proof?: { incremental_policy_sha256: string; incremental_execution_sha256: string };

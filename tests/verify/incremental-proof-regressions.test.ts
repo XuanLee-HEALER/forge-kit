@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { Ledger } from "../../src/ledger/ledger";
 import { incrementalEvidence } from "../../src/ledger/domain-queries/incremental-verification";
 import type {
@@ -212,6 +212,62 @@ test("R1 Q7 memory reports dependency-blocked stages and reasons", () => {
     });
     expect(memory.markdown).toContain("stageB blocked (dependency_failed: stageA)");
     expect(memory.markdown).toContain("smoke blocked (dependency_failed: stageA)");
+  } finally {
+    f.s.cleanup();
+  }
+}, 30_000);
+
+test("V06 a later real failure invalidates the origin in a new evaluation of the same ledger", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([{ id: "A", globs: ["a/**"] }]);
+    const first = f.run(r, ["A"]).receipt;
+    const spec = f.ledger("status", "--task", selectionTask, "--json").spec;
+    const ledger = new Ledger(f.s.work);
+    try {
+      const context = {
+        task: selectionTask,
+        repo: r.name,
+        branch: r.branch,
+        base: r.base,
+        head: r.head,
+        dir: r.dir,
+        freeze: spec.freeze_seq,
+        floors: spec.evidence_floor_seq,
+        before: first.seq + 1,
+        config: resolveInstance(f.s.work),
+      };
+      const meta = first.meta as FullVerificationMeta;
+      const proof = first.meta.stages[0] as VerificationStageResult;
+      const decision = (before: number) =>
+        incrementalEvidence(ledger, { ...context, before }).decision("A", proof, meta);
+      const original = { reused_from_seq: first.seq, reused_from_sha: first.sha };
+      expect(decision(context.before).candidate).toMatchObject(original);
+      writeFileSync(f.control, JSON.stringify({ id: "A", exit: 19 }));
+      expect(f.verify(r, "--mode", "all", "--no-reuse").code).toBe(1);
+      const failure = f.evidence().at(-1)!;
+      expect(failure.status).toBe("fail");
+      rmSync(f.control);
+      const rejected = decision(failure.seq + 1);
+      expect(rejected.candidate).toBeUndefined();
+      expect(rejected.invalidation_reason).toBe("prior_failed");
+      expect(decision(context.before).candidate).toMatchObject(original);
+      const plan = f.checkPass(f.verify(r, "--mode", "all", "--plan", "--json"));
+      expect(plan.stages).toContainEqual(
+        expect.objectContaining({
+          id: "A",
+          decision: "run",
+          invalidation_reason: "prior_failed",
+        }),
+      );
+      const recovery = f.run(r, ["A"]).receipt;
+      expect(decision(recovery.seq + 1).candidate).toMatchObject({
+        reused_from_seq: recovery.seq,
+        reused_from_sha: recovery.sha,
+      });
+    } finally {
+      ledger.closeDb();
+    }
   } finally {
     f.s.cleanup();
   }

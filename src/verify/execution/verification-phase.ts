@@ -1,4 +1,4 @@
-import type { Ledger } from "../../ledger/store";
+import type { TaskReadAccess } from "../../ledger/base/types";
 import type { executionSnapshot } from "../../ledger/delivery-checks/execution";
 import { activePhaseTarget } from "../../ledger/phase/phase-projection";
 import { phaseEnabled } from "../../ledger/phase/phase-enabled";
@@ -18,7 +18,7 @@ export interface PhaseVerificationBinding {
 
 /** Bind explicitly requested stages to the active attachment and live branch. */
 export function bindPhaseVerification(
-  ledger: Ledger,
+  ledger: TaskReadAccess,
   snap: Snapshot,
   config: ReturnType<typeof resolveInstance>,
   stages: string[],
@@ -43,6 +43,6 @@ export function bindPhaseVerification(
 }
 
 /** Check for phase enablement without introducing additional receipt fields in ordinary tasks. */
-export function fullScope(ledger: Ledger, snap: Snapshot) {
+export function fullScope(ledger: TaskReadAccess, snap: Snapshot) {
   return phaseEnabled(ledger, snap.task_id) ? { verification_scope: "full" as const } : undefined;
 }

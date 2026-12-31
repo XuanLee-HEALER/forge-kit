@@ -288,3 +288,61 @@ test("P01 explicit narrowing remains skip with and without eligible proof or --n
     f.s.cleanup();
   }
 }, 30_000);
+
+test("V01 all-mode plan and execution agree on initial, reused and changed dependency stages", () => {
+  const f = incrementalFixture();
+  try {
+    const r = f.initial([
+      { id: "A", globs: ["a/**"] },
+      { id: "B", globs: ["b/**"] },
+      { id: "C", globs: ["never/**"] },
+      { id: "D", globs: ["a/**"], dependsOn: ["A"] },
+    ]);
+    const compare = (executed: string[], reused: string[], source?: { seq: number; sha: string }) => {
+      const preview = plan(f, r).data;
+      expect(row(preview, "C")).toMatchObject({ decision: "skip", reason: expect.any(String) });
+      expect(preview.stages.filter(({ decision }) => decision !== "skip").map(({ id }) => id)).toEqual([
+        "A",
+        "B",
+        "D",
+      ]);
+      for (const id of executed) expect(row(preview, id).decision).toBe("run");
+      for (const id of reused)
+        expect(row(preview, id)).toMatchObject({
+          decision: "reuse",
+          reused_from_seq: source!.seq,
+          reused_from_sha: source!.sha,
+        });
+      const { receipt, output } = f.run(r, executed);
+      if (output.reused) {
+        expect(executed).toEqual([]);
+        expect(output.receipt_seq).toBe(source!.seq);
+        expect(output.head).toBe(source!.sha);
+        expect(receipt.seq).toBe(source!.seq);
+        expect(output.results.map((stage: { stage: string }) => stage.stage)).toEqual(["A", "B", "D"]);
+        expect(output.results.every((stage: { exit_code: number }) => stage.exit_code === 0)).toBe(true);
+        return receipt;
+      }
+      expect(receipt.meta.selected_stages).toEqual(["A", "B", "D"]);
+      expect(receipt.meta.skipped_stages).toContainEqual(expect.objectContaining({ id: "C" }));
+      expect(receipt.meta.stages.map(({ stage }) => stage)).toEqual(["A", "B", "D"]);
+      for (const stage of receipt.meta.stages) {
+        expect(stage.exit_code).toBe(0);
+        if (reused.includes(stage.stage)) {
+          expect(stage).toMatchObject({
+            reused: true,
+            reused_from_seq: source!.seq,
+            reused_from_sha: source!.sha,
+          });
+        } else expect(stage.reused).toBeFalsy();
+      }
+      return receipt;
+    };
+    const first = compare(["A", "B", "D"], []);
+    compare([], ["A", "B", "D"], first);
+    f.makeCandidate(r, "a/one.txt", "changed A");
+    compare(["A", "D"], ["B"], first);
+  } finally {
+    f.s.cleanup();
+  }
+}, 40_000);

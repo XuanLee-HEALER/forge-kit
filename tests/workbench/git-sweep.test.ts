@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { Ledger } from "../../src/ledger/store";
+import { ledgerScope } from "../../src/workbench-ops/wb-git-sweep-plan";
 import { isolateHome } from "../helpers/hermetic";
 import { nativeReview } from "../helpers/native-review";
 
@@ -316,12 +317,36 @@ test("T14 closes with a hint and sweeps only the selected ancestor and GitHub-pr
   expect(help.out).toMatch(/--task <id>\s+Repeat/);
 
   const selection = taskArgs(ancestor.name, squashed.name, squashed.name);
+  const branches = [ancestor, squashed, unselected, unmerged];
+  const snapshot = () => {
+    const ledger = new Ledger(root, { readonly: true });
+    try {
+      return {
+        local: f.git(f.repo, "show-ref"),
+        remote: f.git(f.remote, "show-ref"),
+        worktrees: f.git(f.repo, "worktree", "list", "--porcelain"),
+        files: branches.map((branch) => [
+          readFileSync(join(branch.worktree, branch.name + ".txt"), "utf8"),
+          f.git(branch.worktree, "status", "--porcelain"),
+        ]),
+        events: branches.map((branch) => ledger.getTaskEvents(branch.name)),
+      };
+    } finally {
+      ledger.closeDb();
+    }
+  };
+  const before = snapshot();
+  const invalid = f.sweep([...selection, ...taskArgs("unknown-task")]);
+  expect(invalid.code).not.toBe(0);
+  expect(invalid.err).toContain("Task not found: unknown-task");
+  expect(snapshot()).toEqual(before);
   const preview = f.sweep(selection);
   expect(preview.code, preview.err).toBe(0);
   expect(planned(preview.out, "local")).toEqual([ancestor.name, squashed.name]);
   expect(planned(preview.out, "remote")).toEqual([squashed.name]);
   expect(preview.out).toContain("would remove clean worktree");
   expect(preview.out).toContain("remote branch ownership could not be verified");
+  expect(snapshot()).toEqual(before);
   for (const branch of [ancestor, squashed, unselected, unmerged]) f.assertRetained(branch);
   expect(existsSync(f.log)).toBe(false);
 
@@ -618,4 +643,71 @@ test("T15 keeps the remote branch when its live tip advances before deletion", (
     { kind: "local", deleted: true },
     { kind: "remote", deleted: false },
   ]);
+});
+
+test("D03 sweep snapshot reads and callback exceptions release the standard ledger transaction", () => {
+  const f = fixture();
+  const branch = f.branch("snapshot", "merge");
+  expect(ledgerScope(root, []).closed.size).toBe(0);
+  expect(() => ledgerScope(root, ["missing-task"])).toThrow("Task not found: missing-task");
+  f.open("snapshot-task", branch);
+  f.close("snapshot-task");
+  const ledger = new Ledger(root, { readonly: true });
+  try {
+    const snapshot = () => {
+      expect(ledger.db.inTransaction).toBe(true);
+      return {
+        task: ledger.getTask("snapshot-task"),
+        repos: ledger.getTaskRepos("snapshot-task"),
+        events: ledger.getTaskEvents("snapshot-task"),
+      };
+    };
+    const first = ledger.db.transaction(snapshot)();
+    expect(first.task?.status).toBe("CLOSED");
+    expect(first.repos).toContainEqual(expect.objectContaining({ branch: branch.name }));
+    expect(first.events.length).toBeGreaterThan(0);
+    expect(ledger.db.inTransaction).toBe(false);
+    const failure = new Error("Fixture callback failed");
+    let actual: unknown;
+    try {
+      ledger.db.transaction(() => {
+        expect(snapshot()).toEqual(first);
+        throw failure;
+      })();
+    } catch (error) {
+      actual = error;
+    }
+    expect(actual).toBe(failure);
+    expect(ledger.db.inTransaction).toBe(false);
+    expect(ledger.db.transaction(snapshot)()).toEqual(first);
+  } finally {
+    ledger.closeDb();
+  }
+  expect(() => ledgerScope(root, ["missing-task"])).toThrow("Task not found: missing-task");
+  const another = f.branch("active", "unmerged");
+  f.open("active-task", another);
+  const scope = ledgerScope(root, ["snapshot-task"]);
+  expect(scope.closed.get(repoName)).toEqual(new Set([branch.name]));
+  const preview = f.sweep(taskArgs("snapshot-task"));
+  expect(preview.code, preview.err).toBe(0);
+  expect(planned(preview.out, "local")).toEqual([branch.name]);
+  f.assertRetained(branch);
+  f.assertRetained(another);
+
+  // Historical ledgers predate the runbooks table. A read-only sweep must not migrate them.
+  const historical = new Ledger(root);
+  try {
+    historical.db.run("DROP TABLE runbooks");
+  } finally {
+    historical.closeDb();
+  }
+  const historicalPreview = f.sweep(taskArgs("snapshot-task"));
+  expect(historicalPreview.code, historicalPreview.err).toBe(0);
+  expect(planned(historicalPreview.out, "local")).toEqual([branch.name]);
+  const existing = new Ledger(root, { readonly: true });
+  try {
+    expect(existing.db.query("SELECT 1 FROM sqlite_master WHERE name = 'runbooks'").get()).toBeNull();
+  } finally {
+    existing.closeDb();
+  }
 });

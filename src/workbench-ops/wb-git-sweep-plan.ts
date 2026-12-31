@@ -76,43 +76,44 @@ export function ledgerScope(root: string, taskIds: string[], closingTaskId?: str
   }
   const ledger = new Ledger(root, { readonly: true });
   try {
-    ledger.db.run("BEGIN");
-    for (const id of taskIds) {
-      const task = ledger.getTask(id);
-      if (!task) throw new Error("Task not found: " + id);
-      if (id === closingTaskId && task.status === "OPEN") scope.closingTip = task.tip_hash;
-      else if (task.status !== "CLOSED" || id === closingTaskId)
-        throw new Error("Sweep requires a CLOSED task: " + id);
-    }
-    const selected = new Set(taskIds);
-    const managed = sweepManagedTasks(ledger.db);
-    for (const task of managed) {
-      const closed = task.status === "CLOSED" || task.task_id === closingTaskId;
-      if (closed && selected.size && !selected.has(task.task_id)) continue;
-      for (const row of ledger.getTaskRepos(task.task_id)) {
-        const repo = canonicalRepoPath(root, row.repo);
-        if (closed) {
-          const branches = scope.closed.get(repo) ?? new Set<string>();
-          branches.add(row.branch);
-          scope.closed.set(repo, branches);
-          const receipt = mergeReceipt(ledger, row);
-          if (receipt) {
-            const key = branchKey(repo, row.branch);
-            const receipts = scope.receipts.get(key) ?? [];
-            receipts.push(receipt);
-            scope.receipts.set(key, receipts);
+    ledger.db.transaction(() => {
+      for (const id of taskIds) {
+        const task = ledger.getTask(id);
+        if (!task) throw new Error("Task not found: " + id);
+        if (id === closingTaskId && task.status === "OPEN") scope.closingTip = task.tip_hash;
+        else if (task.status !== "CLOSED" || id === closingTaskId)
+          throw new Error("Sweep requires a CLOSED task: " + id);
+      }
+      const selected = new Set(taskIds);
+      const managed = sweepManagedTasks(ledger.db);
+      for (const task of managed) {
+        const closed = task.status === "CLOSED" || task.task_id === closingTaskId;
+        if (closed && selected.size && !selected.has(task.task_id)) continue;
+        for (const row of ledger.getTaskRepos(task.task_id)) {
+          const repo = canonicalRepoPath(root, row.repo);
+          if (closed) {
+            const branches = scope.closed.get(repo) ?? new Set<string>();
+            branches.add(row.branch);
+            scope.closed.set(repo, branches);
+            const receipt = mergeReceipt(ledger, row);
+            if (receipt) {
+              const key = branchKey(repo, row.branch);
+              const receipts = scope.receipts.get(key) ?? [];
+              receipts.push(receipt);
+              scope.receipts.set(key, receipts);
+            }
+          } else {
+            scope.protectedRefs.add(branchKey(repo, row.branch));
+            if (row.worktree)
+              scope.protectedWorktrees.add(
+                existsSync(row.worktree) ? realpathSync(row.worktree) : resolve(root, row.worktree),
+              );
           }
-        } else {
-          scope.protectedRefs.add(branchKey(repo, row.branch));
-          if (row.worktree)
-            scope.protectedWorktrees.add(
-              existsSync(row.worktree) ? realpathSync(row.worktree) : resolve(root, row.worktree),
-            );
         }
       }
-    }
-    for (const { repo, ref } of sweepExactDestinations(ledger.db))
-      scope.protectedRefs.add(branchKey(canonicalRepoPath(root, repo), ref.slice(LOCAL.length)));
+      for (const { repo, ref } of sweepExactDestinations(ledger.db))
+        scope.protectedRefs.add(branchKey(canonicalRepoPath(root, repo), ref.slice(LOCAL.length)));
+    })();
   } finally {
     ledger.closeDb();
   }

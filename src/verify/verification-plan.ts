@@ -1,31 +1,39 @@
 import type { IsolatedTreeEntry } from "../git/pinned-tree";
 import { checkMigration } from "../assets/managed-assets";
 import { checkoutEnvironment, runGit, runProcess, withGitReadScope } from "../git/git";
-import { executionSnapshot } from "../ledger/delivery-checks/execution";
 import { Ledger } from "../ledger/store";
-import { finalVerificationWitness } from "../ledger/phase/verification-witness";
 import { findWorkbenchRoot } from "../workbench/config";
-import {
-  missingVerificationStages,
-  resolveVerificationForRepo,
-  resolveVerificationInstance,
-} from "../workbench/instance";
-import { effectiveStageTimeout, verificationDirectory } from "../workbench/instance-verification";
+import { missingVerificationStages } from "../workbench/instance";
+import { effectiveStageTimeout } from "../workbench/instance-verification";
 import { verificationPolicyProofs } from "../workflow/workflow-config";
-import { verificationSelection } from "../verification-runtime/execution/verification-selection";
-import { checkForbiddenPaths, checkForbiddenTree } from "./execution/forbidden-paths";
 import { incrementalDecisions, observeIncrementalInputs } from "./execution/incremental-verification";
 import { verificationCommandPlan } from "./execution/verification-command-plan";
 import { parseNarrowStages } from "./execution/verification-narrowing";
-import { bindPhaseVerification, fullScope } from "./execution/verification-phase";
+import { fullScope } from "./execution/verification-phase";
 import { preflightVerification } from "./execution/verification-preflight";
 import { observeFixtureDigests } from "./isolation/verification-fixtures";
 import { isolatedTreeModes, snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
-import { findReusableReceipt } from "./receipts/verification-receipt-reuse";
-import { verificationReuseKey } from "./receipts/verification-reuse";
+import {
+  candidateReuseKey,
+  findReusableReceipt,
+  matchesFullScopeWitness,
+  reusePolicy,
+} from "./receipts/verification-receipt-reuse";
 import { verificationOutput } from "./verification-output";
 import { redactSecrets } from "../shared/redact";
-import type { VerifyOptions } from "./wb-verify";
+import {
+  verificationConfiguration,
+  verificationSnapshot,
+  verificationPhase,
+  verificationEnvironment,
+  verificationManifest,
+  verificationPreparationActions,
+  verificationForbiddenPaths,
+  verificationBaseEnvironment,
+  checkPinnedVerificationDirectories,
+  verificationMetadata,
+  type VerifyOptions,
+} from "./execution/verification-preparation";
 
 type StaticResult = { ok: true } | { ok: false; reason: string };
 
@@ -55,29 +63,19 @@ function preflight(check: () => void, diagnostic: ReturnType<typeof verification
 /** Read execution-equivalent decisions without opening a lease or constructing a verification run. */
 function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
   let checkoutBlock: unknown;
-  const snap = executionSnapshot(ledger, values, undefined, (error) => {
+  const snap = verificationSnapshot(root, ledger, values, (error) => {
     checkoutBlock = error;
   });
   if (!snap.freeze_seq) throw new Error("Freeze the confirmed specification before verification");
-  const config = resolveVerificationInstance(root);
-  const settings = resolveVerificationForRepo(config, snap.repo, values.profile);
+  const { config, settings } = verificationConfiguration(root, snap.repo, values.profile);
   if (!settings.stages.length) throw new Error(missingVerificationStages(snap.repo));
-  const phaseBinding =
-    values.stage && bindPhaseVerification(ledger, snap, config, settings.stages, values.stage);
+  const phaseBinding = verificationPhase(ledger, snap, config, settings.stages, values);
   const scope = phaseBinding ? undefined : fullScope(ledger, snap);
-  const environment = values.isolated ? "isolated" : settings.environment;
-  const manifest = verificationSelection(
-    snap.dir,
-    phaseBinding?.base_sha ?? snap.base,
-    snap.head,
-    config,
-    settings.stages,
-    phaseBinding?.requested_stages,
-    { root, repo: snap.repo, settings, environment },
-  );
+  const environment = verificationEnvironment(values, settings);
+  const manifest = verificationManifest(root, snap, config, settings, environment, phaseBinding);
   const selected = manifest.receipt.selected_stages;
   const narrowRequests = parseNarrowStages(values.narrowStage ?? [], config, selected);
-  const prepare = environment === "isolated" ? settings.prepare : [];
+  const prepare = verificationPreparationActions(environment, settings);
   const diagnostic = verificationOutput({ cwd: root, repo: snap.repo });
   let fixtures: Record<string, string> | undefined;
   let isolatedTree: ReadonlyMap<string, IsolatedTreeEntry> | undefined;
@@ -88,9 +86,11 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
     if (environment === "isolated") isolatedTree = isolatedTreeModes(snap.dir, snap.head, runGit);
   }, diagnostic);
   const forbidden = preflight(() => {
-    if (environment === "isolated")
-      checkForbiddenTree(snap.dir, snap.head, settings.forbidden_paths, isolatedTree?.keys());
-    else checkForbiddenPaths(snap.dir, settings.forbidden_paths);
+    verificationForbiddenPaths(
+      snap.dir,
+      settings.forbidden_paths,
+      environment === "isolated" ? { head: snap.head, tree: isolatedTree } : undefined,
+    );
   }, diagnostic);
 
   const observation = {
@@ -108,10 +108,7 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
   const offline = Boolean(values.offline);
   if (inputs.ok && forbidden.ok)
     inputs = preflight(() => {
-      const baseEnv: NodeJS.ProcessEnv =
-        environment === "isolated"
-          ? { PATH: process.env.PATH, LANG: process.env.LANG }
-          : checkoutEnvironment();
+      const baseEnv = verificationBaseEnvironment(environment);
       const checkout = {
         dir: snap.dir,
         baseEnv,
@@ -127,25 +124,18 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
         snap.dir,
         values.profile,
       );
-      const meta = {
-        ...manifest.receipt,
-        ...scope,
-        ...phaseBinding,
-        ...(values.profile !== undefined && { verification_profile: values.profile }),
+      const meta = verificationMetadata({
+        selection: manifest.receipt,
+        fullScope: scope,
+        phaseBinding,
+        profile: values.profile,
         environment,
         offline,
-        fixture_sha256: fixtures,
-        policy_sha256: proofs.policy_sha256,
-      };
-      const commands = [...prepare, ...selected.map((id) => config.stages.get(id)!.value.action)];
-      if (isolatedTree) {
-        for (const id of new Set(commands)) {
-          const action = config.actions.get(id)!.value;
-          const dir = verificationDirectory(root, snap.repo, action.cwd, config.repos);
-          if (dir.target === "checkout" && isolatedTree.get(dir.path)?.mode !== "040000")
-            throw new Error("Verification cwd missing from the selected commit: " + action.cwd);
-        }
-      }
+        fixtureDigests: fixtures,
+        policyDigest: proofs.policy_sha256,
+      });
+      if (isolatedTree)
+        checkPinnedVerificationDirectories(root, snap, config, prepare, selected, isolatedTree);
       const execution = verificationCommandPlan(
         observation,
         config,
@@ -172,17 +162,13 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
       const stageProofs = new Map(
         decisions.flatMap((decision) => (decision.proof ? [[decision.id, decision.proof] as const] : [])),
       );
-      const reuseKey = verificationReuseKey(
+      const reuseKey = candidateReuseKey(
+        snap,
+        manifest.receipt,
         proofs.policy_sha256,
-        {
-          repo: snap.repo,
-          base: manifest.receipt.base_sha,
-          head: snap.head,
-          sha256: manifest.receipt.changed_files_sha256,
-        },
+        checkout,
         offline,
         fixtures ?? {},
-        checkout.worktreeGitlinks && { checkout: checkout.dir, gitlinks: checkout.worktreeGitlinks },
         execution.keys,
       );
       whole = findReusableReceipt(
@@ -190,44 +176,23 @@ function readPlan(root: string, ledger: Ledger, values: VerifyOptions) {
         snap,
         environment,
         settings.stages,
-        (candidate) =>
-          candidate === environment
-            ? proofs.policy_sha256
-            : candidate === "isolated" || candidate === settings.environment
-              ? verificationPolicyProofs(
-                  root,
-                  snap.repo,
-                  snap.head,
-                  config,
-                  candidate,
-                  snap.dir,
-                  values.profile,
-                ).policy_sha256
-              : undefined,
+        reusePolicy(
+          root,
+          snap,
+          config,
+          settings.environment,
+          environment,
+          proofs.policy_sha256,
+          values.profile,
+        ),
         reuseKey,
         manifest.receipt,
         config,
         stageProofs,
         values.profile,
       );
-      if (whole && scope) {
-        const attachment = ledger
-          .getTaskRepos(snap.task_id)
-          .find((row) => row.repo === snap.repo && row.branch === snap.branch);
-        if (
-          !attachment ||
-          finalVerificationWitness(
-            ledger,
-            snap.task_id,
-            attachment,
-            snap.dir,
-            snap.head,
-            snap.freeze_seq,
-            values.profile,
-          ) !== whole.seq
-        )
-          whole = undefined;
-      }
+      if (whole && scope && !matchesFullScopeWitness(ledger, snap, whole.seq, values.profile))
+        whole = undefined;
     }, diagnostic);
   const stages: StagePlan[] = settings.stages.map((id) => {
     const stage = config.stages.get(id)!.value;

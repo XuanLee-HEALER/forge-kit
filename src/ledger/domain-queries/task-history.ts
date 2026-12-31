@@ -20,6 +20,18 @@ export function evidenceCapturedSince(db: Database, since: string) {
     .all(since);
 }
 
+/** Return the latest 50 tool verification events, with filtering before the receipt window. */
+export function recentToolVerificationEvents(db: Database) {
+  return db
+    .query<{ repo: string; payload_json: string }, []>(
+      `SELECT repo, payload_json FROM events WHERE event_type='EVIDENCE_CAPTURED'
+    AND actor='tool' AND repo IS NOT NULL AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.source')='tool' AND json_extract(payload_json,'$.kind')='verify'
+    ORDER BY id DESC LIMIT 50`,
+    )
+    .all();
+}
+
 /** Test whether a hash appears in the task's event history. */
 export function hasEventHash(db: Database, taskId: string, hash: string): boolean {
   return !!db.query("SELECT 1 FROM events WHERE task_id=? AND entry_hash=?").get(taskId, hash);

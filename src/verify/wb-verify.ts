@@ -1,18 +1,13 @@
-import { checkForbiddenPaths } from "./execution/forbidden-paths";
 import { parseNarrowStages } from "./execution/verification-narrowing";
 import { bindVerificationStageInputs } from "./execution/instance-stage-command";
-import { executionSnapshot, recheckExecution } from "../ledger/delivery-checks/execution";
+import { recheckExecution } from "../ledger/delivery-checks/execution";
 import { cleanupBeforeVerify } from "../ledger/maintenance/runs-lifecycle";
 import { Ledger } from "../ledger/store";
 import { usesV05 } from "../ledger/base/types";
 import { findWorkbenchRoot } from "../workbench/config";
-import {
-  missingVerificationStages,
-  resolveVerificationInstance,
-  resolveVerificationForRepo,
-} from "../workbench/instance";
+import { missingVerificationStages } from "../workbench/instance";
 import { checkMigration } from "../assets/managed-assets";
-import { installedInstance, verificationPolicy } from "../workflow/workflow-config";
+import { verificationPolicy } from "../workflow/workflow-config";
 import { checkVerificationCheckout, prepareVerificationCheckout } from "./isolation/verification-checkout";
 import { snapshotCheckoutGitlinks } from "./isolation/verification-gitlinks";
 import {
@@ -35,28 +30,21 @@ import {
   captureVerificationFixtures,
 } from "./isolation/verification-fixtures";
 import { executeVerificationStages } from "./execution/verification-stages";
+import { writeVerificationManifest } from "../verification-runtime/execution/verification-selection";
+
+import { fullScope } from "./execution/verification-phase";
 import {
-  verificationSelection,
-  writeVerificationManifest,
-} from "../verification-runtime/execution/verification-selection";
+  verificationConfiguration,
+  verificationSnapshot,
+  verificationPhase,
+  verificationEnvironment,
+  verificationManifest,
+  verificationPreparationActions,
+  verificationForbiddenPaths,
+  type VerifyOptions,
+} from "./execution/verification-preparation";
 
-import { bindPhaseVerification, fullScope } from "./execution/verification-phase";
-
-export interface VerifyOptions {
-  task?: string;
-  repo?: string;
-  cwd?: string;
-  mode?: string;
-  replace?: boolean;
-  offline?: boolean;
-  isolated?: boolean;
-  fixtureEnv?: string[];
-  kind?: string;
-  stage?: string[];
-  profile?: string;
-  narrowStage?: string[];
-  noReuse?: boolean;
-}
+export type { VerifyOptions } from "./execution/verification-preparation";
 
 /** Validate CLI options and run a version-bound verification, retaining evidence and releasing owned resources. */
 export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined) {
@@ -84,28 +72,25 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
   const ledger = new Ledger(root);
   let run: VerificationRun | undefined;
   try {
-    const snap = executionSnapshot(ledger, values, (repo, dir) => {
-      // The source checkout still requires a clean tree, even when execution uses isolation.
-      if (values.isolated) return;
-      const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
-      const selection = config && resolveVerificationForRepo(config, repo, values.profile);
-      if (selection?.environment !== "isolated") checkForbiddenPaths(dir, selection?.forbidden_paths ?? []);
-    });
+    const snap = verificationSnapshot(root, ledger, values);
     const modern = usesV05(ledger, snap.task_id);
     const started = Date.now();
     if (!values.stage && values.profile === undefined)
       run = new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
-    const config = kind ? installedInstance(root, true) : resolveVerificationInstance(root);
-    const selection = config && resolveVerificationForRepo(config, snap.repo, values.profile);
+    const { config, settings: selection } = verificationConfiguration(
+      root,
+      snap.repo,
+      values.profile,
+      kind !== undefined,
+    );
     const stages = selection?.stages ?? [];
-    const phaseBinding =
-      values.stage && config ? bindPhaseVerification(ledger, snap, config, stages, values.stage) : undefined;
+    const phaseBinding = verificationPhase(ledger, snap, config, stages, values);
     run ??= new VerificationRun(root, ledger, snap, started, kind, argv, values.fixtureEnv);
     run.profile = values.profile;
     run.phaseBinding = phaseBinding;
     if (!kind && !phaseBinding) run.fullScope = fullScope(ledger, snap);
 
-    const actualEnvironment = values.isolated ? "isolated" : (selection?.environment ?? "worktree");
+    const actualEnvironment = verificationEnvironment(values, selection);
     run.environment = actualEnvironment;
     const timeoutMs = selection?.timeout_ms ?? defaultVerificationTimeout;
     run.logRetentionDays = config?.verification.value.failure_log_retention_days ?? 7;
@@ -116,20 +101,12 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
     run.phase = "verification changed paths";
     const manifest =
       !kind && config
-        ? verificationSelection(
-            snap.dir,
-            phaseBinding?.base_sha ?? snap.base,
-            snap.head,
-            config,
-            stages,
-            phaseBinding?.requested_stages,
-            { root, repo: snap.repo, settings: selection!, environment: actualEnvironment },
-          )
+        ? verificationManifest(root, snap, config, selection!, actualEnvironment, phaseBinding)
         : undefined;
     run.selection = manifest?.receipt;
     const selectedStages = manifest?.receipt.selected_stages ?? [];
     if (config) run.narrowRequests = parseNarrowStages(values.narrowStage ?? [], config, selectedStages);
-    const prepare = actualEnvironment === "isolated" ? (selection?.prepare ?? []) : [];
+    const prepare = verificationPreparationActions(actualEnvironment, selection);
     run.phase = "verification static preflight";
     try {
       preflightVerification(root, snap, config, selectedStages, prepare, values.fixtureEnv);
@@ -178,14 +155,8 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       recheckExecution(ledger, snap);
       run.recheckPolicy();
       if (phaseBinding) {
-        const current = resolveVerificationInstance(root);
-        const binding = bindPhaseVerification(
-          ledger,
-          snap,
-          current,
-          resolveVerificationForRepo(current, snap.repo, run.profile).stages,
-          values.stage!,
-        );
+        const { config: current, settings } = verificationConfiguration(root, snap.repo, run.profile);
+        const binding = verificationPhase(ledger, snap, current, settings.stages, values);
         if (JSON.stringify(binding) !== JSON.stringify(phaseBinding))
           throw new Error("Active phase changed during verification");
       }
@@ -213,7 +184,8 @@ export function verifyCli(values: VerifyOptions, forwarded: string[] | undefined
       kind ? undefined : config,
       selectedStages,
     );
-    run.checkForbiddenPaths = () => checkForbiddenPaths(checkout.dir, selection?.forbidden_paths ?? []);
+    run.checkForbiddenPaths = () =>
+      verificationForbiddenPaths(checkout.dir, selection?.forbidden_paths ?? []);
     run.phase = "forbidden path preflight";
     run.checkForbiddenPaths();
     const { dir, checkGit, worktreeGitlinks } = checkout;
