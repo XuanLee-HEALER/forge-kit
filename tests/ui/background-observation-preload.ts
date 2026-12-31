@@ -74,8 +74,8 @@ if (kind === "closed" || kind === "sql") {
               .replace(/(export function inspectReadiness\([^\n]+\)\s*\{)/, "$1\n" + report("inspect"))
               .replace(/(export function readinessCheckout\([^\n]+\)\s*\{)/, "$1\n" + report("mount"))
               .replace(
-                "// Consistent read snapshot prevents false tip mismatch during concurrent writes.",
-                `require("node:fs").appendFileSync(${JSON.stringify(path)}, JSON.stringify({type:"verify",value:task_id})+"\\n");\n// Consistent read snapshot prevents false tip mismatch during concurrent writes."`,
+                /(export function verifyMaterialized\([^\n]+\)\s*:\s*ChainResult\s*\{)/,
+                `$1\nrequire("node:fs").appendFileSync(${JSON.stringify(path)}, JSON.stringify({type:"verify",value:task_id})+"\\n");`,
               ),
           };
         },
