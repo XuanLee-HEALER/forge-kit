@@ -399,7 +399,9 @@ export class SnapshotClient {
   }
 
   private isMain(path: string): boolean {
-    return /\/(workspace|workflow|overview)$/.test(path);
+    const address = path.split("?")[0];
+    const task = taskPath.exec(address);
+    return task ? !task[3] || task[3] === "workflow" : /\/(workspace|overview)$/.test(address);
   }
 
   withdraw(instanceId?: string): void {
@@ -467,7 +469,6 @@ export class SnapshotClient {
     const base = instanceApi(instanceId);
     if (!resource.binding || (binding && resource.binding !== binding) || !address.startsWith(`${base}/`))
       return "instance";
-    if (address === `${base}/workspace` && !validateWorkspace(resource.value)) return "resource";
     if (address === `${base}/blueprint` && !validateBlueprint(resource.value)) return "resource";
     if (address === `${base}/archived` && !validateArchived(resource.value)) return "resource";
     if (address === `${base}/overview` || address === `${base}/workspace`) {
@@ -478,6 +479,7 @@ export class SnapshotClient {
         (root && instance.root !== root)
       )
         return "instance";
+      if (address === `${base}/workspace` && !validateWorkspace(resource.value)) return "resource";
       this.scope.root = instance.root;
     }
     const task = taskPath.exec(address);
