@@ -89,6 +89,18 @@ function reviewFreeze(result: TimedResult, freezes: ReadonlySet<number>) {
   return typeof seq === "number" && freezes.has(seq) && seq < result.event.seq ? seq : NaN;
 }
 
+function issuedReviewFloor(
+  result: TimedResult,
+  freeze: number,
+  bindings: ReadonlyMap<number, ReviewBinding>,
+) {
+  const binding = bindings.get(freeze);
+  if (!binding || result.event.seq >= binding.until) return undefined;
+  const role = normalizeReviewRole(typeof result.meta.role === "string" ? result.meta.role : undefined);
+  const floor = bindingRoles(binding, result.event.repo)?.[role as ReviewRole] ?? binding.floor;
+  return result.event.seq >= floor && result.meta.review_floor_seq === floor ? floor : undefined;
+}
+
 /** Resolve only explicitly referenced issues with matching scope and proved range. */
 function repairsReview(
   pass: TimedResult,
@@ -96,6 +108,7 @@ function repairsReview(
   attachments: GateSnapshotAttachment[],
   freezes: ReadonlySet<number>,
   bindings?: ReadonlyMap<number, ReviewBinding>,
+  retainedAtFreeze?: number,
 ) {
   const passFreeze = reviewFreeze(pass, freezes);
   const issueFreeze = reviewFreeze(issue, freezes);
@@ -120,10 +133,7 @@ function repairsReview(
       [pass, passFreeze],
       [issue, issueFreeze],
     ] as const) {
-      const binding = bindings.get(freeze);
-      if (!binding || result.event.seq >= binding.until) return false;
-      const floor = bindingRoles(binding, result.event.repo)?.[role(result) as ReviewRole] ?? binding.floor;
-      if (result.event.seq < floor || result.meta.review_floor_seq !== floor) return false;
+      if (issuedReviewFloor(result, freeze, bindings) === undefined) return false;
     }
   }
   const passBase = pass.meta.base ?? pass.meta.base_sha;
@@ -148,7 +158,7 @@ function repairsReview(
     (row) =>
       row.repo === pass.event.repo &&
       row.branch === pass.event.branch &&
-      row.freeze_seq === pass.meta.freeze_seq,
+      row.freeze_seq === (retainedAtFreeze ?? pass.meta.freeze_seq),
   )?.stages.review;
   if (gate?.state === "fail") return false;
 
@@ -156,11 +166,29 @@ function repairsReview(
   if (passBase === issueBase && passHead === issueHead) return true;
   if (passBase === issueHead) return issue.meta.report_status === "blocked" && passHead !== issueBase;
 
-  // The recorded gate checked Git ancestry and resolved issues for this attachment and freeze.
+  // The recorded gate checked Git ancestry and resolved issues on this attachment's
+  // current floor, including retained receipts from an earlier freeze.
   return passFreeze !== undefined && gate?.state === "pass";
 }
 
-/** Find an eligible close-only delivery window from same-cycle results and exact recorded review waivers. */
+/** Keep issues and dispositions on an unchanged repository/role floor across amendment cycles. */
+function retainedReviews(
+  history: { reviews: TimedResult[]; freezes: ReadonlySet<number> },
+  currentFreeze: number,
+  bindings: ReadonlyMap<number, ReviewBinding>,
+) {
+  const binding = bindings.get(currentFreeze);
+  if (!binding?.roles) return [];
+  return history.reviews.filter((review) => {
+    const freeze = reviewFreeze(review, history.freezes);
+    if (freeze === undefined || Number.isNaN(freeze)) return false;
+    const role = normalizeReviewRole(typeof review.meta.role === "string" ? review.meta.role : undefined);
+    const currentFloor = bindingRoles(binding, review.event.repo)?.[role as ReviewRole];
+    return currentFloor !== undefined && issuedReviewFloor(review, freeze, bindings) === currentFloor;
+  });
+}
+
+/** Infer delivery from actual cycle timing while resolving reviews on their unchanged historical floors. */
 export function deliveryStart(
   results: TimedResult[],
   closed: EventRecord,
@@ -169,6 +197,7 @@ export function deliveryStart(
   lastFreeze: number,
   endpoint: string,
   bindings?: ReadonlyMap<number, ReviewBinding>,
+  history?: { reviews: TimedResult[]; freezes: ReadonlySet<number> },
 ) {
   if (!Number.isFinite(frozen)) return undefined;
   const { snapshot, status, force_incomplete, force_reason } = decodeGateSnapshot(
@@ -191,9 +220,19 @@ export function deliveryStart(
   const unresolvedVerifications = new Set<string>();
   let passed = false;
   let latest = -Infinity;
-  for (const result of results.toSorted((a, b) => a.event.seq - b.event.seq)) {
-    if (time(result.event.ts) < frozen || result.meta.reused === true || result.meta.reused_from) continue;
-    const ended = result.end !== undefined && result.end >= frozen ? result.end : undefined;
+  const currentFreeze = Math.max(...freezes);
+  const prior = history && bindings ? retainedReviews(history, currentFreeze, bindings) : [];
+  const priorSet = new Set(prior);
+  const historicalFreezes = new Set([...freezes, ...(history?.freezes ?? [])]);
+  for (const result of [...prior, ...results].sort((a, b) => a.event.seq - b.event.seq)) {
+    const historical = priorSet.has(result);
+    if (
+      (!historical && time(result.event.ts) < frozen) ||
+      result.meta.reused === true ||
+      result.meta.reused_from
+    )
+      continue;
+    const ended = !historical && result.end !== undefined && result.end >= frozen ? result.end : undefined;
     if (ended !== undefined) latest = Math.max(latest, ended);
     if (!result.status) continue;
     if (
@@ -210,7 +249,18 @@ export function deliveryStart(
         for (const [, reference] of result.summary?.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi) ?? []) {
           const seq = Number(reference);
           const issue = unresolvedReviews.get(seq);
-          if (issue && repairsReview(result, issue, attachments, freezes, bindings))
+          if (
+            issue &&
+            !Number.isNaN(reviewFreeze(result, historical ? historicalFreezes : freezes)) &&
+            repairsReview(
+              result,
+              issue,
+              attachments,
+              historicalFreezes,
+              bindings,
+              historical ? currentFreeze : undefined,
+            )
+          )
             unresolvedReviews.delete(seq);
         }
       }

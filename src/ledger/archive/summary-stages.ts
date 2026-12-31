@@ -47,6 +47,7 @@ export function stageClassifier(
   const sessionsById = new Map(sessions.map((session) => [session.session_id, session]));
   let wasFrozen = false;
   const freezes = new Set<number>();
+  const historicalFreezes = new Set<number>();
   for (const [index, boundary] of eventBounds.entries()) {
     if (!resets.has(boundary.event_type)) continue;
     const next = eventBounds[index + 1];
@@ -61,6 +62,7 @@ export function stageClassifier(
       wasFrozen = false;
       freezes.clear();
     }
+    if (boundary.event_type === "TASK_OPENED") historicalFreezes.clear();
     for (const event of cycleFreezes) freezes.add(event.seq);
     if (freeze) add("grill", start, time(freeze.ts));
     const implementationStart = freeze ? time(freeze.ts) : wasFrozen ? start : NaN;
@@ -169,11 +171,16 @@ export function stageClassifier(
               lastFreeze,
               evidence.task.endpoint,
               evidence.reviewBindings,
+              {
+                reviews: evidence.reviews.filter((review) => review.event.seq < boundary.seq),
+                freezes: historicalFreezes,
+              },
             );
       add("ship", from ?? end, end);
     }
     windows.push(...reworkWindows(windows.slice(firstWindow), results, implementationStart, end, lastFreeze));
     if (implementationStart < implementationEnd) add("impl", implementationStart, implementationEnd);
+    for (const event of cycleFreezes) historicalFreezes.add(event.seq);
   }
   const merged: Window[] = [];
   for (const stage of stages) {
