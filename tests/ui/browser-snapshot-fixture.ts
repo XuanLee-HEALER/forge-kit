@@ -272,13 +272,15 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
     const capture = (signal: string) => {
       const workspace = document.querySelector("main.workspace");
       if (!workspace) return;
-      const pane = workspace.querySelector(".task-heading, .cost-page, .module-stack, .landing");
+      const pane = workspace.querySelector(".pipeline-header, .cost-page, .telemetry-page, .landing");
       const targets = Array.from(
         workspace.querySelectorAll(
-          "h1, h2, .module-stack a, .session-id, [role=tabpanel], .cost-sections, [role=alert]",
+          "h1, h2, .telemetry-page a, .session-id, [role=tabpanel]:not([hidden]), .cost-sections, [role=alert]",
         ),
       );
-      const lines = targets.map((target) => target.textContent ?? "");
+      const lines = [...targets, ...document.querySelectorAll('.breadcrumbs [aria-current="page"]')].map(
+        (target) => target.textContent ?? "",
+      );
       const texts = visibleMarkers.filter((marker) => lines.some((line) => line.includes(marker)));
       trace.frames.push({
         signal,
