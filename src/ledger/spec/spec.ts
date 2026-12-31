@@ -9,6 +9,7 @@ import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
 import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
 import { readFreezeDocuments } from "./spec-documents";
+import { withSpecReadScope } from "./spec-read-scope";
 import {
   effectiveTestBaseline,
   lockedTestCoverage,
@@ -70,7 +71,7 @@ export function freezeSpec(
     session_id?: string | null;
   },
 ): { event: EventRecord; spec: TaskSpecState } {
-  const ev = withImmediateTx(ledger.db, () => {
+  const prepare = (): SpecFrozenPayload => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "OPEN") {
@@ -266,7 +267,7 @@ export function freezeSpec(
       .query<{ seq: number }, [string]>("SELECT seq FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 1")
       .get(params.task_id);
     const seq = (last?.seq ?? 0) + 1;
-    const payload: SpecFrozenPayload = {
+    return {
       review_floor_seq: nextFrozenReviewFloors(ledger, params.task_id, seq, activeRepos),
       ...(documents.addendumBytes && { addendum_bytes: documents.addendumBytes.length }),
       ...(specsOnly && { specs_only: true }),
@@ -285,6 +286,9 @@ export function freezeSpec(
       locked_test_revisions: snapshot.revisions,
       tracked_locked_tests: snapshot.tracked,
     };
+  };
+  const ev = withImmediateTx(ledger.db, () => {
+    const payload = withSpecReadScope(prepare);
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "SPEC_FROZEN",
