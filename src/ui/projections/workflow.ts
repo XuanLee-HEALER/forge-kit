@@ -5,9 +5,11 @@ import { evidenceHistory } from "./task-evidence-history";
 import { taskFamily } from "./task-family";
 import { attentionRows } from "./task-attention";
 import { readMilestones } from "../../ledger/ui-queries/history";
+import { pendingWorkflowWaivers } from "../../ledger/ui-queries/workflow-approvals";
+import { validOpenIssues } from "../../ledger/review-facts/open-issues";
 import { notFound } from "../http/http-error";
 import { eventPayload, object, string, workflowVerification } from "./workflow-verification";
-import { replaySpecEvents } from "../../ledger/spec/spec-state";
+import { replayRecordedSpecEvents, replaySpecEvents } from "../../ledger/spec/spec-state";
 import { recordedRepoPath, snapshotRoles } from "../../ledger/spec/review-floors";
 import type { TaskRecord } from "../../ledger/base/types";
 import type { PhaseProjection, PhaseRecord } from "../../ledger/phase/phase-types";
@@ -132,7 +134,11 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: number | null;
       required_roles: string[] | null;
       recorded_roles: string[] | null;
-      rounds: (ReviewEvent & { blocker: unknown })[];
+      rounds: (ReviewEvent & {
+        report_status: string | null;
+        open_issues: string[] | null;
+        blocker: unknown;
+      })[];
     }
   >();
   const binding = (entry: {
@@ -142,13 +148,16 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     freeze_seq: number | null;
   }) => JSON.stringify([key(entry.repo, entry.branch), entry.head_sha, entry.freeze_seq]);
   for (const entry of detail.reviews) {
+    const attachment = detail.readiness?.attachments.find(
+      (candidate) => key(candidate.repo, candidate.branch) === key(entry.repo, entry.branch),
+    );
     groups.set(binding(entry), {
       repo: entry.repo,
       branch: entry.branch,
       head_sha: entry.head_sha,
       freeze_seq: entry.freeze_seq,
       required_roles: entry.required,
-      recorded_roles: entry.required === null && !detail.readiness ? null : entry.recorded,
+      recorded_roles: active && !attachment?.result ? null : entry.recorded,
       rounds: [],
     });
   }
@@ -166,14 +175,36 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     const source = bySeq.get(event.seq);
     const meta = source ? object(eventPayload(source).meta) : {};
     const blockerId = string(meta.blocker_id) ?? string(meta.blocker);
+    const reportStatus = meta.report_status;
+    const report_status =
+      (event.status === "pass" && reportStatus === "pass") ||
+      (event.status === "fail" && (reportStatus === "blocked" || reportStatus === "incomplete"))
+        ? reportStatus
+        : null;
+    const open_issues = validOpenIssues(meta.open_issues) ? meta.open_issues : null;
+    const resolveBlocker = (id: string) => blockers.find((blocker) => blocker.blocker_id === id) ?? id;
     group.rounds.push({
       ...event,
-      blocker: blockers.find((blocker) => blocker.blocker_id === blockerId) ?? blockerId ?? null,
+      report_status,
+      open_issues,
+      blocker: blockerId ? resolveBlocker(blockerId) : (open_issues?.map(resolveBlocker) ?? null),
     });
     groups.set(id, group);
   }
   const spec = detail.spec;
-  const replay = active && spec?.freeze_seq != null ? replaySpecEvents(ledger, taskId, Infinity) : null;
+  const replay =
+    spec?.freeze_seq != null
+      ? active
+        ? replaySpecEvents(ledger, taskId, Infinity)
+        : close
+          ? replayRecordedSpecEvents(ledger, taskId, close.seq)
+          : null
+      : null;
+  const frozenReplay = replay?.freezeSeq === spec?.freeze_seq ? replay : null;
+  const reviewSnapshot =
+    spec?.freeze_seq != null && frozenReplay?.reviewBindings.has(spec.freeze_seq)
+      ? frozenReplay.reviewSnapshot
+      : null;
   const closePayload = close ? eventPayload(close) : {};
   const repos = detail.task_repos.map((repo) => {
     const current = detail.readiness?.attachments.find(
@@ -214,10 +245,11 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       repo,
       branch,
       amend_seq: amend?.seq ?? null,
-      evidence_floor_seq: replay?.floors ?? closePayload.evidence_floor_seq ?? null,
-      review_floor_seq: replay
-        ? snapshotRoles(replay.reviewSnapshot, recordedRepoPath(ledger.workbenchRoot, repo))
-        : (closePayload.review_floor_seq ?? null),
+      evidence_floor_seq: frozenReplay?.floors ?? closePayload.evidence_floor_seq ?? null,
+      review_floor_seq:
+        reviewSnapshot && frozenReplay
+          ? snapshotRoles(reviewSnapshot, frozenReplay.reviewHistory.repoForEvidence(repo, branch))
+          : null,
     };
   });
   const result = {
@@ -246,13 +278,19 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     },
     gaps: {
       missing: detail.readiness?.missing ?? null,
-      approvals: detail.approvals.filter(
-        (item) =>
-          item.kind !== "blocker" &&
-          item.kind !== "spec_drift" &&
-          (item.kind === "release"
-            ? !["COMPLETED", "CANCELLED"].includes(item.status)
-            : item.status === "PENDING"),
+      approvals: [
+        ...detail.approvals.filter(
+          (item) =>
+            item.kind !== "blocker" &&
+            item.kind !== "spec_drift" &&
+            (item.kind === "release"
+              ? !["COMPLETED", "CANCELLED"].includes(item.status)
+              : item.status === "PENDING"),
+        ),
+        ...pendingWorkflowWaivers(ledger.db, taskId),
+      ].sort(
+        (a, b) =>
+          (b.ts ?? "").localeCompare(a.ts ?? "") || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),
       ),
       blockers: blockers.filter((blocker) => blocker.status === "OPEN"),
     },
