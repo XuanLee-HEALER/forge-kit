@@ -1,7 +1,7 @@
 import { createContext } from "react";
 import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { Overview, SessionList, TaskDetail } from "./contracts";
-import type { Freshness } from "./top-bar";
+import type { Freshness } from "./telemetry/types";
 import { validateWorkflow } from "./pipeline/validate";
 import { validateHome, validateWorkspace, validateBlueprint, validateArchived } from "./telemetry/validate";
 

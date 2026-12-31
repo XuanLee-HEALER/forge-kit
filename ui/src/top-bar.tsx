@@ -5,8 +5,9 @@ import { Blocks, Monitor, RotateCw, Search } from "./icons";
 import type { Connection } from "./realtime";
 import { Button } from "./components/ui/button";
 
+import type { Freshness } from "./telemetry/types";
+
 type Theme = "light" | "dark";
-export type Freshness = { stale: boolean; refreshing: boolean; refreshed_at: string | null };
 const connectionLabels: Record<Connection, string> = {
   connected: "实时连接",
   connecting: "正在连接",
