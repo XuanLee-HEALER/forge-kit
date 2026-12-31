@@ -1,3 +1,4 @@
+import { recentToolVerificationEvents } from "../ledger/domain-queries/task-history";
 import type { Ledger } from "../ledger/store";
 import { resolveVerificationForRepo, type resolveInstanceSettings } from "../workbench/instance";
 
@@ -70,14 +71,7 @@ export function configurationHygiene(
 
 /** Scan a bounded recent receipt window and attribute slowness only to actual stages. */
 export function recentVerificationHygiene(ledger: Ledger): VerificationHygiene[] {
-  const rows = ledger.db
-    .query<{ repo: string; payload_json: string }, []>(
-      `SELECT repo, payload_json FROM events WHERE event_type='EVIDENCE_CAPTURED'
-    AND actor='tool' AND repo IS NOT NULL AND json_valid(payload_json)
-    AND json_extract(payload_json,'$.source')='tool' AND json_extract(payload_json,'$.kind')='verify'
-    ORDER BY id DESC LIMIT 50`,
-    )
-    .all();
+  const rows = recentToolVerificationEvents(ledger.db);
   const warnings = new Map<string, VerificationHygiene>();
   for (const { repo, payload_json } of rows) {
     const stages = JSON.parse(payload_json)?.meta?.stages;
