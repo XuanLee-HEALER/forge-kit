@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import * as chain from "../../src/ledger/base/chain-check";
 import type { Ledger } from "../../src/ledger/store";
 import type { Overview, StageId, TaskDetail } from "../../ui/src/contracts";
+import { backgroundObservation } from "./background-observation";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
 
 type Failure = { error: { code: string; message: string; retryable: boolean } };
@@ -38,7 +39,9 @@ function ledgerSnapshot(ledger: Ledger) {
 
 test("H02 / T09 reads current and historical snapshots without writes, migrations or workbench actions", async () => {
   const f = httpFixture();
+  const background = backgroundObservation("sql");
   const verify = spyOn(chain, "verify");
+  const verifyCalls = () => [...verify.mock.calls.map(([, id]) => id), ...background.read<string>("verify")];
   const close = Database.prototype.close;
   let probePath = "";
   const readConnections: { inTransaction: boolean; timeout: number; readonly: boolean }[] = [];
@@ -129,16 +132,32 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
         expect(detail.stages.map(({ id }) => id)).toEqual(ids);
       }
     }
-    expect(verify).toHaveBeenCalledTimes(0);
+    expect(verifyCalls()).toEqual([]);
     expect(await f.json(server, `${route}/verify-chain`)).toEqual({
       ok: true,
       checked_tasks: 1,
       checked_events: 1,
       errors: [],
     });
-    expect(verify.mock.calls.map(([, id]) => id)).toEqual([task.task_id]);
-    expect(readConnections.length).toBeGreaterThanOrEqual(4);
-    for (const read of readConnections)
+    expect(
+      verifyCalls(),
+      JSON.stringify({ main: verify.mock.calls.length, child: background.read<string>("verify") }),
+    ).toEqual([task.task_id]);
+    const connections = [
+      ...readConnections,
+      ...background
+        .read<{
+          filename: string;
+          watcher: boolean;
+          inTransaction: boolean;
+          timeout: number;
+          readonly: boolean;
+        }>("close")
+        .filter(({ filename }) => filename === probePath)
+        .map(({ filename: _, watcher: _watcher, ...read }) => read),
+    ];
+    expect(connections.length).toBeGreaterThanOrEqual(4);
+    for (const read of connections)
       expect(read).toEqual({ inTransaction: false, timeout: 2000, readonly: true });
     expect(ledgerSnapshot(a.ledger!)).toEqual(before);
 
@@ -172,7 +191,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
     blocker.run("ROLLBACK");
     expect((await f.exchange(server, `${instancePath("busy")}/overview`)).status).toBe(200);
     expect((await f.exchange(server, overviewRoute)).status).toBe(200);
-    expect(verify.mock.calls.map(([, id]) => id)).toEqual([task.task_id]);
+    expect(verifyCalls()).toEqual([task.task_id]);
     expect(existsSync(f.calls)).toBe(false);
     expect(ledgerSnapshot(a.ledger!)).toEqual(before);
     expect(readFileSync(f.registryPath)).toEqual(registryBytes);
@@ -181,6 +200,7 @@ test("H02 / T09 reads current and historical snapshots without writes, migration
     closeProbe.mockRestore();
     verify.mockRestore();
     await f.close();
+    background.restore();
   }
 }, 10_000);
 

@@ -7,6 +7,7 @@ import * as readiness from "../../src/ledger/readiness/readiness";
 import type { Ledger } from "../../src/ledger/store";
 import { appendEventInTx } from "../../src/ledger/base/transactions";
 import { type httpFixture, instancePath } from "./http-fixture";
+import { backgroundObservation } from "./background-observation";
 import { gitProbe } from "./projection-cache-fixture";
 
 export const missingSnapshot = "历史已归档（关账时尚未固化门禁快照）";
@@ -60,12 +61,37 @@ export function closedReadProbe(root: string, repos: string[]) {
       return Reflect.apply(original, fs, args);
     });
   });
+  const background = backgroundObservation("closed");
   const git = gitProbe();
   const inspect = spyOn(readiness, "inspectReadiness");
   const mount = spyOn(checkout, "readinessCheckout");
+  // Fixed lstat anchors are explicitly permitted by the async read-model contract.
+  // Track their metadata separately from actual checkout, spec and policy reads.
+  function anchorOnly([name, path, stack]: [string, string, string]) {
+    return (
+      name === "lstatSync" &&
+      stack.includes("/read-model/anchors.ts:") &&
+      (path === join(root, ".workbench/workbench.yaml") ||
+        repos.some(
+          (repo) =>
+            path === join(root, repo, ".git/HEAD") ||
+            path === join(root, repo, ".git/packed-refs") ||
+            path.startsWith(join(root, repo, ".git/refs") + "/"),
+        ))
+    );
+  }
+  function records(): [string, string, string][] {
+    return [
+      ...accesses.map((item) => JSON.parse(item) as [string, string, string]),
+      ...background.read<[string, string, string]>("file").filter(([, path]) => matches(path)),
+    ].filter((entry) => !anchorOnly(entry));
+  }
+  const inspectCalls = () => [...inspect.mock.calls, ...background.read("inspect")];
+  const mountCalls = () => [...mount.mock.calls, ...background.read("mount")];
   function reset() {
     files.length = 0;
     accesses.length = 0;
+    background.reset();
     git.reset();
     inspect.mockClear();
     mount.mockClear();
@@ -74,9 +100,11 @@ export function closedReadProbe(root: string, repos: string[]) {
     expect(
       {
         git: git.commands,
-        files: accesses.filter((access) => !doctorReads.has(access)),
-        inspect: inspect.mock.calls.length,
-        checkout: mount.mock.calls.length,
+        files: records()
+          .map((entry) => JSON.stringify(entry))
+          .filter((access) => !doctorReads.has(access)),
+        inspect: inspectCalls().length,
+        checkout: mountCalls().length,
       },
       label,
     ).toEqual({ git: [], files: [], inspect: 0, checkout: 0 });
@@ -84,14 +112,31 @@ export function closedReadProbe(root: string, repos: string[]) {
   return {
     reset,
     assertClosed,
-    files,
-    accesses,
+    get files() {
+      return records().map(([, path]) => path);
+    },
+    get accesses() {
+      return records().map((entry) => JSON.stringify(entry));
+    },
     git,
-    inspect,
-    mount,
+    inspect: {
+      mock: {
+        get calls() {
+          return inspectCalls();
+        },
+      },
+    },
+    mount: {
+      mock: {
+        get calls() {
+          return mountCalls();
+        },
+      },
+    },
     restore() {
       for (const probe of [...fileProbes, inspect, mount]) probe.mockRestore();
       git.restore();
+      background.restore();
     },
   };
 }
