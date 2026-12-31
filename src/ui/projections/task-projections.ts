@@ -129,14 +129,7 @@ export function archivedPage(
     return row.status === "CLOSED"
       ? redactClosedTask(
           ledger.workbenchRoot,
-          filter
-            ? {
-                ...item,
-                ...family,
-                closure:
-                  "closure" in summary && summary.closure.status === "available" ? summary.closure : null,
-              }
-            : item,
+          filter ? { ...item, ...family } : item,
           filter ? "detail" : "overview",
         )
       : filter
