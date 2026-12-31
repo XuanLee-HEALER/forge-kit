@@ -371,8 +371,11 @@ test("H04 parent and child snapshots refresh across closure, partial disposition
       'ledger.recordDecision({task_id: "other-task", key: "while-busy", summary: "Independent change"});',
     );
     await otherStream.next("ledger.milestone", (data) => data.task_id === "other-task");
-    expect(await f.json(server, route(parentId), 503)).toMatchObject({
-      error: { code: "ledger_busy", retryable: true },
+    const stale = await f.exchange(server, route(parentId));
+    expect(stale.status).toBe(200);
+    expect(JSON.parse(stale.body)).toMatchObject({
+      freshness: { stale: true, refreshing: false, refreshed_at: expect.any(String) },
+      children: [expect.objectContaining({ pending: ["api", "app"], status: "CLOSED" })],
     });
     blocker.run("ROLLBACK");
     const recovered = await f.json<
