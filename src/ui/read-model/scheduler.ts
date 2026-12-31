@@ -18,6 +18,9 @@ type Slot = {
   work?: Work;
   timer?: ReturnType<typeof setTimeout>;
   affinity?: string;
+  probedGroups: Set<string>;
+  releases: Set<string>;
+  cleanup?: Job;
 };
 
 /** Fixed-size IPC lanes. Heavy jobs rotate between instances and never use the probe slots. */
@@ -25,6 +28,8 @@ export class Scheduler {
   private readonly slots: Slot[] = ["probe", "probe", "light", "light", "heavy", "heavy", "registry"].map(
     (lane) => ({
       lane: lane as Lane,
+      probedGroups: new Set<string>(),
+      releases: new Set<string>(),
     }),
   );
   private readonly queue: Work[] = [];
@@ -51,7 +56,7 @@ export class Scheduler {
         const idle = [...this.probeGroups.keys()].find(
           (key) => key !== group && ![...this.pending.values()].some((work) => work.group === key),
         );
-        if (idle) this.probeGroups.delete(idle);
+        if (idle) this.releaseProbeGroup(idle);
       }
     }
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
@@ -87,7 +92,12 @@ export class Scheduler {
   private dispatch(): void {
     if (this.closed) return;
     for (const slot of this.slots) {
-      if (slot.work) continue;
+      if (slot.work || slot.cleanup) continue;
+      const group = slot.releases.values().next().value;
+      if (group !== undefined) {
+        this.cleanupProbe(slot, group);
+        continue;
+      }
       const available = this.queue.filter(
         (work) =>
           work.lane === slot.lane &&
@@ -102,6 +112,7 @@ export class Scheduler {
           other !== slot && other.lane === slot.lane && !other.work && other.affinity === first.group,
       );
       if (
+        slot.lane !== "probe" &&
         affinity &&
         slot.affinity !== first.group &&
         this.slots.indexOf(affinity) > this.slots.indexOf(slot)
@@ -118,10 +129,37 @@ export class Scheduler {
       try {
         if (!slot.process) this.spawn(slot);
         slot.timer = setTimeout(() => this.failed(slot), Math.max(0, first.deadline - Date.now()));
+        if (slot.lane === "probe") slot.probedGroups.add(first.group);
         slot.process!.send(first.job);
       } catch {
         this.failed(slot);
       }
+    }
+  }
+
+  private releaseProbeGroup(group: string): void {
+    const slot = this.probeGroups.get(group);
+    this.probeGroups.delete(group);
+    if (slot?.probedGroups.delete(group)) slot.releases.add(group);
+  }
+
+  /** Serialize the release after any in-flight sample and before new work on this slot. */
+  private cleanupProbe(slot: Slot, group: string): void {
+    slot.releases.delete(group);
+    const job: Job = {
+      id: ++this.sequence,
+      generation: 0,
+      resource: "release-probe",
+      key: group,
+      binding: group,
+      params: { instanceId: group },
+    };
+    slot.cleanup = job;
+    try {
+      slot.timer = setTimeout(() => this.failed(slot), 120_000);
+      slot.process!.send(job);
+    } catch {
+      this.failed(slot);
     }
   }
 
@@ -135,19 +173,32 @@ export class Scheduler {
       ipc: (message, child) => {
         if (slot.process !== child) return;
         const work = slot.work;
+        const job = work?.job ?? slot.cleanup;
         if (
-          !work ||
+          !job ||
           !validReply(message) ||
-          message.id !== work.job.id ||
-          message.generation !== work.job.generation ||
-          message.resource !== work.job.resource
+          message.id !== job.id ||
+          message.generation !== job.generation ||
+          message.resource !== job.resource
         ) {
           this.failed(slot);
           return;
         }
+        if (slot.cleanup) {
+          if (!message.ok || message.value !== null) {
+            this.failed(slot);
+            return;
+          }
+          this.release(slot);
+          this.dispatch();
+          return;
+        }
+        const retained = work && this.pending.get(work.job.key) === work;
         this.release(slot);
-        if (message.ok) work.resolve(message.value);
-        else work.reject(fromFailure(message.failure));
+        if (retained) {
+          if (message.ok) work.resolve(message.value);
+          else work.reject(fromFailure(message.failure));
+        }
         this.dispatch();
       },
       onDisconnect: () => {
@@ -166,6 +217,7 @@ export class Scheduler {
     const work = slot.work;
     if (work && this.pending.get(work.job.key) === work) this.pending.delete(work.job.key);
     slot.work = undefined;
+    slot.cleanup = undefined;
     return work;
   }
 
@@ -174,6 +226,8 @@ export class Scheduler {
     const child = slot.process;
     slot.process = undefined;
     slot.affinity = undefined;
+    slot.probedGroups.clear();
+    slot.releases.clear();
     this.terminate(child);
     this.dispatch();
   }
@@ -191,7 +245,7 @@ export class Scheduler {
   /** Stop bound work and its process-local caches. Registry work has an independent lifetime. */
   invalidate(group?: string): void {
     if (group === undefined) this.probeGroups.clear();
-    else this.probeGroups.delete(group);
+    else this.releaseProbeGroup(group);
     for (let index = this.queue.length - 1; index >= 0; index--) {
       const work = this.queue[index];
       if ((work.lane === "registry" && !this.closed) || (group !== undefined && work.group !== group))
@@ -202,6 +256,14 @@ export class Scheduler {
       work.reject(unavailable());
     }
     for (const slot of this.slots) {
+      if (group !== undefined && slot.lane === "probe") {
+        const work = slot.work;
+        if (work?.group === group && this.pending.get(work.job.key) === work) {
+          this.pending.delete(work.job.key);
+          work.reject(unavailable());
+        }
+        continue;
+      }
       if (
         (slot.lane === "registry" && !this.closed) ||
         (group !== undefined && (slot.work?.group ?? slot.affinity) !== group)
@@ -211,6 +273,8 @@ export class Scheduler {
       const child = slot.process;
       slot.process = undefined;
       slot.affinity = undefined;
+      slot.probedGroups.clear();
+      slot.releases.clear();
       this.terminate(child);
     }
     this.dispatch();

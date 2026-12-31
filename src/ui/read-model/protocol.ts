@@ -33,7 +33,7 @@ export const directResources = [
 ] as const;
 export type ProjectionResource = (typeof projectionResources)[number];
 export type DirectResource = (typeof directResources)[number];
-export type Resource = ProjectionResource | DirectResource | "probe" | "registry";
+export type Resource = ProjectionResource | DirectResource | "probe" | "registry" | "release-probe";
 export type Params = Record<string, unknown>;
 export type Job = {
   id: number;
@@ -84,6 +84,12 @@ function sequence(value: unknown): value is number {
 
 function parameters(resource: Resource, params: Params): boolean {
   if (resource === "registry") return Object.keys(params).length === 1 && path(params.path);
+  if (resource === "release-probe")
+    return (
+      Object.keys(params).length === 1 &&
+      typeof params.instanceId === "string" &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(params.instanceId)
+    );
   if (resource === "probe")
     return (
       Object.keys(params).every((key) => key === "taskId") &&
@@ -130,14 +136,17 @@ export function validJob(value: unknown): value is Job {
     !sequence(value.generation) ||
     typeof value.key !== "string" ||
     typeof value.binding !== "string" ||
-    ![...projectionResources, ...directResources, "registry", "probe"].includes(value.resource as Resource) ||
+    ![...projectionResources, ...directResources, "registry", "probe", "release-probe"].includes(
+      value.resource as Resource,
+    ) ||
     !record(value.params)
   )
     return false;
   const resource = value.resource as Resource;
   return (
-    (resource === "registry" ? value.instance === undefined : validInstance(value.instance)) &&
-    parameters(resource, value.params)
+    (["registry", "release-probe"].includes(resource)
+      ? value.instance === undefined
+      : validInstance(value.instance)) && parameters(resource, value.params)
   );
 }
 
@@ -146,7 +155,9 @@ export function validReply(value: unknown): value is Reply {
     !record(value) ||
     !sequence(value.id) ||
     !sequence(value.generation) ||
-    ![...projectionResources, ...directResources, "registry", "probe"].includes(value.resource as Resource)
+    ![...projectionResources, ...directResources, "registry", "probe", "release-probe"].includes(
+      value.resource as Resource,
+    )
   )
     return false;
   if (value.ok === true) return Object.hasOwn(value, "value");

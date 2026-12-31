@@ -19,7 +19,7 @@ import {
   validJob,
 } from "./protocol";
 
-const probes = new Map<string, { probe: LedgerProbe; lifetime: string }>();
+const probes = new Map<string, { binding: string; probe: LedgerProbe; lifetime: string }>();
 const caches = new Map<string, MaterializeCache>();
 const maximumBindings = 32;
 
@@ -34,6 +34,11 @@ function retained<T>(map: Map<string, T>, key: string, create: () => T, dispose?
     map.delete(oldest);
   }
   return value;
+}
+
+function releaseProbe(instanceId: string): void {
+  probes.get(instanceId)?.probe.close();
+  probes.delete(instanceId);
 }
 
 async function execute(job: Job): Promise<unknown> {
@@ -51,12 +56,17 @@ async function execute(job: Job): Promise<unknown> {
       );
     }
   }
+  if (job.resource === "release-probe") {
+    releaseProbe(job.params.instanceId as string);
+    return null;
+  }
   const instance = job.instance!;
   if (job.resource === "probe") {
+    if (probes.get(instance.id)?.binding !== job.binding) releaseProbe(instance.id);
     const probe = retained(
       probes,
-      job.binding,
-      () => ({ probe: new LedgerProbe(), lifetime: randomUUID() }),
+      instance.id,
+      () => ({ binding: job.binding, probe: new LedgerProbe(), lifetime: randomUUID() }),
       ({ probe }) => probe.close(),
     );
     return {
