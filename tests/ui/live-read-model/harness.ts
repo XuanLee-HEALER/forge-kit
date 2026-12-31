@@ -193,6 +193,7 @@ export function fixture(lease: Lease, name: string) {
     join(bin, "git"),
     `#!/bin/sh
 if [ -f "$FORGE_TEST_GATE" ]; then
+  printf '%s %s\\n' "$PPID" "$$" >> "$FORGE_TEST_ENTERED.owners"
   printf '%s\\n' "$PPID" >> "$FORGE_TEST_ENTERED"
   while [ ! -f "$FORGE_TEST_RELEASED" ]; do /bin/sleep 0.02; done
 fi
@@ -279,22 +280,70 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
       ms: performance.now() - begin,
     };
   }
-  // The marker originates in our private Git wrapper. Require its parent's
-  // process group to match the active fixture service before inducing failure.
-  function failRefresh() {
+  // The private wrapper is a live child of a detached worker. Confirm the
+  // full parent chain and its separate group before signaling that worker.
+  function failRefresh(c: Checks) {
+    const details: Record<string, unknown> = { step: "private marker" };
+    c.observations.failureInjection = details;
     const pid = Number(readFileSync(entered, "utf8").trim().split("\n").at(-1));
-    const group = Bun.spawnSync(["/bin/ps", "-o", "pgid=", "-p", String(pid)]);
+    const owner = readFileSync(entered + ".owners", "utf8")
+      .trim()
+      .split("\n")
+      .at(-1)!
+      .split(" ")
+      .map(Number);
+    const [parent, wrapper] = owner;
     if (
       !service ||
-      !Number.isSafeInteger(pid) ||
-      pid <= 1 ||
+      service.child.exitCode !== null ||
+      ![pid, wrapper].every((value) => Number.isSafeInteger(value) && value > 1) ||
+      parent !== pid ||
       pid === service.child.pid ||
-      group.exitCode !== 0 ||
-      Number(group.stdout.toString().trim()) !== service.child.pid
-    ) {
+      wrapper === pid ||
+      wrapper === service.child.pid
+    )
+      throw new Error("refresh marker ownership could not be established");
+    details.step = "inspect process ancestry";
+    const inspect = Bun.spawnSync([
+      "/bin/ps",
+      "-o",
+      "pid=,ppid=,pgid=,stat=",
+      "-p",
+      [service.child.pid, pid, wrapper].join(","),
+    ]);
+    const processes = new Map(
+      inspect.stdout
+        .toString()
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const [id, ppid, pgid, stat] = line.trim().split(/\s+/);
+          return [
+            Number(id),
+            { parent: Number(ppid), group: Number(pgid), live: !!stat && !stat.startsWith("Z") },
+          ];
+        }),
+    );
+    const server = processes.get(service.child.pid);
+    const worker = processes.get(pid);
+    const git = processes.get(wrapper);
+    Object.assign(details, {
+      serviceGroup: server?.live && server.group === service.child.pid,
+      directWorker: worker?.live && worker.parent === service.child.pid,
+      independentWorkerGroup: worker?.group === pid,
+      wrapperChild: git?.live && git.parent === pid && git.group === pid,
+    });
+    if (
+      inspect.exitCode !== 0 ||
+      !details.serviceGroup ||
+      !details.directWorker ||
+      !details.independentWorkerGroup ||
+      !details.wrapperChild
+    )
       throw new Error("refresh process ownership could not be established");
-    }
+    details.step = "signal verified worker";
     process.kill(pid, "SIGKILL");
+    details.step = "worker signaled";
   }
   async function stop() {
     file(released, "");

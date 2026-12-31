@@ -169,28 +169,37 @@ export async function readmodelStage(f: Fixture, c: Checks) {
     // Induce genuine worker failure at the controlled Git boundary, verify the
     // retained old snapshot, then release the wrapper and retry.
     const old = await ready(f, paths[4]);
+    rmSync(f.entered + ".owners", { force: true });
     rmSync(f.entered, { force: true });
     rmSync(f.released, { force: true });
     file(f.gate, "");
     c.assert("A03 trigger independent write", f.writer(alpha.path, "failure-trigger").code === 0);
+    c.observations.failureInjectionStep = "await refreshing";
     await until(
       () => f.exchange(paths[4]),
       (result) => freshness(result)?.refreshing,
     );
+    c.observations.failureInjectionStep = "await private marker";
     await until(async () => armed(f), Boolean);
-    f.failRefresh();
+    c.observations.failureInjectionStep = "inject worker failure";
+    f.failRefresh(c);
+    c.observations.failureInjectionStep = "await stale failed snapshot";
     const failed = await until(
       () => f.exchange(paths[4]),
       (result) => freshness(result)?.stale && !freshness(result)?.refreshing,
     );
+    c.observations.failureInjectionStep = "check stale failed snapshot";
     c.assert(
       "A03 failed refresh retains timestamp",
       freshness(failed)?.refreshed_at === freshness(old)?.refreshed_at,
     );
+    c.observations.failureInjectionStep = "check beta";
     c.assert("A03 beta remains available", fresh(await ready(f, "/api/instances/beta/workspace")));
     rmSync(f.gate, { force: true });
     file(f.released, "");
+    c.observations.failureInjectionStep = "await retry";
     c.assert("A03 refresh retry converges", fresh(await ready(f, paths[4])));
+    c.observations.failureInjectionStep = "completed";
 
     // Replace the physical root while an old generation is still materializing.
     const oldBinding = (await ready(f, paths[1])).binding;
