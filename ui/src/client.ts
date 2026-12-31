@@ -60,7 +60,12 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
   }
 }
 
-export type Completion = { revision: number; refreshedAt?: string; instanceId?: string };
+export type Completion = {
+  revision: number;
+  refreshedAt?: string;
+  instanceId?: string;
+  instances?: Completion[];
+};
 
 interface PendingRequest {
   generation: number;
@@ -97,12 +102,21 @@ export class SnapshotClient {
   private disposed = false;
   private bindingVersion = 0;
   private bindingInvalid = false;
+  private bindingRechecking = false;
+  private interactionVersion = 0;
+  private completedHome = new Map<string, number>();
 
   constructor(private scope?: SnapshotScope) {}
 
   /** Preserve instance invalidation across resource loading transitions and subsequent recovery. */
   get bindingState() {
-    return { version: this.bindingVersion, valid: !this.bindingInvalid && !this.disposed };
+    return {
+      version: this.bindingVersion,
+      valid: !this.bindingInvalid && !this.disposed,
+      confirmed: !!this.scope?.binding && !this.bindingInvalid && !this.disposed,
+      rechecking: this.bindingRechecking,
+      interactionVersion: this.interactionVersion,
+    };
   }
 
   /** Summarize only observed snapshots and in-flight reads for the shared status display. */
@@ -175,7 +189,10 @@ export class SnapshotClient {
         } else if (mismatch === "resource") {
           this.invalidateResource(path, bindingFailure);
         } else {
-          if (this.scope && this.isMain(path)) this.bindingInvalid = false;
+          if (this.scope && this.isMain(path)) {
+            this.bindingInvalid = false;
+            this.bindingRechecking = false;
+          }
           this.readRevisions.set(resource, Math.max(revision, previous?.revision ?? revision));
           this.remember(path, resource);
           this.publish(path, resource);
@@ -205,25 +222,44 @@ export class SnapshotClient {
     current: () => boolean,
     refreshedAt?: string,
     instanceId?: string,
+    instances?: Completion[],
   ): Promise<void> {
-    const pending = this.requests.get(path);
-    if (pending) await pending.promise;
-    if (!current() || this.disposed || this.requests.has(path)) return;
+    const version = this.bindingVersion;
+    let pending = this.requests.get(path);
+    while (pending) {
+      await pending.promise;
+      if (!current() || this.disposed || version !== this.bindingVersion) return;
+      pending = this.requests.get(path);
+    }
+    if (!current() || this.disposed || version !== this.bindingVersion) return;
     const resource = this.get<{ freshness?: { stale?: boolean; refreshed_at?: string | null } }>(path);
     if (resource.state !== "ready" || resource.updateError) return;
-    const freshness =
-      path === "/api/home"
-        ? (
-            resource.value as {
-              instances?: Array<{ id: string; freshness?: typeof resource.value.freshness }>;
-            }
-          ).instances?.find((row) => row.id === instanceId)?.freshness
-        : resource.value.freshness;
-    if (!freshness) return;
-    if ((this.readRevisions.get(resource) ?? -1) >= revision && !freshness.stale) return;
-    if (!freshness.stale && refreshedAt && freshness.refreshed_at && freshness.refreshed_at >= refreshedAt)
+    const needsRead = (notice: Completion, freshness: typeof resource.value.freshness) => {
+      if (!freshness) return false;
+      if ((this.readRevisions.get(resource) ?? -1) >= notice.revision && !freshness.stale) return false;
+      return (
+        freshness.stale ||
+        !notice.refreshedAt ||
+        !freshness.refreshed_at ||
+        freshness.refreshed_at < notice.refreshedAt
+      );
+    };
+    if (path !== "/api/home") {
+      if (needsRead({ revision, refreshedAt }, resource.value.freshness)) await this.read(path, revision);
       return;
-    await this.read(path, revision);
+    }
+    const rows = (
+      resource.value as { instances?: Array<{ id: string; freshness?: typeof resource.value.freshness }> }
+    ).instances;
+    let refresh = false;
+    for (const notice of instances ?? [{ revision, refreshedAt, instanceId }]) {
+      if (!notice.instanceId || (this.completedHome.get(notice.instanceId) ?? -1) >= notice.revision)
+        continue;
+      const freshness = rows?.find((row) => row.id === notice.instanceId)?.freshness;
+      if (needsRead(notice, freshness)) refresh = true;
+      this.completedHome.set(notice.instanceId, notice.revision);
+    }
+    if (refresh) await this.read(path, revision);
   }
 
   /** Authorize uncached image bytes with metadata accepted since the last binding invalidation. */
@@ -331,9 +367,11 @@ export class SnapshotClient {
   }
 
   /** Withdraw the instance binding before notifying observers or refreshing registration. */
-  private invalidateInstance(error: Failure): void {
+  private invalidateInstance(error: Failure, rechecking = false): void {
     this.bindingVersion += 1;
     this.bindingInvalid = true;
+    this.bindingRechecking = rechecking;
+    if (!rechecking) this.interactionVersion += 1;
     this.invalidate(() => true, error);
   }
 
@@ -404,7 +442,7 @@ export class SnapshotClient {
     return task ? !task[3] || task[3] === "workflow" : /\/(workspace|overview)$/.test(address);
   }
 
-  withdraw(instanceId?: string): void {
+  withdraw(instanceId?: string, rechecking = false): void {
     if (instanceId && this.scope?.instanceId !== instanceId) {
       const resource = this.get<unknown>("/api/home");
       if (resource.state === "ready" && validateHome(resource.value)) {
@@ -440,7 +478,7 @@ export class SnapshotClient {
       this.invalidate((path) => path === "/api/home", bindingFailure);
       return;
     }
-    this.invalidateInstance(bindingFailure);
+    this.invalidateInstance(bindingFailure, rechecking && !!this.scope?.binding);
   }
 
   /** Check the physical binding for every instance response and the embedded identities where available. */
@@ -527,6 +565,7 @@ export function useResource<T>(path: string | null, revision = 0, completion?: C
       () => current,
       completion.refreshedAt,
       completion.instanceId,
+      completion.instances,
     );
     return () => {
       current = false;

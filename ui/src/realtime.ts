@@ -33,7 +33,7 @@ function decode(event: Event): Data | undefined {
 export function useLive(
   id: string | undefined,
   taskId: string | undefined,
-  invalidate: (instanceId?: string) => void,
+  invalidate: (instanceId?: string, rechecking?: boolean) => void,
   sessions = false,
 ) {
   const sequence = useRef(0);
@@ -66,7 +66,7 @@ export function useLive(
         const data = decode(event);
         if (!data || (topic === "snapshot.required" && data.reason === "initial")) return;
         if (topic === "registry.updated" || (topic === "instance.health" && data.available === false))
-          onInvalidate.current(data.instance_id ?? undefined);
+          onInvalidate.current(data.instance_id ?? undefined, topic === "registry.updated");
         receive(topic, data);
       });
     return () => source.close();
@@ -74,6 +74,18 @@ export function useLive(
   useEffect(() => {
     if (!sessions || !id || !taskId) return;
     const source = new EventSource(`/api/events?${new URLSearchParams({ instance: id, task: taskId })}`);
+    const refresh = () => receive("session.activity", { instance_id: id, task_id: taskId });
+    source.onopen = refresh;
+    source.addEventListener("snapshot.required", (event) => {
+      const data = decode(event);
+      if (
+        data &&
+        data.reason !== "initial" &&
+        (!data.instance_id || data.instance_id === id) &&
+        (!data.task_id || data.task_id === taskId)
+      )
+        refresh();
+    });
     source.addEventListener("session.activity", (event) => {
       const data = decode(event);
       if (data?.instance_id === id && data.task_id === taskId) receive("session.activity", data);
@@ -88,20 +100,29 @@ export function useLive(
       record.parent_task_id === requestedTask ||
       record.task_id === parentId.current);
   const completion = (resource: string): Completion | undefined => {
-    const latest = [...records.values()]
+    const matching = [...records.values()]
       .reverse()
-      .find(
+      .filter(
         (record) =>
           record.topic === "readmodel.updated" &&
           record.resource === resource &&
           (resource === "home" || !id || record.instance_id === id) &&
           ((resource !== "workflow" && resource !== "task") || record.task_id === taskId),
       );
+    const latest = matching[0];
     return (
       latest && {
         revision: latest.revision,
         refreshedAt: latest.refreshed_at,
         instanceId: latest.instance_id ?? undefined,
+        instances:
+          resource === "home"
+            ? matching.map((record) => ({
+                revision: record.revision,
+                refreshedAt: record.refreshed_at,
+                instanceId: record.instance_id ?? undefined,
+              }))
+            : undefined,
       }
     );
   };

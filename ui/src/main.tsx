@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instanceApi, taskApi, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { ResourceView } from "./components";
+import { InteractionProvider } from "./interaction-state";
+import { ModuleStack } from "./registry/stack";
 import { InstanceCostPage } from "./modules/cost";
 import { TaskTreeExpansionProvider } from "./modules/task-tree";
 import { QuickJump } from "./quick-jump";
@@ -13,10 +15,13 @@ import { TaskPage, detailTopics } from "./task-workspace";
 import { type TopBarProps, useTheme } from "./top-bar";
 
 function App() {
-  const { route, navigate } = useRoute();
+  const { route, navigate, clearTarget } = useRoute();
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
-  const refreshRegistry = useCallback(() => setEpoch((value) => value + 1), []);
+  const refreshRegistry = useCallback(() => {
+    clearTarget();
+    setEpoch((value) => value + 1);
+  }, [clearTarget]);
   const previous = useRef<{ id?: string; client: SnapshotClient }>(undefined);
   const client = useMemo(() => {
     const home = previous.current?.client.get<HomeData>("/api/home");
@@ -38,9 +43,11 @@ function App() {
     return next;
   }, [route.instanceId, epoch, refreshRegistry]);
   useLayoutEffect(() => () => client.dispose(), [client]);
+  const [, setBindingRevision] = useState(0);
+  useLayoutEffect(() => client.subscribeStatus(() => setBindingRevision((value) => value + 1)), [client]);
   const invalidate = useCallback(
-    (id?: string) => {
-      client.withdraw(id);
+    (id?: string, rechecking?: boolean) => {
+      client.withdraw(id, rechecking);
     },
     [client],
   );
@@ -48,24 +55,36 @@ function App() {
     route.instanceId,
     route.taskId,
     invalidate,
-    route.tab === "sessions" || route.tab === "changes",
+    client.bindingState.confirmed && (route.tab === "sessions" || route.tab === "changes"),
   );
   return (
     <SnapshotContext.Provider value={client}>
-      <TaskTreeExpansionProvider key={JSON.stringify([route.instanceId, epoch])}>
-        <Page
-          key={JSON.stringify([route.instanceId, route.taskId, epoch])}
-          {...{ route, navigate, client, live }}
-          navbar={{
-            instanceId: route.instanceId,
-            taskId: route.taskId,
-            isCost: Boolean(route.cost),
-            theme,
-            setTheme,
-            connection: live.status,
-            retry: refreshRegistry,
-          }}
-        />
+      <TaskTreeExpansionProvider
+        key={JSON.stringify([route.instanceId, epoch, client.bindingState.interactionVersion])}
+      >
+        <InteractionProvider
+          key={JSON.stringify([
+            route.instanceId,
+            route.taskId,
+            epoch,
+            client.bindingState.interactionVersion,
+          ])}
+          rechecking={() => client.bindingState.rechecking}
+        >
+          <Page
+            key={JSON.stringify([route.instanceId, route.taskId, epoch])}
+            {...{ route, navigate, client, live }}
+            navbar={{
+              instanceId: route.instanceId,
+              taskId: route.taskId,
+              isCost: Boolean(route.cost),
+              theme,
+              setTheme,
+              connection: live.status,
+              retry: refreshRegistry,
+            }}
+          />
+        </InteractionProvider>
       </TaskTreeExpansionProvider>
     </SnapshotContext.Provider>
   );
@@ -76,7 +95,7 @@ function Page({
   client,
   live,
   navbar,
-}: ReturnType<typeof useRoute> & {
+}: Pick<ReturnType<typeof useRoute>, "route" | "navigate"> & {
   client: SnapshotClient;
   live: ReturnType<typeof useLive>;
   navbar: TopBarProps;
@@ -109,7 +128,11 @@ function Page({
         <ResourceView
           {...request}
           retry={
-            request.resource.state === "failed" && request.resource.invalidated ? navbar.retry : request.retry
+            request.resource.state === "failed" &&
+            request.resource.invalidated &&
+            !client.bindingState.rechecking
+              ? navbar.retry
+              : request.retry
           }
         >
           {(value) =>
@@ -127,7 +150,20 @@ function Page({
               route.cost ? (
                 <InstanceCostPage instanceId={id} revision={live.revision(detailTopics)} />
               ) : (
-                <Workspace data={value as WorkspaceData} instanceId={id} live={live} />
+                <>
+                  <Workspace data={value as WorkspaceData} instanceId={id} live={live} />
+                  <ModuleStack
+                    slot="cockpit"
+                    globals
+                    live={live}
+                    props={{
+                      instanceId: id,
+                      workspace: value as WorkspaceData,
+                      connectionRevision: live.connectionRevision,
+                      openDig: () => {},
+                    }}
+                  />
+                </>
               )
             ) : (
               <Home data={value as HomeData} />

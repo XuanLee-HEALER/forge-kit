@@ -88,5 +88,6 @@ export function useRoute() {
       document.removeEventListener("click", onClick);
     };
   }, [navigate]);
-  return { route, navigate };
+  const clearTarget = useCallback(() => setRoute((current) => ({ ...current, target: undefined })), []);
+  return { route, navigate, clearTarget };
 }
