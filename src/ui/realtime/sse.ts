@@ -347,8 +347,8 @@ export function createSseHub(
         if (scope.taskId && taskId && scope.taskId !== taskId) continue;
         if (!stillBound(scope)) continue;
         const notice = {
-          event: "snapshot.required",
-          data: { instance_id: instanceId, resource, task_id: taskId, reason: "readmodel_updated" },
+          event: "readmodel.updated",
+          data: { instance_id: instanceId, resource, task_id: taskId },
         };
         if (scope.initialized) record(scope, notice);
         else {

@@ -146,6 +146,17 @@ export class SnapshotClient {
     void this.read(path, revision, true);
   }
 
+  /** Completion belongs to a single projected resource. Let its existing read finish before reconciling. */
+  async complete(path: string, revision: number, current: () => boolean): Promise<void> {
+    const pending = this.requests.get(path);
+    if (pending) await pending.promise;
+    if (!current() || this.disposed || this.requests.has(path)) return;
+    const resource = this.get<{ freshness?: { stale?: boolean } }>(path);
+    if (resource.state !== "ready" || resource.updateError) return;
+    if (resource.value.freshness?.stale !== true) return;
+    await this.read(path, revision);
+  }
+
   /** Authorize uncached image bytes with metadata accepted since the last binding invalidation. */
   async readMedia(path: string, metadataPath: string, signal: AbortSignal): Promise<Resource<Response>> {
     const metadata = this.get(metadataPath);
@@ -333,7 +344,7 @@ export class SnapshotClient {
 export const SnapshotContext = createContext<SnapshotClient | null>(null);
 
 /** Read the current path immediately and revalidate on mount, path changes, or live notices. */
-export function useResource<T>(path: string | null, revision = 0) {
+export function useResource<T>(path: string | null, revision = 0, completion = 0) {
   const shared = useContext(SnapshotContext);
   const client = useMemo(() => shared ?? new SnapshotClient(), [shared]);
   const [, setUpdates] = useState(0);
@@ -344,6 +355,14 @@ export function useResource<T>(path: string | null, revision = 0) {
   useLayoutEffect(() => {
     if (path) void client.read(path, revision);
   }, [path, revision, client]);
+  useLayoutEffect(() => {
+    if (!path || !completion) return;
+    let current = true;
+    void client.complete(path, completion, () => current);
+    return () => {
+      current = false;
+    };
+  }, [path, completion, client]);
 
   return {
     resource: path ? client.get<T>(path) : loading,

@@ -14,6 +14,8 @@ interface LiveState {
   general: Revisions;
   broadcast: Revisions;
   focused: { taskId: string; revisions: Revisions } | null;
+  overviewCompletion: number;
+  taskCompletion: { taskId: string; revision: number } | null;
 }
 
 const topics: Topic[] = ["ledger.milestone", "approval.changed", "instance.health", "session.activity"];
@@ -28,6 +30,8 @@ function initialState(binding: string, stream: string): LiveState {
     general: {},
     broadcast: {},
     focused: null,
+    overviewCompletion: 0,
+    taskCompletion: null,
   };
 }
 
@@ -47,11 +51,12 @@ export function useLive(
   useLayoutEffect(() => {
     setState((current) =>
       current.binding === binding
-        ? { ...current, stream, status: "connecting", focused: null }
+        ? { ...current, stream, status: "connecting", focused: null, taskCompletion: null }
         : initialState(binding, stream),
     );
     let live = true;
     let disconnected = false;
+    let initialHealth = true;
     const params = id ? new URLSearchParams({ instance: id }) : null;
     if (observedTask) params?.set("task", observedTask);
     const source = new EventSource(params ? `/api/events?${params}` : "/api/events");
@@ -80,6 +85,27 @@ export function useLive(
     source.addEventListener("registry.updated", () => {
       if (live) refreshRegistry();
     });
+    source.addEventListener("readmodel.updated", (event) => {
+      if (!live || !id) return;
+      let data: { instance_id?: unknown; resource?: unknown; task_id?: unknown };
+      try {
+        data = JSON.parse((event as MessageEvent<string>).data);
+      } catch {
+        return;
+      }
+      if (!data || data.instance_id !== id) return;
+      if (
+        data.resource !== "overview" &&
+        !(data.resource === "task" && observedTask && data.task_id === observedTask)
+      )
+        return;
+      const revision = ++sequence.current;
+      setState((current) =>
+        data.resource === "overview"
+          ? { ...current, overviewCompletion: revision }
+          : { ...current, taskCompletion: { taskId: observedTask!, revision } },
+      );
+    });
     for (const topic of [...topics, "snapshot.required"] as const) {
       source.addEventListener(topic, (event) => {
         if (!live) return;
@@ -88,6 +114,7 @@ export function useLive(
           task_id?: unknown;
           parent_task_id?: unknown;
           reason?: string;
+          available?: unknown;
         };
         try {
           data = JSON.parse((event as MessageEvent<string>).data);
@@ -98,6 +125,10 @@ export function useLive(
         if (topic === "snapshot.required" || topic === "instance.health") refreshRegistry();
         // Open already covers the gap before the first subscription was established.
         if (topic === "snapshot.required" && data.reason === "initial" && !disconnected) return;
+        if (topic === "instance.health" && initialHealth) {
+          initialHealth = false;
+          if (data.available === true && !disconnected) return;
+        }
         if (!id) return;
         const affectedTask = typeof data.task_id === "string" ? data.task_id : null;
         if (topic === "session.activity" && (!observedTask || affectedTask !== observedTask)) return;
@@ -132,6 +163,9 @@ export function useLive(
     parentId,
     status: current?.stream === stream ? current.status : "connecting",
     connectionRevision,
+    overviewCompletion: current?.overviewCompletion ?? 0,
+    taskCompletion:
+      current?.taskCompletion?.taskId === observedTask ? (current?.taskCompletion?.revision ?? 0) : 0,
     revision(watched: readonly Topic[], requestedTask?: string, includeConnection = true) {
       if (!current) return 0;
       const focused = requestedTask === current.focused?.taskId ? current.focused?.revisions : undefined;
