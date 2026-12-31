@@ -1078,6 +1078,17 @@ test("T08 restores native archive and nested workflow details only on their veri
         });
         ledger.db.query("UPDATE tasks SET parent_task_id=? WHERE task_id=?").run(gatesTask, "fixture-child");
       }
+      // Keep the full archive tall enough to exceed the root-only viewport during revalidation.
+      for (let i = 0; i < 12; i++) {
+        const id = `fixture-scroll-archive-${i}`;
+        fixture.alpha.ledger!.openTask({
+          task_id: id,
+          title: `Fixture scroll archive ${i}`,
+          endpoint: "local",
+          depth: "targeted",
+        });
+        fixture.alpha.ledger!.cancelTask({ task_id: id, reason: "Fixture terminal task" });
+      }
       await page.goto(proxy.origin + overviewHref);
       await observedSource(page, "open", stream);
       await button(page, "归档账本").click();
@@ -1087,14 +1098,55 @@ test("T08 restores native archive and nested workflow details only on their veri
       const archiveHistory = archived.locator(".archive-history");
       await archiveHistory.locator(":scope > summary").click();
       await archiveHistory.locator(".history-receipt").first().waitFor();
-      await revalidateBinding(
-        s,
-        overview,
-        fixture.entries.filter((entry) => entry.id === alpha),
-        1,
-        () => archiveHistory.waitFor({ state: "detached" }),
-      );
+      const archivePath = api + "/archived?limit=20&cursor=0";
+      const originalPosition = await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        return window.scrollY;
+      });
+      expect(originalPosition).toBeGreaterThan(0);
+      const archiveDelay = proxy.holdResponses(archivePath);
+      try {
+        await revalidateBinding(
+          s,
+          overview,
+          fixture.entries.filter((entry) => entry.id === alpha),
+          1,
+          () => archiveHistory.waitFor({ state: "detached" }),
+        );
+        await replyWithin(archiveDelay.arrived, archivePath);
+        await page.getByRole("searchbox", { name: "搜索归档任务" }).waitFor();
+        await settleFrames(page);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+        ).toBeLessThan(originalPosition);
+        expect(await page.evaluate(() => window.scrollY)).toBeLessThan(originalPosition);
+      } finally {
+        archiveDelay.release();
+      }
       await archiveHistory.locator(".history-receipt").first().waitFor();
+      expect(await archiveHistory.getAttribute("open")).not.toBeNull();
+      await page.waitForFunction((y) => window.scrollY === y, originalPosition);
+
+      const cancelledDelay = proxy.holdResponses(archivePath);
+      try {
+        await revalidateBinding(s, overview, fixture.entries, 2, () =>
+          archiveHistory.waitFor({ state: "detached" }),
+        );
+        await replyWithin(cancelledDelay.arrived, archivePath);
+        await page.getByRole("searchbox", { name: "搜索归档任务" }).waitFor();
+        await settleFrames(page);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+        ).toBeLessThan(originalPosition);
+        // Actual keyboard input cancels pending scroll restoration while the archive is still loading.
+        await page.keyboard.press("Home");
+        await page.waitForFunction(() => window.scrollY === 0);
+      } finally {
+        cancelledDelay.release();
+      }
+      await archiveHistory.locator(".history-receipt").first().waitFor();
+      await settleFrames(page);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
       expect(await archiveHistory.getAttribute("open")).not.toBeNull();
 
       await link(page, taskHref(alpha, gatesTask)).click();
@@ -1112,8 +1164,12 @@ test("T08 restores native archive and nested workflow details only on their veri
       expect(await otherRecord.getAttribute("open")).toBeNull();
       const originalRecord = await record.locator(".pipeline-json").textContent();
       const workflow = taskPath(alpha, gatesTask) + "/workflow";
-      await revalidateBinding(s, workflow, fixture.entries, 2, () =>
-        readiness.waitFor({ state: "detached" }),
+      await revalidateBinding(
+        s,
+        workflow,
+        fixture.entries.filter((entry) => entry.id === alpha),
+        3,
+        () => readiness.waitFor({ state: "detached" }),
       );
       await relations.getByText("Fixture child", { exact: false }).waitFor();
       await record.locator(".pipeline-json").waitFor();
