@@ -182,7 +182,7 @@ export function amendSpec(
         selected.add(canonical);
       }
       repos = [...selected].sort();
-      aliases = unrecordedReviewAliases(ledger, params.task_id, selected);
+      aliases = unrecordedReviewAliases(ledger, params.task_id, attached);
     }
     let specDir: string | undefined;
     if (params.spec_dir !== undefined) {

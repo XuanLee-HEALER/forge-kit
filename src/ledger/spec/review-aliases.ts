@@ -4,7 +4,7 @@ import { recordedRepoPath, reviewAmendment } from "./review-floors";
 export type ReviewHistoryEvent = Pick<EventRecord, "seq" | "event_type" | "repo" | "branch" | "payload_json">;
 export type ReviewRepoAlias = { attach_seq: number; repo: string };
 
-/** Resolve recorded legacy aliases by attachment generation, independently of today's checkout. */
+/** Resolve recorded legacy aliases by attachment generation, independently of amendment scope and today's checkout. */
 export function reviewAliasHistory(root: string, events: Iterable<ReviewHistoryEvent>) {
   const attached = new Map<number, { repo: string; branch: string }>();
   const latestMount = new Map<string, number>();
@@ -45,7 +45,6 @@ export function reviewAliasHistory(root: string, events: Iterable<ReviewHistoryE
           !entry.repo.trim() ||
           entry.repo.includes("\0") ||
           recordedRepoPath(root, entry.repo) !== entry.repo ||
-          !payload.repos.includes(entry.repo) ||
           mount.repo === entry.repo ||
           latestMount.get(key(mount.repo, mount.branch)) !== entry.attach_seq ||
           (latestMount.get(key(entry.repo, mount.branch)) ?? 0) > entry.attach_seq ||

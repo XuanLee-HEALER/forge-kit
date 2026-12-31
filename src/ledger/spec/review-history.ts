@@ -38,10 +38,10 @@ export class ReviewHistory {
     return aggregateReviewFloors(this.snapshot, this.mountedRepos());
   }
 
-  /** Capture only previously unrecorded, currently mounted legacy identities for the selected repositories. */
-  unrecordedAliases(repos: ReadonlySet<string>): ReviewRepoAlias[] {
+  /** Capture previously unrecorded legacy identities for all currently mounted repositories. */
+  unrecordedAliases(attachedRepos: ReadonlySet<string>): ReviewRepoAlias[] {
     return [...this.activeAliases.values()]
-      .filter(({ attach_seq, repo }) => repos.has(repo) && !this.recorded.aliases.has(attach_seq))
+      .filter(({ attach_seq, repo }) => attachedRepos.has(repo) && !this.recorded.aliases.has(attach_seq))
       .map(({ attach_seq, repo }) => ({ attach_seq, repo }))
       .sort((a, b) => a.attach_seq - b.attach_seq);
   }

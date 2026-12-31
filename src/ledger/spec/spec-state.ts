@@ -286,9 +286,13 @@ export function replaySpecEvents(
   };
 }
 
-/** Capture resolved legacy mount identities only for an explicitly selected amendment. */
-export function unrecordedReviewAliases(ledger: TaskReadAccess, taskId: string, repos: ReadonlySet<string>) {
-  return readSpecEvents(ledger, taskId).reviewHistory.unrecordedAliases(repos);
+/** Capture resolved legacy identities across the task's current mounts on an explicit amendment. */
+export function unrecordedReviewAliases(
+  ledger: TaskReadAccess,
+  taskId: string,
+  attachedRepos: ReadonlySet<string>,
+) {
+  return readSpecEvents(ledger, taskId).reviewHistory.unrecordedAliases(attachedRepos);
 }
 
 /** Compute the persisted aggregate using the same replay and settlement as historical reads. */
