@@ -55,7 +55,7 @@ export type HistoricalEvent = Pick<
   "task_id" | "seq" | "actor" | "ts" | "repo" | "branch" | "sha" | "event_type" | "payload_json"
 >;
 
-/** Stream selected historical evidence, grouped by task and ordered by sequence. */
+/** Read selected historical evidence, grouped by task and ordered by sequence. */
 export function readEvidenceHistoryEvents(db: Database, taskId?: string) {
   return db
     .query<HistoricalEvent, string[]>(
@@ -63,7 +63,7 @@ export function readEvidenceHistoryEvents(db: Database, taskId?: string) {
      WHERE event_type IN (${evidenceHistoryEventTypes.map((type) => "'" + type + "'").join(",")})
      ${taskId === undefined ? "" : "AND task_id=?"} ORDER BY task_id, seq`,
     )
-    .iterate(...(taskId === undefined ? [] : [taskId]));
+    .all(...(taskId === undefined ? [] : [taskId]));
 }
 
 /** Read recorded repository labels for historical diagnostic redaction without checkout probes. */
