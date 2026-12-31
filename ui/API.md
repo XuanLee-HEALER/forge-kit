@@ -40,6 +40,8 @@ curl -fsS "$task/verify-chain"
 | `/api/instances/{id}/archived` | limit 默认为 20（范围 1–100），cursor 默认为 0（非负安全整数），q 搜索（去除首尾空白、ASCII 大写字母转小写、空值视为未提供，拒绝 NUL），status 取 CLOSED、CANCELLED、ABANDONED 或省略。返回 archived_tasks、total、next_cursor、freshness；next_cursor 为 null 时结束。 |
 | `/api/instances/{id}/tasks/{taskId}/workflow` | task、parent、children、task_repos、readiness、spec、phase、review、verify、ship、gaps、freshness。展示冻结轮及漂移、阶段签收与转向、逐仓评审角色和各轮回执、最新及历史验证阶段、交付回执及缺口。 |
 
+`/archived` 每行保留可空的 `closure` 字段。已关闭任务存在有效关账快照时，`closure.status` 为 `available`；快照缺失或不可用时，`closure` 仍为 null，并通过可选的 `closure_summary` 提供状态（`missing` 或 `unavailable`）、关账诊断及已保存的强关信息。两种对象均含 `status`、可空的 `captured_at`、`endpoint`、`force_reason` 及布尔值 `force_incomplete`。CANCELLED 和 ABANDONED 行返回 `closure: null`，省略 `closure_summary`。客户端按 `closure`、`closure_summary` 的顺序读取关账提示，旧响应可能只有 `closure`。旧 `/overview` 与任务详情中的 `closure` 保持原状态语义。
+
 `workflow.verify` 的 `latest` 与 `history` 保留各轮的验证回执序号、版本和冻结轮。每轮的 `stages` 含实际阶段状态、耗时、尝试次数、继承来源（`reused_from_sha`、`reused_from_seq`）、直接阻塞阶段 `blocked_by`、`waiver_id` 与 `exit_code` 以及未继承诊断。阶段选择 `selection` 单列条件跳过及缩减的状态和原因、`duration_ms`、可核验的历史实跑来源 `prior_pass_sha` 与 `prior_pass_seq`。零耗时是有效值，缺失记录用 null 表示未知。
 
 后台读模型可能先返回轻量数据，未知节点、计数和历史字段可为 null。每份投影附 `freshness`，其中 stale、refreshing、refreshed_at 表示是否陈旧、刷新中和最近完成时间。完整刷新由 `readmodel.updated` 通知，浏览器在可见域按需协调读取，保持服务器权威状态。全局 home 以每项的 binding 标记实例。
