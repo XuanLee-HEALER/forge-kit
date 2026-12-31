@@ -367,6 +367,8 @@ test("N05 phase checkpoints, pivots and scoped verification retain recorded acce
         current: phase.current,
         checkpoints: phase.targets.flatMap((target: { chain: unknown[] }) => target.chain),
         pivots: phase.pivots,
+        history: phase.history,
+        targets: phase.targets,
       });
       expect(workflow.verify.latest).toMatchObject({
         seq: verify.seq,
