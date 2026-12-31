@@ -240,20 +240,28 @@ test("D08/D10 new and legacy verification reasons reach real Observatory history
       for (const width of [1280, 375]) {
         await page.setViewportSize({ width, height: 850 });
         await page.goto(origin + taskHref(instance, selectionTask));
-        const gate = page.locator("#gate-verify");
-        const header = gate.locator(":scope > summary");
-        await header.waitFor();
-        if ((await gate.getAttribute("open")) === null) await header.click();
-        const table = gate.getByRole("table", { name: "回执记录" });
-        await table.waitFor();
-        const rendered = table.locator("tbody > tr");
+        const gate = page.locator("#workflow-verify");
+        const rendered = gate.locator(
+          ".pipeline-verify-table tbody > tr, .pipeline-selection-table tbody > tr",
+        );
+        await rendered.first().waitFor();
         expect(await rendered.count()).toBe(detail.verification.length);
-        for (const [index, row] of detail.verification.entries()) {
-          const entry = rendered.nth(index);
-          expect(await entry.locator("td:nth-child(2) > code").innerText()).toBe(row.stage);
+        for (const row of detail.verification) {
+          const round = gate.locator(".pipeline-group").filter({
+            has: page
+              .locator(".pipeline-line .pipeline-evidence > code")
+              .getByText("#" + row.seq, { exact: true }),
+          });
+          const entry = round
+            .locator(".pipeline-verify-table tbody > tr, .pipeline-selection-table tbody > tr")
+            .filter({
+              has: page.locator("td:first-child > code").getByText(row.stage, { exact: true }),
+            });
+          expect(await entry.count()).toBe(1);
+          expect(await entry.locator("td:first-child > code").innerText()).toBe(row.stage);
           expect(await entry.locator(".state").getAttribute("data-state")).toBe(row.status);
-          expect(await entry.locator("td:nth-child(4)").innerText()).toBe(
-            row.duration_ms == null ? "—" : row.duration_ms + " ms",
+          expect(await entry.locator("td:nth-child(3)").innerText()).toBe(
+            row.duration_ms == null ? "未知" : row.duration_ms + " ms",
           );
           if (row.reused_from_seq) {
             expect(await entry.innerText()).toContain("#" + row.reused_from_seq);
@@ -262,15 +270,16 @@ test("D08/D10 new and legacy verification reasons reach real Observatory history
           if (row.non_inherited_reason) await assertLabel(entry.locator(label), row);
           else expect(await entry.locator(label).count()).toBe(0);
         }
-        await assertAccessibleLabels(page, table);
+        await assertAccessibleLabels(page, gate);
         expect(await page.locator("#diagnostic-fixture-tag").count()).toBe(0);
         expect(await page.evaluate(() => Reflect.get(window, "diagnosticFixtureExecuted"))).toBeUndefined();
-        expect(await table.innerText()).not.toContain(secret);
+        expect(await gate.innerText()).not.toContain(secret);
         await page.goto(origin + "/w/" + instance);
-        const history = page
-          .locator(".task-card")
-          .filter({ has: page.locator(`h3 a[href="${taskHref(instance, selectionTask)}"]`) })
-          .getByLabel("历史取证");
+        const taskRow = page
+          .locator("tr")
+          .filter({ has: page.locator(`a[href="${taskHref(instance, selectionTask)}"]`) });
+        await taskRow.locator("details.telemetry-history > summary").click();
+        const history = taskRow.getByLabel("历史取证");
         const expand = history.getByText("查看历史回执", { exact: true });
         await expand.waitFor();
         await expand.click();
@@ -296,7 +305,8 @@ test("D08/D10 new and legacy verification reasons reach real Observatory history
         expect(await page.locator("body").innerText()).not.toContain(secret);
 
         await page.goto(origin + "/w/" + oldInstance);
-        const legacyHistory = page.locator(".task-card").getByLabel("历史取证");
+        await page.locator("details.telemetry-history > summary").click();
+        const legacyHistory = page.getByLabel("历史取证");
         await legacyHistory.getByText("查看历史回执", { exact: true }).click();
         await legacyHistory.getByText("最近通过", { exact: true }).waitFor();
         expect(await legacyHistory.locator(label).count()).toBe(0);
