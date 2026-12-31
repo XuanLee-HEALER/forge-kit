@@ -246,20 +246,30 @@ test("D03/D04 doctor attributes historical thresholds and timeout to actual stag
 
     // Historical compatibility rows are confined to this disposable ledger. Preserve
     // the event chain and vary only the old receipt duration fields.
-    function appendHistory(stages: object[], count = 1) {
+    function appendHistory(
+      stages: object[],
+      count = 1,
+      overrides: {
+        actor?: string;
+        repo?: string | null;
+        event_type?: string;
+        source?: string;
+        kind?: string;
+      } = {},
+    ) {
       const ledger = new Ledger(s.work);
       try {
         for (let index = 0; index < count; index++) {
           appendEventInTx(ledger.db, {
             task_id: task.id,
-            event_type: "EVIDENCE_CAPTURED",
-            actor: "tool",
-            repo: repo.name,
+            event_type: overrides.event_type ?? "EVIDENCE_CAPTURED",
+            actor: overrides.actor ?? "tool",
+            repo: overrides.repo === undefined ? repo.name : overrides.repo,
             branch: repo.branch,
             sha: repo.head(),
             payload: {
-              kind: "verify",
-              source: "tool",
+              kind: overrides.kind ?? "verify",
+              source: overrides.source ?? "tool",
               status: "pass",
               meta: { stages, duration_ms: 999999 },
             },
@@ -276,6 +286,14 @@ test("D03/D04 doctor attributes historical thresholds and timeout to actual stag
       { stage: "legacy", exit_code: 0 },
       { stage: "reused", exit_code: 0, duration_ms: 999999, reused: true },
     ]);
+    appendHistory([{ stage: "above", exit_code: 0, duration_ms: 310000 }]);
+    appendHistory([{ stage: "healthy", exit_code: 0, duration_ms: 1 }], 47);
+    const ignored = [{ stage: "ignored", exit_code: 1, duration_ms: 999999 }];
+    appendHistory(ignored, 1, { actor: "operator" });
+    appendHistory(ignored, 1, { repo: null });
+    appendHistory(ignored, 1, { kind: "test" });
+    appendHistory(ignored, 1, { source: "manual" });
+    appendHistory(ignored, 1, { event_type: "EVIDENCE_ADVANCED" });
     const snapshot = (directory: string) => {
       const root = join(s.work, directory);
       return readdirSync(root, { recursive: true, encoding: "utf8" })
@@ -289,17 +307,17 @@ test("D03/D04 doctor attributes historical thresholds and timeout to actual stag
         ]);
     };
     const before = [task.events(), snapshot(".workbench/ledger"), snapshot(".workbench/runs")];
-    expect(
-      doctor(f)
-        .filter((issue) => issue.code === "recent_slow_or_timeout_stage")
-        .map((issue) => [issue.repo, issue.stage])
-        .sort(),
-    ).toEqual([
-      ["service", "above"],
-      ["service", "equal"],
-      ["service", "integration"],
+    const recent = () => doctor(f).filter((issue) => issue.code === "recent_slow_or_timeout_stage");
+    expect(recent().map(({ repo, stage, reason }) => [repo, stage, reason])).toEqual([
+      ["service", "above", "Stage took 310000 ms in a recent verification receipt."],
+      ["service", "equal", "Stage took 300000 ms in a recent verification receipt."],
+      ["service", "integration", "Stage timed out in a recent verification receipt."],
     ]);
     expect([task.events(), snapshot(".workbench/ledger"), snapshot(".workbench/runs")]).toEqual(before);
+    appendHistory([{ stage: "healthy", exit_code: 0, duration_ms: 1 }]);
+    expect(recent().map(({ stage }) => stage)).toEqual(["above", "equal"]);
+    appendHistory([{ stage: "healthy", exit_code: 0, duration_ms: 1 }]);
+    expect(recent().map(({ stage }) => stage)).toEqual(["above"]);
 
     ext.stages.compile.timeout_ms = 1000;
     ext.stages.integration.timeout_ms = 1000;
