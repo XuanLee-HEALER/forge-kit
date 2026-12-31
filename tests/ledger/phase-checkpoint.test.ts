@@ -1,6 +1,9 @@
-import { expect, test } from "bun:test";
-import { renameSync, writeFileSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Ledger } from "../../src/ledger/ledger";
+import { checkpointPhase } from "../../src/ledger/phase/phase-commands";
+import * as hashing from "../../src/shared/hash";
 import { phaseRoles, phaseSession, type PhaseTask, withPhaseFixture } from "../helpers/phase-checkpoint";
 import { refusal, success } from "../helpers/lifecycle-fixture";
 
@@ -8,6 +11,45 @@ const timeout = 120_000;
 const startArgs = ["--id", "p1", "--title", "First"];
 const checkpointArgs = ["--summary", "Accepted"];
 const pivotArgs = ["--to", "p2", "--title", "Second", "--reason", "Change direction"];
+
+test(
+  "PC03 rejects multi-repo checkpoint when a frozen document changes after its first hash check",
+  () =>
+    withPhaseFixture((f) => {
+      const t = f.open("phase-mid-checkpoint-drift", [f.primary, f.sibling]);
+      t.start("p1");
+      for (const repo of [f.primary, f.sibling]) {
+        repo.commit("candidate.txt");
+        t.review(repo);
+        success(t.verify(repo));
+      }
+      const before = t.events();
+      const beforePhase = t.phaseJson("status");
+      const ledger = new Ledger(f.s.work);
+      const file = realpathSync(join(f.s.work, ".workbench/specs", t.id, "ssot.md"));
+      const original = hashing.sha256File;
+      let changed = false;
+      const hashes = spyOn(hashing, "sha256File").mockImplementation((path) => {
+        const result = original(path);
+        if (!changed && path === file) {
+          changed = true;
+          writeFileSync(file, "Fixture edited during checkpoint validation\n");
+        }
+        return result;
+      });
+      try {
+        expect(() => checkpointPhase(ledger, t.id, { summary: "Accept" })).toThrow(/drift|inputs changed/i);
+        expect(changed).toBe(true);
+        expect(hashes.mock.calls.filter(([path]) => path === file)).toHaveLength(2);
+      } finally {
+        hashes.mockRestore();
+        ledger.closeDb();
+      }
+      expect(t.events()).toEqual(before);
+      expect(t.phaseJson("status")).toEqual(beforePhase);
+    }),
+  timeout,
+);
 
 function event(t: PhaseTask, kind: string) {
   const result = t
