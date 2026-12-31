@@ -1,4 +1,5 @@
-import { chmodSync, statSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { readLedgerSchemaVersion } from "../../../src/ledger/base/schema-version";
 import { Ledger } from "../../../src/ledger/store";
 import { type Checks, type Fixture, until } from "./harness";
 import { withBrowser, traffic, visible } from "./telemetry-stage";
@@ -207,18 +208,30 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
           () => bodyHas(/Renamed fixture task/),
           (frame) => frame.instance === "alpha" && frame.reason === "tasks_changed",
         );
-        const mode = statSync(alpha.dbPath).mode & 0o777;
+        // Change only the synthetic ledger schema marker. The database and root identities
+        // remain bound while actual watcher and projection reads reject the incompatible schema.
+        const db = new Database(alpha.dbPath);
+        const schemaVersion = readLedgerSchemaVersion(db);
+        if (schemaVersion === undefined) {
+          db.close();
+          throw new Error("fixture schema marker missing");
+        }
         try {
           await trigger(
             "instance.health",
-            () => chmodSync(alpha.dbPath, 0),
+            () => db.run("PRAGMA user_version=0"),
             () => bodyHas(/工作台离线|工作台暂不可用/),
             (frame) => frame.instance === "alpha" && frame.available === false,
           );
+          await until(() => bodyHas(/工作台离线|工作台暂不可用/), Boolean);
           c.assert("T08 independent beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
         } finally {
           // Restore the fixture even when the failure observation did not converge.
-          chmodSync(alpha.dbPath, mode);
+          try {
+            db.run(`PRAGMA user_version=${schemaVersion}`);
+          } finally {
+            db.close();
+          }
         }
         const unavailable = frames.findLast(
           (frame) =>
