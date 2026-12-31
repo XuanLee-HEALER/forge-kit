@@ -8,7 +8,7 @@ Forge 按 repo 和分支固定任务基线、被审的提交端点、交付候�
 readiness 在消费证据时按角色拼接区间，并单独核对尚未处置的意见。
 同一角色复核局部修复可以保留首轮工作，也能留下每一段实际读过的差异。
 
-本章描述 v0.13.31 的分层评审与覆盖判定。
+本章描述 v0.13.32 的分层评审与覆盖判定。
 
 ## 固定输入、角色和会话
 
@@ -102,7 +102,7 @@ quality 分节列出所有质量 worker UUID，并以 controller UUID 作为登�
 从 `sessions` 及同级 `archived_sessions` 查找对应 rollout。同一会话复核时只取最近一轮派发。可靠的起止事件可写入评审
 `meta.started_at`、`meta.completed_at` 和 `meta.duration_ms`。离线缺少记录仍可登记，缺失时间不推算。
 每轮修复后重新查 `forge ledger reviews <task-id>` 与 `forge ledger review-plan <task-id>`，按本轮各区间 tier、角色、覆盖缺口及独立 blockers 核对实际 H1..H2 差异，交付上次实际审到的 SHA、问题序号和修复差异。同阶段 partitioned 小修按未闭环 blocker 来源及 Lane 文件或符号归属只续接对应 reviewer-quality 分片和提出问题的全局角色；仅当修复触及其他分片文件或交界契约时增派受影响分片。已通过且未受影响的角色无需全量唤醒。依然须补齐实际未审增量、新增角色触发、水位重置和覆盖缺口，证据不足时补审或标 incomplete，禁止把未审范围登记为通过。
-原会话不可接续时新开隔离会话补审实际缺口；规格修订推进角色水位时，该角色全审任务基线至候选（已启用阶段签收时可从合法前缀末端起审）。
+原会话不可接续时新开隔离会话补审实际缺口；规格修订推进目标仓角色水位时，该仓该角色全审任务基线至候选（已启用阶段签收时可从合法前缀末端起审）。
 已审历史经操作者改写后，按修订和重冻流程从基线重新评审。
 
 ### 大载荷材料
@@ -222,7 +222,7 @@ flowchart TD
 策略指定多个角色时，每个角色独立完成连续覆盖。无指定角色时，一个角色完整覆盖即可。
 所有已启动角色的失败条目都要处置。缺失或不可读的对象、非祖先基线、空树差异等情形会报告问题。
 
-启用 [Phase Checkpoint](phase-checkpoint.md) 后，账本先核对从任务基线开始的合法连续签收链，再按当前冻结检查有效签收末端至候选的剩余范围。重冻推进角色水位时仍可保留有效签收前缀；无效签收不能组成覆盖。候选等于有效签收点时无需空差异评审，仍须检查未决项。重冻同 HEAD 时，即使[确定性验证阶段可继承](verify-and-fixtures.md#跨冻结的同-head-阶段继承)，当前各角色评审资格仍按各自失效事件与证据水位计算。
+启用 [Phase Checkpoint](phase-checkpoint.md) 后，账本先核对从任务基线开始的合法连续签收链，再按当前冻结检查有效签收末端至候选的剩余范围。amend 及重冻均保留有效签收前缀；显式 `phase pivot --invalidate-checkpoints` 可将其作废。无效签收不能组成覆盖。候选等于有效签收点时无需空差异评审，仍须检查未决项。重冻同 HEAD 时，即使[确定性验证阶段可继承](verify-and-fixtures.md#跨冻结的同-head-阶段继承)，当前各仓角色评审资格仍按适用的失效事件与证据水位计算。仅 A 仓 requirement 修订时，B 的水位、有效同 HEAD 回执和签收保留；B 后续新增提交仍需覆盖。多仓单仓微调用可重复的 `amend --repo <repo>`。任务汇总水位是逐角色最高值，单仓判断使用其实际水位。FAT 联调、PR 更新暂停点或下轮 amend 前，若全角色已通过且阶段和验证见证满足条件，建议签收以保存合法前缀。
 
 ### 通过报告如何解除旧失败
 
@@ -238,7 +238,7 @@ flowchart TD
 ## 连续阻断与体积提示
 
 `review-record` 另按任务、规范化 repo、分支和角色统计连续有效的原生 `blocked`，覆盖 L1、L2、L3 的任意组合。
-从最近 `SPEC_CONFIRMED` 或 `requirement`、`invariant` 范围的 `SPEC_AMENDED` 之后起算。无此边界的历史任务从首条登记起算。
+从最近适用于该仓的 `SPEC_CONFIRMED` 或 `requirement`、`invariant` 范围的 `SPEC_AMENDED` 之后起算；局部修订及其确认保留无关仓的计数。无此边界的历史任务从首条登记起算。
 同组 `pass` 清零，`incomplete` 不计。提交变化、`test_spec` 或 `tech_spec` 修订及 `--lock-tests` 重冻均延续计数。
 当前轮带问题 ID 时，仅与紧邻上一有效 blocked 比较。交集非空才触发停滞，`circuit_breaker` 返回 `triggered: true`、`reason: convergence_stalled`、全部交集 `stalled_issues`、窗口实际轮数 `consecutive_blocked` 与 `latest_risk`。例如同组非 L3 问题依次 Q-1、Q-2、Q-2，仅第三轮因 Q-2 熔断。无上一轮、上一轮无 ID、问题全部换新或仅隔轮重现，均不据此触发。
 当前轮省略 ID 则保留旧连续三轮规则，之前带 ID 的有效轮也计入，不生成虚构的交集。无效记录不计轮。

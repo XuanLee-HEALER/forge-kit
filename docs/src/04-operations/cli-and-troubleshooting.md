@@ -121,6 +121,8 @@ forge ledger memory "$TASK" --json
 
 `forge instance contract security --json` 可查看防护边界契约；`forge instance show security default --json` 查询生效全局值，使用仓名查询覆盖结果。配置未知字段、仓名或非法类型时按报错字段修正，Doctor 同样诊断。
 
+多仓任务仅修改 A 仓的承诺时，可使用 `forge ledger amend "$TASK" --scope requirement --repo app --reason "<本次获准的原因>"`。可重复传递 `--repo`；任一仓未挂载或非法会拒绝整次修订，省略则影响全任务评审。若完整模式需迁移规格目录，在该次 requirement 或 invariant amend 加 `--spec-dir <dir>` 声明存在于工作台内的目标；完成修改后由操作者重新确认目标 SSOT，再执行 `forge ledger freeze "$TASK"`。重冻选择的目录必须与确认目标一致。未迁移时沿用当前目录。若重冻拒绝，检查末次相关修订之后的人工确认见证、确认的路径及哈希；仓选择仍要求任务级确认和锁测。可用 `forge ledger amend --help` 查看参数，随后按 `review-plan` 的实际仓和角色缺口增量评审。
+
 计划外整体重写时使用 `forge ledger abandon "$TASK" --reason "<原因>"` 终止旧任务并另开任务。废弃只接受 OPEN 任务；尚有未处置子任务或成果时拒绝。不得手改评审基线 SHA。
 
 新流程登记 blocked 时使用 `review-record --open-issues Q-1,Q-2`，列全未闭合的本角色问题。空值、空项、内部空白或控制字符会拒绝；pass/incomplete 不传此参数。

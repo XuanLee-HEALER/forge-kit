@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.32]
+
+- Scope amendments to selected attached repositories with repeatable `--repo` options, preserving historical all-task events and calculating review floors by repository and role.
+- Preserve valid phase checkpoint prefixes across amendments and refreezes, and reuse eligible sibling-repository evidence while requiring coverage of new commits.
+- Require renewed human SSOT confirmation before full-mode requirement and invariant refreezes, with an explicit amendment target for specification directory migrations.
+- Guide iterative reviews toward optional checkpoints and precise repository selection, and clarify isolated test-resource cleanup, residual evidence, and escalation limits.
+- Synchronize the managed skills, documentation, and source and kit versions.
+
 ## [0.13.31]
 
 - Materialize the bound baseline snapshot in isolated verification for accurate affected-test selection and accept valid non-active or unrelated Rex status records while preserving strict foreground ownership checks.
