@@ -73,6 +73,18 @@ export async function registryStage(lease: Lease, f: Fixture, c: Checks) {
     c.observations.before = f.entries.map(({ id }) => id);
     await f.start();
     const ids = () => read<Registry>(f.registryPath).instances.map((entry) => entry.id);
+    // Health reports the serving socket before asynchronous startup pruning
+    // completes. Observe disk only, within the first periodic retry interval.
+    const startup = performance.now();
+    c.observations.atStartupHealth = ids();
+    while (
+      (ids().includes("missing") || ids().includes("not-directory")) &&
+      performance.now() - startup < 750
+    ) {
+      await Bun.sleep(10);
+    }
+    c.observations.afterStartup = ids();
+    c.observations.startupDiskWaitMs = performance.now() - startup;
     c.assert(
       "R03 startup prunes absence and ENOTDIR",
       !ids().includes("missing") && !ids().includes("not-directory"),
@@ -83,7 +95,6 @@ export async function registryStage(lease: Lease, f: Fixture, c: Checks) {
         ids().includes(id),
       ),
     );
-    c.observations.afterStartup = ids();
     const stream = await subscribe(f);
     try {
       await stream.next("connected");
