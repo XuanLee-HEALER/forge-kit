@@ -64,6 +64,8 @@ function workflowPhase(
   ) {
     return {
       current: projected.current,
+      history: projected.history,
+      targets: projected.targets,
       checkpoints: projected.targets.flatMap((target) => target.chain),
       pivots: projected.pivots,
     };
@@ -108,7 +110,7 @@ function workflowPhase(
       );
     }
   }
-  return current ? { current, checkpoints, pivots } : null;
+  return current ? { current, history: null, targets: null, checkpoints, pivots } : null;
 }
 
 /** Compose L2 from existing gate/history projections and exact receipt metadata. */
@@ -322,6 +324,8 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     spec: { repos: [bindingFields], drifted_files: ["identifier"], drifted_locked_tests: ["identifier"] },
     phase: {
       current: { targets: [bindingFields] },
+      history: [{ targets: [bindingFields] }],
+      targets: [{ ...bindingFields, chain: [bindingFields] }],
       checkpoints: [bindingFields],
       pivots: [{ targets: [bindingFields] }],
     },
