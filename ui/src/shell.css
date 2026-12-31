@@ -116,23 +116,16 @@
 }
 
 @media (max-width: 720px) {
-  .breadcrumbs {
-    flex-wrap: wrap;
-    white-space: normal;
-    min-width: 0;
-  }
-  .breadcrumbs a,
-  .breadcrumbs span {
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    white-space: normal;
+  .breadcrumbs > a:not(:last-child) {
+    flex-shrink: 1;
+    max-width: 6rem;
   }
   .masthead .masthead-inner {
     gap: .55rem;
     padding-block: .6rem;
   }
-  .masthead .header-navigation,
   .masthead .header-controls { flex-wrap: wrap; }
+  .masthead .header-controls .freshness-status { max-width: 8rem; }
   .masthead .header-navigation { flex-basis: 100%; }
   .masthead .header-controls { margin-left: 0; flex: 1 1 100%; }
   .masthead .instance-links { flex: 0 0 auto; }

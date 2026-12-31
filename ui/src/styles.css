@@ -605,7 +605,7 @@ select.control { max-width: 100%; text-overflow: ellipsis; }
 .diff-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
 .diff-preview-toolbar .file-path { min-width: 0; }
 .diff-previous-path { font-size: .78rem; overflow-wrap: anywhere; }
-.diff-scroll { overflow-x: auto; overflow-y: visible; border: 1px solid var(--line); border-radius: 6px; }
+.diff-scroll { overflow-x: auto; overflow-y: visible; border: 1px solid var(--line); border-radius: 6px; scroll-margin-block: 6px; }
 .diff-lines { min-width: 100%; border-collapse: collapse; table-layout: auto; text-align: left; color: var(--text); font-size: .8125rem; line-height: 1.5; }
 .diff-lines[data-view="split"] { min-width: max(35rem, 100%); }
 .diff-lines th, .diff-lines td { padding: .16rem .48rem; vertical-align: top; }
