@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { findWorkbenchRoot, loadDbEnvironments } from "../workbench/config";
+import { resolveWorkbenchRoot, loadDbEnvironments } from "../workbench/config";
 import { localPath, readRequired } from "../workbench/instance";
 import { findKitRoot } from "../workbench/kit-root";
 import { Ledger } from "../ledger/store";
@@ -122,11 +122,7 @@ export function syncWorkbench(opts?: { targetDir?: string; kitRoot?: string; uiR
   preserved: string[];
   diagnostics?: string[];
 } {
-  const override = process.env.FORGE_WORKBENCH_ROOT;
-  const originalRoot = resolve(
-    opts?.targetDir ?? (override && existsSync(override) ? override : process.cwd()),
-  );
-  const root = findWorkbenchRoot(opts?.targetDir, opts?.targetDir !== undefined);
+  const { root, originalRoot } = resolveWorkbenchRoot(opts?.targetDir, opts?.targetDir !== undefined);
   const path = localPath(root, ".workbench/kit-lock.json");
   checkInstallSource(root, "sync");
   const kitRoot = opts?.kitRoot ?? findKitRoot();
