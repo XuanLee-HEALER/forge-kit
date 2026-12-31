@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { documentationHttp } from "./docs";
-import { invalidRequest, notFound } from "./http-error";
+import { invalidRequest, notFound, UiError } from "./http-error";
 import { InstanceBindings } from "./instance-binding";
+import type { InstanceSummary } from "../instances";
+import { unknownHealth } from "../projections/blueprint";
 import { previewInstance, registryPath, uiHost, uiPort } from "../../instance-registry/registry";
 import { parseUiPort } from "../resources";
 import { redactUiText } from "../../instance-registry/response-redaction";
@@ -40,10 +42,10 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
   const docsRoot = resolve(options.docsRoot ?? join(dirname(staticRoot), "docs"));
   const registryFile = resolve(options.registryPath);
   const preview = options.previewRoot === undefined ? undefined : previewInstance(options.previewRoot);
-  const bindings = new InstanceBindings(registryFile, preview, () => model.invalidate());
+  const bindings = new InstanceBindings(registryFile, preview, (id) => model.invalidate(id));
   const model = new ReadModel(
     (bound) => bindings.verify(bound),
-    (id, resource, task) => hub.updated(id, resource, task),
+    (id, resource, task, refreshedAt) => hub.updated(id, resource, task, refreshedAt),
     (id) => hub.revoke(id),
     import.meta.path,
   );
@@ -110,16 +112,47 @@ export function startUiServer(options: ServerOptions): Bun.Server<undefined> {
         },
       });
     }
+    // Read model and L3 jobs have their own bounded deadlines, including queue time.
+    // Bun must allow that work to report its retryable HTTP error envelope.
+    if (group === "instances" || group === "home") server.timeout(request, 0);
     if ((group === "instances" || group === "home") && id === undefined) {
       query(url, []);
       const registered = await refreshRegistry();
       const instances = await Promise.all(
         registered.map(async (bound) => {
-          if (group === "home") {
-            const value = await model.read(bound, "home", {}, true);
-            return { ...value, binding: bound.binding };
+          try {
+            if (group === "home") {
+              const value = await model.read(bound, "home", {}, true);
+              return { ...value, binding: bound.binding };
+            }
+            return await model.run(bound, "instance");
+          } catch (error) {
+            // A failed worker read leaves this instance unknown while preserving the other rows.
+            bindings.verify(bound);
+            const { id, name, root } = bound.instance;
+            const metadata: InstanceSummary = {
+              id,
+              name,
+              root,
+              online: null,
+              active_task_count: null,
+              kit_version: null,
+              unavailable_reason:
+                error instanceof UiError
+                  ? error.message
+                  : "The requested resource is unavailable. Retry shortly.",
+            };
+            if (group !== "home") return metadata;
+            return {
+              ...metadata,
+              binding: bound.binding,
+              health: unknownHealth(metadata),
+              active_tasks: null,
+              archived_count: null,
+              attention_count: null,
+              freshness: { stale: true, refreshing: false, refreshed_at: null },
+            };
           }
-          return model.run(bound, "instance");
         }),
       );
       for (const bound of registered) bindings.verify(bound);

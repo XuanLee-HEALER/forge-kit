@@ -14,6 +14,7 @@ const encoder = new TextEncoder();
 const connected = encoder.encode(": connected\n\n");
 
 type Client = {
+  replayReady: boolean;
   send: (frame: Uint8Array) => void;
   close: () => void;
 };
@@ -65,12 +66,12 @@ export function createSseHub(
   let closed = false;
   let activeClients = 0;
 
-  function record(scope: Scope, notice: Notice) {
+  function record(scope: Scope, notice: Notice, force = false) {
     const seq = ++scope.seq;
     const bytes = eventFrame(scope, seq, notice);
     scope.buffer.push({ seq, bytes });
     if (scope.buffer.length > bufferLimit) scope.buffer.shift();
-    for (const client of scope.clients) client.send(bytes);
+    for (const client of scope.clients) if (force || client.replayReady) client.send(bytes);
   }
 
   /** Publish registration changes before discarding revoked bindings, timers, and buffered frames. */
@@ -85,14 +86,20 @@ export function createSseHub(
         !!bound &&
         scope.bound.binding === bound.binding &&
         scope.bound.database !== bound.database;
+      const revoked =
+        !!scope.instance && (!bound || scope.bound?.binding !== bound.binding || databaseChanged);
       if (databaseChanged)
-        record(scope, {
-          event: "instance.health",
-          data: { instance_id: scope.instance!.id, available: false, reason: "ledger_unavailable" },
-        });
-      record(scope, { event: "registry.updated", data: {} });
+        record(
+          scope,
+          {
+            event: "instance.health",
+            data: { instance_id: scope.instance!.id, available: false, reason: "ledger_unavailable" },
+          },
+          true,
+        );
+      record(scope, { event: "registry.updated", data: {} }, revoked);
       if (!scope.instance) continue;
-      if (!bound || scope.bound?.binding !== bound.binding || databaseChanged) {
+      if (revoked) {
         for (const client of scope.clients) client.close();
       } else scope.bound = bound;
     }
@@ -271,9 +278,6 @@ export function createSseHub(
         },
         () => model.run<ActivitySnapshot>(subscribed.bound!, "session-activities", { taskId }),
       );
-    } else if (lastId !== null) {
-      subscribed.sessions?.refresh();
-      if (scopes.get(key) !== subscribed) throw notFound("The instance is not registered.");
     }
     let release = () => {};
     return new ReadableStream<Uint8Array>({
@@ -296,6 +300,7 @@ export function createSseHub(
           }
         }
         const client: Client = {
+          replayReady: false,
           send(bytes) {
             if (ended) return;
             if ((controller.desiredSize ?? 0) < -bufferLimit) client.close();
@@ -325,10 +330,16 @@ export function createSseHub(
           if (ledger?.ready || sessionReady)
             subscribed.ready = Promise.all([ledger?.ready, sessionReady]).then(() => {});
         }
+        // A reconnect must observe current session ownership before buffered activity is replayed.
+        const reconciliation = !first && lastId !== null ? subscribed.sessions?.refresh(true) : undefined;
         if (ended) return;
         client.send(connected);
         const ready = () => {
-          if (ended) return;
+          if (ended || !stillBound(subscribed)) {
+            client.close();
+            return;
+          }
+          client.replayReady = true;
           const initial = !subscribed.initialized;
           subscribed.initialized = true;
           resume(subscribed, lastId, client);
@@ -339,7 +350,8 @@ export function createSseHub(
           if (!ended && initial)
             for (const notice of subscribed.deferred.splice(0)) record(subscribed, notice);
         };
-        if (subscribed.ready) void subscribed.ready.then(ready);
+        if (subscribed.ready || reconciliation)
+          void Promise.all([subscribed.ready, reconciliation]).then(ready, client.close);
         else ready();
       },
       cancel() {
@@ -351,14 +363,14 @@ export function createSseHub(
   return {
     start: watchRegistry,
     updateBindings,
-    updated(instanceId: string, resource: string, taskId?: string) {
+    updated(instanceId: string, resource: string, taskId?: string, refreshedAt?: string) {
       for (const scope of scopes.values()) {
         if (scope.instance && scope.instance.id !== instanceId) continue;
         if (scope.taskId && taskId && scope.taskId !== taskId) continue;
         if (!stillBound(scope)) continue;
         const notice = {
           event: "readmodel.updated",
-          data: { instance_id: instanceId, resource, task_id: taskId },
+          data: { instance_id: instanceId, resource, task_id: taskId, refreshed_at: refreshedAt },
         };
         if (scope.initialized) record(scope, notice);
         else {
@@ -370,7 +382,7 @@ export function createSseHub(
     revoke(instanceId: string) {
       for (const scope of scopes.values()) {
         if (scope.instance?.id !== instanceId) continue;
-        record(scope, { event: "registry.updated", data: {} });
+        record(scope, { event: "registry.updated", data: {} }, true);
         for (const client of scope.clients) client.close();
       }
     },

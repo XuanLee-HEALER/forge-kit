@@ -213,7 +213,10 @@ export function watchSessions(
 
   return {
     /** Reconcile task state and anchoring on subscription or an observed ledger revision. */
-    refresh: flush,
+    refresh(fresh = false) {
+      // A reconnect cannot rely on an observation already in flight when it arrived.
+      return fresh && pending ? pending.then(flush) : flush();
+    },
     close() {
       closed = true;
       release();
