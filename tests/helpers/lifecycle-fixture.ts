@@ -317,6 +317,8 @@ function lifecycle(s: ReturnType<typeof sandbox>, candidate: string, verifyComma
         scope,
         "Verify and review the revised contract.\n\n## Assumptions & Missing Inputs\n- NONE\n",
       );
+      if (depth === "full")
+        s.hook("UserPromptSubmit", { session_id: "fixture-main", prompt: `确认规格 ${id}` });
       return freeze();
     };
     return {
