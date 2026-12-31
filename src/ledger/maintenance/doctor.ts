@@ -1,6 +1,6 @@
 import type { LedgerReader } from "../base/types";
 import { verifyRead } from "../base/chain-check";
-import { measureRuns, measuredRunsWarning } from "./heavy-runs";
+import { measureRuns, measuredRunsWarning } from "./runs-measurement";
 import { recentVerificationHygiene } from "./doctor-hygiene";
 import type { VerificationHygiene } from "../../workbench/doctor-hygiene";
 import type { DoctorIssue } from "../../workbench/doctor-skills";
