@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { Overview, SessionList, TaskDetail } from "./contracts";
+import { validateTaskDetail } from "./contracts/validate-task-detail";
 import type { Freshness } from "./telemetry/types";
 import { validateWorkflow } from "./pipeline/validate";
 import { validateHome, validateWorkspace, validateBlueprint, validateArchived } from "./telemetry/validate";
@@ -187,10 +188,13 @@ export class SnapshotClient {
       this.requests.delete(path);
       if (resource.state === "ready") {
         const mismatch = this.mismatch(path, resource);
+        const task = taskPath.exec(path.split("?")[0]);
         if (mismatch === "instance") {
           this.invalidateInstance(bindingFailure);
         } else if (mismatch === "resource") {
           this.invalidateResource(path, bindingFailure);
+        } else if (task && !task[3] && !validateTaskDetail(resource.value)) {
+          this.publishFailure(path, { message: "任务详情数据无效，请重试。", retryable: true });
         } else {
           if (this.scope && this.isMain(path)) {
             this.bindingInvalid = false;
