@@ -25,9 +25,11 @@ export interface TranscriptPreferences {
 function TranscriptContent({
   page,
   query,
+  sessionId,
 }: {
   page: StructuredPage | RawPage;
   query: TranscriptPreferences;
+  sessionId: string;
 }) {
   const filtered = query.q.trim() || (query.view === "structured" && query.kind !== "all");
   const structured = "warnings" in page ? page : null;
@@ -40,9 +42,9 @@ function TranscriptContent({
       {page.items.length === 0 ? (
         <Empty>{filtered ? "没有匹配的记录。" : "此会话没有可查看的转录。"}</Empty>
       ) : structured ? (
-        <StructuredRecords items={structured.items} />
+        <StructuredRecords items={structured.items} sessionId={sessionId} />
       ) : (
-        <RawRecords items={(page as RawPage).items} />
+        <RawRecords items={(page as RawPage).items} sessionId={sessionId} />
       )}
     </>
   );
@@ -108,7 +110,7 @@ export function SessionInspector({
   preferences: TranscriptPreferences;
   updatePreferences: (patch: Partial<TranscriptPreferences>) => void;
 }) {
-  const [pages, setPages] = useInteractionState<string[]>("sessions.pages", []);
+  const [pages, setPages] = useInteractionState<string[]>(`sessions.pages.${active.session_id}`, []);
   const change = (patch: Partial<TranscriptPreferences>) => {
     setPages([]);
     updatePreferences(patch);
@@ -194,7 +196,7 @@ export function SessionInspector({
         <ResourceView {...request}>
           {(page) => (
             <>
-              <TranscriptContent page={page} query={query} />
+              <TranscriptContent page={page} query={query} sessionId={active.session_id} />
               <TranscriptPager pages={pages} next={page.next_cursor} setPages={setPages} />
             </>
           )}

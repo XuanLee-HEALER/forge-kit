@@ -29,10 +29,10 @@ function ReasoningBadge({ count }: { count?: number }) {
   );
 }
 
-function ToolCard({ item }: { item: StructuredItem }) {
+function ToolCard({ item, sessionId }: { item: StructuredItem; sessionId: string }) {
   return (
     <InteractionDetails
-      stateKey={`transcript.tool.${item.line}`}
+      stateKey={`transcript.tool.${sessionId}.${item.line}`}
       className="transcript-record transcript-tool"
     >
       <summary>
@@ -54,8 +54,8 @@ function ToolCard({ item }: { item: StructuredItem }) {
   );
 }
 
-function StructuredRecord({ item }: { item: StructuredItem }) {
-  if (item.kind === "tool_call") return <ToolCard item={item} />;
+function StructuredRecord({ item, sessionId }: { item: StructuredItem; sessionId: string }) {
+  if (item.kind === "tool_call") return <ToolCard item={item} sessionId={sessionId} />;
 
   const name = { user_message: "用户", agent_message: "助手", lifecycle: "会话事件" }[item.kind];
   return (
@@ -78,7 +78,13 @@ function StructuredRecord({ item }: { item: StructuredItem }) {
 }
 
 /** Display redacted records in server order with a divider when the turn changes. */
-export function StructuredRecords({ items }: { items: StructuredItem[] }) {
+export function StructuredRecords({
+  items,
+  sessionId = "",
+}: {
+  items: StructuredItem[];
+  sessionId?: string;
+}) {
   return (
     <div aria-label="结构化转录" className="transcript-records">
       {items.map((item, index) => (
@@ -88,7 +94,7 @@ export function StructuredRecords({ items }: { items: StructuredItem[] }) {
               {item.turn_index == null ? "轮次未知" : `第 ${item.turn_index} 轮`}
             </p>
           )}
-          <StructuredRecord item={item} />
+          <StructuredRecord item={item} sessionId={sessionId} />
         </Fragment>
       ))}
     </div>
@@ -96,12 +102,15 @@ export function StructuredRecords({ items }: { items: StructuredItem[] }) {
 }
 
 /** Display bounded, redacted JSONL as individually expandable lines. */
-export function RawRecords({ items }: { items: RawItem[] }) {
+export function RawRecords({ items, sessionId = "" }: { items: RawItem[]; sessionId?: string }) {
   return (
     <ol aria-label="Raw JSONL 转录" className="transcript-records raw-records mono">
       {items.map((item) => (
         <li key={item.line}>
-          <InteractionDetails stateKey={`transcript.raw.${item.line}`} className="transcript-record">
+          <InteractionDetails
+            stateKey={`transcript.raw.${sessionId}.${item.line}`}
+            className="transcript-record"
+          >
             <summary>
               <ChevronRight size={15} aria-hidden="true" />
               <span>#{item.line}</span>

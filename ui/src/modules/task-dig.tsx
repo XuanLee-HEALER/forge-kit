@@ -127,7 +127,10 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
   const query = new URLSearchParams(file);
   const metadataPath = `${base}/artifact?${query}`;
   const preview = useResource<ArtifactPreview>(metadataPath, revision);
-  const [mode, setMode] = useInteractionState<"rendered" | "source">("artifact.preview.mode", "rendered");
+  const [mode, setMode] = useInteractionState<"rendered" | "source">(
+    `artifact.preview.mode.${file.scope}.${file.path}`,
+    "rendered",
+  );
   const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
   const image = /\.(?:avif|bmp|gif|ico|jpe?g|png|webp)$/i.test(file.path);
   let resource = preview.resource;
