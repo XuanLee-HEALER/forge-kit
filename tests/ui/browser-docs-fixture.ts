@@ -52,9 +52,11 @@ export async function checkBrowserDocs(origin: string, workspace: string) {
       const dashboardUrl = origin + "/w/" + workspace;
       await dashboard.goto(dashboardUrl);
       const topbar = dashboard.getByRole("banner");
-      const picker = topbar.getByRole("combobox", { name: "工作台", exact: true });
-      await picker.locator(`option[value="${workspace}"]`).waitFor({ state: "attached" });
-      expect(await picker.inputValue()).toBe(workspace);
+      const breadcrumb = topbar.getByRole("navigation", { name: "工作台路径" });
+      const current = breadcrumb.getByRole("link", { name: workspace, exact: true });
+      await current.waitFor({ state: "visible" });
+      expect(await current.getAttribute("href")).toBe(`/w/${workspace}`);
+      expect(await current.getAttribute("aria-current")).toBe("page");
       const docsLink = topbar.getByRole("link", { name: "文档", exact: true });
       expect(await docsLink.getAttribute("href")).toBe("/docs/");
       expect(await docsLink.getAttribute("target")).toBe("_blank");
@@ -65,10 +67,10 @@ export async function checkBrowserDocs(origin: string, workspace: string) {
       await book.waitForURL(origin + "/docs/");
       expect(await book.evaluate(() => window.opener)).toBeNull();
       expect(dashboard.url()).toBe(dashboardUrl);
-      expect(await picker.inputValue()).toBe(workspace);
-      await topbar.getByRole("link", { name: "总览" }).waitFor({ state: "visible" });
+      expect(await current.getAttribute("aria-current")).toBe("page");
+      await breadcrumb.getByRole("link", { name: "工作台", exact: true }).waitFor({ state: "visible" });
       await topbar.getByRole("link", { name: "成本与返工" }).waitFor({ state: "visible" });
-      await topbar.getByRole("combobox", { name: "显示主题" }).waitFor({ state: "visible" });
+      await topbar.getByRole("button", { name: "显示主题" }).waitFor({ state: "visible" });
       await topbar.getByRole("button", { name: "快速跳转" }).click();
       await dashboard.getByRole("dialog", { name: "快速跳转" }).waitFor({ state: "visible" });
 
