@@ -376,6 +376,7 @@ export function getSpecState(
   task_id: string,
   options: {
     metadataOnly?: boolean;
+    freshDocuments?: boolean;
     closing?: boolean;
     delivery?: { repo: string; head_sha: string; checkoutDir?: string };
     lockAttachment?: Pick<TaskRepoRecord, "repo" | "branch">;
@@ -436,7 +437,7 @@ export function getSpecState(
   const isAmended = amendSeq !== null && amendSeq > freezeSeq;
   const driftedFiles =
     !options.metadataOnly && !isAmended && files && hashes
-      ? findSpecDocumentDrift(ledger.workbenchRoot, specDir, specsOnly, files, hashes)
+      ? findSpecDocumentDrift(ledger.workbenchRoot, specDir, specsOnly, files, hashes, options.freshDocuments)
       : [];
 
   const unlocked = isAmended && (pendingAmendScopes.has("test_spec") || pendingAmendScopes.has("invariant"));

@@ -162,11 +162,13 @@ export function findSpecDocumentDrift(
   specsOnly: boolean,
   files: Record<string, string>,
   hashes: Record<string, string>,
+  fresh = false,
 ) {
-  const { value, paths } = readSpecOnce(
-    () => JSON.stringify(["documents", root, specDir, specsOnly, files, hashes]),
-    () => captureReadPaths(() => inspectSpecDocumentDrift(root, specDir, specsOnly, files, hashes)),
-  );
+  const read = () =>
+    captureReadPaths(() => inspectSpecDocumentDrift(root, specDir, specsOnly, files, hashes));
+  const { value, paths } = fresh
+    ? read()
+    : readSpecOnce(() => JSON.stringify(["documents", root, specDir, specsOnly, files, hashes]), read);
   for (const [path, kind] of paths) observePath(path, kind);
   return value;
 }
