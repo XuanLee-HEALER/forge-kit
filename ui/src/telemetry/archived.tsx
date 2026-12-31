@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { instanceApi, taskHref, useResource } from "../client";
 import { ResourceView, State, taskStatus, timestamp } from "../components";
+import { useInteractionState } from "../interaction-state";
 import { ArchiveEvidenceHistory, ClosureNote } from "../modules/evidence-history";
 import type { useLive } from "../realtime";
 import { FreshnessNote, numberText, Placeholder, Signal, TableFrame } from "./shared";
@@ -10,9 +10,9 @@ const statuses = ["CLOSED", "CANCELLED", "ABANDONED"] as const;
 const pageSize = 20;
 
 export function Archived({ instanceId, live }: { instanceId: string; live: ReturnType<typeof useLive> }) {
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
-  const [cursors, setCursors] = useState([0]);
+  const [query, setQuery] = useInteractionState("archive.query", "");
+  const [status, setStatus] = useInteractionState("archive.status", "");
+  const [cursors, setCursors] = useInteractionState("archive.cursors", [0]);
   const cursor = cursors[cursors.length - 1];
   const params = new URLSearchParams({ limit: String(pageSize), cursor: String(cursor) });
   if (query.trim()) params.set("q", query.trim());

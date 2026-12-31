@@ -1,6 +1,7 @@
 import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { instanceApi, taskHref, useResource } from "../client";
 import { ResourceView } from "../components";
+import { InteractionDetails } from "../interaction-state";
 import type { useLive } from "../realtime";
 import {
   bytesText,
@@ -110,12 +111,12 @@ function Extensions({ extensions, root }: Pick<BlueprintData, "extensions"> & { 
                     <span className="telemetry-tag">{value.status}</span>
                   </td>
                   <td>
-                    <details>
+                    <InteractionDetails stateKey={`blueprint.extension.${name}`}>
                       <summary>查看配置值</summary>
                       <pre className="telemetry-config-value">
                         {JSON.stringify(redactArchivedUiValue(root, value.value), null, 2)}
                       </pre>
-                    </details>
+                    </InteractionDetails>
                   </td>
                 </tr>
               ))}

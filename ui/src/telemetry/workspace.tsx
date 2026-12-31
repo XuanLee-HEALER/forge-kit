@@ -1,7 +1,8 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import { costHref, taskHref } from "../client";
 import { timestamp } from "../components";
 import type { Attention } from "../contracts";
+import { InteractionDetails, useInteractionState } from "../interaction-state";
 import { TaskEvidenceHistory } from "../modules/evidence-history";
 import type { useLive } from "../realtime";
 import { Archived } from "./archived";
@@ -70,7 +71,7 @@ function indexTree(tasks: WorkspaceTask[]) {
 }
 
 function ActiveTable({ tasks, instanceId }: { tasks: WorkspaceTask[]; instanceId: string }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useInteractionState<Set<string>>("workspace.expanded", () => new Set());
   const tree = useMemo(() => indexTree(tasks), [tasks]);
   function toggle(id: string) {
     setExpanded((current) => {
@@ -155,10 +156,13 @@ function ActiveTable({ tasks, instanceId }: { tasks: WorkspaceTask[]; instanceId
           <td>
             <TaskNodes nodes={task.nodes} />
             {task.evidence_summary && (
-              <details className="telemetry-history">
+              <InteractionDetails
+                stateKey={`workspace.history.${task.task_id}`}
+                className="telemetry-history"
+              >
                 <summary>历史取证</summary>
                 <TaskEvidenceHistory summary={task.evidence_summary} />
-              </details>
+              </InteractionDetails>
             )}
             {task.phase_summary && (
               <div className="telemetry-phase">
@@ -229,8 +233,8 @@ export function Workspace({
   instanceId: string;
   live: ReturnType<typeof useLive>;
 }) {
-  const [blueprintOpen, setBlueprintOpen] = useState(false);
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [blueprintOpen, setBlueprintOpen] = useInteractionState("workspace.blueprintOpen", false);
+  const [archivedOpen, setArchivedOpen] = useInteractionState("workspace.archivedOpen", false);
   const repos = data.blueprint?.repositories;
   const extensions = data.blueprint?.extensions;
   const configured = extensions
