@@ -94,7 +94,7 @@ export function useLive(
         (record) =>
           record.topic === "readmodel.updated" &&
           record.resource === resource &&
-          (!id || record.instance_id === id) &&
+          (resource === "home" || !id || record.instance_id === id) &&
           ((resource !== "workflow" && resource !== "task") || record.task_id === taskId),
       );
     return (
@@ -112,6 +112,12 @@ export function useLive(
     completion,
     taskCompletion: completion("task"),
     overviewCompletion: completion("overview"),
+    homeRevision: Math.max(
+      connectionRevision,
+      ...[...records.values()]
+        .filter((record) => record.topic !== "readmodel.updated" && record.topic !== "session.activity")
+        .map((record) => record.revision),
+    ),
     revision(watched: readonly Topic[], requestedTask?: string, includeConnection = true) {
       return Math.max(
         includeConnection ? connectionRevision : 0,

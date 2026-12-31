@@ -3,7 +3,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instanceApi, instanceHref, useResource, type SnapshotClient } from "./client";
 import type { HomeData, WorkspaceData } from "./telemetry";
 import type { ArchivedData } from "./telemetry/types";
-import { State } from "./components";
+import { ResourceView, State } from "./components";
+import type { useLive } from "./realtime";
 import { type JumpTarget, jumpTargets, matchJumpTargets } from "./jump-targets";
 import { canFocus, handlePageKey, useWorkspaceKeys } from "./page-keys";
 import { type Navigate, type Route, selectTaskTab } from "./route";
@@ -24,6 +25,7 @@ interface QuickJumpProps {
   navigate: Navigate;
   client?: SnapshotClient;
   workspace?: WorkspaceData;
+  live: ReturnType<typeof useLive>;
 }
 
 function JumpOption({
@@ -70,7 +72,7 @@ function JumpOption({
 }
 
 /** One modal session per route binding, using accepted local and global candidates. */
-export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJumpProps) {
+export function QuickJump({ navbar, route, navigate, client, workspace, live }: QuickJumpProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [session, setSession] = useState<JumpSession>();
@@ -83,7 +85,7 @@ export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJ
   });
   const scope = readScope();
   const open = session?.scope === scope.key;
-  const home = useResource<HomeData>(open ? "/api/home" : null);
+  const home = useResource<HomeData>(open ? "/api/home" : null, live.homeRevision, live.completion("home"));
   const instances = home.resource.state === "ready" ? home.resource.value.instances : undefined;
   const allGroups = useMemo(() => {
     if (!open) return [];
@@ -173,7 +175,7 @@ export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJ
     if (event.key === "Escape") {
       event.preventDefault();
       if (!event.repeat) close();
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && event.target === input.current) {
       event.preventDefault();
       if (!event.repeat && active) choose(active);
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -243,11 +245,15 @@ export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJ
                 </div>
               ))}
             </div>
-            {matches.length === 0 && (
-              <p className="quick-jump-empty" role="status">
-                没有匹配的结果。
-              </p>
-            )}
+            <ResourceView {...home}>
+              {() =>
+                matches.length === 0 && (
+                  <p className="quick-jump-empty" role="status">
+                    没有匹配的结果。
+                  </p>
+                )
+              }
+            </ResourceView>
             <footer className="quick-jump-hint">1–5 切标签 · / 聚焦搜索 · Esc 关闭</footer>
           </div>
         </dialog>

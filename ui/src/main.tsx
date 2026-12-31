@@ -40,9 +40,9 @@ function App() {
   useLayoutEffect(() => () => client.dispose(), [client]);
   const invalidate = useCallback(
     (id?: string) => {
-      if (!id || !route.instanceId || id === route.instanceId) client.withdraw(id);
+      client.withdraw(id);
     },
-    [client, route.instanceId],
+    [client],
   );
   const live = useLive(
     route.instanceId,
@@ -103,7 +103,7 @@ function Page({
           taskTitle: data && "task" in data ? data.task.title : undefined,
         }}
         workspace={data && "instance" in data ? data : undefined}
-        {...{ route, navigate, client }}
+        {...{ route, navigate, client, live }}
       />
       <main className="workspace">
         <ResourceView

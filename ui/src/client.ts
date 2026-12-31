@@ -403,7 +403,7 @@ export class SnapshotClient {
   }
 
   withdraw(instanceId?: string): void {
-    if (!this.scope && instanceId) {
+    if (instanceId && this.scope?.instanceId !== instanceId) {
       const resource = this.get<unknown>("/api/home");
       if (resource.state === "ready" && validateHome(resource.value)) {
         const instances = resource.value.instances.map((row) =>
@@ -435,6 +435,8 @@ export class SnapshotClient {
         this.publish("/api/home", next);
         return;
       }
+      this.invalidate((path) => path === "/api/home", bindingFailure);
+      return;
     }
     this.invalidateInstance(bindingFailure);
   }

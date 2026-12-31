@@ -65,7 +65,7 @@ export function jumpTargets(
           href: taskHref(instanceId, task.task_id),
           ...(task.parent_task_id && { parentId: task.parent_task_id }),
         }),
-        key: `task-${encodeURIComponent(instanceId)}-${encodeURIComponent(task.task_id)}`,
+        key: `task-${encodeURIComponent(JSON.stringify([instanceId, task.task_id]))}`,
       })),
     });
   if (instances?.length) {
