@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { checkoutEnvironment, runGit, runProcess, type GitRunResult } from "../../git/git";
+import { runGit, runProcess, type GitRunResult } from "../../git/git";
 import {
   verificationStageCwd,
   type VerificationEnvironment,
@@ -16,6 +16,7 @@ import {
 import { VerificationLog } from "../../verification-runtime/execution/verification-log";
 import type { VerificationRun } from "../execution/verification-run";
 import type { VerificationSchedule } from "../execution/verification-scheduling";
+import { verificationBaseEnvironment } from "../execution/verification-preparation";
 import { createTemporaryDirectory } from "./verification-temp";
 
 export interface VerificationCheckout {
@@ -36,7 +37,7 @@ export function prepareVerificationCheckout(
 ): VerificationCheckout {
   const { root, snap, schedule, logDir } = run;
   let dir = snap.dir;
-  let baseEnv: NodeJS.ProcessEnv = { ...checkoutEnvironment(), ...commonEnv };
+  let baseEnv: NodeJS.ProcessEnv = { ...verificationBaseEnvironment("worktree"), ...commonEnv };
   schedule?.checkpoint();
 
   /** Check each configured stage's directory projection before executing project commands. */
@@ -104,8 +105,7 @@ export function prepareVerificationCheckout(
     const home = join(run.temporary, "home");
     mkdirSync(home, { mode: 0o700 });
     baseEnv = {
-      PATH: process.env.PATH,
-      LANG: process.env.LANG,
+      ...verificationBaseEnvironment(environment),
       HOME: home,
       TMPDIR: run.temporary,
       GIT_CONFIG_NOSYSTEM: "1",

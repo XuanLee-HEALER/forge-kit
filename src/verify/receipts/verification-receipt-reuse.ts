@@ -13,7 +13,7 @@ import {
   waiverReferenceValid,
 } from "../../ledger/review/baseline-waivers";
 import { recheckExecution, type executionSnapshot } from "../../ledger/delivery-checks/execution";
-import type { Ledger } from "../../ledger/store";
+import type { TaskReadAccess } from "../../ledger/base/types";
 import { withImmediateTx } from "../../ledger/base/transactions";
 import { evidenceSource } from "../../ledger/base/types";
 import {
@@ -27,6 +27,7 @@ import {
   recordedVerificationSelection,
   fullVerificationStatus,
   type FullVerificationMeta,
+  type VerificationStageResult,
 } from "../../verification-contracts/verification-receipt";
 import { verificationReuseKey } from "./verification-reuse";
 import type { VerificationCheckout } from "../isolation/verification-checkout";
@@ -35,7 +36,7 @@ import type { VerificationRun } from "../execution/verification-run";
 
 /** Scan newest receipts first, stopping at tool failures that invalidate earlier reuse candidates. */
 export function findReusableReceipt(
-  ledger: Ledger,
+  ledger: TaskReadAccess,
   snap: ReturnType<typeof executionSnapshot>,
   environment: VerificationEnvironment,
   stages: string[],
@@ -43,7 +44,10 @@ export function findReusableReceipt(
   reuseKey: string,
   selection: VerificationSelection,
   config: ReturnType<typeof resolveInstance>,
-  proofs: VerificationRun["incrementalProofs"],
+  proofs: ReadonlyMap<
+    string,
+    Pick<VerificationStageResult, "incremental_policy_sha256" | "incremental_execution_sha256">
+  >,
   profile?: string,
 ) {
   if (selection.selected_stages.some((id) => config.stages.get(id)?.value.always)) return;
@@ -165,6 +169,72 @@ export function findReusableReceipt(
   }
 }
 
+/** Use the same candidate and checkout observations for planning and execution reuse keys. */
+export function candidateReuseKey(
+  snap: ReturnType<typeof executionSnapshot>,
+  selection: VerificationSelection,
+  policyDigest: string,
+  checkout: Pick<VerificationCheckout, "dir" | "worktreeGitlinks">,
+  offline: boolean,
+  fixtures: Record<string, string>,
+  executionKeys?: unknown[],
+) {
+  return verificationReuseKey(
+    policyDigest,
+    { repo: snap.repo, base: selection.base_sha, head: snap.head, sha256: selection.changed_files_sha256 },
+    offline,
+    fixtures,
+    checkout.worktreeGitlinks && { checkout: checkout.dir, gitlinks: checkout.worktreeGitlinks },
+    executionKeys,
+  );
+}
+
+/** Resolve policy fingerprints lazily, retaining the observed proof for the actual environment. */
+export function reusePolicy(
+  root: string,
+  snap: ReturnType<typeof executionSnapshot>,
+  config: ReturnType<typeof resolveInstance>,
+  configuredEnvironment: VerificationEnvironment,
+  actualEnvironment: VerificationEnvironment,
+  policyDigest: string,
+  profile?: string,
+) {
+  const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
+  return (candidate?: string) => {
+    if (candidate !== "isolated" && candidate !== configuredEnvironment) return undefined;
+    if (!policies.has(candidate))
+      policies.set(
+        candidate,
+        verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir, profile),
+      );
+    return policies.get(candidate);
+  };
+}
+
+/** The final phase witness must still identify the whole reusable receipt. */
+export function matchesFullScopeWitness(
+  ledger: TaskReadAccess,
+  snap: ReturnType<typeof executionSnapshot>,
+  seq: number,
+  profile?: string,
+) {
+  const attachment = ledger
+    .getTaskRepos(snap.task_id)
+    .find((row) => row.repo === snap.repo && row.branch === snap.branch);
+  return (
+    !!attachment &&
+    finalVerificationWitness(
+      ledger,
+      snap.task_id,
+      attachment,
+      snap.dir,
+      snap.head,
+      snap.freeze_seq,
+      profile,
+    ) === seq
+  );
+}
+
 /** Bind the invocation to a reuse key and accept a receipt only after the live inputs are rechecked. */
 export function reuseVerification(
   run: VerificationRun,
@@ -180,27 +250,24 @@ export function reuseVerification(
   const { root, snap, schedule, fixtures, selection } = run;
   if (!selection) return;
   const ledger = run.ledger;
-  const { dir, worktreeGitlinks } = checkout;
   run.phase = "receipt reuse";
-  const policies = new Map<VerificationEnvironment, string>([[actualEnvironment, policyDigest]]);
-  /** Resolve policy fingerprints on demand for the configured environment or an isolated invocation. */
-  const expectedPolicy = (candidate?: string) => {
-    if (candidate !== "isolated" && candidate !== configuredEnvironment) return undefined;
-    if (!policies.has(candidate))
-      policies.set(
-        candidate,
-        verificationPolicy(root, snap.repo, snap.head, config, candidate, snap.dir, run.profile),
-      );
-    return policies.get(candidate);
-  };
-  const worktree = worktreeGitlinks && { checkout: dir, gitlinks: worktreeGitlinks };
+  const expectedPolicy = reusePolicy(
+    root,
+    snap,
+    config,
+    configuredEnvironment,
+    actualEnvironment,
+    policyDigest,
+    run.profile,
+  );
   const currentReuseKey = () =>
-    verificationReuseKey(
+    candidateReuseKey(
+      snap,
+      selection,
       policyDigest,
-      { repo: snap.repo, base: selection.base_sha, head: snap.head, sha256: selection.changed_files_sha256 },
+      checkout,
       offline,
       fixtures?.digests ?? {},
-      worktree,
       run.execution!.keys,
     );
   const candidateKey = currentReuseKey();
@@ -227,24 +294,7 @@ export function reuseVerification(
         run.profile,
       );
       if (!candidate) return;
-      if (run.fullScope) {
-        const attachment = ledger
-          .getTaskRepos(snap.task_id)
-          .find((row) => row.repo === snap.repo && row.branch === snap.branch);
-        if (
-          !attachment ||
-          finalVerificationWitness(
-            ledger,
-            snap.task_id,
-            attachment,
-            snap.dir,
-            snap.head,
-            snap.freeze_seq,
-            run.profile,
-          ) !== candidate.seq
-        )
-          return;
-      }
+      if (run.fullScope && !matchesFullScopeWitness(ledger, snap, candidate.seq, run.profile)) return;
       fixtures?.verify();
       run.checkForbiddenPaths?.();
       run.recheckCheckout?.();
