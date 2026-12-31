@@ -200,12 +200,20 @@ export function createSseHub(
     ledgers.delete(id);
   }
 
-  function resume(scope: Scope, lastId: string | null, client: Client) {
+  function resume(scope: Scope, lastId: string | null, connectedSeq: number, client: Client) {
     const prefix = `${scope.token}.`;
     const cursor = lastId?.startsWith(prefix) ? lastId.slice(prefix.length) : "";
-    const previousSeq = /^[0-9]+$/.test(cursor) ? Number(cursor) : -1;
+    const previousSeq = lastId === null ? connectedSeq : /^[0-9]+$/.test(cursor) ? Number(cursor) : -1;
     const firstBuffered = scope.buffer[0]?.seq ?? scope.seq + 1;
     if (Number.isSafeInteger(previousSeq) && previousSeq >= firstBuffered - 1 && previousSeq <= scope.seq) {
+      // First connections must replay changes observed while initialization was pending.
+      if (lastId === null)
+        client.send(
+          eventFrame(scope, previousSeq, {
+            event: "snapshot.required",
+            data: { instance_id: scope.instance?.id ?? null, reason: "initial" },
+          }),
+        );
       for (const frame of scope.buffer) if (frame.seq > previousSeq) client.send(frame.bytes);
     } else {
       client.send(
@@ -213,7 +221,7 @@ export function createSseHub(
           event: "snapshot.required",
           data: {
             instance_id: scope.instance?.id ?? null,
-            reason: lastId === null ? "initial" : "cursor_unavailable",
+            reason: "cursor_unavailable",
           },
         }),
       );
@@ -333,6 +341,7 @@ export function createSseHub(
         // A reconnect must observe current session ownership before buffered activity is replayed.
         const reconciliation = !first && lastId !== null ? subscribed.sessions?.refresh(true) : undefined;
         if (ended) return;
+        const connectedSeq = subscribed.seq;
         client.send(connected);
         const ready = () => {
           if (ended || !stillBound(subscribed)) {
@@ -342,7 +351,7 @@ export function createSseHub(
           client.replayReady = true;
           const initial = !subscribed.initialized;
           subscribed.initialized = true;
-          resume(subscribed, lastId, client);
+          resume(subscribed, lastId, connectedSeq, client);
           if (!ended && initial && subscribed.instance) {
             const health = ledgers.get(subscribed.instance.id)?.health;
             if (health) record(subscribed, health);
