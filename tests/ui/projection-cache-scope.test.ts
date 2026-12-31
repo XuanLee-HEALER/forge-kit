@@ -36,11 +36,6 @@ const missingTask = {
   retryable: false,
 };
 const unregistered = { code: "not_found", message: "The instance is not registered.", retryable: false };
-const offline = {
-  code: "instance_offline",
-  message: "The instance root is missing. Restore it and retry.",
-  retryable: true,
-};
 
 test("H04 reads current authorization and reports ledger errors despite a passing hot projection", async () => {
   const f = httpFixture();
@@ -130,42 +125,76 @@ test("H04 checkout changing between paired reads loses passing evidence and safe
     // Force a cache miss independently of the ref flip injected during the recomputation.
     writeFixtureFile(doc + ".next", initial);
     renameSync(doc + ".next", doc);
-    async function race(target: typeof server) {
+    const lock = join(w.workspace.path, ".workbench/kit-lock.json");
+    writeFixtureFile(lock + ".next", f.read(lock));
+    renameSync(lock + ".next", lock);
+    async function race(target: typeof server, warm = false) {
       checkoutReads = 0;
       probe.reset();
       armed = true;
       try {
-        const result = await f.exchange(target, path);
+        let result = await f.exchange(target, path);
+        const first = JSON.parse(result.body);
+        if (warm) {
+          expect(result.status).toBe(200);
+          const { freshness, ...old } = first;
+          expect(freshness).toEqual({ ...passing.freshness, stale: true, refreshing: true });
+          expect(old).toEqual(passing.body);
+        }
+        const deadline = Date.now() + 8000;
+        while (result.status === 200 && JSON.parse(result.body).freshness?.refreshing) {
+          expect(Date.now()).toBeLessThan(deadline);
+          await Bun.sleep(20);
+          result = await f.exchange(target, path);
+        }
         expect(checkoutReads).toBe(2);
         expect(probe.commands.length).toBeGreaterThan(0);
-        return { status: result.status, body: JSON.parse(result.body) };
+        const { freshness, ...body } = JSON.parse(result.body);
+        if (warm && freshness?.stale) {
+          expect(freshness).toEqual({ ...passing.freshness, stale: true, refreshing: false });
+          expect(body).toEqual(passing.body);
+        } else if (result.status === 200) {
+          const detail = body as TaskDetail;
+          expect(detail.readiness!.state).toBe("insufficient");
+          expect(detail.readiness!.attachments).toEqual([
+            expect.objectContaining({ repo: "app", reason: unsafeCheckout, result: null }),
+          ]);
+          expect(detail.stages.every((s) => s.state === "insufficient")).toBe(true);
+        } else {
+          expect({ status: result.status, body }).toEqual({ status: 503, body: { error: unreadable } });
+        }
+        return { status: result.status, freshness, body };
       } finally {
         armed = false;
       }
     }
-    const raced = await race(server);
-    if (raced.status === 200) {
-      const body = raced.body as TaskDetail;
-      expect(body.readiness!.state).toBe("insufficient");
-      expect(body.readiness!.attachments).toEqual([
-        expect.objectContaining({ repo: "app", reason: unsafeCheckout, result: null }),
-      ]);
-      expect(body.stages.every((s) => s.state === "insufficient")).toBe(true);
-    } else {
-      expect(raced).toEqual({ status: 503, body: { error: unreadable } });
-    }
+    const raced = await race(server, true);
     w.git(dir, "update-ref", ref, head, base);
-    expect(await race(f.start())).toEqual(raced);
+    await race(f.start());
 
     writeFixtureFile(doc, "Scope drift after unstable checkout\n");
-    const drifted = await sample<TaskDetail>(f, server, path, probe);
+    const drifted = await sample<TaskDetail>(
+      f,
+      server,
+      path,
+      probe,
+      undefined,
+      passing.freshness?.refreshed_at,
+    );
     const independent = await sample<TaskDetail>(f, f.start(), path, probe);
     expect(drifted.body).toEqual(independent.body);
     expect(drifted.body.spec!.drift_detected).toBe(true);
     expect(drifted.body.stages[0].state).toBe("fail");
     w.git(dir, "update-ref", ref, head, base);
     writeFixtureFile(doc, initial);
-    const recovered = await sample<TaskDetail>(f, server, path, probe);
+    const recovered = await sample<TaskDetail>(
+      f,
+      server,
+      path,
+      probe,
+      undefined,
+      drifted.freshness?.refreshed_at,
+    );
     expect(recovered.body).toEqual(passing.body);
     expect((await sample(f, server, path, probe)).git).toHaveLength(0);
     console.log(
@@ -227,7 +256,11 @@ test("H05 hot snapshots stay scoped to current registration, task membership and
           expect(detailRead.git).toHaveLength(0);
         } else {
           expect(overviewRead.git.length).toBeGreaterThan(0);
-          expect(detailRead.git.length).toBeGreaterThan(0);
+          // A detail may reuse the active task materialized by overview. A separate cold binding
+          // must still execute the real Git checks for this instance's own task.
+          const independent = await sample<TaskDetail>(f, f.start(), cacheDetail(cacheTask, id), probe);
+          expect(independent.git.length).toBeGreaterThan(0);
+          expect(independent.body).toEqual(detailRead.body);
         }
       }
     }
@@ -257,9 +290,12 @@ test("H05 hot snapshots stay scoped to current registration, task membership and
     f.registry([entryA]);
     expect((await detail("alpha")).body.task.title).toBe("Alpha project");
     renameSync(alpha.root, alpha.root + ".old");
+    const removed = await f.json<{ instances: { id: string }[] }>(server, "/api/instances");
+    expect(removed.instances.map(({ id }) => id)).not.toContain("alpha");
     for (const path of [cacheOverview("alpha"), cacheDetail(cacheTask, "alpha")])
-      expect(await f.json(server, path, 503)).toEqual({ error: offline });
+      expect(await f.json(server, path, 404)).toEqual({ error: unregistered });
     renameSync(entryG.root, alpha.root);
+    f.registry([entryA]);
     const replacement = await overview("alpha");
     expect(replacement.body.instance).toMatchObject({ id: "alpha", root: alpha.root });
     expect((await detail("alpha")).body.task.title).toBe("Replacement physical root");
@@ -271,7 +307,7 @@ test("H05 hot snapshots stay scoped to current registration, task membership and
       JSON.stringify({
         case: "H05",
         registry_and_root: true,
-        errors: [unregistered.code, offline.code, missingTask.code],
+        errors: [unregistered.code, missingTask.code],
       }),
     );
   } finally {
@@ -308,11 +344,13 @@ test("H05 a root replaced during a cold read cannot return or seed the stale pro
   try {
     expect(await f.json(server, path, 503)).toEqual({ error: unreadable });
     expect(switched).toBe(true);
+    const current = await f.json<{ instances: { id: string }[] }>(server, "/api/instances");
+    expect(current.instances.map(({ id }) => id)).toEqual(["alpha"]);
     const next = await sample<TaskDetail>(f, server, path, probe);
     expect(next.body.task.title).toBe("Current replacement");
     expect(next.body.task_repos).toEqual([]);
     expect((await sample<TaskDetail>(f, server, path, probe)).body).toEqual(next.body);
-    expect(await f.json(server, cacheDetail(cacheTask, "beta"), 503)).toEqual({ error: offline });
+    expect(await f.json(server, cacheDetail(cacheTask, "beta"), 404)).toEqual({ error: unregistered });
     console.log(
       JSON.stringify({ case: "H05", in_flight_root_change: true, stale_status: 503, current_status: 200 }),
     );

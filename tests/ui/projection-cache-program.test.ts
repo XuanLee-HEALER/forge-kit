@@ -45,7 +45,8 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
         [cacheDetail("cancelled-task"), "CANCELLED"],
       ] as const;
       for (const [path, status] of cases) {
-        const cold = await sample(f, server, path, probe);
+        const target = status === "OPEN" ? server : f.start();
+        const cold = await sample(f, target, path, probe);
         const detail = "task" in cold.body ? cold.body : cold.body.active_tasks[0];
         expect("task" in cold.body ? cold.body.task.status : null).toBe(status);
         expect(detail.readiness!.attachments.map(({ repo }) => repo)).toEqual(["app", "api"]);
@@ -54,7 +55,7 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
         if (checkedAt) {
           while (Date.now() <= Date.parse(checkedAt)) await Bun.sleep(1);
         }
-        const hot = await sample(f, server, path, probe, checkedAt);
+        const hot = await sample(f, target, path, probe, checkedAt);
         expect(comparable(hot.body)).toEqual(comparable(cold.body));
         if (status === "CLOSED") expect(cold.git).toHaveLength(0);
         else expect(cold.git.length).toBeGreaterThan(0);
@@ -70,6 +71,7 @@ test("H02 reuses multi-repo projections with a full Bun verification executable"
             hot_git: hot.git.length,
           }),
         );
+        if (target !== server) await target.stop(true);
       }
 
       const initial = await sample<TaskDetail>(f, server, cacheDetail(), probe);
