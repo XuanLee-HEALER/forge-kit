@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isolateHome } from "../helpers/hermetic";
 import { httpFixture, writeFixtureFile } from "./http-fixture";
-import { projectionFixture } from "./projection-fixture";
+import { expectStageContract, projectionFixture } from "./projection-fixture";
 
 isolateHome();
 
@@ -17,7 +17,9 @@ async function waitForDrift(
   do {
     const detail = await ui.detail(id);
     const overview = await ui.overview();
+    for (const row of overview.active_tasks) expectStageContract(row.stages);
     const active = overview.active_tasks.find(({ task_id }) => task_id === id);
+    expect(active).toBeDefined();
     // The two read models refresh independently. Compare their full projections after convergence.
     if (
       detail.spec?.drift_detected === drifted &&
