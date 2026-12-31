@@ -197,6 +197,9 @@ test(
       expect(m.query(id).markdown).toContain("Keep the recorded version");
       expect(JSON.stringify(m.query(id))).not.toContain("BODY-SENTINEL-ORIGINAL");
 
+      const customText =
+        "# Registered declaration\n\n## INV-08 Persist the contract\n\nBODY-SENTINEL-REGISTERED";
+      const file = fullSpec(f, customDir, customText);
       f.ledger(
         parentSession,
         "amend",
@@ -205,15 +208,16 @@ test(
         "requirement",
         "--reason",
         "Choose the registered draft",
+        "--spec-dir",
+        customDir,
       );
       expect(m.currentCache(id).spec).toMatchObject({
         state: "AMENDED",
         title: null,
         reason: expect.any(String),
       });
-      const customText =
-        "# Registered declaration\n\n## INV-08 Persist the contract\n\nBODY-SENTINEL-REGISTERED";
-      const file = fullSpec(f, customDir, customText);
+      expect(f.call(parentSession, "freeze", id, "--spec-dir", customDir).code).toBe(1);
+      confirmFixtureSpec(f.s.work, id, parentSession);
       f.ledger(parentSession, "freeze", id, "--spec-dir", customDir);
       const trusted = m.currentCache(id);
       expect(trusted.spec).toMatchObject({
