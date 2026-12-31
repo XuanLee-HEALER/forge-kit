@@ -1,6 +1,6 @@
 import { instanceApi, taskHref, useResource } from "../client";
 import { ResourceView, State, taskStatus, timestamp } from "../components";
-import { useInteractionState } from "../interaction-state";
+import { useInteractionPosition, useInteractionState } from "../interaction-state";
 import { ArchiveEvidenceHistory, ClosureNote } from "../modules/evidence-history";
 import type { useLive } from "../realtime";
 import { FreshnessNote, numberText, Placeholder, Signal, TableFrame } from "./shared";
@@ -10,6 +10,8 @@ const statuses = ["CLOSED", "CANCELLED", "ABANDONED"] as const;
 const pageSize = 20;
 
 export function Archived({ instanceId, live }: { instanceId: string; live: ReturnType<typeof useLive> }) {
+  const queryFocus = useInteractionPosition<HTMLInputElement>("archive.query", "focus");
+  const statusFocus = useInteractionPosition<HTMLSelectElement>("archive.status", "focus");
   const [query, setQuery] = useInteractionState("archive.query", "");
   const [status, setStatus] = useInteractionState("archive.status", "");
   const [cursors, setCursors] = useInteractionState("archive.cursors", [0]);
@@ -28,6 +30,7 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
         <label>
           搜索归档
           <input
+            ref={queryFocus}
             type="search"
             data-main-search
             aria-label="搜索归档任务"
@@ -42,6 +45,7 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
         <label>
           状态
           <select
+            ref={statusFocus}
             aria-label="归档状态"
             value={status}
             onChange={(event) => {
@@ -102,7 +106,10 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
                         <td>
                           {" "}
                           {task.evidence_summary ? (
-                            <ArchiveEvidenceHistory summary={task.evidence_summary} />
+                            <ArchiveEvidenceHistory
+                              stateKey={`archived.archive.history.${task.task_id}`}
+                              summary={task.evidence_summary}
+                            />
                           ) : (
                             "历史取证未知"
                           )}{" "}

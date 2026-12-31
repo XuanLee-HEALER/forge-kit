@@ -1,10 +1,11 @@
 import { FileText, ListTree } from "../icons";
-import { useInteractionState } from "../interaction-state";
+import { useInteractionPosition, useInteractionState } from "../interaction-state";
 import { BindingLine, Empty, Section, State, timestamp } from "../components";
 import type { ModuleProps } from "../registry/types";
 
 /** Render task milestones from the shared detail snapshot, with exact event navigation. */
 export function MilestoneTimeline({ task, openDig }: ModuleProps) {
+  const filterFocus = useInteractionPosition<HTMLSelectElement>("workflow.milestone.filter", "focus");
   const [filter, setFilter] = useInteractionState("workflow:milestone:filter", "");
   if (!task) return null;
   const { milestones } = task;
@@ -23,6 +24,7 @@ export function MilestoneTimeline({ task, openDig }: ModuleProps) {
       label={
         <select
           className="control"
+          ref={filterFocus}
           aria-label="里程碑类型"
           value={filter}
           onChange={(event) => setFilter(event.currentTarget.value)}

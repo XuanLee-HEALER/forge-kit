@@ -1,4 +1,4 @@
-import { useInteractionState } from "../../interaction-state";
+import { useInteractionPosition, useInteractionState } from "../../interaction-state";
 import { Fragment } from "react";
 import { useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
@@ -98,12 +98,24 @@ function DiffHunkRows({ hunk, view }: { hunk: DiffHunk; view: DiffView }) {
 }
 
 function DiffBody({ value, view }: { value: FileDiff; view: DiffView }) {
+  const position = useInteractionPosition<HTMLDivElement>(
+    JSON.stringify([
+      "changes.patch",
+      value.repo,
+      value.mode,
+      value.commit,
+      value.base_sha,
+      value.head_sha,
+      value.path,
+      view,
+    ]),
+  );
   if (!value.available) return <Empty>该文件差异当前不可用。</Empty>;
   if (value.binary) return <Empty>二进制文件，没有文本差异。</Empty>;
   if (value.truncated) return <Empty>补丁超过显示上限，正文已省略。</Empty>;
   if (!value.hunks.length) return <Empty>该文件没有可显示的文本行差异。</Empty>;
   return (
-    <div className="diff-scroll" tabIndex={0} role="region" aria-label="文件补丁">
+    <div ref={position} className="diff-scroll" tabIndex={0} role="region" aria-label="文件补丁">
       <table className="diff-lines mono" data-view={view}>
         <thead>
           {view === "split" ? (
@@ -187,7 +199,22 @@ export function DiffPreview({
               )}
               {value.available && <ChangeCounts added={value.added} deleted={value.deleted} />}
               <ObservationWarnings warnings={value.warnings} />
-              <DiffBody value={value} view={view} />
+              <DiffBody
+                key={JSON.stringify([
+                  value.repo,
+                  value.mode,
+                  value.commit,
+                  value.base_sha,
+                  value.head_sha,
+                  value.path,
+                  value.available,
+                  value.binary,
+                  value.truncated,
+                  Boolean(value.hunks.length),
+                ])}
+                value={value}
+                view={view}
+              />
             </>
           ) : (
             <Empty>文件差异与当前比较范围不一致，请刷新变更。</Empty>

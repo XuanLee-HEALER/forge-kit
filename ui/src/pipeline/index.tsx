@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { InteractionDetails, useInteractionPosition } from "../interaction-state";
 import type { TaskDetail } from "../contracts";
 import { SpecGate, MilestoneTimeline } from "../modules/task-summary";
 import { AdvancementHistory, ApprovalHistory } from "../modules/task-summary-history";
@@ -42,6 +43,7 @@ export function Workflow({
   setDetailOpen: (open: boolean) => void;
   detailStatus?: ReactNode;
 }) {
+  const detailPosition = useInteractionPosition<HTMLDetailsElement>("workflow.complete", "summary");
   if (!validateWorkflow(data) || data.task.task_id !== taskId)
     return <p role="alert">工作流响应无法核验。请重新加载。</p>;
   const openEvent = (seq: number) => openDig({ kind: "event", seq });
@@ -79,7 +81,7 @@ export function Workflow({
             <Unknown />
           ) : (
             data.children.length > 0 && (
-              <details>
+              <InteractionDetails stateKey="workflow.children">
                 <summary>子任务 ({data.children.length})</summary>
                 {data.children.map((child) => (
                   <div className="pipeline-child" key={child.task_id}>
@@ -97,7 +99,7 @@ export function Workflow({
                     </dl>
                   </div>
                 ))}
-              </details>
+              </InteractionDetails>
             )
           )}
         </div>
@@ -129,32 +131,50 @@ export function Workflow({
             ))
           )}
         </div>
-        {data.evidence_summary && <TaskEvidenceHistory summary={data.evidence_summary} />}
+        {data.evidence_summary && (
+          <TaskEvidenceHistory stateKey="workflow.history" summary={data.evidence_summary} />
+        )}
         {data.readiness && (
-          <details className="pipeline-readiness-detail">
+          <InteractionDetails stateKey="workflow.readiness" className="pipeline-readiness-detail">
             <summary>就绪详情</summary>
             <TextList items={data.readiness.missing} />
-            {data.readiness.attachments?.map((attachment, index) => (
-              <div className="pipeline-round" key={index}>
+            {data.readiness.attachments?.map((attachment) => (
+              <div
+                className="pipeline-round"
+                key={JSON.stringify([
+                  attachment.repo,
+                  attachment.branch,
+                  attachment.head_sha,
+                  attachment.freeze_seq,
+                ])}
+              >
                 <BindingFacts binding={attachment} />
                 <Status value={attachment.state} />
                 <TextList items={attachment.result?.missing} />
                 {attachment.reason && <p>{attachment.reason}</p>}
                 {attachment.result && (
-                  <details>
+                  <InteractionDetails
+                    stateKey={JSON.stringify([
+                      "workflow.readiness.record",
+                      attachment.repo,
+                      attachment.branch,
+                      attachment.head_sha,
+                      attachment.freeze_seq,
+                    ])}
+                  >
                     <summary>完整就绪记录</summary>
                     <JsonFact value={attachment.result} />
-                  </details>
+                  </InteractionDetails>
                 )}
               </div>
             ))}
-          </details>
+          </InteractionDetails>
         )}
         {data.attachment_evidence?.length ? (
-          <details className="pipeline-readiness-detail">
+          <InteractionDetails stateKey="workflow.attachmentHistory" className="pipeline-readiness-detail">
             <summary>仓库历史取证</summary>
-            {data.attachment_evidence.map((entry, index) => (
-              <div key={index}>
+            {data.attachment_evidence.map((entry) => (
+              <div key={JSON.stringify([entry.repo, entry.branch])}>
                 <code>
                   {entry.repo} · {entry.branch}
                 </code>
@@ -163,7 +183,7 @@ export function Workflow({
                 ))}
               </div>
             ))}
-          </details>
+          </InteractionDetails>
         ) : null}
         <nav className="pipeline-nav" aria-label="工作流五节点">
           {nodes.map((node) => (
@@ -196,7 +216,7 @@ export function Workflow({
           </button>
         </nav>
       </header>
-      <details className="pipeline-stage-evidence" open={detailOpen}>
+      <details ref={detailPosition} className="pipeline-stage-evidence" open={detailOpen}>
         <summary
           onClick={(event) => {
             event.preventDefault();

@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instanceApi, taskApi, SnapshotClient, SnapshotContext, useResource } from "./client";
 import { ResourceView } from "./components";
-import { InteractionProvider } from "./interaction-state";
+import { InteractionProvider, InteractionViewport } from "./interaction-state";
 import { ModuleStack } from "./registry/stack";
 import { InstanceCostPage } from "./modules/cost";
 import { TaskTreeExpansionProvider } from "./modules/task-tree";
@@ -133,40 +133,42 @@ function Page({
               : request.retry
           }
         >
-          {(value) =>
-            id && task ? (
-              <TaskPage
-                instanceId={id}
-                taskId={task}
-                tab={route.tab}
-                target={route.target}
-                live={live}
-                navigate={navigate}
-                workflow={value as WorkflowData}
-              />
-            ) : id ? (
-              route.cost ? (
-                <InstanceCostPage instanceId={id} revision={live.revision(detailTopics)} />
+          {(value) => (
+            <InteractionViewport>
+              {id && task ? (
+                <TaskPage
+                  instanceId={id}
+                  taskId={task}
+                  tab={route.tab}
+                  target={route.target}
+                  live={live}
+                  navigate={navigate}
+                  workflow={value as WorkflowData}
+                />
+              ) : id ? (
+                route.cost ? (
+                  <InstanceCostPage instanceId={id} revision={live.revision(detailTopics)} />
+                ) : (
+                  <>
+                    <Workspace data={value as WorkspaceData} instanceId={id} live={live} />
+                    <ModuleStack
+                      slot="cockpit"
+                      globals
+                      live={live}
+                      props={{
+                        instanceId: id,
+                        workspace: value as WorkspaceData,
+                        connectionRevision: live.connectionRevision,
+                        openDig: () => {},
+                      }}
+                    />
+                  </>
+                )
               ) : (
-                <>
-                  <Workspace data={value as WorkspaceData} instanceId={id} live={live} />
-                  <ModuleStack
-                    slot="cockpit"
-                    globals
-                    live={live}
-                    props={{
-                      instanceId: id,
-                      workspace: value as WorkspaceData,
-                      connectionRevision: live.connectionRevision,
-                      openDig: () => {},
-                    }}
-                  />
-                </>
-              )
-            ) : (
-              <Home data={value as HomeData} />
-            )
-          }
+                <Home data={value as HomeData} />
+              )}
+            </InteractionViewport>
+          )}
         </ResourceView>
       </main>
     </>

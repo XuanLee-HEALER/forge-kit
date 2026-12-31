@@ -161,7 +161,10 @@ function ActiveTable({ tasks, instanceId }: { tasks: WorkspaceTask[]; instanceId
                 className="telemetry-history"
               >
                 <summary>历史取证</summary>
-                <TaskEvidenceHistory summary={task.evidence_summary} />
+                <TaskEvidenceHistory
+                  stateKey={`workspace.history.records.${task.task_id}`}
+                  summary={task.evidence_summary}
+                />
               </InteractionDetails>
             )}
             {task.phase_summary && (

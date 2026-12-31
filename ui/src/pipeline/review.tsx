@@ -1,3 +1,4 @@
+import { InteractionDetails } from "../interaction-state";
 import type { Stage } from "../contracts";
 import {
   BindingFacts,
@@ -132,18 +133,26 @@ export function ReviewSection({
       ) : groups.length === 0 ? (
         <p className="muted">无评审记录</p>
       ) : (
-        groups.map((group, index) => (
+        groups.map((group) => (
           <div
             className="pipeline-group"
-            key={JSON.stringify([group.repo, group.branch, group.head_sha, group.freeze_seq, index])}
+            key={JSON.stringify([group.repo, group.branch, group.head_sha, group.freeze_seq])}
           >
             <BindingFacts binding={group} />
             <RoleMatrix group={group} />
             {group.result != null && (
-              <details>
+              <InteractionDetails
+                stateKey={JSON.stringify([
+                  "workflow.review.result",
+                  group.repo,
+                  group.branch,
+                  group.head_sha,
+                  group.freeze_seq,
+                ])}
+              >
                 <summary>评审结果</summary>
                 <JsonFact value={group.result} />
-              </details>
+              </InteractionDetails>
             )}
             {group.rounds == null ? (
               <Unknown />

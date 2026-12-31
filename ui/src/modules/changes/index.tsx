@@ -1,4 +1,4 @@
-import { useInteractionState } from "../../interaction-state";
+import { useInteractionPosition, useInteractionState } from "../../interaction-state";
 import { GitBranch, RotateCw, Search } from "../../icons";
 import { useLayoutEffect } from "react";
 import { taskApi } from "../../client";
@@ -163,6 +163,7 @@ function ChangeBrowser({
   initialPath?: string;
   patchVersion: number;
 }) {
+  const searchFocus = useInteractionPosition<HTMLInputElement>("changes.search", "focus");
   const [filter, setFilter] = useInteractionState<Filter>("changes.filter", "all");
   const [search, setSearch] = useInteractionState("changes.search", "");
   const [selectedPath, setPath] = useInteractionState("changes.path", initialPath);
@@ -200,6 +201,7 @@ function ChangeBrowser({
           <input
             type="search"
             data-main-search
+            ref={searchFocus}
             aria-label="搜索文件"
             placeholder="搜索文件"
             value={search}

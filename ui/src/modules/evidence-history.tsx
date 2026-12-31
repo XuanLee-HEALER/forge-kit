@@ -1,3 +1,4 @@
+import { InteractionDetails } from "../interaction-state";
 import { ChevronDown } from "../icons";
 import { timestamp } from "../components";
 import type { Closure, EvidenceHistory, EvidenceKind, EvidenceSummary, StageId } from "../contracts";
@@ -119,7 +120,7 @@ export function HistoryHint({
 }
 
 /** Keep counts and recency scannable and reveal full pass and failure bindings on demand. */
-export function TaskEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
+export function TaskEvidenceHistory({ summary, stateKey }: { summary: EvidenceSummary; stateKey: string }) {
   const hasReceipts = kinds.some((kind) => summary[kind].latest_pass || summary[kind].latest_failure);
   return (
     <div className="task-evidence-history" aria-label="历史取证">
@@ -130,23 +131,29 @@ export function TaskEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
         ))}
       </div>
       {hasReceipts && (
-        <details className="history-records">
+        <InteractionDetails stateKey={stateKey} className="history-records">
           <summary>查看历史回执</summary>
           {kinds
             .filter((kind) => summary[kind].latest_pass || summary[kind].latest_failure)
             .map((kind) => (
               <HistoryHint key={kind} kind={kind} history={summary[kind]} expanded />
             ))}
-        </details>
+        </InteractionDetails>
       )}
     </div>
   );
 }
 
 /** Keep archived rows compact while exposing each historical binding in line when opened. */
-export function ArchiveEvidenceHistory({ summary }: { summary: EvidenceSummary }) {
+export function ArchiveEvidenceHistory({
+  summary,
+  stateKey,
+}: {
+  summary: EvidenceSummary;
+  stateKey: string;
+}) {
   return (
-    <details className="archive-history">
+    <InteractionDetails stateKey={stateKey} className="archive-history">
       <summary>
         <HistoryHint kind="overall" history={summary.overall} />
         <ChevronDown size={13} aria-hidden="true" />
@@ -154,6 +161,6 @@ export function ArchiveEvidenceHistory({ summary }: { summary: EvidenceSummary }
       {kinds.map((kind) => (
         <HistoryHint key={kind} kind={kind} history={summary[kind]} expanded />
       ))}
-    </details>
+    </InteractionDetails>
   );
 }

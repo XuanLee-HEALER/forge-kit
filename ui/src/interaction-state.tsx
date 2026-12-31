@@ -65,6 +65,83 @@ export function useInteractionState<T>(key: string, initial?: T | (() => T), sav
   return [value, setValue];
 }
 
+interface ViewportPosition {
+  pageTop: number;
+  pageLeft: number;
+}
+
+const viewportKey = "page.viewport";
+
+/** Capture document scroll before the workbench removes its unverified subtree. */
+export function InteractionViewport({ children }: { children: ReactNode }) {
+  const owner = useContext(InteractionContext);
+  const saved = owner?.values;
+  useLayoutEffect(() => {
+    const position = saved?.get(viewportKey) as ViewportPosition | undefined;
+    saved?.delete(viewportKey);
+    if (position && document.activeElement === document.body)
+      window.scrollTo(position.pageLeft, position.pageTop);
+    return () => {
+      if (owner?.rechecking()) saved?.set(viewportKey, { pageTop: window.scrollY, pageLeft: window.scrollX });
+      else saved?.delete(viewportKey);
+    };
+  }, [saved]);
+  return <>{children}</>;
+}
+
+interface ElementPosition {
+  top: number;
+  left: number;
+  pageTop: number;
+  pageLeft: number;
+  focused: boolean;
+  restoreViewport: boolean;
+}
+
+/** Retain the position of a verified evidence element until that same identity remounts. */
+export function useInteractionPosition<T extends HTMLElement>(
+  key: string,
+  mode: "scroll" | "summary" | "focus" = "scroll",
+) {
+  const ref = useRef<T>(null);
+  const owner = useContext(InteractionContext);
+  const saved = owner?.values;
+  const positionKey = JSON.stringify(["position", key]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const focusTarget = mode === "summary" ? element.querySelector<HTMLElement>(":scope > summary") : element;
+    const position = saved?.get(positionKey) as ElementPosition | undefined;
+    saved?.delete(positionKey);
+    if (position) {
+      element.scrollTop = position.top;
+      element.scrollLeft = position.left;
+      if (document.activeElement === document.body) {
+        if (position.restoreViewport) window.scrollTo(position.pageLeft, position.pageTop);
+        if (position.focused) focusTarget?.focus({ preventScroll: true });
+      }
+    }
+    return () => {
+      if (!owner?.rechecking()) {
+        saved?.delete(positionKey);
+        return;
+      }
+      const focused = focusTarget === document.activeElement;
+      const viewport = saved?.get(viewportKey) as ViewportPosition | undefined;
+      if (mode === "focus" && !focused) return;
+      saved?.set(positionKey, {
+        top: element.scrollTop,
+        left: element.scrollLeft,
+        pageTop: viewport?.pageTop ?? window.scrollY,
+        pageLeft: viewport?.pageLeft ?? window.scrollX,
+        focused,
+        restoreViewport: mode === "scroll" || focused,
+      });
+    };
+  }, [saved, positionKey, mode]);
+  return ref;
+}
+
 /** Preserve native disclosure choices along with the surrounding panel's controls. */
 export function InteractionDetails({
   stateKey,
@@ -72,10 +149,12 @@ export function InteractionDetails({
   onToggle,
   ...props
 }: ComponentPropsWithoutRef<"details"> & { stateKey: string }) {
-  const [open, setOpen] = useInteractionState(stateKey, initial);
+  const position = useInteractionPosition<HTMLDetailsElement>(stateKey, "summary");
+  const [open, setOpen] = useInteractionState(stateKey, initial, (value) => position.current?.open ?? value);
   return (
     <details
       {...props}
+      ref={position}
       open={open}
       onToggle={(event) => {
         setOpen(event.currentTarget.open);

@@ -147,7 +147,12 @@ function ActiveTaskCard({
           </span>
         </div>
       </footer>
-      {task.evidence_summary && <TaskEvidenceHistory summary={task.evidence_summary} />}
+      {task.evidence_summary && (
+        <TaskEvidenceHistory
+          stateKey={`cockpit.history.records.${task.task_id}`}
+          summary={task.evidence_summary}
+        />
+      )}
     </article>
   );
 }
@@ -257,7 +262,12 @@ function ArchiveTaskStatus({ task }: { task: ArchivedTask }) {
 function ArchiveTaskEvidence({ task }: { task: ArchivedTask }) {
   return (
     <>
-      {task.evidence_summary && <ArchiveEvidenceHistory summary={task.evidence_summary} />}
+      {task.evidence_summary && (
+        <ArchiveEvidenceHistory
+          stateKey={`cockpit.archive.history.${task.task_id}`}
+          summary={task.evidence_summary}
+        />
+      )}
       {task.closure && <ClosureNote closure={task.closure} />}
     </>
   );

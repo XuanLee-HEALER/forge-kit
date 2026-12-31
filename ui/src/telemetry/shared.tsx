@@ -1,3 +1,4 @@
+import { useInteractionPosition } from "../interaction-state";
 import type { ReactNode } from "react";
 import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { timestamp } from "../components";
@@ -141,11 +142,13 @@ export function Disclosure({
   summary?: ReactNode;
   children: ReactNode;
 }) {
+  const focus = useInteractionPosition<HTMLButtonElement>(`workspace.disclosure.${panel ?? label}`, "focus");
   return (
     <section className="telemetry-panel">
       <div className="telemetry-disclosure-header">
         <button
           className="telemetry-disclosure"
+          ref={focus}
           data-panel={panel}
           type="button"
           aria-expanded={open}
