@@ -56,6 +56,7 @@ export function useLive(
   };
   useEffect(() => {
     const source = new EventSource("/api/events");
+    const observedHealth = new Set<string>();
     source.onopen = () => {
       setStatus("connected");
       setConnectionRevision(++sequence.current);
@@ -65,6 +66,11 @@ export function useLive(
       source.addEventListener(topic, (event) => {
         const data = decode(event);
         if (!data || (topic === "snapshot.required" && data.reason === "initial")) return;
+        if (topic === "instance.health" && data.instance_id && !observedHealth.has(data.instance_id)) {
+          observedHealth.add(data.instance_id);
+          // The initial successful health sample is covered by the connection refresh.
+          if (data.available === true) return;
+        }
         if (topic === "registry.updated" || (topic === "instance.health" && data.available === false))
           onInvalidate.current(data.instance_id ?? undefined, topic === "registry.updated");
         receive(topic, data);
@@ -75,7 +81,14 @@ export function useLive(
     if (!sessions || !id || !taskId) return;
     const source = new EventSource(`/api/events?${new URLSearchParams({ instance: id, task: taskId })}`);
     const refresh = () => receive("session.activity", { instance_id: id, task_id: taskId });
-    source.onopen = refresh;
+    let reconnecting = false;
+    source.onerror = () => {
+      reconnecting = true;
+    };
+    source.onopen = () => {
+      // The newly opened panel already reads its snapshot. Recover independently after a disconnect.
+      if (reconnecting) refresh();
+    };
     source.addEventListener("snapshot.required", (event) => {
       const data = decode(event);
       if (
