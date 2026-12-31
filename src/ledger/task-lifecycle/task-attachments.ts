@@ -196,7 +196,7 @@ export function detachRepo(ledger: LedgerReader, params: DetachRepoParams): Even
       event_type: "REPO_DETACHED",
       actor: params.actor ?? "agent",
       session_id: params.session_id,
-      repo: params.repo,
+      repo: canonicalRepoPath(ledger.workbenchRoot, existing.repo),
       branch: params.branch,
       sha: existing.head_sha ?? existing.base_sha ?? null,
       payload: {
