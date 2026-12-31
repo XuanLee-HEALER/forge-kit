@@ -203,6 +203,47 @@ test("B04 task retry restores media after a transient instance failure with the 
   expect(client.get(metadata)).toMatchObject({ state: "failed", invalidated: true });
 });
 
+const freshness = { stale: true, refreshing: true, refreshed_at: null };
+const workflowValue = (taskId: string) => ({
+  task: { task_id: taskId, title: taskId, status: "OPEN", endpoint: "local", parent_task_id: null },
+  parent: null,
+  children: null,
+  task_repos: null,
+  readiness: null,
+  spec: null,
+  phase: null,
+  review: null,
+  verify: null,
+  ship: null,
+  gaps: null,
+  freshness,
+});
+const workspaceValue = (root: string) => ({
+  instance: {
+    id: "fixture",
+    name: "fixture",
+    root,
+    online: true,
+    active_task_count: null,
+    kit_version: null,
+    unavailable_reason: null,
+  },
+  health: {
+    status: "unknown",
+    issue_count: null,
+    hygiene_count: null,
+    hooks_trusted: null,
+    hooks_total: null,
+    top_issue: null,
+    runs_bytes: null,
+  },
+  blueprint: null,
+  attention: null,
+  active_tasks: null,
+  archived_count: null,
+  freshness,
+});
+
 for (const endpoint of ["overview", "workspace"]) {
   test(`T08 ${endpoint} identity mismatch withdraws the entire instance snapshot`, async () => {
     const binding = "fixture-binding";
@@ -215,15 +256,12 @@ for (const endpoint of ["overview", "workspace"]) {
     });
     const path = `${instance}/${endpoint}`;
     const workflow = `${task}/workflow`;
-    await prime(path, { instance: { id: "fixture", root } }, binding);
-    await prime(workflow, { task: { task_id: "alpha" } }, binding);
+    await prime(path, workspaceValue(root), binding);
+    await prime(workflow, workflowValue("alpha"), binding);
     client.subscribe(path, () => {});
     client.subscribe(workflow, () => {});
     responses.set(path, () =>
-      Response.json(
-        { instance: { id: "fixture", root: "/another-fixture" } },
-        { headers: { "X-Forge-Binding": binding } },
-      ),
+      Response.json(workspaceValue("/another-fixture"), { headers: { "X-Forge-Binding": binding } }),
     );
     await client.read(path, 1);
     expect(client.get(path)).toMatchObject({ state: "failed", invalidated: true });
@@ -238,16 +276,16 @@ test("T08 a workflow identity mismatch withdraws its dependent evidence without 
   const workflow = `${task}/workflow`;
   const evidence = `${task}/artifact?scope=spec&path=ssot.md`;
   const independent = `${instance}/tasks/beta/workflow`;
-  await prime(workflow, { task: { task_id: "alpha" } }, binding);
+  await prime(workflow, workflowValue("alpha"), binding);
   await prime(evidence, "old evidence", binding);
-  await prime(independent, { task: { task_id: "beta" } }, binding);
+  await prime(independent, workflowValue("beta"), binding);
   client.subscribe(workflow, () => {});
   client.subscribe(evidence, () => {});
   const late = Promise.withResolvers<Response>();
   responses.set(evidence, () => late.promise);
   const request = client.read(evidence, 1);
   responses.set(workflow, () =>
-    Response.json({ task: { task_id: "beta" } }, { headers: { "X-Forge-Binding": binding } }),
+    Response.json(workflowValue("beta"), { headers: { "X-Forge-Binding": binding } }),
   );
   await client.read(workflow, 1);
   expect(client.get(workflow)).toMatchObject({ state: "failed", invalidated: true });
@@ -255,6 +293,6 @@ test("T08 a workflow identity mismatch withdraws its dependent evidence without 
   late.resolve(Response.json("late evidence", { headers: { "X-Forge-Binding": binding } }));
   await request;
   expect(client.get(evidence)).toMatchObject({ state: "failed", invalidated: true });
-  expect(client.get(independent)).toMatchObject({ state: "ready", value: { task: { task_id: "beta" } } });
+  expect(client.get(independent)).toMatchObject({ state: "ready", value: workflowValue("beta") });
   expect(client.bindingState.valid).toBe(true);
 });
