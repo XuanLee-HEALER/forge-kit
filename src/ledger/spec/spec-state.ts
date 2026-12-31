@@ -1,4 +1,5 @@
 import { aggregateReviewFloors, settleReviewFloors } from "./review-floors";
+import { reviewAliasHistory } from "./review-aliases";
 import { ReviewHistory } from "./review-history";
 import { relative, resolve } from "node:path";
 import { canonicalRepoPath } from "../../workbench/config";
@@ -143,8 +144,10 @@ export function replaySpecEvents(
   > & {
     valid: number;
   })[];
-  const review = new ReviewHistory(ledger.workbenchRoot, (repo) =>
-    canonicalRepoPath(ledger.workbenchRoot, repo),
+  const review = new ReviewHistory(
+    ledger.workbenchRoot,
+    reviewAliasHistory(ledger.workbenchRoot, rows),
+    (repo) => canonicalRepoPath(ledger.workbenchRoot, repo),
   );
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
@@ -279,7 +282,13 @@ export function replaySpecEvents(
     pendingReviewAmendments: review.pending,
     invalidReviewAmendment: review.invalid,
     reviewBindings: review.bindings,
+    reviewHistory: review,
   };
+}
+
+/** Capture resolved legacy mount identities only for an explicitly selected amendment. */
+export function unrecordedReviewAliases(ledger: TaskReadAccess, taskId: string, repos: ReadonlySet<string>) {
+  return readSpecEvents(ledger, taskId).reviewHistory.unrecordedAliases(repos);
 }
 
 /** Compute the persisted aggregate using the same replay and settlement as historical reads. */

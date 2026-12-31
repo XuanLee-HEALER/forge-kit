@@ -1,6 +1,6 @@
 import { readGitlinkIdentity } from "./frozen-lock-validation";
 import { reviewRoles } from "../../workbench/config";
-import type { EventRecord, SpecAmendedPayload, SpecFrozenPayload } from "../base/types";
+import type { SpecAmendedPayload, SpecFrozenPayload } from "../base/types";
 import {
   aggregateReviewFloors,
   recordedRepoPath,
@@ -10,7 +10,7 @@ import {
   type ReviewBinding,
 } from "./review-floors";
 
-type ReviewEvent = Pick<EventRecord, "seq" | "event_type" | "repo" | "branch" | "payload_json">;
+import type { ReviewHistoryEvent, ReviewRepoAlias, reviewAliasHistory } from "./review-aliases";
 
 /** Fold the review portion of ordered specification history without checkout or lock inspection. */
 export class ReviewHistory {
@@ -22,9 +22,11 @@ export class ReviewHistory {
   floor = 0;
   private stale = false;
   private readonly mounts = new Map<string, Set<string>>();
+  private readonly activeAliases = new Map<string, ReviewRepoAlias & { raw: string; branch: string }>();
 
   constructor(
     private readonly root: string,
+    private readonly recorded: ReturnType<typeof reviewAliasHistory>,
     private readonly resolveLegacyRepo?: (repo: string) => string,
   ) {}
 
@@ -36,10 +38,45 @@ export class ReviewHistory {
     return aggregateReviewFloors(this.snapshot, this.mountedRepos());
   }
 
-  apply(row: ReviewEvent) {
+  /** Capture only previously unrecorded, currently mounted legacy identities for the selected repositories. */
+  unrecordedAliases(repos: ReadonlySet<string>): ReviewRepoAlias[] {
+    return [...this.activeAliases.values()]
+      .filter(({ attach_seq, repo }) => repos.has(repo) && !this.recorded.aliases.has(attach_seq))
+      .map(({ attach_seq, repo }) => ({ attach_seq, repo }))
+      .sort((a, b) => a.attach_seq - b.attach_seq);
+  }
+
+  /** Match an event to its active recorded repository identity without another checkout lookup. */
+  repoForEvidence(repo: string, branch: string | null) {
+    const raw = recordedRepoPath(this.root, repo);
+    if (!branch) {
+      const targets = new Set(
+        [...this.activeAliases.values()].filter((alias) => alias.raw === raw).map((alias) => alias.repo),
+      );
+      return targets.size === 1 ? [...targets][0] : raw;
+    }
+    return this.activeAliases.get(JSON.stringify([raw, branch]))?.repo ?? raw;
+  }
+
+  apply(row: ReviewHistoryEvent): string | undefined {
     if (row.event_type === "REPO_ATTACHED" || row.event_type === "REPO_DETACHED") {
       if (!row.repo || !row.branch) return;
-      let repo = recordedRepoPath(this.root, row.repo);
+      const raw = recordedRepoPath(this.root, row.repo);
+      const rawKey = JSON.stringify([raw, row.branch]);
+      let repo = raw;
+      if (row.event_type === "REPO_ATTACHED") {
+        try {
+          repo = this.recorded.aliases.get(row.seq) ?? this.resolveLegacyRepo?.(row.repo) ?? raw;
+        } catch {
+          // Preserve the recorded identity when a legacy checkout is unavailable.
+        }
+        if (repo !== raw)
+          this.activeAliases.set(rawKey, { attach_seq: row.seq, repo, raw, branch: row.branch });
+        else {
+          for (const [key, alias] of this.activeAliases)
+            if (alias.repo === repo && alias.branch === row.branch) this.activeAliases.delete(key);
+        }
+      } else repo = this.activeAliases.get(rawKey)?.repo ?? raw;
       if (row.event_type === "REPO_DETACHED" && !this.mounts.get(repo)?.has(row.branch)) {
         // Legacy detach writers could persist the original alias. The recorded
         // checkout may identify the original canonical attachment without I/O.
@@ -59,9 +96,13 @@ export class ReviewHistory {
       }
       const branches = this.mounts.get(repo) ?? new Set<string>();
       if (row.event_type === "REPO_ATTACHED") branches.add(row.branch);
-      else branches.delete(row.branch);
+      else {
+        branches.delete(row.branch);
+        for (const [key, alias] of this.activeAliases)
+          if (alias.repo === repo && alias.branch === row.branch) this.activeAliases.delete(key);
+      }
       this.mounts.set(repo, branches);
-      return;
+      return repo;
     }
     if (row.event_type !== "SPEC_FROZEN" && row.event_type !== "SPEC_AMENDED") return;
     const previous = this.freeze === null ? undefined : this.bindings.get(this.freeze);
@@ -73,7 +114,9 @@ export class ReviewHistory {
           throw new Error("Invalid amendment");
         if (payload.stale_stages !== undefined && !Array.isArray(payload.stale_stages))
           throw new Error("Invalid amendment stages");
-        const amendment = reviewAmendment(this.root, payload, this.mountedRepos());
+        const amendment = this.recorded.invalid.has(row.seq)
+          ? undefined
+          : reviewAmendment(this.root, payload, this.mountedRepos());
         if (amendment) this.pending.push(amendment);
         else this.invalid = true;
         if (payload.stale_stages?.includes("review")) this.stale = true;

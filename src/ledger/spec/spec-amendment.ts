@@ -2,7 +2,8 @@ import { sha256Hex } from "../../shared/hash";
 import { realpathSync } from "node:fs";
 import { canonicalRepoPath } from "../../workbench/config";
 import { type readFreezeDocuments, resolveSpecDirectory } from "./spec-documents";
-import { getSpecState, VALID_SPEC_AMEND_SCOPES } from "./spec-state";
+import { getSpecState, unrecordedReviewAliases, VALID_SPEC_AMEND_SCOPES } from "./spec-state";
+import { withSpecReadScope } from "./spec-read-scope";
 import type { readTechStackSection } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../base/transactions";
 import {
@@ -150,7 +151,7 @@ export function amendSpec(
     throw new Error("forge ledger amend requires a non-empty --reason");
   }
 
-  const ev = withImmediateTx(ledger.db, () => {
+  const prepare = () => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "OPEN") {
@@ -166,6 +167,7 @@ export function amendSpec(
     if (params.scope === "addendum" && cur.files?.scope)
       throw new Error("addendum scope requires a full specification");
     let repos: string[] | undefined;
+    let aliases: SpecAmendedPayload["review_repo_aliases"];
     if (params.repos !== undefined) {
       if (!Array.isArray(params.repos) || params.repos.length === 0)
         throw new Error("forge ledger amend requires at least one repository when --repo is supplied");
@@ -180,6 +182,7 @@ export function amendSpec(
         selected.add(canonical);
       }
       repos = [...selected].sort();
+      aliases = unrecordedReviewAliases(ledger, params.task_id, selected);
     }
     let specDir: string | undefined;
     if (params.spec_dir !== undefined) {
@@ -191,15 +194,19 @@ export function amendSpec(
         throw new Error("Invalid amendment specification directory");
       specDir = resolveSpecDirectory(realpathSync(ledger.workbenchRoot), params.spec_dir).relDir;
     }
-    const payload: SpecAmendedPayload = {
+    return {
       scope: params.scope,
       reason: params.reason.trim(),
       ...(repos !== undefined && { repos }),
+      ...(aliases?.length && { review_repo_aliases: aliases }),
       ...(specDir !== undefined && { spec_dir: specDir }),
       stale_stages: usesV05(ledger, params.task_id)
         ? [...SPEC_AMEND_STALE_MAP[params.scope]]
         : [...SPEC_AMEND_STALE_MAP[params.scope], "fat"],
-    };
+    } satisfies SpecAmendedPayload;
+  };
+  const ev = withImmediateTx(ledger.db, () => {
+    const payload = withSpecReadScope(prepare);
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "SPEC_AMENDED",
