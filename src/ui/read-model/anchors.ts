@@ -11,8 +11,11 @@ export function anchor(path: string): Anchor {
     const stat = lstatSync(path, { bigint: true });
     return [path, [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(":")];
   } catch (error) {
-    if (!missingPath(error)) throw error;
-    return [path, "missing"];
+    if (missingPath(error)) return [path, "missing"];
+    // An inaccessible input remains diagnosable and its recovery changes the version.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM" || code === "ELOOP") return [path, code];
+    throw error;
   }
 }
 
