@@ -2,6 +2,7 @@ import { ChevronDown, FileText } from "../icons";
 import { BindingLine, DataBlock, GateStatus, Section, stageNames, State, timestamp } from "../components";
 import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { InteractionDetails } from "../interaction-state";
 import { specDrift } from "../shared/spec-drift";
 import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
 import { AdvancementHistory, ApprovalHistory, bindingKey, PhaseHistory } from "./task-summary-history";
@@ -31,18 +32,18 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
         {closure && <ClosureNote closure={closure} />}
         {detail.phase && <PhaseHistory phase={detail.phase} />}
         <div className="gate-extras">
-          <details>
+          <InteractionDetails stateKey="detail.history.review">
             <summary>评审记录</summary>
             <ReviewGate detail={detail} />
-          </details>
-          <details>
+          </InteractionDetails>
+          <InteractionDetails stateKey="detail.history.verify">
             <summary>验证记录</summary>
             <EvidenceTable evidence={detail.verification} verification />
-          </details>
-          <details>
+          </InteractionDetails>
+          <InteractionDetails stateKey="detail.history.ship">
             <summary>交付记录</summary>
             <EvidenceTable evidence={detail.delivery} />
-          </details>
+          </InteractionDetails>
           <AdvancementHistory detail={detail} />
           <ApprovalHistory approvals={detail.approvals} />
         </div>
@@ -118,7 +119,7 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
       </div>
       <div className="gate-extras">
         {readiness && (
-          <details>
+          <InteractionDetails stateKey="detail.readiness">
             <summary>就绪详情</summary>
             <Missing values={readiness.missing} />
             {readiness.attachments.length === 0 && (
@@ -138,14 +139,16 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 {binding.reason && <p>{binding.reason}</p>}
                 {binding.result && <Missing values={binding.result.missing} />}
                 {binding.result && (
-                  <details>
+                  <InteractionDetails
+                    stateKey={`detail.readiness.${bindingKey(binding.repo, binding.branch)}`}
+                  >
                     <summary>{closure ? "关账就绪记录" : "完整就绪记录"}</summary>
                     <DataBlock value={binding.result} />
-                  </details>
+                  </InteractionDetails>
                 )}
               </div>
             ))}
-          </details>
+          </InteractionDetails>
         )}
         <AdvancementHistory detail={detail} />
         <ApprovalHistory approvals={detail.approvals} />
@@ -205,19 +208,19 @@ export function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: Mod
         </p>
       )}
       {lockedTests.length > 0 && (
-        <details>
+        <InteractionDetails stateKey="detail.spec.locked-tests">
           <summary>锁定测试文件</summary>
           <Missing values={lockedTests} />
-        </details>
+        </InteractionDetails>
       )}
-      <details>
+      <InteractionDetails stateKey="detail.spec.assumptions">
         <summary>假设与缺失输入</summary>
         <DataBlock value={assumptions} />
-      </details>
-      <details>
+      </InteractionDetails>
+      <InteractionDetails stateKey="detail.spec.tech-stack">
         <summary>技术栈核对</summary>
         <DataBlock value={techStack} />
-      </details>
+      </InteractionDetails>
     </div>
   );
 }
@@ -270,10 +273,12 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
               </>
             )}
             {review.result != null && (
-              <details>
+              <InteractionDetails
+                stateKey={`detail.review.${JSON.stringify([review.repo, review.branch, review.head_sha, review.freeze_seq])}`}
+              >
                 <summary>评审结果</summary>
                 <DataBlock value={review.result} />
-              </details>
+              </InteractionDetails>
             )}
           </div>
         );
