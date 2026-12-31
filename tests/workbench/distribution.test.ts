@@ -233,14 +233,33 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
     expect(manifest.version).toBe(currentVersion);
     expect(Object.keys(manifest.dependencies).sort()).toEqual(["commander", "sh-syntax", "yaml"]);
     expect(Object.keys(manifest.devDependencies).sort()).toEqual([
+      "@base-ui/react",
       "@biomejs/biome",
+      "@tailwindcss/postcss",
       "@types/bun",
+      "@types/react",
+      "@types/react-dom",
       "playwright-core",
-      "preact",
+      "postcss",
+      "react",
+      "react-dom",
+      "tailwindcss",
       "typescript",
     ]);
     const lock = readFileSync(join(temp, "bun.lock"), "utf8");
-    expect(lock).not.toMatch(/(?:tailwindcss|daisyui|lucide-preact|mdast-util-|micromark)/);
+    expect(lock).not.toMatch(/(?:vite|astro|daisyui|lucide-preact|mdast-util-|micromark|["/]preact["@])/);
+    const resolved = Bun.JSON5.parse(lock);
+    expect(resolved.workspaces[""].dependencies).toEqual(manifest.dependencies);
+    expect(resolved.workspaces[""].devDependencies).toEqual(manifest.devDependencies);
+    for (const [name, major] of [
+      ["react", 19],
+      ["react-dom", 19],
+      ["tailwindcss", 4],
+      ["@tailwindcss/postcss", 4],
+      ["@base-ui/react", 1],
+    ] as const) {
+      expect(resolved.packages[name][0]).toStartWith(`${name}@${major}.`);
+    }
     expect(manifest.files).toContain("dist/docs");
     expect(JSON.stringify(manifest)).not.toContain("review-agents");
     expect(Bun.TOML.parse(readFileSync(join(temp, "kit.toml"), "utf8"))).toMatchObject({
@@ -356,21 +375,43 @@ async function checkBundleInputs(root: string) {
       ),
     ),
   ).toEqual([]);
+  expect(
+    service.filter((path) =>
+      /(?:^|\/)(?:react(?:-dom)?|@base-ui|tailwindcss|@tailwindcss|postcss)\//.test(path),
+    ),
+  ).toEqual([]);
   expect(service.some((path) => path.endsWith("src/ledger/base/read-queries.ts"))).toBe(true);
-  expect(application.filter((path) => /mdast|micromark|lucide-preact/.test(path))).toEqual([]);
+  expect(
+    application.filter((path) =>
+      /mdast|micromark|lucide-preact|(?:^|\/)(?:preact|tailwindcss|@tailwindcss|postcss)\//.test(path),
+    ),
+  ).toEqual([]);
+  expect(application.some((path) => /(?:^|\/)react\//.test(path))).toBe(true);
+  expect(application.some((path) => /(?:^|\/)@base-ui\/react\//.test(path))).toBe(true);
   expect(application.some((path) => path.endsWith("ui/src/icons.tsx"))).toBe(true);
   expect(
-    cli.filter((path) => /(?:^|\/)(?:src\/ui\/http|ui\/src|docs)\/|mdast|micromark|preact/.test(path)),
+    cli.filter((path) =>
+      /(?:^|\/)(?:src\/ui\/http|ui\/src|docs)\/|mdast|micromark|preact|(?:^|\/)(?:react(?:-dom)?|@base-ui|tailwindcss|@tailwindcss|postcss)\//.test(
+        path,
+      ),
+    ),
   ).toEqual([]);
   expect(cli.some((path) => path.includes("sh-syntax"))).toBe(true);
   const buildUi = readFileSync(join(root, "scripts/build-ui.ts"), "utf8");
-  expect(buildUi).not.toMatch(/embeddedShellParser|sh-syntax|tailwindcss|Bun\.spawn/);
+  expect(buildUi).not.toMatch(/embeddedShellParser|sh-syntax|vite|astro|Bun\.spawn/);
+  expect(buildUi).toContain("@tailwindcss/postcss");
 }
 
 /** P01 exercises the installed wrapper with only the managed CLI bundle available. */
 function checkStandaloneVerification(bundlePath: string, bundle: string) {
   const imports = new Bun.Transpiler({ loader: "js" }).scanImports(bundle).map(({ path }) => path);
-  expect(imports.filter((path) => /preact|mdast|micromark|tailwind|daisyui/.test(path))).toEqual([]);
+  expect(
+    imports.filter((path) =>
+      /preact|mdast|micromark|tailwind|daisyui|(?:^|\/)(?:react(?:-dom)?|@base-ui|postcss)(?:\/|$)/.test(
+        path,
+      ),
+    ),
+  ).toEqual([]);
   expect(bundle).not.toContain("Forge UI listening on");
   expect(bundle).not.toContain("forge-kit 设计与架构档案");
   const s = sandbox(bundlePath);
