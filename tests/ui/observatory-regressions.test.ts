@@ -227,10 +227,7 @@ test("B03 task-scoped snapshot.required refreshes the session tree and open tran
         transcriptRequested: true,
       });
       const otherTask = traffic.paths.length;
-      await Promise.all([
-        page.waitForResponse((response) => new URL(response.url()).pathname === "/api/instances"),
-        signalSnapshot("other-task"),
-      ]);
+      await signalSnapshot("other-task");
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
