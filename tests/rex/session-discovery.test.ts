@@ -27,6 +27,7 @@ test("R01: exited terminals do not hide an older live candidate across sessions"
       ];
       f.roster(index % 2 ? listings : listings.reverse());
       f.assertTarget(await f.start("root-" + index), live);
+      expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
       f.seed([]);
     }
   } finally {
@@ -55,6 +56,7 @@ test("R02: reliably excluded blocks do not hide a candidate", async () => {
       f.processes([live], extraRows);
       f.roster([f.observe(live), f.observe(extra)]);
       f.assertTarget(await f.start("root-" + index), live);
+      expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
       f.seed([]);
     }
     f.roster([
@@ -79,6 +81,7 @@ test("R02: reliably excluded blocks do not hide a candidate", async () => {
       },
     ]);
     f.assertTarget(await f.start("non-terminal"), live);
+    expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
     f.seed([]);
     const initial = JSON.stringify({ blocks: [{ block_id: extra.block, window_id: extra.window }] });
     f.roster([
@@ -123,6 +126,7 @@ test("R03: incomplete terminal observation refuses selection and recovers the sa
       const id = "root-" + index;
       const first = await f.start(id);
       f.assertTarget(first);
+      expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
       f.processes([live]);
       f.roster([f.observe(live)]);
       const recovered = await f.start(id);
@@ -205,6 +209,7 @@ test("R05: two old panes plus one new resolves startup and resume regardless of 
     f.roster([f.observe(targets[0]), f.observe(targets[2])]);
     const compact = await f.start("compact-root", "compact");
     f.assertTarget(compact);
+    expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
     expect(compact).toMatchObject({ name: previous.name, started_at: previous.started_at });
   } finally {
     f.cleanup();
@@ -355,6 +360,7 @@ test("R10: verified direct ancestor remains exempt from daemon discovery", async
     const first = await f.start("direct");
     f.assertTarget(first, direct);
     expect(f.calls()).not.toContainEqual(["session", "list", "--json"]);
+    expect(f.calls().filter((args) => args.at(-1) === "program_status")).toEqual([]);
     const inode = statSync(f.registry).ino;
     f.assertTarget(await f.start("direct", "resume"), direct);
     expect(f.records()).toEqual([first]);

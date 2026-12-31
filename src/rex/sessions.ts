@@ -8,7 +8,12 @@ import { privateDataDir, readPrivateFile, withPrivateLock } from "./private-data
 import { parseRexObject, runRex } from "./process";
 import { codexAncestry, type ProcessIdentity } from "./process-identity";
 import {
-  availableTarget,
+  chooseSessionTarget,
+  collectProgramStatus,
+  type ProgramStatusEvidence,
+} from "./session-disambiguation";
+import {
+  availableTargets,
   confirmsForegroundPid,
   confirmTarget,
   daemonTargets,
@@ -65,6 +70,26 @@ export function readSessions(): SessionRecord[] {
   return dir ? decodeSessions(readPrivateFile(join(dir, "sessions.jsonl"))) : [];
 }
 
+/** Prepare status evidence from a private registry snapshot without holding the writer lock. */
+function prepareStatusEvidence(
+  candidates: SessionTarget[],
+  path: string,
+  sessionId: string,
+  sessionStartMs: number,
+  deadline: number,
+): ProgramStatusEvidence[] | null {
+  let rows: SessionRecord[];
+  try {
+    rows = decodeSessions(readPrivateFile(path));
+  } catch {
+    // The authoritative read under lock retains the original registry failure semantics.
+    return null;
+  }
+  const available = availableTargets(candidates, rows, sessionId, deadline);
+  if (!available || available.length < 2) return null;
+  return collectProgramStatus(available, sessionStartMs, deadline);
+}
+
 /** Register or refresh a root Codex session. Existing names and timestamps are immutable. */
 export function registerSession(workbenchRoot: string, input: CodexHookInput): SessionRecord | null {
   const sessionStartMs = Date.now();
@@ -96,6 +121,10 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       .replace(/-+$/g, "") || "workbench";
   const day = String(date.getMonth() + 1).padStart(2, "0") + String(date.getDate()).padStart(2, "0");
   const prefix = slug + "-" + day + "-";
+  const evidence =
+    candidates && candidates.length >= 2 && input.source !== "compact"
+      ? prepareStatusEvidence(candidates, path, sessionId, sessionStartMs, discoveryDeadline)
+      : null;
   return withPrivateLock(join(dir, "sessions.lock"), () => {
     // Leave time for atomic registry publication within the existing one-second lock budget.
     const deadline = Date.now() + 950;
@@ -109,16 +138,19 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       }
     }
     if (!previous && !Number.isSafeInteger(max + 1)) throw new Error("Rex session numbering exhausted");
-    let target: SessionTarget | null = ancestry.daemon
-      ? candidates &&
-        availableTarget(
-          candidates,
-          rows,
-          sessionId,
-          deadline,
-          input.source === "compact" ? undefined : sessionStartMs,
-        )
-      : directTarget;
+    let target = directTarget;
+    if (ancestry.daemon) {
+      const available = candidates && availableTargets(candidates, rows, sessionId, deadline);
+      target = available?.length === 1 ? available[0] : null;
+      if (available && available.length > 1 && evidence && Date.now() < deadline) {
+        const historicalNames = new Set(
+          rows
+            .filter((row) => row.workbench_root === root && row.session_id !== sessionId)
+            .map((row) => row.name),
+        );
+        target = chooseSessionTarget(available, evidence, sessionStartMs, slug, historicalNames);
+      }
+    }
     const targetRoot = ancestry.daemon ? root : null;
     if (target && !confirmTarget(target, targetRoot, deadline)) target = null;
     const record: SessionRecord = {

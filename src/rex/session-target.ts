@@ -2,12 +2,13 @@ import { realpathSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { localWorkbenchDirectory } from "./paths";
 import { parseRexObject, runRex } from "./process-cli";
-import { type ProcessIdentity, processStartSecond, terminalProcessSnapshot } from "./process-identity";
+import { type ProcessIdentity, terminalProcessSnapshot } from "./process-identity";
 
 export interface SessionTarget {
   block: string;
   selector: string;
   identity: ProcessIdentity;
+  label?: unknown;
 }
 
 export function safeBlockId(id: unknown): id is string {
@@ -180,7 +181,8 @@ function disappearedBlock(before: BlockRow[], after: BlockRow[], block: string):
 export function daemonTargets(root: string, deadline: number): SessionTarget[] | null {
   const sessions = parseRexObject(runRex(["session", "list", "--json"], deadline - Date.now()));
   if (!Array.isArray(sessions?.sessions)) return null;
-  const observations: { block: string; selector: string; reply: Record<string, unknown> }[] = [];
+  const observations: { block: string; selector: string; label: unknown; reply: Record<string, unknown> }[] =
+    [];
   const seenSessions = new Set<string>();
   const seenBlocks = new Set<string>();
   for (const session of sessions.sessions) {
@@ -211,13 +213,13 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
       }
       const reply = parseRexObject(result);
       if (!reply || !validTerminalObservation(reply)) return null;
-      observations.push({ block, selector, reply });
+      observations.push({ block, selector, label: row.label, reply });
     }
   }
   const snapshot = terminalProcessSnapshot(deadline - Date.now());
   if (!snapshot) return null;
   const candidates: SessionTarget[] = [];
-  for (const { block, selector, reply } of observations) {
+  for (const { block, selector, label, reply } of observations) {
     const foreground = terminalPid(reply, "foreground");
     if (!foreground) {
       if (reply.foreground == null && reply.foreground_pid == null) continue;
@@ -231,19 +233,18 @@ export function daemonTargets(root: string, deadline: number): SessionTarget[] |
     if (identity === "unknown") return null;
     const child = terminalPid(reply, "child");
     if (!child || !snapshot.contains(identity, child)) return null;
-    candidates.push({ block, selector, identity });
+    candidates.push({ block, selector, identity, ...(label !== undefined && { label }) });
   }
   return Date.now() < deadline ? candidates : null;
 }
 
-/** Exclude live registry occupants; only a SessionStart clock can resolve multiple remaining panes. */
-export function availableTarget(
+/** Exclude dead targets and live registry occupants; unknown identity invalidates the entire set. */
+export function availableTargets(
   targets: SessionTarget[],
   rows: { session_id: string; block_id?: string; process?: ProcessIdentity }[],
   sessionId: string,
   deadline: number,
-  sessionStartMs?: number,
-): SessionTarget | null {
+): SessionTarget[] | null {
   const snapshot = terminalProcessSnapshot(deadline - Date.now());
   if (!snapshot || Date.now() >= deadline) return null;
   const available: SessionTarget[] = [];
@@ -263,17 +264,16 @@ export function availableTarget(
     }
     if (!occupied) available.push(target);
   }
-  if (Date.now() >= deadline) return null;
-  if (available.length === 1) return available[0];
-  if (available.length === 0 || sessionStartMs === undefined) return null;
-  const startSec = Math.floor(sessionStartMs / 1000);
-  let selected: SessionTarget | null = null;
-  for (const target of available) {
-    const processSec = processStartSecond(target.identity.started);
-    if (processSec === null) return null;
-    if (processSec < startSec - 120 || processSec > startSec) continue;
-    if (selected) return null;
-    selected = target;
-  }
-  return selected;
+  return Date.now() < deadline ? available : null;
+}
+
+/** Return the sole available candidate without multi-pane inference. */
+export function availableTarget(
+  targets: SessionTarget[],
+  rows: { session_id: string; block_id?: string; process?: ProcessIdentity }[],
+  sessionId: string,
+  deadline: number,
+): SessionTarget | null {
+  const available = availableTargets(targets, rows, sessionId, deadline);
+  return available?.length === 1 ? available[0] : null;
 }

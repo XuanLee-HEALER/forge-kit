@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.31]
+
+- Resolve eligible Rex panes for new root sessions under a shared Codex daemon by unique recent foreground activity, then by unique unnamed pane, and finally by process start time.
+- Preserve live session occupancy, reject conflicting or incomplete multi-pane evidence, and keep recording sessions when no binding can be established. Recheck pane identity before registration and renaming, with status queries limited to the existing discovery budget.
+- Synchronize the Rex session registration and troubleshooting documentation and set the source and kit versions to 0.13.31.
+
 ## [0.13.30]
 
 - Share read-only verification preparation between plan and execution, preserving their execution and evidence boundaries, with plan/execution parity regressions (PR #27).

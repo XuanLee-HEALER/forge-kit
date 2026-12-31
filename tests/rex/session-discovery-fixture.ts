@@ -21,7 +21,14 @@ export function candidate(index: number, age = 600) {
   };
 }
 export type Reply = { value?: unknown; script?: string };
-export type Observation = { block: string; reply: Reply; inspect?: Reply };
+export type Observation = {
+  block: string;
+  reply: Reply;
+  inspect?: Reply;
+  label?: unknown;
+  status?: Reply;
+  window?: string;
+};
 type Listing = { selector: string; blocks: Observation[]; reply?: Reply };
 
 export function discoveryFixture() {
@@ -31,10 +38,33 @@ export function discoveryFixture() {
   f.env.TZ = "UTC";
   const clock = f.privateFile("../clock", String(startTime));
   f.env.FIXTURE_CLOCK = clock;
+  const requestLog = f.privateFile("../requests.jsonl", "");
+  f.env.FIXTURE_REQUESTS = requestLog;
+  const registry = join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
   const preload = f.privateFile(
     "../clock.ts",
     `
-    import { readFileSync } from "node:fs";
+    import { appendFileSync, readFileSync } from "node:fs";
+    import * as childProcess from "node:child_process";
+    import { spyOn } from "bun:test";
+    import * as privateData from ${JSON.stringify(join(import.meta.dir, "../../src/rex/private-data.ts"))};
+    const spawn = childProcess.spawnSync;
+    const lock = privateData.withPrivateLock;
+    let locked = false;
+    let lockStarted = null;
+    spyOn(privateData, "withPrivateLock").mockImplementation((path, operation) => lock(path, () => {
+      locked = true;
+      lockStarted = Date.now();
+      try { return operation(); } finally { locked = false; }
+    }));
+    spyOn(childProcess, "spawnSync").mockImplementation((command, args, options) => {
+      if (command === "rex" || command === "ps") {
+        appendFileSync(process.env.FIXTURE_REQUESTS, JSON.stringify({
+          command, args, timeout: options.timeout, started: Date.now(), locked, lockStarted
+        }) + "\\n");
+      }
+      return spawn(command, args, options);
+    });
     const OriginalDate = Date;
     const now = () => Number(readFileSync(process.env.FIXTURE_CLOCK!, "utf8"));
     globalThis.Date = class extends OriginalDate {
@@ -43,7 +73,6 @@ export function discoveryFixture() {
     };
   `,
   );
-  const registry = join(f.env.XDG_DATA_HOME, "forge-kit", "sessions.jsonl");
   const records = (): SessionRecord[] =>
     readFileSync(registry, "utf8")
       .trim()
@@ -64,10 +93,17 @@ export function discoveryFixture() {
       ...(target && { block_id: target.block, process: target.identity }),
     };
   }
-  function observe(target: Candidate, cwd = root): Listing {
+  function observe(target: Candidate, cwd = root, options: Partial<Observation> = {}): Listing {
     return {
       selector: target.selector,
-      blocks: [{ block: target.block, reply: { value: terminal(f, target.identity.pid, cwd) } }],
+      blocks: [
+        {
+          block: target.block,
+          label: "shell",
+          reply: { value: terminal(f, target.identity.pid, cwd) },
+          ...options,
+        },
+      ],
     };
   }
   function processes(targets: Candidate[], extra: string[] = []) {
@@ -105,13 +141,18 @@ export function discoveryFixture() {
           : { value }),
     );
     for (const { selector, blocks, reply } of listings) {
-      const rows = blocks.map(({ block }) => ({
+      const rows = blocks.map(({ block, label, window }) => ({
         block_id: block,
-        window_id: block.replace("pane-", "window-"),
+        label,
+        window_id: window ?? block.replace("pane-", "window-"),
       }));
       add(["-s", selector, "block", "list", "--json"], reply ?? { value: { blocks: rows } });
-      for (const { block, reply, inspect } of blocks) {
+      for (const { block, reply, inspect, status } of blocks) {
         add(["block", "call", "-s", selector, "-b", block, "process"], reply);
+        add(
+          ["block", "call", "-s", selector, "-b", block, "program_status"],
+          status ?? { value: { records: [] } },
+        );
         add(["-s", block, "block", "list", "--json"], { value: { blocks: rows } });
         if (inspect) add(["block", "inspect", "-s", selector, block, "--json"], inspect);
       }
@@ -128,6 +169,7 @@ export function discoveryFixture() {
     if (reset) {
       writeFileSync(clock, String(startTime));
       f.clearCalls();
+      writeFileSync(requestLog, "");
     }
     const p = Bun.spawn([process.execPath, "--preload", preload, cli, "ledger-hook"], {
       cwd: f.work,
@@ -138,28 +180,43 @@ export function discoveryFixture() {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [code, err] = await Promise.all([
+    const [code, err, out] = await Promise.all([
       p.exited,
       new Response(p.stderr).text(),
       new Response(p.stdout).text(),
     ]);
     expect(code, err).toBe(0);
+    if (source === "compact") {
+      expect(JSON.parse(out).hookSpecificOutput.hookEventName).toBe("SessionStart");
+    } else expect(out).toBe("");
     const all = records();
     expect(new Set(all.map(({ session_id }) => session_id)).size).toBe(all.length);
     expect(new Set(all.map(({ name }) => name)).size).toBe(all.length);
     expect(statSync(registry).mode & 0o777).toBe(0o600);
     const actual = all.find((row) => row.session_id === session_id);
     expect(actual).toBeDefined();
+    expect(actual).toMatchObject({ session_id, cwd: root, workbench_root: root });
+    expect(Number.isFinite(Date.parse(actual!.started_at))).toBe(true);
     return actual!;
   }
-  function assertTarget(actual: SessionRecord, target?: Candidate, rename = true) {
+  function assertTarget(actual: SessionRecord, target?: Candidate, rename = true, window = true) {
     expect(actual.block_id, JSON.stringify(f.calls())).toBe(target?.block);
     expect(actual.process).toEqual(target?.identity);
+    expect(Object.keys(actual).sort()).toEqual(
+      [
+        "name",
+        "session_id",
+        "started_at",
+        "cwd",
+        "workbench_root",
+        ...(target ? ["block_id", "process"] : []),
+      ].sort(),
+    );
     expect(f.calls().filter((args) => args.includes("rename"))).toEqual(
       target && rename
         ? [
             ["block", "rename", "-s", target.block, target.block, actual.name],
-            ["window", "rename", "-s", target.block, target.window, actual.name],
+            ...(window ? [["window", "rename", "-s", target.block, target.window, actual.name]] : []),
           ]
         : [],
     );
@@ -167,6 +224,20 @@ export function discoveryFixture() {
   return {
     ...f,
     registry,
+    clock,
+    requests: (): {
+      command: string;
+      args: string[];
+      timeout: number;
+      started: number;
+      locked: boolean;
+      lockStarted: number | null;
+    }[] =>
+      readFileSync(requestLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
     rootDir: root,
     records,
     seed,

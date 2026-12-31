@@ -356,8 +356,8 @@ test("runtime T06: daemon registry selects one verified pane across sessions, ex
     f.env.REX_BLOCK = "stale-pane";
     const roster = (mode: string) =>
       f.setMock(`
-      const a = {block_id:"actual-pane",window_id:"actual-window"};
-      const b = {block_id:"stale-pane",window_id:"stale-window"};
+      const a = {block_id:"actual-pane",window_id:"actual-window",label:"shell"};
+      const b = {block_id:"stale-pane",window_id:"stale-window",label:"shell"};
       const mode=${JSON.stringify(mode)};
       if (args.join(" ") === "session list --json") console.log(JSON.stringify({sessions:[{session_id:"one"},{session_id:"two"}]}));
       else if (args.join(" ") === "-s one block list --json") console.log(JSON.stringify({blocks:[a]}));
@@ -373,7 +373,8 @@ test("runtime T06: daemon registry selects one verified pane across sessions, ex
         const pid=mode==="ambiguous"||mode==="outside" ? ${second} : mode==="dead" ? ${second + 999} : ${other};
         const cwd=mode==="outside" ? ${JSON.stringify(f.home)} : ${JSON.stringify(root)};
         console.log(JSON.stringify({child:{pid},foreground:{pid,cwd}}));
-      } else if(args[1]==="rename") console.log("{}");
+      } else if(args.at(-1)==="program_status") console.log(JSON.stringify({records:[]}));
+      else if(args[1]==="rename") console.log("{}");
       else process.exit(1);
     `);
     const register = async (id: string, mode: string, expected?: string) => {
